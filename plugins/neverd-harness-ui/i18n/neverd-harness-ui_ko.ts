@@ -43,6 +43,18 @@
         <translation>초안으로 사용</translation>
     </message>
     <message>
+        <source>Send from here</source>
+        <translation>여기서 보내기</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>이전 답변</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>다음 답변</translation>
+    </message>
+    <message>
         <source>Quote in reply</source>
         <translation>답변에 인용</translation>
     </message>
@@ -145,6 +157,22 @@
     <message>
         <source>%1 · %2 ms</source>
         <translation>%1 · %2밀리초</translation>
+    </message>
+    <message>
+        <source>Ask separately</source>
+        <translation>따로 질문</translation>
+    </message>
+    <message>
+        <source>Follow-ups</source>
+        <translation>추가 질문</translation>
+    </message>
+    <message>
+        <source>Follow-ups: %1</source>
+        <translation>추가 질문: %1</translation>
+    </message>
+    <message>
+        <source>Resume follow-up draft</source>
+        <translation>추가 질문 초안 이어 쓰기</translation>
     </message>
 </context>
 <context>
@@ -338,6 +366,10 @@
         <translation>끌어서 이동 · 두 번 클릭하여 원래 위치로 되돌리기</translation>
     </message>
     <message>
+        <source>Ask about this code…</source>
+        <translation>이 코드에 대해 질문…</translation>
+    </message>
+    <message>
         <source>Ask about this function…</source>
         <translation>이 함수에 대해 질문…</translation>
     </message>
@@ -378,8 +410,8 @@
         <translation>%1 키를 눌러도 대화를 열 수 있습니다. 버튼을 다시 표시하려면 플러그인 → NeverD Harness → '에이전트에게 질문' 버튼 표시를 선택하세요.</translation>
     </message>
     <message>
-        <source>Open a binary to ask about its analysis.</source>
-        <translation>분석에 대해 질문하려면 바이너리를 여세요.</translation>
+        <source>Open a file to ask about its analysis.</source>
+        <translation>분석에 대해 질문하려면 파일을 여세요.</translation>
     </message>
     <message>
         <source>Current function · %1</source>
@@ -404,6 +436,10 @@
     <message>
         <source>Stop the current response</source>
         <translation>현재 응답 중지</translation>
+    </message>
+    <message>
+        <source>Available when this chat is idle</source>
+        <translation>이 대화가 대기 중일 때 사용할 수 있습니다</translation>
     </message>
     <message>
         <source>Loading saved conversation…</source>
@@ -444,6 +480,18 @@
     <message>
         <source>NeverD Harness reads this analysis through the workbench and answers with evidence you can open. It proposes changes; it never makes them on its own.</source>
         <translation>NeverD Harness는 워크벤치를 통해 이 분석을 읽고, 열어 볼 수 있는 증거와 함께 답합니다. 변경 사항은 제안만 하며 직접 적용하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Explain this code in context</source>
+        <translation>앞뒤 맥락을 고려해 이 코드를 설명해 주세요</translation>
+    </message>
+    <message>
+        <source>What inputs and outputs can you verify?</source>
+        <translation>어떤 입력과 출력을 확인할 수 있나요?</translation>
+    </message>
+    <message>
+        <source>Show the relevant lines and explain the control flow</source>
+        <translation>관련 코드 줄을 보여 주고 제어 흐름을 설명해 주세요</translation>
     </message>
     <message>
         <source>Explain what this function does</source>
@@ -498,8 +546,8 @@
         <translation>메시지에서 새 채팅 시작…</translation>
     </message>
     <message>
-        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
-        <translation>%1 키를 눌러 이 함수에 대해 질문하세요. 버튼이나 제목 표시줄을 끌어 이동할 수 있습니다. 더 보기(⋯)에서 채팅을 별도 창으로 열거나 위치를 초기화하세요.</translation>
+        <source>Press %1 to ask about this code. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>%1 키를 눌러 이 코드에 대해 질문하세요. 버튼이나 제목 표시줄을 끌어 이동할 수 있습니다. 더 보기(⋯)에서 채팅을 별도 창으로 열거나 위치를 초기화하세요.</translation>
     </message>
     <message>
         <source>Reset chat position</source>
@@ -635,6 +683,14 @@
         <source>Swap drafts</source>
         <translation>초안 맞바꾸기</translation>
     </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>요청 취소</translation>
+    </message>
+    <message>
+        <source>Ask for a second opinion</source>
+        <translation>다른 의견 요청</translation>
+    </message>
 </context>
 <context>
     <name>ChatFindBar</name>
@@ -720,6 +776,18 @@
     <message>
         <source>Back to reading</source>
         <translation>읽던 곳으로</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>복사</translation>
+    </message>
+    <message>
+        <source>Related chats</source>
+        <translation>관련 대화</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>같은 참조가 있는 다른 대화가 없습니다</translation>
     </message>
 </context>
 <context>
@@ -827,6 +895,10 @@
         <source>Search prompts in this chat</source>
         <translation>이 채팅에서 내가 한 질문 검색</translation>
     </message>
+    <message>
+        <source>No previous prompts</source>
+        <translation>이전 질문 없음</translation>
+    </message>
 </context>
 <context>
     <name>ShortcutGuide</name>
@@ -892,6 +964,10 @@
 </context>
 <context>
     <name>WorkspaceSettings</name>
+    <message>
+        <source>Enter while a task is running</source>
+        <translation>작업 실행 중 Enter 키 동작</translation>
+    </message>
     <message>
         <source>Cancel</source>
         <translation>취소</translation>
@@ -1003,6 +1079,10 @@
     <message>
         <source>Default</source>
         <translation>기본값</translation>
+    </message>
+    <message>
+        <source>Model name</source>
+        <translation>모델 이름</translation>
     </message>
 </context>
 <context>
@@ -1185,6 +1265,299 @@
     <message>
         <source>No text was saved for this evidence.</source>
         <translation>이 근거에 저장된 텍스트가 없습니다.</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>구성 요소</translation>
+    </message>
+    <message>
+        <source>Copy preview</source>
+        <translation>미리 보기 복사</translation>
+    </message>
+    <message>
+        <source>Copy selection</source>
+        <translation>선택 영역 복사</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>함수</translation>
+    </message>
+    <message>
+        <source>Instruction matches</source>
+        <translation>명령어 검색 결과</translation>
+    </message>
+    <message>
+        <source>Source matches</source>
+        <translation>소스 검색 결과</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>VM 명령어 %1행</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>검색 닫기</translation>
+    </message>
+    <message>
+        <source>Find in preview</source>
+        <translation>미리 보기에서 찾기</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add images…</source>
+        <translation>이미지 추가…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>이미지 (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>메시지당 이미지를 최대 %1개까지 첨부할 수 있습니다.</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>다시 첨부</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>맞춤</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>이미지 제거</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>사용 불가</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>이미지 보기</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>로컬 PNG, JPEG, WebP, GIF 또는 BMP 이미지를 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>스크린샷</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>이미지를 읽을 수 없거나 너무 큽니다.</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>이미지를 인코딩할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>지원되지 않거나 움직이거나 너무 큰 이미지: %1</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>자문 모델</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>일회성 질문</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>한 번만 요청</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>이 텍스트만 보냅니다. 대화는 바뀌지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>최근 답변</translation>
+    </message>
+</context>
+<context>
+    <name>GoalEditor</name>
+    <message>
+        <source>Persistent goal</source>
+        <translation>지속 목표</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>새 목표 시작</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>닫기</translation>
+    </message>
+    <message>
+        <source>Pause goal</source>
+        <translation>목표 일시 중지</translation>
+    </message>
+    <message>
+        <source>Save and resume</source>
+        <translation>저장 후 재개</translation>
+    </message>
+    <message>
+        <source>Start goal</source>
+        <translation>목표 시작</translation>
+    </message>
+    <message>
+        <source>Describe the expected outcome and when it is complete…</source>
+        <translation>기대하는 결과와 완료 조건을 설명하세요…</translation>
+    </message>
+    <message>
+        <source>Total token budget</source>
+        <translation>총 토큰 예산</translation>
+    </message>
+    <message>
+        <source>Maximum rounds</source>
+        <translation>최대 라운드 수</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>무제한</translation>
+    </message>
+    <message>
+        <source>Usage so far: %1 tokens · Rounds: %2</source>
+        <translation>누적 사용량: %1 토큰 · 라운드 수: %2</translation>
+    </message>
+    <message>
+        <source>Current progress</source>
+        <translation>현재 진행 상황</translation>
+    </message>
+    <message>
+        <source>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</source>
+        <translation>예산을 비워 두면 누적 토큰 수에 제한이 없습니다. 한 라운드에 여러 번 요청할 수 있으며 제공업체의 한도 및 요금은 그대로 적용됩니다.</translation>
+    </message>
+    <message>
+        <source>The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server&apos;s metering is authoritative. Resuming a goal keeps the budget already used.</source>
+        <translation>예산에는 입력, 출력, 하위 작업, 컨텍스트 압축이 포함됩니다. 각 요청은 먼저 추정치를 예약하며, 실제 사용량은 서버의 측정값을 기준으로 합니다. 목표를 재개해도 이미 사용한 예산은 그대로 유지됩니다.</translation>
+    </message>
+</context>
+<context>
+    <name>GoalStrip</name>
+    <message>
+        <source>Resume</source>
+        <translation>재개</translation>
+    </message>
+    <message>
+        <source>In progress</source>
+        <translation>진행 중</translation>
+    </message>
+    <message>
+        <source>Completed</source>
+        <translation>완료됨</translation>
+    </message>
+    <message>
+        <source>Goal</source>
+        <translation>목표</translation>
+    </message>
+    <message>
+        <source>Paused</source>
+        <translation>일시 중지됨</translation>
+    </message>
+    <message>
+        <source>Needs attention</source>
+        <translation>확인 필요</translation>
+    </message>
+</context>
+<context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Back</source>
+        <translation>뒤로</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>검토 횟수 한도에 도달했습니다. 계속하려면 새 목표를 시작하세요.</translation>
+    </message>
+    <message>
+        <source>Contacting the model.</source>
+        <translation>모델에 연결하는 중입니다.</translation>
+    </message>
+    <message>
+        <source>The goal, token budget or round limit is invalid.</source>
+        <translation>목표, 토큰 예산 또는 라운드 한도가 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>The goal has reached its budget or round limit. Adjust the goal settings first.</source>
+        <translation>목표가 예산 또는 라운드 한도에 도달했습니다. 먼저 목표 설정을 조정하세요.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatPassage</name>
+    <message>
+        <source>Ask about this passage…</source>
+        <translation>이 구절에 대해 질문…</translation>
+    </message>
+    <message>
+        <source>Close (Esc)</source>
+        <translation>닫기 (Esc)</translation>
+    </message>
+    <message>
+        <source>Only this quote and your follow-ups are sent. The main chat stays separate.</source>
+        <translation>인용문과 추가 문답만 전송하며 기본 대화와 분리됩니다.</translation>
+    </message>
+    <message>
+        <source>Original unavailable · Saved quote</source>
+        <translation>원문 없음 · 저장된 인용문</translation>
+    </message>
+    <message>
+        <source>Quote latest answer in main chat</source>
+        <translation>최신 답변을 기본 대화에 인용</translation>
+    </message>
+    <message>
+        <source>Send follow-up</source>
+        <translation>추가 질문 보내기</translation>
+    </message>
+    <message>
+        <source>Stop follow-up</source>
+        <translation>추가 질문 중지</translation>
+    </message>
+    <message>
+        <source>Working…</source>
+        <translation>답변 중…</translation>
+    </message>
+    <message>
+        <source>Use this selection</source>
+        <translation>현재 선택 영역 사용</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatQuotes</name>
+    <message>
+        <source>Next quote</source>
+        <translation>다음 인용문</translation>
+    </message>
+    <message>
+        <source>Previous quote</source>
+        <translation>이전 인용문</translation>
+    </message>
+    <message>
+        <source>Remove quote</source>
+        <translation>인용문 삭제</translation>
+    </message>
+    <message>
+        <source>Show original passage</source>
+        <translation>원문 보기</translation>
     </message>
 </context>
 </TS>

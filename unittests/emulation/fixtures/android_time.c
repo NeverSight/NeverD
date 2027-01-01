@@ -24,7 +24,22 @@ extern int mprotect(void *, U64, int);
 extern void *dlopen(const char *, int);
 extern void *dlsym(void *, const char *);
 extern int dlclose(void *);
+extern int pthread_create(U64 *, const void *, void *(*)(void *), void *);
+extern int pthread_join(U64, void **);
+extern int gettid(void);
 
+#if defined(__x86_64__)
+enum { GetTimeOfDay = 96, ClockGetTime = 228, ClockGetRes = 229 };
+static U64 raw(U64 Number, U64 First, U64 Second) {
+  U64 Result;
+  __asm__ volatile("syscall"
+                   : "=a"(Result)
+                   : "a"(Number), "D"(First), "S"(Second)
+                   : "rcx", "r11", "memory", "cc");
+  return Result;
+}
+#else
+enum { GetTimeOfDay = 169, ClockGetTime = 113, ClockGetRes = 114 };
 static U64 raw(U64 Number, U64 First, U64 Second) {
   register U64 X0 __asm__("x0") = First;
   register U64 X1 __asm__("x1") = Second;
@@ -32,6 +47,7 @@ static U64 raw(U64 Number, U64 First, U64 Second) {
   __asm__ volatile("svc #0" : "+r"(X0) : "r"(X1), "r"(X8) : "memory");
   return X0;
 }
+#endif
 U64 time_call(U64 Operation, U64 First, U64 Second, int *Error, U64 Readonly) {
   if (Readonly && mprotect((void *)Readonly, 4096, 1))
     return 99;
@@ -48,10 +64,13 @@ U64 time_call(U64 Operation, U64 First, U64 Second, int *Error, U64 Readonly) {
     Result = (U64)(I64)clock_gettime((int)First, (void *)Second);
     break;
   case 3:
-    Result = raw(169, First, Second);
+    Result = raw(GetTimeOfDay, First, Second);
     break;
   case 4:
-    Result = raw(113, First, Second);
+    Result = raw(ClockGetTime, First, Second);
+    break;
+  case 6:
+    Result = raw(ClockGetRes, First, Second);
     break;
   default:
     Result = (U64)(I64)clock_getres((int)First, (void *)Second);
@@ -110,7 +129,7 @@ U64 raw_clock_sequence(volatile U64 *Out) {
   for (U64 Phase = 0; Phase != 2; ++Phase) {
     volatile U64 *Now = Out + Phase * 8;
     if (clock_gettime(4, (void *)Now) ||
-        raw(113, 0x1234567800000004UL, (U64)(Now + 2)) ||
+        raw(ClockGetTime, 0x1234567800000004UL, (U64)(Now + 2)) ||
         Clock(4, (void *)(Now + 4)) || clock_gettime(1, (void *)(Now + 6)))
       return 2;
     if (!Phase) {
@@ -122,4 +141,38 @@ U64 raw_clock_sequence(volatile U64 *Out) {
   }
   Out[16] = *__errno();
   return (U64)(I64)dlclose(Handle);
+}
+
+static void *thread_clocks(void *Result) {
+  volatile U64 *Out = Result;
+  const unsigned Process = (~(unsigned)gettid() << 3) | 2;
+  const unsigned Thread = Process | 4;
+  // gettime accepts the calling nonleader as its group. The permission
+  // check in getres requires the group leader for a process clock.
+  if (clock_gettime(3, (void *)Out) ||
+      raw(ClockGetTime, (U64)-2, (U64)(Out + 2)) ||
+      clock_gettime((int)Thread, (void *)(Out + 4)) ||
+      raw(ClockGetTime, (U64)-8002, (U64)(Out + 6)) ||
+      clock_gettime((int)Process, (void *)(Out + 8)) ||
+      raw(ClockGetRes, Process, 0) != (U64)-22 ||
+      clock_getres((int)Thread, (void *)(Out + 10)) ||
+      raw(ClockGetTime, (U64)-3, (U64)(Out + 12)) ||
+      clock_gettime(-4, (void *)(Out + 14)))
+    return (void *)1;
+  return 0;
+}
+
+U64 time_threads(U64 *Out) {
+  U64 Child;
+  void *Result = (void *)1;
+  if (raw(ClockGetRes, (U64)-8010, 0) != (U64)-22)
+    return 1;
+  if (pthread_create(&Child, 0, thread_clocks, Out) ||
+      pthread_join(Child, &Result) || Result)
+    return 2;
+  if (raw(ClockGetTime, (U64)-8010, 1) != (U64)-22 ||
+      raw(ClockGetRes, (U64)-8010, 0) != (U64)-22 ||
+      clock_gettime(3, (void *)(Out + 16)))
+    return 3;
+  return 0;
 }

@@ -39,7 +39,8 @@ struct RegistrationRegionFacts {
   /// The handlers of the scopes that print as blocks, with what their clauses
   /// hold beside them: a jump can enter a block.
   const std::set<va_t> &Blocks;
-  /// Whether a statement calls a `__finally` body that never comes back.
+  /// Whether a statement calls a `__finally` body that never comes back, or is
+  /// a switch each value of which leaves it.
   const std::function<bool(const HighStmt &)> &NeverComesBack;
 };
 

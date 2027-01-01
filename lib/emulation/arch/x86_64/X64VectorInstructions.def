@@ -1,4 +1,4 @@
-//===- X64VectorInstructions.def - Legacy SSE/SSE2 data operations --------===//
+//===- X64VectorInstructions.def - Legacy XMM data operations -------------===//
 //
 // NeverD Decompiler
 //
@@ -26,8 +26,18 @@ NEVERD_X64_VECTOR_INSTRUCTION(MOVAPD, 16, 16, true, Move, 0)
 NEVERD_X64_VECTOR_INSTRUCTION(MOVDQA, 16, 16, true, Move, 0)
 NEVERD_X64_VECTOR_INSTRUCTION(MOVLHPS, 16, 1, false, RegisterPair, 0)
 NEVERD_X64_VECTOR_INSTRUCTION(MOVHLPS, 16, 1, false, RegisterPair, 0)
-NEVERD_X64_VECTOR_INSTRUCTION(PINSRW, 2, 1, false, WordInsert, 0)
+// Both insert the low bits of r32 or read only the selected element width.
+NEVERD_X64_VECTOR_INSTRUCTION(PINSRB, 1, 1, false, NarrowInsert, 0)
+NEVERD_X64_VECTOR_INSTRUCTION(PINSRW, 2, 1, false, NarrowInsert, 0)
 NEVERD_X64_VECTOR_INSTRUCTION(PEXTRW, 2, 1, false, WordExtract, 0)
+// Android x86-64 callers pack ioctl fields and Binder pointers into XMM
+// registers. Extract stores select the lane with imm8, including EXTRACTPS
+// which moves the original 32 bits without floating-point conversion.
+NEVERD_X64_VECTOR_INSTRUCTION(PINSRD, 4, 1, false, LaneInsert, 0)
+NEVERD_X64_VECTOR_INSTRUCTION(PINSRQ, 8, 1, false, LaneInsert, 0)
+NEVERD_X64_VECTOR_INSTRUCTION(PEXTRD, 4, 1, true, LaneExtract, 0)
+NEVERD_X64_VECTOR_INSTRUCTION(PEXTRQ, 8, 1, true, LaneExtract, 0)
+NEVERD_X64_VECTOR_INSTRUCTION(EXTRACTPS, 4, 1, true, LaneExtract, 0)
 NEVERD_X64_VECTOR_INSTRUCTION(XORPS, 16, 16, false, Source, 0)
 NEVERD_X64_VECTOR_INSTRUCTION(XORPD, 16, 16, false, Source, 0)
 NEVERD_X64_VECTOR_INSTRUCTION(PXOR, 16, 16, false, Source, 0)
@@ -44,6 +54,10 @@ NEVERD_X64_VECTOR_INSTRUCTION(PANDN, 16, 16, false, Source, 0)
   NEVERD_X64_VECTOR_INSTRUCTION(Name, 16, 16, false, Source, 0)
 #include "X64PackedIntegerInstructions.def"
 #undef NEVERD_X64_PACKED_INTEGER
+// Clang uses this SSE4.1 form to compare two LP64 timespec fields at once.
+// The fixed CPUID model makes no general SSE4.1 feature claim.
+NEVERD_X64_VECTOR_INSTRUCTION(PCMPEQQ, 16, 16, false, Source, 0)
+NEVERD_X64_VECTOR_INSTRUCTION(PTEST, 16, 16, false, Source, 0)
 #define NEVERD_X64_PACKED_SHIFT(Name, Count)                                   \
   NEVERD_X64_VECTOR_INSTRUCTION(Name, 16, 16, false, Count, 0)
 #include "X64PackedShiftInstructions.def"

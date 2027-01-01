@@ -59,7 +59,7 @@ add_neverd_component_library(NeverDIRRegistrationState
   X86/RegistrationStateSEHThread.cpp
   X86/RegistrationStateLocalUnwind.cpp
   X86/RegistrationStateLocalUnwindReceipt.cpp
-  X86/RegistrationDisplayFrame.cpp
+  X86/OutlinedFilterFrame.cpp
   X86/RegistrationStateTryLevel.cpp
   X86/RegistrationUnwindFrame.cpp
   X86/RegistrationJumpContinuation.cpp
@@ -109,10 +109,12 @@ add_neverd_component_library(NeverDIRLow
   CFGBuilderCallRegisters.cpp
   PrologueStackAllocation.cpp
   X86/X64AddressWalk.cpp
+  X86/X64ArgumentBytes.cpp
   X86/X64HandlerArguments.cpp
   X86/X64HomeSlots.cpp
   X86/X64ProbedAllocations.cpp
   X86/RegistrationCxxState.cpp
+  X86/RegistrationDisplayFrame.cpp
   CFGBuilderBlocks.cpp
   X86/CFGBuilderX86BoundedLeaf.cpp
   AArch64/AArch64AddressResult.cpp
@@ -130,13 +132,19 @@ add_neverd_component_library(NeverDIRLow
   LowMaskedMerges.cpp
   X86/CFGBuilderX86Fpu.cpp
   SEHLocalUnwindProtocol.cpp
+  SEHArmCookie.cpp
   X86/SEHLocalUnwindX64.cpp
   AArch64/SEHLocalUnwindAArch64.cpp
+  AArch64/WindowsLse.cpp
   ARM/SEHLocalUnwindARM.cpp
+  ARM/SEHStackCookie.cpp
+  ARM/ThumbCxxFrame.cpp
   X86/CFGBuilderX86GetPc.cpp
   SPARC/CFGBuilderSPARCGetPc.cpp
   AVR/CFGBuilderAVRPairs.cpp
   Xtensa/CFGBuilderXtensaLiterals.cpp
+  ARM/CFGBuilderARMLabels.cpp
+  ARM/CFGBuilderARMLiterals.cpp
   X86/CFGBuilderX86ConstantSlots.cpp
   MachO/DarwinThreadLocalCalls.cpp
   X86/CFGBuilderX86GuardDispatch.cpp
@@ -144,6 +152,7 @@ add_neverd_component_library(NeverDIRLow
   X86/CFGBuilderX86PushedReturn.cpp
   ArgumentRegisterOrigins.cpp
   CallArgumentSetup.cpp
+  ConstantSlotCalls.cpp
   CallRegisterEffects.cpp
   GoCallContract.cpp
   GoInlinedRoutine.cpp
@@ -151,6 +160,7 @@ add_neverd_component_library(NeverDIRLow
   CallStackOffsets.cpp
   StackAddressFlow.cpp
   CallRegisterUnread.cpp
+  NumberResult.cpp
   CircleRange.cpp
   FuncDetector.cpp
   FuncDetectorMIPS.cpp
@@ -161,6 +171,7 @@ add_neverd_component_library(NeverDIRLow
   AArch64/KernelCallDomain.cpp
   AArch64/UnsignedGuard.cpp
   GuardedZeroSelect.cpp
+  IndirectJumpScope.cpp
   IndirectTailFrame.cpp
   X86/IndirectTailFrameX86.cpp
   X86/RegistrationCalleeABI.cpp
@@ -222,6 +233,8 @@ add_neverd_component_library(NeverDIRLow
   NdOpEmulatorValues.cpp
   MIPS/MIPSHistoricalCP0.cpp
   MIPS/MIPSHistoricalTLB.cpp
+  MIPS/MIPSPICGlobalPointer.cpp
+  MIPS/MIPSTimingCheck.cpp
   MIPS/NdOpEmulatorMIPS.cpp
   MIPS/MIPS16EntryTransport.cpp
   MIPS/MIPS16IndirectCallTransport.cpp
@@ -247,6 +260,7 @@ add_neverd_component_library(NeverDIRLow
   jumptable/JumpTableProofState.cpp
   jumptable/JumpTableResolverGroup.cpp
   jumptable/ARM/JumpTableResolverARM.cpp
+  jumptable/JumpTableResolvedEdges.cpp
   jumptable/JumpTableResolverBounds.cpp
   jumptable/JumpTableResolverEmu.cpp
   jumptable/JumpTableResolverExtract.cpp

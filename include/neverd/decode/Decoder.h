@@ -155,7 +155,14 @@ struct RelocatedScalarOperand {
     I386ELFAmbiguousGOTOFF,
     X86ELFUnrelocatedImmediate,
     AArch64ELFUnrelocatedWideMove,
-    ARMELFUnrelocatedInstruction,
+    /// An ARM instruction whose immediates are numbers: no relocation of an
+    /// unlinked object, or of an image that relocates its addresses, writes
+    /// it, or it moves the low half of an address, which only the high one
+    /// that MOVT adds makes an address.
+    ARMMovesNumbers,
+    /// An absolute PEA extension with neither an image target nor a
+    /// relocation. It pushes its numeric value, sign-extending a short.
+    M68KAbsolutePush,
   };
 
   va_t FieldVA = InvalidVA;
@@ -204,9 +211,20 @@ public:
   /// it, FPXX code keeps its floating instructions unlifted, for a pipeline
   /// whose floating call ABI does not take FPXX.
   void setMIPSFPXXAsFR1(bool On) { MIPSFPXXAsFR1 = On; }
+  /// Lift MIPS I to III code with marks of where each instruction starts and
+  /// retires. An evaluator needs them to follow the processor's pipeline and
+  /// system state (mips::HistoricalSchedule), so a decoder makes them until
+  /// readsWholeFunctions() is called. \p On makes them after that as well.
+  void setMIPSTimingMarks(bool On);
+  /// Code is lifted to be read as a function, whose graph the caller checks
+  /// for what depends on the timing (mips::findTimingHazard).
+  void readsWholeFunctions();
   bool selectMode(const BinaryImage &Img, va_t Addr,
                   std::optional<InstructionMode> IncomingMode = {});
   InstructionMode currentMode() const { return CurrentMode; }
+  /// Whether the same x86 encoding has the same length throughout this
+  /// image. A proven code32 prefix in a long-mode image changes that rule.
+  bool hasUniformX86Mode() const { return X86 && !X86Code32; }
   /// The AVR core whose instructions decode.
   const avr::Profile &avrCore() const { return AVRCore; }
 
@@ -267,9 +285,9 @@ public:
   /// compiler's AArch64 debugtrap).
   bool isResumableTrap(const DecodedInsn &Insn) const;
 
-  /// Whether the image ABI makes this Thumb trap unconditionally fatal.
-  bool isWindowsARMFastFail(const BinaryImage &Img,
-                            const DecodedInsn &Insn) const;
+  /// Whether nothing follows this ARM trap: __fastfail in a Windows image,
+  /// a compiler's __builtin_trap in any other.
+  bool isFatalARMTrap(const BinaryImage &Img, const DecodedInsn &Insn) const;
 
   /// A decoded NOP or a mode-correct legacy alignment self-copy. Canonical
   /// x86 NOP identities include valid prefixes and the architectural register
@@ -336,7 +354,7 @@ public:
 
   /// Whether \p Insn ends a function's straight-line decode with a terminal
   /// state transfer, which returns to no caller: an x86 far, interrupt or
-  /// system return, far jump or system entry (X86Lifter).
+  /// system return, far jump or system entry, or a 68k exception return.
   bool isTerminalStateTransfer(const DecodedInsn &Insn) const;
 
   /// Direct (immediate) call target of \p Insn, or InvalidVA if \p Insn is
@@ -403,8 +421,8 @@ private:
   template <bool X64Lift>
   int decodePhysicalOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                         DecodedInsn &Out);
-  /// Install the AVR's decoder, which needs no Capstone handle.
-  bool initAVR();
+  /// Install a native integer decoder that uses no Capstone handle.
+  bool initBuiltinInteger(Arch TheArch, InstructionMode Mode);
   /// Decode one AVR instruction into the instruction buffer.
   int decodeAVROne(const uint8_t *Bytes, size_t Len, va_t Addr,
                    DecodedInsn &Out);
@@ -417,7 +435,8 @@ private:
   bool decodeMIPSEquivalent(const uint8_t *Bytes, uint32_t Classic, va_t Addr,
                             bool HalfwordBranch = false);
   bool decodeR6FloatCompare(const uint8_t *Bytes, uint32_t Classic, va_t Addr);
-  bool decodeR6HardwareRegister(const uint8_t *Bytes, uint32_t Word, va_t Addr);
+  bool decodeMIPSHardwareRegister(const uint8_t *Bytes, uint32_t Word,
+                                  va_t Addr);
   bool decodeMicroMIPSRelease6(const uint8_t *Bytes, size_t Len, va_t Addr);
   bool decodeMIPSReservation(const uint8_t *Bytes, uint32_t Word, va_t Addr);
   /// The R5900's own instruction \p Word, spelled \p Name.
@@ -454,10 +473,33 @@ private:
   /// Configure the x86 platform ABI and x87 ownership, when active.
   void configureX86For(const BinaryImage &Img);
 
+  bool inX86Code32(va_t Addr) const {
+    return Addr >= X86Code32Start && Addr < X86Code64Start;
+  }
+
+  // Both the batch scan and an individual decode must stop at the next
+  // proved mode change, including the start of a code32 entry.
+  struct X86ModeSpan {
+    size_t Size;
+    bool Code32;
+  };
+  X86ModeSpan x86ModeSpan(va_t Addr, size_t Len) const {
+    if (!X86Code32) [[likely]]
+      return {Len, false};
+    if (Addr >= X86Code64Start)
+      return {Len, false};
+    const bool Compat = inX86Code32(Addr);
+    const va_t End = Compat ? X86Code64Start : X86Code32Start;
+    if (End - Addr < Len)
+      Len = static_cast<size_t>(End - Addr);
+    return {Len, Compat};
+  }
+
   void liftAArch64ToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
                         llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs,
                         bool ControlFlowOnly = false);
   void liftARMToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
+                    llvm::ArrayRef<RelocatedAddressOperand> Relocs,
                     llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs);
 
   static void recordX64UD0Tail(const uint8_t *Bytes, size_t Len,
@@ -510,6 +552,8 @@ private:
   bool Detail = true;
   bool MIPSFPXXAsFR1 = false;
   bool Text = true;
+  bool MIPSTimingMarks = true;
+  bool KeepMIPSTimingMarks = false;
 
   ThumbITState ThumbState;
   /// The handle decodes Thumb.

@@ -11,6 +11,7 @@
 
 #include "EngineSymbols.h"
 #include "ResourceLimits.h"
+#include "common/RuntimeModule.h"
 
 #include <algorithm>
 #include <chrono>
@@ -32,26 +33,7 @@ using Hash = decltype(&neverd_sha256_hex);
 constexpr std::string_view Magic = "NDBC1\n";
 constexpr std::size_t HeaderBytes = Magic.size() + 65 + 65;
 
-fs::path modulePath(const void *address) {
-#ifdef _WIN32
-  HMODULE module = nullptr;
-  if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                              GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                          reinterpret_cast<LPCWSTR>(address), &module))
-    throw std::runtime_error("Cannot locate cache runtime module");
-  std::wstring path(32768, L'\0');
-  const auto size = GetModuleFileNameW(module, path.data(), DWORD(path.size()));
-  if (!size || size >= path.size())
-    throw std::runtime_error("Cannot locate cache runtime path");
-  path.resize(size);
-  return path;
-#else
-  Dl_info module{};
-  if (!dladdr(address, &module) || !module.dli_fname)
-    throw std::runtime_error("Cannot locate cache runtime module");
-  return fs::absolute(module.dli_fname);
-#endif
-}
+using tools::modulePath;
 
 std::string
 readFile(const fs::path &path,

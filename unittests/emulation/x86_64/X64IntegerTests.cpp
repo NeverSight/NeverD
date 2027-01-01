@@ -8,6 +8,8 @@
 
 #include "neverd/emulation/CPU.h"
 
+#include "llvm/ADT/STLExtras.h"
+
 namespace neverd::emulation {
 namespace {
 #define NEVERD_INTEGER_VALUE(Name, Value) constexpr uint64_t Name = Value;
@@ -15,7 +17,7 @@ namespace {
   constexpr uint8_t Name[] = {__VA_ARGS__};
 #define NEVERD_INTEGER_EXTEND(Name, Input, Output, High, ...)                  \
   constexpr uint8_t Name[] = {__VA_ARGS__};
-#define NEVERD_INTEGER_SCAN(Name, Width, Reverse, Memory, ...)                 \
+#define NEVERD_INTEGER_SCAN(Name, Width, Kind, Memory, ...)                    \
   constexpr uint8_t Name[] = {__VA_ARGS__};
 #include "X64IntegerCases.def"
 #undef NEVERD_INTEGER_SCAN
@@ -68,21 +70,28 @@ const Extend Extensions[] = {
 #include "X64IntegerCases.def"
 #undef NEVERD_INTEGER_EXTEND
 };
+enum class ScanKind { Forward, Reverse, TrailingZeros };
 struct Scan {
   const char *Name;
   unsigned Size;
-  bool Reverse, Memory;
+  ScanKind Kind;
+  bool Memory;
   llvm::ArrayRef<uint8_t> Bytes;
 };
 const Scan Scans[] = {
-#define NEVERD_INTEGER_SCAN(Name, Width, Reverse, Memory, ...)                 \
-  {#Name, Width, Reverse, Memory, Name},
+#define NEVERD_INTEGER_SCAN(Name, Width, Kind, Memory, ...)                    \
+  {#Name, Width, ScanKind::Kind, Memory, Name},
 #include "X64IntegerCases.def"
 #undef NEVERD_INTEGER_SCAN
 };
 class X64Integer : public testing::TestWithParam<Parameter> {
 protected:
   std::unique_ptr<ExecutionBackend> CPU;
+  auto scans() const {
+    return llvm::make_filter_range(Scans, [](const Scan &I) {
+      return !GetParam().User || I.Kind != ScanKind::TrailingZeros;
+    });
+  }
   void SetUp() override { resetCPU(); }
   void resetCPU() {
     auto B = createExecutionBackend(GetParam().Backend,
@@ -216,7 +225,7 @@ TEST_P(X64Integer, BitScanPreservesWidthsAndDefinedFlags) {
                                  0x8000000000000000ULL,
                                  0x1020408102040800ULL,
                                  UINT64_MAX};
-  for (const auto &I : Scans)
+  for (const auto &I : scans())
     for (uint64_t Input : Inputs)
       for (uint64_t InitialFlags : {Flags, Flags ^ ZeroFlag}) {
         SCOPED_TRACE(I.Name);
@@ -237,24 +246,34 @@ TEST_P(X64Integer, BitScanPreservesWidthsAndDefinedFlags) {
         ASSERT_EQ(Exit.Kind, ExecutionExitKind::Stopped) << Exit.Diagnostic;
         const uint64_t Mask = UINT64_MAX >> (64 - 8 * I.Size);
         const uint64_t Value = Input & Mask;
-        if (Value) {
-          unsigned Index = 0;
+        const bool Count = I.Kind == ScanKind::TrailingZeros;
+        if (Value || Count) {
+          unsigned Index = I.Size * 8;
           for (unsigned Bit = 0; Bit < 8 * I.Size; ++Bit)
             if (Value & (uint64_t(1) << Bit)) {
               Index = Bit;
-              if (!I.Reverse)
+              if (I.Kind != ScanKind::Reverse)
                 break;
             }
           const uint64_t Expected =
               I.Size == 2 ? (HighSeed & ~Mask) | Index : Index;
           EXPECT_EQ(reg(X64Register::AX), Expected);
         }
-        // A zero source defines ZF, but Intel does not define the destination.
-        // Execute the original instruction and test only portable outputs;
-        // never replace the selected processor's destination or other flags.
-        EXPECT_EQ(reg(X64Register::FLAGS) & ~BitScanUndefinedFlags,
-                  (InitialFlags & ~(BitScanUndefinedFlags | ZeroFlag)) |
-                      (Value ? 0 : ZeroFlag));
+        if (Count) {
+          // CF describes the input, ZF describes the result. Other
+          // arithmetic flags are undefined.
+          EXPECT_EQ(reg(X64Register::FLAGS) & 1, Value == 0);
+          EXPECT_EQ(reg(X64Register::FLAGS) & ZeroFlag,
+                    Value & 1 ? ZeroFlag : 0);
+          const auto Unchanged = ~(BitScanUndefinedFlags | ZeroFlag);
+          EXPECT_EQ(reg(X64Register::FLAGS) & Unchanged,
+                    InitialFlags & Unchanged);
+        } else {
+          // BSF/BSR leave the destination undefined on zero input.
+          EXPECT_EQ(reg(X64Register::FLAGS) & ~BitScanUndefinedFlags,
+                    (InitialFlags & ~(BitScanUndefinedFlags | ZeroFlag)) |
+                        (Value ? 0 : ZeroFlag));
+        }
         EXPECT_EQ(reg(X64Register::BX), Input);
         EXPECT_EQ(reg(X64Register::CX), Data);
         EXPECT_EQ(reg(X64Register::DX), HighSeed);
@@ -263,6 +282,40 @@ TEST_P(X64Integer, BitScanPreservesWidthsAndDefinedFlags) {
         EXPECT_EQ(Writes, 0u);
         EXPECT_EQ(llvm::cantFail(CPU->readInteger(Data, I.Size)), Value);
       }
+}
+TEST_P(X64Integer, TrailingZeroCountIsSupervisorOnlyAndReadsBeforeWriting) {
+  const auto Contract = GetParam().User ? ExecutionContract::CheckedUserX64
+                                        : ExecutionContract::CheckedX64;
+  const auto Features = llvm::cantFail(executionCapabilities(
+      Contract, GuestArchitecture::X64, GetParam().Backend));
+  EXPECT_EQ(llvm::is_contained(Features.InstructionFamilies,
+                               llvm::StringRef("TZCNT")),
+            !GetParam().User);
+  if (GetParam().User) {
+    seed(HighSeed);
+    unsigned Reads = 0;
+    BackendHooks H;
+    H.Read = [&](uint64_t, uint32_t) { ++Reads; };
+    const auto Exit = run(TzcntMemory64, std::move(H));
+    EXPECT_EQ(Exit.Kind, ExecutionExitKind::UnsupportedOperation);
+    EXPECT_EQ(reg(X64Register::AX), HighSeed);
+    EXPECT_EQ(reg(X64Register::FLAGS), Flags);
+    EXPECT_EQ(Reads, 0u);
+    return;
+  }
+  // The kernel bitmap search counts trailing zeros in-place.
+  const uint8_t Bytes[] = {0xf3, 0x48, 0x0f, 0xbc, 0xd2};
+  for (unsigned Bit = 0; Bit <= 64; ++Bit) {
+    const uint64_t Input = Bit == 64 ? 0 : uint64_t{1} << Bit;
+    seed(HighSeed);
+    llvm::cantFail(CPU->setReg(X64Register::DX, Input));
+    const auto Exit = run(Bytes);
+    ASSERT_EQ(Exit.Kind, ExecutionExitKind::Stopped) << Exit.Diagnostic;
+    EXPECT_EQ(reg(X64Register::DX), Bit);
+    EXPECT_EQ(reg(X64Register::FLAGS) & 1, Bit == 64);
+    EXPECT_EQ(reg(X64Register::FLAGS) & ZeroFlag, Bit == 0 ? ZeroFlag : 0);
+    EXPECT_EQ(reg(X64Register::PC), Code + sizeof(Bytes));
+  }
 }
 TEST_P(X64Integer, BitScanAliasedExtendedRegisterKeepsUntouchedBits) {
   struct Alias {
@@ -294,7 +347,7 @@ TEST_P(X64Integer, BitScanAliasedExtendedRegisterKeepsUntouchedBits) {
   }
 }
 TEST_P(X64Integer, BitScanReadStopPreservesDestinationAndFlags) {
-  for (const auto &I : Scans) {
+  for (const auto &I : scans()) {
     if (!I.Memory)
       continue;
     SCOPED_TRACE(I.Name);
@@ -319,7 +372,7 @@ TEST_P(X64Integer, BitScanReadStopPreservesDestinationAndFlags) {
 TEST_P(X64Integer, BitScanCrossPageReadChecksCompleteSpan) {
   llvm::cantFail(
       CPU->map(Data + PageSize, PageSize, Read | Write | UserAccessible));
-  for (const auto &I : Scans) {
+  for (const auto &I : scans()) {
     if (!I.Memory)
       continue;
     SCOPED_TRACE(I.Name);
@@ -336,7 +389,7 @@ TEST_P(X64Integer, BitScanCrossPageReadChecksCompleteSpan) {
     };
     const auto Exit = run(I.Bytes, std::move(H));
     ASSERT_EQ(Exit.Kind, ExecutionExitKind::Stopped) << Exit.Diagnostic;
-    const uint64_t Index = I.Reverse ? 15 : 8;
+    const uint64_t Index = I.Kind == ScanKind::Reverse ? 15 : 8;
     EXPECT_EQ(reg(X64Register::AX),
               I.Size == 2 ? (HighSeed & ~uint64_t(0xffff)) | Index : Index);
     EXPECT_EQ(Reads, 1u);
@@ -344,7 +397,7 @@ TEST_P(X64Integer, BitScanCrossPageReadChecksCompleteSpan) {
   }
 }
 TEST_P(X64Integer, BitScanMemoryFaultPreservesDestinationAndFlags) {
-  for (const auto &I : Scans) {
+  for (const auto &I : scans()) {
     if (!I.Memory)
       continue;
     for (bool Protected : {false, true}) {
@@ -374,7 +427,7 @@ TEST_P(X64Integer, BitScanMemoryFaultPreservesDestinationAndFlags) {
   }
 }
 TEST_P(X64Integer, BitScanLockPrefixRejectsWithoutDataObservations) {
-  for (const auto &I : Scans) {
+  for (const auto &I : scans()) {
     SCOPED_TRACE(I.Name);
     resetCPU();
     ASSERT_FALSE(HasFatalFailure());
@@ -418,7 +471,7 @@ TEST_P(X64Integer, BitScanDeviceSourceRejectsWithoutCallbacks) {
     EXPECT_EQ(Callbacks, 0u);
     return;
   }
-  for (const auto &I : Scans) {
+  for (const auto &I : scans()) {
     if (!I.Memory)
       continue;
     SCOPED_TRACE(I.Name);

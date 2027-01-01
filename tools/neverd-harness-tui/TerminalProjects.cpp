@@ -7,9 +7,9 @@
 /// Keep inspection and review in the workspace, with explicit workbench
 /// handoff.
 
+#include "TerminalDocument.h"
 #include "TerminalScreen.h"
 
-#include <QDir>
 #include <QFileInfo>
 #include <QUrl>
 #include <algorithm>
@@ -49,8 +49,9 @@ void WorkspaceScreen::projectCommands() {
   command(
       "files", guiText("Main", "Project files"), [this] { files(Argument); },
       "tree preview");
-  command("objects", guiText("ProjectSidebar", "Analysis objects"),
-          [this] { objectMenu(); });
+  command(
+      "objects", guiText("ProjectSidebar", "Analysis objects"),
+      [this] { objectMenu(); }, TerminalText::tr("Add multiple files…"));
   command("inspect", guiText("Main", "Function evidence"),
           [this] { inspect(); });
   command("review", guiText("Main", "Change review"), [this] { review(); });
@@ -136,6 +137,39 @@ void WorkspaceScreen::objectMenu() {
             });
     Back = [this] { objectMenu(); };
   });
+  choose(TerminalText::tr("Add multiple files…"),
+         [this] { addObjectPaths(Client.activeId()); });
+}
+
+void WorkspaceScreen::addObjectPaths(const QString &project,
+                                     const QString &initial) {
+  edit(TerminalText::tr("One absolute file path per line"), initial,
+       [this, project](const QString &text) {
+         const auto paths = localPaths(text);
+         if (paths.isEmpty())
+           return false;
+         if (project.isEmpty() || project != Client.activeId())
+           return false;
+         QStringList summary{guiText("PromptSettings", "Project") + "  ·  " +
+                                 field(Client.activeProject(), "name"),
+                             guiText("SidePanel", "Files") + "  ·  " +
+                                 QString::number(paths.size()),
+                             {}};
+         for (qsizetype i = 0; i < paths.size(); ++i)
+           summary << QString::number(i + 1) + ".  " + paths[i];
+         confirm(
+             TerminalText::tr("Add multiple files…"), summary.join('\n'),
+             [this, project, paths] {
+               if (project == Client.activeId()) {
+                 for (const auto &path : paths)
+                   Client.addObject(path);
+               }
+               chat();
+             },
+             [this, project, text] { addObjectPaths(project, text); });
+         return false;
+       });
+  Back = [this] { objectMenu(); };
 }
 
 void WorkspaceScreen::objectOperations(QVariantMap row) {
@@ -230,6 +264,30 @@ void WorkspaceScreen::showModes() {
           });
 }
 
+void WorkspaceScreen::inspectQuery(const QString &id, const QString &query,
+                                   const QString &mode, const QString &label,
+                                   const DocumentOrigin &parent) {
+  if (Client.evidenceBusy() || Client.reviewBusy())
+    return;
+  reader(label, guiText("EvidenceView", "Reading and saving evidence…"));
+  PendingInspection = id;
+  PendingParent = parent;
+  const auto previous = field(Client.evidence(), "id");
+  Client.inspectObject(id, query, mode);
+  if (Client.evidenceBusy() || PendingInspection.isEmpty())
+    return;
+  // A fast reader can finish in the same pipe read as the request reply.
+  // The cache already has its new record, but evidenceOpened is queued.
+  // Reopening the picker here would dismiss that navigation event.
+  const auto result = Client.evidence();
+  if (field(result, "objectId") == id && field(result, "id") != previous)
+    return;
+  // A rejected request may not produce a navigation event.
+  const auto saved = Feedback;
+  inspect();
+  Feedback = saved;
+}
+
 void WorkspaceScreen::inspect() {
   const auto title = guiText("Main", "Function evidence");
   picker(title);
@@ -241,8 +299,14 @@ void WorkspaceScreen::inspect() {
   for (const auto &entry : Client.activeProject().value("objects").toList()) {
     const auto row = entry.toMap();
     const auto id = field(row, "id");
-    choose((selected == id ? "• " : "  ") + field(row, "name"), [this, id,
-                                                                 title] {
+    const DocumentTarget document{id, field(row, "scriptLanguage")};
+    const auto name = (selected == id ? "• " : "  ") + field(row, "name");
+    if (document.supported()) {
+      choose(name + "  ·  " + document.Language,
+             [this, document] { documentMenu(document); });
+      continue;
+    }
+    choose(name, [this, id, title] {
       ask(guiText("EvidenceView", "Function name or address, e.g. 0x140001000"),
           {}, [this, id, title](const QString &query) {
             if (query.isEmpty())
@@ -255,19 +319,7 @@ void WorkspaceScreen::inspect() {
                 {"cfg", guiText("EvidenceView", "Control flow")}};
             for (const auto &[mode, label] : views)
               choose(label, [this, id, query, mode, label] {
-                if (Client.evidenceBusy() || Client.reviewBusy())
-                  return;
-                reader(label,
-                       guiText("EvidenceView", "Reading and saving evidence…"));
-                PendingInspection = id;
-                Client.inspectObject(id, query, mode);
-                if (!Client.evidenceBusy() && !PendingInspection.isEmpty()) {
-                  // A rejected request may not produce a navigation event.
-                  // Leave the user on the picker so they can correct it.
-                  const auto saved = Feedback;
-                  inspect();
-                  Feedback = saved;
-                }
+                inspectQuery(id, query, mode, label);
               });
             Back = [this] { inspect(); };
             return false;

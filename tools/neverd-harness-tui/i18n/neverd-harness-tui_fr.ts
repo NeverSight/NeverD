@@ -4,6 +4,22 @@
   <context>
     <name>neverd::harness::TerminalText</name>
     <message>
+      <source>Later updates stay with the previous answer.</source>
+      <translation>Les précisions suivantes restent associées à la réponse précédente.</translation>
+    </message>
+    <message>
+      <source>Send again with the original context? Your draft stays here. Switch back to the previous answer to see its follow-ups.</source>
+      <translation>Renvoyer avec le contexte initial ? Votre brouillon est conservé. Revenez à la réponse précédente pour voir la suite de cet échange.</translation>
+    </message>
+    <message>
+      <source>Cannot read the collaboration profile.</source>
+      <translation>Impossible de lire le profil de collaboration.</translation>
+    </message>
+    <message>
+      <source>Token file</source>
+      <translation>Fichier du jeton</translation>
+    </message>
+    <message>
       <source>
 
 Project  </source>
@@ -146,9 +162,9 @@ Esc      Retour</translation>
 </translation>
     </message>
     <message>
-      <source>Enter    Send or queue in chat; select in lists
+      <source>Enter    Send (during a task: %1); select in lists
 </source>
-      <translation>Enter    Envoi ou mise en attente dans le chat, sélection dans une liste
+      <translation>Enter    Envoyer (tâche en cours : %1) ; sélectionner dans les listes
 </translation>
     </message>
     <message>
@@ -164,8 +180,8 @@ Esc      Retour</translation>
       <translation>Ctrl-P Commandes</translation>
     </message>
     <message>
-      <source>Enter Send/Queue</source>
-      <translation>Enter Envoyer/File</translation>
+      <source>Send</source>
+      <translation>Envoyer</translation>
     </message>
     <message>
       <source>Enter a file path.</source>
@@ -262,10 +278,6 @@ F10      Quitter
     <message>
       <source>F5   Send or queue message</source>
       <translation>F5   Envoyer ou mettre le message en attente</translation>
-    </message>
-    <message>
-      <source>F5 Send/Queue</source>
-      <translation>F5 Envoyer/File</translation>
     </message>
     <message>
       <source>F6   Steer current run</source>
@@ -828,6 +840,22 @@ F10      Quitter
     <message>
       <source>Set start</source>
       <translation>Fixer le début</translation>
+    </message>
+    <message>
+      <source>Add multiple files…</source>
+      <translation>Ajouter plusieurs fichiers…</translation>
+    </message>
+    <message>
+      <source>One absolute file path per line</source>
+      <translation>Un chemin de fichier absolu par ligne</translation>
+    </message>
+    <message>
+      <source>Paste image</source>
+      <translation>Coller une image</translation>
+    </message>
+    <message>
+      <source>No clipboard image available. Choose a file with F3.</source>
+      <translation>Aucune image disponible dans le presse-papiers. Choisissez un fichier avec F3.</translation>
     </message>
   </context>
   <context>

@@ -16,13 +16,13 @@ CPU 執行獨立於客體 OS、映像載入器與呼叫慣例。啟用 `NEVERD_E
 |---|---|---|
 | `backend` | `auto` | `auto`、`unicorn`、`kvm` 或 `whp` |
 | `contract` | `software-cpu-v1` | 有版本的執行語意 |
-| `architecture` | `x86_64` | `x86_64` 或 `aarch64` |
+| `architecture` | `x86_64` | `x86`、`x86_64` 或 `aarch64` |
 | `privilege` | 契約設定 | `flat`、`supervisor` 或 `user`，必須符合所選契約 |
 | `virtual_address_bits` | 契約設定 | checked 設定為 48 位元；flat 設定為 64 位元直接對映命名空間 |
 | `page_size` | 4096 | 客體對映粒度；拒絕其他值 |
 | `required_features` | `[]` | [`ExecutionConfiguration.def`](../../include/neverd/emulation/ExecutionConfiguration.def) 中的必要功能名稱 |
 
-`driver-strict` 接受 x64；`software-cpu-v1` 接受 x64 與 ARM64。`checked-x64-v1`、`checked-aarch64-v1` 要求相符架構並以 supervisor 權限執行。`checked-user-x64-v1`、`checked-user-aarch64-v1` 分別在 CPL3、EL0 執行與契約相符的有限指令集合，並具備 MMU 隔離與明確的服務要求退出。支援 Unicorn 與符合主機條件的 KVM/WHP；`auto` 優先使用符合主機的硬體虛擬化；主機無法提供時，同一請求改由 Unicorn 執行，Unicorn 以相同的特權等級與位址寬度承接這些設定。`driver-strict` 在 Unicorn 上以平坦模式執行，因此不會回退。`direct-user-x64-v1` 在 Unicorn 或符合主機條件的 KVM/WHP 傳輸上於架構事件之間執行 x64 user 指令集，而非逐指令單步，面向啟動需要數十億條指令的工作負載。它不準入任何指令，也不觀察指令或記憶體存取；僅由來賓分頁表提供 CPL3 隔離。其服務邊界與 `checked-user-x64-v1` 一致：系統呼叫擴充保持停用，因此服務指令在來賓請求服務的位址上表現為未定義操作碼事件，並作為相同的擱置服務回報。該執行採用時間預算，而非指令預算或配額。 Unicorn 與符合主機條件的 KVM/WHP 實作此契約；HVF 仍不支援。Unicorn 將服務指令掛鉤轉換為相同的原始 PC 邊界，並在中斷時儲存停止位置的 CPU 狀態。執行監視仍然生效：其分頁被標記為不可執行，因此首次取指進入受監視範圍會在與受檢指令監視相同的邊界處觸發分頁錯誤。基於觀察的脫殼在明確的監視邊界之間復原入口。flat 設定不保證架構層級的 user/supervisor MMU 隔離。checked ARM64 與 x64 設定支援下文列出的有限 FP/SIMD 指令族。supervisor x64 另支援受限 MMIO 交易與預備讀取的字串傳輸；user 設定拒絕裝置對映。連接埠 I/O 仍不支援。只有 user 設定會宣告 `service_traps`。
+`driver-strict` 接受 x64；`software-cpu-v1` 接受 i386、x64 與 ARM64。`checked-x64-v1`、`checked-aarch64-v1` 要求相符架構並以 supervisor 權限執行。`checked-user-x64-v1`、`checked-user-aarch64-v1` 分別在 CPL3、EL0 執行與契約相符的有限指令集合，並具備 MMU 隔離與明確的服務要求退出。支援 Unicorn 與符合主機條件的 KVM/WHP；`auto` 優先使用符合主機的硬體虛擬化；主機無法提供時，同一請求改由 Unicorn 執行，Unicorn 以相同的特權等級與位址寬度承接這些設定。`driver-strict` 在 Unicorn 上以平坦模式執行，因此不會回退。`direct-user-x64-v1` 在 Unicorn 或符合主機條件的 KVM/WHP 傳輸上於架構事件之間執行 x64 user 指令集，而非逐指令單步，面向啟動需要數十億條指令的工作負載。它不準入任何指令，也不觀察指令或記憶體存取；僅由來賓分頁表提供 CPL3 隔離。其服務邊界與 `checked-user-x64-v1` 一致：系統呼叫擴充保持停用，因此服務指令在來賓請求服務的位址上表現為未定義操作碼事件，並作為相同的擱置服務回報。該執行採用時間預算，而非指令預算或配額。 Unicorn 與符合主機條件的 KVM/WHP 實作此契約；HVF 仍不支援。Unicorn 將服務指令掛鉤轉換為相同的原始 PC 邊界，並在中斷時儲存停止位置的 CPU 狀態。執行監視仍然生效：其分頁被標記為不可執行，因此首次取指進入受監視範圍會在與受檢指令監視相同的邊界處觸發分頁錯誤。基於觀察的脫殼在明確的監視邊界之間復原入口。flat 設定不保證架構層級的 user/supervisor MMU 隔離。checked ARM64 與 x64 設定支援下文列出的有限 FP/SIMD 指令族。supervisor x64 另支援受限 MMIO 交易與預備讀取的字串傳輸；user 設定拒絕裝置對映。連接埠 I/O 仍不支援。只有 user 設定會宣告 `service_traps`。
 
 `ExecutionSession::watchMemoryWrites` 在指令效果提交後請求 RAM 記錄失效通知。受檢 CPU 按物理位元組範圍比對；x64 直接執行也可能回報同一物理頁中的其他寫入。通知不證明位元組已變更，也不對下一條指令計費。來賓錯誤和擱置服務仍優先處理。監視跟隨目前映射和別名；不支援的 CPU 會拒絕非空集合。`instructionSize` 使用執行層解碼器檢查已停止的指令，不發布來賓錯誤。
 
@@ -98,6 +98,8 @@ KVM/WHP 透過私有 `FXSAVE64` 執行探測 `MXCSR_MASK`，並以帶正負號�
 
 `POPFQ`（`9D`）與 16 位元 `POPF`（`66 9D`）由共用 x64 ISA 層還原旗標，適用於 KVM、WHP、checked Unicorn 及 `driver-strict`。在設定固定 IOPL 為零的條件下，CPL0 可修改 IF；CPL3 保持 IF 和 IOPL。保留位元及 VM/VIF/VIP 被忽略，RF 清零。有效修改客體 TF、NT、AC、ID 或 CPL0 IOPL 仍不支援，會在發布狀態前明確失敗。完整堆疊讀取先於 FLAGS/RSP/RIP 的原子更新；運算元使用完整 RSP，有效前綴順序決定寬度。堆疊可以唯讀或與可執行記憶體互為別名。共用層完成指令，避免清除傳輸層的內部 TF。`X64PopFlagsTests.cpp` 包含獨立的原生 CPL3 指令對照，檢查每個輸入位元、錯誤、觀察器及後續原生執行。
 
+在 x64 受檢核心模式（含原生 `driver-strict`）下，無前綴的 `CLI`（`FA`）會清除客體的 IF 位元，`STI`（`FB`）則將其設為 1。緊接著執行的 `PUSHFQ` 會讀到新值。此模型不傳遞非同步中斷，因此看不到 `STI` 後一條指令的中斷延遲。受檢使用者模式或帶前綴的形式會因不支援該操作而停止。 [Intel SDM 2A, `CLI`](https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2a-manual.pdf#page=245) · [Intel SDM 2B, `STI`](https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2b-manual.pdf#page=647)
+
 checked x64 接納 `CLC/STC/CMC` 和 `LAHF/SAHF`。進位指令由傳輸層執行；AH 轉換由 KVM、WHP 和 checked Unicorn 共用一處 ISA 實作，包括原生 `driver-strict`。LAHF 將五個狀態旗標及固定位元寫入 AH；SAHF 只修改 CF/PF/AF/ZF/SF。OF/IF/DF 及未選取的暫存器保持不變。被忽略的前綴，包括所有 REX 值，仍使用隱含 AH。`X64StatusFlagsTests.cpp` 檢查主機原始指令、完整狀態、取消及繼續執行。固定版本的 Unicorn 譯碼器也為可攜式設定保留 REX 下的隱含 AH，並在狀態改變前拒絕這五條指令的 LOCK 形式。
 
 checked x64 透過 KVM、WHP 和 Unicorn 執行 `SHLD/SHRD`，支援 16/32/64 位元目標及 imm8 或 CL 計數。計數採用架構遮罩；16 位元形式遮罩後大於 16 的未定義計數在產生效果前拒絕。RAM 目標依精確寬度檢查讀寫權限，並沿用現有交易：結果觀察器在發布前執行，取消會回復 CPU 與記憶體。LOCK 和裝置運算元仍不支援。
@@ -147,6 +149,10 @@ KVM、WHP 與 checked Unicorn 支援 16/64 位元 `ENTER`，配置量按無號 1
 `X64AlignmentTests.cpp` 驗證已准入 aligned SSE 指令的未對齊運算元在資料觀察器、權限檢查或裝置回呼之前回報可恢復或終止性的 `#GP(0)`。故障保留完整公開 x64 暫存器內容、PC 與 RAM；位址寬度回繞先於 FS/GS 基底相加，修復位址後重試原指令。直接 KVM/WHP 機器測試獨立驗證硬體邊界。Windows ring3 已派送明確分類的 `operand_alignment` 故障；其他原因的 `#GP` 仍不支援。
 
 thread pointer 包含 x64 FS/GS 基底及 ARM64 `TPIDR_EL0` 的精確 `MRS`/`MSR` 編碼。原生傳輸與 CPU snapshot 會獨立於記憶體保存狀態，但不會建立 OS 執行緒或配置 TLS 區塊。supervisor x64 支援對齊的 1/2/4 位元組純量 MMIO 交易，以及每個重新啟動邊界一個 MOVS 元素。裝置讀取必須先提供無副作用預覽，再至多提交一次。user 設定拒絕裝置對映；RMW、寬 MMIO、連接埠 I/O 也仍不支援。
+
+arm64 受檢 EL1 在客體 CPU 內執行 `MRS Xt, DAIF`、`MSR DAIF, Xt`、`MSR DAIFSet, #imm4` 和 `MSR DAIFClr, #imm4`。第 9 至 6 位元預設均遮罩（`0x3c0`），切換上下文時保留，獨立於主機的單步控制。EL0 拒絕這些指令。此模型支援 Linux 中斷遮罩操作，不傳遞非同步中斷，也不模擬 GIC。 [Linux arm64 irqflags.h](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/include/asm/irqflags.h)
+
+受檢 CPU 會執行 [Linux arm64 原子操作](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/include/asm/atomic_ll_sc.h)中採用無號偏移的 `PRFM` 原始指令，包括 `PSTL1STRM`。支援 PLD、PLI、PST 對 L1 至 L3 的 KEEP 和 STRM 提示。預取本身不產生客體資料讀寫，後續讀寫仍須個別檢查權限。
 
 KVM/WHP 會取消進行中的原生入口，並在釋放執行資源前確認取消。KVM 使用專用執行緒與暫時解除封鎖的 realtime signal；入口期間選定的 signal 不得被忽略。呼叫端的 signal mask/handler 不會變更。若客體進度不明，取消會成為終止性後端錯誤；不保證硬性 wall-clock 期限。
 

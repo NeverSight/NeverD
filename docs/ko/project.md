@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 59967443a6d05b6c43e1c08a5660894e007a272c29aa6e135ee366f11188f5e7 -->
+<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
 
 <div align="center">
 
@@ -46,7 +46,7 @@ NeverD는 **1:1 명령어 수준 리프트**를 중심으로 한 네이티브 �
 - **하나의 파이프라인, 다양한 출력** — `lift` → LLVM IR · `decompile` → C / Solidity / Rust · `patch` → 재작성된 PE / ELF / Mach-O(섹션 트램폴린 또는 제자리 덮어쓰기).
 - **AI와 통합 개발자를 위한 설계** — CLI, 통합 개발자, 에이전트는 순수 C API를 통해 하나의 엔진 **`libneverd`**를 공유합니다. 오류는 결정적이며, 구조화된 C, LLVM IR, JSON 출력을 제공합니다. 어느 쪽도 Capstone, LLVM, 내부 C++에 직접 링크하지 않습니다.
 - **분석 도구 모음** — 디버그 정보, 시그니처, 플러그인, 선택형 난독화 패스.
-- **게스트 실행** — 제한된 프로세스, Android 네이티브 라이브러리, x64 Windows 드라이버는 Unicorn(x64/ARM64 소프트웨어 실행) 위에서 실행되며, 지원되는 호스트에서는 KVM(Linux), WHP(Windows), HVF(macOS)도 사용할 수 있습니다. [CPU 실행과 게스트 환경](emulation.md)을 참고하세요.
+- **게스트 실행** — 제한된 프로세스, Android 네이티브 라이브러리, [Linux 및 Android 커널 함수와 모듈](../linux-kernel.md), x64 Windows 드라이버는 Unicorn(x64/ARM64 소프트웨어 실행) 위에서 실행되며, 지원되는 호스트에서는 KVM(Linux), WHP(Windows), HVF(macOS)도 사용할 수 있습니다. [CPU 실행과 게스트 환경](emulation.md)을 참고하세요.
 
 <!-- i18n-section: supported-targets -->
 
@@ -58,7 +58,7 @@ NeverD는 **1:1 명령어 수준 리프트**를 중심으로 한 네이티브 �
 | **ELF**(Linux / Android) | ✓ | ✓ | ✓ | ✓ |
 | **Mach-O**(macOS / iOS) | ✓ | ✓ | ✓ | ✓ |
 
-표의 모든 칸이 구현되어 있지만 통합 깊이는 다릅니다. 자세한 내용은 [아키텍처 커버리지 매트릭스](architecture.md#support-and-test-depth)를 참고하세요. 최신 macOS는 과거의 i386 실행 파일을 링크할 수 없기 때문에, Mach-O i386은 thin(단일 아키텍처) 재배치 가능 오브젝트를 사용합니다. 정적 라이브러리(`.a` 또는 `.lib`)는 `--archive-member`로 고른 오브젝트 멤버를 하나씩 불러옵니다.
+표의 모든 칸이 구현되어 있지만 통합 깊이는 다릅니다. 자세한 내용은 [아키텍처 커버리지 매트릭스](architecture.md#support-and-test-depth)를 참고하세요. 최신 macOS는 과거의 i386 실행 파일을 링크할 수 없기 때문에, Mach-O i386은 thin(단일 아키텍처) 재배치 가능 오브젝트를 사용합니다. 정적 라이브러리(`.a` 또는 `.lib`)는 `--archive-member`로 고른 오브젝트 멤버를 하나씩 불러옵니다. 암호화되지 않은 PlayStation Vita 프로그램과 라이브러리(SELF 또는 ELF)는 ARM32 코드로 불러오며, 가져오는 시스템 함수에는 공개된 이름이 붙습니다.
 
 그 밖의 타깃에는 각각 전용 가이드가 있습니다.
 
@@ -66,10 +66,12 @@ NeverD는 **1:1 명령어 수준 리프트**를 중심으로 한 네이티브 �
 |------|------|--------|
 | **MIPS** ELF | 디스어셈블, CFG 복원, C 및 LLVM 출력을 지원합니다. 허용 기준을 통과한 함수는 재배치 가능 ELF로 다시 컴파일되며, `neverd patch --relink` 명령으로 고정 주소 실행 파일, PIE, 공유 라이브러리를 다시 빌드할 수 있습니다. PlayStation 2 R5900 파일(EABI, n32 및 o32)은 정수 코어, Emotion Engine의 곱셈, 128비트 로드와 스토어를 디컴파일합니다. | [MIPS](mips.md) |
 | **RISC-V** ELF, UEFI PE, ESP 앱 이미지 | 실험적. ELF는 리틀 엔디언 RV32(ILP32, ILP32D)와 RV64(LP64, LP64D)를 지원하며, M, A, C 확장과 Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm, Zicsr 기능 중 일부를 다룹니다. 링크된 RV32 및 RV64 EFI 이미지는 정수 ABI와 M, A, C, Zicsr 확장을 사용합니다. ESP32-C2, ESP32-C3, ESP32-C6, ESP32-H2 앱 이미지는 정수 ABI의 RV32IMC 또는 RV32IMAC로 로드됩니다. | [RISC-V와 PowerPC](riscv-powerpc.md) |
-| **PowerPC** ELF, Wii U 모듈 | 실험적. PPC32 System V와 PPC64 ELFv1 / ELFv2를 빅 엔디언과 리틀 엔디언 모두 지원합니다. 스칼라 정수 하위 집합, POWER10 접두 명령어, VMX 일부를 다룹니다. Wii U 프로그램과 라이브러리(RPX, RPL)는 PPC32로 로드합니다. | [RISC-V와 PowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF, Wii U 모듈 | 실험적. PPC32 System V와 PPC64 ELFv1 / ELFv2를 빅 엔디언과 리틀 엔디언 모두 지원합니다. 스칼라 정수 하위 집합, PPC32 스칼라 부동소수점, POWER10 접두 명령어, VMX 일부를 다룹니다. Wii U 프로그램과 라이브러리(RPX, RPL)는 PPC32로 로드합니다. | [RISC-V와 PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | 실험적. SPARC32(V8, V8+)와 SPARC64(V9), 빅 엔디언: 지연 슬롯, 레지스터 윈도우, PLT 임포트, GCC 위치 독립 코드를 다루는 정수 하위 집합입니다. | [SPARC](../sparc.md) |
 | **Xtensa** ELF, ESP 앱 이미지 | 실험적. 윈도우 ABI와 CALL0 ABI의 리틀 엔디언 ESP32·ESP8266 코드와 ESP32, ESP32-S2, ESP32-S3 앱 이미지: 레지스터 윈도우, 리터럴 풀, 제로 오버헤드 루프, 단정밀도 부동소수점, 원자적 연산, 프로세서 고유 레지스터를 다룹니다. | [Xtensa](../xtensa.md) |
 | **AVR** ELF | 실험적. avr-gcc와 Clang이 링크한 avr2~avr6 코어용 8비트 AVR 마이크로컨트롤러 실행 파일: 레지스터 쌍의 16비트 연산, 스택 프레임, 플래그, 스킵 명령, 프로그램 메모리. | [AVR](../avr.md) |
+| **Motorola 68000** ELF 및 플랫 바이너리 | 빅 엔디언 오브젝트 파일, 정적 실행 파일, 선형으로 매핑한 Mega Drive 카트리지의 정수 명령어 리프팅과 C 출력을 실험적으로 지원합니다. 플랫 바이너리에서는 68010이나 68020도 선택할 수 있습니다. | [68000 분석](../architecture-details.md#motorola-68000) |
+| **Cell SPU** ELF | 로컬 저장소의 정적 링크 빅 엔디언 ELF32 이미지를 실험적으로 지원합니다. 정수 및 부동소수점 연산을 C로 출력합니다. 장치에 접근하려면 외부 보조 함수가 필요합니다. | [Cell SPU](architecture-details.md#cell-spu) |
 | **EVM** | Fusaka까지 할당된 150개 옵코드 전체 → LLVM `i256`, C23 `_BitInt(256)`, Solidity. | [EVM](evm.md) |
 | **Solana SBF** | v0–v4 ELF 프로그램 → LLVM, 이식 가능한 C11, 안전한 Rust. | [Solana SBF](sbf.md) |
 | **Android / iOS** | 실험적인 `neverd mobile`: APK·DEX·smali → Java, IPA·`.app`·Mach-O → C·Objective-C·Swift, JSON 보고서. | [개요](mobile.md), [Android](android.md), [iOS](ios.md) |
@@ -214,6 +216,8 @@ cmake --build build --target check-neverd
 
 ## CLI
 
+`neverd --version`은 NeverD 버전과 빌드에 사용한 LLVM 버전을 표시합니다.
+
 [오브젝트 검사기](object-inspector.md)의 `neverd objdump`로 디스크 필드를 확인하고 `neverd objedit`로 변경을 미리 본 뒤 복사본을 내보낼 수 있습니다.
 
 ```text
@@ -233,6 +237,7 @@ neverd <command> [options] <binary>
 | `decompile` | `.c` / `.sol` / `.rs` | `--language` 옵션으로 C, EVM Solidity, SBF Rust 중에서 선택 |
 | `decompile --check-all` | 개수 | 로드된 모든 함수를 기본 C로 처리하며, 각 본문은 검사 후 버림 |
 | `decompile --llvm` | `.c` | LLVM IR과 옵티마이저 경유 |
+| `decompile --stack-layout` | `.c` | C 출력에서 간결한 지역 변수 대신 전체 스택 레이아웃을 표시합니다. `--llvm`과 함께 사용할 수 있습니다 |
 | `decompile --devirtualize` | `.c` + 선택적 JSON | 실험적 x64 인터프리터 복원. `--func` 필요. [규약과 예제](interpreter-recovery.md) 참고 |
 | `fast-decompile` | `.c` | 읽기용 빠른 의사 코드. 다시 컴파일할 수 없음 |
 | `wasm` | `.c` / JSON | [WebAssembly 바이너리 모듈](../wasm.md) |
@@ -308,6 +313,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `sigs` | 시그니처 패턴(`--auto`) |
 | `rename` / `annotate` / `bookmarks` | 세션 주석 |
 | `export` | 결과 내보내기 |
+| `arch` | [Python 프로세서 플러그인으로 디스어셈블리, 제어 흐름 그래프 또는 의사 코드 보기(Tiny8 및 Zenella 예제)](architecture-plugins.md) |
 | `plugins` | 플러그인 목록 보기 또는 실행 |
 
 대부분의 분석 명령은 `--json`을 지원합니다. `sigs --auto`는 형식, 아키텍처, 비트 수에 맞는 번들 시그니처 세트를 선택합니다([시그니처 선택](signature-selection.md) 참고). `sigs --fetch`는 프로그램 또는 `.app` 옆의 `signature/`에 저장합니다. 인증서로 서명된 macOS 패키지만 사용자의 Application Support를 사용합니다. 파싱한 대형 라이브러리는 사용자 캐시 디렉터리에 저장됩니다. `NEVERD_SIGNATURE_CACHE`로 다른 디렉터리를 지정하거나 `off`로 캐시를 끌 수 있습니다.

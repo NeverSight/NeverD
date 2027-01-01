@@ -21,6 +21,7 @@
 #include <gtest/gtest.h>
 #include <map>
 #include <math.h>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -548,6 +549,53 @@ TEST(LibCArity, PosixRoutinesTakeTheirPrototypesArguments) {
   }
 }
 
+TEST(LibCArity, UnistdExtensionsKeepTheirDeclaredIntegerArguments) {
+  // An empty parameter list still fixes the argument count. A value
+  // saved in another argument register across the call is not an input.
+  const std::pair<const char *, std::string_view> Shapes[] = {
+      {"getdtablesize", ""},
+      {"group_member", "i"},
+      {"setresuid", "iii"},
+      {"setresgid", "iii"}};
+  for (const auto &[Name, Shape] : Shapes) {
+    SCOPED_TRACE(Name);
+    EXPECT_STREQ(headerFor(Name), "unistd.h");
+    EXPECT_EQ(libcReturnsValue(Name, LibCVariant::GNU), true);
+    EXPECT_EQ(libcParameterShapes(Name, LibCVariant::GNU), Shape);
+    for (unsigned Width : {4, 8}) {
+      const auto Arity = libcArityForSymbol(Name, LibCVariant::GNU, Width);
+      ASSERT_TRUE(Arity.has_value());
+      EXPECT_EQ(Arity->IntArgs, Shape.size());
+      EXPECT_EQ(Arity->FpArgs, 0u);
+    }
+  }
+}
+
+TEST(LibCArity, TerminalNamesAndEffectiveAccessUseTheirDeclaredCarriers) {
+  constexpr auto GNU = LibCVariant::GNU;
+  const std::pair<const char *, std::string_view> Shapes[] = {
+      {"tcgetpgrp", "i"},   {"tcsetpgrp", "ii"}, {"ttyname", "i"},
+      {"ttyname_r", "isl"}, {"eaccess", "si"},   {"euidaccess", "si"}};
+  for (const auto &[Name, Shape] : Shapes) {
+    SCOPED_TRACE(Name);
+    EXPECT_STREQ(headerFor(Name), "unistd.h");
+    EXPECT_EQ(libcParameterShapes(Name, GNU), Shape);
+    for (unsigned Width : {4, 8}) {
+      const auto Arity = libcArityForSymbol(Name, GNU, Width);
+      ASSERT_TRUE(Arity);
+      EXPECT_EQ(Arity->IntArgs, Shape.size());
+      EXPECT_EQ(Arity->FpArgs, 0u);
+    }
+    for (unsigned I = 0; I < Shape.size(); ++I)
+      EXPECT_EQ(isObjectPointerParameter(Name, I, GNU), Shape[I] == 's');
+    EXPECT_EQ(libcResult(Name, GNU), std::string_view(Name) == "ttyname"
+                                         ? LibCResult::Pointer
+                                         : LibCResult::Value);
+  }
+  EXPECT_EQ(libcResultPointee("ttyname", GNU), LibCPointee::Characters);
+  EXPECT_EQ(libcResultPointee("ttyname_r", GNU), LibCPointee::NoPointer);
+}
+
 TEST(LibCArity, NoArityWhereACountCannotSayIt) {
   // A variadic routine, an integer before a floating argument, an aggregate
   // result (a hidden pointer argument on i386) or an argument two 32-bit slots
@@ -692,6 +740,370 @@ TEST(LibCArity, FloatAndDoubleMathAreOneShape) {
     Expected.FpIsFloat = true;
     expectSameArity(Partner->second, Expected);
   }
+}
+
+TEST(LibCArity, GNUThreadStorageUsesTheStartupTable) {
+  for (Arch A : {Arch::MIPS32EL, Arch::MIPS64N32, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    for (const char *Name : {"__errno_location", "__ctype_b_loc",
+                             "__ctype_tolower_loc", "__ctype_toupper_loc"}) {
+      SCOPED_TRACE(Name);
+      const auto Function = gnuImportPrototype(Name, LibCVariant::GNU, A);
+      ASSERT_TRUE(Function);
+      EXPECT_TRUE(Function->Params.empty());
+      EXPECT_FALSE(Function->ReturnedParameter);
+      ASSERT_TRUE(Function->ReturnType);
+      EXPECT_EQ(Function->ReturnType->Kind, NdTypeKind::Ptr);
+      EXPECT_EQ(Function->ReturnType->Size, isMIPSN64(A) ? 8 : 4);
+      EXPECT_FALSE(gnuImportPrototype(Name, LibCVariant::Musl, A));
+      EXPECT_FALSE(gnuImportPrototype(Name, LibCVariant::Bionic, A));
+    }
+    EXPECT_FALSE(gnuImportPrototype("__errno", LibCVariant::GNU, A));
+    EXPECT_FALSE(gnuImportPrototype("__ctype_b", LibCVariant::GNU, A));
+  }
+}
+
+TEST(LibCArity, ByteSearchCanReturnAnInteriorPointer) {
+  for (uint16_t Width : {4, 8}) {
+    SCOPED_TRACE(Width);
+    for (const std::string_view Name :
+         {"strchr", "strrchr", "strchrnul", "strstr", "strcasestr", "strpbrk",
+          "memchr", "memrchr", "rawmemchr", "memmem"}) {
+      SCOPED_TRACE(Name);
+      const auto Find = gnuScalarPrototype(Name, LibCVariant::GNU, Width);
+      ASSERT_TRUE(Find);
+      EXPECT_FALSE(Find->ReturnedParameter);
+      ASSERT_TRUE(Find->ReturnType);
+      EXPECT_EQ(Find->ReturnType->Kind, NdTypeKind::Ptr);
+      EXPECT_EQ(Find->ReturnType->Size, Width);
+      const bool Strings =
+          Name == "strstr" || Name == "strcasestr" || Name == "strpbrk";
+      const bool Bounded = Name == "memchr" || Name == "memrchr";
+      const bool Pair = Name == "memmem";
+      ASSERT_EQ(Find->Params.size(), Pair ? 4u : Bounded ? 3u : 2u);
+      for (unsigned I = 0; I != Find->Params.size(); ++I) {
+        const bool Pointer = !I || Strings || (Pair && I == 2);
+        const bool Character = I == 1 && !Strings && !Pair;
+        const auto &T = Find->Params[I].second;
+        ASSERT_TRUE(T);
+        EXPECT_EQ(T->Kind, Pointer ? NdTypeKind::Ptr : NdTypeKind::Int);
+        EXPECT_EQ(T->Size, Character ? 4 : Width);
+        if (!Pointer)
+          EXPECT_EQ(T->IsSigned, Character);
+      }
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Musl, Width));
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Bionic, Width));
+    }
+    EXPECT_FALSE(gnuScalarPrototype("strchr_l", LibCVariant::GNU, Width));
+    EXPECT_FALSE(gnuScalarPrototype("memccpy", LibCVariant::GNU, Width));
+  }
+}
+
+TEST(LibCArity, MultibyteConversionsUseTheTargetSizeAndCharacterTypes) {
+  for (Arch A : {Arch::MIPS32EL, Arch::MIPS64N32, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const unsigned Width = isMIPSN64(A) ? 8 : 4;
+    for (const char *Name :
+         {"mbrtowc", "mbrlen", "wcrtomb", "mbsrtowcs", "wcsrtombs", "mbstowcs",
+          "wcstombs", "btowc", "mbtowc", "wctomb", "mbsinit", "wctob"}) {
+      SCOPED_TRACE(Name);
+      const auto F = gnuImportPrototype(Name, LibCVariant::GNU, A);
+      ASSERT_TRUE(F);
+      EXPECT_FALSE(gnuImportPrototype(Name, LibCVariant::Musl, A));
+      EXPECT_FALSE(gnuImportPrototype(Name, LibCVariant::Bionic, A));
+      const auto Arity = libcArityForSymbol(Name, LibCVariant::GNU, Width);
+      ASSERT_TRUE(Arity);
+      EXPECT_EQ(F->Params.size(), Arity->IntArgs);
+      EXPECT_FALSE(F->IsVariadic);
+      const std::string_view N = Name;
+      const bool Integer =
+          N == "mbtowc" || N == "wctomb" || N == "mbsinit" || N == "wctob";
+      EXPECT_EQ(F->ReturnType->Kind, NdTypeKind::Int);
+      EXPECT_EQ(F->ReturnType->Size, Integer || N == "btowc" ? 4 : Width);
+      EXPECT_EQ(F->ReturnType->IsSigned, Integer);
+      for (unsigned I = 0; I < F->Params.size(); ++I) {
+        const auto &T = F->Params[I].second;
+        if (N == "btowc" || N == "wctob" ||
+            (I == 1 && (N == "wctomb" || N == "wcrtomb"))) {
+          EXPECT_EQ(T->Kind, NdTypeKind::Int);
+          EXPECT_EQ(T->Size, 4);
+          EXPECT_EQ(T->IsSigned, N != "wctob");
+        } else if (N != "wcrtomb" && I == (N == "mbrlen" ? 1u : 2u)) {
+          EXPECT_EQ(T->Kind, NdTypeKind::Int);
+          EXPECT_EQ(T->Size, Width);
+          EXPECT_FALSE(T->IsSigned);
+        } else {
+          EXPECT_EQ(T->Kind, NdTypeKind::Ptr);
+          EXPECT_EQ(T->Size, Width);
+          if (I == 1 && (N == "mbsrtowcs" || N == "wcsrtombs")) {
+            ASSERT_TRUE(T->Pointee);
+            EXPECT_EQ(T->Pointee->Kind, NdTypeKind::Ptr);
+            EXPECT_EQ(T->Pointee->Size, Width);
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST(LibCArity, GNUSignalOperationsTakeObjectPointersAndSignedInts) {
+  for (uint16_t Width : {4, 8}) {
+    SCOPED_TRACE(Width);
+    for (const char *Name :
+         {"sigemptyset", "sigfillset", "sigpending", "sigsuspend", "sigaddset",
+          "sigdelset", "sigismember", "sigprocmask", "pthread_sigmask",
+          "sigaction", "sigaltstack", "sigwait", "sigwaitinfo", "sigtimedwait",
+          "kill", "killpg", "raise", "siginterrupt"}) {
+      SCOPED_TRACE(Name);
+      const auto F = gnuScalarPrototype(Name, LibCVariant::GNU, Width);
+      ASSERT_TRUE(F);
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Musl, Width));
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Bionic, Width));
+      const auto Arity = libcArityForSymbol(Name, LibCVariant::GNU, Width);
+      ASSERT_TRUE(Arity);
+      EXPECT_EQ(F->Params.size(), Arity->IntArgs);
+      EXPECT_FALSE(F->IsVariadic);
+      EXPECT_EQ(F->ReturnType->Kind, NdTypeKind::Int);
+      EXPECT_EQ(F->ReturnType->Size, 4);
+      EXPECT_TRUE(F->ReturnType->IsSigned);
+      const auto Shape = libcParameterShapes(Name, LibCVariant::GNU);
+      ASSERT_EQ(Shape.size(), F->Params.size());
+      for (unsigned I = 0; I < Shape.size(); ++I) {
+        const auto &T = F->Params[I].second;
+        if (Shape[I] == 'p') {
+          EXPECT_EQ(T->Kind, NdTypeKind::Ptr);
+          EXPECT_EQ(T->Size, Width);
+        } else {
+          EXPECT_EQ(Shape[I], 'i');
+          EXPECT_EQ(T->Kind, NdTypeKind::Int);
+          EXPECT_EQ(T->Size, 4);
+          EXPECT_TRUE(T->IsSigned);
+        }
+      }
+    }
+    // A function pointer or a union by value needs its own contract.
+    EXPECT_FALSE(gnuScalarPrototype("signal", LibCVariant::GNU, Width));
+    EXPECT_FALSE(gnuScalarPrototype("sigqueue", LibCVariant::GNU, Width));
+  }
+}
+
+TEST(LibCArity, StreamCountsAndOffsetsUseDifferentSignedness) {
+  for (uint16_t Bytes : {4, 8}) {
+    SCOPED_TRACE(Bytes);
+    for (const char *Name :
+         {"fread", "fwrite", "fseek", "ftell", "feof", "ferror", "fflush",
+          "fclose", "fgetc", "getc", "fputc", "putc", "puts", "fputs",
+          "clearerr", "rewind", "close", "dup", "dup2"}) {
+      SCOPED_TRACE(Name);
+      const auto F = gnuScalarPrototype(Name, LibCVariant::GNU, Bytes);
+      ASSERT_TRUE(F);
+      const auto Arity = libcArityForSymbol(Name, LibCVariant::GNU, Bytes);
+      ASSERT_TRUE(Arity);
+      EXPECT_EQ(F->Params.size(), Arity->IntArgs);
+      EXPECT_FALSE(F->IsVariadic);
+      EXPECT_FALSE(F->ReturnedParameter);
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Musl, Bytes));
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Bionic, Bytes));
+      if (F->Name == "clearerr" || F->Name == "rewind") {
+        EXPECT_EQ(F->ReturnType->Kind, NdTypeKind::Void);
+        ASSERT_EQ(F->Params.size(), 1u);
+        EXPECT_EQ(F->Params.front().second->Kind, NdTypeKind::Ptr);
+        continue;
+      }
+      const bool Transfer = F->Name == "fread" || F->Name == "fwrite";
+      EXPECT_EQ(F->ReturnType->Kind, NdTypeKind::Int);
+      EXPECT_EQ(F->ReturnType->IsSigned, !Transfer);
+      EXPECT_EQ(F->ReturnType->Size,
+                Transfer || F->Name == "ftell" ? Bytes : 4);
+      if (Transfer) {
+        ASSERT_EQ(F->Params.size(), 4u);
+        EXPECT_EQ(F->Params.front().second->Kind, NdTypeKind::Ptr);
+        EXPECT_EQ(F->Params.back().second->Kind, NdTypeKind::Ptr);
+        for (unsigned I : {1, 2}) {
+          const auto &Type = F->Params[I].second;
+          EXPECT_EQ(Type->Kind, NdTypeKind::Int);
+          EXPECT_EQ(Type->Size, Bytes);
+          EXPECT_FALSE(Type->IsSigned);
+        }
+      } else if (F->Name == "fseek") {
+        ASSERT_EQ(F->Params.size(), 3u);
+        EXPECT_EQ(F->Params[1].second->Size, Bytes);
+        EXPECT_TRUE(F->Params[1].second->IsSigned);
+      }
+    }
+  }
+}
+
+TEST(LibCArity, GNUScalarWidthsFollowTheTargetDataModel) {
+  for (uint16_t Bytes : {4, 8}) {
+    SCOPED_TRACE(Bytes);
+    const auto Prototype = [&](std::string_view Name) {
+      return gnuScalarPrototype(Name, LibCVariant::GNU, Bytes);
+    };
+    const auto Length = Prototype("strlen");
+    ASSERT_TRUE(Length);
+    EXPECT_TRUE(Length->PrototypeFromCLibrary);
+    EXPECT_EQ(Length->ReturnType->Kind, NdTypeKind::Int);
+    EXPECT_FALSE(Length->ReturnType->IsSigned);
+    EXPECT_EQ(Length->ReturnType->Size, Bytes);
+    ASSERT_EQ(Length->Params.size(), 1u);
+    EXPECT_EQ(Length->Params[0].second->Kind, NdTypeKind::Ptr);
+    EXPECT_EQ(Length->Params[0].second->Size, Bytes);
+    for (const char *Name :
+         {"strcmp",    "strcasecmp", "fileno",      "free",
+          "getpid",    "lseek",      "lseek64",     "strlen",
+          "strnlen",   "strncmp",    "strncasecmp", "memcmp",
+          "strtol",    "strtoul",    "strtoll",     "strtoull",
+          "strtoimax", "strtoumax",  "mblen",       "__ctype_get_mb_cur_max",
+          "sysconf",   "getppid",    "getpgrp",     "isatty",
+          "read",      "write"}) {
+      SCOPED_TRACE(Name);
+      const auto Function = Prototype(Name);
+      ASSERT_TRUE(Function);
+      const auto Arity = libcArityForSymbol(Name, LibCVariant::GNU, Bytes);
+      if (Bytes == 4 && Function->Name == "lseek64") {
+        // Its three arguments cannot be counted as three ABI words.
+        EXPECT_FALSE(Arity);
+        EXPECT_EQ(Function->Params.size(), 3u);
+      } else {
+        ASSERT_TRUE(Arity);
+        EXPECT_EQ(Function->Params.size(), Arity->IntArgs);
+      }
+      EXPECT_FALSE(Function->IsVariadic);
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Musl, Bytes));
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Bionic, Bytes));
+      if (Function->Name == "free") {
+        EXPECT_EQ(Function->ReturnType->Kind, NdTypeKind::Void);
+        ASSERT_EQ(Function->Params.size(), 1u);
+        EXPECT_EQ(Function->Params[0].second->Kind, NdTypeKind::Ptr);
+        EXPECT_EQ(Function->Params[0].second->Size, Bytes);
+      }
+      if (Function->Name == "lseek" || Function->Name == "lseek64") {
+        EXPECT_TRUE(Function->ReturnType->IsSigned);
+        EXPECT_EQ(Function->ReturnType->Size,
+                  Function->Name == "lseek64" ? 8 : Bytes);
+        EXPECT_EQ(Function->Params[1].second->Size, Function->ReturnType->Size);
+      }
+      if (Function->Name.starts_with("strto")) {
+        const bool Wide =
+            Function->Name != "strtol" && Function->Name != "strtoul";
+        EXPECT_EQ(Function->ReturnType->Size, Wide ? 8 : Bytes);
+        EXPECT_EQ(Function->ReturnType->IsSigned,
+                  !Function->Name.starts_with("strtou"));
+        ASSERT_EQ(Function->Params.size(), 3u);
+        EXPECT_EQ(Function->Params[0].second->Kind, NdTypeKind::Ptr);
+        EXPECT_EQ(Function->Params[1].second->Kind, NdTypeKind::Ptr);
+        EXPECT_EQ(Function->Params[2].second->Size, 4);
+        EXPECT_TRUE(Function->Params[2].second->IsSigned);
+      }
+      if (Function->Name == "read" || Function->Name == "write" ||
+          Function->Name == "sysconf") {
+        EXPECT_EQ(Function->ReturnType->Size, Bytes);
+        EXPECT_TRUE(Function->ReturnType->IsSigned);
+      }
+      if (Function->Name == "strnlen" ||
+          Function->Name == "__ctype_get_mb_cur_max") {
+        EXPECT_EQ(Function->ReturnType->Size, Bytes);
+        EXPECT_FALSE(Function->ReturnType->IsSigned);
+      }
+      if (Function->Name == "strnlen" || Function->Name == "mblen" ||
+          Function->Name == "memcmp" || Function->Name == "strncmp" ||
+          Function->Name == "strncasecmp" || Function->Name == "read" ||
+          Function->Name == "write") {
+        ASSERT_FALSE(Function->Params.empty());
+        EXPECT_EQ(Function->Params.back().second->Size, Bytes);
+        EXPECT_FALSE(Function->Params.back().second->IsSigned);
+      }
+    }
+    EXPECT_FALSE(Prototype("freeaddrinfo"));
+    for (const std::string_view Name : {"malloc", "calloc", "realloc"}) {
+      SCOPED_TRACE(Name);
+      const auto Allocate = Prototype(Name);
+      ASSERT_TRUE(Allocate);
+      EXPECT_FALSE(Allocate->ReturnedParameter);
+      EXPECT_EQ(Allocate->ReturnType->Kind, NdTypeKind::Ptr);
+      EXPECT_EQ(Allocate->ReturnType->Size, Bytes);
+      ASSERT_EQ(Allocate->Params.size(), Name == "malloc" ? 1u : 2u);
+      for (unsigned I = 0; I < Allocate->Params.size(); ++I) {
+        const auto &Type = Allocate->Params[I].second;
+        const bool Old = Name == "realloc" && !I;
+        EXPECT_EQ(Type->Kind, Old ? NdTypeKind::Ptr : NdTypeKind::Int);
+        EXPECT_EQ(Type->Size, Bytes);
+        if (!Old)
+          EXPECT_FALSE(Type->IsSigned);
+      }
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Musl, Bytes));
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Bionic, Bytes));
+    }
+    for (const char *Name : {"strcpy", "strncpy", "strcat", "strncat", "memcpy",
+                             "memmove", "memset"}) {
+      SCOPED_TRACE(Name);
+      const auto Copy = Prototype(Name);
+      ASSERT_TRUE(Copy);
+      EXPECT_EQ(Copy->ReturnedParameter, 0u);
+      EXPECT_EQ(Copy->ReturnType->Kind, NdTypeKind::Ptr);
+      EXPECT_EQ(Copy->ReturnType->Size, Bytes);
+      const bool Two = Copy->Name == "strcpy" || Copy->Name == "strcat";
+      ASSERT_EQ(Copy->Params.size(), Two ? 2u : 3u);
+      EXPECT_EQ(Copy->Params[0].second->Kind, NdTypeKind::Ptr);
+      EXPECT_EQ(Copy->Params[0].second->Size, Bytes);
+      const auto &Source = Copy->Params[1].second;
+      const bool Fill = Copy->Name == "memset";
+      EXPECT_EQ(Source->Kind, Fill ? NdTypeKind::Int : NdTypeKind::Ptr);
+      EXPECT_EQ(Source->Size, Fill ? 4 : Bytes);
+      if (!Two) {
+        EXPECT_EQ(Copy->Params[2].second->Kind, NdTypeKind::Int);
+        EXPECT_EQ(Copy->Params[2].second->Size, Bytes);
+        EXPECT_FALSE(Copy->Params[2].second->IsSigned);
+      }
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Musl, Bytes));
+    }
+    EXPECT_FALSE(Prototype("stpcpy"));
+    for (const std::string_view Name :
+         {"gettext", "dgettext", "dcgettext", "ngettext", "dngettext",
+          "dcngettext"}) {
+      SCOPED_TRACE(Name);
+      const auto Message = Prototype(Name);
+      ASSERT_TRUE(Message);
+      EXPECT_FALSE(Message->ReturnedParameter);
+      EXPECT_EQ(Message->ReturnType->Kind, NdTypeKind::Ptr);
+      EXPECT_EQ(Message->ReturnType->Size, Bytes);
+      const bool Category = Name.starts_with("dc");
+      const bool Plural = Name.find('n') != std::string_view::npos;
+      const unsigned Strings = 1 + Name.starts_with("d") + Plural;
+      ASSERT_EQ(Message->Params.size(), Strings + Plural + Category);
+      for (unsigned I = 0; I < Strings; ++I) {
+        EXPECT_EQ(Message->Params[I].second->Kind, NdTypeKind::Ptr);
+        EXPECT_EQ(Message->Params[I].second->Size, Bytes);
+      }
+      if (Plural) {
+        const auto &Count = Message->Params[Strings].second;
+        EXPECT_EQ(Count->Kind, NdTypeKind::Int);
+        EXPECT_EQ(Count->Size, Bytes);
+        EXPECT_FALSE(Count->IsSigned);
+      }
+      if (Category) {
+        const auto &Index = Message->Params.back().second;
+        EXPECT_EQ(Index->Kind, NdTypeKind::Int);
+        EXPECT_EQ(Index->Size, 4u);
+        EXPECT_TRUE(Index->IsSigned);
+      }
+      EXPECT_FALSE(gnuScalarPrototype(Name, LibCVariant::Musl, Bytes));
+    }
+    const auto Alias = Prototype("__dcgettext");
+    ASSERT_TRUE(Alias);
+    ASSERT_EQ(Alias->Params.size(), 3u);
+    EXPECT_EQ(Alias->Params[1].second->Kind, NdTypeKind::Ptr);
+    EXPECT_EQ(Alias->Params[2].second->Size, 4u);
+    EXPECT_FALSE(Prototype("gettext_local"));
+    EXPECT_FALSE(Prototype("textdomain"));
+    EXPECT_FALSE(Prototype("__strcpy_chk"));
+    EXPECT_FALSE(Prototype("strlen_helper"));
+    EXPECT_FALSE(Prototype("strtol_l"));
+    EXPECT_FALSE(Prototype("strtoul_alias"));
+    EXPECT_FALSE(Prototype("__strlen_chk"));
+  }
+  EXPECT_FALSE(gnuScalarPrototype("strlen", LibCVariant::GNU, 0));
 }
 
 TEST(LibCArity, MathResultsFollowThePlatformsIntegerWidths) {
@@ -1143,6 +1555,30 @@ TEST(LibCPrototype, WindowsLongJumpHasTwoParametersAndNoResult) {
   EXPECT_EQ(libcResult("_longjmpex", LibCVariant::Windows), LibCResult::Void);
   EXPECT_EQ(libcPrototype("_longjmpex", BinaryFormat::ELF), nullptr);
   EXPECT_EQ(libcPrototype("_longjmpex", BinaryFormat::MachO), nullptr);
+}
+
+TEST(LibCPrototype, WindowsExceptionRuntimePopsThePointersItReceives) {
+  const struct {
+    const char *Name;
+    unsigned Pointers;
+    bool NoReturn;
+  } Cases[] = {{"_seh_longjmp_unwind", 1, false},
+               {"_seh_longjmp_unwind4", 1, false},
+               {"__CxxLongjmpUnwind", 1, false},
+               {"_CxxThrowException", 2, true}};
+  for (const auto &C : Cases) {
+    SCOPED_TRACE(C.Name);
+    const auto *Prototype = libcPrototype(C.Name, BinaryFormat::COFF);
+    ASSERT_NE(Prototype, nullptr);
+    ASSERT_EQ(Prototype->ParamCount, C.Pointers);
+    for (unsigned I = 0; I < C.Pointers; ++I)
+      EXPECT_EQ(Prototype->Params[I], "void *");
+    EXPECT_EQ(i386WinapiStackBytes(*Prototype), C.Pointers * 4);
+    EXPECT_EQ(libcResult(C.Name, LibCVariant::Windows), LibCResult::Void);
+    EXPECT_EQ(isNoReturnFunction(C.Name), C.NoReturn);
+    EXPECT_FALSE(libcPrototype(C.Name, BinaryFormat::ELF));
+    EXPECT_FALSE(libcPrototype(C.Name + 1, BinaryFormat::COFF));
+  }
 }
 
 TEST(LibCPrototype, WindowsCRTHandlerAndLocaleKeepPointerContracts) {
@@ -1809,8 +2245,9 @@ TEST(IsNoReturnTarget, IndexPreservesFirstNamesAndImportPrecedence) {
   SymbolAt(InvalidVA, "abort");
 
   const NoReturnTargetIndex Index(Img);
+  // Zero is what an import without a slot states, not an address of it.
   const std::pair<va_t, bool> Cases[] = {
-      {0, true},       {0x1000, false},   {0x1100, true},  {0x1200, false},
+      {0, false},      {0x1000, false},   {0x1100, true},  {0x1200, false},
       {0x1300, true},  {0x1400, false},   {0x1500, false}, {0x1600, true},
       {0x1700, true},  {0x1800, true},    {0x1900, true},  {0x2000, false},
       {0x9999, false}, {InvalidVA, false}};

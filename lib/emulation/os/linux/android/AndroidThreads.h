@@ -57,7 +57,7 @@ public:
   void wakeMutex(uint64_t Address);
   void waitSemaphore(uint64_t Address, bool Shared);
   void wakeSemaphore(uint64_t Address);
-  bool waitKernel(const std::optional<SleepContinuation> &Sleep = std::nullopt);
+  bool waitKernel(const KernelContinuation &Continuation = {});
   void waitNative(std::unique_ptr<NativeWait> Pending);
   void suspend(const ServiceRequest &Request, size_t Event,
                WaitSource Source = WaitSource::NativeCall);
@@ -71,6 +71,7 @@ public:
   void report();
   std::vector<NativeThreadCPUState> observeCPUStates() const;
   std::vector<linux_model::ProcTask> procTasks() const;
+  linux_model::LocalTaskState localTask(uint32_t ID) const;
 
 private:
   struct Join {
@@ -99,13 +100,13 @@ private:
     std::optional<ServiceRequest> Request;
     size_t Event = 0;
     WaitSource Source = WaitSource::NativeCall;
-    std::optional<SleepContinuation> Sleep = std::nullopt;
+    KernelContinuation Adaptation = {};
   };
   struct SignalReturn {
     enum Kind { Wrapper, AbortUnblocked, AbortSignaled };
     ServiceRequest Request;
     size_t Event, Depth;
-    std::optional<SleepContinuation> Sleep;
+    KernelContinuation Adaptation;
     Kind Continuation = Wrapper;
   };
   struct Thread {
@@ -150,8 +151,8 @@ private:
   static std::optional<BionicValue> value(uint64_t Value) {
     return BionicValue(Value);
   }
-  static std::array<uint8_t, thread_attribute_abi::ObjectBytes>
-  defaultAttributes();
+  std::array<uint8_t, thread_attribute_abi::ObjectBytes>
+  defaultAttributes() const;
   static void
   stackAttributes(std::array<uint8_t, thread_attribute_abi::ObjectBytes> &Bytes,
                   const NativeThreadSnapshot &Thread);

@@ -15,6 +15,7 @@
 #include "AnalysisProgress.h"
 #include "AnalysisService.h"
 #include "ChooserView.h"
+#include "CodeTextTestAccess.h"
 #include "CodeView.h"
 #include "ComparisonFlowDialog.h"
 #include "ComparisonImpactDialog.h"
@@ -48,12 +49,16 @@
 #include "TypeSourceHighlighter.h"
 #include "WindowFrame.h"
 
+#include "neverd/support/Limits.h"
+
 #include <QAbstractButton>
 #include <QAction>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QDirIterator>
 #include <QFile>
 #include <QFontDatabase>
@@ -104,6 +109,7 @@
 #include <QTextBrowser>
 #include <QTextDocument>
 #include <QTextLayout>
+#include <QThreadPool>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
@@ -111,6 +117,8 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QWindow>
+#include <QtConcurrent/QtConcurrentRun>
+#include <algorithm>
 #include <functional>
 #include <kddockwidgets/KDDockWidgets.h>
 #include <kddockwidgets/qtwidgets/views/DockWidget.h>
@@ -1409,6 +1417,105 @@ private slots:
              ColorRole::HighlightLock8);
   }
 
+  void pseudocodeDoubleClickRevealsInlineHelpers() {
+    Session session(QString{});
+    CodeText code(session);
+    code.resize(460, 120);
+    code.show();
+    const QString prelude = QStringLiteral(
+        "#include <stdint.h>\n"
+        "extern void neverd_external(void);\n"
+        "static inline void neverd_x86_write_mxcsr(uint32_t state) {\n"
+        "    __asm__ volatile(\"ldmxcsr %0\" :: \"m\"(state) : \"memory\");\n"
+        "}\n"
+        "static inline __attribute__((target(\"avx\"))) unsigned _BitInt(160) "
+        "neverd_x86_vcvtps2pd_source64(uint64_t bits, uint32_t state) {\n"
+        "    return bits;\n"
+        "}\n");
+    const QString body =
+        QStringLiteral("void caller(void) {\n"
+                       "    neverd_x86_write_mxcsr(0);\n"
+                       "    neverd_x86_write_mxcsr(1);\n"
+                       "    neverd_x86_vcvtps2pd_source64(0, 0);\n"
+                       "    neverd_external();\n"
+                       "}\n");
+    CodeTextTestAccess::showSourcePage(
+        code,
+        {{"text", prelude + body},
+         {"byte_offset", 0},
+         {"library_regions", QJsonArray{}},
+         {"prelude", QJsonObject{{"lines", prelude.count(u'\n')},
+                                 {"end_byte", prelude.toUtf8().size()}}}});
+    QSignalSpy names(&code, &CodeText::nameActivated);
+    const auto doubleClick = [&](const QString &name, int definition) {
+      code.setCursorLine(0);
+      QVERIFY(code.findText(QStringLiteral("void caller"), true));
+      QVERIFY(code.findText(name, true));
+      if (name == QStringLiteral("neverd_x86_write_mxcsr"))
+        QVERIFY(code.findText(name, true)); // Return to the second call.
+      code.horizontalScrollBar()->setValue(0);
+      const QPoint point = code.cursorViewportRect().center() + QPoint(22, 0);
+      QTest::mouseClick(code.viewport(), Qt::LeftButton, Qt::NoModifier, point);
+      QCOMPARE(code.currentToken(), name);
+      const bool folded = code.preludeFolded();
+      const int row = code.cursorLine(), column = code.cursorColumn();
+      const int top = code.verticalScrollBar()->value();
+      QTest::mouseDClick(code.viewport(), Qt::LeftButton, Qt::NoModifier,
+                         point);
+      if (definition < 0) {
+        QVERIFY(!code.canNavigateHelper(false));
+        return;
+      }
+      QVERIFY(!code.preludeFolded());
+      QCOMPARE(code.cursorLine(), definition);
+      QCOMPARE(code.currentToken(), name);
+      // The target attribute and return type may be wider than the pane.
+      QVERIFY(
+          code.viewport()->rect().contains(code.cursorViewportRect().center()));
+      const int defColumn = code.cursorColumn();
+      const int defTop = code.verticalScrollBar()->value();
+      const int defLeft = code.horizontalScrollBar()->value();
+      QVERIFY(code.canNavigateHelper(false));
+      QVERIFY(!code.canNavigateHelper(true)); // A new jump replaces Forward.
+      QVERIFY(code.navigateHelper(false));
+      QCOMPARE(code.preludeFolded(), folded);
+      QCOMPARE(code.cursorLine(), row);
+      QCOMPARE(code.cursorColumn(), column);
+      QCOMPARE(code.verticalScrollBar()->value(), top);
+      QCOMPARE(code.horizontalScrollBar()->value(), 0);
+      QCOMPARE(code.currentToken(), name);
+      QVERIFY(!code.navigateHelper(false));
+      QVERIFY(code.canNavigateHelper(true));
+      QVERIFY(code.navigateHelper(true));
+      QVERIFY(!code.preludeFolded());
+      QCOMPARE(code.cursorLine(), definition);
+      QCOMPARE(code.cursorColumn(), defColumn);
+      QCOMPARE(code.verticalScrollBar()->value(), defTop);
+      QCOMPARE(code.horizontalScrollBar()->value(), defLeft);
+      QCOMPARE(code.currentToken(), name);
+      QVERIFY(!code.navigateHelper(true));
+      QVERIFY(code.navigateHelper(false));
+      QCOMPARE(code.cursorLine(), row);
+      QCOMPARE(code.cursorColumn(), column);
+      QCOMPARE(code.preludeFolded(), folded);
+    };
+    QVERIFY(code.preludeFolded());
+    doubleClick(QStringLiteral("neverd_x86_write_mxcsr"), 2);
+    doubleClick(QStringLiteral("neverd_x86_vcvtps2pd_source64"), 5);
+    code.setPreludeFolded(false);
+    doubleClick(QStringLiteral("neverd_x86_write_mxcsr"), 2);
+    QVERIFY(names.isEmpty());
+    QVERIFY(code.canNavigateHelper(true));
+    code.keepPlace(0x1000);
+    QVERIFY(!code.canNavigateHelper(true));
+    code.setPreludeFolded(true);
+    doubleClick(QStringLiteral("neverd_external"), -1);
+    QVERIFY(code.preludeFolded());
+    QCOMPARE(names.size(), 1);
+    QCOMPARE(names.first().first().toString(),
+             QStringLiteral("neverd_external"));
+  }
+
   void pseudocodeWordsSplitMemberAccessesAtTheirDot() {
     const QString access = QStringLiteral("stack_storage.var_m8 = 1.5;");
     // A listing's or IR's names keep their dots.
@@ -1519,14 +1626,16 @@ private slots:
 #define NEVERD_PATCH_ITEM(Id, Key, Kind)                                       \
   reachable.insert(registry.action(ActionId::Id));
 #include "PatchMenu.def"
-    // The workbench opens bytecode directly. Manual recovery profiles
-    // belong only in the command palette (also exercised by BytecodeTests).
-    const QSet<QAction *> paletteOnly{
+    // The menu opens Object Inspector once. Standalone file and folder
+    // commands and manual recovery profiles remain in the palette only.
+    const QSet<QAction *> outsideMenus{
+        registry.action(ActionId::FileObjectInspector),
+        registry.action(ActionId::FileObjectInspectorDirectory),
         registry.action(ActionId::FileLuaRecovery),
         registry.action(ActionId::FileJVMRecovery),
         registry.action(ActionId::FilePythonRecovery)};
     for (auto *action : registry.allActions())
-      QVERIFY2(reachable.contains(action) != paletteOnly.contains(action),
+      QVERIFY2(reachable.contains(action) != outsideMenus.contains(action),
                qPrintable(action->objectName()));
   }
 
@@ -1567,6 +1676,166 @@ private slots:
     QCOMPARE(entry->toolButtonStyle(), Qt::ToolButtonIconOnly);
     action->setShortcut({});
     QCOMPARE(entry->toolButtonStyle(), Qt::ToolButtonIconOnly);
+  }
+
+  void toolbarCommandsKeepTheirVisualHierarchy() {
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard([&theme, choice = theme.choice()] {
+      theme.setChoice(choice);
+      theme.apply();
+    });
+    QMainWindow window;
+    ActionRegistry registry;
+    const auto bars = registry.buildToolbars(&window);
+    auto *focus = registry.buildFocusToolbar(&window);
+    focus->hide();
+    const auto tool = [&](ActionId id) -> QToolButton * {
+      for (auto *bar : bars)
+        if (auto *widget = bar->widgetForAction(registry.action(id)))
+          return qobject_cast<QToolButton *>(widget);
+      return nullptr;
+    };
+    const auto alpha = [](const QPixmap &pixmap) {
+      return pixmap.toImage().convertToFormat(QImage::Format_Alpha8);
+    };
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!captures.isEmpty()) {
+      QVERIFY(QDir().mkpath(captures));
+      window.resize(1120, 48);
+      window.show();
+      // An exposed but inactive window silently misses the keyboard ring.
+      window.activateWindow();
+      QVERIFY(QTest::qWaitForWindowActive(&window));
+    }
+    for (auto choice :
+         {Theme::Choice::Dark, Theme::Choice::Light,
+          Theme::Choice::HighContrastDark, Theme::Choice::HighContrastLight,
+          Theme::Choice::System}) {
+      theme.setChoice(choice);
+      theme.apply();
+      for (auto id :
+           {ActionId::FileOpen, ActionId::JumpBack, ActionId::JumpForward,
+            ActionId::JumpAnywhere, ActionId::SearchText,
+            ActionId::ViewPseudocode, ActionId::ViewFunctions,
+            ActionId::OptionsAnalyze, ActionId::OptionsCancel}) {
+        auto *button = tool(id);
+        QVERIFY(button);
+        QCOMPARE(button->icon().cacheKey(),
+                 registry.action(id)->icon().cacheKey());
+        const auto *focused = focus->widgetForAction(registry.action(id));
+        QVERIFY(focused);
+        // Preserve the icon and its 24-pixel hover face. The area between
+        // neighbors belongs to their targets, not to a row of tiny gaps.
+        constexpr int side = ::neverd::limits::gui_config::kRowToolTarget;
+        for (const QWidget *target :
+             {static_cast<const QWidget *>(button), focused}) {
+          const QSize room =
+              target->minimumSizeHint().expandedTo(target->minimumSize());
+          QVERIFY(room.width() >= side && room.height() >= side);
+        }
+      }
+      // The directed jumps form one blue family. The actual lists keep
+      // the hues of their tabs, not those of the jumps or the utilities.
+      QHash<QString, QColor> families;
+      for (const auto &[id, role] :
+           {std::pair{ActionId::FileSave, "IconInline"},
+            {ActionId::JumpFunction, "IconNavigation"},
+            {ActionId::JumpByName, "IconNavigation"},
+            {ActionId::JumpSegment, "IconNavigation"},
+            {ActionId::JumpEntry, "IconNavigation"},
+            {ActionId::SearchBytes, "IconSearch"},
+            {ActionId::SearchNextText, "IconSearch"},
+            {ActionId::ViewToggleGraph, "IconList"},
+            {ActionId::ViewMedIR, "IconList"},
+            {ActionId::ViewHex, "IconLibrary"},
+            {ActionId::ViewNames, "IconTransform"},
+            {ActionId::ViewStrings, "IconSearch"},
+            {ActionId::ViewImports, "IconNavigation"},
+            {ActionId::ViewExports, "IconTransform"},
+            {ActionId::ViewSegments, "IconLibrary"},
+            {ActionId::ViewLocalTypes, "IconNavigation"},
+            {ActionId::JumpXrefsTo, "IconNavigation"},
+            {ActionId::FileLoadSignatures, "IconInline"},
+            {ActionId::OptionsPalette, "IconInline"},
+            {ActionId::OptionsGeneral, "IconInline"}}) {
+        auto *action = registry.action(id);
+        auto *button = tool(id);
+        auto *compact =
+            qobject_cast<QToolButton *>(focus->widgetForAction(action));
+        QVERIFY(button && compact);
+        // Qt copies the shared action's icon again when its state changes.
+        action->setEnabled(false);
+        QVERIFY(!button->isEnabled() && !compact->isEnabled());
+        const auto disabled = button->icon().pixmap(32, 32, QIcon::Disabled);
+        QVERIFY(!disabled.isNull() && solidColors(disabled).isEmpty());
+        QCOMPARE(alpha(disabled),
+                 alpha(action->icon().pixmap(32, 32, QIcon::Disabled)));
+        action->setEnabled(true);
+        QCOMPARE(button->defaultAction(), action);
+        QCOMPARE(compact->icon().cacheKey(), button->icon().cacheKey());
+        const auto normal = button->icon().pixmap(32, 32);
+        const auto on = button->icon().pixmap(32, 32, QIcon::Normal, QIcon::On);
+        const auto command = action->icon().pixmap(32, 32);
+        QCOMPARE(alpha(normal), alpha(command));
+        QCOMPARE(normal.toImage() == command.toImage(), theme.highContrast());
+        if (!theme.highContrast()) {
+          const auto colors = solidColors(normal);
+          QCOMPARE(colors.size(), 1);
+          const auto ink = QColor::fromRgb(*colors.begin());
+          const auto family = theme.chrome(QLatin1String(role));
+          if (family == theme.chrome("IconInline")) {
+            QCOMPARE(ink, family);
+          } else {
+            // Keep the hue but reduce chroma, not the stroke's opacity.
+            const auto chroma = [](const QColor &c) {
+              return std::max({c.red(), c.green(), c.blue()}) -
+                     std::min({c.red(), c.green(), c.blue()});
+            };
+            QVERIFY2(qAbs(ink.hue() - family.hue()) <= 3, role);
+            QVERIFY2(chroma(ink) >= chroma(family) * 0.5, role);
+            QVERIFY2(chroma(ink) <= chroma(family) * 0.75, role);
+            QCOMPARE(ink, families.value(role, ink));
+            families.insert(role, ink);
+          }
+        }
+        // A latched command regains its own color, not a transient hover.
+        QCOMPARE(on.toImage(), command.toImage());
+        QCOMPARE(button->icon().pixmap(32, 32, QIcon::Active).toImage(),
+                 normal.toImage());
+      }
+      // The same glyph can be a neutral secondary tool in a panel.
+      const auto inlineSearch = toolIcon("search_bytes").pixmap(32, 32);
+      const auto grouped = tool(ActionId::SearchBytes)->icon().pixmap(32, 32);
+      QCOMPARE(inlineSearch.toImage() == grouped.toImage(),
+               theme.highContrast());
+      if (!captures.isEmpty()) {
+        QApplication::processEvents();
+        const auto prefix = captures + "/toolbar-" + Theme::choiceName(choice);
+        QVERIFY(window.grab().save(prefix + ".png"));
+        auto *save = tool(ActionId::FileSave);
+        auto *previous = tool(ActionId::JumpFunction);
+        auto *jump = tool(ActionId::JumpByName);
+        auto *search = tool(ActionId::SearchBytes);
+        // Exercise a real Tab traversal, not a programmatic focus change.
+        previous->setFocusPolicy(Qt::StrongFocus);
+        jump->setFocusPolicy(Qt::StrongFocus);
+        QWidget::setTabOrder(previous, jump);
+        previous->setFocus(Qt::MouseFocusReason);
+        save->setAttribute(Qt::WA_UnderMouse);
+        const auto idleJump = jump->grab().toImage();
+        QTest::keyClick(previous, Qt::Key_Tab);
+        QVERIFY(jump->hasFocus());
+        QVERIFY(jump->grab().toImage() != idleJump);
+        search->setDown(true);
+        auto *exports = registry.action(ActionId::ViewExports);
+        exports->setEnabled(false);
+        QVERIFY(window.grab().save(prefix + "-states.png"));
+        exports->setEnabled(true);
+        search->setDown(false);
+        jump->clearFocus();
+        save->setAttribute(Qt::WA_UnderMouse, false);
+      }
+    }
   }
 
   void commentKeysShareOneViewScopedAction() {
@@ -2116,6 +2385,8 @@ private slots:
                  {"undo", "IconEdit"},
                  {"refresh", "IconEdit"},
                  {"save", "IconFile"},
+                 {"close", "IconInline"},
+                 {"exit", "IconInline"},
                  {"zoom_in", "IconSettings"},
                  {"zoom_out", "IconSettings"},
                  {"zoom_reset", "IconSettings"},
@@ -2258,6 +2529,42 @@ private slots:
         QCOMPARE(describe(solidColors(mark.pixmap(QSize(16, 16), state))),
                  QColor(0xC0, 0x30, 0x20).name());
     }
+  }
+
+  void databaseSaveCanUseTheLastPoolThread() {
+    QTemporaryDir directory, working;
+    QVERIFY(directory.isValid() && working.isValid());
+    const auto input = directory.filePath(QStringLiteral("pages.bin"));
+    const auto database = ProjectDatabase::pathFor(input);
+    // Several chunks, with a short final one. Keep their order observable.
+    constexpr auto chunk = neverd::limits::support::kProjectDatabaseChunkBytes;
+    QByteArray bytes(chunk, 'a');
+    bytes.append(QByteArray(chunk, 'b'));
+    bytes.append('c');
+    QFile file(input);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write(bytes), bytes.size());
+    file.close();
+
+    // Session saves on this pool. Compression must also work when the save
+    // itself is the only task the pool can run.
+    auto *pool = QThreadPool::globalInstance();
+    const QScopeGuard restore([pool, previous = pool->maxThreadCount()] {
+      pool->setMaxThreadCount(previous);
+    });
+    pool->setMaxThreadCount(1);
+    auto saved = QtConcurrent::run(pool, [input, database] {
+      return ProjectDatabase::save(database, input, {});
+    });
+    QTRY_VERIFY(saved.isFinished());
+    QCOMPARE(saved.result(), QString());
+    QString error;
+    const auto restored =
+        ProjectDatabase::unpack(database, working.path(), &error);
+    QVERIFY2(!restored.isEmpty(), qPrintable(error));
+    QFile copy(restored);
+    QVERIFY(copy.open(QIODevice::ReadOnly));
+    QCOMPARE(copy.readAll(), bytes);
   }
 
   void projectDatabaseRoundTrip() {
@@ -3377,9 +3684,10 @@ private slots:
     QAction palette;
     int runs = 0;
     QWidget *clicked = nullptr;
+    QWidget popup;
     connect(&palette, &QAction::triggered, &window, [&] {
       ++runs;
-      clicked = bar->clickedCommandCenter();
+      clicked = bar->commandPaletteAnchor(popup);
     });
     bar->setCommandCenterAction(&palette);
     bar->setCommandCenterText(QStringLiteral("xxd"),
@@ -3408,7 +3716,12 @@ private slots:
     const auto plain = center->grab().toImage();
     palette.setShortcut(QKeySequence("Ctrl+Shift+P"));
     QVERIFY(center->shortcut().isEmpty());
-    QVERIFY(center->grab().toImage() != plain);
+    // Hit the keycap's own trailing padding, not a letter in the binding.
+    const auto cap = center->grab().toImage();
+    const int inset = ::neverd::limits::gui_config::kTitleBarCenterPadding;
+    const QPoint pad(center->width() - inset - 3, center->height() / 2);
+    QVERIFY(cap.pixelColor(pad * cap.devicePixelRatio()) !=
+            plain.pixelColor(pad * plain.devicePixelRatio()));
     palette.setShortcut({});
     QCOMPARE(center->grab().toImage(), plain);
     // Leave both ends of a long filename alone. Check both trailing edges.
@@ -3426,10 +3739,51 @@ private slots:
     QTest::mouseClick(center, Qt::LeftButton);
     QCOMPARE(runs, 1);
     QCOMPARE(clicked, static_cast<QWidget *>(center));
-    QVERIFY(!bar->clickedCommandCenter());
+    QVERIFY(!bar->commandPaletteAnchor(popup));
     palette.trigger();
     QCOMPARE(runs, 2);
     QVERIFY(!clicked);
+
+    // Only explicit keyboard focus takes Return. Clicking the title leaves
+    // the palette's commands addressed to the pane, even with a literal '&'.
+    bar->setCommandCenterText(QStringLiteral("a&b.bin"), QString());
+    QVERIFY(center->shortcut().isEmpty());
+    QCOMPARE(center->focusPolicy(), Qt::TabFocus);
+    const auto bounds = center->geometry();
+    auto *input = new QLineEdit(&window);
+    layout->insertWidget(1, input);
+    input->show();
+    input->setFocus();
+    QTRY_VERIFY(input->hasFocus());
+    QTest::keyClick(input, Qt::Key_Return);
+    QCOMPARE(runs, 2);
+    QTest::mouseClick(center, Qt::LeftButton);
+    QCOMPARE(runs, 3);
+    QCOMPARE(window.focusWidget(), input);
+    center->setFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(center->hasFocus());
+    QTest::keyClick(center, Qt::Key_Return);
+    QCOMPARE(runs, 4);
+    QCOMPARE(clicked, static_cast<QWidget *>(center));
+    palette.setEnabled(false);
+    QVERIFY(!center->isEnabled());
+    center->click();
+    QCOMPARE(runs, 4);
+    palette.setEnabled(true);
+    QVERIFY(center->isEnabled());
+    QCOMPARE(center->geometry(), bounds);
+
+    // Changing UI type at runtime must grow the field, not clip a key.
+    const auto original = bar->font();
+    auto large = original;
+    large.setPixelSize(center->height() + 2);
+    bar->setFont(large);
+    QTRY_VERIFY(center->height() >=
+                center->fontMetrics().height() +
+                    4 * ::neverd::limits::gui_config::kKeyHintVerticalInset);
+    QVERIFY(bar->rect().contains(center->geometry()));
+    bar->setFont(original);
+    QTRY_COMPARE(center->geometry(), bounds);
 
     // The maximize button and a double click on the bar's empty part toggle
     // the maximized state, and the button then offers to restore.
@@ -3698,6 +4052,12 @@ private slots:
     QCOMPARE(progress.stepText(), QStringLiteral("Parsing the format"));
     QCOMPARE(progress.detail(), QStringLiteral("PE/COFF code literals"));
     QCOMPARE(progress.statusText(), QStringLiteral("AU: loading"));
+    progress.loadProgress(QStringLiteral("load-discovery"), -1, {});
+    QCOMPARE(progress.stepText(), QStringLiteral("Finding code"));
+    progress.loadProgress(QStringLiteral("prepare_views"), -1,
+                          QStringLiteral("Preparing the decompiler"));
+    QCOMPARE(progress.stepText(), QStringLiteral("Preparing the decompiler"));
+    QVERIFY(progress.detail().isEmpty());
     // Loaded: the worker reports its background work after the open, finds
     // functions, then indexes their references.
     progress.update(false, true, true, QString(), {});

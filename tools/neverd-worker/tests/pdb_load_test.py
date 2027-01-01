@@ -132,6 +132,9 @@ def run(executable):
         # matching PDB again by its identity, though its stamp changed; one
         # the user confirmed without an identity must be confirmed again,
         # and the project opens without it rather than not at all.
+        # Keep the prior checks of an unsaved annotation, then commit it
+        # before asking independent read-only clients to reopen the project.
+        ok(owner, "save")
         later = time.time() + 60
         os.utime(pdb, (later, later))
         reopened = clients.enter_context(Client(executable))
@@ -140,6 +143,13 @@ def run(executable):
         assert opened["pdb"]["verified"]
         assert not [warning for warning in opened["warnings"] if "PDB" in warning]
         assert ok(reopened, "functions", {"filter": "user_name"})["total"] == 1
+        interactive = clients.enter_context(Client(executable))
+        with_debug = ok(interactive, "open", dict(path=str(binary), read_only=True,
+                        analysis=True, step_discovery=True, pdb=verified_selection))
+        assert with_debug["pdb"] == opened["pdb"]
+        assert ok(interactive, "functions", {"filter": "user_name"})["total"] == 1
+        assert ok(interactive, "annotations")["items"][0]["text"] == "keep this comment"
+        assert user_renames(interactive) == rename_state
         unconfirmed = clients.enter_context(Client(executable))
         opened = ok(unconfirmed, "open", {"path": str(stripped), "read_only": True,
                                           "analysis": False, "pdb": snapshot["pdb"]})
@@ -147,16 +157,100 @@ def run(executable):
         assert [warning for warning in opened["warnings"] if "PDB was not loaded" in warning]
         assert ok(unconfirmed, "functions", {"filter": FUNCTION})["total"] == 0
 
+        # Windows keeps the PDB mapped for the lifetime of its sessions.
+        # The stale restore below needs only the captured snapshot.
+        clients.close()
         pdb.write_bytes(pdb.read_bytes() + b"changed")
         stale = clients.enter_context(Client(executable))
         assert stale.call("analysis_restore", snapshot)["error"]["code"] == "input_changed"
 
+        stale.close()
         pdb.unlink()
         missing = clients.enter_context(Client(executable))
         opened = ok(missing, "open", {"path": str(binary), "read_only": True,
                                       "analysis": False, "pdb": verified_selection})
         assert opened["pdb"] is None
         assert [warning for warning in opened["warnings"] if "PDB was not loaded" in warning]
+
+
+def discovery_after_debug_load(executable):
+    """Large workbenches wait for discovery before requesting any listing."""
+    pe = FIXTURES / "safety_cases_pe_x64.exe"
+    elf = FIXTURES.parents[2] / "debug" / "fixtures" / "companion.so"
+    for binary, kind, selection in (
+        (pe, "pdb", dict(path=str(pe.with_suffix(".pdb")), mode="verified")),
+        (pe, "map", dict(path=str(pe) + ".map", mode="checked")),
+        (elf, "dwarf", dict(path=str(elf) + ".debug")),
+    ):
+        with Client(executable) as client:
+            opened = client.call("open", dict(
+                path=str(binary), analysis=True, step_discovery=True, read_only=True,
+                prepare_views=False, warm=False, **{kind: selection}))
+            assert opened["status"] == "ok", opened
+            debug = opened["payload"][kind]
+            assert debug and debug.get("mode") == selection.get("mode"), opened
+            assert Path(debug["path"]) == Path(selection["path"]), debug
+            assert (opened.get("background") or {}).get("discovery_complete") is False, opened
+            # No functions, metadata or other foreground read to create a
+            # listing. Only the worker's idle scheduler can send this event.
+            ready = client.next(lambda m: m.get("type") == "heartbeat"
+                                and m.get("project_id") == opened["project_id"]
+                                and m.get("revision") == opened["revision"]
+                                and (m.get("background") or {}).get("discovery_complete"))
+            assert ready["active_request_id"] is None, ready
+            if kind == "pdb":
+                snapshot = ok(client, "analysis_snapshot")
+                with Client(executable) as replica:
+                    restored = ok(replica, "analysis_restore", snapshot)
+                    assert restored["pdb"] == opened["payload"]["pdb"]
+                    # The PDB is also beside the input. Do not auto-discover
+                    # or inspect it again before the replica's strict load.
+                    starts = [m for m in replica.backlog if m.get("status") == "progress"
+                              and m["payload"].get("detail") == "opening pdb"]
+                    assert len(starts) == 1, len(starts)
+
+
+def reopen_verified(executable):
+    """Reuse only the name count. A strict PE/PDB match is still required."""
+    with tempfile.TemporaryDirectory(prefix="neverd-pdb-reopen-") as directory:
+        root = Path(directory)
+        image, pdb = root / "app.exe", root / "app.pdb"
+        shutil.copyfile(FIXTURES / "safety_cases_pe_x64.exe", image)
+        shutil.copyfile(FIXTURES / "safety_cases_pe_x64.pdb", pdb)
+        selection = dict(path=str(pdb), mode="verified")
+        def opening(**options):
+            with Client(executable) as owner:
+                result = ok(owner, "open", dict(path=str(image), pdb=selection,
+                            analysis=True, step_discovery=True, **options))
+                starts = sum(m.get("status") == "progress" and
+                             m["payload"].get("detail") == "opening pdb"
+                             for m in owner.backlog)
+                return result, starts
+
+        cold, _ = opening(initial_analysis_snapshot=True)
+        assert cold["pdb"]["verified"] and cold["pdb"]["name_count"] > 0
+        snapshot = cold["initial_analysis_snapshot"]
+        assert snapshot["pdb"] == cold["pdb"]
+        with Client(executable) as replica:
+            restored = ok(replica, "analysis_restore", dict(
+                snapshot, prepare_views=True, call_summaries=True, render_ahead=True))
+            assert restored["read_only"] and restored["pdb"] == cold["pdb"]
+            assert ok(replica, "functions", {"filter": FUNCTION})["total"] == 1
+        warm, starts = opening(read_only=True, initial_analysis_snapshot=True)
+        assert "initial_analysis_snapshot" not in warm
+        assert warm["pdb"] == cold["pdb"] and starts == 1, (warm["pdb"], starts)
+        plain, starts = opening(browse_cache=False)
+        assert plain["pdb"] == cold["pdb"] and starts == 2
+        # Even a replaced file with the same size and timestamp must pass
+        # strict SDK verification again, regardless of a cached name count.
+        stamp = pdb.stat()
+        pdb.write_bytes(bytes(stamp.st_size))
+        os.utime(pdb, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        invalid, _ = opening(read_only=True)
+        assert not invalid["pdb"] and any("PDB" in w for w in invalid["warnings"])
+        shutil.copyfile(FIXTURES / "safety_cases_pe_arm64.pdb", pdb)
+        wrong, _ = opening()
+        assert not wrong["pdb"] and any("PDB" in w for w in wrong["warnings"])
 
 
 def answered_before_open(executable):
@@ -194,5 +288,7 @@ def answered_before_open(executable):
 
 
 if __name__ == "__main__":
+    reopen_verified(sys.argv[1])
+    discovery_after_debug_load(sys.argv[1])
     run(sys.argv[1])
     answered_before_open(sys.argv[1])

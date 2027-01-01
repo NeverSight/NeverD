@@ -20,6 +20,8 @@
 
 #include "FastTestImage.h"
 
+#include "neverd/loader/ELF/PowerPCABI.h"
+
 #include "llvm/Support/Endian.h"
 
 #include <cstdint>
@@ -299,14 +301,15 @@ TEST(FastPowerPC, CallsAFunctionByItsSecondWayIn) {
     EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
 }
 
-// A return under a condition is a return under a test.
+// A return under a condition is a return under a test, and gives back what
+// the register it leaves alone still holds.
 TEST(FastPowerPC, ReadsAReturnUnderACondition) {
   const std::string Function = functionText(decompile64(), "returns_early");
   EXPECT_NE(Function.find("returns_early(uint64_t r3)"), std::string::npos)
       << Function;
   const size_t Test = Function.find("if (r3 != 0) {");
   const size_t Later = Function.find("return r3 + 5;");
-  const size_t Early = Function.find("return;");
+  const size_t Early = Function.find("return r3;");
   ASSERT_NE(Test, std::string::npos) << Function;
   ASSERT_NE(Later, std::string::npos) << Function;
   ASSERT_NE(Early, std::string::npos) << Function;
@@ -554,6 +557,46 @@ BinaryImage descriptorImage(llvm::ArrayRef<uint32_t> Code, bool Little) {
   return Image;
 }
 
+TEST(FastPowerPC, CellPPUCallsTheDescriptorSuppliedByTheCaller) {
+  auto Body = [](std::vector<uint32_t> Loads, bool Cell = true,
+                 uint32_t SetFirst = 0x7c832378) {
+    std::vector<uint32_t> Code = {0x7c0802a6, 0xf821ff91, 0xf8010080,
+                                  0xf8410028};
+    Code.insert(Code.end(), Loads.begin(), Loads.end());
+    // mtctr r12; set r3 (usually mr r3,r4); bctrl; restore r2 and LR.
+    Code.insert(Code.end(),
+                {0x7d8903a6, SetFirst, 0x4e800421, 0xe8410028, 0x38630001,
+                 0x38210070, 0xe8010010, 0x7c0803a6, 0x4e800020});
+    auto Image = descriptorImage(Code, false);
+    if (Cell)
+      Image.ELFMetadata.emplace().OSABI = ppc_elf::CellOSABI;
+    Image.PPC64EntryContexts[Text].TOC = Data;
+    return functionText(fasttest::decompile(Image, {{Text, "probe"}}), "probe");
+  };
+  constexpr uint32_t Entry = 0x81830000; // lwz r12,0(r3)
+  constexpr uint32_t TOC = 0x80430004;   // lwz r2,4(r3)
+  for (const std::string &S : {Body({Entry, TOC}), Body({TOC, Entry})}) {
+    EXPECT_NE(S.find("(*r3)(r4, r4)"), std::string::npos) << S;
+    EXPECT_EQ(S.find("(uint32_t *)r3"), std::string::npos) << S;
+  }
+  for (const std::string &S :
+       {Body({Entry}), Body({Entry, 0x80440004}), Body({Entry, 0x80430008}),
+        Body({0xe9830002, TOC}), Body({Entry, TOC, 0x90830000}),
+        Body({Entry, 0xe8430006}), Body({Entry, TOC, 0x38420001}),
+        Body({Entry, TOC}, false)}) {
+    ASSERT_FALSE(S.empty());
+    EXPECT_EQ(S.find("(*r3)("), std::string::npos) << S;
+  }
+  // li r3,5 does not forward the incoming r4. Moving the incoming r3
+  // straight to CTR does not establish a descriptor call.
+  const std::string Constant = Body({Entry, TOC}, true, 0x38600005);
+  EXPECT_NE(Constant.find("(*r3)("), std::string::npos) << Constant;
+  EXPECT_EQ(Constant.find(", r4)"), std::string::npos) << Constant;
+  const std::string Raw = Body({0x7c6c1b78});
+  ASSERT_FALSE(Raw.empty());
+  EXPECT_EQ(Raw.find("(r4, r4)"), std::string::npos) << Raw;
+}
+
 TEST(FastPowerPC, SeedsEachELFv1EntryFromItsOwnDescriptor) {
   for (bool Little : {false, true}) {
     auto Image = descriptorImage(DescriptorEntryCode, Little);
@@ -755,4 +798,69 @@ TEST(FastPowerPC, ReadsAFloatingArgumentOf32BitCode) {
             std::string::npos)
       << Function;
   EXPECT_NE(Function.find("    *r3 = f1;\n"), std::string::npos) << Function;
+}
+
+// The 32-bit convention keeps the floating argument registers eight bytes
+// each for `va_arg`, where its caller set the bit that says it passed any;
+// eight numbers taken by name may have homes laid out alike. A return under
+// a condition leaves f1 as the function was passed it:
+//
+//   larger: fcmpu 0, 1, 2; bgtlr; fmr 1, 2; blr
+//   eight:  fadd 1, 1, 2; ... fadd 1, 1, 8; blr
+//   homes:  stwu 1, -80(1); stfd 1, 8(1); ... stfd 8, 64(1); lfd 0, 8(1);
+//           lfd 1, 16(1); fadd 1, 0, 1; addi 1, 1, 80; blr
+//   sums:   mflr 0; stwu 1, -128(1); stw 0, 132(1); bne 1, 1f;
+//           stfd 1, 48(1); ... stfd 8, 104(1); 1: addi 9, 1, 136;
+//           stw 9, 12(1); addi 9, 1, 16; stw 9, 16(1); addi 4, 1, 8;
+//           addi 3, 3, 1; bl sink; lwz 0, 132(1); addi 1, 1, 128; mtlr 0;
+//           blr
+//   sink:   lwz 4, 4(4); add 3, 3, 4; blr
+TEST(FastPowerPC, TakesFloatingArgumentsByNameOrAsAList) {
+  constexpr uint8_t Bytes[] = {
+      0xfc, 0x01, 0x10, 0x00, 0x4d, 0x81, 0x00, 0x20, 0xfc, 0x20, 0x10, 0x90,
+      0x4e, 0x80, 0x00, 0x20, 0xfc, 0x21, 0x10, 0x2a, 0xfc, 0x21, 0x18, 0x2a,
+      0xfc, 0x21, 0x20, 0x2a, 0xfc, 0x21, 0x28, 0x2a, 0xfc, 0x21, 0x30, 0x2a,
+      0xfc, 0x21, 0x38, 0x2a, 0xfc, 0x21, 0x40, 0x2a, 0x4e, 0x80, 0x00, 0x20,
+      0x94, 0x21, 0xff, 0xb0, 0xd8, 0x21, 0x00, 0x08, 0xd8, 0x41, 0x00, 0x10,
+      0xd8, 0x61, 0x00, 0x18, 0xd8, 0x81, 0x00, 0x20, 0xd8, 0xa1, 0x00, 0x28,
+      0xd8, 0xc1, 0x00, 0x30, 0xd8, 0xe1, 0x00, 0x38, 0xd9, 0x01, 0x00, 0x40,
+      0xc8, 0x01, 0x00, 0x08, 0xc8, 0x21, 0x00, 0x10, 0xfc, 0x20, 0x08, 0x2a,
+      0x38, 0x21, 0x00, 0x50, 0x4e, 0x80, 0x00, 0x20, 0x7c, 0x08, 0x02, 0xa6,
+      0x94, 0x21, 0xff, 0x80, 0x90, 0x01, 0x00, 0x84, 0x40, 0x86, 0x00, 0x24,
+      0xd8, 0x21, 0x00, 0x30, 0xd8, 0x41, 0x00, 0x38, 0xd8, 0x61, 0x00, 0x40,
+      0xd8, 0x81, 0x00, 0x48, 0xd8, 0xa1, 0x00, 0x50, 0xd8, 0xc1, 0x00, 0x58,
+      0xd8, 0xe1, 0x00, 0x60, 0xd9, 0x01, 0x00, 0x68, 0x39, 0x21, 0x00, 0x88,
+      0x91, 0x21, 0x00, 0x0c, 0x39, 0x21, 0x00, 0x10, 0x91, 0x21, 0x00, 0x10,
+      0x38, 0x81, 0x00, 0x08, 0x38, 0x63, 0x00, 0x01, 0x48, 0x00, 0x00, 0x15,
+      0x80, 0x01, 0x00, 0x84, 0x38, 0x21, 0x00, 0x80, 0x7c, 0x08, 0x03, 0xa6,
+      0x4e, 0x80, 0x00, 0x20, 0x80, 0x84, 0x00, 0x04, 0x7c, 0x63, 0x22, 0x14,
+      0x4e, 0x80, 0x00, 0x20,
+  };
+  BinaryImage Image;
+  Image.Arch = Arch::PPC32;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = Text;
+  Image.Entry = Text;
+  fasttest::mapBytes(Image, ".text", Text,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  const std::string All = fasttest::decompile(Image, {{Text, "larger"},
+                                                      {Text + 0x10, "eight"},
+                                                      {Text + 0x30, "homes"},
+                                                      {Text + 0x68, "sums"},
+                                                      {Text + 0xc4, "sink"}});
+  const std::string Larger = functionText(All, "larger");
+  EXPECT_NE(Larger.find("double larger(double f1, double f2)"),
+            std::string::npos)
+      << All;
+  EXPECT_NE(Larger.find("return f1;"), std::string::npos) << All;
+  EXPECT_NE(Larger.find("return f2;"), std::string::npos) << All;
+  const std::string Eight = functionText(All, "eight");
+  EXPECT_NE(Eight.find("double eight(double f1, "), std::string::npos) << All;
+  EXPECT_NE(Eight.find(", double f8)"), std::string::npos) << All;
+  EXPECT_EQ(functionText(All, "homes").find("..."), std::string::npos) << All;
+  EXPECT_NE(functionText(All, "sums").find("sums(uint32_t r3, ...)"),
+            std::string::npos)
+      << All;
 }

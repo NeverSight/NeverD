@@ -25,10 +25,12 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMap>
 #include <QPushButton>
 #include <QScreen>
 #include <QSignalBlocker>
 #include <QSize>
+#include <QSizePolicy>
 #include <QStyle>
 #include <QTextDocument>
 #include <QTreeWidget>
@@ -60,6 +62,26 @@ constexpr Processor Processors[] = {
 constexpr int ListedRows = 5;
 /// Whether a processor list item can read a binary file.
 constexpr int BinaryRole = Qt::UserRole + 1;
+constexpr int PluginRole = Qt::UserRole + 2;
+
+// The format list is only as tall as its rows. Measure with the current
+// font, not the font that happened to be set before the dialog was polished.
+class FormatList final : public QListWidget {
+public:
+  using QListWidget::QListWidget;
+
+  QSize sizeHint() const override {
+    const int shown = std::min(count(), ListedRows);
+    int height = 2 * frameWidth();
+    for (int row = 0; row < shown; ++row)
+      height += sizeHintForRow(row);
+    return {QListWidget::sizeHint().width(), height};
+  }
+
+  QSize minimumSizeHint() const override {
+    return {QListWidget::minimumSizeHint().width(), sizeHint().height()};
+  }
+};
 
 std::optional<QJsonObject> parseArmModes(const QString &text) {
   QJsonObject modes;
@@ -118,8 +140,10 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
 
   // The loaders that read the file, as the engine lists them.
   auto *heading = new QLabel(tr("Load &as"), this);
-  loaders_ = new QListWidget(this);
+  loaders_ = new FormatList(this);
+  loaders_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   loaders_->setObjectName(QStringLiteral("loaders"));
+  loaders_->setProperty("readPanel", true);
   const int side = style()->pixelMetric(QStyle::PM_SmallIconSize);
   loaders_->setIconSize(QSize(side, side));
   // A long member path must not steal the fifth row for a horizontal
@@ -133,7 +157,11 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
     const auto loader = row.value("loader").toString();
     QString text =
         row.value("format_display").toString(row.value("text").toString());
-    if (loader != QLatin1String("binary"))
+    if (loader == QLatin1String("plugin") && row.value("loadable").toBool())
+      text += (row.value("lift").toBool() || row.value("graph_only").toBool())
+                  ? tr(" [processor plugin]")
+                  : tr(" [disassembly only]");
+    else if (loader != QLatin1String("binary"))
       text += QStringLiteral(" [%1]").arg(loader);
     const auto glyph = loader == QLatin1String("binary")
                            ? QStringLiteral("operand_binary")
@@ -143,6 +171,8 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
       item->setFlags(item->flags() &
                      ~(Qt::ItemIsEnabled | Qt::ItemIsSelectable));
       item->setToolTip(row.value("reason").toString());
+    } else if (loader == QLatin1String("plugin")) {
+      item->setToolTip(row.value("description").toString());
     } else if (row.value("by_name").toBool()) {
       item->setToolTip(tr("Listed for the file's name alone; its contents do "
                           "not show this format"));
@@ -150,16 +180,20 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
       item->setToolTip(Qt::convertFromPlainText(text));
     }
   }
-  const int shown = std::clamp(loaders_->count(), 1, ListedRows);
-  loaders_->setFixedHeight(loaders_->sizeHintForRow(0) * shown +
-                           2 * loaders_->frameWidth());
-  layout->addWidget(heading);
-  layout->addWidget(loaders_);
+  // Keep each caption closer to its choices than to the previous section.
+  auto *formats = new QVBoxLayout;
+  formats->setSpacing(
+      ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing / 2);
+  formats->addWidget(heading);
+  formats->addWidget(loaders_);
+  layout->addLayout(formats);
 
   // The processor the chosen loader reads the file as.
-  processorHeading_ = new QLabel(this);
+  processorHeading_ =
+      new QLabel(tr("Processor t&ype (double-click to set)"), this);
   processors_ = new QTreeWidget(this);
   processors_->setObjectName(QStringLiteral("processors"));
+  processors_->setProperty("readPanel", true);
   processors_->setColumnCount(2);
   processors_->setHeaderHidden(true);
   processorHeading_->setBuddy(processors_);
@@ -177,31 +211,53 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
         item->setData(0, BinaryRole, processor.binary);
       }
   }
+  QMap<QString, QTreeWidgetItem *> plugins;
+  for (const auto &value : rows_) {
+    const auto row = value.toObject();
+    const auto plugin = row.value("plugin").toString();
+    if (plugin.isEmpty() || !row.value("loadable").toBool())
+      continue;
+    auto *&folder = plugins[plugin];
+    if (!folder) {
+      folder = new QTreeWidgetItem(processors_, {plugin});
+      folder->setFlags(folder->flags() & ~Qt::ItemIsSelectable);
+    }
+    const auto id = row.value("processor").toString();
+    auto *item = new QTreeWidgetItem(folder, {id, plugin});
+    item->setData(0, Qt::UserRole, id);
+    item->setData(0, PluginRole, plugin);
+    item->setToolTip(0, row.value("description").toString());
+  }
   processors_->expandAll();
   // Give translated descriptions the flexible column. Keep short names
   // together at the trailing edge instead of crowding long descriptions.
   processors_->header()->setStretchLastSection(false);
   processors_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
   processors_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-  auto *processorRow = new QHBoxLayout;
-  processorRow->addWidget(processorHeading_);
+  auto *processorSection = new QVBoxLayout;
+  processorSection->setSpacing(formats->spacing());
+  processorSection->addWidget(processorHeading_);
+  processorSection->addWidget(processors_, 1);
+  layout->addLayout(processorSection);
+
+  // A processor from the header is a fact. Line it up with the fields
+  // that follow it, rather than leaving the value at the far window edge.
+  placement_ = new QFormLayout;
+  placement_->setRowWrapPolicy(QFormLayout::WrapLongRows);
   processorSummary_ = new QLabel(this);
   processorSummary_->setObjectName(QStringLiteral("loadProcessor"));
   processorSummary_->setTextFormat(Qt::PlainText);
   processorSummary_->setWordWrap(true);
   processorSummary_->setAlignment(QStyle::visualAlignment(
-      layoutDirection(), Qt::AlignTrailing | Qt::AlignVCenter));
-  processorRow->addWidget(processorSummary_, 1);
-  layout->addLayout(processorRow);
-  layout->addWidget(processors_, 1);
+      layoutDirection(), Qt::AlignLeading | Qt::AlignVCenter));
+  placement_->addRow(tr("Processor t&ype"), processorSummary_);
 
-  // Where a binary file's bytes map, as IDA's image base and memory
-  // organization ask.
-  placement_ = new QFormLayout;
+  // Where a binary file's bytes map.
   const auto field = [this](const char *name, const QString &text,
                             const QString &placeholder) {
     auto *edit = new QLineEdit(text, this);
     edit->setObjectName(QLatin1String(name));
+    edit->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
     edit->setPlaceholderText(placeholder);
     connect(edit, &QLineEdit::textChanged, this, &LoadFileDialog::update);
     return edit;
@@ -218,9 +274,12 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
   placement_->addRow(tr("File &offset"), offset_);
   placement_->addRow(tr("Loading si&ze"), size_);
   placement_->addRow(tr("E&ntry point"), entry_);
+  configuration_ = field("processorConfiguration", {}, {});
+  placement_->addRow(tr("Processor options"), configuration_);
   // The conventions the code follows, read from the code unless chosen.
   platform_ = new QComboBox(this);
   platform_->setObjectName(QStringLiteral("platform"));
+  platform_->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
   platform_->setToolTip(
       tr("The platform the code was built for, whose conventions it "
          "follows: how calls pass arguments, which registers they keep, and "
@@ -233,6 +292,11 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
   armModes_ = field("armFunctionModes", {}, tr("0x1000:arm, 0x1010:thumb"));
   armModes_->setToolTip(tr("Optional instruction states for function entries "
                            "whose ARM or Thumb mode is missing."));
+  // A partial example can hide the second mode. Give the editor its
+  // example and text insets even when the caption needs a line of its own.
+  armModes_->ensurePolished();
+  armModes_->setMinimumWidth(armModes_->fontMetrics().horizontalAdvance(
+      QStringLiteral("  %1  ").arg(armModes_->placeholderText())));
   placement_->addRow(tr("ARM/Thumb function modes"), armModes_);
   layout->addLayout(placement_);
 
@@ -264,8 +328,8 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
   optionsLayout->addStretch();
   groups->addWidget(analysisGroup);
   groups->addWidget(optionsGroup);
-  layout->addLayout(groups);
 
+  // Explain the format or a rejected field here, before unrelated options.
   auto *feedback = new QHBoxLayout;
   note_ = new QLabel(this);
   note_->setObjectName(QStringLiteral("note"));
@@ -277,6 +341,7 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
   feedback->addWidget(noteIcon_, 0, Qt::AlignTop);
   feedback->addWidget(note_, 1);
   layout->addLayout(feedback);
+  layout->addLayout(groups);
 
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -296,15 +361,6 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
           });
   connect(processors_, &QTreeWidget::currentItemChanged, this,
           &LoadFileDialog::update);
-  // The first row loading can read for the file's contents is the default,
-  // as in IDA; a row a loader took for the file's name alone is never chosen
-  // for the user.
-  for (int index = 0; index < loaders_->count(); ++index)
-    if ((loaders_->item(index)->flags() & Qt::ItemIsEnabled) &&
-        !rows_[index].toObject().value("by_name").toBool()) {
-      loaders_->setCurrentRow(index);
-      break;
-    }
   // The processor the bytes name, where a structure at their start says the
   // code runs, and where the code's instructions start when not on a word.
   for (const auto &value : rows_) {
@@ -321,6 +377,15 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
       offset_->setText(QStringLiteral("0x%1").arg(start, 0, 16));
     }
   }
+  // Populate the raw placement first. A manually selected architecture or
+  // a match on the filename alone must never become the default.
+  for (int index = 0; index < loaders_->count(); ++index)
+    if ((loaders_->item(index)->flags() & Qt::ItemIsEnabled) &&
+        !rows_[index].toObject().value("manual").toBool() &&
+        !rows_[index].toObject().value("by_name").toBool()) {
+      loaders_->setCurrentRow(index);
+      break;
+    }
   select();
 }
 
@@ -364,7 +429,19 @@ LoadOptions LoadFileDialog::options() const {
   // as a binary file does.
   if (const int chosen = row(); chosen >= 0) {
     const auto picked = rows_[chosen].toObject();
-    if (binary() || picked.value("by_name").toBool())
+    if (picked.value("loader").toString() == QLatin1String("plugin")) {
+      options.loader = QStringLiteral("plugin");
+      options.plugin = picked.value("plugin").toString();
+      options.processor = picked.value("processor").toString();
+      if (configuration_->isEnabled() &&
+          !configuration_->text().trimmed().isEmpty())
+        options.processor +=
+            QLatin1Char(':') + configuration_->text().trimmed();
+      options.offset = number(offset_, 0).value_or(0);
+      options.entry = number(entry_);
+      options.analysis = false;
+      options.debugInfo = false;
+    } else if (binary() || picked.value("by_name").toBool())
       options.loader = picked.value("loader").toString();
     // A static library's row reads the member it names, and a hybrid PE
     // image's row the view it names.
@@ -410,6 +487,8 @@ void LoadFileDialog::setOptions(const QJsonObject &load, bool analysis,
     entries.append(it.key() + QLatin1Char(':') + it.value().toString());
   armModes_->setText(entries.join(QStringLiteral(", ")));
   const auto loader = load.value("loader").toString();
+  if (loader == QLatin1String("plugin"))
+    loaders_->setCurrentRow(-1);
   // The member of a static library the load read, by the key its row
   // names it by, or the view of a hybrid PE image, else the row of the
   // loader.
@@ -418,6 +497,10 @@ void LoadFileDialog::setOptions(const QJsonObject &load, bool analysis,
   for (int index = 0; index < loaders_->count(); ++index) {
     const auto row = rows_[index].toObject();
     if ((loaders_->item(index)->flags() & Qt::ItemIsEnabled) &&
+        (loader != QLatin1String("plugin") ||
+         (row.value("plugin") == load.value("plugin") &&
+          row.value("processor").toString() ==
+              load.value("processor").toString().section(':', 0, 0))) &&
         (!member.isUndefined() ? row.value("archive_member") == member
          : !view.isUndefined() ? row.value("hybrid_view") == view
                                : row.value("loader").toString() == loader)) {
@@ -440,6 +523,8 @@ void LoadFileDialog::setOptions(const QJsonObject &load, bool analysis,
   const auto size = load.value("size").toString();
   size_->setText(size == QLatin1String("0x0") ? QString() : size);
   entry_->setText(load.value("entry").toString());
+  if (loader == QLatin1String("plugin"))
+    configuration_->setText(load.value("processor").toString().section(':', 1));
   const int platform = platform_->findData(
       chosen("platform_source") ? load.value("platform").toString()
                                 : QString());
@@ -451,18 +536,47 @@ void LoadFileDialog::setOptions(const QJsonObject &load, bool analysis,
 void LoadFileDialog::select() {
   const int chosen = row();
   const bool raw = binary();
+  const QString plugin =
+      chosen >= 0 ? rows_[chosen].toObject().value("plugin").toString()
+                  : QString();
+  const bool registered = !plugin.isEmpty();
+  if (pluginPlacement_ != registered) {
+    const QSignalBlocker offsetQuiet(offset_), entryQuiet(entry_);
+    const QString offset = offset_->text(), entry = entry_->text();
+    offset_->setText(alternateOffset_);
+    entry_->setText(alternateEntry_);
+    alternateOffset_ = offset;
+    alternateEntry_ = entry;
+    pluginPlacement_ = registered;
+  }
   // A header names the processor; a binary file's is the user's to pick.
-  processorHeading_->setText(raw ? tr("Processor t&ype (double-click to set)")
-                                 : tr("Processor t&ype"));
   const bool changingMode = processors_->isVisible() != raw;
   processors_->setEnabled(raw);
-  processors_->setToolTip(raw ? tr("Choose the processor the file's code "
-                                   "runs on")
-                              : tr("The file's header states the processor"));
-  for (auto *field : {base_, offset_, size_, entry_}) {
+  processors_->setToolTip(
+      registered ? rows_[chosen].toObject().value("description").toString()
+      : raw      ? tr("Choose the processor the file's code runs on")
+                 : tr("The file's header states the processor"));
+  for (auto *field : {base_, size_}) {
     field->setEnabled(raw);
     placement_->setRowVisible(field, raw);
   }
+  for (auto *field : {offset_, entry_}) {
+    field->setEnabled(raw || registered);
+    placement_->setRowVisible(field, raw || registered);
+  }
+  entry_->setPlaceholderText(registered ? tr("Processor default")
+                                        : tr("The image base"));
+  const auto syntax =
+      registered ? rows_[chosen].toObject().value("configuration").toString()
+                 : QString();
+  if (configuration_->placeholderText() != syntax)
+    configuration_->clear();
+  configuration_->setPlaceholderText(syntax);
+  configuration_->setToolTip(syntax);
+  configuration_->setEnabled(!syntax.isEmpty());
+  placement_->setRowVisible(configuration_, !syntax.isEmpty());
+  debugInfo_->setEnabled(!registered);
+  analysis_->setEnabled(!registered);
   platform_->setEnabled(raw);
   placement_->setRowVisible(platform_, raw);
   // What the bytes name beats what the user picked for another file.
@@ -472,7 +586,7 @@ void LoadFileDialog::select() {
           : (chosen >= 0
                  ? rows_[chosen].toObject().value("processor").toString()
                  : QString());
-  const bool armImage = !raw && wanted == QLatin1String("arm");
+  const bool armImage = !raw && !registered && wanted == QLatin1String("arm");
   placement_->setRowVisible(armModes_, armImage);
   // Rewriting the tree moves its current item; the OK state follows once,
   // from the finished tree.
@@ -486,10 +600,11 @@ void LoadFileDialog::select() {
       const bool usable = !raw || item->data(0, BinaryRole).toBool();
       item->setFlags(usable ? item->flags() | Qt::ItemIsEnabled
                             : item->flags() & ~Qt::ItemIsEnabled);
-      if (!wanted.isEmpty() &&
+      if (!wanted.isEmpty() && item->data(0, PluginRole).toString() == plugin &&
           item->data(0, Qt::UserRole).toString() == wanted) {
         processors_->setCurrentItem(item);
         item->setSelected(true);
+        processors_->scrollToItem(item);
       }
     }
   }
@@ -499,8 +614,8 @@ void LoadFileDialog::select() {
   processors_->setVisible(raw);
   if (raw && !current)
     processors_->scrollToTop();
-  processorHeading_->setVisible(raw || current);
-  processorSummary_->setVisible(!raw && current);
+  processorHeading_->setVisible(raw);
+  placement_->setRowVisible(processorSummary_, !raw && current);
   if (!raw && current) {
     processorSummary_->setText(current->text(0) + QStringLiteral(" · ") +
                                current->text(1));
@@ -589,6 +704,23 @@ void LoadFileDialog::update() {
     } else {
       note = tr("Choose a format to load this file.");
     }
+  } else if (rows_[chosen].toObject().value("loader").toString() ==
+             QLatin1String("plugin")) {
+    if (!number(offset_, 0))
+      invalid = offset_;
+    else if (!entry_->text().trimmed().isEmpty() && !number(entry_))
+      invalid = entry_;
+    else {
+      acceptable = true;
+      note = rows_[chosen].toObject().value("lift").toBool()
+                 ? tr("Processor plugin: open the graph with Space and "
+                      "pseudocode with F5.")
+             : rows_[chosen].toObject().value("graph_only").toBool()
+                 ? tr("Open the control flow graph with Space. Pseudocode is "
+                      "unavailable.")
+                 : tr("This processor provides disassembly only, without a "
+                      "graph or pseudocode.");
+    }
   } else if (binary()) {
     const QString identified = identification();
     if (chosenProcessor().isEmpty())
@@ -652,10 +784,13 @@ void LoadFileDialog::showNote(QString note, QLineEdit *invalid,
              message.arg(value);
     }
   }
+  const bool error = invalid || unavailable;
+  // The field label and glyph already point at a typing error. Reserve
+  // an emphasized message for a format with no field the user can fix.
+  setStatusTone(*note_, unavailable ? QStringLiteral("error") : QString());
   if (!note.isEmpty())
-    noteIcon_->setIcon(icon(invalid || unavailable
-                                ? QStringLiteral("message_critical")
-                                : QStringLiteral("message_information")));
+    noteIcon_->setIcon(icon(error ? QStringLiteral("message_critical")
+                                  : QStringLiteral("message_information")));
   noteIcon_->setVisible(!note.isEmpty());
   setStatusMessage(*note_, *noteIcon_, note);
   note_->setVisible(!note.isEmpty());

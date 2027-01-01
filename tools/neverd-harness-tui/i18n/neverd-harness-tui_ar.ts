@@ -4,6 +4,22 @@
   <context>
     <name>neverd::harness::TerminalText</name>
     <message>
+      <source>Later updates stay with the previous answer.</source>
+      <translation>تبقى الإضافات اللاحقة مرتبطة بالإجابة السابقة.</translation>
+    </message>
+    <message>
+      <source>Send again with the original context? Your draft stays here. Switch back to the previous answer to see its follow-ups.</source>
+      <translation>هل تريد إعادة الإرسال بالسياق الأصلي؟ ستبقى مسودتك كما هي. ارجع إلى الإجابة السابقة لعرض أسئلة المتابعة.</translation>
+    </message>
+    <message>
+      <source>Cannot read the collaboration profile.</source>
+      <translation>تعذّرت قراءة ملف إعدادات التعاون.</translation>
+    </message>
+    <message>
+      <source>Token file</source>
+      <translation>ملف الرمز</translation>
+    </message>
+    <message>
       <source>
 
 Project  </source>
@@ -146,9 +162,9 @@ Esc      رجوع</translation>
 </translation>
     </message>
     <message>
-      <source>Enter    Send or queue in chat; select in lists
+      <source>Enter    Send (during a task: %1); select in lists
 </source>
-      <translation>Enter    إرسال أو إضافة إلى قائمة الانتظار في المحادثة واختيار عنصر في القوائم
+      <translation>Enter    إرسال (أثناء المهمة: %1)؛ اختيار عنصر في القوائم
 </translation>
     </message>
     <message>
@@ -164,8 +180,8 @@ Esc      رجوع</translation>
       <translation>Ctrl-P الأوامر</translation>
     </message>
     <message>
-      <source>Enter Send/Queue</source>
-      <translation>Enter إرسال/انتظار</translation>
+      <source>Send</source>
+      <translation>إرسال</translation>
     </message>
     <message>
       <source>Enter a file path.</source>
@@ -262,10 +278,6 @@ F10      خروج
     <message>
       <source>F5   Send or queue message</source>
       <translation>F5   إرسال الرسالة أو إضافتها إلى قائمة الانتظار</translation>
-    </message>
-    <message>
-      <source>F5 Send/Queue</source>
-      <translation>F5 إرسال/انتظار</translation>
     </message>
     <message>
       <source>F6   Steer current run</source>
@@ -828,6 +840,22 @@ F10      خروج
     <message>
       <source>Set start</source>
       <translation>تعيين البداية</translation>
+    </message>
+    <message>
+      <source>Add multiple files…</source>
+      <translation>إضافة عدة ملفات…</translation>
+    </message>
+    <message>
+      <source>One absolute file path per line</source>
+      <translation>مسار ملف مطلق واحد في كل سطر</translation>
+    </message>
+    <message>
+      <source>Paste image</source>
+      <translation>لصق صورة</translation>
+    </message>
+    <message>
+      <source>No clipboard image available. Choose a file with F3.</source>
+      <translation>لا توجد صورة متاحة في الحافظة. اضغط على F3 لاختيار ملف.</translation>
     </message>
   </context>
   <context>

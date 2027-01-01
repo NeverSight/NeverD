@@ -84,7 +84,6 @@ struct SyscallConvention;
 class DebugContext;
 struct MedDynamicStackLookups;
 class MedLLVMEmitterTestPeer;
-class RelocatedFunctionEntryVerifier;
 class MedLLVMProvenanceTestPeer;
 class LLVMSourceMap;
 class PreparedPortableX87Function;
@@ -146,6 +145,11 @@ public:
   /// pointer cells. Standalone reconstruction keeps the default mirror mode.
   void setOriginalImageStorageForSource(bool Enabled) {
     OriginalImageStorageForSource = Enabled;
+  }
+  /// A single-function IR view declares its image mirrors without their
+  /// initializers. It never supplies a definition for reconstruction.
+  void setDeclarePointerMirrorsForInspection(bool Enabled) {
+    DeclarePointerMirrorsForInspection = Enabled;
   }
   /// The native image loader relocates local label addresses in pointer slots.
   void setRelocatedDispatchLabels(bool Enabled) {
@@ -293,6 +297,17 @@ public:
   }
 
 private:
+  // Only the shard pipeline can take responsibility for verifying the
+  // emitted module before the first pass, including on a retry.
+  friend class Pipeline;
+  enum class Verification { Emitter, ShardPipeline };
+  std::unique_ptr<llvm::Module>
+  emitImpl(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
+           const std::string &ModName, Arch TheArch,
+           const std::vector<std::pair<va_t, std::string>> &Imports,
+           const BinaryImage *Img, BinaryFormat Fmt, bool MergeableGlobals,
+           const std::vector<char> *BodyMask, Verification Owner);
+
   llvm::ArrayRef<MedFunc> SourceCalleeDeclarations;
   const MedFunc *PortableBody = nullptr;
   const PreparedPortableX87Function *PortableInterface = nullptr;
@@ -306,6 +321,7 @@ private:
   bool PreserveUnknownSourceValues = false;
   bool OriginalImageStorageForSource = false;
   bool RelocatedDispatchLabels = false;
+  bool DeclarePointerMirrorsForInspection = false;
   bool usesOriginalImageStorage() const;
   bool isOriginalImagePageAddress(const MedVar &Value) const;
   bool isOriginalImagePageBase(uint64_t Page) const;
@@ -324,6 +340,7 @@ private:
     uint64_t AliasNodes = 0;
     uint64_t StableOffsetProofs = 0;
     uint64_t StableOffsetNodes = 0;
+    uint64_t ScalarReachNodes = 0;
     uint64_t ClosedScalarNodes = 0;
     uint64_t IndexedBaseProofs = 0;
     uint64_t IndexConstraintNodes = 0;
@@ -543,6 +560,8 @@ private:
                                llvm::IRBuilder<> &Builder);
 
   // x86 side-effect dispatch and helpers
+  bool emitX86RegistrationDivision(const MedBlock &Block, size_t &Index,
+                                   llvm::IRBuilder<> &Builder);
   bool emitX86Sideeffect(const MedOp &Op, Intrinsic IC,
                          llvm::IRBuilder<> &Builder);
   bool emitX86DebugTrap(const MedOp &Op, Intrinsic IC,
@@ -639,6 +658,23 @@ private:
   llvm::Type *mapNdtype(const TypeRef &Ty);
   llvm::Value *getIncomingParameter(const MedVar &V,
                                     llvm::IRBuilder<> &Builder);
+  /// A pointer-sized value still supplied by a bound register argument.
+  /// The entry copy may name the same register on both sides.
+  bool isBoundEntryWord(const MedVar &V) const;
+  /// Strip only full-width SSA copies when proving a returned choice.
+  const MedVar *returnedWordSource(const MedVar &V) const;
+  /// The complete SSA result of a call, with the width of a pointer.
+  bool isPointerSizedCallResult(const MedVar &V, const MedOp *Def) const;
+  /// An argument, a call result or a word loaded from caller or program
+  /// storage.
+  bool isRuntimeReturnWord(const MedVar &Source) const;
+  struct ReturnedDataPhi {
+    llvm::AllocaInst *Original = nullptr;
+    llvm::AllocaInst *Slot = nullptr;
+    std::map<int, llvm::Constant *> Addresses;
+  };
+  ReturnedDataPhi planReturnedDataPhi(const MedBlock &Block,
+                                      const PhiNode &Phi);
   /// Whether \p V, the function's incoming register, holds nothing its
   /// caller chose: a register the convention leaves unspecified at entry
   /// (TargetRegInfo::isUnspecifiedAtEntry) of a function whose debug
@@ -679,6 +715,10 @@ private:
   /// getVar and retains its relocatable identity.
   llvm::Value *getPhiIncomingConstant(const MedVar &V, uint16_t OutputSize,
                                       llvm::IRBuilder<> &Builder);
+
+  /// Use the same entry evidence when copying a constant on an edge and
+  /// when proving the identity of the value at the join.
+  MedVar phiEdgeIdentity(MedVar V, uint16_t OutputSize);
 
   /// Materialize one PHI-edge value using the same occurrence policy for
   /// ordinary and exceptional edges.  Exact code identities are rebuilt at
@@ -746,6 +786,10 @@ private:
   /// Every other STORE of the fragment is a true value escape.
   bool addressFragmentCanStayInLocalFrameSlot(const MedVar &SlotAddr,
                                               uint16_t StoredSize) const;
+  /// Every aliasing read must have exact reaching stores. A non-null
+  /// OnlyRead also excludes other reads and escapes of interior bytes.
+  bool frameSlotHasProvenReads(const MedVar &SlotAddr, uint16_t StoredSize,
+                               const MedOp *OnlyRead) const;
   bool rejectEscapingAddressFragment(const MedVar &V,
                                      const char *SinkDescription) const;
   /// The non-recursive core of getVarSymbolizesDataConstant.  This excludes
@@ -1206,6 +1250,11 @@ private:
   /// const string pointers) may have its read-only pointer symbolized at the
   /// store.
   bool frameSlotReloadUsedLocally(const MedVar &StoreAddr) const;
+  struct FrameReturnCopy {
+    const MedOp *Store = nullptr;
+    const MedOp *Reload = nullptr;
+  };
+  FrameReturnCopy findFrameReturnCopy() const;
 
   /// The read-only image address whose rebuilt counterpart a store of
   /// \p Stored to \p StoreAddr writes in its place, or nothing where the store
@@ -1515,6 +1564,10 @@ private:
     /// The LOAD sits in a loop that walks [begin, end) of a table and the
     /// table is empty: it never runs.
     bool NeverLoaded = false;
+    /// An unbounded runtime index can share a residue with unrelated fields
+    /// in storage. An index bound or a loop counter requires the selected
+    /// slots themselves to support the call.
+    bool MayUseStorageBounds = false;
 
     bool isCallableOnly() const {
       return Complete && (SawCode || SawImport || SawRuntimeCallable) &&
@@ -1731,6 +1784,17 @@ private:
   /// both models stay internally consistent.
   bool constIsWritableRunEndPointer(uint64_t Val) const;
 
+  // LLVM's DenseMapInfo for signed 64-bit integers can drop the high
+  // 32 bits. Keep the packed value unsigned so same-version temporaries
+  // with different IDs do not all start probing the same bucket. The
+  // kind remains separate and cannot equal either int sentinel.
+  using SSAValueKey = std::pair<uint64_t, int>;
+  static SSAValueKey ssaValueKey(const MedVar &V) {
+    const uint64_t Id = static_cast<uint32_t>(V.Id);
+    return {(Id << 32) | static_cast<uint32_t>(V.SSAVer),
+            static_cast<int>(V.Kind)};
+  }
+
   /// Lazily (re)build the per-function (Kind,Id,SSAVer)->defining-op and ->phi
   /// indexes when \ref CurMedFunc changes.  Lets the const-classification
   /// backward walks resolve a variable's definition in O(1) instead of scanning
@@ -1743,9 +1807,9 @@ private:
   /// constant or an undefined variable.  Backed by \ref ensureDefPhiIndex.
   const MedOp *lookupDef(const MedVar &V) const;
   const PhiNode *lookupPhi(const MedVar &V) const;
-  /// The address an i386 PIC expression folds to (foldI386PicAddress), in an
-  /// original-image view also through the frame reloads
-  /// collectFrameReloadSources proves.
+  /// The address an i386 PIC expression folds to (foldI386PicAddress).
+  /// Follow proven frame reloads in the original image view and reloads
+  /// of the linked ELF GOT in the whole program.
   std::optional<uint64_t>
   foldAuthenticatedI386PicAddress(const MedVar &Address) const;
   /// The block of CurMedFunc holding \p Phi, or null.
@@ -1760,13 +1824,13 @@ private:
   /// \ref lookupDef / \ref lookupPhi index rather than rescanning every op in
   /// the function.
   bool frameDerivedRec(const MedVar &V,
-                       llvm::DenseSet<std::pair<int64_t, int>> &Visited) const;
+                       llvm::DenseSet<SSAValueKey> &Visited) const;
 
   /// Recursive worker for \ref varMayBeFrameAddress.  This intentionally
   /// includes both the stack pointer and a live-in frame pointer, unlike the
   /// SP-specific varIsFrameDerived predicate used by address lowering.
   bool frameAddressRec(const MedVar &V,
-                       llvm::DenseSet<std::pair<int64_t, int>> &Visited) const;
+                       llvm::DenseSet<SSAValueKey> &Visited) const;
 
   /// Per-function memoization for the two const classifiers below.  Both are
   /// pure functions of (CurMedFunc, Val), but each call is O(ops^2) and getVar
@@ -1792,7 +1856,7 @@ private:
   /// Whether the pointer-width cell at \p SlotVA is filled only by the
   /// program: no relocation, import binding or loader contract names it, no
   /// import table shares its section, and the image starts it empty.
-  bool isProgramFilledCallSlot(va_t SlotVA) const;
+  bool isProgramFilledPointerSlot(va_t SlotVA) const;
   /// The current function's tables isSlotTableInCode can name, found once
   /// per function: most functions keep none in their code.
   mutable const MedFunc *SlotTablesInCodeFunc = nullptr;
@@ -2012,6 +2076,8 @@ private:
 
   llvm::Function *materializeImageFunctionDeclaration(va_t Entry,
                                                       llvm::StringRef Name);
+  /// Bind provisional image addresses to declarations from emitted calls.
+  bool finalizeImageFunctionDeclarations();
 
   /// Build (and cache) a constant global mirroring the entire read-only data
   /// segment that contains \p SlotVA, with every code-pointer relocation slot
@@ -2385,6 +2451,11 @@ private:
   mutable std::unordered_set<FrameReloadOccurrenceKey,
                              detail::ProvenanceKeyHash>
       AmbiguousFrameReloadOccurrences;
+  // The frame-domain audit also needs atomics and intrinsic operands.
+  // Keep the numeric sites alive across nested analyses that invalidate
+  // the lookup tables while the current function remains immutable.
+  using FrameDomainLocations = std::vector<FrameReloadOccurrenceLocator>;
+  mutable std::shared_ptr<const FrameDomainLocations> FrameDomainSites;
   mutable FrameReloadCacheState FrameReloadSourceState =
       FrameReloadCacheState::Empty;
   mutable bool FrameReloadBuildSawReentrantQuery = false;
@@ -2548,16 +2619,10 @@ private:
   std::map<std::tuple<unsigned, int, int>, AggregateCallResult>
       AggregateCallResults;
 
-  // Per-function (Kind,Id,SSAVer)->definition indexes, rebuilt lazily when
-  // CurMedFunc changes (see ensureDefPhiIndex / lookupDef / lookupPhi).  The
-  // key is {(Id<<32)|SSAVer, Kind}: lossless for the 32-bit Id/SSAVer, and the
-  // small Kind enum in .second never collides with DenseMap's int
-  // empty/tombstone sentinels.  Replaces the O(ops) linear def scans the
-  // const-pointer classifier previously ran inside its per-access backward
-  // walks.
+  // Built together on the first definition or PHI lookup in CurMedFunc.
   mutable const MedFunc *DefPhiIndexFor = nullptr;
-  mutable llvm::DenseMap<std::pair<int64_t, int>, const MedOp *> DefIndex;
-  mutable llvm::DenseMap<std::pair<int64_t, int>, const PhiNode *> PhiIndex;
+  mutable llvm::DenseMap<SSAValueKey, const MedOp *> DefIndex;
+  mutable llvm::DenseMap<SSAValueKey, const PhiNode *> PhiIndex;
   mutable llvm::DenseMap<const PhiNode *, const MedBlock *> PhiBlocks;
   mutable std::map<int, const MedBlock *> UniqueBlockIndex;
   mutable bool UniqueBlockIds = true;
@@ -2569,8 +2634,7 @@ private:
     const MedCallClobber *First = nullptr;
     bool Ambiguous = false;
   };
-  mutable llvm::DenseMap<std::pair<int64_t, int>, IndexedCallClobber>
-      CallClobberIndex;
+  mutable llvm::DenseMap<SSAValueKey, IndexedCallClobber> CallClobberIndex;
   mutable llvm::DenseMap<uint64_t, std::vector<const MedCallClobber *>>
       CallSiteClobberIndex;
   mutable llvm::DenseMap<uint64_t, const MedOp *> CallOperationIndex;
@@ -2594,7 +2658,10 @@ private:
   mutable const MedFunc *IndexConstraintScope = nullptr;
   mutable std::shared_ptr<index_constraint::FunctionIndex> IndexConstraintView;
   std::shared_ptr<index_constraint::FunctionIndex> *indexConstraintView() const;
-  mutable std::map<std::pair<AddressProvenanceVarKey, bool>, bool>
+  // Only exact lookups consume these answers. Include the occurrence's
+  // full provenance and the layout role, even for cached negative results.
+  mutable std::unordered_map<std::pair<AddressProvenanceVarKey, bool>, bool,
+                             detail::ProvenanceKeyHash>
       CodeIdentityOccurrenceCache;
 
   // Conservative feasible CFG edges after pruning only statically proven
@@ -2632,14 +2699,13 @@ private:
   // reached at), so a top-level query for a given (Kind,Id,SSAVer) is cached
   // and reused across the many per-operand queries the op emitter makes — the
   // emit hot path (frameDerivedRec dominated MedLLVMEmitter::emit on large
-  // functions).  Same {(Id<<32)|SSAVer, Kind} key scheme as DefIndex.
+  // functions).
   mutable const MedFunc *FrameDerivedCacheFor = nullptr;
-  mutable llvm::DenseMap<std::pair<int64_t, int>, bool> FrameDerivedCache;
+  mutable llvm::DenseMap<SSAValueKey, bool> FrameDerivedCache;
   mutable const MedFunc *FrameAddressCacheFor = nullptr;
-  mutable llvm::DenseMap<std::pair<int64_t, int>, bool> FrameAddressCache;
+  mutable llvm::DenseMap<SSAValueKey, bool> FrameAddressCache;
   mutable const MedFunc *FrameDependencyIndexFor = nullptr;
-  mutable llvm::DenseMap<std::pair<int64_t, int>, size_t>
-      FrameDependencyComponents;
+  mutable llvm::DenseMap<SSAValueKey, size_t> FrameDependencyComponents;
   bool mayCloseFrameRecurrence(const MedVar &Dependency,
                                const MedVar &Anchor) const;
   mutable const MedFunc *FrameReloadCacheFor = nullptr;
@@ -2890,7 +2956,8 @@ private:
   std::map<uint64_t, llvm::Constant *> CodePtrTableGlobals;
   /// The runs [start, end) whose relocated slots passed the mirror's checks.
   std::set<std::pair<uint64_t, uint64_t>> VerifiedCodePtrRuns;
-  std::shared_ptr<RelocatedFunctionEntryVerifier> RelocatedEntryProofs;
+  struct ImageFunctionState;
+  std::shared_ptr<ImageFunctionState> ImageFunctions;
   bool ImageFunctionSymbolsIndexed = false;
   std::unordered_map<va_t, const Symbol *> ImageFunctionEntrySymbols;
   std::unordered_map<va_t, const Symbol *> ImageFunctionEndSymbols;

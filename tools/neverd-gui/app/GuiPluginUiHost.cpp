@@ -13,6 +13,7 @@
 #include "Theme.h"
 #include "mcp/GuiSessionBroker.h"
 
+#include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
 #include <QCoreApplication>
@@ -76,6 +77,7 @@ QRect adjacentSpace(QRect area, const QRect &anchor, Qt::Edge edge, int gap) {
 class GuiPluginUiHost::Binding final : public QObject,
                                        public pluginui::Context,
                                        public pluginui::MenuContext,
+                                       public pluginui::DocumentContext,
                                        public pluginui::InvestigationContext,
                                        public pluginui::AppearanceContext {
   Q_DECLARE_TR_FUNCTIONS(neverd::gui::GuiPluginUiHost::Binding)
@@ -90,7 +92,8 @@ public:
 
   Binding(GuiPluginUiHost &host, plugin::Owner scope, QString pluginId)
       : QObject(&host), Host(host), Scope(scope), PluginId(std::move(pluginId)),
-        Epoch(host.Jobs.context().value("epoch")) {
+        Epoch(host.Jobs.context().value("epoch")),
+        ProjectId(host.Jobs.context().value("project_id")) {
     Host.Bindings.append(this);
   }
 
@@ -246,12 +249,32 @@ public:
   }
 
   QJsonObject captureContext() const override {
-    const auto context = Host.Project.pluginServices().currentContext();
-    return !Retiring && context.value("epoch") == Epoch ? context
-                                                        : QJsonObject{};
+    if (Retiring)
+      return {};
+    const auto context = Host.Project.pluginServices().currentContext(PluginId);
+    return context.value("epoch") == Epoch &&
+                   context.value("project_id") == ProjectId
+               ? context
+               : QJsonObject{};
   }
 
   void watchContext(QObject *receiver, Observer observer) override {
+    if (captureContext().contains("document")) {
+      // Position changes are private to this view. Publishing them through
+      // PluginJobs would hand the selection to every running plugin.
+      const auto connection = connect(&Host.Project.pluginServices(),
+                                      &PluginServices::contextChanged, this,
+                                      [this, observer = std::move(observer)] {
+                                        if (Active && !Retiring) {
+                                          const auto context = captureContext();
+                                          if (context.contains("document"))
+                                            observer(context);
+                                        }
+                                      });
+      connect(receiver, &QObject::destroyed, this,
+              [connection] { QObject::disconnect(connection); });
+      return;
+    }
     const auto connection =
         connect(&Host.Jobs, &PluginJobs::contextChanged, this,
                 [this, observer = std::move(observer)](const auto &context) {
@@ -264,21 +287,30 @@ public:
 
   QString attachSession(const QJsonObject &binding, QString &error) override {
     const auto current = captureContext();
-    if (!Active || !sameProject(current, binding)) {
+    const bool document = current.contains("document");
+    if (!Active || !sameProject(current, binding) ||
+        (document && (binding["document"] != current["document"] ||
+                      binding["sha256"] != current["sha256"]))) {
       error = tr("The analysis session has changed.");
       return {};
     }
     if (!Broker) {
       Broker = new GuiSessionBroker(this);
-      connect(Broker, &GuiSessionBroker::queryRequested, &Host.Project,
-              &Session::externalQuery);
-      connect(&Host.Project, &Session::externalResponse, Broker,
-              &GuiSessionBroker::reply);
-      connect(&Host.Jobs, &PluginJobs::contextChanged, Broker,
-              &GuiSessionBroker::setSelection);
+      if (document) {
+        Broker->setDocument(current);
+      } else {
+        connect(Broker, &GuiSessionBroker::queryRequested, &Host.Project,
+                &Session::externalQuery);
+        connect(&Host.Project, &Session::externalResponse, Broker,
+                &GuiSessionBroker::reply);
+        connect(&Host.Jobs, &PluginJobs::contextChanged, Broker,
+                &GuiSessionBroker::setSelection);
+      }
     }
-    Broker->setWorkerCapabilities(Host.Project.workerCapabilities());
-    Broker->setSelection(current);
+    if (!document) {
+      Broker->setWorkerCapabilities(Host.Project.workerCapabilities());
+      Broker->setSelection(current);
+    }
     if (!Broker->start()) {
       error = Broker->status();
       return {};
@@ -302,11 +334,24 @@ public:
   QString language() const override { return currentLanguage(); }
   QFont codeFont() const override { return Theme::instance().codeFont(); }
 
+  QFuture<bool> navigateDocument(const QJsonObject &position,
+                                 const QJsonObject &binding) override {
+    const auto current = captureContext();
+    if (!Active || !Host.locateDocument || !current.contains("document") ||
+        !sameProject(current, binding) ||
+        binding["revision"] != current["revision"] ||
+        binding["sha256"] != current["sha256"] ||
+        binding["document"] != current["document"] ||
+        position["document"] != current["document"])
+      return QtFuture::makeReadyValueFuture(false);
+    return Host.locateDocument(position);
+  }
+
   bool navigate(const QString &address, const QJsonObject &binding) override {
     if (!Active)
       return false;
     const auto current = captureContext();
-    if (!sameProject(current, binding) ||
+    if (current.contains("document") || !sameProject(current, binding) ||
         (binding.contains("revision") &&
          binding["revision"] != current["revision"]) ||
         !parseAddress(address))
@@ -318,7 +363,7 @@ public:
   GuiPluginUiHost &Host;
   plugin::Owner Scope;
   QString PluginId;
-  QJsonValue Epoch;
+  QJsonValue Epoch, ProjectId;
   QList<View> Views;
   QMap<QString, QAction *> MenuActions;
   GuiSessionBroker *Broker = nullptr;
@@ -470,8 +515,24 @@ void GuiPluginUiHost::moveViews(QWidget &surface,
   scheduleLayout();
 }
 
-bool GuiPluginUiHost::eventFilter(QObject *, QEvent *event) {
+void GuiPluginUiHost::keepClear(QWidget &control) {
+  if (Controls.contains(&control))
+    return;
+  Controls.insert(&control);
+  control.installEventFilter(this);
+  connect(&control, &QObject::destroyed, this, [this, button = &control] {
+    Controls.remove(button);
+    scheduleLayout();
+  });
+  scheduleLayout();
+}
+
+bool GuiPluginUiHost::eventFilter(QObject *object, QEvent *event) {
   switch (event->type()) {
+  case QEvent::Move:
+    if (Controls.contains(qobject_cast<QWidget *>(object)))
+      scheduleLayout();
+    break;
   case QEvent::Resize:
   case QEvent::Show:
   case QEvent::Hide:
@@ -500,6 +561,24 @@ void GuiPluginUiHost::scheduleLayout() {
     LayoutQueued = false;
     layoutViews();
   });
+}
+
+void GuiPluginUiHost::clearActions(QRect &geometry, int gap, int top) const {
+  // A narrow footer can wrap. Move above each intersecting row without
+  // covering a button on the preceding one or changing the launcher's size.
+  while (geometry.top() > top) {
+    int y = geometry.top();
+    for (auto *control : Controls) {
+      if (!control->isVisible() || control->window() != Surface)
+        continue;
+      const QRect action(control->mapTo(Surface, QPoint()), control->size());
+      if (geometry.intersects(action))
+        y = std::min(y, action.top() - gap - geometry.height());
+    }
+    if (y == geometry.top() || y < top)
+      break;
+    geometry.moveTop(y);
+  }
 }
 
 void GuiPluginUiHost::layoutViews() {
@@ -579,11 +658,14 @@ void GuiPluginUiHost::layoutViews() {
                                  : bounds.left();
         y = anchorRect.center().y() - size.height() / 2;
       }
-      const QRect geometry(
+      QRect geometry(
           QPoint(
               std::clamp(x, bounds.left(), bounds.right() - size.width() + 1),
               std::clamp(y, bounds.top(), bounds.bottom() - size.height() + 1)),
           size);
+      if (bottom && !requested && !anchor &&
+          qobject_cast<QAbstractButton *>(widget))
+        clearActions(geometry, gap, bounds.top());
       if (!requested && !movingAnchor) {
         const int occupied = bottom ? area.bottom() - geometry.top() + 1
                                     : geometry.bottom() - area.top() + 1;

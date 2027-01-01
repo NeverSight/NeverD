@@ -6,8 +6,9 @@
 /// \file
 /// Run explicit goals in bounded rounds; completion requires a progress report.
 //===----------------------------------------------------------------------===//
-#include "HarnessController.h"
 #include "Config.h"
+#include "HarnessController.h"
+#include "HarnessWorkbenchController.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -20,12 +21,9 @@ static bool validGoal(const QString &objective, qint64 tokenBudget,
          tokenBudget <= kMaxGoalCounter && roundLimit > 0;
 }
 
-QVariantMap HarnessController::goal() const {
-  const auto current = Goals.value(activeSession());
+static QVariantMap goalView(const GoalState &current, bool reviewing) {
   auto result = current.toJson().toVariantMap();
-  auto *runtime = Runtimes.value(activeSession());
-  result["reviewing"] =
-      current.Status == "active" && runtime && runtime->reviewingGoal();
+  result["reviewing"] = reviewing;
   result["stalledRounds"] = current.StalledRounds;
   result["stallLimit"] = kGoalStallRounds;
   result["reviewLimit"] = kGoalReviewLimit;
@@ -36,6 +34,40 @@ QVariantMap HarnessController::goal() const {
   result["defaultRoundLimit"] = kDefaultGoalRounds;
   return result;
 }
+
+QVariantMap HarnessController::goal() const {
+  const auto current = Goals.value(activeSession());
+  auto *runtime = Runtimes.value(activeSession());
+  return goalView(current, current.Status == "active" && runtime &&
+                               runtime->reviewingGoal());
+}
+
+QJsonObject
+HarnessController::workbenchGoal(const WorkbenchConversation *preview,
+                                 QString &error) const {
+  GoalState current;
+  if (!ActiveId.isEmpty())
+    current = Goals.value(activeSession());
+  else if (preview->Snapshot && !GoalState::load(*preview->Snapshot, current,
+                                                 error, preview->Index.Active,
+                                                 GoalState::Recovery::Preview))
+    return {};
+  // Compare the user's actual choices after preparing the writer, not
+  // the timestamp produced when committing an interrupted round's recovery.
+  auto view = QJsonObject::fromVariantMap(goalView(current, false));
+  view.remove("updatedAt");
+  return view;
+}
+
+void HarnessController::addWorkbenchGoalStatus(QJsonObject &state) const {
+  const auto it = Goals.constFind(activeSession());
+  if (it == Goals.cend() || it->Id.isEmpty())
+    return;
+  state["goalStatus"] = it->Status;
+  state["goalRounds"] = it->Rounds;
+  state["goalLimit"] = it->RoundLimit;
+}
+
 bool HarnessController::startGoal(const QString &objective, qint64 tokenBudget,
                                 int roundLimit) {
   const auto *project = findProject(ActiveId);

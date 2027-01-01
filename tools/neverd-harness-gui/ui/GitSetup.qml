@@ -137,7 +137,7 @@ FormScrollView {
             ActionButton {
                 objectName: "gitCopyParent"
                 glyph: copied.running ? "check" : "copy"
-                glyphColor: copied.running ? Theme.resultInk : Theme.secondary
+                glyphColor: copied.running ? Theme.resultInk : commandInk
                 hint: copied.running ? qsTranslate("ChatTranscript", "Copied")
                                      : qsTranslate("ChatTranscript", "Copy") + " · " + setup.git.parentRepository
                 MarkdownDocument { id: clipboard }

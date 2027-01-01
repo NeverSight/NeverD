@@ -17,14 +17,18 @@
 
 namespace neverd {
 
+inline std::string logicalConditionOperand(std::string Text, bool IsAnd) {
+  const char *Nested = IsAnd ? "||" : "&&";
+  if (Text.find(Nested) != std::string::npos)
+    return "(" + std::move(Text) + ")";
+  return Text;
+}
+
 inline std::string joinLogicalConditions(std::string Left, std::string Right,
                                          bool IsAnd) {
-  const char *Nested = IsAnd ? "||" : "&&";
-  if (Left.find(Nested) != std::string::npos)
-    Left = "(" + std::move(Left) + ")";
-  if (Right.find(Nested) != std::string::npos)
-    Right = "(" + std::move(Right) + ")";
-  return std::move(Left) + (IsAnd ? " && " : " || ") + Right;
+  return logicalConditionOperand(std::move(Left), IsAnd) +
+         (IsAnd ? " && " : " || ") +
+         logicalConditionOperand(std::move(Right), IsAnd);
 }
 
 } // namespace neverd

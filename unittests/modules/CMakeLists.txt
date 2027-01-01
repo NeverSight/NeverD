@@ -2,6 +2,24 @@ add_neverd_unittest(NeverDModuleTests
   ModuleSetTests.cpp
   LINK_COMPONENTS Modules)
 
+add_test(NAME NeverDLinuxModulePackageTests
+  COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_SOURCE_DIR}/scripts/tests/test_linux_module_package.py")
+set_tests_properties(NeverDLinuxModulePackageTests PROPERTIES
+  LABELS "NeverDLinuxModulePackageTests;Modules;Linux" TIMEOUT 30)
+
+add_test(NAME NeverDLinuxSuperImageTests
+  COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_SOURCE_DIR}/scripts/tests/test_linux_super.py")
+set_tests_properties(NeverDLinuxSuperImageTests PROPERTIES
+  LABELS "NeverDLinuxSuperImageTests;Modules;Linux" TIMEOUT 30)
+
+add_test(NAME NeverDLinuxKUnitInventoryTests
+  COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_SOURCE_DIR}/scripts/tests/test_linux_kunit.py")
+set_tests_properties(NeverDLinuxKUnitInventoryTests PROPERTIES
+  LABELS "NeverDLinuxKUnitInventoryTests;Modules;Linux" TIMEOUT 30)
+
 find_program(NEVERD_MODULE_LLD_LINK NAMES lld-link
   HINTS "${LLVM_TOOLS_BINARY_DIR}")
 if(NEVERD_TEST_CLANG_EXECUTABLE AND NEVERD_MODULE_LLD_LINK)
@@ -83,11 +101,20 @@ if(TARGET neverd_shared)
         COMMAND "${Python3_EXECUTABLE}"
           "${CMAKE_SOURCE_DIR}/scripts/tests/test_execution_cli.py"
           --neverd "$<TARGET_FILE:neverd>"
+          --kernel-fixtures "${CMAKE_CURRENT_BINARY_DIR}/../emulation/kernel-fixtures"
           --library "$<TARGET_FILE:neverd_shared>")
       set_tests_properties(NeverDExecutionCLITests PROPERTIES
         LABELS "NeverDExecutionCLITests;Execution;CLI"
         TIMEOUT 90)
     else()
+      add_test(NAME NeverDLinuxSplitBTFCLI
+        COMMAND "${Python3_EXECUTABLE}"
+          "${CMAKE_SOURCE_DIR}/scripts/tests/test_execution_cli.py"
+          --neverd "$<TARGET_FILE:neverd>"
+          --library "$<TARGET_FILE:neverd_shared>" -k test_split_btf)
+      set_tests_properties(NeverDLinuxSplitBTFCLI PROPERTIES
+        LABELS "NeverDLinuxSplitBTFCLI;CLI"
+        TIMEOUT 90)
       add_test(NAME NeverDExecutionSDKDisabledCLITests
         COMMAND "${Python3_EXECUTABLE}"
           "${CMAKE_SOURCE_DIR}/scripts/tests/test_execution_disabled_cli.py"

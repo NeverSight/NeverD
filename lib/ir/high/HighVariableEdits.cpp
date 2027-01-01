@@ -2,6 +2,8 @@
 //-------===//
 #include "neverd/ir/high/HighVariableEdits.h"
 
+#include "pass/HighRuntimeEntries.h"
+
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/SourceVariableFlow.h"
 #include "neverd/ir/SourceVariableIdentity.h"
@@ -62,7 +64,8 @@ struct Projection {
             ::neverd::limits::ir::
                 kHighVariableEditsProjectionControlNodesSizeLimit ||
         Function.StructuredExceptionRegions ||
-        Function.UnstructuredExceptionRegions) {
+        Function.UnstructuredExceptionRegions ||
+        !landingPads(Function).empty()) {
       Flow.Refusal = "Variable associations require complete ordinary control "
                      "flow without exception entries";
       return;

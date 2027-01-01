@@ -68,6 +68,18 @@ protected:
     return It == Img.Symbols.end() ? nullptr : &*It;
   }
 
+  /// The instructions the loader recorded as holding the high half of an
+  /// address, each with that address, all of them inside \p Owner.
+  static std::map<va_t, va_t> highHalves(const BinaryImage &Img,
+                                         const Section &Owner) {
+    std::map<va_t, va_t> Result;
+    for (const auto &[Place, Half] : Img.InstructionPageAddressFragments) {
+      EXPECT_EQ(Half.TargetOwnerVA, Owner.VA) << Place;
+      Result[Place] = Half.TargetVA;
+    }
+    return Result;
+  }
+
   fs::path compileI386PicObject(std::string_view Name, bool AlternateEntry) {
     auto Assembly = [&](uint32_t Displacement) {
       std::string Source = R"(
@@ -859,6 +871,9 @@ data_target:
   const uint32_t NegativeAddress = DecodeThumbImm16(NegativeBytes) |
                                    (DecodeThumbImm16(NegativeBytes + 4) << 16);
   EXPECT_EQ(NegativeAddress, static_cast<uint32_t>(Target->Addr - 4));
+  // What stands in front of the section is no address of the section.
+  EXPECT_EQ(highHalves(Img, *TargetOwner),
+            (std::map<va_t, va_t>{{Function->Addr + 4, Target->Addr + 4}}));
 }
 
 TEST_F(COFFRelocatableAbsoluteRelocation,
@@ -976,6 +991,13 @@ data_target:
   EXPECT_EQ(readLE<uint32_t>(SlotBytes),
             static_cast<uint32_t>(Target->Addr + 4));
   EXPECT_EQ(Img.DataPtrRelocSlots.count(Slot->Addr), 1u);
+  // What stands in front of the section is no address of the section.
+  const Section *TargetOwner = Img.getSectionFor(Target->Addr);
+  ASSERT_NE(TargetOwner, nullptr);
+  EXPECT_EQ(
+      highHalves(Img, *TargetOwner),
+      (std::map<va_t, va_t>{{Function->Addr + 4, Target->Addr + 4},
+                            {ThumbFunction->Addr + 4, Target->Addr + 4}}));
 }
 
 TEST_F(COFFRelocatableAbsoluteRelocation,
@@ -1078,6 +1100,10 @@ _data_target:
             static_cast<uint32_t>(Target->Addr + 4));
   EXPECT_EQ(Img.DataPtrRelocSlots.count(Slot->Addr), 1u);
   EXPECT_EQ(Img.WritableRelocDataAddrs.count(Target->Addr + 4), 1u);
+  const Section *TargetOwner = Img.getSectionFor(Target->Addr);
+  ASSERT_NE(TargetOwner, nullptr);
+  EXPECT_EQ(highHalves(Img, *TargetOwner),
+            (std::map<va_t, va_t>{{Caller->Addr + 16, Target->Addr + 4}}));
 }
 
 TEST_F(COFFRelocatableAbsoluteRelocation,

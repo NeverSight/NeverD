@@ -160,7 +160,8 @@ private:
   /// can accidentally become a narrow full-value range.
   std::optional<Affine> affine(const MedVar &Value, unsigned Bits,
                                unsigned Depth) {
-    if (!spend(Depth) || Value.isConst() || Value.Size * 8 < Bits)
+    if (!spend(Depth) || Value.isConst() || Value.Id < 0 ||
+        Value.Size * 8 < Bits)
       return std::nullopt;
     const auto Found = Find(Value);
     if (!Found)
@@ -171,12 +172,17 @@ private:
            Op->Opcode == NdOp::INT_SEXT) &&
           Op->NumInputs == 1 && Op->Inputs[0].Size * 8 >= Bits &&
           Op->Inputs[0].Size <= Value.Size &&
-          (Op->Opcode != NdOp::COPY || Op->Inputs[0].Size == Value.Size))
+          (Op->Opcode != NdOp::COPY || Op->Inputs[0].Size == Value.Size) &&
+          !Equal(Op->Inputs[0], Value))
         return affine(Op->Inputs[0], Bits, Depth + 1);
       if (Op->Opcode == NdOp::SUBBYTES && Op->NumInputs == 2 &&
           Op->Inputs[0].Size >= Value.Size && scalarConstant(Op->Inputs[1]) &&
-          !Op->Inputs[1].ConstVal)
-        return affine(Op->Inputs[0], Bits, Depth + 1);
+          !Op->Inputs[1].ConstVal) {
+        // If the high bits are unknown, a test of the low slice still
+        // constrains that exact slice. Never constrain its wider source.
+        if (auto Source = affine(Op->Inputs[0], Bits, Depth + 1))
+          return Source;
+      }
       if ((Op->Opcode == NdOp::INT_ADD || Op->Opcode == NdOp::INT_SUB) &&
           Op->NumInputs == 2 && Op->Inputs[0].Size == Value.Size &&
           Op->Inputs[1].Size == Value.Size) {

@@ -101,6 +101,53 @@ TEST(ProcessReport, StreamKeepsCanonicalBytesAndNativeCallShapeAcrossProfiles) {
   }
 }
 
+TEST(ProcessReport, DisplayWritesKeepUTF8CodePointsWhole) {
+  struct Sink final : llvm::raw_ostream {
+    explicit Sink(bool Display)
+        : raw_ostream(/*unbuffered=*/true), Display(Display) {}
+    bool is_displayed() const override { return Display; }
+    uint64_t current_pos() const override { return Bytes.size(); }
+    void write_impl(const char *Data, size_t Size) override {
+      ++Writes;
+      if (Display)
+        ValidUTF8 &= llvm::json::isUTF8({Data, Size});
+      Bytes.append(Data, Size);
+    }
+    bool Display;
+    bool ValidUTF8 = true;
+    size_t Writes = 0;
+    std::string Bytes;
+  };
+
+  ProcessResult R{ProcessProfile::AndroidNativeAArch64,
+                  GuestArchitecture::AArch64,
+                  ExecutionBackendKind::Unicorn,
+                  {}};
+  R.Diagnostic = "quote \" \xc3\xa9 \xe4\xb8\xad \xf0\x9f\x8c\x8d\n";
+  const auto Expected = processResultJSON(R);
+  ASSERT_NE(Expected.find("\xf0\x9f\x8c\x8d"), std::string::npos);
+  Sink Display(true), Redirected(false);
+  writeProcessResultJSON(Display, R);
+  writeProcessResultJSON(Redirected, R);
+  EXPECT_TRUE(Display.ValidUTF8);
+  EXPECT_EQ(Display.Bytes, Expected);
+  EXPECT_EQ(Redirected.Bytes, Expected);
+  EXPECT_GT(Redirected.Writes, 1u);
+}
+
+TEST(ProcessReport, HexTraceKeepsEmptyArraysAndFullWidthWords) {
+  ProcessResult R{ProcessProfile::AndroidNativeAArch64,
+                  GuestArchitecture::AArch64,
+                  ExecutionBackendKind::Unicorn,
+                  {}};
+  EXPECT_NE(processResultJSON(R).find(R"("trace":[])"), std::string::npos);
+  R.Trace = {0, 0xa, 0x10, 0xabcdef, 0x8000000000000000ULL, UINT64_MAX, 0};
+  const auto Text = processResultJSON(R);
+  EXPECT_NE(Text.find(R"("trace":["0","a","10","abcdef",)"
+                      R"("8000000000000000","ffffffffffffffff","0"])"),
+            std::string::npos);
+}
+
 TEST(ProcessReport,
      CPUStateObservationIsStrictLosslessAndKeepsFailureSeparate) {
   auto Default = llvm::cantFail(processOptionsFromJSON(R"({"android":{}})"));
@@ -5617,6 +5664,24 @@ TEST(ProcessReport, LinuxClockInputIsLosslessAndRestrictedToLinuxProfiles) {
   ASSERT_FALSE(bool(R));
   EXPECT_NE(llvm::toString(R.takeError()).find("clock ID"), std::string::npos);
 }
+TEST(ProcessReport, CPUClockSamplesCoexistWithAdvancingWallTime) {
+  auto O = processOptionsFromJSON(R"({"linux_time":{
+    "advance_on_idle":true,"nanoseconds_per_instruction":1,
+    "clocks":[{"id":3,"seconds":1,"nanoseconds":2},
+              {"id":-3,"seconds":3,"nanoseconds":4}]}})");
+  ASSERT_TRUE(bool(O)) << llvm::toString(O.takeError());
+  ASSERT_TRUE(O->LinuxTime);
+  EXPECT_TRUE(O->LinuxTime->AdvanceOnIdle);
+  EXPECT_EQ(O->LinuxTime->NanosecondsPerInstruction, 1u);
+  EXPECT_EQ(O->LinuxTime->Clocks.at(3).Seconds, 1);
+  EXPECT_EQ(O->LinuxTime->Clocks.at(-3).Nanoseconds, 4);
+  // The encoded thread clock needs a task observation at session entry.
+  auto R = emulateProcess("missing.elf", ProcessProfile::LinuxELF64, *O);
+  ASSERT_FALSE(bool(R));
+  EXPECT_NE(llvm::toString(R.takeError()).find("task observations"),
+            std::string::npos);
+}
+
 TEST(ProcessReport, MalformedClockInputsFailBeforeExecution) {
   for (
       const char *Bad :
@@ -5624,10 +5689,10 @@ TEST(ProcessReport, MalformedClockInputsFailBeforeExecution) {
        R"({"nanoseconds_per_instruction":true})",
        R"({"nanoseconds_per_instruction":-1})",
        R"({"nanoseconds_per_instruction":"18446744073709551616"})",
-       R"({"nanoseconds_per_instruction":1,"clocks":[{"id":3,"seconds":0,"nanoseconds":0}]})",
+       R"({"nanoseconds_per_instruction":1,"clocks":[{"id":5,"seconds":0,"nanoseconds":0}]})",
        R"({"advance_on_idle":"true"})",
        R"({"advance_on_idle":null})",
-       R"({"advance_on_idle":true,"clocks":[{"id":3,"seconds":0,"nanoseconds":0}]})",
+       R"({"advance_on_idle":true,"clocks":[{"id":5,"seconds":0,"nanoseconds":0}]})",
        "null",
        "[]",
        "true",
@@ -5637,7 +5702,9 @@ TEST(ProcessReport, MalformedClockInputsFailBeforeExecution) {
        R"({"clocks":[{"id":0,"seconds":0,"nanoseconds":0,"extra":0}]})",
        R"({"clocks":[{"id":0,"seconds":0,"nanoseconds":0},{"id":0,"seconds":1,"nanoseconds":1}]})",
        R"({"clocks":[{"id":10,"seconds":0,"nanoseconds":0}]})",
-       R"({"clocks":[{"id":-3,"seconds":0,"nanoseconds":0}]})",
+       R"({"clocks":[{"id":-1,"seconds":0,"nanoseconds":0}]})",
+       R"({"clocks":[{"id":-3,"seconds":-1,"nanoseconds":0}]})",
+       R"({"clocks":[{"id":3,"seconds":0,"nanoseconds":0},{"id":-2,"seconds":0,"nanoseconds":0}]})",
        R"({"clocks":[{"id":4294967296,"seconds":0,"nanoseconds":0}]})",
        R"({"clocks":[{"id":0,"seconds":0,"nanoseconds":-1}]})",
        R"({"clocks":[{"id":0,"seconds":0,"nanoseconds":1000000000}]})",

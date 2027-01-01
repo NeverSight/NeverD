@@ -18,9 +18,11 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../HighFaults.h"
 #include "HighDCEDetail.h"
 #include "HighFlowGraph.h"
 #include "HighFrameAddress.h"
+#include "HighRuntimeEntries.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
@@ -31,6 +33,7 @@
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
 
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
@@ -219,6 +222,22 @@ bool discardableIntegerValue(const ExprPtr &Root, size_t &Budget) {
     --Budget;
     if (!discardableIntegerNode(E))
       return false;
+    for (const auto &Operand : E->Operands)
+      Pending.push_back(Operand.get());
+  }
+  return true;
+}
+
+bool canCompareIntegerTree(const ExprPtr &Root, size_t Budget) {
+  // Structural comparison can follow every path to a shared operand.
+  // Counting each occurrence also bounds the number of distinct nodes.
+  llvm::SmallVector<const HighExpr *, 8> Pending{Root.get()};
+  while (!Pending.empty()) {
+    const auto *E = Pending.pop_back_val();
+    if (!Budget || !discardableIntegerNode(E) || E->Kind == ExprKind::Undef ||
+        (E->Kind == ExprKind::Var && E->Var.Kind == MedVar::Unspecified))
+      return false;
+    --Budget;
     for (const auto &Operand : E->Operands)
       Pending.push_back(Operand.get());
   }
@@ -1416,6 +1435,13 @@ public:
     Usable = Graph.Complete && Func.CxxContinuationTargets.empty() &&
              Func.SEHHandlerUnwindTargets.empty() &&
              Func.SEHLocalUnwindExits.empty() && !Func.HasUnresolvedSEHFrame;
+    // Landing pads can receive exceptions from calls and faults.
+    for (const va_t Address : landingPads(Func)) {
+      const auto Pad = Graph.labelEntry(Address);
+      Usable &= Pad.has_value();
+      if (Pad)
+        Pads.push_back(*Pad);
+    }
     walkStmts(Func.Body, [&](const HighStmt &S) {
       Usable &= S.Kind != StmtKind::SEHTry && S.Kind != StmtKind::CxxTry &&
                 S.Kind != StmtKind::ItaniumTry && S.EHClauses.empty() &&
@@ -1459,6 +1485,8 @@ public:
       if (Observes(effectsOf(Node)))
         return false;
     }
+    if (!Budget)
+      return false;
     const auto Mask = [&](const std::pair<int64_t, int64_t> &Range) {
       uint64_t Bits = 0;
       for (int64_t Byte = std::max(Range.first, Offset);
@@ -1492,6 +1520,14 @@ public:
       for (const auto &Read : E.Reads)
         if (Pending & Mask(Read))
           return false;
+      // An exception leaves the statement before its store.
+      if (E.MayRaise) {
+        if (Pads.size() > Budget)
+          return false;
+        Budget -= Pads.size();
+        for (const size_t Pad : Pads)
+          Work.emplace_back(Pad, Pending);
+      }
       if (E.Write)
         Pending &= ~Mask(*E.Write);
       if (!Pending)
@@ -1514,6 +1550,8 @@ private:
     bool Opaque = false;
     /// It makes a call, which may also come back a second time.
     bool Calls = false;
+    /// The landing pad can observe the frame before this operation completes.
+    bool MayRaise = false;
   };
   using Memo = std::unordered_map<const HighExpr *, bool>;
 
@@ -1522,6 +1560,8 @@ private:
   const TargetRegInfo &TRI;
   HighFlowGraph Graph;
   const VarKeyMap<FramePlace> &Places;
+  /// Where each landing pad is entered.
+  std::vector<size_t> Pads;
   size_t Budget =
       ::neverd::limits::ir::kHighDeadStoreElimFrameStoreObserversBudget;
   bool Usable = false;
@@ -1694,6 +1734,9 @@ private:
         }
       };
       Enter(Graph.Entry);
+      // Control can also arrive here from a landing pad.
+      for (const size_t Pad : Pads)
+        Enter(Pad);
       while (!Work.empty() && Budget) {
         --Budget;
         const size_t At = Work.back();
@@ -1765,6 +1808,15 @@ private:
       forEachExpr(S, [&](const ExprPtr &Root) { scan(Root, Out, Seen); });
       break;
     }
+    // Only the private destination whose address we proved above is
+    // known to be writable. Evaluating its value may itself fault.
+    if (!Pads.empty())
+      Out.MayRaise =
+          highStmtMayFault(S, [&](const HighExpr &, uint64_t Size, bool Write) {
+            return Write && Size && Out.Write && Func.FrameSize > 0 &&
+                   Out.Write->first >= -Func.FrameSize &&
+                   Out.Write->second <= 0;
+          });
     Out.Opaque |= Budget == 0;
     return Out;
   }
@@ -1773,9 +1825,19 @@ private:
   std::vector<size_t> nodesBefore(size_t Node) {
     if (Predecessors.empty()) {
       Predecessors.resize(Graph.Nodes.size());
-      for (size_t From = 1; From < Graph.Nodes.size(); ++From)
+      for (size_t From = 1; From < Graph.Nodes.size(); ++From) {
         for (const size_t To : Graph.Nodes[From].Successors)
           Predecessors[To].push_back(From);
+        if (!Pads.empty() && effectsOf(From).MayRaise) {
+          if (Pads.size() > Budget) {
+            Budget = 0;
+            return {};
+          }
+          Budget -= Pads.size();
+          for (const size_t Pad : Pads)
+            Predecessors[Pad].push_back(From);
+        }
+      }
     }
     std::vector<size_t> Before;
     std::vector<bool> Reached(Graph.Nodes.size());

@@ -19,6 +19,7 @@
 #include "neverd/emulation/ProcessReportFields.h"
 
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/StringSwitch.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -334,8 +335,33 @@ memoryReads(const llvm::json::Value &Value) {
   }
   return Reads;
 }
+std::optional<X64Register> x64MemoryRegister(llvm::StringRef Name) {
+  using R = X64Register;
+  return llvm::StringSwitch<std::optional<R>>(Name)
+      .Case("rax", R::AX)
+      .Case("rcx", R::CX)
+      .Case("rdx", R::DX)
+      .Case("rbx", R::BX)
+      .Case("rsp", R::SP)
+      .Case("rbp", R::BP)
+      .Case("rsi", R::SI)
+      .Case("rdi", R::DI)
+      .Case("r8", R::R8)
+      .Case("r9", R::R9)
+      .Case("r10", R::R10)
+      .Case("r11", R::R11)
+      .Case("r12", R::R12)
+      .Case("r13", R::R13)
+      .Case("r14", R::R14)
+      .Case("r15", R::R15)
+      .Case("fs_base", R::FSBase)
+      .Case("gs_base", R::GSBase)
+      .Default(std::nullopt);
+}
+
 llvm::Expected<std::vector<NativeRegisterMemoryRead>>
-registerMemoryReads(const llvm::json::Value &Value, bool AtInstruction) {
+registerMemoryReads(const llvm::json::Value &Value, bool AtInstruction,
+                    GuestArchitecture ISA) {
   const auto *Array = Value.getAsArray();
   if (!Array)
     return invalid(field::ReadRegisterMemory);
@@ -352,7 +378,12 @@ registerMemoryReads(const llvm::json::Value &Value, bool AtInstruction) {
         const auto Text = V.getAsString();
         if (!Text)
           return invalid(Name);
-        if (*Text == "sp")
+        if (ISA == GuestArchitecture::X64) {
+          auto Reg = x64MemoryRegister(*Text);
+          if (!Reg)
+            return invalid(Name);
+          Read.Register = unsigned(*Reg);
+        } else if (*Text == "sp")
           Read.Register = unsigned(AArch64Register::SP);
         else if (*Text == "tpidr_el0")
           Read.Register = unsigned(AArch64Register::TPIDR_EL0);
@@ -400,7 +431,7 @@ registerMemoryReads(const llvm::json::Value &Value, bool AtInstruction) {
   return Reads;
 }
 llvm::Expected<NativeExecutionObservationOptions>
-observationOptions(const llvm::json::Value &Value) {
+observationOptions(const llvm::json::Value &Value, GuestArchitecture ISA) {
   const auto *Object = Value.getAsObject();
   if (!Object)
     return invalid(field::ObserveExecution);
@@ -428,20 +459,20 @@ observationOptions(const llvm::json::Value &Value) {
         return Reads.takeError();
       Out.ReadMemory = std::move(*Reads);
     } else if (Name == field::ReadRegisterMemory) {
-      auto Reads = registerMemoryReads(V, /*AtInstruction=*/true);
+      auto Reads = registerMemoryReads(V, /*AtInstruction=*/true, ISA);
       if (!Reads)
         return Reads.takeError();
       Out.ReadRegisterMemory = std::move(*Reads);
     } else
       return invalid(Name);
   }
-  if (auto E = android_model::validateExecutionObservation(Out))
+  if (auto E = android_model::validateExecutionObservation(Out, ISA))
     return std::move(E);
   return Out;
 }
 } // namespace
 llvm::Expected<AndroidNativeOptions>
-androidOptionsFromJSON(const llvm::json::Value &Value) {
+androidOptionsFromJSON(const llvm::json::Value &Value, GuestArchitecture ISA) {
   const auto *Object = Value.getAsObject();
   if (!Object)
     return invalid(field::Android);
@@ -1082,7 +1113,7 @@ androidOptionsFromJSON(const llvm::json::Value &Value) {
         }
       }
     } else if (Name == field::ObserveExecution) {
-      auto Observation = observationOptions(V);
+      auto Observation = observationOptions(V, ISA);
       if (!Observation)
         return Observation.takeError();
       Out.ObserveExecution = std::move(*Observation);
@@ -1118,7 +1149,7 @@ androidOptionsFromJSON(const llvm::json::Value &Value) {
         return Reads.takeError();
       Out.ReadMemory = std::move(*Reads);
     } else if (Name == field::ReadRegisterMemory) {
-      auto Reads = registerMemoryReads(V, /*AtInstruction=*/false);
+      auto Reads = registerMemoryReads(V, /*AtInstruction=*/false, ISA);
       if (!Reads)
         return Reads.takeError();
       Out.ReadRegisterMemory = std::move(*Reads);
@@ -1215,9 +1246,16 @@ void writeAndroidResultFields(llvm::json::OStream &J,
               });
             }
           });
-          J.attribute(field::ObservationNZCV, bits(Record.NZCV));
+          const bool X64 = Result.Architecture == GuestArchitecture::X64;
+          if (!X64)
+            J.attribute(field::ObservationNZCV, bits(Record.NZCV));
           J.attribute(field::PC, bits(Record.PC));
-          writeHexArray(J, field::ObservationRegisters, Record.Registers);
+          auto Values = llvm::ArrayRef(Record.Registers);
+          writeHexArray(J, field::ObservationRegisters,
+                        X64 ? Values.take_front(unsigned(X64Register::R15) + 1)
+                            : Values);
+          if (X64)
+            J.attribute(field::ObservationRFlags, bits(Record.RFlags));
           J.attribute(field::ObservationSP, bits(Record.SP));
           J.attribute(field::ThreadID, Record.ThreadID);
         });

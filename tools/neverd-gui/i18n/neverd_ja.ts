@@ -95,8 +95,8 @@
         <translation>開く(&amp;O)...</translation>
     </message>
     <message>
-        <source>Open a binary for analysis</source>
-        <translation>解析するバイナリを開きます</translation>
+        <source>Open a file for analysis</source>
+        <translation>解析するファイルを開きます</translation>
     </message>
     <message>
         <source>&amp;Reload the input file</source>
@@ -167,8 +167,8 @@
         <translation>閉じる(&amp;C)</translation>
     </message>
     <message>
-        <source>Close the current binary</source>
-        <translation>現在のバイナリを閉じます</translation>
+        <source>Close the current file</source>
+        <translation>現在のファイルを閉じます</translation>
     </message>
     <message>
         <source>&amp;Quick start</source>
@@ -1011,10 +1011,6 @@
         <translation>現在のアドレスから命令を定義します</translation>
     </message>
     <message>
-        <source>Offline package &amp;review...</source>
-        <translation>パッケージのオフラインレビュー(&amp;R)...</translation>
-    </message>
-    <message>
         <source>Inspect local package evidence and analyst reviews</source>
         <translation>ローカルにあるパッケージの証拠とアナリストのレビューを確認します</translation>
     </message>
@@ -1243,10 +1239,6 @@
         <translation>レジスターの静的値...</translation>
     </message>
     <message>
-        <source>Compare &amp;binaries…</source>
-        <translation>バイナリを比較(&amp;B)…</translation>
-    </message>
-    <message>
         <source>Compare two binaries, inspect changes and review function correspondence</source>
         <translation>2 つのバイナリを比較し、変更と関数の対応関係を確認</translation>
     </message>
@@ -1399,10 +1391,6 @@
         <translation>保存済み比較をまたいで関数を追跡し、矛盾する証拠を調べます</translation>
     </message>
     <message>
-        <source>Version comparison &amp;graph…</source>
-        <translation>バージョン比較グラフ(&amp;G)…</translation>
-    </message>
-    <message>
         <source>Add analysis section...</source>
         <translation>解析セクションを追加...</translation>
     </message>
@@ -1487,12 +1475,28 @@
         <translation>オブジェクトファイルを検査…</translation>
     </message>
     <message>
-        <source>Inspect the open file on disk</source>
-        <translation>開いているファイルのディスク上の内容を検査</translation>
-    </message>
-    <message>
         <source>Object Inspector</source>
         <translation>オブジェクトインスペクター</translation>
+    </message>
+    <message>
+        <source>Jump to a line or instruction PC</source>
+        <translation>行番号または命令 PC に移動</translation>
+    </message>
+    <message>
+        <source>Compare &amp;binaries</source>
+        <translation>バイナリを比較(&amp;B)</translation>
+    </message>
+    <message>
+        <source>Inspect an object file or artifact folder</source>
+        <translation>オブジェクトファイルまたは成果物フォルダーを調べる</translation>
+    </message>
+    <message>
+        <source>Offline package &amp;review</source>
+        <translation>パッケージのオフラインレビュー(&amp;R)</translation>
+    </message>
+    <message>
+        <source>Version comparison &amp;graph</source>
+        <translation>バージョン比較グラフ(&amp;G)</translation>
     </message>
 </context>
 <context>
@@ -1921,6 +1925,10 @@
     <message>
         <source>Patch</source>
         <translation>パッチ</translation>
+    </message>
+    <message>
+        <source>Review tools</source>
+        <translation>レビューツール</translation>
     </message>
 </context>
 <context>
@@ -5513,6 +5521,22 @@ Double-click to go to the declaration.</source>
         <translation>解析はバックグラウンドで続行中</translation>
     </message>
     <message>
+        <source>Fast preview · current function only</source>
+        <translation>高速プレビュー · 現在の関数のみ</translation>
+    </message>
+    <message>
+        <source>Fast skipped this function (%1). Turn off Fast for full decompilation.</source>
+        <translation>高速モードでこの関数をスキップしました（%1）。完全に逆コンパイルするには高速モードをオフにしてください。</translation>
+    </message>
+    <message>
+        <source>Inline assembly · read-only</source>
+        <translation>インラインアセンブリ · 読み取り専用</translation>
+    </message>
+    <message>
+        <source>Partial assembly · read-only</source>
+        <translation>部分的なアセンブリ · 読み取り専用</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>高速疑似コード（読むため）</translation>
     </message>
@@ -5525,6 +5549,14 @@ Double-click to go to the declaration.</source>
 </context>
 <context>
     <name>neverd::gui::CodeView</name>
+    <message>
+        <source>Stack layout</source>
+        <translation>スタック配置</translation>
+    </message>
+    <message>
+        <source>Show stack storage and padding. Copy and export keep the full code.</source>
+        <translation>スタックの格納領域とパディングを表示します。コピーとエクスポートではコード全体が保持されます。</translation>
+    </message>
     <message>
         <source>Fold library code</source>
         <translation>ライブラリコードを折りたたむ</translation>
@@ -5607,12 +5639,16 @@ Double-click to go to the declaration.</source>
         <translation>通常のソースに戻る</translation>
     </message>
     <message>
-        <source>Fast</source>
-        <translation>高速</translation>
+        <source>Assembly only</source>
+        <translation>アセンブリのみ</translation>
     </message>
     <message>
-        <source>Fast pseudocode leaves this function out: %1. Showing the full decompilation.</source>
-        <translation>高速疑似コードはこの関数を除外しています: %1。完全な逆コンパイル結果を表示しています。</translation>
+        <source>Show the function's original instructions as inline assembly, or as a comment block in Go. For reading only.</source>
+        <translation>関数の元の命令をインラインアセンブリで表示します。Go では関数内のコメントブロックに表示します。読み取り専用です。</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>高速</translation>
     </message>
     <message>
         <source>Fast pseudocode for reading, ready for every function at once but less exact than the full decompilation, which recovers types and names and takes edits.</source>
@@ -5779,6 +5815,10 @@ Double-click to go to the declaration.</source>
     <message>
         <source> · Offset %1</source>
         <translation> · オフセット %1</translation>
+    </message>
+    <message>
+        <source>Line %1</source>
+        <translation>%1 行目</translation>
     </message>
     <message>
         <source> · Original line %1</source>
@@ -6327,8 +6367,8 @@ Signed: %4</source>
         <translation>保存されたデスクトップがありません</translation>
     </message>
     <message>
-        <source>Open binary or database</source>
-        <translation>バイナリまたはデータベースを開く</translation>
+        <source>Open file or database</source>
+        <translation>ファイルまたはデータベースを開く</translation>
     </message>
     <message>
         <source>All files (*);;NeverD databases (*.nddb)</source>
@@ -7204,6 +7244,38 @@ After:
         <source>Bytecode</source>
         <translation>バイトコード</translation>
     </message>
+    <message>
+        <source>Binary comparison</source>
+        <translation>バイナリ比較</translation>
+    </message>
+    <message>
+        <source>Drop to compare these files</source>
+        <translation>ドロップしてファイルを比較</translation>
+    </message>
+    <message>
+        <source>Drop to inspect this folder</source>
+        <translation>ドロップしてフォルダーを調べる</translation>
+    </message>
+    <message>
+        <source>Drop to inspect this object</source>
+        <translation>ドロップしてオブジェクトを調べる</translation>
+    </message>
+    <message>
+        <source>Drop to open offline package review</source>
+        <translation>ドロップしてパッケージのオフラインレビューを開く</translation>
+    </message>
+    <message>
+        <source>Drop to open the version graph</source>
+        <translation>ドロップしてバージョン比較グラフを開く</translation>
+    </message>
+    <message>
+        <source>Offline package review</source>
+        <translation>パッケージのオフラインレビュー</translation>
+    </message>
+    <message>
+        <source>Version comparison graph</source>
+        <translation>バージョン比較グラフ</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>
@@ -7212,12 +7284,6 @@ After:
 Byte order: %1</source>
         <translation>
 バイト順 %1</translation>
-    </message>
-    <message>
-        <source>
-Field %1</source>
-        <translation>
-フィールド %1</translation>
     </message>
     <message>
         <source>
@@ -7232,10 +7298,8 @@ Raw bytes: %1</source>
 生バイト %1</translation>
     </message>
     <message>
-        <source>
-Target %1</source>
-        <translation>
-参照先 %1</translation>
+        <source>%1 bytes</source>
+        <translation>%1 バイト</translation>
     </message>
     <message>
         <source>%1–%2 of %3</source>
@@ -7258,12 +7322,12 @@ Target %1</source>
         <translation>キャンセル済み</translation>
     </message>
     <message>
-        <source>Choose a file to inspect from the File menu.</source>
-        <translation>ファイルメニューで検査するファイルを選択します。</translation>
+        <source>Changes may invalidate the signature on the copy. The original file will not change.</source>
+        <translation>変更によりコピーの署名が無効になる可能性があります。元のファイルは変更されません。</translation>
     </message>
     <message>
-        <source>Clear staged plan</source>
-        <translation>ステージ済みプランを消去</translation>
+        <source>Compare with original</source>
+        <translation>元のファイルと比較</translation>
     </message>
     <message>
         <source>Copy original bytes</source>
@@ -7286,18 +7350,6 @@ Target %1</source>
         <translation>EVM ハードフォーク</translation>
     </message>
     <message>
-        <source>Edit Plan</source>
-        <translation>編集プラン</translation>
-    </message>
-    <message>
-        <source>Edit Preview</source>
-        <translation>編集内容のプレビュー</translation>
-    </message>
-    <message>
-        <source>Edit plan ready.</source>
-        <translation>編集プランの準備ができました。</translation>
-    </message>
-    <message>
         <source>Editable</source>
         <translation>編集可能</translation>
     </message>
@@ -7306,12 +7358,12 @@ Target %1</source>
         <translation>十六進数の桁を 2 桁ずつ %1 組入力してください。</translation>
     </message>
     <message>
-        <source>Entry %1</source>
-        <translation>エントリ %1</translation>
+        <source>Enter 0 to %1 in decimal or hexadecimal (0x…).</source>
+        <translation>0 から %1 までの整数を 10 進数または 16 進数（0x…）で入力してください。</translation>
     </message>
     <message>
-        <source>Expected a version 1 object edit plan.</source>
-        <translation>バージョン 1 のオブジェクト編集プランが必要です。</translation>
+        <source>Entry %1</source>
+        <translation>エントリ %1</translation>
     </message>
     <message>
         <source>Export Artifacts to a New Directory</source>
@@ -7320,18 +7372,6 @@ Target %1</source>
     <message>
         <source>Export Artifacts…</source>
         <translation>成果物を書き出す…</translation>
-    </message>
-    <message>
-        <source>Export Edited Copy</source>
-        <translation>編集済みコピーを書き出す</translation>
-    </message>
-    <message>
-        <source>Export copy…</source>
-        <translation>コピーを書き出す…</translation>
-    </message>
-    <message>
-        <source>Exported a validated copy.</source>
-        <translation>検証済みのコピーを書き出しました。</translation>
     </message>
     <message>
         <source>Exported validated artifacts.</source>
@@ -7378,18 +7418,6 @@ Target %1</source>
         <translation>テーブルを絞り込む</translation>
     </message>
     <message>
-        <source>Import Object Edit Plan</source>
-        <translation>オブジェクト編集プランをインポート</translation>
-    </message>
-    <message>
-        <source>Import plan…</source>
-        <translation>プランをインポート…</translation>
-    </message>
-    <message>
-        <source>Input %1 bytes · Output %2 bytes</source>
-        <translation>入力 %1 バイト · 出力 %2 バイト</translation>
-    </message>
-    <message>
         <source>Input kind</source>
         <translation>入力の種類</translation>
     </message>
@@ -7398,16 +7426,8 @@ Target %1</source>
         <translation>入力オプション…</translation>
     </message>
     <message>
-        <source>Input range %1</source>
-        <translation>入力範囲 %1</translation>
-    </message>
-    <message>
         <source>Inspector worker stopped.</source>
         <translation>インスペクターのワーカーが停止しました。</translation>
-    </message>
-    <message>
-        <source>JSON files (*.json)</source>
-        <translation>JSON ファイル (*.json)</translation>
     </message>
     <message>
         <source>Location</source>
@@ -7418,32 +7438,12 @@ Target %1</source>
         <translation>メンバーまたはパッケージ</translation>
     </message>
     <message>
-        <source>New GGUF edit plan</source>
-        <translation>新しい GGUF 編集プラン</translation>
-    </message>
-    <message>
-        <source>New Web edit plan</source>
-        <translation>新しい Web 編集プラン</translation>
-    </message>
-    <message>
-        <source>New edit plan…</source>
-        <translation>新しい編集プラン…</translation>
-    </message>
-    <message>
-        <source>New hexadecimal bytes for %1</source>
-        <translation>%1 の新しい十六進バイト</translation>
-    </message>
-    <message>
         <source>New template text</source>
         <translation>新しいテンプレートテキスト</translation>
     </message>
     <message>
         <source>Next</source>
         <translation>次へ</translation>
-    </message>
-    <message>
-        <source>No bytes change.</source>
-        <translation>変更されるバイトはありません。</translation>
     </message>
     <message>
         <source>No items</source>
@@ -7476,22 +7476,6 @@ Target %1</source>
     <message>
         <source>Operation</source>
         <translation>操作</translation>
-    </message>
-    <message>
-        <source>Output range %1</source>
-        <translation>出力範囲 %1</translation>
-    </message>
-    <message>
-        <source>Output zero padding</source>
-        <translation>出力のゼロパディング</translation>
-    </message>
-    <message>
-        <source>Preview plan</source>
-        <translation>プランをプレビュー</translation>
-    </message>
-    <message>
-        <source>Preview ready.</source>
-        <translation>プレビューの準備ができました。</translation>
     </message>
     <message>
         <source>Previous</source>
@@ -7530,10 +7514,6 @@ Target %1</source>
         <translation>テンプレートを保持して再構築</translation>
     </message>
     <message>
-        <source>Redo staged edit</source>
-        <translation>ステージ済みの編集をやり直す</translation>
-    </message>
-    <message>
         <source>Remove chat template</source>
         <translation>チャットテンプレートを削除</translation>
     </message>
@@ -7546,18 +7526,6 @@ Target %1</source>
         <translation>書き換えパス</translation>
     </message>
     <message>
-        <source>Save Object Edit Plan</source>
-        <translation>オブジェクト編集プランを保存</translation>
-    </message>
-    <message>
-        <source>Save plan…</source>
-        <translation>プランを保存…</translation>
-    </message>
-    <message>
-        <source>Saved edit plan.</source>
-        <translation>編集プランを保存しました。</translation>
-    </message>
-    <message>
         <source>Show bytes encoding the field on disk</source>
         <translation>ディスク上のフィールドを格納するバイトを表示</translation>
     </message>
@@ -7566,28 +7534,12 @@ Target %1</source>
         <translation>フィールドが参照する物理バイトを表示</translation>
     </message>
     <message>
-        <source>Signature impact %1</source>
-        <translation>署名への影響 %1</translation>
-    </message>
-    <message>
         <source>Signature present, unverified</source>
         <translation>署名あり、未検証</translation>
     </message>
     <message>
         <source>Slice %1 (%2)</source>
         <translation>スライス %1（%2）</translation>
-    </message>
-    <message>
-        <source>Stage field edit</source>
-        <translation>フィールドの編集をステージ</translation>
-    </message>
-    <message>
-        <source>Stage field edit…</source>
-        <translation>フィールドの編集をステージ…</translation>
-    </message>
-    <message>
-        <source>Staged %1 field edit(s).</source>
-        <translation>%1 件のフィールド編集をステージしました。</translation>
     </message>
     <message>
         <source>Starting inspector worker…</source>
@@ -7610,32 +7562,230 @@ Target %1</source>
         <translation>Tauri 初期化関数の VA</translation>
     </message>
     <message>
-        <source>The plan names a missing slice.</source>
-        <translation>プランに指定されたスライスがありません。</translation>
-    </message>
-    <message>
-        <source>This field exceeds the structured editor's byte limit.</source>
-        <translation>このフィールドは構造エディターのバイト数制限を超えています。</translation>
-    </message>
-    <message>
         <source>This field has no mapped instruction destination</source>
         <translation>このフィールドに対応する命令位置がありません</translation>
-    </message>
-    <message>
-        <source>Undo staged edit</source>
-        <translation>ステージ済みの編集を元に戻す</translation>
-    </message>
-    <message>
-        <source>Unreferenced input ranges omitted during reconstruction</source>
-        <translation>再構築で省略した未参照の入力範囲</translation>
     </message>
     <message>
         <source>Value</source>
         <translation>値</translation>
     </message>
     <message>
-        <source>Verified tensor payloads %1</source>
-        <translation>%1 個のテンソルのペイロードを検証済み</translation>
+        <source>Back to folder</source>
+        <translation>フォルダーに戻る</translation>
+    </message>
+    <message>
+        <source>Double-click or press Enter to open</source>
+        <translation>ダブルクリックまたは Enter キーで開く</translation>
+    </message>
+    <message>
+        <source>Filter files and folders</source>
+        <translation>ファイルとフォルダーを絞り込む</translation>
+    </message>
+    <message>
+        <source>Folder unavailable</source>
+        <translation>フォルダーを利用できません</translation>
+    </message>
+    <message>
+        <source>Modified</source>
+        <translation>更新日時</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>名前</translation>
+    </message>
+    <message>
+        <source>No files or folders</source>
+        <translation>ファイルやフォルダーはありません</translation>
+    </message>
+    <message>
+        <source>No matching files or folders</source>
+        <translation>一致するファイルやフォルダーはありません</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>サイズ</translation>
+    </message>
+    <message>
+        <source>Find editable field</source>
+        <translation>編集可能なフィールドを検索</translation>
+    </message>
+    <message>
+        <source>No editable fields on the pages checked.</source>
+        <translation>確認したページには編集可能なフィールドがありません。</translation>
+    </message>
+    <message>
+        <source>Search this page and the first page of each visible table.</source>
+        <translation>このページと表示中の各テーブルの先頭ページを検索します。</translation>
+    </message>
+    <message>
+        <source>
+Field: %1</source>
+        <translation>
+フィールド：%1</translation>
+    </message>
+    <message>
+        <source>
+Target: %1</source>
+        <translation>
+対象：%1</translation>
+    </message>
+    <message>
+        <source>Damaged</source>
+        <translation>破損</translation>
+    </message>
+    <message>
+        <source>Decoded offset</source>
+        <translation>デコード後のオフセット</translation>
+    </message>
+    <message>
+        <source>Directory</source>
+        <translation>フォルダー</translation>
+    </message>
+    <message>
+        <source>External</source>
+        <translation>外部</translation>
+    </message>
+    <message>
+        <source>File offset</source>
+        <translation>ファイルオフセット</translation>
+    </message>
+    <message>
+        <source>Link</source>
+        <translation>リンク</translation>
+    </message>
+    <message>
+        <source>Member offset</source>
+        <translation>メンバー内オフセット</translation>
+    </message>
+    <message>
+        <source>Slice offset</source>
+        <translation>スライス内オフセット</translation>
+    </message>
+    <message>
+        <source>big-endian</source>
+        <translation>ビッグエンディアン</translation>
+    </message>
+    <message>
+        <source>little-endian</source>
+        <translation>リトルエンディアン</translation>
+    </message>
+    <message>
+        <source>Apply value</source>
+        <translation>値を適用</translation>
+    </message>
+    <message>
+        <source>Choose a new filename. Existing files are not replaced.</source>
+        <translation>別のファイル名を指定してください。既存のファイルは上書きしません。</translation>
+    </message>
+    <message>
+        <source>Copy value</source>
+        <translation>値をコピー</translation>
+    </message>
+    <message>
+        <source>Edit as hex</source>
+        <translation>16 進数で編集</translation>
+    </message>
+    <message>
+        <source>Edit value</source>
+        <translation>値を編集</translation>
+    </message>
+    <message>
+        <source>Edited</source>
+        <translation>変更済み</translation>
+    </message>
+    <message>
+        <source>Enter %1 printable ASCII characters.</source>
+        <translation>印字可能な ASCII 文字を %1 文字入力してください。</translation>
+    </message>
+    <message>
+        <source>Modified fields: %1</source>
+        <translation>変更したフィールド数：%1</translation>
+    </message>
+    <message>
+        <source>Object Inspector</source>
+        <translation>オブジェクトインスペクター</translation>
+    </message>
+    <message>
+        <source>Open a file in the workbench to see its structure.</source>
+        <translation>ワークベンチでファイルを開くと、構造が表示されます。</translation>
+    </message>
+    <message>
+        <source>Original values restored.</source>
+        <translation>元の値に戻しました。</translation>
+    </message>
+    <message>
+        <source>Redo</source>
+        <translation>やり直す</translation>
+    </message>
+    <message>
+        <source>Restore original value</source>
+        <translation>元の値に戻す</translation>
+    </message>
+    <message>
+        <source>Save As…</source>
+        <translation>名前を付けて保存…</translation>
+    </message>
+    <message>
+        <source>Save a new file without changing the original</source>
+        <translation>元のファイルを変更せずに新しいファイルに保存</translation>
+    </message>
+    <message>
+        <source>Save changes to %1 as a new file?</source>
+        <translation>%1 の変更内容を新しいファイルに保存しますか？</translation>
+    </message>
+    <message>
+        <source>Saved %1 · Signature may be invalid</source>
+        <translation>%1 を保存しました · 署名が無効になった可能性があります</translation>
+    </message>
+    <message>
+        <source>Saved a validated copy: %1</source>
+        <translation>検証済みのコピーを保存しました：%1</translation>
+    </message>
+    <message>
+        <source>Saving…</source>
+        <translation>保存中…</translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <translation>元に戻す</translation>
+    </message>
+    <message>
+        <source>Use four numbers from 0 to 65535, e.g. 1.0.0.0.</source>
+        <translation>0～65535 の数値を 4 つ入力してください（例：1.0.0.0）。</translation>
+    </message>
+    <message>
+        <source>Use printable ASCII without quotes or backslashes.</source>
+        <translation>引用符とバックスラッシュを除く、印字可能な ASCII 文字を使用してください。</translation>
+    </message>
+    <message>
+        <source>Address</source>
+        <translation>アドレス</translation>
+    </message>
+    <message>
+        <source>Edit address</source>
+        <translation>アドレスを編集</translation>
+    </message>
+    <message>
+        <source>Edit size</source>
+        <translation>サイズを編集</translation>
+    </message>
+    <message>
+        <source>Edit all %1 bytes</source>
+        <translation>%1 バイト全体を編集</translation>
+    </message>
+    <message>
+        <source>Restore original entry</source>
+        <translation>項目全体を元に戻す</translation>
+    </message>
+    <message>
+        <source>%1 · Size: %2 (%3 bytes)</source>
+        <translation>%1 · サイズ：%2（%3 バイト）</translation>
+    </message>
+    <message>
+        <source>
+Original target: %1</source>
+        <translation>
+元の参照先：%1</translation>
     </message>
 </context>
 <context>
@@ -7736,8 +7886,8 @@ Target %1</source>
         <translation>新規(&amp;N)</translation>
     </message>
     <message>
-        <source>Disassemble a new file</source>
-        <translation>新しいファイルを逆アセンブルします</translation>
+        <source>Analyze a new file</source>
+        <translation>新しいファイルを解析します</translation>
     </message>
     <message>
         <source>&amp;Go</source>
@@ -8247,6 +8397,34 @@ Target %1</source>
         <source>Choose a format to load this file.</source>
         <translation>このファイルを読み込む形式を選択してください。</translation>
     </message>
+    <message>
+        <source> [disassembly only]</source>
+        <translation> [逆アセンブルのみ]</translation>
+    </message>
+    <message>
+        <source> [processor plugin]</source>
+        <translation> [プロセッサープラグイン]</translation>
+    </message>
+    <message>
+        <source>Processor options</source>
+        <translation>プロセッサのオプション</translation>
+    </message>
+    <message>
+        <source>Open the control flow graph with Space. Pseudocode is unavailable.</source>
+        <translation>スペースキーで制御フローグラフを開きます。疑似コードは表示できません。</translation>
+    </message>
+    <message>
+        <source>Processor default</source>
+        <translation>プロセッサーの既定値</translation>
+    </message>
+    <message>
+        <source>Processor plugin: open the graph with Space and pseudocode with F5.</source>
+        <translation>プロセッサープラグイン：Space で制御フローグラフ、F5 で疑似コードを表示します。</translation>
+    </message>
+    <message>
+        <source>This processor provides disassembly only, without a graph or pseudocode.</source>
+        <translation>このプロセッサーは逆アセンブルのみを提供します。グラフと疑似コードには対応していません。</translation>
+    </message>
 </context>
 <context>
     <name>Processors</name>
@@ -8602,6 +8780,18 @@ Target %1</source>
             <numerusform>%n 件の一致</numerusform>
         </translation>
     </message>
+    <message>
+        <source>Bytecode: current function, including visible PCs</source>
+        <translation>バイトコード：現在の関数と表示中の PC</translation>
+    </message>
+    <message>
+        <source>Original source: including visible line numbers</source>
+        <translation>元のソース：表示中の行番号を含む</translation>
+    </message>
+    <message>
+        <source>Source: displayed text</source>
+        <translation>ソース：表示中のテキスト</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::FunctionEditDialog</name>
@@ -8926,10 +9116,6 @@ Target %1</source>
         <translation>オフラインの証拠を上限付きで読み取り中…</translation>
     </message>
     <message>
-        <source>Preview: %1 artifacts, %2 bytes. Capture reads local bytes; source and names remain private.</source>
-        <translation>プレビュー：アーティファクト %1 個、%2 バイト。キャプチャではローカルのバイトを読み取ります。ソースと名前は非公開のままです。</translation>
-    </message>
-    <message>
         <source>%1 findings · %2 analyst decisions · partial coverage · head %3</source>
         <translation>検出結果 %1 件 · アナリストの判断 %2 件 · 網羅範囲は部分的 · ヘッド %3</translation>
     </message>
@@ -8972,6 +9158,158 @@ Target %1</source>
     <message>
         <source>Discard unsaved analyst assertions and continue?</source>
         <translation>未保存のアナリストの主張を破棄して続行しますか？</translation>
+    </message>
+    <message>
+        <source>Drop a package, manifest or folder here</source>
+        <translation>パッケージ、マニフェスト、フォルダーをここにドロップ</translation>
+    </message>
+    <message>
+        <source>Preview: %1. The review below stays unchanged until capture.</source>
+        <translation>プレビュー：%1。取り込むまで下のレビューは変わりません。</translation>
+    </message>
+    <message>
+        <source>Advisory</source>
+        <translation>アドバイザリ</translation>
+    </message>
+    <message>
+        <source>Advisory matching</source>
+        <translation>アドバイザリ照合</translation>
+    </message>
+    <message>
+        <source>Analyst assertion</source>
+        <translation>分析者の判断</translation>
+    </message>
+    <message>
+        <source>Assess the selected evidence to see findings here.</source>
+        <translation>選択した証拠を評価すると、ここに結果が表示されます。</translation>
+    </message>
+    <message>
+        <source>Attestation</source>
+        <translation>証明</translation>
+    </message>
+    <message>
+        <source>Attestation metadata</source>
+        <translation>証明のメタデータ</translation>
+    </message>
+    <message>
+        <source>Behavior</source>
+        <translation>動作</translation>
+    </message>
+    <message>
+        <source>Behavior comparison</source>
+        <translation>動作の比較</translation>
+    </message>
+    <message>
+        <source>Comparison</source>
+        <translation>比較</translation>
+    </message>
+    <message>
+        <source>Conflicting identity</source>
+        <translation>識別情報が競合</translation>
+    </message>
+    <message>
+        <source>Coverage</source>
+        <translation>対象範囲</translation>
+    </message>
+    <message>
+        <source>Declaration only</source>
+        <translation>宣言のみ</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>詳細</translation>
+    </message>
+    <message>
+        <source>Identity declared</source>
+        <translation>識別情報を宣言済み</translation>
+    </message>
+    <message>
+        <source>Incomplete identity</source>
+        <translation>識別情報が不完全</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>入力</translation>
+    </message>
+    <message>
+        <source>Inspect the archive, then select a manifest.</source>
+        <translation>アーカイブを調べてからマニフェストを選択してください。</translation>
+    </message>
+    <message>
+        <source>Installation</source>
+        <translation>インストール</translation>
+    </message>
+    <message>
+        <source>Installation traces</source>
+        <translation>インストールの記録</translation>
+    </message>
+    <message>
+        <source>Integrity</source>
+        <translation>完全性</translation>
+    </message>
+    <message>
+        <source>Inventory</source>
+        <translation>インベントリ</translation>
+    </message>
+    <message>
+        <source>Inventory comparison</source>
+        <translation>インベントリ比較</translation>
+    </message>
+    <message>
+        <source>Inventory entry</source>
+        <translation>インベントリ項目</translation>
+    </message>
+    <message>
+        <source>Not reviewed</source>
+        <translation>未レビュー</translation>
+    </message>
+    <message>
+        <source>Original digest in attestation</source>
+        <translation>証明内の元のダイジェスト</translation>
+    </message>
+    <message>
+        <source>Original file integrity</source>
+        <translation>元ファイルの完全性</translation>
+    </message>
+    <message>
+        <source>Partial evidence</source>
+        <translation>一部の証拠</translation>
+    </message>
+    <message>
+        <source>Selection only</source>
+        <translation>選択のみ</translation>
+    </message>
+    <message>
+        <source>Source behavior</source>
+        <translation>ソースの動作</translation>
+    </message>
+    <message>
+        <source>Unmatched advisories</source>
+        <translation>未一致のアドバイザリ</translation>
+    </message>
+    <message>
+        <source>Artifacts: %1 · Bytes: %2</source>
+        <translation>成果物：%1 件 · バイト数：%2</translation>
+    </message>
+    <message>
+        <source>Capture reads local bytes; source and names remain private.</source>
+        <translation>取り込み時にはローカルデータが読み込まれます。ソースと名前は公開されません。</translation>
+    </message>
+    <message>
+        <source>Archive member</source>
+        <translation>アーカイブ内のファイル</translation>
+    </message>
+    <message>
+        <source>Captured file</source>
+        <translation>取得したファイル</translation>
+    </message>
+    <message>
+        <source>npm lockfile</source>
+        <translation>npm ロックファイル</translation>
+    </message>
+    <message>
+        <source>Disposition</source>
+        <translation>判定</translation>
     </message>
 </context>
 <context>
@@ -10584,10 +10922,6 @@ This records your chosen correspondence. Undo restores previous pairs.</source>
 選択した対応を記録します。元に戻す操作で以前のペアを復元できます。</translation>
     </message>
     <message>
-        <source>%1 functions · Select a row to review its current pairing.</source>
-        <translation>%1 関数 · 行を選択して現在のペアを確認してください。</translation>
-    </message>
-    <message>
         <source>%1 is already paired with this function.</source>
         <translation>%1 はすでにこの関数とペアになっています。</translation>
     </message>
@@ -10698,14 +11032,6 @@ This records your chosen correspondence. Undo restores previous pairs.</source>
         <translation>関数を並べ替え</translation>
     </message>
     <message>
-        <source>The comparison changed. Close this window and choose the function again.</source>
-        <translation>比較が変更されました。このウィンドウを閉じて関数を選択し直してください。</translation>
-    </message>
-    <message>
-        <source>The comparison worker is unavailable. Close this window and retry the comparison.</source>
-        <translation>比較ワーカーは利用できません。このウィンドウを閉じて比較を再試行してください。</translation>
-    </message>
-    <message>
         <source>This function has no retained ambiguity group. Choose All functions to select a counterpart.</source>
         <translation>この関数には保持された曖昧性グループがありません。「すべての関数」を選んで対応する関数を選択してください。</translation>
     </message>
@@ -10716,6 +11042,18 @@ This records your chosen correspondence. Undo restores previous pairs.</source>
     <message>
         <source>secondary</source>
         <translation>副入力</translation>
+    </message>
+    <message>
+        <source>The comparison changed. Choose the function again.</source>
+        <translation>比較が変更されました。関数を選び直してください。</translation>
+    </message>
+    <message>
+        <source>The comparison worker is unavailable. Retry the comparison.</source>
+        <translation>比較用のワーカーを利用できません。比較をやり直してください。</translation>
+    </message>
+    <message>
+        <source>Functions: %1 · Select a row to review its current pairing.</source>
+        <translation>関数：%1 · 行を選ぶと現在の対応を確認できます。</translation>
     </message>
 </context>
 <context>
@@ -10765,6 +11103,10 @@ Structural correspondence does not establish semantic equivalence or patch prese
     <message>
         <source>%1 matched  ·  %2 changed  ·  %3 ambiguous  ·  %4 / %5 unmatched  ·  %6 / %7 incomplete  ·  %8 uncertain</source>
         <translation>一致 %1 件  ·  変更 %2 件  ·  曖昧 %3 件  ·  不一致 %4 / %5 件  ·  不完全 %6 / %7 件  ·  不確定 %8</translation>
+    </message>
+    <message>
+        <source>Add to version graph</source>
+        <translation>バージョングラフに追加</translation>
     </message>
     <message>
         <source>All functions</source>
@@ -10977,6 +11319,10 @@ Coverage: %7</source>
         <translation>NeverD 比較 (*.nddiff);;JSON (*.json)</translation>
     </message>
     <message>
+        <source>Next change</source>
+        <translation>次の差分</translation>
+    </message>
+    <message>
         <source>No accepted counterpart. Inspect ambiguity candidates or choose a pair manually.</source>
         <translation>承認済みの対応する関数がありません。曖昧な候補を調べるか、手動でペアを選択してください。</translation>
     </message>
@@ -10987,6 +11333,10 @@ Coverage: %7</source>
     <message>
         <source>Pair with…</source>
         <translation>ペアにする…</translation>
+    </message>
+    <message>
+        <source>Previous change</source>
+        <translation>前の差分</translation>
     </message>
     <message>
         <source>Primary</source>
@@ -11091,6 +11441,10 @@ Coverage: %7</source>
     <message>
         <source>Starting comparison worker…</source>
         <translation>比較ワーカーを起動中…</translation>
+    </message>
+    <message>
+        <source>Swap sides</source>
+        <translation>左右を入れ替え</translation>
     </message>
     <message>
         <source>The binaries are identical (matching SHA-256). Confidence and coverage describe the analysis, not file differences.</source>
@@ -11251,6 +11605,38 @@ Reference identities: unresolved. Some call or data targets cannot be compared. 
     <message>
         <source>Extend shared regions across direct calls whose targets are paired. Results depend on the current function pairs and are recomputed when pairs change. This does not validate call behavior.</source>
         <translation>呼び出し先が対応付けられた直接呼び出しをまたいで共有領域を拡張します。結果は現在の関数の対応付けに依存し、対応付けが変わると再計算されます。呼び出しの動作は検証しません。</translation>
+    </message>
+    <message>
+        <source>Discard unsaved changes to this comparison?</source>
+        <translation>この比較で保存していない変更を破棄しますか？</translation>
+    </message>
+    <message>
+        <source>Save the current comparison before replacing it.</source>
+        <translation>現在の比較を保存してから置き換えてください。</translation>
+    </message>
+    <message>
+        <source>Copy primary instruction</source>
+        <translation>主ファイルの命令をコピー</translation>
+    </message>
+    <message>
+        <source>Copy secondary instruction</source>
+        <translation>副ファイルの命令をコピー</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>入力</translation>
+    </message>
+    <message>
+        <source>Pairing</source>
+        <translation>ペア設定</translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation>レビュー</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>戻る</translation>
     </message>
 </context>
 <context>
@@ -12437,6 +12823,162 @@ Every use of a projected parameter reads the same low bits. Whole-function behav
     <message>
         <source>The same call position in unique complete blocks of independently matched callers</source>
         <translation>個別に対応付けた呼び出し元の一意かつ完全な基本ブロック内で呼び出し位置が一致</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <translation>%1：%2</translation>
+    </message>
+    <message>
+        <source>Address-taking site</source>
+        <translation>アドレス取得箇所</translation>
+    </message>
+    <message>
+        <source>Bottom-up graph</source>
+        <translation>グラフを下から比較</translation>
+    </message>
+    <message>
+        <source>Branch inversion</source>
+        <translation>分岐条件の反転</translation>
+    </message>
+    <message>
+        <source>Call graph position</source>
+        <translation>呼び出しグラフ上の位置</translation>
+    </message>
+    <message>
+        <source>Call site</source>
+        <translation>呼び出し箇所</translation>
+    </message>
+    <message>
+        <source>Call site in block</source>
+        <translation>ブロック内の呼び出し箇所</translation>
+    </message>
+    <message>
+        <source>Caller and callee roles</source>
+        <translation>呼び出し元と呼び出し先の役割</translation>
+    </message>
+    <message>
+        <source>Calls</source>
+        <translation>呼び出し</translation>
+    </message>
+    <message>
+        <source>Calls to imports</source>
+        <translation>インポート関数の呼び出し</translation>
+    </message>
+    <message>
+        <source>Constant changed</source>
+        <translation>定数の変更</translation>
+    </message>
+    <message>
+        <source>Constants</source>
+        <translation>定数</translation>
+    </message>
+    <message>
+        <source>Control-flow edges</source>
+        <translation>制御フローの辺</translation>
+    </message>
+    <message>
+        <source>Data initializer</source>
+        <translation>データイニシャライザー</translation>
+    </message>
+    <message>
+        <source>Data references</source>
+        <translation>データ参照</translation>
+    </message>
+    <message>
+        <source>Deleted</source>
+        <translation>削除</translation>
+    </message>
+    <message>
+        <source>Entry block</source>
+        <translation>入口ブロック</translation>
+    </message>
+    <message>
+        <source>Graph neighborhood</source>
+        <translation>グラフの近傍</translation>
+    </message>
+    <message>
+        <source>Identical</source>
+        <translation>一致</translation>
+    </message>
+    <message>
+        <source>Identical bytes</source>
+        <translation>バイト列の一致</translation>
+    </message>
+    <message>
+        <source>Import name</source>
+        <translation>インポート名</translation>
+    </message>
+    <message>
+        <source>Initializer context</source>
+        <translation>初期化のコンテキスト</translation>
+    </message>
+    <message>
+        <source>Inlined tail call</source>
+        <translation>インライン化した末尾呼び出し</translation>
+    </message>
+    <message>
+        <source>Inserted</source>
+        <translation>挿入</translation>
+    </message>
+    <message>
+        <source>Loops</source>
+        <translation>ループ</translation>
+    </message>
+    <message>
+        <source>Manual</source>
+        <translation>手動</translation>
+    </message>
+    <message>
+        <source>Mnemonic counts</source>
+        <translation>ニーモニックの出現回数</translation>
+    </message>
+    <message>
+        <source>Mnemonics and graph</source>
+        <translation>ニーモニックとグラフ</translation>
+    </message>
+    <message>
+        <source>Moved</source>
+        <translation>移動</translation>
+    </message>
+    <message>
+        <source>Normalized body</source>
+        <translation>正規化した関数本体</translation>
+    </message>
+    <message>
+        <source>Operand changed</source>
+        <translation>オペランドの変更</translation>
+    </message>
+    <message>
+        <source>Operands</source>
+        <translation>オペランド</translation>
+    </message>
+    <message>
+        <source>References</source>
+        <translation>参照</translation>
+    </message>
+    <message>
+        <source>Relocation</source>
+        <translation>再配置</translation>
+    </message>
+    <message>
+        <source>Replaced</source>
+        <translation>置換</translation>
+    </message>
+    <message>
+        <source>Stack roles</source>
+        <translation>スタック上の役割</translation>
+    </message>
+    <message>
+        <source>String references</source>
+        <translation>文字列参照</translation>
+    </message>
+    <message>
+        <source>Symbol name</source>
+        <translation>シンボル名</translation>
+    </message>
+    <message>
+        <source>Top-down graph</source>
+        <translation>グラフを上から比較</translation>
     </message>
 </context>
 <context>
@@ -13795,10 +14337,6 @@ Secondary SHA-256: %3
         <translation> · 未保存</translation>
     </message>
     <message>
-        <source>%1 snapshots · %2 source comparisons · %3 functions · %4 conflict groups · %5 incomplete reports%6</source>
-        <translation>スナップショット %1 · 元の比較 %2 · 関数 %3 · 競合グループ %4 · 不完全なレポート %5%6</translation>
-    </message>
-    <message>
         <source>&amp;Add comparisons…</source>
         <translation>比較を追加(&amp;A)…</translation>
     </message>
@@ -13925,6 +14463,10 @@ Secondary SHA-256: %3
     <message>
         <source>Diagram of the current source-report page; layout does not indicate release order.</source>
         <translation>現在の元レポートページの図です。配置はリリース順序を表しません。</translation>
+    </message>
+    <message>
+        <source>Differences only</source>
+        <translation>差分のみ</translation>
     </message>
     <message>
         <source>Direct evidence</source>
@@ -14361,6 +14903,42 @@ Ambiguities and manual decisions remain report-local. Region hypotheses retain t
     <message>
         <source>All SSA spans</source>
         <translation>すべての SSA 区間</translation>
+    </message>
+    <message>
+        <source>Analysis revision</source>
+        <translation>解析リビジョン</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>閉じる</translation>
+    </message>
+    <message>
+        <source>Compare snapshots</source>
+        <translation>スナップショットを比較</translation>
+    </message>
+    <message>
+        <source>No matches in this report.</source>
+        <translation>このレポートに一致する項目はありません。</translation>
+    </message>
+    <message>
+        <source>Path</source>
+        <translation>パス</translation>
+    </message>
+    <message>
+        <source>The saved pair could not be located.</source>
+        <translation>保存済みのペアが見つかりません。</translation>
+    </message>
+    <message>
+        <source>Function count</source>
+        <translation>関数の総数</translation>
+    </message>
+    <message>
+        <source>, </source>
+        <translation>、</translation>
+    </message>
+    <message>
+        <source>Snapshots: %1 · Source reports: %2 · Functions: %3 · Conflict groups: %4 · Incomplete reports: %5%6</source>
+        <translation>スナップショット：%1 · 元のレポート：%2 · 関数：%3 · 競合グループ：%4 · 不完全なレポート：%5%6</translation>
     </message>
 </context>
 <context>
@@ -15331,10 +15909,6 @@ Your previous graph is still available.</source>
         <translation>外部プロセス</translation>
     </message>
     <message>
-        <source>Import a plugin manifest to add workbench commands or views.</source>
-        <translation>プラグインマニフェストをインポートしてワークベンチにコマンドやビューを追加します。</translation>
-    </message>
-    <message>
         <source>Installed plugins</source>
         <translation>インストール済みプラグイン</translation>
     </message>
@@ -15357,6 +15931,58 @@ Your previous graph is still available.</source>
     <message>
         <source>Unknown</source>
         <translation>不明</translation>
+    </message>
+    <message>
+        <source>Cannot read processor settings: %1</source>
+        <translation>プロセッサー設定を読み込めません：%1</translation>
+    </message>
+    <message>
+        <source>Cannot write processor settings: %1</source>
+        <translation>プロセッサー設定を書き込めません：%1</translation>
+    </message>
+    <message>
+        <source>Choose an existing Python processor file.</source>
+        <translation>既存の Python プロセッサーファイルを選択してください。</translation>
+    </message>
+    <message>
+        <source>Import a workbench manifest or register a trusted Python processor for Open file.</source>
+        <translation>ワークベンチのマニフェストをインポートするか、「ファイルを開く」で使う信頼できる Python プロセッサーを登録します。</translation>
+    </message>
+    <message>
+        <source>NeverD will run this Python file in analysis workers when identifying and opening files. It can read and write files with your permissions. Only register code and locations you trust.</source>
+        <translation>NeverD はファイルの識別時と読み込み時に、この Python ファイルを解析ワーカーで実行します。現在のユーザー権限でファイルを読み書きできます。コードと保存場所の両方を信頼できる場合にのみ登録してください。</translation>
+    </message>
+    <message>
+        <source>On file open</source>
+        <translation>ファイルを開くとき</translation>
+    </message>
+    <message>
+        <source>Processor settings saved. They apply the next time you open a file.</source>
+        <translation>プロセッサー設定を保存しました。次回ファイルを開くときに適用されます。</translation>
+    </message>
+    <message>
+        <source>Python processors (*.py)</source>
+        <translation>Python プロセッサー (*.py)</translation>
+    </message>
+    <message>
+        <source>Register processor</source>
+        <translation>プロセッサーを登録</translation>
+    </message>
+    <message>
+        <source>Register processor…</source>
+        <translation>プロセッサーを登録…</translation>
+    </message>
+    <message>
+        <source>Trust this processor?</source>
+        <translation>このプロセッサーを信頼しますか？</translation>
+    </message>
+    <message>
+        <source>Type: Python processor
+File: %1
+Registered architectures appear in Open file. The processor supplies disassembly and, when supported, the graph and F5 pseudocode.</source>
+        <translation>種類：Python プロセッサー
+ファイル：%1
+登録したアーキテクチャは「ファイルを開く」に表示されます。逆アセンブルに加え、対応していればグラフと F5 の疑似コードも表示できます。</translation>
     </message>
 </context>
 <context>
@@ -16543,6 +17169,13 @@ Install with: %2</source><translation>ダウンロードしたパッケージ: %
     </message>
 </context>
 <context>
+    <name>neverd::gui::CopyFeedback</name>
+    <message>
+        <source>Copied</source>
+        <translation>コピーしました</translation>
+    </message>
+</context>
+<context>
     <name>neverd::gui::BytecodeView</name>
     <message>
         <source>Component</source>
@@ -16625,6 +17258,10 @@ Install with: %2</source><translation>ダウンロードしたパッケージ: %
         <translation>入力ファイルを上書きしないよう、別のファイルを選択してください。</translation>
     </message>
     <message>
+        <source>Copy original source</source>
+        <translation>元のソースをコピー</translation>
+    </message>
+    <message>
         <source>Copy disassembly</source>
         <translation>逆アセンブリをコピー</translation>
     </message>
@@ -16636,6 +17273,26 @@ Install with: %2</source><translation>ダウンロードしたパッケージ: %
         <source>Instructions: %1</source>
         <translation>命令数：%1</translation>
     </message>
+    <message>
+        <source>Enter a line from %1 to %2</source>
+        <translation>%1～%2 の行番号を入力してください</translation>
+    </message>
+    <message>
+        <source>Instruction PC:</source>
+        <translation>命令 PC:</translation>
+    </message>
+    <message>
+        <source>No instruction at this PC</source>
+        <translation>この PC に命令はありません</translation>
+    </message>
+    <message>
+        <source>Original line:</source>
+        <translation>元の行番号:</translation>
+    </message>
+    <message>
+        <source>Source line:</source>
+        <translation>ソースの行番号:</translation>
+    </message>
 </context>
 <context>
     <name>BytecodeReader</name>
@@ -16646,6 +17303,257 @@ Install with: %2</source><translation>ダウンロードしたパッケージ: %
     <message>
         <source>The file changed. Reload it before choosing another component.</source>
         <translation>ファイルが変更されました。別のコンポーネントを選ぶ前に再読み込みしてください。</translation>
+    </message>
+</context>
+<context>
+    <name>ObjectStructure</name>
+    <message>
+        <source>Accelerators</source>
+        <translation>アクセラレータ</translation>
+    </message>
+    <message>
+        <source>Audio Channels</source>
+        <translation>オーディオチャンネル</translation>
+    </message>
+    <message>
+        <source>Bundle Storage Regions</source>
+        <translation>バンドルの格納領域</translation>
+    </message>
+    <message>
+        <source>Bytecode Regions</source>
+        <translation>バイトコード領域</translation>
+    </message>
+    <message>
+        <source>Cache Mappings</source>
+        <translation>キャッシュのマッピング</translation>
+    </message>
+    <message>
+        <source>Cached Images</source>
+        <translation>キャッシュ内のイメージ</translation>
+    </message>
+    <message>
+        <source>Classes</source>
+        <translation>クラス</translation>
+    </message>
+    <message>
+        <source>Code Ranges</source>
+        <translation>コード範囲</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>コンポーネント</translation>
+    </message>
+    <message>
+        <source>Data Directories</source>
+        <translation>データディレクトリ</translation>
+    </message>
+    <message>
+        <source>Declared Mapping</source>
+        <translation>宣言されたマッピング</translation>
+    </message>
+    <message>
+        <source>Dialogs</source>
+        <translation>ダイアログ</translation>
+    </message>
+    <message>
+        <source>Dynamic Entries</source>
+        <translation>動的エントリ</translation>
+    </message>
+    <message>
+        <source>Dynamic Libraries</source>
+        <translation>動的ライブラリ</translation>
+    </message>
+    <message>
+        <source>Entries</source>
+        <translation>エントリ</translation>
+    </message>
+    <message>
+        <source>Exports</source>
+        <translation>エクスポート</translation>
+    </message>
+    <message>
+        <source>File Overlay</source>
+        <translation>ファイルのオーバーレイ</translation>
+    </message>
+    <message>
+        <source>File Set Images</source>
+        <translation>ファイルセットのイメージ</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>ファイル</translation>
+    </message>
+    <message>
+        <source>Findings</source>
+        <translation>検出結果</translation>
+    </message>
+    <message>
+        <source>Headers</source>
+        <translation>ヘッダー</translation>
+    </message>
+    <message>
+        <source>Hybrid Code</source>
+        <translation>ハイブリッドコード</translation>
+    </message>
+    <message>
+        <source>Imports</source>
+        <translation>インポート</translation>
+    </message>
+    <message>
+        <source>Instructions</source>
+        <translation>命令</translation>
+    </message>
+    <message>
+        <source>Keybags</source>
+        <translation>キーバッグ</translation>
+    </message>
+    <message>
+        <source>Load Commands</source>
+        <translation>ロードコマンド</translation>
+    </message>
+    <message>
+        <source>Local Annotations</source>
+        <translation>ローカル注釈</translation>
+    </message>
+    <message>
+        <source>Local Artifacts</source>
+        <translation>ローカル成果物</translation>
+    </message>
+    <message>
+        <source>Manifest</source>
+        <translation>マニフェスト</translation>
+    </message>
+    <message>
+        <source>Manifests</source>
+        <translation>マニフェスト一覧</translation>
+    </message>
+    <message>
+        <source>Members</source>
+        <translation>メンバー</translation>
+    </message>
+    <message>
+        <source>Menus</source>
+        <translation>メニュー</translation>
+    </message>
+    <message>
+        <source>Message Tables</source>
+        <translation>メッセージテーブル</translation>
+    </message>
+    <message>
+        <source>Metadata</source>
+        <translation>メタデータ</translation>
+    </message>
+    <message>
+        <source>Metadata Trailers</source>
+        <translation>末尾のメタデータ</translation>
+    </message>
+    <message>
+        <source>Notes</source>
+        <translation>補足</translation>
+    </message>
+    <message>
+        <source>ONNX Graphs</source>
+        <translation>ONNX グラフ</translation>
+    </message>
+    <message>
+        <source>Packages</source>
+        <translation>パッケージ</translation>
+    </message>
+    <message>
+        <source>Parameters</source>
+        <translation>パラメーター</translation>
+    </message>
+    <message>
+        <source>Payload</source>
+        <translation>ペイロード</translation>
+    </message>
+    <message>
+        <source>Pictures</source>
+        <translation>画像</translation>
+    </message>
+    <message>
+        <source>PlayStation Media</source>
+        <translation>PlayStation メディア</translation>
+    </message>
+    <message>
+        <source>Program Headers</source>
+        <translation>プログラムヘッダー</translation>
+    </message>
+    <message>
+        <source>Relocations</source>
+        <translation>再配置</translation>
+    </message>
+    <message>
+        <source>Resources</source>
+        <translation>リソース</translation>
+    </message>
+    <message>
+        <source>Restore Info</source>
+        <translation>復元情報</translation>
+    </message>
+    <message>
+        <source>SBF Instructions</source>
+        <translation>SBF 命令</translation>
+    </message>
+    <message>
+        <source>SBF Loader Relocations</source>
+        <translation>SBF ローダーの再配置</translation>
+    </message>
+    <message>
+        <source>SBF VM Regions</source>
+        <translation>SBF VM 領域</translation>
+    </message>
+    <message>
+        <source>Section Headers</source>
+        <translation>セクションヘッダー</translation>
+    </message>
+    <message>
+        <source>Sections</source>
+        <translation>セクション</translation>
+    </message>
+    <message>
+        <source>Segments</source>
+        <translation>セグメント</translation>
+    </message>
+    <message>
+        <source>Selected Image Sections</source>
+        <translation>選択したイメージのセクション</translation>
+    </message>
+    <message>
+        <source>Selected Image Segments</source>
+        <translation>選択したイメージのセグメント</translation>
+    </message>
+    <message>
+        <source>Sounds</source>
+        <translation>サウンド</translation>
+    </message>
+    <message>
+        <source>String Tables</source>
+        <translation>文字列テーブル</translation>
+    </message>
+    <message>
+        <source>Structure Records</source>
+        <translation>構造レコード</translation>
+    </message>
+    <message>
+        <source>Symbols</source>
+        <translation>シンボル</translation>
+    </message>
+    <message>
+        <source>Tensors</source>
+        <translation>テンソル</translation>
+    </message>
+    <message>
+        <source>Universal Slices</source>
+        <translation>ユニバーサルバイナリのスライス</translation>
+    </message>
+    <message>
+        <source>User Metadata</source>
+        <translation>ユーザーメタデータ</translation>
+    </message>
+    <message>
+        <source>Version Information</source>
+        <translation>バージョン情報</translation>
     </message>
 </context>
 </TS>

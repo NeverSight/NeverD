@@ -1,26 +1,53 @@
-//===- LinuxGKIKernels.def - Android GKI syscall contracts ----------------===//
+//===- LinuxGKIKernels.def - Android GKI contracts ------------------------===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
-// Name, public branch label, admitted pidfd_open flags, iovec import policy,
-// non-leader errno, xattr name-before-target import.
-// This catalogue selects syscall semantics, not a kernel image or device.
+// Name, public branch label, kstrtobool prefix set, msleep extra tick,
+// of_property_read_string treats an empty flag as malformed, memscan narrows to
+// an unsigned byte, WQ_FLAG_PRIORITY (zero if absent), __wake_up returns a
+// count, separate exclusive priority helper, wait_for_completion_state,
+// _find_next_bit argument count (0 if absent), __find_nth_bit clamps misses
+// to size (nullopt if absent), match_number uses a 24-byte stack buffer,
+// pidfd_open flags, iovec import, non-leader
+// errno, xattr name-before-target import, exact eventfd write size,
+// availability of F_DUPFD_QUERY, PIDFD_SELF_THREAD_GROUP (0 if absent), futex
+// syscall family, VFS mode check before vector import, timerfd read_iter,
+// epoll_pwait2 availability, NULL statx paths, SCHED_EXT priority queries
+// and the extended rseq layout (when the syscall is enabled).
+// Selection applies to modeled operations. It never loads a kernel or device.
 #ifdef NEVERD_LINUX_GKI_KERNEL
-NEVERD_LINUX_GKI_KERNEL(Android12_5_10, "android12-5.10", 0x800, CopyAll, 22,
-                        false)
-NEVERD_LINUX_GKI_KERNEL(Android13_5_10, "android13-5.10", 0x800, CopyAll, 22,
-                        false)
-NEVERD_LINUX_GKI_KERNEL(Android13_5_15, "android13-5.15", 0x800, CopyAll, 22,
-                        false)
-NEVERD_LINUX_GKI_KERNEL(Android14_5_15, "android14-5.15", 0x800, CopyAll, 22,
-                        false)
-NEVERD_LINUX_GKI_KERNEL(Android14_6_1, "android14-6.1", 0x800, CopyAll, 22,
-                        false)
-NEVERD_LINUX_GKI_KERNEL(Android15_6_6, "android15-6.6", 0x800, SingleBuffer, 22,
-                        false)
-NEVERD_LINUX_GKI_KERNEL(Android16_6_12, "android16-6.12", 0x880, SingleBuffer,
-                        22, false)
-NEVERD_LINUX_GKI_KERNEL(Android17_6_18, "android17-6.18", 0x880, SingleBuffer,
-                        2, true)
+NEVERD_LINUX_GKI_KERNEL(Android12_5_10, "android12-5.10", YesNo, true, true,
+                        false, 0, false, false, false, 0, std::nullopt, false,
+                        0x800, CopyAll, 22, false, false, false, 0, Classic,
+                        false, false, false, Fault, false, false)
+NEVERD_LINUX_GKI_KERNEL(Android13_5_10, "android13-5.10", YesNo, true, true,
+                        false, 0, false, false, false, 0, std::nullopt, false,
+                        0x800, CopyAll, 22, false, false, false, 0, Classic,
+                        false, false, false, Fault, false, false)
+NEVERD_LINUX_GKI_KERNEL(Android13_5_15, "android13-5.15", YesNo, true, true,
+                        true, 0x20, false, false, false, 6, std::nullopt, false,
+                        0x800, CopyAll, 22, false, false, false, 0, Classic,
+                        false, false, true, Fault, false, false)
+NEVERD_LINUX_GKI_KERNEL(Android14_5_15, "android14-5.15", YesNo, true, true,
+                        true, 0x20, false, false, false, 6, std::nullopt, false,
+                        0x800, CopyAll, 22, false, false, false, 0, Classic,
+                        false, false, true, Fault, false, false)
+NEVERD_LINUX_GKI_KERNEL(Android14_6_1, "android14-6.1", TrueFalse, true, false,
+                        true, 0x20, true, false, true, 3, true, false, 0x800,
+                        CopyAll, 22, false, false, false, 0, WaitV, false,
+                        false, true, Fault, false, false)
+NEVERD_LINUX_GKI_KERNEL(Android15_6_6, "android15-6.6", TrueFalse, true, false,
+                        true, 0x20, true, false, true, 3, true, true, 0x800,
+                        SingleBuffer, 22, false, false, false, 0, WaitV, false,
+                        false, true, Fault, false, true)
+NEVERD_LINUX_GKI_KERNEL(Android16_6_12, "android16-6.12", TrueFalse, false,
+                        false, true, 0x10, true, false, true, 3, false, true,
+                        0x880, SingleBuffer, 22, false, true, true, -20000,
+                        Futex2, true, true, true, EmptyFD, true, true)
+NEVERD_LINUX_GKI_KERNEL(Android17_6_18, "android17-6.18", EnableDisable, false,
+                        false, true, 0x10, true, true, true, 3, false, true,
+                        0x880, SingleBuffer, 2, true, true, true, -10001,
+                        Futex2Placement, true, true, true, EmptyFDWithNoFollow,
+                        true, true)
 #endif

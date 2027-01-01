@@ -5,7 +5,8 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Bounded input-observation proofs independent of inferred source arguments.
+/// Bounded input-observation proofs independent of inferred source arguments:
+/// of the registers a function is entered with, and of its stack arguments.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -13,30 +14,84 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/ARMCallRegisters.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
+#include "neverd/ir/low/LowAlignmentGuard.h"
 #include "neverd/ir/low/LowInstructionOperations.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Support/MathExtras.h"
 
+#include <algorithm>
+#include <array>
+#include <cstdint>
 #include <deque>
+#include <limits>
 #include <map>
+#include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
 namespace neverd {
 namespace {
 
+/// Every bit of CallRegisterSummaries::Unread, which this proof follows: each
+/// general register, and of each vector register the first two four-byte
+/// lanes, whose second ones have the bits after all families'.
+constexpr GPRFamilyMask AllInputs = ~GPRFamilyMask{0};
 constexpr GPRFamilyMask AllGPRs =
     (GPRFamilyMask{1} << kX64VectorFamilyBase) - 1;
+constexpr GPRFamilyMask AllVectors = AllInputs & ~AllGPRs;
+static_assert(kX64VectorFamilyBase + 2 * kX64VectorArgumentFamilies == 32);
 
-GPRFamilyMask readFamilies(const GPRReadWidths &Widths) {
+/// The input bits of the registers whose first bytes \p Widths counts: those
+/// with any such byte, or, with \p Whole, those it has all bytes of.
+GPRFamilyMask inputsOf(const GPRReadWidths &Widths, bool Whole = false) {
   GPRFamilyMask Result = 0;
   for (unsigned I = 0; I < kX64VectorFamilyBase; ++I)
-    if (Widths[I])
+    if (Widths[I] >= (Whole ? sizeof(uint64_t) : 1))
       Result |= GPRFamilyMask{1} << I;
+  for (unsigned K = 0; K < kX64VectorArgumentFamilies; ++K) {
+    const uint8_t Bytes = Widths[kX64VectorFamilyBase + K];
+    const GPRFamilyMask Lane = GPRFamilyMask{1} << (kX64VectorFamilyBase + K);
+    if (Bytes >= (Whole ? sizeof(float) : 1))
+      Result |= Lane;
+    if (Bytes >= (Whole ? sizeof(double) : sizeof(float) + 1))
+      Result |= Lane << kX64VectorArgumentFamilies;
+  }
   return Result;
+}
+
+/// The input bits of the families in \p Families.
+constexpr GPRFamilyMask inputsOf(GPRFamilyMask Families) {
+  return Families |
+         (Families >> kX64VectorFamilyBase << (kX64VectorFamilyBase +
+                                               kX64VectorArgumentFamilies));
+}
+
+/// The inputs \p Step reads.  How wide a vector register's copy or bitwise
+/// result is used does not matter here.
+GPRFamilyMask readInputs(const RegisterStep &Step) {
+  GPRFamilyMask Families = 0, Lanes = 0;
+  if (const auto &Copy = Step.VectorCopy) {
+    const GPRFamilyMask Source = GPRFamilyMask{1} << Copy->Source;
+    if (!Copy->Computed)
+      Families |= Source;
+    else if (Copy->Computed < sizeof(double))
+      Lanes = inputsOf(Source) & ~Source;
+  }
+  if (Step.Bitwise)
+    Families |= GPRFamilyMask{1} << Step.Bitwise->Left |
+                GPRFamilyMask{1} << Step.Bitwise->Right;
+  return inputsOf(Step.Reads) | inputsOf(Families) | Lanes;
+}
+
+/// The inputs \p Step overwrites whole.
+GPRFamilyMask writtenInputs(const RegisterStep &Step) {
+  return inputsOf(Step.Kills) | inputsOf(Step.LowWrites, /*Whole=*/true);
 }
 
 struct CallerInputs {
@@ -77,9 +132,9 @@ GPRFamilyMask entryKills(const LocalRegisterEffect &Effect, size_t &Budget) {
         Step.FixedArguments || Step.FixedTailCall || Step.TailCallee ||
         Step.Exits)
       break;
-    Result |= Step.Kills;
+    Result |= writtenInputs(Step);
   }
-  return Result & AllGPRs;
+  return Result;
 }
 
 // Track the original entry bits that can still reach each observation.
@@ -91,9 +146,12 @@ bool collectObservations(const LocalRegisterEffect &Effect, size_t Caller,
                          std::vector<Observation> &Nodes, size_t &Budget) {
   auto &Local = Nodes[Caller];
   if (opaqueEntry(Effect)) {
-    Local.Reads = AllGPRs;
+    Local.Reads = AllInputs;
     return true;
   }
+  // The spills of a variadic prologue are no reads of its steps.
+  if (Effect.SavesVectorArguments)
+    Local.Reads = AllVectors;
   if (!charge(Budget, Effect.Blocks.size()))
     return false;
   for (const auto &Block : Effect.Blocks) {
@@ -101,7 +159,7 @@ bool collectObservations(const LocalRegisterEffect &Effect, size_t Caller,
       return false;
     for (size_t S : Block.Succs)
       if (S >= Effect.Blocks.size()) {
-        Local.Reads = AllGPRs;
+        Local.Reads = AllInputs;
         return true;
       }
   }
@@ -110,7 +168,7 @@ bool collectObservations(const LocalRegisterEffect &Effect, size_t Caller,
     GPRFamilyMask Reached = 0, Pending = 0;
   };
   std::vector<BlockInputs> Inputs(Effect.Blocks.size());
-  Inputs.front() = {AllGPRs, AllGPRs};
+  Inputs.front() = {AllInputs, AllInputs};
   std::deque<size_t> Work{0};
   llvm::SmallDenseMap<size_t, GPRFamilyMask, 8> Calls;
   while (!Work.empty()) {
@@ -125,7 +183,7 @@ bool collectObservations(const LocalRegisterEffect &Effect, size_t Caller,
         break;
       if (!charge(Budget))
         return false;
-      Local.Reads |= readFamilies(Step.Reads) & Live;
+      Local.Reads |= readInputs(Step) & Live;
       // An argument register in a frame slot some other routine may read
       // (RegisterStep::SlotRead) is read for this proof.
       if (Step.SlotRead >= 0)
@@ -146,7 +204,7 @@ bool collectObservations(const LocalRegisterEffect &Effect, size_t Caller,
           Live &= ~Nodes[Target->second].EntryKills;
         }
       } else {
-        Live &= ~Step.Kills;
+        Live &= ~writtenInputs(Step);
       }
       if (Step.Exits || Step.TailCallee)
         Live = 0;
@@ -172,10 +230,11 @@ bool collectObservations(const LocalRegisterEffect &Effect, size_t Caller,
   return true;
 }
 
-std::map<va_t, GPRFamilyMask>
-proveUnreadInputs(const LocalRegisterEffectRefs &Funcs,
-                  GPRFamilyMask Candidates, GPRFamilyMask ReturnRegisters,
-                  size_t Budget) {
+/// \p ReturnRegisters gives the inputs whose registers' values at the return
+/// of the function at an entry its callers may observe.
+std::map<va_t, GPRFamilyMask> proveUnreadInputs(
+    const LocalRegisterEffectRefs &Funcs, GPRFamilyMask Candidates,
+    llvm::function_ref<GPRFamilyMask(va_t)> ReturnRegisters, size_t Budget) {
   if (!charge(Budget, Funcs.size()))
     return {};
   llvm::DenseMap<va_t, size_t> Indices;
@@ -226,8 +285,9 @@ proveUnreadInputs(const LocalRegisterEffectRefs &Funcs,
     const auto &Proof = Nodes[I++];
     // Return transport is not represented as an observation. Admit those
     // families only when the complete entry prefix destroys their entry bits.
-    if (const auto Mask =
-            Candidates & ~(ReturnRegisters & ~Proof.EntryKills) & ~Proof.Reads)
+    if (const auto Mask = Candidates &
+                          ~(ReturnRegisters(Entry) & ~Proof.EntryKills) &
+                          ~Proof.Reads)
       Unread.emplace_hint(Unread.end(), Entry, Mask);
   }
   return Unread;
@@ -316,17 +376,29 @@ bool armArgumentEffect(const LowFunc &Func, LocalRegisterEffect &Effect,
   return true;
 }
 
-/// The high result word (ARM R1 or i386 EDX) can be an implicit argument
-/// of the next call. Prove it overwritten before any read, including a
-/// return that might forward it. An overwrite on just one path is not enough.
-class HighWordFlow {
+/// Follows a word of a pair result (ARM R0 and R1, i386 EAX and EDX), which
+/// can be an implicit argument of the next call. Prove it overwritten before
+/// any read, including a return that might forward it. An overwrite on just
+/// one path is not enough, but one that goes round for ever reads nothing.
+/// Where the other word is followed with it, the two states tell whether that
+/// one still stands: a return takes no pair once it is overwritten.
+class ResultWordFlow {
   const TargetRegInfo &TRI;
+  const uint64_t Reg;
+  const std::optional<uint64_t> Other;
+  /// Whether a call can take an argument in the word's register. If not, it
+  /// leaves a word of its own there. An i386 compiler hands arguments over in
+  /// EAX and EDX where it chose so for a function of its own.
+  const bool IsArgument;
+  const bool ReturnTakes;
+  const unsigned States;
   struct Node {
-    unsigned Missing = 0;
-    bool Proved = false;
+    bool Continues = false;
+    bool Read = false;
     llvm::SmallVector<size_t, 2> Users;
   };
-  // Unknown never becomes ready. A full write is the only seed.
+  // Nothing is known of a place that shows no continuation. Only a full write
+  // needs none.
   static constexpr size_t Unknown = 0, Written = 1;
   std::vector<Node> Nodes{2};
   size_t Budget = limits::ir::kCallRegisterUnreadWork;
@@ -336,24 +408,37 @@ class HighWordFlow {
     return Nodes.size() - 1;
   }
 
+  /// The first of a node for each state.
+  size_t newNodes() {
+    const size_t First = Nodes.size();
+    Nodes.resize(First + States);
+    return First;
+  }
+
   void require(size_t User, size_t Input) {
-    ++Nodes[User].Missing;
+    Nodes[User].Continues = true;
     Nodes[Input].Users.push_back(User);
   }
 
 public:
-  explicit HighWordFlow(Arch A) : TRI(getTargetRegInfo(A)) {}
+  ResultWordFlow(Arch A, uint64_t Register,
+                 std::optional<uint64_t> OtherWord = std::nullopt,
+                 bool ReturnTakes = true)
+      : TRI(getTargetRegInfo(A)), Reg(Register), Other(OtherWord),
+        IsArgument(A == Arch::X86 ||
+                   llvm::is_contained(TRI.IntParamRegs, Register)),
+        ReturnTakes(ReturnTakes), States(OtherWord ? 2 : 1) {}
 
   size_t entry() { return newNode(); }
   bool admit(size_t Count) { return charge(Budget, Count); }
 
-  /// A block's entry and the continuation of each direct call depend on the
-  /// first access ahead of them. Stop at an implicit use, even for a callee
-  /// with no inferred source arguments.
+  /// A block's entry and the continuation of each call depend on the first
+  /// access ahead of them. Stop at an implicit use, even for a callee with no
+  /// inferred source arguments. \p Callee gives what a call does with the word
+  /// it is handed, and is told whether the other one stands with it.
   bool add(const LowFunc &F, size_t Entry,
-           llvm::function_ref<size_t(const LowOp &)> Callee,
+           llvm::function_ref<size_t(const LowOp &, bool)> Callee,
            llvm::function_ref<void(va_t, size_t)> Record) {
-    const auto Reg = TRI.IntReturnReg2;
     const auto Bytes = TRI.integerReturnWordBytes();
     if (F.Blocks.empty() || F.Blocks.front().StartAddr != F.Entry)
       return true;
@@ -361,7 +446,7 @@ public:
       return false;
     llvm::DenseMap<int, size_t> Ids;
     for (const auto &B : F.Blocks)
-      if (!Ids.try_emplace(B.Id, newNode()).second)
+      if (!Ids.try_emplace(B.Id, newNodes()).second)
         return true;
     require(Entry, Ids.lookup(F.Blocks.front().Id));
     for (const auto &B : F.Blocks) {
@@ -372,68 +457,107 @@ public:
           !charge(Budget, B.Ops.size()))
         return false;
       const auto &Last = B.InstructionBoundaries.back();
-      size_t Next = Unknown;
+      // What stands ahead in each state. One state fills both.
+      std::array<size_t, 2> Next{Unknown, Unknown};
+      const auto SetBoth = [&](size_t Id) { Next = {Id, Id}; };
+      // A conditional return has its other way among its own operations.
       if (!B.Succs.empty() &&
           (B.Succs.size() == 2 ||
+           Last.Control == LowInstructionControl::ConditionalReturn ||
            !hasLowInstructionControlFlag(
                Last.ControlFlags, LowInstructionControlFlag::Conditional))) {
-        Next = newNode();
-        for (int S : B.Succs)
-          require(Next, Ids.lookup(S));
+        const size_t Ahead = newNodes();
+        for (unsigned S = 0; S < States; ++S) {
+          Next[S] = Ahead + S;
+          for (int Succ : B.Succs) {
+            const auto It = Ids.find(Succ);
+            require(Next[S], It == Ids.end() ? Unknown : It->second + S);
+          }
+        }
       }
       for (const auto &Insn : llvm::reverse(B.InstructionBoundaries)) {
         const auto Ops = checkedInstructionOperations(B, Insn);
         if (!Ops || Insn.Control == LowInstructionControl::Terminator) {
-          Next = Unknown;
+          SetBoth(Unknown);
           continue;
         }
-        const bool Guarded = hasLowInstructionControlFlag(
+        // A condition guards what stands behind its branch. A delay slot in
+        // front of that is always run.
+        const bool Conditional = hasLowInstructionControlFlag(
             Insn.ControlFlags, LowInstructionControlFlag::Conditional);
-        for (const auto &Op : llvm::reverse(*Ops)) {
-          if (Op.Opcode == NdOp::CALL && Op.NumInputs == 1 &&
-              Op.Inputs[0].isConst()) {
-            if (Next != Unknown &&
+        size_t Guard = 0;
+        for (size_t I = 0; I < Ops->size(); ++I)
+          if ((*Ops)[I].Opcode == NdOp::COND_BR) {
+            Guard = I;
+            break;
+          }
+        for (size_t OI = Ops->size(); OI-- > 0;) {
+          const LowOp &Op = (*Ops)[OI];
+          const bool Guarded = Conditional && OI >= Guard;
+          const bool Call =
+              Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL;
+          if (Call) {
+            if (Next[0] != Unknown &&
                 Insn.Control != LowInstructionControl::TailCall)
-              Record(Op.Addr, Next);
-            Next = Guarded ? Unknown : Callee(Op);
+              Record(Op.Addr, Next[0]);
+            for (unsigned S = 0; S < States; ++S)
+              if (IsArgument)
+                Next[S] = Guarded ? Unknown : Callee(Op, !S);
+              else if (!Guarded)
+                Next[S] = Written;
+          } else if (Op.Opcode == NdOp::RETURN) {
+            if (ReturnTakes)
+              Next[0] = Unknown;
+            for (unsigned S = ReturnTakes; S < States && !Guarded; ++S)
+              Next[S] = Written;
+          } else if (Op.Opcode == NdOp::INDIR_BR ||
+                     (Op.Opcode == NdOp::INTRINSIC &&
+                      !isDefaultAddressAlignmentGuard(Op))) {
+            // Where no unaligned access exists, each load and store checks its
+            // address. That reads no register but the address's own.
+            SetBoth(Unknown);
             continue;
           }
-          if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
-              Op.Opcode == NdOp::RETURN || Op.Opcode == NdOp::INDIR_BR ||
-              Op.Opcode == NdOp::INTRINSIC) {
-            Next = Unknown;
-            continue;
+          if (!Call && !Guarded && Op.Output.isReg() &&
+              Op.Output.Size == Bytes) {
+            if (Op.Output.Offset == Reg)
+              SetBoth(Written);
+            else if (Op.Output.Offset == Other)
+              Next[0] = Next[1];
           }
-          if (!Guarded && Op.Output.isReg() && Op.Output.Offset == Reg &&
-              Op.Output.Size == Bytes)
-            Next = Written;
           for (unsigned I = 0; I < Op.NumInputs; ++I) {
             const auto &V = Op.Inputs[I];
             if (V.isReg() && V.Size && V.Offset < Reg + Bytes &&
                 (V.Offset >= Reg || Reg - V.Offset < V.Size))
-              Next = Unknown;
+              SetBoth(Unknown);
           }
         }
       }
-      require(Ids.lookup(B.Id), Next);
+      for (unsigned S = 0; S < States; ++S)
+        require(Ids.lookup(B.Id) + S, Next[S]);
     }
     return true;
   }
 
-  /// Each dependency is visited once. A cycle alone proves nothing.
+  /// Find every place with a way to a read. Each one is visited once.
   void solve() {
-    std::vector<size_t> Ready{Written};
-    while (!Ready.empty()) {
-      const size_t Id = Ready.back();
-      Ready.pop_back();
-      Nodes[Id].Proved = true;
+    std::vector<size_t> Work;
+    const auto MayRead = [&](size_t Id) {
+      if (!std::exchange(Nodes[Id].Read, true))
+        Work.push_back(Id);
+    };
+    for (size_t Id = 0; Id < Nodes.size(); ++Id)
+      if (Id != Written && !Nodes[Id].Continues)
+        MayRead(Id);
+    while (!Work.empty()) {
+      const size_t Id = Work.back();
+      Work.pop_back();
       for (size_t User : Nodes[Id].Users)
-        if (!--Nodes[User].Missing)
-          Ready.push_back(User);
+        MayRead(User);
     }
   }
 
-  bool proved(size_t Id) const { return Nodes[Id].Proved; }
+  bool proved(size_t Id) const { return !Nodes[Id].Read; }
 
   static size_t known(bool Overwritten) {
     return Overwritten ? Written : Unknown;
@@ -445,7 +569,7 @@ public:
 void addARMHighWordOverwrites(llvm::ArrayRef<LowFunc> Functions,
                               std::map<va_t, GPRFamilyMask> &Unread,
                               llvm::function_ref<LowFunc(va_t)> ReadOmitted) {
-  HighWordFlow Flow(Arch::ARM);
+  ResultWordFlow Flow(Arch::ARM, getTargetRegInfo(Arch::ARM).IntReturnReg2);
   if (!Flow.admit(Functions.size()))
     return;
   llvm::DenseMap<va_t, size_t> Entries;
@@ -459,7 +583,9 @@ void addARMHighWordOverwrites(llvm::ArrayRef<LowFunc> Functions,
   // Never replace a known incomplete body or follow an omitted call
   // recursively.
   std::vector<va_t> Omitted;
-  const auto Target = [&](const LowOp &Op) {
+  const auto Target = [&](const LowOp &Op, bool) -> size_t {
+    if (Op.Opcode != NdOp::CALL || Op.NumInputs != 1 || !Op.Inputs[0].isConst())
+      return ResultWordFlow::known(false);
     const va_t Entry = Op.Inputs[0].Offset;
     if (!ReadOmitted)
       return Entries.lookup(Entry);
@@ -474,7 +600,7 @@ void addARMHighWordOverwrites(llvm::ArrayRef<LowFunc> Functions,
     if (const auto Id = Entries.lookup(F.Entry))
       if (!Flow.add(F, Id, Target, [](va_t, size_t) {}))
         return;
-  const auto Known = [&](const LowOp &Op) {
+  const auto Known = [&](const LowOp &Op, bool) {
     return Entries.lookup(Op.Inputs[0].Offset);
   };
   for (va_t Entry : Omitted) {
@@ -490,34 +616,66 @@ void addARMHighWordOverwrites(llvm::ArrayRef<LowFunc> Functions,
       Unread[Entry] |= kARMHighWordArgument;
 }
 
-static std::set<va_t>
-unreadHighResultSites(Arch A, const LowFunc &F,
-                      llvm::function_ref<bool(const LowOp &)> Overwrites) {
-  HighWordFlow Flow(A);
-  std::vector<std::pair<va_t, size_t>> Sites;
-  const auto Target = [&](const LowOp &Op) {
-    return HighWordFlow::known(Overwrites(Op));
-  };
-  const auto Record = [&](va_t At, size_t Id) { Sites.emplace_back(At, Id); };
-  if (!Flow.add(F, Flow.entry(), Target, Record))
-    return {};
-  Flow.solve();
+std::set<va_t> unreadPairResultSites(
+    Arch A, const LowFunc &F,
+    llvm::function_ref<std::optional<bool>(const LowOp &)> TakesHigh) {
+  const auto &TRI = getTargetRegInfo(A);
+  const uint64_t Low = TRI.IntReturnReg, High = TRI.IntReturnReg2;
+  const bool IsArgument = llvm::is_contained(TRI.IntParamRegs, High);
   std::set<va_t> Unread;
-  for (auto [At, Id] : Sites)
-    if (Flow.proved(Id))
-      Unread.insert(At);
+  const auto Prove = [&](ResultWordFlow Flow, bool MayTakeBoth) {
+    std::vector<std::pair<va_t, size_t>> Sites;
+    const auto Callee = [&](const LowOp &Call, bool Both) {
+      const auto Takes = TakesHigh ? TakesHigh(Call) : std::nullopt;
+      return ResultWordFlow::known(!Takes.value_or(MayTakeBoth && Both));
+    };
+    if (!Flow.add(F, Flow.entry(), Callee,
+                  [&](va_t At, size_t Id) { Sites.emplace_back(At, Id); }))
+      return;
+    Flow.solve();
+    for (auto [At, Id] : Sites)
+      if (Flow.proved(Id))
+        Unread.insert(At);
+  };
+  // In the end nothing takes the pair, before one of its words is gone.
+  Prove(ResultWordFlow(A, High, Low), /*MayTakeBoth=*/false);
+  // No further call can take it.
+  Prove(ResultWordFlow(A, High, Low, /*ReturnTakes=*/false), IsArgument);
+  // Nothing reads the low word at all.
+  Prove(ResultWordFlow(A, Low), /*MayTakeBoth=*/false);
   return Unread;
 }
 
-std::set<va_t>
-armUnreadHighResultSites(const LowFunc &F,
-                         llvm::function_ref<bool(const LowOp &)> Overwrites) {
-  return unreadHighResultSites(Arch::ARM, F, Overwrites);
-}
-
-std::set<va_t> i386UnreadHighResultSites(const LowFunc &F) {
-  return unreadHighResultSites(Arch::X86, F,
-                               [](const LowOp &) { return false; });
+std::set<va_t> callsHandedHighWord(Arch A, const LowFunc &F) {
+  const auto &TRI = getTargetRegInfo(A);
+  const uint64_t High = TRI.IntReturnReg2;
+  const unsigned Bytes = TRI.integerReturnWordBytes();
+  std::set<va_t> Calls;
+  if (F.Blocks.empty() || F.Blocks.front().StartAddr != F.Entry)
+    return Calls;
+  llvm::DenseMap<int, const LowBlock *> Blocks;
+  for (const LowBlock &B : F.Blocks)
+    Blocks.try_emplace(B.Id, &B);
+  llvm::DenseSet<int> Seen;
+  std::vector<const LowBlock *> Work{&F.Blocks.front()};
+  while (!Work.empty()) {
+    const LowBlock &B = *Work.back();
+    Work.pop_back();
+    if (!Seen.insert(B.Id).second)
+      continue;
+    const bool Ends = llvm::any_of(B.Ops, [&](const LowOp &Op) {
+      if (Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst())
+        Calls.insert(Op.Inputs[0].Offset);
+      return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+             (Op.Output.isReg() && Op.Output.Offset == High &&
+              Op.Output.Size == Bytes);
+    });
+    if (!Ends)
+      for (int Succ : B.Succs)
+        if (const LowBlock *Next = Blocks.lookup(Succ))
+          Work.push_back(Next);
+  }
+  return Calls;
 }
 
 GPRFamilyMask unreadAArch64VoidArguments(const BinaryImage &Image,
@@ -535,18 +693,23 @@ GPRFamilyMask unreadAArch64VoidArguments(const BinaryImage &Image,
   Effect.Unknown = false;
   // The caller has established there is no implicit result. All calls
   // outside this body conservatively observe every surviving argument.
-  const auto Proof = proveUnreadInputs({{Body.Entry, &Effect}}, 0xff, 0,
-                                       limits::ir::kCallRegisterUnreadWork);
+  const auto Proof = proveUnreadInputs(
+      {{Body.Entry, &Effect}}, 0xff, [](va_t) { return GPRFamilyMask{0}; },
+      limits::ir::kCallRegisterUnreadWork);
   return Proof.empty() ? 0 : Proof.begin()->second;
 }
 
 std::map<va_t, GPRFamilyMask>
-proveUnreadCallRegisters(const LocalRegisterEffectRefs &Funcs) {
+proveUnreadCallRegisters(const LocalRegisterEffectRefs &Funcs,
+                         const std::map<va_t, StatedCallRegisters> &Stated) {
   // The register-flow body deliberately omits implicit return transport and
   // ordinary SP accesses. Never publish their absence as an observation proof.
   const auto &TRI = getTargetRegInfo(Arch::X64);
-  GPRFamilyMask Candidates = AllGPRs;
-  GPRFamilyMask ReturnRegisters = 0;
+  GPRFamilyMask Candidates = AllInputs;
+  // A result of vectors takes up to four registers (`__vectorcall`).
+  constexpr unsigned VectorResults = 4;
+  GPRFamilyMask ReturnRegisters =
+      inputsOf(vectorArgumentFamilies(VectorResults));
   for (unsigned Family = 0; Family < kX64VectorFamilyBase; ++Family) {
     const uint64_t Register = Family * sizeof(uint64_t);
     if (TRI.isStackPointer(Register) || TRI.isReturnControlReg(Register))
@@ -555,8 +718,14 @@ proveUnreadCallRegisters(const LocalRegisterEffectRefs &Funcs) {
              llvm::is_contained(TRI.IntReturnRegs, Register))
       ReturnRegisters |= GPRFamilyMask{1} << Family;
   }
-  return proveUnreadInputs(Funcs, Candidates, ReturnRegisters,
-                           limits::ir::kCallRegisterUnreadWork);
+  return proveUnreadInputs(
+      Funcs, Candidates,
+      [&](va_t Entry) {
+        const auto Known = Stated.find(Entry);
+        return Known == Stated.end() ? ReturnRegisters
+                                     : inputsOf(Known->second.Results);
+      },
+      limits::ir::kCallRegisterUnreadWork);
 }
 
 std::map<va_t, GPRFamilyMask>
@@ -620,7 +789,42 @@ armUnreadTailArguments(llvm::ArrayRef<LowFunc> Functions,
     if (TRI.isReturnReg(Reg))
       Returns |= GPRFamilyMask{1} << K;
   }
-  return proveUnreadInputs(Refs, Candidates, Returns, Budget);
+  return proveUnreadInputs(
+      Refs, Candidates, [&](va_t) { return Returns; }, Budget);
+}
+
+StackWordMask stackArgumentWords(const IntegerArgumentLayout &Layout,
+                                 int64_t First, int64_t Last) {
+  if (Last < Layout.EntryStackBase || Last < First || !Layout.SlotBytes)
+    return 0;
+  constexpr int64_t LastBit = std::numeric_limits<StackWordMask>::digits - 1;
+  const auto BitOf = [&](int64_t Offset) {
+    return static_cast<unsigned>(
+        std::min((Offset - Layout.EntryStackBase) / Layout.SlotBytes, LastBit));
+  };
+  return llvm::maskTrailingOnes<StackWordMask>(BitOf(Last) + 1) &
+         llvm::maskTrailingZeros<StackWordMask>(
+             BitOf(std::max(First, Layout.EntryStackBase)));
+}
+
+StackWordMask
+unreadStackWords(const LocalRegisterEffectRefs &Funcs, va_t Entry,
+                 llvm::function_ref<StackWordMask(va_t)> HandlerReads) {
+  StackWordMask Read = 0;
+  std::set<va_t> Seen{Entry};
+  llvm::SmallVector<va_t, 4> Work{Entry};
+  while (!Work.empty()) {
+    const va_t Function = Work.pop_back_val();
+    const auto Found = Funcs.find(Function);
+    if (Found == Funcs.end() || Found->second->UnknownStackReads)
+      return 0;
+    Read |= Found->second->StackWordsRead | HandlerReads(Function);
+    // A tail call at the entry stack pointer hands its target these words.
+    for (va_t Callee : Found->second->StackTailCallees)
+      if (Seen.insert(Callee).second)
+        Work.push_back(Callee);
+  }
+  return ~Read;
 }
 
 } // namespace neverd

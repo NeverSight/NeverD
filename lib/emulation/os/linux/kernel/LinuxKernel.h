@@ -12,6 +12,8 @@
 
 #include "llvm/ADT/StringRef.h"
 
+#include <functional>
+
 namespace neverd::emulation::linux_model {
 #define NEVERD_LINUX_VALUE(Name, Value) inline constexpr uint64_t Name = Value;
 #define NEVERD_LINUX_DIAGNOSTIC(Name, Text) inline constexpr char Name[] = Text;
@@ -33,6 +35,16 @@ enum class ServiceKind {
 #undef NEVERD_LINUX_X64_SERVICE
 #undef NEVERD_LINUX_SERVICE
 };
+inline uint64_t processPageSize(const ProcessOptions &Options) {
+  const auto Default = LinuxKernelOptions::DefaultPageSize;
+  return Options.LinuxKernel ? Options.LinuxKernel->PageSize.value_or(Default)
+                             : Default;
+}
+inline bool validPageSize(uint64_t Size, GuestArchitecture ISA) {
+  return Size == LinuxKernelOptions::DefaultPageSize ||
+         (ISA == GuestArchitecture::AArch64 &&
+          (Size == 16384 || Size == 65536));
+}
 /// Address policy shared by ELF processes and Android native workloads.
 struct MemoryLayout {
   uint64_t UserLimit, PageSize;
@@ -44,10 +56,13 @@ struct MemoryLayout {
   uint64_t maxReadWriteCount() const {
     return MaxReadWriteSize & ~(PageSize - 1);
   }
+  uint64_t pipeCapacity() const { return PipeSlots * PageSize; }
 };
-/// Explicit OS-owned thread identity. The caller consumes Exit after a
-/// nonreturning SYS_exit; exit_group still terminates the whole process.
-/// An absent context retains the Linux single-thread workload contract.
+/// Independent of runnability. Computing /proc sleep state can itself
+/// poll a pidfd, so readiness must only query task lifetime.
+enum class LocalTaskState { Unknown, Live, ExitedLeader, Reaped };
+using LocalTaskLookup = std::function<LocalTaskState(uint32_t)>;
+
 struct ProcTask {
   uint32_t ID;
   char State; // R: runnable, S: cooperative wait, Z: exited group leader.
@@ -77,11 +92,15 @@ public:
     return std::optional<uint64_t>();
   }
 };
+/// The caller consumes Exit after a nonreturning SYS_exit. exit_group still
+/// terminates the whole process. An absent context is single-threaded.
 struct ThreadContext {
   uint64_t ID = ThreadID;
   std::optional<uint64_t> Exit;
   /// Consumed by the scheduler before another service can run on this thread.
   std::unique_ptr<KernelWait> Pending;
+  /// A successful sched_yield leaves this thread runnable.
+  bool Yielded = false;
 };
 struct ServiceABI {
   ServiceRequestKind Trap;

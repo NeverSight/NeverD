@@ -25,6 +25,7 @@
 #include "neverd/loader/LanguageRuntime.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/ReadOnlyBytes.h"
+#include "neverd/support/ConstantNames.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
@@ -38,7 +39,6 @@
 #include <iterator>
 #include <set>
 #include <string_view>
-#include <unordered_map>
 
 namespace neverd::libc {
 namespace {
@@ -286,15 +286,43 @@ bool isVaListConsumer(std::string_view Name) {
 }
 
 namespace {
-struct StringParam {
+/// A parameter of a routine, by its position.
+struct RoutineParameter {
   std::string_view Name;
   unsigned Index;
 };
-constexpr StringParam StringParams[] = {
+
+/// The name of a row that names its routine as its header declares it
+/// (`__fwriting`), as lookups ask for it: stripLeadingUnderscores of it.
+constexpr auto kBareName = [](const auto &Row) {
+  const std::string_view Name = Row.Name;
+  return Name.substr(std::min(Name.find_first_not_of('_'), Name.size()));
+};
+
+/// The positions that \p Rows lists of each routine as a mask, at the row
+/// its name finds in \p Names.
+template <typename Mask, const auto &Rows, typename NamesT>
+constexpr auto parameterMasks(NamesT Names) {
+  std::array<Mask, std::size(Rows)> Masks{};
+  // MSVC binds the range-for temporary to a pointer to the template array.
+  for (size_t I = 0; I < std::size(Rows); ++I) {
+    const auto &Row = Rows[I];
+    Masks[Names.find(kBareName(Row))] |= Mask(1) << Row.Index;
+  }
+  return Masks;
+}
+
+constexpr RoutineParameter kStringParams[] = {
 #define LIBC_STRING_PARAM(Name, Index) {Name, Index},
 #include "neverd/libc/LibCStringParams.inc"
 #undef LIBC_STRING_PARAM
 };
+constexpr auto kStringParamNames = constantNames<kStringParams>(kBareName);
+static_assert(std::ranges::all_of(
+    kStringParams, [](unsigned Index) { return Index < 8; },
+    &RoutineParameter::Index));
+constexpr auto kStringParamMasks =
+    parameterMasks<uint8_t, kStringParams>(kStringParamNames);
 
 // A row names the routine as its header declares it (`__fwriting`); the
 // lookup ignores leading underscores on both sides, as the variant rows'.
@@ -308,54 +336,43 @@ std::string_view stringParamRoutine(std::string_view Name) {
 } // namespace
 
 bool isCStringParameter(std::string_view Name, unsigned Index) {
-  const std::string_view Bare = stringParamRoutine(Name);
-  for (const StringParam &Param : StringParams)
-    if (Param.Index == Index &&
-        std::string_view(stripLeadingUnderscores(Param.Name)) == Bare)
-      return true;
-  return false;
+  return Index < 8 && (cStringParameters(Name) >> Index & 1);
 }
 
 uint8_t cStringParameters(std::string_view Name) {
-  const std::string_view Bare = stringParamRoutine(Name);
-  uint8_t Mask = 0;
-  for (const StringParam &Param : StringParams)
-    if (Param.Index < 8 &&
-        std::string_view(stripLeadingUnderscores(Param.Name)) == Bare)
-      Mask |= static_cast<uint8_t>(1u << Param.Index);
-  return Mask;
+  const size_t Row = kStringParamNames.find(stringParamRoutine(Name));
+  return Row == kStringParamNames.size() ? 0 : kStringParamMasks[Row];
 }
 
-std::string_view libcParameterShapes(std::string_view Name,
-                                     LibCVariant Variant) {
-  struct Row {
-    std::string_view Name;
-    std::string_view Shapes;
-  };
-  static constexpr Row Rows[] = {
+namespace {
+struct ParameterShapesRow {
+  std::string_view Name;
+  std::string_view Shapes;
+};
+constexpr ParameterShapesRow kParameterShapes[] = {
 #define LIBC_PARAMETER_SHAPES(Name, Shapes) {Name, Shapes},
 #include "neverd/libc/LibCParameterShapes.inc"
 #undef LIBC_PARAMETER_SHAPES
-  };
+};
+constexpr auto kParameterShapeNames =
+    constantNames<kParameterShapes>(kBareName);
+constexpr auto kParameterShapeTexts = constantTexts<kParameterShapes>(
+    [](const ParameterShapesRow &Row) { return Row.Shapes; });
+} // namespace
+
+std::string_view libcParameterShapes(std::string_view Name,
+                                     LibCVariant Variant) {
   if (Variant != LibCVariant::GNU)
     return {};
-  // A row names the routine as its header declares it; the rows are in the
-  // order of those names without their leading underscores. A large-file
-  // routine takes what its routine takes: on an LP64 target the offsets
-  // are as wide.
+  // A large-file routine takes what its routine takes: on an LP64 target the
+  // offsets are as wide.
   std::string_view Bare =
       stripLeadingUnderscores(routineOfSymbol(Name, Variant));
   if (const std::string_view Routine = largeFileRoutine(Bare); !Routine.empty())
     Bare = Routine;
-  const Row *At = std::lower_bound(
-      std::begin(Rows), std::end(Rows), Bare,
-      [](const Row &R, std::string_view Key) {
-        return std::string_view(stripLeadingUnderscores(R.Name)) < Key;
-      });
-  if (At == std::end(Rows) ||
-      std::string_view(stripLeadingUnderscores(At->Name)) != Bare)
-    return {};
-  return At->Shapes;
+  const size_t Row = kParameterShapeNames.find(Bare);
+  return Row == kParameterShapeNames.size() ? std::string_view()
+                                            : kParameterShapeTexts.at(Row);
 }
 
 std::optional<std::string_view> functionPointerParameter(std::string_view Name,
@@ -387,20 +404,20 @@ std::optional<std::string_view> functionPointerParameter(std::string_view Name,
   return std::nullopt;
 }
 
-bool isObjectPointerParameter(std::string_view Name, unsigned Index,
-                              LibCVariant Variant) {
-  // Each function's object pointer parameters, as a mask of positions, by
-  // its name without leading underscores: a row names the routine as its
-  // header declares it (`__fwriting`), and the lookup strips the query's.
-  static const std::unordered_map<std::string_view, uint64_t> Masks = [] {
-    std::unordered_map<std::string_view, uint64_t> Map;
-#define LIBC_OBJECT_POINTER_PARAM(Name, Index)                                 \
-  Map[std::string_view(stripLeadingUnderscores(Name))] |= uint64_t(1)          \
-                                                          << (Index);
+namespace {
+constexpr RoutineParameter kObjectPointerParams[] = {
+#define LIBC_OBJECT_POINTER_PARAM(Name, Index) {Name, Index},
 #include "neverd/libc/LibCObjectPointerParams.inc"
 #undef LIBC_OBJECT_POINTER_PARAM
-    return Map;
-  }();
+};
+constexpr auto kObjectPointerNames =
+    constantNames<kObjectPointerParams>(kBareName);
+constexpr auto kObjectPointerMasks =
+    parameterMasks<uint64_t, kObjectPointerParams>(kObjectPointerNames);
+} // namespace
+
+bool isObjectPointerParameter(std::string_view Name, unsigned Index,
+                              LibCVariant Variant) {
   if (Index >= 64)
     return false;
   std::string_view Bare =
@@ -410,8 +427,9 @@ bool isObjectPointerParameter(std::string_view Name, unsigned Index,
   if (Variant != LibCVariant::GNU)
     if (const auto Pointers = variant_rows::pointers(Bare, Variant))
       return Pointers->ObjectPointers >> Index & 1;
-  const auto It = Masks.find(Bare);
-  return It != Masks.end() && (It->second >> Index & 1);
+  const size_t Row = kObjectPointerNames.find(Bare);
+  return Row != kObjectPointerNames.size() &&
+         (kObjectPointerMasks[Row] >> Index & 1);
 }
 
 namespace {
@@ -554,65 +572,67 @@ bool isNoReturnFunction(std::string_view Name) {
 }
 
 namespace {
-template <typename... Widths>
-constexpr WindowsKernelPrototype makeWindowsPrototype(std::string_view Name,
-                                                      Widths... W) {
-  static_assert(sizeof...(W) <= 16, "too many prototype parameters");
-  WindowsKernelPrototype P{
-      Name, {static_cast<uint8_t>(W)...}, static_cast<uint8_t>(sizeof...(W))};
-  return P;
+/// The bytes of each parameter of a routine, as the rows give them.
+template <size_t N, typename... Widths>
+constexpr std::array<uint8_t, N> parameterWidths(Widths... W) {
+  static_assert(sizeof...(W) <= N, "too many parameters");
+  return {static_cast<uint8_t>(W)...};
 }
-constexpr WindowsKernelPrototype WindowsKernelPrototypes[] = {
+
+struct WindowsKernelRow {
+  std::string_view Name;
+  WindowsKernelPrototype Prototype;
+};
+template <typename... Widths>
+constexpr WindowsKernelRow windowsKernelRow(std::string_view Name,
+                                            Widths... W) {
+  return {Name, {parameterWidths<16>(W...), sizeof...(W)}};
+}
+constexpr WindowsKernelRow kWindowsKernelRows[] = {
 #define ND_WINDOWS_DISPATCH_THUNK(Name)
-#define ND_WINDOWS_PROTO(Name, ...) makeWindowsPrototype(Name, ##__VA_ARGS__),
+#define ND_WINDOWS_PROTO(Name, ...) windowsKernelRow(Name, ##__VA_ARGS__),
 #include "neverd/libc/WindowsKernelRoutines.inc"
 #undef ND_WINDOWS_PROTO
 #undef ND_WINDOWS_DISPATCH_THUNK
 };
+constexpr auto kWindowsKernelNames = constantNames<kWindowsKernelRows>();
+constexpr auto kWindowsKernelPrototypes = constantColumn<kWindowsKernelRows>(
+    [](const WindowsKernelRow &Row) { return Row.Prototype; });
 } // namespace
 
 const WindowsKernelPrototype *windowsKernelPrototype(std::string_view Name) {
-  // The first prototype the table gives each name; a run asks for every
-  // callee and import it summarizes.
-  static const auto ByName = [] {
-    std::unordered_map<std::string_view, const WindowsKernelPrototype *> Index;
-    for (const WindowsKernelPrototype &P : WindowsKernelPrototypes)
-      Index.try_emplace(P.Name, &P);
-    return Index;
-  }();
-  const auto Found = ByName.find(stripLeadingUnderscores(Name));
-  return Found == ByName.end() ? nullptr : Found->second;
+  // The first prototype the table gives each name.
+  const size_t Row = kWindowsKernelNames.find(stripLeadingUnderscores(Name));
+  return Row == kWindowsKernelNames.size() ? nullptr
+                                           : &kWindowsKernelPrototypes[Row];
 }
 
 namespace {
+struct WindowsUserRow {
+  std::string_view Name;
+  WindowsUserRoutine Routine;
+};
 template <typename... Widths>
-constexpr WindowsUserRoutine
-makeWindowsUserRoutine(std::string_view Name, unsigned Floating, Widths... W) {
-  static_assert(sizeof...(W) <= 24, "too many routine parameters");
-  WindowsUserRoutine R{Name,
-                       static_cast<uint8_t>(Floating),
-                       static_cast<uint8_t>(sizeof...(W)),
-                       {static_cast<uint8_t>(W)...}};
-  return R;
+constexpr WindowsUserRow windowsUserRow(std::string_view Name,
+                                        unsigned Floating, Widths... W) {
+  return {Name,
+          {static_cast<uint8_t>(Floating), sizeof...(W),
+           parameterWidths<24>(W...)}};
 }
-constexpr WindowsUserRoutine WindowsUserRoutines[] = {
+constexpr WindowsUserRow kWindowsUserRows[] = {
 #define ND_WINDOWS_USER_ROUTINE(Name, Floating, ...)                           \
-  makeWindowsUserRoutine(Name, Floating, __VA_ARGS__),
+  windowsUserRow(Name, Floating, __VA_ARGS__),
 #include "neverd/libc/WindowsUserRoutines.inc"
 #undef ND_WINDOWS_USER_ROUTINE
 };
+constexpr auto kWindowsUserNames = constantNames<kWindowsUserRows>();
+constexpr auto kWindowsUserRoutines = constantColumn<kWindowsUserRows>(
+    [](const WindowsUserRow &Row) { return Row.Routine; });
 } // namespace
 
 const WindowsUserRoutine *windowsUserRoutine(std::string_view Name) {
-  // The rows are sorted by name (HeaderLibraryTests checks it).
-  const auto *Found = std::lower_bound(
-      std::begin(WindowsUserRoutines), std::end(WindowsUserRoutines), Name,
-      [](const WindowsUserRoutine &Row, std::string_view Key) {
-        return Row.Name < Key;
-      });
-  return Found != std::end(WindowsUserRoutines) && Found->Name == Name
-             ? Found
-             : nullptr;
+  const size_t Row = kWindowsUserNames.find(Name);
+  return Row == kWindowsUserNames.size() ? nullptr : &kWindowsUserRoutines[Row];
 }
 
 bool isIndirectCallDispatchThunk(std::string_view Name) {
@@ -813,8 +833,10 @@ NoReturnTargetIndex::NoReturnTargetIndex(QueryScope Scope,
   };
   // Preserve first-IAT precedence even when its name is empty or returning.
   // Only an address absent from the IAT map can use an exact stub spelling.
+  // An import that has no slot states zero.
   for (const Import &Imp : Img.Imports)
-    if (ImportAddresses.insert(Imp.IATAddr).second && NoReturnImport(Imp))
+    if (Imp.IATAddr && ImportAddresses.insert(Imp.IATAddr).second &&
+        NoReturnImport(Imp))
       Targets.insert(Imp.IATAddr);
   for (const auto &[Address, Index] : Img.ImportStubIndices)
     if (!ImportAddresses.count(Address) && Index < Img.Imports.size() &&
@@ -868,8 +890,21 @@ NoReturnTargetIndex::NoReturnTargetIndex(QueryScope Scope,
 }
 
 void NoReturnTargetIndex::clearMemoizedNames() {
-  std::lock_guard<std::mutex> Lock(LazyMutex);
-  LazyAnswers.clear();
+  {
+    std::lock_guard<std::mutex> Lock(LazyMutex);
+    LazyAnswers.clear();
+  }
+  if (ImageOnly)
+    ImageOnly->clearMemoizedNames();
+}
+
+const NoReturnTargetIndex &NoReturnTargetIndex::imageOnly() const {
+  if (isImageOnly())
+    return *this;
+  std::call_once(ImageOnlyOnce, [&] {
+    ImageOnly = std::make_unique<NoReturnTargetIndex>(*Image);
+  });
+  return *ImageOnly;
 }
 
 bool NoReturnTargetIndex::contains(const BinaryImage &Img, va_t Target) const {
@@ -1019,13 +1054,13 @@ bool declaresVariadic(std::string_view Name, BinaryFormat Format,
   return isKnownFunction(Name) && varArgFixedCount(Name, Variant) > 0;
 }
 
-static llvm::ArrayRef<LibCVariadicForward> variadicForwards() {
-  using Kind = LibCVariadicForward::Kind;
+namespace {
+using Kind = LibCVariadicForward::Kind;
 #define NEVERD_FIXED_PARAMETERS(...)                                           \
   {__VA_ARGS__},                                                               \
       static_cast<uint8_t>(                                                    \
           std::initializer_list<std::string_view>{__VA_ARGS__}.size())
-  static constexpr LibCVariadicForward Forwards[] = {
+constexpr LibCVariadicForward kVariadicForwards[] = {
 #define LIBC_VA_LIST_FORM(Routine, ReturnType, TypeHeader, Form, ...)          \
   {Kind::VaList,                                                               \
    Routine,                                                                    \
@@ -1060,33 +1095,48 @@ static llvm::ArrayRef<LibCVariadicForward> variadicForwards() {
    {},                                                                         \
    WithEnvironment},
 #include "neverd/libc/LibCVariadicForwards.inc"
-  };
+};
 #undef NEVERD_FIXED_PARAMETERS
-  return Forwards;
-}
+constexpr auto kVariadicForwardNames = constantNames<kVariadicForwards>();
+
+/// The two names of a format routine: its own, and that of the form of it
+/// that takes a va_list.
+struct FormatRoutineRow {
+  std::string_view Name;
+  uint8_t Forward;
+};
+constexpr auto kFormatRoutines = [] {
+  constexpr size_t Count = std::ranges::count(kVariadicForwards, Kind::VaList,
+                                              &LibCVariadicForward::TheKind);
+  std::array<FormatRoutineRow, 2 * Count> Rows{};
+  size_t At = 0;
+  for (size_t I = 0; I < std::size(kVariadicForwards); ++I)
+    if (kVariadicForwards[I].TheKind == Kind::VaList) {
+      Rows[At++] = {kVariadicForwards[I].Name, static_cast<uint8_t>(I)};
+      Rows[At++] = {kVariadicForwards[I].Target, static_cast<uint8_t>(I)};
+    }
+  return Rows;
+}();
+static_assert(std::size(kVariadicForwards) <= UINT8_MAX);
+constexpr auto kFormatRoutineNames = constantNames<kFormatRoutines>();
+constexpr auto kFormatRoutineForwards = constantColumn<kFormatRoutines>(
+    [](const FormatRoutineRow &Row) { return Row.Forward; });
+} // namespace
 
 const LibCVariadicForward *libcVariadicForward(std::string_view Name) {
-  for (const LibCVariadicForward &Forward : variadicForwards())
-    if (Forward.Name == Name)
-      return &Forward;
-  return nullptr;
+  const size_t Row = kVariadicForwardNames.find(Name);
+  return Row == kVariadicForwardNames.size() ? nullptr
+                                             : &kVariadicForwards[Row];
 }
 
 const LibCVariadicForward *libcFormatRoutine(std::string_view Name,
                                              LibCVariant Variant) {
-  static const auto Formats = [] {
-    std::unordered_map<std::string_view, const LibCVariadicForward *> Map;
-    for (const auto &Forward : variadicForwards())
-      if (Forward.TheKind == LibCVariadicForward::Kind::VaList) {
-        Map.emplace(Forward.Name, &Forward);
-        Map.emplace(Forward.Target, &Forward);
-      }
-    return Map;
-  }();
-  const auto It = Formats.find(Name);
-  if (It == Formats.end() || !variadicIn(*It->second, Variant))
+  const size_t Row = kFormatRoutineNames.find(Name);
+  if (Row == kFormatRoutineNames.size())
     return nullptr;
-  return It->second;
+  const LibCVariadicForward &Forward =
+      kVariadicForwards[kFormatRoutineForwards[Row]];
+  return variadicIn(Forward, Variant) ? &Forward : nullptr;
 }
 
 std::optional<unsigned> vaListParameter(std::string_view Name,

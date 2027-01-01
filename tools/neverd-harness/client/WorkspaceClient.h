@@ -43,6 +43,7 @@ public:
   SideChatClient(WorkspaceClient &workspace, const QString &id);
   QString id() const { return Id; }
   QString forkedAt() const { return State.value("forkedAt").toString(); }
+  QJsonArray messageRows() const { return State.value("messages").toArray(); }
   QVariantList inheritedMessages() const {
     return State.value("inheritedMessages").toArray().toVariantList();
   }
@@ -122,6 +123,12 @@ class WorkspaceClient final : public QObject {
   Q_PROPERTY(QString mcpPath READ mcpPath NOTIFY settingsChanged)
   Q_PROPERTY(bool modelConfigured READ modelConfigured NOTIFY settingsChanged)
   Q_PROPERTY(bool credentialBusy READ credentialBusy NOTIFY credentialChanged)
+  Q_PROPERTY(QVariantMap savedSubscriptions READ savedSubscriptions NOTIFY
+                 settingsChanged)
+  Q_PROPERTY(
+      QVariantMap savedApiSettings READ savedApiSettings NOTIFY settingsChanged)
+  Q_PROPERTY(QVariantMap subscriptionLogin READ subscriptionLogin NOTIFY
+                 subscriptionLoginChanged)
   Q_PROPERTY(
       QString credentialStatus READ credentialStatus NOTIFY credentialChanged)
   Q_PROPERTY(bool running READ running NOTIFY runChanged)
@@ -159,16 +166,23 @@ public:
   QString dataDirectory() const { return Directory; }
   int chatNameLimit() const;
   SideChatClient *sideChat() const { return Side; }
+  QJsonArray messageRows() const { return State.value("messages").toArray(); }
   Q_INVOKABLE bool prepareClose();
   /// Ask the CLI to write later messages in interface \p language.
   void setLanguage(const QString &language);
   Q_INVOKABLE QString pathFromUrl(const QString &url) const;
+  Q_INVOKABLE QString fileLinkPath(const QString &link) const;
+  Q_INVOKABLE bool revealFileLink(const QString &link, const QString &expected);
   Q_INVOKABLE QString shortcutText(const QString &sequence) const;
 #define HARNESS_PROPERTY(Type, Name, Signal)                                   \
   Type Name() const { return State.value(#Name).toVariant().value<Type>(); }
 #include "WorkspaceProtocol.def"
 #undef HARNESS_PROPERTY
   Q_INVOKABLE void reloadCredential();
+  Q_INVOKABLE void beginSubscriptionLogin(const QString &provider);
+  Q_INVOKABLE void openSubscriptionLogin();
+  Q_INVOKABLE void cancelSubscriptionLogin();
+  Q_INVOKABLE bool signOutSubscription(const QString &provider);
   Q_INVOKABLE bool armExpertCheck(bool side, const QVariantMap &settings);
   Q_INVOKABLE bool startExpert(bool side, const QVariantMap &settings);
   Q_INVOKABLE QVariantMap previewBatch(const QString &manifest);
@@ -214,6 +228,8 @@ public:
   Q_INVOKABLE void selectObject(const QString &id);
   Q_INVOKABLE void addObject(const QString &path);
   Q_INVOKABLE bool resolveAnalysisObjectApproval(const QString &id, bool allow);
+  Q_INVOKABLE bool rememberAnalysisObjectApproval(const QString &id,
+                                                  bool allow);
   Q_INVOKABLE void relocateObject(const QString &projectId,
                                   const QString &objectId, const QString &path);
   Q_INVOKABLE void readFunctionModes(const QString &projectId,
@@ -233,11 +249,27 @@ public:
                                   const QString &guiPath);
   Q_INVOKABLE QVariantMap manageTools(const QStringList &args);
   Q_INVOKABLE bool updateToolAccess(const QString &mode);
+  Q_INVOKABLE bool previewPeerReport(const QString &projectId,
+                                     const QString &sessionId,
+                                     const QString &peer,
+                                     const QString &report);
+  Q_INVOKABLE bool collaboration(const QString &projectId,
+                                 const QString &sessionId,
+                                 const QVariantMap &request);
+  Q_INVOKABLE bool updateCoordination(const QString &projectId,
+                                      const QString &sessionId,
+                                      const QString &mode,
+                                      const QString &topic);
   Q_INVOKABLE bool updateAdditionalInstructions(const QString &text);
   Q_INVOKABLE bool updateSessionModel(const QVariantMap &changes);
   Q_INVOKABLE QVariantMap promptSettings();
   Q_INVOKABLE QVariantMap promptSettingsFor(const QVariantMap &target);
   Q_INVOKABLE bool updatePromptSettings(const QVariantMap &changes);
+  Q_INVOKABLE bool updateProjectWorkspaceSettings(bool sharing, bool lightTheme,
+                                                  const QString &guiPath,
+                                                  bool autoAddObjects,
+                                                  const QString &projectId,
+                                                  const QString &mode);
   Q_INVOKABLE bool updateWorkspaceSettings(bool sharing, bool lightTheme,
                                            const QString &guiPath,
                                            bool autoAddObjects);
@@ -287,6 +319,11 @@ public:
   Q_INVOKABLE QVariantMap usageReport(bool side, const QVariantMap &tariff);
   Q_INVOKABLE bool manageCompaction(bool side, const QString &runId,
                                     const QString &action);
+  Q_INVOKABLE bool regenerateAnswer(const QString &answerId, bool side);
+  Q_INVOKABLE bool editAndResend(const QString &questionId, const QString &text,
+                                 bool side);
+  Q_INVOKABLE bool selectReplyVersion(const QString &answerId, int index,
+                                      bool side);
   Q_INVOKABLE bool editMessage(const QString &id, const QString &text,
                                bool side);
   Q_INVOKABLE bool submitRequest(const QString &objectId, const QString &mode);
@@ -311,11 +348,18 @@ public:
                                          bool side = false);
   Q_INVOKABLE void attachSelection(const QString &text, const QString &title,
                                    bool side = false);
+  Q_INVOKABLE void attachAnchoredPassage(const QVariantMap &anchor,
+                                         const QString &title, bool side);
+  Q_INVOKABLE QVariantList relatedChats();
+  Q_INVOKABLE QVariantMap passageThread(const QVariantMap &request);
   Q_INVOKABLE void attachPassage(const QString &text, const QString &title,
                                  bool side, const QString &messageId,
                                  int start);
   Q_INVOKABLE void attachEvidence(const QString &id, bool side = false);
   Q_INVOKABLE void attachPreview(bool side = false);
+  Q_INVOKABLE bool attachImage(const QString &projectId,
+                               const QString &sessionId, bool side,
+                               const QString &title, const QString &png);
   Q_INVOKABLE void removeContext(int index, bool side = false);
   Q_INVOKABLE void createSideChatFromSelection(const QString &text);
   Q_INVOKABLE void cancelRun();
@@ -358,6 +402,7 @@ signals:
   void busyChanged();
   void previewChanged();
   void credentialChanged();
+  void subscriptionLoginChanged();
   void runChanged();
   void sideChatsChanged();
   void goalChanged();
@@ -373,6 +418,7 @@ signals:
   void backupEncryptionFinished(int requestId, const QVariantMap &result);
   void modelContextResolved(int requestId, int tokens, const QString &error,
                             const QVariantMap &capabilities);
+  void passageUpdated(const QVariantMap &thread);
   void advisorResolved(const QString &requestId, const QString &answer,
                        const QString &error);
   void modelListResolved(int requestId, const QVariantList &models,

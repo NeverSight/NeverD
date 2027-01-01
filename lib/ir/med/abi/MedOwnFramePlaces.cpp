@@ -20,10 +20,22 @@ OwnFramePlaces::OwnFramePlaces(
     if (const auto At = PlaceOf(Address))
       Offsets.push_back(*At);
   };
+  const auto Keep = [&](const MedVar &Address) {
+    if (const auto At = PlaceOf(Address)) {
+      Offsets.push_back(*At);
+      Kept.push_back(*At);
+    }
+  };
+  const auto IsStack = [&](const MedVar &V) {
+    return V.Kind == MedVar::Reg && TRI.isStackPointer(V.RegOff);
+  };
   const auto IsOwnLoad = [&](llvm::ArrayRef<MedOp> Ops, size_t Load) {
+    const bool FromTop = IsStack(Ops[Load].Inputs[0]);
     for (size_t I = Load + 1; I < Ops.size() && Ops[I].Addr == Ops[Load].Addr;
          ++I) {
       const MedOp &Op = Ops[I];
+      if (FromTop && IsStack(Op.Output))
+        return false;
       if (Op.Opcode == NdOp::STORE &&
           PlaceOf(Op.Inputs[0]) == PlaceOf(Ops[Load].Inputs[0]))
         return false;
@@ -41,16 +53,21 @@ OwnFramePlaces::OwnFramePlaces(
         if (IsOwnLoad(Block.Ops, I))
           Use(Op.Inputs[0]);
       } else if (Op.Opcode == NdOp::STORE) {
-        Use(Op.Inputs[1]);
-      } else if (Op.Output.Kind == MedVar::Reg &&
-                 !TRI.isStackPointer(Op.Output.RegOff)) {
-        Use(Op.Output);
+        Keep(Op.Inputs[1]);
+      } else if (Op.Output.Kind == MedVar::Reg && !IsStack(Op.Output)) {
+        Keep(Op.Output);
       }
     }
   llvm::sort(Offsets);
+  llvm::sort(Kept);
 }
 
 bool OwnFramePlaces::anyIn(int64_t Offset, int64_t Bytes) const {
   const auto It = llvm::lower_bound(Offsets, Offset);
   return It != Offsets.end() && *It - Offset < Bytes;
+}
+
+std::optional<int64_t> OwnFramePlaces::keptFrom(int64_t Offset) const {
+  const auto It = llvm::lower_bound(Kept, Offset);
+  return It == Kept.end() ? std::nullopt : std::optional(*It);
 }

@@ -17,7 +17,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../AArch64LinuxAddress.h"
-#include "../ARM/MedLLVMARMCodePointer.h"
+#include "../../RelocatedCodePointer.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/Common.h"
@@ -39,6 +39,7 @@
 #include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/support/Diagnostic.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/Twine.h"
@@ -50,6 +51,7 @@
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
+#include <optional>
 #include <set>
 #include <string>
 #include <tuple>
@@ -84,16 +86,6 @@ static llvm::ConstantInt *rawIntegerConstant(llvm::LLVMContext &Context,
 // the constant classifiers and getVar avoid a linear block scan per query.
 //===----------------------------------------------------------------------===//
 
-// Pack a non-const MedVar's identity (Kind, Id, SSAVer) into the per-function
-// definition-index key.  Lossless: the 32-bit Id and SSAVer share the int64
-// .first, the small Kind enum is .second (never DenseMap's int sentinel).
-static std::pair<int64_t, int> medVarDefKey(const MedVar &V) {
-  return {static_cast<int64_t>(
-              (static_cast<uint64_t>(static_cast<uint32_t>(V.Id)) << 32) |
-              static_cast<uint32_t>(V.SSAVer)),
-          static_cast<int>(V.Kind)};
-}
-
 void MedLLVMEmitter::ensureDefPhiIndex() const {
   if (DefPhiIndexFor == CurMedFunc)
     return;
@@ -114,7 +106,7 @@ void MedLLVMEmitter::ensureDefPhiIndex() const {
     UniqueBlockIds &= UniqueBlockIndex.emplace(Blk.Id, &Blk).second;
     for (const MedOp &Op : Blk.Ops) {
       if (!Op.Output.isConst())
-        DefIndex.try_emplace(medVarDefKey(Op.Output), &Op);
+        DefIndex.try_emplace(ssaValueKey(Op.Output), &Op);
       if (Op.CallSiteId) {
         auto [It, Inserted] =
             CallOperationIndex.try_emplace(Op.CallSiteId, &Op);
@@ -125,12 +117,12 @@ void MedLLVMEmitter::ensureDefPhiIndex() const {
       // index the address result this owner can prove, not its count/flags.
       for (const MedVar &Output : Op.IntrinsicOutputs)
         if (x86RepConstantAddressOutput(Op, Output, TargetArch))
-          DefIndex.try_emplace(medVarDefKey(Output), &Op);
+          DefIndex.try_emplace(ssaValueKey(Output), &Op);
     }
     for (const PhiNode &P : Blk.Phis) {
       PhiBlocks.try_emplace(&P, &Blk);
       if (!P.Output.isConst())
-        PhiIndex.try_emplace(medVarDefKey(P.Output), &P);
+        PhiIndex.try_emplace(ssaValueKey(P.Output), &P);
     }
   }
   for (const MedCallClobber &Clobber : CurMedFunc->CallClobbers) {
@@ -141,7 +133,7 @@ void MedLLVMEmitter::ensureDefPhiIndex() const {
     if (Clobber.Value.isConst())
       continue;
     auto [It, Inserted] = CallClobberIndex.try_emplace(
-        medVarDefKey(Clobber.Value), IndexedCallClobber{&Clobber, false});
+        ssaValueKey(Clobber.Value), IndexedCallClobber{&Clobber, false});
     if (!Inserted)
       It->second.Ambiguous = true;
   }
@@ -152,7 +144,7 @@ MedLLVMEmitter::lookupCallClobber(const MedVar &V, bool RequireUnique) const {
   if (V.isConst())
     return nullptr;
   ensureDefPhiIndex();
-  const auto It = CallClobberIndex.find(medVarDefKey(V));
+  const auto It = CallClobberIndex.find(ssaValueKey(V));
   return It == CallClobberIndex.end() || (RequireUnique && It->second.Ambiguous)
              ? nullptr
              : It->second.First;
@@ -179,15 +171,24 @@ MedLLVMEmitter::foldAuthenticatedI386PicAddress(const MedVar &Address) const {
   if (!CurMedFunc)
     return std::nullopt;
   const auto Definition = [&](const MedVar &Value) { return lookupDef(Value); };
-  // An image mirror symbolizes a spilled global base where it is stored
-  // (MedLLVMSpillPredicate.cpp). The original image's storage keeps its
-  // layout, so a reload there is the address the stores reaching it wrote.
-  if (!usesOriginalImageStorage())
-    return foldI386PicAddress(*CurMedFunc, Address, Definition);
+  const bool Original = usesOriginalImageStorage();
   return foldI386PicAddress(
       *CurMedFunc, Address, Definition,
       [&](const MedOp &Load, std::vector<MedVar> &Sources) {
-        return collectFrameReloadSources(Load, Sources);
+        // An image mirror normally symbolizes a global base where it is
+        // stored. A linked ELF's GOT is different: a private frame slot can
+        // hold the old GOT word across a PLT call, while a GOTOFF access
+        // belongs to another object. Prove the GOT at every reaching store
+        // and relocate the complete address once, at the memory operation.
+        if (Original)
+          return collectFrameReloadSources(Load, Sources);
+        const auto GOT =
+            Img ? Img->linkedI386GlobalOffsetTable() : std::nullopt;
+        if (!GOT || !collectFrameReloadSources(Load, Sources))
+          return false;
+        return llvm::all_of(Sources, [&](const MedVar &Stored) {
+          return foldI386PicAddress(*CurMedFunc, Stored, Definition) == GOT;
+        });
       });
 }
 
@@ -195,7 +196,7 @@ const MedOp *MedLLVMEmitter::lookupDef(const MedVar &V) const {
   if (V.isConst() || (CurMedFunc && CurMedFunc->SkippedSSA))
     return nullptr;
   ensureDefPhiIndex();
-  auto It = DefIndex.find(medVarDefKey(V));
+  auto It = DefIndex.find(ssaValueKey(V));
   return It == DefIndex.end() ? nullptr : It->second;
 }
 
@@ -203,7 +204,7 @@ const PhiNode *MedLLVMEmitter::lookupPhi(const MedVar &V) const {
   if (V.isConst() || (CurMedFunc && CurMedFunc->SkippedSSA))
     return nullptr;
   ensureDefPhiIndex();
-  auto It = PhiIndex.find(medVarDefKey(V));
+  auto It = PhiIndex.find(ssaValueKey(V));
   return It == PhiIndex.end() ? nullptr : It->second;
 }
 
@@ -627,6 +628,12 @@ bool MedLLVMEmitter::occurrenceHasAddressFragmentTaint(const MedVar &V) const {
 
 bool MedLLVMEmitter::addressFragmentCanStayInLocalFrameSlot(
     const MedVar &SlotAddr, uint16_t StoredSize) const {
+  return frameSlotHasProvenReads(SlotAddr, StoredSize, nullptr);
+}
+
+bool MedLLVMEmitter::frameSlotHasProvenReads(const MedVar &SlotAddr,
+                                             uint16_t StoredSize,
+                                             const MedOp *OnlyRead) const {
   const auto Slot = canonicalFrameSlotKey(SlotAddr);
   if (!Slot || StoredSize == 0 || stackSlotAddressEscapes(SlotAddr))
     return false;
@@ -664,16 +671,30 @@ bool MedLLVMEmitter::addressFragmentCanStayInLocalFrameSlot(
   // disappear from the function-wide taint graph and escape after the join.
   if (!CurMedFunc)
     return false;
+  bool Verified = false;
+  if (OnlyRead)
+    for (const auto &Call : CurMedFunc->CallInfos)
+      for (const auto &Arg : Call.Args)
+        if (readMayAliasStoredSlot(Arg, 1))
+          return false;
   for (const MedBlock &Block : CurMedFunc->Blocks)
     for (const MedOp &Op : Block.Ops) {
+      if (OnlyRead && Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&
+          readMayAliasStoredSlot(Op.Inputs[1], 1))
+        return false;
       if (Op.Opcode != NdOp::LOAD || Op.NumInputs < 1)
         continue;
       if (!readMayAliasStoredSlot(Op.Inputs[0], Op.Output.Size))
         continue;
+      if (OnlyRead && &Op != OnlyRead)
+        return false;
       std::vector<MedVar> Sources;
       if (!collectFrameReloadSources(Op, Sources) || Sources.empty())
         return false;
+      Verified = true;
     }
+  if (OnlyRead && !Verified)
+    return false;
   for (const MedBlock &Block : CurMedFunc->Blocks)
     for (const MedOp &Op : Block.Ops) {
       std::optional<uint8_t> AddressInput;
@@ -777,7 +798,7 @@ MedLLVMEmitter::getPhiIncomingConstant(const MedVar &V, uint16_t OutputSize,
                                        llvm::IRBuilder<> &Builder) {
   assert(V.isConst() && "PHI constant materializer requires a constant");
   if (isExactAddressProvenance(V.Provenance))
-    return getVar(V, Builder);
+    return getVar(phiEdgeIdentity(V, OutputSize), Builder);
   return rawIntegerConstant(*Ctx, sizeToType(OutputSize), V.ConstVal);
 }
 

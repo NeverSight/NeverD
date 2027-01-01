@@ -1511,6 +1511,79 @@ TEST(X86_32_FunctionDiscovery, InCodePointerTableMirrorsPastTheLimit) {
   EXPECT_NE(Text2.find("getelementptr"), std::string::npos) << Text2;
 }
 
+TEST(X86_32_FunctionDiscovery, ConstantsBehindTheCodeMirrorPastTheLimit) {
+  // One segment that holds the code and, behind it, the constants, larger
+  // than the emitter mirrors as one global. The sections say which part holds
+  // no instructions, so an indexed read of a record there resolves through a
+  // mirror of that part: its pointer names the function, its numbers stay.
+  BinaryImage Img;
+  Img.Arch = Arch::X86;
+  Img.Bits = Bitness::Bits32;
+  Img.Format = BinaryFormat::ELF;
+  Img.IsRelocatable = false;
+  Img.Base = 0x400000;
+  Img.Entry = 0x401000;
+  constexpr va_t Code = 0x401000;
+  constexpr va_t Constants = Code + limits::kMaxSingleGlobalEmbedLen;
+  constexpr uint32_t Record = static_cast<uint32_t>(Constants) + 0x10;
+  // mov eax, [esp + 4]; mov eax, [eax * 4 + Record]; ret
+  std::vector<uint8_t> Bytes = {0x8B, 0x44, 0x24, 0x04, 0x8B, 0x04, 0x85};
+  const auto Append = [&Bytes](uint32_t Word) {
+    Bytes.resize(Bytes.size() + 4);
+    writeLE<uint32_t>(Bytes.data() + Bytes.size() - 4, Word);
+  };
+  Append(Record);
+  Bytes.push_back(0xC3);
+  Bytes.resize(0x10, 0xCC);
+  Bytes.insert(Bytes.end(), {0x33, 0xC0, 0xC3}); // xor eax, eax; ret
+  Bytes.resize(Constants - Code, 0xCC);
+  Bytes.resize(Record - Code, 0);
+  for (const uint32_t Word : {7u, 0x401010u, 9u})
+    Append(Word);
+  Bytes.resize(Constants - Code + 0x1000, 0);
+  Segment Seg;
+  Seg.Name = "LOAD";
+  Seg.VA = Code;
+  Seg.Size = Seg.FileSz = Bytes.size();
+  Seg.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Seg.Data = std::move(Bytes);
+  Img.Segments.push_back(std::move(Seg));
+  const auto AddSection = [&](const char *Name, va_t VA, uint64_t Size,
+                              SegmentFlags Flags) {
+    Section Sec;
+    Sec.Name = Name;
+    Sec.VA = VA;
+    Sec.Size = Size;
+    Sec.Flags = Flags;
+    Img.Sections.push_back(std::move(Sec));
+  };
+  AddSection(".text", Code, Constants - Code,
+             SegmentFlags::Readable | SegmentFlags::Executable);
+  AddSection(".rodata", Constants, 0x1000, SegmentFlags::Readable);
+  recordAbsolutePointerRelocations(Img, {{Code + 7, Record, InvalidVA},
+                                         {Record + 4, Code + 0x10, InvalidVA}});
+
+  llvm::LLVMContext Ctx;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  Opts.LiftMode = true;
+  Opts.OnlyFunctionEntries = {Code, Code + 0x10};
+  const PipelineResult Result = Pipeline().run(Img, Ctx, Opts);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  ASSERT_NE(Result.LlvmModule, nullptr);
+  EXPECT_FALSE(llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
+  ASSERT_NE(Result.LlvmModule->getFunction("sub_401000"), nullptr);
+  EXPECT_FALSE(Result.LlvmModule->getFunction("sub_401000")->isDeclaration());
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  Result.LlvmModule->print(OS, nullptr);
+  EXPECT_EQ(Text.find("inttoptr"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("\\07\\00\\00\\00\", i32 ptrtoint (ptr @sub_401010 to "
+                      "i32), [4072 x i8] c\"\\09\\00\\00\\00"),
+            std::string::npos)
+      << Text;
+}
+
 TEST(X86_32_FunctionDiscovery, ARuntimeIndexedReadOnlyTableResolves) {
   // `table[obj->field]`: a live-in object pointer in EBX, its field loaded at
   // pointer width, scaled by the int stride and added to a read-only .rdata

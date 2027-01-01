@@ -18,6 +18,7 @@
 #define NEVERD_SUPPORT_PROLOGUEPATTERNS_H
 
 #include "neverd/Common.h"
+#include "neverd/decode/SPU/Instruction.h"
 #include "neverd/support/ISAEncoding.h"
 #include "neverd/support/Limits.h"
 
@@ -156,6 +157,15 @@ inline size_t
 alignmentNopLength(Arch A, const uint8_t *Data, size_t Size,
                    InstructionMode Mode = InstructionMode::Default) {
   switch (A) {
+  case Arch::SPU: {
+    if (Size < spu::kInstructionBytes)
+      return 0;
+    const spu::Instruction D(llvm::support::endian::read32be(Data));
+    const auto Code = D.opcode();
+    return Code == spu::Opcode::NOP || Code == spu::Opcode::LNOP
+               ? spu::kInstructionBytes
+               : 0;
+  }
   case Arch::X86:
     return x86AlignmentNopLength(Data, Size, /*Is64Bit=*/false);
   case Arch::X64:

@@ -14,7 +14,12 @@
 #include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/lift/ARM/ARMRegs.h"
+#include "neverd/lift/X86/X86Regs.h"
 
+#include "llvm/ADT/STLExtras.h"
+
+#include <optional>
+#include <utility>
 #include <vector>
 
 using namespace neverd;
@@ -265,6 +270,112 @@ TEST(MedDominatedSelects, SkippedStackUpdatesDoNotReachTheNextLoad) {
       EXPECT_EQ(First[2].Opcode, NdOp::SELECT);
     }
 }
+
+TEST(MedDominatedSelects, TheZeroFlagOfAComparisonIsTheComparison) {
+  // `cmp x, y` tests x - y with zero, and the branch below x with y.
+  const MedVar Zero = MedVar::makeConst(0, 8);
+  struct Case {
+    const char *What;
+    NdOp Difference;
+    MedVar Compared;
+    uint16_t Size;
+    bool Folds;
+    NdOp Above = NdOp::INT_NOTEQUAL;
+    NdOp Below = NdOp::INT_EQUAL;
+  };
+  for (const Case &C :
+       {Case{"flag", NdOp::INT_SUB, Zero, 8, true},
+        Case{"sum", NdOp::INT_ADD, Zero, 8, false},
+        Case{"other number", NdOp::INT_SUB, MedVar::makeConst(1, 8), 8, false},
+        Case{"low half", NdOp::INT_SUB, MedVar::makeConst(0, 4), 4, false},
+        // The sign of a difference that overflows is wrong.
+        Case{"sign flag", NdOp::INT_SUB, Zero, 8, false, NdOp::INT_SLESS,
+             NdOp::INT_SLESS}}) {
+    SCOPED_TRACE(C.What);
+    Shape F(NdOp::INT_EQUAL, /*Join=*/false);
+    const MedVar Difference = value(20, C.Size);
+    F.Func.Blocks[0].Ops[0] = operation(C.Above, F.Z, {F.X, F.Y});
+    auto &Ops = F.Func.Blocks[2].Ops;
+    Ops[0] = operation(C.Below, F.S, {Difference, C.Compared});
+    Ops.insert(Ops.begin(), operation(C.Difference, Difference, {F.X, F.Y}));
+    EXPECT_EQ(foldDominatedSelects(F.Func), C.Folds);
+    ASSERT_EQ(Ops[3].Opcode, C.Folds ? NdOp::COPY : NdOp::SELECT);
+    if (C.Folds)
+      EXPECT_EQ(Ops[3].Inputs[0], F.Old);
+  }
+}
+
+TEST(MedDominatedSelects, AStackPointerIsTheArmItsBranchTook) {
+  // `addeq sp, sp, #16; popeq {r11, pc}`: the return below the test reads
+  // the restored stack pointer, and the code it skips to the one before.
+  for (bool IsStackPointer : {true, false}) {
+    SCOPED_TRACE(IsStackPointer);
+    Shape F(NdOp::INT_EQUAL, /*Join=*/false);
+    MedVar SP = entry(6);
+    SP.RegOff = IsStackPointer ? armreg::SP : armreg::R4;
+    SP.Size = 4;
+    SP.TheArch = Arch::ARM;
+    MedVar Next = SP, Joined = SP;
+    Next.SSAVer = 1;
+    Joined.SSAVer = 2;
+    const MedVar Restored = value(16, 4);
+    MedBlock &Test = F.Func.Blocks[0], &Goes = F.Func.Blocks[1],
+             &Join = F.Func.Blocks[2], &Other = F.Func.Blocks[3],
+             &Returns = F.Func.Blocks[4];
+    Test.Ops.pop_back();
+    Test.Ops.push_back(
+        operation(NdOp::INT_ADD, Restored, {SP, MedVar::makeConst(16, 4)}));
+    Test.Ops.push_back(operation(NdOp::SELECT, Next, {F.Z, Restored, SP}));
+    // The branch comes after a read that either arm can reach.
+    Test.Ops.push_back(operation(NdOp::LOAD, value(17, 4), {Next}));
+    Test.Ops.push_back(branch(0x1040, F.Z));
+    Goes.Ops.insert(Goes.Ops.begin(),
+                    operation(NdOp::LOAD, value(18, 4), {Next}));
+    Returns.Ops.insert(Returns.Ops.begin(),
+                       operation(NdOp::LOAD, value(19, 4), {Next}));
+    // Block 2 joins the skipped side with an edge of the test itself.
+    Join.Preds = {1, 0, 4};
+    Join.Phis.push_back({Joined, {{1, Next}, {0, Next}, {4, Next}}});
+    Test.Succs = {1, 2};
+    Test.Ops.back() = branch(0x1020, F.Z);
+    Returns.Preds.clear();
+    Returns.Succs = {2};
+    // Nothing enters block 4 any more, and nothing is known there.
+    ASSERT_EQ(Other.Preds.size(), 1u);
+    MedFunc Skipped = F.Func;
+    Skipped.SkippedSSA = true;
+    EXPECT_FALSE(readDecidedStackPointers(Skipped, Arch::ARM));
+    EXPECT_EQ(readDecidedStackPointers(F.Func, Arch::ARM), IsStackPointer);
+    EXPECT_EQ(Test.Ops[2].Opcode, NdOp::SELECT);
+    EXPECT_EQ(Test.Ops[2].Output, Next);
+    EXPECT_EQ(Test.Ops[3].Inputs[0], Next);
+    EXPECT_EQ(Goes.Ops.front().Inputs[0], IsStackPointer ? SP : Next);
+    EXPECT_EQ(Join.Phis.front().Args[0].second, IsStackPointer ? SP : Next);
+    EXPECT_EQ(Join.Phis.front().Args[1].second,
+              IsStackPointer ? Restored : Next);
+    EXPECT_EQ(Join.Phis.front().Args[2].second, Next);
+    EXPECT_EQ(Returns.Ops.front().Inputs[0], Next);
+  }
+}
+
+TEST(MedDominatedSelects, AStackPointerBelowAJoinStaysChosen) {
+  // Both edges of the test reach the read.
+  Shape F(NdOp::INT_EQUAL, /*Join=*/true);
+  MedVar SP = entry(6);
+  SP.RegOff = armreg::SP;
+  SP.Size = 4;
+  SP.TheArch = Arch::ARM;
+  MedVar Next = SP;
+  Next.SSAVer = 1;
+  auto &Test = F.Func.Blocks[0].Ops;
+  Test.insert(Test.begin() + 1,
+              operation(NdOp::SELECT, Next, {F.Z, value(16, 4), SP}));
+  auto &Ops = F.Func.Blocks[2].Ops;
+  Ops.insert(Ops.begin(), operation(NdOp::LOAD, value(18, 4), {Next}));
+  EXPECT_FALSE(readDecidedStackPointers(F.Func, Arch::ARM));
+  EXPECT_EQ(Ops.front().Inputs[0], Next);
+}
+
 TEST(MedDominatedSelects, PredicatedShiftDoesNotReadIPOnTheSkippedEdge) {
   for (bool Observed : {false, true}) {
     MedFunc F;
@@ -892,6 +1003,724 @@ TEST(MedDominatedSelects, RepeatedCompoundARMPredicatesRequireTheSameFlags) {
     }
 }
 
+/// Selections an ARM IT block makes, and the branch of a predicated store.
+struct Predicated {
+  MedFunc Func;
+
+  static MedVar temp(int Id, uint16_t Size = 4) {
+    MedVar V = value(Id, Size);
+    V.TheArch = Arch::ARM;
+    return V;
+  }
+  static MedVar reg(uint64_t RegOff, int Version) {
+    MedVar V = temp(100 + static_cast<int>(RegOff));
+    V.Kind = MedVar::Reg;
+    V.RegOff = RegOff;
+    V.SSAVer = Version;
+    return V;
+  }
+  static MedVar word(uint64_t Value) { return MedVar::makeConst(Value, 4); }
+
+  /// `cmp r0, #0` in block 0, which branches to block 2 where it holds and
+  /// else enters block 1. Both go on to block 3.
+  Predicated() {
+    Func.Entry = 0x1000;
+    Func.Blocks.resize(4);
+    for (int I = 0; I < 4; ++I) {
+      Func.Blocks[I].Id = I;
+      Func.Blocks[I].StartAddr = Func.Entry + 0x10 * static_cast<va_t>(I);
+    }
+    Func.Blocks[0].Succs = {1, 2};
+    Func.Blocks[1].Preds = Func.Blocks[2].Preds = {0};
+    Func.Blocks[1].Succs = Func.Blocks[2].Succs = {3};
+    Func.Blocks[3].Preds = {1, 2};
+  }
+
+  MedOp &add(int Block, NdOp Opcode, MedVar Output, std::vector<MedVar> Inputs,
+             va_t Addr = 0) {
+    std::vector<MedOp> &Ops = Func.Blocks[Block].Ops;
+    Ops.push_back(operation(Opcode, Output, std::move(Inputs)));
+    Ops.back().Addr = Addr;
+    return Ops.back();
+  }
+};
+
+TEST(MedDominatedSelects, ASelectionPassesThoseOnTheSamePredicate) {
+  using P = Predicated;
+  // How the second condition of `ite; mov r4, #2; mov r4, #1` is written.
+  enum class Second { Same, Not, Unequal, Unsigned, Signed, OtherFlag };
+  for (Second How : {Second::Same, Second::Not, Second::Unequal,
+                     Second::Unsigned, Second::Signed, Second::OtherFlag}) {
+    SCOPED_TRACE(static_cast<int>(How));
+    MedFunc F;
+    F.Blocks.resize(1);
+    std::vector<MedOp> &Ops = F.Blocks.front().Ops;
+    const MedVar Z = P::temp(1, 1), C = P::temp(2, 1), N = P::temp(3, 1),
+                 V = P::temp(4, 1), X = P::temp(5);
+    MedVar First = P::temp(10, 1), Next = P::temp(11, 1);
+    switch (How) {
+    case Second::Same:
+      Next = First = Z;
+      break;
+    case Second::Not:
+    case Second::OtherFlag:
+      First = Z;
+      Ops.push_back(operation(NdOp::BOOL_NOT, Next,
+                              {How == Second::Not ? Z : P::temp(9, 1)}));
+      break;
+    case Second::Unequal:
+      Ops.push_back(operation(NdOp::INT_EQUAL, First, {X, P::word(0)}));
+      Ops.push_back(operation(NdOp::INT_NOTEQUAL, Next, {X, P::word(0)}));
+      break;
+    case Second::Unsigned: // HI, then LS
+      Ops.push_back(operation(NdOp::BOOL_NOT, P::temp(20, 1), {Z}));
+      Ops.push_back(operation(NdOp::BOOL_AND, First, {C, P::temp(20, 1)}));
+      Ops.push_back(operation(NdOp::BOOL_NOT, P::temp(21, 1), {C}));
+      Ops.push_back(operation(NdOp::BOOL_OR, Next, {P::temp(21, 1), Z}));
+      break;
+    case Second::Signed: // GT, then LE
+      Ops.push_back(operation(NdOp::BOOL_NOT, P::temp(20, 1), {Z}));
+      Ops.push_back(operation(NdOp::INT_EQUAL, P::temp(21, 1), {N, V}));
+      Ops.push_back(
+          operation(NdOp::BOOL_AND, First, {P::temp(20, 1), P::temp(21, 1)}));
+      Ops.push_back(operation(NdOp::INT_NOTEQUAL, P::temp(22, 1), {N, V}));
+      Ops.push_back(operation(NdOp::BOOL_OR, Next, {Z, P::temp(22, 1)}));
+      break;
+    }
+    const MedVar Old = P::reg(armreg::R4, 0), Two = P::reg(armreg::R4, 1),
+                 One = P::reg(armreg::R4, 2);
+    Ops.push_back(operation(NdOp::SELECT, Two, {First, P::word(2), Old}));
+    Ops.push_back(operation(NdOp::SELECT, One, {Next, P::word(1), Two}));
+    Ops.push_back(ret(One));
+
+    EXPECT_EQ(foldDominatedSelects(F), How != Second::OtherFlag);
+    const MedOp &Last = Ops[Ops.size() - 2];
+    ASSERT_EQ(Last.Opcode, NdOp::SELECT);
+    EXPECT_EQ(Last.Inputs[1], P::word(1));
+    EXPECT_EQ(Last.Inputs[2], How == Second::OtherFlag ? Two
+                              : How == Second::Same    ? Old
+                                                       : P::word(2));
+  }
+}
+
+TEST(MedDominatedSelects, ThePredicateItselfIsKnownInEachArm) {
+  using P = Predicated;
+  // cmp r1, #0; cmpne r2, #5 leaves Z set where the second one is skipped.
+  // A byte of memory that is tested as it is may be any other number.
+  for (const bool IsTruth : {true, false}) {
+    SCOPED_TRACE(IsTruth);
+    MedFunc F;
+    F.Blocks.resize(1);
+    std::vector<MedOp> &Ops = F.Blocks.front().Ops;
+    const MedVar Z = P::temp(1, 1), NotZ = P::temp(2, 1),
+                 Second = P::temp(3, 1), R1 = P::reg(armreg::R1, 0);
+    const MedVar Kept = P::temp(10, 1), Other = P::temp(11, 1),
+                 Turned = P::temp(12, 1);
+    if (IsTruth)
+      Ops.push_back(operation(NdOp::INT_EQUAL, Z, {R1, P::word(0)}));
+    else
+      Ops.push_back(operation(NdOp::LOAD, Z, {R1}));
+    Ops.push_back(operation(NdOp::BOOL_NOT, NotZ, {Z}));
+    Ops.push_back(operation(NdOp::INT_EQUAL, Second,
+                            {P::reg(armreg::R2, 0), P::word(5)}));
+    const size_t First = Ops.size();
+    Ops.push_back(operation(NdOp::SELECT, Kept, {Z, Z, Second}));
+    Ops.push_back(operation(NdOp::SELECT, Other, {Z, Second, Z}));
+    Ops.push_back(operation(NdOp::SELECT, Turned, {NotZ, Z, Second}));
+    for (const MedVar &V : {Kept, Other, Turned})
+      Ops.push_back(operation(NdOp::STORE, {}, {P::reg(armreg::R3, 0), V}));
+
+    EXPECT_EQ(foldDominatedSelects(F), IsTruth);
+    const auto arm = [&](size_t Select,
+                         unsigned Arm) -> std::optional<uint64_t> {
+      const MedVar &V = Ops[First + Select].Inputs[Arm];
+      return V.isConst() ? std::optional<uint64_t>(V.ConstVal) : std::nullopt;
+    };
+    const auto known = [&](uint64_t Value) {
+      return IsTruth ? std::optional<uint64_t>(Value) : std::nullopt;
+    };
+    EXPECT_EQ(arm(0, 1), known(1));
+    EXPECT_EQ(arm(1, 2), known(0));
+    EXPECT_EQ(arm(2, 1), known(0));
+    EXPECT_EQ(Ops[First].Inputs[2], Second);
+    EXPECT_EQ(Ops[First + 1].Inputs[1], Second);
+    EXPECT_EQ(Ops[First + 2].Inputs[2], Second);
+  }
+}
+
+TEST(MedDominatedSelects, AChoiceOfPredicatesWrittenAgainIsTheSameOne) {
+  using P = Predicated;
+  // Each instruction behind `cmp r0, #3; cmpne r0, #7` asks for the flags
+  // that a condition chose anew: Z ? true : r0 < 7.
+  enum class Second { Again, Opposite, OneArm, OtherNumber };
+  for (Second How :
+       {Second::Again, Second::Opposite, Second::OneArm, Second::OtherNumber}) {
+    SCOPED_TRACE(static_cast<int>(How));
+    MedFunc F;
+    F.Blocks.resize(1);
+    std::vector<MedOp> &Ops = F.Blocks.front().Ops;
+    const MedVar R0 = P::reg(armreg::R0, 0), Z = P::temp(1, 1),
+                 NotZ = P::temp(2, 1), Less = P::temp(3, 1),
+                 Again = P::temp(4, 1), Not = P::temp(5, 1),
+                 First = P::temp(10, 1), Next = P::temp(11, 1);
+    const auto flag = [](bool Set) { return MedVar::makeConst(Set, 1); };
+    Ops.push_back(operation(NdOp::INT_EQUAL, Z, {R0, P::word(3)}));
+    Ops.push_back(operation(NdOp::BOOL_NOT, NotZ, {Z}));
+    Ops.push_back(operation(NdOp::INT_LESS, Less, {R0, P::word(7)}));
+    Ops.push_back(operation(NdOp::INT_LESS, Again,
+                            {R0, P::word(How == Second::OtherNumber ? 8 : 7)}));
+    Ops.push_back(operation(NdOp::BOOL_NOT, Not, {Again}));
+    Ops.push_back(operation(NdOp::SELECT, First, {Z, flag(true), Less}));
+    if (How == Second::Opposite)
+      Ops.push_back(operation(NdOp::SELECT, Next, {NotZ, Not, flag(false)}));
+    else
+      Ops.push_back(operation(NdOp::SELECT, Next,
+                              {Z, flag(How != Second::OneArm), Again}));
+    const MedVar Old = P::reg(armreg::R4, 0), Two = P::reg(armreg::R4, 1),
+                 One = P::reg(armreg::R4, 2);
+    Ops.push_back(operation(NdOp::SELECT, Two, {First, P::word(2), Old}));
+    Ops.push_back(operation(NdOp::SELECT, One, {Next, P::word(1), Two}));
+    Ops.push_back(ret(One));
+
+    const bool IsKnown = How == Second::Again || How == Second::Opposite;
+    EXPECT_EQ(foldDominatedSelects(F), IsKnown);
+    EXPECT_EQ(Ops[Ops.size() - 2].Inputs[2], !IsKnown ? Two
+                                             : How == Second::Again
+                                                 ? Old
+                                                 : P::word(2));
+  }
+}
+
+TEST(MedDominatedSelects, AReadBelowTheBranchTakesTheArmThatHoldsThere) {
+  using P = Predicated;
+  // movne r2, #42; strbne r2, [r3]
+  P F;
+  const MedVar Z = P::temp(1, 1), Old = P::reg(armreg::R2, 0),
+               New = P::reg(armreg::R2, 1), Merged = P::reg(armreg::R2, 2),
+               At = P::reg(armreg::R3, 0);
+  F.add(0, NdOp::INT_EQUAL, Z, {P::reg(armreg::R0, 0), P::word(0)});
+  F.add(0, NdOp::SELECT, New, {Z, Old, P::word(42)});
+  F.Func.Blocks[0].Ops.push_back(branch(0x1020, Z));
+  F.add(1, NdOp::STORE, {}, {At, New});
+  F.add(2, NdOp::STORE, {}, {At, New});
+  F.Func.Blocks[3].Phis.push_back({Merged, {{1, New}, {2, New}}});
+  F.add(3, NdOp::STORE, {}, {At, New});
+  F.Func.Blocks[3].Ops.push_back(ret(Merged));
+
+  EXPECT_TRUE(foldDominatedSelects(F.Func));
+  const auto Stored = [&](int Block) {
+    return F.Func.Blocks[Block].Ops.front().Inputs[1];
+  };
+  EXPECT_TRUE(Stored(1).isConst());
+  EXPECT_EQ(Stored(1).ConstVal, 42u);
+  EXPECT_EQ(Stored(2), Old);
+  // Past the join nothing says which arm it was, but each way in does.
+  EXPECT_EQ(Stored(3), New);
+  EXPECT_EQ(F.Func.Blocks[0].Ops[1].Opcode, NdOp::SELECT);
+  const PhiNode &Phi = F.Func.Blocks[3].Phis.front();
+  EXPECT_TRUE(Phi.Args[0].second.isConst());
+  EXPECT_EQ(Phi.Args[1].second, Old);
+}
+
+TEST(MedDominatedSelects, TheEdgeOfABranchDecidesTheArmItBrings) {
+  using P = Predicated;
+  // Block 0 goes on to block 3 itself where the test holds.
+  P F;
+  F.Func.Blocks[0].Succs = {1, 3};
+  F.Func.Blocks[3].Preds = {0, 1};
+  F.Func.Blocks[2].Preds.clear();
+  F.Func.Blocks[2].Succs.clear();
+  const MedVar Z = P::temp(1, 1), Old = P::reg(armreg::R2, 0),
+               New = P::reg(armreg::R2, 1), Merged = P::reg(armreg::R2, 2);
+  F.add(0, NdOp::INT_EQUAL, Z, {P::reg(armreg::R0, 0), P::word(0)});
+  F.add(0, NdOp::SELECT, New, {Z, P::word(7), Old});
+  F.Func.Blocks[0].Ops.push_back(branch(0x1030, Z));
+  F.add(1, NdOp::STORE, {}, {P::reg(armreg::R3, 0), P::word(0)});
+  F.Func.Blocks[3].Phis.push_back({Merged, {{0, New}, {1, New}}});
+  F.Func.Blocks[3].Ops.push_back(ret(Merged));
+
+  EXPECT_TRUE(foldDominatedSelects(F.Func));
+  const PhiNode &Phi = F.Func.Blocks[3].Phis.front();
+  EXPECT_TRUE(Phi.Args[0].second.isConst());
+  EXPECT_EQ(Phi.Args[0].second.ConstVal, 7u);
+  EXPECT_EQ(Phi.Args[1].second, Old);
+}
+
+TEST(MedDominatedSelects, WhatASkippedInstructionComputesIsComputedPastIt) {
+  using P = Predicated;
+  // orreq r3, r3, #4; addeq r3, r3, #1; streq r3, [r6]; streq r3, [r7]
+  // Where Z is clear, R3 may still hold what a call left in it.
+  for (bool Left : {false, true}) {
+    SCOPED_TRACE(Left);
+    P F;
+    const MedVar Z = P::temp(1, 1), T1 = P::temp(2), T2 = P::temp(3),
+                 R3 = P::reg(armreg::R3, 1), Set = P::reg(armreg::R3, 2),
+                 Next = P::reg(armreg::R3, 3), Merged = P::reg(armreg::R3, 4);
+    F.add(0, NdOp::CALL, P::reg(armreg::R0, 1), {P::word(0x2000)}, 0x1000);
+    if (Left) {
+      MedCallClobber Clobber;
+      Clobber.Value = R3;
+      F.Func.CallClobbers.push_back(Clobber);
+    } else {
+      F.add(0, NdOp::LOAD, R3, {P::reg(armreg::R4, 0)}, 0x1002);
+    }
+    F.add(0, NdOp::INT_EQUAL, Z, {P::reg(armreg::R0, 1), P::word(0)}, 0x1004);
+    F.add(0, NdOp::INT_OR, T1, {R3, P::word(4)}, 0x1006);
+    F.add(0, NdOp::SELECT, Set, {Z, T1, R3}, 0x1006);
+    F.add(0, NdOp::INT_ADD, T2, {Set, P::word(1)}, 0x1008);
+    F.add(0, NdOp::SELECT, Next, {Z, T2, Set}, 0x1008);
+    F.Func.Blocks[0].Ops.push_back(branch(0x1020, Z));
+    F.add(1, NdOp::STORE, {}, {P::reg(armreg::R4, 0), P::word(0)}, 0x1010);
+    F.add(2, NdOp::STORE, {}, {P::reg(armreg::R6, 0), Next}, 0x1020);
+    F.add(2, NdOp::STORE, {}, {P::reg(armreg::R7, 0), Next}, 0x1022);
+    F.Func.Blocks[3].Phis.push_back({Merged, {{1, Next}, {2, Next}}});
+    F.Func.Blocks[3].Ops.push_back(ret(Merged));
+
+    EXPECT_TRUE(foldDominatedSelects(F.Func));
+    const std::vector<MedOp> &Ops = F.Func.Blocks[2].Ops;
+    const PhiNode &Phi = F.Func.Blocks[3].Phis.front();
+    if (!Left) {
+      // Nothing it reads can be unset: one value serves every read.
+      ASSERT_EQ(Ops.size(), 2u);
+      EXPECT_EQ(Ops[0].Inputs[1], T2);
+      EXPECT_EQ(Ops[1].Inputs[1], T2);
+      EXPECT_EQ(Phi.Args[1].second, T2);
+      continue;
+    }
+    // Both computations again, in order, for the two stores together.
+    ASSERT_EQ(Ops.size(), 4u);
+    EXPECT_EQ(Ops[0].Opcode, NdOp::INT_OR);
+    EXPECT_EQ(Ops[0].Inputs[0], R3);
+    EXPECT_NE(Ops[0].Output, T1);
+    EXPECT_EQ(Ops[1].Opcode, NdOp::INT_ADD);
+    EXPECT_EQ(Ops[1].Inputs[0], Ops[0].Output);
+    EXPECT_NE(Ops[1].Output, T2);
+    EXPECT_EQ(Ops[1].OriginSeq, -1);
+    EXPECT_EQ(Ops[2].Inputs[1], Ops[1].Output);
+    EXPECT_EQ(Ops[3].Inputs[1], Ops[1].Output);
+    // No block of its own could compute for the merge.
+    EXPECT_EQ(Phi.Args[1].second, Next);
+    EXPECT_EQ(Phi.Args[0].second, R3);
+  }
+}
+
+TEST(MedDominatedSelects, ALongRunOfSkippedInstructionsStaysChosen) {
+  using P = Predicated;
+  P F;
+  const MedVar Z = P::temp(1, 1);
+  constexpr int Count = limits::ir::kMaxPredicatedComputations + 1;
+  MedCallClobber Clobber;
+  Clobber.Value = P::reg(armreg::R3, 1);
+  F.Func.CallClobbers.push_back(Clobber);
+  F.add(0, NdOp::INT_EQUAL, Z, {P::reg(armreg::R0, 0), P::word(0)});
+  for (int I = 1; I <= Count; ++I) {
+    const va_t At = 0x1000 + 2 * static_cast<va_t>(I);
+    const MedVar Old = P::reg(armreg::R3, I);
+    F.add(0, NdOp::INT_LEFT, P::temp(10 + I), {Old, P::word(1)}, At);
+    F.add(0, NdOp::SELECT, P::reg(armreg::R3, I + 1), {Z, P::temp(10 + I), Old},
+          At);
+  }
+  F.Func.Blocks[0].Ops.push_back(branch(0x1020, Z));
+  F.add(2, NdOp::STORE, {},
+        {P::reg(armreg::R6, 0), P::reg(armreg::R3, Count + 1)}, 0x1020);
+  foldDominatedSelects(F.Func);
+  EXPECT_LE(F.Func.Blocks[2].Ops.size(),
+            size_t(limits::ir::kMaxPredicatedComputations) + 1);
+  // Every value read is one the function defines, or R3 as the call left it.
+  std::vector<MedVar> Defined{P::reg(armreg::R3, 1), P::reg(armreg::R0, 0),
+                              P::reg(armreg::R6, 0)};
+  for (int Block : {0, 2})
+    for (const MedOp &Op : F.Func.Blocks[Block].Ops) {
+      for (unsigned I = 0; I < Op.NumInputs; ++I)
+        EXPECT_TRUE(Op.Inputs[I].isConst() ||
+                    llvm::is_contained(Defined, Op.Inputs[I]));
+      if (Op.Output.Size)
+        Defined.push_back(Op.Output);
+    }
+}
+
+/// `cmp r0, #0; ldrne r3, [r5]; strne r3, [r4]; bx lr`: where r0 is zero,
+/// block 0 passes the load in block 1 and block 2 the store in block 3, each
+/// by a comparison of its own. Block 4 returns.
+struct Skipped : Predicated {
+  MedVar Old = reg(armreg::R3, 0), New = reg(armreg::R3, 1),
+         Merged = reg(armreg::R3, 2);
+  MedVar R0 = reg(armreg::R0, 0), R4 = reg(armreg::R4, 0),
+         R5 = reg(armreg::R5, 0);
+
+  explicit Skipped(unsigned Count = 5) {
+    Func.Blocks.assign(Count, {});
+    for (unsigned I = 0; I < Count; ++I) {
+      Func.Blocks[I].Id = static_cast<int>(I);
+      Func.Blocks[I].StartAddr = Func.Entry + 0x10 * static_cast<va_t>(I);
+    }
+    Func.Params = {R0, R4, R5};
+    skip(0, R0, /*Test=*/1);
+    link(1, 2);
+    skip(2, R0, /*Test=*/2);
+    link(3, 4);
+    Func.Blocks[2].Phis.push_back({Merged, {{0, Old}, {1, New}}});
+  }
+
+  void link(int From, int To) {
+    Func.Blocks[From].Succs.push_back(To);
+    Func.Blocks[To].Preds.push_back(From);
+  }
+  /// End block \p From with a branch past the next one where \p Value is zero.
+  void skip(int From, MedVar Value, int Test) {
+    add(From, NdOp::INT_EQUAL, temp(Test, 1), {Value, word(0)});
+    link(From, From + 1);
+    link(From, From + 2);
+    Func.Blocks[From].Ops.push_back(
+        branch(Func.Blocks[From + 2].StartAddr, temp(Test, 1)));
+  }
+  void returns(int Block) {
+    Func.Blocks[Block].Ops.push_back(ret(reg(armreg::LR, 0)));
+  }
+  const MedVar &arm(int Block, unsigned Arm) const {
+    return Func.Blocks[Block].Phis.front().Args[Arm].second;
+  }
+};
+
+TEST(MedDominatedSelects, AReadPastASkippedLoadNamesWhatTheLoadLeft) {
+  // What block 1 brings to the merge that the store below the same predicate
+  // reads. A constant always goes there. A value from above does only where
+  // the other way leaves R3 unset, as a call does, and not where that brings
+  // a value or what may be an argument. The load itself stands in block 1.
+  enum class Brings {
+    Constant,
+    AboveOrUnset,
+    AboveOrAValue,
+    AboveOrAnArgument,
+    Loaded
+  };
+  for (Brings What :
+       {Brings::Constant, Brings::AboveOrUnset, Brings::AboveOrAValue,
+        Brings::AboveOrAnArgument, Brings::Loaded}) {
+    SCOPED_TRACE(static_cast<int>(What));
+    Skipped F;
+    const MedVar Above = F.temp(8), Held = F.temp(9),
+                 Left = F.reg(armreg::R3, 3);
+    std::vector<MedOp> &First = F.Func.Blocks[0].Ops;
+    First.insert(First.begin(), {operation(NdOp::CALL, {}, {F.word(0x2000)}),
+                                 operation(NdOp::LOAD, Above, {F.R5}),
+                                 operation(NdOp::LOAD, Held, {F.R4})});
+    MedCallClobber Clobber;
+    Clobber.Value = Left;
+    F.Func.CallClobbers.push_back(Clobber);
+    PhiNode &Phi = F.Func.Blocks[2].Phis.front();
+    if (What == Brings::Constant)
+      F.add(1, NdOp::COPY, F.New, {F.word(0x2040)});
+    else if (What == Brings::Loaded)
+      F.add(1, NdOp::LOAD, F.New, {F.R5});
+    else
+      Phi.Args[1].second = Above;
+    if (What == Brings::AboveOrAValue)
+      Phi.Args[0].second = Held;
+    else if (What != Brings::AboveOrAnArgument)
+      Phi.Args[0].second = Left;
+    F.add(3, NdOp::STORE, {}, {F.R4, F.Merged});
+    F.returns(4);
+
+    const bool Named = What == Brings::Constant || What == Brings::AboveOrUnset;
+    EXPECT_EQ(foldDominatedSelects(F.Func), Named);
+    EXPECT_EQ(F.Func.Blocks[3].Ops.front().Inputs[1], What == Brings::Constant
+                                                          ? F.word(0x2040)
+                                                      : Named ? Above
+                                                              : F.Merged);
+  }
+}
+
+TEST(MedDominatedSelects, ALoopTestsItsPredicateAnew) {
+  using P = Predicated;
+  // Block 1 tests a word it loads, and block 2 loads R3 and goes back to it.
+  // Block 3 stores R3 where that word is zero, which says nothing of the word
+  // tested before block 2 was entered.
+  for (bool Later : {false, true}) {
+    SCOPED_TRACE(Later);
+    P F;
+    for (MedBlock &Block : F.Func.Blocks) {
+      Block.Preds.clear();
+      Block.Succs.clear();
+    }
+    const auto Link = [&](int From, int To) {
+      F.Func.Blocks[From].Succs.push_back(To);
+      F.Func.Blocks[To].Preds.push_back(From);
+    };
+    Link(0, 1);
+    Link(1, 2);
+    Link(1, 3);
+    Link(2, 1);
+    const MedVar Word = P::temp(5), Zero = P::temp(6, 1),
+                 New = P::reg(armreg::R3, 1), Merged = P::reg(armreg::R3, 2),
+                 R4 = P::reg(armreg::R4, 0), R5 = P::reg(armreg::R5, 0);
+    F.Func.Params = {R4, R5};
+    F.Func.Blocks[1].Phis.push_back({Merged, {{0, P::word(5)}, {2, New}}});
+    F.add(1, NdOp::LOAD, Word, {R5});
+    F.add(1, NdOp::INT_EQUAL, Zero, {Word, P::word(0)});
+    F.Func.Blocks[1].Ops.push_back(branch(0x1030, Zero));
+    if (Later) {
+      F.add(2, NdOp::CALL, {}, {P::word(0x2000)});
+      MedCallClobber Clobber;
+      Clobber.Value = New;
+      F.Func.CallClobbers.push_back(Clobber);
+    } else {
+      F.add(2, NdOp::LOAD, New, {R4});
+    }
+    F.add(3, NdOp::STORE, {}, {R4, Merged});
+    F.Func.Blocks[3].Ops.push_back(ret(P::reg(armreg::LR, 0)));
+
+    EXPECT_FALSE(Later ? foldGuardedUndefinedArms(F.Func, Arch::ARM)
+                       : foldDominatedSelects(F.Func));
+    EXPECT_EQ(F.Func.Blocks[3].Ops.front().Inputs[1], Merged);
+    EXPECT_EQ(F.Func.Blocks[1].Phis.front().Args[1].second, New);
+  }
+}
+
+TEST(MedDominatedSelects, NoReadSeesWhatASkippedLoadLeaves) {
+  using P = Predicated;
+  // R3 is what an earlier call or the caller left in it where the load is
+  // passed. Only the store in block 3 reads the merge, or block 4 does too.
+  enum class Also {
+    Nothing,
+    AStore,
+    AnotherView,
+    ACall,
+    ABoundCall,
+    ARecordedCall,
+    ACallback,
+    ADescribedCallback,
+    ACallThatTakesIt,
+    ACallBehindTheTest,
+    AnIntrinsic,
+    AJumpOut
+  };
+  for (Also Reads :
+       {Also::Nothing, Also::AStore, Also::AnotherView, Also::ACall,
+        Also::ABoundCall, Also::ARecordedCall, Also::ACallback,
+        Also::ADescribedCallback, Also::ACallThatTakesIt,
+        Also::ACallBehindTheTest, Also::AnIntrinsic, Also::AJumpOut}) {
+    SCOPED_TRACE(static_cast<int>(Reads));
+    Skipped F;
+    F.add(1, NdOp::LOAD, F.New, {F.R5});
+    F.add(3, NdOp::STORE, {}, {F.R4, F.Merged});
+    bool Sees = true;
+    const auto Record = [&](int Block, std::vector<MedVar> Args) {
+      MedCallInfo Call;
+      Call.BlockId = Block;
+      Call.OpIdx = static_cast<int>(F.Func.Blocks[Block].Ops.size()) - 1;
+      Call.Args = std::move(Args);
+      F.Func.CallInfos.push_back(std::move(Call));
+    };
+    switch (Reads) {
+    case Also::Nothing:
+      Sees = false;
+      break;
+    case Also::AStore:
+      F.add(4, NdOp::STORE, {}, {F.R5, F.Merged});
+      break;
+    case Also::AnotherView: {
+      MedVar Low = F.Merged;
+      Low.Id = 77;
+      Low.Size = 1;
+      F.add(4, NdOp::STORE, {}, {F.R5, Low});
+      break;
+    }
+    case Also::ACall:
+      F.add(4, NdOp::CALL, P::reg(armreg::R0, 1), {P::word(0x2000)});
+      break;
+    case Also::ABoundCall: {
+      MedOp &Call =
+          F.add(4, NdOp::CALL, P::reg(armreg::R0, 1), {P::word(0x2000), F.R0});
+      Call.CalleeRegisterArgs = 1;
+      Call.CalleeVectorArgs = 0;
+      Sees = false;
+      break;
+    }
+    case Also::ARecordedCall:
+      F.add(4, NdOp::CALL, P::reg(armreg::R0, 1), {P::word(0x2000)});
+      Record(4, {F.R0});
+      Sees = false;
+      break;
+    case Also::ACallback:
+    case Also::ADescribedCallback:
+      // The registers show what a callee behind a pointer takes, unless its
+      // declaration is known.
+      F.add(4, NdOp::INDIR_CALL, P::reg(armreg::R0, 1), {F.R5});
+      Record(4, {F.R0});
+      F.Func.CallInfos.back().IsIndirect = true;
+      F.Func.CallInfos.back().ArgumentsFromPrototype =
+          Reads == Also::ADescribedCallback;
+      Sees = Reads == Also::ACallback;
+      break;
+    case Also::ACallThatTakesIt:
+      F.add(4, NdOp::CALL, P::reg(armreg::R0, 1), {P::word(0x2000)});
+      Record(4, {F.R0, P::word(1), P::word(2), F.Merged});
+      break;
+    case Also::ACallBehindTheTest:
+      F.add(3, NdOp::CALL, P::reg(armreg::R0, 1), {P::word(0x2000)});
+      Sees = false;
+      break;
+    case Also::AnIntrinsic:
+      F.add(4, NdOp::INTRINSIC, {}, {P::word(1)});
+      break;
+    case Also::AJumpOut:
+      F.add(4, NdOp::INDIR_BR, {}, {F.R5});
+      break;
+    }
+    if (Reads != Also::AJumpOut)
+      F.returns(4);
+
+    EXPECT_EQ(foldGuardedUndefinedArms(F.Func, Arch::ARM), !Sees);
+    EXPECT_EQ(F.arm(2, 0), Sees ? F.Old : P::word(0));
+    EXPECT_EQ(F.arm(2, 1), F.New);
+  }
+}
+
+TEST(MedDominatedSelects, AnOpaqueReadCountsOnlyWhereTheMergeReachesIt) {
+  using P = Predicated;
+  // `rep stosq` clears a frame before the skipped load, and more blocks follow
+  // than a search for unnamed reads visits. Only one that the merge reaches,
+  // at the end of them or behind a loop's back edge, may read R3.
+  enum class Stands { Before, AtTheEnd, InALoopAround };
+  constexpr int kLast = limits::ir::kUnobservedArmWalkBlocks + 8;
+  for (Stands Where :
+       {Stands::Before, Stands::AtTheEnd, Stands::InALoopAround}) {
+    SCOPED_TRACE(static_cast<int>(Where));
+    Skipped F(kLast + 1);
+    F.add(1, NdOp::LOAD, F.New, {F.R5});
+    F.add(3, NdOp::STORE, {}, {F.R4, F.Merged});
+    for (int Block = 4; Block < kLast; ++Block)
+      F.link(Block, Block + 1);
+    if (Where == Stands::InALoopAround) {
+      // The last block tests R4 and goes round to the first.
+      F.add(kLast - 1, NdOp::INT_EQUAL, P::temp(3, 1), {F.R4, P::word(0)});
+      F.link(kLast - 1, 0);
+      F.Func.Blocks[kLast - 1].Ops.push_back(
+          branch(F.Func.Blocks[0].StartAddr, P::temp(3, 1)));
+    }
+    std::vector<MedOp> &Ops =
+        F.Func.Blocks[Where == Stands::AtTheEnd ? kLast : 0].Ops;
+    Ops.insert(Ops.begin(), operation(NdOp::INTRINSIC, {}, {P::word(1)}));
+    F.returns(kLast);
+
+    const bool Sees = Where != Stands::Before;
+    EXPECT_EQ(foldGuardedUndefinedArms(F.Func, Arch::ARM), !Sees);
+    EXPECT_EQ(F.arm(2, 0), Sees ? F.Old : P::word(0));
+  }
+}
+
+TEST(MedDominatedSelects, AReturnSeesTheResultRegister) {
+  using P = Predicated;
+  // The same with R0, which `bx lr` hands back without naming it.
+  for (bool Void : {false, true}) {
+    SCOPED_TRACE(Void);
+    Skipped F;
+    F.Func.Params = {F.R4, F.R5};
+    F.Func.ReturnsNoValue = Void;
+    const MedVar Old = P::reg(armreg::R0, 0), New = P::reg(armreg::R0, 1),
+                 Merged = P::reg(armreg::R0, 2);
+    // The predicate tests R4 instead.
+    for (int Block : {0, 2})
+      F.Func.Blocks[Block].Ops.front().Inputs[0] = F.R4;
+    F.Func.Blocks[2].Phis.front() = {Merged, {{0, Old}, {1, New}}};
+    F.add(1, NdOp::LOAD, New, {F.R5});
+    F.add(3, NdOp::STORE, {}, {F.R5, Merged});
+    F.returns(4);
+
+    EXPECT_EQ(foldGuardedUndefinedArms(F.Func, Arch::ARM), Void);
+    EXPECT_EQ(F.arm(2, 0), Void ? P::word(0) : Old);
+  }
+}
+
+TEST(MedDominatedSelects, AnIntegerResultLeavesTheFloatRegisterAlone) {
+  // block 0: z = x == 0; branch to block 2 where z
+  // block 1: xmm0 = [table]; jump to block 3
+  // block 2: a call left something in XMM0; fall into block 3
+  // block 3: g = phi(1, 0); f = phi(xmm0, left); t = g == 0; branch to 5
+  // block 4: r = (int64_t)f; ret r
+  // block 5: ret -1
+  // XMM0 still holds f where block 5 returns, which only a floating result
+  // reads there, or one whose type nothing says yet.
+  for (const TypeRef &Result : {NdType::makeInt(8, true), NdType::makeInt(16),
+                                NdType::makeFloat(8), TypeRef()}) {
+    SCOPED_TRACE(Result ? Result->Size : 0);
+    MedFunc Func;
+    Func.Entry = 0x1000;
+    Func.ReturnType = Result;
+    Func.Blocks.resize(6);
+    for (int I = 0; I < 6; ++I) {
+      Func.Blocks[I].Id = I;
+      Func.Blocks[I].StartAddr = 0x1000 + 0x10 * static_cast<va_t>(I);
+    }
+    const auto Float = [](int Version) {
+      MedVar V = value(12, 8);
+      V.Kind = MedVar::Reg;
+      V.RegOff = x86reg::XMM0;
+      V.SSAVer = Version;
+      return V;
+    };
+    const MedVar X = entry(1), Table = entry(2);
+    const MedVar Z = value(10, 1), T = value(11, 1), R = value(13, 8);
+    const MedVar G = value(14, 8);
+    auto &B0 = Func.Blocks[0], &B1 = Func.Blocks[1], &B2 = Func.Blocks[2],
+         &B3 = Func.Blocks[3], &B4 = Func.Blocks[4], &B5 = Func.Blocks[5];
+    B0.Succs = {1, 2};
+    B0.Ops = {operation(NdOp::INT_EQUAL, Z, {X, MedVar::makeConst(0, 8)}),
+              branch(0x1020, Z)};
+    B1.Preds = {0};
+    B1.Succs = {3};
+    B1.Ops = {operation(NdOp::LOAD, Float(1), {Table}),
+              operation(NdOp::BRANCH, {}, {MedVar::makeConst(0x1030, 8)})};
+    B2.Preds = {0};
+    B2.Succs = {3};
+    Func.CallClobbers.emplace_back();
+    Func.CallClobbers.back().Value = Float(2);
+    B3.Preds = {1, 2};
+    B3.Succs = {4, 5};
+    B3.Phis.resize(2);
+    B3.Phis[0].Output = G;
+    B3.Phis[0].Args = {{1, MedVar::makeConst(1, 8)},
+                       {2, MedVar::makeConst(0, 8)}};
+    B3.Phis[1].Output = Float(3);
+    B3.Phis[1].Args = {{1, Float(1)}, {2, Float(2)}};
+    B3.Ops = {operation(NdOp::INT_EQUAL, T, {G, MedVar::makeConst(0, 8)}),
+              branch(0x1050, T)};
+    B4.Preds = {3};
+    B4.Ops = {operation(NdOp::FLOAT_FLOAT2INT, R, {Float(3)}), ret(R)};
+    B5.Preds = {3};
+    B5.Ops = {ret(MedVar::makeConst(~uint64_t{0}, 8))};
+    Func.Params = {X, Table};
+
+    const bool Folds = Result && Result->Kind == NdTypeKind::Int;
+    EXPECT_EQ(foldGuardedUndefinedArms(Func, Arch::X64), Folds);
+    EXPECT_EQ(Func.Blocks[3].Phis[1].Args[1].second,
+              Folds ? MedVar::makeConst(0, 8) : Float(2));
+  }
+}
+
+TEST(MedDominatedSelects, ASecondSkippedLoadPassesTheMergeOn) {
+  using P = Predicated;
+  // ldrne r3, [r5]; ldrne r3, [r3]; strne r3, [r4]: the second load reads
+  // the merge, and so does the next merge where that load is passed.
+  for (bool Unguarded : {false, true}) {
+    SCOPED_TRACE(Unguarded);
+    Skipped F(7);
+    const MedVar Second = P::reg(armreg::R3, 3), Next = P::reg(armreg::R3, 4);
+    F.add(1, NdOp::LOAD, F.New, {F.R5});
+    F.add(3, NdOp::LOAD, Second, {F.Merged});
+    F.Func.Blocks[4].Phis.push_back({Next, {{2, F.Merged}, {3, Second}}});
+    F.skip(4, F.R0, /*Test=*/3);
+    F.link(5, 6);
+    F.add(Unguarded ? 6 : 5, NdOp::STORE, {}, {F.R4, Next});
+    F.returns(6);
+
+    EXPECT_EQ(foldGuardedUndefinedArms(F.Func, Arch::ARM), !Unguarded);
+    EXPECT_EQ(F.arm(2, 0), Unguarded ? F.Old : P::word(0));
+    EXPECT_EQ(F.arm(4, 0), F.Merged);
+  }
+}
+
 TEST(MedDominatedSelects, AnARMArgumentArmNothingObservesIsDropped) {
   // `cmp r0, #0; itt ne; ldrbne r3, [r0, #5]; tstne r3, #0x18; beq out;
   // bl f; out: bx lr`, the load an instruction guard:
@@ -1306,6 +2135,248 @@ TEST(MedDominatedSelects, NarrowWritePreservesSignExtendedArgumentAtCall) {
     Merge.Ops.push_back(ret(MedVar::makeConst(0, 4)));
     EXPECT_FALSE(foldUnobservedPhiArms(F.Func));
     EXPECT_EQ(Merge.Phis.front().Args.front().second, F.Incoming);
+  }
+}
+
+/// Whether comparing the bytes \p L and \p R by \p Opcode holds.
+bool byteComparison(NdOp Opcode, uint8_t L, uint8_t R) {
+  const auto SL = static_cast<int8_t>(L), SR = static_cast<int8_t>(R);
+  switch (Opcode) {
+  case NdOp::INT_EQUAL:
+    return L == R;
+  case NdOp::INT_NOTEQUAL:
+    return L != R;
+  case NdOp::INT_LESS:
+    return L < R;
+  case NdOp::INT_LESSEQUAL:
+    return L <= R;
+  case NdOp::INT_SLESS:
+    return SL < SR;
+  case NdOp::INT_SLESSEQUAL:
+    return SL <= SR;
+  default:
+    ADD_FAILURE() << "no comparison";
+    return false;
+  }
+}
+
+constexpr NdOp Comparisons[] = {NdOp::INT_EQUAL, NdOp::INT_NOTEQUAL,
+                                NdOp::INT_LESS,  NdOp::INT_LESSEQUAL,
+                                NdOp::INT_SLESS, NdOp::INT_SLESSEQUAL};
+
+MedVar byteEntry(int Id) {
+  MedVar V = entry(Id);
+  V.Size = 1;
+  return V;
+}
+
+/// Two comparisons, the second one below an edge of the first:
+///   block 0 (0x1000): a = First; branch to block 2 (0x1020) where a
+///   block 1 (0x1010): b = Second; branch to block 3 (0x1030) where b
+///   block 2 (0x1020): z = w == 0; branch to block 3 where z
+///   block 3 (0x1030): r = phi(1, 2); ret r
+///   block 4 (0x1040): s = phi(3, 4); ret s
+/// Blocks 1 and 2 fall into block 4.  Block 1 is entered where a fails, or
+/// where it holds if \p Taken.
+struct Pair {
+  MedFunc Func;
+  const MedVar A = value(20, 1), B = value(21, 1), Z = value(22, 1);
+  const MedVar R = value(23, 8), S = value(24, 8);
+
+  Pair(MedOp First, MedOp Second, bool Taken) {
+    Func.Entry = 0x1000;
+    Func.Blocks.resize(5);
+    for (int I = 0; I < 5; ++I) {
+      Func.Blocks[I].Id = I;
+      Func.Blocks[I].StartAddr = 0x1000 + 0x10 * static_cast<va_t>(I);
+    }
+    MedBlock &B0 = Func.Blocks[0], &B1 = Func.Blocks[1], &B2 = Func.Blocks[2],
+             &B3 = Func.Blocks[3], &B4 = Func.Blocks[4];
+    First.Output = A;
+    Second.Output = B;
+    B0.Succs = {1, 2};
+    B0.Ops = {First, branch(Taken ? 0x1010 : 0x1020, A)};
+    B1.Preds = {0};
+    B1.Succs = {4, 3};
+    B1.Ops = {Second, branch(0x1030, B)};
+    B2.Preds = {0};
+    B2.Succs = {4, 3};
+    B2.Ops = {
+        operation(NdOp::INT_EQUAL, Z, {entry(9), MedVar::makeConst(0, 8)}),
+        branch(0x1030, Z)};
+    const auto Merge = [&](MedBlock &Block, MedVar Output, uint64_t Value) {
+      Block.Preds = {1, 2};
+      PhiNode Phi;
+      Phi.Output = Output;
+      Phi.Args = {{1, MedVar::makeConst(Value, 8)},
+                  {2, MedVar::makeConst(Value + 1, 8)}};
+      Block.Phis.push_back(Phi);
+      Block.Ops = {ret(Output)};
+    };
+    Merge(B3, R, 1);
+    Merge(B4, S, 3);
+  }
+
+  /// The block the second branch always takes, or 0 where it still tests.
+  int settled() const {
+    const MedOp &Last = Func.Blocks[1].Ops.back();
+    if (Last.Opcode == NdOp::COND_BR)
+      return 0;
+    return Last.Inputs[0].ConstVal == 0x1030 ? 3 : 4;
+  }
+};
+
+/// \p Values that make the first comparison come out as \p Taken decide the
+/// second one where it comes out the same for them all, and only there.
+template <typename FirstTest, typename SecondTest, typename Range>
+void expectDecidedAsRun(Pair &F, bool Taken, const Range &Values,
+                        FirstTest First, SecondTest Second) {
+  bool Holds = false, Fails = false;
+  for (const auto &V : Values)
+    if (First(V) == Taken)
+      (Second(V) ? Holds : Fails) = true;
+  if (!Holds && !Fails)
+    return;
+  const int Expected = Holds && Fails ? 0 : Holds ? 3 : 4;
+  EXPECT_EQ(foldDecidedBranches(F.Func), Expected != 0);
+  EXPECT_EQ(F.settled(), Expected);
+}
+
+TEST(MedDecidedBranches, ConstantsDecideWhatEveryValueLeftDecides) {
+  constexpr uint8_t Constants[] = {0,    1,    2,    0x59, 0x5a, 0x5b,
+                                   0x7e, 0x7f, 0x80, 0x81, 0xfe, 0xff};
+  std::vector<uint8_t> Values;
+  for (unsigned V = 0; V < 256; ++V)
+    Values.push_back(static_cast<uint8_t>(V));
+  const MedVar X = byteEntry(1);
+  const auto Test = [&](NdOp Opcode, bool Swapped, uint8_t C) {
+    const MedVar Constant = MedVar::makeConst(C, 1);
+    return Swapped ? operation(Opcode, {}, {Constant, X})
+                   : operation(Opcode, {}, {X, Constant});
+  };
+  const auto Run = [](NdOp Opcode, bool Swapped, uint8_t C) {
+    return [=](uint8_t V) {
+      return Swapped ? byteComparison(Opcode, C, V)
+                     : byteComparison(Opcode, V, C);
+    };
+  };
+  for (NdOp First : Comparisons)
+    for (NdOp Second : Comparisons)
+      for (uint8_t C : Constants)
+        for (uint8_t D : Constants)
+          for (unsigned Form = 0; Form < 8; ++Form) {
+            const bool Taken = Form & 1, SwapC = Form & 2, SwapD = Form & 4;
+            Pair F(Test(First, SwapC, C), Test(Second, SwapD, D), Taken);
+            expectDecidedAsRun(F, Taken, Values, Run(First, SwapC, C),
+                               Run(Second, SwapD, D));
+            ASSERT_FALSE(::testing::Test::HasFailure())
+                << static_cast<int>(First) << " " << unsigned(C) << " then "
+                << static_cast<int>(Second) << " " << unsigned(D) << " form "
+                << Form;
+          }
+}
+
+TEST(MedDecidedBranches, TwoValuesDecideTheirOtherComparisons) {
+  std::vector<std::pair<uint8_t, uint8_t>> Values;
+  for (uint8_t L : {0, 1, 0x7f, 0x80, 0xff})
+    for (uint8_t R : {0, 1, 0x7f, 0x80, 0xff})
+      Values.emplace_back(L, R);
+  const MedVar X = byteEntry(1), Y = byteEntry(2);
+  const auto Test = [&](NdOp Opcode, bool Swapped) {
+    return operation(Opcode, {}, {Swapped ? Y : X, Swapped ? X : Y});
+  };
+  const auto Run = [](NdOp Opcode, bool Swapped) {
+    return [=](const std::pair<uint8_t, uint8_t> &V) {
+      return Swapped ? byteComparison(Opcode, V.second, V.first)
+                     : byteComparison(Opcode, V.first, V.second);
+    };
+  };
+  for (NdOp First : Comparisons)
+    for (NdOp Second : Comparisons)
+      for (unsigned Form = 0; Form < 8; ++Form) {
+        const bool Taken = Form & 1, SwapA = Form & 2, SwapB = Form & 4;
+        Pair F(Test(First, SwapA), Test(Second, SwapB), Taken);
+        expectDecidedAsRun(F, Taken, Values, Run(First, SwapA),
+                           Run(Second, SwapB));
+        ASSERT_FALSE(::testing::Test::HasFailure())
+            << static_cast<int>(First) << " then " << static_cast<int>(Second)
+            << " form " << Form;
+      }
+}
+
+/// `cmp x, 0x5a; jl` and then `cmp x, 0x59; jg`, which always jumps.
+Pair decided() {
+  const MedVar X = byteEntry(1);
+  return Pair(operation(NdOp::INT_SLESS, {}, {X, MedVar::makeConst(0x5a, 1)}),
+              operation(NdOp::INT_SLESS, {}, {MedVar::makeConst(0x59, 1), X}),
+              /*Taken=*/false);
+}
+
+TEST(MedDecidedBranches, TheWayNoRunTakesLeavesItsBlock) {
+  Pair F = decided();
+  ASSERT_TRUE(foldDecidedBranches(F.Func));
+  const MedBlock &Test = F.Func.Blocks[1], &Live = F.Func.Blocks[3],
+                 &Left = F.Func.Blocks[4];
+  EXPECT_EQ(Test.Ops.back().Opcode, NdOp::BRANCH);
+  ASSERT_EQ(Test.Ops.back().NumInputs, 1u);
+  EXPECT_EQ(Test.Ops.back().Inputs[0], MedVar::makeConst(0x1030, 8));
+  EXPECT_EQ(Test.Succs, std::vector<int>{3});
+  EXPECT_EQ(Live.Preds, (std::vector<int>{1, 2}));
+  EXPECT_EQ(Live.Phis.front().Args.size(), 2u);
+  EXPECT_EQ(Left.Preds, std::vector<int>{2});
+  ASSERT_EQ(Left.Phis.front().Args.size(), 1u);
+  EXPECT_EQ(Left.Phis.front().Args.front().first, 2);
+}
+
+TEST(MedDecidedBranches, ABlockNothingElseReachesKeepsItsEdge) {
+  // Block 2 returns: only the second test's edge still enters block 4.
+  Pair F = decided();
+  MedBlock &Other = F.Func.Blocks[2], &Left = F.Func.Blocks[4];
+  Other.Succs = {3};
+  Other.Ops = {operation(NdOp::COPY, F.Z, {MedVar::makeConst(0, 1)})};
+  Left.Preds = {1};
+  Left.Phis.front().Args.pop_back();
+  EXPECT_FALSE(foldDecidedBranches(F.Func));
+  EXPECT_EQ(F.settled(), 0);
+}
+
+TEST(MedDecidedBranches, TheBoundOfAJumpTableStays) {
+  for (int Dispatch : {3, 4}) {
+    SCOPED_TRACE(Dispatch);
+    Pair F = decided();
+    F.Func.Blocks[Dispatch].Ops = {operation(NdOp::INDIR_BR, {}, {entry(5)})};
+    EXPECT_FALSE(foldDecidedBranches(F.Func));
+    EXPECT_EQ(F.settled(), 0);
+  }
+}
+
+TEST(MedDecidedBranches, AJoinAboveTheTestDecidesNothing) {
+  // Block 1 is also entered from block 2, where the first test failed.
+  Pair F = decided();
+  MedBlock &Test = F.Func.Blocks[1], &Other = F.Func.Blocks[2],
+           &Left = F.Func.Blocks[4];
+  Other.Succs = {1, 3};
+  Test.Preds = {0, 2};
+  Left.Preds = {1};
+  Left.Phis.front().Args.pop_back();
+  EXPECT_FALSE(foldDecidedBranches(F.Func));
+  EXPECT_EQ(F.settled(), 0);
+}
+
+TEST(MedDecidedBranches, AnotherWidthOrValueDecidesNothing) {
+  const MedVar X = byteEntry(1), Y = byteEntry(2);
+  MedVar Wide = entry(1);
+  Wide.Size = 2;
+  const auto First = [&] {
+    return operation(NdOp::INT_SLESS, {}, {X, MedVar::makeConst(0x5a, 1)});
+  };
+  for (const MedOp &Second :
+       {operation(NdOp::INT_SLESS, {}, {MedVar::makeConst(0x59, 1), Y}),
+        operation(NdOp::INT_SLESS, {}, {MedVar::makeConst(0x59, 2), Wide}),
+        operation(NdOp::INT_SLESS, {}, {Y, X})}) {
+    Pair F(First(), Second, /*Taken=*/false);
+    EXPECT_FALSE(foldDecidedBranches(F.Func));
+    EXPECT_EQ(F.settled(), 0);
   }
 }
 } // namespace

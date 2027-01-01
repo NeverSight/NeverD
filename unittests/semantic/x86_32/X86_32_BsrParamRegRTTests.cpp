@@ -5,14 +5,15 @@
 //===----------------------------------------------------------------------===//
 //
 // Guards the #500 i386 register-parameter scratch heuristic
-// (`liveInOnlyFeedsScratch` / `isBsrBsfPreserve`) for the regparm-callee variant
-// (the OptStress211-215 probes cover the cdecl entry function).  That fix drops
-// a "live-in" register parameter whose only use is the BSR/BSF zero-source
-// preserve `SELECT(src==0, old_dst, (bits-1)-clz)`.  A GENUINE i386 regparm
-// argument used ONLY as that preserve value has the same MedIR shape, so the
-// heuristic must keep it: a static regparm callee whose second argument feeds
-// only the bsr/bsf preserve must still round-trip, returning the argument when
-// the scan source is zero.  -O2 (the optimizer-on baseline the recovery targets).
+// (`liveInOnlyFeedsScratch` / `isBsrBsfPreserve`) for the regparm-callee
+// variant (the OptStress211-215 probes cover the cdecl entry function).  That
+// fix drops a "live-in" register parameter whose only use is the BSR/BSF
+// zero-source preserve `SELECT(src==0, old_dst, (bits-1)-clz)`.  A GENUINE i386
+// regparm argument used ONLY as that preserve value has the same MedIR shape,
+// so the heuristic must keep it: a static regparm callee whose second argument
+// feeds only the bsr/bsf preserve must still round-trip, returning the argument
+// when the scan source is zero.  -O2 (the optimizer-on baseline the recovery
+// targets).
 //
 //===----------------------------------------------------------------------===//
 
@@ -21,6 +22,16 @@
 class X86BsrParamRegRT : public SemanticRoundTripFixture,
                          public ::testing::WithParamInterface<RoundTripTC> {};
 TEST_P(X86BsrParamRegRT, Verify) { roundTripX86(GetParam()); }
+
+// Force the scan to write EAX and the zero case to come from EDX.
+// A folded select must still read the second parameter of the helper.
+static const char ScanAndMove[] =
+    "static unsigned __attribute__((fastcall,noinline)) pick(unsigned x,"
+    "unsigned fallback){ unsigned y;\n"
+    "  __asm__ volatile(\"bsrl %%ecx, %%eax\\n\\tcmovz %%edx, %%eax\""
+    " : \"=&a\"(y) : \"c\"(x), \"d\"(fallback) : \"cc\");\n"
+    "  return y; }\n"
+    "int f(unsigned x,unsigned fallback){ return pick(x,fallback) + 1u; }\n";
 
 // clang-format off
 static const std::vector<RoundTripTC> kX86 = {
@@ -36,6 +47,9 @@ static const std::vector<RoundTripTC> kX86 = {
   {"iso_ctz",
    "int f(int x){ return x ? __builtin_ctz(x) : 77; }\n",
    {0x40u}, "BsrParamReg", 2},
+
+  {"bsr_cmov_zero", ScanAndMove, {0u, 0x19D5u}, "BsrParamReg", 2},
+  {"bsr_cmov_nonzero", ScanAndMove, {0x40u, 0x19D5u}, "BsrParamReg", 2},
 
   // regparm(2): helper(x->EAX, preserve->EDX).  preserve is only the bsr old_dst.
   // Zero source every 4th call -> result == preserve; a dropped EDX param diverges.
@@ -72,6 +86,18 @@ static const std::vector<RoundTripTC> kX86 = {
    "  return (int)acc; }\n"
    "static unsigned cpr_h(unsigned x,unsigned preserve){\n"
    "  return x ? (unsigned)(31-__builtin_clz(x)) : preserve; }\n",
+   {0xBCDEFu}, "BsrParamReg", 2},
+
+  // End on a zero source. One more iteration can hide a lost preserve
+  // argument because the next odd input has no trailing zeros.
+  {"ctz_ternary_preserve",
+   "static unsigned scan(unsigned x,unsigned keep) __attribute__((regparm(2),noinline));\n"
+   "int f(int a){ unsigned acc=(unsigned)a|1u;\n"
+   "  for(int i=0;i<49;i++){ unsigned x=((i&3)==0)?0u:(acc^(unsigned)i);\n"
+   "    acc=scan(x,acc)*131u+(unsigned)i; }\n"
+   "  return (int)acc; }\n"
+   "static unsigned scan(unsigned x,unsigned keep){\n"
+   "  return x ? (unsigned)__builtin_ctz(x) : keep; }\n",
    {0xBCDEFu}, "BsrParamReg", 2},
 };
 // clang-format on

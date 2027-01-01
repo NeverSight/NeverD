@@ -67,12 +67,14 @@ struct DispatchShape {
 /// Read the shape of the branch \p Ops ends in.
 ///
 /// \p IndexRegOffset names the register to leave unknown; everything else
-/// starts out unknown too, so nothing has to be set up.  Returns nothing when
-/// the branch is not a table dispatch, which includes the case where the
-/// target does not depend on that register at all.
+/// starts out unknown too, so nothing has to be set up.  \p AddressBytes is
+/// the width the machine computes an address at, which the code may widen for
+/// the load.  Returns nothing when the branch is not a table dispatch, which
+/// includes the case where the target does not depend on that register at all.
 std::optional<DispatchShape>
 analyzeDispatch(SymContext &Ctx, llvm::ArrayRef<LowOp> Ops,
                 uint64_t IndexRegOffset, uint16_t IndexRegSize = 8,
+                uint16_t AddressBytes = 8,
                 llvm::endianness ByteOrder = llvm::endianness::little);
 
 /// Whether the branch \p Ops ends in can go anywhere at all as the register at

@@ -18,7 +18,7 @@
 ///   Phase 11 — eliminateRegAliasCopies
 ///   Phase 12 — eliminateLoopAliases
 ///
-/// Shared helpers: resolveCopyChains, rewriteRhsVars, countExprVarUses,
+/// Shared helpers: resolveCopyChains, rewriteRhsVars, countExprVarUsesUpToTwo,
 /// inlineSingleDefs.
 ///
 /// See also:
@@ -27,10 +27,13 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../HighFaults.h"
 #include "HighDCEDetail.h"
+#include "HighRuntimeEntries.h"
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/HighExprEvaluation.h"
+#include "neverd/ir/high/HighExprVisits.h"
 #include "neverd/ir/high/MedToHigh.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -40,6 +43,7 @@
 #include <functional>
 #include <set>
 #include <unordered_set>
+#include <utility>
 
 namespace neverd {
 
@@ -48,7 +52,7 @@ namespace neverd {
 //===----------------------------------------------------------------------===//
 
 bool containsNonMovableEffect(const ExprPtr &E) {
-  std::vector<const HighExpr *> Worklist;
+  llvm::SmallVector<const HighExpr *, 8> Worklist;
   if (E)
     Worklist.push_back(E.get());
   HighExprSet Seen;
@@ -61,7 +65,8 @@ bool containsNonMovableEffect(const ExprPtr &E) {
         Current->Kind == ExprKind::Call ||
         Current->Kind == ExprKind::EntryRegister ||
         Current->IntrinsicId != Intrinsic::None ||
-        Current->Op == NdOp::ATOMIC_ADD || Current->Op == NdOp::ATOMIC_XCHG ||
+        !Current->IntrinsicOutputs.empty() || Current->Op == NdOp::ATOMIC_ADD ||
+        Current->Op == NdOp::ATOMIC_XCHG ||
         Current->Op == NdOp::ATOMIC_CMPXCHG ||
         Current->MemoryOrdering != NdMemoryOrdering::None ||
         Current->MemoryAddressSpace != NdMemoryAddressSpace::Default)
@@ -75,7 +80,7 @@ bool containsNonMovableEffect(const ExprPtr &E) {
 /// Whether \p Is holds for \p E or for an expression below it.
 template <typename Predicate>
 static bool anyExpr(const HighExpr *E, const Predicate &Is) {
-  std::vector<const HighExpr *> Worklist{E};
+  llvm::SmallVector<const HighExpr *, 8> Worklist{E};
   HighExprSet Seen;
   while (!Worklist.empty()) {
     const HighExpr *Current = Worklist.back();
@@ -153,6 +158,17 @@ void resolveCopyChains(VarKeyMap<ExprPtr> &Map) {
   }
 }
 
+/// Taking the address of a local exposes that storage. Taking the address
+/// of a load instead uses its pointer by value.
+template <typename Visit>
+static void forEachAddressedLocal(const HighExpr &E, Visit Record) {
+  if (E.Kind != ExprKind::Addr)
+    return;
+  for (const auto &Op : E.Operands)
+    if (Op && (Op->Kind == ExprKind::Var || Op->Kind == ExprKind::Phi))
+      Record(VK(Op->Var));
+}
+
 // Source SSA operations become ordinary mutable assignments after PHIs are
 // lowered. A one-definition expression can still read a loop-carried value;
 // duplicating that expression after an edge write changes its value. All copy
@@ -161,36 +177,48 @@ void filterStableCopyCandidates(const std::vector<HighStmt> &Stmts,
                                 VarKeyMap<ExprPtr> &Candidates) {
   if (Candidates.empty())
     return;
+  constexpr size_t NoDependency = ~size_t{0};
+  struct User {
+    size_t Index;
+    size_t Next;
+  };
   struct Node {
-    llvm::SmallVector<size_t, 2> Users;
+    size_t FirstUser = NoDependency;
+    bool Defined = false;
     bool Unstable = false;
   };
   struct Variable {
     size_t Node;
-    unsigned Definitions = 0;
+    const HighExpr *Original = nullptr;
+    size_t Replacement = NoDependency;
   };
   llvm::SmallVector<Node, 16> Nodes;
-  VarKeyMap<Variable> Variables;
-  llvm::DenseMap<const HighExpr *, size_t> Expressions;
+  // Only the propagation step reads these edges, in no particular order.
+  // Store them together instead of growing a vector on each node.
+  llvm::SmallVector<User, 16> Users;
+  auto AddUser = [&](size_t Input, size_t Index) {
+    if (Input == NoDependency)
+      return;
+    Users.push_back({Index, Nodes[Input].FirstUser});
+    Nodes[Input].FirstUser = Users.size() - 1;
+  };
+  llvm::SmallDenseMap<DenseVarKey, Variable, 8> Variables;
+  llvm::SmallDenseMap<const HighExpr *, size_t, 8> Expressions;
   llvm::SmallVector<std::pair<const HighExpr *, size_t>, 16> ExpressionsToVisit;
-  llvm::SmallVector<std::pair<VarKey, const HighExpr *>, 16> Definitions;
+  struct Definition {
+    VarKey Key;
+    size_t Index;
+    const HighExpr *Value;
+  };
+  llvm::SmallVector<Definition, 16> Definitions;
   llvm::SmallVector<size_t, 16> Work;
+  // Each candidate gets a variable node even when it lacks a definition.
+  Variables.reserve(Candidates.size());
+  Nodes.reserve(Candidates.size());
   auto InternVariable = [&](VarKey Key) -> Variable & {
     auto [It, Added] = Variables.try_emplace(Key, Variable{Nodes.size()});
     if (Added)
       Nodes.emplace_back();
-    return It->second;
-  };
-  constexpr size_t NoDependency = ~size_t{0};
-  auto InternExpression = [&](const HighExpr *E) {
-    if (E->Operands.empty())
-      return E->Kind == ExprKind::Var ? InternVariable(VK(E->Var)).Node
-                                      : NoDependency;
-    auto [It, Added] = Expressions.try_emplace(E, Nodes.size());
-    if (Added) {
-      Nodes.emplace_back();
-      ExpressionsToVisit.emplace_back(E, It->second);
-    }
     return It->second;
   };
   auto MarkUnstable = [&](size_t Index) {
@@ -199,49 +227,113 @@ void filterStableCopyCandidates(const std::vector<HighStmt> &Stmts,
       Work.push_back(Index);
     }
   };
+  auto IsLocal = [](const HighExpr *E) {
+    return E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi;
+  };
+  // An intrinsic may write a local without a separate assignment. An
+  // address exposes the storage itself, even when no write is visible.
+  auto RecordWrites = [&](const HighExpr *E) {
+    for (const MedVar &Out : E->IntrinsicOutputs)
+      MarkUnstable(InternVariable(VK(Out)).Node);
+    forEachAddressedLocal(
+        *E, [&](VarKey Key) { MarkUnstable(InternVariable(Key).Node); });
+  };
+  auto IsLeaf = [](const HighExpr *E) {
+    return E->Operands.empty() && !E->IndirectTarget;
+  };
+  auto InternLeaf = [&](const HighExpr *E) {
+    RecordWrites(E);
+    return IsLocal(E) ? InternVariable(VK(E->Var)).Node : NoDependency;
+  };
+  auto InternExpression = [&](const HighExpr *E) {
+    if (IsLeaf(E))
+      return InternLeaf(E);
+    // An operation on a leaf and a constant has at most one dependency.
+    // Use that input directly without changing the expression itself.
+    if (E->Kind == ExprKind::BinOp && E->Operands.size() == 2 &&
+        !E->IndirectTarget) {
+      const auto *L = E->Operands[0].get();
+      const auto *R = E->Operands[1].get();
+      if (L && R && IsLeaf(L) && IsLeaf(R) &&
+          (L->Kind == ExprKind::Const || R->Kind == ExprKind::Const)) {
+        RecordWrites(E);
+        const size_t First = InternLeaf(L);
+        const size_t Second = InternLeaf(R);
+        return First == NoDependency ? Second : First;
+      }
+    }
+    auto [It, Added] = Expressions.try_emplace(E, Nodes.size());
+    if (Added) {
+      Nodes.emplace_back();
+      ExpressionsToVisit.emplace_back(E, It->second);
+    }
+    return It->second;
+  };
+  // A non-assignment may expose storage or produce an extra output, but it
+  // adds no dependency between locals. Inspect its DAG without building
+  // users for every operand or extending the self-read checks.
+  HighExprSet Checked;
+  llvm::SmallVector<const HighExpr *, 8> Other;
+  auto Queue = [&](const ExprPtr &E) {
+    if (IsLeaf(E.get()))
+      RecordWrites(E.get());
+    else if (firstVisitThroughOwner(E, Checked))
+      Other.push_back(E.get());
+  };
   walkStmts(Stmts, [&](const HighStmt &S) {
-    if (S.Kind != StmtKind::Assign || !S.Dst || S.Dst->Kind != ExprKind::Var)
+    if (S.Kind != StmtKind::Assign || !S.Dst || !IsLocal(S.Dst.get())) {
+      forEachExpr(S, Queue);
+      while (!Other.empty()) {
+        const HighExpr *E = Other.pop_back_val();
+        RecordWrites(E);
+        E->forEachChildExpr(Queue);
+      }
       return;
+    }
     const auto Key = VK(S.Dst->Var);
+    const size_t Input = S.Val ? InternExpression(S.Val.get()) : NoDependency;
     auto &V = InternVariable(Key);
+    V.Original = S.Val.get();
+    V.Replacement = Input;
     const size_t Index = V.Node;
-    if (++V.Definitions > 1 || S.IsPhiCopy)
+    if (Nodes[Index].Defined || S.IsPhiCopy || S.Dst->Kind == ExprKind::Phi)
       MarkUnstable(Index);
-    if (S.Val) {
-      const size_t Input = InternExpression(S.Val.get());
-      if (Input != NoDependency)
-        Nodes[Input].Users.push_back(Index);
-      if (S.Val->Kind == ExprKind::Var && VK(S.Val->Var) == Key)
+    Nodes[Index].Defined = true;
+    if (Input != NoDependency) {
+      AddUser(Input, Index);
+      if (Input == Index)
         MarkUnstable(Index);
-      else if (!S.Val->Operands.empty())
-        Definitions.emplace_back(Key, S.Val.get());
+      else if (!IsLeaf(S.Val.get()))
+        Definitions.push_back({Key, Index, S.Val.get()});
     }
   });
   for (const auto &[Key, Value] : Candidates) {
-    InternVariable(Key);
-    if (Value)
-      InternExpression(Value.get());
+    // Only a resolved chain needs a separate input. Interning that
+    // expression may grow Variables, so reacquire the entry afterwards.
+    if (InternVariable(Key).Original != Value.get()) {
+      const size_t Input = Value ? InternExpression(Value.get()) : NoDependency;
+      Variables.find(Key)->second.Replacement = Input;
+    }
   }
   // Connect shared expressions once. An unstable read taints the expression
   // containing it and every local assigned that expression; no expanded set
   // of all transitive variable dependencies is needed for each assignment.
   for (size_t I = 0; I < ExpressionsToVisit.size(); ++I) {
     const auto [E, Index] = ExpressionsToVisit[I];
-    if (E->Kind == ExprKind::Var)
-      Nodes[InternVariable(VK(E->Var)).Node].Users.push_back(Index);
-    for (const auto &Operand : E->Operands)
-      if (Operand) {
-        const size_t Input = InternExpression(Operand.get());
-        if (Input != NoDependency)
-          Nodes[Input].Users.push_back(Index);
-      }
+    RecordWrites(E);
+    if (IsLocal(E))
+      AddUser(InternVariable(VK(E->Var)).Node, Index);
+    E->forEachChildExpr([&](const ExprPtr &Operand) {
+      AddUser(InternExpression(Operand.get()), Index);
+    });
   }
   auto Propagate = [&] {
     while (!Work.empty()) {
       const size_t Index = Work.back();
       Work.pop_back();
-      for (size_t User : Nodes[Index].Users)
-        MarkUnstable(User);
+      for (size_t I = Nodes[Index].FirstUser; I != NoDependency;
+           I = Users[I].Next)
+        MarkUnstable(Users[I].Index);
     }
   };
   Propagate();
@@ -253,9 +345,8 @@ void filterStableCopyCandidates(const std::vector<HighStmt> &Stmts,
   // need no further traversal. Leaf self-reads were classified when interned.
   llvm::SmallVector<const HighExpr *, 32> Pending;
   HighExprSet Seen;
-  for (const auto &[Key, Value] : Definitions) {
-    const size_t Index = Variables.find(Key)->second.Node;
-    if (Nodes[Index].Unstable || Nodes[Index].Users.empty())
+  for (const auto &[Key, Index, Value] : Definitions) {
+    if (Nodes[Index].Unstable || Nodes[Index].FirstUser == NoDependency)
       continue;
     Pending.clear();
     Seen.clear();
@@ -264,20 +355,19 @@ void filterStableCopyCandidates(const std::vector<HighStmt> &Stmts,
       const HighExpr *E = Pending.pop_back_val();
       if (!E || !Seen.insert(E).second)
         continue;
-      if (E->Kind == ExprKind::Var && VK(E->Var) == Key) {
+      if (IsLocal(E) && VK(E->Var) == Key) {
         MarkUnstable(Index);
         Propagate();
         break;
       }
-      for (const auto &Operand : E->Operands)
-        Pending.push_back(Operand.get());
+      E->forEachChildExpr(
+          [&](const ExprPtr &Operand) { Pending.push_back(Operand.get()); });
     }
   }
   for (auto I = Candidates.begin(); I != Candidates.end();) {
     const Variable &V = Variables.find(I->first)->second;
-    const size_t Input =
-        I->second ? InternExpression(I->second.get()) : NoDependency;
-    if (V.Definitions != 1 || Nodes[V.Node].Unstable ||
+    const size_t Input = V.Replacement;
+    if (!Nodes[V.Node].Defined || Nodes[V.Node].Unstable ||
         (Input != NoDependency && Nodes[Input].Unstable))
       I = Candidates.erase(I);
     else
@@ -311,42 +401,43 @@ void rewriteRhsVars(std::vector<HighStmt> &Stmts,
   walkStmts(Stmts, [&](HighStmt &S) { forEachRhsExpr(S, Rewrite); });
 }
 
-void countExprVarUses(const ExprPtr &E, VarKeyMap<int> &Uses,
-                      HighExprSet &Seen) {
-  if (!E || !Seen.insert(E.get()).second)
+// All counts below saturate at two. A second path to an inner node must
+// reach its children again, but later paths cannot affect any count. Leaves
+// are already bounded by the edges of the visited parents and the roots.
+template <typename CountUse>
+static void visitExprUses(const ExprPtr &Root, HighExprUseVisits &Visits,
+                          CountUse Count) {
+  if (!Root)
     return;
-  if (E->Kind == ExprKind::Var)
-    Uses[VK(E->Var)]++;
-  E->forEachChildExpr(
-      [&](const ExprPtr &Op) { countExprVarUses(Op, Uses, Seen); });
+  llvm::SmallVector<const ExprPtr *, 8> Work{&Root};
+  while (!Work.empty()) {
+    const ExprPtr &Owner = *Work.pop_back_val();
+    const HighExpr *Current = Owner.get();
+    if (!Current->Operands.empty() || Current->IndirectTarget) {
+      // Callers may submit a root more than once. Below a root, a node
+      // reached through its only owning edge is already bounded by the
+      // parent's two visits. A cycle must pass a shared node or the root.
+      if (&Owner == &Root || Owner.use_count() != 1) {
+        auto &Seen = Visits[Current];
+        if (Seen == 2)
+          continue;
+        ++Seen;
+      }
+      Current->forEachChildExpr(
+          [&](const ExprPtr &Child) { Work.push_back(&Child); });
+    }
+    Count(*Current);
+  }
 }
 
-void countExprVarUsesUpToTwo(const ExprPtr &E, VarKeyMap<int> &Uses,
+void countExprVarUsesUpToTwo(const ExprPtr &E, HighVarCounts &Uses,
                              HighExprUseVisits &Visits) {
-  std::vector<const HighExpr *> Work;
-  if (E)
-    Work.push_back(E.get());
-  while (!Work.empty()) {
-    const HighExpr *Current = Work.back();
-    Work.pop_back();
-    // A non-variable leaf cannot contribute a read on any visit. Avoid
-    // inserting constants and other empty leaves into the identity table.
-    if (Current->Kind != ExprKind::Var && Current->Operands.empty() &&
-        !Current->IndirectTarget)
-      continue;
-    auto &Count = Visits[Current];
-    if (Count == 2)
-      continue;
-    ++Count;
-    if (Current->Kind == ExprKind::Var) {
-      auto &UseCount = Uses[VK(Current->Var)];
-      UseCount = std::min(2, UseCount + 1);
+  visitExprUses(E, Visits, [&](const HighExpr &Current) {
+    if (Current.Kind == ExprKind::Var) {
+      auto &Count = Uses[VK(Current.Var)];
+      Count = std::min(2, Count + 1);
     }
-    Current->forEachChildExpr([&](const ExprPtr &Child) {
-      if (Child)
-        Work.push_back(Child.get());
-    });
-  }
+  });
 }
 
 bool inlineSingleDefs(std::vector<HighStmt> &Stmts,
@@ -417,9 +508,19 @@ void resolveRegAliases(std::vector<HighStmt> &Stmts) {
 // Phase 2: Fold single-def copy chains
 //===----------------------------------------------------------------------===//
 
+static bool isVariableCopy(const HighStmt &S) {
+  return S.Kind == StmtKind::Assign && S.Dst && S.Val &&
+         S.Dst->Kind == ExprKind::Var && S.Val->Kind == ExprKind::Var &&
+         VK(S.Dst->Var) != VK(S.Val->Var);
+}
+
 void foldCopyChains(HighFunc &Func) {
-  VarKeyMap<int> VarDefCount;
-  VarKeyMap<int> VarUseCount;
+  // This pass only replaces copies in the outer list. A nested copy alone
+  // does not need a whole-function definition and use count.
+  if (std::none_of(Func.Body.begin(), Func.Body.end(), isVariableCopy))
+    return;
+  HighVarCounts VarDefCount;
+  HighVarCounts VarUseCount;
   VarKeyMap<ExprPtr> VarDefValue;
   HighExprUseVisits Visits;
   walkStmts(Func.Body, [&](const HighStmt &S) {
@@ -435,15 +536,11 @@ void foldCopyChains(HighFunc &Func) {
 
   VarKeyMap<ExprPtr> FoldMap;
   for (auto &S : Func.Body) {
-    if (S.Kind != StmtKind::Assign || !S.Dst || !S.Val)
-      continue;
-    if (S.Dst->Kind != ExprKind::Var || S.Val->Kind != ExprKind::Var)
+    if (!isVariableCopy(S))
       continue;
     auto SrcKey = VK(S.Val->Var);
     auto DstKey = VK(S.Dst->Var);
-    if (SrcKey == DstKey)
-      continue;
-    if (VarDefCount[SrcKey] != 1 || VarUseCount[SrcKey] != 1)
+    if (VarDefCount.lookup(SrcKey) != 1 || VarUseCount.lookup(SrcKey) != 1)
       continue;
     auto It = VarDefValue.find(SrcKey);
     if (It == VarDefValue.end() || !It->second)
@@ -475,7 +572,7 @@ void foldCopyChains(HighFunc &Func) {
 //===----------------------------------------------------------------------===//
 
 void propagatePhiCopies(std::vector<HighStmt> &Stmts) {
-  VarKeyMap<int> DefCount;
+  HighVarCounts DefCount;
   VarKeyMap<ExprPtr> CopyMap;
   walkStmts(Stmts, [&](const HighStmt &S) {
     if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var) {
@@ -486,7 +583,7 @@ void propagatePhiCopies(std::vector<HighStmt> &Stmts) {
     }
   });
   for (auto It = CopyMap.begin(); It != CopyMap.end();) {
-    if (DefCount[It->first] > 1)
+    if (DefCount.lookup(It->first) > 1)
       It = CopyMap.erase(It);
     else
       ++It;
@@ -502,51 +599,82 @@ void propagatePhiCopies(std::vector<HighStmt> &Stmts) {
 //===----------------------------------------------------------------------===//
 
 void foldMultiUseCopies(std::vector<HighStmt> &Stmts) {
-  VarKeyMap<int> MultiDefCount;
-  VarKeyMap<int> TotalUseCount;
-  VarKeyMap<int> CopyUseCount;
-  VarKeyMap<ExprPtr> MultiDefValue;
-  VarKeyMap<bool> DefIsCall;
-  HighExprSet Seen;
-  walkStmts(Stmts, [&](const HighStmt &S) {
-    if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var &&
-        S.Val) {
-      auto Key = VK(S.Dst->Var);
-      MultiDefCount[Key]++;
-      MultiDefValue[Key] = S.Val;
-      DefIsCall[Key] = (S.Val->Kind == ExprKind::Call);
-      if (S.Val->Kind == ExprKind::Var)
-        CopyUseCount[VK(S.Val->Var)]++;
+  struct Local {
+    const ExprPtr *Definition = nullptr;
+    bool Excluded = false;
+  };
+  llvm::SmallDenseMap<DenseVarKey, Local, 8> Sources;
+  llvm::SmallVector<ExprPtr *, 16> Copies;
+  const auto AssignsLocal = [](const HighStmt &S) {
+    return S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var;
+  };
+  const auto IsCopy = [&](const HighStmt &S) {
+    return AssignsLocal(S) && S.Val && S.Val->Kind == ExprKind::Var &&
+           S.Val->Operands.empty() && !S.Val->IndirectTarget &&
+           S.Val->IntrinsicOutputs.empty();
+  };
+  // Identify the actual copy slots before walking any expression graph.
+  // Only locals read by such a slot can provide a replacement.
+  walkStmts(Stmts, [&](HighStmt &S) {
+    if (IsCopy(S)) {
+      Sources.try_emplace(VK(S.Val->Var));
+      Copies.push_back(&S.Val);
     }
-    forEachRhsExpr(
-        S, [&](const ExprPtr &E) { countExprVarUses(E, TotalUseCount, Seen); });
+  });
+  if (Copies.empty())
+    return;
+
+  const auto Exclude = [&](const MedVar &V) {
+    if (auto It = Sources.find(VK(V)); It != Sources.end())
+      It->second.Excluded = true;
+  };
+  HighExprSet Seen;
+  llvm::SmallVector<const HighExpr *, 16> Pending;
+  const auto Read = [&](const ExprPtr &E) {
+    if (firstVisitThroughOwner(E, Seen))
+      Pending.push_back(E.get());
+  };
+  walkStmts(Stmts, [&](const HighStmt &S) {
+    if (AssignsLocal(S)) {
+      if (auto It = Sources.find(VK(S.Dst->Var)); It != Sources.end()) {
+        auto &Info = It->second;
+        if (Info.Definition || !S.Val)
+          Info.Excluded = true;
+        else
+          Info.Definition = &S.Val;
+      }
+    } else if (S.Dst) {
+      if (S.Dst->Kind == ExprKind::Phi)
+        Exclude(S.Dst->Var);
+      else if (S.Dst->Kind != ExprKind::Var)
+        Read(S.Dst);
+    }
+
+    // A shared variable can also occur outside the copy. Exempt just the
+    // assignment slot, not all references to that expression.
+    forEachRhsExpr(S, [&](const ExprPtr &E) {
+      if (&E != &S.Val || !IsCopy(S))
+        Read(E);
+    });
+    while (!Pending.empty()) {
+      const HighExpr *E = Pending.pop_back_val();
+      if (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi)
+        Exclude(E->Var);
+      for (const MedVar &Output : E->IntrinsicOutputs)
+        Exclude(Output);
+      E->forEachChildExpr(Read);
+    }
   });
   VarKeyMap<ExprPtr> PropMap;
-  for (auto &[Key, NumDefs] : MultiDefCount) {
-    if (NumDefs != 1 || DefIsCall[Key])
-      continue;
-    auto Val = MultiDefValue[Key];
-    if (!Val)
-      continue;
-    auto TotalIt = TotalUseCount.find(Key);
-    auto CopyIt = CopyUseCount.find(Key);
-    if (TotalIt == TotalUseCount.end() || TotalIt->second == 0)
-      continue;
-    if (CopyIt == CopyUseCount.end())
-      continue;
-    if (TotalIt->second == CopyIt->second && !containsNonMovableEffect(Val))
-      PropMap[Key] = Val;
-  }
+  for (const auto &[Key, Info] : Sources)
+    if (!Info.Excluded && Info.Definition &&
+        !containsNonMovableEffect(*Info.Definition))
+      PropMap.emplace(Key, *Info.Definition);
   filterStableCopyCandidates(Stmts, PropMap);
-  if (!PropMap.empty()) {
-    walkStmts(Stmts, [&](HighStmt &S) {
-      if (S.Kind == StmtKind::Assign && S.Val && S.Val->Kind == ExprKind::Var) {
-        auto It = PropMap.find(VK(S.Val->Var));
-        if (It != PropMap.end())
-          S.Val = It->second;
-      }
-    });
-  }
+  // No statement moves during the proof. Rewrite only the slots it checked.
+  for (ExprPtr *Copy : Copies)
+    if (auto It = PropMap.find(VK((*Copy)->Var)); It != PropMap.end())
+      *Copy = It->second;
 }
 
 //===----------------------------------------------------------------------===//
@@ -555,8 +683,8 @@ void foldMultiUseCopies(std::vector<HighStmt> &Stmts) {
 
 void inlineSingleDefSingleUse(std::vector<HighStmt> &Stmts) {
   VarKeyMap<ExprPtr> SingleUseDefs;
-  VarKeyMap<int> SingleDefCount;
-  VarKeyMap<int> SingleUseCount;
+  HighVarCounts SingleDefCount;
+  HighVarCounts SingleUseCount;
   HighExprUseVisits Visits;
   walkStmts(Stmts, [&](const HighStmt &S) {
     if (S.Kind == StmtKind::Assign && S.Dst && S.Val &&
@@ -576,7 +704,8 @@ void inlineSingleDefSingleUse(std::vector<HighStmt> &Stmts) {
   for (auto It = SingleUseDefs.begin(); It != SingleUseDefs.end();) {
     // Count first: rejected definitions need no expression-graph proof.
     // The effect predicate includes ordered and segmented memory accesses.
-    if (SingleDefCount[It->first] != 1 || SingleUseCount[It->first] > 1 ||
+    if (SingleDefCount.lookup(It->first) != 1 ||
+        SingleUseCount.lookup(It->first) > 1 ||
         containsNonMovableEffect(It->second))
       It = SingleUseDefs.erase(It);
     else
@@ -589,29 +718,34 @@ void inlineSingleDefSingleUse(std::vector<HighStmt> &Stmts) {
 namespace {
 
 /// How many times \p Func assigns and reads each variable, each count capped
-/// at two, and the addresses a jump or a handler enters.
+/// at two, and the addresses a jump or the exception runtime enters.
 struct AssignsAndReads {
-  VarKeyMap<int> Defs, Reads;
+  struct Local {
+    int Defs = 0;
+    int Reads = 0;
+    bool Copied = false;
+    bool AddressTaken = false;
+    bool singleUse() const { return Defs == 1 && Reads == 1 && !AddressTaken; }
+  };
+  llvm::DenseMap<DenseVarKey, Local> Locals;
   std::set<va_t> Targets;
 };
 
 AssignsAndReads countAssignsAndReads(const HighFunc &Func) {
   AssignsAndReads Counts;
+  Counts.Targets = runtimeEntries(Func);
+  HighExprUseVisits Visits;
   auto CountReads = [&](const ExprPtr &Root) {
-    std::vector<const HighExpr *> Work{Root.get()};
-    while (!Work.empty()) {
-      const HighExpr *E = Work.back();
-      Work.pop_back();
-      if (!E)
-        continue;
-      if (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi) {
-        int &Count = Counts.Reads[VK(E->Var)];
+    visitExprUses(Root, Visits, [&](const HighExpr &E) {
+      if (E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) {
+        int &Count = Counts.Locals[VK(E.Var)].Reads;
         Count = std::min(2, Count + 1);
       }
-      for (const MedVar &Output : E->IntrinsicOutputs)
-        Counts.Defs[VK(Output)] = 2;
-      E->forEachChildExpr([&](const ExprPtr &C) { Work.push_back(C.get()); });
-    }
+      for (const MedVar &Output : E.IntrinsicOutputs)
+        Counts.Locals[VK(Output)].Defs = 2;
+      forEachAddressedLocal(
+          E, [&](VarKey Key) { Counts.Locals[Key].AddressTaken = true; });
+    });
   };
   walkStmts(Func.Body, [&](const HighStmt &S) {
     if (S.Kind == StmtKind::Goto && S.GotoTarget != 0 &&
@@ -621,8 +755,10 @@ AssignsAndReads countAssignsAndReads(const HighFunc &Func) {
       Counts.Targets.insert(Clause.HandlerVA);
     if (S.Kind == StmtKind::Assign && S.Dst &&
         (S.Dst->Kind == ExprKind::Var || S.Dst->Kind == ExprKind::Phi)) {
-      int &Count = Counts.Defs[VK(S.Dst->Var)];
+      int &Count = Counts.Locals[VK(S.Dst->Var)].Defs;
       Count = std::min(2, Count + 1);
+      if (S.Val && S.Val->Kind == ExprKind::Var && S.Val->Operands.empty())
+        Counts.Locals[VK(S.Val->Var)].Copied = true;
     }
     forEachRhsExpr(S, CountReads);
     // A destination in memory reads its address.
@@ -638,34 +774,33 @@ bool inlineAdjacentLoads(HighFunc &Func) {
   // A handler may observe which statement a faulting read belonged to.
   if (Func.StructuredExceptionRegions || Func.UnstructuredExceptionRegions)
     return false;
-  AssignsAndReads Counts = countAssignsAndReads(Func);
-  VarKeyMap<int> &Defs = Counts.Defs, &Reads = Counts.Reads;
+  const AssignsAndReads Counts = countAssignsAndReads(Func);
   const std::set<va_t> &Targets = Counts.Targets;
-  // Evaluating \p E reads memory at most: no call, store, intrinsic or
+  // Evaluating \p Root reads memory at most: no call, store, intrinsic or
   // ordered access.
-  std::function<bool(const ExprPtr &)> Pure = [&](const ExprPtr &E) {
-    if (!E)
-      return true;
-    if (E->Kind == ExprKind::Call || E->Kind == ExprKind::Store ||
-        E->IntrinsicId != Intrinsic::None || !E->IntrinsicOutputs.empty() ||
-        E->MemoryOrdering != NdMemoryOrdering::None ||
-        E->MemoryAddressSpace != NdMemoryAddressSpace::Default)
-      return false;
-    bool Ok = true;
-    E->forEachChildExpr([&](const ExprPtr &C) { Ok = Ok && Pure(C); });
-    return Ok;
+  const auto Pure = [](const ExprPtr &Root) {
+    return !anyExpr(Root.get(), [](const HighExpr &E) {
+      return E.Kind == ExprKind::Call || E.Kind == ExprKind::Store ||
+             E.IntrinsicId != Intrinsic::None || !E.IntrinsicOutputs.empty() ||
+             E.MemoryOrdering != NdMemoryOrdering::None ||
+             E.MemoryAddressSpace != NdMemoryAddressSpace::Default;
+    });
   };
-  // The slot holding variable \p Key in \p E, when \p E reads it once.
-  std::function<ExprPtr *(ExprPtr &, const VarKey &)> SlotOf =
-      [&](ExprPtr &E, const VarKey &Key) -> ExprPtr * {
-    if (!E)
-      return nullptr;
-    if (E->Kind == ExprKind::Var && VK(E->Var) == Key)
-      return &E;
-    for (size_t I = 0; I < E->Operands.size(); ++I)
-      if (!highOperandMayBeSkipped(*E, I))
-        if (ExprPtr *Found = SlotOf(E->Operands[I], Key))
-          return Found;
+  // The slot holding variable \p Key in \p Root, when it reads it once.
+  const auto SlotOf = [](ExprPtr &Root, const VarKey &Key) -> ExprPtr * {
+    llvm::SmallVector<ExprPtr *, 8> Work{&Root};
+    HighExprSet Seen;
+    while (!Work.empty()) {
+      ExprPtr *Slot = Work.pop_back_val();
+      HighExpr *E = Slot->get();
+      if (!E || !Seen.insert(E).second)
+        continue;
+      if (E->Kind == ExprKind::Var && VK(E->Var) == Key)
+        return Slot;
+      for (size_t I = E->Operands.size(); I != 0; --I)
+        if (!highOperandMayBeSkipped(*E, I - 1))
+          Work.push_back(&E->Operands[I - 1]);
+    }
     return nullptr;
   };
   // The statement \p N reads its operands before any effect of its own, so a
@@ -743,7 +878,7 @@ bool inlineAdjacentLoads(HighFunc &Func) {
               Def.Val && Def.Val->Kind == ExprKind::Load && Pure(Def.Val) &&
               Def.Dst->Type && Def.Val->Type &&
               Def.Dst->Type->Size == Def.Val->Type->Size &&
-              Defs[VK(Def.Dst->Var)] == 1 && Reads[VK(Def.Dst->Var)] == 1 &&
+              Counts.Locals.lookup(VK(Def.Dst->Var)).singleUse() &&
               !Entered(Def) && !Entered(Use) && !Def.IsPhiCopy &&
               !Use.IsPhiCopy;
           if (Candidate)
@@ -773,8 +908,7 @@ bool foldCopiesIntoDefinitions(HighFunc &Func) {
   // A handler may read a local whatever statement raised.
   if (Func.StructuredExceptionRegions || Func.UnstructuredExceptionRegions)
     return false;
-  AssignsAndReads Counts = countAssignsAndReads(Func);
-  VarKeyMap<int> &Defs = Counts.Defs, &Reads = Counts.Reads;
+  const AssignsAndReads Counts = countAssignsAndReads(Func);
   const std::set<va_t> &Targets = Counts.Targets;
   auto Local = [](const ExprPtr &E) {
     return E && E->Kind == ExprKind::Var && E->Operands.empty() && E->Type &&
@@ -785,19 +919,15 @@ bool foldCopiesIntoDefinitions(HighFunc &Func) {
       [&](const HighStmt &S, const VarKey &Key) {
         bool Found = false;
         auto Scan = [&](const ExprPtr &Root) {
-          std::vector<const HighExpr *> Work{Root.get()};
-          while (!Found && !Work.empty()) {
-            const HighExpr *E = Work.back();
-            Work.pop_back();
-            if (!E)
-              continue;
-            Found |= (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi) &&
-                     VK(E->Var) == Key;
-            for (const MedVar &Output : E->IntrinsicOutputs)
-              Found |= VK(Output) == Key;
-            E->forEachChildExpr(
-                [&](const ExprPtr &C) { Work.push_back(C.get()); });
-          }
+          Found = Found || anyExpr(Root.get(), [&](const HighExpr &E) {
+                    if ((E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) &&
+                        VK(E.Var) == Key)
+                      return true;
+                    for (const MedVar &Output : E.IntrinsicOutputs)
+                      if (VK(Output) == Key)
+                        return true;
+                    return false;
+                  });
         };
         forEachExpr(S, Scan);
         for (const auto *List : {&S.Body, &S.ElseBody, &S.DefaultBody})
@@ -811,8 +941,12 @@ bool foldCopiesIntoDefinitions(HighFunc &Func) {
             Found = Found || Mentions(T, Key);
         return Found;
       };
+  // A pad can observe a local before a fault or a call returns.
+  const bool HasPads = !landingPads(Func).empty();
   // Control may leave \p S other than at its end, or enter it at a label.
   std::function<bool(const HighStmt &)> Leaves = [&](const HighStmt &S) {
+    if (HasPads && highStmtMayFault(S))
+      return true;
     if (S.Kind == StmtKind::Goto || S.Kind == StmtKind::Return ||
         S.Kind == StmtKind::Break || S.Kind == StmtKind::Continue ||
         S.Kind == StmtKind::SEHTry || S.Kind == StmtKind::CxxTry ||
@@ -837,7 +971,12 @@ bool foldCopiesIntoDefinitions(HighFunc &Func) {
           if (Def.Kind != StmtKind::Assign || !Local(Def.Dst) || !Def.Val)
             continue;
           const VarKey T = VK(Def.Dst->Var);
-          if (Defs[T] != 1 || Reads[T] != 1)
+          // Only a direct copy can take this definition. Searching to the
+          // end for each value consumed by a later expression is quadratic.
+          // The rewrite changes destinations and erases copies, so it
+          // cannot create a new source that was absent from the scan.
+          const auto Uses = Counts.Locals.lookup(T);
+          if (!Uses.singleUse() || !Uses.Copied)
             continue;
           // `t = e; S...; x = t;` where S neither touches x nor t, nor
           // leaves nor is entered: x takes e at once, `x = e; S...;`.  e is
@@ -855,7 +994,10 @@ bool foldCopiesIntoDefinitions(HighFunc &Func) {
                   Copy.Val->Type && Copy.Val->Type->Size == Def.Dst->Type->Size;
               const bool Entered = Copy.Addr != 0 && Copy.Addr != InvalidVA &&
                                    Targets.count(Copy.Addr);
+              // An intervening call can read X through an earlier escape
+              // without naming X in the statements between the two writes.
               if (SameType && !Entered && !(X == T) &&
+                  !Counts.Locals.lookup(X).AddressTaken &&
                   std::none_of(
                       L.begin() + I + 1, L.begin() + J,
                       [&](const HighStmt &S) { return Mentions(S, X); })) {
@@ -941,15 +1083,21 @@ void scopedCopyPropagation(std::vector<HighStmt> &Stmts) {
     for (auto &S : Body) {
       bool ChildIsLoop =
           (S.Kind == StmtKind::While || S.Kind == StmtKind::DoWhile);
-      ScopeCopyProp(S.Body, ChildIsLoop);
-      ScopeCopyProp(S.ElseBody, false);
+      if (!S.Body.empty())
+        ScopeCopyProp(S.Body, ChildIsLoop);
+      if (!S.ElseBody.empty())
+        ScopeCopyProp(S.ElseBody, false);
       for (auto &C : S.Cases)
         ScopeCopyProp(C.Body, false);
-      ScopeCopyProp(S.DefaultBody, false);
+      if (!S.DefaultBody.empty())
+        ScopeCopyProp(S.DefaultBody, false);
     }
-    if (IsLoopBody)
+    // Child scopes have their own candidates. Only the current list's
+    // copies after the first statement can require the counts below.
+    if (IsLoopBody || Body.size() < 2 ||
+        std::none_of(Body.begin() + 1, Body.end(), isVariableCopy))
       return;
-    VarKeyMap<int> LocalDefs;
+    HighVarCounts LocalDefs;
     walkStmts(Body, [&](const HighStmt &S) {
       if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var)
         LocalDefs[VK(S.Dst->Var)]++;
@@ -957,17 +1105,13 @@ void scopedCopyPropagation(std::vector<HighStmt> &Stmts) {
     VarKeyMap<ExprPtr> LocalCopyMap;
     for (size_t I = 1; I < Body.size(); ++I) {
       auto &S = Body[I];
-      if (S.Kind != StmtKind::Assign || !S.Dst || !S.Val)
-        continue;
-      if (S.Dst->Kind != ExprKind::Var || S.Val->Kind != ExprKind::Var)
+      if (!isVariableCopy(S))
         continue;
       auto DstKey = VK(S.Dst->Var);
       auto SrcKey = VK(S.Val->Var);
-      if (DstKey == SrcKey)
+      if (LocalDefs.lookup(DstKey) != 1)
         continue;
-      if (LocalDefs[DstKey] != 1)
-        continue;
-      if (LocalDefs.count(SrcKey) && LocalDefs[SrcKey] > 1)
+      if (LocalDefs.lookup(SrcKey) > 1)
         continue;
       LocalCopyMap[DstKey] = S.Val;
     }
@@ -1004,7 +1148,9 @@ void eliminateRegAliasCopies(HighFunc &Func) {
       return false;
     return false;
   };
-  VarKeyMap<int> AllDefs;
+  if (std::none_of(Func.Body.begin(), Func.Body.end(), IsRegAliasCopy))
+    return;
+  HighVarCounts AllDefs;
   walkStmts(Func.Body, [&](const HighStmt &S) {
     if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Var)
       AllDefs[VK(S.Dst->Var)]++;
@@ -1014,14 +1160,14 @@ void eliminateRegAliasCopies(HighFunc &Func) {
     if (!IsRegAliasCopy(S))
       continue;
     auto DstKey = VK(S.Dst->Var);
-    if (AllDefs[DstKey] > 1)
+    if (AllDefs.lookup(DstKey) > 1)
       continue;
     ExprPtr Src;
     if (S.Val->Kind == ExprKind::Var)
       Src = S.Val;
     else if (S.Val->Kind == ExprKind::UnaryOp && !S.Val->Operands.empty())
       Src = S.Val;
-    if (Src && Src->Kind == ExprKind::Var && AllDefs[VK(Src->Var)] > 1)
+    if (Src && Src->Kind == ExprKind::Var && AllDefs.lookup(VK(Src->Var)) > 1)
       continue;
     if (Src)
       RegAliasMap[DstKey] = Src;

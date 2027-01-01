@@ -7,12 +7,14 @@
 /// Exercise real Qt Markdown structure, streaming completion, copy and images.
 //===----------------------------------------------------------------------===//
 #include "app/MarkdownDocument.h"
+#include "client/Passage.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QRegularExpression>
 #include <QTextBlock>
+#include <QTextCursor>
 #include <QTextTable>
 #include <QtTest>
 
@@ -38,6 +40,100 @@ private slots:
     QCOMPARE(code.background().style(), Qt::NoBrush);
     QCOMPARE(document.inlineCodeRects().size(), 1);
     QCOMPARE(text.toPlainText(), "Plain strong and sample.id link");
+  }
+
+  void conversationMapUsesOnlyRenderedCitations() {
+    MarkdownDocument document;
+    document.render(
+        "First [1](nd-evidence://example). [File](file:///tmp/a)\n\n"
+        "Second [2](nd-evidence://example).\n\n"
+        "\x60[3](nd-evidence://example)\x60",
+        true, Qt::lightGray, Qt::black, Qt::cyan, Qt::white);
+    const auto links = document.evidenceLinks();
+    QCOMPARE(links.size(), 2);
+    QCOMPARE(links[0].toMap()["title"].toString(), "1");
+    QCOMPARE(links[1].toMap()["link"].toString(), "nd-evidence://example");
+    QVERIFY(links[1].toMap()["context"].toString().startsWith("Second"));
+    QCOMPARE(links[1].toMap()["start"].toInt(),
+             document.textDocument().find("2").selectionStart());
+  }
+
+  void passagesUseRenderedPositionsAcrossParagraphsAndFrames() {
+    MarkdownDocument document;
+    const auto render = [&](const QString &source) {
+      document.render(source, true, Qt::lightGray, Qt::black, Qt::cyan,
+                      Qt::white);
+    };
+    auto &body = document.textDocument();
+    body.setTextWidth(65);
+    render("开头🌿 **选择**\n\n`片段`。");
+    auto cursor = body.find("选择");
+    cursor.setPosition(body.find("片段").selectionEnd(),
+                       QTextCursor::KeepAnchor);
+    const auto selected =
+        cursor.selectedText().replace(QChar::ParagraphSeparator, '\n');
+    QCOMPARE(selected, QString("选择\n片段"));
+    const auto start = cursor.selectionStart();
+    const auto anchor = document.selectPassage("reply", 2, start, selected);
+    QCOMPARE(anchor.value("messageId").toString(), "reply");
+    QCOMPARE(anchor.value("version").toInt(), 2);
+    QCOMPARE(anchor.value("text").toString(), selected);
+    QCOMPARE(anchor.value("start").toInt(), start);
+    QCOMPARE(document.locatePassage(anchor).value("end").toInt(),
+             cursor.selectionEnd());
+    QVERIFY(document.selectPassage("reply", 2, start + 1, selected).isEmpty());
+    QVERIFY(document.selectPassage("reply", 2, start, "**选择**").isEmpty());
+
+    // The framed code block has extra layout separators. Its range is not
+    // the source position, nor the old position plus the quote length.
+    render("新段🌱\n\n```txt\n选择   片段\n```");
+    const auto moved = document.locatePassage(anchor);
+    QCOMPARE(moved.value("start").toInt(), body.find("选择").selectionStart());
+    QCOMPARE(moved.value("end").toInt(), body.find("片段").selectionEnd());
+    render("新段🌱\n\n选择其他片段");
+    QVERIFY(document.locatePassage(anchor).isEmpty());
+  }
+
+  void passageContextDisambiguatesWithoutTrustingStaleOffsets() {
+    const QString original = "甲 目标 红。";
+    const auto anchor = passage::select("message", 0, original, 2, "目标");
+    QCOMPARE(anchor.value("version").toInt(), 1);
+    const QString shifted = "乙 目标 蓝。 甲\t 目标 红。";
+    const auto range = passage::locate(shifted, anchor);
+    QCOMPARE(range.value("start").toInt(), shifted.lastIndexOf("目标"));
+    QCOMPARE(range.value("end").toInt(), shifted.lastIndexOf("目标") + 2);
+    QVERIFY(passage::locate(original + " " + original, anchor).isEmpty());
+    QVERIFY(passage::locate("甲 目标 蓝。 乙 目标 红。", anchor).isEmpty());
+    const auto bare = passage::select("message", 1, "aba", 0, "aba");
+    QVERIFY(passage::locate("ababa", bare).isEmpty());
+
+    const QVariantMap legacy{
+        {"messageId", "message"}, {"start", 2}, {"text", "目标"}};
+    QCOMPARE(passage::locate(original, legacy).value("end").toInt(), 4);
+    QVERIFY(passage::locate("新增 " + original, legacy).isEmpty());
+    QVERIFY(passage::locate("甲 其他 红。", legacy).isEmpty());
+  }
+
+  void passageBoundariesKeepSurrogatePairsAndSelectedSpaces() {
+    const QString padding(31, u'边');
+    const QString quote = "词🌿";
+    const QString body = "🌱" + padding + quote + padding + "🌷";
+    const int start = body.indexOf(quote);
+    const auto anchor = passage::select("m", 1, body, start, quote);
+    QCOMPARE(anchor.value("prefix").toString(), padding);
+    QCOMPARE(anchor.value("suffix").toString(), padding);
+    QVERIFY(passage::select("m", 1, body, start, quote.left(2)).isEmpty());
+    QVERIFY(passage::select("m", 1, body, start + 2, quote.right(1)).isEmpty());
+    QVERIFY(passage::select("m", 1, body, -1, quote).isEmpty());
+
+    const QString spaced = "a   word\t  next   b";
+    const QString excerpt = " word\t  next ";
+    const auto spaces = passage::select("m", 1, spaced, 3, excerpt);
+    QCOMPARE(spaces.value("text").toString(), excerpt);
+    const auto range = passage::locate(spaced, spaces);
+    QCOMPARE(range.value("start").toInt(), 3);
+    QCOMPARE(range.value("end").toInt(), 3 + excerpt.size());
+    QVERIFY(passage::select("m", 1, spaced, 1, "   ").isEmpty());
   }
 
   void inlineCodeTracksWrappedLinesAndTableCells() {
@@ -155,6 +251,20 @@ private slots:
                     13, colors);
     QCOMPARE(ink("42"), QColor(Qt::white));
     QCOMPARE(text.toPlainText(), code);
+  }
+
+  void documentExcerptsUseTheirDisplayedLanguage() {
+    const auto mode = &MarkdownDocument::documentLanguage;
+    QCOMPARE(mode("web", "HTML", "source", 0), "html");
+    QCOMPARE(mode("web", "HTML", "source", 1), "javascript");
+    QCOMPARE(mode("web", "TSX", "source", 0), "typescript");
+    QCOMPARE(mode("web", "CSS", "source", 0), "css");
+    QCOMPARE(mode("wasm", {}, "source", 0), "c");
+    QCOMPARE(mode("cil", {}, "source", 0), "c");
+    QCOMPARE(mode("java", "Java 11", "instructions", 0), "asm");
+    QCOMPARE(mode("lua", "LuaJIT", "source", 1), "lua");
+    QCOMPARE(mode("python", "CPython", "source", 1), "python");
+    QVERIFY(mode("web", "HTML", "functions", 0).isEmpty());
   }
 
   void languageModesMatchFileNamesInterpretersAndFences() {

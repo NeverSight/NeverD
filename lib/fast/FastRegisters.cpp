@@ -122,9 +122,11 @@ void RegisterModel::bindConvention() {
   // Each operand the evaluator reads or writes is found by these: what the
   // ranges say of each byte and cell, read once here. A byte or a cell is of
   // the first range that has it, which is written last.
-  const uint64_t TableBytes =
-      std::min(Ranges.empty() ? uint64_t{0} : Ranges.back().End,
-               limits::kMaxRegisterTableBytes);
+  uint64_t TableBytes = 0;
+  for (const CellRange &Range : Ranges)
+    if (Range.Begin < limits::kMaxRegisterTableBytes)
+      TableBytes = std::max(
+          TableBytes, std::min(Range.End, limits::kMaxRegisterTableBytes));
   ByteCells.assign(TableBytes, NoByteCell);
   CellWidths.assign(CellCount, 0);
   CellOffsets.assign(CellCount, 0);
@@ -136,11 +138,15 @@ void RegisterModel::bindConvention() {
           std::min<uint64_t>(Range.CellBytes, Range.End - Offset);
       if (Bytes == Range.CellBytes && Cell < CellCount) {
         CellWidths[Cell] = Range.CellBytes;
-        CellOffsets[Cell] = Offset;
+        CellOffsets[Cell] = static_cast<uint32_t>(Offset);
       }
-      for (uint32_t Within = 0; Within < Bytes && Offset + Within < TableBytes;
-           ++Within)
-        ByteCells[Offset + Within] = Cell << 8 | Within;
+      if (Offset >= TableBytes)
+        continue;
+      uint32_t *const To = &ByteCells[Offset];
+      const auto Found =
+          static_cast<uint32_t>(std::min(Bytes, TableBytes - Offset));
+      for (uint32_t Within = 0; Within < Found; ++Within)
+        To[Within] = Cell << 8 | Within;
     }
   }
 

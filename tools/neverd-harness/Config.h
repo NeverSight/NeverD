@@ -25,6 +25,28 @@ inline constexpr int kPublicToolNameCharacters = 64;
 inline constexpr int kSubagentNameCharacters = 64;
 inline constexpr int kSubagentBriefCharacters = 512;
 inline constexpr int kSubagentListPage = 40;
+// Explicitly shared labels and live cards, never excerpts from a chat.
+inline constexpr int kWorkTopicCharacters = 96;
+inline constexpr qsizetype kWorkCardLimit = 3;
+// Optional NeverD Collab v1 channel. The wire limit allows JSON escaping.
+inline constexpr int kCollabMessageBytes = 8192;
+inline constexpr int kCollabProfileBytes = 16 * 1024;
+inline constexpr int kCollabTokenCharacters = 64;
+inline constexpr int kCollabPageSize = 32;
+inline constexpr int kCollabPageBytes = 2 * 1024 * 1024;
+inline constexpr int kCollabPollSeconds = 15;
+inline constexpr int kCollabPollBackoffMs = 250;
+inline constexpr int kCollabTimeoutMs = 35'000;
+// A per-chat grant always limits rounds. Monetary limits are opt-in; no
+// provider price is inferred when a grant omits the budget and rate.
+inline constexpr int kCollabDefaultRounds = 4;
+inline constexpr int kCollabMaxRounds = 32;
+inline constexpr int kCollabAgentOutputTokens = 1024;
+inline constexpr int kCollabMaxRateMillis =
+    100'000'000; // USD mills per million tokens
+inline constexpr qint64 kCollabMaxBudgetMicros = 100'000'000'000;
+inline constexpr int kCollabPollRetries = 3;
+inline constexpr int kCollabPeerWaitMs = 180'000;
 // Only the latest delivery per expert goes in the chat's compact inbox.
 // The run audit and named transcript retain the full result.
 inline constexpr int kExpertNoteCharacters = 4096;
@@ -38,6 +60,13 @@ inline constexpr int kClientStatusPollMs = 250;
 // Presentation only. Silence is not a timeout or a reason to retry.
 inline constexpr int kQuietRunMs = 15000;
 inline constexpr int kStorageVersion = 1;
+// Normalize screenshots in the GUI before they cross the CLI frame boundary.
+inline constexpr int kImagesPerInput = 8;
+inline constexpr int kImageMaxSide = 4096;
+inline constexpr qint64 kImageInputPixels = 40'000'000;
+inline constexpr qint64 kImageSourceBytes = 32 * 1024 * 1024;
+inline constexpr qint64 kImageStoredBytes = 4 * 1024 * 1024;
+inline constexpr qint64 kImagesPerRequestBytes = 32 * 1024 * 1024;
 inline constexpr qint64 kMaxStateBytes = 8 * 1024 * 1024;
 // Base64 client file plus restore metadata, optionally sealed and Base64
 // encoded once more for the text-only private storage boundary.
@@ -128,6 +157,9 @@ inline constexpr qsizetype kLiteralScriptIntegers = 256;
 inline constexpr quint64 kLiteralAddressSlack = 1024 * 1024;
 // Differences named in one refusal.
 inline constexpr qsizetype kLiteralReportedSlips = 4;
+// Keep enough neighbouring text to distinguish repeated rendered quotes.
+// Both budgets count UTF-16 code units, as in QTextDocument.
+inline constexpr qsizetype kPassageContextCharacters = 32;
 inline constexpr int kDraftSaveDelayMs = 500;
 // Windows caption drag starts after one logical pixel of click jitter.
 inline constexpr int kTitleDragThresholdPx = 2;
@@ -158,9 +190,12 @@ inline constexpr int kGoalStallRounds = 3;
 inline constexpr qint64 kMaxGoalCounter = (qint64{1} << 53) - 1;
 // Memory maintenance waits for an idle interaction, outside foreground work.
 inline constexpr int kMemoryIdleDelayMs = 15000;
-// Retrieval is a compact index. Complete records are fetched with read_memory.
-inline constexpr int kMemoryRecallCharacters = 6000;
+// UTF-8 byte cap on the initial memory block and on a compact search index.
+// Only read_memory expands individual records with their source attribution.
+inline constexpr int kMemoryRecallBytes = 6000;
 inline constexpr int kMemoryIndexExcerptCharacters = 240;
+// One hit in a topic key/title outweighs a few incidental body matches.
+inline constexpr int kMemoryTitleMatchWeight = 4;
 // Bound the extraction input to one completed exchange, never a full session.
 inline constexpr int kMemorySourceCharacters = 24000;
 // Memory text replaces the configured API key only when it is at least this

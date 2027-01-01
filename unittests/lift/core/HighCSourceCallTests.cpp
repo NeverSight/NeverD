@@ -1044,6 +1044,39 @@ TEST(HighCSourceCalls, HeaderOutputSlotUsesItsNestedPointeeQualifiers) {
                "-Werror=incompatible-pointer-types"});
 }
 
+TEST(HighCSourceCalls, AssignmentConvertsBothAddressesToTheClass) {
+  const auto Bytes = NdType::makePtr(NdType::makeInt(1));
+  auto Call = HighExpr::makeCall("Meter_assign", 0x2000,
+                                 {parameter(0, Bytes), parameter(1, Bytes)});
+  Call->Type = NdType::makePtr();
+  const auto Caller = returning("update_meter", Call, {Bytes, Bytes});
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({Caller}, OS, Options));
+  source_call_execution_test::checkSyntax(
+      Source, {"--target=x86_64-w64-windows-gnu",
+               "-Werror=incompatible-pointer-types"});
+  for (const auto Level : {"-O0", "-O2"})
+    compileAndRun(
+        Source + R"(
+static void *in, *out;
+void *Meter_assign(Meter *dst, Meter *src) {
+  if (src != in || dst != out) __builtin_trap();
+  return dst;
+}
+int main(void) {
+  int8_t bytes[16] = {0};
+  in = bytes + 8;
+  out = bytes;
+  return update_meter(out, in) != out;
+}
+)",
+        {Level, "-D__fastcall=", "-Werror=incompatible-pointer-types"});
+}
+
 TEST(HighCSourceCalls, PortableDeclarationsOwnObjectPointerConversions) {
   class CalleeDebug final : public NullDebugContext {
   public:
@@ -4998,6 +5031,39 @@ int main(void) {
       returning("fixed", call(Wrong, I32, {parameter(0, Pointer)}), {Pointer});
   EXPECT_NE(emit({With, Fixed}).find("conflicting native declarations"),
             std::string::npos);
+}
+
+TEST(HighCSourceCalls, DarwinAliasKeepsTheDirectCallsTermination) {
+  for (const char *Name : {"abort", "notify_observer"}) {
+    for (bool Proved : {false, true}) {
+      SCOPED_TRACE(Name);
+      SCOPED_TRACE(Proved);
+      // No effect annotation on the SDK prototype. The call itself may
+      // still end the path, either by contract or by an independent proof.
+      auto Hint = native(Name, NdType::makeVoid(), {});
+      Hint.CallKind = SourceCallTypeHint::Kind::DarwinRuntimeCall;
+      Hint.Signature.Origin = SourceFunctionTypeHint::OriginKind::DarwinSDK;
+      std::string Error;
+      ASSERT_TRUE(assignDarwinFixedSourceABI(Hint.Signature, Arch::X64, Error));
+      HighStmt Notify;
+      Notify.Kind = StmtKind::Call;
+      Notify.CallExpr = call(Hint, NdType::makeVoid());
+      Notify.CallExpr->DoesNotReturn = Proved;
+      auto Function = returning("notify", HighExpr::makeConst(1, 4));
+      Function.Body.insert(Function.Body.begin(), Notify);
+      const auto Source = emit({Function});
+      const auto Alias = std::string("neverd_darwin_") + Name;
+      const auto Decl = Source.find(Alias + "(void)");
+      ASSERT_NE(Decl, std::string::npos) << Source;
+      const auto Start = Source.rfind("extern ", Decl);
+      ASSERT_NE(Start, std::string::npos) << Source;
+      const auto Prototype = Source.substr(Start, Decl - Start);
+      EXPECT_EQ(Prototype.find("__attribute__((noreturn))") !=
+                    std::string::npos,
+                Proved || llvm::StringRef(Name) == "abort")
+          << Source;
+    }
+  }
 }
 
 TEST(HighCSourceCalls, DarwinWeakImportsRemainOptionalInDeclarations) {

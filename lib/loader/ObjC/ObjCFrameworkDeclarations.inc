@@ -5,1961 +5,1983 @@
 // Target profiles: arm64-apple-macos15.0, arm64-apple-ios18.0, x86_64-apple-macos15.0, x86_64-apple-ios18.0-simulator
 // Public imports: CoreData/CoreData.h, CoreLocation/CoreLocation.h, CoreSpotlight/CoreSpotlight.h, QuartzCore/CoreAnimation.h, UniformTypeIdentifiers/UniformTypeIdentifiers.h, UserNotifications/UserNotifications.h, WebKit/WKWebsiteDataStore.h
 // No framework source implementation is included.
-// Empty encodings are negative evidence; nullptr means no declaration.
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "URIRepresentation", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "URL", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "URLForPersistentStore:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "addCacheNodes:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "addPersistentStoreWithDescription:completionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "addPersistentStoreWithType:configuration:URL:options:error:", "@56@0:8@16@24@32@40^@48", "@56@0:8@16@24@32@40^@48"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "affectedStores", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "allowsCloudEncryption", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "allowsExternalBinaryDataStorage", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "assignObject:toPersistentStore:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "associateSourceInstance:withDestinationInstance:forEntityMapping:", "v40@0:8@16@24@32", "v40@0:8@16@24@32"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "attributeMappings", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "attributeSetForObject:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "attributeType", "Q16@0:8", "Q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "attributeValueClassName", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "attributesByName", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "author", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "automaticallyMergesChangesFromParent", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "awakeFromFetch", "v16@0:8", "v16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "awakeFromInsert", "v16@0:8", "v16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "awakeFromSnapshotEvents:", "v24@0:8Q16", "v24@0:8Q16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "batchInsertRequestWithEntityName:dictionaryHandler:", "@32@0:8@16@?24", "@32@0:8@16@?24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "batchInsertRequestWithEntityName:managedObjectHandler:", "@32@0:8@16@?24", "@32@0:8@16@?24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "batchInsertRequestWithEntityName:objects:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "batchUpdateRequestWithEntityName:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "beginEntityMapping:manager:error:", "B40@0:8@16@24^@32", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "bundleID", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "cacheName", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "cacheNodeForObjectID:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "cacheNodes", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "cachedSnapshot", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "canDeleteRecordForManagedObjectWithID:", "B24@0:8@16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "canModifyManagedObjectsInStore:", "B24@0:8@16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "canUpdateRecordForManagedObjectWithID:", "B24@0:8@16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "cancel", "v16@0:8", "v16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "cancelMigrationWithError:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "changeID", "q16@0:8", "q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "changeType", "q16@0:8", "q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "changedObjectID", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "changedValues", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "changedValuesForCurrentEvent", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "changes", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "checksumsForVersionedModelAtURL:error:", "@32@0:8@16^@24", "@32@0:8@16^@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "cloudKitContainerOptions", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "collationType", "Q16@0:8", "Q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "committedValuesForKeys:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "completionBlock", "@?16@0:8", "@?16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "compoundIndexes", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "concurrencyType", "Q16@0:8", "Q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "configuration", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "configurationName", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "configurations", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "conflictingObjects", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "conflictingSnapshots", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "constraint", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "constraintValues", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "container", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "containerIdentifier", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "contextExpression", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "contextName", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "contextShouldIgnoreUnmodeledPropertyChanges", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "controller:didChangeContentWithDifference:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "controller:didChangeContentWithSnapshot:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "controller:didChangeObject:atIndexPath:forChangeType:newIndexPath:", "v56@0:8@16@24@32Q40@48", "v56@0:8@16@24@32Q40@48"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "controller:didChangeSection:atIndex:forChangeType:", "v48@0:8@16@24Q32Q40", "v48@0:8@16@24Q32Q40"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "controller:sectionIndexTitleForSectionName:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "controllerDidChangeContent:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "controllerWillChangeContent:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "coreSpotlightDisplayNameExpression", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "coreSpotlightExporter", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "countForFetchRequest:error:", "Q32@0:8@16^@24", "Q32@0:8@16^@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "createDestinationInstancesForSourceInstance:entityMapping:manager:error:", "B48@0:8@16@24@32^@40", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "createRelationshipsForDestinationInstance:entityMapping:manager:error:", "B48@0:8@16@24@32^@40", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "currentEntityMapping", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "currentModel", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "currentPersistentHistoryTokenFromStores:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "currentQueryGenerationToken", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "databaseObject", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "databaseScope", "q16@0:8", "q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "databaseSnapshot", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "defaultDirectoryURL", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "defaultValue", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "delegate", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "deleteCacheWithName:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "deleteHistoryBeforeDate:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "deleteHistoryBeforeToken:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "deleteHistoryBeforeTransaction:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "deleteObject:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "deleteRule", "Q16@0:8", "Q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "deleteSpotlightIndexWithCompletionHandler:", "v24@0:8@?16", "v24@0:8@?16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "deletedObjects", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "derivationExpression", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "destinationContext", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "destinationEntity", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "destinationEntityForEntityMapping:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "destinationEntityName", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "destinationEntityVersionHash", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "destinationInstancesForEntityMappingNamed:sourceInstances:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "destinationModel", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "destroyPersistentStoreAtURL:withType:options:error:", "B48@0:8@16@24@32^@40", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "detectConflictsForObject:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "dictionaryHandler", "@?16@0:8", "@?16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "didAccessValueForKey:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "didAddToPersistentStoreCoordinator:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "didChangeValueForKey:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "didChangeValueForKey:withSetMutation:usingObjects:", "v40@0:8@16Q24@32", "v40@0:8@16Q24@32"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "didMigrateHandler", "@?16@0:8", "@?16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "didSave", "v16@0:8", "v16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "didTurnIntoFault", "v16@0:8", "v16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "domainIdentifier", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "elements", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "elementsDerivedFromExternalRecordURL:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "endDate", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "endEntityMapping:manager:error:", "B40@0:8@16@24^@32", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "endInstanceCreationForEntityMapping:manager:error:", "B40@0:8@16@24^@32", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "endRelationshipCreationForEntityMapping:manager:error:", "B40@0:8@16@24^@32", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "entities", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "entitiesByName", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "entitiesForConfiguration:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "entity", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "entityDescription", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "entityDescriptionWithContext:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "entityForName:inManagedObjectContext:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "entityMappings", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "entityMappingsByName", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "entityMigrationPolicyClassName", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "entityName", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "entityVersionHashesByName", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "error", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "errorMergePolicy", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "estimatedResultCount", "q16@0:8", "q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "execute:", "@24@0:8^@16", "@24@0:8^@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "executeFetchRequest:error:", "@32@0:8@16^@24", "@32@0:8@16^@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "executeRequest:error:", "@32@0:8@16^@24", "@32@0:8@16^@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "executeRequest:withContext:error:", "@40@0:8@16@24^@32", "@40@0:8@16@24^@32"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "existingObjectWithID:error:", "@32@0:8@16^@24", "@32@0:8@16^@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "expression", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "expressionForFetch:context:countOnly:", "@36@0:8@16@24B32", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "expressionResultType", "Q16@0:8", "Q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "faultingState", "Q16@0:8", "Q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "fetchBatchSize", "Q16@0:8", "Q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "fetchEventsAfterDate:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "fetchEventsAfterEvent:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "fetchEventsMatchingFetchRequest:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "fetchHistoryAfterDate:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "fetchHistoryAfterToken:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "fetchHistoryAfterTransaction:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "fetchHistoryWithFetchRequest:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "fetchLimit", "Q16@0:8", "Q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "fetchOffset", "Q16@0:8", "Q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "fetchRequest", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "fetchRequestForEvents", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "fetchRequestFromTemplateWithName:substitutionVariables:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "fetchRequestTemplateForName:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "fetchRequestTemplatesByName", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "fetchRequestWithEntityName:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "fetchedObjects", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "finalResult", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "finishDeferredLightweightMigration:", "B24@0:8^@16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "finishDeferredLightweightMigrationTask:", "B24@0:8^@16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "hasChanges", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "hasFaultForRelationshipNamed:", "B24@0:8@16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "hasPersistentChangedValues", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "havingPredicate", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "identifier", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "identifierForNewStoreAtURL:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "importStoreWithIdentifier:fromExternalRecordsDirectory:toURL:options:withType:error:", "@64@0:8@16@24@32@40@48^@56", "@64@0:8@16@24@32@40@48^@56"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "includesPendingChanges", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "includesPropertyValues", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "includesSubentities", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "indexDescription", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "indexName", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "indexPathForObject:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "indexTitle", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "indexes", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "inferredMappingModelForSourceModel:destinationModel:error:", "@40@0:8@16@24^@32", "@40@0:8@16@24^@32"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "init", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initForStoreWithDescription:coordinator:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initForStoreWithDescription:model:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithConcurrencyType:", "@24@0:8Q16", "@24@0:8Q16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithConstraint:databaseObject:databaseSnapshot:conflictingObjects:conflictingSnapshots:", "@56@0:8@16@24@32@40@48", "@56@0:8@16@24@32@40@48"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithContainerIdentifier:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithContentsOfURL:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithContext:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithCurrentModelReference:nextModelReference:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithEntity:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithEntity:dictionaryHandler:", "@32@0:8@16@?24", "@32@0:8@16@?24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithEntity:insertIntoManagedObjectContext:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithEntity:managedObjectHandler:", "@32@0:8@16@?24", "@32@0:8@16@?24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithEntity:objects:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithEntityName:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithEntityName:dictionaryHandler:", "@32@0:8@16@?24", "@32@0:8@16@?24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithEntityName:managedObjectHandler:", "@32@0:8@16@?24", "@32@0:8@16@?24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithEntityName:objects:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithEntityVersionHashes:inBundle:versionChecksum:", "@40@0:8@16@24@32", "@40@0:8@16@24@32"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithFetchRequest:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithFetchRequest:completionBlock:", "@32@0:8@16@?24", "@32@0:8@16@?24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithFetchRequest:managedObjectContext:sectionNameKeyPath:cacheName:", "@48@0:8@16@24@32@40", "@48@0:8@16@24@32@40"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithFileURL:versionChecksum:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithInsertedObjects:updatedObjects:deletedObjects:lockedObjects:", "@48@0:8@16@24@32@40", "@48@0:8@16@24@32@40"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithManagedObjectModel:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithMergeType:", "@24@0:8Q16", "@24@0:8Q16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithMigrationStages:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithModel:versionChecksum:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithName:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithName:elements:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithName:inBundle:versionChecksum:", "@40@0:8@16@24@32", "@40@0:8@16@24@32"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithName:managedObjectModel:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithObjectID:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithObjectID:withValues:version:", "@40@0:8@16@24Q32", "@40@0:8@16@24Q32"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithObjectIDs:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithPersistentStoreCoordinator:configurationName:URL:options:", "@48@0:8@16@24@32@40", "@48@0:8@16@24@32@40"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithProperty:collationType:", "@32@0:8@16Q24", "@32@0:8@16Q24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithSource:newVersion:oldVersion:cachedSnapshot:persistedSnapshot:", "@56@0:8@16Q24Q32@40@48", "@56@0:8@16Q24Q32@40@48"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithSourceModel:destinationModel:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithURL:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initWithVersionChecksums:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "initializeCloudKitSchemaWithOptions:error:", "B32@0:8Q16^@24", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "insertNewObjectForEntityForName:inManagedObjectContext:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "insertObject:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "insertedObjects", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "inverseRelationship", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "isAbstract", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "isAscending", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "isConfiguration:compatibleWithStoreMetadata:", "B32@0:8@16@24", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "isCountOnlyRequest", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "isDeleted", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "isFault", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "isIndexed", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "isIndexedBySpotlight", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "isIndexingEnabled", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "isInserted", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "isKindOfEntity:", "B24@0:8@16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "isOptional", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "isOrdered", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "isReadOnly", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "isStoredInExternalRecord", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "isTemporaryID", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "isToMany", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "isTransient", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "isUpdated", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "label", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "load:", "B24@0:8^@16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "loadMetadata:", "B24@0:8^@16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "loadPersistentStoresWithCompletionHandler:", "v24@0:8@?16", "v24@0:8@?16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "localizationDictionary", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "lock", "v16@0:8", "v16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "lockedObjects", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "managedObjectClassName", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "managedObjectContext", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "managedObjectContextDidRegisterObjectsWithIDs:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "managedObjectContextDidUnregisterObjectsWithIDs:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "managedObjectHandler", "@?16@0:8", "@?16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "managedObjectIDForURIRepresentation:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "managedObjectIDFromUTF8String:length:", "@32@0:8r*16Q24", "@32@0:8r*16Q24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "managedObjectModel", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "mappingModel", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "mappingModelFromBundles:forSourceModel:destinationModel:", "@40@0:8@16@24@32", "@40@0:8@16@24@32"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "mappingType", "Q16@0:8", "Q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "maxCount", "Q16@0:8", "Q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "mergeByPropertyObjectTrumpMergePolicy", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "mergeByPropertyStoreTrumpMergePolicy", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "mergeChangesFromContextDidSaveNotification:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "mergeChangesFromRemoteContextSave:intoContexts:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "mergePolicy", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "mergeType", "Q16@0:8", "Q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "mergedModelFromBundles:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "mergedModelFromBundles:forStoreMetadata:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "metadata", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "metadataForPersistentStore:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "metadataForPersistentStoreOfType:URL:error:", "@40@0:8@16@24^@32", "@40@0:8@16@24^@32"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "metadataForPersistentStoreOfType:URL:options:error:", "@48@0:8@16@24@32^@40", "@48@0:8@16@24@32^@40"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "metadataForPersistentStoreWithURL:error:", "@32@0:8@16^@24", "@32@0:8@16^@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "migratePersistentStore:toURL:options:withType:error:", "@56@0:8@16@24@32@40^@48", "@56@0:8@16@24@32@40^@48"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "migrateStoreFromURL:type:options:withMappingModel:toDestinationURL:destinationType:destinationOptions:error:", "B80@0:8@16@24@32@40@48@56@64^@72", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "migrationManagerClass", "#16@0:8", "#16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "migrationProgress", "f16@0:8", "f16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "minCount", "Q16@0:8", "Q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "modelByMergingModels:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "modelByMergingModels:forStoreMetadata:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "name", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "new", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "newBackgroundContext", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "newCacheNodeForManagedObject:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "newObjectIDForEntity:referenceObject:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "newReferenceObjectForManagedObject:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "newValueForRelationship:forObjectWithID:withContext:error:", "@48@0:8@16@24@32^@40", "@48@0:8@16@24@32^@40"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "newValuesForObjectWithID:withContext:error:", "@40@0:8@16@24^@32", "@40@0:8@16@24^@32"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "newVersionNumber", "Q16@0:8", "Q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "nextModel", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "numberOfObjects", "Q16@0:8", "Q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "objectAtIndexPath:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "objectID", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "objectIDForEntity:referenceObject:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "objectIDNotification", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "objectIDsForRelationshipNamed:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "objectRegisteredForID:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "objectSnapshot", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "objectWithID:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "objects", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "objectsToInsert", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "observationInfo", "^v16@0:8", "^v16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "observeValueForKeyPath:ofObject:change:context:", "v48@0:8@16@24@32^v40", "v48@0:8@16@24@32^v40"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "obtainPermanentIDsForObjects:error:", "@32@0:8@16^@24", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "obtainPermanentIDsForObjects:error:", "B32@0:8@16^@24", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "oldVersionNumber", "Q16@0:8", "Q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "operationError", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "options", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "overwriteMergePolicy", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "parentContext", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "partialIndexPredicate", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "performBackgroundTask:", "v24@0:8@?16", "v24@0:8@?16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "performBlock:", "v24@0:8@?16", "v24@0:8@?16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "performBlockAndWait:", "v24@0:8@?16", "v24@0:8@?16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "performCustomValidationForEntityMapping:manager:error:", "B40@0:8@16@24^@32", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "performFetch:", "B24@0:8^@16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "persistedSnapshot", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "persistentContainerWithName:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "persistentContainerWithName:managedObjectModel:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "persistentStore", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "persistentStoreCoordinator", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "persistentStoreDescriptionWithURL:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "persistentStoreDescriptions", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "persistentStoreForURL:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "persistentStores", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "predicate", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "prepareForDeletion", "v16@0:8", "v16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "preservesValueInHistoryOnDeletion", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "primitiveValueForKey:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "processID", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "processPendingChanges", "v16@0:8", "v16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "progress", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "propagatesDeletesAtEndOfEvent", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "properties", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "propertiesByName", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "propertiesToFetch", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "propertiesToGroupBy", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "propertiesToUpdate", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "property", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "propertyCache", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "propertyName", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "queryGenerationToken", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "recordForManagedObjectID:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "recordIDForManagedObjectID:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "recordIDsForManagedObjectIDs:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "recordsForManagedObjectIDs:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "redo", "v16@0:8", "v16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "referenceObjectForObjectID:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "refreshAllObjects", "v16@0:8", "v16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "refreshObject:mergeChanges:", "v28@0:8@16B24", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "registerStoreClass:forStoreType:", "v32@0:8#16@24", "v32@0:8#16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "registeredObjects", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "registeredStoreTypes", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "relationshipKeyPathsForPrefetching", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "relationshipMappings", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "relationshipsByName", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "relationshipsWithDestinationEntity:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "removePersistentStore:error:", "B32@0:8@16^@24", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "removeUbiquitousContentAndPersistentStoreAtURL:options:error:", "B40@0:8@16@24^@32", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "renamingIdentifier", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "replacePersistentStoreAtURL:destinationOptions:withPersistentStoreFromURL:sourceOptions:storeType:error:", "B64@0:8@16@24@32@40@48^@56", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "requestExpression", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "requestType", "Q16@0:8", "Q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "reset", "v16@0:8", "v16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "resolveConflicts:error:", "B32@0:8@16^@24", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "resolveConstraintConflicts:error:", "B32@0:8@16^@24", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "resolveOptimisticLockingVersionConflicts:error:", "B32@0:8@16^@24", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "resolvedModel", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "result", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "resultType", "Q16@0:8", "Q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "resultType", "q16@0:8", "q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "retainsRegisteredObjects", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "returnsDistinctResults", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "returnsObjectsAsFaults", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "rollback", "v16@0:8", "v16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "rollbackMergePolicy", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "save:", "B24@0:8^@16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "searchableIndex:reindexAllSearchableItemsWithAcknowledgementHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "searchableIndex:reindexSearchableItemsWithIdentifiers:acknowledgementHandler:", "v40@0:8@16@24@?32", "v40@0:8@16@24@?32"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "sectionForSectionIndexTitle:atIndex:", "q32@0:8@16q24", "q32@0:8@16q24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "sectionIndexTitleForSectionName:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "sectionIndexTitles", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "sectionNameKeyPath", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "sections", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setAbstract:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setAffectedStores:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setAllowsCloudEncryption:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setAllowsExternalBinaryDataStorage:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setAscending:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setAttributeMappings:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setAttributeType:", "v24@0:8Q16", "v24@0:8Q16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setAttributeValueClassName:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setAutomaticallyMergesChangesFromParent:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setCloudKitContainerOptions:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setCollationType:", "v24@0:8Q16", "v24@0:8Q16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setCompoundIndexes:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setConfiguration:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setCoreSpotlightDisplayNameExpression:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setDatabaseScope:", "v24@0:8q16", "v24@0:8q16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setDefaultValue:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setDelegate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setDeleteRule:", "v24@0:8Q16", "v24@0:8Q16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setDerivationExpression:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setDestinationEntity:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setDestinationEntityName:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setDestinationEntityVersionHash:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setDictionaryHandler:", "v24@0:8@?16", "v24@0:8@?16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setDidMigrateHandler:", "v24@0:8@?16", "v24@0:8@?16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setElements:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setEntities:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setEntities:forConfiguration:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setEntity:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setEntityMappings:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setEntityMigrationPolicyClassName:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setEstimatedResultCount:", "v24@0:8q16", "v24@0:8q16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setExpression:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setExpressionResultType:", "v24@0:8Q16", "v24@0:8Q16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setFetchBatchSize:", "v24@0:8Q16", "v24@0:8Q16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setFetchLimit:", "v24@0:8Q16", "v24@0:8Q16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setFetchOffset:", "v24@0:8Q16", "v24@0:8Q16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setFetchRequest:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setFetchRequestTemplate:forName:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setHavingPredicate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setIdentifier:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setIncludesPendingChanges:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setIncludesPropertyValues:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setIncludesSubentities:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setIndexed:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setIndexedBySpotlight:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setIndexes:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setInverseRelationship:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setLabel:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setLocalizationDictionary:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setManagedObjectClassName:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setManagedObjectHandler:", "v24@0:8@?16", "v24@0:8@?16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setMappingType:", "v24@0:8Q16", "v24@0:8Q16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setMaxCount:", "v24@0:8Q16", "v24@0:8Q16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setMergePolicy:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setMetadata:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setMetadata:forPersistentStore:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setMetadata:forPersistentStoreOfType:URL:error:", "B48@0:8@16@24@32^@40", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setMetadata:forPersistentStoreOfType:URL:options:error:", "B56@0:8@16@24@32@40^@48", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setMetadata:forPersistentStoreWithURL:error:", "B40@0:8@16@24^@32", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setMinCount:", "v24@0:8Q16", "v24@0:8Q16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setName:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setObjectsToInsert:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setObservationInfo:", "v24@0:8^v16", "v24@0:8^v16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setOption:forKey:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setOptional:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setOrdered:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setParentContext:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setPartialIndexPredicate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setPersistentStoreCoordinator:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setPersistentStoreDescriptions:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setPredicate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setPreservesValueInHistoryOnDeletion:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setPrimitiveValue:forKey:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setPropagatesDeletesAtEndOfEvent:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setProperties:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setPropertiesToFetch:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setPropertiesToGroupBy:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setPropertiesToUpdate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setPropertyCache:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setQueryGenerationFromToken:error:", "B32@0:8@16^@24", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setReadOnly:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setRelationshipKeyPathsForPrefetching:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setRelationshipMappings:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setRenamingIdentifier:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setResultType:", "v24@0:8Q16", "v24@0:8Q16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setResultType:", "v24@0:8q16", "v24@0:8q16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setRetainsRegisteredObjects:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setReturnsDistinctResults:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setReturnsObjectsAsFaults:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setShouldAddStoreAsynchronously:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setShouldDeleteInaccessibleFaults:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setShouldInferMappingModelAutomatically:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setShouldMigrateStoreAutomatically:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setShouldRefreshRefetchedObjects:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setSortDescriptors:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setSourceEntityName:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setSourceEntityVersionHash:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setSourceExpression:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setStalenessInterval:", "v24@0:8d16", "v24@0:8d16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setStoredInExternalRecord:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setSubentities:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setTimeout:", "v24@0:8d16", "v24@0:8d16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setTransactionAuthor:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setTransient:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setType:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setURL:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setURL:forPersistentStore:", "B32@0:8@16@24", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setUndoManager:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setUniquenessConstraints:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setUserInfo:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setUsesStoreSpecificMigrationManager:", "v20@0:8B16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setValidationPredicates:withValidationWarnings:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setValue:forKey:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setValue:forPragmaNamed:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setValueExpression:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setValueTransformerName:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setVersionHashModifier:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setVersionIdentifiers:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "setWillMigrateHandler:", "v24@0:8@?16", "v24@0:8@?16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "shouldAddStoreAsynchronously", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "shouldDeleteInaccessibleFaults", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "shouldHandleInaccessibleFault:forObjectID:triggeredByProperty:", "B40@0:8@16@24@32", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "shouldInferMappingModelAutomatically", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "shouldMigrateStoreAutomatically", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "shouldRefreshRefetchedObjects", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "sortDescriptors", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "sourceContext", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "sourceEntityForEntityMapping:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "sourceEntityName", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "sourceEntityVersionHash", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "sourceExpression", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "sourceInstancesForEntityMappingNamed:destinationInstances:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "sourceModel", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "sourceObject", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "sqlitePragmas", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "stages", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "stalenessInterval", "d16@0:8", "d16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "startDate", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "startSpotlightIndexing", "v16@0:8", "v16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "stopSpotlightIndexing", "v16@0:8", "v16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "storeID", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "storeIdentifier", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "subentities", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "subentitiesByName", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "succeeded", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "superentity", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "timeout", "d16@0:8", "d16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "timestamp", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "token", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "tombstone", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "transaction", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "transactionAuthor", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "transactionNumber", "q16@0:8", "q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "tryLock", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "type", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "type", "q16@0:8", "q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "undo", "v16@0:8", "v16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "undoManager", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "uniquenessConstraints", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "unlock", "v16@0:8", "v16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "updateCacheNode:fromManagedObject:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "updateWithValues:version:", "v32@0:8@16Q24", "v32@0:8@16Q24"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "updatedObjects", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "updatedProperties", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "userInfo", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "usesStoreSpecificMigrationManager", "B16@0:8", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "validateForDelete:", "B24@0:8^@16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "validateForInsert:", "B24@0:8^@16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "validateForUpdate:", "B24@0:8^@16", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "validateValue:forKey:error:", "B40@0:8^@16@24^@32", ""},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "validationPredicates", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "validationWarnings", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "valueExpression", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "valueForKey:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "valueForPropertyDescription:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "valueTransformerName", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "version", "Q16@0:8", "Q16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "versionChecksum", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "versionChecksums", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "versionHash", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "versionHashModifier", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "versionIdentifiers", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "viewContext", "@16@0:8", "@16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "willAccessValueForKey:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "willChangeValueForKey:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "willChangeValueForKey:withSetMutation:usingObjects:", "v40@0:8@16Q24@32", "v40@0:8@16Q24@32"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "willMigrateHandler", "@?16@0:8", "@?16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "willRemoveCacheNodes:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "willRemoveFromPersistentStoreCoordinator:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "willSave", "v16@0:8", "v16@0:8"},
-{"CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData", "willTurnIntoFault", "v16@0:8", "v16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "ISOcountryCode", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "UUID", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "accuracy", "d16@0:8", "d16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "accuracyAuthorization", "q16@0:8", "q16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "accuracyLimited", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "activityType", "q16@0:8", "q16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "addConditionForMonitoring:identifier:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "addConditionForMonitoring:identifier:assumedState:", "v40@0:8@16@24Q32", "v40@0:8@16@24Q32"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "addressDictionary", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "administrativeArea", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "allowDeferredLocationUpdatesUntilTraveled:timeout:", "v32@0:8d16d24", "v32@0:8d16d24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "allowsBackgroundLocationUpdates", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "altitude", "d16@0:8", "d16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "alwaysAuthorizationDenied", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "areasOfInterest", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "arrivalDate", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "authorizationDenied", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "authorizationDeniedGlobally", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "authorizationRequestInProgress", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "authorizationRestricted", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "authorizationStatus", "i16@0:8", "i16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "backgroundActivitySession", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "backgroundActivitySessionWithQueue:handler:", "@32@0:8@16@?24", "@32@0:8@16@?24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "beaconIdentityConstraint", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "cancelGeocode", "v16@0:8", "v16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "center", "{CLLocationCoordinate2D=dd}16@0:8", "{CLLocationCoordinate2D=dd}16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "condition", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "conditionLimitExceeded", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "conditionUnsupported", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "configWithMonitorName:queue:eventHandler:", "@40@0:8@16@24@?32", "@40@0:8@16@24@?32"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "containsCoordinate:", "B32@0:8{CLLocationCoordinate2D=dd}16", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "coordinate", "{CLLocationCoordinate2D=dd}16@0:8", "{CLLocationCoordinate2D=dd}16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "country", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "course", "d16@0:8", "d16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "courseAccuracy", "d16@0:8", "d16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "date", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "deferredLocationUpdatesAvailable", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "delegate", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "departureDate", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "desiredAccuracy", "d16@0:8", "d16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "didReceiveLocationPushPayload:completion:", "v32@0:8@16@?24", "v32@0:8@16@?24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "disallowDeferredLocationUpdates", "v16@0:8", "v16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "dismissHeadingCalibrationDisplay", "v16@0:8", "v16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "distanceFilter", "d16@0:8", "d16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "distanceFromLocation:", "d24@0:8@16", "d24@0:8@16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "ellipsoidalAltitude", "d16@0:8", "d16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "eventHandler", "@?16@0:8", "@?16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "floor", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "fullAccuracyDenied", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "geocodeAddressDictionary:completionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "geocodeAddressString:completionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "geocodeAddressString:inRegion:completionHandler:", "v40@0:8@16@24@?32", "v40@0:8@16@24@?32"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "geocodeAddressString:inRegion:preferredLocale:completionHandler:", "v48@0:8@16@24@32@?40", "v48@0:8@16@24@32@?40"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "geocodePostalAddress:completionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "geocodePostalAddress:preferredLocale:completionHandler:", "v40@0:8@16@24@?32", "v40@0:8@16@24@?32"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "getDistanceFrom:", "d24@0:8@16", "d24@0:8@16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "heading", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "headingAccuracy", "d16@0:8", "d16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "headingAvailable", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "headingFilter", "d16@0:8", "d16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "headingOrientation", "i16@0:8", "i16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "horizontalAccuracy", "d16@0:8", "d16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "identifier", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "init", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "initCircularRegionWithCenter:radius:identifier:", "@48@0:8{CLLocationCoordinate2D=dd}16d32@40", "@48@0:8{CLLocationCoordinate2D=dd}16d32@40"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "initWithBeaconIdentityConstraint:identifier:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "initWithCenter:radius:", "@40@0:8{CLLocationCoordinate2D=dd}16d32", "@40@0:8{CLLocationCoordinate2D=dd}16d32"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "initWithCenter:radius:identifier:", "@48@0:8{CLLocationCoordinate2D=dd}16d32@40", "@48@0:8{CLLocationCoordinate2D=dd}16d32@40"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "initWithCoordinate:altitude:horizontalAccuracy:verticalAccuracy:course:courseAccuracy:speed:speedAccuracy:timestamp:", "@96@0:8{CLLocationCoordinate2D=dd}16d32d40d48d56d64d72d80@88", "@96@0:8{CLLocationCoordinate2D=dd}16d32d40d48d56d64d72d80@88"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "initWithCoordinate:altitude:horizontalAccuracy:verticalAccuracy:course:courseAccuracy:speed:speedAccuracy:timestamp:sourceInfo:", "@104@0:8{CLLocationCoordinate2D=dd}16d32d40d48d56d64d72d80@88@96", "@104@0:8{CLLocationCoordinate2D=dd}16d32d40d48d56d64d72d80@88@96"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "initWithCoordinate:altitude:horizontalAccuracy:verticalAccuracy:course:speed:timestamp:", "@80@0:8{CLLocationCoordinate2D=dd}16d32d40d48d56d64@72", "@80@0:8{CLLocationCoordinate2D=dd}16d32d40d48d56d64@72"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "initWithCoordinate:altitude:horizontalAccuracy:verticalAccuracy:timestamp:", "@64@0:8{CLLocationCoordinate2D=dd}16d32d40d48@56", "@64@0:8{CLLocationCoordinate2D=dd}16d32d40d48@56"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "initWithLatitude:longitude:", "@32@0:8d16d24", "@32@0:8d16d24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "initWithPlacemark:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "initWithProximityUUID:identifier:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "initWithProximityUUID:major:identifier:", "@36@0:8@16S24@28", "@36@0:8@16S24@28"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "initWithProximityUUID:major:minor:identifier:", "@40@0:8@16S24S28@32", "@40@0:8@16S24S28@32"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "initWithSoftwareSimulationState:andExternalAccessoryState:", "@24@0:8B16B20", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "initWithUUID:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "initWithUUID:identifier:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "initWithUUID:major:", "@28@0:8@16S24", "@28@0:8@16S24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "initWithUUID:major:identifier:", "@36@0:8@16S24@28", "@36@0:8@16S24@28"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "initWithUUID:major:minor:", "@32@0:8@16S24S28", "@32@0:8@16S24S28"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "initWithUUID:major:minor:identifier:", "@40@0:8@16S24S28@32", "@40@0:8@16S24S28@32"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "inlandWater", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "insufficientlyInUse", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "invalidate", "v16@0:8", "v16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "isAuthorizedForWidgetUpdates", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "isGeocoding", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "isMonitoringAvailableForClass:", "B24@0:8#16", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "isProducedByAccessory", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "isRangingAvailable", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "isSimulatedBySoftware", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "isStationary", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "lastEvent", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "level", "q16@0:8", "q16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "liveUpdaterWithConfiguration:queue:handler:", "@40@0:8q16@24@?32", "@40@0:8q16@24@?32"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "liveUpdaterWithQueue:handler:", "@32@0:8@16@?24", "@32@0:8@16@?24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locality", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "location", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locationManager:didChangeAuthorizationStatus:", "v28@0:8@16i24", "v28@0:8@16i24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locationManager:didDetermineState:forRegion:", "v40@0:8@16q24@32", "v40@0:8@16q24@32"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locationManager:didEnterRegion:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locationManager:didExitRegion:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locationManager:didFailRangingBeaconsForConstraint:error:", "v40@0:8@16@24@32", "v40@0:8@16@24@32"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locationManager:didFailWithError:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locationManager:didFinishDeferredUpdatesWithError:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locationManager:didRangeBeacons:inRegion:", "v40@0:8@16@24@32", "v40@0:8@16@24@32"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locationManager:didRangeBeacons:satisfyingConstraint:", "v40@0:8@16@24@32", "v40@0:8@16@24@32"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locationManager:didStartMonitoringForRegion:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locationManager:didUpdateHeading:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locationManager:didUpdateLocations:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locationManager:didUpdateToLocation:fromLocation:", "v40@0:8@16@24@32", "v40@0:8@16@24@32"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locationManager:didVisit:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locationManager:monitoringDidFailForRegion:withError:", "v40@0:8@16@24@32", "v40@0:8@16@24@32"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locationManager:rangingBeaconsDidFailForRegion:withError:", "v40@0:8@16@24@32", "v40@0:8@16@24@32"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locationManagerDidChangeAuthorization:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locationManagerDidPauseLocationUpdates:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locationManagerDidResumeLocationUpdates:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locationManagerShouldDisplayHeadingCalibration:", "B24@0:8@16", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locationServicesEnabled", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "locationUnavailable", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "magneticHeading", "d16@0:8", "d16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "major", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "maximumRegionMonitoringDistance", "d16@0:8", "d16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "minor", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "monitoredIdentifiers", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "monitoredRegions", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "monitoringRecordForIdentifier:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "name", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "new", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "notifyEntryStateOnDisplay", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "notifyOnEntry", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "notifyOnExit", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "ocean", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "pause", "v16@0:8", "v16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "pausesLocationUpdatesAutomatically", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "peripheralDataWithMeasuredPower:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "persistenceUnavailable", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "postalAddress", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "postalCode", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "proximity", "q16@0:8", "q16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "proximityUUID", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "purpose", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "queue", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "radius", "d16@0:8", "d16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "rangedBeaconConstraints", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "rangedRegions", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "refinement", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "region", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "regionMonitoringAvailable", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "regionMonitoringEnabled", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "removeConditionFromMonitoringWithIdentifier:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "requestAlwaysAuthorization", "v16@0:8", "v16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "requestHistoricalLocationsWithPurposeKey:sampleCount:completionHandler:", "v40@0:8@16q24@?32", "v40@0:8@16q24@?32"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "requestLocation", "v16@0:8", "v16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "requestMonitorWithConfiguration:completion:", "v32@0:8@16@?24", "v32@0:8@16@?24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "requestStateForRegion:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "requestTemporaryFullAccuracyAuthorizationWithPurposeKey:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "requestTemporaryFullAccuracyAuthorizationWithPurposeKey:completion:", "v32@0:8@16@?24", "v32@0:8@16@?24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "requestWhenInUseAuthorization", "v16@0:8", "v16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "resume", "v16@0:8", "v16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "reverseGeocodeLocation:completionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "reverseGeocodeLocation:preferredLocale:completionHandler:", "v40@0:8@16@24@?32", "v40@0:8@16@24@?32"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "rssi", "q16@0:8", "q16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "serviceExtensionWillTerminate", "v16@0:8", "v16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "serviceSessionRequired", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "sessionRequiringAuthorization:", "@24@0:8q16", "@24@0:8q16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "sessionRequiringAuthorization:fullAccuracyPurposeKey:", "@32@0:8q16@24", "@32@0:8q16@24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "sessionRequiringAuthorization:fullAccuracyPurposeKey:queue:handler:", "@48@0:8q16@24@32@?40", "@48@0:8q16@24@32@?40"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "sessionRequiringAuthorization:queue:handler:", "@40@0:8q16@24@?32", "@40@0:8q16@24@?32"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "setActivityType:", "v24@0:8q16", "v24@0:8q16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "setAllowsBackgroundLocationUpdates:", "v20@0:8B16", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "setDelegate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "setDesiredAccuracy:", "v24@0:8d16", "v24@0:8d16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "setDistanceFilter:", "v24@0:8d16", "v24@0:8d16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "setHeadingFilter:", "v24@0:8d16", "v24@0:8d16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "setHeadingOrientation:", "v20@0:8i16", "v20@0:8i16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "setNotifyEntryStateOnDisplay:", "v20@0:8B16", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "setNotifyOnEntry:", "v20@0:8B16", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "setNotifyOnExit:", "v20@0:8B16", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "setPausesLocationUpdatesAutomatically:", "v20@0:8B16", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "setPurpose:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "setShowsBackgroundLocationIndicator:", "v20@0:8B16", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "showsBackgroundLocationIndicator", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "significantLocationChangeMonitoringAvailable", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "sourceInformation", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "speed", "d16@0:8", "d16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "speedAccuracy", "d16@0:8", "d16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "startMonitoringForRegion:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "startMonitoringForRegion:desiredAccuracy:", "v32@0:8@16d24", "v32@0:8@16d24"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "startMonitoringLocationPushesWithCompletion:", "v24@0:8@?16", "v24@0:8@?16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "startMonitoringSignificantLocationChanges", "v16@0:8", "v16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "startMonitoringVisits", "v16@0:8", "v16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "startRangingBeaconsInRegion:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "startRangingBeaconsSatisfyingConstraint:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "startUpdatingHeading", "v16@0:8", "v16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "startUpdatingLocation", "v16@0:8", "v16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "state", "Q16@0:8", "Q16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "stationary", "B16@0:8", ""},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "stopMonitoringForRegion:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "stopMonitoringLocationPushes", "v16@0:8", "v16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "stopMonitoringSignificantLocationChanges", "v16@0:8", "v16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "stopMonitoringVisits", "v16@0:8", "v16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "stopRangingBeaconsInRegion:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "stopRangingBeaconsSatisfyingConstraint:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "stopUpdatingHeading", "v16@0:8", "v16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "stopUpdatingLocation", "v16@0:8", "v16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "subAdministrativeArea", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "subLocality", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "subThoroughfare", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "thoroughfare", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "timeZone", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "timestamp", "@16@0:8", "@16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "trueHeading", "d16@0:8", "d16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "verticalAccuracy", "d16@0:8", "d16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "x", "d16@0:8", "d16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "y", "d16@0:8", "d16@0:8"},
-{"CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation", "z", "d16@0:8", "d16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "EXIFGPSVersion", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "EXIFVersion", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "GPSAreaInformation", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "GPSDOP", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "GPSDateStamp", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "GPSDestBearing", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "GPSDestDistance", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "GPSDestLatitude", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "GPSDestLongitude", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "GPSDifferental", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "GPSMapDatum", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "GPSMeasureMode", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "GPSProcessingMethod", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "GPSStatus", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "GPSTrack", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "HTMLContentData", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "ISOSpeed", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "URL", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "accountHandles", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "accountIdentifier", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "acquisitionMake", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "acquisitionModel", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "actionIdentifiers", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "addedDate", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "additionalRecipients", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "album", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "allDay", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "alternateNames", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "altitude", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "aperture", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "artist", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "attributeSet", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "audiences", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "audioBitRate", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "audioChannelCount", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "audioEncodingApplication", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "audioSampleRate", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "audioTrackNumber", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "authorAddresses", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "authorEmailAddresses", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "authorNames", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "authors", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "beginIndexBatch", "v16@0:8", "v16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "bitsPerSample", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "cameraOwner", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "cancel", "v16@0:8", "v16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "city", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "codecs", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "colorSpace", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "comment", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "compare:", "q24@0:8@16", "q24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "compareByRank:", "q24@0:8@16", "q24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "completionDate", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "completionHandler", "@?16@0:8", "@?16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "composer", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "contactIdentifier", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "contactKeywords", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "containerDisplayName", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "containerIdentifier", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "containerOrder", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "containerTitle", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "contentAttributeSet", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "contentCreationDate", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "contentDescription", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "contentModificationDate", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "contentRating", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "contentSources", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "contentType", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "contentTypeTree", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "contentURL", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "contributors", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "copyright", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "country", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "coverage", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "creator", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "darkThumbnailURL", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "dataForSearchableIndex:itemIdentifier:typeIdentifier:error:", "@48@0:8@16@24@32o^@40", "@48@0:8@16@24@32o^@40"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "defaultSearchableIndex", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "deleteAllSearchableItemsWithCompletionHandler:", "v24@0:8@?16", "v24@0:8@?16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "deleteSearchableItemsWithDomainIdentifiers:completionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "deleteSearchableItemsWithIdentifiers:completionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "deliveryType", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "director", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "disableSemanticSearch", "B16@0:8", ""},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "displayName", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "domainIdentifier", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "downloadedDate", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "dueDate", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "duration", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "editors", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "emailAddresses", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "emailHeaders", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "enableRankedResults", "B16@0:8", ""},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "encodingApplications", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "endDate", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "endIndexBatchWithClientState:completionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "endIndexBatchWithExpectedClientState:newClientState:completionHandler:", "v40@0:8@16@24@?32", "v40@0:8@16@24@?32"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "expirationDate", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "exposureMode", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "exposureProgram", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "exposureTime", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "exposureTimeString", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "fNumber", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "fetchAttributes", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "fetchDataForBundleIdentifier:itemIdentifier:contentType:completionHandler:", "v48@0:8@16@24@32@?40", "v48@0:8@16@24@32@?40"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "fetchLastClientStateWithCompletionHandler:", "v24@0:8@?16", "v24@0:8@?16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "fileSize", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "fileURLForSearchableIndex:itemIdentifier:typeIdentifier:inPlace:error:", "@52@0:8@16@24@32B40o^@44", ""},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "filterQueries", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "focalLength", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "fontNames", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "foundItemCount", "Q16@0:8", "Q16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "foundItemsHandler", "@?16@0:8", "@?16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "foundSuggestionCount", "q16@0:8", "q16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "foundSuggestionsHandler", "@?16@0:8", "@?16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "fullyFormattedAddress", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "genre", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "handleIdentifier", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "handles", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "hasAlphaChannel", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "headline", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "hiddenAdditionalRecipients", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "identifier", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "imageDirection", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "importantDates", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "indexDelegate", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "indexSearchableItems:completionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "information", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "init", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "initWithContentType:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "initWithDisplayName:handles:handleIdentifier:", "@40@0:8@16@24@32", "@40@0:8@16@24@32"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "initWithItemContentType:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "initWithKeyName:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "initWithKeyName:searchable:searchableByDefault:unique:multiValued:", "@40@0:8@16B24B28B32B36", ""},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "initWithLocalizedStrings:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "initWithName:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "initWithName:protectionClass:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "initWithQueryString:attributes:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "initWithQueryString:queryContext:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "initWithUniqueIdentifier:domainIdentifier:attributeSet:", "@40@0:8@16@24@32", "@40@0:8@16@24@32"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "initWithUserQueryString:userQueryContext:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "instantMessageAddresses", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "instructions", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "isCancelled", "B16@0:8", ""},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "isFlashOn", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "isFocalLength35mm", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "isGeneralMIDISequence", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "isIndexingAvailable", "B16@0:8", ""},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "isLikelyJunk", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "isLocal", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "isMultiValued", "B16@0:8", ""},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "isPriority", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "isRedEyeOn", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "isSearchable", "B16@0:8", ""},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "isSearchableByDefault", "B16@0:8", ""},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "isStreamable", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "isUnique", "B16@0:8", ""},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "isUpdate", "B16@0:8", ""},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "isUserCreated", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "isUserCurated", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "isUserOwned", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "keyName", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "keySignature", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "keyboardLanguage", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "keywords", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "kind", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "languages", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "lastUsedDate", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "latitude", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "layerNames", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "lensModel", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "localizedAttributedSuggestion", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "localizedString", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "longitude", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "lyricist", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "mailboxIdentifiers", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "maxAperture", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "maxRankedResultCount", "q16@0:8", "q16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "maxResultCount", "q16@0:8", "q16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "maxSuggestionCount", "q16@0:8", "q16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "mediaTypes", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "metadataModificationDate", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "meteringMode", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "moveFrom:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "musicalGenre", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "musicalInstrumentCategory", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "musicalInstrumentName", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "namedLocation", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "organizations", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "orientation", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "originalFormat", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "originalSource", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "pageCount", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "pageHeight", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "pageWidth", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "participants", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "path", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "performers", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "phoneNumbers", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "pixelCount", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "pixelHeight", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "pixelWidth", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "playCount", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "postalCode", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "prepare", "v16@0:8", "v16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "prepareProtectionClasses:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "primaryRecipients", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "producer", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "profileName", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "projects", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "protectionClasses", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "providerDataTypeIdentifiers", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "providerFileTypeIdentifiers", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "providerInPlaceFileTypeIdentifiers", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "publishers", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "rankingHint", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "rating", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "ratingDescription", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "recipientAddresses", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "recipientEmailAddresses", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "recipientNames", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "recordingDate", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "relatedUniqueIdentifier", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "resolutionHeightDPI", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "resolutionWidthDPI", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "rights", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "role", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "searchableIndex:reindexAllSearchableItemsWithAcknowledgementHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "searchableIndex:reindexSearchableItemsWithIdentifiers:acknowledgementHandler:", "v40@0:8@16@24@?32", "v40@0:8@16@24@?32"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "searchableIndexDidFinishThrottle:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "searchableIndexDidThrottle:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "searchableItemsDidUpdate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "searchableItemsForIdentifiers:searchableItemsHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "securityMethod", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setAccountHandles:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setAccountIdentifier:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setAcquisitionMake:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setAcquisitionModel:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setActionIdentifiers:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setAddedDate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setAdditionalRecipients:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setAlbum:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setAllDay:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setAlternateNames:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setAltitude:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setAperture:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setArtist:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setAttributeSet:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setAudiences:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setAudioBitRate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setAudioChannelCount:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setAudioEncodingApplication:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setAudioSampleRate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setAudioTrackNumber:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setAuthorAddresses:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setAuthorEmailAddresses:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setAuthorNames:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setAuthors:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setBitsPerSample:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setCameraOwner:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setCity:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setCodecs:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setColorSpace:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setComment:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setCompletionDate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setCompletionHandler:", "v24@0:8@?16", "v24@0:8@?16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setComposer:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setContactIdentifier:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setContactKeywords:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setContainerDisplayName:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setContainerIdentifier:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setContainerOrder:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setContainerTitle:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setContentAttributeSet:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setContentCreationDate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setContentDescription:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setContentModificationDate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setContentRating:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setContentSources:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setContentType:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setContentTypeTree:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setContentURL:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setContributors:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setCopyright:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setCountry:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setCoverage:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setCreator:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setDarkThumbnailURL:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setDeliveryType:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setDirector:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setDisableSemanticSearch:", "v20@0:8B16", ""},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setDisplayName:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setDomainIdentifier:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setDownloadedDate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setDueDate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setDuration:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setEXIFGPSVersion:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setEXIFVersion:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setEditors:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setEmailAddresses:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setEmailHeaders:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setEnableRankedResults:", "v20@0:8B16", ""},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setEncodingApplications:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setEndDate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setExpirationDate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setExposureMode:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setExposureProgram:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setExposureTime:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setExposureTimeString:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setFNumber:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setFetchAttributes:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setFileSize:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setFilterQueries:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setFlashOn:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setFocalLength35mm:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setFocalLength:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setFontNames:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setFoundItemsHandler:", "v24@0:8@?16", "v24@0:8@?16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setFoundSuggestionsHandler:", "v24@0:8@?16", "v24@0:8@?16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setFullyFormattedAddress:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setGPSAreaInformation:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setGPSDOP:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setGPSDateStamp:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setGPSDestBearing:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setGPSDestDistance:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setGPSDestLatitude:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setGPSDestLongitude:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setGPSDifferental:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setGPSMapDatum:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setGPSMeasureMode:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setGPSProcessingMethod:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setGPSStatus:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setGPSTrack:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setGeneralMIDISequence:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setGenre:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setHTMLContentData:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setHasAlphaChannel:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setHeadline:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setHiddenAdditionalRecipients:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setISOSpeed:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setIdentifier:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setImageDirection:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setImportantDates:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setIndexDelegate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setInformation:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setInstantMessageAddresses:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setInstructions:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setIsUpdate:", "v20@0:8B16", ""},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setKeySignature:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setKeyboardLanguage:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setKeywords:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setKind:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setLanguages:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setLastUsedDate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setLatitude:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setLayerNames:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setLensModel:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setLikelyJunk:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setLocal:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setLongitude:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setLyricist:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setMailboxIdentifiers:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setMaxAperture:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setMaxRankedResultCount:", "v24@0:8q16", "v24@0:8q16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setMaxResultCount:", "v24@0:8q16", "v24@0:8q16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setMaxSuggestionCount:", "v24@0:8q16", "v24@0:8q16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setMediaTypes:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setMetadataModificationDate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setMeteringMode:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setMusicalGenre:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setMusicalInstrumentCategory:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setMusicalInstrumentName:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setNamedLocation:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setOrganizations:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setOrientation:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setOriginalFormat:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setOriginalSource:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setPageCount:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setPageHeight:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setPageWidth:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setParticipants:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setPath:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setPerformers:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setPhoneNumbers:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setPixelCount:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setPixelHeight:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setPixelWidth:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setPlayCount:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setPostalCode:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setPrimaryRecipients:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setProducer:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setProfileName:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setProjects:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setProtectionClasses:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setProviderDataTypeIdentifiers:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setProviderFileTypeIdentifiers:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setProviderInPlaceFileTypeIdentifiers:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setPublishers:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setRankingHint:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setRating:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setRatingDescription:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setRecipientAddresses:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setRecipientEmailAddresses:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setRecipientNames:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setRecordingDate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setRedEyeOn:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setRelatedUniqueIdentifier:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setResolutionHeightDPI:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setResolutionWidthDPI:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setRights:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setRole:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setSecurityMethod:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setSharedItemContentType:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setSourceOptions:", "v24@0:8Q16", "v24@0:8Q16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setSpeed:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setStartDate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setStateOrProvince:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setStreamable:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setSubThoroughfare:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setSubject:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setSupportsNavigation:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setSupportsPhoneCall:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setTempo:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setTextContent:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setTheme:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setThoroughfare:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setThumbnailData:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setThumbnailURL:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setTimeSignature:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setTimestamp:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setTitle:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setTotalBitRate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setTranscribedTextContent:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setURL:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setUniqueIdentifier:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setUpdateListenerOptions:", "v24@0:8Q16", "v24@0:8Q16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setUserCreated:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setUserCurated:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setUserOwned:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setValue:forCustomKey:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setVersion:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setVideoBitRate:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setWeakRelatedUniqueIdentifier:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "setWhiteBalance:", "v24@0:8@16", "v24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "sharedItemContentType", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "sourceOptions", "Q16@0:8", "Q16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "speed", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "start", "v16@0:8", "v16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "startDate", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "stateOrProvince", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "subThoroughfare", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "subject", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "suggestionKind", "q16@0:8", "q16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "supportsNavigation", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "supportsPhoneCall", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "tempo", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "textContent", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "textContentSummary", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "theme", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "thoroughfare", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "thumbnailData", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "thumbnailURL", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "timeSignature", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "timestamp", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "title", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "totalBitRate", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "transcribedTextContent", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "uniqueIdentifier", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "updateAttributes:forFileAtURL:error:", "B40@0:8@16@24^@32", ""},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "updateListenerOptions", "Q16@0:8", "Q16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "userEngagedWithItem:visibleItems:userInteractionType:", "v40@0:8@16@24q32", "v40@0:8@16@24q32"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "userEngagedWithSuggestion:visibleSuggestions:userInteractionType:", "v40@0:8@16@24q32", "v40@0:8@16@24q32"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "userQueryContext", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "userQueryContextWithCurrentSuggestion:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "valueForCustomKey:", "@24@0:8@16", "@24@0:8@16"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "version", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "videoBitRate", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "weakRelatedUniqueIdentifier", "@16@0:8", "@16@0:8"},
-{"CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight", "whiteBalance", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "CATransform3DValue", "{CATransform3D=dddddddddddddddd}16@0:8", "{CATransform3D=dddddddddddddddd}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "EDRMetadata", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "HDR10MetadataWithDisplayInfo:contentInfo:opticalOutputScale:", "@36@0:8@16@24f32", "@36@0:8@16@24f32"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "HDR10MetadataWithMinLuminance:maxLuminance:opticalOutputScale:", "@28@0:8f16f20f24", "@28@0:8f16f20f24"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "HLGMetadata", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "HLGMetadataWithAmbientViewingEnvironment:", "@24@0:8@16", "@24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "actionForKey:", "@24@0:8@16", "@24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "actionForLayer:forKey:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "actions", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "addAnimation:forKey:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "addConstraint:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "addSublayer:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "addToRunLoop:forMode:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "addUpdateRect:", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "affineTransform", "{CGAffineTransform=dddddd}16@0:8", "{CGAffineTransform=dddddd}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "alignmentMode", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "allowsEdgeAntialiasing", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "allowsFontSubpixelQuantization", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "allowsGroupOpacity", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "allowsNextDrawableTimeout", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "allowsOverdamping", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "alphaRange", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "alphaSpeed", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "anchorPoint", "{CGPoint=dd}16@0:8", "{CGPoint=dd}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "anchorPointZ", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "animation", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "animationDidStart:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "animationDidStop:finished:", "v28@0:8@16B24", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "animationDuration", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "animationForKey:", "@24@0:8@16", "@24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "animationKeys", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "animationTimingFunction", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "animationWithKeyPath:", "@24@0:8@16", "@24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "animations", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "attribute", "i16@0:8", "i16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "autoresizingMask", "I16@0:8", "I16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "autoreverses", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "backgroundColor", "^{CGColor=}16@0:8", "^{CGColor=}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "backgroundFilters", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "begin", "v16@0:8", "v16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "beginFrameAtTime:timeStamp:", "v32@0:8d16^{?=IiqQdq{CVSMPTETime=ssIIIssss}QQ}24", "v32@0:8d16^{?=IiqQdq{CVSMPTETime=ssIIIssss}QQ}24"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "beginTime", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "biasValues", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "birthRate", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "blueRange", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "blueSpeed", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "borderColor", "^{CGColor=}16@0:8", "^{CGColor=}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "borderWidth", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "bounce", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "bounds", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "byValue", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "calculationMode", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "canDrawInCGLContext:pixelFormat:forLayerTime:displayTime:", "B48@0:8^{_CGLContextObject=}16^{_CGLPixelFormatObject=}24d32r^{?=IiqQdq{CVSMPTETime=ssIIIssss}QQ}40", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "clientId", "I16@0:8", "I16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "color", "^{CGColor=}16@0:8", "^{CGColor=}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "colors", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "colorspace", "^{CGColorSpace=}16@0:8", "^{CGColorSpace=}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "commit", "v16@0:8", "v16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "completionBlock", "@?16@0:8", "@?16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "compositingFilter", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "constraintWithAttribute:relativeTo:attribute:", "@32@0:8i16@20i28", "@32@0:8i16@20i28"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "constraintWithAttribute:relativeTo:attribute:offset:", "@40@0:8i16@20i28d32", "@40@0:8i16@20i28d32"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "constraintWithAttribute:relativeTo:attribute:scale:offset:", "@48@0:8i16@20i28d32d40", "@48@0:8i16@20i28d32d40"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "constraints", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "containsPoint:", "B32@0:8{CGPoint=dd}16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "contents", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "contentsAreFlipped", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "contentsCenter", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "contentsFormat", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "contentsGravity", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "contentsRect", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "contentsScale", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "continuityValues", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "convertPoint:fromLayer:", "{CGPoint=dd}40@0:8{CGPoint=dd}16@32", "{CGPoint=dd}40@0:8{CGPoint=dd}16@32"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "convertPoint:toLayer:", "{CGPoint=dd}40@0:8{CGPoint=dd}16@32", "{CGPoint=dd}40@0:8{CGPoint=dd}16@32"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "convertRect:fromLayer:", "{CGRect={CGPoint=dd}{CGSize=dd}}56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48", "{CGRect={CGPoint=dd}{CGSize=dd}}56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "convertRect:toLayer:", "{CGRect={CGPoint=dd}{CGSize=dd}}56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48", "{CGRect={CGPoint=dd}{CGSize=dd}}56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "convertTime:fromLayer:", "d32@0:8d16@24", "d32@0:8d16@24"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "convertTime:toLayer:", "d32@0:8d16@24", "d32@0:8d16@24"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "copyCGLContextForPixelFormat:", "^{_CGLContextObject=}24@0:8^{_CGLPixelFormatObject=}16", "^{_CGLContextObject=}24@0:8^{_CGLPixelFormatObject=}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "copyCGLPixelFormatForDisplayMask:", "^{_CGLPixelFormatObject=}20@0:8I16", "^{_CGLPixelFormatObject=}20@0:8I16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "cornerCurve", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "cornerCurveExpansionFactor:", "d24@0:8@16", "d24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "cornerRadius", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "damping", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "defaultActionForKey:", "@24@0:8@16", "@24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "defaultValueForKey:", "@24@0:8@16", "@24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "delegate", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "developerHUDProperties", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "device", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "disableActions", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "display", "v16@0:8", "v16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "displayIfNeeded", "v16@0:8", "v16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "displayLayer:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "displayLinkWithTarget:selector:", "@32@0:8@16:24", "@32@0:8@16:24"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "displaySyncEnabled", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "drawInCGLContext:pixelFormat:forLayerTime:displayTime:", "v48@0:8^{_CGLContextObject=}16^{_CGLPixelFormatObject=}24d32r^{?=IiqQdq{CVSMPTETime=ssIIIssss}QQ}40", "v48@0:8^{_CGLContextObject=}16^{_CGLPixelFormatObject=}24d32r^{?=IiqQdq{CVSMPTETime=ssIIIssss}QQ}40"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "drawInContext:", "v24@0:8^{CGContext=}16", "v24@0:8^{CGContext=}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "drawLayer:inContext:", "v32@0:8@16^{CGContext=}24", "v32@0:8@16^{CGContext=}24"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "drawable", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "drawableSize", "{CGSize=dd}16@0:8", "{CGSize=dd}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "drawsAsynchronously", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "duration", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "edgeAntialiasingMask", "I16@0:8", "I16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "emissionLatitude", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "emissionLongitude", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "emissionRange", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "emitterCell", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "emitterCells", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "emitterDepth", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "emitterMode", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "emitterPosition", "{CGPoint=dd}16@0:8", "{CGPoint=dd}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "emitterShape", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "emitterSize", "{CGSize=dd}16@0:8", "{CGSize=dd}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "emitterZPosition", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "endFrame", "v16@0:8", "v16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "endPoint", "{CGPoint=dd}16@0:8", "{CGPoint=dd}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "endProgress", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "fadeDuration", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "fillColor", "^{CGColor=}16@0:8", "^{CGColor=}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "fillMode", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "fillRule", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "filter", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "filters", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "flush", "v16@0:8", "v16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "font", "^v16@0:8", "^v16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "fontSize", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "foregroundColor", "^{CGColor=}16@0:8", "^{CGColor=}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "frame", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "frameInterval", "q16@0:8", "q16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "framebufferOnly", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "fromValue", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "functionWithControlPoints::::", "@32@0:8f16f20f24f28", "@32@0:8f16f20f24f28"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "functionWithName:", "@24@0:8@16", "@24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "getControlPointAtIndex:values:", "v32@0:8Q16[2f]24", "v32@0:8Q16[2f]24"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "greenRange", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "greenSpeed", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "hitTest:", "@32@0:8{CGPoint=dd}16", "@32@0:8{CGPoint=dd}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "init", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "initWithAttribute:relativeTo:attribute:scale:offset:", "@48@0:8i16@20i28d32d40", "@48@0:8i16@20i28d32d40"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "initWithControlPoints::::", "@32@0:8f16f20f24f28", "@32@0:8f16f20f24f28"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "initWithLayer:", "@24@0:8@16", "@24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "initWithMetalLayer:", "@24@0:8@16", "@24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "initWithPerceptualDuration:bounce:", "@32@0:8d16d24", "@32@0:8d16d24"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "initWithServerPort:", "@20@0:8I16", "@20@0:8I16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "initialVelocity", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "insertSublayer:above:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "insertSublayer:atIndex:", "v28@0:8@16I24", "v28@0:8@16I24"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "insertSublayer:below:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "instanceAlphaOffset", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "instanceBlueOffset", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "instanceColor", "^{CGColor=}16@0:8", "^{CGColor=}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "instanceCount", "q16@0:8", "q16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "instanceDelay", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "instanceGreenOffset", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "instanceRedOffset", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "instanceTransform", "{CATransform3D=dddddddddddddddd}16@0:8", "{CATransform3D=dddddddddddddddd}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "invalidate", "v16@0:8", "v16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "invalidateLayoutOfLayer:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "isAdditive", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "isAsynchronous", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "isAvailable", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "isCumulative", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "isDoubleSided", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "isEnabled", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "isGeometryFlipped", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "isHidden", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "isOpaque", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "isPaused", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "isRemovedOnCompletion", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "isWrapped", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "keyPath", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "keyTimes", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "layer", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "layerWillDraw:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "layerWithRemoteClientId:", "@20@0:8I16", "@20@0:8I16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "layoutIfNeeded", "v16@0:8", "v16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "layoutManager", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "layoutSublayers", "v16@0:8", "v16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "layoutSublayersOfLayer:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "levelsOfDetail", "Q16@0:8", "Q16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "levelsOfDetailBias", "Q16@0:8", "Q16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "lifetime", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "lifetimeRange", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "lineCap", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "lineDashPattern", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "lineDashPhase", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "lineJoin", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "lineWidth", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "locations", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "lock", "v16@0:8", "v16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "magnificationFilter", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "mask", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "maskedCorners", "Q16@0:8", "Q16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "masksToBounds", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "mass", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "maximumDrawableCount", "Q16@0:8", "Q16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "metalDisplayLink:needsUpdate:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "minificationFilter", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "minificationFilterBias", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "miterLimit", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "modelLayer", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "name", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "needsDisplay", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "needsDisplayForKey:", "B24@0:8@16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "needsDisplayOnBoundsChange", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "needsLayout", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "new", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "nextDrawable", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "nextFrameTime", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "offset", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "opacity", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "path", "^{CGPath=}16@0:8", "^{CGPath=}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "perceptualDuration", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "pixelFormat", "Q16@0:8", "Q16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "position", "{CGPoint=dd}16@0:8", "{CGPoint=dd}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "preferredDevice", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "preferredFrameLatency", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "preferredFrameRateRange", "{CAFrameRateRange=fff}16@0:8", "{CAFrameRateRange=fff}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "preferredFrameSize", "{CGSize=dd}16@0:8", "{CGSize=dd}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "preferredFramesPerSecond", "q16@0:8", "q16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "preferredSizeOfLayer:", "{CGSize=dd}24@0:8@16", "{CGSize=dd}24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "presentationLayer", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "presentsWithTransaction", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "preservesDepth", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "rasterizationScale", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "redRange", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "redSpeed", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "releaseCGLContext:", "v24@0:8^{_CGLContextObject=}16", "v24@0:8^{_CGLContextObject=}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "releaseCGLPixelFormat:", "v24@0:8^{_CGLPixelFormatObject=}16", "v24@0:8^{_CGLPixelFormatObject=}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "removeAllAnimations", "v16@0:8", "v16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "removeAnimationForKey:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "removeFromRunLoop:forMode:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "removeFromSuperlayer", "v16@0:8", "v16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "render", "v16@0:8", "v16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "renderInContext:", "v24@0:8^{CGContext=}16", "v24@0:8^{CGContext=}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "renderMode", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "rendererWithCGLContext:options:", "@32@0:8^v16@24", "@32@0:8^v16@24"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "rendererWithMTLTexture:options:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "repeatCount", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "repeatDuration", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "replaceSublayer:with:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "resizeSublayersWithOldSize:", "v32@0:8{CGSize=dd}16", "v32@0:8{CGSize=dd}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "resizeWithOldSuperlayerSize:", "v32@0:8{CGSize=dd}16", "v32@0:8{CGSize=dd}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "rotationMode", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "runActionForKey:object:arguments:", "v40@0:8@16@24@32", "v40@0:8@16@24@32"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "scale", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "scale", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "scaleRange", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "scaleSpeed", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "scrollMode", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "scrollPoint:", "v32@0:8{CGPoint=dd}16", "v32@0:8{CGPoint=dd}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "scrollRectToVisible:", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "scrollToPoint:", "v32@0:8{CGPoint=dd}16", "v32@0:8{CGPoint=dd}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "scrollToRect:", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "seed", "I16@0:8", "I16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "serverPort", "I16@0:8", "I16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setActions:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setAdditive:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setAffineTransform:", "v64@0:8{CGAffineTransform=dddddd}16", "v64@0:8{CGAffineTransform=dddddd}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setAlignmentMode:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setAllowsEdgeAntialiasing:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setAllowsFontSubpixelQuantization:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setAllowsGroupOpacity:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setAllowsNextDrawableTimeout:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setAllowsOverdamping:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setAlphaRange:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setAlphaSpeed:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setAnchorPoint:", "v32@0:8{CGPoint=dd}16", "v32@0:8{CGPoint=dd}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setAnchorPointZ:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setAnimationDuration:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setAnimationTimingFunction:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setAnimations:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setAsynchronous:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setAutoresizingMask:", "v20@0:8I16", "v20@0:8I16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setAutoreverses:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setBackgroundColor:", "v24@0:8^{CGColor=}16", "v24@0:8^{CGColor=}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setBackgroundFilters:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setBeginTime:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setBiasValues:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setBirthRate:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setBlueRange:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setBlueSpeed:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setBorderColor:", "v24@0:8^{CGColor=}16", "v24@0:8^{CGColor=}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setBorderWidth:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setBounds:", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setByValue:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setCalculationMode:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setColor:", "v24@0:8^{CGColor=}16", "v24@0:8^{CGColor=}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setColors:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setColorspace:", "v24@0:8^{CGColorSpace=}16", "v24@0:8^{CGColorSpace=}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setCompletionBlock:", "v24@0:8@?16", "v24@0:8@?16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setCompositingFilter:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setConstraints:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setContents:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setContentsCenter:", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setContentsFormat:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setContentsGravity:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setContentsRect:", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setContentsScale:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setContinuityValues:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setCornerCurve:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setCornerRadius:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setCumulative:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setDamping:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setDelegate:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setDestination:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setDeveloperHUDProperties:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setDevice:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setDisableActions:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setDisplaySyncEnabled:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setDoubleSided:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setDrawableSize:", "v32@0:8{CGSize=dd}16", "v32@0:8{CGSize=dd}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setDrawsAsynchronously:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setDuration:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setEDRMetadata:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setEdgeAntialiasingMask:", "v20@0:8I16", "v20@0:8I16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setEmissionLatitude:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setEmissionLongitude:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setEmissionRange:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setEmitterCells:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setEmitterDepth:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setEmitterMode:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setEmitterPosition:", "v32@0:8{CGPoint=dd}16", "v32@0:8{CGPoint=dd}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setEmitterShape:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setEmitterSize:", "v32@0:8{CGSize=dd}16", "v32@0:8{CGSize=dd}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setEmitterZPosition:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setEnabled:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setEndPoint:", "v32@0:8{CGPoint=dd}16", "v32@0:8{CGPoint=dd}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setEndProgress:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setFillColor:", "v24@0:8^{CGColor=}16", "v24@0:8^{CGColor=}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setFillMode:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setFillRule:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setFilter:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setFilters:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setFont:", "v24@0:8^v16", "v24@0:8^v16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setFontSize:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setForegroundColor:", "v24@0:8^{CGColor=}16", "v24@0:8^{CGColor=}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setFrame:", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setFrameInterval:", "v24@0:8q16", "v24@0:8q16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setFramebufferOnly:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setFromValue:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setGeometryFlipped:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setGreenRange:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setGreenSpeed:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setHidden:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setInitialVelocity:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setInstanceAlphaOffset:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setInstanceBlueOffset:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setInstanceColor:", "v24@0:8^{CGColor=}16", "v24@0:8^{CGColor=}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setInstanceCount:", "v24@0:8q16", "v24@0:8q16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setInstanceDelay:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setInstanceGreenOffset:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setInstanceRedOffset:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setInstanceTransform:", "v144@0:8{CATransform3D=dddddddddddddddd}16", "v144@0:8{CATransform3D=dddddddddddddddd}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setKeyPath:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setKeyTimes:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setLayer:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setLayoutManager:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setLevelsOfDetail:", "v24@0:8Q16", "v24@0:8Q16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setLevelsOfDetailBias:", "v24@0:8Q16", "v24@0:8Q16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setLifetime:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setLifetimeRange:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setLineCap:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setLineDashPattern:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setLineDashPhase:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setLineJoin:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setLineWidth:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setLocations:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setMagnificationFilter:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setMask:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setMaskedCorners:", "v24@0:8Q16", "v24@0:8Q16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setMasksToBounds:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setMass:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setMaximumDrawableCount:", "v24@0:8Q16", "v24@0:8Q16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setMinificationFilter:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setMinificationFilterBias:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setMiterLimit:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setName:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setNeedsDisplay", "v16@0:8", "v16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setNeedsDisplayInRect:", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setNeedsDisplayOnBoundsChange:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setNeedsLayout", "v16@0:8", "v16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setOpacity:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setOpaque:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setPath:", "v24@0:8^{CGPath=}16", "v24@0:8^{CGPath=}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setPaused:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setPixelFormat:", "v24@0:8Q16", "v24@0:8Q16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setPosition:", "v32@0:8{CGPoint=dd}16", "v32@0:8{CGPoint=dd}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setPreferredFrameLatency:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setPreferredFrameRateRange:", "v28@0:8{CAFrameRateRange=fff}16", "v28@0:8{CAFrameRateRange=fff}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setPreferredFramesPerSecond:", "v24@0:8q16", "v24@0:8q16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setPresentsWithTransaction:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setPreservesDepth:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setRasterizationScale:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setRedRange:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setRedSpeed:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setRemovedOnCompletion:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setRenderMode:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setRepeatCount:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setRepeatDuration:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setRotationMode:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setScale:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setScale:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setScaleRange:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setScaleSpeed:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setScrollMode:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setSeed:", "v20@0:8I16", "v20@0:8I16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setShadowColor:", "v24@0:8^{CGColor=}16", "v24@0:8^{CGColor=}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setShadowOffset:", "v32@0:8{CGSize=dd}16", "v32@0:8{CGSize=dd}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setShadowOpacity:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setShadowPath:", "v24@0:8^{CGPath=}16", "v24@0:8^{CGPath=}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setShadowRadius:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setShouldRasterize:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setSpeed:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setSpin:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setSpin:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setSpinRange:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setStartPoint:", "v32@0:8{CGPoint=dd}16", "v32@0:8{CGPoint=dd}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setStartProgress:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setStiffness:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setString:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setStrokeColor:", "v24@0:8^{CGColor=}16", "v24@0:8^{CGColor=}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setStrokeEnd:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setStrokeStart:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setStyle:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setSublayerTransform:", "v144@0:8{CATransform3D=dddddddddddddddd}16", "v144@0:8{CATransform3D=dddddddddddddddd}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setSublayers:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setSubtype:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setTensionValues:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setTileSize:", "v32@0:8{CGSize=dd}16", "v32@0:8{CGSize=dd}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setTimeOffset:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setTimingFunction:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setTimingFunctions:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setToValue:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setToneMapMode:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setTransform:", "v144@0:8{CATransform3D=dddddddddddddddd}16", "v144@0:8{CATransform3D=dddddddddddddddd}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setTruncationMode:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setType:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setValue:forKey:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setValueFunction:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setValues:", "v24@0:8@16", "v24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setVelocity:", "v20@0:8f16", "v20@0:8f16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setVelocity:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setVelocityRange:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setWantsDynamicContentScaling:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setWantsExtendedDynamicRangeContent:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setWrapped:", "v20@0:8B16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setXAcceleration:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setYAcceleration:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setZAcceleration:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "setZPosition:", "v24@0:8d16", "v24@0:8d16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "settlingDuration", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "shadowColor", "^{CGColor=}16@0:8", "^{CGColor=}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "shadowOffset", "{CGSize=dd}16@0:8", "{CGSize=dd}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "shadowOpacity", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "shadowPath", "^{CGPath=}16@0:8", "^{CGPath=}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "shadowRadius", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "sharedServer", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "shouldArchiveValueForKey:", "B24@0:8@16", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "shouldRasterize", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "sourceAttribute", "i16@0:8", "i16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "sourceName", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "speed", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "spin", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "spin", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "spinRange", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "startPoint", "{CGPoint=dd}16@0:8", "{CGPoint=dd}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "startProgress", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "stiffness", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "string", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "strokeColor", "^{CGColor=}16@0:8", "^{CGColor=}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "strokeEnd", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "strokeStart", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "style", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "sublayerTransform", "{CATransform3D=dddddddddddddddd}16@0:8", "{CATransform3D=dddddddddddddddd}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "sublayers", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "subtype", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "superlayer", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "targetPresentationTimestamp", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "targetTimestamp", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "tensionValues", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "texture", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "tileSize", "{CGSize=dd}16@0:8", "{CGSize=dd}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "timeOffset", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "timestamp", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "timingFunction", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "timingFunctions", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "toValue", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "toneMapMode", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "transform", "{CATransform3D=dddddddddddddddd}16@0:8", "{CATransform3D=dddddddddddddddd}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "truncationMode", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "type", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "unlock", "v16@0:8", "v16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "updateBounds", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "valueForKey:", "@24@0:8@16", "@24@0:8@16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "valueFunction", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "valueWithCATransform3D:", "@144@0:8{CATransform3D=dddddddddddddddd}16", "@144@0:8{CATransform3D=dddddddddddddddd}16"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "values", "@16@0:8", "@16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "velocity", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "velocity", "f16@0:8", "f16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "velocityRange", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "visibleRect", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "wantsDynamicContentScaling", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "wantsExtendedDynamicRangeContent", "B16@0:8", ""},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "xAcceleration", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "yAcceleration", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "zAcceleration", "d16@0:8", "d16@0:8"},
-{"QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", "zPosition", "d16@0:8", "d16@0:8"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "URLByAppendingPathComponent:conformingToType:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "URLByAppendingPathExtensionForType:", "@24@0:8@16", "@24@0:8@16"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "conformsToType:", "B24@0:8@16", ""},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "exportedTypeWithIdentifier:", "@24@0:8@16", "@24@0:8@16"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "exportedTypeWithIdentifier:conformingToType:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "identifier", "@16@0:8", "@16@0:8"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "importedTypeWithIdentifier:", "@24@0:8@16", "@24@0:8@16"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "importedTypeWithIdentifier:conformingToType:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "init", "@16@0:8", "@16@0:8"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "initWithContentsOfURL:contentType:openInPlace:coordinated:visibility:", "@48@0:8@16@24B32B36q40", ""},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "isDeclared", "B16@0:8", ""},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "isDynamic", "B16@0:8", ""},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "isPublicType", "B16@0:8", ""},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "isSubtypeOfType:", "B24@0:8@16", ""},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "isSupertypeOfType:", "B24@0:8@16", ""},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "loadDataRepresentationForContentType:completionHandler:", "@32@0:8@16@?24", "@32@0:8@16@?24"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "loadFileRepresentationForContentType:openInPlace:completionHandler:", "@36@0:8@16B24@?28", ""},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "localizedDescription", "@16@0:8", "@16@0:8"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "new", "@16@0:8", "@16@0:8"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "preferredFilenameExtension", "@16@0:8", "@16@0:8"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "preferredMIMEType", "@16@0:8", "@16@0:8"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "referenceURL", "@16@0:8", "@16@0:8"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "registerDataRepresentationForContentType:visibility:loadHandler:", "v40@0:8@16q24@?32", "v40@0:8@16q24@?32"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "registerFileRepresentationForContentType:visibility:openInPlace:loadHandler:", "v44@0:8@16q24B32@?36", ""},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "registeredContentTypes", "@16@0:8", "@16@0:8"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "registeredContentTypesConformingToContentType:", "@24@0:8@16", "@24@0:8@16"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "registeredContentTypesForOpenInPlace", "@16@0:8", "@16@0:8"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "stringByAppendingPathComponent:conformingToType:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "stringByAppendingPathExtensionForType:", "@24@0:8@16", "@24@0:8@16"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "supertypes", "@16@0:8", "@16@0:8"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "tags", "@16@0:8", "@16@0:8"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "typeWithFilenameExtension:", "@24@0:8@16", "@24@0:8@16"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "typeWithFilenameExtension:conformingToType:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "typeWithIdentifier:", "@24@0:8@16", "@24@0:8@16"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "typeWithMIMEType:", "@24@0:8@16", "@24@0:8@16"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "typeWithMIMEType:conformingToType:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "typeWithTag:tagClass:conformingToType:", "@40@0:8@16@24@32", "@40@0:8@16@24@32"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "typesWithTag:tagClass:conformingToType:", "@40@0:8@16@24@32", "@40@0:8@16@24@32"},
-{"UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", "version", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "URL", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "actionIdentifier", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "actionWithIdentifier:title:options:", "@40@0:8@16@24Q32", "@40@0:8@16@24Q32"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "actionWithIdentifier:title:options:icon:", "@48@0:8@16@24Q32@40", "@48@0:8@16@24Q32@40"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "actionWithIdentifier:title:options:icon:textInputButtonTitle:textInputPlaceholder:", "@64@0:8@16@24Q32@40@48@56", "@64@0:8@16@24Q32@40@48@56"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "actionWithIdentifier:title:options:textInputButtonTitle:textInputPlaceholder:", "@56@0:8@16@24Q32@40@48", "@56@0:8@16@24Q32@40@48"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "actions", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "addNotificationRequest:withCompletionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "alertSetting", "q16@0:8", "q16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "alertStyle", "q16@0:8", "q16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "announcementSetting", "q16@0:8", "q16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "attachmentWithIdentifier:URL:options:error:", "@48@0:8@16@24@32^@40", "@48@0:8@16@24@32^@40"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "attachments", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "authorizationStatus", "q16@0:8", "q16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "badge", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "badgeSetting", "q16@0:8", "q16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "body", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "carPlaySetting", "q16@0:8", "q16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "categoryIdentifier", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "categorySummaryFormat", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "categoryWithIdentifier:actions:intentIdentifiers:hiddenPreviewsBodyPlaceholder:categorySummaryFormat:options:", "@64@0:8@16@24@32@40@48Q56", "@64@0:8@16@24@32@40@48Q56"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "categoryWithIdentifier:actions:intentIdentifiers:hiddenPreviewsBodyPlaceholder:options:", "@56@0:8@16@24@32@40Q48", "@56@0:8@16@24@32@40Q48"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "categoryWithIdentifier:actions:intentIdentifiers:options:", "@48@0:8@16@24@32Q40", "@48@0:8@16@24@32Q40"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "content", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "contentByUpdatingWithProvider:error:", "@32@0:8@16o^@24", "@32@0:8@16o^@24"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "contextWithSendMessageIntent:attributedContent:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "criticalAlertSetting", "q16@0:8", "q16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "criticalSoundNamed:", "@24@0:8@16", "@24@0:8@16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "criticalSoundNamed:withAudioVolume:", "@28@0:8@16f24", "@28@0:8@16f24"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "currentNotificationCenter", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "date", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "dateComponents", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "defaultCriticalSound", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "defaultCriticalSoundWithAudioVolume:", "@20@0:8f16", "@20@0:8f16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "defaultRingtoneSound", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "defaultSound", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "delegate", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "didReceiveNotificationRequest:withContentHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "directMessagesSetting", "q16@0:8", "q16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "filterCriteria", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "getDeliveredNotificationsWithCompletionHandler:", "v24@0:8@?16", "v24@0:8@?16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "getNotificationCategoriesWithCompletionHandler:", "v24@0:8@?16", "v24@0:8@?16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "getNotificationSettingsWithCompletionHandler:", "v24@0:8@?16", "v24@0:8@?16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "getPendingNotificationRequestsWithCompletionHandler:", "v24@0:8@?16", "v24@0:8@?16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "hiddenPreviewsBodyPlaceholder", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "icon", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "iconWithSystemImageName:", "@24@0:8@16", "@24@0:8@16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "iconWithTemplateImageName:", "@24@0:8@16", "@24@0:8@16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "identifier", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "init", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "intentIdentifiers", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "interruptionLevel", "Q16@0:8", "Q16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "launchImageName", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "localizedUserNotificationStringForKey:arguments:", "@32@0:8@16@24", "@32@0:8@16@24"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "lockScreenSetting", "q16@0:8", "q16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "nextTriggerDate", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "notification", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "notificationCenterSetting", "q16@0:8", "q16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "options", "Q16@0:8", "Q16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "providesAppNotificationSettings", "B16@0:8", ""},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "region", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "relevanceScore", "d16@0:8", "d16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "removeAllDeliveredNotifications", "v16@0:8", "v16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "removeAllPendingNotificationRequests", "v16@0:8", "v16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "removeDeliveredNotificationsWithIdentifiers:", "v24@0:8@16", "v24@0:8@16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "removePendingNotificationRequestsWithIdentifiers:", "v24@0:8@16", "v24@0:8@16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "repeats", "B16@0:8", ""},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "request", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "requestAuthorizationWithOptions:completionHandler:", "v32@0:8Q16@?24", "v32@0:8Q16@?24"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "requestWithIdentifier:content:trigger:", "@40@0:8@16@24@32", "@40@0:8@16@24@32"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "ringtoneSoundNamed:", "@24@0:8@16", "@24@0:8@16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "scheduledDeliverySetting", "q16@0:8", "q16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "serviceExtensionTimeWillExpire", "v16@0:8", "v16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "setAttachments:", "v24@0:8@16", "v24@0:8@16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "setBadge:", "v24@0:8@16", "v24@0:8@16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "setBadgeCount:withCompletionHandler:", "v32@0:8q16@?24", "v32@0:8q16@?24"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "setBody:", "v24@0:8@16", "v24@0:8@16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "setCategoryIdentifier:", "v24@0:8@16", "v24@0:8@16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "setDelegate:", "v24@0:8@16", "v24@0:8@16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "setFilterCriteria:", "v24@0:8@16", "v24@0:8@16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "setInterruptionLevel:", "v24@0:8Q16", "v24@0:8Q16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "setLaunchImageName:", "v24@0:8@16", "v24@0:8@16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "setNotificationCategories:", "v24@0:8@16", "v24@0:8@16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "setRelevanceScore:", "v24@0:8d16", "v24@0:8d16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "setSound:", "v24@0:8@16", "v24@0:8@16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "setSubtitle:", "v24@0:8@16", "v24@0:8@16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "setSummaryArgument:", "v24@0:8@16", "v24@0:8@16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "setSummaryArgumentCount:", "v24@0:8Q16", "v24@0:8Q16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "setTargetContentIdentifier:", "v24@0:8@16", "v24@0:8@16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "setThreadIdentifier:", "v24@0:8@16", "v24@0:8@16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "setTitle:", "v24@0:8@16", "v24@0:8@16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "setUserInfo:", "v24@0:8@16", "v24@0:8@16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "showPreviewsSetting", "q16@0:8", "q16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "sound", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "soundNamed:", "@24@0:8@16", "@24@0:8@16"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "soundSetting", "q16@0:8", "q16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "subtitle", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "summaryArgument", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "summaryArgumentCount", "Q16@0:8", "Q16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "supportsContentExtensions", "B16@0:8", ""},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "targetContentIdentifier", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "textInputButtonTitle", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "textInputPlaceholder", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "threadIdentifier", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "timeInterval", "d16@0:8", "d16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "timeSensitiveSetting", "q16@0:8", "q16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "title", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "trigger", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "triggerWithDateMatchingComponents:repeats:", "@28@0:8@16B24", ""},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "triggerWithRegion:repeats:", "@28@0:8@16B24", ""},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "triggerWithTimeInterval:repeats:", "@28@0:8d16B24", ""},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "type", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "userInfo", "@16@0:8", "@16@0:8"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:", "v40@0:8@16@24@?32", "v40@0:8@16@24@?32"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "userNotificationCenter:openSettingsForNotification:", "v32@0:8@16@24", "v32@0:8@16@24"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "userNotificationCenter:willPresentNotification:withCompletionHandler:", "v40@0:8@16@24@?32", "v40@0:8@16@24@?32"},
-{"UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications", "userText", "@16@0:8", "@16@0:8"},
-{"WebKit", "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit|/System/Library/Frameworks/WebKit.framework/WebKit", "allWebsiteDataTypes", "@16@0:8", "@16@0:8"},
-{"WebKit", "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit|/System/Library/Frameworks/WebKit.framework/WebKit", "dataStoreForIdentifier:", "@24@0:8@16", "@24@0:8@16"},
-{"WebKit", "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit|/System/Library/Frameworks/WebKit.framework/WebKit", "dataTypes", "@16@0:8", "@16@0:8"},
-{"WebKit", "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit|/System/Library/Frameworks/WebKit.framework/WebKit", "defaultDataStore", "@16@0:8", "@16@0:8"},
-{"WebKit", "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit|/System/Library/Frameworks/WebKit.framework/WebKit", "displayName", "@16@0:8", "@16@0:8"},
-{"WebKit", "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit|/System/Library/Frameworks/WebKit.framework/WebKit", "fetchAllDataStoreIdentifiers:", "v24@0:8@?16", "v24@0:8@?16"},
-{"WebKit", "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit|/System/Library/Frameworks/WebKit.framework/WebKit", "fetchDataRecordsOfTypes:completionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24"},
-{"WebKit", "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit|/System/Library/Frameworks/WebKit.framework/WebKit", "httpCookieStore", "@16@0:8", "@16@0:8"},
-{"WebKit", "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit|/System/Library/Frameworks/WebKit.framework/WebKit", "identifier", "@16@0:8", "@16@0:8"},
-{"WebKit", "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit|/System/Library/Frameworks/WebKit.framework/WebKit", "init", "@16@0:8", "@16@0:8"},
-{"WebKit", "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit|/System/Library/Frameworks/WebKit.framework/WebKit", "isPersistent", "B16@0:8", ""},
-{"WebKit", "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit|/System/Library/Frameworks/WebKit.framework/WebKit", "new", "@16@0:8", "@16@0:8"},
-{"WebKit", "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit|/System/Library/Frameworks/WebKit.framework/WebKit", "nonPersistentDataStore", "@16@0:8", "@16@0:8"},
-{"WebKit", "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit|/System/Library/Frameworks/WebKit.framework/WebKit", "proxyConfigurations", "@16@0:8", "@16@0:8"},
-{"WebKit", "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit|/System/Library/Frameworks/WebKit.framework/WebKit", "removeDataOfTypes:forDataRecords:completionHandler:", "v40@0:8@16@24@?32", "v40@0:8@16@24@?32"},
-{"WebKit", "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit|/System/Library/Frameworks/WebKit.framework/WebKit", "removeDataOfTypes:modifiedSince:completionHandler:", "v40@0:8@16@24@?32", "v40@0:8@16@24@?32"},
-{"WebKit", "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit|/System/Library/Frameworks/WebKit.framework/WebKit", "removeDataStoreForIdentifier:completionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24"},
-{"WebKit", "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit|/System/Library/Frameworks/WebKit.framework/WebKit", "setProxyConfigurations:", "v24@0:8@16", "v24@0:8@16"},
-    // clang-format on
+// Empty encodings are negative evidence; OBJC_NO_DECLARATION means none.
+OBJC_FRAMEWORK("CoreData", "/System/Library/Frameworks/CoreData.framework/CoreData|/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData")
+OBJC_DECLARATION("URIRepresentation", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("URL", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("URLForPersistentStore:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("addCacheNodes:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("addPersistentStoreWithDescription:completionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24")
+OBJC_DECLARATION("addPersistentStoreWithType:configuration:URL:options:error:", "@56@0:8@16@24@32@40^@48", "@56@0:8@16@24@32@40^@48")
+OBJC_DECLARATION("affectedStores", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("allowsCloudEncryption", "B16@0:8", "")
+OBJC_DECLARATION("allowsExternalBinaryDataStorage", "B16@0:8", "")
+OBJC_DECLARATION("assignObject:toPersistentStore:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("associateSourceInstance:withDestinationInstance:forEntityMapping:", "v40@0:8@16@24@32", "v40@0:8@16@24@32")
+OBJC_DECLARATION("attributeMappings", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("attributeSetForObject:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("attributeType", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("attributeValueClassName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("attributesByName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("author", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("automaticallyMergesChangesFromParent", "B16@0:8", "")
+OBJC_DECLARATION("awakeFromFetch", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("awakeFromInsert", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("awakeFromSnapshotEvents:", "v24@0:8Q16", "v24@0:8Q16")
+OBJC_DECLARATION("batchInsertRequestWithEntityName:dictionaryHandler:", "@32@0:8@16@?24", "@32@0:8@16@?24")
+OBJC_DECLARATION("batchInsertRequestWithEntityName:managedObjectHandler:", "@32@0:8@16@?24", "@32@0:8@16@?24")
+OBJC_DECLARATION("batchInsertRequestWithEntityName:objects:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("batchUpdateRequestWithEntityName:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("beginEntityMapping:manager:error:", "B40@0:8@16@24^@32", "")
+OBJC_DECLARATION("bundleID", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("cacheName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("cacheNodeForObjectID:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("cacheNodes", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("cachedSnapshot", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("canDeleteRecordForManagedObjectWithID:", "B24@0:8@16", "")
+OBJC_DECLARATION("canModifyManagedObjectsInStore:", "B24@0:8@16", "")
+OBJC_DECLARATION("canUpdateRecordForManagedObjectWithID:", "B24@0:8@16", "")
+OBJC_DECLARATION("cancel", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("cancelMigrationWithError:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("changeID", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("changeType", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("changedObjectID", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("changedValues", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("changedValuesForCurrentEvent", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("changes", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("checksumsForVersionedModelAtURL:error:", "@32@0:8@16^@24", "@32@0:8@16^@24")
+OBJC_DECLARATION("cloudKitContainerOptions", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("collationType", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("committedValuesForKeys:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("completionBlock", "@?16@0:8", "@?16@0:8")
+OBJC_DECLARATION("compoundIndexes", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("concurrencyType", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("configuration", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("configurationName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("configurations", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("conflictingObjects", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("conflictingSnapshots", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("constraint", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("constraintValues", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("container", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("containerIdentifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("contextExpression", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("contextName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("contextShouldIgnoreUnmodeledPropertyChanges", "B16@0:8", "")
+OBJC_DECLARATION("controller:didChangeContentWithDifference:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("controller:didChangeContentWithSnapshot:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("controller:didChangeObject:atIndexPath:forChangeType:newIndexPath:", "v56@0:8@16@24@32Q40@48", "v56@0:8@16@24@32Q40@48")
+OBJC_DECLARATION("controller:didChangeSection:atIndex:forChangeType:", "v48@0:8@16@24Q32Q40", "v48@0:8@16@24Q32Q40")
+OBJC_DECLARATION("controller:sectionIndexTitleForSectionName:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("controllerDidChangeContent:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("controllerWillChangeContent:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("coreSpotlightDisplayNameExpression", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("coreSpotlightExporter", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("countForFetchRequest:error:", "Q32@0:8@16^@24", "Q32@0:8@16^@24")
+OBJC_DECLARATION("createDestinationInstancesForSourceInstance:entityMapping:manager:error:", "B48@0:8@16@24@32^@40", "")
+OBJC_DECLARATION("createRelationshipsForDestinationInstance:entityMapping:manager:error:", "B48@0:8@16@24@32^@40", "")
+OBJC_DECLARATION("currentEntityMapping", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("currentModel", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("currentPersistentHistoryTokenFromStores:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("currentQueryGenerationToken", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("databaseObject", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("databaseScope", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("databaseSnapshot", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("defaultDirectoryURL", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("defaultValue", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("delegate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("deleteCacheWithName:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("deleteHistoryBeforeDate:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("deleteHistoryBeforeToken:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("deleteHistoryBeforeTransaction:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("deleteObject:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("deleteRule", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("deleteSpotlightIndexWithCompletionHandler:", "v24@0:8@?16", "v24@0:8@?16")
+OBJC_DECLARATION("deletedObjects", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("derivationExpression", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("destinationContext", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("destinationEntity", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("destinationEntityForEntityMapping:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("destinationEntityName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("destinationEntityVersionHash", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("destinationInstancesForEntityMappingNamed:sourceInstances:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("destinationModel", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("destroyPersistentStoreAtURL:withType:options:error:", "B48@0:8@16@24@32^@40", "")
+OBJC_DECLARATION("detectConflictsForObject:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("dictionaryHandler", "@?16@0:8", "@?16@0:8")
+OBJC_DECLARATION("didAccessValueForKey:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("didAddToPersistentStoreCoordinator:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("didChangeValueForKey:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("didChangeValueForKey:withSetMutation:usingObjects:", "v40@0:8@16Q24@32", "v40@0:8@16Q24@32")
+OBJC_DECLARATION("didMigrateHandler", "@?16@0:8", "@?16@0:8")
+OBJC_DECLARATION("didSave", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("didTurnIntoFault", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("domainIdentifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("elements", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("elementsDerivedFromExternalRecordURL:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("endDate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("endEntityMapping:manager:error:", "B40@0:8@16@24^@32", "")
+OBJC_DECLARATION("endInstanceCreationForEntityMapping:manager:error:", "B40@0:8@16@24^@32", "")
+OBJC_DECLARATION("endRelationshipCreationForEntityMapping:manager:error:", "B40@0:8@16@24^@32", "")
+OBJC_DECLARATION("entities", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("entitiesByName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("entitiesForConfiguration:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("entity", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("entityDescription", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("entityDescriptionWithContext:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("entityForName:inManagedObjectContext:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("entityMappings", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("entityMappingsByName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("entityMigrationPolicyClassName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("entityName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("entityVersionHashesByName", "@16@0:8", "@16@0:8")
+OBJC_NEXT_TEXT
+OBJC_DECLARATION("error", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("errorMergePolicy", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("estimatedResultCount", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("execute:", "@24@0:8^@16", "@24@0:8^@16")
+OBJC_DECLARATION("executeFetchRequest:error:", "@32@0:8@16^@24", "@32@0:8@16^@24")
+OBJC_DECLARATION("executeRequest:error:", "@32@0:8@16^@24", "@32@0:8@16^@24")
+OBJC_DECLARATION("executeRequest:withContext:error:", "@40@0:8@16@24^@32", "@40@0:8@16@24^@32")
+OBJC_DECLARATION("existingObjectWithID:error:", "@32@0:8@16^@24", "@32@0:8@16^@24")
+OBJC_DECLARATION("expression", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("expressionForFetch:context:countOnly:", "@36@0:8@16@24B32", "")
+OBJC_DECLARATION("expressionResultType", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("faultingState", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("fetchBatchSize", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("fetchEventsAfterDate:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("fetchEventsAfterEvent:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("fetchEventsMatchingFetchRequest:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("fetchHistoryAfterDate:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("fetchHistoryAfterToken:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("fetchHistoryAfterTransaction:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("fetchHistoryWithFetchRequest:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("fetchLimit", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("fetchOffset", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("fetchRequest", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("fetchRequestForEvents", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("fetchRequestFromTemplateWithName:substitutionVariables:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("fetchRequestTemplateForName:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("fetchRequestTemplatesByName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("fetchRequestWithEntityName:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("fetchedObjects", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("finalResult", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("finishDeferredLightweightMigration:", "B24@0:8^@16", "")
+OBJC_DECLARATION("finishDeferredLightweightMigrationTask:", "B24@0:8^@16", "")
+OBJC_DECLARATION("hasChanges", "B16@0:8", "")
+OBJC_DECLARATION("hasFaultForRelationshipNamed:", "B24@0:8@16", "")
+OBJC_DECLARATION("hasPersistentChangedValues", "B16@0:8", "")
+OBJC_DECLARATION("havingPredicate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("identifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("identifierForNewStoreAtURL:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("importStoreWithIdentifier:fromExternalRecordsDirectory:toURL:options:withType:error:", "@64@0:8@16@24@32@40@48^@56", "@64@0:8@16@24@32@40@48^@56")
+OBJC_DECLARATION("includesPendingChanges", "B16@0:8", "")
+OBJC_DECLARATION("includesPropertyValues", "B16@0:8", "")
+OBJC_DECLARATION("includesSubentities", "B16@0:8", "")
+OBJC_DECLARATION("indexDescription", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("indexName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("indexPathForObject:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("indexTitle", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("indexes", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("inferredMappingModelForSourceModel:destinationModel:error:", "@40@0:8@16@24^@32", "@40@0:8@16@24^@32")
+OBJC_DECLARATION("init", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("initForStoreWithDescription:coordinator:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("initForStoreWithDescription:model:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("initWithConcurrencyType:", "@24@0:8Q16", "@24@0:8Q16")
+OBJC_DECLARATION("initWithConstraint:databaseObject:databaseSnapshot:conflictingObjects:conflictingSnapshots:", "@56@0:8@16@24@32@40@48", "@56@0:8@16@24@32@40@48")
+OBJC_DECLARATION("initWithContainerIdentifier:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("initWithContentsOfURL:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("initWithContext:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("initWithCurrentModelReference:nextModelReference:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("initWithEntity:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("initWithEntity:dictionaryHandler:", "@32@0:8@16@?24", "@32@0:8@16@?24")
+OBJC_DECLARATION("initWithEntity:insertIntoManagedObjectContext:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("initWithEntity:managedObjectHandler:", "@32@0:8@16@?24", "@32@0:8@16@?24")
+OBJC_DECLARATION("initWithEntity:objects:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("initWithEntityName:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("initWithEntityName:dictionaryHandler:", "@32@0:8@16@?24", "@32@0:8@16@?24")
+OBJC_DECLARATION("initWithEntityName:managedObjectHandler:", "@32@0:8@16@?24", "@32@0:8@16@?24")
+OBJC_DECLARATION("initWithEntityName:objects:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("initWithEntityVersionHashes:inBundle:versionChecksum:", "@40@0:8@16@24@32", "@40@0:8@16@24@32")
+OBJC_DECLARATION("initWithFetchRequest:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("initWithFetchRequest:completionBlock:", "@32@0:8@16@?24", "@32@0:8@16@?24")
+OBJC_DECLARATION("initWithFetchRequest:managedObjectContext:sectionNameKeyPath:cacheName:", "@48@0:8@16@24@32@40", "@48@0:8@16@24@32@40")
+OBJC_DECLARATION("initWithFileURL:versionChecksum:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("initWithInsertedObjects:updatedObjects:deletedObjects:lockedObjects:", "@48@0:8@16@24@32@40", "@48@0:8@16@24@32@40")
+OBJC_DECLARATION("initWithManagedObjectModel:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("initWithMergeType:", "@24@0:8Q16", "@24@0:8Q16")
+OBJC_DECLARATION("initWithMigrationStages:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("initWithModel:versionChecksum:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("initWithName:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("initWithName:elements:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("initWithName:inBundle:versionChecksum:", "@40@0:8@16@24@32", "@40@0:8@16@24@32")
+OBJC_DECLARATION("initWithName:managedObjectModel:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("initWithObjectID:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("initWithObjectID:withValues:version:", "@40@0:8@16@24Q32", "@40@0:8@16@24Q32")
+OBJC_DECLARATION("initWithObjectIDs:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("initWithPersistentStoreCoordinator:configurationName:URL:options:", "@48@0:8@16@24@32@40", "@48@0:8@16@24@32@40")
+OBJC_DECLARATION("initWithProperty:collationType:", "@32@0:8@16Q24", "@32@0:8@16Q24")
+OBJC_DECLARATION("initWithSource:newVersion:oldVersion:cachedSnapshot:persistedSnapshot:", "@56@0:8@16Q24Q32@40@48", "@56@0:8@16Q24Q32@40@48")
+OBJC_DECLARATION("initWithSourceModel:destinationModel:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("initWithURL:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("initWithVersionChecksums:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("initializeCloudKitSchemaWithOptions:error:", "B32@0:8Q16^@24", "")
+OBJC_DECLARATION("insertNewObjectForEntityForName:inManagedObjectContext:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("insertObject:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("insertedObjects", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("inverseRelationship", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("isAbstract", "B16@0:8", "")
+OBJC_DECLARATION("isAscending", "B16@0:8", "")
+OBJC_DECLARATION("isConfiguration:compatibleWithStoreMetadata:", "B32@0:8@16@24", "")
+OBJC_DECLARATION("isCountOnlyRequest", "B16@0:8", "")
+OBJC_DECLARATION("isDeleted", "B16@0:8", "")
+OBJC_DECLARATION("isFault", "B16@0:8", "")
+OBJC_DECLARATION("isIndexed", "B16@0:8", "")
+OBJC_DECLARATION("isIndexedBySpotlight", "B16@0:8", "")
+OBJC_DECLARATION("isIndexingEnabled", "B16@0:8", "")
+OBJC_DECLARATION("isInserted", "B16@0:8", "")
+OBJC_DECLARATION("isKindOfEntity:", "B24@0:8@16", "")
+OBJC_DECLARATION("isOptional", "B16@0:8", "")
+OBJC_DECLARATION("isOrdered", "B16@0:8", "")
+OBJC_DECLARATION("isReadOnly", "B16@0:8", "")
+OBJC_DECLARATION("isStoredInExternalRecord", "B16@0:8", "")
+OBJC_DECLARATION("isTemporaryID", "B16@0:8", "")
+OBJC_DECLARATION("isToMany", "B16@0:8", "")
+OBJC_DECLARATION("isTransient", "B16@0:8", "")
+OBJC_DECLARATION("isUpdated", "B16@0:8", "")
+OBJC_DECLARATION("label", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("load:", "B24@0:8^@16", "")
+OBJC_DECLARATION("loadMetadata:", "B24@0:8^@16", "")
+OBJC_DECLARATION("loadPersistentStoresWithCompletionHandler:", "v24@0:8@?16", "v24@0:8@?16")
+OBJC_DECLARATION("localizationDictionary", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("lock", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("lockedObjects", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("managedObjectClassName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("managedObjectContext", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("managedObjectContextDidRegisterObjectsWithIDs:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("managedObjectContextDidUnregisterObjectsWithIDs:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("managedObjectHandler", "@?16@0:8", "@?16@0:8")
+OBJC_DECLARATION("managedObjectIDForURIRepresentation:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("managedObjectIDFromUTF8String:length:", "@32@0:8r*16Q24", "@32@0:8r*16Q24")
+OBJC_DECLARATION("managedObjectModel", "@16@0:8", "@16@0:8")
+OBJC_NEXT_TEXT
+OBJC_DECLARATION("mappingModel", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("mappingModelFromBundles:forSourceModel:destinationModel:", "@40@0:8@16@24@32", "@40@0:8@16@24@32")
+OBJC_DECLARATION("mappingType", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("maxCount", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("mergeByPropertyObjectTrumpMergePolicy", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("mergeByPropertyStoreTrumpMergePolicy", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("mergeChangesFromContextDidSaveNotification:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("mergeChangesFromRemoteContextSave:intoContexts:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("mergePolicy", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("mergeType", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("mergedModelFromBundles:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("mergedModelFromBundles:forStoreMetadata:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("metadata", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("metadataForPersistentStore:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("metadataForPersistentStoreOfType:URL:error:", "@40@0:8@16@24^@32", "@40@0:8@16@24^@32")
+OBJC_DECLARATION("metadataForPersistentStoreOfType:URL:options:error:", "@48@0:8@16@24@32^@40", "@48@0:8@16@24@32^@40")
+OBJC_DECLARATION("metadataForPersistentStoreWithURL:error:", "@32@0:8@16^@24", "@32@0:8@16^@24")
+OBJC_DECLARATION("migratePersistentStore:toURL:options:withType:error:", "@56@0:8@16@24@32@40^@48", "@56@0:8@16@24@32@40^@48")
+OBJC_DECLARATION("migrateStoreFromURL:type:options:withMappingModel:toDestinationURL:destinationType:destinationOptions:error:", "B80@0:8@16@24@32@40@48@56@64^@72", "")
+OBJC_DECLARATION("migrationManagerClass", "#16@0:8", "#16@0:8")
+OBJC_DECLARATION("migrationProgress", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("minCount", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("modelByMergingModels:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("modelByMergingModels:forStoreMetadata:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("name", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("new", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("newBackgroundContext", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("newCacheNodeForManagedObject:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("newObjectIDForEntity:referenceObject:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("newReferenceObjectForManagedObject:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("newValueForRelationship:forObjectWithID:withContext:error:", "@48@0:8@16@24@32^@40", "@48@0:8@16@24@32^@40")
+OBJC_DECLARATION("newValuesForObjectWithID:withContext:error:", "@40@0:8@16@24^@32", "@40@0:8@16@24^@32")
+OBJC_DECLARATION("newVersionNumber", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("nextModel", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("numberOfObjects", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("objectAtIndexPath:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("objectID", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("objectIDForEntity:referenceObject:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("objectIDNotification", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("objectIDsForRelationshipNamed:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("objectRegisteredForID:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("objectSnapshot", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("objectWithID:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("objects", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("objectsToInsert", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("observationInfo", "^v16@0:8", "^v16@0:8")
+OBJC_DECLARATION("observeValueForKeyPath:ofObject:change:context:", "v48@0:8@16@24@32^v40", "v48@0:8@16@24@32^v40")
+OBJC_DECLARATION("obtainPermanentIDsForObjects:error:", "@32@0:8@16^@24", "")
+OBJC_DECLARATION("obtainPermanentIDsForObjects:error:", "B32@0:8@16^@24", "")
+OBJC_DECLARATION("oldVersionNumber", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("operationError", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("options", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("overwriteMergePolicy", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("parentContext", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("partialIndexPredicate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("performBackgroundTask:", "v24@0:8@?16", "v24@0:8@?16")
+OBJC_DECLARATION("performBlock:", "v24@0:8@?16", "v24@0:8@?16")
+OBJC_DECLARATION("performBlockAndWait:", "v24@0:8@?16", "v24@0:8@?16")
+OBJC_DECLARATION("performCustomValidationForEntityMapping:manager:error:", "B40@0:8@16@24^@32", "")
+OBJC_DECLARATION("performFetch:", "B24@0:8^@16", "")
+OBJC_DECLARATION("persistedSnapshot", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("persistentContainerWithName:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("persistentContainerWithName:managedObjectModel:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("persistentStore", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("persistentStoreCoordinator", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("persistentStoreDescriptionWithURL:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("persistentStoreDescriptions", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("persistentStoreForURL:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("persistentStores", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("predicate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("prepareForDeletion", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("preservesValueInHistoryOnDeletion", "B16@0:8", "")
+OBJC_DECLARATION("primitiveValueForKey:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("processID", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("processPendingChanges", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("progress", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("propagatesDeletesAtEndOfEvent", "B16@0:8", "")
+OBJC_DECLARATION("properties", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("propertiesByName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("propertiesToFetch", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("propertiesToGroupBy", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("propertiesToUpdate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("property", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("propertyCache", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("propertyName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("queryGenerationToken", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("recordForManagedObjectID:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("recordIDForManagedObjectID:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("recordIDsForManagedObjectIDs:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("recordsForManagedObjectIDs:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("redo", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("referenceObjectForObjectID:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("refreshAllObjects", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("refreshObject:mergeChanges:", "v28@0:8@16B24", "")
+OBJC_DECLARATION("registerStoreClass:forStoreType:", "v32@0:8#16@24", "v32@0:8#16@24")
+OBJC_DECLARATION("registeredObjects", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("registeredStoreTypes", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("relationshipKeyPathsForPrefetching", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("relationshipMappings", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("relationshipsByName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("relationshipsWithDestinationEntity:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("removePersistentStore:error:", "B32@0:8@16^@24", "")
+OBJC_DECLARATION("removeUbiquitousContentAndPersistentStoreAtURL:options:error:", "B40@0:8@16@24^@32", "")
+OBJC_DECLARATION("renamingIdentifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("replacePersistentStoreAtURL:destinationOptions:withPersistentStoreFromURL:sourceOptions:storeType:error:", "B64@0:8@16@24@32@40@48^@56", "")
+OBJC_DECLARATION("requestExpression", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("requestType", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("reset", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("resolveConflicts:error:", "B32@0:8@16^@24", "")
+OBJC_DECLARATION("resolveConstraintConflicts:error:", "B32@0:8@16^@24", "")
+OBJC_DECLARATION("resolveOptimisticLockingVersionConflicts:error:", "B32@0:8@16^@24", "")
+OBJC_DECLARATION("resolvedModel", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("result", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("resultType", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("resultType", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("retainsRegisteredObjects", "B16@0:8", "")
+OBJC_DECLARATION("returnsDistinctResults", "B16@0:8", "")
+OBJC_DECLARATION("returnsObjectsAsFaults", "B16@0:8", "")
+OBJC_DECLARATION("rollback", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("rollbackMergePolicy", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("save:", "B24@0:8^@16", "")
+OBJC_DECLARATION("searchableIndex:reindexAllSearchableItemsWithAcknowledgementHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24")
+OBJC_DECLARATION("searchableIndex:reindexSearchableItemsWithIdentifiers:acknowledgementHandler:", "v40@0:8@16@24@?32", "v40@0:8@16@24@?32")
+OBJC_DECLARATION("sectionForSectionIndexTitle:atIndex:", "q32@0:8@16q24", "q32@0:8@16q24")
+OBJC_DECLARATION("sectionIndexTitleForSectionName:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("sectionIndexTitles", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("sectionNameKeyPath", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("sections", "@16@0:8", "@16@0:8")
+OBJC_NEXT_TEXT
+OBJC_DECLARATION("setAbstract:", "v20@0:8B16", "")
+OBJC_DECLARATION("setAffectedStores:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAllowsCloudEncryption:", "v20@0:8B16", "")
+OBJC_DECLARATION("setAllowsExternalBinaryDataStorage:", "v20@0:8B16", "")
+OBJC_DECLARATION("setAscending:", "v20@0:8B16", "")
+OBJC_DECLARATION("setAttributeMappings:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAttributeType:", "v24@0:8Q16", "v24@0:8Q16")
+OBJC_DECLARATION("setAttributeValueClassName:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAutomaticallyMergesChangesFromParent:", "v20@0:8B16", "")
+OBJC_DECLARATION("setCloudKitContainerOptions:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setCollationType:", "v24@0:8Q16", "v24@0:8Q16")
+OBJC_DECLARATION("setCompoundIndexes:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setConfiguration:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setCoreSpotlightDisplayNameExpression:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setDatabaseScope:", "v24@0:8q16", "v24@0:8q16")
+OBJC_DECLARATION("setDefaultValue:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setDelegate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setDeleteRule:", "v24@0:8Q16", "v24@0:8Q16")
+OBJC_DECLARATION("setDerivationExpression:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setDestinationEntity:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setDestinationEntityName:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setDestinationEntityVersionHash:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setDictionaryHandler:", "v24@0:8@?16", "v24@0:8@?16")
+OBJC_DECLARATION("setDidMigrateHandler:", "v24@0:8@?16", "v24@0:8@?16")
+OBJC_DECLARATION("setElements:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setEntities:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setEntities:forConfiguration:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("setEntity:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setEntityMappings:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setEntityMigrationPolicyClassName:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setEstimatedResultCount:", "v24@0:8q16", "v24@0:8q16")
+OBJC_DECLARATION("setExpression:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setExpressionResultType:", "v24@0:8Q16", "v24@0:8Q16")
+OBJC_DECLARATION("setFetchBatchSize:", "v24@0:8Q16", "v24@0:8Q16")
+OBJC_DECLARATION("setFetchLimit:", "v24@0:8Q16", "v24@0:8Q16")
+OBJC_DECLARATION("setFetchOffset:", "v24@0:8Q16", "v24@0:8Q16")
+OBJC_DECLARATION("setFetchRequest:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setFetchRequestTemplate:forName:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("setHavingPredicate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setIdentifier:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setIncludesPendingChanges:", "v20@0:8B16", "")
+OBJC_DECLARATION("setIncludesPropertyValues:", "v20@0:8B16", "")
+OBJC_DECLARATION("setIncludesSubentities:", "v20@0:8B16", "")
+OBJC_DECLARATION("setIndexed:", "v20@0:8B16", "")
+OBJC_DECLARATION("setIndexedBySpotlight:", "v20@0:8B16", "")
+OBJC_DECLARATION("setIndexes:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setInverseRelationship:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setLabel:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setLocalizationDictionary:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setManagedObjectClassName:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setManagedObjectHandler:", "v24@0:8@?16", "v24@0:8@?16")
+OBJC_DECLARATION("setMappingType:", "v24@0:8Q16", "v24@0:8Q16")
+OBJC_DECLARATION("setMaxCount:", "v24@0:8Q16", "v24@0:8Q16")
+OBJC_DECLARATION("setMergePolicy:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setMetadata:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setMetadata:forPersistentStore:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("setMetadata:forPersistentStoreOfType:URL:error:", "B48@0:8@16@24@32^@40", "")
+OBJC_DECLARATION("setMetadata:forPersistentStoreOfType:URL:options:error:", "B56@0:8@16@24@32@40^@48", "")
+OBJC_DECLARATION("setMetadata:forPersistentStoreWithURL:error:", "B40@0:8@16@24^@32", "")
+OBJC_DECLARATION("setMinCount:", "v24@0:8Q16", "v24@0:8Q16")
+OBJC_DECLARATION("setName:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setObjectsToInsert:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setObservationInfo:", "v24@0:8^v16", "v24@0:8^v16")
+OBJC_DECLARATION("setOption:forKey:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("setOptional:", "v20@0:8B16", "")
+OBJC_DECLARATION("setOrdered:", "v20@0:8B16", "")
+OBJC_DECLARATION("setParentContext:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setPartialIndexPredicate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setPersistentStoreCoordinator:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setPersistentStoreDescriptions:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setPredicate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setPreservesValueInHistoryOnDeletion:", "v20@0:8B16", "")
+OBJC_DECLARATION("setPrimitiveValue:forKey:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("setPropagatesDeletesAtEndOfEvent:", "v20@0:8B16", "")
+OBJC_DECLARATION("setProperties:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setPropertiesToFetch:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setPropertiesToGroupBy:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setPropertiesToUpdate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setPropertyCache:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setQueryGenerationFromToken:error:", "B32@0:8@16^@24", "")
+OBJC_DECLARATION("setReadOnly:", "v20@0:8B16", "")
+OBJC_DECLARATION("setRelationshipKeyPathsForPrefetching:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setRelationshipMappings:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setRenamingIdentifier:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setResultType:", "v24@0:8Q16", "v24@0:8Q16")
+OBJC_DECLARATION("setResultType:", "v24@0:8q16", "v24@0:8q16")
+OBJC_DECLARATION("setRetainsRegisteredObjects:", "v20@0:8B16", "")
+OBJC_DECLARATION("setReturnsDistinctResults:", "v20@0:8B16", "")
+OBJC_DECLARATION("setReturnsObjectsAsFaults:", "v20@0:8B16", "")
+OBJC_DECLARATION("setShouldAddStoreAsynchronously:", "v20@0:8B16", "")
+OBJC_DECLARATION("setShouldDeleteInaccessibleFaults:", "v20@0:8B16", "")
+OBJC_DECLARATION("setShouldInferMappingModelAutomatically:", "v20@0:8B16", "")
+OBJC_DECLARATION("setShouldMigrateStoreAutomatically:", "v20@0:8B16", "")
+OBJC_DECLARATION("setShouldRefreshRefetchedObjects:", "v20@0:8B16", "")
+OBJC_DECLARATION("setSortDescriptors:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setSourceEntityName:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setSourceEntityVersionHash:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setSourceExpression:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setStalenessInterval:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setStoredInExternalRecord:", "v20@0:8B16", "")
+OBJC_DECLARATION("setSubentities:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setTimeout:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setTransactionAuthor:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setTransient:", "v20@0:8B16", "")
+OBJC_DECLARATION("setType:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setURL:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setURL:forPersistentStore:", "B32@0:8@16@24", "")
+OBJC_DECLARATION("setUndoManager:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setUniquenessConstraints:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setUserInfo:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setUsesStoreSpecificMigrationManager:", "v20@0:8B16", "")
+OBJC_DECLARATION("setValidationPredicates:withValidationWarnings:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("setValue:forKey:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("setValue:forPragmaNamed:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("setValueExpression:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setValueTransformerName:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setVersionHashModifier:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setVersionIdentifiers:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setWillMigrateHandler:", "v24@0:8@?16", "v24@0:8@?16")
+OBJC_DECLARATION("shouldAddStoreAsynchronously", "B16@0:8", "")
+OBJC_DECLARATION("shouldDeleteInaccessibleFaults", "B16@0:8", "")
+OBJC_DECLARATION("shouldHandleInaccessibleFault:forObjectID:triggeredByProperty:", "B40@0:8@16@24@32", "")
+OBJC_DECLARATION("shouldInferMappingModelAutomatically", "B16@0:8", "")
+OBJC_DECLARATION("shouldMigrateStoreAutomatically", "B16@0:8", "")
+OBJC_DECLARATION("shouldRefreshRefetchedObjects", "B16@0:8", "")
+OBJC_DECLARATION("sortDescriptors", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("sourceContext", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("sourceEntityForEntityMapping:", "@24@0:8@16", "@24@0:8@16")
+OBJC_NEXT_TEXT
+OBJC_DECLARATION("sourceEntityName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("sourceEntityVersionHash", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("sourceExpression", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("sourceInstancesForEntityMappingNamed:destinationInstances:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("sourceModel", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("sourceObject", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("sqlitePragmas", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("stages", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("stalenessInterval", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("startDate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("startSpotlightIndexing", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("stopSpotlightIndexing", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("storeID", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("storeIdentifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("subentities", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("subentitiesByName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("succeeded", "B16@0:8", "")
+OBJC_DECLARATION("superentity", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("timeout", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("timestamp", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("token", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("tombstone", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("transaction", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("transactionAuthor", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("transactionNumber", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("tryLock", "B16@0:8", "")
+OBJC_DECLARATION("type", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("type", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("undo", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("undoManager", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("uniquenessConstraints", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("unlock", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("updateCacheNode:fromManagedObject:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("updateWithValues:version:", "v32@0:8@16Q24", "v32@0:8@16Q24")
+OBJC_DECLARATION("updatedObjects", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("updatedProperties", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("userInfo", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("usesStoreSpecificMigrationManager", "B16@0:8", "")
+OBJC_DECLARATION("validateForDelete:", "B24@0:8^@16", "")
+OBJC_DECLARATION("validateForInsert:", "B24@0:8^@16", "")
+OBJC_DECLARATION("validateForUpdate:", "B24@0:8^@16", "")
+OBJC_DECLARATION("validateValue:forKey:error:", "B40@0:8^@16@24^@32", "")
+OBJC_DECLARATION("validationPredicates", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("validationWarnings", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("valueExpression", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("valueForKey:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("valueForPropertyDescription:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("valueTransformerName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("version", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("versionChecksum", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("versionChecksums", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("versionHash", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("versionHashModifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("versionIdentifiers", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("viewContext", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("willAccessValueForKey:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("willChangeValueForKey:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("willChangeValueForKey:withSetMutation:usingObjects:", "v40@0:8@16Q24@32", "v40@0:8@16Q24@32")
+OBJC_DECLARATION("willMigrateHandler", "@?16@0:8", "@?16@0:8")
+OBJC_DECLARATION("willRemoveCacheNodes:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("willRemoveFromPersistentStoreCoordinator:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("willSave", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("willTurnIntoFault", "v16@0:8", "v16@0:8")
+OBJC_FRAMEWORK("CoreLocation", "/System/Library/Frameworks/CoreLocation.framework/CoreLocation|/System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation")
+OBJC_DECLARATION("ISOcountryCode", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("UUID", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("accuracy", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("accuracyAuthorization", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("accuracyLimited", "B16@0:8", "")
+OBJC_DECLARATION("activityType", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("addConditionForMonitoring:identifier:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("addConditionForMonitoring:identifier:assumedState:", "v40@0:8@16@24Q32", "v40@0:8@16@24Q32")
+OBJC_DECLARATION("addressDictionary", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("administrativeArea", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("allowDeferredLocationUpdatesUntilTraveled:timeout:", "v32@0:8d16d24", "v32@0:8d16d24")
+OBJC_DECLARATION("allowsBackgroundLocationUpdates", "B16@0:8", "")
+OBJC_DECLARATION("altitude", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("alwaysAuthorizationDenied", "B16@0:8", "")
+OBJC_DECLARATION("areasOfInterest", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("arrivalDate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("authorizationDenied", "B16@0:8", "")
+OBJC_DECLARATION("authorizationDeniedGlobally", "B16@0:8", "")
+OBJC_DECLARATION("authorizationRequestInProgress", "B16@0:8", "")
+OBJC_DECLARATION("authorizationRestricted", "B16@0:8", "")
+OBJC_DECLARATION("authorizationStatus", "i16@0:8", "i16@0:8")
+OBJC_DECLARATION("backgroundActivitySession", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("backgroundActivitySessionWithQueue:handler:", "@32@0:8@16@?24", "@32@0:8@16@?24")
+OBJC_DECLARATION("beaconIdentityConstraint", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("cancelGeocode", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("center", "{CLLocationCoordinate2D=dd}16@0:8", "{CLLocationCoordinate2D=dd}16@0:8")
+OBJC_DECLARATION("condition", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("conditionLimitExceeded", "B16@0:8", "")
+OBJC_DECLARATION("conditionUnsupported", "B16@0:8", "")
+OBJC_DECLARATION("configWithMonitorName:queue:eventHandler:", "@40@0:8@16@24@?32", "@40@0:8@16@24@?32")
+OBJC_DECLARATION("containsCoordinate:", "B32@0:8{CLLocationCoordinate2D=dd}16", "")
+OBJC_DECLARATION("coordinate", "{CLLocationCoordinate2D=dd}16@0:8", "{CLLocationCoordinate2D=dd}16@0:8")
+OBJC_DECLARATION("country", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("course", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("courseAccuracy", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("date", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("deferredLocationUpdatesAvailable", "B16@0:8", "")
+OBJC_DECLARATION("delegate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("departureDate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("desiredAccuracy", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("didReceiveLocationPushPayload:completion:", "v32@0:8@16@?24", "v32@0:8@16@?24")
+OBJC_DECLARATION("disallowDeferredLocationUpdates", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("dismissHeadingCalibrationDisplay", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("distanceFilter", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("distanceFromLocation:", "d24@0:8@16", "d24@0:8@16")
+OBJC_DECLARATION("ellipsoidalAltitude", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("eventHandler", "@?16@0:8", "@?16@0:8")
+OBJC_DECLARATION("floor", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("fullAccuracyDenied", "B16@0:8", "")
+OBJC_DECLARATION("geocodeAddressDictionary:completionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24")
+OBJC_DECLARATION("geocodeAddressString:completionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24")
+OBJC_DECLARATION("geocodeAddressString:inRegion:completionHandler:", "v40@0:8@16@24@?32", "v40@0:8@16@24@?32")
+OBJC_DECLARATION("geocodeAddressString:inRegion:preferredLocale:completionHandler:", "v48@0:8@16@24@32@?40", "v48@0:8@16@24@32@?40")
+OBJC_DECLARATION("geocodePostalAddress:completionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24")
+OBJC_DECLARATION("geocodePostalAddress:preferredLocale:completionHandler:", "v40@0:8@16@24@?32", "v40@0:8@16@24@?32")
+OBJC_DECLARATION("getDistanceFrom:", "d24@0:8@16", "d24@0:8@16")
+OBJC_DECLARATION("heading", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("headingAccuracy", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("headingAvailable", "B16@0:8", "")
+OBJC_DECLARATION("headingFilter", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("headingOrientation", "i16@0:8", "i16@0:8")
+OBJC_DECLARATION("horizontalAccuracy", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("identifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("init", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("initCircularRegionWithCenter:radius:identifier:", "@48@0:8{CLLocationCoordinate2D=dd}16d32@40", "@48@0:8{CLLocationCoordinate2D=dd}16d32@40")
+OBJC_NEXT_TEXT
+OBJC_DECLARATION("initWithBeaconIdentityConstraint:identifier:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("initWithCenter:radius:", "@40@0:8{CLLocationCoordinate2D=dd}16d32", "@40@0:8{CLLocationCoordinate2D=dd}16d32")
+OBJC_DECLARATION("initWithCenter:radius:identifier:", "@48@0:8{CLLocationCoordinate2D=dd}16d32@40", "@48@0:8{CLLocationCoordinate2D=dd}16d32@40")
+OBJC_DECLARATION("initWithCoordinate:altitude:horizontalAccuracy:verticalAccuracy:course:courseAccuracy:speed:speedAccuracy:timestamp:", "@96@0:8{CLLocationCoordinate2D=dd}16d32d40d48d56d64d72d80@88", "@96@0:8{CLLocationCoordinate2D=dd}16d32d40d48d56d64d72d80@88")
+OBJC_DECLARATION("initWithCoordinate:altitude:horizontalAccuracy:verticalAccuracy:course:courseAccuracy:speed:speedAccuracy:timestamp:sourceInfo:", "@104@0:8{CLLocationCoordinate2D=dd}16d32d40d48d56d64d72d80@88@96", "@104@0:8{CLLocationCoordinate2D=dd}16d32d40d48d56d64d72d80@88@96")
+OBJC_DECLARATION("initWithCoordinate:altitude:horizontalAccuracy:verticalAccuracy:course:speed:timestamp:", "@80@0:8{CLLocationCoordinate2D=dd}16d32d40d48d56d64@72", "@80@0:8{CLLocationCoordinate2D=dd}16d32d40d48d56d64@72")
+OBJC_DECLARATION("initWithCoordinate:altitude:horizontalAccuracy:verticalAccuracy:timestamp:", "@64@0:8{CLLocationCoordinate2D=dd}16d32d40d48@56", "@64@0:8{CLLocationCoordinate2D=dd}16d32d40d48@56")
+OBJC_DECLARATION("initWithLatitude:longitude:", "@32@0:8d16d24", "@32@0:8d16d24")
+OBJC_DECLARATION("initWithPlacemark:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("initWithProximityUUID:identifier:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("initWithProximityUUID:major:identifier:", "@36@0:8@16S24@28", "@36@0:8@16S24@28")
+OBJC_DECLARATION("initWithProximityUUID:major:minor:identifier:", "@40@0:8@16S24S28@32", "@40@0:8@16S24S28@32")
+OBJC_DECLARATION("initWithSoftwareSimulationState:andExternalAccessoryState:", "@24@0:8B16B20", "")
+OBJC_DECLARATION("initWithUUID:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("initWithUUID:identifier:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("initWithUUID:major:", "@28@0:8@16S24", "@28@0:8@16S24")
+OBJC_DECLARATION("initWithUUID:major:identifier:", "@36@0:8@16S24@28", "@36@0:8@16S24@28")
+OBJC_DECLARATION("initWithUUID:major:minor:", "@32@0:8@16S24S28", "@32@0:8@16S24S28")
+OBJC_DECLARATION("initWithUUID:major:minor:identifier:", "@40@0:8@16S24S28@32", "@40@0:8@16S24S28@32")
+OBJC_DECLARATION("inlandWater", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("insufficientlyInUse", "B16@0:8", "")
+OBJC_DECLARATION("invalidate", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("isAuthorizedForWidgetUpdates", "B16@0:8", "")
+OBJC_DECLARATION("isGeocoding", "B16@0:8", "")
+OBJC_DECLARATION("isMonitoringAvailableForClass:", "B24@0:8#16", "")
+OBJC_DECLARATION("isProducedByAccessory", "B16@0:8", "")
+OBJC_DECLARATION("isRangingAvailable", "B16@0:8", "")
+OBJC_DECLARATION("isSimulatedBySoftware", "B16@0:8", "")
+OBJC_DECLARATION("isStationary", "B16@0:8", "")
+OBJC_DECLARATION("lastEvent", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("level", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("liveUpdaterWithConfiguration:queue:handler:", "@40@0:8q16@24@?32", "@40@0:8q16@24@?32")
+OBJC_DECLARATION("liveUpdaterWithQueue:handler:", "@32@0:8@16@?24", "@32@0:8@16@?24")
+OBJC_DECLARATION("locality", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("location", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("locationManager:didChangeAuthorizationStatus:", "v28@0:8@16i24", "v28@0:8@16i24")
+OBJC_DECLARATION("locationManager:didDetermineState:forRegion:", "v40@0:8@16q24@32", "v40@0:8@16q24@32")
+OBJC_DECLARATION("locationManager:didEnterRegion:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("locationManager:didExitRegion:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("locationManager:didFailRangingBeaconsForConstraint:error:", "v40@0:8@16@24@32", "v40@0:8@16@24@32")
+OBJC_DECLARATION("locationManager:didFailWithError:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("locationManager:didFinishDeferredUpdatesWithError:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("locationManager:didRangeBeacons:inRegion:", "v40@0:8@16@24@32", "v40@0:8@16@24@32")
+OBJC_DECLARATION("locationManager:didRangeBeacons:satisfyingConstraint:", "v40@0:8@16@24@32", "v40@0:8@16@24@32")
+OBJC_DECLARATION("locationManager:didStartMonitoringForRegion:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("locationManager:didUpdateHeading:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("locationManager:didUpdateLocations:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("locationManager:didUpdateToLocation:fromLocation:", "v40@0:8@16@24@32", "v40@0:8@16@24@32")
+OBJC_DECLARATION("locationManager:didVisit:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("locationManager:monitoringDidFailForRegion:withError:", "v40@0:8@16@24@32", "v40@0:8@16@24@32")
+OBJC_DECLARATION("locationManager:rangingBeaconsDidFailForRegion:withError:", "v40@0:8@16@24@32", "v40@0:8@16@24@32")
+OBJC_DECLARATION("locationManagerDidChangeAuthorization:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("locationManagerDidPauseLocationUpdates:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("locationManagerDidResumeLocationUpdates:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("locationManagerShouldDisplayHeadingCalibration:", "B24@0:8@16", "")
+OBJC_DECLARATION("locationServicesEnabled", "B16@0:8", "")
+OBJC_DECLARATION("locationUnavailable", "B16@0:8", "")
+OBJC_DECLARATION("magneticHeading", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("major", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("maximumRegionMonitoringDistance", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("minor", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("monitoredIdentifiers", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("monitoredRegions", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("monitoringRecordForIdentifier:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("name", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("new", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("notifyEntryStateOnDisplay", "B16@0:8", "")
+OBJC_DECLARATION("notifyOnEntry", "B16@0:8", "")
+OBJC_DECLARATION("notifyOnExit", "B16@0:8", "")
+OBJC_DECLARATION("ocean", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("pause", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("pausesLocationUpdatesAutomatically", "B16@0:8", "")
+OBJC_DECLARATION("peripheralDataWithMeasuredPower:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("persistenceUnavailable", "B16@0:8", "")
+OBJC_DECLARATION("postalAddress", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("postalCode", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("proximity", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("proximityUUID", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("purpose", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("queue", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("radius", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("rangedBeaconConstraints", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("rangedRegions", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("refinement", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("region", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("regionMonitoringAvailable", "B16@0:8", "")
+OBJC_DECLARATION("regionMonitoringEnabled", "B16@0:8", "")
+OBJC_DECLARATION("removeConditionFromMonitoringWithIdentifier:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("requestAlwaysAuthorization", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("requestHistoricalLocationsWithPurposeKey:sampleCount:completionHandler:", "v40@0:8@16q24@?32", "v40@0:8@16q24@?32")
+OBJC_DECLARATION("requestLocation", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("requestMonitorWithConfiguration:completion:", "v32@0:8@16@?24", "v32@0:8@16@?24")
+OBJC_DECLARATION("requestStateForRegion:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("requestTemporaryFullAccuracyAuthorizationWithPurposeKey:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("requestTemporaryFullAccuracyAuthorizationWithPurposeKey:completion:", "v32@0:8@16@?24", "v32@0:8@16@?24")
+OBJC_DECLARATION("requestWhenInUseAuthorization", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("resume", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("reverseGeocodeLocation:completionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24")
+OBJC_DECLARATION("reverseGeocodeLocation:preferredLocale:completionHandler:", "v40@0:8@16@24@?32", "v40@0:8@16@24@?32")
+OBJC_DECLARATION("rssi", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("serviceExtensionWillTerminate", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("serviceSessionRequired", "B16@0:8", "")
+OBJC_DECLARATION("sessionRequiringAuthorization:", "@24@0:8q16", "@24@0:8q16")
+OBJC_DECLARATION("sessionRequiringAuthorization:fullAccuracyPurposeKey:", "@32@0:8q16@24", "@32@0:8q16@24")
+OBJC_DECLARATION("sessionRequiringAuthorization:fullAccuracyPurposeKey:queue:handler:", "@48@0:8q16@24@32@?40", "@48@0:8q16@24@32@?40")
+OBJC_DECLARATION("sessionRequiringAuthorization:queue:handler:", "@40@0:8q16@24@?32", "@40@0:8q16@24@?32")
+OBJC_DECLARATION("setActivityType:", "v24@0:8q16", "v24@0:8q16")
+OBJC_DECLARATION("setAllowsBackgroundLocationUpdates:", "v20@0:8B16", "")
+OBJC_DECLARATION("setDelegate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setDesiredAccuracy:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setDistanceFilter:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setHeadingFilter:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setHeadingOrientation:", "v20@0:8i16", "v20@0:8i16")
+OBJC_DECLARATION("setNotifyEntryStateOnDisplay:", "v20@0:8B16", "")
+OBJC_DECLARATION("setNotifyOnEntry:", "v20@0:8B16", "")
+OBJC_DECLARATION("setNotifyOnExit:", "v20@0:8B16", "")
+OBJC_DECLARATION("setPausesLocationUpdatesAutomatically:", "v20@0:8B16", "")
+OBJC_DECLARATION("setPurpose:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setShowsBackgroundLocationIndicator:", "v20@0:8B16", "")
+OBJC_DECLARATION("showsBackgroundLocationIndicator", "B16@0:8", "")
+OBJC_DECLARATION("significantLocationChangeMonitoringAvailable", "B16@0:8", "")
+OBJC_DECLARATION("sourceInformation", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("speed", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("speedAccuracy", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("startMonitoringForRegion:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("startMonitoringForRegion:desiredAccuracy:", "v32@0:8@16d24", "v32@0:8@16d24")
+OBJC_DECLARATION("startMonitoringLocationPushesWithCompletion:", "v24@0:8@?16", "v24@0:8@?16")
+OBJC_DECLARATION("startMonitoringSignificantLocationChanges", "v16@0:8", "v16@0:8")
+OBJC_NEXT_TEXT
+OBJC_DECLARATION("startMonitoringVisits", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("startRangingBeaconsInRegion:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("startRangingBeaconsSatisfyingConstraint:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("startUpdatingHeading", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("startUpdatingLocation", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("state", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("stationary", "B16@0:8", "")
+OBJC_DECLARATION("stopMonitoringForRegion:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("stopMonitoringLocationPushes", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("stopMonitoringSignificantLocationChanges", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("stopMonitoringVisits", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("stopRangingBeaconsInRegion:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("stopRangingBeaconsSatisfyingConstraint:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("stopUpdatingHeading", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("stopUpdatingLocation", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("subAdministrativeArea", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("subLocality", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("subThoroughfare", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("thoroughfare", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("timeZone", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("timestamp", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("trueHeading", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("verticalAccuracy", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("x", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("y", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("z", "d16@0:8", "d16@0:8")
+OBJC_FRAMEWORK("CoreSpotlight", "/System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight|/System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight")
+OBJC_DECLARATION("EXIFGPSVersion", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("EXIFVersion", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("GPSAreaInformation", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("GPSDOP", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("GPSDateStamp", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("GPSDestBearing", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("GPSDestDistance", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("GPSDestLatitude", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("GPSDestLongitude", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("GPSDifferental", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("GPSMapDatum", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("GPSMeasureMode", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("GPSProcessingMethod", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("GPSStatus", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("GPSTrack", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("HTMLContentData", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("ISOSpeed", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("URL", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("accountHandles", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("accountIdentifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("acquisitionMake", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("acquisitionModel", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("actionIdentifiers", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("addedDate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("additionalRecipients", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("album", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("allDay", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("alternateNames", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("altitude", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("aperture", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("artist", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("attributeSet", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("audiences", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("audioBitRate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("audioChannelCount", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("audioEncodingApplication", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("audioSampleRate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("audioTrackNumber", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("authorAddresses", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("authorEmailAddresses", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("authorNames", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("authors", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("beginIndexBatch", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("bitsPerSample", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("cameraOwner", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("cancel", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("city", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("codecs", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("colorSpace", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("comment", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("compare:", "q24@0:8@16", "q24@0:8@16")
+OBJC_DECLARATION("compareByRank:", "q24@0:8@16", "q24@0:8@16")
+OBJC_DECLARATION("completionDate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("completionHandler", "@?16@0:8", "@?16@0:8")
+OBJC_DECLARATION("composer", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("contactIdentifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("contactKeywords", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("containerDisplayName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("containerIdentifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("containerOrder", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("containerTitle", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("contentAttributeSet", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("contentCreationDate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("contentDescription", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("contentModificationDate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("contentRating", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("contentSources", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("contentType", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("contentTypeTree", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("contentURL", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("contributors", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("copyright", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("country", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("coverage", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("creator", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("darkThumbnailURL", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("dataForSearchableIndex:itemIdentifier:typeIdentifier:error:", "@48@0:8@16@24@32o^@40", "@48@0:8@16@24@32o^@40")
+OBJC_DECLARATION("defaultSearchableIndex", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("deleteAllSearchableItemsWithCompletionHandler:", "v24@0:8@?16", "v24@0:8@?16")
+OBJC_DECLARATION("deleteSearchableItemsWithDomainIdentifiers:completionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24")
+OBJC_DECLARATION("deleteSearchableItemsWithIdentifiers:completionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24")
+OBJC_DECLARATION("deliveryType", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("director", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("disableSemanticSearch", "B16@0:8", "")
+OBJC_DECLARATION("displayName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("domainIdentifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("downloadedDate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("dueDate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("duration", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("editors", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("emailAddresses", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("emailHeaders", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("enableRankedResults", "B16@0:8", "")
+OBJC_DECLARATION("encodingApplications", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("endDate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("endIndexBatchWithClientState:completionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24")
+OBJC_DECLARATION("endIndexBatchWithExpectedClientState:newClientState:completionHandler:", "v40@0:8@16@24@?32", "v40@0:8@16@24@?32")
+OBJC_DECLARATION("expirationDate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("exposureMode", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("exposureProgram", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("exposureTime", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("exposureTimeString", "@16@0:8", "@16@0:8")
+OBJC_NEXT_TEXT
+OBJC_DECLARATION("fNumber", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("fetchAttributes", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("fetchDataForBundleIdentifier:itemIdentifier:contentType:completionHandler:", "v48@0:8@16@24@32@?40", "v48@0:8@16@24@32@?40")
+OBJC_DECLARATION("fetchLastClientStateWithCompletionHandler:", "v24@0:8@?16", "v24@0:8@?16")
+OBJC_DECLARATION("fileSize", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("fileURLForSearchableIndex:itemIdentifier:typeIdentifier:inPlace:error:", "@52@0:8@16@24@32B40o^@44", "")
+OBJC_DECLARATION("filterQueries", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("focalLength", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("fontNames", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("foundItemCount", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("foundItemsHandler", "@?16@0:8", "@?16@0:8")
+OBJC_DECLARATION("foundSuggestionCount", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("foundSuggestionsHandler", "@?16@0:8", "@?16@0:8")
+OBJC_DECLARATION("fullyFormattedAddress", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("genre", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("handleIdentifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("handles", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("hasAlphaChannel", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("headline", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("hiddenAdditionalRecipients", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("identifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("imageDirection", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("importantDates", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("indexDelegate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("indexSearchableItems:completionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24")
+OBJC_DECLARATION("information", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("init", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("initWithContentType:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("initWithDisplayName:handles:handleIdentifier:", "@40@0:8@16@24@32", "@40@0:8@16@24@32")
+OBJC_DECLARATION("initWithItemContentType:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("initWithKeyName:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("initWithKeyName:searchable:searchableByDefault:unique:multiValued:", "@40@0:8@16B24B28B32B36", "")
+OBJC_DECLARATION("initWithLocalizedStrings:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("initWithName:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("initWithName:protectionClass:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("initWithQueryString:attributes:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("initWithQueryString:queryContext:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("initWithUniqueIdentifier:domainIdentifier:attributeSet:", "@40@0:8@16@24@32", "@40@0:8@16@24@32")
+OBJC_DECLARATION("initWithUserQueryString:userQueryContext:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("instantMessageAddresses", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("instructions", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("isCancelled", "B16@0:8", "")
+OBJC_DECLARATION("isFlashOn", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("isFocalLength35mm", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("isGeneralMIDISequence", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("isIndexingAvailable", "B16@0:8", "")
+OBJC_DECLARATION("isLikelyJunk", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("isLocal", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("isMultiValued", "B16@0:8", "")
+OBJC_DECLARATION("isPriority", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("isRedEyeOn", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("isSearchable", "B16@0:8", "")
+OBJC_DECLARATION("isSearchableByDefault", "B16@0:8", "")
+OBJC_DECLARATION("isStreamable", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("isUnique", "B16@0:8", "")
+OBJC_DECLARATION("isUpdate", "B16@0:8", "")
+OBJC_DECLARATION("isUserCreated", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("isUserCurated", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("isUserOwned", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("keyName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("keySignature", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("keyboardLanguage", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("keywords", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("kind", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("languages", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("lastUsedDate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("latitude", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("layerNames", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("lensModel", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("localizedAttributedSuggestion", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("localizedString", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("longitude", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("lyricist", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("mailboxIdentifiers", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("maxAperture", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("maxRankedResultCount", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("maxResultCount", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("maxSuggestionCount", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("mediaTypes", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("metadataModificationDate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("meteringMode", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("moveFrom:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("musicalGenre", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("musicalInstrumentCategory", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("musicalInstrumentName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("namedLocation", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("organizations", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("orientation", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("originalFormat", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("originalSource", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("pageCount", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("pageHeight", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("pageWidth", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("participants", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("path", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("performers", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("phoneNumbers", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("pixelCount", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("pixelHeight", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("pixelWidth", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("playCount", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("postalCode", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("prepare", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("prepareProtectionClasses:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("primaryRecipients", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("producer", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("profileName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("projects", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("protectionClasses", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("providerDataTypeIdentifiers", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("providerFileTypeIdentifiers", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("providerInPlaceFileTypeIdentifiers", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("publishers", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("rankingHint", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("rating", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("ratingDescription", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("recipientAddresses", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("recipientEmailAddresses", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("recipientNames", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("recordingDate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("relatedUniqueIdentifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("resolutionHeightDPI", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("resolutionWidthDPI", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("rights", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("role", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("searchableIndex:reindexAllSearchableItemsWithAcknowledgementHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24")
+OBJC_DECLARATION("searchableIndex:reindexSearchableItemsWithIdentifiers:acknowledgementHandler:", "v40@0:8@16@24@?32", "v40@0:8@16@24@?32")
+OBJC_DECLARATION("searchableIndexDidFinishThrottle:", "v24@0:8@16", "v24@0:8@16")
+OBJC_NEXT_TEXT
+OBJC_DECLARATION("searchableIndexDidThrottle:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("searchableItemsDidUpdate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("searchableItemsForIdentifiers:searchableItemsHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24")
+OBJC_DECLARATION("securityMethod", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("setAccountHandles:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAccountIdentifier:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAcquisitionMake:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAcquisitionModel:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setActionIdentifiers:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAddedDate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAdditionalRecipients:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAlbum:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAllDay:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAlternateNames:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAltitude:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAperture:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setArtist:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAttributeSet:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAudiences:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAudioBitRate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAudioChannelCount:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAudioEncodingApplication:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAudioSampleRate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAudioTrackNumber:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAuthorAddresses:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAuthorEmailAddresses:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAuthorNames:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAuthors:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setBitsPerSample:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setCameraOwner:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setCity:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setCodecs:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setColorSpace:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setComment:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setCompletionDate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setCompletionHandler:", "v24@0:8@?16", "v24@0:8@?16")
+OBJC_DECLARATION("setComposer:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setContactIdentifier:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setContactKeywords:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setContainerDisplayName:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setContainerIdentifier:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setContainerOrder:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setContainerTitle:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setContentAttributeSet:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setContentCreationDate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setContentDescription:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setContentModificationDate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setContentRating:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setContentSources:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setContentType:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setContentTypeTree:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setContentURL:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setContributors:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setCopyright:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setCountry:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setCoverage:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setCreator:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setDarkThumbnailURL:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setDeliveryType:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setDirector:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setDisableSemanticSearch:", "v20@0:8B16", "")
+OBJC_DECLARATION("setDisplayName:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setDomainIdentifier:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setDownloadedDate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setDueDate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setDuration:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setEXIFGPSVersion:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setEXIFVersion:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setEditors:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setEmailAddresses:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setEmailHeaders:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setEnableRankedResults:", "v20@0:8B16", "")
+OBJC_DECLARATION("setEncodingApplications:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setEndDate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setExpirationDate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setExposureMode:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setExposureProgram:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setExposureTime:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setExposureTimeString:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setFNumber:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setFetchAttributes:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setFileSize:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setFilterQueries:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setFlashOn:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setFocalLength35mm:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setFocalLength:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setFontNames:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setFoundItemsHandler:", "v24@0:8@?16", "v24@0:8@?16")
+OBJC_DECLARATION("setFoundSuggestionsHandler:", "v24@0:8@?16", "v24@0:8@?16")
+OBJC_DECLARATION("setFullyFormattedAddress:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setGPSAreaInformation:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setGPSDOP:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setGPSDateStamp:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setGPSDestBearing:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setGPSDestDistance:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setGPSDestLatitude:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setGPSDestLongitude:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setGPSDifferental:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setGPSMapDatum:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setGPSMeasureMode:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setGPSProcessingMethod:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setGPSStatus:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setGPSTrack:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setGeneralMIDISequence:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setGenre:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setHTMLContentData:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setHasAlphaChannel:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setHeadline:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setHiddenAdditionalRecipients:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setISOSpeed:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setIdentifier:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setImageDirection:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setImportantDates:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setIndexDelegate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setInformation:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setInstantMessageAddresses:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setInstructions:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setIsUpdate:", "v20@0:8B16", "")
+OBJC_DECLARATION("setKeySignature:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setKeyboardLanguage:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setKeywords:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setKind:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setLanguages:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setLastUsedDate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setLatitude:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setLayerNames:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setLensModel:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setLikelyJunk:", "v24@0:8@16", "v24@0:8@16")
+OBJC_NEXT_TEXT
+OBJC_DECLARATION("setLocal:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setLongitude:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setLyricist:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setMailboxIdentifiers:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setMaxAperture:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setMaxRankedResultCount:", "v24@0:8q16", "v24@0:8q16")
+OBJC_DECLARATION("setMaxResultCount:", "v24@0:8q16", "v24@0:8q16")
+OBJC_DECLARATION("setMaxSuggestionCount:", "v24@0:8q16", "v24@0:8q16")
+OBJC_DECLARATION("setMediaTypes:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setMetadataModificationDate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setMeteringMode:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setMusicalGenre:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setMusicalInstrumentCategory:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setMusicalInstrumentName:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setNamedLocation:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setOrganizations:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setOrientation:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setOriginalFormat:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setOriginalSource:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setPageCount:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setPageHeight:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setPageWidth:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setParticipants:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setPath:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setPerformers:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setPhoneNumbers:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setPixelCount:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setPixelHeight:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setPixelWidth:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setPlayCount:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setPostalCode:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setPrimaryRecipients:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setProducer:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setProfileName:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setProjects:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setProtectionClasses:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setProviderDataTypeIdentifiers:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setProviderFileTypeIdentifiers:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setProviderInPlaceFileTypeIdentifiers:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setPublishers:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setRankingHint:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setRating:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setRatingDescription:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setRecipientAddresses:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setRecipientEmailAddresses:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setRecipientNames:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setRecordingDate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setRedEyeOn:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setRelatedUniqueIdentifier:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setResolutionHeightDPI:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setResolutionWidthDPI:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setRights:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setRole:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setSecurityMethod:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setSharedItemContentType:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setSourceOptions:", "v24@0:8Q16", "v24@0:8Q16")
+OBJC_DECLARATION("setSpeed:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setStartDate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setStateOrProvince:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setStreamable:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setSubThoroughfare:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setSubject:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setSupportsNavigation:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setSupportsPhoneCall:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setTempo:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setTextContent:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setTheme:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setThoroughfare:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setThumbnailData:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setThumbnailURL:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setTimeSignature:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setTimestamp:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setTitle:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setTotalBitRate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setTranscribedTextContent:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setURL:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setUniqueIdentifier:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setUpdateListenerOptions:", "v24@0:8Q16", "v24@0:8Q16")
+OBJC_DECLARATION("setUserCreated:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setUserCurated:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setUserOwned:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setValue:forCustomKey:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("setVersion:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setVideoBitRate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setWeakRelatedUniqueIdentifier:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setWhiteBalance:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("sharedItemContentType", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("sourceOptions", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("speed", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("start", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("startDate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("stateOrProvince", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("subThoroughfare", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("subject", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("suggestionKind", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("supportsNavigation", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("supportsPhoneCall", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("tempo", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("textContent", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("textContentSummary", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("theme", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("thoroughfare", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("thumbnailData", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("thumbnailURL", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("timeSignature", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("timestamp", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("title", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("totalBitRate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("transcribedTextContent", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("uniqueIdentifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("updateAttributes:forFileAtURL:error:", "B40@0:8@16@24^@32", "")
+OBJC_DECLARATION("updateListenerOptions", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("userEngagedWithItem:visibleItems:userInteractionType:", "v40@0:8@16@24q32", "v40@0:8@16@24q32")
+OBJC_DECLARATION("userEngagedWithSuggestion:visibleSuggestions:userInteractionType:", "v40@0:8@16@24q32", "v40@0:8@16@24q32")
+OBJC_DECLARATION("userQueryContext", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("userQueryContextWithCurrentSuggestion:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("valueForCustomKey:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("version", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("videoBitRate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("weakRelatedUniqueIdentifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("whiteBalance", "@16@0:8", "@16@0:8")
+OBJC_FRAMEWORK("QuartzCore", "/System/Library/Frameworks/QuartzCore.framework/QuartzCore|/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore")
+OBJC_DECLARATION("CATransform3DValue", "{CATransform3D=dddddddddddddddd}16@0:8", "{CATransform3D=dddddddddddddddd}16@0:8")
+OBJC_DECLARATION("EDRMetadata", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("HDR10MetadataWithDisplayInfo:contentInfo:opticalOutputScale:", "@36@0:8@16@24f32", "@36@0:8@16@24f32")
+OBJC_DECLARATION("HDR10MetadataWithMinLuminance:maxLuminance:opticalOutputScale:", "@28@0:8f16f20f24", "@28@0:8f16f20f24")
+OBJC_DECLARATION("HLGMetadata", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("HLGMetadataWithAmbientViewingEnvironment:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("actionForKey:", "@24@0:8@16", "@24@0:8@16")
+OBJC_NEXT_TEXT
+OBJC_DECLARATION("actionForLayer:forKey:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("actions", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("addAnimation:forKey:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("addConstraint:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("addSublayer:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("addToRunLoop:forMode:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("addUpdateRect:", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16")
+OBJC_DECLARATION("affineTransform", "{CGAffineTransform=dddddd}16@0:8", "{CGAffineTransform=dddddd}16@0:8")
+OBJC_DECLARATION("alignmentMode", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("allowsEdgeAntialiasing", "B16@0:8", "")
+OBJC_DECLARATION("allowsFontSubpixelQuantization", "B16@0:8", "")
+OBJC_DECLARATION("allowsGroupOpacity", "B16@0:8", "")
+OBJC_DECLARATION("allowsNextDrawableTimeout", "B16@0:8", "")
+OBJC_DECLARATION("allowsOverdamping", "B16@0:8", "")
+OBJC_DECLARATION("alphaRange", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("alphaSpeed", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("anchorPoint", "{CGPoint=dd}16@0:8", "{CGPoint=dd}16@0:8")
+OBJC_DECLARATION("anchorPointZ", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("animation", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("animationDidStart:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("animationDidStop:finished:", "v28@0:8@16B24", "")
+OBJC_DECLARATION("animationDuration", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("animationForKey:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("animationKeys", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("animationTimingFunction", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("animationWithKeyPath:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("animations", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("attribute", "i16@0:8", "i16@0:8")
+OBJC_DECLARATION("autoresizingMask", "I16@0:8", "I16@0:8")
+OBJC_DECLARATION("autoreverses", "B16@0:8", "")
+OBJC_DECLARATION("backgroundColor", "^{CGColor=}16@0:8", "^{CGColor=}16@0:8")
+OBJC_DECLARATION("backgroundFilters", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("begin", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("beginFrameAtTime:timeStamp:", "v32@0:8d16^{?=IiqQdq{CVSMPTETime=ssIIIssss}QQ}24", "v32@0:8d16^{?=IiqQdq{CVSMPTETime=ssIIIssss}QQ}24")
+OBJC_DECLARATION("beginTime", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("biasValues", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("birthRate", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("blueRange", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("blueSpeed", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("borderColor", "^{CGColor=}16@0:8", "^{CGColor=}16@0:8")
+OBJC_DECLARATION("borderWidth", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("bounce", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("bounds", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8")
+OBJC_DECLARATION("byValue", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("calculationMode", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("canDrawInCGLContext:pixelFormat:forLayerTime:displayTime:", "B48@0:8^{_CGLContextObject=}16^{_CGLPixelFormatObject=}24d32r^{?=IiqQdq{CVSMPTETime=ssIIIssss}QQ}40", "")
+OBJC_DECLARATION("clientId", "I16@0:8", "I16@0:8")
+OBJC_DECLARATION("color", "^{CGColor=}16@0:8", "^{CGColor=}16@0:8")
+OBJC_DECLARATION("colors", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("colorspace", "^{CGColorSpace=}16@0:8", "^{CGColorSpace=}16@0:8")
+OBJC_DECLARATION("commit", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("completionBlock", "@?16@0:8", "@?16@0:8")
+OBJC_DECLARATION("compositingFilter", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("constraintWithAttribute:relativeTo:attribute:", "@32@0:8i16@20i28", "@32@0:8i16@20i28")
+OBJC_DECLARATION("constraintWithAttribute:relativeTo:attribute:offset:", "@40@0:8i16@20i28d32", "@40@0:8i16@20i28d32")
+OBJC_DECLARATION("constraintWithAttribute:relativeTo:attribute:scale:offset:", "@48@0:8i16@20i28d32d40", "@48@0:8i16@20i28d32d40")
+OBJC_DECLARATION("constraints", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("containsPoint:", "B32@0:8{CGPoint=dd}16", "")
+OBJC_DECLARATION("contents", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("contentsAreFlipped", "B16@0:8", "")
+OBJC_DECLARATION("contentsCenter", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8")
+OBJC_DECLARATION("contentsFormat", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("contentsGravity", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("contentsRect", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8")
+OBJC_DECLARATION("contentsScale", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("continuityValues", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("convertPoint:fromLayer:", "{CGPoint=dd}40@0:8{CGPoint=dd}16@32", "{CGPoint=dd}40@0:8{CGPoint=dd}16@32")
+OBJC_DECLARATION("convertPoint:toLayer:", "{CGPoint=dd}40@0:8{CGPoint=dd}16@32", "{CGPoint=dd}40@0:8{CGPoint=dd}16@32")
+OBJC_DECLARATION("convertRect:fromLayer:", "{CGRect={CGPoint=dd}{CGSize=dd}}56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48", "{CGRect={CGPoint=dd}{CGSize=dd}}56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48")
+OBJC_DECLARATION("convertRect:toLayer:", "{CGRect={CGPoint=dd}{CGSize=dd}}56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48", "{CGRect={CGPoint=dd}{CGSize=dd}}56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48")
+OBJC_DECLARATION("convertTime:fromLayer:", "d32@0:8d16@24", "d32@0:8d16@24")
+OBJC_DECLARATION("convertTime:toLayer:", "d32@0:8d16@24", "d32@0:8d16@24")
+OBJC_DECLARATION("copyCGLContextForPixelFormat:", "^{_CGLContextObject=}24@0:8^{_CGLPixelFormatObject=}16", "^{_CGLContextObject=}24@0:8^{_CGLPixelFormatObject=}16")
+OBJC_DECLARATION("copyCGLPixelFormatForDisplayMask:", "^{_CGLPixelFormatObject=}20@0:8I16", "^{_CGLPixelFormatObject=}20@0:8I16")
+OBJC_DECLARATION("cornerCurve", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("cornerCurveExpansionFactor:", "d24@0:8@16", "d24@0:8@16")
+OBJC_DECLARATION("cornerRadius", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("damping", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("defaultActionForKey:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("defaultValueForKey:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("delegate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("developerHUDProperties", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("device", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("disableActions", "B16@0:8", "")
+OBJC_DECLARATION("display", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("displayIfNeeded", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("displayLayer:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("displayLinkWithTarget:selector:", "@32@0:8@16:24", "@32@0:8@16:24")
+OBJC_DECLARATION("displaySyncEnabled", "B16@0:8", "")
+OBJC_DECLARATION("drawInCGLContext:pixelFormat:forLayerTime:displayTime:", "v48@0:8^{_CGLContextObject=}16^{_CGLPixelFormatObject=}24d32r^{?=IiqQdq{CVSMPTETime=ssIIIssss}QQ}40", "v48@0:8^{_CGLContextObject=}16^{_CGLPixelFormatObject=}24d32r^{?=IiqQdq{CVSMPTETime=ssIIIssss}QQ}40")
+OBJC_DECLARATION("drawInContext:", "v24@0:8^{CGContext=}16", "v24@0:8^{CGContext=}16")
+OBJC_DECLARATION("drawLayer:inContext:", "v32@0:8@16^{CGContext=}24", "v32@0:8@16^{CGContext=}24")
+OBJC_DECLARATION("drawable", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("drawableSize", "{CGSize=dd}16@0:8", "{CGSize=dd}16@0:8")
+OBJC_DECLARATION("drawsAsynchronously", "B16@0:8", "")
+OBJC_DECLARATION("duration", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("edgeAntialiasingMask", "I16@0:8", "I16@0:8")
+OBJC_DECLARATION("emissionLatitude", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("emissionLongitude", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("emissionRange", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("emitterCell", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("emitterCells", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("emitterDepth", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("emitterMode", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("emitterPosition", "{CGPoint=dd}16@0:8", "{CGPoint=dd}16@0:8")
+OBJC_DECLARATION("emitterShape", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("emitterSize", "{CGSize=dd}16@0:8", "{CGSize=dd}16@0:8")
+OBJC_DECLARATION("emitterZPosition", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("endFrame", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("endPoint", "{CGPoint=dd}16@0:8", "{CGPoint=dd}16@0:8")
+OBJC_DECLARATION("endProgress", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("fadeDuration", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("fillColor", "^{CGColor=}16@0:8", "^{CGColor=}16@0:8")
+OBJC_DECLARATION("fillMode", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("fillRule", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("filter", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("filters", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("flush", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("font", "^v16@0:8", "^v16@0:8")
+OBJC_DECLARATION("fontSize", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("foregroundColor", "^{CGColor=}16@0:8", "^{CGColor=}16@0:8")
+OBJC_DECLARATION("frame", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8")
+OBJC_DECLARATION("frameInterval", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("framebufferOnly", "B16@0:8", "")
+OBJC_DECLARATION("fromValue", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("functionWithControlPoints::::", "@32@0:8f16f20f24f28", "@32@0:8f16f20f24f28")
+OBJC_DECLARATION("functionWithName:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("getControlPointAtIndex:values:", "v32@0:8Q16[2f]24", "v32@0:8Q16[2f]24")
+OBJC_NEXT_TEXT
+OBJC_DECLARATION("greenRange", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("greenSpeed", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("hitTest:", "@32@0:8{CGPoint=dd}16", "@32@0:8{CGPoint=dd}16")
+OBJC_DECLARATION("init", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("initWithAttribute:relativeTo:attribute:scale:offset:", "@48@0:8i16@20i28d32d40", "@48@0:8i16@20i28d32d40")
+OBJC_DECLARATION("initWithControlPoints::::", "@32@0:8f16f20f24f28", "@32@0:8f16f20f24f28")
+OBJC_DECLARATION("initWithLayer:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("initWithMetalLayer:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("initWithPerceptualDuration:bounce:", "@32@0:8d16d24", "@32@0:8d16d24")
+OBJC_DECLARATION("initWithServerPort:", "@20@0:8I16", "@20@0:8I16")
+OBJC_DECLARATION("initialVelocity", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("insertSublayer:above:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("insertSublayer:atIndex:", "v28@0:8@16I24", "v28@0:8@16I24")
+OBJC_DECLARATION("insertSublayer:below:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("instanceAlphaOffset", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("instanceBlueOffset", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("instanceColor", "^{CGColor=}16@0:8", "^{CGColor=}16@0:8")
+OBJC_DECLARATION("instanceCount", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("instanceDelay", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("instanceGreenOffset", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("instanceRedOffset", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("instanceTransform", "{CATransform3D=dddddddddddddddd}16@0:8", "{CATransform3D=dddddddddddddddd}16@0:8")
+OBJC_DECLARATION("invalidate", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("invalidateLayoutOfLayer:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("isAdditive", "B16@0:8", "")
+OBJC_DECLARATION("isAsynchronous", "B16@0:8", "")
+OBJC_DECLARATION("isAvailable", "B16@0:8", "")
+OBJC_DECLARATION("isCumulative", "B16@0:8", "")
+OBJC_DECLARATION("isDoubleSided", "B16@0:8", "")
+OBJC_DECLARATION("isEnabled", "B16@0:8", "")
+OBJC_DECLARATION("isGeometryFlipped", "B16@0:8", "")
+OBJC_DECLARATION("isHidden", "B16@0:8", "")
+OBJC_DECLARATION("isOpaque", "B16@0:8", "")
+OBJC_DECLARATION("isPaused", "B16@0:8", "")
+OBJC_DECLARATION("isRemovedOnCompletion", "B16@0:8", "")
+OBJC_DECLARATION("isWrapped", "B16@0:8", "")
+OBJC_DECLARATION("keyPath", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("keyTimes", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("layer", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("layerWillDraw:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("layerWithRemoteClientId:", "@20@0:8I16", "@20@0:8I16")
+OBJC_DECLARATION("layoutIfNeeded", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("layoutManager", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("layoutSublayers", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("layoutSublayersOfLayer:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("levelsOfDetail", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("levelsOfDetailBias", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("lifetime", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("lifetimeRange", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("lineCap", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("lineDashPattern", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("lineDashPhase", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("lineJoin", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("lineWidth", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("locations", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("lock", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("magnificationFilter", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("mask", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("maskedCorners", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("masksToBounds", "B16@0:8", "")
+OBJC_DECLARATION("mass", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("maximumDrawableCount", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("metalDisplayLink:needsUpdate:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("minificationFilter", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("minificationFilterBias", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("miterLimit", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("modelLayer", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("name", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("needsDisplay", "B16@0:8", "")
+OBJC_DECLARATION("needsDisplayForKey:", "B24@0:8@16", "")
+OBJC_DECLARATION("needsDisplayOnBoundsChange", "B16@0:8", "")
+OBJC_DECLARATION("needsLayout", "B16@0:8", "")
+OBJC_DECLARATION("new", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("nextDrawable", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("nextFrameTime", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("offset", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("opacity", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("path", "^{CGPath=}16@0:8", "^{CGPath=}16@0:8")
+OBJC_DECLARATION("perceptualDuration", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("pixelFormat", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("position", "{CGPoint=dd}16@0:8", "{CGPoint=dd}16@0:8")
+OBJC_DECLARATION("preferredDevice", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("preferredFrameLatency", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("preferredFrameRateRange", "{CAFrameRateRange=fff}16@0:8", "{CAFrameRateRange=fff}16@0:8")
+OBJC_DECLARATION("preferredFrameSize", "{CGSize=dd}16@0:8", "{CGSize=dd}16@0:8")
+OBJC_DECLARATION("preferredFramesPerSecond", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("preferredSizeOfLayer:", "{CGSize=dd}24@0:8@16", "{CGSize=dd}24@0:8@16")
+OBJC_DECLARATION("presentationLayer", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("presentsWithTransaction", "B16@0:8", "")
+OBJC_DECLARATION("preservesDepth", "B16@0:8", "")
+OBJC_DECLARATION("rasterizationScale", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("redRange", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("redSpeed", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("releaseCGLContext:", "v24@0:8^{_CGLContextObject=}16", "v24@0:8^{_CGLContextObject=}16")
+OBJC_DECLARATION("releaseCGLPixelFormat:", "v24@0:8^{_CGLPixelFormatObject=}16", "v24@0:8^{_CGLPixelFormatObject=}16")
+OBJC_DECLARATION("removeAllAnimations", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("removeAnimationForKey:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("removeFromRunLoop:forMode:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("removeFromSuperlayer", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("render", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("renderInContext:", "v24@0:8^{CGContext=}16", "v24@0:8^{CGContext=}16")
+OBJC_DECLARATION("renderMode", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("rendererWithCGLContext:options:", "@32@0:8^v16@24", "@32@0:8^v16@24")
+OBJC_DECLARATION("rendererWithMTLTexture:options:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("repeatCount", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("repeatDuration", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("replaceSublayer:with:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("resizeSublayersWithOldSize:", "v32@0:8{CGSize=dd}16", "v32@0:8{CGSize=dd}16")
+OBJC_DECLARATION("resizeWithOldSuperlayerSize:", "v32@0:8{CGSize=dd}16", "v32@0:8{CGSize=dd}16")
+OBJC_DECLARATION("rotationMode", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("runActionForKey:object:arguments:", "v40@0:8@16@24@32", "v40@0:8@16@24@32")
+OBJC_DECLARATION("scale", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("scale", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("scaleRange", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("scaleSpeed", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("scrollMode", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("scrollPoint:", "v32@0:8{CGPoint=dd}16", "v32@0:8{CGPoint=dd}16")
+OBJC_DECLARATION("scrollRectToVisible:", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16")
+OBJC_DECLARATION("scrollToPoint:", "v32@0:8{CGPoint=dd}16", "v32@0:8{CGPoint=dd}16")
+OBJC_DECLARATION("scrollToRect:", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16")
+OBJC_DECLARATION("seed", "I16@0:8", "I16@0:8")
+OBJC_DECLARATION("serverPort", "I16@0:8", "I16@0:8")
+OBJC_DECLARATION("setActions:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAdditive:", "v20@0:8B16", "")
+OBJC_DECLARATION("setAffineTransform:", "v64@0:8{CGAffineTransform=dddddd}16", "v64@0:8{CGAffineTransform=dddddd}16")
+OBJC_DECLARATION("setAlignmentMode:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAllowsEdgeAntialiasing:", "v20@0:8B16", "")
+OBJC_DECLARATION("setAllowsFontSubpixelQuantization:", "v20@0:8B16", "")
+OBJC_NEXT_TEXT
+OBJC_DECLARATION("setAllowsGroupOpacity:", "v20@0:8B16", "")
+OBJC_DECLARATION("setAllowsNextDrawableTimeout:", "v20@0:8B16", "")
+OBJC_DECLARATION("setAllowsOverdamping:", "v20@0:8B16", "")
+OBJC_DECLARATION("setAlphaRange:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setAlphaSpeed:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setAnchorPoint:", "v32@0:8{CGPoint=dd}16", "v32@0:8{CGPoint=dd}16")
+OBJC_DECLARATION("setAnchorPointZ:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setAnimationDuration:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setAnimationTimingFunction:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAnimations:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setAsynchronous:", "v20@0:8B16", "")
+OBJC_DECLARATION("setAutoresizingMask:", "v20@0:8I16", "v20@0:8I16")
+OBJC_DECLARATION("setAutoreverses:", "v20@0:8B16", "")
+OBJC_DECLARATION("setBackgroundColor:", "v24@0:8^{CGColor=}16", "v24@0:8^{CGColor=}16")
+OBJC_DECLARATION("setBackgroundFilters:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setBeginTime:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setBiasValues:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setBirthRate:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setBlueRange:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setBlueSpeed:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setBorderColor:", "v24@0:8^{CGColor=}16", "v24@0:8^{CGColor=}16")
+OBJC_DECLARATION("setBorderWidth:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setBounds:", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16")
+OBJC_DECLARATION("setByValue:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setCalculationMode:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setColor:", "v24@0:8^{CGColor=}16", "v24@0:8^{CGColor=}16")
+OBJC_DECLARATION("setColors:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setColorspace:", "v24@0:8^{CGColorSpace=}16", "v24@0:8^{CGColorSpace=}16")
+OBJC_DECLARATION("setCompletionBlock:", "v24@0:8@?16", "v24@0:8@?16")
+OBJC_DECLARATION("setCompositingFilter:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setConstraints:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setContents:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setContentsCenter:", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16")
+OBJC_DECLARATION("setContentsFormat:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setContentsGravity:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setContentsRect:", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16")
+OBJC_DECLARATION("setContentsScale:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setContinuityValues:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setCornerCurve:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setCornerRadius:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setCumulative:", "v20@0:8B16", "")
+OBJC_DECLARATION("setDamping:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setDelegate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setDestination:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setDeveloperHUDProperties:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setDevice:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setDisableActions:", "v20@0:8B16", "")
+OBJC_DECLARATION("setDisplaySyncEnabled:", "v20@0:8B16", "")
+OBJC_DECLARATION("setDoubleSided:", "v20@0:8B16", "")
+OBJC_DECLARATION("setDrawableSize:", "v32@0:8{CGSize=dd}16", "v32@0:8{CGSize=dd}16")
+OBJC_DECLARATION("setDrawsAsynchronously:", "v20@0:8B16", "")
+OBJC_DECLARATION("setDuration:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setEDRMetadata:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setEdgeAntialiasingMask:", "v20@0:8I16", "v20@0:8I16")
+OBJC_DECLARATION("setEmissionLatitude:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setEmissionLongitude:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setEmissionRange:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setEmitterCells:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setEmitterDepth:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setEmitterMode:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setEmitterPosition:", "v32@0:8{CGPoint=dd}16", "v32@0:8{CGPoint=dd}16")
+OBJC_DECLARATION("setEmitterShape:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setEmitterSize:", "v32@0:8{CGSize=dd}16", "v32@0:8{CGSize=dd}16")
+OBJC_DECLARATION("setEmitterZPosition:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setEnabled:", "v20@0:8B16", "")
+OBJC_DECLARATION("setEndPoint:", "v32@0:8{CGPoint=dd}16", "v32@0:8{CGPoint=dd}16")
+OBJC_DECLARATION("setEndProgress:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setFillColor:", "v24@0:8^{CGColor=}16", "v24@0:8^{CGColor=}16")
+OBJC_DECLARATION("setFillMode:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setFillRule:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setFilter:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setFilters:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setFont:", "v24@0:8^v16", "v24@0:8^v16")
+OBJC_DECLARATION("setFontSize:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setForegroundColor:", "v24@0:8^{CGColor=}16", "v24@0:8^{CGColor=}16")
+OBJC_DECLARATION("setFrame:", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16")
+OBJC_DECLARATION("setFrameInterval:", "v24@0:8q16", "v24@0:8q16")
+OBJC_DECLARATION("setFramebufferOnly:", "v20@0:8B16", "")
+OBJC_DECLARATION("setFromValue:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setGeometryFlipped:", "v20@0:8B16", "")
+OBJC_DECLARATION("setGreenRange:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setGreenSpeed:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setHidden:", "v20@0:8B16", "")
+OBJC_DECLARATION("setInitialVelocity:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setInstanceAlphaOffset:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setInstanceBlueOffset:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setInstanceColor:", "v24@0:8^{CGColor=}16", "v24@0:8^{CGColor=}16")
+OBJC_DECLARATION("setInstanceCount:", "v24@0:8q16", "v24@0:8q16")
+OBJC_DECLARATION("setInstanceDelay:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setInstanceGreenOffset:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setInstanceRedOffset:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setInstanceTransform:", "v144@0:8{CATransform3D=dddddddddddddddd}16", "v144@0:8{CATransform3D=dddddddddddddddd}16")
+OBJC_DECLARATION("setKeyPath:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setKeyTimes:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setLayer:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setLayoutManager:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setLevelsOfDetail:", "v24@0:8Q16", "v24@0:8Q16")
+OBJC_DECLARATION("setLevelsOfDetailBias:", "v24@0:8Q16", "v24@0:8Q16")
+OBJC_DECLARATION("setLifetime:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setLifetimeRange:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setLineCap:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setLineDashPattern:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setLineDashPhase:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setLineJoin:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setLineWidth:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setLocations:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setMagnificationFilter:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setMask:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setMaskedCorners:", "v24@0:8Q16", "v24@0:8Q16")
+OBJC_DECLARATION("setMasksToBounds:", "v20@0:8B16", "")
+OBJC_DECLARATION("setMass:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setMaximumDrawableCount:", "v24@0:8Q16", "v24@0:8Q16")
+OBJC_DECLARATION("setMinificationFilter:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setMinificationFilterBias:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setMiterLimit:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setName:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setNeedsDisplay", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("setNeedsDisplayInRect:", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16")
+OBJC_DECLARATION("setNeedsDisplayOnBoundsChange:", "v20@0:8B16", "")
+OBJC_DECLARATION("setNeedsLayout", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("setOpacity:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setOpaque:", "v20@0:8B16", "")
+OBJC_DECLARATION("setPath:", "v24@0:8^{CGPath=}16", "v24@0:8^{CGPath=}16")
+OBJC_DECLARATION("setPaused:", "v20@0:8B16", "")
+OBJC_DECLARATION("setPixelFormat:", "v24@0:8Q16", "v24@0:8Q16")
+OBJC_DECLARATION("setPosition:", "v32@0:8{CGPoint=dd}16", "v32@0:8{CGPoint=dd}16")
+OBJC_DECLARATION("setPreferredFrameLatency:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setPreferredFrameRateRange:", "v28@0:8{CAFrameRateRange=fff}16", "v28@0:8{CAFrameRateRange=fff}16")
+OBJC_NEXT_TEXT
+OBJC_DECLARATION("setPreferredFramesPerSecond:", "v24@0:8q16", "v24@0:8q16")
+OBJC_DECLARATION("setPresentsWithTransaction:", "v20@0:8B16", "")
+OBJC_DECLARATION("setPreservesDepth:", "v20@0:8B16", "")
+OBJC_DECLARATION("setRasterizationScale:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setRedRange:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setRedSpeed:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setRemovedOnCompletion:", "v20@0:8B16", "")
+OBJC_DECLARATION("setRenderMode:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setRepeatCount:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setRepeatDuration:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setRotationMode:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setScale:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setScale:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setScaleRange:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setScaleSpeed:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setScrollMode:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setSeed:", "v20@0:8I16", "v20@0:8I16")
+OBJC_DECLARATION("setShadowColor:", "v24@0:8^{CGColor=}16", "v24@0:8^{CGColor=}16")
+OBJC_DECLARATION("setShadowOffset:", "v32@0:8{CGSize=dd}16", "v32@0:8{CGSize=dd}16")
+OBJC_DECLARATION("setShadowOpacity:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setShadowPath:", "v24@0:8^{CGPath=}16", "v24@0:8^{CGPath=}16")
+OBJC_DECLARATION("setShadowRadius:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setShouldRasterize:", "v20@0:8B16", "")
+OBJC_DECLARATION("setSpeed:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setSpin:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setSpin:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setSpinRange:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setStartPoint:", "v32@0:8{CGPoint=dd}16", "v32@0:8{CGPoint=dd}16")
+OBJC_DECLARATION("setStartProgress:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setStiffness:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setString:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setStrokeColor:", "v24@0:8^{CGColor=}16", "v24@0:8^{CGColor=}16")
+OBJC_DECLARATION("setStrokeEnd:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setStrokeStart:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setStyle:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setSublayerTransform:", "v144@0:8{CATransform3D=dddddddddddddddd}16", "v144@0:8{CATransform3D=dddddddddddddddd}16")
+OBJC_DECLARATION("setSublayers:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setSubtype:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setTensionValues:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setTileSize:", "v32@0:8{CGSize=dd}16", "v32@0:8{CGSize=dd}16")
+OBJC_DECLARATION("setTimeOffset:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setTimingFunction:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setTimingFunctions:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setToValue:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setToneMapMode:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setTransform:", "v144@0:8{CATransform3D=dddddddddddddddd}16", "v144@0:8{CATransform3D=dddddddddddddddd}16")
+OBJC_DECLARATION("setTruncationMode:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setType:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setValue:forKey:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("setValueFunction:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setValues:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setVelocity:", "v20@0:8f16", "v20@0:8f16")
+OBJC_DECLARATION("setVelocity:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setVelocityRange:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setWantsDynamicContentScaling:", "v20@0:8B16", "")
+OBJC_DECLARATION("setWantsExtendedDynamicRangeContent:", "v20@0:8B16", "")
+OBJC_DECLARATION("setWrapped:", "v20@0:8B16", "")
+OBJC_DECLARATION("setXAcceleration:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setYAcceleration:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setZAcceleration:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setZPosition:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("settlingDuration", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("shadowColor", "^{CGColor=}16@0:8", "^{CGColor=}16@0:8")
+OBJC_DECLARATION("shadowOffset", "{CGSize=dd}16@0:8", "{CGSize=dd}16@0:8")
+OBJC_DECLARATION("shadowOpacity", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("shadowPath", "^{CGPath=}16@0:8", "^{CGPath=}16@0:8")
+OBJC_DECLARATION("shadowRadius", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("sharedServer", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("shouldArchiveValueForKey:", "B24@0:8@16", "")
+OBJC_DECLARATION("shouldRasterize", "B16@0:8", "")
+OBJC_DECLARATION("sourceAttribute", "i16@0:8", "i16@0:8")
+OBJC_DECLARATION("sourceName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("speed", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("spin", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("spin", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("spinRange", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("startPoint", "{CGPoint=dd}16@0:8", "{CGPoint=dd}16@0:8")
+OBJC_DECLARATION("startProgress", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("stiffness", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("string", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("strokeColor", "^{CGColor=}16@0:8", "^{CGColor=}16@0:8")
+OBJC_DECLARATION("strokeEnd", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("strokeStart", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("style", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("sublayerTransform", "{CATransform3D=dddddddddddddddd}16@0:8", "{CATransform3D=dddddddddddddddd}16@0:8")
+OBJC_DECLARATION("sublayers", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("subtype", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("superlayer", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("targetPresentationTimestamp", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("targetTimestamp", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("tensionValues", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("texture", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("tileSize", "{CGSize=dd}16@0:8", "{CGSize=dd}16@0:8")
+OBJC_DECLARATION("timeOffset", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("timestamp", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("timingFunction", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("timingFunctions", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("toValue", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("toneMapMode", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("transform", "{CATransform3D=dddddddddddddddd}16@0:8", "{CATransform3D=dddddddddddddddd}16@0:8")
+OBJC_DECLARATION("truncationMode", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("type", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("unlock", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("updateBounds", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8")
+OBJC_DECLARATION("valueForKey:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("valueFunction", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("valueWithCATransform3D:", "@144@0:8{CATransform3D=dddddddddddddddd}16", "@144@0:8{CATransform3D=dddddddddddddddd}16")
+OBJC_DECLARATION("values", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("velocity", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("velocity", "f16@0:8", "f16@0:8")
+OBJC_DECLARATION("velocityRange", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("visibleRect", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8")
+OBJC_DECLARATION("wantsDynamicContentScaling", "B16@0:8", "")
+OBJC_DECLARATION("wantsExtendedDynamicRangeContent", "B16@0:8", "")
+OBJC_DECLARATION("xAcceleration", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("yAcceleration", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("zAcceleration", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("zPosition", "d16@0:8", "d16@0:8")
+OBJC_FRAMEWORK("UniformTypeIdentifiers", "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers|/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers")
+OBJC_DECLARATION("URLByAppendingPathComponent:conformingToType:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("URLByAppendingPathExtensionForType:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("conformsToType:", "B24@0:8@16", "")
+OBJC_DECLARATION("exportedTypeWithIdentifier:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("exportedTypeWithIdentifier:conformingToType:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("identifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("importedTypeWithIdentifier:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("importedTypeWithIdentifier:conformingToType:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("init", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("initWithContentsOfURL:contentType:openInPlace:coordinated:visibility:", "@48@0:8@16@24B32B36q40", "")
+OBJC_NEXT_TEXT
+OBJC_DECLARATION("isDeclared", "B16@0:8", "")
+OBJC_DECLARATION("isDynamic", "B16@0:8", "")
+OBJC_DECLARATION("isPublicType", "B16@0:8", "")
+OBJC_DECLARATION("isSubtypeOfType:", "B24@0:8@16", "")
+OBJC_DECLARATION("isSupertypeOfType:", "B24@0:8@16", "")
+OBJC_DECLARATION("loadDataRepresentationForContentType:completionHandler:", "@32@0:8@16@?24", "@32@0:8@16@?24")
+OBJC_DECLARATION("loadFileRepresentationForContentType:openInPlace:completionHandler:", "@36@0:8@16B24@?28", "")
+OBJC_DECLARATION("localizedDescription", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("new", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("preferredFilenameExtension", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("preferredMIMEType", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("referenceURL", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("registerDataRepresentationForContentType:visibility:loadHandler:", "v40@0:8@16q24@?32", "v40@0:8@16q24@?32")
+OBJC_DECLARATION("registerFileRepresentationForContentType:visibility:openInPlace:loadHandler:", "v44@0:8@16q24B32@?36", "")
+OBJC_DECLARATION("registeredContentTypes", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("registeredContentTypesConformingToContentType:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("registeredContentTypesForOpenInPlace", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("stringByAppendingPathComponent:conformingToType:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("stringByAppendingPathExtensionForType:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("supertypes", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("tags", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("typeWithFilenameExtension:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("typeWithFilenameExtension:conformingToType:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("typeWithIdentifier:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("typeWithMIMEType:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("typeWithMIMEType:conformingToType:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("typeWithTag:tagClass:conformingToType:", "@40@0:8@16@24@32", "@40@0:8@16@24@32")
+OBJC_DECLARATION("typesWithTag:tagClass:conformingToType:", "@40@0:8@16@24@32", "@40@0:8@16@24@32")
+OBJC_DECLARATION("version", "@16@0:8", "@16@0:8")
+OBJC_FRAMEWORK("UserNotifications", "/System/Library/Frameworks/UserNotifications.framework/UserNotifications|/System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications")
+OBJC_DECLARATION("URL", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("actionIdentifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("actionWithIdentifier:title:options:", "@40@0:8@16@24Q32", "@40@0:8@16@24Q32")
+OBJC_DECLARATION("actionWithIdentifier:title:options:icon:", "@48@0:8@16@24Q32@40", "@48@0:8@16@24Q32@40")
+OBJC_DECLARATION("actionWithIdentifier:title:options:icon:textInputButtonTitle:textInputPlaceholder:", "@64@0:8@16@24Q32@40@48@56", "@64@0:8@16@24Q32@40@48@56")
+OBJC_DECLARATION("actionWithIdentifier:title:options:textInputButtonTitle:textInputPlaceholder:", "@56@0:8@16@24Q32@40@48", "@56@0:8@16@24Q32@40@48")
+OBJC_DECLARATION("actions", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("addNotificationRequest:withCompletionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24")
+OBJC_DECLARATION("alertSetting", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("alertStyle", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("announcementSetting", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("attachmentWithIdentifier:URL:options:error:", "@48@0:8@16@24@32^@40", "@48@0:8@16@24@32^@40")
+OBJC_DECLARATION("attachments", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("authorizationStatus", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("badge", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("badgeSetting", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("body", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("carPlaySetting", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("categoryIdentifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("categorySummaryFormat", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("categoryWithIdentifier:actions:intentIdentifiers:hiddenPreviewsBodyPlaceholder:categorySummaryFormat:options:", "@64@0:8@16@24@32@40@48Q56", "@64@0:8@16@24@32@40@48Q56")
+OBJC_DECLARATION("categoryWithIdentifier:actions:intentIdentifiers:hiddenPreviewsBodyPlaceholder:options:", "@56@0:8@16@24@32@40Q48", "@56@0:8@16@24@32@40Q48")
+OBJC_DECLARATION("categoryWithIdentifier:actions:intentIdentifiers:options:", "@48@0:8@16@24@32Q40", "@48@0:8@16@24@32Q40")
+OBJC_DECLARATION("content", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("contentByUpdatingWithProvider:error:", "@32@0:8@16o^@24", "@32@0:8@16o^@24")
+OBJC_DECLARATION("contextWithSendMessageIntent:attributedContent:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("criticalAlertSetting", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("criticalSoundNamed:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("criticalSoundNamed:withAudioVolume:", "@28@0:8@16f24", "@28@0:8@16f24")
+OBJC_DECLARATION("currentNotificationCenter", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("date", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("dateComponents", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("defaultCriticalSound", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("defaultCriticalSoundWithAudioVolume:", "@20@0:8f16", "@20@0:8f16")
+OBJC_DECLARATION("defaultRingtoneSound", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("defaultSound", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("delegate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("didReceiveNotificationRequest:withContentHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24")
+OBJC_DECLARATION("directMessagesSetting", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("filterCriteria", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("getDeliveredNotificationsWithCompletionHandler:", "v24@0:8@?16", "v24@0:8@?16")
+OBJC_DECLARATION("getNotificationCategoriesWithCompletionHandler:", "v24@0:8@?16", "v24@0:8@?16")
+OBJC_DECLARATION("getNotificationSettingsWithCompletionHandler:", "v24@0:8@?16", "v24@0:8@?16")
+OBJC_DECLARATION("getPendingNotificationRequestsWithCompletionHandler:", "v24@0:8@?16", "v24@0:8@?16")
+OBJC_DECLARATION("hiddenPreviewsBodyPlaceholder", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("icon", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("iconWithSystemImageName:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("iconWithTemplateImageName:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("identifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("init", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("intentIdentifiers", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("interruptionLevel", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("launchImageName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("localizedUserNotificationStringForKey:arguments:", "@32@0:8@16@24", "@32@0:8@16@24")
+OBJC_DECLARATION("lockScreenSetting", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("nextTriggerDate", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("notification", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("notificationCenterSetting", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("options", "Q16@0:8", "Q16@0:8")
+OBJC_DECLARATION("providesAppNotificationSettings", "B16@0:8", "")
+OBJC_DECLARATION("region", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("relevanceScore", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("removeAllDeliveredNotifications", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("removeAllPendingNotificationRequests", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("removeDeliveredNotificationsWithIdentifiers:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("removePendingNotificationRequestsWithIdentifiers:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("repeats", "B16@0:8", "")
+OBJC_DECLARATION("request", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("requestAuthorizationWithOptions:completionHandler:", "v32@0:8Q16@?24", "v32@0:8Q16@?24")
+OBJC_DECLARATION("requestWithIdentifier:content:trigger:", "@40@0:8@16@24@32", "@40@0:8@16@24@32")
+OBJC_DECLARATION("ringtoneSoundNamed:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("scheduledDeliverySetting", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("serviceExtensionTimeWillExpire", "v16@0:8", "v16@0:8")
+OBJC_DECLARATION("setAttachments:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setBadge:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setBadgeCount:withCompletionHandler:", "v32@0:8q16@?24", "v32@0:8q16@?24")
+OBJC_DECLARATION("setBody:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setCategoryIdentifier:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setDelegate:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setFilterCriteria:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setInterruptionLevel:", "v24@0:8Q16", "v24@0:8Q16")
+OBJC_DECLARATION("setLaunchImageName:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setNotificationCategories:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setRelevanceScore:", "v24@0:8d16", "v24@0:8d16")
+OBJC_DECLARATION("setSound:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setSubtitle:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setSummaryArgument:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setSummaryArgumentCount:", "v24@0:8Q16", "v24@0:8Q16")
+OBJC_DECLARATION("setTargetContentIdentifier:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setThreadIdentifier:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setTitle:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("setUserInfo:", "v24@0:8@16", "v24@0:8@16")
+OBJC_DECLARATION("showPreviewsSetting", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("sound", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("soundNamed:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("soundSetting", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("subtitle", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("summaryArgument", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("summaryArgumentCount", "Q16@0:8", "Q16@0:8")
+OBJC_NEXT_TEXT
+OBJC_DECLARATION("supportsContentExtensions", "B16@0:8", "")
+OBJC_DECLARATION("targetContentIdentifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("textInputButtonTitle", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("textInputPlaceholder", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("threadIdentifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("timeInterval", "d16@0:8", "d16@0:8")
+OBJC_DECLARATION("timeSensitiveSetting", "q16@0:8", "q16@0:8")
+OBJC_DECLARATION("title", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("trigger", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("triggerWithDateMatchingComponents:repeats:", "@28@0:8@16B24", "")
+OBJC_DECLARATION("triggerWithRegion:repeats:", "@28@0:8@16B24", "")
+OBJC_DECLARATION("triggerWithTimeInterval:repeats:", "@28@0:8d16B24", "")
+OBJC_DECLARATION("type", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("userInfo", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:", "v40@0:8@16@24@?32", "v40@0:8@16@24@?32")
+OBJC_DECLARATION("userNotificationCenter:openSettingsForNotification:", "v32@0:8@16@24", "v32@0:8@16@24")
+OBJC_DECLARATION("userNotificationCenter:willPresentNotification:withCompletionHandler:", "v40@0:8@16@24@?32", "v40@0:8@16@24@?32")
+OBJC_DECLARATION("userText", "@16@0:8", "@16@0:8")
+OBJC_FRAMEWORK("WebKit", "/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit|/System/Library/Frameworks/WebKit.framework/WebKit")
+OBJC_DECLARATION("allWebsiteDataTypes", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("dataStoreForIdentifier:", "@24@0:8@16", "@24@0:8@16")
+OBJC_DECLARATION("dataTypes", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("defaultDataStore", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("displayName", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("fetchAllDataStoreIdentifiers:", "v24@0:8@?16", "v24@0:8@?16")
+OBJC_DECLARATION("fetchDataRecordsOfTypes:completionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24")
+OBJC_DECLARATION("httpCookieStore", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("identifier", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("init", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("isPersistent", "B16@0:8", "")
+OBJC_DECLARATION("new", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("nonPersistentDataStore", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("proxyConfigurations", "@16@0:8", "@16@0:8")
+OBJC_DECLARATION("removeDataOfTypes:forDataRecords:completionHandler:", "v40@0:8@16@24@?32", "v40@0:8@16@24@?32")
+OBJC_DECLARATION("removeDataOfTypes:modifiedSince:completionHandler:", "v40@0:8@16@24@?32", "v40@0:8@16@24@?32")
+OBJC_DECLARATION("removeDataStoreForIdentifier:completionHandler:", "v32@0:8@16@?24", "v32@0:8@16@?24")
+OBJC_DECLARATION("setProxyConfigurations:", "v24@0:8@16", "v24@0:8@16")
+// clang-format on

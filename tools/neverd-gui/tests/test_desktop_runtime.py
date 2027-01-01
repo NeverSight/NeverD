@@ -74,6 +74,44 @@ include("{COLLECTOR}")
         digest = hashlib.sha256(plugin.read_bytes()).hexdigest()
         self.assertIn(digest + "  plugins/sqldrivers/libqsqlite.so", audit)
 
+    def test_private_python_matches_the_installed_standard_library(self):
+        library = self.prefix / "lib"
+        (library / "python/lib").mkdir(parents=True)
+        # A build environment may export another CPython with the same
+        # SONAME but a different set of built-in modules.
+        name = "libpython3.12.so.1.0"
+        self.compile("int builtinModule(void) { return 1; }", library / name)
+        self.compile("int builtinModule(void) { return 0; }", self.external / name)
+        self.compile("extern int builtinModule(void); "
+                     "int probe(void) { return builtinModule(); }",
+                     library / "libneverd.so", "-L" + str(library), "-l:" + name,
+                     "-Wl,-rpath,$ORIGIN")
+        worker = self.prefix / "bin/neverd-worker"
+        subprocess.run(["cc", "-x", "c", "-", "-o", str(worker), "-L" + str(library),
+                        "-lneverd", "-Wl,-rpath-link," + str(library)],
+                       input="extern int probe(void); int main(void) { return !probe(); }",
+                       text=True, check=True, capture_output=True)
+        result = self.collect()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        env = dict(os.environ, LD_LIBRARY_PATH=str(self.external))
+        subprocess.run([worker], check=True, env=env)
+
+    def test_program_of_system_libraries_is_left_as_it_is(self):
+        entry, whole = (self.prefix / "bin" / name for name in ("neverd", "neverd-cli"))
+        for program, text, arguments in (
+                (entry, "int main(void) { return 0; }", ()),
+                (whole, "extern int desktopDependency(void); "
+                        "int main(void) { return desktopDependency() != 42; }",
+                 ("-L" + str(self.external), "-ldesktopdependency"))):
+            subprocess.run(["cc", "-x", "c", "-", "-o", str(program), *arguments],
+                           input=text, text=True, check=True, capture_output=True)
+        original = entry.read_bytes()
+        result = self.collect()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(entry.read_bytes(), original)
+        shutil.rmtree(self.external)
+        subprocess.run([str(whole)], check=True)
+
     def test_missing_sqlite_preserves_optional_drivers(self):
         (self.sql / "libqsqlite.so").unlink()
         self.assertNotEqual(self.collect().returncode, 0)

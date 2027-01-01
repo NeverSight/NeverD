@@ -18,24 +18,41 @@
 #include "neverd/loader/CodePointerSources.h"
 #include "neverd/loader/DataSymbolBinding.h"
 
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace neverd {
 
-inline std::string originalImageCodeSlotsNote(const BinaryImage &Image,
-                                              const DebugContext *Dbg,
-                                              const std::set<va_t> &Taken,
-                                              unsigned Word) {
-  std::string Pairs;
-  // Where the image's symbols start, in order, found once.
-  std::vector<va_t> SymbolStarts;
+/// Complete code slots covered by the selected objects, in address order.
+inline llvm::SmallVector<std::pair<va_t, va_t>>
+originalImageCodeSlotTargets(const BinaryImage &Image, const DebugContext *Dbg,
+                             const std::set<va_t> &Taken, unsigned Word) {
+  llvm::SmallVector<std::pair<va_t, va_t>> Slots;
+  // Taken is ordered. Overlapping ranges of an object must describe each
+  // slot once. A partial word at the end may still fit in the next range.
+  auto Slot = Image.CodePtrRelocSlots.begin();
+  const auto Fits = [&](va_t End) {
+    return Slot != Image.CodePtrRelocSlots.end() && *Slot < End &&
+           Word <= End - *Slot;
+  };
+  const va_t Reach =
+      va_t{Word} * limits::backend::kLLVMCImageObjectCodeSlotWords;
+  std::optional<std::vector<va_t>> SymbolStarts;
   for (const va_t Address : Taken) {
+    if (Slot != Image.CodePtrRelocSlots.end() && *Slot < Address)
+      Slot = Image.CodePtrRelocSlots.lower_bound(Address);
+    if (Slot == Image.CodePtrRelocSlots.end())
+      break;
     // An object the debug information sizes, starting there. An object it
     // does not size reaches the next symbol of its section, at most
     // kLLVMCImageObjectCodeSlotWords words: Rust's vtables are anonymous
@@ -48,29 +65,81 @@ inline std::string originalImageCodeSlotsNote(const BinaryImage &Image,
         Object && Object->Addr == Address && Object->Size)
       End = Address + Object->Size;
     else if (const Section *Holder = Image.getSectionFor(Address)) {
-      End = std::min<va_t>(
-          Holder->VA + Holder->Size,
-          Address +
-              va_t{Word} * limits::backend::kLLVMCImageObjectCodeSlotWords);
-      if (SymbolStarts.empty()) {
+      End = std::min<va_t>(Holder->VA + Holder->Size, Address + Reach);
+      // The next symbol can only shorten this range. Avoid collecting and
+      // sorting every symbol when even the first code slot cannot fit.
+      // A later range may still cover that same slot.
+      if (!Fits(End))
+        continue;
+      if (!SymbolStarts) {
+        // A remaining object can start no later than the last address
+        // taken or the last slot it can cover. Only symbols above Address
+        // and within reach can shorten such a range. Compare distances
+        // to avoid overflowing at the top of the image.
+        const va_t Last =
+            std::min(*Taken.rbegin(), *Image.CodePtrRelocSlots.rbegin());
+        auto &Starts = SymbolStarts.emplace();
         for (const Symbol &Sym : Image.Symbols)
-          SymbolStarts.push_back(Sym.Addr);
-        llvm::sort(SymbolStarts);
+          if (Sym.Addr > Address &&
+              (Sym.Addr <= Last || Sym.Addr - Last < Reach))
+            Starts.push_back(Sym.Addr);
+        llvm::sort(Starts);
       }
-      if (const auto Next = std::upper_bound(SymbolStarts.begin(),
-                                             SymbolStarts.end(), Address);
-          Next != SymbolStarts.end() && *Next < End)
+      if (const auto Next = llvm::upper_bound(*SymbolStarts, Address);
+          Next != SymbolStarts->end() && *Next < End)
         End = *Next;
     }
-    for (auto Slot = Image.CodePtrRelocSlots.lower_bound(Address);
-         Slot != Image.CodePtrRelocSlots.end() && *Slot + Word <= End; ++Slot) {
-      const auto Target = normalizedRelocatedCodeTarget(Image, *Slot);
-      const Symbol *Function = Target ? Image.findSymbolAt(*Target) : nullptr;
-      if (!Function || !Function->IsFunc || Function->Name.empty() ||
-          Function->Name.find_first_of(" */") != std::string::npos)
+    for (; Fits(End); ++Slot)
+      if (const auto Target = normalizedRelocatedCodeTarget(Image, *Slot))
+        Slots.emplace_back(*Slot, *Target);
+  }
+  return Slots;
+}
+
+inline std::string originalImageCodeSlotsNote(
+    const BinaryImage &Image, const DebugContext *Dbg,
+    const std::set<va_t> &Taken, unsigned Word,
+    const std::map<va_t, std::string> &Definitions = {}) {
+  const auto Slots = originalImageCodeSlotTargets(Image, Dbg, Taken, Word);
+  if (Slots.empty())
+    return {};
+
+  // Resolve just the targets without definitions in one pass. Preserve
+  // findSymbolAt's first non-section symbol even when it is not a function.
+  std::map<va_t, const Symbol *> First;
+  for (const auto &[Address, Target] : Slots)
+    if (!Definitions.count(Target))
+      First.try_emplace(Target, nullptr);
+  if (First.size() == 1) {
+    auto &[Target, Match] = *First.begin();
+    Match = Image.findSymbolAt(Target);
+  } else if (!First.empty()) {
+    const va_t Low = First.begin()->first, High = First.rbegin()->first;
+    size_t Remaining = First.size();
+    for (const Symbol &Sym : Image.Symbols) {
+      if (Sym.Addr < Low || Sym.Addr > High || Sym.IsSection)
         continue;
-      Pairs += " 0x" + llvm::utohexstr(*Slot) + "=" + Function->Name;
+      auto It = First.find(Sym.Addr);
+      if (It == First.end() || It->second)
+        continue;
+      It->second = &Sym;
+      if (--Remaining == 0)
+        break;
     }
+  }
+
+  std::string Pairs;
+  for (const auto &[Address, Target] : Slots) {
+    const std::string *Name = nullptr;
+    if (const auto It = Definitions.find(Target); It != Definitions.end())
+      Name = &It->second;
+    else if (const Symbol *Function = First.at(Target);
+             Function && Function->IsFunc)
+      Name = &Function->Name;
+    if (!Name || Name->empty() ||
+        Name->find_first_of(" */") != std::string::npos)
+      continue;
+    Pairs += " 0x" + llvm::utohexstr(Address) + "=" + *Name;
   }
   return Pairs.empty() ? std::string()
                        : "/* neverd.image-code:" + Pairs + " */\n";

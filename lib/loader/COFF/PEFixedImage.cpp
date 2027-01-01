@@ -14,6 +14,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/COFFLoaderUtils.h"
 #include "neverd/loader/PointerRelocation.h"
+#include "neverd/object/COFFThumbMove.h"
 #include "neverd/object/PELayout.h"
 #include "neverd/support/ISAEncoding.h"
 
@@ -149,6 +150,10 @@ public:
            PEFixedImageLimits Limits)
       : Bytes(Bytes), Object(Object), Limits(Limits),
         Base(Object.getImageBase()) {}
+
+  bool isThumbImage() const {
+    return Object.getMachine() == IMAGE_FILE_MACHINE_ARMNT;
+  }
 
   llvm::Error account(uint64_t Size, uint64_t Count = 1) {
     if (Size > Limits.MaxBytes - WorkBytes ||
@@ -346,6 +351,15 @@ relocations(RawImage &Raw, RelocationAlignment BlockAlignment) {
         break;
       case IMAGE_REL_BASED_HIGHLOW:
         Width = sizeof(uint32_t);
+        break;
+      case IMAGE_REL_BASED_ARM_MOV32T:
+        // The relocation number is architecture dependent. On ARMNT the
+        // field owns both instructions, even when MOVT starts on a new page.
+        if (Raw.isThumbImage()) {
+          if (RVA & 1)
+            return invalid("unaligned Thumb MOV32T relocation");
+          Width = COFFThumbMove::Size;
+        }
         break;
       case IMAGE_REL_BASED_HIGHADJ:
         I += sizeof(uint16_t);
@@ -632,6 +646,21 @@ coff_loader::parseBaseRelocations(const COFFObjectFile &Object,
   std::vector<AbsolutePointerRelocation> Pointers;
   const uint32_t Width = Image.getPointerSize();
   for (const auto &R : Inventory->Entries) {
+    if (Raw.isThumbImage() && R.Type == IMAGE_REL_BASED_ARM_MOV32T) {
+      const uint8_t *Code = Image.readVA(R.Address, COFFThumbMove::Size);
+      const auto Move = Code ? COFFThumbMove::read(Code) : std::nullopt;
+      if (!Move)
+        return invalid("MOV32T needs a matching Thumb MOVW/MOVT pair");
+      // MOVW still writes a scalar. MOVT preserves the actual reaching low
+      // half, including when control can enter between the two instructions.
+      // Never describe these scattered bits as a full-width pointer slot.
+      if (!InGroup(R.Address, 1) &&
+          !InGroup(R.Address + COFFThumbMove::TopOffset, 1))
+        recordUpperAddressPart(Image, R.Address + COFFThumbMove::TopOffset,
+                               Move->Value,
+                               Image.layoutAddressOwner(Move->Value));
+      continue;
+    }
     if (!((Width == 8 && R.Type == IMAGE_REL_BASED_DIR64) ||
           (Width == 4 && R.Type == IMAGE_REL_BASED_HIGHLOW)))
       continue;

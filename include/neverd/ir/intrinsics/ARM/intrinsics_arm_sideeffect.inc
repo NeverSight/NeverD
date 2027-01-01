@@ -21,5 +21,7 @@ SIDEEFFECT(Intrinsic::ArmMcrr);
 SIDEEFFECT(Intrinsic::ArmMsr);
 SIDEEFFECT(Intrinsic::ArmCps);
 // exclusive / atomic
+#define NEVERD_ARM_EXCLUSIVE(Opcode, Id, ...) SIDEEFFECT(Intrinsic::Id);
+#include "neverd/ir/intrinsics/ARM/ARMExclusive.def"
 SIDEEFFECT(Intrinsic::ArmClrex);
 SIDEEFFECT(Intrinsic::ArmLinuxSyscall);

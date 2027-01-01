@@ -29,6 +29,8 @@ inline constexpr uint32_t NoBlock = UINT32_MAX;
 struct JumpCase {
   va_t Target;
   uint32_t Index;
+  /// WalkTarget::LowBit.
+  bool LowBit = false;
   bool operator==(const JumpCase &) const = default;
 };
 
@@ -62,9 +64,6 @@ struct Block {
   /// As a landing pad of a table of call sites
   /// (ExploredFunction::LandingRanges).
   bool LandingPad = false;
-  /// The return is part of a predicated instruction, either split from
-  /// its own guard or joined to the preceding instruction's condition.
-  bool GuardedReturn = false;
   /// Paths a graph of only the way to one block leaves out lead here
   /// (FunctionGraph::wayTo()): it has no predecessors, as what they bring is
   /// not known, and the block before it on the way is its dominator.
@@ -117,6 +116,9 @@ struct FunctionGraph {
   /// from the entry fits.
   bool wayTo(const FunctionGraph &Whole, uint32_t Last, size_t Instructions);
 
+  /// Restore the derived dominator links after unpacking the graph.
+  void indexDominators();
+
   /// The order an evaluation reads the blocks in, each after its
   /// predecessors but for those whose edges close loops.
   llvm::ArrayRef<uint32_t> evaluationOrder() const {
@@ -131,9 +133,11 @@ struct FunctionGraph {
   }
   /// Whether every path to \p B passes \p A. A block dominates itself.
   bool dominates(uint32_t A, uint32_t B) const {
-    const uint32_t Depth = Blocks[A].OrderIndex;
-    while (B != NoBlock && Blocks[B].OrderIndex > Depth)
-      B = Blocks[B].Dominator;
+    const uint32_t Stop = Blocks[A].OrderIndex;
+    if (B != NoBlock && Blocks[B].OrderIndex == NoBlock)
+      return A == B;
+    while (B != NoBlock && Blocks[B].OrderIndex > Stop)
+      B = towardDominator(B, Stop);
     return A == B;
   }
   /// Calls \p Visit with each successor of \p B, a case once for each time
@@ -148,10 +152,23 @@ struct FunctionGraph {
   }
 
 private:
+  void indexDominator(uint32_t Id);
+  void resolveIrreducible(llvm::ArrayRef<uint32_t> Preorder);
+
+  /// Move up without skipping the block at \p Stop.
+  uint32_t towardDominator(uint32_t Id, uint32_t Stop) const {
+    if (Id >= DominatorJumps.size())
+      return Blocks[Id].Dominator;
+    const uint32_t Jump = DominatorJumps[Id];
+    if (Jump != NoBlock && Blocks[Jump].OrderIndex >= Stop)
+      return Jump;
+    return Blocks[Id].Dominator;
+  }
+
   std::vector<uint8_t> Leader;
   std::vector<uint32_t> BlockOf;
   std::vector<uint32_t> Stack;
-  std::vector<uint32_t> Cursor;
+  std::vector<uint32_t> DominatorJumps;
   std::vector<uint8_t> Seen;
   /// Each block whose calls a landing pad covers, with the pad; and by
   /// block, whether it is a pad that covers a call of a block only

@@ -39,7 +39,7 @@ std::string fallbackPythonException(PyObject *Value) {
 
 } // namespace
 
-std::string formatPythonException() {
+std::string formatPythonException(PyObject *MessageOnly) {
   if (!PyErr_Occurred())
     return "unknown Python exception";
 
@@ -51,6 +51,9 @@ std::string formatPythonException() {
   PyRef Type(RawType);
   PyRef Value(RawValue);
   PyRef Traceback(RawTraceback);
+  if (MessageOnly && Type &&
+      PyErr_GivenExceptionMatches(Type.get(), MessageOnly))
+    return fallbackPythonException(Value.get());
 
   PyRef TracebackModule(PyImport_ImportModule("traceback"));
   PyRef Formatter(

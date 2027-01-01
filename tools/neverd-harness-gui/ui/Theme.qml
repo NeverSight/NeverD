@@ -2,9 +2,8 @@ pragma Singleton
 import QtQuick
 import "Seti.js" as Seti
 
-// The look of NeverD Harness. Its colors are the workbench's: every color here
-// names a role of ChromeColors.def (Visual Studio Code Dark+ and Light+ and
-// the high contrast themes). Its shapes are a conversation's, not a tool
+// The look of NeverD Harness. The workbench palette supplies the controls,
+// text and syntax colors. Its shapes are a conversation's, not a tool
 // window's: soft corners, roomy rows, a type scale and one reading column, on
 // a grid of 4 pixels.
 QtObject {
@@ -39,6 +38,7 @@ QtObject {
     readonly property int chatRadius: 16
     readonly property int largeRadius: 20
     readonly property int iconSize: 16
+    readonly property int welcomeMarkHeight: 44
     readonly property int spaceTiny: 4
     readonly property int spaceSmall: 8
     readonly property int spaceMedium: 16
@@ -92,6 +92,10 @@ QtObject {
     readonly property color navigationSurface: graphite ? ink(0.022) : background
     readonly property var reading: readingPalette(mode, light, highContrast)
     readonly property color content: reading.content
+    // Only paint the two dark workspace backgrounds. Keep the original
+    // palette inputs for text, selection, bubbles and the composer.
+    readonly property color projectBackground: graphite ? "#151616" : navigationSurface
+    readonly property color conversationBackground: graphite ? "#171818" : content
     readonly property color emphasis: chrome("TabActiveText")
     // Give state to the workbench's icon inks, not to full-width fills.
     readonly property color filterMatch: chrome("FilterMatch")
@@ -99,13 +103,13 @@ QtObject {
     readonly property color draftInk: chrome("IconTransform")
     readonly property color resultInk: chrome("IconList")
     readonly property color workbenchInk: chrome("IconLibrary")
-    // Commands and headings lead; repeated directories use the quieter row ink.
+    // The project itself keeps its identity; commands that open it stay neutral.
     readonly property color folderInk: chrome("IconFolder")
     readonly property color folderRowInk: chrome("RowIconFolder")
-    readonly property color chatRowInk: chrome("RowIconNavigation")
+    readonly property color navigationInk: chrome("RowIconNavigation")
     function isFolderGlyph(glyph) { return glyph === "folder" || glyph === "open" }
-    // The workspace menus and / commands lead to the same places. Keep
-    // their marks stable; search, history and other utility tools recede.
+    // Marks for headings and meaningful states, not a palette for toolbars.
+    // A folder in a file tree and an Open command use different ink.
     function workspaceInk(glyph) {
         switch (glyph) {
         case "plus":
@@ -150,6 +154,15 @@ QtObject {
         }
         return Seti.languages["." + (language || "")] || Seti.fallback
     }
+    // A managed image and a native DLL share a suffix. Prefer the known
+    // reader for an analysis object; ordinary project files still use names.
+    function objectGlyph(path, reader) {
+        switch (reader) {
+        case "lua": case "python": case "java": case "wasm": return codeGlyph(reader)
+        case "cil": return codeGlyph("asm")
+        default: return fileGlyph(path)
+        }
+    }
     // Fence labels can be language IDs or short extensions, not filenames.
     function codeGlyph(language) {
         const key = "." + (language || "").toLowerCase()
@@ -158,11 +171,11 @@ QtObject {
     // Keep color in the glyph. Derive ink from the current workbench, once
     // per theme, so a selected file doesn't lose its identity on a gray row.
     readonly property var filePalette: ({
-        blue: chrome("RowIconNavigation"),
+        blue: navigationInk,
         cyan: chrome("RowIconLibrary"),
         jade: Qt.tint(chrome("RowIconList"), tint(resultInk, 0.55)),
         green: chrome("RowIconEdit"),
-        violet: Qt.tint(chrome("LinkVisited"), tint(chrome("RowIconNavigation"), 0.4)),
+        violet: Qt.tint(chrome("LinkVisited"), tint(navigationInk, 0.4)),
         sand: Qt.tint(chrome("RowIconTransform"), tint(secondary, 0.22)),
         copper: chrome("RowIconSearch"),
         rose: Qt.tint(chrome("IconAnalysis"), tint(chrome("LinkVisited"), 0.4)),

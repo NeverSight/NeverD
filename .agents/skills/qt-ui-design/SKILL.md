@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.147"
+  version: "1.166"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Show source and VM instructions together without carrying over native controls or changing a saved desktop."
+  changelog: "Distinguish a focused pane from a selected page, check F5 during language changes, and keep navigation feedback clear while dragging."
 ---
 # Qt UI Design
 
@@ -23,10 +23,36 @@ each pointing to the section with its reasons.
 Apply its desktop density and layout guidance in place of
 the generic sizing defaults below; preserve accessibility requirements and the
 user's current instructions.
+Check what Return will do while hovering a different row. Follow a
+popup from hover to open to dismissal. If it takes window activation,
+its origin should still be legible. Check the shortcut against the
+field behind it, not the window. In narrow panes,
+compare two long titles that differ only at the end. After browsing a
+preview and backing out, check the original cursor and selection, not
+just the text.
+With two panes open, move focus without changing tabs. Can you see
+which pane will receive a key, even in high contrast? Watch for title
+and close-button movement. Change the language without closing F5 and
+check the controls and folded heading together, not just the tab.
 Compare a whole menu or toolbar before and after, not a sheet of swatches.
-Drop a class, archive or script onto Quick Start. Read a method in both
-panes, change members and check an unmapped line. Then open a native
-program. Are its tabs and navigation band back where you left them?
+Find the main command in each group without reading the tooltip. Compare
+the same tool in the menu, normal and focus toolbars, then disable it,
+change themes and turn it back on. Can you tell a held menu from hover?
+In a compact chat with several conversations, compare History, a row's
+context menu, More and `/`. Can you still spot the model and navigation
+controls? Keep the caption clock neutral. Move the pointer off the
+keyboard selection. Which row will Enter use? In standalone Harness
+check the model sliders and sidebar gear beside neutral controls. Type
+`/`, then open command search separately: only the first list uses
+color to distinguish related actions.
+Check the first-run mark with New and Open at normal and maximum type.
+The project and its files should own the space once work starts.
+Drop a class, archive, Web file or VM module onto Quick Start. Read a
+method in both panes, change members and check an unmapped line. Can you
+tell which pane copied without reading a toast? Follow a citation from
+compact chat, return to the draft and switch objects in standalone Harness.
+Then open a native program. Are its tabs and navigation band back where
+you left them?
 Check a flat footer command against the line above it. Do the actual icons
 and first letters line up, even before hover reveals the hit area? Try the
 same check with the keyboard, a mirrored layout and fractional scaling.
@@ -35,7 +61,11 @@ addresses shorten. Filter two names with the same long prefix. Can you see
 the hit, tell the endings apart and still copy the full value? Press Down
 once in a jump filter and keep typing. Check the row and the caret. Turn
 wrapping off, reach the last match and press Next. Can you still see your
-position? In a short settings list, expand a confirmation on the last row,
+position? Change language there. The count and the range message should
+stay distinct, even in a mirrored window. Compare two alternative keys
+with a single chord. At large type, check the last line of a wrapped
+paragraph and the last visible item, not just the height of the panel.
+In a short settings list, expand a confirmation on the last row,
 then cancel it by keyboard. Check which button has focus and where it is
 on screen. Open references on a line that uses the same variable twice.
 Can you distinguish the two uses even after narrowing the code column?
@@ -121,10 +151,11 @@ In the [icon family guide](references/neverd-desktop.md#icon-family),
 distinguish destinations, operations and status from the chrome that
 surrounds them. Keep a record of which components were only scanned,
 which were rendered, and which were exercised in their actual window.
-Keep workbench actions colored: use one hue per family, not one hue per
-button. Check Open, Save, Back, Copy, Settings and Zoom together on the
-enabled toolbar and menus. Compare the folder with a warning and with
-a directory list. Reserve dimming for unavailable actions.
+Keep color on workbench landmarks, not on every button. Use one hue per
+family in the menus and tabs. In a crowded strip, compare Open and Back
+with the quieter Save, Copy, Settings and Zoom. Check the same commands
+when enabled, checked and unavailable. Reserve dimming for unavailable
+actions. Compare the folder with a warning and with a directory list.
 Compare Quick Start with a full history, an empty one and a missing file.
 Sweep the three actions, stop halfway and press. Does the shortcut
 identify the action without flashing? Compare a full toolbar with an
@@ -139,7 +170,10 @@ narrow and widen the pane.
 Open another disassembly and close the first. Check where
 the next document and the next dialog land, including after a manual split.
 Compare the project, object, conversation and add-view menus side by side.
-Keep the identity of explicit icon colors through hover, press and selection.
+In standalone Harness, compare Open with an actual folder. The command
+brightens on hover or keyboard focus, the folder keeps its identity.
+Check Copy before, during and after confirmation. Only one settings
+section should have an accent. The workbench can have several action groups.
 Sample the background while holding a row, on release and on pressing the
 selected row again. A settled screenshot can hide an intermediate flash.
 Inspect the painted glyph, not just its configured color. Check a disabled
@@ -158,10 +192,23 @@ In a diagram, select a report and a snapshot separately. Read the line
 between two nodes before zooming. Check three similarly named releases
 at minimum width and resize again after dragging a column. In both chats,
 type past the visible lines; inspect both ends of the draft after resizing.
-Open object approval at a large font and in a mirrored layout; measure
-both labels inside the expanded list, not just the collapsed field.
+Start with no projects. New and Open should appear only once, with Settings
+and keyboard help still reachable. Try again with an unavailable folder.
+Open object approval at a large font and in a mirrored layout. Can you tell
+a one-time choice from a project rule, including the last words? Dismiss
+the menu and check that nothing happened. Change the pending file between
+press and release: the next file must not inherit the click. Hold Return
+or Escape across the same transition; one press decides at most one request.
 Check Binary comparison with one path, expanded settings, a failed attempt
 and a result. The empty form should not resemble a report with zero rows.
+Restore Object Inspector before and after a project opens. Does it show
+the current file? Confirm a change with the keyboard and with the pointer,
+then switch targets with the tab in the background.
+Compare two files with the same name in different directories. Scroll from
+both sides, select a one-sided change, narrow the tab and check the row again.
+Open a detail from a detail. Back should retrace the two steps without
+losing the selection or submitting a draft. Repeat in the packaged app:
+a floating shortcut can cover a command that was visible in the test pane.
 Resize the command center with a long filename and a reassigned shortcut.
 Check the opening group for repeated warm icons. Keep search lighter
 than the command panel. Compare a single key with a chord and check the
@@ -182,8 +229,8 @@ from the listing. Check the empty field on first focus, then type, select
 text and return from Cancel. A keyboard ring that works on a short field
 is too bright around a full page. Keep the outline in high contrast.
 
-For the standalone Harness, use [the conversation and composer rules](references/neverd-desktop.md#the-harness-window)
-for the same Dark+ or Light+ paper and rails, with quieter chat controls.
+For standalone Harness, check [the two workspace backgrounds](references/neverd-desktop.md#standalone-harness-backgrounds)
+and [the conversation and composer rules](references/neverd-desktop.md#the-harness-window).
 Check the two inputs, their keyboard paths and a rendered answer, not just
 the welcome page. Never blend an icon color into the reading background.
 In forms, compare the title, field name, value and help at normal and
@@ -336,6 +383,10 @@ both widths. Drag the /compact sheet and double-click its heading to recenter.
 Queue two follow-ups, move the second up and edit it as the reply ends.
 Check the saved order, unchanged references and separate composer draft.
 Only an explicit resume should dispatch a paused queue.
+In a completed turn, edit the second of three updates. Check that **Save**
+does not send, **Send from here** stops the request history at that input
+and switching back restores the third update and later replies. Verify
+the waiting draft and selection in compact, main and side chats.
 Measure the caption from the visible frame, not its shadow. Compare the
 control centers and hover faces on the conversation and settings pages.
 Read the same comment and line number on plain, current and linked rows.

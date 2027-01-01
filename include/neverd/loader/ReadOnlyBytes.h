@@ -24,6 +24,13 @@ struct BinaryImage;
 /// Individual reads still require exact mappings, permissions and fixups.
 bool supportsImmutableImageReads(const BinaryImage &Image);
 
+/// A pointer-sized, immutable static MIPS GOT cell containing a 64 KiB
+/// page. The page itself need not be mapped. A consumer must prove the
+/// address reached by adding its displacement before using it.
+std::optional<va_t> readImmutableMIPSGOTPage(const BinaryImage &Image,
+                                             va_t Slot,
+                                             size_t *RemainingWork = nullptr);
+
 /// A linked MIPS16 LWPC can address a four-byte constant inside .text.
 /// Keep mutable, relocated and pointer-valued words as memory references.
 std::optional<uint32_t> readMIPS16LiteralWord(const BinaryImage &Image,
@@ -149,6 +156,12 @@ readImmutablePE32CodePointerStorage(const BinaryImage &Image, va_t Address);
 std::optional<va_t> readImmutablePE32JumpTableTarget(const BinaryImage &Image,
                                                      va_t Address, size_t &Work,
                                                      size_t Limit);
+
+/// Read a PE32+ DWORD from uniquely mapped immutable data and check that
+/// its distance from the image base leads to mapped data. The caller must
+/// prove the addition of that base. Other uses still read the original bits.
+std::optional<uint32_t> readImmutablePEDataRVA(const BinaryImage &Image,
+                                               va_t Address);
 
 /// Read a PE32+ DIR64 jump-table slot. Both storage and target instructions
 /// must be immutable. A case may lie inside a function, so this read does

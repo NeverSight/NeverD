@@ -5,6 +5,7 @@
 //===----------------------------------------------------------------------===//
 #include "neverd/sdk/NeverDCAPIProcess.h"
 
+#include "ProcessReportStream.h"
 #include "SessionImpl.h"
 
 #include "neverd/emulation/ProcessReportFields.h"
@@ -14,6 +15,7 @@
 #include "neverd/loader/ELF/ELFLoader.h"
 
 #include "llvm/Support/JSON.h"
+#include "llvm/Support/raw_ostream.h"
 
 #include <exception>
 #include <filesystem>
@@ -22,29 +24,29 @@
 using namespace neverd;
 using namespace neverd::sdk;
 
-extern "C" const char *neverd_emulate_process_json(neverd_session_t Sess,
-                                                   const char *Path,
-                                                   const char *Profile,
-                                                   const char *OptionsJSON) {
+bool neverd::sdk::withProcessReport(
+    neverd_session_t Sess, const char *Path, const char *Profile,
+    const char *OptionsJSON,
+    llvm::function_ref<void(const ProcessReportView &)> Publish) {
   namespace field = emulation::process_report;
   auto *S = toSession(Sess);
   if (!S)
-    return nullptr;
+    return false;
   S->clearError();
   try {
     if (!Path || !*Path) {
       S->setError(field::PathRequired);
-      return nullptr;
+      return false;
     }
     if (!Profile || !*Profile) {
       S->setError(field::ProfileRequired);
-      return nullptr;
+      return false;
     }
 #ifdef NEVERD_ENABLE_CPU_EMULATION
     auto Guest = emulation::parseProcessProfile(Profile);
     if (!Guest) {
       S->setError(llvm::toString(Guest.takeError()));
-      return nullptr;
+      return false;
     }
     emulation::ProcessOptions Options;
     if (OptionsJSON) {
@@ -53,13 +55,13 @@ extern "C" const char *neverd_emulate_process_json(neverd_session_t Sess,
         ++Length;
       if (Length > field::JSONLimit) {
         S->setError(field::TooLarge);
-        return nullptr;
+        return false;
       }
       auto Parsed = emulation::processOptionsFromJSON(
-          llvm::StringRef(OptionsJSON, Length));
+          llvm::StringRef(OptionsJSON, Length), *Guest);
       if (!Parsed) {
         S->setError(llvm::toString(Parsed.takeError()));
-        return nullptr;
+        return false;
       }
       Options = std::move(*Parsed);
     }
@@ -67,22 +69,52 @@ extern "C" const char *neverd_emulate_process_json(neverd_session_t Sess,
                                             *Guest, Options);
     if (!Result) {
       S->setError(llvm::toString(Result.takeError()));
-      return nullptr;
+      return false;
     }
-    char *Report = dupStr(emulation::processResultJSON(*Result));
-    if (!Report)
-      S->setError(field::AllocationFailed);
-    return Report;
+    // Let the publisher discard its temporary file before translating a
+    // serialization exception at the session boundary.
+    std::exception_ptr Failure;
+    auto Write = [&](llvm::raw_ostream &Out) {
+      try {
+        emulation::writeProcessResultJSON(Out, *Result);
+        return true;
+      } catch (...) {
+        Failure = std::current_exception();
+        return false;
+      }
+    };
+    Publish({Result->Stop, Result->ExitStatus, Write});
+    if (Failure)
+      std::rethrow_exception(Failure);
+    return true;
 #else
     S->setError(field::Disabled);
-    return nullptr;
+    return false;
 #endif
   } catch (const std::exception &Error) {
     S->setError(std::string(field::RunFailed) + Error.what());
   } catch (...) {
     S->setError(field::UnexpectedException);
   }
-  return nullptr;
+  return false;
+}
+
+extern "C" const char *neverd_emulate_process_json(neverd_session_t Sess,
+                                                   const char *Path,
+                                                   const char *Profile,
+                                                   const char *OptionsJSON) {
+  const char *Report = nullptr;
+  auto Save = [&](const ProcessReportView &View) {
+    std::string Text;
+    llvm::raw_string_ostream Out(Text);
+    if (!View.WriteJSON(Out))
+      return;
+    Report = dupStr(Text);
+    if (!Report)
+      toSession(Sess)->setError(emulation::process_report::AllocationFailed);
+  };
+  withProcessReport(Sess, Path, Profile, OptionsJSON, Save);
+  return Report;
 }
 
 extern "C" const char *neverd_elf_dependencies_json(neverd_session_t Sess,

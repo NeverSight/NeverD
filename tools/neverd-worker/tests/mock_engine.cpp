@@ -2946,6 +2946,15 @@ std::string llvmViewPage(std::uint64_t address, std::size_t offset,
 int neverd_prepare_fast_view(neverd_session_t s) {
   auto &state = *session(s);
   state.error.clear();
+  if (state.path.ends_with("fast-preview.bin") ||
+      state.path.ends_with("fast-preview-late.bin")) {
+    std::puts("fixture fast view preparing");
+    std::fflush(stdout);
+    if (!discovery_fixture::waitFor(state.path + ".release-fast")) {
+      state.error = "fast preview gate timed out";
+      return 0;
+    }
+  }
   if (state.path.ends_with("fast-slow-ahead.bin")) {
     std::puts("fixture fast view preparing");
     std::fflush(stdout);
@@ -2968,7 +2977,33 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
   // the return anchored to an instruction. "fast-unread.bin" is a program
   // the route does not read, and "fast-left-out.bin" leaves its second
   // function out.
-  if (std::string_view(representation) == "fast") {
+  const auto &input = session(s)->path;
+  if (std::string_view(representation) == "fast-bounded" &&
+      input.ends_with("fast-page-limit.bin")) {
+    session(s)->error = "FAST page exceeds its byte budget";
+    return nullptr;
+  }
+  const bool late = input.ends_with("fast-preview-late.bin");
+  const bool preview = std::string_view(representation) == "fast-preview" &&
+                       (input.ends_with("fast-preview.bin") || late);
+  if (preview && late && address == Base) {
+    std::puts("fixture preview waiting");
+    std::fflush(stdout);
+    if (!discovery_fixture::waitFor(input + ".release-preview")) {
+      session(s)->error = "preview gate timed out";
+      return nullptr;
+    }
+    std::puts("fixture preview released");
+    std::fflush(stdout);
+  }
+  if (preview && !late && address == Base + 16) {
+    std::puts("fixture preview unavailable");
+    std::fflush(stdout);
+    return copy(Json{{"mapping_status", "needs_full_fast_analysis"},
+                     {"rows", Json::array()}}
+                    .dump());
+  }
+  if (std::string_view(representation) == "fast" || preview) {
     const auto &path = session(s)->path;
     if (path.ends_with("fast-unread.bin"))
       return copy(Json{{"schema_version", 1},
@@ -2978,8 +3013,12 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
                        {"mapping_status", "unsupported_architecture"},
                        {"reason", "fast decompile reads x86-64 code only"}}
                       .dump());
+    // A preview may be readable before a cross-function fact rules out
+    // the final page. Hold that page at the same gate as a successful read.
     const bool leftOut =
-        path.ends_with("fast-left-out.bin") && address == Base + 16;
+        (path.ends_with("fast-left-out.bin") && address == Base + 16) ||
+        (!preview && path.ends_with("fast-preview.bin") &&
+         address == Base + 48);
     const std::string name =
         "function_" + std::to_string((address - Base) / 16);
     const std::vector<std::string> lines =
@@ -2987,9 +3026,9 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
                                            hexAddress(address) +
                                            " is left out: it uses the x87 "
                                            "register stack\n"}
-                : std::vector<std::string>{"// " + hexAddress(address) + "\n",
-                                           name + "()\n", "{\n",
-                                           "    return 7;\n", "}\n"};
+                : std::vector<std::string>{
+                      "// " + hexAddress(address) + "\n", name + "()\n", "{\n",
+                      preview ? "    return 5;\n" : "    return 7;\n", "}\n"};
     const auto first = std::min(offset, lines.size());
     const auto end = first + std::min(limit, lines.size() - first);
     std::string text;
@@ -3017,6 +3056,8 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
               {"total_lines", lines.size()},
               {"complete", end == lines.size()},
               {"next_offset", end == lines.size() ? Json(nullptr) : Json(end)}};
+    if (preview)
+      page["function_only"] = true;
     if (leftOut)
       page["left_out"] = "it uses the x87 register stack";
     return copy(page.dump());
@@ -3217,6 +3258,8 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
       session(s)->path.ends_with("code-numbers-paged.bin") ||
       session(s)->path.ends_with("code-labels.bin") ||
       session(s)->path.ends_with("code-frame.bin") ||
+      session(s)->path.ends_with("code-fill.bin") ||
+      session(s)->path.ends_with("code-suffix.bin") ||
       session(s)->path.ends_with("code-folding.bin") ||
       session(s)->path.ends_with("code-folding-cpp.bin") ||
       session(s)->path.ends_with("code-brackets.bin") ||
@@ -3270,27 +3313,59 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
              "  return v0;\n"
              "}\n";
     }
-    // The function's stack as HighC declares it, a record named after the
-    // function, whose members three statements read and write.
-    const bool frame = session(s)->path.ends_with("code-frame.bin");
+    // HighC names the record after the function. LLVM C leaves it anonymous.
+    const bool suffix = session(s)->path.ends_with("code-suffix.bin");
+    const bool fill = session(s)->path.ends_with("code-fill.bin");
+    const bool frame =
+        suffix || fill || session(s)->path.ends_with("code-frame.bin");
     if (frame) {
       char record[32];
       std::snprintf(record, sizeof record, "frame_%llX",
                     static_cast<unsigned long long>(address));
-      full = std::string("#include <stdint.h>\n"
-                         "int32_t function_20(int32_t v0) {\n"
-                         "  _Alignas(16) struct ") +
-             record +
-             " {\n"
-             "    uint8_t gap0[54];\n"
-             "    uint16_t var_m32;\n"
-             "    uint64_t var_m30;\n"
-             "    uint8_t gap40[88];\n"
-             "  } stack_storage;\n"
-             "  stack_storage.var_m32 = (uint16_t)v0;\n"
-             "  stack_storage.var_m30 = 2;\n"
-             "  return stack_storage.var_m32;\n"
-             "}\n";
+      const bool llvm = std::string_view(representation) == "llvmc";
+      const std::string storage = llvm ? "frame0" : "stack_storage";
+      full = "#include <stdint.h>\n"
+             "int32_t function_20(int32_t v0) {\n"
+             "  _Alignas(16) struct ";
+      if (!llvm)
+        full += std::string(record) + " ";
+      full += "{\n"
+              "    uint8_t gap0[54];\n"
+              "    uint16_t var_m32;\n"
+              "    uint64_t var_m30;\n"
+              "    uint8_t gap40[88];\n"
+              "  } " +
+              storage + ";\n  " + storage + ".var_m32 = (uint16_t)v0;\n  " +
+              storage + ".var_m30 = 2;\n  return " + storage + ".var_m32;\n}\n";
+      if (fill)
+        full = std::string("#include <stdint.h>\n"
+                           "#include <string.h>\n"
+                           "uint64_t f(void) {\n"
+                           "  _Alignas(16) struct ") +
+               (llvm ? "" : std::string(record) + " ") +
+               "{\n"
+               "    uint64_t var_m38;\n"
+               "    uint64_t var_m30;\n"
+               "    uint64_t var_m28;\n"
+               "  } " +
+               storage + ";\n  memset(&" + storage +
+               ".var_m30, 0, 0x10);\n  return " + storage + ".var_m28;\n}\n";
+      if (suffix)
+        full = std::string("#include <stdint.h>\n"
+                           "uint32_t f(void (*fill)(uintptr_t), uint32_t n) {\n"
+                           "  _Alignas(8) struct ") +
+               (llvm ? "" : std::string(record) + " ") +
+               "{\n"
+               "    uint32_t var_m50;\n"
+               "    uint8_t gap4[4];\n"
+               "    int32_t var_m48;\n"
+               "    int32_t var_m44;\n"
+               "  } " +
+               storage + ";\n  " + storage +
+               ".var_m50 = n;\n  fill((uintptr_t)&" + storage +
+               ".var_m48);\n  return (uint32_t)" + storage +
+               ".var_m48 + (uint32_t)" + storage + ".var_m44 + " + storage +
+               ".var_m50;\n}\n";
     }
     if (codeFolding)
       full = "#include <stdint.h>\n"
@@ -3425,7 +3500,7 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
     // The lines a library operation takes, where a text has one.
     const bool taken = paged || calls;
     const std::size_t low = calls ? 280 : 549, top = low + 3;
-    return copy(Json{
+    Json page{
         {"schema_version", 1},
         {"address", hexAddress(address)},
         {"representation", representation},
@@ -3449,8 +3524,21 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
                        {"spans", Json::array({{{"begin_byte", starts[low]},
                                                {"end_byte", starts[top]}}})}}})
                : Json::array()},
-        {"source_names", Json::array()}}
-                    .dump());
+        {"source_names", Json::array()}};
+    if (fill && std::string_view(representation) == "llvmc") {
+      const auto at = full.find("memset(");
+      const auto end = full.find(';', at) + 1;
+      page["frame_views"] = {
+          {"bytes", 24},
+          {"objects", Json::array()},
+          {"zeros",
+           Json::array(
+               {{{"begin", at}, {"end", end}, {"offset", 8}, {"bytes", 16}}})}};
+    }
+    if (suffix)
+      page["frame_suffix"] = {
+          {"bytes", 16}, {"scalar_bytes", 4}, {"offset", 8}, {"alignment", 4}};
+    return copy(page.dump());
   }
   if (session(s)->path.ends_with("virtual-target-names.bin") ||
       std::string(representation) == "source" ||

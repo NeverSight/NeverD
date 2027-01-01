@@ -15,17 +15,23 @@
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedConstantPropagation.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/ir/med/MedMsvcThrowInfo.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
+#include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/BinaryFormat/ELF.h"
 
 #include <algorithm>
 #include <initializer_list>
 #include <limits>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -144,6 +150,34 @@ TEST(MedConstantPropagation,
         EXPECT_EQ(result(Func), Seed);
         EXPECT_FALSE(propagateInvariantConstants(Func));
       }
+}
+
+TEST(MedConstantPropagation, ThrowInfoNeedsOneCompletePointer) {
+  const auto Address =
+      MedVar::makeConst(0x402A70, 4, ConstantAddressProvenance::DataAddress);
+  auto Func = loop(Address);
+  MedCallInfo Call;
+  Call.Args = {variable(4, 4), variable(2, 4)};
+  const auto Descriptor = [&] {
+    return MsvcThrowInfoAddresses(Func, 4).address(Call);
+  };
+  EXPECT_EQ(Descriptor(), Address.ConstVal);
+  EXPECT_FALSE(Call.Args[1].isConst());
+  EXPECT_FALSE(MsvcThrowInfoAddresses(Func, 8).address(Call));
+  auto &Phi = block(Func, 1).Phis.front();
+  Phi.ExceptionalEntry = variable(5, 4);
+  EXPECT_FALSE(Descriptor());
+  Phi.ExceptionalEntry.reset();
+  Phi.Args.back().second = MedVar::makeConst(0x402A3C, 4);
+  EXPECT_FALSE(Descriptor());
+  Call.Args[1] = Address;
+  EXPECT_EQ(Descriptor(), Address.ConstVal);
+  Call.Args[1].Provenance = ConstantAddressProvenance::AddressFragment;
+  EXPECT_FALSE(Descriptor());
+  Call.Args[1] = MedVar::makeConst(0, 4);
+  EXPECT_FALSE(Descriptor());
+  Call.Args.pop_back();
+  EXPECT_FALSE(Descriptor());
 }
 
 TEST(MedConstantPropagation, LoopPhiCanSupplyTheOnlyLiteral) {
@@ -419,6 +453,842 @@ const MedOp *sumOf(const MedFunc &Func, MedVar Address) {
     Address = Found->Inputs[0];
   }
   return nullptr;
+}
+
+TEST(MedConstantPropagation, AReadOnlyDistanceFromTheImageBaseNamesData) {
+  constexpr va_t Base = 0x140000000;
+  constexpr va_t Slot = Base + 0x2000, Data = Base + 0x3000;
+  enum class Way {
+    Direct,
+    Reversed,
+    ZeroFill,
+    Arm64,
+    Writable,
+    Truncated,
+    Fixup,
+    Ambiguous,
+    AmbiguousTarget,
+    Code,
+    Dispatch,
+    PartialDispatch,
+    OtherBase,
+    ScalarBase,
+    CodeBase,
+    OwnedBase,
+    ScalarSlot,
+    OwnedSlot,
+    SignedDistance,
+    ComputedSlot,
+    ComputedChoice,
+    Choice,
+    RelocatedChoice,
+    DispatchChoice,
+    UnmappedChoice,
+    NoHeaders,
+    Unmapped,
+  };
+  for (Way How :
+       {Way::Direct,         Way::Reversed,        Way::ZeroFill,
+        Way::Arm64,          Way::Writable,        Way::Truncated,
+        Way::Fixup,          Way::Ambiguous,       Way::AmbiguousTarget,
+        Way::Code,           Way::Dispatch,        Way::PartialDispatch,
+        Way::OtherBase,      Way::ScalarBase,      Way::CodeBase,
+        Way::OwnedBase,      Way::ScalarSlot,      Way::OwnedSlot,
+        Way::SignedDistance, Way::ComputedSlot,    Way::ComputedChoice,
+        Way::Choice,         Way::RelocatedChoice, Way::DispatchChoice,
+        Way::UnmappedChoice, Way::NoHeaders,       Way::Unmapped}) {
+    SCOPED_TRACE(static_cast<int>(How));
+    BinaryImage Image;
+    Image.Arch = How == Way::Arm64 ? Arch::AArch64 : Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::COFF;
+    Image.Base = Base;
+    Image.PEHeaderBytes = How == Way::NoHeaders ? 0 : 0x400;
+    Segment Table;
+    Table.VA = Slot;
+    Table.Flags = SegmentFlags::Readable;
+    if (How == Way::Writable)
+      Table.Flags = Table.Flags | SegmentFlags::Writable;
+    Table.Size = Table.FileSz = 4;
+    Table.Data = {0x14, 0x30, 0, 0};
+    const bool Chooses = How == Way::Choice || How == Way::ComputedChoice ||
+                         How == Way::RelocatedChoice ||
+                         How == Way::DispatchChoice ||
+                         How == Way::UnmappedChoice;
+    if (Chooses) {
+      Table.Size = Table.FileSz = 8;
+      Table.Data.insert(Table.Data.end(), {4, 0x30, 0, 0});
+      if (How == Way::UnmappedChoice)
+        Table.Data[5] = 0x40;
+      if (How == Way::RelocatedChoice)
+        Image.DataPtrRelocSlots.insert(Slot + 4);
+    }
+    if (How == Way::Truncated)
+      --Table.FileSz;
+    Image.Segments.push_back(Table);
+    if (How == Way::Ambiguous)
+      Image.Segments.push_back(Table);
+    if (How == Way::Fixup)
+      Image.DataPtrRelocSlots.insert(Slot + 2);
+    Segment Target;
+    Target.VA = Data;
+    Target.Flags =
+        SegmentFlags::Readable |
+        (How == Way::Code ? SegmentFlags::Executable : SegmentFlags::Writable);
+    Target.Size = Target.FileSz = 0x20;
+    if (How == Way::ZeroFill)
+      Target.FileSz = 0;
+    Target.Data.resize(Target.Size);
+    if (How == Way::AmbiguousTarget)
+      Image.Segments.push_back(Target);
+    if (How != Way::Unmapped)
+      Image.Segments.push_back(std::move(Target));
+    for (const auto &S : Image.Segments) {
+      Section Part;
+      Part.VA = S.VA;
+      Part.Size = S.Size;
+      Part.FileSz = S.FileSz;
+      Part.Flags = S.Flags;
+      Image.Sections.push_back(std::move(Part));
+    }
+    LowFunc Low;
+    Low.Entry = Base + 0x1000;
+    Low.Blocks.resize(1);
+    auto &Block = Low.Blocks.front();
+    Block.Id = 0;
+    Block.StartAddr = Low.Entry;
+    Block.EndAddr = Low.Entry + 0x20;
+    const auto Add = [&](NdOp Opcode, NdVar Output,
+                         std::initializer_list<NdVar> Inputs) {
+      LowOp Op;
+      Op.Opcode = Opcode;
+      Op.Output = Output;
+      Op.Seq = static_cast<int>(Block.Ops.size());
+      Op.Addr = Low.Entry + Op.Seq * 4;
+      for (const auto &Input : Inputs)
+        Op.addInput(Input);
+      Block.Ops.push_back(Op);
+    };
+    const auto Anchor =
+        How == Way::ScalarBase ? NdVar::scalar(Base, 8)
+        : How == Way::CodeBase ? NdVar::codeAddress(Base, 8)
+        : How == Way::OwnedBase
+            ? NdVar::dataAddress(Base, 8, Base)
+            : NdVar::address(Base + (How == Way::OtherBase ? 1 : 0), 8);
+    const auto Distance = NdVar::tmp(0x100, 4);
+    const auto Wide = NdVar::tmp(0x108, 8);
+    const auto Address = NdVar::tmp(0x110, 8);
+    auto Source = How == Way::ScalarSlot  ? NdVar::scalar(Slot, 8)
+                  : How == Way::OwnedSlot ? NdVar::dataAddress(Slot, 8, Data)
+                                          : NdVar::address(Slot, 8);
+    const auto Computed = [&](uint64_t Offset) {
+      const auto Pointer = NdVar::tmp(0x120 + Offset * 2, 8);
+      Add(NdOp::INT_ADD, Pointer,
+          {NdVar::address(Base, 8), NdVar::scalar(Slot - Base + Offset, 8)});
+      return Pointer;
+    };
+    if (How == Way::ComputedSlot)
+      Source = Computed(0);
+    if (Chooses) {
+      const auto First = How == Way::ComputedChoice ? Computed(0) : Source;
+      const auto Second = How == Way::ComputedChoice
+                              ? Computed(4)
+                              : NdVar::address(Slot + 4, 8);
+      Source = NdVar::tmp(0x118, 8);
+      Add(NdOp::SELECT, Source, {NdVar::reg(x86reg::RCX, 1), Second, First});
+    }
+    Add(NdOp::LOAD, Distance, {Source});
+    Add(How == Way::SignedDistance ? NdOp::INT_SEXT : NdOp::INT_ZEXT, Wide,
+        {Distance});
+    Add(NdOp::INT_ADD, Address,
+        {How == Way::Reversed ? Wide : Anchor,
+         How == Way::Reversed ? Anchor : Wide});
+    const auto Result =
+        NdVar::reg(getTargetRegInfo(Image.Arch).IntReturnReg, 4);
+    Add(NdOp::LOAD, Result, {Address});
+    const auto ReadVA = Block.Ops.back().Addr;
+    Add(NdOp::RETURN, {}, {Result});
+    if (How == Way::Dispatch || How == Way::PartialDispatch ||
+        How == Way::DispatchChoice) {
+      JumpTable Dispatch;
+      Dispatch.AnalysisOnly = true;
+      Dispatch.InsnAddr = Low.Entry + 0x18;
+      Dispatch.BaseAddr = How == Way::Dispatch ? Data : Slot + 2;
+      if (How == Way::DispatchChoice)
+        Dispatch.BaseAddr = Slot + 4;
+      Dispatch.HasBaseAddr = true;
+      Dispatch.EntrySize = Dispatch.EntryStride = 4;
+      Dispatch.StorageRanges.push_back({Dispatch.BaseAddr, 4, 4, 8});
+      Low.JumpTables.push_back(std::move(Dispatch));
+    }
+    LowToMedConverter Converter;
+    Converter.setBinaryImage(&Image);
+    const auto Med = Converter.convert(Low, Image.Arch, Image.Format);
+    ASSERT_TRUE(verifyMedFunc(Med, "image-relative-read"));
+    const MedOp *Read = nullptr;
+    for (const auto &B : Med.Blocks)
+      for (const auto &Op : B.Ops)
+        if (Op.Opcode == NdOp::LOAD && Op.Addr == ReadVA)
+          Read = &Op;
+    ASSERT_NE(Read, nullptr);
+    auto Value = Read->Inputs[0];
+    if (const MedOp *Sum = sumOf(Med, Value); Sum && Sum->Opcode == NdOp::COPY)
+      Value = Sum->Inputs[0];
+    if (How == Way::Direct || How == Way::ComputedSlot ||
+        How == Way::Reversed || How == Way::ZeroFill || How == Way::Arm64) {
+      EXPECT_TRUE(Value.isConst());
+      EXPECT_EQ(Value.ConstVal, Data + 20);
+      EXPECT_TRUE(isExactAddressProvenance(Value.Provenance));
+      EXPECT_FALSE(isCodeAddressProvenance(Value.Provenance));
+    } else if (Chooses) {
+      const auto *Sum = sumOf(Med, Value);
+      ASSERT_NE(Sum, nullptr);
+      if (How == Way::Choice || How == Way::ComputedChoice) {
+        ASSERT_EQ(Sum->Opcode, NdOp::SELECT);
+        ASSERT_EQ(Sum->NumInputs, 3);
+        EXPECT_FALSE(Sum->Inputs[0].isConst());
+        EXPECT_EQ(Sum->Inputs[1].ConstVal, Data + 4);
+        EXPECT_EQ(Sum->Inputs[2].ConstVal, Data + 20);
+        for (unsigned I : {1, 2}) {
+          EXPECT_TRUE(Sum->Inputs[I].isConst());
+          EXPECT_TRUE(isExactAddressProvenance(Sum->Inputs[I].Provenance));
+        }
+      } else {
+        EXPECT_EQ(Sum->Opcode, NdOp::INT_ADD);
+      }
+    } else if (How == Way::ScalarBase) {
+      // Integer arithmetic may fold to the same bits. It cannot acquire
+      // address provenance just because this number matches the image base.
+      EXPECT_FALSE(Value.isConst() && isAddressProvenance(Value.Provenance));
+    } else {
+      EXPECT_FALSE(Value.isConst());
+    }
+  }
+}
+
+void addAnchorOp(LowBlock &Block, NdOp Opcode, NdVar Result,
+                 std::initializer_list<NdVar> Inputs) {
+  auto &Op = Block.Ops.emplace_back();
+  Op.Opcode = Opcode;
+  Op.Output = Result;
+  Op.Seq = int(Block.Ops.size()) - 1;
+  Op.Addr = Block.StartAddr + Op.Seq * 4;
+  for (const auto &Value : Inputs)
+    Op.addInput(Value);
+}
+
+TEST(MedConstantPropagation, OnlyTheDereferenceCanUseAnUnrelocatedWord) {
+  constexpr va_t Slot = 0x404000;
+  constexpr va_t Cell = Slot + 16;
+  enum class Case {
+    Load,
+    Store,
+    Unnamed,
+    Relocatable,
+    Rebased,
+    Code,
+    WrongOwner,
+    Relocation,
+    PreviousFixup,
+    Patched,
+    ChangedTarget,
+    NoFileWord,
+    CrossesObject,
+    Beyond,
+    Dispatch,
+    DispatchTarget,
+    ShortWord
+  };
+  for (auto C : {Case::Load, Case::Store, Case::Unnamed, Case::Relocatable,
+                 Case::Rebased, Case::Code, Case::WrongOwner, Case::Relocation,
+                 Case::Patched, Case::CrossesObject, Case::Beyond,
+                 Case::Dispatch, Case::ShortWord, Case::ChangedTarget,
+                 Case::PreviousFixup, Case::NoFileWord, Case::DispatchTarget}) {
+    SCOPED_TRACE(int(C));
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::ELF;
+    Image.Base = 0x400000;
+    Image.LoadsAtLinkAddress = C != Case::Rebased;
+    Image.IsRelocatable = C == Case::Relocatable;
+    Segment Data;
+    Data.VA = Slot;
+    Data.Size = Data.FileSz = 24;
+    Data.Flags =
+        SegmentFlags::Readable |
+        (C == Case::Code ? SegmentFlags::Executable : SegmentFlags::Writable);
+    Data.Data.resize(Data.Size);
+    writePtr(Data.Data.data(), C == Case::Beyond ? Cell + 8 : Cell, true);
+    Image.Segments.push_back(Data);
+    Section Storage;
+    Storage.VA = Slot;
+    Storage.Size = Storage.FileSz = Data.Size;
+    if (C == Case::NoFileWord)
+      Storage.FileSz = 7;
+    Storage.Name = ".data";
+    Storage.Flags = Data.Flags;
+    Storage.Type = llvm::ELF::SHT_PROGBITS;
+    Image.Sections.push_back(Storage);
+    if (C != Case::Unnamed) {
+      Image.Symbols.push_back({"word", Slot, 8});
+      Image.Symbols.push_back(
+          {"object", Cell, C == Case::CrossesObject ? 2U : 4U});
+    }
+    if (C == Case::Relocation)
+      Image.DataPtrRelocSlots.insert(Slot);
+    if (C == Case::PreviousFixup)
+      Image.CodePtrRelocSlots.insert(Slot - 7);
+    if (C == Case::Patched)
+      Image.BytePatchRanges.emplace_back(Slot + 7, 1);
+    if (C == Case::ChangedTarget)
+      Image.BytePatchRanges.emplace_back(Cell + 3, 1);
+
+    LowFunc Low;
+    Low.Entry = 0x401000;
+    Low.Name = "access_through_word";
+    auto &Block = Low.Blocks.emplace_back();
+    Block.Id = 0;
+    Block.StartAddr = Low.Entry;
+    Block.EndAddr = Low.Entry + 32;
+    const auto Place =
+        NdVar::dataAddress(Slot, 8, C == Case::WrongOwner ? Cell : Slot);
+    const auto Raw = NdVar::reg(x86reg::RDX, 8);
+    const auto Value = NdVar::reg(x86reg::RAX, 4);
+    if (C == Case::ShortWord) {
+      const auto Part = NdVar::tmp(0x100, 4);
+      addAnchorOp(Block, NdOp::LOAD, Part, {Place});
+      addAnchorOp(Block, NdOp::INT_ZEXT, Raw, {Part});
+    } else
+      addAnchorOp(Block, NdOp::LOAD, Raw, {Place});
+    if (C == Case::Store)
+      addAnchorOp(Block, NdOp::STORE, {}, {Raw, NdVar::scalar(7, 4)});
+    else
+      addAnchorOp(Block, NdOp::LOAD, Value, {Raw});
+    // The integer observer must still see the unmodified slot bits.
+    addAnchorOp(Block, NdOp::RETURN, {}, {Raw});
+    if (C == Case::Dispatch || C == Case::DispatchTarget) {
+      JumpTable Table;
+      Table.InsnAddr = Low.Entry;
+      Table.AnalysisOnly = true;
+      Table.HasBaseAddr = true;
+      Table.BaseAddr = C == Case::Dispatch ? Slot : Cell;
+      Table.EntrySize = Table.EntryStride = 8;
+      Table.StorageRanges.push_back({Table.BaseAddr, 8, 8, 1});
+      Low.JumpTables.push_back(std::move(Table));
+    }
+    LowToMedConverter Converter;
+    Converter.setBinaryImage(&Image);
+    auto Med = Converter.convert(Low, Image.Arch, Image.Format);
+    ASSERT_TRUE(verifyMedFunc(Med, "unrelocated-word"));
+    const bool Expected =
+        C == Case::Load || C == Case::Store || C == Case::Unnamed;
+    unsigned Selects = 0, Reads = 0, Returns = 0, Accesses = 0;
+    for (const auto &B : Med.Blocks)
+      for (const auto &Op : B.Ops) {
+        if (Op.Opcode == NdOp::LOAD && Op.Inputs[0].isConst())
+          ++Reads;
+        if ((Op.Opcode == NdOp::LOAD && !Op.Inputs[0].isConst()) ||
+            Op.Opcode == NdOp::STORE) {
+          ++Accesses;
+          const auto *Source = sumOf(Med, Op.Inputs[0]);
+          ASSERT_NE(Source, nullptr);
+          EXPECT_EQ(Source->Opcode == NdOp::SELECT, Expected);
+        }
+        if (Op.Opcode == NdOp::RETURN) {
+          ++Returns;
+          const auto *Source = sumOf(Med, Op.Inputs[0]);
+          ASSERT_NE(Source, nullptr);
+          EXPECT_NE(Source->Opcode, NdOp::SELECT);
+        }
+        if (Op.Opcode != NdOp::SELECT)
+          continue;
+        ++Selects;
+        ASSERT_EQ(Op.NumInputs, 3);
+        const auto *Compare = sumOf(Med, Op.Inputs[0]);
+        ASSERT_NE(Compare, nullptr);
+        ASSERT_EQ(Compare->Opcode, NdOp::INT_EQUAL);
+        EXPECT_EQ(Compare->Inputs[0], Op.Inputs[2]);
+        EXPECT_EQ(
+            Compare->Inputs[1],
+            MedVar::makeConst(Cell, 8, ConstantAddressProvenance::Scalar));
+        EXPECT_EQ(Op.Inputs[1],
+                  MedVar::makeConst(
+                      Cell, 8, ConstantAddressProvenance::DataAddress, Slot));
+      }
+    EXPECT_EQ(Selects, unsigned(Expected));
+    EXPECT_EQ(Reads, 1u);
+    EXPECT_EQ(Accesses, 1u);
+    EXPECT_EQ(Returns, 1u);
+  }
+}
+
+TEST(MedConstantPropagation, AnIndexedSectionAnchorNamesTheAccessedObject) {
+  constexpr va_t Base = 0x402000, Array = Base + 4;
+  enum class Case {
+    Plain,
+    Swapped,
+    Shifted,
+    Scalar,
+    FixedScalar,
+    DisplacedAddress,
+    Code,
+    Outside,
+    Unbounded,
+    OtherSection,
+    Dispatch,
+    LaterSlot,
+    Straddle,
+    Virtual,
+    Object,
+    MissingOwner,
+    WrongOwner
+  };
+  for (Case C : {Case::Plain, Case::Swapped, Case::Shifted, Case::Scalar,
+                 Case::FixedScalar, Case::DisplacedAddress, Case::Code,
+                 Case::Outside, Case::Unbounded, Case::OtherSection,
+                 Case::Dispatch, Case::LaterSlot, Case::Straddle, Case::Virtual,
+                 Case::Object, Case::MissingOwner, Case::WrongOwner}) {
+    SCOPED_TRACE(int(C));
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::ELF;
+    Image.Base = 0x400000;
+    Image.IsRelocatable = C == Case::Object || C == Case::MissingOwner;
+    Image.LoadsAtLinkAddress = C == Case::FixedScalar;
+    Segment Data;
+    Data.VA = Base;
+    Data.Size = 24;
+    Data.Flags =
+        SegmentFlags::Readable |
+        (C == Case::Code ? SegmentFlags::Executable : SegmentFlags::Writable);
+    if (C != Case::Virtual)
+      Data.Data.resize(Data.Size);
+    Image.Segments.push_back(Data);
+    Section Storage;
+    Storage.Name = C == Case::Virtual ? ".bss" : ".data";
+    Storage.Type =
+        C == Case::Virtual ? llvm::ELF::SHT_NOBITS : llvm::ELF::SHT_PROGBITS;
+    Storage.VA = Base;
+    Storage.Size = C == Case::OtherSection ? 4 : Data.Size;
+    Storage.Flags = Data.Flags;
+    Image.Sections.push_back(Storage);
+    if (C == Case::OtherSection) {
+      Storage.Name = ".data.next";
+      Storage.VA = Array;
+      Storage.Size = Data.Size - 4;
+      Image.Sections.push_back(Storage);
+    }
+    Image.Symbols.push_back({"counter", Base, 4});
+    Image.Symbols.push_back({"values", Array, C == Case::Straddle ? 15U : 16U});
+
+    LowFunc Low;
+    Low.Name = "indexed_update";
+    Low.Entry = 0x401000;
+    auto &Block = Low.Blocks.emplace_back();
+    Block.Id = 0;
+    Block.StartAddr = Low.Entry;
+    Block.EndAddr = Low.Entry + 0x30;
+    auto Arg = NdVar::reg(x86reg::RDI, 8);
+    auto Index = NdVar::tmp(0x100, 8), Bytes = NdVar::tmp(0x108, 8);
+    auto Inner = NdVar::reg(x86reg::RDX, 8);
+    auto Addr = NdVar::tmp(0x110, 8);
+    auto Read = NdVar::reg(x86reg::RAX, 4);
+    addAnchorOp(Block, NdOp::INT_AND, Index,
+                {Arg, NdVar::scalar(C == Case::Outside ? 7 : 3, 8)});
+    const auto Count = C == Case::Unbounded ? Arg : Index;
+    if (C == Case::Shifted)
+      addAnchorOp(Block, NdOp::INT_LEFT, Bytes, {Count, NdVar::scalar(2, 8)});
+    else
+      addAnchorOp(Block, NdOp::INT_MULT, Bytes, {Count, NdVar::scalar(4, 8)});
+    const bool Scalar = C == Case::Scalar || C == Case::FixedScalar;
+    auto Anchor = Scalar ? NdVar::scalar(Base, 8) : NdVar::address(Base, 8);
+    if (C == Case::Object)
+      Anchor = NdVar::dataAddress(Base, 8, Base);
+    if (C == Case::WrongOwner)
+      Anchor.AddressOwnerVA = Base + 24;
+    auto Delta = C == Case::DisplacedAddress ? NdVar::address(4, 8)
+                                             : NdVar::scalar(4, 8);
+    if (C == Case::Swapped) {
+      addAnchorOp(Block, NdOp::INT_ADD, Inner, {Bytes, Anchor});
+      addAnchorOp(Block, NdOp::INT_ADD, Addr, {Delta, Inner});
+    } else {
+      addAnchorOp(Block, NdOp::INT_ADD, Inner, {Anchor, Bytes});
+      addAnchorOp(Block, NdOp::INT_ADD, Addr, {Inner, Delta});
+    }
+    addAnchorOp(Block, NdOp::LOAD, Read, {Addr});
+    addAnchorOp(Block, NdOp::STORE, {}, {Addr, Read});
+    // The unadjusted sum can be observed independently.
+    addAnchorOp(Block, NdOp::STORE, {}, {Inner, Read});
+    addAnchorOp(Block, NdOp::RETURN, {}, {Read});
+    if (C == Case::Dispatch || C == Case::LaterSlot) {
+      JumpTable Table;
+      Table.InsnAddr = Low.Entry;
+      Table.AnalysisOnly = true;
+      Table.HasBaseAddr = true;
+      Table.BaseAddr = C == Case::LaterSlot ? Array + 8 : Array;
+      Table.EntrySize = Table.EntryStride = 4;
+      Table.StorageRanges.push_back({Table.BaseAddr, 4, 4, 1});
+      Low.JumpTables.push_back(std::move(Table));
+    }
+
+    LowToMedConverter Converter;
+    Converter.setBinaryImage(&Image);
+    auto Med = Converter.convert(Low, Image.Arch, Image.Format);
+    ASSERT_TRUE(verifyMedFunc(Med, "section-anchor"));
+    const auto BasedAt = [&](const MedVar &Pointer, va_t Address) {
+      const auto *Sum = sumOf(Med, Pointer);
+      return Sum && Sum->Opcode == NdOp::INT_ADD &&
+             llvm::any_of(llvm::ArrayRef(Sum->Inputs).take_front(2),
+                          [&](const MedVar &V) {
+                            return V.isConst() && V.ConstVal == Address &&
+                                   isExactAddressProvenance(V.Provenance);
+                          });
+    };
+    unsigned Checked = 0;
+    for (const auto &B : Med.Blocks)
+      for (const auto &Op : B.Ops) {
+        if (Op.Opcode == NdOp::LOAD ||
+            (Op.Opcode == NdOp::STORE && Checked == 1)) {
+          EXPECT_EQ(BasedAt(Op.Inputs[0], Array),
+                    C == Case::Plain || C == Case::Swapped ||
+                        C == Case::Shifted || C == Case::Virtual ||
+                        C == Case::Object || C == Case::FixedScalar);
+          ++Checked;
+        } else if (Op.Opcode == NdOp::STORE) {
+          EXPECT_EQ(BasedAt(Op.Inputs[0], Base), !Scalar);
+          ++Checked;
+        }
+      }
+    EXPECT_EQ(Checked, 3U);
+  }
+}
+
+TEST(MedConstantPropagation, AnArmPoolWordRebasesOnlyTheAddressItSupplies) {
+  constexpr va_t Pool = 0x20100, Base = 0x30000;
+  enum class Case { Fixed, Movable, Mutable, Code };
+  for (Case C : {Case::Fixed, Case::Movable, Case::Mutable, Case::Code}) {
+    SCOPED_TRACE(int(C));
+    BinaryImage Image;
+    Image.Arch = Arch::ARM;
+    Image.Bits = Bitness::Bits32;
+    Image.Format = BinaryFormat::ELF;
+    Image.LoadsAtLinkAddress = C != Case::Movable;
+    auto &Text = Image.Segments.emplace_back();
+    Text.VA = Pool;
+    Text.Data = {0, 0, 3, 0};
+    Text.Size = Text.FileSz = Text.Data.size();
+    Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    if (C == Case::Mutable)
+      Text.Flags = Text.Flags | SegmentFlags::Writable;
+    Image.ARMCodeRegions.push_back(
+        {Pool, Pool + 4,
+         C == Case::Code ? ARMCodeRegionKind::ARM : ARMCodeRegionKind::Data});
+    auto &Data = Image.Segments.emplace_back();
+    Data.VA = Base;
+    Data.Size = 24;
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    auto &Storage = Image.Sections.emplace_back();
+    Storage.Name = ".bss";
+    Storage.Type = llvm::ELF::SHT_NOBITS;
+    Storage.VA = Base;
+    Storage.Size = Data.Size;
+    Storage.Flags = Data.Flags;
+    Image.Symbols.push_back({"counter", Base, 4});
+    Image.Symbols.push_back({"values", Base + 4, 16});
+    Image.Symbols.push_back({"bits", Base + 20, 4});
+
+    LowFunc Low;
+    Low.Name = "pool";
+    Low.Entry = Pool - 0x40;
+    auto &Block = Low.Blocks.emplace_back();
+    Block.Id = 0;
+    Block.StartAddr = Low.Entry;
+    Block.EndAddr = Pool;
+    const auto Arg = NdVar::reg(armreg::R0, 4);
+    const auto Anchor = NdVar::reg(armreg::R2, 4);
+    addAnchorOp(Block, NdOp::LOAD, Anchor, {NdVar::address(Pool, 4)});
+    addAnchorOp(Block, NdOp::INT_AND, NdVar::tmp(0, 4),
+                {Arg, NdVar::scalar(3, 4)});
+    addAnchorOp(Block, NdOp::INT_LEFT, NdVar::tmp(4, 4),
+                {NdVar::tmp(0, 4), NdVar::scalar(2, 4)});
+    addAnchorOp(Block, NdOp::INT_ADD, NdVar::tmp(8, 4),
+                {Anchor, NdVar::tmp(4, 4)});
+    addAnchorOp(Block, NdOp::INT_ADD, NdVar::tmp(12, 4),
+                {NdVar::tmp(8, 4), NdVar::scalar(4, 4)});
+    addAnchorOp(Block, NdOp::STORE, {}, {NdVar::tmp(12, 4), Arg});
+    addAnchorOp(Block, NdOp::INT_ADD, NdVar::tmp(16, 4),
+                {Anchor, NdVar::scalar(20, 4)});
+    addAnchorOp(Block, NdOp::STORE, {}, {NdVar::tmp(16, 4), Anchor});
+    addAnchorOp(Block, NdOp::LOAD, Arg, {Anchor});
+    addAnchorOp(Block, NdOp::RETURN, {}, {NdVar::reg(armreg::LR, 4)});
+
+    LowToMedConverter Converter;
+    Converter.setBinaryImage(&Image);
+    const auto Med = Converter.convert(Low, Image.Arch, Image.Format);
+    ASSERT_TRUE(verifyMedFunc(Med, "literal-anchor"));
+    unsigned Checked = 0;
+    for (const auto &Block : Med.Blocks)
+      for (const auto &Op : Block.Ops) {
+        if (Op.Opcode == NdOp::STORE && !Checked) {
+          const auto *Sum = sumOf(Med, Op.Inputs[0]);
+          ASSERT_TRUE(Sum);
+          EXPECT_EQ(Sum->Inputs[0] ==
+                        MedVar::makeConst(
+                            Base + 4, 4, ConstantAddressProvenance::DataAddress,
+                            Base),
+                    C == Case::Fixed);
+          ++Checked;
+        } else if (Op.Opcode == NdOp::STORE) {
+          EXPECT_EQ(Op.Inputs[0] == MedVar::makeConst(
+                                        Base + 20, 4,
+                                        ConstantAddressProvenance::DataAddress,
+                                        Base),
+                    C == Case::Fixed);
+          // The stored word retains the original bits. In a movable
+          // image the unrelocated pool word is already a known scalar.
+          if (C == Case::Movable) {
+            EXPECT_EQ(
+                Op.Inputs[1],
+                MedVar::makeConst(Base, 4, ConstantAddressProvenance::Scalar));
+          } else {
+            const auto *Source = sumOf(Med, Op.Inputs[1]);
+            ASSERT_TRUE(Source);
+            EXPECT_EQ(Source->Opcode, NdOp::LOAD);
+          }
+          ++Checked;
+        } else if (Op.Opcode == NdOp::LOAD && Checked == 2) {
+          EXPECT_EQ(Op.Inputs[0] == MedVar::makeConst(
+                                        Base, 4,
+                                        ConstantAddressProvenance::DataAddress,
+                                        Base),
+                    C == Case::Fixed);
+          ++Checked;
+        }
+      }
+    EXPECT_EQ(Checked, 3U);
+  }
+}
+
+TEST(MedConstantPropagation, RelativeLookupNeedsEveryReachableRow) {
+  enum class Case {
+    Fallthrough,
+    Taken,
+    Swapped,
+    Before,
+    Stripped,
+    Mask,
+    OtherEdge,
+    OtherIndex,
+    InteriorRoot,
+    ReferencedCode,
+    OtherPath,
+    WrongOwner,
+    HighBits,
+    WrongBase,
+    Code,
+    Mutable,
+    Relocated,
+    NonAffine,
+    ShortObject,
+    Dispatch,
+    OutOfBounds,
+    Native,
+    NativeBefore,
+    NativeWide,
+    NativeUnscaled,
+    NativeHighBits
+  };
+  for (Case C : {Case::Fallthrough,    Case::Taken,         Case::Swapped,
+                 Case::Before,         Case::Stripped,      Case::Mask,
+                 Case::OtherEdge,      Case::OtherIndex,    Case::InteriorRoot,
+                 Case::ReferencedCode, Case::OtherPath,     Case::WrongOwner,
+                 Case::HighBits,       Case::WrongBase,     Case::Code,
+                 Case::Mutable,        Case::Relocated,     Case::NonAffine,
+                 Case::ShortObject,    Case::Dispatch,      Case::OutOfBounds,
+                 Case::Native,         Case::NativeBefore,  Case::NativeWide,
+                 Case::NativeUnscaled, Case::NativeHighBits}) {
+    SCOPED_TRACE(int(C));
+    constexpr va_t Table = 0x402004;
+    const bool Native = C == Case::Native || C == Case::NativeBefore ||
+                        C == Case::NativeWide || C == Case::NativeUnscaled ||
+                        C == Case::NativeHighBits;
+    const va_t Rows =
+        C == Case::Before || C == Case::NativeBefore ? 0x401000 : 0x404000;
+    const unsigned Count = C == Case::Mask ? 2 : 3;
+    BinaryImage Image;
+    Image.Arch = Native ? Arch::AArch64 : Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::ELF;
+    Image.Base = 0x400000;
+    const auto Map = [&](const char *Name, va_t Base, unsigned Size,
+                         SegmentFlags Flags) {
+      auto &Seg = Image.Segments.emplace_back();
+      auto &Sec = Image.Sections.emplace_back();
+      Sec.Name = Name;
+      Sec.Type = llvm::ELF::SHT_PROGBITS;
+      Sec.VA = Seg.VA = Base;
+      Sec.Size = Sec.FileSz = Seg.Size = Seg.FileSz = Size;
+      Sec.FileOff = Seg.FileOff = Base - Image.Base;
+      Sec.Flags = Seg.Flags = Flags | SegmentFlags::Readable;
+      Seg.Data.resize(Size);
+    };
+    Map(".rodata", Table, 20,
+        C == Case::Mutable ? SegmentFlags::Writable : SegmentFlags::None);
+    // The table has no size symbol. There are eight padding bytes before
+    // the next object, and no guarantee they describe a fourth row.
+    for (unsigned I = 0; I != Count; ++I)
+      writeLE<uint32_t>(&Image.Segments[0].Data[4 * I],
+                        Rows - Table + I * 24 +
+                            (C == Case::NonAffine && I == 2 ? 1 : 0));
+    if (C == Case::Relocated)
+      Image.DataPtrRelocSlots.insert(Table + 4);
+    Map(".data", Rows, Count * 24,
+        C == Case::Code ? SegmentFlags::Executable : SegmentFlags::Writable);
+    if (C != Case::Stripped)
+      Image.Symbols.push_back(
+          {"rows", Rows, Count * 24 - unsigned(C == Case::ShortObject)});
+
+    LowFunc Low;
+    Low.Name = "find";
+    Low.Entry = 0x400100;
+    Low.Blocks.resize(3);
+    for (unsigned I = 0; I != Low.Blocks.size(); ++I) {
+      auto &Block = Low.Blocks[I];
+      Block.Id = I;
+      Block.StartAddr = Low.Entry + I * 0x40;
+      Block.EndAddr = Block.StartAddr + 0x40;
+    }
+    auto &Guard = Low.Blocks[0];
+    auto &Use = Low.Blocks[1];
+    auto &Miss = Low.Blocks[2];
+    Guard.Succs = {1, 2};
+    Use.Preds = Miss.Preds = {0};
+    const auto &TRI = getTargetRegInfo(Image.Arch);
+    const auto Arg = NdVar::reg(TRI.IntParamRegs.front(), 8);
+    const auto Key = NdVar::tmp(0x100, 4);
+    const auto Skip = NdVar::tmp(0x108, 1);
+    const auto Index = NdVar::tmp(0x110, 8);
+    const auto Bytes = NdVar::tmp(0x118, 8);
+    const auto Slot = NdVar::tmp(0x120, 8);
+    const auto Entry = NdVar::tmp(0x128, 4);
+    const auto Distance = NdVar::tmp(0x130, 8);
+    const auto Result = NdVar::reg(TRI.IntReturnReg, 8);
+    auto Base = NdVar::address(Table, 8);
+    if (C == Case::WrongOwner)
+      Base.AddressOwnerVA = Rows;
+    if (C == Case::InteriorRoot)
+      Low.ModuleAnalysisRoots.insert(Use.StartAddr + 4);
+    if (C == Case::ReferencedCode)
+      Image.CodeRefTargets.insert(Use.StartAddr);
+    const auto Limit = NdVar::scalar(C == Case::OutOfBounds ? 3 : 2, 4);
+    addAnchorOp(Guard, NdOp::SUBBYTES, Key, {Arg, NdVar::scalar(0, 4)});
+    if (C == Case::Taken)
+      addAnchorOp(Guard, NdOp::INT_LESSEQUAL, Skip, {Key, Limit});
+    else
+      addAnchorOp(Guard, NdOp::INT_LESS, Skip, {Limit, Key});
+    const auto &Target = C == Case::Taken || C == Case::OtherEdge ? Use : Miss;
+    addAnchorOp(Guard, NdOp::COND_BR, {},
+                {NdVar::cst(Target.StartAddr, 8), Skip});
+    if (C == Case::Mask)
+      addAnchorOp(Use, NdOp::INT_AND, Index, {Arg, NdVar::scalar(1, 8)});
+    else
+      addAnchorOp(Use, NdOp::INT_ZEXT, Index,
+                  {C == Case::OtherIndex ? NdVar::reg(x86reg::RSI, 4) : Key});
+    if (Native) {
+      // LDRSW with a W register scaled by four, an X register, or no scale.
+      const bool Wide = C == Case::NativeWide || C == Case::NativeHighBits;
+      const uint32_t Word = Wide                        ? 0xb8a87928
+                            : C == Case::NativeUnscaled ? 0xb8a84928
+                                                        : 0xb8a85928;
+      const auto Input = C == Case::NativeHighBits ? Arg : (Wide ? Index : Key);
+      addAnchorOp(Use, NdOp::INTRINSIC, Entry,
+                  {NdVar::cst(uint64_t(Intrinsic::A64_LoadRegisterOffset),
+                              sizeof(Intrinsic)),
+                   Base, Input, NdVar::cst(Word, 4)});
+    } else {
+      const auto Offset = C == Case::HighBits ? Arg : Index;
+      if (C == Case::Swapped) {
+        addAnchorOp(Use, NdOp::INT_LEFT, Bytes, {Offset, NdVar::scalar(2, 8)});
+        addAnchorOp(Use, NdOp::INT_ADD, Slot, {Bytes, Base});
+      } else {
+        addAnchorOp(Use, NdOp::INT_MULT, Bytes, {Offset, NdVar::scalar(4, 8)});
+        addAnchorOp(Use, NdOp::INT_ADD, Slot, {Base, Bytes});
+      }
+      addAnchorOp(Use, NdOp::LOAD, Entry, {Slot});
+    }
+    addAnchorOp(Use, NdOp::INT_SEXT, Distance, {Entry});
+    if (C == Case::Swapped)
+      addAnchorOp(Use, NdOp::INT_ADD, Result, {Base, Distance});
+    else
+      addAnchorOp(Use, NdOp::INT_ADD, Result,
+                  {Distance,
+                   C == Case::WrongBase ? NdVar::address(Table + 4, 8) : Base});
+    addAnchorOp(Use, NdOp::RETURN, {}, {Result});
+    if (C == Case::OtherPath) {
+      Miss.Succs = {1};
+      Use.Preds.push_back(2);
+      addAnchorOp(Miss, NdOp::BRANCH, {}, {NdVar::cst(Use.StartAddr, 8)});
+    } else
+      addAnchorOp(Miss, NdOp::RETURN, {}, {NdVar::scalar(0, 8)});
+    if (C == Case::Dispatch) {
+      auto &Jump = Low.JumpTables.emplace_back();
+      Jump.InsnAddr = Low.Entry;
+      Jump.AnalysisOnly = true;
+      Jump.HasBaseAddr = true;
+      Jump.BaseAddr = Table + 4;
+      Jump.EntrySize = Jump.EntryStride = 4;
+      Jump.StorageRanges.push_back({Jump.BaseAddr, 4, 4, 1});
+    }
+
+    LowToMedConverter Converter;
+    Converter.setBinaryImage(&Image);
+    const auto Med = Converter.convert(Low, Image.Arch, Image.Format);
+    ASSERT_TRUE(verifyMedFunc(Med, "relative-lookup"));
+    bool Found = false;
+    for (const auto &Block : Med.Blocks)
+      for (const auto &Op : Block.Ops)
+        if (Op.Opcode == NdOp::RETURN && Op.NumInputs &&
+            !Op.Inputs[0].isConst()) {
+          Found = true;
+          const auto *Sum = sumOf(Med, Op.Inputs[0]);
+          ASSERT_NE(Sum, nullptr);
+          ASSERT_EQ(Sum->Opcode, NdOp::INT_ADD);
+          const auto Side = Sum->Inputs[0].isConst() ? 0 : 1;
+          const auto &Object = Sum->Inputs[Side];
+          ASSERT_TRUE(Object.isConst());
+          const bool Expected = C == Case::Fallthrough || C == Case::Taken ||
+                                C == Case::Swapped || C == Case::Before ||
+                                C == Case::Stripped || C == Case::Mask ||
+                                C == Case::Native || C == Case::NativeBefore ||
+                                C == Case::NativeWide;
+          EXPECT_EQ(Object.ConstVal,
+                    Expected ? Rows : Table + (C == Case::WrongBase ? 4 : 0));
+          if (Object.ConstVal != Rows)
+            continue;
+          EXPECT_TRUE(isDataAddressProvenance(Object.Provenance));
+          EXPECT_EQ(Object.AddressOwnerVA, Rows);
+          const auto *Product = sumOf(Med, Sum->Inputs[1 - Side]);
+          ASSERT_NE(Product, nullptr);
+          ASSERT_TRUE(Product->Inputs[1].isConst());
+          if (!Native) {
+            EXPECT_EQ(Product->Opcode, NdOp::INT_MULT);
+            EXPECT_EQ(Product->Inputs[1].ConstVal, 24U);
+            continue;
+          }
+          EXPECT_EQ(Product->Opcode, NdOp::INT_SUB);
+          EXPECT_EQ(Product->Inputs[1].ConstVal, Rows - Table);
+          const auto *Extend = sumOf(Med, Product->Inputs[0]);
+          ASSERT_NE(Extend, nullptr);
+          ASSERT_EQ(Extend->Opcode, NdOp::INT_SEXT);
+          const auto *Original = sumOf(Med, Extend->Inputs[0]);
+          ASSERT_NE(Original, nullptr);
+          EXPECT_EQ(Original->Opcode, NdOp::INTRINSIC);
+          EXPECT_EQ(Original->Inputs[1].ConstVal, Table);
+        }
+    EXPECT_TRUE(Found);
+  }
 }
 
 TEST(MedConstantPropagation, ATableAtADistanceFromTheImageBaseIsItsAddress) {
@@ -1087,6 +1957,124 @@ TEST(MedConstantPropagation, ABaseHeldThroughJoinsAddressesItsTable) {
   }
 }
 
+TEST(MedConstantPropagation, AHandlerAndTheNormalPathCanCarryTheSamePage) {
+  constexpr va_t Page = 0x140004000;
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = 0x140000000;
+  Image.PEHeaderBytes = 0x400;
+  Segment Data;
+  Data.Name = ".data";
+  Data.VA = Page;
+  Data.Size = Data.FileSz = 0x100;
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Data.Data.resize(Data.Size);
+  Image.Segments.push_back(Data);
+  Data.VA += 0x1000;
+  Image.Segments.push_back(Data);
+  const auto Fragment = NdVar::addressFragment(Page, 8);
+  enum class Way {
+    Same,
+    Other,
+    Number,
+    Unmapped,
+    Narrow,
+    Table,
+    Code,
+    NextPage
+  };
+  for (Way Path : {Way::Same, Way::Other, Way::Number, Way::Unmapped,
+                   Way::Narrow, Way::Table, Way::Code, Way::NextPage}) {
+    SCOPED_TRACE(static_cast<int>(Path));
+    Image.Segments.front().Flags =
+        Path == Way::Code ? SegmentFlags::Readable | SegmentFlags::Executable
+                          : Data.Flags;
+    LowFunc Low;
+    Low.Name = "page_after_handler";
+    Low.Entry = Image.Base + 0x1000;
+    Low.Blocks.resize(4);
+    for (unsigned I = 0; I != Low.Blocks.size(); ++I) {
+      auto &Block = Low.Blocks[I];
+      Block.Id = I;
+      Block.StartAddr = Low.Entry + 0x20 * Block.Id;
+      Block.EndAddr = Block.StartAddr + 0x20;
+    }
+    Low.Blocks[0].Succs = {1};
+    Low.Blocks[1].Preds = {0};
+    Low.Blocks[0].ExceptionalSuccs.emplace_back(
+        2, Low.Blocks[2].StartAddr, ExceptionalEdgeKind::SEHHandler);
+    Low.Blocks[2].ExceptionalPreds.emplace_back(
+        0, Low.Blocks[2].StartAddr, ExceptionalEdgeKind::SEHHandler);
+    Low.Blocks[1].Succs = Low.Blocks[2].Succs = {3};
+    Low.Blocks[3].Preds = {1, 2};
+    const auto Add = [&](int B, NdOp Op, NdVar Result,
+                         std::initializer_list<NdVar> Inputs) {
+      auto &Block = Low.Blocks[B];
+      LowOp I;
+      I.Addr = Block.StartAddr + Block.Ops.size() * 4;
+      I.Seq = 0;
+      I.Opcode = Op;
+      I.Output = Result;
+      for (const auto &Input : Inputs)
+        I.addInput(Input);
+      Block.Ops.push_back(I);
+    };
+    const auto X19 = NdVar::reg(a64reg::X19, 8);
+    const auto X0 = NdVar::reg(a64reg::X0, 8);
+    const auto Address = NdVar::tmp(0x100, 8);
+    Add(0, NdOp::CALL, {}, {NdVar::codeAddress(Low.Entry + 0x400, 8)});
+    Add(1, NdOp::COPY, X19, {Fragment});
+    Add(1, NdOp::BRANCH, {}, {NdVar::codeAddress(Low.Blocks[3].StartAddr, 8)});
+    const auto Other = Path == Way::Number ? NdVar::scalar(Page, 8)
+                       : Path == Way::Other
+                           ? NdVar::addressFragment(Page + 0x1000, 8)
+                           : Fragment;
+    Add(2, NdOp::COPY, X19, {Other});
+    Add(2, NdOp::BRANCH, {}, {NdVar::codeAddress(Low.Blocks[3].StartAddr, 8)});
+    auto Operand = X19;
+    if (Path == Way::Narrow) {
+      const auto LowHalf = NdVar::tmp(0x108, 4);
+      Operand = NdVar::tmp(0x110, 8);
+      Add(3, NdOp::SUBBYTES, LowHalf, {X19, NdVar::scalar(0, 4)});
+      Add(3, NdOp::INT_ZEXT, Operand, {LowHalf});
+    }
+    const auto Distance = Path == Way::Unmapped   ? 0x200
+                          : Path == Way::NextPage ? 0x1060
+                                                  : 0x60;
+    Add(3, NdOp::INT_ADD, Address, {Operand, NdVar::scalar(Distance, 8)});
+    Add(3, NdOp::LOAD, X0, {Address});
+    Add(3, NdOp::RETURN, {}, {X0});
+    if (Path == Way::Table) {
+      JumpTable Table;
+      Table.AnalysisOnly = true;
+      Table.InsnAddr = Low.Entry;
+      Table.StorageRanges.push_back({Page + 0x60, 8, 8, 1});
+      Low.JumpTables.push_back(Table);
+    }
+    LowToMedConverter Converter;
+    Converter.setBinaryImage(&Image);
+    const auto Med = Converter.convert(Low, Image.Arch, Image.Format);
+    ASSERT_TRUE(verifyMedFunc(Med, "handler-page"));
+    size_t Loads = 0;
+    for (const auto &B : Med.Blocks)
+      for (const auto &Op : B.Ops)
+        if (Op.Opcode == NdOp::LOAD) {
+          ++Loads;
+          MedVar Base = Op.Inputs[0];
+          if (const auto *Sum = sumOf(Med, Base);
+              Sum && Sum->Opcode == NdOp::COPY)
+            Base = Sum->Inputs[0];
+          EXPECT_EQ(Base.isConst() && isExactAddressProvenance(Base.Provenance),
+                    Path == Way::Same);
+          if (Path == Way::Same && Base.isConst())
+            EXPECT_EQ(Base.ConstVal, Page + 0x60);
+        }
+    EXPECT_EQ(Loads, 1u);
+  }
+}
+
 TEST(MedConstantPropagation, AReaderLearnsWhatTheSolverWouldReplace) {
   // A fold that cannot wait for the operands to be replaced asks the solver,
   // which answers as it would rewrite and leaves the function alone.
@@ -1212,6 +2200,21 @@ TEST(MedConstantPropagation, ReverseWidthChainsFitTheLinearWorkBudget) {
     // The return can use the constant, but each copy keeps its width origin.
     for (size_t I = 0; I + 1 < Block.Ops.size(); ++I)
       EXPECT_EQ(Block.Ops[I].Inputs[0], Original[I].Inputs[0]);
+  }
+}
+
+TEST(MedConstantPropagation, AByteOffsetCannotWrapIntoTheInput) {
+  for (uint64_t Offset : {uint64_t{7}, uint64_t{8}, UINT64_MAX}) {
+    SCOPED_TRACE(Offset);
+    MedFunc F;
+    auto &B = F.Blocks.emplace_back();
+    B.Id = 0;
+    B.Ops = {
+        operation(NdOp::SUBBYTES, variable(1, 2),
+                  {MedVar::makeConst(0x1234, 8), MedVar::makeConst(Offset, 8)}),
+        operation(NdOp::RETURN, {}, {variable(1, 2)})};
+    EXPECT_FALSE(propagateInvariantConstants(F));
+    EXPECT_EQ(B.Ops.back().Inputs[0], variable(1, 2));
   }
 }
 
@@ -1686,6 +2689,260 @@ TEST(MedConstantPropagation, AnnihilatingMaskKeepsMemoryEffectsAndProvenance) {
                 }));
           }
 }
+TEST(MedConstantPropagation, ABranchClearsNoBitsOfAFunctionsAddress) {
+  // PowerPC and RISC-V clear the lowest bits of a register that they branch
+  // to. A function has none there, so what is left is still its address.
+  constexpr va_t Function = 0x20000, Import = 0x30000, Data = 0x40000;
+  struct Case {
+    const char *Name;
+    Arch Machine;
+    va_t Address;
+    uint64_t Cleared;
+    bool StaysAddress;
+    bool MaskFirst = false;
+    ConstantAddressProvenance Provenance = ConstantAddressProvenance::Address;
+  };
+  const Case Cases[] = {
+      {"PowerPC", Arch::PPC32, Function, 3, true},
+      {"64-bit PowerPC", Arch::PPC64LE, Function, 3, true},
+      {"RISC-V", Arch::RISCV64, Function, 1, true},
+      {"the mask in front", Arch::PPC32, Function, 3, true, true},
+      {"what the linker says is code", Arch::PPC32, Function, 3, true, false,
+       ConstantAddressProvenance::CodeAddress},
+      {"an import", Arch::PPC32, Import, 3, true},
+      // A rebuilt function can begin at any word.
+      {"more bits than a branch clears", Arch::PPC32, Function, 7, false},
+      {"two bits on RISC-V", Arch::RISCV64, Function, 3, false},
+      {"a place where no function begins", Arch::PPC32, Function + 8, 3, false},
+      {"data", Arch::PPC32, Data, 3, false},
+      // The lowest bit says which instruction set a function has.
+      {"ARM", Arch::ARM, Function, 1, false},
+      {"a machine whose branches clear nothing", Arch::AArch64, Function, 3,
+       false},
+  };
+  for (const Case &C : Cases) {
+    SCOPED_TRACE(C.Name);
+    const auto &TRI = getTargetRegInfo(C.Machine);
+    const uint16_t Width = TRI.PointerSize;
+    BinaryImage Image;
+    Image.Arch = C.Machine;
+    Image.Bits = Width == 8 ? Bitness::Bits64 : Bitness::Bits32;
+    Image.Format = BinaryFormat::ELF;
+    for (const auto &[Start, Flags] :
+         {std::pair(Function,
+                    SegmentFlags::Readable | SegmentFlags::Executable),
+          std::pair(Data, SegmentFlags::Readable | SegmentFlags::Writable)}) {
+      Segment Seg;
+      Seg.VA = Start;
+      Seg.Size = Seg.FileSz = 0x1000;
+      Seg.Flags = Flags;
+      Seg.Data.assign(Seg.Size, 0);
+      Image.Segments.push_back(std::move(Seg));
+    }
+    Image.VerifiedFunctionEntries.insert(Function);
+    Image.Imports.emplace_back();
+    Image.Imports.back().Name = "imported";
+    Image.Imports.back().IATAddr = Import;
+
+    const auto Target = NdVar::reg(TRI.IntReturnReg, Width);
+    auto Address = NdVar::address(C.Address, Width);
+    Address.Provenance = C.Provenance;
+    const auto Mask = NdVar::scalar(
+        Width == 8 ? ~C.Cleared : uint64_t(uint32_t(~C.Cleared)), Width);
+    LowFunc Low;
+    Low.Entry = Function;
+    Low.Name = "cleared_bits";
+    Low.Blocks.resize(1);
+    auto &Block = Low.Blocks.front();
+    Block.Id = 0;
+    Block.StartAddr = Low.Entry;
+    Block.EndAddr = Low.Entry + 4;
+    const auto Add = [&](NdOp Opcode, NdVar Output,
+                         std::initializer_list<NdVar> Inputs) {
+      LowOp Op;
+      Op.Opcode = Opcode;
+      Op.Output = Output;
+      Op.Addr = Low.Entry;
+      for (const auto &Input : Inputs)
+        Op.addInput(Input);
+      Block.Ops.push_back(Op);
+    };
+    Add(NdOp::INT_AND, Target,
+        {C.MaskFirst ? Mask : Address, C.MaskFirst ? Address : Mask});
+    Add(NdOp::STORE, {}, {NdVar::address(Data + 0x100, Width), Target});
+    Add(NdOp::RETURN, {}, {});
+    LowToMedConverter Converter;
+    Converter.setBinaryImage(&Image);
+    const auto Med = Converter.convert(Low, C.Machine, BinaryFormat::ELF);
+    ASSERT_TRUE(verifyMedFunc(Med, "cleared-bits"));
+    const auto &Ops = Med.Blocks.front().Ops;
+    const auto Store = llvm::find_if(
+        Ops, [](const MedOp &Op) { return Op.Opcode == NdOp::STORE; });
+    ASSERT_NE(Store, Ops.end());
+    const MedVar *Stored = &Store->Inputs[1];
+    for (const auto &Op : Ops)
+      if (!Stored->isConst() && Op.Output == *Stored &&
+          Op.Opcode == NdOp::COPY) {
+        Stored = &Op.Inputs[0];
+        break;
+      }
+    EXPECT_EQ(Stored->isConst(), C.StaysAddress);
+    if (Stored->isConst()) {
+      EXPECT_EQ(Stored->ConstVal, C.Address);
+      EXPECT_TRUE(isAddressProvenance(Stored->Provenance));
+    } else {
+      // The arithmetic stays, on the address that the rebuilt image has.
+      EXPECT_TRUE(llvm::any_of(
+          Ops, [](const MedOp &Op) { return Op.Opcode == NdOp::INT_AND; }));
+    }
+  }
+}
+
+void checkStoredView(NdOp View, NdVar Input, uint16_t Width,
+                     std::optional<uint64_t> Expected, uint16_t Offset = 0) {
+  LowFunc Low;
+  Low.Name = "stored_view";
+  Low.Entry = 0x1000;
+  auto &Block = Low.Blocks.emplace_back();
+  Block.Id = 0;
+  Block.StartAddr = Low.Entry;
+  Block.EndAddr = Low.Entry + 4;
+  const auto Add = [&](NdOp Opcode, NdVar Out,
+                       std::initializer_list<NdVar> Inputs) {
+    auto &Op = Block.Ops.emplace_back();
+    Op.Opcode = Opcode;
+    Op.Addr = Low.Entry;
+    Op.Output = Out;
+    for (const auto &Operand : Inputs)
+      Op.addInput(Operand);
+  };
+  const auto Word = NdVar::tmp(0, Input.Size);
+  const auto Result = NdVar::tmp(8, Width);
+  if (View == NdOp::SUBBYTES &&
+      Input.Provenance == ConstantAddressProvenance::Scalar)
+    Add(NdOp::INT_ADD, Word, {Input, NdVar::scalar(-0x800, Input.Size)});
+  else
+    Add(NdOp::COPY, Word, {Input});
+  if (View == NdOp::SUBBYTES)
+    Add(View, Result, {Word, NdVar::cst(Offset, 4)});
+  else
+    Add(View, Result, {Word});
+  Add(NdOp::STORE, {}, {NdVar::reg(mipsreg::A0, 8), Result});
+  Add(NdOp::RETURN, {}, {});
+  const auto Med =
+      LowToMedConverter().convert(Low, Arch::MIPS64, BinaryFormat::ELF);
+  ASSERT_TRUE(verifyMedFunc(Med, "stored-view"));
+  const auto &Ops = Med.Blocks.front().Ops;
+  const auto Store = llvm::find_if(
+      Ops, [](const MedOp &Op) { return Op.Opcode == NdOp::STORE; });
+  ASSERT_NE(Store, Ops.end());
+  MedVar Stored = Store->Inputs[1];
+  for (const auto &Op : Ops)
+    if (!Stored.isConst() && Op.Output == Stored && Op.Opcode == NdOp::COPY) {
+      Stored = Op.Inputs[0];
+      break;
+    }
+  ASSERT_EQ(Stored.isConst(), Expected.has_value());
+  EXPECT_EQ(
+      llvm::any_of(Ops, [View](const MedOp &Op) { return Op.Opcode == View; }),
+      !Expected);
+  if (Expected) {
+    EXPECT_EQ(Stored.ConstVal, *Expected);
+    EXPECT_EQ(Stored.Size, Width);
+    EXPECT_FALSE(isAddressProvenance(Stored.Provenance));
+    if (View == NdOp::SUBBYTES)
+      EXPECT_EQ(Stored.Provenance, ConstantAddressProvenance::Scalar);
+  }
+}
+
+TEST(MedConstantPropagation, BytesOfAFoldedSumKeepTheirValueAndRole) {
+  // The invariant solver runs before arithmetic folding. A word read of
+  // the result of a 64-bit sum must see the same number as a direct read.
+  struct Case {
+    const char *Name;
+    NdVar Input;
+    uint16_t Offset, Width;
+    std::optional<uint64_t> Expected;
+  };
+  const Case Cases[] = {
+      {"low word", NdVar::scalar(0xE000, 8), 0, 4, 0xD800},
+      {"interior", NdVar::scalar(0x123456789ABCDEF0, 8), 3, 2, 0x789A},
+      {"last byte", NdVar::scalar(0, 8), 7, 1, 0xFF},
+      {"address", NdVar::address(0xE000, 8), 0, 4, std::nullopt},
+      {"address part", NdVar::addressFragment(0xE000, 8), 2, 2, std::nullopt},
+  };
+  for (const auto &C : Cases) {
+    SCOPED_TRACE(C.Name);
+    checkStoredView(NdOp::SUBBYTES, C.Input, C.Width, C.Expected, C.Offset);
+  }
+}
+
+TEST(MedConstantPropagation, ANumberWidenedByItsSignIsANumber) {
+  // addiu v0,zero,N of a MIPS64 program: a 32-bit sum and its sign extension.
+  struct Case {
+    const char *Name;
+    uint64_t Narrow;
+    uint16_t NarrowBytes, WideBytes;
+    std::optional<uint64_t> Wide;
+    ConstantAddressProvenance Provenance = ConstantAddressProvenance::Scalar;
+  };
+  const Case Cases[] = {
+      {"seven", 7, 4, 8, 7},
+      {"minus nine", 0xFFFFFFF7, 4, 8, 0xFFFFFFFFFFFFFFF7},
+      {"a byte to a word", 0x80, 1, 4, 0xFFFFFF80},
+      {"a number nothing is known of", 7, 4, 8, 7,
+       ConstantAddressProvenance::Unknown},
+      {"part of an address", 0x1000, 4, 8, std::nullopt,
+       ConstantAddressProvenance::AddressFragment},
+  };
+  for (const Case &C : Cases) {
+    SCOPED_TRACE(C.Name);
+    auto Number = NdVar::cst(C.Narrow, C.NarrowBytes);
+    Number.Provenance = C.Provenance;
+    checkStoredView(NdOp::INT_SEXT, Number, C.WideBytes, C.Wide);
+  }
+}
+
+TEST(MedConstantPropagation, UntaggedSliceStaysVisibleToItsShift) {
+  LowFunc Low;
+  Low.Name = "shifted_word";
+  Low.Entry = 0x1000;
+  auto &Block = Low.Blocks.emplace_back();
+  Block.Id = 0;
+  Block.StartAddr = Low.Entry;
+  Block.EndAddr = Low.Entry + 4;
+  const auto Slice = NdVar::tmp(0, 1);
+  const auto Result = NdVar::tmp(8, 8);
+  auto &Read = Block.Ops.emplace_back();
+  Read.Opcode = NdOp::SUBBYTES;
+  Read.Output = Slice;
+  Read.addInput(NdVar::cst(2, 4));
+  Read.addInput(NdVar::cst(0, 4));
+  auto &Shift = Block.Ops.emplace_back();
+  Shift.Opcode = NdOp::INT_LEFT;
+  Shift.Output = Result;
+  Shift.addInput(NdVar::reg(mipsreg::A1, 8));
+  Shift.addInput(Slice);
+  auto &Write = Block.Ops.emplace_back();
+  Write.Opcode = NdOp::STORE;
+  Write.addInput(NdVar::reg(mipsreg::A0, 8));
+  Write.addInput(Result);
+  Block.Ops.emplace_back().Opcode = NdOp::RETURN;
+  for (auto &Op : Block.Ops)
+    Op.Addr = Low.Entry;
+  const auto Med =
+      LowToMedConverter().convert(Low, Arch::MIPS64, BinaryFormat::ELF);
+  ASSERT_TRUE(verifyMedFunc(Med, "shifted-word"));
+  const auto &Ops = Med.Blocks.front().Ops;
+  const auto Use = llvm::find_if(
+      Ops, [](const MedOp &Op) { return Op.Opcode == NdOp::INT_LEFT; });
+  ASSERT_NE(Use, Ops.end());
+  EXPECT_FALSE(Use->Inputs[1].isConst());
+  EXPECT_TRUE(llvm::any_of(Ops, [&](const MedOp &Op) {
+    return Op.Opcode == NdOp::SUBBYTES && Op.Output == Use->Inputs[1];
+  }));
+}
+
 TEST(MedConstantPropagation, ByteProjectionSelectsOnlyOneConcatPart) {
   for (auto Architecture : {Arch::X64, Arch::AArch64, Arch::MIPS64}) {
     const auto &TRI = getTargetRegInfo(Architecture);

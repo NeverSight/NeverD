@@ -10,13 +10,16 @@
 /// the types in these are then each read once, in the order of the stream,
 /// so that a program of tens of thousands of procedures takes a few passes
 /// over the parts of the type stream that describe them. Only the class and
-/// the size of a type are read of it: no member of a record is.
+/// the size of a type are read of it, and the members of none but the small
+/// classes that could pass either as their bytes or by address.
 ///
 //===----------------------------------------------------------------------===//
 
 #include "PDBProcedureSignatures.h"
 
+#include "PDBParameterRecords.h"
 #include "PDBStreamBytes.h"
+#include "PDBTypeStream.h"
 
 #include "neverd/debug/Limits.h"
 #include "neverd/types/CodeViewFunctionParameters.h"
@@ -29,15 +32,16 @@
 #include "llvm/ADT/StringRef.h"
 #include "llvm/BinaryFormat/COFF.h"
 #include "llvm/DebugInfo/CodeView/CVRecord.h"
+#include "llvm/DebugInfo/CodeView/CVTypeVisitor.h"
 #include "llvm/DebugInfo/CodeView/TypeDeserializer.h"
 #include "llvm/DebugInfo/CodeView/TypeRecord.h"
+#include "llvm/DebugInfo/CodeView/TypeVisitorCallbacks.h"
 #include "llvm/DebugInfo/PDB/Native/DbiModuleDescriptor.h"
 #include "llvm/DebugInfo/PDB/Native/DbiModuleList.h"
 #include "llvm/DebugInfo/PDB/Native/DbiStream.h"
 #include "llvm/DebugInfo/PDB/Native/Hash.h"
 #include "llvm/DebugInfo/PDB/Native/PDBFile.h"
 #include "llvm/DebugInfo/PDB/Native/RawConstants.h"
-#include "llvm/DebugInfo/PDB/Native/RawTypes.h"
 #include "llvm/Support/Allocator.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/Error.h"
@@ -47,8 +51,8 @@
 #include "neverd/support/Parallel.h"
 
 #include <algorithm>
+#include <cassert>
 #include <compare>
-#include <cstring>
 #include <limits>
 #include <mutex>
 #include <optional>
@@ -97,193 +101,181 @@ std::optional<Record> deserialized(const CVType &Type) {
 }
 
 //===----------------------------------------------------------------------===//
-// Type records
-//===----------------------------------------------------------------------===//
-
-/// A stream of type records, by index.
-class TypeRecords {
-public:
-  TypeRecords(const llvm::pdb::PDBFile &File, uint32_t StreamIndex)
-      : Stream(File, StreamIndex) {
-    PDBStreamBytes::Room Copy;
-    llvm::pdb::TpiStreamHeader Header;
-    const auto Bytes = Stream.read(0, sizeof(Header), Copy);
-    if (Bytes.empty())
-      return;
-    std::memcpy(&Header, Bytes.data(), sizeof(Header));
-    if (Header.Version != llvm::pdb::PdbTpiV80 ||
-        Header.HeaderSize != sizeof(Header) ||
-        Header.TypeRecordBytes > Stream.size() - sizeof(Header) ||
-        Header.TypeIndexBegin < TypeIndex::FirstNonSimpleIndex ||
-        Header.TypeIndexBegin >= Header.TypeIndexEnd)
-      return;
-    RecordBytes = Header.TypeRecordBytes;
-    First = Header.TypeIndexBegin;
-    Past = Header.TypeIndexEnd;
-    readRuns(File, Header);
-  }
-
-  uint32_t count() const { return Past - First; }
-
-  /// Calls \p Visit(Index) for the types whose name falls in one of the
-  /// \p Wanted buckets, several at once, in no order.
-  template <typename Fn>
-  void forEachHashed(const llvm::BitVector &Wanted, Fn Visit) const {
-    forEachRun(HashValues ? count() : 0, [&](size_t Begin, size_t End) {
-      PDBStreamBytes::Room Copy;
-      const auto Bytes = Hashes.read(
-          static_cast<uint32_t>(HashOffset + Begin * sizeof(uint32_t)),
-          static_cast<uint32_t>((End - Begin) * sizeof(uint32_t)), Copy);
-      for (size_t I = 0; I < Bytes.size() / sizeof(uint32_t); ++I) {
-        const uint32_t Bucket = read32le(Bytes.data() + I * sizeof(uint32_t));
-        if (Bucket < Wanted.size() && Wanted[Bucket])
-          Visit(First + static_cast<uint32_t>(Begin + I), Bucket);
-      }
-    });
-  }
-  /// The buckets names fall in, or zero where the file has no such index.
-  uint32_t buckets() const { return HashValues ? Buckets : 0; }
-
-  /// Reads records for one thread, quickest in the order of their indices.
-  class Reader {
-  public:
-    explicit Reader(const TypeRecords &Types) : Types(Types) {}
-
-    /// The record of \p Type, until the next one is read.
-    std::optional<CVType> find(TypeIndex Type) {
-      const uint32_t Index = Type.getIndex();
-      if (Index < Types.First || Index >= Types.Past)
-        return std::nullopt;
-      const RunStart &Run = *std::prev(llvm::upper_bound(
-          Types.Runs, Index,
-          [](uint32_t I, const RunStart &R) { return I < R.Type; }));
-      if (At < Run.Type || At > Index) {
-        At = Run.Type;
-        Offset = Run.Offset;
-      }
-      for (;;) {
-        const uint32_t Bytes = Types.recordBytes(Offset, Copy);
-        if (Bytes == 0) {
-          At = 0;
-          return std::nullopt;
-        }
-        if (At == Index)
-          return CVType(Types.read(Offset, Bytes, Copy));
-        Offset += Bytes;
-        ++At;
-      }
-    }
-
-  private:
-    const TypeRecords &Types;
-    PDBStreamBytes::Room Copy;
-    uint32_t At = 0, Offset = 0;
-  };
-
-private:
-  struct RunStart {
-    uint32_t Type, Offset;
-  };
-
-  llvm::ArrayRef<uint8_t> read(uint32_t Offset, uint32_t Size,
-                               PDBStreamBytes::Room &Copy) const {
-    if (Offset > RecordBytes || Size > RecordBytes - Offset)
-      return {};
-    return Stream.read(Offset + sizeof(llvm::pdb::TpiStreamHeader), Size, Copy);
-  }
-
-  /// The bytes of the record at \p Offset with its prefix, or zero.
-  uint32_t recordBytes(uint32_t Offset, PDBStreamBytes::Room &Copy) const {
-    const auto Prefix = read(Offset, sizeof(RecordPrefix), Copy);
-    if (Prefix.empty())
-      return 0;
-    const uint32_t Bytes = read16le(Prefix.data()) + sizeof(uint16_t);
-    return Bytes < sizeof(RecordPrefix) || Bytes > RecordBytes - Offset ? 0
-                                                                        : Bytes;
-  }
-
-  /// Where each run of records begins, which the file lists every few
-  /// thousand bytes, or found by reading every record's length; and where
-  /// the file has the hash of every record's name.
-  void readRuns(const llvm::pdb::PDBFile &File,
-                const llvm::pdb::TpiStreamHeader &Header) {
-    PDBStreamBytes::Room Copy;
-    if (Header.HashStreamIndex != llvm::pdb::kInvalidStreamIndex)
-      Hashes = PDBStreamBytes(File, Header.HashStreamIndex);
-    if (Header.HashKeySize == sizeof(uint32_t) &&
-        Header.HashValueBuffer.Off >= 0 &&
-        Header.HashValueBuffer.Length == uint64_t(count()) * sizeof(uint32_t) &&
-        Header.NumHashBuckets >= llvm::pdb::MinTpiHashBuckets &&
-        Header.NumHashBuckets <= llvm::pdb::MaxTpiHashBuckets) {
-      HashOffset = static_cast<uint32_t>(Header.HashValueBuffer.Off);
-      HashValues =
-          uint64_t(HashOffset) + Header.HashValueBuffer.Length <= Hashes.size();
-      Buckets = Header.NumHashBuckets;
-    }
-    llvm::ArrayRef<uint8_t> Listed;
-    if (Header.IndexOffsetBuffer.Off >= 0)
-      Listed = Hashes.read(static_cast<uint32_t>(Header.IndexOffsetBuffer.Off),
-                           Header.IndexOffsetBuffer.Length, Copy);
-    Runs.reserve(Listed.size() / sizeof(RunStart) + 1);
-    for (; Listed.size() >= sizeof(RunStart);
-         Listed = Listed.drop_front(sizeof(RunStart)))
-      Runs.push_back({read32le(Listed.data()),
-                      read32le(Listed.data() + sizeof(uint32_t))});
-    const auto InOrder = [&] {
-      if (Runs.empty() || Runs.front().Type != First ||
-          Runs.front().Offset != 0 || Runs.back().Type >= Past)
-        return false;
-      for (size_t I = 1; I < Runs.size(); ++I)
-        if (Runs[I].Type <= Runs[I - 1].Type ||
-            Runs[I].Offset <= Runs[I - 1].Offset)
-          return false;
-      return true;
-    };
-    if (InOrder())
-      return;
-    Runs.assign(1, {First, 0});
-    uint32_t Offset = 0;
-    for (uint32_t Type = First; Type < Past; ++Type) {
-      if (Offset - Runs.back().Offset >= limits::debug::kPDBTypeRunBytes)
-        Runs.push_back({Type, Offset});
-      const uint32_t Bytes = recordBytes(Offset, Copy);
-      if (Bytes == 0)
-        break;
-      Offset += Bytes;
-    }
-  }
-
-  PDBStreamBytes Stream, Hashes;
-  uint32_t First = 0, Past = 0, RecordBytes = 0;
-  std::vector<RunStart> Runs;
-  bool HashValues = false;
-  uint32_t HashOffset = 0, Buckets = 0;
-};
-
-//===----------------------------------------------------------------------===//
 // The procedures of the modules
 //===----------------------------------------------------------------------===//
 
-/// A procedure's type as its symbol names it.
+/// A procedure's type as a symbol names it: that of the procedure itself, or
+/// that of a call through a pointer for what it calls.
 struct TypeUse {
   uint32_t Type = 0;
   /// It names an identifier, which names the type.
   bool Identifier = false;
+  /// Its code may lack parameters its type lists, unless this many are
+  /// placed inside it, in the order of the declaration.
+  bool MayLackParameters = false;
+  uint16_t Placed = 0;
+  /// When they are where such a list puts them: bit 0 without an address of
+  /// room for the result, bits 1 and 2 with one as argument 0 or 1.
+  uint8_t InOrder = 0;
+  /// The parameter its records name that its type may not list.
+  ImplicitFlag Flag;
   ModuleSource Source;
 
   auto operator<=>(const TypeUse &) const = default;
 };
 
-struct Procedure {
-  va_t Entry = 0;
+/// Where a type is used: at a procedure's entry, or at a call.
+struct TypedPlace {
+  va_t Address = 0;
   TypeUse Use;
 };
 
+/// What the symbols of a program state of its code.
+struct TypedPlaces {
+  std::vector<TypedPlace> Procedures, CallSites;
+};
+
+/// Put each list in type order and merge the uses they name. Borrow one
+/// occurrence of each distinct use from the lists, which stay in this order
+/// until their signatures have been assigned.
+std::vector<const TypeUse *> orderUses(TypedPlaces &Places) {
+  for (auto *Kind : {&Places.Procedures, &Places.CallSites})
+    llvm::sort(*Kind, [](const TypedPlace &A, const TypedPlace &B) {
+      return A.Use < B.Use;
+    });
+
+  llvm::ArrayRef<TypedPlace> Procedures = Places.Procedures;
+  llvm::ArrayRef<TypedPlace> Calls = Places.CallSites;
+  std::vector<const TypeUse *> Uses;
+  Uses.reserve(Procedures.size() + Calls.size());
+  while (!Procedures.empty() || !Calls.empty()) {
+    const bool TakeProcedure =
+        Calls.empty() ||
+        (!Procedures.empty() && Procedures.front().Use < Calls.front().Use);
+    auto &Next = TakeProcedure ? Procedures : Calls;
+    const TypeUse &Use = Next.front().Use;
+    if (Uses.empty() || *Uses.back() != Use)
+      Uses.push_back(&Use);
+    Next = Next.drop_front();
+  }
+  return Uses;
+}
+
+/// Whether the records from \p Offset to \p End of \p Stream, the inside of a
+/// procedure, name a parameter as isImplicitFlag says.  Clang writes the
+/// parameters and their places first, after what it says of the whole
+/// procedure.
+bool namesImplicitFlag(const PDBStreamBytes &Stream, uint32_t Offset,
+                       uint32_t End) {
+  // From the prefix on: the type of a variable, its flags and its name.
+  constexpr uint32_t FlagsAt = sizeof(RecordPrefix) + sizeof(uint32_t);
+  constexpr uint32_t NameAt = FlagsAt + sizeof(uint16_t);
+  PDBStreamBytes::Room Copy;
+  while (Offset < End && End - Offset >= sizeof(RecordPrefix)) {
+    const auto Prefix = Stream.read(Offset, sizeof(RecordPrefix), Copy);
+    if (Prefix.empty())
+      return false;
+    const uint32_t Length = read16le(Prefix.data()) + sizeof(uint16_t);
+    if (Length < sizeof(RecordPrefix) || Length > End - Offset)
+      return false;
+    switch (
+        static_cast<SymbolKind>(read16le(Prefix.data() + sizeof(uint16_t)))) {
+    case SymbolKind::S_FRAMEPROC:
+    case SymbolKind::S_INLINEES:
+    case SymbolKind::S_DEFRANGE_REGISTER:
+    case SymbolKind::S_DEFRANGE_SUBFIELD_REGISTER:
+    case SymbolKind::S_DEFRANGE_REGISTER_REL:
+    case SymbolKind::S_DEFRANGE_REGISTER_REL_INDIR:
+    case SymbolKind::S_DEFRANGE_FRAMEPOINTER_REL:
+    case SymbolKind::S_DEFRANGE_FRAMEPOINTER_REL_FULL_SCOPE:
+      break;
+    case SymbolKind::S_LOCAL: {
+      const auto Record = Stream.read(Offset, Length, Copy);
+      if (Record.size() <= NameAt || !(read16le(Record.data() + FlagsAt) &
+                                       uint16_t(LocalSymFlags::IsParameter)))
+        return false;
+      const llvm::StringRef Name(reinterpret_cast<const char *>(Record.data()) +
+                                     NameAt,
+                                 Record.size() - NameAt);
+      if (isImplicitFlag(Name.take_until([](char C) { return C == '\0'; })))
+        return true;
+      break;
+    }
+    default:
+      return false;
+    }
+    Offset += Length;
+  }
+  return false;
+}
+
+/// Reads the records from \p Offset to \p End of \p Stream, the inside of a
+/// procedure, for the parameters its code has.
+void notePlacedParameters(const PDBStreamBytes &Stream, uint32_t Offset,
+                          uint32_t End, ParameterRecords Records,
+                          TypeUse &Use) {
+  PDBStreamBytes::Room Copy;
+  while (Offset < End && End - Offset >= sizeof(RecordPrefix)) {
+    const auto Prefix = Stream.read(Offset, sizeof(RecordPrefix), Copy);
+    if (Prefix.empty())
+      return;
+    const uint32_t Length = read16le(Prefix.data()) + sizeof(uint16_t);
+    if (Length < sizeof(RecordPrefix) || Length > End - Offset)
+      return;
+    const auto Record = Stream.read(Offset, Length, Copy);
+    if (Record.empty())
+      return;
+    Records.read(CVSymbol(Record));
+    Offset += Length;
+  }
+  Use.Flag = Records.implicitFlag();
+  if (!Use.MayLackParameters)
+    return;
+  const std::vector<ParameterRecord> Passed = Records.passed();
+  if (Passed.size() > std::numeric_limits<uint16_t>::max())
+    return;
+  Use.Placed = static_cast<uint16_t>(Passed.size());
+  Use.InOrder = arriveInOrder(Passed, std::nullopt) |
+                arriveInOrder(Passed, 0) << 1 | arriveInOrder(Passed, 1) << 2;
+}
+
+/// Appends the calls through a pointer in the procedure of a module of
+/// \p Source whose inside the records from \p Begin to \p End of \p Stream
+/// describe, with the type each states of what it calls. Microsoft's compiler
+/// writes these records and those of the memory the procedure allocates last,
+/// all of one size, so that nothing else has to be read for them.
+void readCallSites(const PDBStreamBytes &Stream, uint32_t Begin, uint32_t End,
+                   llvm::function_ref<va_t(uint16_t, uint32_t)> AddressOf,
+                   const ModuleSource &Source, std::vector<TypedPlace> &Found) {
+  // From the prefix on: the offset of the call, its section, two bytes that
+  // say nothing of a call, and the type.
+  constexpr uint32_t SiteBytes = 16;
+  PDBStreamBytes::Room Copy;
+  for (; End >= Begin && End - Begin >= SiteBytes; End -= SiteBytes) {
+    const uint8_t *Record =
+        Stream.read(End - SiteBytes, SiteBytes, Copy).data();
+    if (!Record || read16le(Record) != SiteBytes - sizeof(uint16_t))
+      return;
+    const auto Kind =
+        static_cast<SymbolKind>(read16le(Record + sizeof(uint16_t)));
+    if (Kind == SymbolKind::S_HEAPALLOCSITE)
+      continue;
+    if (Kind != SymbolKind::S_CALLSITEINFO)
+      return;
+    TypedPlace Call;
+    Call.Address = AddressOf(read16le(Record + 8), read32le(Record + 4));
+    Call.Use.Type = read32le(Record + 12);
+    Call.Use.Source = Source;
+    if (Call.Address && Call.Use.Type)
+      Found.push_back(Call);
+  }
+}
+
 /// Appends the procedures the symbols in the first \p Bytes of \p Stream
-/// describe.
+/// describe, and the calls in them.
 void readModule(const PDBStreamBytes &Stream, uint32_t Bytes,
                 llvm::function_ref<va_t(uint16_t, uint32_t)> AddressOf,
-                std::vector<Procedure> &Found) {
+                TypedPlaces &Found) {
   // The fixed part of a procedure's record, from its prefix on.
   constexpr uint32_t ProcedureBytes = 39;
   PDBStreamBytes::Room Copy;
@@ -319,16 +311,26 @@ void readModule(const PDBStreamBytes &Stream, uint32_t Bytes,
         break;
       const uint8_t *Record = Stream.read(Offset, ProcedureBytes, Copy).data();
       const uint32_t End = read32le(Record + 8);
-      Procedure P;
-      P.Entry = AddressOf(read16le(Record + 36), read32le(Record + 32));
+      TypedPlace P;
+      P.Address = AddressOf(read16le(Record + 36), read32le(Record + 32));
       P.Use.Type = read32le(Record + 28);
       P.Use.Identifier = Kind == SymbolKind::S_LPROC32_ID ||
                          Kind == SymbolKind::S_GPROC32_ID ||
                          Kind == SymbolKind::S_LPROC32_DPC_ID;
-      if (P.Entry && P.Use.Type && Source.DescribesProcedures &&
-          Source.PlatformConvention) {
+      P.Use.MayLackParameters = mayLackParameters(Kind, Source);
+      const bool Described = P.Address && P.Use.Type &&
+                             Source.DescribesProcedures &&
+                             Source.PlatformConvention;
+      const uint32_t Inside = std::min(End, Bytes);
+      if (Described &&
+          (P.Use.MayLackParameters ||
+           (!Source.StatesFlags && namesImplicitFlag(Stream, Next, Inside))))
+        notePlacedParameters(Stream, Next, Inside,
+                             {read16le(Record + 36), read32le(Record + 32)},
+                             P.Use);
+      if (Described) {
         P.Use.Source = Source;
-        Found.push_back(P);
+        Found.Procedures.push_back(P);
       }
       // What lies up to its end describes its inside.
       if (End > Offset && End < Bytes) {
@@ -338,8 +340,12 @@ void readModule(const PDBStreamBytes &Stream, uint32_t Bytes,
         const auto EndKind =
             static_cast<SymbolKind>(read16le(Last.data() + sizeof(uint16_t)));
         if (EndKind == SymbolKind::S_END ||
-            EndKind == SymbolKind::S_PROC_ID_END)
+            EndKind == SymbolKind::S_PROC_ID_END) {
+          if (Described)
+            readCallSites(Stream, Next, End, AddressOf, Source,
+                          Found.CallSites);
           Next = End;
+        }
       }
       break;
     }
@@ -350,7 +356,7 @@ void readModule(const PDBStreamBytes &Stream, uint32_t Bytes,
   }
 }
 
-std::vector<Procedure>
+TypedPlaces
 readProcedures(llvm::pdb::PDBFile &File,
                llvm::function_ref<va_t(uint16_t, uint32_t)> AddressOf) {
   auto Dbi = File.getPDBDbiStream();
@@ -370,15 +376,16 @@ readProcedures(llvm::pdb::PDBFile &File,
       Modules.push_back(
           {Module.getModuleStreamIndex(), Module.getSymbolDebugInfoByteSize()});
   }
-  std::vector<Procedure> All;
+  TypedPlaces All;
   std::mutex AllMutex;
   parallelForEach(Modules.size(), [&](auto Claim, size_t Total) {
-    std::vector<Procedure> Found;
+    TypedPlaces Found;
     for (size_t I = Claim(); I < Total; I = Claim())
       readModule(PDBStreamBytes(File, Modules[I].Stream), Modules[I].Bytes,
                  AddressOf, Found);
     std::lock_guard<std::mutex> Guard(AllMutex);
-    llvm::append_range(All, Found);
+    llvm::append_range(All.Procedures, Found.Procedures);
+    llvm::append_range(All.CallSites, Found.CallSites);
   });
   return All;
 }
@@ -464,16 +471,66 @@ struct Declaration {
   bool HasUniqueName = false;
   llvm::StringRef Name, UniqueName;
   ValueType Value;
+  /// The list of a record's members.
+  TypeIndex Members;
 
   Identity identity() const {
     return HasUniqueName ? Identity(true, UniqueName, TypeLeafKind{})
                          : Identity(false, Name, Kind);
   }
+  /// Its name without the scopes it is declared in.
+  llvm::StringRef ownName() const {
+    size_t Begin = 0;
+    int Nested = 0;
+    for (size_t I = 0; I < Name.size(); ++I) {
+      Nested += Name[I] == '<' ? 1 : Name[I] == '>' ? -1 : 0;
+      if (Nested == 0 && Name.substr(I).starts_with("::"))
+        Begin = I + 2;
+    }
+    return Name.substr(std::min(Begin, Name.size()));
+  }
+};
+
+/// What a class lists of itself that bears on how it is copied.
+struct ClassMembers : TypeVisitorCallbacks {
+  /// The types of its bases and of its data.
+  llvm::SmallVector<TypeIndex, 4> Holds;
+  /// Its methods' names, with the type of each or of its overloads.
+  llvm::SmallVector<std::pair<llvm::StringRef, TypeIndex>, 8> Methods;
+  /// Where the list goes on.
+  TypeIndex Rest;
+
+  using TypeVisitorCallbacks::visitKnownMember;
+  llvm::Error visitKnownMember(CVMemberRecord &,
+                               BaseClassRecord &Base) override {
+    Holds.push_back(Base.getBaseType());
+    return llvm::Error::success();
+  }
+  llvm::Error visitKnownMember(CVMemberRecord &,
+                               DataMemberRecord &Member) override {
+    Holds.push_back(Member.getType());
+    return llvm::Error::success();
+  }
+  llvm::Error visitKnownMember(CVMemberRecord &,
+                               OneMethodRecord &Method) override {
+    Methods.emplace_back(Method.getName(), Method.getType());
+    return llvm::Error::success();
+  }
+  llvm::Error visitKnownMember(CVMemberRecord &,
+                               OverloadedMethodRecord &Method) override {
+    Methods.emplace_back(Method.getName(), Method.getMethodList());
+    return llvm::Error::success();
+  }
+  llvm::Error visitKnownMember(CVMemberRecord &,
+                               ListContinuationRecord &List) override {
+    Rest = List.getContinuationIndex();
+    return llvm::Error::success();
+  }
 };
 
 class ValueTypes {
 public:
-  ValueTypes(const TypeRecords &Types, uint16_t PointerBytes)
+  ValueTypes(const PDBTypeStream &Types, uint16_t PointerBytes)
       : Types(Types), PointerBytes(PointerBytes) {}
 
   /// Reads the types \p Indices name, each once.
@@ -484,7 +541,7 @@ public:
     // What only names a record: the definition is elsewhere in the stream.
     std::vector<uint32_t> Forward(Known.size());
     forEachRun(Known.size(), [&](size_t Begin, size_t End) {
-      TypeRecords::Reader Records(Types);
+      PDBTypeStream::Reader Records(Types);
       for (size_t I = Begin; I < End; ++I)
         Values[I] = classify(Records, TypeIndex(Known[I]), Forward[I]);
     });
@@ -493,7 +550,7 @@ public:
       if (Index)
         Names.push_back(Index);
     sortUnique(Names);
-    const std::vector<ValueType> Defined = definitions(Names);
+    const std::vector<ValueType> Defined = definitions(Names, 0);
     for (size_t I = 0; I < Known.size(); ++I)
       if (Forward[I])
         if (const ValueType &Value = Defined[indexIn(Names, Forward[I])];
@@ -556,6 +613,14 @@ private:
     return Value;
   }
 
+  /// Whether a call may pass \p Value, a record, as the address of a copy
+  /// where its bytes would take less of the argument's register: which of
+  /// them it does is then worth the reading of its members.
+  bool passesUnclearly(const ValueType &Value) const {
+    return Value.isRecord() && Value.Passing == NdRecordPassing::Microsoft &&
+           Value.fitsRegister() && Value.Bytes < PointerBytes;
+  }
+
   static ValueType record(uint32_t Options, uint64_t Bytes) {
     ValueType Value;
     if (Bytes == 0)
@@ -569,7 +634,8 @@ private:
     }
     Value.Of = ValueType::Class::Record;
     // Without a constructor of its own its copies are its bytes. With one
-    // they may not be, and then a call passes the address of a copy.
+    // they may not be, and then a call passes the address of a copy: the
+    // members of a small one tell, see copiesItsBytes().
     Value.Passing = Options & uint32_t(ClassOptions::HasConstructorOrDestructor)
                         ? NdRecordPassing::Microsoft
                         : NdRecordPassing::ByValue;
@@ -595,6 +661,7 @@ private:
     case LF_INTERFACE:
       if (const auto Class = deserialized<ClassRecord>(Record)) {
         Result.Value = record(Named(*Class), Class->getSize());
+        Result.Members = Class->getFieldList();
         return Result;
       }
       break;
@@ -603,12 +670,14 @@ private:
     case LF_INTERFACE2:
       if (const auto Class = deserialized<Class2Record>(Record)) {
         Result.Value = record(Named(*Class), Class->getSize());
+        Result.Members = Class->getFieldList();
         return Result;
       }
       break;
     case LF_UNION:
       if (const auto Union = deserialized<UnionRecord>(Record)) {
         Result.Value = record(Named(*Union), Union->getSize());
+        Result.Members = Union->getFieldList();
         return Result;
       }
       break;
@@ -625,9 +694,10 @@ private:
     return std::nullopt;
   }
 
-  /// The class and size of \p Index. \p Forward is the record that only
-  /// names it, where one does.
-  ValueType classify(TypeRecords::Reader &Records, TypeIndex Index,
+  /// The class and size of \p Index. \p Forward is the record to find by
+  /// name, where that is one that only names it or the members of each of
+  /// its definitions are to be read.
+  ValueType classify(PDBTypeStream::Reader &Records, TypeIndex Index,
                      uint32_t &Forward) const {
     for (int Depth = 0; Depth < limits::debug::kMaxPDBUnwrapDepth; ++Depth) {
       if (Index.isSimple())
@@ -651,7 +721,7 @@ private:
         const auto Declared = declaration(*Record);
         if (!Declared)
           return {};
-        if (Declared->Forward)
+        if (Declared->Forward || passesUnclearly(Declared->Value))
           Forward = Index.getIndex();
         return Declared->Value;
       }
@@ -660,9 +730,115 @@ private:
     return {};
   }
 
-  /// What defines each of the records and enumerations \p Names only name,
-  /// Unknown where nothing does or the definitions differ.
-  std::vector<ValueType> definitions(llvm::ArrayRef<uint32_t> Names) const {
+  /// The record of \p Index, none where it is not one of \p Kind.
+  template <typename Record>
+  static std::optional<Record> recordAt(PDBTypeStream::Reader &Records,
+                                        TypeIndex Index, TypeLeafKind Kind) {
+    const auto Found = Records.find(Index);
+    return Found && Found->kind() == Kind ? deserialized<Record>(*Found)
+                                          : std::nullopt;
+  }
+
+  /// What \p Index is but for its qualifiers and, with \p Elements, for
+  /// being an array of it.
+  static TypeIndex unmodified(PDBTypeStream::Reader &Records, TypeIndex Index,
+                              bool Elements = false) {
+    for (int Depth = 0; Depth < limits::debug::kMaxPDBUnwrapDepth; ++Depth) {
+      if (const auto Modifier =
+              recordAt<ModifierRecord>(Records, Index, LF_MODIFIER))
+        Index = Modifier->getModifiedType();
+      else if (const auto Array =
+                   Elements ? recordAt<ArrayRecord>(Records, Index, LF_ARRAY)
+                            : std::nullopt)
+        Index = Array->getElementType();
+      else
+        break;
+    }
+    return Index;
+  }
+
+  /// Whether \p Method, a constructor of \p Class or an \p Assignment to
+  /// one, or an overload it lists takes away the copy constructor every class
+  /// has: another that copies one does, and whatever moves one.
+  bool replacesCopies(const Declaration &Class, TypeIndex Method,
+                      bool Assignment, PDBTypeStream::Reader &Records) const {
+    llvm::SmallVector<TypeIndex, 4> Overloads;
+    const auto Listed = Records.find(Method);
+    if (Listed && Listed->kind() == LF_METHODLIST) {
+      if (const auto List = deserialized<MethodOverloadListRecord>(*Listed))
+        for (const OneMethodRecord &Overload : List->getMethods())
+          Overloads.push_back(Overload.getType());
+    } else {
+      Overloads.push_back(Method);
+    }
+    return llvm::any_of(Overloads, [&](TypeIndex Overload) {
+      const auto Type =
+          recordAt<MemberFunctionRecord>(Records, Overload, LF_MFUNCTION);
+      const auto List = Type ? recordAt<ArgListRecord>(
+                                   Records, Type->getArgumentList(), LF_ARGLIST)
+                             : std::nullopt;
+      if (!List || List->getIndices().empty())
+        return false;
+      const auto Pointer = recordAt<PointerRecord>(
+          Records, List->getIndices().front(), LF_POINTER);
+      if (!Pointer || !(Pointer->getMode() == PointerMode::RValueReference ||
+                        (Pointer->getMode() == PointerMode::LValueReference &&
+                         !Assignment)))
+        return false;
+      const auto Record =
+          Records.find(unmodified(Records, Pointer->getReferentType()));
+      const auto Referent = Record ? declaration(*Record) : std::nullopt;
+      return Referent && Referent->identity() == Class.identity();
+    });
+  }
+
+  /// Whether the members of \p Class let its copies be its bytes, if those
+  /// of the records it adds to \p Holds are theirs. A call passes its bytes
+  /// where its copy constructor is trivial. None is listed then: one that
+  /// the compiler made is listed only where it is not trivial. A lambda
+  /// expression's class lists one that moves it, whatever its copies are.
+  bool copiesItsBytes(const Declaration &Class,
+                      llvm::SmallVectorImpl<uint32_t> &Holds) const {
+    const llvm::StringRef Own = Class.ownName();
+    const bool Closure = Own.starts_with("<lambda_");
+    PDBTypeStream::Reader Lists(Types), Records(Types);
+    TypeIndex Next = Class.Members;
+    for (int Depth = 0; Depth < limits::debug::kMaxPDBUnwrapDepth; ++Depth) {
+      const auto List = recordAt<FieldListRecord>(Lists, Next, LF_FIELDLIST);
+      if (!List)
+        return false;
+      ClassMembers Members;
+      if (llvm::Error Failure = visitMemberRecordStream(List->Data, Members)) {
+        llvm::consumeError(std::move(Failure));
+        return false;
+      }
+      for (const auto &[Name, Type] : Members.Methods) {
+        const bool Assignment = Name == "operator=";
+        // Some compilers leave a template's arguments out of the name.
+        if (!Closure &&
+            (Assignment || Name == Own || Name == Own.split('<').first) &&
+            replacesCopies(Class, Type, Assignment, Records))
+          return false;
+      }
+      for (const TypeIndex Type : Members.Holds) {
+        const TypeIndex Held = unmodified(Records, Type, /*Elements=*/true);
+        const auto Record = Records.find(Held);
+        if (const auto Declared = Record ? declaration(*Record) : std::nullopt;
+            Declared && Declared->Kind != LF_ENUM)
+          Holds.push_back(Held.getIndex());
+      }
+      Next = Members.Rest;
+      if (Next.isNoneType())
+        return true;
+    }
+    return false;
+  }
+
+  /// What defines each of the records and enumerations \p Names name,
+  /// Unknown where nothing does or the definitions differ. \p Depth counts
+  /// the classes that hold them.
+  std::vector<ValueType> definitions(llvm::ArrayRef<uint32_t> Names,
+                                     int Depth) const {
     std::vector<ValueType> Result(Names.size());
     const uint32_t Buckets = Types.buckets();
     if (Buckets == 0 || Names.empty())
@@ -678,7 +854,7 @@ private:
     Wants.reserve(Names.size());
     llvm::BitVector WantedBuckets(Buckets);
     llvm::BumpPtrAllocator Texts;
-    TypeRecords::Reader Records(Types);
+    PDBTypeStream::Reader Records(Types);
     for (size_t I = 0; I < Names.size(); ++I) {
       const auto Record = Records.find(TypeIndex(Names[I]));
       const auto Declared = Record ? declaration(*Record) : std::nullopt;
@@ -709,8 +885,11 @@ private:
     // workers share. Each tells the first that wants it what it defines.
     std::vector<std::pair<size_t, ValueType>> Defines(
         Candidates.size(), {Wants.size(), ValueType()});
+    // The small classes whose copies are their bytes if those of the records
+    // they hold are.
+    std::vector<std::pair<size_t, llvm::SmallVector<uint32_t, 4>>> Holders;
     forEachRun(Candidates.size(), [&](size_t Begin, size_t End) {
-      TypeRecords::Reader Defining(Types);
+      PDBTypeStream::Reader Defining(Types);
       for (size_t I = Begin; I < End; ++I) {
         const auto Record = Defining.find(TypeIndex(Candidates[I].first));
         const auto Declared = Record ? declaration(*Record) : std::nullopt;
@@ -721,15 +900,46 @@ private:
             llvm::lower_bound(Wants, Has, [](const Wanted &A, const Wanted &B) {
               return A.key() < B.key();
             });
-        if (First != Wants.end() && First->key() == Has.key())
-          Defines[I] = {First - Wants.begin(), Declared->Value};
+        if (First == Wants.end() || First->key() != Has.key())
+          continue;
+        ValueType &Value = Defines[I].second;
+        Defines[I] = {First - Wants.begin(), Declared->Value};
+        llvm::SmallVector<uint32_t, 4> Holds;
+        if (!passesUnclearly(Value) || !copiesItsBytes(*Declared, Holds))
+          continue;
+        if (Holds.empty()) {
+          Value.Passing = NdRecordPassing::ByValue;
+          continue;
+        }
+        std::lock_guard<std::mutex> Guard(CandidatesMutex);
+        Holders.emplace_back(I, std::move(Holds));
       }
     });
+    if (!Holders.empty() && Depth < limits::debug::kMaxPDBUnwrapDepth) {
+      std::vector<uint32_t> Held;
+      for (const auto &Holder : Holders)
+        llvm::append_range(Held, Holder.second);
+      sortUnique(Held);
+      const std::vector<ValueType> Parts = definitions(Held, Depth + 1);
+      for (const auto &[I, Holds] : Holders)
+        if (llvm::all_of(Holds, [&](uint32_t Index) {
+              return Parts[indexIn(Held, Index)].Passing ==
+                     NdRecordPassing::ByValue;
+            }))
+          Defines[I].second.Passing = NdRecordPassing::ByValue;
+    }
     std::vector<std::optional<ValueType>> Defined(Wants.size());
-    for (const auto &[First, Value] : Defines)
-      if (First < Wants.size())
-        Defined[First] =
-            Defined[First].value_or(Value) == Value ? Value : ValueType();
+    for (auto [First, Value] : Defines) {
+      if (First >= Wants.size())
+        continue;
+      std::optional<ValueType> &Other = Defined[First];
+      // A copy constructor the compiler made is listed only where a module
+      // had a use for it.
+      if (Other && Other->isRecord() && Value.isRecord() &&
+          Other->Bytes == Value.Bytes && Other->Passing != Value.Passing)
+        Other->Passing = Value.Passing = NdRecordPassing::Microsoft;
+      Other = Other.value_or(Value) == Value ? Value : ValueType();
+    }
     for (size_t I = 0, First = 0; I < Wants.size(); ++I) {
       if (Wants[I].key() != Wants[First].key())
         First = I;
@@ -738,7 +948,7 @@ private:
     return Result;
   }
 
-  const TypeRecords &Types;
+  const PDBTypeStream &Types;
   const uint16_t PointerBytes;
   std::vector<uint32_t> Known;
   std::vector<ValueType> Values;
@@ -747,6 +957,8 @@ private:
 /// A procedure type's record.
 struct SignatureRecord {
   bool Read = false;
+  /// The type itself, where a symbol names an identifier or a pointer.
+  TypeIndex Type;
   bool Instance = false;
   uint8_t Options = 0;
   CallingConvention Convention{};
@@ -754,8 +966,8 @@ struct SignatureRecord {
   TypeIndex Result, Arguments;
 };
 
-SignatureRecord readSignature(TypeRecords::Reader &Types,
-                              TypeRecords::Reader &Identifiers,
+SignatureRecord readSignature(PDBTypeStream::Reader &Types,
+                              PDBTypeStream::Reader &Identifiers,
                               const TypeUse &Use) {
   SignatureRecord Result;
   TypeIndex Index(Use.Type);
@@ -775,9 +987,18 @@ SignatureRecord readSignature(TypeRecords::Reader &Types,
       Index = Method->getFunctionType();
     }
   }
-  const std::optional<CVType> Record = Types.find(Index);
+  std::optional<CVType> Record = Types.find(Index);
+  // A call may name the pointer it goes through rather than what it calls.
+  if (Record && Record->kind() == LF_POINTER) {
+    const auto Pointer = deserialized<PointerRecord>(*Record);
+    if (!Pointer)
+      return Result;
+    Index = Pointer->getReferentType();
+    Record = Types.find(Index);
+  }
   if (!Record)
     return Result;
+  Result.Type = Index;
   const auto Take = [&](const auto &Type) {
     Result.Read = true;
     Result.Options = static_cast<uint8_t>(Type.getOptions());
@@ -808,16 +1029,17 @@ enum SignatureFlags : uint32_t {
   VariadicFlag = 1u << 8,
   InstanceMethodFlag = 1u << 9,
   ResultByAddressFlag = 1u << 10,
-  ConstructorFlag = 1u << 11,
-  VirtualBasesFlag = 1u << 12,
+  ReturnsObjectFlag = 1u << 11,
+  TakesFlagFlag = 1u << 12,
+  MayLackParametersFlag = 1u << 13,
 };
 
-/// The signature that \p Record and the arguments it lists state of a
-/// procedure of \p Source.
-SignatureCode signatureCode(const ModuleSource &Source,
-                            const SignatureRecord &Record,
+/// The signature that \p Record and the arguments it lists state of the
+/// procedures of \p Use.
+SignatureCode signatureCode(const TypeUse &Use, const SignatureRecord &Record,
                             llvm::ArrayRef<TypeIndex> List,
                             const ValueTypes &Values) {
+  const ModuleSource &Source = Use.Source;
   const auto NamesNoType = [&](size_t I) { return List[I].isNoneType(); };
   // The empty list of a C definition, which has no parameters, is written as
   // an entry the count leaves out.
@@ -855,12 +1077,27 @@ SignatureCode signatureCode(const ModuleSource &Source,
     Flags |= VariadicFlag;
   if (ResultByAddress)
     Flags |= ResultByAddressFlag;
+  const unsigned ResultAt = !ResultByAddress ? 0 : Record.Instance ? 2 : 1;
+  const unsigned Object = Record.Instance ? 1 : 0;
+  const unsigned Listed = Counted->FixedCount + Object;
+  const bool TakesFlag =
+      Record.Instance &&
+      (Has(FunctionOptions::ConstructorWithVirtualBases) ||
+       Use.Flag.follows(Listed, Counted->Variadic ? Object : Listed));
+  // Where the flag is not after what the type lists, parameters before it may
+  // be missing: the code's, or the records'.
+  const bool Unclear = Use.Flag.Recorded && !TakesFlag &&
+                       (Use.MayLackParameters || !Use.Flag.Position);
+  if (Unclear ||
+      (Use.MayLackParameters && (!(Use.InOrder >> ResultAt & 1) ||
+                                 Use.Placed != Listed + (TakesFlag ? 1 : 0))))
+    Flags |= MayLackParametersFlag;
   if (Record.Instance) {
     Flags |= InstanceMethodFlag;
-    if (Has(FunctionOptions::ConstructorWithVirtualBases))
-      Flags |= ConstructorFlag | VirtualBasesFlag;
+    if (TakesFlag)
+      Flags |= ReturnsObjectFlag | TakesFlagFlag;
     else if (Has(FunctionOptions::Constructor))
-      Flags |= ConstructorFlag;
+      Flags |= ReturnsObjectFlag;
   }
 
   SignatureCode Code;
@@ -898,8 +1135,9 @@ ProcedureSignature signatureOf(llvm::ArrayRef<uint32_t> Code,
   Result.Variadic = Code[0] & VariadicFlag;
   Result.InstanceMethod = Code[0] & InstanceMethodFlag;
   Result.ResultByAddress = Code[0] & ResultByAddressFlag;
-  Result.Constructor = Code[0] & ConstructorFlag;
-  Result.ConstructsVirtualBases = Code[0] & VirtualBasesFlag;
+  Result.ReturnsObject = Code[0] & ReturnsObjectFlag;
+  Result.TakesFlag = Code[0] & TakesFlagFlag;
+  Result.MayLackParameters = Code[0] & MayLackParametersFlag;
   Result.Result = TypeOf(Code[1]);
   for (const uint32_t Value : Code.drop_front(2))
     Result.Parameters.push_back(TypeOf(Value));
@@ -924,13 +1162,17 @@ pdb_loader_detail::moduleSource(SymbolKind Kind,
                                      Fixed,
                                  Record.size() - Fixed);
   const uint32_t Flags = read32le(Record.data() + sizeof(RecordPrefix));
+  const bool Microsoft = Compiler.starts_with("Microsoft");
   ModuleSource Source;
+  Source.KeepsLocalParameters = Microsoft;
+  Source.StatesFlags = Microsoft;
+  Source.PointsToParameters = Microsoft;
   switch (static_cast<SourceLanguage>(Flags & 0xff)) {
   case SourceLanguage::C:
     Source.StatesSmallResults = true;
     break;
   case SourceLanguage::Cpp:
-    Source.StatesSmallResults = Compiler.starts_with("Microsoft");
+    Source.StatesSmallResults = Microsoft;
     break;
   case SourceLanguage::Rust:
     // Two registers for a record of two scalars, as a slice is.
@@ -969,22 +1211,17 @@ ProcedureSignatures pdb_loader_detail::readProcedureSignatures(
     llvm::function_ref<va_t(uint16_t Section, uint32_t Offset)> AddressOf,
     uint16_t PointerBytes) {
   ProcedureSignatures Result;
-  const TypeRecords Types(File, llvm::pdb::StreamTPI);
+  const PDBTypeStream Types(File, llvm::pdb::StreamTPI);
   if (Types.count() == 0)
     return Result;
-  const TypeRecords Identifiers(File, llvm::pdb::StreamIPI);
-  std::vector<Procedure> Procedures = readProcedures(File, AddressOf);
-
-  std::vector<TypeUse> Uses;
-  Uses.reserve(Procedures.size());
-  for (const Procedure &P : Procedures)
-    Uses.push_back(P.Use);
-  sortUnique(Uses);
+  const PDBTypeStream Identifiers(File, llvm::pdb::StreamIPI);
+  TypedPlaces Places = readProcedures(File, AddressOf);
+  const auto Uses = orderUses(Places);
   std::vector<SignatureRecord> Records(Uses.size());
   forEachRun(Uses.size(), [&](size_t Begin, size_t End) {
-    TypeRecords::Reader Type(Types), Identifier(Identifiers);
+    PDBTypeStream::Reader Type(Types), Identifier(Identifiers);
     for (size_t I = Begin; I < End; ++I)
-      Records[I] = readSignature(Type, Identifier, Uses[I]);
+      Records[I] = readSignature(Type, Identifier, *Uses[I]);
   });
 
   std::vector<uint32_t> Lists;
@@ -995,7 +1232,7 @@ ProcedureSignatures pdb_loader_detail::readProcedureSignatures(
   std::vector<std::optional<llvm::SmallVector<TypeIndex, 4>>> Arguments(
       Lists.size());
   forEachRun(Lists.size(), [&](size_t Begin, size_t End) {
-    TypeRecords::Reader Type(Types);
+    PDBTypeStream::Reader Type(Types);
     for (size_t I = Begin; I < End; ++I) {
       const TypeIndex Index(Lists[I]);
       if (Index.isNoneType())
@@ -1024,7 +1261,7 @@ ProcedureSignatures pdb_loader_detail::readProcedureSignatures(
       if (Records[I].Read)
         if (const auto &List =
                 Arguments[indexIn(Lists, Records[I].Arguments.getIndex())])
-          Codes[I] = signatureCode(Uses[I].Source, Records[I], *List, Values);
+          Codes[I] = signatureCode(*Uses[I], Records[I], *List, Values);
   });
 
   // One signature for the procedures that take and return the same.
@@ -1042,14 +1279,28 @@ ProcedureSignatures pdb_loader_detail::readProcedureSignatures(
       Result.Distinct.push_back(signatureOf(Codes[I], Typed));
   }
 
-  Result.Procedures.reserve(Procedures.size());
-  for (const Procedure &P : Procedures) {
-    const uint32_t Index = SignatureOf[indexIn(Uses, P.Use)];
-    if (Index == Undescribed)
-      ++Result.Undescribed;
-    else
-      Result.Procedures.emplace_back(P.Entry, Index);
-  }
-  sortUnique(Result.Procedures);
+  // The places of a kind whose types are described, and the number of others.
+  const auto Describe =
+      [&](llvm::ArrayRef<TypedPlace> Found,
+          std::vector<ProcedureSignatures::Place> &Described) {
+        size_t Others = 0;
+        Described.reserve(Found.size());
+        // Both lists contributed all their uses in this order. Repeated
+        // occurrences share a signature but each still describes a place.
+        for (size_t I = 0; I < Uses.size() && !Found.empty(); ++I)
+          while (!Found.empty() && Found.front().Use == *Uses[I]) {
+            if (SignatureOf[I] == Undescribed)
+              ++Others;
+            else
+              Described.push_back({Found.front().Address, SignatureOf[I],
+                                   Records[I].Type.getIndex()});
+            Found = Found.drop_front();
+          }
+        assert(Found.empty() && "a place was missing from the merged uses");
+        sortUnique(Described);
+        return Others;
+      };
+  Result.Undescribed = Describe(Places.Procedures, Result.Procedures);
+  Describe(Places.CallSites, Result.CallSites);
   return Result;
 }

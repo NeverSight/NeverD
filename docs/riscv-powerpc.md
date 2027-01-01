@@ -63,7 +63,7 @@ which the loader then says.
 
 The code is that of the Espresso, a 32-bit big-endian PowerPC, under the
 System V conventions, so what the table below says of ELF32 holds: a function
-with floating-point or paired-single instructions, or a system call, is
+with paired-single instructions or a system call is
 refused by name. Thread-local variables and addresses that code forms from
 the small-data registers r13 and r2 are not named.
 
@@ -73,6 +73,10 @@ them, and reads them in the loader and in the fast route;
 through the C and LLVM pipelines. `ELFSectionTableTests.cpp` beside the first
 holds the ELF loader to its own rules for ordinary ELF files.
 
+Support for these modules began with
+[pull request #3262](https://github.com/NeverSight/NeverD/pull/3262) by
+[eyork](https://github.com/eyork).
+
 ## Experimental ELF profiles
 
 | ELF machine | Class and byte order | ABI used for integer arguments and returns | Encoding |
@@ -80,7 +84,7 @@ holds the ELF loader to its own rules for ordinary ELF files.
 | RISC-V | ELF32, little-endian | ILP32, a0–a7, word result in a0, double-word result in a0/a1 | RV32I, M, A, integer C, Zcb, Zba, Zbb, Zbs, Zbkb, Zicond, Zicntr base counters and Zihpm hardware performance counter reads, machine counter reads and writes, machine information reads and misa access |
 | RISC-V | ELF64, little-endian | LP64, a0–a7, result in a0 | RV64I, M, A, integer C, Zcb, Zba, Zbb, Zbs, Zbkb, Zicond, Zicntr base counters and Zihpm hardware performance counter reads, machine counter reads and writes, machine information reads and misa access |
 | RISC-V | ELF32 or ELF64, little-endian | ILP32D or LP64D, eight floating argument registers and two floating result registers | Integer profile plus scalar F/D arithmetic, conversions, comparisons, sign injection, register and memory transfers, compressed floating memory forms and floating-point control/status registers |
-| PowerPC | ELF32, big- or little-endian | Classic System V, r3–r10, word result in r3, double-word result in r3/r4 | Fixed-width scalar subset and VMX modulo arithmetic, word carry-out, bitwise logic and signed and unsigned lane min/max, rounded averages and saturating unsigned byte, halfword and word addition and subtraction |
+| PowerPC | ELF32, big- or little-endian | Classic System V, r3–r10, word result in r3, double-word result in r3/r4; f1–f8 and a floating result in f1 | Fixed-width scalar subset, scalar floating-point loads, stores, arithmetic, comparisons, conversions and moves, and VMX modulo arithmetic, word carry-out, bitwise logic and signed and unsigned lane min/max, rounded averages and saturating unsigned byte, halfword and word addition and subtraction |
 | PowerPC64 | ELF64, big- or little-endian | ELFv1 or explicit ELFv2, r3–r10, result in r3 | Classic scalar, POWER10 prefixed fixed-point forms and VMX modulo arithmetic, word carry-out, bitwise logic and signed and unsigned lane min/max, rounded averages and saturating unsigned byte, halfword and word addition and subtraction |
 
 For RISC-V, the ELF class selects XLEN. The float ABI flag selects the integer or double-float calling convention. A double-float image with an explicit ISA attribute must advertise D. The loader
@@ -321,6 +325,19 @@ currently rejected. [OpenPOWER ELFv2 ABI](https://openpower.foundation/specifica
 The scalar encodings and flag definitions follow Books I and II of versions
 2.07b and 3.1c of the ISA. [OpenPOWER ISA](https://openpowerfoundation.org/specifications/isa/).
 
+PPC32 code's scalar floating-point instructions mean what they do under the
+control word a process starts with: they round to nearest and trap nowhere.
+That covers loads and stores of both formats and `stfiwx`, `fadd`, `fsub`,
+`fmul`, `fdiv`, `fsqrt`, the four fused multiply-adds and their
+single-precision forms, `fsel`, `frsp`, `fctiw`, `fctiwz`, `fcmpu`, `fcmpo`,
+`fmr`, `fneg`, `fabs` and `fnabs`. The status word FPSCR is not modelled, so
+the instructions that read or write it and the forms that record its bits in
+CR1 are refused, as are the estimates `fres` and `frsqrte`. A register holds
+a single as the double that equals it. `stfs` of a register that holds a
+double no single equals rounds it, where the processor drops its low bits;
+compilers convert with `frsp` first. `lmw` and `stmw` move every register
+from the one they name to r31. A trap on every condition ends the path.
+
 The VMX instructions `vminub`, `vminuh`, `vminuw` and `vmaxub`,
 `vmaxuh`, `vmaxuw` compare unsigned byte, halfword and word lanes in
 corresponding positions. The signed forms `vminsb`, `vminsh`, `vminsw`,
@@ -361,7 +378,7 @@ v13 and returns a vector in v2. [AltiVec Programming Environments Manual](https:
 | Stage | RISC-V | PowerPC |
 | --- | --- | --- |
 | Identify and load | ELF class, machine, flags and attributes | ELF class, machine, ABI flag and byte order |
-| Decode and lift | Integer ALU and word operations, loads/stores, branches, jumps, multiply/divide, Zca and Zcb integer compressed forms, fences, atomics, register packing and bit permutations, base and hardware performance counter reads, machine counter reads and writes, machine information reads and misa access, scalar F/D operations and floating-point control/status registers | Integer ALU, signed and unsigned word/doubleword division, VMX unsigned saturating byte, halfword and word addition and subtraction, modulo byte, halfword, word and doubleword addition and subtraction, signed and unsigned lane min/max, word carry-out, per-lane population counts, CR compares and bit operations, LR/CTR transfers, carry and overflow forms, rotates/masks, ordinary, update-form and byte-reversed loads/stores, reservations and barriers |
+| Decode and lift | Integer ALU and word operations, loads/stores, branches, jumps, multiply/divide, Zca and Zcb integer compressed forms, fences, atomics, register packing and bit permutations, base and hardware performance counter reads, machine counter reads and writes, machine information reads and misa access, scalar F/D operations and floating-point control/status registers | Integer ALU, signed and unsigned word/doubleword division, VMX unsigned saturating byte, halfword and word addition and subtraction, modulo byte, halfword, word and doubleword addition and subtraction, signed and unsigned lane min/max, word carry-out, per-lane population counts, CR compares and bit operations, LR/CTR transfers, carry and overflow forms, rotates/masks, ordinary, update-form and byte-reversed loads/stores, reservations and barriers; on PPC32 also loads and stores of several words, unconditional traps and scalar floating point |
 | CFG and calling convention | Direct and indirect jumps/calls, return through ra, integer and double-float ABI argument registers | Direct and conditional branches, CTR loops, conditional direct and indirect calls, CTR jumps and guarded LR returns, integer register arguments |
 | Source and LLVM | HighC, LLVM IR and LLVM-derived C for the qualified integer subset and scalar F/D operations, including RISC-V rounding and FCSR | Same stages in target byte order for the qualified PowerPC subset |
 | Native rewrite | Unsupported | Unsupported |

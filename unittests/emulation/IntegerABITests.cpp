@@ -48,9 +48,123 @@ TEST(IntegerCallLayout, PublishedStackBoundariesAndPayloadStayDisjoint) {
     if (C.Count > ABI.info().Arguments.size()) {
       auto Last = llvm::cantFail(
           ABI.argumentLocation(Layout->StackPointer, C.Count - 1));
-      EXPECT_LE(Last.Address + sizeof(uint64_t), Layout->PayloadAddress);
+      EXPECT_LE(Last.Address + ABI.info().WordSize, Layout->PayloadAddress);
     }
   }
+}
+
+TEST(IntegerCallLayout, KernelI386RejectsWraparoundAndUsesRegparm3) {
+  auto ABI = llvm::cantFail(
+      IntegerABI::get(IntegerCallingConvention::LinuxKernelI386));
+  constexpr CPURegister Order[] = {CPURegister::X86EAX, CPURegister::X86EDX,
+                                   CPURegister::X86ECX};
+  EXPECT_EQ(ABI.info().Arguments, llvm::ArrayRef(Order));
+  EXPECT_EQ(ABI.info().WordSize, 4u);
+  constexpr uint64_t Limit32 = uint64_t{1} << 32;
+  auto Last = llvm::cantFail(ABI.argumentLocation(Limit32 - 8, 3));
+  EXPECT_EQ(Last.Address, Limit32 - 4);
+  EXPECT_EQ(Last.Register, CPURegister::Invalid);
+  for (auto SP : {Limit32 - 4, Limit32, Limit32 + 4}) {
+    auto Slot = ABI.argumentLocation(SP, 3);
+    EXPECT_FALSE(bool(Slot));
+    llvm::consumeError(Slot.takeError());
+    auto After = ABI.returnStackPointer(SP);
+    EXPECT_FALSE(bool(After));
+    llvm::consumeError(After.takeError());
+  }
+  auto Invalid = ABI.layoutCall(Limit32 - PageSize, PageSize, 3);
+  EXPECT_FALSE(bool(Invalid));
+  llvm::consumeError(Invalid.takeError());
+}
+
+TEST(IntegerCallLayout, KernelI386KeepsBothHalvesTogether) {
+  auto ABI = llvm::cantFail(
+      IntegerABI::get(IntegerCallingConvention::LinuxKernelI386));
+  constexpr uint64_t Wide = 0xFEDCBA9876543210ULL;
+  constexpr uint64_t Pair[] = {0x76543210, 0xFEDCBA98};
+  constexpr uint64_t Spilled[] = {0, 0x76543210, 0xFEDCBA98};
+  for (size_t Used : {0, 1, 2, 3, 4, 5}) {
+    auto Words = ABI.u64Words(Used, Wide);
+    EXPECT_EQ(llvm::ArrayRef<uint64_t>(Words),
+              Used == 2 ? llvm::ArrayRef(Spilled) : llvm::ArrayRef(Pair));
+  }
+  for (auto Convention :
+       {IntegerCallingConvention::Win64, IntegerCallingConvention::SysVAMD64,
+        IntegerCallingConvention::LinuxKernelAMD64,
+        IntegerCallingConvention::AAPCS64}) {
+    auto Other = llvm::cantFail(IntegerABI::get(Convention));
+    auto Words = Other.u64Words(Other.info().Arguments.size() - 1, Wide);
+    ASSERT_EQ(Words.size(), 1u);
+    EXPECT_EQ(Words.front(), Wide);
+  }
+}
+
+TEST(IntegerCallLayout, KernelI386RejectsWideWordsBeforeChangingMemoryOrCPU) {
+  auto B = createExecutionBackend(ExecutionBackendKind::Unicorn,
+                                  ExecutionContract::Software, Limit,
+                                  GuestArchitecture::X86);
+  if (!B) {
+    auto E = B.takeError();
+    if (E.isA<BackendUnavailableError>())
+      GTEST_SKIP() << llvm::toString(std::move(E));
+    FAIL() << llvm::toString(std::move(E));
+  }
+  auto &CPU = *B->CPU;
+  auto ABI = llvm::cantFail(
+      IntegerABI::get(IntegerCallingConvention::LinuxKernelI386));
+  llvm::cantFail(CPU.map(Stack, PageSize, Read | Write | UserAccessible));
+  llvm::cantFail(CPU.writeRegister(CPURegister::X86EAX, {11, 0}));
+  llvm::cantFail(CPU.writeRegister(CPURegister::X86ESP, {Stack, 0}));
+  llvm::cantFail(CPU.writeInteger(Stack + PageSize - 8, Canary, 8));
+  const uint64_t Wide = uint64_t{1} << 32;
+  llvm::Expected<IntegerCallLayout> Frames[] = {
+      ABI.prepareCall(CPU, Stack, PageSize, Wide, {1}),
+      ABI.prepareCall(CPU, Stack, PageSize, Code, {Wide}),
+      ABI.prepareCall(CPU, Stack, PageSize, Code, {1, 2, 3, Wide})};
+  for (auto &Frame : Frames) {
+    EXPECT_FALSE(bool(Frame));
+    llvm::consumeError(Frame.takeError());
+  }
+  auto Overflow = CPU.writeRegister(CPURegister::X86EAX, {Wide, 0});
+  EXPECT_TRUE(bool(Overflow));
+  llvm::consumeError(std::move(Overflow));
+  EXPECT_EQ(llvm::cantFail(CPU.readRegister(CPURegister::X86EAX))[0], 11u);
+  EXPECT_EQ(llvm::cantFail(CPU.readRegister(CPURegister::X86ESP))[0], Stack);
+  EXPECT_EQ(llvm::cantFail(CPU.readInteger(Stack + PageSize - 8, 8)), Canary);
+  llvm::cantFail(CPU.writeRegister(CPURegister::X86EDX, {0xFEDCBA98, 0}));
+  EXPECT_EQ(llvm::cantFail(ABI.readResult(CPU, false)), 11u);
+  EXPECT_EQ(llvm::cantFail(ABI.readResult(CPU, true)), 0xFEDCBA980000000BULL);
+  const uint64_t Args[] = {UINT32_MAX, 2, 3, 4};
+  auto Frame =
+      llvm::cantFail(ABI.prepareCall(CPU, Stack, PageSize, Code, Args));
+  EXPECT_EQ(llvm::cantFail(ABI.readReturnAddress(CPU, Frame.StackPointer)),
+            Code);
+  for (unsigned I = 0; I < std::size(Args); ++I)
+    EXPECT_EQ(llvm::cantFail(ABI.readArgument(CPU, Frame.StackPointer, I)),
+              Args[I]);
+  EXPECT_EQ(llvm::cantFail(ABI.returnStackPointer(Frame.StackPointer)),
+            Stack + PageSize - 4);
+  EXPECT_FALSE(CPU.fault());
+}
+
+TEST(IntegerCallLayout, KernelAMD64AcceptsBothWordAlignedEntryOffsets) {
+  auto Kernel = llvm::cantFail(
+      IntegerABI::get(IntegerCallingConvention::LinuxKernelAMD64));
+  auto User =
+      llvm::cantFail(IntegerABI::get(IntegerCallingConvention::SysVAMD64));
+  EXPECT_EQ(Kernel.info().Arguments, User.info().Arguments);
+  EXPECT_EQ(Kernel.info().RedZoneSize, 0u);
+  for (auto SP : {Stack, Stack + 8}) {
+    auto Seventh = llvm::cantFail(Kernel.argumentLocation(SP, 6));
+    EXPECT_EQ(Seventh.Register, CPURegister::Invalid);
+    EXPECT_EQ(Seventh.Address, SP + 8);
+  }
+  auto Misaligned = Kernel.validateStackPointer(Stack + 4);
+  EXPECT_TRUE(bool(Misaligned));
+  llvm::consumeError(std::move(Misaligned));
+  auto UserEntry = User.validateStackPointer(Stack);
+  EXPECT_TRUE(bool(UserEntry));
+  llvm::consumeError(std::move(UserEntry));
 }
 
 TEST(IntegerCallLayout, RejectsRangeOverflowAndPreservesTheRedZone) {

@@ -5,19 +5,25 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// How the quick start dialog labels a recent file: by the magic bytes its
-/// header starts with, or by the database extension.  The first matching
-/// row wins; a file no row matches is a binary file.
+/// How the quick start dialog labels a recent file: by the signature
+/// recognized in ScriptInput.h or by the database extension. A file no row
+/// matches is a binary file.
 ///
 //===----------------------------------------------------------------------===//
 
-// NEVERD_RECENT_FORMAT(Magic, Label, Badge): the bytes a file starts with,
+// NEVERD_RECENT_FORMAT(Format, Label, Badge): the script::Binary value,
 // the label its badge shows, and the ChromeColors.def color of the badge.
+// NEVERD_RECENT_READER(Kind, Label, Badge): a script::Kind that takes
+// precedence over its container. Defaults to the format row for palettes.
 // NEVERD_RECENT_DATABASE / NEVERD_RECENT_BINARY / NEVERD_RECENT_MISSING
 // (Label, Badge): a NeverD database, a file no row matches, and a recent
 // file that no longer exists.
 #ifndef NEVERD_RECENT_FORMAT
-#define NEVERD_RECENT_FORMAT(Magic, Label, Badge)
+#define NEVERD_RECENT_FORMAT(Format, Label, Badge)
+#endif
+#ifndef NEVERD_RECENT_READER
+#define NEVERD_RECENT_READER(Kind, Label, Badge)                               \
+  NEVERD_RECENT_FORMAT(Kind, Label, Badge)
 #endif
 #ifndef NEVERD_RECENT_DATABASE
 #define NEVERD_RECENT_DATABASE(Label, Badge)
@@ -33,18 +39,19 @@ NEVERD_RECENT_DATABASE("NDDB", RecentBadgeProject)
 NEVERD_RECENT_BINARY("BIN", IconLibrary)
 NEVERD_RECENT_MISSING("?", IconError)
 
-NEVERD_RECENT_FORMAT("\x7F"
-                     "ELF",
-                     "ELF", IconSearch)
-NEVERD_RECENT_FORMAT("MZ", "PE", IconNavigation)
-NEVERD_RECENT_FORMAT("\xCF\xFA\xED\xFE", "MACH", RecentBadgeMach)
-NEVERD_RECENT_FORMAT("\xCE\xFA\xED\xFE", "MACH", RecentBadgeMach)
-NEVERD_RECENT_FORMAT("\xFE\xED\xFA\xCF", "MACH", RecentBadgeMach)
-NEVERD_RECENT_FORMAT("\xFE\xED\xFA\xCE", "MACH", RecentBadgeMach)
-NEVERD_RECENT_FORMAT("\xCA\xFE\xBA\xBE", "MACH", RecentBadgeMach)
-NEVERD_RECENT_FORMAT("dex\n", "DEX", IconList)
-NEVERD_RECENT_FORMAT("\0asm", "WASM", IconList)
+NEVERD_RECENT_READER(Lua, "LUA", IconNavigation)
+NEVERD_RECENT_READER(Java, "JVM", IconSearch)
+NEVERD_RECENT_READER(Python, "PY", IconList)
+NEVERD_RECENT_READER(Cil, "CIL", IconLibrary)
+NEVERD_RECENT_READER(Web, "WEB", IconNavigation)
 
+NEVERD_RECENT_FORMAT(Elf, "ELF", IconSearch)
+NEVERD_RECENT_FORMAT(Pe, "PE", IconNavigation)
+NEVERD_RECENT_FORMAT(MachO, "MACH", RecentBadgeMach)
+NEVERD_RECENT_FORMAT(Dex, "DEX", IconList)
+NEVERD_RECENT_FORMAT(Wasm, "WASM", IconList)
+
+#undef NEVERD_RECENT_READER
 #undef NEVERD_RECENT_FORMAT
 #undef NEVERD_RECENT_DATABASE
 #undef NEVERD_RECENT_BINARY

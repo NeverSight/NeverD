@@ -1,16 +1,22 @@
 add_neverd_component_library(NeverDDebugInfo
   CompressedSections.cpp
   DWARFContexts.cpp
+  DWARFFrames.cpp
   DWARFLoader.cpp
   DWARFReaderPool.cpp
   DebugFileIdentity.cpp
   DebugInfoDiscovery.cpp
+  FrameVariables.cpp
   IDADatabaseNames.cpp
   InteropNames.cpp
   ParameterPacks.cpp
+  PDBDataDeclarations.cpp
   PDBFunctionNameHint.cpp
   PDBLoader.cpp
+  PDBParameterRecords.cpp
+  PDBProcedureFrame.cpp
   PDBProcedureSignatures.cpp
+  PDBTypeStream.cpp
   PDB20Loader.cpp
   ProcedureSignature.cpp
   SymbolStore.cpp

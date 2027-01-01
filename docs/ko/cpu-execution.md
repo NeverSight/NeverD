@@ -16,13 +16,13 @@ CPU 실행은 게스트 OS, 이미지 로더, 호출 규약과 독립적입니�
 |---|---|---|
 | `backend` | `auto` | `auto`, `unicorn`, `kvm`, `whp` |
 | `contract` | `software-cpu-v1` | 버전이 지정된 실행 의미론 |
-| `architecture` | `x86_64` | `x86_64` 또는 `aarch64` |
+| `architecture` | `x86_64` | `x86`, `x86_64` 또는 `aarch64` |
 | `privilege` | 계약 프로필 | `flat`, `supervisor`, `user`; 계약과 일치해야 함 |
 | `virtual_address_bits` | 계약 프로필 | checked 프로필은 48비트, flat 프로필은 64비트 직접 매핑 이름공간 |
 | `page_size` | 4096 | 게스트 매핑 단위. 다른 값은 거부 |
 | `required_features` | `[]` | [`ExecutionConfiguration.def`](../../include/neverd/emulation/ExecutionConfiguration.def)의 필수 기능 이름 |
 
-`driver-strict`는 x64, `software-cpu-v1`은 x64와 ARM64를 허용합니다. `checked-x64-v1` 및 `checked-aarch64-v1`은 지정된 아키텍처와 supervisor 권한을 요구합니다. `checked-user-x64-v1`과 `checked-user-aarch64-v1`은 계약에 맞는 제한 명령 목록을 각각 CPL3/EL0에서 실행하며 MMU 격리와 명시적 서비스 요청 종료를 사용합니다. Unicorn 및 호스트와 일치하는 KVM/WHP를 지원하고, `auto`는 일치하는 호스트의 하드웨어 가상화를 우선 사용하고, 이를 제공할 수 없는 호스트에서는 같은 요청을 Unicorn에서 실행합니다. Unicorn은 이 프로파일들을 같은 권한과 주소 폭으로 허용합니다. `driver-strict`는 Unicorn에서 플랫으로 실행되므로 대체되지 않습니다. `direct-user-x64-v1`은 시작에 수십억 개의 명령이 필요한 워크로드를 위해 x64 user 명령 집합을 단일 단계로 실행하지 않고 Unicorn 또는 호스트와 일치하는 KVM/WHP 전송에서 아키텍처 이벤트 사이에만 실행합니다. 아무 명령도 허용하지 않으며 명령이나 메모리 접근을 관찰하지 않습니다. CPL3 격리는 게스트 페이지 테이블만으로 제공됩니다. 서비스 경계는 `checked-user-x64-v1`과 동일합니다. 시스템 호출 확장이 비활성 상태로 유지되므로 서비스 명령은 게스트가 서비스를 요청한 주소에서 정의되지 않은 opcode 이벤트가 되어 동일한 보류 서비스로 보고됩니다. 실행은 명령 예산이나 퀀텀이 아니라 시간 예산을 따릅니다. KVM과 호스트가 일치하는 WHP가 이를 구현합니다. Unicorn도 지원하며 HVF는 지원하지 않습니다. Unicorn은 서비스 명령 훅을 동일한 원래 PC 경계로 변환하고 중단 시 정지 위치의 CPU 상태를 보존합니다. 실행 워치는 계속 적용됩니다. 해당 페이지가 실행 불가로 설정되므로 감시 범위로의 첫 페치는 checked 명령 워치가 멈추는 것과 동일한 경계에서 폴트가 발생합니다. 관찰 기반 언패킹은 명시적 감시 경계 사이에서 진입점을 복원합니다. flat 프로필은 아키텍처 수준 사용자/supervisor MMU 격리를 보장하지 않습니다. checked ARM64와 x64 프로필은 아래의 제한된 FP/SIMD 명령군을 허용합니다. supervisor x64는 제한된 MMIO와 prepared-read 문자열 전송을 추가하고, user 프로필은 장치 매핑을 거부합니다. 포트 I/O는 지원하지 않습니다. `service_traps`는 user 프로필만 알립니다.
+`driver-strict`는 x64, `software-cpu-v1`은 i386, x64와 ARM64를 허용합니다. `checked-x64-v1` 및 `checked-aarch64-v1`은 지정된 아키텍처와 supervisor 권한을 요구합니다. `checked-user-x64-v1`과 `checked-user-aarch64-v1`은 계약에 맞는 제한 명령 목록을 각각 CPL3/EL0에서 실행하며 MMU 격리와 명시적 서비스 요청 종료를 사용합니다. Unicorn 및 호스트와 일치하는 KVM/WHP를 지원하고, `auto`는 일치하는 호스트의 하드웨어 가상화를 우선 사용하고, 이를 제공할 수 없는 호스트에서는 같은 요청을 Unicorn에서 실행합니다. Unicorn은 이 프로파일들을 같은 권한과 주소 폭으로 허용합니다. `driver-strict`는 Unicorn에서 플랫으로 실행되므로 대체되지 않습니다. `direct-user-x64-v1`은 시작에 수십억 개의 명령이 필요한 워크로드를 위해 x64 user 명령 집합을 단일 단계로 실행하지 않고 Unicorn 또는 호스트와 일치하는 KVM/WHP 전송에서 아키텍처 이벤트 사이에만 실행합니다. 아무 명령도 허용하지 않으며 명령이나 메모리 접근을 관찰하지 않습니다. CPL3 격리는 게스트 페이지 테이블만으로 제공됩니다. 서비스 경계는 `checked-user-x64-v1`과 동일합니다. 시스템 호출 확장이 비활성 상태로 유지되므로 서비스 명령은 게스트가 서비스를 요청한 주소에서 정의되지 않은 opcode 이벤트가 되어 동일한 보류 서비스로 보고됩니다. 실행은 명령 예산이나 퀀텀이 아니라 시간 예산을 따릅니다. KVM과 호스트가 일치하는 WHP가 이를 구현합니다. Unicorn도 지원하며 HVF는 지원하지 않습니다. Unicorn은 서비스 명령 훅을 동일한 원래 PC 경계로 변환하고 중단 시 정지 위치의 CPU 상태를 보존합니다. 실행 워치는 계속 적용됩니다. 해당 페이지가 실행 불가로 설정되므로 감시 범위로의 첫 페치는 checked 명령 워치가 멈추는 것과 동일한 경계에서 폴트가 발생합니다. 관찰 기반 언패킹은 명시적 감시 경계 사이에서 진입점을 복원합니다. flat 프로필은 아키텍처 수준 사용자/supervisor MMU 격리를 보장하지 않습니다. checked ARM64와 x64 프로필은 아래의 제한된 FP/SIMD 명령군을 허용합니다. supervisor x64는 제한된 MMIO와 prepared-read 문자열 전송을 추가하고, user 프로필은 장치 매핑을 거부합니다. 포트 I/O는 지원하지 않습니다. `service_traps`는 user 프로필만 알립니다.
 
 `ExecutionSession::watchMemoryWrites`는 명령 효과를 커밋한 뒤 RAM 기록 무효화를 알립니다. checked CPU는 물리 바이트 범위를 비교하며 x64 direct 실행은 같은 물리 페이지의 다른 쓰기도 보고할 수 있습니다. 알림은 바이트 변경을 증명하지 않으며 다음 명령을 과금하지 않습니다. 게스트 폴트와 보류 서비스가 우선합니다. 감시는 현재 매핑과 별칭을 따르며 미지원 CPU는 비어 있지 않은 집합을 거부합니다. `instructionSize`는 실행 디코더로 정지한 명령을 검사하며 게스트 폴트를 발행하지 않습니다.
 
@@ -98,6 +98,8 @@ KVM/WHP는 비공개 `FXSAVE64` 실행으로 `MXCSR_MASK`를 탐색하고 부호
 
 `POPFQ`(`9D`)와 16비트 `POPF`(`66 9D`)는 공유 x64 ISA 계층에서 플래그를 복원하며 KVM, WHP, checked Unicorn 및 `driver-strict`에 적용됩니다. 프로파일의 IOPL은 0으로 고정되므로 CPL0은 IF를 바꿀 수 있고 CPL3은 IF와 IOPL을 유지합니다. 예약 비트와 VM/VIF/VIP는 무시하며 RF는 지웁니다. 게스트 TF, NT, AC, ID 또는 CPL0 IOPL의 유효한 변경은 아직 지원하지 않으며 상태 공개 전에 명시적으로 실패합니다. 전체 스택을 읽은 뒤 FLAGS/RSP/RIP를 원자적으로 갱신하고, 전체 RSP와 유효한 접두사 순서로 피연산자를 결정합니다. 스택은 읽기 전용이거나 실행 메모리의 별칭일 수 있습니다. 공유 계층에서 완료하므로 전송 계층의 내부 TF가 지워지지 않습니다. `X64PopFlagsTests.cpp`는 독립적인 네이티브 CPL3 명령 비교와 모든 입력 비트, 오류, 관찰자, 후속 네이티브 실행을 검사합니다.
 
+checked x64의 감독자 모드(네이티브 `driver-strict` 포함)에서 접두사 없는 `CLI`(`FA`)는 게스트 IF 비트를 지우고 `STI`(`FB`)는 설정합니다. 바로 다음 `PUSHFQ`는 새 값을 읽습니다. 비동기 인터럽트를 전달하지 않으므로 `STI` 후 한 명령어 동안의 인터럽트 지연은 관찰되지 않습니다. checked 사용자 모드나 접두사가 붙은 형식에서는 지원되지 않는 연산으로 중단됩니다. [Intel SDM 2A, `CLI`](https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2a-manual.pdf#page=245) · [Intel SDM 2B, `STI`](https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2b-manual.pdf#page=647)
+
 checked x64는 `CLC/STC/CMC`와 `LAHF/SAHF`를 허용합니다. 캐리 명령은 전송 계층에서 실행하고 AH 전송은 KVM, WHP, checked Unicorn 및 네이티브 `driver-strict`에서 하나의 ISA 구현을 공유합니다. LAHF는 다섯 상태 플래그와 고정 비트를 AH에 쓰며 SAHF는 CF/PF/AF/ZF/SF만 변경합니다. OF/IF/DF와 다른 레지스터는 유지됩니다. 모든 REX 값을 포함해 무시되는 접두사도 암시적 AH를 사용합니다. `X64StatusFlagsTests.cpp`는 원본 호스트 명령, 전체 상태, 취소와 재개를 검사합니다. 고정 버전 Unicorn 변환기도 이식 가능한 프로필에서 REX가 붙은 암시적 AH를 유지하고, 다섯 명령의 LOCK 형식을 상태 변경 전에 거부합니다.
 
 checked x64는 KVM, WHP, Unicorn에서 16/32/64비트 대상과 imm8/CL 횟수를 사용하는 `SHLD/SHRD`를 실행합니다. 횟수에 아키텍처 마스크를 적용하고, 16비트 형식에서 16을 넘는 미정의 횟수는 효과 전에 거부합니다. RAM은 정확한 폭으로 읽기·쓰기를 검사하며 기존 트랜잭션에서 공개 전에 결과를 관찰합니다. 취소하면 CPU와 메모리를 되돌립니다. LOCK과 장치 피연산자는 지원하지 않습니다.
@@ -147,6 +149,10 @@ checked user 게스트는 REX.W 없는 `FXSAVE`와 `FXRSTOR`도 허용합니다.
 `X64AlignmentTests.cpp`는 허용된 aligned SSE 명령의 비정렬 피연산자가 데이터 관찰자, 권한 검사 또는 장치 콜백 전에 복구 가능하거나 종료되는 `#GP(0)`를 보고하는지 검증합니다. 오류는 공개 x64 레지스터 전체, PC와 RAM을 보존합니다. 주소 폭에 따른 순환 후 FS/GS 기준 주소를 더하고, 주소를 고치면 원래 명령을 재시도합니다. 직접 KVM/WHP 머신 테스트가 하드웨어 경계를 독립적으로 검증합니다. Windows ring3는 분류된 `operand_alignment` 오류를 전달하며, 다른 원인의 `#GP`는 아직 지원하지 않습니다.
 
 thread pointer는 x64 FS/GS base와 ARM64 `TPIDR_EL0`의 정확한 `MRS`/`MSR` 인코딩을 포함합니다. 네이티브 전송 계층과 CPU snapshot은 메모리와 독립적으로 상태를 보존하지만 OS 스레드나 TLS 블록을 만들지는 않습니다. supervisor x64는 1/2/4바이트 정렬 scalar MMIO와 재시작 경계마다 MOVS 한 요소를 지원합니다. 장치 읽기는 부작용 없는 준비 preview 후 최대 한 번 commit해야 합니다. user 프로필은 장치 매핑을 거부하며 RMW, 넓은 MMIO, 포트 I/O도 계속 미지원입니다.
+
+arm64의 checked EL1은 게스트 CPU에서 `MRS Xt, DAIF`, `MSR DAIF, Xt`, `MSR DAIFSet, #imm4`, `MSR DAIFClr, #imm4`를 처리합니다. 비트 9~6은 처음에 모두 마스킹되며(`0x3c0`) 문맥 전환 시 보존됩니다. 호스트의 단일 단계 실행 제어와는 독립적입니다. EL0에서는 이 명령을 거부합니다. Linux 인터럽트 마스크 조작을 지원하며 비동기 인터럽트 전달이나 GIC 에뮬레이션은 수행하지 않습니다. [Linux arm64 irqflags.h](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/include/asm/irqflags.h)
+
+CPU는 Linux 원자 연산의 `PSTL1STRM`을 포함하여 부호 없는 오프셋 형식의 원본 `PRFM` 명령을 실행합니다. PLD, PLI, PST는 L1~L3에서 KEEP과 STRM을 지원합니다. 프리페치 자체는 게스트 데이터를 전송하지 않으며 이후 읽기와 쓰기는 별도로 권한을 검사합니다.
 
 KVM/WHP는 활성 네이티브 진입을 취소하고 실행 자원을 회수하기 전에 취소 완료를 확인합니다. KVM은 전용 실행 스레드와 일시적으로 차단 해제하는 realtime signal을 사용하며 진입 중 해당 signal을 무시 상태로 두면 안 됩니다. 호출자의 signal mask/handler는 바꾸지 않습니다. 게스트 진행 상태가 불확실한 취소는 terminal failure이고 엄격한 wall-clock deadline은 보장하지 않습니다.
 

@@ -13,6 +13,7 @@
 #include <QJsonDocument>
 #include <QLocale>
 #include <algorithm>
+#include <utility>
 
 namespace neverd::harness::terminal {
 namespace {
@@ -55,11 +56,10 @@ QString sourceName(const QVariantMap &item) {
               : guiText("CompactSelection", "Protected")) +
          "  ·  " + field(item, "excerpt").simplified();
 }
-QString messageText(const QVariantList &messages, const QString &id) {
-  for (const auto &entry : messages) {
-    const auto row = entry.toMap();
-    if (field(row, "id") == id)
-      return field(row, "text");
+QString messageText(const QList<QJsonObject> &messages, const QString &id) {
+  for (const auto &row : messages) {
+    if (row["id"] == id)
+      return row["text"].toString();
   }
   return {};
 }
@@ -69,6 +69,10 @@ void WorkspaceScreen::contextCommands() {
   command(
       "context", guiText("ContextPicker", "Add analysis context"),
       [this] { contextMenu(); }, "attach @");
+  if (Client.activeProject().contains("imageRoot"))
+    command(
+        "image", guiText("AttachmentButton", "Add images…"),
+        [this] { addImages(Argument, [this] { chat(); }, true); }, "images");
   command("preview", guiText("ContextMeter", "Next message context"),
           [this] { nextContext(); });
   command("compact", guiText("ChatComposer", "Compact conversation"),
@@ -113,6 +117,9 @@ void WorkspaceScreen::contextMenu() {
          [this] { attachText(); });
   choose(guiText("ChatTranscript", "Conversation selection"),
          [this] { messagePicker(); });
+  if (Client.activeProject().contains("imageRoot"))
+    choose(guiText("AttachmentButton", "Add images…"),
+           [this] { addImages({}, [this] { contextMenu(); }); });
   choose(guiText("ContextMeter", "Next message context"),
          [this] { nextContext(); });
   for (const auto &item : attachments()) {
@@ -123,7 +130,37 @@ void WorkspaceScreen::contextMenu() {
   }
 }
 
+void WorkspaceScreen::attachmentPicker(const QVariantMap &selected) {
+  const auto items = attachments();
+  if (items.isEmpty()) {
+    chat();
+    return;
+  }
+  picker(TerminalText::tr("Draft attachments"));
+  for (const auto &item : items) {
+    const auto row = item.toMap();
+    const auto kind = field(row, "kind");
+    auto name = field(row, "title");
+    if (name.isEmpty())
+      name = field(row, "evidenceId");
+    if (name.isEmpty())
+      name = kind;
+    if (kind == "image")
+      name = guiText("ImageStrip", "View image") + "  ·  " + name + "  ·  " +
+             field(row, "width") + "×" + field(row, "height");
+    if (row == selected)
+      Selected = static_cast<int>(Choices.size());
+    choose(name, [this, row] {
+      reference(row, true, [this, row] { attachmentPicker(row); });
+    });
+  }
+}
+
 void WorkspaceScreen::reference(QVariantMap row, bool draft, Action back) {
+  if (field(row, "kind") == "image") {
+    viewImage(row, draft, std::move(back));
+    return;
+  }
   const auto title = field(row, "title");
   const auto text = field(row, "text");
   const auto evidence = field(row, "evidenceId");
@@ -151,15 +188,14 @@ void WorkspaceScreen::reference(QVariantMap row, bool draft, Action back) {
       const auto id = field(anchor, "messageId");
       bool valid = false;
       const int start = anchor.value("start").toInt(&valid);
-      for (const auto &entry : Messages) {
-        const auto message = entry.toMap();
-        if (id.isEmpty() || field(message, "id") != id)
+      for (const auto &message : std::as_const(Messages)) {
+        if (id.isEmpty() || message["id"] != id)
           continue;
-        const auto source = field(message, "text");
+        const auto source = message["text"].toString();
         // The desktop can store rendered offsets. Never relocate an unmatched
         // quote to another occurrence just because the text is identical.
         if (valid && start >= 0 && source.mid(start, text.size()) == text) {
-          jumpTo(message, plain(source.left(start), true).size(),
+          jumpTo(message.toVariantMap(), plain(source.left(start), true).size(),
                  plain(text, true).size());
           return;
         }
@@ -266,6 +302,9 @@ void WorkspaceScreen::previewReport(QVariantMap snapshot) {
               .arg(field(data, "tokens"), field(data, "remainingToCompaction"));
   rows << guiText("ContextMeter", "Next input estimate: %1 tokens")
               .arg(field(snapshot.value("projection").toMap(), "tokens"));
+  if (data.value("imageTokenEstimate").toLongLong() > 0)
+    rows << guiText("ContextMeter", "Images · About %1 tokens")
+                .arg(field(data, "imageTokenEstimate"));
   rows << guiText("ContextMeter", "Compactions: %1")
               .arg(field(data, "compactions"));
   if (!snapshot.value("summary").toBool())

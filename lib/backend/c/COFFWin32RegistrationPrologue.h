@@ -95,9 +95,9 @@ struct Win32RegistrationPrologue {
     return Win32RegistrationPrologue{Cookie, Translate, Check};
   }
 
-  // The C translator takes its ECX input before its stack word. The checker
-  // takes its ECX input as a single C argument. Keep both conversions local to
-  // the system callbacks. A direct C call to the frame builder is invalid.
+  // The checker takes its ECX input as a single C argument. Keep that
+  // conversion local to the system callback. A direct C call to the frame
+  // builder is invalid.
   static std::string write(llvm::raw_ostream &OS, llvm::StringRef Name,
                            llvm::StringRef Type, llvm::StringRef Storage,
                            llvm::StringRef TranslateName,
@@ -121,11 +121,10 @@ struct Win32RegistrationPrologue {
           "    __asm__(\".safeseh _"
        << Handler
        << "\\n\\tpushl %ebp\\n\\tmovl %esp, %ebp\\n\\tpushl %esi\\n\\t\"\n"
-          "            \"movl 8(%ebp), %esi\\n\\tpushl (%esi)\\n\\tpushl "
-          "%ecx\\n\\tcalll _"
+          "            \"movl 8(%ebp), %esi\\n\\tpushl (%esi)\\n\\tcalll _"
        << TranslateName
        << "\\n\\t\"\n"
-          "            \"addl $4, %esp\\n\\tpushl 20(%ebp)\\n\\tmovl %eax, "
+          "            \"pushl 20(%ebp)\\n\\tmovl %eax, "
           "(%esi)\\n\\tpushl 16(%ebp)\\n\\t\"\n"
           "            \"pushl 12(%ebp)\\n\\tpushl %esi\\n\\tpushl $_"
        << Callback << "\\n\\tpushl $_" << Storage

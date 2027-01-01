@@ -21,6 +21,7 @@
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/TargetRegInfo.h"
 
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/IR/Constants.h"
@@ -32,6 +33,9 @@
 #include "llvm/Transforms/Utils/PromoteMemToReg.h"
 
 #include <algorithm>
+#include <initializer_list>
+#include <optional>
+#include <tuple>
 
 using namespace neverd;
 
@@ -407,6 +411,153 @@ TEST(MedLLVMDirectData, TheEndOfCodeIsTheLinkersEndOfText) {
   }
 }
 
+// The SDK reports the per-function refusal, independently of stderr.
+void expectPointerRefusal(const BinaryImage &Image,
+                          const std::vector<MedFunc> &Functions,
+                          const char *Reason) {
+  llvm::LLVMContext Context;
+  MedLLVMEmitter Emitter;
+  testing::internal::CaptureStderr();
+  auto Module = Emitter.emit(Functions, Context, "pointer-refusal", Image.Arch,
+                             {}, &Image, Image.Format);
+  const std::string Diagnostic = testing::internal::GetCapturedStderr();
+  EXPECT_EQ(Module, nullptr);
+  EXPECT_NE(Diagnostic.find(Reason), std::string::npos) << Diagnostic;
+  ASSERT_EQ(Emitter.refusedBodies().size(), 1u);
+  const auto &Refusal = Emitter.refusedBodies().front();
+  EXPECT_EQ(Refusal.Index, 0u);
+  EXPECT_NE(Refusal.Reason.find(Reason), std::string::npos) << Refusal.Reason;
+}
+
+void directCall(MedFunc &F, va_t Entry, std::string Name,
+                std::vector<MedVar> Args, unsigned Width = 8) {
+  auto &Ops = F.Blocks.front().Ops;
+  MedOp Op;
+  Op.Opcode = NdOp::CALL;
+  Op.Addr = F.Entry + Ops.size();
+  Op.addInput(MedVar::makeConst(Entry, Width));
+  MedCallInfo Call;
+  Call.BlockId = 0;
+  Call.OpIdx = Ops.size();
+  Call.TargetAddr = Entry;
+  Call.TargetName = std::move(Name);
+  Call.Args = std::move(Args);
+  F.CallInfos.push_back(std::move(Call));
+  Ops.push_back(Op);
+}
+
+TEST(MedLLVMDirectData, TakingAnAddressDoesNotDeclareZeroArguments) {
+  constexpr va_t Entry = 0x1888;
+  for (bool Named : {false, true})
+    for (bool TableFirst : {false, true}) {
+      SCOPED_TRACE(Named);
+      SCOPED_TRACE(TableFirst);
+      BinaryImage Image = image();
+      Image.Segments.front().Data[Entry - CodeVA] = 0xc3;
+      if (Named)
+        Image.addSymbol("visit_record", Entry, 1, /*IsFunc=*/true);
+      else
+        Image.VerifiedFunctionEntries.insert(Entry);
+      MedFunc F = function(Image);
+      if (TableFirst)
+        load(F, Image, DataVA + 8, 8);
+      directCall(F, Entry, Named ? "visit_record" : "",
+                 {MedVar::makeConst(19, 8), MedVar::makeConst(23, 4)});
+      if (!TableFirst)
+        load(F, Image, DataVA + 8, 8);
+      finish(F, Image);
+
+      llvm::LLVMContext Context;
+      auto Module = emit(Image, {F}, Context);
+      ASSERT_NE(Module, nullptr);
+      auto *Target = Module->getFunction(Named ? "visit_record" : "sub_1888");
+      ASSERT_NE(Target, nullptr);
+      auto *Storage = Module->getNamedGlobal("__nd_codeptr_3000");
+      ASSERT_NE(Storage, nullptr);
+      ASSERT_TRUE(Storage->hasInitializer());
+      auto *Slot = llvm::dyn_cast<llvm::ConstantExpr>(
+          Storage->getInitializer()->getOperand(1));
+      ASSERT_NE(Slot, nullptr);
+      EXPECT_EQ(Slot->getOperand(0), Target);
+      ASSERT_EQ(Target->arg_size(), 2u);
+      EXPECT_TRUE(Target->getArg(0)->getType()->isIntegerTy(64));
+      EXPECT_TRUE(Target->getArg(1)->getType()->isIntegerTy(32));
+      unsigned Calls = 0;
+      for (auto *User : Target->users())
+        if (auto *Site = llvm::dyn_cast<llvm::CallInst>(User)) {
+          ASSERT_EQ(Site->arg_size(), 2u);
+          EXPECT_EQ(llvm::cast<llvm::ConstantInt>(Site->getArgOperand(0))
+                        ->getZExtValue(),
+                    19u);
+          EXPECT_EQ(llvm::cast<llvm::ConstantInt>(Site->getArgOperand(1))
+                        ->getZExtValue(),
+                    23u);
+          ++Calls;
+        }
+      EXPECT_EQ(Calls, 1u);
+    }
+}
+
+TEST(MedLLVMDirectData, OnlyAnEmittedCallerBindsTheTableTargetsSignature) {
+  constexpr va_t Entry = 0x1888;
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    BinaryImage Image = image(A, BinaryFormat::ELF);
+    Image.addSymbol("visit_list", Entry, 1, /*IsFunc=*/true);
+    const unsigned Width = Image.getPointerSize();
+    MedFunc Reader = function(Image);
+    Reader.CC = A == Arch::X86 ? CallingConv::CDECL : CallingConv::SysV_AMD64;
+    load(Reader, Image, DataVA + 8, Width);
+    finish(Reader, Image);
+    MedFunc Caller = function(Image, CodeVA + 0x100);
+    Caller.CC = Reader.CC;
+    directCall(Caller, Entry, "visit_list", {MedVar::makeConst(5, 4)}, Width);
+    directCall(Caller, Entry, "visit_list",
+               {MedVar::makeConst(7, 4), MedVar::makeConst(9, 4)}, Width);
+    finish(Caller, Image);
+    for (char Selected : {0, 1}) {
+      SCOPED_TRACE(int(Selected));
+      const std::vector<char> Mask{1, Selected};
+      llvm::LLVMContext Context;
+      auto Module = emit(Image, {Reader, Caller}, Context, false, &Mask);
+      ASSERT_NE(Module, nullptr);
+      auto *Target = Module->getFunction("visit_list");
+      ASSERT_NE(Target, nullptr);
+      EXPECT_TRUE(Target->isDeclaration());
+      EXPECT_TRUE(Target->hasAddressTaken());
+      EXPECT_EQ(Target->isVarArg(), bool(Selected));
+      EXPECT_EQ(Target->arg_size(), Selected ? 1u : 0u);
+      std::vector<unsigned> Counts;
+      for (auto *User : Target->users())
+        if (auto *Site = llvm::dyn_cast<llvm::CallInst>(User))
+          Counts.push_back(Site->arg_size());
+      std::sort(Counts.begin(), Counts.end());
+      EXPECT_EQ(Counts, Selected ? std::vector<unsigned>({1, 2})
+                                 : std::vector<unsigned>());
+    }
+  }
+}
+
+TEST(MedLLVMDirectData, AddressTakenMathUsesTheCallersFloatingPointType) {
+  constexpr va_t Entry = 0x1888;
+  BinaryImage Image = image(Arch::X64, BinaryFormat::ELF);
+  Image.addSymbol("sqrt", Entry, 1, /*IsFunc=*/true);
+  MedFunc F = function(Image);
+  F.CC = CallingConv::SysV_AMD64;
+  load(F, Image, DataVA + 8, 8);
+  directCall(F, Entry, "sqrt", {MedVar::makeConst(0x4010000000000000, 8)});
+  finish(F, Image);
+  llvm::LLVMContext Context;
+  auto Module = emit(Image, {F}, Context);
+  ASSERT_NE(Module, nullptr);
+  auto *Target = Module->getFunction("sqrt");
+  ASSERT_NE(Target, nullptr);
+  EXPECT_TRUE(Target->hasAddressTaken());
+  ASSERT_EQ(Target->arg_size(), 1u);
+  EXPECT_TRUE(Target->getArg(0)->getType()->isDoubleTy());
+  EXPECT_TRUE(Target->getReturnType()->isDoubleTy());
+}
+
 TEST(MedLLVMDirectData, ASlotThatIsBothACodeAndADataPointerHasNoMirror) {
   // A slot the relocations make both a code pointer and a data pointer has no
   // one role for its word: the mirror that holds it refuses, as one whose
@@ -417,21 +568,54 @@ TEST(MedLLVMDirectData, ASlotThatIsBothACodeAndADataPointerHasNoMirror) {
       SCOPED_TRACE(static_cast<int>(A));
       SCOPED_TRACE(static_cast<int>(Format));
       BinaryImage Image = image(A, Format);
-      Image.DataPtrRelocSlots.insert(DataVA + 8);
+      auto &Bytes = Image.Segments.back().Data;
+      std::copy_n(Bytes.begin() + 8, Image.getPointerSize(), Bytes.begin());
+      Image.CodePtrRelocSlots.insert(DataVA);
       MedFunc F = function(Image);
       load(F, Image, DataVA + 8, Image.getPointerSize());
       finish(F, Image);
       MedFunc Target = function(Image, 0x1888);
       finish(Target, Image);
-      llvm::LLVMContext Context;
-      testing::internal::CaptureStderr();
-      auto Module = emit(Image, {F, Target}, Context);
-      const std::string Diagnostic = testing::internal::GetCapturedStderr();
-      EXPECT_EQ(Module, nullptr);
-      EXPECT_NE(Diagnostic.find("is both a code and a data relocation"),
-                std::string::npos)
-          << Diagnostic;
+      // A read of the middle slot needs the whole mirror, including the
+      // first and the last complete pointer.
+      for (va_t Slot : Image.CodePtrRelocSlots) {
+        SCOPED_TRACE(Slot);
+        Image.DataPtrRelocSlots = {Slot};
+        expectPointerRefusal(Image, {F, Target},
+                             "is both a code and a data relocation");
+      }
     }
+}
+
+TEST(MedLLVMDirectData, ATaggedRelocatedSlotNamesOnlyAThumbEntry) {
+  constexpr va_t Target = CodeVA + 0x80;
+  for (auto Mode : {InstructionMode::Thumb, InstructionMode::ARM,
+                    InstructionMode::Default}) {
+    SCOPED_TRACE(static_cast<int>(Mode));
+    BinaryImage Image = image(Arch::ARM, BinaryFormat::ELF, true, Target | 1);
+    Image.Mode = InstructionMode::MixedARMThumb;
+    Image.ARMCodeModeEntries[CodeVA] = InstructionMode::ARM;
+    if (Mode != InstructionMode::Default)
+      Image.ARMCodeModeEntries[Target] = Mode;
+    MedFunc F = function(Image), G = function(Image, Target);
+    load(F, Image, DataVA + 8, Image.getPointerSize());
+    finish(F, Image);
+    finish(G, Image);
+    llvm::LLVMContext Context;
+    testing::internal::CaptureStderr();
+    auto Module = emit(Image, {F, G}, Context);
+    const auto Diagnostic = testing::internal::GetCapturedStderr();
+    if (Mode != InstructionMode::Thumb) {
+      EXPECT_EQ(Module, nullptr);
+      EXPECT_NE(Diagnostic.find("code pointer tag"), std::string::npos)
+          << Diagnostic;
+      continue;
+    }
+    ASSERT_NE(Module, nullptr) << Diagnostic;
+    const auto *Callee = Module->getFunction("target");
+    ASSERT_NE(Callee, nullptr);
+    EXPECT_FALSE(Callee->use_empty());
+  }
 }
 
 TEST(MedLLVMDirectData, ATaggedStoreNamesOnlyAThumbEntry) {
@@ -522,9 +706,18 @@ TEST(MedLLVMDirectData, ARequiredPointerStillRejectsAnUnresolvedTarget) {
     MedFunc F = function(Image);
     load(F, Image, VA, Width);
     finish(F, Image);
-    llvm::LLVMContext Context;
-    EXPECT_EQ(emit(Image, {F}, Context), nullptr);
+    expectPointerRefusal(Image, {F}, "targets unresolved address");
   }
+}
+
+TEST(MedLLVMDirectData, AnUnmappedDataTargetReportsTheRefusingBody) {
+  BinaryImage Image = image(Arch::X64, BinaryFormat::COFF,
+                            /*Writable=*/true, DataVA + 0x800);
+  Image.DataPtrRelocSlots.swap(Image.CodePtrRelocSlots);
+  MedFunc F = function(Image);
+  load(F, Image, DataVA + 8, Image.getPointerSize());
+  finish(F, Image);
+  expectPointerRefusal(Image, {F}, "targets unmaterializable address");
 }
 
 enum class MirrorPointerForm {
@@ -669,6 +862,75 @@ MedFunc runtimeMirrorMerge(const BinaryImage &Image, MirrorPointerForm Form,
   return F;
 }
 
+TEST(MedLLVMDirectData, CallbackAtAnOmittedEntryCanJoinTheSelectedEntry) {
+  constexpr va_t Other = CodeVA + 0x500;
+  enum Evidence { Named, KnownRange, Bytes, Interior, Collision, Narrow };
+  for (Evidence E : {Named, KnownRange, Bytes, Interior, Collision, Narrow})
+    for (bool Reverse : {false, true}) {
+      SCOPED_TRACE(E);
+      SCOPED_TRACE(Reverse);
+      BinaryImage Image = image(Arch::X64, BinaryFormat::ELF);
+      MedFunc F =
+          runtimeMirrorMerge(Image, MirrorPointerForm::DirectPhi, false, false);
+      if (E == KnownRange)
+        Image.KnownCodeRanges.push_back({Other, Other + 0x10});
+      else if (E != Bytes) {
+        Symbol S = Symbol::makeFunc(Other, 0x10);
+        S.Name = E == Collision ? F.Name : "alternate";
+        Image.Symbols.push_back(std::move(S));
+      }
+      auto &Join = F.Blocks[3];
+      auto &Phi = Join.Phis.front();
+      Phi.Args[0].second =
+          MedVar::makeConst(F.Entry, 8, ConstantAddressProvenance::Address);
+      Phi.Args[1].second = MedVar::makeConst(
+          E == Interior ? Other + 3 : Other, E == Narrow ? 4 : 8,
+          ConstantAddressProvenance::Address);
+      if (Reverse)
+        std::reverse(Phi.Args.begin(), Phi.Args.end());
+      MedOp Return;
+      Return.Opcode = NdOp::RETURN;
+      Return.Addr = Join.StartAddr;
+      Return.addInput(Phi.Output);
+      Join.Ops.clear();
+      Join.Ops.push_back(Return);
+      llvm::LLVMContext Context;
+      MedLLVMEmitter Emitter;
+      Emitter.setPreserveUnknownSourceValues(true);
+      auto Module = Emitter.emit({F}, Context, "callback", Image.Arch, {},
+                                 &Image, Image.Format);
+      if (E != Named && E != KnownRange) {
+        EXPECT_FALSE(Module);
+        continue;
+      }
+      ASSERT_TRUE(Module);
+      ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+      auto *Selected = Module->getFunction(F.Name);
+      ASSERT_NE(Selected, nullptr);
+      // The actual predecessor stores must name both functions. Seeing
+      // a declaration alone would miss a raw VA stored on either edge.
+      unsigned Here = 0, Away = 0;
+      for (const auto &B : *Selected)
+        for (const auto &I : B) {
+          const auto *Store = llvm::dyn_cast<llvm::StoreInst>(&I);
+          if (!Store)
+            continue;
+          const auto *Ptr =
+              llvm::dyn_cast<llvm::ConstantExpr>(Store->getValueOperand());
+          if (!Ptr || Ptr->getOpcode() != llvm::Instruction::PtrToInt)
+            continue;
+          const auto *Fn = llvm::dyn_cast<llvm::Function>(Ptr->getOperand(0));
+          if (!Fn)
+            continue;
+          Here += Fn == Selected;
+          Away += Fn->isDeclaration() &&
+                  (E == KnownRange || Fn->getName() == "alternate");
+        }
+      EXPECT_EQ(Here, 1u);
+      EXPECT_EQ(Away, 1u);
+    }
+}
+
 TEST(MedLLVMDirectData, RuntimeMirrorMergePreservesOnlyCompletePointers) {
   for (Arch A : {Arch::AArch64, Arch::X64})
     for (BinaryFormat Format :
@@ -729,6 +991,534 @@ TEST(MedLLVMDirectData, DeferredMirrorAddressNeedsCompleteMutableStorage) {
           finish(Target, Image);
           llvm::LLVMContext Context;
           EXPECT_EQ(emit(Image, {F, Target}, Context), nullptr);
+        }
+}
+
+/// Inspect the value that reaches a return through the register allocas.
+void promoteRegisters(llvm::Function &Function) {
+  llvm::SmallVector<llvm::AllocaInst *> Allocas;
+  for (auto &I : Function.getEntryBlock())
+    if (auto *Alloca = llvm::dyn_cast<llvm::AllocaInst>(&I);
+        Alloca && llvm::isAllocaPromotable(Alloca))
+      Allocas.push_back(Alloca);
+  llvm::DominatorTree Dominators(Function);
+  llvm::PromoteMemToReg(Allocas, Dominators);
+}
+
+/// The same read-only run holds two arrays and function pointers.
+/// A direct or conditional return must carry the array into the new image.
+/// Neither the segment nor the bits make a numeric choice an address.
+TEST(MedLLVMDirectData, AReturnedChoiceKeepsEachAddressInItsImage) {
+  enum class Choice {
+    Select,
+    Copies,
+    Phi,
+    PhiIncoming,
+    CallResult,
+    CallLow,
+    PhiCall,
+    PhiResultCopy,
+    PhiLowResult,
+    PhiLoaded,
+    PhiNarrowLoad,
+    PhiSaved,
+    PhiNonzero,
+    PhiRelocated,
+    Saved,
+    PhiForwarded,
+    PhiTruncated,
+    PhiCopiedAddress,
+    PhiUnbound,
+    PhiMasked,
+    Direct,
+    CopiedAddress,
+    Optional,
+    Incoming,
+    ResultCopy,
+    LowResult,
+    Loaded,
+    Forwarded,
+    Identity,
+    Unbound,
+    Masked,
+    Predecessor,
+    Indexed,
+    Scaled,
+    Backwards,
+    RowAndColumn,
+    ReverseColumn,
+    SelectedRow,
+    PhiIndex,
+    Distance
+  };
+  for (Arch A : {Arch::X64, Arch::AArch64})
+    for (BinaryFormat Format :
+         {BinaryFormat::COFF, BinaryFormat::ELF, BinaryFormat::MachO})
+      for (bool Numeric : {false, true})
+        for (Choice Form : {Choice::Select,        Choice::Copies,
+                            Choice::Phi,           Choice::PhiIncoming,
+                            Choice::CallResult,    Choice::CallLow,
+                            Choice::PhiCall,       Choice::PhiResultCopy,
+                            Choice::PhiLowResult,  Choice::PhiLoaded,
+                            Choice::PhiNarrowLoad, Choice::PhiSaved,
+                            Choice::PhiNonzero,    Choice::PhiRelocated,
+                            Choice::Saved,         Choice::PhiForwarded,
+                            Choice::PhiTruncated,  Choice::PhiCopiedAddress,
+                            Choice::PhiUnbound,    Choice::PhiMasked,
+                            Choice::Direct,        Choice::CopiedAddress,
+                            Choice::Optional,      Choice::Incoming,
+                            Choice::ResultCopy,    Choice::LowResult,
+                            Choice::Loaded,        Choice::Forwarded,
+                            Choice::Identity,      Choice::Unbound,
+                            Choice::Masked,        Choice::Predecessor,
+                            Choice::Indexed,       Choice::Scaled,
+                            Choice::Backwards,     Choice::RowAndColumn,
+                            Choice::ReverseColumn, Choice::SelectedRow,
+                            Choice::PhiIndex,      Choice::Distance}) {
+          SCOPED_TRACE(static_cast<int>(A));
+          SCOPED_TRACE(static_cast<int>(Format));
+          SCOPED_TRACE(Numeric);
+          SCOPED_TRACE(static_cast<int>(Form));
+          const bool Copies = Form == Choice::Copies ||
+                              Form == Choice::Scaled ||
+                              Form == Choice::PhiCopiedAddress;
+          const bool Indexed =
+              Form == Choice::Indexed || Form == Choice::Scaled ||
+              Form == Choice::Backwards || Form == Choice::RowAndColumn ||
+              Form == Choice::ReverseColumn || Form == Choice::SelectedRow;
+          BinaryImage Image = image(A, Format, /*Writable=*/false, CodeVA);
+          const bool SavedPhi = Form == Choice::PhiSaved ||
+                                Form == Choice::PhiNonzero ||
+                                Form == Choice::PhiRelocated;
+          const bool Saved = SavedPhi || Form == Choice::Saved;
+          constexpr va_t MutableVA = 0x5000, SlotVA = MutableVA + 0x20;
+          if (Saved) {
+            // A separate mutable mirror, with a relocated pointer elsewhere
+            // in the segment and a slot the program may replace.
+            Segment Mirror = Image.Segments.back();
+            Mirror.VA = MutableVA;
+            Mirror.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+            Image.CodePtrRelocSlots.insert(MutableVA + 8);
+            if (Form != Choice::PhiNonzero)
+              std::fill_n(Mirror.Data.begin() + (SlotVA - MutableVA),
+                          Image.getPointerSize(), 0);
+            if (Form == Choice::PhiRelocated) {
+              BaseRelocation Overlap;
+              Overlap.Address = SlotVA - 1;
+              Image.BaseRelocations.push_back(Overlap);
+            }
+            Image.Segments.push_back(std::move(Mirror));
+          }
+          MedFunc F = function(Image);
+          if (A == Arch::AArch64)
+            F.CC = CallingConv::ARM_AAPCS;
+          else if (Format != BinaryFormat::COFF)
+            F.CC = CallingConv::SysV_AMD64;
+          const auto &TRI = getTargetRegInfo(A);
+          const auto Size = Image.getPointerSize();
+          auto Value = [&](int Id) {
+            MedVar V;
+            V.Kind = MedVar::Temp;
+            V.TheArch = A;
+            V.Id = Id;
+            V.SSAVer = 1;
+            V.Size = Size;
+            return V;
+          };
+          auto Add = [&](NdOp Opcode, MedVar Output,
+                         std::initializer_list<MedVar> Inputs,
+                         unsigned Block = 0) {
+            MedOp Op;
+            Op.Opcode = Opcode;
+            Op.Output = Output;
+            Op.Addr = F.Blocks[Block].StartAddr + F.Blocks[Block].Ops.size();
+            for (const auto &Input : Inputs)
+              Op.addInput(Input);
+            F.Blocks[Block].Ops.push_back(Op);
+            return Output;
+          };
+          auto Arm = [&](int Id, va_t VA) {
+            const auto Role = Numeric ? ConstantAddressProvenance::Scalar
+                                      : ConstantAddressProvenance::Address;
+            const MedVar Constant = MedVar::makeConst(VA, Size, Role);
+            return Copies ? Add(NdOp::COPY, Value(Id), {Constant}) : Constant;
+          };
+          MedVar Arg = Value(0);
+          Arg.Kind = MedVar::Param;
+          Arg.RegOff = TRI.integerParamRegs(Format)[0];
+          F.Params.push_back(Arg);
+          const bool Incoming =
+              Form == Choice::Incoming || Form == Choice::ResultCopy ||
+              Form == Choice::LowResult || Form == Choice::Forwarded ||
+              Form == Choice::Identity;
+          const auto Left = Arm(1, DataVA + 0x20);
+          auto Right = Form == Choice::Optional
+                           ? MedVar::makeConst(
+                                 0, Size, ConstantAddressProvenance::Scalar)
+                           : Arm(2, DataVA + 0x50);
+          const bool ForwardedPhi =
+              Form == Choice::PhiForwarded || Form == Choice::PhiTruncated;
+          const bool PhiArgument =
+              ForwardedPhi || Form == Choice::PhiIncoming ||
+              Form == Choice::PhiResultCopy || Form == Choice::PhiLowResult ||
+              Form == Choice::PhiCopiedAddress;
+          const bool PhiLoad = SavedPhi || Form == Choice::PhiLoaded ||
+                               Form == Choice::PhiNarrowLoad;
+          const bool Loaded = PhiLoad || Form == Choice::Loaded || Saved;
+          const bool CallWord = Form == Choice::CallResult ||
+                                Form == Choice::CallLow ||
+                                Form == Choice::PhiCall;
+          const bool MixedPhi =
+              PhiArgument || PhiLoad || Form == Choice::PhiCall ||
+              Form == Choice::PhiMasked || Form == Choice::PhiUnbound;
+          if (CallWord) {
+            auto Word = Value(9);
+            Word.Kind = MedVar::Reg;
+            Word.RegOff = TRI.IntReturnReg;
+            auto &Site = F.CallInfos.emplace_back();
+            Site.BlockId = 0;
+            Site.OpIdx = F.Blocks[0].Ops.size();
+            Site.TargetAddr = CodeVA + 0x100;
+            Site.Args = {Arg};
+            Right = Add(NdOp::CALL, Word,
+                        {MedVar::makeConst(Site.TargetAddr, Size)});
+            if (Form == Choice::CallLow) {
+              auto Low = Value(10);
+              Low.Size /= 2;
+              Add(NdOp::SUBBYTES, Low, {Right, MedVar::makeConst(0, 1)});
+              Right = Add(NdOp::INT_ZEXT, Value(12), {Low});
+            }
+          } else if (Loaded) {
+            auto Word = Value(7);
+            if (Form == Choice::PhiNarrowLoad)
+              Word.Size = Size / 2;
+            const auto Slot =
+                Saved ? MedVar::makeConst(SlotVA, Size,
+                                          ConstantAddressProvenance::Address)
+                      : Arg;
+            Right = Add(NdOp::LOAD, Word, {Slot});
+            if (Word.Size < Size)
+              Right = Add(NdOp::INT_ZEXT, Value(8), {Right});
+            // The alternative is the word from before the store.
+            Add(NdOp::STORE, {},
+                {Slot, MedVar::makeConst(0, Size,
+                                         ConstantAddressProvenance::Scalar)});
+          } else if (Incoming || PhiArgument) {
+            Right = Arg;
+            if (ForwardedPhi || Form == Choice::Forwarded) {
+              if (Form == Choice::PhiTruncated) {
+                auto Low = Value(6);
+                Low.Size = Size / 2;
+                Add(NdOp::SUBBYTES, Low, {Arg, MedVar::makeConst(0, 1)});
+                Right = Add(NdOp::INT_ZEXT, Value(7), {Low});
+              }
+              Right = Add(NdOp::COPY, Value(8), {Right});
+              Right = Add(NdOp::COPY, Value(9), {Right});
+            } else if (Form == Choice::Identity) {
+              Right.Kind = MedVar::Reg;
+              Right.SSAVer = 0;
+              Add(NdOp::COPY, Right, {Right});
+            }
+          } else if (Form == Choice::Unbound || Form == Choice::PhiUnbound) {
+            Right = Value(7);
+            Right.Kind = MedVar::Reg;
+            Right.SSAVer = 0;
+            Right.RegOff = TRI.integerParamRegs(Format)[1];
+          } else if (Form == Choice::Masked || Form == Choice::PhiMasked) {
+            // Reusing the parameter register does not preserve its value.
+            MedVar Changed = Value(7);
+            Changed.Kind = MedVar::Reg;
+            Changed.RegOff = Arg.RegOff;
+            Right = Add(NdOp::INT_AND, Changed,
+                        {Arg, MedVar::makeConst(
+                                  3, Size, ConstantAddressProvenance::Scalar)});
+          }
+          MedVar Result = Value(4);
+          Result.Kind = MedVar::Reg;
+          Result.RegOff = TRI.IntReturnReg;
+          const bool LowResult =
+              Form == Choice::PhiLowResult || Form == Choice::LowResult;
+          const bool MoveResult = Form == Choice::CallResult ||
+                                  Form == Choice::PhiResultCopy ||
+                                  Form == Choice::ResultCopy || LowResult;
+          const auto ReturnChoice = [&](MedVar Word, unsigned Block) {
+            if (LowResult) {
+              auto Low = Value(11);
+              Low.Size = Size / 2;
+              Add(NdOp::SUBBYTES, Low, {Word, MedVar::makeConst(0, 1)}, Block);
+              Add(NdOp::INT_ZEXT, Result, {Low}, Block);
+            } else if (MoveResult) {
+              auto First = Add(NdOp::COPY, Value(11), {Word}, Block);
+              Add(NdOp::COPY, Result, {First}, Block);
+            }
+            Add(NdOp::RETURN, {}, {Result}, Block);
+          };
+          if (Form == Choice::Direct)
+            Add(NdOp::RETURN, {}, {Left});
+          else if (Form == Choice::CopiedAddress) {
+            Add(NdOp::COPY, Result, {Left});
+            Add(NdOp::RETURN, {}, {Result});
+          } else if (Indexed) {
+            const auto Number = [&](uint64_t N) {
+              return MedVar::makeConst(N, Size,
+                                       ConstantAddressProvenance::Scalar);
+            };
+            const auto Index = Add(NdOp::INT_AND, Value(5), {Arg, Number(3)});
+            if (Form == Choice::Scaled) {
+              const auto Offset =
+                  Add(NdOp::INT_LEFT, Value(6), {Index, Number(2)});
+              const auto Address = Add(NdOp::INT_ADD, Value(7), {Offset, Left});
+              Add(NdOp::COPY, Result, {Address});
+            } else if (Form == Choice::RowAndColumn ||
+                       Form == Choice::ReverseColumn) {
+              const auto Offset =
+                  Add(NdOp::INT_LEFT, Value(6), {Index, Number(2)});
+              const auto Row = Add(NdOp::INT_ADD, Value(7), {Left, Offset});
+              if (Form == Choice::RowAndColumn)
+                Add(NdOp::INT_ADD, Result, {Index, Row});
+              else {
+                const auto Back = Add(NdOp::INT_SUB, Value(8), {Row, Index});
+                Add(NdOp::INT_ADD, Result, {Back, Number(3)});
+              }
+            } else if (Form == Choice::SelectedRow) {
+              const auto Row = Add(NdOp::SELECT, Value(7), {Arg, Left, Right});
+              Add(NdOp::INT_ADD, Result, {Row, Index});
+            } else if (Form == Choice::Backwards)
+              Add(NdOp::INT_SUB, Result, {Right, Index});
+            else
+              Add(NdOp::INT_ADD, Result, {Left, Index});
+            Add(NdOp::RETURN, {}, {Result});
+          } else if (Form == Choice::Distance) {
+            Add(NdOp::INT_SUB, Result, {Right, Left});
+            Add(NdOp::RETURN, {}, {Result});
+          } else if (MixedPhi || Form == Choice::Predecessor ||
+                     Form == Choice::Phi || Form == Choice::PhiIndex) {
+            F.Blocks.resize(Form == Choice::Predecessor ? 2 : 4);
+            for (unsigned I = 1; I != F.Blocks.size(); ++I) {
+              F.Blocks[I].Id = I;
+              F.Blocks[I].StartAddr = F.Blocks[I - 1].EndAddr;
+              F.Blocks[I].EndAddr = F.Blocks[I].StartAddr + 0x20;
+            }
+            const auto Label = [&](unsigned Id) {
+              return MedVar::makeConst(F.Blocks[Id].StartAddr, Size,
+                                       ConstantAddressProvenance::Scalar);
+            };
+            if (Form == Choice::Predecessor) {
+              F.Blocks[0].Succs = {1};
+              F.Blocks[1].Preds = {0};
+              Add(NdOp::COPY, Result, {Left});
+              Add(NdOp::BRANCH, {}, {Label(1)});
+              Add(NdOp::RETURN, {}, {}, 1);
+            } else {
+              F.Blocks[0].Succs = {1, 2};
+              Add(NdOp::COND_BR, {}, {Label(2), Arg});
+              for (unsigned I : {1u, 2u}) {
+                F.Blocks[I].Preds = {0};
+                F.Blocks[I].Succs = {3};
+                Add(NdOp::BRANCH, {}, {Label(3)}, I);
+              }
+              F.Blocks[3].Preds = {1, 2};
+              const auto Merged = MixedPhi && !MoveResult ? Result : Value(3);
+              F.Blocks[3].Phis.push_back({Merged, {{1, Left}, {2, Right}}});
+              if (PhiArgument || PhiLoad)
+                Add(NdOp::INT_AND, Value(15),
+                    {Merged, MedVar::makeConst(
+                                 255, Size, ConstantAddressProvenance::Scalar)},
+                    3);
+              if (Form == Choice::PhiIndex) {
+                const auto Index =
+                    Add(NdOp::INT_AND, Value(5),
+                        {Arg, MedVar::makeConst(
+                                  3, Size, ConstantAddressProvenance::Scalar)},
+                        3);
+                Add(NdOp::INT_ADD, Result, {Value(3), Index}, 3);
+              } else if (!MixedPhi)
+                Add(NdOp::COPY, Result, {Value(3)}, 3);
+              ReturnChoice(Merged, 3);
+            }
+          } else {
+            const auto Selected = Add(
+                NdOp::SELECT, Copies || MoveResult ? Value(3) : Result,
+                {Arg, MoveResult ? Right : Left, MoveResult ? Left : Right});
+            if (Copies)
+              Add(NdOp::COPY, Result, {Selected});
+            ReturnChoice(Selected, 0);
+          }
+          F.ReturnType = NdType::makeInt(Size, false);
+          llvm::LLVMContext Context;
+          // The callee returns its argument. A call result may contain exactly
+          // the old image address, which is still just the supplied value.
+          std::vector<MedFunc> Functions{F};
+          if (CallWord) {
+            auto &Target = Functions.emplace_back(
+                function(Image, F.CallInfos.front().TargetAddr));
+            Target.CC = F.CC;
+            Target.Params = F.Params;
+            Target.ReturnType = F.ReturnType;
+            auto &Copy = Target.Blocks.front().Ops.emplace_back();
+            Copy.Addr = Target.Entry;
+            Copy.Opcode = NdOp::COPY;
+            Copy.Output = Result;
+            Copy.addInput(Arg);
+            finish(Target, Image);
+            Target.Blocks.front().Ops.back().addInput(Result);
+          }
+          auto Module = emit(Image, Functions, Context);
+          ASSERT_TRUE(Module);
+          auto *Probe = Module->getFunction("probe");
+          ASSERT_NE(Probe, nullptr);
+          promoteRegisters(*Probe);
+          const llvm::CallInst *Once = nullptr;
+          if (CallWord) {
+            const auto *Target = Module->getFunction("target");
+            ASSERT_NE(Target, nullptr);
+            for (const auto &BB : *Probe)
+              for (const auto &I : BB)
+                if (auto *Call = llvm::dyn_cast<llvm::CallInst>(&I))
+                  if (Call->getCalledFunction() == Target) {
+                    EXPECT_EQ(Once, nullptr);
+                    Once = Call;
+                  }
+            ASSERT_NE(Once, nullptr);
+          }
+          // One incoming value can already have the same bits as an
+          // image address. The numeric use still sees the original PHI.
+          if (PhiArgument || PhiLoad) {
+            bool SawRaw = false;
+            for (const auto &BB : *Probe)
+              for (const auto &I : BB)
+                if (I.getOpcode() == llvm::Instruction::And)
+                  if (auto *Phi =
+                          llvm::dyn_cast<llvm::PHINode>(I.getOperand(0)))
+                    for (const auto &Input : Phi->incoming_values())
+                      if (auto *C =
+                              llvm::dyn_cast<llvm::ConstantInt>(Input.get()))
+                        SawRaw |= C->getZExtValue() == DataVA + 0x20;
+            EXPECT_TRUE(SawRaw);
+          }
+          bool SawReturn = false;
+          for (const auto &BB : *Probe) {
+            const auto *Return =
+                llvm::dyn_cast<llvm::ReturnInst>(BB.getTerminator());
+            if (!Return)
+              continue;
+            SawReturn = true;
+            ASSERT_NE(Return->getReturnValue(), nullptr);
+            llvm::SmallVector<const llvm::Value *, 8> Work{
+                Return->getReturnValue()};
+            llvm::SmallPtrSet<const llvm::Value *, 16> Seen;
+            bool FoundStorage = false;
+            bool FoundIndex = false;
+            bool FoundNull = false;
+            bool FoundIncoming = false;
+            const llvm::LoadInst *Read = nullptr;
+            while (!Work.empty()) {
+              const auto *V = Work.pop_back_val();
+              if (!Seen.insert(V).second)
+                continue;
+              FoundIndex |= llvm::isa<llvm::Argument>(V);
+              if (const auto *Load = llvm::dyn_cast<llvm::LoadInst>(V)) {
+                Read = Load;
+                // The slot's own storage cannot prove the static arm.
+                if (Saved)
+                  continue;
+              }
+              if (auto *Phi = llvm::dyn_cast<llvm::PHINode>(V))
+                for (const auto &In : Phi->incoming_values())
+                  FoundIncoming |= In.get() == Probe->getArg(0);
+              if (auto *Sel = llvm::dyn_cast<llvm::SelectInst>(V)) {
+                const llvm::Value *Other =
+                    MoveResult ? Sel->getTrueValue() : Sel->getFalseValue();
+                if (auto *Cast = llvm::dyn_cast<llvm::IntToPtrInst>(Other))
+                  Other = Cast->getOperand(0);
+                FoundIncoming |= Other == Probe->getArg(0);
+                if (auto *C =
+                        llvm::dyn_cast<llvm::Constant>(Sel->getFalseValue()))
+                  FoundNull |= C->isNullValue();
+              }
+              if (const auto *GV = llvm::dyn_cast<llvm::GlobalVariable>(V)) {
+                FoundStorage |= GV->getName().starts_with("__nd_codeptr_");
+                continue;
+              }
+              if (const auto *U = llvm::dyn_cast<llvm::User>(V))
+                for (const auto &Operand : U->operands())
+                  Work.push_back(Operand.get());
+            }
+            // A link-register RETURN names its destination. Only a physical
+            // result register can supply the data address in that case.
+            const bool HasValue =
+                Form != Choice::Direct || TRI.ReturnOperandIsValue;
+            EXPECT_EQ(FoundStorage,
+                      !Numeric && HasValue && !LowResult &&
+                          Form != Choice::Distance && Form != Choice::CallLow &&
+                          Form != Choice::Masked && Form != Choice::Unbound &&
+                          Form != Choice::PhiTruncated &&
+                          Form != Choice::PhiNarrowLoad &&
+                          Form != Choice::PhiNonzero &&
+                          Form != Choice::PhiRelocated &&
+                          Form != Choice::PhiMasked &&
+                          Form != Choice::PhiUnbound);
+            if (CallWord)
+              EXPECT_TRUE(Seen.count(Once));
+            if (Incoming || PhiArgument)
+              EXPECT_EQ(FoundIncoming, Form != Choice::PhiTruncated);
+            if (Loaded) {
+              ASSERT_NE(Read, nullptr);
+              if (!Saved)
+                EXPECT_TRUE(FoundIndex);
+              for (const auto &BB : *Probe)
+                for (const auto &I : BB)
+                  if (llvm::isa<llvm::LoadInst>(I))
+                    EXPECT_EQ(&I, Read);
+            }
+            if (Indexed || Form == Choice::PhiIndex ||
+                Form == Choice::Optional || PhiArgument)
+              EXPECT_TRUE(FoundIndex);
+            if (Form == Choice::Optional)
+              EXPECT_TRUE(FoundNull);
+            if (Form == Choice::Distance) {
+              const auto *Number =
+                  llvm::dyn_cast<llvm::ConstantInt>(Return->getReturnValue());
+              ASSERT_NE(Number, nullptr);
+              EXPECT_EQ(Number->getZExtValue(), Right.ConstVal - Left.ConstVal);
+            }
+            if (Numeric && HasValue &&
+                (Form == Choice::Direct || Form == Choice::CopiedAddress ||
+                 Form == Choice::Predecessor)) {
+              const auto *Number =
+                  llvm::dyn_cast<llvm::ConstantInt>(Return->getReturnValue());
+              ASSERT_NE(Number, nullptr);
+              EXPECT_EQ(Number->getZExtValue(), Left.ConstVal);
+            }
+          }
+          EXPECT_TRUE(SawReturn);
+          if (Format != BinaryFormat::ELF || Numeric || !MoveResult ||
+              LowResult)
+            continue;
+          // Both branches can have the same bits in the input image.
+          // Only the one selected by a zero argument names its data.
+          CEmitterOptions Options;
+          Options.TheArch = A;
+          Options.Format = Format;
+          std::string Source;
+          llvm::raw_string_ostream Out(Source);
+          ASSERT_TRUE(
+              LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image));
+          Out.flush();
+          Source +=
+              "\n#define old_address " + std::to_string(Left.ConstVal) + "\n";
+          Source += R"c(
+int main(void) {
+  uintptr_t p = probe(0);
+  if (!p || p == old_address || p != probe(0)) return 1;
+  if (probe(old_address) != old_address || probe(53) != 53) return 2;
+  return *(const unsigned char *)p != 0x20;
+}
+)c";
+          for (llvm::StringRef Level : {"-O0", "-O2"})
+            source_call_execution_test::compileAndRun(
+                Source, {Level, "-fsanitize=address,undefined",
+                         "-fno-sanitize-recover=all"});
         }
 }
 
@@ -1099,6 +1889,62 @@ TEST(MedLLVMDirectData, AWalkFromANumberIsNoWalkOverTheHeaders) {
     }
 }
 
+TEST(MedLLVMDirectData, AStoredNumberAmongRelocatedPointersStaysANumber) {
+  // `take(a, 2, 3, 4, 5, 6, 0x3fff)` pushes its last argument, and a small
+  // library's relocated pointers lie around 0x3fff. No relocation moves the
+  // number with the image. Where the image runs at its link address, the word
+  // may be the address of what lies there.
+  for (Arch A : {Arch::AArch64, Arch::X64})
+    for (BinaryFormat Format :
+         {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO})
+      for (bool Fixed : {false, true}) {
+        SCOPED_TRACE(static_cast<int>(A));
+        SCOPED_TRACE(static_cast<int>(Format));
+        SCOPED_TRACE(Fixed ? "runs where linked" : "relocated");
+        BinaryImage Image = image(A, Format);
+        Image.LoadsAtLinkAddress = Fixed;
+        MedFunc F = function(Image);
+        F.CC = A == Arch::AArch64 ? CallingConv::ARM_AAPCS
+                                  : CallingConv::SysV_AMD64;
+        MedVar Out;
+        Out.Kind = MedVar::Param;
+        Out.TheArch = A;
+        Out.Size = 8;
+        Out.RegOff = getTargetRegInfo(A).integerParamRegs(Format)[0];
+        F.Params.push_back(Out);
+        MedOp Store;
+        Store.Opcode = NdOp::STORE;
+        Store.Addr = CodeVA;
+        Store.addInput(Out);
+        Store.addInput(
+            MedVar::makeConst(FlagVA, 8, ConstantAddressProvenance::Unknown));
+        F.Blocks.front().Ops.push_back(Store);
+        MedOp Return;
+        Return.Opcode = NdOp::RETURN;
+        Return.Addr = CodeVA + 4;
+        F.Blocks.front().Ops.push_back(Return);
+
+        llvm::LLVMContext Context;
+        // The code the image's relocated pointers name.
+        const MedFunc Target = function(Image, 0x1888);
+        auto Module = emit(Image, {F, Target}, Context);
+        ASSERT_NE(Module, nullptr);
+        const llvm::StoreInst *Written = nullptr;
+        for (const auto &BB : *Module->getFunction("probe"))
+          for (const auto &I : BB)
+            if (const auto *Found = llvm::dyn_cast<llvm::StoreInst>(&I);
+                Found && !llvm::isa<llvm::AllocaInst>(llvm::getUnderlyingObject(
+                             Found->getPointerOperand())))
+              Written = Found;
+        ASSERT_NE(Written, nullptr);
+        const auto *Number =
+            llvm::dyn_cast<llvm::ConstantInt>(Written->getValueOperand());
+        EXPECT_EQ(Number != nullptr, !Fixed);
+        if (Number)
+          EXPECT_EQ(Number->getZExtValue(), FlagVA);
+      }
+}
+
 TEST(MedLLVMDirectData, ARuntimeOffsetMovesWithinTheObjectAnAddressNames) {
   // bash's zreadc reads `lbuf[lind]`: a PC-relative form gives the buffer's
   // address and a variable the program writes gives the index. Where only
@@ -1277,6 +2123,111 @@ TEST(MedLLVMDirectData, ANodeDisplacementMayShareAMergeWithAStaticSentinel) {
   }
 }
 
+// A nonvolatile register carries one address around a loop. At each
+// guarded call the normal edge supplies the register itself and the
+// handler supplies a copy. The number of paths doubles at every join.
+TEST(MedLLVMDirectData, AHandlerCopyKeepsTheSameLoopAddress) {
+  enum class Shape { NormalFirst, HandlerFirst, Changed, Exhausted };
+  for (Shape S : {Shape::NormalFirst, Shape::HandlerFirst, Shape::Changed,
+                  Shape::Exhausted}) {
+    SCOPED_TRACE(static_cast<int>(S));
+    BinaryImage Image = image(Arch::X64, BinaryFormat::COFF, false);
+    Image.CodePtrRelocSlots.clear();
+    Image.LoadsAtLinkAddress = false;
+    Image.addSection(".rdata", DataVA, 0x80, SegmentFlags::Readable).FileSz =
+        0x80;
+    MedFunc F = function(Image);
+    F.ReturnType = NdType::makeInt(1, false);
+    constexpr int Joins = 8;
+    constexpr int Latch = 2 * Joins + 1;
+    F.Blocks.resize(Latch + 2);
+    for (int I = 0; I <= Latch + 1; ++I) {
+      F.Blocks[I].Id = I;
+      F.Blocks[I].StartAddr = CodeVA + I * 0x20;
+      F.Blocks[I].EndAddr = F.Blocks[I].StartAddr + 0x20;
+    }
+    int Id = 0;
+    const auto Value = [&](unsigned Size = 8) {
+      MedVar V;
+      V.Kind = MedVar::Temp;
+      V.TheArch = Image.Arch;
+      V.Id = Id++;
+      V.SSAVer = 1;
+      V.Size = Size;
+      return V;
+    };
+    const auto Add = [&](int I, NdOp Opcode, MedVar Output,
+                         std::initializer_list<MedVar> Inputs) {
+      MedOp Op;
+      Op.Opcode = Opcode;
+      Op.Output = Output;
+      Op.Addr = F.Blocks[I].StartAddr + F.Blocks[I].Ops.size();
+      for (const MedVar &Input : Inputs)
+        Op.addInput(Input);
+      F.Blocks[I].Ops.push_back(Op);
+    };
+    const auto Edge = [&](int From, int To) {
+      F.Blocks[From].Succs.push_back(To);
+      F.Blocks[To].Preds.push_back(From);
+      return MedVar::makeConst(F.Blocks[To].StartAddr, 8);
+    };
+    MedVar Flag = Value();
+    Flag.Kind = MedVar::Param;
+    Flag.RegOff =
+        getTargetRegInfo(Image.Arch).integerParamRegs(Image.Format)[0];
+    F.Params = {Flag};
+    Add(0, NdOp::BRANCH, {}, {Edge(0, 1)});
+    const MedVar First = Value();
+    MedVar Current = First;
+    for (int I = 1; I < Latch; I += 2) {
+      const MedVar Condition = Value(1);
+      Add(I, NdOp::INT_NOTEQUAL, Condition, {Flag, MedVar::makeConst(I, 8)});
+      Add(I, NdOp::COND_BR, {}, {Edge(I, I + 2), Condition});
+      Edge(I, I + 1);
+      const MedVar Copy = Value();
+      if (S == Shape::Changed && I == 1)
+        Add(I + 1, NdOp::INT_AND, Copy, {Current, MedVar::makeConst(0xff, 8)});
+      else
+        Add(I + 1, NdOp::COPY, Copy, {Current});
+      Add(I + 1, NdOp::BRANCH, {}, {Edge(I + 1, I + 2)});
+      const MedVar Next = Value();
+      F.Blocks[I + 2].Phis.push_back({Next, {{I, Current}, {I + 1, Copy}}});
+      if (S == Shape::HandlerFirst) {
+        auto &Args = F.Blocks[I + 2].Phis.back().Args;
+        std::reverse(Args.begin(), Args.end());
+      }
+      Current = Next;
+    }
+    F.Blocks[1].Phis.push_back(
+        {First, {{0, address(Image, DataVA)}, {Latch, Current}}});
+    const MedVar Byte = Value(1);
+    Add(Latch, NdOp::LOAD, Byte, {Current});
+    const MedVar More = Value(1);
+    Add(Latch, NdOp::INT_NOTEQUAL, More, {Byte, MedVar::makeConst(0, 1)});
+    Add(Latch, NdOp::COND_BR, {}, {Edge(Latch, 1), More});
+    Edge(Latch, Latch + 1);
+    Add(Latch + 1, NdOp::RETURN, {}, {Byte});
+
+    llvm::LLVMContext Context;
+    MedLLVMEmitter Emitter;
+    MedLLVMEmitterTestPeer::limitLiteralAudit(
+        Emitter, S == Shape::Exhausted ? 1 : 4 * Joins);
+    testing::internal::CaptureStderr();
+    auto Module = Emitter.emit({F}, Context, "direct-data", Image.Arch, {},
+                               &Image, Image.Format);
+    const std::string Diagnostic = testing::internal::GetCapturedStderr();
+    if (S == Shape::Changed || S == Shape::Exhausted) {
+      EXPECT_EQ(Module, nullptr);
+      EXPECT_NE(Diagnostic.find("ambiguous reachable read-only table-base"),
+                std::string::npos)
+          << Diagnostic;
+    } else {
+      ASSERT_NE(Module, nullptr) << Diagnostic;
+      EXPECT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+    }
+  }
+}
+
 TEST(MedLLVMDirectData, AMergeWebOfRuntimeValuesNamesNoLiteralTable) {
   // libzstd's match finders read through a cursor, loaded from the caller's
   // record, that loop phis and selections merge many times over. Where only
@@ -1427,6 +2378,135 @@ TEST(MedLLVMDirectData, AMergeWebOfRuntimeValuesNamesNoLiteralTable) {
       }
 }
 
+TEST(MedLLVMDirectData, SourceIndexesOnlyTheDeclaredCallableArray) {
+  // A data pointer outside a mutable callback array says nothing about its
+  // elements. The declaration supplies the extent, never a static target.
+  constexpr va_t Target = 0x1888;
+  struct TableDebug : NullDebugContext {
+    DataObjectSym Table;
+    std::optional<DataObjectSym> resolveDataObject(va_t VA) const override {
+      return Table.Addr == VA ? std::optional(Table) : std::nullopt;
+    }
+  } Debug;
+  enum Case {
+    Declared,
+    ShiftScale,
+    Native,
+    Missing,
+    DataArray,
+    WrongSize,
+    Interior,
+    Conflicting,
+    MissingSlot,
+    Strided,
+    Shifted
+  };
+  for (Case C : {Declared, ShiftScale, Native, Missing, DataArray, WrongSize,
+                 Interior, Conflicting, MissingSlot, Strided, Shifted}) {
+    SCOPED_TRACE(C);
+    BinaryImage Image = image();
+    Image.LoadsAtLinkAddress = false;
+    Segment &Data = Image.Segments.back();
+    Section Records;
+    Records.Name = ".data";
+    Records.VA = Data.VA;
+    Records.Size = Records.FileSz = Data.Size;
+    Records.Flags = Data.Flags;
+    Image.Sections.push_back(Records);
+    auto Put = [&](va_t Slot, va_t Value) {
+      for (unsigned I = 0; I != 8; ++I)
+        Data.Data[Slot - DataVA + I] = static_cast<uint8_t>(Value >> (8 * I));
+    };
+    for (va_t Slot : {FlagVA, FlagVA + 8}) {
+      Put(Slot, Target);
+      Image.CodePtrRelocSlots.insert(Slot);
+    }
+    Put(FlagVA + 16, DataVA);
+    Image.DataPtrRelocSlots.insert(FlagVA + 16);
+    if (C == Conflicting)
+      Image.DataPtrRelocSlots.insert(FlagVA + 8);
+    if (C == MissingSlot)
+      Image.CodePtrRelocSlots.erase(FlagVA + 8);
+    auto Element = C == DataArray ? NdType::makeVoid()
+                                  : NdType::makeFunc(NdType::makeVoid());
+    Debug.Table.Name = "actions";
+    Debug.Table.Addr = FlagVA;
+    Debug.Table.Size = C == WrongSize ? 8 : 16;
+    Debug.Table.Type = NdType::makeArray(NdType::makePtr(Element), 2, 16);
+
+    MedFunc F = function(Image);
+    auto Temp = [](int Id) {
+      MedVar V;
+      V.Kind = MedVar::Temp;
+      V.TheArch = Arch::X64;
+      V.Id = Id;
+      V.SSAVer = 1;
+      V.Size = 8;
+      return V;
+    };
+    auto Add = [&](NdOp Opcode, MedVar Output,
+                   std::initializer_list<MedVar> Inputs) {
+      MedOp Op;
+      Op.Opcode = Opcode;
+      Op.Addr = F.Entry + F.Blocks.front().Ops.size();
+      Op.Output = Output;
+      for (const MedVar &Input : Inputs)
+        Op.addInput(Input);
+      F.Blocks.front().Ops.push_back(Op);
+    };
+    auto Number = [](uint64_t N) {
+      return MedVar::makeConst(N, 8, ConstantAddressProvenance::Scalar);
+    };
+    MedVar Index = Temp(1);
+    Index.Kind = MedVar::Reg;
+    Index.RegOff =
+        getTargetRegInfo(Image.Arch).integerParamRegs(Image.Format)[0];
+    F.Params.push_back(Index);
+    if (C == Shifted) {
+      Add(NdOp::INT_ADD, Temp(2), {Index, Number(1)});
+      Index = Temp(2);
+    }
+    if (C == ShiftScale)
+      Add(NdOp::INT_LEFT, Temp(3), {Index, Number(3)});
+    else
+      Add(NdOp::INT_MULT, Temp(3), {Index, Number(C == Strided ? 24 : 8)});
+    Add(NdOp::INT_ADD, Temp(4),
+        {address(Image, C == Interior ? FlagVA + 8 : FlagVA), Temp(3)});
+    Add(NdOp::LOAD, Temp(5), {Temp(4)});
+    Add(NdOp::INDIR_CALL, {}, {Temp(5)});
+    finish(F, Image);
+    MedFunc Called = function(Image, Target);
+    finish(Called, Image);
+    MedLLVMEmitter Emitter;
+    if (C != Native) {
+      Emitter.setAnalysisRecoveryForSource(true);
+      Emitter.setPreserveUnknownSourceValues(true);
+    }
+    if (C != Missing)
+      Emitter.setDebugContext(&Debug);
+    llvm::LLVMContext Context;
+    testing::internal::CaptureStderr();
+    auto Module = Emitter.emit({F, Called}, Context, "callbacks", Image.Arch,
+                               {}, &Image, Image.Format);
+    const std::string Diagnostic = testing::internal::GetCapturedStderr();
+    if (C != Declared && C != ShiftScale) {
+      EXPECT_EQ(Module, nullptr) << Diagnostic;
+      continue;
+    }
+    EXPECT_NE(Module, nullptr) << Diagnostic;
+    if (!Module)
+      continue;
+    EXPECT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+    ASSERT_TRUE(Module->getFunction("probe"));
+    bool Indirect = false;
+    for (auto &Block : *Module->getFunction("probe"))
+      for (auto &I : Block)
+        if (auto *Call = llvm::dyn_cast<llvm::CallBase>(&I))
+          Indirect |= Call->isIndirectCall();
+    EXPECT_TRUE(Indirect);
+  }
+}
+
 TEST(MedLLVMDirectData, ASentinelWalkCallsOnlyTheRecordsBeforeTheSentinel) {
   // gawk calls each record's hook in a do-while walk, `do (p->hook) ();
   // while ((++p)->name);`, over records relocations fix. The walk reads the
@@ -1544,6 +2624,194 @@ TEST(MedLLVMDirectData, ASentinelWalkCallsOnlyTheRecordsBeforeTheSentinel) {
           continue;
         }
         ASSERT_NE(Module, nullptr) << Diagnostic;
+      }
+}
+
+TEST(MedLLVMDirectData, AnUnboundedIndexCallsThroughATableTheLoaderFixes) {
+  // `return table[index](x);`, where nothing in the function bounds the index
+  // and a data pointer and numbers follow the table.  The loader alone sets
+  // those words and names each object of the image by a relocation, so the
+  // rebuilt word is the original's whichever the index selects.  That fails
+  // where the program can write the table, where a number may be an address,
+  // where a relocated word is none of the known pointers, where the call does
+  // not go to the word itself, and where no word is a function's.
+  // With a bounded index, require a callable role for each selected slot.
+  // Check the same range through a temporary and a register.
+  constexpr va_t TableVA = 0x6000, First = 0x1100, Second = 0x1200;
+  enum Variant {
+    Fixed,
+    Writable,
+    LinkedInPlace,
+    UnknownRelocation,
+    Adjusted,
+    NoFunction,
+    BothFunctions,
+    Mixed,
+    MixedRegister,
+    Missing,
+    Variants
+  };
+  for (Arch A : {Arch::AArch64, Arch::X64})
+    for (BinaryFormat Format :
+         {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO})
+      for (int V = Fixed; V != Variants; ++V) {
+        SCOPED_TRACE(static_cast<int>(A));
+        SCOPED_TRACE(static_cast<int>(Format));
+        SCOPED_TRACE(V);
+        BinaryImage Image = image(A, Format);
+        Image.LoadsAtLinkAddress = V == LinkedInPlace;
+        Segment Table;
+        Table.VA = TableVA;
+        Table.Size = Table.FileSz = 0x40;
+        Table.Data.assign(Table.Size, 0);
+        Table.Flags = SegmentFlags::Readable;
+        if (V == Writable)
+          Table.Flags = Table.Flags | SegmentFlags::Writable;
+        unsigned Words = 0;
+        auto Word = [&](uint64_t Value, std::set<uint64_t> *Slots = nullptr) {
+          for (unsigned I = 0; I != 8; ++I)
+            Table.Data[Words * 8 + I] = static_cast<uint8_t>(Value >> (I * 8));
+          if (Slots)
+            Slots->insert(TableVA + Words * 8);
+          ++Words;
+        };
+        if (V != NoFunction) {
+          Word(First, &Image.CodePtrRelocSlots);
+          Word(Second, V == Missing ? nullptr : &Image.CodePtrRelocSlots);
+        }
+        Word(TableVA + 0x38, &Image.DataPtrRelocSlots);
+        Word(7);
+        if (V == UnknownRelocation) {
+          BaseRelocation Unknown;
+          Unknown.Address = TableVA + Words * 8;
+          Image.BaseRelocations.push_back(Unknown);
+        }
+        Image.Segments.push_back(Table);
+        Section Constants;
+        Constants.Name = ".constants";
+        Constants.VA = Table.VA;
+        Constants.Size = Constants.FileSz = Table.Size;
+        Constants.Flags = Table.Flags;
+        Image.Sections.push_back(Constants);
+
+        const auto Registers = getTargetRegInfo(A).integerParamRegs(Format);
+        const CallingConv CC = A == Arch::AArch64 ? CallingConv::ARM_AAPCS
+                               : Format == BinaryFormat::COFF
+                                   ? CallingConv::Win64
+                                   : CallingConv::SysV_AMD64;
+        auto Parameter = [&](unsigned Position) {
+          MedVar P;
+          P.Kind = MedVar::Param;
+          P.TheArch = A;
+          P.Id = Position;
+          P.Size = 8;
+          P.RegOff = Registers[Position];
+          return P;
+        };
+        auto Value = [&](int Id) {
+          MedVar T;
+          T.Kind = MedVar::Temp;
+          T.TheArch = A;
+          T.Id = Id;
+          T.SSAVer = 1;
+          T.Size = 8;
+          return T;
+        };
+        auto Number = [](uint64_t N) {
+          return MedVar::makeConst(N, 8, ConstantAddressProvenance::Scalar);
+        };
+        auto Add = [](MedFunc &F, NdOp Opcode, MedVar Output,
+                      std::initializer_list<MedVar> Inputs) {
+          MedOp Op;
+          Op.Opcode = Opcode;
+          Op.Output = Output;
+          Op.Addr = F.Entry + 4 * F.Blocks.front().Ops.size();
+          for (const MedVar &Input : Inputs)
+            Op.addInput(Input);
+          F.Blocks.front().Ops.push_back(Op);
+        };
+        MedVar Result = Value(20);
+        Result.Kind = MedVar::Reg;
+        Result.RegOff = getTargetRegInfo(A).IntReturnReg;
+
+        MedFunc F = function(Image);
+        F.Name = "through_table";
+        F.CC = CC;
+        F.ReturnType = NdType::makeInt(8, false);
+        F.Params = {Parameter(0), Parameter(1)};
+        MedVar Index = F.Params[0];
+        if (V == BothFunctions || V == Mixed || V == MixedRegister ||
+            V == Missing) {
+          Index = Value(9);
+          const uint64_t Mask = V == Mixed || V == MixedRegister ? 3 : 1;
+          Add(F, NdOp::INT_AND, Index, {F.Params[0], Number(Mask)});
+        }
+        Add(F, NdOp::INT_MULT, Value(10), {Index, Number(8)});
+        MedVar Address = Value(11);
+        if (V == MixedRegister) {
+          Address.Kind = MedVar::Reg;
+          Address.RegOff = Registers[0];
+        }
+        Add(F, NdOp::INT_ADD, Address,
+            {MedVar::makeConst(TableVA, 8,
+                               ConstantAddressProvenance::DataAddress, TableVA),
+             Value(10)});
+        Add(F, NdOp::LOAD, Value(12), {Address});
+        MedVar Target = Value(12);
+        if (V == Adjusted) {
+          Target = Value(13);
+          Add(F, NdOp::INT_ADD, Target, {Value(12), Number(4)});
+        }
+        MedCallInfo Call;
+        Call.BlockId = 0;
+        Call.OpIdx = static_cast<int>(F.Blocks.front().Ops.size());
+        Call.IsIndirect = true;
+        Call.Args = {F.Params[1]};
+        F.CallInfos.push_back(Call);
+        Add(F, NdOp::INDIR_CALL, Result, {Target});
+        Add(F, NdOp::RETURN, {}, {Result});
+        std::vector<MedFunc> Functions{F};
+        for (const va_t Entry : {First, Second}) {
+          MedFunc Callee = function(Image, Entry);
+          Callee.Name = Entry == First ? "first" : "second";
+          Callee.CC = CC;
+          Callee.ReturnType = NdType::makeInt(8, false);
+          Callee.Params = {Parameter(0)};
+          Add(Callee, NdOp::INT_ADD, Result,
+              {Callee.Params[0], Number(Entry == First ? 1 : 100)});
+          Add(Callee, NdOp::RETURN, {}, {Result});
+          Functions.push_back(Callee);
+        }
+
+        llvm::LLVMContext Context;
+        testing::internal::CaptureStderr();
+        auto Module = emit(Image, Functions, Context);
+        const std::string Diagnostic = testing::internal::GetCapturedStderr();
+        if (V != Fixed && V != BothFunctions) {
+          EXPECT_EQ(Module, nullptr);
+          EXPECT_NE(Diagnostic.find("has no complete code-slot role"),
+                    std::string::npos)
+              << Diagnostic;
+          continue;
+        }
+        ASSERT_NE(Module, nullptr) << Diagnostic;
+        CEmitterOptions Options;
+        Options.TheArch = A;
+        Options.Format = Format;
+        std::string Source;
+        llvm::raw_string_ostream Out(Source);
+        ASSERT_TRUE(
+            LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image));
+        Out.flush();
+        Source += R"c(
+int main(void) {
+  return through_table(0, 10) != 11 || through_table(1, 10) != 110;
+}
+)c";
+        for (llvm::StringRef Level : {"-O0", "-O2"})
+          source_call_execution_test::compileAndRun(
+              Source, {Level, "-fsanitize=address,undefined",
+                       "-fno-sanitize-recover=all"});
       }
 }
 
@@ -1996,16 +3264,7 @@ TEST(MedLLVMDirectData, LinkedDataRegionMirrorsMixedRecordsAndInteriorAliases) {
           for (const auto &[Name, Expected] :
                {std::pair{"probe", 0}, std::pair{"target", 4}}) {
             auto *Function = Module->getFunction(Name);
-            // Eliminate the emitter's register allocas before checking the
-            // returned storage identity. This transforms IR; it executes no
-            // generated instructions.
-            llvm::SmallVector<llvm::AllocaInst *> Allocas;
-            for (auto &I : Function->getEntryBlock())
-              if (auto *Alloca = llvm::dyn_cast<llvm::AllocaInst>(&I);
-                  Alloca && llvm::isAllocaPromotable(Alloca))
-                Allocas.push_back(Alloca);
-            llvm::DominatorTree Dominators(*Function);
-            llvm::PromoteMemToReg(Allocas, Dominators);
+            promoteRegisters(*Function);
             auto *Return =
                 llvm::cast<llvm::ReturnInst>(Function->back().getTerminator());
             auto *Cast =
@@ -2492,6 +3751,69 @@ TEST(MedLLVMDirectData, MaskedBodiesDoNotDemandTheirPointerDependencies) {
   ASSERT_NE(Module, nullptr);
   EXPECT_TRUE(Module->getFunction("target")->isDeclaration());
   EXPECT_FALSE(Module->getFunction("probe")->isDeclaration());
+}
+
+TEST(MedLLVMDirectData, LinkedMIPSGOTPreservesPointerAlignmentInSource) {
+  for (auto [A, ABI, CC] :
+       {std::tuple{Arch::MIPS32EL, MIPSABI::O32, CallingConv::MIPS_O32},
+        std::tuple{Arch::MIPS64N32EL, MIPSABI::N32, CallingConv::MIPS_N32},
+        std::tuple{Arch::MIPS64EL, MIPSABI::N64, CallingConv::MIPS_N64}}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    const unsigned Width = ABI == MIPSABI::N64 ? 8 : 4;
+    constexpr va_t GP = DataVA + 0x7ff0;
+    struct Layout {
+      va_t Start;
+      std::optional<va_t> Pointer;
+      va_t GOT;
+      unsigned Alignment;
+    };
+    for (Layout L :
+         {Layout{CodeVA, GP, DataVA, Width}, Layout{CodeVA - 1, GP, DataVA, 1},
+          Layout{CodeVA, std::nullopt, DataVA, 1},
+          Layout{CodeVA, GP + 1, DataVA, 1}, Layout{CodeVA, GP, 0, 1},
+          Layout{CodeVA, GP, DataVA + 1, 1},
+          Layout{CodeVA, GP, DataVA + 0x80, 1}}) {
+      SCOPED_TRACE(L.Start);
+      SCOPED_TRACE(L.GOT);
+      BinaryImage Image = image(A, BinaryFormat::ELF);
+      Image.Bits = Width == 8 ? Bitness::Bits64 : Bitness::Bits32;
+      Image.Segments.front().VA = L.Start;
+      Image.CodePtrRelocSlots.clear();
+      Image.MIPS.emplace();
+      Image.MIPS->ABI = ABI;
+      Image.MIPS->PICGP = L.Pointer;
+      Image.DynInfo.PltGotAddr = L.GOT;
+      MedFunc F = function(Image);
+      F.CC = CC;
+      store(F, Image, FlagVA, 1);
+      finish(F, Image);
+      llvm::LLVMContext Context;
+      MedLLVMEmitter Emitter;
+      Emitter.setOriginalImageStorageForSource(true);
+      auto Module = Emitter.emit({F}, Context, "source-got", Image.Arch, {},
+                                 &Image, Image.Format);
+      ASSERT_NE(Module, nullptr);
+      ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+      unsigned Spans = 0;
+      for (const auto &Global : Module->globals())
+        if (llvm_original_image::isMarked(Global)) {
+          EXPECT_EQ(Global.getAlign().valueOrOne().value(), L.Alignment);
+          ++Spans;
+        }
+      EXPECT_EQ(Spans, 1u);
+      CEmitterOptions Options;
+      Options.TheArch = A;
+      Options.Format = Image.Format;
+      std::string Source;
+      llvm::raw_string_ostream Out(Source);
+      ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image));
+      Out.flush();
+      const std::string Prefix =
+          "_Alignas(" + std::to_string(Width) + ") extern uint8_t ";
+      EXPECT_EQ(Source.find(Prefix) != std::string::npos, L.Alignment == Width)
+          << Source;
+    }
+  }
 }
 
 TEST(MedLLVMDirectData, AtomicByteStorageRetainsOriginalAddressAlignment) {

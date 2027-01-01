@@ -31,6 +31,7 @@
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/MedCatchReturns.h"
+#include "neverd/ir/med/MedMsvcThrowInfo.h"
 #include "neverd/ir/med/MedSetjmpFrame.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
@@ -44,6 +45,7 @@
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Intrinsics.h"
 
+#include <algorithm>
 #include <stdexcept>
 
 namespace neverd {
@@ -51,6 +53,13 @@ namespace neverd {
 namespace {
 
 std::string hex(va_t Address) { return "0x" + llvm::utohexstr(Address); }
+
+// Counts, displacements, states and continuation values in neverd_eh_msvc.h
+// have pointer width. The native ThrowInfo's RVA fields stay 32 bits.
+llvm::IntegerType *bridgeWord(llvm::LLVMContext &Context, Arch Target) {
+  return llvm::IntegerType::get(Context,
+                                getTargetRegInfo(Target).PointerSize * 8);
+}
 
 [[noreturn]] void refuse(const std::string &Why) {
   throw std::invalid_argument("Microsoft C++ exception flow has no C form: " +
@@ -93,8 +102,7 @@ void MedLLVMEmitter::planSourceMsvcCxx(const std::vector<MedFunc> &Funcs,
   SourceMsvcBodies.clear();
   SourceMsvcPoisoned.clear();
   if (!AnalysisRecoveryForSource ||
-      (TargetArch != Arch::X64 && TargetArch != Arch::AArch64) ||
-      TargetFormat != BinaryFormat::COFF || !Img)
+      !coff_loader::msvcSourceCxxTarget(TargetArch, TargetFormat) || !Img)
     return;
   // The functions the unit defines: those whose bodies the module holds,
   // and those another shard of the unit holds. Every shard plans them all,
@@ -138,7 +146,8 @@ void MedLLVMEmitter::planSourceMsvcCxx(const std::vector<MedFunc> &Funcs,
 
   auto Plan = [&](const MedFunc &Func, SourceMsvcPlan &Into) {
     const ExceptionFunction &EH = *Func.ExceptionMetadata;
-    if (std::string Why = coff_loader::msvcCxxTablesRefusal(EH, *Img);
+    if (std::string Why =
+            coff_loader::msvcCxxTablesRefusal(EH, *Img, Func.ArmCxxLocalBytes);
         !Why.empty())
       refuse(Why);
     const CxxExceptionInfo &Cxx = *EH.Cxx;
@@ -277,15 +286,18 @@ void MedLLVMEmitter::planSourceMsvcCxx(const std::vector<MedFunc> &Funcs,
     // Each throw whose ThrowInfo the image holds and whose functions the C
     // names: the C states it again (neverd_eh_msvc_throw_info).
     std::string ThrowRefusal;
+    MsvcThrowInfoAddresses Throws(*Func, Img->getPointerSize());
     for (const MedCallInfo &Info : Func->CallInfos) {
       if (!namesRoutine(Info.TargetName, "CxxThrowException") ||
-          Info.Args.size() != 2 || !Info.Args[1].isConst() ||
-          !Info.Args[1].ConstVal || Info.BlockId < 0 || Info.OpIdx < 0)
+          Info.BlockId < 0 || Info.OpIdx < 0)
         continue;
-      const va_t ThrowInfo = Info.Args[1].ConstVal;
+      const auto Address = Throws.address(Info);
+      if (!Address)
+        continue;
+      const va_t ThrowInfo = *Address;
       if (!SourceMsvcThrowInfos.count(ThrowInfo)) {
         std::optional<coff_loader::X64ThrowInfo> Read =
-            coff_loader::readX64ThrowInfo(*Img, ThrowInfo);
+            coff_loader::readMsvcThrowInfo(*Img, ThrowInfo);
         ThrowRefusal =
             coff_loader::msvcThrowInfoRefusal(ThrowInfo, Read, Nameable);
         if (!ThrowRefusal.empty())
@@ -378,11 +390,12 @@ llvm::Function *MedLLVMEmitter::sourceMsvcFunction(va_t Address) {
   for (const Symbol &Sym : Img->Symbols)
     if (Sym.Addr == Address && Sym.IsFunc && !Sym.Name.empty() &&
         Sym.Origin == NameOrigin::Stated) {
-      if (llvm::Function *Known = Mod->getFunction(Sym.Name))
+      const std::string Name = Img->functionListName(Address, Sym.Name);
+      if (llvm::Function *Known = Mod->getFunction(Name))
         return Known;
       return llvm::Function::Create(
           llvm::FunctionType::get(llvm::Type::getVoidTy(*Ctx), false),
-          llvm::GlobalValue::ExternalLinkage, Sym.Name, Mod);
+          llvm::GlobalValue::ExternalLinkage, Name, Mod);
     }
   return nullptr;
 }
@@ -393,7 +406,7 @@ llvm::GlobalVariable *MedLLVMEmitter::sourceMsvcThrowDescriptor(va_t Address) {
     return Known->second;
   const coff_loader::X64ThrowInfo &Info = SourceMsvcThrowInfos.at(Address);
   auto *I32 = llvm::Type::getInt32Ty(*Ctx);
-  auto *I64 = llvm::Type::getInt64Ty(*Ctx);
+  auto *WordTy = bridgeWord(*Ctx, TargetArch);
   auto *Ptr = llvm::PointerType::get(*Ctx, 0);
   auto *Null = llvm::ConstantPointerNull::get(Ptr);
   auto Name = [&](llvm::StringRef Text) { return stringConstant(*Mod, Text); };
@@ -418,7 +431,7 @@ llvm::GlobalVariable *MedLLVMEmitter::sourceMsvcThrowDescriptor(va_t Address) {
       *Mod, TypesTy, /*isConstant=*/true, llvm::GlobalValue::PrivateLinkage,
       llvm::ConstantArray::get(TypesTy, Types),
       "neverd_eh_throw_" + llvm::utohexstr(Address) + "_types");
-  auto *ThrowTy = llvm::StructType::get(*Ctx, {I32, Ptr, Ptr, I64, Ptr});
+  auto *ThrowTy = llvm::StructType::get(*Ctx, {I32, Ptr, Ptr, WordTy, Ptr});
   llvm::Constant *Destroy = Null;
   if (Info.Destructor)
     Destroy = sourceMsvcFunction(Info.Destructor);
@@ -429,7 +442,7 @@ llvm::GlobalVariable *MedLLVMEmitter::sourceMsvcThrowDescriptor(va_t Address) {
       llvm::ConstantStruct::get(
           ThrowTy,
           {llvm::ConstantInt::get(I32, Info.Attributes), Destroy, TypesGlobal,
-           llvm::ConstantInt::get(I64, Info.CatchableTypes.size()), Null}),
+           llvm::ConstantInt::get(WordTy, Info.CatchableTypes.size()), Null}),
       "neverd_eh_throw_" + llvm::utohexstr(Address));
   SourceMsvcThrowDescriptors.emplace(Address, Descriptor);
   return Descriptor;
@@ -439,15 +452,19 @@ llvm::GlobalVariable *MedLLVMEmitter::sourceMsvcFunctionTable(
     const MedFunc &Func, llvm::Function &LLVMFunc, llvm::Constant *Jumps,
     size_t JumpCount) {
   const CxxExceptionInfo &Cxx = *Func.ExceptionMetadata->Cxx;
-  auto *I64 = llvm::Type::getInt64Ty(*Ctx);
+  auto *WordTy = bridgeWord(*Ctx, TargetArch);
   auto *Ptr = llvm::PointerType::get(*Ctx, 0);
   auto *Null = llvm::ConstantPointerNull::get(Ptr);
   auto Int = [&](int64_t Value) {
-    return llvm::ConstantInt::get(I64, Value, true);
+    return llvm::ConstantInt::get(WordTy, Value, true);
   };
   const std::string Base = LLVMFunc.getName().str() + "_eh";
   // neverd_eh_msvc_unwind, field for field.
-  auto *UnwindTy = llvm::StructType::get(*Ctx, {I64, I64, Ptr, I64});
+  const auto Funclet =
+      coff_loader::msvcCxxFuncletOffset(*Func.ExceptionMetadata, Img);
+  if (!Funclet)
+    return nullptr;
+  auto *UnwindTy = llvm::StructType::get(*Ctx, {WordTy, WordTy, Ptr, WordTy});
   std::vector<llvm::Constant *> Unwind;
   for (const CxxUnwindAction &Action : Cxx.UnwindMap) {
     uint64_t Kind = UnwindNone;
@@ -468,10 +485,10 @@ llvm::GlobalVariable *MedLLVMEmitter::sourceMsvcFunctionTable(
         break;
       }
       Target = sourceMsvcFunction(Action.ActionVA);
-      Object = Action.ObjectOffset;
+      Object = Action.isDestructor() ? Action.ObjectOffset : *Funclet;
     }
     Unwind.push_back(llvm::ConstantStruct::get(
-        UnwindTy, {Int(Action.ToState), llvm::ConstantInt::get(I64, Kind),
+        UnwindTy, {Int(Action.ToState), llvm::ConstantInt::get(WordTy, Kind),
                    Target, Int(Object)}));
   }
   auto *UnwindArrayTy = llvm::ArrayType::get(UnwindTy, Unwind.size());
@@ -481,10 +498,11 @@ llvm::GlobalVariable *MedLLVMEmitter::sourceMsvcFunctionTable(
       llvm::ConstantArray::get(UnwindArrayTy, Unwind), Base + "_unwind");
   // neverd_eh_msvc_handler and neverd_eh_msvc_try.
   auto *ContinuationsTy =
-      llvm::ArrayType::get(I64, coff_loader::kMsvcFH4Continuations);
-  auto *HandlerTy =
-      llvm::StructType::get(*Ctx, {I64, Ptr, I64, Ptr, ContinuationsTy, I64});
-  auto *TryTy = llvm::StructType::get(*Ctx, {I64, I64, I64, Ptr, I64});
+      llvm::ArrayType::get(WordTy, coff_loader::kMsvcFH4Continuations);
+  auto *HandlerTy = llvm::StructType::get(
+      *Ctx, {WordTy, Ptr, WordTy, Ptr, ContinuationsTy, WordTy});
+  auto *TryTy =
+      llvm::StructType::get(*Ctx, {WordTy, WordTy, WordTy, Ptr, WordTy});
   std::vector<llvm::Constant *> Tries;
   for (size_t I = 0; I < Cxx.TryBlocks.size(); ++I) {
     const CxxTryBlock &Try = Cxx.TryBlocks[I];
@@ -496,13 +514,14 @@ llvm::GlobalVariable *MedLLVMEmitter::sourceMsvcFunctionTable(
                                         *Img, Handler.TypeDescriptorVA));
       std::vector<llvm::Constant *> Continuations;
       for (size_t K = 0; K < coff_loader::kMsvcFH4Continuations; ++K)
-        Continuations.push_back(llvm::ConstantInt::get(
-            I64, K < Handler.ContinuationVAs.size() ? Handler.ContinuationVAs[K]
-                                                    : 0));
+        Continuations.push_back(
+            llvm::ConstantInt::get(WordTy, K < Handler.ContinuationVAs.size()
+                                               ? Handler.ContinuationVAs[K]
+                                               : 0));
       Handlers.push_back(llvm::ConstantStruct::get(
           HandlerTy,
           {llvm::ConstantInt::get(
-               I64, coff_loader::msvcSourceHandlerFlags(*Img, Cxx, Handler)),
+               WordTy, coff_loader::msvcSourceHandlerFlags(*Img, Cxx, Handler)),
            Type, Int(Handler.CatchObjectOffset),
            sourceMsvcFunction(Handler.HandlerVA),
            llvm::ConstantArray::get(ContinuationsTy, Continuations),
@@ -526,8 +545,8 @@ llvm::GlobalVariable *MedLLVMEmitter::sourceMsvcFunctionTable(
         llvm::ConstantArray::get(TriesTy, Tries), Base + "_tries");
   }
   // neverd_eh_msvc_function.
-  auto *FunctionTy =
-      llvm::StructType::get(*Ctx, {Ptr, I64, Ptr, I64, I64, Ptr, I64});
+  auto *FunctionTy = llvm::StructType::get(
+      *Ctx, {Ptr, WordTy, Ptr, WordTy, WordTy, Ptr, WordTy});
   return new llvm::GlobalVariable(
       *Mod, FunctionTy, /*isConstant=*/true, llvm::GlobalValue::PrivateLinkage,
       llvm::ConstantStruct::get(
@@ -540,11 +559,11 @@ llvm::GlobalVariable *MedLLVMEmitter::sourceMsvcFunctionTable(
 llvm::GlobalVariable *MedLLVMEmitter::emitSourceMsvcSetjmps(
     llvm::Function &LLVMFunc, const SourceMsvcPlan &Plan,
     const std::multimap<va_t, llvm::CallInst *> &CallsAt) {
-  auto *I64 = llvm::Type::getInt64Ty(*Ctx);
+  auto *WordTy = bridgeWord(*Ctx, TargetArch);
   auto *Ptr = llvm::PointerType::get(*Ctx, 0);
   // neverd_eh_msvc_jump, field for field: one for each call the IR makes, in
   // an array the routine notes their addresses in.
-  auto *JumpTy = llvm::StructType::get(*Ctx, {I64, I64});
+  auto *JumpTy = llvm::StructType::get(*Ctx, {WordTy, WordTy});
   std::vector<llvm::Constant *> Jumps;
   std::vector<llvm::CallInst *> Calls;
   for (const auto &[Address, State] : Plan.Setjmps) {
@@ -552,8 +571,8 @@ llvm::GlobalVariable *MedLLVMEmitter::emitSourceMsvcSetjmps(
     for (auto It = First; It != Last; ++It) {
       Calls.push_back(It->second);
       Jumps.push_back(llvm::ConstantStruct::get(
-          JumpTy, {llvm::ConstantInt::get(I64, 0),
-                   llvm::ConstantInt::get(I64, State, true)}));
+          JumpTy, {llvm::ConstantInt::get(WordTy, 0),
+                   llvm::ConstantInt::get(WordTy, State, true)}));
     }
   }
   auto *JumpsTy = llvm::ArrayType::get(JumpTy, Jumps.size());
@@ -563,7 +582,7 @@ llvm::GlobalVariable *MedLLVMEmitter::emitSourceMsvcSetjmps(
       LLVMFunc.getName() + "_eh_jumps");
   llvm::FunctionCallee Setjmp = Mod->getOrInsertFunction(
       "neverd_eh_msvc_setjmp",
-      llvm::FunctionType::get(I64, {Ptr, Ptr, Ptr, Ptr}, false));
+      llvm::FunctionType::get(WordTy, {Ptr, Ptr, Ptr, Ptr}, false));
   llvm::cast<llvm::Function>(Setjmp.getCallee())
       ->addFnAttr(llvm::Attribute::ReturnsTwice);
   for (size_t I = 0; I < Calls.size(); ++I) {
@@ -600,7 +619,7 @@ bool MedLLVMEmitter::emitSourceMsvcCxx(
         !Why.empty())
       LLVMFunc.addFnAttr(windows_eh_md::MsvcSourceBridgeRefusal, Why);
     if (auto Why = coff_loader::msvcCxxBridgeRefusal(
-            TargetArch, *Func.ExceptionMetadata, Img);
+            TargetArch, *Func.ExceptionMetadata, Img, Func.ArmCxxLocalBytes);
         !Why.empty()) {
       LLVMFunc.addFnAttr(windows_eh_md::MsvcSourceRefusal, Why);
       return false;
@@ -636,7 +655,7 @@ bool MedLLVMEmitter::emitSourceMsvcCxx(
     CallsAt.emplace(Address, const_cast<llvm::CallInst *>(Call));
 
   auto *I32 = llvm::Type::getInt32Ty(*Ctx);
-  auto *I64 = llvm::Type::getInt64Ty(*Ctx);
+  auto *WordTy = bridgeWord(*Ctx, TargetArch);
   auto *Ptr = llvm::PointerType::get(*Ctx, 0);
   llvm::BasicBlock &Entry = LLVMFunc.getEntryBlock();
 
@@ -747,12 +766,14 @@ bool MedLLVMEmitter::emitSourceMsvcCxx(
   } else {
     if (!FrameAlloca || FrameAlloca->getParent() != &Entry ||
         !FrameAlloca->isStaticAlloca() ||
-        Plan.EstablisherBytes > FrameEntrySPOffset)
+        Plan.EstablisherBytes > FrameEntrySPOffset ||
+        Func.ArmCxxLocalBytes > FrameEntrySPOffset)
       return Poison("its establisher frame has no place in the C frame");
     llvm::IRBuilder<> FB(&Entry, std::next(FrameAlloca->getIterator()));
     Frame = FB.CreateInBoundsGEP(
         llvm::Type::getInt8Ty(*Ctx), FrameAlloca,
-        FB.getInt64(FrameEntrySPOffset - Plan.EstablisherBytes),
+        llvm::ConstantInt::get(WordTy,
+                               FrameEntrySPOffset - Plan.EstablisherBytes),
         "neverd_eh_frame");
   }
   llvm::GlobalVariable *Jumps = nullptr;
@@ -761,21 +782,29 @@ bool MedLLVMEmitter::emitSourceMsvcCxx(
   llvm::GlobalVariable *Table = sourceMsvcFunctionTable(
       Func, LLVMFunc, Jumps,
       Jumps ? Jumps->getValueType()->getArrayNumElements() : 0);
+  if (!Table)
+    return false;
   const ExceptionFunction &EH = *Func.ExceptionMetadata;
   llvm::Constant *Cookie = nullptr;
-  llvm::SmallVector<llvm::Type *> Params{Ptr, Ptr, Ptr, I64, I64, Ptr, Ptr};
+  llvm::SmallVector<llvm::Type *> Params{Ptr,    Ptr, Ptr, WordTy,
+                                         WordTy, Ptr, Ptr};
   if (EH.GSCookie) {
     Cookie = tryResolveGlobalData(Img->Base + Img->DynInfo.SecurityCookieRVA,
-                                  sizeof(uint64_t));
+                                  getTargetRegInfo(TargetArch).PointerSize);
     if (!Cookie)
       return Poison("the image security cookie has no storage");
-    Params.append({Ptr, I64, I64});
+    Params.append({Ptr, WordTy, WordTy});
   }
   llvm::FunctionCallee Invoke = Mod->getOrInsertFunction(
       Cookie ? "neverd_eh_msvc_invoke_gs" : "neverd_eh_msvc_invoke",
       llvm::FunctionType::get(I32, Params, false));
   llvm::AllocaInst *Continuation = new llvm::AllocaInst(
-      I64, 0, "neverd_eh_continuation", Entry.getFirstNonPHIOrDbgOrAlloca());
+      WordTy, 0, "neverd_eh_continuation", Entry.getFirstNonPHIOrDbgOrAlloca());
+  // Invoke runs the thunk synchronously. The normal edge loads the result
+  // before the next call, and the catch edge reads only Continuation. No
+  // thunk passes the address of the record to the original callee. One
+  // buffer per activation therefore suffices, including recursive calls.
+  llvm::AllocaInst *Record = nullptr;
   unsigned Number = 0;
   for (const auto &[Address, Call] : llvm::make_early_inc_range(CallsAt)) {
     const auto Site = Plan.Calls.find(Address);
@@ -822,11 +851,20 @@ bool MedLLVMEmitter::emitSourceMsvcCxx(
       return At.CreateConstInBoundsGEP1_64(llvm::Type::getInt8Ty(*Ctx), Base,
                                            Layout->getElementOffset(Field));
     };
-    auto *Record = new llvm::AllocaInst(
-        llvm::ArrayType::get(llvm::Type::getInt8Ty(*Ctx),
-                             Layout->getSizeInBytes()),
-        0, "neverd_eh_call", Entry.getFirstNonPHIOrDbgOrAlloca());
-    Record->setAlignment(Layout->getAlignment());
+    auto *Bytes = llvm::ArrayType::get(llvm::Type::getInt8Ty(*Ctx),
+                                       Layout->getSizeInBytes());
+    if (!Record) {
+      Record = new llvm::AllocaInst(Bytes, 0, "neverd_eh_call",
+                                    Entry.getFirstNonPHIOrDbgOrAlloca());
+      Record->setAlignment(Layout->getAlignment());
+    } else {
+      // All addresses use byte offsets, independent of the array bound.
+      if (Bytes->getNumElements() >
+          Record->getAllocatedType()->getArrayNumElements())
+        Record->setAllocatedType(Bytes);
+      Record->setAlignment(
+          std::max(Record->getAlign(), Layout->getAlignment()));
+    }
 
     auto *Thunk = llvm::Function::Create(
         llvm::FunctionType::get(llvm::Type::getVoidTy(*Ctx), {Ptr}, false),
@@ -870,16 +908,19 @@ bool MedLLVMEmitter::emitSourceMsvcCxx(
     llvm::IRBuilder<> B(Call);
     for (unsigned Field = 0; Field < Stored.size(); ++Field)
       B.CreateStore(Stored[Field], FieldAt(B, Record, Field));
-    llvm::SmallVector<llvm::Value *> Args{Thunk,
-                                          Record,
-                                          Table,
-                                          B.getInt64(Site->second.State),
-                                          B.getInt64(Plan.Part.Floor),
-                                          Frame,
-                                          Continuation};
+    llvm::SmallVector<llvm::Value *> Args{
+        Thunk,
+        Record,
+        Table,
+        llvm::ConstantInt::getSigned(WordTy, Site->second.State),
+        llvm::ConstantInt::getSigned(WordTy, Plan.Part.Floor),
+        Frame,
+        Continuation};
     if (Cookie)
-      Args.append({Cookie, B.getInt64(EH.GSCookie->CookieOffset),
-                   B.getInt64(EH.FrameOffset)});
+      Args.append(
+          {Cookie,
+           llvm::ConstantInt::getSigned(WordTy, EH.GSCookie->CookieOffset),
+           llvm::ConstantInt::getSigned(WordTy, EH.FrameOffset)});
     llvm::Value *Taken = B.CreateCall(Invoke, Args);
     Before->getTerminator()->eraseFromParent();
     auto *Dispatch =
@@ -905,10 +946,10 @@ bool MedLLVMEmitter::emitSourceMsvcCxx(
     TB.CreateUnreachable();
     llvm::IRBuilder<> DB(Dispatch);
     llvm::SwitchInst *Switch =
-        DB.CreateSwitch(DB.CreateLoad(I64, Continuation), Trap,
+        DB.CreateSwitch(DB.CreateLoad(WordTy, Continuation), Trap,
                         Site->second.Continuations.size());
     for (va_t Target : Site->second.Continuations)
-      Switch->addCase(llvm::ConstantInt::get(I64, Target),
+      Switch->addCase(llvm::ConstantInt::get(WordTy, Target),
                       ContinuationBlocks.at(Target));
   }
   return true;

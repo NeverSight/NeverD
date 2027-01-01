@@ -1,5 +1,30 @@
 # Stack frame corrections
 
+To inspect the generated storage without changing the analysis, turn on
+**Stack layout** in the full C pseudocode window. That [display choice](gui.md#views)
+is separate from the project corrections below. In the compact view a local
+pointer can refer into a shared array. Its element type and the array's
+length describe a way to access the storage, not a new project type.
+Subscripts may replace adjacent member names. A separate scalar before
+the array requires proof that neither caller nor callee can use the array
+to reach it. The alignment of the original stack slot can be stronger than
+the accesses require. F5 omits a redundant `_Alignas` or shows the smaller
+proven requirement. Turn on the layout to see the original member names
+and alignment.
+
+A fixed-size byte buffer may appear as an array of naturally aligned
+words when every use is through an untyped address and the proven word
+accesses agree. Its byte capacity does not change. A byte-copy length
+alone is not a word size. If an address escapes to an unknown consumer,
+the original alignment stays visible.
+
+**Stack layout** is not a request to split every member into a separate
+object. For example, a single 16-byte initialization may cover two 8-byte
+members. The compact view can print `uint64_t var_m60, var_m58;` in the
+same structure. The two names, their order, the combined range and the
+original accesses are preserved. The expanded view shows the two declarations
+on separate lines.
+
 In a native x64 or AArch64 function, **Edit → Stack variables** (`Ctrl+K`)
 lists observed stack accesses by their signed offset from SP at function entry.
 Enter a name and, optionally, an exact-width integer or pointer C type. An empty
@@ -52,7 +77,24 @@ ownership; rejected changes publish no history or partial policy.
 
 ## Command line
 
-Inspect the same stack analysis and save an editable JSON policy:
+Ordinary C text uses the same compact locals as F5, both on stdout and
+with `-o`. To compare the reading view with the generated storage:
+
+```sh
+neverd decompile program.exe --func 0x140001000 -o compact.c
+neverd decompile program.exe --func 0x140001000 --stack-layout -o layout.c
+neverd decompile program.exe --func 0x140001000 --llvm -o llvm.c
+neverd decompile program.exe --func 0x140001000 --llvm --stack-layout -o llvm-layout.c
+```
+
+`--stack-layout` affects only C text. `--exact` additionally expands x87
+operations. Neither changes the analysis. In a multi-function unit, an
+array may retain a pointer into shared storage when the proof needed to
+separate one function's locals is unavailable. `--json` always contains
+the original text and its source mappings; do not pass `--stack-layout`.
+A manual `--stack-frame` policy already preserves the explicit storage.
+
+To inspect the stack **analysis** and save an editable JSON policy:
 
 ```sh
 neverd decompile program.exe --func 0x140001000 --stack-frame-info --json -o frame.json

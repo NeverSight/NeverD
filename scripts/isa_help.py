@@ -8,10 +8,11 @@ time; nothing is generated when a reader asks. This tool keeps that data
 honest.
 
   check     Validate the schema, the languages, aliases, notes, placeholders
-            and cross references, and for the EVM and SBF, which the engine
-            defines opcode by opcode, that every opcode has an entry.
+            and cross references, and for the EVM, SBF and the bytecode
+            families, that every opcode has an entry.
   run       Execute each example (assemble it, run it in an emulator, or in a
-            small reference evaluator for the EVM and SBF) and compare the
+            small reference evaluator for the EVM, SBF and bytecode families)
+            and compare the
             machine state it reaches with the `after` the entry shows;
             `--write` records what the run produced.
   stats     Count the entries, aliases and examples of each family.
@@ -40,12 +41,14 @@ GUI_LANGUAGES = REPOSITORY / "tools" / "neverd-gui" / "app" / "Languages.def"
 EVM_OPCODES = REPOSITORY / "include" / "neverd" / "evm" / "bytecode" / "EVMOpcodes.def"
 SBF_OPCODES = REPOSITORY / "include" / "neverd" / "sbf" / "runtime" / "SBFOpcodes.def"
 
-FAMILIES = ("x86", "arm64", "arm", "mips", "riscv", "ppc", "evm", "sbf")
+FAMILIES = ("x86", "arm64", "arm", "mips", "riscv", "ppc", "evm", "sbf",
+            "jvm", "dex", "python", "lua", "luajit", "luau", "luastack",
+            "wasm", "cil")
 ENTRY_KEYS = {"group", "summary", "operation", "forms", "flags", "tips", "examples", "see", "kind"}
 EXAMPLE_KEYS = {"asm", "before", "after", "report", "note", "mode", "stop"}
 FLAG_KEYS = ("writes", "reads", "undefined")
 MAX_ALIAS_HOPS = 4
-KEY = re.compile(r"^[a-z0-9_.{}]+$")
+KEY = re.compile(r"^[a-z0-9_./{}+-]+$")
 # Words an English text carries that a translation must keep as they are:
 # registers, flags, numbers, mixed letters and digits (x86, SHA3, 0x80).
 LITERAL = re.compile(r"0x[0-9A-Fa-f]+|[A-Za-z_]*[A-Za-z][A-Za-z_]*\d[A-Za-z0-9_]*|\b[A-Z]{2,}[A-Z0-9_]*\b|\d+")
@@ -315,7 +318,7 @@ def check_family(report, name, doc, groups, modifiers, languages, final):
     for key, entry in entries.items():
         at = f"{where} {key}"
         if not KEY.match(key):
-            report.error(at, "keys are lower-case letters, digits, '_' and '.'")
+            report.error(at, "keys are lower-case letters, digits, '_', '.', '-', '/' and '+'")
         if "alias" in entry:
             aliases += 1
             if set(entry) != {"alias"}:
@@ -405,6 +408,16 @@ def check_complete(report, docs):
     for mnemonic in sorted(set(re.findall(r'^SBF_OPCODE\(\w+,\s*0x[0-9a-fA-F]+,\s*"(\w+)"', text, re.M))):
         if mnemonic not in sbf:
             report.error("sbf.json", f"instruction {mnemonic} has no entry")
+    try:
+        from isa_help_bytecode import INVENTORIES, entry_key
+    except ImportError:
+        from scripts.isa_help_bytecode import INVENTORIES, entry_key
+    for family, inventory in INVENTORIES.items():
+        entries = docs[family]["entries"]
+        for mnemonic in inventory():
+            key = entry_key(family, mnemonic)
+            if key not in entries:
+                report.error(f"{family}.json", f"instruction {mnemonic} has no entry '{key}'")
 
 
 def check(args):
@@ -1892,6 +1905,12 @@ register_runner(RiscvRunner())
 register_runner(PpcRunner())
 register_runner(EvmRunner())
 register_runner(SbfRunner())
+try:
+    from isa_help_bytecode import RUNNERS as BYTECODE_RUNNERS
+except ImportError:
+    from scripts.isa_help_bytecode import RUNNERS as BYTECODE_RUNNERS
+for _runner in BYTECODE_RUNNERS.values():
+    register_runner(_runner)
 
 
 def run(args):
@@ -1946,8 +1965,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command")
     p = sub.add_parser("check", help="validate the reference")
-    p.add_argument("--final", action="store_true", help="also require recorded example results and complete EVM/SBF coverage")
-    p.add_argument("--complete", action="store_true", help="require an entry for every EVM opcode and SBF instruction")
+    p.add_argument("--final", action="store_true", help="also require recorded example results and complete opcode coverage")
+    p.add_argument("--complete", action="store_true", help="require an entry for every EVM, SBF and bytecode-family instruction")
     p.add_argument("--limit", type=int, default=60, help="errors to print")
     p.set_defaults(handler=check)
     p = sub.add_parser("run", help="execute the examples")

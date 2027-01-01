@@ -12,6 +12,16 @@
 #include <capstone/capstone.h>
 
 namespace neverd::emulation {
+/// Retire a DCZID_EL0 read or an EL1 SP_EL0, TPIDR_EL1 or DAIF access.
+/// The caller owns PC advancement. An unrecognized form has no effects.
+bool executeAArch64LocalRegister(const cs_insn &Instruction,
+                                 AArch64MachineState &State,
+                                 std::optional<uint64_t> EL0StackPointer,
+                                 uint64_t &DAIF);
+/// Return the original target VA of an admitted supervisor DC ZVA.
+std::optional<uint64_t>
+decodeAArch64ZeroByAddress(const cs_insn &Instruction,
+                           const AArch64MachineState &State);
 struct AArch64MemoryAccess {
   uint64_t Address;
   RegisterValue Value;

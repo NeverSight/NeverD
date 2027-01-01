@@ -14,6 +14,7 @@
 #include <QKeyEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QResizeEvent>
 #include <QTextLine>
 #include <QToolTip>
 #include <algorithm>
@@ -536,6 +537,15 @@ int GraphView::columnAt(const Row &row, const Node &node, QPointF scene) const {
 
 void GraphView::resizeEvent(QResizeEvent *event) {
   QWidget::resizeEvent(event);
+  // Docking F5 beside the graph can cut the selected block in half. Recenter
+  // only when that block was visible before the split; respect manual panning.
+  if (event->oldSize().width() > width() && cursorNode_ >= 0 &&
+      cursorNode_ < nodes_.size()) {
+    const auto &box = nodes_[cursorNode_].box;
+    const QRectF before(origin_, QSizeF(event->oldSize()) / scale_);
+    if (before.contains(box) && box.right() > visibleScene().right())
+      origin_.setX(box.center().x() - width() / (2 * scale_));
+  }
   emit viewChanged();
 }
 

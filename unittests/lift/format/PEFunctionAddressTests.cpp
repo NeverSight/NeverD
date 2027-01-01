@@ -99,6 +99,97 @@ TEST(X64FunctionAddresses, TakingADeclaredDispatchAddressPreservesItsEntry) {
   EXPECT_FALSE(Detect(true, true, true));
 }
 
+TEST(X64FunctionAddresses, ALeafCallbackCanFollowTheFrameThatPassesIt) {
+  enum class Case {
+    Argument,
+    Copy,
+    NoRange,
+    Partial,
+    Handler,
+    HandlerData,
+    DeadCode,
+    CutCall,
+    Inside,
+    NotAnArgument,
+    Replaced,
+    Truncated,
+    OwnJump,
+    IndirectJump,
+    NoExit,
+    Data,
+    Continuation
+  };
+  for (Case Shape :
+       {Case::Argument, Case::Copy, Case::NoRange, Case::Partial, Case::Handler,
+        Case::HandlerData, Case::DeadCode, Case::CutCall, Case::Inside,
+        Case::NotAnArgument, Case::Replaced, Case::Truncated, Case::OwnJump,
+        Case::IndirectJump, Case::NoExit, Case::Data, Case::Continuation}) {
+    SCOPED_TRACE(static_cast<int>(Shape));
+    auto Img = peImage();
+    const va_t Target = Img.Entry + 0x40;
+    const va_t Callee = Img.Entry + 0x80;
+    auto *Code = Img.Segments.front().Data.data() + (Img.Entry - Img.Base);
+    // The next known entry is Callee. Target has no prologue or unwind row.
+    const uint8_t Frame[] = {0x48, 0x83, 0xec, 0x28}; // sub rsp,40
+    std::copy(std::begin(Frame), std::end(Frame), Code);
+    if (Shape == Case::DeadCode)
+      Code[0] = 0xc3;
+    addressInsn(Img, Img.Entry + 4, Target);
+    Code[6] = Shape == Case::Argument ? 0x0d : 0x05; // rcx or rax
+    const uint8_t Call[] = {
+        0x48, 0x89, 0xc1,            // mov rcx,rax
+        0x31, 0xd2,                  // xor edx,edx
+        0xe8, 0,    0,    0,    0,   // call Callee
+        0x48, 0x83, 0xc4, 0x28, 0xc3 // add rsp,40; ret
+    };
+    std::copy(std::begin(Call), std::end(Call), Code + 11);
+    writeLE<int32_t>(Code + 17, int32_t(Callee - (Img.Entry + 21)));
+    if (Shape == Case::Argument)
+      std::fill_n(Code + 11, 3, 0x90);
+    if (Shape == Case::NotAnArgument)
+      Code[13] = 0xc0; // mov rax,rax
+    if (Shape == Case::Replaced)
+      Code[15] = 0xc9; // xor ecx,ecx
+    if (Shape == Case::Truncated)
+      Code[11] = 0x90; // mov ecx,eax
+    if (Shape == Case::OwnJump || Shape == Case::IndirectJump) {
+      Code[25] = Shape == Case::OwnJump ? 0xeb : 0xff;
+      Code[26] = Shape == Case::OwnJump ? 0x40 - 27 : 0xe0;
+    }
+    Code[Callee - Img.Entry] = 0xc3;
+    auto *Leaf = Code + (Target - Img.Entry);
+    Leaf[0] = 0x31;
+    Leaf[1] = 0xc0;
+    Leaf[2] = Shape == Case::NoExit ? 0x0f : 0xc3;
+    Leaf[3] = 0x04;
+    if (Shape == Case::Data)
+      Img.DataInCode.insert(Target);
+    if (Shape == Case::Continuation)
+      Img.ContinuationCodeStarts.insert(Target);
+    if (Shape != Case::NoRange) {
+      auto &F = Img.ExceptionMetadata.Functions.emplace_back();
+      F.Encoding = ExceptionEncoding::X64UnwindV1;
+      const bool Jump = Shape == Case::OwnJump || Shape == Case::IndirectJump;
+      F.CodeRange = {Img.Entry, Shape == Case::Inside
+                                    ? Target + 3
+                                    : Img.Entry + (Jump ? 27 : 26)};
+      if (Shape == Case::Partial)
+        F.ParseStatus = ExceptionParseStatus::Partial;
+      if (Shape == Case::Handler)
+        F.UnwindFlags = 1;
+      if (Shape == Case::HandlerData)
+        F.HandlerDataVA = Img.Base + 0x4000;
+      if (Shape == Case::CutCall)
+        F.CodeRange.End = Img.Entry + 20;
+      Img.ExceptionMetadata.rebuildIndex();
+    }
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Img));
+    EXPECT_EQ(hasEntry(FuncDetector().detect(Img, Dec), Target),
+              Shape == Case::Argument || Shape == Case::Copy);
+  }
+}
+
 TEST(X64FunctionAddresses, RequiresPointerInstructionOwnershipAndCallableExit) {
   enum class Shape {
     Before,

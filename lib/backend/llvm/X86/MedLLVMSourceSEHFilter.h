@@ -23,7 +23,6 @@ struct SourceFilterPlan {
   std::vector<llvm::Value *> Captures;
   std::vector<llvm::AllocaInst *> PrivateSlots;
   std::vector<llvm::StoreInst *> Initializers;
-  std::vector<llvm::StoreInst *> PrivateWrites;
 };
 
 /// Filters share an immutable parent during preflight. Charge the same

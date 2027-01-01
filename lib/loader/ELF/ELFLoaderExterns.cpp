@@ -17,10 +17,12 @@
 
 #include "ELFLoaderDetail.h"
 
+#include "neverd/libc/LibCCompilerRuntime.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/PointerRelocation.h"
 #include "neverd/object/SectionNames.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/BinaryFormat/ELF.h"
 
 #include <cstring>
@@ -66,6 +68,12 @@ bool namesUndefinedRoutine(const SymT &Sym, llvm::StringRef Name) {
   case STT_GNU_IFUNC:
     return true;
   case STT_NOTYPE:
+    if (Name.starts_with("__") &&
+        llvm::any_of(libc::kCompilerRuntimeIntegerArity,
+                     [&](const auto &Entry) {
+                       return Name.drop_front(2) == llvm::StringRef(Entry.Name);
+                     }))
+      return true;
     return libc::isKnownFunction(Name) && !libc::headerOfDataObject(Name);
   default:
     return false;
@@ -74,10 +82,6 @@ bool namesUndefinedRoutine(const SymT &Sym, llvm::StringRef Name) {
 } // namespace
 
 namespace {
-
-/// The `_GLOBAL_OFFSET_TABLE_` an i386 or ARM object addresses its GOT from
-/// is the linker's, not a function or datum of another module.
-constexpr llvm::StringLiteral kGlobalOffsetTable("_GLOBAL_OFFSET_TABLE_");
 
 /// One relocation of an allocated section, as the extern plan reads it.
 struct ObjectRelocation {
@@ -335,7 +339,8 @@ void addObjectExterns(const llvm::object::ELFFile<ELFT> &ELF,
     }
     if (!Address)
       continue;
-    object_externs::writeCell(Externs, GOT, Index, *Address);
+    object_externs::writeCell(Externs, GOT, Index, *Address,
+                              ELFT::Endianness == llvm::endianness::little);
     // An undefined data symbol's entry binds that symbol, as a linked GOT
     // slot does (collectDataSymbolBindings): it points into no storage of
     // the object's.

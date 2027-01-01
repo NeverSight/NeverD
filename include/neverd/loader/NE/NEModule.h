@@ -14,7 +14,7 @@
 /// limits, fails to read; a part the format does not allow is read as the
 /// file states it, with a problem that says what is wrong, for whoever uses
 /// the part to refuse.  It reads structure only: NECode lists the code
-/// segments' 16-bit x86 code, which no part of NeverD lifts.
+/// segments' 16-bit x86 code for listing and word recovery.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_LOADER_NE_NEMODULE_H
@@ -61,6 +61,9 @@ inline constexpr uint16_t Preload = 0x0040;
 /// Execute-only for a code segment, read-only for a data segment.
 inline constexpr uint16_t ExecuteOrReadOnly = 0x0080;
 inline constexpr uint16_t Relocations = 0x0100;
+/// The descriptor privilege level occupies bits 10 and 11.
+inline constexpr uint16_t PrivilegeLevelMask = 0x0C00;
+inline constexpr uint16_t Discardable = 0x1000;
 } // namespace segment_flags
 
 /// The flags of an entry point.

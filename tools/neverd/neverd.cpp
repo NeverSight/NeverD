@@ -16,7 +16,9 @@
 #include "../../lib/sdk/capi/FastSessionLoad.h"
 #include "../../lib/sdk/capi/StaticLibraryChoice.h"
 #include "NeverDCLI.h"
+#include "NeverDRunText.h"
 #include "NeverDSignatureFetch.h"
+#include "NeverDSkillHint.h"
 #include "NeverDSymbolDownload.h"
 
 #include "neverd/Common.h"
@@ -31,20 +33,21 @@
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/Config/llvm-config.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/Debug.h"
-#include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/FormatVariadic.h"
 #include "llvm/Support/InitLLVM.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
 
-#include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <set>
+#include <string>
 #include <utility>
+#include <vector>
 
 using namespace llvm;
 using namespace neverd;
@@ -56,28 +59,6 @@ int main(int Argc, char *Argv[]) {
   return neverd::runWithLargeStack(realMain, Argc, Argv);
 }
 
-// LLVM's default reaction to a failed allocation is "LLVM ERROR: out of memory"
-// plus a symbol-less stack trace, which reads like an LLVM bug and tells the
-// user nothing about what to do.  Name the levers that lower lift memory.  LLVM
-// requires a bad-allocation handler not to allocate and not to return, so keep
-// this to raw diagnostic writes and terminate immediately afterwards.
-static void reportOutOfMemory(void *, const char *Reason, bool) {
-  errs()
-      << "error: out of memory: " << (Reason ? Reason : "allocation failed")
-      << "\n"
-         "  Large binaries retain more IR, and concurrent LLVM emission\n"
-         "  adds one working set per worker thread.  To lower the peak:\n"
-         "    * NEVERD_THREADS=1 (or 2) to shrink the concurrent working set\n"
-         "    * --max-func=N to lift only the first N functions\n"
-         "    * --no-opt to skip the LLVM optimization pipeline\n";
-  if constexpr (sizeof(void *) == 4)
-    errs() << "  This is a 32-bit build; its address space caps usable memory\n"
-              "  at 2-4 GB regardless of how much RAM the machine has.  A\n"
-              "  64-bit build is the real fix for multi-megabyte inputs.\n";
-  errs().flush();
-  std::_Exit(1);
-}
-
 // These text modes bypass the shared session banner. Opt in rather than
 // assuming that lack of --json means text (web, execution, objdump
 // capabilities and several inventories have implicit JSON output).
@@ -86,7 +67,8 @@ static bool hasStandaloneTextOutput() {
       OptimizeIRJson)
     return false;
   return IdentifyCmd || NECmd || (PluginsCmd && PluginRun.empty()) ||
-         ((WasmCmd || CILCmd) && !WasmInventory) ||
+         ((WasmCmd || CILCmd) && !WasmInventory &&
+          !WasmInspect.getNumOccurrences()) ||
          (JavaCmd && !JavaInventory) || LuaCmd ||
          (PythonCmd && !PythonNative.getNumOccurrences()) ||
          (MobileCmd && !MobileInternalIOSWorker &&
@@ -101,7 +83,7 @@ static int realMain(int Argc, char *Argv[]) {
   // temporary file without entering LLVM's crash handler.
   InitLLVM X(Argc, Argv, /*InstallPipeSignalExitHandler=*/true,
              /*NeedsPOSIXUtilitySignalHandling=*/true);
-  install_bad_alloc_error_handler(reportOutOfMemory);
+  installOutOfMemoryReport();
 
   // LLVM exits inside the parser for help and version. Recognize only a
   // standalone request, not a flag embedded in a machine-oriented command.
@@ -113,6 +95,10 @@ static int realMain(int Argc, char *Argv[]) {
       maybeShowUpdatedSkill();
   }
 
+  cl::SetVersionPrinter([](raw_ostream &OS) {
+    OS << ProjectName << " v" << VersionString
+       << " (LLVM " LLVM_VERSION_STRING ")\n";
+  });
   cl::ParseCommandLineOptions(
       Argc, Argv,
       (Twine(ProjectName) + " Decompiler Engine v" + VersionString).str());
@@ -132,6 +118,8 @@ static int realMain(int Argc, char *Argv[]) {
     return runModelScan();
   if (PluginsCmd)
     return runPlugins(Argv[0]);
+  if (ArchitectureCmd)
+    return runArchitecture();
   if (WasmCmd || CILCmd)
     return runModuleRecovery();
   if (BytecodeCmd)
@@ -150,7 +138,7 @@ static int realMain(int Argc, char *Argv[]) {
   // gets its rows.
   if (IdentifyCmd)
     return runIdentify();
-  // ne reads an NE module's tables, which no loader of NeverD lifts.
+  // NE listing and AX recovery use segmented addresses from the module.
   if (NECmd)
     return runNEModule();
   if (DebugCmd)
@@ -405,34 +393,13 @@ static int realMain(int Argc, char *Argv[]) {
     }
   }
 
-  if (!JsonOutput) {
-    errs() << "Loading " << pathToUTF8(Path.filename()) << "...\n";
-    neverd_session_set_load_progress(
-        Sess,
-        [](void *, const char *Phase, unsigned long long Done,
-           unsigned long long Total, const char *Detail) {
-          if (!Phase)
-            return;
-          llvm::StringRef Name(Phase);
-          if (Name == "debug" && Total > 0) {
-            errs() << "\rLoading debug symbols " << Done << "/" << Total;
-            if (Detail && Detail[0])
-              errs() << " (" << Detail << ")";
-            errs() << "                    ";
-            errs().flush();
-            return;
-          }
-          if (Name == "ready") {
-            errs() << "\rLoaded                          \n";
-            errs().flush();
-            return;
-          }
-          if (Name == "image" && Done == 0) {
-            errs() << "Reading image...\n";
-            errs().flush();
-          }
-        },
-        nullptr);
+  // Extraction modes reserve stdout for the requested data, including
+  // when an error leaves no data to emit.
+  const bool QuietLoad = JsonOutput || (DecompileCmd && InlineAssembly) ||
+                         (HeadersCmd && headersExtractPayload());
+  if (!QuietLoad) {
+    sayLoading(Path);
+    neverd_session_set_load_progress(Sess, showLoadProgress, nullptr);
   }
   // A static library of several objects is read as the member that defines
   // the function --func names, as a linker resolves it, unless
@@ -447,7 +414,7 @@ static int realMain(int Argc, char *Argv[]) {
   // the member --archive-member names.
   if (!LoadLoader.empty() || !LoadCacheImage.empty() ||
       !LoadMachOSlice.empty() || !ArchiveMember.empty() ||
-      !LoadHybridView.empty()) {
+      !LoadHybridView.empty() || LoadVectors || LoadEntries.size() > 1) {
     json::Object Options;
     if (!LoadLoader.empty() || !LoadCacheImage.empty())
       Options[macho_loader::cache_load::kLoaderKey] =
@@ -467,9 +434,19 @@ static int realMain(int Argc, char *Argv[]) {
       Options["platform"] = LoadPlatform.getValue();
     for (const auto &[Key, Flag] :
          {std::pair{"base", &LoadBase}, std::pair{"offset", &LoadOffset},
-          std::pair{"size", &LoadSize}, std::pair{"entry", &LoadEntry}})
+          std::pair{"size", &LoadSize}})
       if (!Flag->empty())
         Options[Key] = Flag->getValue();
+    if (!LoadEntries.empty())
+      Options["entry"] = LoadEntries[0];
+    if (LoadEntries.size() > 1) {
+      json::Array Entries;
+      for (size_t I = 1; I < LoadEntries.size(); ++I)
+        Entries.push_back(LoadEntries[I]);
+      Options["additional_entries"] = std::move(Entries);
+    }
+    if (LoadVectors)
+      Options["vectors"] = true;
     const std::string Text =
         formatv("{0}", json::Value(std::move(Options))).str();
     if (neverd_session_set_load_options(Sess, Text.c_str()) != 0) {
@@ -494,7 +471,7 @@ static int realMain(int Argc, char *Argv[]) {
     Loaded = neverd_session_load(Sess, InputFile.getValue().c_str());
   }
   if (!Loaded) {
-    if (!JsonOutput)
+    if (!QuietLoad)
       errs() << "\n";
     WithColor::error() << "failed to load: " << takeLastError(Sess) << "\n";
     return 1;
@@ -511,7 +488,7 @@ static int realMain(int Argc, char *Argv[]) {
     if (Found < 0 || neverd_func_entry(Sess, Found) != NameHint) {
       neverd_session_restrict_function(Sess, 0);
       if (!neverd_session_load(Sess, InputFile.getValue().c_str())) {
-        if (!JsonOutput)
+        if (!QuietLoad)
           errs() << "\n";
         WithColor::error() << "failed to load: " << takeLastError(Sess) << "\n";
         return 1;
@@ -540,41 +517,34 @@ static int realMain(int Argc, char *Argv[]) {
     }
   }
 
-  if (!PatchBytesCmd && !JsonOutput && !SymbolicCmd && !ScanCmd &&
-      !(PatchCmd && PatchReport)) {
-    if (!ExportCmd)
-      maybeShowUpdatedSkill();
+  // Plain C redirected to a compiler must start with C, not the run
+  // heading. File output and non-source commands keep their usual banner.
+  const bool Announce = !PatchBytesCmd && !QuietLoad && !SymbolicCmd &&
+                        !ScanCmd && !(PatchCmd && PatchReport);
+  if (Announce && !ExportCmd)
+    maybeShowUpdatedSkill();
+  const bool COnStdout = DecompileCmd && decompileCToStdout();
+  if (Announce && !COnStdout) {
     const char *ArchStr = neverd_session_arch_name(Sess);
-    outs() << "=== " << ProjectName << " v" << VersionString << " (" << Command
-           << ") ===\n";
-    outs() << "File:  " << pathToUTF8(Path.filename()) << "\n";
-    outs() << "Arch:  " << ArchStr << "\n";
+    const std::string ArchName = ArchStr ? ArchStr : "";
     neverd_free_string(ArchStr);
-
-    // Which names the run is working from is worth stating up front: it
-    // explains why a function reads as `parse_header` in one run and
-    // `sub_140001A20` in the next.
-    // A MAP read beside a PDB or DWARF follows it.
+    std::vector<NamesSource> Names;
     const char *DbgFiles = neverd_session_debug_info_json(Sess);
     if (auto Parsed = llvm::json::parse(DbgFiles)) {
-      std::string Line;
       if (const auto *Files = Parsed->getAsObject()->getArray("files"))
         for (const auto &File : *Files) {
           const auto *Entry = File.getAsObject();
-          if (!Line.empty())
-            Line += ", ";
-          Line += Entry->getString("kind").value_or("").str() + " (" +
-                  pathToUTF8(std::filesystem::u8path(
-                                 Entry->getString("path").value_or("").str())
-                                 .filename()) +
-                  ")";
+          Names.push_back(
+              {Entry->getString("kind").value_or("").str(),
+               pathToUTF8(std::filesystem::u8path(
+                              Entry->getString("path").value_or("").str())
+                              .filename())});
         }
-      if (!Line.empty())
-        outs() << "Debug: " << Line << "\n";
     } else {
       consumeError(Parsed.takeError());
     }
     neverd_free_string(DbgFiles);
+    printRunHeading(Command, Path, ArchName, Names);
   }
 
   // Dispatch to the category handler for the active subcommand.  Each reads its

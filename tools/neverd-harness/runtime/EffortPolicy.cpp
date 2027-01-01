@@ -301,6 +301,8 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
   // of tools advertised by the workspace change the difficulty.
   if (LastBatch == ToolBatch::Failed)
     return choose(Task::Analysis, "failure");
+  if (LastBatch == ToolBatch::Declined)
+    return choose(Task::Analysis, "object_declined");
   // Extra user messages in the same run are not failed attempts. Apply
   // ordinary effort selection to the combined request, not repair effort.
   if (RequestedArgumentCorrection || RequestedAnswerCorrection ||
@@ -471,42 +473,81 @@ void HarnessLoop::configureReadTrial() {
       !Profile.ReasoningEffort.isEmpty())
     return;
   const auto policy = scopedBudget(Profile, "NEVERD_HARNESS_EFFORT_BUDGET");
-  SerialReadTrial =
-      policy["serialRead"] == true && startsWithProjectRead(Prompt);
-  ReadReview = SerialReadTrial &&
-               Profile.Protocol == ModelProtocol::Responses &&
-               policy["readReview"] == true;
-  if (SerialReadTrial && Profile.Protocol == ModelProtocol::Responses &&
-      !ReadReview && policy["localRead"] == true) {
+  if (policy["serialRead"] != true)
+    return;
+  SerialReadTrial = startsWithProjectRead(Prompt);
+  const bool lean = policy["readLean"] == true && BackendAdvice.Length;
+  if (Profile.Protocol != ModelProtocol::Responses ||
+      (!SerialReadTrial && !lean))
+    return;
+  ReadReview = SerialReadTrial && policy["readReview"] == true;
+  if (policy["readReview"] == true || policy["localRead"] != true)
+    return;
+  if (SerialReadTrial)
     LocalRead = ReadCheck::parse(Prompt);
-    if (policy["relationalRead"] == true) {
-      ReadConclusions = policy["readConclusion"] == true;
-      if (!LocalRead) {
-        const auto previous = previousReadAnswer();
-        LocalRead = ReadCheck::parseRelation(
-            Prompt,
-            ReadConclusions ? ReadCheck::previousValue(previous) : previous);
-      }
-      if (LocalRead && ReadConclusions && policy["readDiscourse"] == true) {
-        if (policy["readSemantic"] == true) {
-          Reader = ReadReader::Corroborate;
-          if (policy["readCandidate"] == true) {
-            Reader = ReadReader::Quote;
-            if (policy["readLocator"] == true)
-              Reader = policy["readChoice"] == true ? ReadReader::Choose
-                                                    : ReadReader::Locate;
-          }
-        }
-        const bool graph =
-            Reader == ReadReader::Choose && policy["readGraph"] == true;
-        LocalRead->trackDiscourse(graph);
-        ReadBinding = graph && policy["readBinding"] == true;
-        ReadCitation = ReadBinding && policy["readCitation"] == true;
-        ReadAnchor = ReadCitation && policy["readAnchor"] == true;
-        ReadRoles = ReadAnchor && policy["readRoles"] == true;
-      }
+  if (policy["relationalRead"] != true)
+    return;
+  ReadConclusions = policy["readConclusion"] == true;
+  if (SerialReadTrial && !LocalRead) {
+    const auto previous = previousReadAnswer();
+    LocalRead = ReadCheck::parseRelation(
+        Prompt,
+        ReadConclusions ? ReadCheck::previousValue(previous) : previous);
+  }
+  if ((SerialReadTrial && !LocalRead) || !ReadConclusions ||
+      policy["readDiscourse"] != true)
+    return;
+  if (policy["readSemantic"] == true) {
+    Reader = ReadReader::Corroborate;
+    if (policy["readCandidate"] == true) {
+      Reader = ReadReader::Quote;
+      if (policy["readLocator"] == true)
+        Reader = policy["readChoice"] == true ? ReadReader::Choose
+                                              : ReadReader::Locate;
     }
   }
+  const bool graph =
+      Reader == ReadReader::Choose && policy["readGraph"] == true;
+  if (LocalRead)
+    LocalRead->trackDiscourse(graph);
+  ReadBinding = graph && policy["readBinding"] == true;
+  ReadCitation = ReadBinding && policy["readCitation"] == true;
+  ReadAnchor = ReadCitation && policy["readAnchor"] == true;
+  ReadRoles = ReadAnchor && policy["readRoles"] == true;
+  if (ReadRoles && lean) {
+    // Cross the two instruction changes without changing which receipts
+    // are collected, or when the verifier may request a correction.
+    ReadSerialPrompt = policy["readSerialPrompt"] == true;
+    ReadOnePass = policy["readOnePass"] == true;
+    if (ReadOnePass && !ReadSerialPrompt && SerialReadTrial) {
+      ReadRecordIndex = policy["readRecordIndex"] == true;
+      ReadQuickRoute = policy["readQuickRoute"] == true &&
+                       judgeLevels(Profile).contains("low");
+    }
+    // Only the opted-in profile needs a second role. Keep the original
+    // trust rules, approvals, scope and literal preferences on both.
+    ReadSystem = System;
+    ReadSystem.replace(
+        BackendAdvice.Start, BackendAdvice.Length,
+        "Project files only. No execution, emulation, debugging, "
+        "downloads, installs or reimplementation.\n");
+  }
+}
+
+void HarnessLoop::applyReadEffort(TurnProfile &turn) const {
+  // Only route a known next read, after normal tool resolution. Re-evaluate
+  // after each receipt; never downgrade a draft, correction or deep request.
+  if (!ReadQuickRoute || readGuidance() != ReadGuidance::Next ||
+      Budget->Turn.Incomplete || Budget->Turn.Estimated || Budget->TokenLimit ||
+      BeforeHandoff || !Checkpoint.isEmpty() ||
+      (turn.Reason != "chat" && turn.Reason != "tool" &&
+       turn.Reason != "tools"))
+    return;
+  turn.QuickRoute = true;
+  turn.NeedsJudge = false;
+  turn.Reason = "read";
+  turn.Preferred = "low";
+  turn.Request.ReasoningEffort = "low";
 }
 
 bool HarnessLoop::startReadJudge(ModelTurn &turn, const char *initialForm) {
@@ -821,7 +862,7 @@ void HarnessLoop::finishEffortJudge(const ModelTurn &turn) {
     // Attribute the server minimum to the model that actually replied.
     auto route = Profile;
     if (!EffortJudgeModel.isEmpty())
-      route.Model = EffortJudgeModel;
+      route.useAdvisorModel(EffortJudgeModel);
     recordPreflightCooldown(route, turn.RetryAfterSeconds);
     const int serverWait = chatCooldownMs(route);
     const int delay = serverWait > 0 ? serverWait : TransientRetryDelayMs;

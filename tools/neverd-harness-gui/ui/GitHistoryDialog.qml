@@ -22,6 +22,10 @@ SheetDialog {
     readonly property bool canCompare: fileOnly && inScope && (!!baseId || repo.historyPage > 0
         || repo.moreHistory || repo.history.length > (applied ? 0 : 1))
     readonly property bool stacked: !fileOnly && availableWidth < Theme.baseMetrics.height * 32
+    // The sheet is brighter than the chat. Keep the cursor stronger than
+    // a hovered neighbour on the surface these rows actually sit on.
+    readonly property color selectedPaper: Theme.selectionOn(Theme.background)
+    property bool keyboardHints: false
     MarkdownDocument { id: clipboard }
     objectName: "gitHistoryDialog"
     parent: Overlay.overlay
@@ -132,6 +136,19 @@ SheetDialog {
         color: Theme.secondary
         font.pointSize: Theme.smallPointSize
     }
+    component RowHint: ThemedToolTip {
+        required property ScrollList list
+        required property bool clipped
+        required property bool current
+        // One disclosure at a time. Never cover the target or follow a
+        // cached delegate once it has scrolled out of the viewport.
+        readonly property real rowTop: parent.y - list.contentY
+        y: rowTop + parent.height + height + Theme.spaceTiny <= list.height || rowTop < height + Theme.spaceTiny
+           ? parent.height + Theme.spaceTiny : -height - Theme.spaceTiny
+        visible: clipped && !sheet.repo.busy && !list.scrolling && !parent.down
+                 && (sheet.keyboardHints ? current : parent.hovered)
+                 && rowTop + parent.height > 0 && rowTop < list.height
+    }
     Timer { id: copied; interval: 1500; property string commitId }
     function copyId(id) {
         clipboard.copyText(id)
@@ -142,7 +159,7 @@ SheetDialog {
         required property string hash
         readonly property bool done: copied.running && copied.commitId === hash
         glyph: done ? "check" : "copy"
-        glyphColor: done ? Theme.resultInk : Theme.secondary
+        glyphColor: done ? Theme.resultInk : commandInk
         hint: done ? qsTranslate("ChatTranscript", "Copied") : qsTr("Copy commit ID")
         enabled: !!hash && !sheet.repo.busy
         onClicked: sheet.copyId(hash)
@@ -211,6 +228,9 @@ SheetDialog {
         GridLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            HoverHandler {
+                onPointChanged: sheet.keyboardHints = false
+            }
             columns: sheet.stacked ? 1 : 3
             columnSpacing: Theme.spaceMedium
             rowSpacing: Theme.spaceSmall
@@ -296,6 +316,7 @@ SheetDialog {
                         currentIndex = count ? 0 : -1
                         positionViewAtBeginning()
                     }
+                    Keys.onPressed: sheet.keyboardHints = true
                     Keys.onReturnPressed: if (currentItem) currentItem.click()
                     Keys.onEnterPressed: if (currentItem) currentItem.click()
                     PaneHint {
@@ -348,10 +369,10 @@ SheetDialog {
                         }
                         background: Rectangle {
                             radius: Theme.toolRadius
-                            color: revision.highlighted ? Theme.rowSelected
-                                 : revision.hovered && !revision.chosen ? Theme.hover : "transparent"
-                            border.width: Theme.highContrast && revision.highlighted ? 1 : 0
-                            border.color: Theme.focusBorder
+                            color: revision.highlighted ? sheet.selectedPaper
+                                 : revision.hovered ? Theme.hover : "transparent"
+                            border.width: Theme.highContrast && (revision.highlighted || revision.hovered) ? 1 : 0
+                            border.color: revision.highlighted ? Theme.focusBorder : Theme.toolHoverBorder
                         }
                         contentItem: RowLayout {
                             spacing: Theme.spaceSmall
@@ -429,8 +450,10 @@ SheetDialog {
                                 }
                             }
                         }
-                        ThemedToolTip {
-                            visible: revision.hovered && (subject.truncated || author.truncated || date.truncated)
+                        RowHint {
+                            list: log
+                            clipped: subject.truncated || author.truncated || date.truncated
+                            current: revision.current
                             text: revision.Accessible.name
                         }
                     }
@@ -481,36 +504,58 @@ SheetDialog {
                     rowHeight: Theme.navigationHeight
                     model: sheet.inScope ? sheet.repo.commitFiles : []
                     onCurrentIndexChanged: stopWheel()
-                    Keys.onReturnPressed: if (currentItem) currentItem.open()
-                    Keys.onEnterPressed: if (currentItem) currentItem.open()
-                    delegate: RowLayout {
+                    onActiveFocusChanged: if (activeFocus) sheet.keyboardHints = true
+                    Keys.onPressed: sheet.keyboardHints = true
+                    Keys.onReturnPressed: if (currentItem?.enabled) currentItem.click()
+                    Keys.onEnterPressed: if (currentItem?.enabled) currentItem.click()
+                    delegate: GitPathButton {
                         id: file
                         required property var modelData
+                        objectName: "gitHistoryFile:" + modelData.path
                         width: files.width - files.bar.width
                         transform: files.rowInset
-                        height: files.rowHeight
-                        spacing: Theme.spaceTiny
-                        function open() { if (patch.enabled) patch.click() }
-                        GitPathButton {
-                            id: patch
-                            focusPolicy: Qt.ClickFocus
-                            checked: files.activeFocus && file.ListView.isCurrentItem
-                            objectName: "gitHistoryFile:" + file.modelData.path
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            Layout.minimumWidth: 0
-                            enabled: file.modelData.available && !sheet.repo.busy
-                            entry: file.modelData
-                            clipGlyph: Theme.clipsGlyph(this, files)
-                            onClicked: sheet.repo.showCommitFile(file.modelData.path)
-                        }
+                        height: Math.max(files.rowHeight, implicitContentHeight + topPadding + bottomPadding)
+                        entry: modelData
+                        stacked: !fitsInline
+                        clipGlyph: Theme.clipsGlyph(this, files)
+                        focusPolicy: Qt.ClickFocus
+                        enabled: modelData.available && !sheet.repo.busy
+                        hoverEnabled: enabled
+                        checked: files.activeFocus && ListView.isCurrentItem
+                        Accessible.selected: checked
+                        Accessible.name: actionHint
+                        hint: pathClipped ? "" : actionHint
+                        onClicked: sheet.repo.showCommitFile(modelData.path)
+                        // Include the status in the same hit area as the name.
+                        readonly property real trailing: status.implicitWidth + 2 * Theme.spaceSmall
+                        leftPadding: mirrored ? trailing : Theme.spaceSmall
+                        rightPadding: mirrored ? Theme.spaceSmall : trailing
                         Label {
+                            id: status
+                            anchors.right: parent.right
+                            anchors.rightMargin: Theme.spaceSmall
+                            anchors.verticalCenter: parent.verticalCenter
                             text: file.modelData.status
                             textFormat: Text.PlainText
-                            color: !file.modelData.available ? Theme.quiet : text === "D" ? Theme.error
-                                 : text === "M" ? Theme.attention : Theme.resultInk
+                            color: !file.modelData.available ? Theme.quiet
+                                 : file.checked && Theme.highContrast ? Theme.rowSelectedText
+                                 : text === "D" ? Theme.error : text === "M" ? Theme.attention : Theme.resultInk
                             font.family: "JetBrains Mono NL"
                             font.pointSize: Theme.smallPointSize
+                        }
+                        background: Rectangle {
+                            radius: Theme.toolRadius
+                            color: file.checked ? sheet.selectedPaper : file.hovered ? Theme.hover : "transparent"
+                            border.width: Theme.highContrast && (file.checked || file.hovered) ? 1 : 0
+                            border.color: file.checked ? Theme.focusBorder : Theme.toolHoverBorder
+                        }
+                        RowHint {
+                            objectName: "filePathHint"
+                            list: files
+                            clipped: file.pathClipped
+                            current: file.checked
+                            text: file.text
+                            pathLeaf: file.text.slice(file.split + 1)
                         }
                     }
                     PaneHint {

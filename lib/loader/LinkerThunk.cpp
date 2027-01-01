@@ -8,11 +8,17 @@
 
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/DirectBranch.h"
+#include "neverd/loader/Limits.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
+#include "neverd/support/ISAEncoding.h"
 #include "neverd/support/InstructionFields.h"
+#include "neverd/support/ProloguePatterns.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/Support/MathExtras.h"
+
+#include <initializer_list>
 
 namespace neverd {
 namespace {
@@ -63,6 +69,23 @@ std::optional<LinkerThunk> directJump(const BinaryImage &Img, uint64_t Address,
   return Thunk;
 }
 
+/// The `jmp rel8` at \p Address of an x86 image. A linker writes none, but an
+/// assembler does for a function that jumps on to one near by.
+std::optional<LinkerThunk> shortJump(const BinaryImage &Img, uint64_t Address) {
+  if (Img.Arch != Arch::X86 && Img.Arch != Arch::X64)
+    return std::nullopt;
+  const uint8_t *Insn = Img.readVA(Address, x86::kJccShortLen);
+  if (!Insn || Insn[0] != x86::kJmpRel8)
+    return std::nullopt;
+  LinkerThunk Jump;
+  Jump.Target = wrapToImage(Img, Address + x86::kJccShortLen +
+                                     static_cast<int64_t>(static_cast<int8_t>(
+                                         Insn[x86::kJccShortDispOffset])));
+  Jump.Size = static_cast<uint8_t>(x86::kJccShortLen);
+  Jump.DirectJump = true;
+  return Jump;
+}
+
 /// A thunk of \p Size bytes that enters the 32-bit ARM code address
 /// \p Address in the state its low bit says.
 LinkerThunk interworkingThunk(const BinaryImage &Img, uint64_t Address,
@@ -72,6 +95,62 @@ LinkerThunk interworkingThunk(const BinaryImage &Img, uint64_t Address,
   Thunk.Thumb = (Address & ThumbStateBit) != 0;
   Thunk.Size = Size;
   return Thunk;
+}
+
+/// A 32-bit ARM thunk of BranchEncoding.def whose instructions never vary: the
+/// word behind them says where it goes.
+struct LiteralThunk {
+  /// Where in the thunk the counter that the word is added to reads, or zero
+  /// when the word is the target itself.
+  uint8_t Counter;
+  /// Its instructions, as words in ARM state and as halfwords in Thumb state.
+  uint8_t Count;
+  uint32_t Units[6];
+};
+
+constexpr uint8_t countOf(std::initializer_list<uint32_t> Units) {
+  return static_cast<uint8_t>(Units.size());
+}
+
+constexpr LiteralThunk ArmLiteralThunks[] = {
+#define NEVERD_BRANCH_ARM_LITERAL_THUNK(Counter, ...)                          \
+  {Counter, countOf({__VA_ARGS__}), {__VA_ARGS__}},
+#include "neverd/support/BranchEncoding.def"
+};
+
+constexpr LiteralThunk ThumbLiteralThunks[] = {
+#define NEVERD_BRANCH_THUMB_LITERAL_THUNK(Counter, ...)                        \
+  {Counter, countOf({__VA_ARGS__}), {__VA_ARGS__}},
+#include "neverd/support/BranchEncoding.def"
+};
+
+/// The thunk of \p Rows at \p Address, where \p First is the first unit of the
+/// code and \p UnitAt reads the others, \p UnitBytes each.
+template <typename UnitReader>
+std::optional<LinkerThunk>
+literalThunk(const BinaryImage &Img, uint64_t Address,
+             llvm::ArrayRef<LiteralThunk> Rows, uint32_t First,
+             uint32_t UnitBytes, UnitReader UnitAt) {
+  if (Address % ArmInstructionBytes != 0)
+    return std::nullopt;
+  for (const LiteralThunk &Row : Rows) {
+    if (Row.Units[0] != First)
+      continue;
+    uint32_t Read = 1;
+    while (Read != Row.Count &&
+           UnitAt(Img, Address + Read * UnitBytes) == Row.Units[Read])
+      ++Read;
+    if (Read != Row.Count)
+      continue;
+    const uint32_t CodeBytes = Row.Count * UnitBytes;
+    const std::optional<uint32_t> Word = wordAt(Img, Address + CodeBytes);
+    if (!Word)
+      return std::nullopt;
+    return interworkingThunk(
+        Img, *Word + (Row.Counter ? Address + Row.Counter : 0),
+        static_cast<uint8_t>(CodeBytes + sizeof(uint32_t)));
+  }
+  return std::nullopt;
 }
 
 /// The immediate an ARM-state MOVW (or, when \p Top, MOVT) writes to ip.
@@ -100,8 +179,8 @@ std::optional<BitString> thumbMoveToIP(const BinaryImage &Img, uint64_t Address,
 }
 
 /// An ARM-state long branch at \p Address: `ldr pc, [pc, #-4]` and the
-/// address after it (ARMv5 and GNU long branches), or lld's
-/// `movw ip; movt ip; [add ip, ip, pc;] bx ip`.
+/// address after it (ARMv5 and GNU long branches), another load of the word
+/// after it, or lld's `movw ip; movt ip; [add ip, ip, pc;] bx ip`.
 std::optional<LinkerThunk> armLongBranch(const BinaryImage &Img,
                                          uint64_t Address) {
   const uint64_t SecondAddress = Address + ArmInstructionBytes;
@@ -111,6 +190,9 @@ std::optional<LinkerThunk> armLongBranch(const BinaryImage &Img,
     return std::nullopt;
   if (ArmLoadPCFromNextWord.matches(*First))
     return interworkingThunk(Img, *Second, 2 * ArmInstructionBytes);
+  if (const std::optional<LinkerThunk> Loads = literalThunk(
+          Img, Address, ArmLiteralThunks, *First, ArmInstructionBytes, wordAt))
+    return Loads;
   const std::optional<BitString> Low = armMoveToIP(*First, /*Top=*/false);
   const std::optional<BitString> High =
       Low ? armMoveToIP(*Second, /*Top=*/true) : std::nullopt;
@@ -133,10 +215,31 @@ std::optional<LinkerThunk> armLongBranch(const BinaryImage &Img,
   return std::nullopt;
 }
 
-/// A Thumb long branch at \p Address: lld's
+/// A Thumb long branch at \p Address: `bx pc` and what the ARM code at the
+/// next word does, a load of the word after the instructions, or lld's
 /// `movw ip; movt ip; [add ip, pc;] bx ip`.
 std::optional<LinkerThunk> thumbLongBranch(const BinaryImage &Img,
                                            uint64_t Address) {
+  const std::optional<uint16_t> First = halfwordAt(Img, Address);
+  if (!First)
+    return std::nullopt;
+  if (ThumbBranchExchangePC.matches(*First) &&
+      Address % ArmInstructionBytes == 0) {
+    const uint64_t InARMState = Address + ThumbPCOffset;
+    std::optional<LinkerThunk> Rest =
+        directJump(Img, InARMState, InstructionMode::ARM);
+    if (!Rest)
+      Rest = armLongBranch(Img, InARMState);
+    if (!Rest)
+      return std::nullopt;
+    Rest->Size += ThumbPCOffset;
+    Rest->DirectJump = false;
+    return Rest;
+  }
+  if (const std::optional<LinkerThunk> Loads =
+          literalThunk(Img, Address, ThumbLiteralThunks, *First,
+                       ThumbHalfwordBytes, halfwordAt))
+    return Loads;
   const uint64_t SecondAddress = Address + ThumbWideInstructionBytes;
   const std::optional<BitString> Low =
       thumbMoveToIP(Img, Address, /*Top=*/false);
@@ -237,6 +340,41 @@ linkerThunkAt(const BinaryImage &Img, uint64_t Address, InstructionMode Mode) {
   if (std::optional<LinkerThunk> Jump = directJump(Img, Address, Mode))
     return Jump;
   return linkerLongBranchThunkAt(Img, Address, Mode);
+}
+
+size_t branchTargetMarkerBytes(const BinaryImage &Img, uint64_t Entry) {
+  if (Img.Arch == Arch::X86 || Img.Arch == Arch::X64) {
+    const uint8_t *Bytes = Img.readVA(Entry, x86::kEndbrLen);
+    return Bytes ? x86BranchTargetMarkerLength(Bytes, x86::kEndbrLen) : 0;
+  }
+  if (Img.Arch != Arch::AArch64)
+    return 0;
+  const uint8_t *Bytes = Img.readVA(Entry, aarch64::kInsnSize);
+  if (!Bytes)
+    return 0;
+  const uint32_t Word = readLE<uint32_t>(Bytes);
+  return Word == aarch64::kBTI_C || Word == aarch64::kBTI_JC
+             ? aarch64::kInsnSize
+             : 0;
+}
+
+uint64_t forwardedEntry(const BinaryImage &Img, uint64_t Entry) {
+  for (unsigned Hop = 0; Hop < limits::loader::kLinkerThunkMaxHops; ++Hop) {
+    const uint64_t Jump = Entry + branchTargetMarkerBytes(Img, Entry);
+    std::optional<LinkerThunk> Thunk = linkerThunkAt(
+        Img, Jump,
+        Img.instructionModeAt(Entry).value_or(InstructionMode::Default));
+    if (!Thunk)
+      Thunk = shortJump(Img, Jump);
+    if (!Thunk || !Img.isCodeRange(Entry, Jump - Entry + Thunk->Size))
+      break;
+    const uint64_t Target =
+        normalizeCodeAddress(Thunk->Target, Img.Arch, Img.Mode);
+    if (!Img.isCodeAddress(Target))
+      break;
+    Entry = Target;
+  }
+  return Entry;
 }
 
 } // namespace neverd

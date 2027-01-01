@@ -18,6 +18,34 @@
 #include <QSaveFile>
 
 namespace neverd::harness::terminal {
+namespace {
+// Both the General and Appearance forms share the desktop preferences.
+QString savePreferences(const QString &path, const QJsonObject &original,
+                        const QJsonObject &changed) {
+  // Do not erase a malformed file or a newer desktop layout.
+  QFile source(path);
+  if (source.exists()) {
+    if (!source.open(QIODevice::ReadOnly))
+      return source.errorString();
+    const auto saved = QJsonDocument::fromJson(source.readAll());
+    auto prefs = original.toVariantMap();
+    prefs.insert(saved.object().toVariantMap());
+    if (!saved.isObject() || QJsonObject::fromVariantMap(prefs) != original ||
+        QJsonObject::fromVariantMap(appearance::read(path)) != original)
+      return guiText("neverd::harness::ProjectDocument",
+                     "The file changed on disk. Reload or copy your "
+                     "edits before continuing.");
+    source.close();
+  }
+  QSaveFile out(path);
+  const auto bytes = QJsonDocument(changed).toJson();
+  if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() ||
+      !out.commit())
+    return out.errorString();
+  return {};
+}
+} // namespace
+
 void WorkspaceScreen::toolAccess() {
   picker(TerminalText::tr("Tool access · All chats"));
   const std::array modes{
@@ -84,13 +112,34 @@ void WorkspaceScreen::workspaceSettings() {
 }
 
 void WorkspaceScreen::workspaceAccess() {
+  const auto prefsPath = appearance::filePath(Client.dataDirectory());
+  const auto prefs = QJsonObject::fromVariantMap(appearance::read(prefsPath));
+  const auto project = Client.activeProject();
+  const auto id = field(project, "id");
+  const auto original = field(project, "objectApprovalMode");
+  const QStringList modes{"inherit", "ask", "allow", "deny"};
+  const QStringList names{
+      guiText("WorkspaceSettings", "Use workspace default"),
+      guiText("WorkspaceSettings", "Require approval each time"),
+      guiText("WorkspaceSettings", "Allow automatically"),
+      guiText("WorkspaceSettings", "Decline automatically")};
+  const auto label = guiText("WorkspaceSettings", "This project: %1")
+                         .arg(field(project, "name"));
+  const bool supported = !id.isEmpty() && modes.contains(original);
+  auto workspace = guiText("WorkspaceSettings", "Analysis objects added by AI");
+  if (supported)
+    workspace =
+        guiText("WorkspaceSettings", "Workspace default") + "  ·  " + workspace;
   options(
       {guiText("WorkspaceSettings", "General"),
        {{"sharing", Client.sharing()},
-        {"objects", Client.autoAddAnalysisObjects()},
+        {"objects", Client.autoAddAnalysisObjects() ? "allow" : "ask"},
+        {"projectMode", original},
+        {"hasProjectMode", supported},
         {"path", Client.guiPath()},
         {"use", Client.useMemory()},
-        {"generate", Client.generateMemory()}},
+        {"generate", Client.generateMemory()},
+        {"followUp", prefs["followUp"].toString()}},
        {{"sharing", guiText("WorkspaceSettings",
                             "Share analysis object memory across projects")},
         {"use",
@@ -98,9 +147,14 @@ void WorkspaceScreen::workspaceAccess() {
         {"generate",
          guiText("WorkspaceSettings",
                  "Organize long-term memory automatically when idle")},
-        {"objects",
-         guiText("WorkspaceSettings", "Analysis objects added by AI") +
-             "  ·  " + guiText("WorkspaceSettings", "Allow automatically")},
+        {"objects", workspace, {"ask", "allow"}, names.mid(1, 2)},
+        {"projectMode", label, modes, names, false, PathKind::None,
+         "hasProjectMode"},
+        {"followUp",
+         guiText("WorkspaceSettings", "Enter while a task is running"),
+         {"queue", "steer"},
+         {guiText("Conversation", "Queue for the next round"),
+          guiText("Conversation", "Add to the current task")}},
         {"path",
          guiText("WorkspaceSettings", "NeverD workbench executable"),
          {},
@@ -108,31 +162,52 @@ void WorkspaceScreen::workspaceAccess() {
          false,
          PathKind::File}},
        guiText("WorkspaceSettings", "Save settings"),
-       [this](const QVariantMap &data) {
+       [this, prefsPath, prefs, project, id, original, label, workspace, modes,
+        names](const QVariantMap &data) {
          const auto sharing = data.value("sharing").toBool(),
-                    objects = data.value("objects").toBool();
+                    objects = field(data, "objects") == "allow";
          const auto use = data.value("use").toBool(),
                     generate = data.value("generate").toBool();
          const auto path = field(data, "path");
-         auto apply = [this, sharing, objects, use, generate, path] {
-           if ((sharing != Client.sharing() ||
-                objects != Client.autoAddAnalysisObjects() ||
-                path != Client.guiPath()) &&
-               !Client.updateWorkspaceSettings(sharing, Client.lightTheme(),
-                                               path, objects))
+         const auto followUp = field(data, "followUp");
+         const auto mode = field(data, "projectMode");
+         const bool projectChange = mode != original;
+         auto apply = [this, sharing, objects, use, generate, path, prefsPath,
+                       prefs, followUp, mode, id, projectChange] {
+           // The runtime persists the default and override atomically, and
+           // rejects a form bound to a project that is no longer active.
+           if (projectChange) {
+             if (!Client.updateProjectWorkspaceSettings(
+                     sharing, Client.lightTheme(), path, objects, id, mode))
+               return;
+           } else if ((sharing != Client.sharing() ||
+                       objects != Client.autoAddAnalysisObjects() ||
+                       path != Client.guiPath()) &&
+                      !Client.updateWorkspaceSettings(
+                          sharing, Client.lightTheme(), path, objects))
              return;
            if ((use != Client.useMemory() ||
                 generate != Client.generateMemory()) &&
                !Client.updateMemorySettings(use, generate))
              return;
+           if (followUp != prefs["followUp"].toString()) {
+             auto changed = prefs;
+             changed["followUp"] = followUp;
+             Feedback = savePreferences(prefsPath, prefs, changed);
+             if (!Feedback.isEmpty())
+               return;
+           }
+           State.steerOnEnter = followUp == "steer";
            chat();
          };
          QStringList changes;
-         if (objects && !Client.autoAddAnalysisObjects())
-           changes << guiText("WorkspaceSettings",
-                              "Analysis objects added by AI") +
-                          "  ·  " +
-                          guiText("WorkspaceSettings", "Allow automatically");
+         if (projectChange)
+           changes << label + "\n" + field(project, "directory") + "\n" +
+                          guiText("WorkspaceSettings",
+                                  "Analysis objects added by AI") +
+                          "  ·  " + names.value(modes.indexOf(mode));
+         if (objects != Client.autoAddAnalysisObjects())
+           changes << workspace + "\n" + names.at(objects ? 2 : 1);
          if (sharing && !Client.sharing())
            changes << guiText("WorkspaceSettings",
                               "Share analysis object memory across projects");
@@ -185,34 +260,10 @@ void WorkspaceScreen::guiPreferences() {
                                    .arg(appearance::LastPixelSize));
            return;
          }
-         // Do not erase a malformed file or a newer desktop layout.
-         QFile source(path);
-         if (source.exists()) {
-           if (!source.open(QIODevice::ReadOnly)) {
-             Feedback = source.errorString();
-             return;
-           }
-           const auto saved = QJsonDocument::fromJson(source.readAll());
-           auto prefs = original.toVariantMap();
-           prefs.insert(saved.object().toVariantMap());
-           if (!saved.isObject() ||
-               QJsonObject::fromVariantMap(prefs) != original ||
-               QJsonObject::fromVariantMap(appearance::read(path)) !=
-                   original) {
-             Feedback = guiText("neverd::harness::ProjectDocument",
-                                "The file changed on disk. Reload or copy your "
-                                "edits before continuing.");
-             return;
-           }
-           source.close();
-         }
-         QSaveFile out(path);
-         const auto bytes = QJsonDocument(changed).toJson();
-         if (!out.open(QIODevice::WriteOnly) ||
-             out.write(bytes) != bytes.size() || !out.commit()) {
-           Feedback = out.errorString();
+         Feedback = savePreferences(path, original, changed);
+         if (!Feedback.isEmpty())
            return;
-         }
+         State.steerOnEnter = field(data, "followUp") == "steer";
          TerminalText::installLanguage(appearance::language(data));
          Client.setLanguage(interfaceLanguage());
          TranscriptWidth = 0;

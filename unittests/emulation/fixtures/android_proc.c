@@ -257,7 +257,7 @@ U64 proc_prctl_thread_retirement(void) {
 
 U64 proc_prctl_missing(void) { return prctl(0x53564d41, 0UL, 0UL, 0UL, 0UL); }
 
-U64 proc_prctl_unknown(void) { return prctl(15, 0UL, 0UL, 0UL, 0UL); }
+U64 proc_prctl_unknown(void) { return prctl(0x7ffffffe, 0UL, 0UL, 0UL, 0UL); }
 
 U64 proc_write_stat(void) {
   int FD = open("/fixture/value", 2 | 524288);

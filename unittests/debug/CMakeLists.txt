@@ -1,5 +1,7 @@
 add_neverd_unittest(NeverDDebugInfoTests
   DebugInfoDiscoveryTests.cpp
+  FrameVariableTests.cpp
+  PDBDataObjectTests.cpp
   PDBIdentityTests.cpp
   PDBProcedureSignatureTests.cpp
   SymbolStoreTests.cpp

@@ -21,6 +21,8 @@
 
 #include <fstream>
 #include <iterator>
+#include <string>
+#include <vector>
 
 class X86_64_DebugParams : public NeverDLiftTest {};
 
@@ -133,15 +135,15 @@ TEST_F(X86_64_DebugParams, LLVMCNamesArgumentsWhereTheConventionPassesThem) {
       << Source;
 }
 
-// Both paths to each call in test_debug_frame_argument_callers.s set the
-// first argument to the address of the caller's buffer, so the argument
-// register is that frame address and no assignment of its own forwards it
-// into the call.  The callees' -g DWARF declares their parameters.  The call
-// passes the address as every other use of it prints it, as an integer to
-// dfa_sum's `long` and as a pointer to dfa_first's `const char *`, not a
-// local nothing assigns.
+static fs::path frameArgumentExe() {
+  return fs::path(TEST_OBJ_DIR) / "test_debug_frame_argument.exe";
+}
+
+// Both paths put the same buffer address in the argument register. HighC
+// spells it as an integer for dfa_sum's long and a pointer for dfa_first's
+// const char *, whether the buffer is an array or a field of a frame record.
 TEST_F(X86_64_DebugParams, CallsPassTheFrameAddressTheirArgumentHolds) {
-  const fs::path Exe = fs::path(TEST_OBJ_DIR) / "test_debug_frame_argument.exe";
+  const auto Exe = frameArgumentExe();
   if (!fs::exists(Exe))
     GTEST_SKIP() << "ld.lld did not link " << Exe.string();
   const auto CFile = tmpFile("debug_frame_argument.c");
@@ -149,12 +151,54 @@ TEST_F(X86_64_DebugParams, CallsPassTheFrameAddressTheirArgumentHolds) {
       exec(ndBin(), {"decompile", "-o", CFile.string(), Exe.string()});
   ASSERT_EQ(R.exitCode, 0) << R.err;
   std::ifstream Ifs(CFile);
+  ASSERT_TRUE(Ifs.good()) << CFile;
   const std::string Source((std::istreambuf_iterator<char>(Ifs)),
                            std::istreambuf_iterator<char>());
-  for (const char *Expected : {"dfa_sum((uintptr_t)&stack_storage.var_m18, ",
-                               "dfa_first((int8_t*)&stack_storage.var_m18, "})
+  for (const char *Expected : {"dfa_sum((uintptr_t)", "dfa_first((int8_t*)"})
     EXPECT_NE(Source.find(Expected), std::string::npos) << Expected << "\n"
                                                         << Source;
+}
+
+// Each callee reads the first byte of its caller's buffer and adds the
+// branch-dependent second argument. Exercise both paths to each call.
+TEST_F(X86_64_DebugParams, MergedFrameAddressesReachBothCallees) {
+#if !defined(__linux__) || !defined(__x86_64__)
+  GTEST_SKIP() << "the fixture's entry point uses a Linux x86-64 syscall";
+#else
+  const auto Exe = frameArgumentExe();
+  if (!fs::exists(Exe))
+    GTEST_SKIP() << "ld.lld did not link " << Exe.string();
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "no C compiler to build the callers";
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+    const auto CFile = tmpFile(LLVM ? "llvm.c" : "high.c");
+    std::vector<std::string> Args{"decompile"};
+    if (LLVM)
+      Args.push_back("--llvm");
+    Args.insert(Args.end(), {"-o", CFile.string(), Exe.string()});
+    const auto R = exec(ndBin(), Args);
+    ASSERT_EQ(R.exitCode, 0) << R.err;
+    ASSERT_TRUE(fs::exists(CFile)) << CFile;
+    std::ofstream(CFile, std::ios::app) << R"c(
+int main(void) {
+  if (dfa_caller(0) != 19 + 2 || dfa_caller(1) != 19 + 1)
+    return 1;
+  if (dfa_pointer_caller(0) != 37 + 2 || dfa_pointer_caller(1) != 37 + 1)
+    return 2;
+  return 0;
+}
+)c";
+    const auto Executable = tmpExecutable(LLVM ? "llvm" : "high");
+    const auto Built = exec(NEVERD_TEST_CLANG,
+                            {"-std=c11", "-O0", "-fno-strict-aliasing",
+                             "-Werror=int-conversion", "-Werror=uninitialized",
+                             CFile.string(), "-o", Executable.string()});
+    ASSERT_TRUE(Built.ok()) << Built.err;
+    const auto Run = exec(Executable.string(), {});
+    EXPECT_TRUE(Run.ok()) << "exit " << Run.exitCode << "\n" << Run.err;
+  }
+#endif
 }
 
 static fs::path debugLevelExe(const char *Level) {

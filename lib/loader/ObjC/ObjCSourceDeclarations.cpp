@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <iterator>
 #include <map>
 #include <set>
@@ -49,11 +50,41 @@ struct FrameworkDeclarations {
 };
 using FrameworkCatalog = std::map<std::string, FrameworkDeclarations>;
 
+// The declaration files as text: of each row its selector and its encodings
+// on AArch64 and x86-64, a NUL behind each, and ahead of a framework's rows a
+// marked one with its name and the paths of its modules. An empty string ends
+// a text, of which there are several, since compilers bound the length of one
+// literal. No row holds a pointer: a program relocates an array of them, page
+// after page, whenever it starts, and few images hold Objective-C.
+#define OBJC_FRAMEWORK(Name, Modules) "\1" Name "\0" Modules "\0"
+#define OBJC_DECLARATION(Selector, AArch64, X64)                               \
+  Selector "\0" AArch64 "\0" X64 "\0"
+#define OBJC_NO_DECLARATION "\1"
+#define OBJC_NEXT_TEXT ,
+constexpr char kFrameworkMark = '\1';
+constexpr char kNoDeclaration = '\1';
+
+constexpr const char *kFoundationDeclarations[] = {
+#include "ObjCFoundationDeclarations.inc"
+};
+constexpr const char *kFrameworkDeclarations[] = {
+#include "ObjCFrameworkDeclarations.inc"
+    OBJC_NEXT_TEXT
+#include "ObjCIOSFrameworkDeclarations.inc"
+        OBJC_NEXT_TEXT
+#include "ObjCMapKitDeclarations.inc"
+};
+
+#undef OBJC_FRAMEWORK
+#undef OBJC_DECLARATION
+#undef OBJC_NO_DECLARATION
+#undef OBJC_NEXT_TEXT
+
 FrameworkCatalog buildFrameworkDeclarations(Arch Architecture) {
   FrameworkCatalog Result;
   auto Add = [&](DeclarationIndex &Index, const char *Selector,
                  const char *Encoding) {
-    if (!Encoding)
+    if (*Encoding == kNoDeclaration)
       return;
     auto Hint = parseObjCMethodEncoding(Selector, Encoding);
     std::string Diagnostic;
@@ -79,37 +110,35 @@ FrameworkCatalog buildFrameworkDeclarations(Arch Architecture) {
     }
     It->second->push_back(std::move(*Hint));
   };
-  static constexpr struct {
-    const char *Selector;
-    const char *AArch64;
-    const char *X64;
-  } Foundation[] = {
-#include "ObjCFoundationDeclarations.inc"
+  const auto Read = [&](llvm::ArrayRef<const char *> Texts,
+                        FrameworkDeclarations *Framework) {
+    for (const char *At : Texts) {
+      const auto Next = [&At] {
+        const char *String = At;
+        At += std::strlen(String) + 1;
+        return String;
+      };
+      while (*At) {
+        if (*At == kFrameworkMark) {
+          ++At;
+          Framework = &Result[Next()];
+          Framework->Modules = Next();
+          continue;
+        }
+        const char *Selector = Next();
+        const char *AArch64 = Next();
+        const char *X64 = Next();
+        Add(Framework->Selectors, Selector,
+            Architecture == Arch::AArch64 ? AArch64 : X64);
+      }
+    }
   };
   auto &Base = Result["Foundation"];
   Base.Modules =
       "/System/Library/Frameworks/Foundation.framework/Foundation|"
       "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation";
-  for (const auto &D : Foundation)
-    Add(Base.Selectors, D.Selector,
-        Architecture == Arch::AArch64 ? D.AArch64 : D.X64);
-  static constexpr struct {
-    const char *Framework;
-    const char *Modules;
-    const char *Selector;
-    const char *AArch64;
-    const char *X64;
-  } Frameworks[] = {
-#include "ObjCFrameworkDeclarations.inc"
-#include "ObjCIOSFrameworkDeclarations.inc"
-#include "ObjCMapKitDeclarations.inc"
-  };
-  for (const auto &D : Frameworks) {
-    auto &Framework = Result[D.Framework];
-    Framework.Modules = D.Modules;
-    Add(Framework.Selectors, D.Selector,
-        Architecture == Arch::AArch64 ? D.AArch64 : D.X64);
-  }
+  Read(kFoundationDeclarations, &Base);
+  Read(kFrameworkDeclarations, nullptr);
   return Result;
 }
 

@@ -72,14 +72,27 @@ struct FastViewPages {
   /// Visit in instruction order, including discontiguous ranges and lines
   /// shared by several instructions. Independent pages use full addresses.
   template <typename Fn> void forEachInstruction(size_t Page, Fn Visit) const {
+    forEachInstruction(Page, 0, SIZE_MAX, Visit);
+  }
+
+  /// Restrict traversal to instruction indices [First, End). Statement
+  /// anchors at the head of a short map do not count as instructions.
+  template <typename Fn>
+  void forEachInstruction(size_t Page, size_t First, size_t End,
+                          Fn &&Visit) const {
     if (!Maps.empty() && !Maps[Page].Positions.empty()) {
       const ShortMap &Map = Maps[Page];
-      for (const auto &[Offset, Line] :
-           llvm::ArrayRef(Map.Positions).drop_front(Map.Anchors))
+      for (const auto &[Offset, Line] : llvm::ArrayRef(Map.Positions)
+                                            .drop_front(Map.Anchors)
+                                            .take_front(End)
+                                            .drop_front(First))
         Visit(Map.Base + Offset, static_cast<uint32_t>(Line));
       return;
     }
-    for (const auto &[Address, Line] : Output.Functions[Page].Instructions)
+    for (const auto &[Address, Line] :
+         llvm::ArrayRef(Output.Functions[Page].Instructions)
+             .take_front(End)
+             .drop_front(First))
       Visit(Address, Line);
   }
 };

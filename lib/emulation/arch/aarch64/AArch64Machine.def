@@ -64,6 +64,11 @@ NEVERD_AARCH64_VALUE(MAIR, 0x44)
 // UCT and UCI permit the admitted original user cache-management instructions.
 NEVERD_AARCH64_VALUE(UserCacheAccess, (1ull << 15) | (1ull << 26))
 NEVERD_AARCH64_VALUE(SCTLR, 0x30d00801 | UserCacheAccess)
+// DCZID_EL0.BS counts log2(words of four bytes) per zero block.
+// SCTLR_EL1.DZE stays clear, so EL0 observes DZP and cannot issue DC ZVA.
+NEVERD_AARCH64_VALUE(ZeroBlockSizeField, 4)
+NEVERD_AARCH64_VALUE(ZeroBlockBytes, 4ull << ZeroBlockSizeField)
+NEVERD_AARCH64_VALUE(ZeroBlockProhibited, 1ull << 4)
 NEVERD_AARCH64_VALUE(PAuthEnableMask,
                      (1ull << 31) | (1ull << 30) | (1ull << 27) | (1ull << 13))
 NEVERD_AARCH64_VALUE(CPACR, 3ull << 20)

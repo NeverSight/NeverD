@@ -11,8 +11,11 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCVariant.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
+#include "neverd/loader/CodePointerSources.h"
+#include "neverd/loader/DWARF/ItaniumEH.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/LinkerThunk.h"
+#include "neverd/loader/MetadataOrder.h"
 #include "neverd/loader/PointerRelocation.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -270,24 +273,6 @@ pairLinkerThunksWithImports(BinaryImage &Img, std::set<va_t> &Existing,
   return Added;
 }
 
-/// The bytes of the marker an indirect branch may land on that begins the
-/// function at \p Entry: x86's endbr, A64's `bti c` or `bti jc`.
-static size_t branchTargetMarkerBytes(const BinaryImage &Img, va_t Entry) {
-  if (Img.Arch == Arch::X86 || Img.Arch == Arch::X64) {
-    const uint8_t *Bytes = Img.readVA(Entry, x86::kEndbrLen);
-    return Bytes ? x86BranchTargetMarkerLength(Bytes, x86::kEndbrLen) : 0;
-  }
-  if (Img.Arch != Arch::AArch64)
-    return 0;
-  const uint8_t *Bytes = Img.readVA(Entry, aarch64::kInsnSize);
-  if (!Bytes)
-    return 0;
-  const uint32_t Word = readLE<uint32_t>(Bytes);
-  return Word == aarch64::kBTI_C || Word == aarch64::kBTI_JC
-             ? aarch64::kInsnSize
-             : 0;
-}
-
 size_t pairVariadicImportJumps(BinaryImage &Img) {
   if (Img.ImportStubIndices.empty())
     return 0;
@@ -334,7 +319,11 @@ void scanImportThunks(BinaryImage &Img) {
   for (size_t I = 0; I < Img.Imports.size(); ++I)
     if (Img.Imports[I].IATAddr != 0)
       TargetImports.try_emplace(Img.Imports[I].IATAddr, I);
-  if (TargetImports.empty() && Img.RuntimeCallablePointerSlots.empty())
+  const bool HasSlots =
+      !TargetImports.empty() || !Img.RuntimeCallablePointerSlots.empty();
+  // A console's module names the stub of an import and no slot; a linker's
+  // thunk can still lead there.
+  if (!HasSlots && Img.ImportStubIndices.empty())
     return;
 
   if (!Img.LoadOnlyFunctionEntries.empty() &&
@@ -348,7 +337,7 @@ void scanImportThunks(BinaryImage &Img) {
   [[maybe_unused]] size_t Added = 0;
 
   for (const auto &Seg : Img.Segments) {
-    if (!Seg.isExecutable())
+    if (!HasSlots || !Seg.isExecutable())
       continue;
     switch (Img.Arch) {
     case Arch::X64:
@@ -402,7 +391,13 @@ bool checkPrologueAtOffset(const Segment &Seg, size_t Off, Arch A) {
   const size_t Alignment = prologueAlignment(A);
   if (Address == InvalidVA || Address % Alignment != 0)
     return false;
-  return isPrologueAt(Seg.Data.data() + Off, Seg.Data.size() - Off, A);
+  size_t Size = Seg.Data.size() - Off;
+  // ARM-state instructions stand on words. At the halfword between two, the
+  // end of a literal and the Thumb `push.w` behind it read as an ARM push, so
+  // only the halfword there is asked.
+  if (A == Arch::ARM && Address % arm::kInsnSize != 0)
+    Size = std::min(Size, arm::kThumbInsnSize);
+  return isPrologueAt(Seg.Data.data() + Off, Size, A);
 }
 
 static bool checkCodePrologueAtOffset(const BinaryImage &Img,
@@ -433,11 +428,15 @@ static bool hasDisjointOwners(const BinaryImage &Img) {
   return areDisjoint(Sections);
 }
 
+/// The ranges in which no scan looks for a function: the code of those the
+/// image names, and the unwinder's tables where they are loaded with code.
 static std::vector<std::pair<va_t, va_t>>
-collectClaimedCodeRanges(const BinaryImage &Img) {
+collectClaimedRanges(const BinaryImage &Img) {
   std::vector<std::pair<va_t, va_t>> Known = Img.KnownCodeRanges, Sized;
   Known.insert(Known.end(), Img.ImportStubRanges.begin(),
                Img.ImportStubRanges.end());
+  const auto Tables = dwarf_eh::frameTablesAmongCode(Img);
+  Known.insert(Known.end(), Tables.begin(), Tables.end());
   for (const Symbol &Sym : Img.Symbols) {
     if (!Sym.IsFunc || Sym.Size == 0 || Sym.Size > InvalidVA - Sym.Addr)
       continue;
@@ -448,7 +447,11 @@ collectClaimedCodeRanges(const BinaryImage &Img) {
   // them is linear, where sorting the two runs together is not.
   if (!std::is_sorted(Known.begin(), Known.end()))
     llvm::sort(Known);
-  if (!std::is_sorted(Sized.begin(), Sized.end()))
+  // A kernel's ordered kallsyms entries can have a few independent
+  // symbols at either end. Merge the runs as in function discovery.
+  if (Img.AArch64LinuxKernel)
+    stableSortMetadata(Sized);
+  else if (!std::is_sorted(Sized.begin(), Sized.end()))
     llvm::sort(Sized);
   std::vector<std::pair<va_t, va_t>> Ranges(Known.size() + Sized.size());
   std::merge(Known.begin(), Known.end(), Sized.begin(), Sized.end(),
@@ -537,7 +540,10 @@ public:
       Original->reserve(Img.Symbols.size());
       for (const Symbol &Sym : Img.Symbols)
         Original->push_back(Sym.Addr);
-      llvm::sort(*Original);
+      if (Img.AArch64LinuxKernel)
+        stableSortMetadata(*Original);
+      else
+        llvm::sort(*Original);
     }
     return Added.contains(Addr) ||
            sorted::contains64(Original->data(), Original->size(), Addr);
@@ -577,7 +583,7 @@ void scanPaddingBoundaries(BinaryImage &Img, const LoadProgress &Progress) {
       Img.MachOHasFunctionStarts)
     return;
 
-  const auto Known = collectClaimedCodeRanges(Img);
+  const auto Known = collectClaimedRanges(Img);
   DiscoverySymbols Symbols(Img);
 
   const uint8_t PadByte = codePaddingByte(Img.Arch);
@@ -656,6 +662,25 @@ void scanPaddingBoundaries(BinaryImage &Img, const LoadProgress &Progress) {
       }
       return DataPage;
     };
+    const auto AArch64Boundary = [&](size_t I) {
+      return I >= 4 && N - I >= 4 && readLE<uint32_t>(D + I - 4) == 0 &&
+             readLE<uint32_t>(D + I) != 0;
+    };
+    // With kallsyms, matchesKernelTextStart rejects every address outside
+    // the sorted text index. Walk the same candidates in segment order.
+    const auto *Kernel = Img.AArch64LinuxKernel.get();
+    if (MayHoldData && Kernel && !Kernel->EmbeddedTextStarts.empty()) {
+      const auto &Starts = Kernel->EmbeddedTextStarts;
+      for (auto It = llvm::lower_bound(Starts, Seg.VA);
+           It != Starts.end() && *It - Seg.VA < N; ++It) {
+        Progress.check();
+        const size_t I = static_cast<size_t>(*It - Seg.VA);
+        if (I > First && *It % Alignment == 0 && AArch64Boundary(I) &&
+            !InDataPage(I))
+          Consider(I);
+      }
+      continue;
+    }
     // Only a boundary a prologue can begin at is looked at.
     const size_t Skew = static_cast<size_t>((Seg.VA + First + 1) % Alignment);
     for (size_t I = First + 1 + (Skew ? Alignment - Skew : 0); I < N;
@@ -664,9 +689,7 @@ void scanPaddingBoundaries(BinaryImage &Img, const LoadProgress &Progress) {
       // AArch64 pads with whole zero words: a constant whose high byte is
       // zero, before a word that reads as a branch, ends no padding.
       const bool Boundary = Img.Arch == Arch::AArch64
-                                ? I >= 4 && N - I >= 4 &&
-                                      readLE<uint32_t>(D + I - 4) == 0 &&
-                                      readLE<uint32_t>(D + I) != 0
+                                ? AArch64Boundary(I)
                                 : D[I - 1] == PadByte && D[I] != PadByte;
       if (Boundary && !(MayHoldData && InDataPage(I)))
         Consider(I);
@@ -681,7 +704,7 @@ void scanX86HotpatchEntries(BinaryImage &Img, const LoadProgress &Progress) {
   if (Img.Arch != Arch::X86 || Img.Format != BinaryFormat::COFF ||
       Img.IsRelocatable)
     return;
-  const auto Known = collectClaimedCodeRanges(Img);
+  const auto Known = collectClaimedRanges(Img);
   DiscoverySymbols Symbols(Img);
 
   [[maybe_unused]] size_t Added = 0;
@@ -738,7 +761,14 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
   // metadata; without folding those extents into Known, an absolute jump table
   // makes every case label look like a new function when its bytes happen to
   // resemble a prologue.
-  const auto Known = collectClaimedCodeRanges(Img);
+  // Delay the range index until a slot can designate a function.
+  // All symbols this scan appends have zero size and claim no bytes.
+  std::optional<decltype(collectClaimedRanges(Img))> Known;
+  const auto Claimed = [&](va_t Addr) {
+    if (!Known)
+      Known = collectClaimedRanges(Img);
+    return insideInterval(*Known, Addr);
+  };
   DiscoverySymbols Symbols(Img);
 
   // This scan only appends zero-sized symbols at already-owned addresses
@@ -790,6 +820,12 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
   // An untyped integer or string can coincide with a prologue-looking address
   // inside another instruction. Keep that candidate as a boundary guess so
   // the same decoded ownership proof used for padding can disprove it.
+  // An ELF file that may be loaded anywhere has a relocation for each pointer:
+  // one of its other words is a small number, as the addresses from zero are.
+  // A file without any may have them in a form this loader does not read.
+  const bool OnlyRelocated =
+      Img.isELF() && relocatesItsAddresses(Img) &&
+      !(Img.Relocations.empty() && Img.BaseRelocations.empty());
   // Indices: the scan below appends symbols.
   std::map<va_t, size_t> Guesses;
   if (!Img.CodePtrRelocSlots.empty())
@@ -853,6 +889,15 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
     std::optional<va_t> OwnerEnd;
     Progress.check();
     for (; Cur <= End && End - Cur >= PtrSize; Cur += PtrSize) {
+      if (OnlyRelocated) {
+        while (NextReloc != Img.CodePtrRelocSlots.end() &&
+               (*NextReloc < Cur || *NextReloc % PtrSize != 0))
+          ++NextReloc;
+        if (NextReloc == Img.CodePtrRelocSlots.end() ||
+            *NextReloc > End - PtrSize)
+          break;
+        Cur = *NextReloc;
+      }
       // Pointer scans can visit millions of slots. Poll by covered bytes,
       // preserving every semantic visit without calling the host per pointer.
       if (Cur % limits::support::kLoadByteCheckpointBytes == 0)
@@ -875,15 +920,16 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
         continue;
       if (Relocated)
         ConfirmGuess(Val);
-      if (!InExecutableSegment(Val) || insideInterval(Known, Val) ||
-          Symbols.contains(Val))
+      if (!InExecutableSegment(Val) ||
+          (!Relocated && !matchesKernelTextStart(Img, Val)))
+        continue;
+      if (Claimed(Val) || Symbols.contains(Val))
         continue;
       const auto *ESeg = InExecSeg(Val);
       if (!ESeg)
         continue;
       size_t Off = static_cast<size_t>(Val - ESeg->VA);
       if (!checkCodePrologueAtOffset(Img, *ESeg, Off, Img.Arch) ||
-          (!Relocated && !matchesKernelTextStart(Img, Val)) ||
           (Literals && Literals->at(*ESeg, Off)))
         continue;
       auto Candidate = Symbol::makeFunc(Val);

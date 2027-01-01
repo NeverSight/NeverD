@@ -37,6 +37,7 @@
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/AsmParser/Parser.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InlineAsm.h"
@@ -82,7 +83,8 @@ void compileAndRun(const std::string &Source,
                    const std::string &ReferenceIR = {},
                    bool CheckUndefinedBehavior = false, bool NativeI386 = false,
                    const std::string &CompilerOverride = {},
-                   const std::string &ReferenceC = {}) {
+                   const std::string &ReferenceC = {},
+                   llvm::ArrayRef<llvm::StringRef> ExtraArguments = {}) {
 #ifdef NEVERD_TEST_CLANG
   std::string Compiler = NEVERD_TEST_CLANG;
 #else
@@ -152,6 +154,7 @@ __attribute__((noreturn, force_align_arg_pointer)) void _start(void) {
       SourcePath,
       "-o",
       BinaryPath};
+  Arguments.append(ExtraArguments.begin(), ExtraArguments.end());
   if (!CompilerOverride.empty()) {
     Arguments.push_back("-fno-lto");
     Arguments.push_back("-fno-builtin-mimalloc");
@@ -181,6 +184,79 @@ __attribute__((noreturn, force_align_arg_pointer)) void _start(void) {
   Result = llvm::sys::ExecuteAndWait(BinaryPath, {BinaryPath}, std::nullopt,
                                      Redirects, 30, 0, &Error);
   ASSERT_EQ(Result, 0) << Error << '\n' << Source;
+}
+
+TEST(LLVMCValues, PublicObjectsInsideAMirrorKeepTheirLinkage) {
+  using namespace neverd;
+  struct CounterDebug : NullDebugContext {
+    DataObjectSym Counter{"steps", 0x2008, 4, false, NdType::makeInt(4)};
+    std::optional<DataObjectSym> resolveDataObject(va_t VA) const override {
+      return VA == Counter.Addr ? std::optional(Counter) : std::nullopt;
+    }
+    bool hasInfo() const override { return true; }
+  };
+  enum Case { Public, Local, Unknown, Oversized, InvalidName, FunctionName };
+  for (Case C :
+       {Public, Local, Unknown, Oversized, InvalidName, FunctionName}) {
+    SCOPED_TRACE(C);
+    CounterDebug Debug;
+    Debug.Counter.HasLinkerName = C != Local;
+    if (C == Unknown)
+      Debug.Counter.Type.reset();
+    if (C == Oversized) {
+      Debug.Counter.Size = 8;
+      Debug.Counter.Type = NdType::makeInt(8);
+    }
+    if (C == InvalidName)
+      Debug.Counter.Name = "steps\nextra";
+    if (C == FunctionName)
+      Debug.Counter.Name = "advance";
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Error;
+    auto Module = llvm::parseAssemblyString(R"ir(
+target datalayout = "e-p:64:64"
+@__nd_codeptr_2000 = linkonce_odr global <{ i64, i32 }> <{ i64 1, i32 7 }>, align 8
+define void @advance(i32 %n) {
+  %p = getelementptr i8, ptr @__nd_codeptr_2000, i64 8
+  %v = load i32, ptr %p
+  %sum = add i32 %v, %n
+  store i32 %sum, ptr %p
+  ret void
+}
+)ir",
+                                            Error, Context);
+    ASSERT_TRUE(Module) << Error.getMessage().str();
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::COFF;
+    Symbol Data;
+    Data.Name = Debug.Counter.Name;
+    Data.Addr = Debug.Counter.Addr;
+    Image.Symbols.push_back(Data);
+    CEmitterOptions Options;
+    Options.TheArch = Image.Arch;
+    Options.Format = Image.Format;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options, &Debug, &Image));
+    if (C != Public) {
+      EXPECT_EQ(Source.find(".globl "), std::string::npos) << Source;
+      continue;
+    }
+    const std::string Driver = R"(
+extern unsigned steps;
+void advance(unsigned);
+int main(void) {
+  if (steps != 7) return 1;
+  steps = 12;
+  advance(3);
+  return steps != 15;
+}
+)";
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      compileAndRun(Source, Level, {}, false, false, {}, Driver);
+  }
 }
 
 TEST(LLVMCValues, DebugNamedCallbackSlotsKeepTheirLoadedTargets) {
@@ -6177,6 +6253,33 @@ define i64 @apply_exp(i128 %x) {
         << Source;
     EXPECT_EQ(llvm::StringRef(Source).contains("__attribute__((vectorcall))"),
               Expected);
+    if (!Expected)
+      return;
+    source_call_execution_test::checkSyntax(
+        Source, {"--target=i686-pc-windows-msvc", "-ffreestanding"});
+#if defined(__linux__) && (defined(__x86_64__) || defined(__i386__)) &&        \
+    defined(__SSE2__)
+    // Clang decorates a 16-byte vectorcall argument with @@16 on ELF.
+    // Swap XMM0's two halves and complement them. Neither stack words
+    // nor an integer result buffer can satisfy the register contract.
+    Source += R"(
+__asm__(".pushsection .text\n"
+        "\"__libm_sse2_exp_precise@@16\":\n"
+        "pshufd $0x4e, %xmm0, %xmm0\n"
+        "pcmpeqd %xmm1, %xmm1\n"
+        "pxor %xmm1, %xmm0\n"
+        "ret\n"
+        ".popsection\n");
+int main(void) {
+  const uint64_t high = 0x1020304050607080ULL;
+  unsigned _BitInt(128) bits = (unsigned _BitInt(128))high << 64;
+  return apply_exp(bits | 0x1122334455667788ULL) != ~high;
+}
+)";
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      compileAndRun(Source, Level, {}, false, /*NativeI386=*/true, {}, {},
+                    {"-mno-sse"});
+#endif
   };
   Check(true);
   Image.Imports.front().IsDelayImport = true;
@@ -10329,6 +10432,54 @@ int main(void) {
 )c";
   for (StringRef Level : {"-O0", "-O2"})
     compileAndRun(Source, Level, {}, true);
+}
+
+TEST(LLVMCValues, AMaskedMissingWordTrapsOnlyOnTheObservingPath) {
+  using namespace llvm;
+  LLVMContext Context;
+  SMDiagnostic Diagnostic;
+  auto Module = parseAssemblyString(R"(
+declare i32 @missing() "neverd.source.unknown-value"
+define i32 @observe_mask(i32 %take, ptr %out) {
+entry:
+  %word = call i32 @missing()
+  %masked = and i32 %word, -16
+  %skip = icmp eq i32 %take, 0
+  br i1 %skip, label %done, label %write
+write:
+  store i32 %masked, ptr %out, align 4
+  br label %done
+done:
+  ret i32 37
+}
+)",
+                                    Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  ASSERT_FALSE(verifyModule(*Module, &errs()));
+  neverd::CEmitterOptions Options;
+  Options.PreserveLLVMFunctionTypes = true;
+  std::string Source;
+  raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, Options));
+  EXPECT_NE(Source.find("no recovered machine state"), std::string::npos)
+      << Source;
+  Source += R"c(
+#include <signal.h>
+#include <stdlib.h>
+static void expected_trap(int code) { (void)code; _Exit(0); }
+int main(void) {
+  uint32_t value = 19;
+  if (observe_mask(0, &value) != 37 || value != 19) return 1;
+  if (signal(SIGILL, expected_trap) == SIG_ERR) return 2;
+#ifdef SIGTRAP
+  if (signal(SIGTRAP, expected_trap) == SIG_ERR) return 3;
+#endif
+  (void)observe_mask(1, &value);
+  return 4;
+}
+)c";
+  for (StringRef Level : {"-O0", "-O2"})
+    compileAndRun(Source, Level);
 }
 
 // Three ways to one join: the first test's true arm, and two arms of the test

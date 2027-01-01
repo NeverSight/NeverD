@@ -27,6 +27,7 @@
 #include "neverd/emulation/ProcessReportFields.h"
 #include "neverd/loader/ARM/ARMModeCLIStrings.h"
 #include "neverd/loader/MachO/DyldCacheLoad.h"
+#include "neverd/loader/Raw/RawLoader.h"
 #include "neverd/pass/Limits.h"
 #include "neverd/remote/Limits.h"
 #include "neverd/sdk/Limits.h"
@@ -150,8 +151,9 @@ cl::opt<uint64_t> MobileMaxBytes("max-bytes",
                                  cl::init(static_cast<unsigned long long>(
                                      neverd::mobile::Limits{}.max_bytes)),
                                  cl::sub(MobileCmd));
-cl::SubCommand DecompileCmd("decompile",
-                            "Decompile binary to C, Rust, or Solidity");
+cl::SubCommand
+    DecompileCmd("decompile",
+                 "Decompile to source or read native inline assembly");
 cl::SubCommand PatchBytesCmd("patch-bytes",
                              "Preview, apply, revert and export byte patches");
 cl::SubCommand PatchCmd("patch", "Patch binary with modified IR");
@@ -169,9 +171,18 @@ cl::SubCommand SigmakerCmd("sigmaker",
 cl::SubCommand BenchCmd("bench",
                         "Measure decode and analysis and write JSON reports");
 
+cl::opt<bool> WasmInferFields(
+    "infer-fields",
+    cl::desc("Project proven wasm32 address paths as candidate record fields"),
+    cl::sub(WasmCmd));
 cl::opt<bool> WasmInventory(
     "inventory",
     cl::desc("List functions and data as JSON without reading code"),
+    cl::sub(WasmCmd));
+cl::opt<std::string> WasmInspect(
+    "inspect", cl::value_desc("JSON object"),
+    cl::desc(
+        "Query module metadata, instructions, callers, path, flow or fields"),
     cl::sub(WasmCmd));
 cl::list<std::string>
     WasmFunctions("function",
@@ -385,8 +396,15 @@ cl::opt<unsigned> LuaPrototype("prototype",
 cl::SubCommand IdentifyCmd("identify",
                            "List the ways NeverD can load a file, as the load "
                            "dialog does");
-cl::SubCommand NECmd("ne", "List a 16-bit NE module's segments, relocations, "
-                           "entry points, imports and resources");
+cl::SubCommand NECmd("ne", "List a 16-bit NE module or recover the AX result "
+                           "of a word routine as C");
+cl::opt<bool> NEWordC("c",
+                      cl::desc("Emit portable C for the AX result of the "
+                               "module entry or one exported routine"),
+                      cl::sub(NECmd));
+cl::opt<unsigned> NEOrdinal("ordinal",
+                            cl::desc("Select an exported entry for --c"),
+                            cl::value_desc("number"), cl::sub(NECmd));
 cl::opt<bool> NECode("code",
                      cl::desc("List the module's 16-bit code as well, decoded "
                               "from its entry points"),
@@ -407,6 +425,9 @@ cl::SubCommand ImportsCmd("imports", "List imported symbols");
 cl::SubCommand ExportsCmd("exports", "List exported symbols");
 cl::SubCommand SegmentsCmd("segments", "List binary segments");
 cl::SubCommand PluginsCmd("plugins", "List or run loaded plugins");
+cl::SubCommand ArchitectureCmd(
+    "arch",
+    "Inspect or decompile raw input with a trusted architecture plugin");
 cl::SubCommand ExportCmd("export", "Export analysis results to file");
 cl::SubCommand BookmarksCmd("bookmarks", "Manage address bookmarks");
 cl::SubCommand AnnotateCmd("annotate", "Manage per-address annotations");
@@ -445,6 +466,21 @@ cl::opt<std::string> AnalysisSectionRemove(
 cl::SubCommand SymbolsCmd("symbols", "List all symbols");
 cl::SubCommand RelocsCmd("relocs", "List relocations");
 cl::SubCommand HeadersCmd("headers", "Show comprehensive binary headers");
+cl::opt<bool> HeaderKernelConfig("kernel-config",
+                                 cl::desc("Extract the embedded Linux .config"),
+                                 cl::sub(HeadersCmd));
+cl::opt<bool> HeaderKernelExports(
+    "kernel-exports",
+    cl::desc("List Linux kernel exports with available CRCs and namespaces"),
+    cl::sub(HeadersCmd));
+cl::opt<bool>
+    HeaderModuleInfo("modinfo",
+                     cl::desc("List the Linux module's .modinfo records"),
+                     cl::sub(HeadersCmd));
+cl::opt<bool> HeaderModuleImports(
+    "module-imports",
+    cl::desc("List Linux module imports, versions and local exports"),
+    cl::sub(HeadersCmd));
 cl::SubCommand ObjdumpCmd("objdump", "Inspect on-disk artifact structures");
 cl::SubCommand ObjeditCmd("objedit", "Preview or apply a structured edit plan");
 cl::opt<std::string> ObjectDumpInput(cl::Positional, cl::desc("[file]"),
@@ -575,7 +611,8 @@ cl::opt<std::string>
                cl::sub(JavaCmd), cl::desc("Output file"), cl::init(""),
                cl::sub(PatchBytesCmd), cl::sub(LiftCmd), cl::sub(DecompileCmd),
                cl::sub(PatchCmd), cl::sub(ScanCmd), cl::sub(MobileCmd),
-               cl::sub(TypesCmd), cl::sub(FastDecompileCmd));
+               cl::sub(TypesCmd), cl::sub(ArchitectureCmd),
+               cl::sub(FastDecompileCmd));
 
 cl::opt<bool>
     Verbose("v", cl::desc("Verbose output"), cl::sub(LiftCmd),
@@ -699,7 +736,8 @@ cl::opt<bool> NoDebug(
     cl::sub(SearchCmd), cl::sub(SectionsCmd), cl::sub(SymbolsCmd),
     cl::sub(RelocsCmd), cl::sub(HeadersCmd), cl::sub(EntryPointsCmd),
     cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
-    cl::sub(SymbolicCmd), cl::sub(ScanCmd));
+    cl::sub(SymbolicCmd), cl::sub(ScanCmd), cl::sub(FastDecompileCmd),
+    cl::sub(TypesCmd));
 
 cl::opt<bool> NoDwarf(
     "no-dwarf",
@@ -716,7 +754,7 @@ cl::opt<bool> NoDwarf(
     cl::sub(SearchCmd), cl::sub(SectionsCmd), cl::sub(SymbolsCmd),
     cl::sub(RelocsCmd), cl::sub(HeadersCmd), cl::sub(EntryPointsCmd),
     cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
-    cl::sub(SymbolicCmd), cl::sub(ScanCmd));
+    cl::sub(SymbolicCmd), cl::sub(ScanCmd), cl::sub(FastDecompileCmd));
 
 cl::opt<bool> NoPdb(
     "no-pdb",
@@ -733,7 +771,7 @@ cl::opt<bool> NoPdb(
     cl::sub(SearchCmd), cl::sub(SectionsCmd), cl::sub(SymbolsCmd),
     cl::sub(RelocsCmd), cl::sub(HeadersCmd), cl::sub(EntryPointsCmd),
     cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
-    cl::sub(SymbolicCmd), cl::sub(ScanCmd));
+    cl::sub(SymbolicCmd), cl::sub(ScanCmd), cl::sub(FastDecompileCmd));
 
 cl::opt<bool> NoSymtab(
     "no-symtab",
@@ -752,7 +790,7 @@ cl::opt<bool> NoSymtab(
     cl::sub(SearchCmd), cl::sub(SectionsCmd), cl::sub(SymbolsCmd),
     cl::sub(RelocsCmd), cl::sub(HeadersCmd), cl::sub(EntryPointsCmd),
     cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
-    cl::sub(SymbolicCmd), cl::sub(ScanCmd));
+    cl::sub(SymbolicCmd), cl::sub(ScanCmd), cl::sub(FastDecompileCmd));
 
 cl::opt<std::string> LoadLoader(
     "loader", cl::desc(macho_loader::cache_load::kLoaderHelp), cl::init(""),
@@ -841,21 +879,19 @@ cl::opt<std::string> LoadHybridView(
     cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
     cl::sub(SymbolicCmd), cl::sub(ScanCmd), cl::sub(FastDecompileCmd));
 cl::opt<std::string> LoadProcessor(
-    "processor",
-    cl::desc("Processor a binary file's code runs on: x86, x86_64, arm, "
-             "thumb or aarch64; auto, the default, reads it from the bytes"),
-    cl::init(""), cl::value_desc("processor"), cl::sub(LiftCmd),
-    cl::sub(DecompileCmd), cl::sub(PatchCmd), cl::sub(InfoCmd),
-    cl::sub(StringsCmd), cl::sub(XrefsCmd), cl::sub(PathsCmd),
-    cl::sub(CallTreeCmd), cl::sub(FuncsCmd), cl::sub(DisasmCmd),
-    cl::sub(CfgCmd), cl::sub(HexCmd), cl::sub(ImportsCmd), cl::sub(ExportsCmd),
-    cl::sub(SegmentsCmd), cl::sub(ExportCmd), cl::sub(BookmarksCmd),
-    cl::sub(AnnotateCmd), cl::sub(CallGraphCmd), cl::sub(RenameCmd),
-    cl::sub(FunctionEditsCmd), cl::sub(ItemsCmd), cl::sub(OperandsCmd),
-    cl::sub(SearchCmd), cl::sub(SectionsCmd), cl::sub(SymbolsCmd),
-    cl::sub(RelocsCmd), cl::sub(HeadersCmd), cl::sub(EntryPointsCmd),
-    cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
-    cl::sub(SymbolicCmd), cl::sub(ScanCmd), cl::sub(FastDecompileCmd));
+    "processor", cl::desc(kRawProcessorHelp), cl::init(""),
+    cl::value_desc("processor"), cl::sub(LiftCmd), cl::sub(DecompileCmd),
+    cl::sub(PatchCmd), cl::sub(InfoCmd), cl::sub(StringsCmd), cl::sub(XrefsCmd),
+    cl::sub(PathsCmd), cl::sub(CallTreeCmd), cl::sub(FuncsCmd),
+    cl::sub(DisasmCmd), cl::sub(CfgCmd), cl::sub(HexCmd), cl::sub(ImportsCmd),
+    cl::sub(ExportsCmd), cl::sub(SegmentsCmd), cl::sub(ExportCmd),
+    cl::sub(BookmarksCmd), cl::sub(AnnotateCmd), cl::sub(CallGraphCmd),
+    cl::sub(RenameCmd), cl::sub(FunctionEditsCmd), cl::sub(ItemsCmd),
+    cl::sub(OperandsCmd), cl::sub(SearchCmd), cl::sub(SectionsCmd),
+    cl::sub(SymbolsCmd), cl::sub(RelocsCmd), cl::sub(HeadersCmd),
+    cl::sub(EntryPointsCmd), cl::sub(SwitchesCmd), cl::sub(DashboardCmd),
+    cl::sub(SigsCmd), cl::sub(SymbolicCmd), cl::sub(ScanCmd),
+    cl::sub(FastDecompileCmd));
 cl::opt<std::string> LoadPlatform(
     "platform",
     cl::desc("Platform whose conventions a binary file's code follows: "
@@ -920,13 +956,29 @@ cl::opt<std::string>
              cl::sub(EntryPointsCmd), cl::sub(SwitchesCmd),
              cl::sub(DashboardCmd), cl::sub(SigsCmd), cl::sub(SymbolicCmd),
              cl::sub(ScanCmd), cl::sub(FastDecompileCmd));
-cl::opt<std::string> LoadEntry(
+cl::list<std::string> LoadEntries(
     "load-entry",
-    cl::desc("Where a binary file's execution starts (hex; the base "
-             "when absent)"),
-    cl::init(""), cl::value_desc("address"), cl::sub(LiftCmd),
-    cl::sub(DecompileCmd), cl::sub(PatchCmd), cl::sub(InfoCmd),
-    cl::sub(StringsCmd), cl::sub(XrefsCmd), cl::sub(PathsCmd),
+    cl::desc("Entry address of a binary file (hex). Repeat for additional "
+             "68000 functions. The first is the execution start"),
+    cl::value_desc("address"), cl::sub(LiftCmd), cl::sub(DecompileCmd),
+    cl::sub(PatchCmd), cl::sub(InfoCmd), cl::sub(StringsCmd), cl::sub(XrefsCmd),
+    cl::sub(PathsCmd), cl::sub(CallTreeCmd), cl::sub(FuncsCmd),
+    cl::sub(DisasmCmd), cl::sub(CfgCmd), cl::sub(HexCmd), cl::sub(ImportsCmd),
+    cl::sub(ExportsCmd), cl::sub(SegmentsCmd), cl::sub(ExportCmd),
+    cl::sub(BookmarksCmd), cl::sub(AnnotateCmd), cl::sub(CallGraphCmd),
+    cl::sub(RenameCmd), cl::sub(FunctionEditsCmd), cl::sub(ItemsCmd),
+    cl::sub(OperandsCmd), cl::sub(SearchCmd), cl::sub(SectionsCmd),
+    cl::sub(SymbolsCmd), cl::sub(RelocsCmd), cl::sub(HeadersCmd),
+    cl::sub(EntryPointsCmd), cl::sub(SwitchesCmd), cl::sub(DashboardCmd),
+    cl::sub(SigsCmd), cl::sub(SymbolicCmd), cl::sub(ScanCmd),
+    cl::sub(FastDecompileCmd));
+
+cl::opt<bool> LoadVectors(
+    "load-vectors",
+    cl::desc("Read an initial 68000 system vector table with --loader=binary "
+             "--processor=m68k. Use its reset PC unless --load-entry is given"),
+    cl::init(false), cl::sub(LiftCmd), cl::sub(DecompileCmd), cl::sub(PatchCmd),
+    cl::sub(InfoCmd), cl::sub(StringsCmd), cl::sub(XrefsCmd), cl::sub(PathsCmd),
     cl::sub(CallTreeCmd), cl::sub(FuncsCmd), cl::sub(DisasmCmd),
     cl::sub(CfgCmd), cl::sub(HexCmd), cl::sub(ImportsCmd), cl::sub(ExportsCmd),
     cl::sub(SegmentsCmd), cl::sub(ExportCmd), cl::sub(BookmarksCmd),
@@ -1136,9 +1188,10 @@ cl::opt<bool> DumpHigh("dump-high", cl::desc("Dump HighIR"), cl::sub(LiftCmd));
 // Decompile-specific options
 //===----------------------------------------------------------------------===//
 
-cl::opt<bool>
-    LlvmRoute("llvm", cl::desc("Emit LLVM-to-C (goto-style) instead of HighC"),
-              cl::sub(DecompileCmd), cl::sub(ExportCmd), cl::sub(BytecodeCmd));
+cl::opt<bool> LlvmRoute("llvm",
+                        cl::desc("Emit C from LLVM IR instead of HighIR"),
+                        cl::sub(DecompileCmd), cl::sub(ExportCmd),
+                        cl::sub(BytecodeCmd));
 
 cl::opt<std::string> SupportDir(
     "support-dir",
@@ -1180,6 +1233,11 @@ cl::opt<bool> SourceSymbolic(
     cl::desc("Symbolically simplify the source: the function --func selects, "
              "or else every function"),
     cl::sub(DecompileCmd));
+cl::opt<bool>
+    StackLayout("stack-layout",
+                cl::desc("Show the complete generated stack layout in C text "
+                         "(default: compact locals, also with --llvm)"),
+                cl::sub(DecompileCmd));
 cl::opt<bool> StackFrameInfo(
     "stack-frame-info",
     cl::desc("Inspect entry-relative stack offsets and emit a reusable JSON "
@@ -1321,6 +1379,18 @@ cl::opt<neverd_output_language_t>
 #include "neverd/OutputLanguages.def"
                    }),
                    cl::init(NEVERD_OUTPUT_C), cl::sub(DecompileCmd));
+
+cl::opt<bool> InlineAssembly(
+    "inline-asm",
+    cl::desc("Read native instructions inside the function signature (Go: "
+             "comment block). Defaults to the function's language; use "
+             "--language=c to force C. Not for recompilation"),
+    cl::sub(DecompileCmd));
+cl::opt<std::string> AssemblySyntax(
+    "asm-syntax",
+    cl::desc("x86 spelling for --inline-asm (auto: AT&T for ELF and Mach-O, "
+             "Intel otherwise)"),
+    cl::init("auto"), cl::value_desc("auto|intel|att"), cl::sub(DecompileCmd));
 
 cl::opt<evm::Hardfork> EVMHardfork("evm-hardfork", cl::desc("EVM hardfork"),
                                    cl::ValuesClass({
@@ -1493,6 +1563,10 @@ cl::opt<bool> TypesLayout(
     cl::desc("Lay each --type out member by member: offsets, sizes, bits and "
              "the padding between"),
     cl::sub(TypesCmd));
+cl::opt<std::string> TypesBTFBase(
+    "btf-base",
+    cl::desc("Read a Linux module's split BTF with its exact build kernel"),
+    cl::value_desc("kernel"), cl::sub(TypesCmd));
 cl::opt<std::string>
     TypesFilter("filter",
                 cl::desc("List the types whose name contains this, ignoring "
@@ -1898,11 +1972,44 @@ cl::opt<bool> JsonOutput(
     cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
     cl::sub(ScanCmd), cl::sub(MobileCmd), cl::sub(DecompileCmd),
     cl::sub(TypesCmd), cl::sub(PathsCmd), cl::sub(CallTreeCmd),
-    cl::sub(AnalysisSectionsCmd));
+    cl::sub(AnalysisSectionsCmd), cl::sub(ArchitectureCmd));
 
 //===----------------------------------------------------------------------===//
 // Plugins-specific options
 //===----------------------------------------------------------------------===//
+
+cl::opt<std::string> ArchitectureFile(cl::Positional, cl::desc("[input]"),
+                                      cl::sub(ArchitectureCmd));
+cl::opt<std::string> ArchitecturePlugin(
+    "plugin",
+    cl::desc("Trust and run one processor (.py) instead of bundled Zenella"),
+    cl::sub(ArchitectureCmd));
+cl::opt<std::string> ArchitectureName(
+    "arch",
+    cl::desc("Select a registered architecture (default: plugin detection)"),
+    cl::sub(ArchitectureCmd));
+cl::opt<std::string> ArchitectureView(
+    "view",
+    cl::desc(
+        "info, disasm, lowir, cfg, xrefs, check, pseudocode (default), highc, "
+        "llvmc or report (combined JSON)"),
+    cl::init("pseudocode"), cl::sub(ArchitectureCmd));
+cl::opt<bool>
+    ArchitectureList("list",
+                     cl::desc("List architectures without opening an input"),
+                     cl::sub(ArchitectureCmd));
+cl::opt<bool>
+    ArchitectureOptimize("optimize",
+                         cl::desc("Optimize LLVM before --view llvmc"),
+                         cl::sub(ArchitectureCmd));
+AddressOption
+    ArchitectureOffset("offset",
+                       cl::desc("Container file offset (decimal or 0x hex)"),
+                       cl::sub(ArchitectureCmd));
+AddressOption
+    ArchitectureEntry("entry",
+                      cl::desc("Logical entry address (decimal or 0x hex)"),
+                      cl::sub(ArchitectureCmd));
 
 cl::opt<bool> PluginList("list", cl::desc("List loaded plugins"),
                          cl::sub(PluginsCmd));
@@ -2435,7 +2542,7 @@ cl::opt<std::string>
                cl::sub(FastDecompileCmd));
 cl::opt<bool> DecompileExact(
     "exact",
-    cl::desc("Keep each x87 call-boundary operation expanded in C output"),
+    cl::desc("Keep stack layout and x87 call boundaries expanded in C output"),
     cl::sub(DecompileCmd));
 cl::opt<bool> DecompileCallees(
     "callees",

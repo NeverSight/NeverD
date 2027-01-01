@@ -50,10 +50,22 @@ struct ModuleSource {
   bool PlatformConvention = true;
   /// It passes a record as those do.
   bool PassesRecordsAsC = true;
+  /// A procedure no other module sees takes every parameter its type lists.
+  /// Other compilers drop the ones such a procedure never reads, so that
+  /// those after them move, and no record of theirs says so.
+  bool KeepsLocalParameters = false;
   /// A procedure's options say whether a small record it returns comes back
   /// through memory. Other compilers of C++ set them by other rules, and
   /// what decides it, such as a private member, no record of theirs states.
   bool StatesSmallResults = false;
+  /// The options of a procedure's type tell of an int it takes that its source
+  /// does not declare, or the type lists it. Clang names it among the
+  /// procedure's own records alone (isImplicitFlag).
+  bool StatesFlags = false;
+  /// A record that a procedure takes by address has the type of a pointer in
+  /// the procedure's own records. Other compilers' have the record's type
+  /// then too, in the place where a register points.
+  bool PointsToParameters = false;
 
   auto operator<=>(const ModuleSource &) const = default;
 };
@@ -62,6 +74,15 @@ struct ModuleSource {
 /// after it, or none if it is no record of a compiler.
 std::optional<ModuleSource> moduleSource(llvm::codeview::SymbolKind Kind,
                                          llvm::ArrayRef<uint8_t> Record);
+
+/// ProcedureSignature::MayLackParameters of a procedure whose symbol is of
+/// \p Kind, in a module of \p Source.
+inline bool mayLackParameters(llvm::codeview::SymbolKind Kind,
+                              const ModuleSource &Source) {
+  return !Source.KeepsLocalParameters &&
+         Kind != llvm::codeview::SymbolKind::S_GPROC32 &&
+         Kind != llvm::codeview::SymbolKind::S_GPROC32_ID;
+}
 
 /// Whether a record of \p Bytes is one the Microsoft conventions return in a
 /// register unless its class forbids it.

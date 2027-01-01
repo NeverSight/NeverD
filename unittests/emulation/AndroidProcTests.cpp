@@ -88,7 +88,7 @@ TEST_P(AndroidProc, NegativePrctlUsesKernelIntWidthAcrossEveryCaller) {
   constexpr uint64_t Buffer = 0x20000000;
   const uint64_t Values[] = {0x80000000ULL, 0xffffffffULL,
                              0xffffffff80000000ULL, 0x1234567880000001ULL,
-                             0x800000000000000fULL};
+                             0x800000007ffffffeULL};
   Options.Android->EntrySymbol = "proc_prctl_option";
   Options.Android->Libraries["libprctl.so"] = {"prctl"};
   Options.Android->Memory.push_back(

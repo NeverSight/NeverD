@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+from contextlib import contextmanager
 import ctypes
 from dataclasses import dataclass
 from enum import Enum
@@ -673,8 +674,19 @@ class ConcolicReport:
     candidates: tuple[ConcolicCandidate, ...]
 
 
+class _SessionScope:
+    """Invalidate all borrowed views before releasing an independent session."""
+
+    active = True
+
+    def session_address(self, native_handle: object) -> object:
+        if not self.active:
+            raise RuntimeError("NeverD session context is no longer active")
+        return native_handle
+
+
 class Session:
-    """A lifetime-checked view of a host-owned NeverD session."""
+    """A lifetime-checked view of a plugin session or an independent analysis."""
 
     __slots__ = ("_native_handle", "_native", "_host")
 
@@ -688,6 +700,34 @@ class Session:
         self._native_handle = native_handle
         self._native = _native if _native is not None else _native_bridge()
         self._host = _host
+
+    @classmethod
+    @contextmanager
+    def open(
+        cls,
+        path: os.PathLike[str] | str | None = None,
+        *,
+        host: HostAPI | None = None,
+    ) -> Iterator[Session]:
+        """Own an independent analysis session for the duration of a with block.
+
+        Outside a plugin, supply HostAPI(ctypes.CDLL(library_path)). Omit path
+        to set debug options before load(). Finish all work with the session
+        and its borrowed views before leaving the block.
+        """
+        api = host if host is not None else HostAPI()
+        scope = _SessionScope()
+        handle = api.call("neverd_session_create")
+        if type(handle) is not int or handle <= 0:
+            raise NeverDError("NeverD failed to create an analysis session")
+        try:
+            session = cls(handle, _native=scope, _host=api)
+            if path is not None:
+                session.load(path)
+            yield session
+        finally:
+            scope.active = False
+            api.call("neverd_session_destroy", ctypes.c_void_p(handle))
 
     def _host_api(self) -> _Host:
         if self._host is None:
@@ -879,6 +919,40 @@ class Session:
         )
         return _decode_json("disassembly", value)
 
+    def function_disasm(
+        self, function: int, first_address: int, max_insns: int, *, options: int = 0
+    ) -> object:
+        """Page recovered instructions by address, not a linear decode.
+
+        Start at zero. Continue at the returned next_address until it is null.
+        lift_complete describes reachable lifting, not indirect target coverage.
+        """
+        return self._json(
+            "neverd_function_disasm_json",
+            "function disassembly",
+            _unsigned("function", function, 64),
+            _unsigned("first_address", first_address, 64),
+            _c_int("max_insns", max_insns, minimum=0),
+            _unsigned("options", options, 32),
+        )
+
+    def ir_view(
+        self, function: int, representation: str, offset: int, limit: int
+    ) -> object:
+        """Read a native IR or source page at a zero-based rendered line.
+
+        Follow next_offset. A complete final page can still be partial or
+        left_out. Representation support and page limits belong to the SDK.
+        """
+        return self._json(
+            "neverd_ir_view_json",
+            "IR view",
+            _unsigned("function", function, 64),
+            _utf8_argument("representation", representation, allow_empty=False),
+            _size_t("offset", offset),
+            _size_t("limit", limit),
+        )
+
     def instruction_ir(self, function: int, address: int) -> object:
         """Return the recovered LowIR execution unit at a physical instruction start."""
         return self._json(
@@ -972,10 +1046,11 @@ class Session:
         ``options`` is the native JSON request. The native parser owns profile,
         backend and resource validation. The report distinguishes guest exit
         from faults and limits; ``stdout_hex``/``stderr_hex`` retain all bytes.
-        Android native calls use ``android-aarch64-api28-v1`` with an
-        ``android`` options object; a normal return reports ``returned`` and
-        ``return_value``. No host environment is inherited. Setup failures
-        raise NeverDError.
+        Android native calls use ``android-aarch64-api28-v1`` or
+        ``android-x86_64-api28-v1`` with an ``android`` options object.
+        JNI and Java calls require arm64. A normal native return reports
+        ``returned`` and ``return_value``. No host environment is inherited.
+        Setup failures raise NeverDError.
         """
         value = self._owned_string(
             "neverd_emulate_process_json",
@@ -1057,6 +1132,10 @@ class Session:
 
     @property
     def relocations(self) -> object:
+        """Return relocation records. For Linux modules, target_section
+        identifies the section within which addr is a byte offset. The
+        section field names the relocation table itself.
+        """
         return self._json("neverd_relocs_json", "relocations")
 
     def unwind_frame(self, address: int) -> object:
@@ -1077,6 +1156,58 @@ class Session:
     @property
     def headers(self) -> object:
         return self._json("neverd_headers_json", "headers")
+
+    @property
+    def linux_config(self) -> object:
+        """Return the Linux .config text, options, original gzip_hex bytes and digests."""
+        return self._json("neverd_linux_config_json", "Linux IKCONFIG")
+
+    @property
+    def linux_kernel_exports(self) -> object:
+        """Return Linux kernel code and data exports with available version CRCs.
+
+        A link-time address may be a per-CPU offset. A table entry on its own
+        does not identify an executable function. When resolved, per_cpu gives
+        the template addr, size and exported variables with BTF byte ranges.
+        Check per_cpu_error for a template resolution failure.
+        Exports with a namespace include namespace (UTF-8) or namespace_hex
+        for other byte sequences.
+        An optional bitmap_abi.next_bit_args identifies the supported
+        _find_next_bit signature in the exported kernel's BTF.
+        """
+        return self._json("neverd_linux_kernel_exports_json", "Linux kernel exports")
+
+    @property
+    def linux_modinfo(self) -> object:
+        """Return ordered Linux module records and decoded ELF file offsets."""
+        return self._json("neverd_linux_modinfo_json", "Linux .modinfo")
+
+    @property
+    def linux_module_imports(self) -> object:
+        """Return module imports, version CRCs and available local exports.
+
+        The optional exports array uses static analysis addresses. An address
+        of zero can name the first symbol in a relocatable module.
+        Nonempty namespaces use the same namespace and namespace_hex fields
+        as linux_kernel_exports.
+        """
+        return self._json("neverd_linux_module_imports_json", "Linux module imports")
+
+    def load_split_btf(self, kernel: os.PathLike[str] | str) -> None:
+        """Read the loaded Linux module's split BTF against its exact kernel build.
+
+        A failed pairing preserves the existing types. Loading a different
+        image clears the selection. Use local_type() to query either table.
+        """
+        path = _utf8_argument("kernel", os.fspath(kernel), allow_empty=False)
+        self._require_success(
+            self._call("neverd_local_types_load_split_btf", path), "load split BTF"
+        )
+
+    def local_type(self, name: str) -> object:
+        """Return one named type, including member layouts or enumeration values."""
+        key = _utf8_argument("type name", name, allow_empty=False)
+        return self._json("neverd_local_type_json", "local type", key, None)
 
     @property
     def entrypoints(self) -> object:

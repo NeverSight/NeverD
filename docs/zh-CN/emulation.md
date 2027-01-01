@@ -1,6 +1,6 @@
 **语言**：[English](../emulation.md) | [简体中文](emulation.md) | [繁體中文](../zh-TW/emulation.md) | [日本語](../ja/emulation.md) | [한국어](../ko/emulation.md) | [Français](../fr/emulation.md) | [Deutsch](../de/emulation.md) | [Español](../es/emulation.md) | [Italiano](../it/emulation.md) | [Русский](../ru/emulation.md) | [العربية](../ar/emulation.md)
 
-<!-- i18n-source: a3e64122b77a690dd856d02f5b2af53973d3bf1affd973bea5f9735aa9dd6722 -->
+<!-- i18n-source: 9ad26eb22a0bdae6bc4837bf4ffde27e7692deac5ba2bd9e4cf019e5e473ff0f -->
 
 [← 文档索引](README.md)
 
@@ -15,6 +15,8 @@ CPU 执行分离 ISA 准入、来宾内存、后端传输与来宾 OS 策略。`
 对于受支持的原生契约，`auto` 在来宾 ISA 与宿主一致时选择 Linux 的 KVM、Windows 的 WHP 或 [macOS 的 HVF](macos-hvf.md)。跨 ISA 使用 Unicorn；`software-cpu-v1` 和原有 V1 API 保留软件执行。显式选择的后端不可用时直接失败，不自动回退。原生执行在进入 CPU 前检查指令准入、地址和效果。宿主虚拟化不决定来宾 OS：[Darwin 配置](darwin-emulation.md) 单独建模 macOS、iOS 和 iOS Simulator。HVF 需要 `com.apple.security.hypervisor` 权限。
 
 `driver-strict` / `checked-x64-v1` 覆盖有界 x64 执行；Windows 驱动加载仍限 x64。`checked-aarch64-v1` 和 `checked-user-aarch64-v1` 包含有界 ARM64 FP32/FP64、定宽 SIMD 及完整 FPCR/FPSR/向量状态。Mac 指南已记录 ARM64 HVF 原生验收；ARM64 KVM/WHP 工作负载验证与 Intel HVF 完整验收仍待完成。CPU 执行受支持不代表兼容任意驱动或应用。
+
+[Linux 和 Android 内核](linux-kernel.md)支持在 x86-64 和 arm64 上逐个调用函数。执行器按内核态契约检查调用，在来宾内存中链接显式声明的模块组，并将返回值写入执行报告。[Android 原生库](../android-native-emulation.md)在这两种架构上使用单独的用户态配置。i386 内核适配器使用 Unicorn 的 32 位平坦地址空间，支持标量调用和 ELF32 模块。
 
 <!-- i18n-section: windows-processes -->
 

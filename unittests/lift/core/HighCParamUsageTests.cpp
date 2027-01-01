@@ -10,8 +10,13 @@
 #include "SourceCallExecution.h"
 #include "gtest/gtest.h"
 
+#include "neverd/ir/SourceCallTypeHint.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/med/ReadUnknownArgument.h"
 #include "neverd/lift/X86/X86Regs.h"
+
+#include <memory>
+#include <set>
 
 using namespace neverd;
 
@@ -48,6 +53,238 @@ void addCall(HighFunc &F, const HighFunc &Callee, bool ReadParameters) {
   Call.Kind = StmtKind::Call;
   Call.CallExpr = HighExpr::makeCall(Callee.Name, Callee.Entry, Arguments);
   F.Body.insert(F.Body.begin(), std::move(Call));
+}
+
+TEST(HighCParamUsage, CallTargetsIncludeDeepSharedAndIndirectOperands) {
+  CEmitterOptions Options;
+  Options.EmitIncludes = false;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  std::string Text;
+  llvm::raw_string_ostream Out(Text);
+  HighCWriter Writer(Out, Options, nullptr);
+
+  auto Arg = HighExpr::makeCall("argument", 0x1010, {});
+  auto Lookup = HighExpr::makeCall("lookup", 0x1020, {});
+  auto Call = HighExpr::makeCall("indirect", InvalidVA, {Arg});
+  Call->IsIndirectCall = true;
+  Call->IndirectTarget = Lookup;
+  auto Hint = std::make_shared<SourceCallTypeHint>();
+  Hint->CallKind = SourceCallTypeHint::Kind::Analyst;
+  Call->SourceCallHint = Hint;
+
+  // Reach both the argument and the indirect target through a deep DAG.
+  // Keep every level alive so that teardown does not recurse either.
+  std::vector<ExprPtr> Chain{Call};
+  for (unsigned I = 0; I != 8192; ++I)
+    Chain.push_back(HighExpr::makeBinop(NdOp::INT_ADD, Chain.back(), Arg));
+  std::set<std::string> Targets;
+  Writer.collectCallTargetsExpr(*Chain.back(), Targets);
+  EXPECT_EQ(Targets, (std::set<std::string>{"argument", "lookup"}));
+  HighFunc F = makeFunction(0);
+  F.Body.front().RetVal = Chain.back();
+  EXPECT_EQ(Writer.writeIncludes({F}, {}), Targets);
+  Writer.writeForwardDecls({F}, Targets);
+  EXPECT_NE(Text.find(" argument("), std::string::npos) << Text;
+  EXPECT_NE(Text.find(" lookup("), std::string::npos) << Text;
+  F.Body.front().RetVal = HighExpr::makeCall("consume", 0x1030, {Chain.back()});
+  llvm::SmallVector<const HighExpr *, 4> ExternalCalls;
+  Writer.prepareFunctionIdentifiers({F}, ExternalCalls);
+  EXPECT_EQ(ExternalCalls.size(), 3u);
+  if (ExternalCalls.size() == 3) {
+    EXPECT_EQ(ExternalCalls[0], Arg.get());
+    EXPECT_EQ(ExternalCalls[1], Lookup.get());
+    EXPECT_EQ(ExternalCalls[2], F.Body.front().RetVal.get());
+  }
+  F.Body.clear();
+  while (!Chain.empty())
+    Chain.pop_back();
+}
+
+TEST(HighCParamUsage, UnitHelpersReachCallsThroughComputedTargets) {
+  for (bool Headers : {false, true})
+    for (bool Stack : {false, true}) {
+      SCOPED_TRACE(testing::Message() << Headers << Stack);
+      HighFunc F = makeFunction(0);
+      auto Call = HighExpr::makeCall("indirect", InvalidVA, {});
+      Call->IsIndirectCall = true;
+      Call->Type = F.ReturnType;
+      if (Stack) {
+        auto Input = HighExpr::makeUndef(8);
+        Input->Var = MedVar::makeUnspecified(8, Arch::X64);
+        Input->Var.SSAVer = 1;
+        Input->Var.AddressOwnerVA = F.Entry;
+        Input->Var.StackOff = 32;
+        Call->IndirectTarget = Input;
+      } else {
+        auto Read =
+            HighExpr::makeCall("neverd_x87_read_mmx", InvalidVA,
+                               {makeParam(0), HighExpr::makeConst(3, 4)});
+        Read->IntrinsicId = Intrinsic::X87ContextMMXRead;
+        Read->Type = NdType::makeInt(8);
+        Call->IndirectTarget = Read;
+      }
+      F.Body.front().RetVal = Call;
+      CEmitterOptions Options;
+      Options.TheArch = Arch::X64;
+      Options.Format = BinaryFormat::COFF;
+      Options.EmitIncludes = Headers;
+      std::string Text;
+      llvm::raw_string_ostream Out(Text);
+      HighCWriter Writer(Out, Options, nullptr);
+      Writer.writeAll({F});
+      if (Stack) {
+        ASSERT_NE(Text.find("#define NEVERD_WIN64_CALL_STACK_U64"),
+                  std::string::npos)
+            << Text;
+        EXPECT_NE(
+            Text.find("NEVERD_WIN64_CALL_STACK_U64(", Text.find("fan_0(")),
+            std::string::npos)
+            << Text;
+        if (Headers) {
+          const std::string Source = Text + R"c(
+static int reads;
+static int64_t target(void) { return 42; }
+static int64_t wrong(void) { return -1; }
+uint64_t neverd_win64_call_stack_u64(uint64_t pc, uint32_t offset) {
+  ++reads;
+  return (uintptr_t)(pc == 0x401000 && offset == 32 ? target : wrong);
+}
+int main(void) {
+  return fan_0(0, 0, 0, 0, 0, 0) != 42 || reads != 1;
+}
+)c";
+          for (const char *Level : {"-O0", "-O2"})
+            source_call_execution_test::compileAndRun(Source, {Level});
+        }
+      } else {
+        const auto Helper = Text.find("neverd_x87_read_mmx_3(");
+        ASSERT_NE(Helper, std::string::npos) << Text;
+        EXPECT_NE(Text.find("neverd_x87_read_mmx_3(", Helper + 1),
+                  std::string::npos)
+            << Text;
+      }
+    }
+}
+
+TEST(HighCParamUsage, ComputedCalleesPreserveDistinctExternalSymbols) {
+  auto Wrapper = [](size_t Index, const char *Name) {
+    HighFunc F = makeFunction(Index);
+    auto Lookup = HighExpr::makeCall(Name, 0x501000 + Index * 0x100, {});
+    Lookup->Type = NdType::makeInt(8);
+    auto Call = HighExpr::makeCall("indirect", InvalidVA, {});
+    Call->IsIndirectCall = true;
+    Call->IndirectTarget = Lookup;
+    Call->Type = F.ReturnType;
+    F.Body.front().RetVal = Call;
+    return F;
+  };
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  Options.EmitIncludes = true;
+  std::string Text;
+  llvm::raw_string_ostream Out(Text);
+  HighCWriter Writer(Out, Options, nullptr);
+  Writer.writeAll({Wrapper(0, "factory.pick"), Wrapper(1, "factory_pick")});
+  auto First = Writer.functionIdentifier("factory.pick");
+  auto Second = Writer.functionIdentifier("factory_pick");
+  ASSERT_NE(First, Second) << Text;
+  EXPECT_NE(Text.find("factory.pick"), std::string::npos) << Text;
+  EXPECT_EQ(Second, "factory_pick") << Text;
+  EXPECT_NE(Text.find(First + "("), std::string::npos) << Text;
+  EXPECT_NE(Text.find(Second + "("), std::string::npos) << Text;
+  const std::string Source = Text + R"c(
+static int64_t left(void) { return 17; }
+static int64_t right(void) { return 42; }
+int64_t lookup_left(void) __asm__("factory.pick");
+int64_t lookup_left(void) { return (int64_t)(uintptr_t)&left; }
+int64_t factory_pick(void) { return (int64_t)(uintptr_t)&right; }
+int main(void) {
+  return fan_0(0, 0, 0, 0, 0, 0) != 17 || fan_1(0, 0, 0, 0, 0, 0) != 42;
+}
+)c";
+  for (const char *Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Source, {Level});
+}
+
+TEST(HighCParamUsage, ASharedCallCanBeReadAfterADiscardedResult) {
+  for (bool Read : {false, true}) {
+    SCOPED_TRACE(Read);
+    auto Lookup = HighExpr::makeCall("fetch_entry", 0x501000, {});
+    Lookup->Type = NdType::makeInt(8);
+    HighFunc F = makeFunction(0);
+    HighStmt Discard;
+    Discard.Kind = StmtKind::Call;
+    Discard.CallExpr = Lookup;
+    F.Body.insert(F.Body.begin(), std::move(Discard));
+    if (Read) {
+      auto Value = Lookup;
+      for (unsigned I = 0; I != 17; ++I)
+        Value = HighExpr::makeBinop(NdOp::INT_ADD, Value, Value);
+      F.Body.back().RetVal = Value;
+    }
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::ELF;
+    std::string Text;
+    llvm::raw_string_ostream Out(Text);
+    HighCWriter Writer(Out, Options, nullptr);
+    Writer.writeForwardDecls({F}, {"fetch_entry"});
+    EXPECT_NE(Text.find(Read ? "extern int64_t fetch_entry("
+                             : "extern int fetch_entry("),
+              std::string::npos)
+        << Text;
+  }
+}
+
+TEST(HighCParamUsage, IncludeDependenciesReachTheIndirectTarget) {
+  HighFunc F = makeFunction(0);
+  auto Flag = makeParam(0);
+  Flag->Var.Size = 1;
+  Flag->Type = NdType::makeInt(1);
+  Flag->Type->SourceName = "bool";
+  F.Params.front().Type = NdType::makeInt(1);
+  auto Callee = HighExpr::makeCall("indirect", InvalidVA, {});
+  Callee->IsIndirectCall = true;
+  Callee->IndirectTarget = HighExpr::makeBinop(
+      NdOp::INT_ADD, makeParam(1),
+      HighExpr::makeBinop(NdOp::INT_LEFT, Flag, HighExpr::makeConst(3, 1)));
+  F.Body.back().RetVal = Callee;
+
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  Options.EmitIncludes = true;
+  std::string Text;
+  llvm::raw_string_ostream Out(Text);
+  HighCWriter Writer(Out, Options, nullptr);
+  Writer.writeIncludes({F}, {});
+  EXPECT_NE(Text.find("#include <stdbool.h>"), std::string::npos) << Text;
+}
+
+TEST(HighCParamUsage, DeclaringCallsKeepsAddressOnlyNamesSeparate) {
+  for (bool Includes : {false, true}) {
+    SCOPED_TRACE(Includes);
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::ELF;
+    Options.EmitIncludes = Includes;
+    HighFunc F = makeFunction(0);
+    F.Body.back().RetVal = HighExpr::makeCall("read_clock", 0x401300, {});
+    const std::vector<HighFunc> Functions{F};
+
+    std::string Text;
+    llvm::raw_string_ostream Out(Text);
+    HighCWriter Writer(Out, Options, nullptr);
+    Writer.AddressTakenFunctions.insert("reserved_hook");
+    auto Calls = Writer.writeIncludes(Functions, {});
+    EXPECT_EQ(Calls, (std::set<std::string>{"read_clock"}));
+    Writer.writeForwardDecls(Functions, std::move(Calls));
+    EXPECT_EQ(Writer.UnitCallTargets, (std::set<std::string>{"read_clock"}));
+    EXPECT_TRUE(Writer.FunctionAddressAliases.count("reserved_hook")) << Text;
+    EXPECT_NE(Text.find("read_clock("), std::string::npos) << Text;
+  }
 }
 
 TEST(HighCParamUsage, OnlyTheWin32EntryFrameIsTheSavedCallerWord) {
@@ -316,6 +553,86 @@ TEST(HighCParamUsage, UnreadFloatingSuffixKeepsItsDeclaredInterface) {
       }
 }
 
+TEST(HighCParamUsage, AFloatParametersRegisterIsReadByItsBits) {
+  // Code may read the register a float or a double arrives in at any width,
+  // as an integer or as a floating value it takes apart.  The text declares
+  // the parameter the value it is, which C would convert.
+  struct Reading {
+    uint16_t Declared, Bytes;
+    bool Floating;
+  };
+  const std::vector<Reading> Readings = {
+      {4, 8, false}, {4, 2, false}, {4, 8, true},   {4, 16, false},
+      {8, 4, false}, {8, 4, true},  {8, 16, false}, {8, 16, true}};
+  const TypeRef Word = NdType::makeInt(8, false);
+  HighFunc Function;
+  Function.Name = "bits";
+  Function.Entry = 0x401000;
+  Function.ReturnType = Word;
+  RecordParametersDebug Debug;
+  Debug.Function.Addr = Function.Entry;
+  Debug.Function.Name = Function.Name;
+  Debug.Function.ReturnType = Function.ReturnType;
+  ExprPtr Sum = HighExpr::makeConst(0, 8);
+  std::string Arguments, Expected;
+  for (size_t I = 0; I < Readings.size(); ++I) {
+    const auto [Declared, Bytes, Floating] = Readings[I];
+    const std::string Name = "Value" + std::to_string(I);
+    const TypeRef Type = NdType::makeFloat(Declared);
+    Function.Params.push_back({Name, Type, x86reg::vectorReg(I), 0});
+    Debug.Function.Params.push_back({Name, Type});
+    MedVar Register;
+    Register.Kind = MedVar::Param;
+    Register.Id = static_cast<int>(I);
+    Register.Size = Bytes;
+    Register.TheArch = Arch::X64;
+    const TypeRef Integer = NdType::makeInt(Bytes, false);
+    ExprPtr Read =
+        Floating ? HighExpr::makeBitCast(
+                       HighExpr::makeVar(Register, NdType::makeFloat(Bytes)),
+                       Integer)
+                 : HighExpr::makeVar(Register, Integer);
+    // What the register holds past the declared value is nobody's.
+    if (Bytes > 8)
+      Read =
+          HighExpr::makeBinop(NdOp::SUBBYTES, Read, HighExpr::makeConst(0, 4));
+    else if (Bytes < 8)
+      Read = HighExpr::makeUnary(NdOp::INT_ZEXT, Read);
+    Read->Type = Word;
+    const uint64_t Kept =
+        std::min(Declared, Bytes) < 8
+            ? (uint64_t{1} << 8 * std::min(Declared, Bytes)) - 1
+            : ~uint64_t{0};
+    Read =
+        HighExpr::makeBinop(NdOp::INT_AND, Read, HighExpr::makeConst(Kept, 8));
+    Read->Type = Word;
+    Sum = HighExpr::makeBinop(NdOp::INT_ADD, Sum, Read);
+    Sum->Type = Word;
+    const std::string Argument =
+        std::to_string(I + 1) + (Declared == 4 ? ".3f" : ".3");
+    Arguments += (I ? ", " : "") + Argument;
+    Expected += std::string(I ? " + " : "") + "(__builtin_bit_cast(" +
+                (Declared == 4 ? "uint32_t" : "uint64_t") + ", " + Argument +
+                ") & " + std::to_string(Kept) + "ull)";
+  }
+  HighStmt Return;
+  Return.Kind = StmtKind::Return;
+  Return.RetVal = std::move(Sum);
+  Function.Body.push_back(std::move(Return));
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  std::string Text;
+  llvm::raw_string_ostream Out(Text);
+  HighCWriter(Out, Options, &Debug).writeAll({Function});
+  // Only the parameters are floating values: nothing is made one on the way.
+  for (const char *Made : {"(float)", "(double)", "long double"})
+    EXPECT_EQ(Text.find(Made), std::string::npos) << Text;
+  source_call_execution_test::compileAndRun(
+      Text + "\nint main(void) {\n  return bits(" + Arguments +
+      ") != " + Expected + ";\n}\n");
+}
+
 TEST(HighCParamUsage, UnplacedSignatureDoesNotInventUnreadFloatingParameters) {
   HighFunc Function;
   Function.Name = "custom_tick";
@@ -341,9 +658,14 @@ TEST(HighCParamUsage, RecordDeclarationsSurviveScalarFunctionSwitches) {
   const TypeRef Record = NdType::makeNamedRecord("Payload", 8);
   Scalar.Params[0].Name = "payload";
   Records.Params[0] = {"payload", NdType::makePtr(Record)};
+  Records.Params[1] = {"item", Record};
   RecordParametersDebug Debug;
   Debug.Function.Addr = DebugOnly.Entry;
-  Debug.Function.Params = {{"payload", NdType::makePtr(Record)}};
+  Debug.Function.Params = {{"payload", NdType::makePtr(Record)},
+                           {"whole", Record},
+                           {"same", NdType::makePtr(Record)},
+                           {"same", NdType::makeInt(8)},
+                           {"arg0", NdType::makePtr(Record)}};
   Debug.Function.PlatformConvention = false;
   MedVar Value;
   Value.Kind = MedVar::Temp;
@@ -366,6 +688,21 @@ TEST(HighCParamUsage, RecordDeclarationsSurviveScalarFunctionSwitches) {
               Function == &Scalar ? nullptr : Record)
         << Function->Name;
   }
+  // With no placement there is no register-to-parameter correspondence.
+  // A forwarded record value, an ambiguous name and the machine parameter's
+  // own name must all stay untyped as pointers.
+  Writer.CurrentFunc = &DebugOnly;
+  for (const char *Name : {"whole", "same", "arg0"}) {
+    Writer.CopyForward[Writer.varName(Value)] = Name;
+    EXPECT_EQ(Writer.declaredRecordPointee(*Base), nullptr) << Name;
+  }
+  EXPECT_EQ(Writer.declaredRecordPointee(*makeParam(0)), nullptr);
+  Writer.CopyForward[Writer.varName(Value)] = "payload";
+  Writer.DeclaredCTypes["payload"] = NdType::makeInt(8);
+  EXPECT_EQ(Writer.declaredRecordPointee(*Base), nullptr);
+  Writer.CurrentFunc = &Records;
+  Writer.CopyForward[Writer.varName(Value)] = "item";
+  EXPECT_EQ(Writer.declaredRecordPointee(*Base), nullptr);
 }
 
 TEST(HighCParamUsage, SharedExpressionVisitsRetainTheActuallyReadParameter) {
@@ -478,6 +815,37 @@ TEST(HighCParamUsage, RepeatedCallsReuseCompleteDefaultParameterQueries) {
               std::vector<size_t>({0, 1, 2, 3, 4, 5}));
     EXPECT_NE(Text.find(F.Name + "("), std::string::npos);
   }
+}
+
+TEST(HighCParamUsage, AWordAVariadicCalleeReadsIsNoZero) {
+  // The callee reads the arguments a call passes: what this one leaves unset
+  // takes zero, but for the word its format converts.
+  HighFunc Caller = makeFunction(0), Callee = makeFunction(1);
+  Callee.IsVariadic = true;
+  Callee.Body.front().RetVal = HighExpr::makeBinop(
+      NdOp::INT_ADD, makeParam(1),
+      HighExpr::makeBinop(NdOp::INT_ADD, makeParam(2), makeParam(3)));
+  const auto Read = HighExpr::makeUndef(8);
+  Read->Var = ReadUnknownArgument::make(8, Arch::X64);
+  HighStmt Call;
+  Call.Kind = StmtKind::Call;
+  Call.CallExpr =
+      HighExpr::makeCall(Callee.Name, Callee.Entry,
+                         {HighExpr::makeConst(7, 8), HighExpr::makeUndef(8),
+                          Read, HighExpr::makeUndef(8)});
+  Caller.Body.insert(Caller.Body.begin(), std::move(Call));
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  CEmitterOptions Options;
+  HighCWriter Writer(OS, Options, nullptr);
+  Writer.writeAll({Caller, Callee});
+  const llvm::StringRef Printed = llvm::StringRef(Text)
+                                      .split("int64_t fan_0(")
+                                      .second.split("fan_1(")
+                                      .second.split('\n')
+                                      .first;
+  EXPECT_EQ(Printed.count("__builtin_trap()"), 1u) << Text;
+  EXPECT_TRUE(Printed.starts_with("7, 0, (__builtin_trap()")) << Text;
 }
 
 TEST(HighCParamUsage, RecursiveCallsKeepEveryReadOperand) {

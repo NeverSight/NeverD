@@ -2,6 +2,7 @@
 
 #include "../Config.h"
 #include "BidiText.h"
+#include "DevicePixels.h"
 #include "FilterExcerpt.h"
 #include "Theme.h"
 #include "WorkbenchStyle.h"
@@ -22,6 +23,28 @@
 namespace neverd::gui {
 
 namespace {
+struct HintSpace {
+  QRect text;
+  int right;
+  int room;
+};
+
+// Measure from the leading edge, including the icon slot. Hover help
+// must agree with painting about whether a native keycap fits.
+HintSpace hintSpace(const QStyleOptionViewItem &item, int width) {
+  namespace config = ::neverd::limits::gui_config;
+  const auto *widget = item.widget;
+  const auto *style = widget ? widget->style() : QApplication::style();
+  const auto text = QStyle::visualRect(
+      item.direction, item.rect,
+      style->subElementRect(QStyle::SE_ItemViewItemText, &item, widget));
+  const int right =
+      item.rect.right() - config::kSecondaryTextDelegateSecondaryMargin;
+  const int room =
+      right - width - config::kSecondaryTextDelegateSecondaryGap - text.left();
+  return {text, right, std::max(0, room)};
+}
+
 QTextCharFormat matchFormat() {
   const auto &theme = Theme::instance();
   QTextCharFormat hit;
@@ -171,18 +194,33 @@ bool SecondaryTextDelegate::helpEvent(QHelpEvent *event,
                                       const QModelIndex &index) {
   if (event->type() == QEvent::ToolTip &&
       (hint_ == Hint::Address || hint_ == Hint::Shortcut)) {
-    // The command takes precedence over its key. Only a same-line
-    // address can displace the name.
-    int needed = QStyledItemDelegate::sizeHint(option, index).width();
-    const auto address = index.data(SecondaryTextRole).toString();
-    if (hint_ == Hint::Address && !address.isEmpty() &&
-        !addressLine(option, address))
-      needed +=
-          QFontMetrics(font_.value_or(option.font)).horizontalAdvance(address) +
-          ::neverd::limits::gui_config::kSecondaryTextDelegateSecondaryGap;
-    if (needed > option.rect.width()) {
-      QToolTip::showText(event->globalPos(),
-                         Qt::convertFromPlainText(index.data().toString()),
+    const auto value = index.data(SecondaryTextRole);
+    auto label = index.data().toString();
+    bool clipped;
+    const auto labels =
+        hint_ == Hint::Shortcut ? value.toStringList() : QStringList();
+    if (priority_ == Priority::Title && !labels.isEmpty()) {
+      QStyleOptionViewItem item = option;
+      initStyleOption(&item, index);
+      const auto key =
+          keyHintsSize(QFontMetrics(font_.value_or(item.font)), labels);
+      clipped = hintSpace(item, key.width()).room <
+                item.fontMetrics.horizontalAdvance(item.text);
+      if (clipped)
+        label +=
+            QLatin1Char('\n') + leftToRight(labels.join(QStringLiteral(", ")));
+    } else {
+      const auto hint = value.toString();
+      int needed = QStyledItemDelegate::sizeHint(option, index).width();
+      if (hint_ == Hint::Address && !hint.isEmpty() &&
+          !addressLine(option, hint))
+        needed +=
+            QFontMetrics(font_.value_or(option.font)).horizontalAdvance(hint) +
+            ::neverd::limits::gui_config::kSecondaryTextDelegateSecondaryGap;
+      clipped = needed > option.rect.width();
+    }
+    if (clipped) {
+      QToolTip::showText(event->globalPos(), Qt::convertFromPlainText(label),
                          view->viewport(), option.rect);
       return true;
     }
@@ -193,9 +231,18 @@ bool SecondaryTextDelegate::helpEvent(QHelpEvent *event,
 void SecondaryTextDelegate::paint(QPainter *painter,
                                   const QStyleOptionViewItem &option,
                                   const QModelIndex &index) const {
-  const QString secondary = index.data(SecondaryTextRole).toString();
+  const bool key = hint_ == Hint::Shortcut;
+  const auto value = index.data(SecondaryTextRole);
+  const auto labels = key ? value.toStringList() : QStringList();
+  const auto secondary = key ? QString() : value.toString();
+  const bool hasHint = key ? !labels.isEmpty() : !secondary.isEmpty();
   QString alias = index.data(SearchAliasRole).toString();
-  if (secondary.isEmpty() && alias.isEmpty() && words_.isEmpty()) {
+  // The command Return will run can differ from the one under the mouse.
+  // High contrast already outlines the selected row.
+  const bool markCommand = hint_ == Hint::Shortcut &&
+                           (option.state & QStyle::State_Selected) &&
+                           !Theme::instance().highContrast();
+  if (!markCommand && !hasHint && alias.isEmpty() && words_.isEmpty()) {
     QStyledItemDelegate::paint(painter, option, index);
     return;
   }
@@ -205,28 +252,16 @@ void SecondaryTextDelegate::paint(QPainter *painter,
   const QStyle *style = widget ? widget->style() : QApplication::style();
   const QFont font = font_.value_or(item.font);
   const QFontMetrics metrics(font);
-  const bool key = hint_ == Hint::Shortcut;
   const QSize size =
-      key ? keyHintSize(metrics, secondary)
+      key ? keyHintsSize(metrics, labels)
           : QSize(metrics.horizontalAdvance(secondary), item.rect.height());
   const int width = size.width();
-  const int right =
-      item.rect.right() -
-      ::neverd::limits::gui_config::kSecondaryTextDelegateSecondaryMargin;
-  // Measure from the leading edge, including the icon slot, in either
-  // direction.
-  const QRect text = QStyle::visualRect(
-      item.direction, item.rect,
-      style->subElementRect(QStyle::SE_ItemViewItemText, &item, widget));
-  const int room = std::max(
-      0, right - width -
-             ::neverd::limits::gui_config::kSecondaryTextDelegateSecondaryGap -
-             text.left());
+  const auto [text, right, room] = hintSpace(item, width);
   // A command name comes before its shortcut or source. Address lists
   // keep the address visible even when the symbol name has to elide.
-  const bool showHint = !secondary.isEmpty() &&
-                        (priority_ == Priority::Hint ||
-                         room >= item.fontMetrics.horizontalAdvance(item.text));
+  const bool showHint =
+      hasHint && (priority_ == Priority::Hint ||
+                  room >= item.fontMetrics.horizontalAdvance(item.text));
   const bool selected = item.state & QStyle::State_Selected;
   const int line = addressLine(item, secondary);
   QRect hintSlot(right - width + 1, item.rect.top(), width, item.rect.height());
@@ -293,6 +328,17 @@ void SecondaryTextDelegate::paint(QPainter *painter,
           item.direction);
     }
   }
+  if (markCommand) {
+    // Stay inside the six-pixel leading padding, even on a command
+    // with no icon or key. Don't shift text as the selection moves.
+    const int height = item.fontMetrics.height();
+    const QRect mark(item.rect.left() + 2,
+                     item.rect.y() + (item.rect.height() - height) / 2, 2,
+                     height);
+    fillDeviceLine(*painter,
+                   QStyle::visualRect(item.direction, item.rect, mark),
+                   Qt::Vertical, Theme::instance().chrome("RowIconNavigation"));
+  }
   if (!showHint)
     return;
 
@@ -313,7 +359,7 @@ void SecondaryTextDelegate::paint(QPainter *painter,
   if (key) {
     const auto hint =
         QStyle::alignedRect(Qt::LeftToRight, Qt::AlignCenter, size, slot);
-    paintKeyHint(*painter, hint, secondary, color);
+    paintKeyHints(*painter, hint, labels, item.direction, color);
   } else {
     painter->setPen(color);
     painter->drawText(slot, Qt::AlignCenter, secondary);

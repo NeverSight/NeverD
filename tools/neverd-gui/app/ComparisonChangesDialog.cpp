@@ -76,7 +76,7 @@ ComparisonChangesDialog::ComparisonChangesDialog(ComparisonSession &S,
   Refresh->setObjectName("changesRefresh");
   Cancel = new QPushButton(tr("Cancel"), this);
   Cancel->setObjectName("changesCancel");
-  styleCommandButton(*Refresh, "refresh");
+  styleCommandButton(*Refresh, toolIcon("refresh"));
   styleCommandButton(*Cancel, "cancel");
   Options->addWidget(Context, 0, 0);
   Options->setColumnStretch(1, 1);

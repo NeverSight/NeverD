@@ -44,14 +44,16 @@ void WorkspaceScreen::sessionCommands() {
       openLink(Argument);
       return;
     }
+    // The command opens directly from the draft. Only the message actions
+    // menu needs to reopen the selected message on Escape.
     if (Located && Located->Message >= 0 &&
         Located->Message < Messages.size()) {
-      messageSource(Messages.at(Located->Message).toMap());
+      messageLinks(Messages.at(Located->Message)["text"].toString());
       return;
     }
     for (auto i = Messages.crbegin(); i != Messages.crend(); ++i) {
-      if (field(i->toMap(), "role") == "assistant") {
-        messageSource(i->toMap());
+      if (i->value("role") == "assistant") {
+        messageLinks(i->value("text").toString());
         return;
       }
     }
@@ -473,9 +475,9 @@ void WorkspaceScreen::prompts(QString filter) {
   picker(guiText("PromptHistory", "Search prompts in this chat"));
   Filter = std::move(filter);
   for (auto it = Messages.crbegin(); it != Messages.crend(); ++it) {
-    const auto row = it->toMap();
-    const auto prompt = field(row, "text");
-    if (field(row, "role") != "user" || !field(row, "goalId").isEmpty() ||
+    const auto &row = *it;
+    const auto prompt = row["text"].toString();
+    if (row["role"] != "user" || !row["goalId"].toString().isEmpty() ||
         row.value("inherited").toBool() || prompt.trimmed().isEmpty())
       continue;
     choose(prompt.simplified(), [this, prompt] { insertPrompt(prompt); });
@@ -494,28 +496,41 @@ void WorkspaceScreen::queue(QString selected) {
     reader(Title, TerminalText::tr("No active tasks or queued messages."));
     return;
   }
+  Current = Page::Queue;
+  const auto run = usage().value("run").toMap();
   for (const auto &item : inputs) {
     const auto row = item.toMap();
     if (field(row, "id") == selected)
       Selected = static_cast<int>(Choices.size());
     choose(QString::number(Choices.size() + 1) + "  " +
-               field(row, "text").simplified(),
+               inputSummary(row).simplified(),
            [this, row] { queueItem(row); });
+    Choices.back().Details = promoteQueued(row, run);
   }
   if (paused())
-    choose(guiText("InputQueue", "Resume queue"), [this] {
-      if (auto *target = side())
-        target->resumeQueue();
-      else
-        Client.resumeInputQueue();
-      chat();
-    });
+    chooseResume(guiText("InputQueue", "Resume queue"));
   else
     choose(guiText("InputQueue", "Pause queue"),
            [this, id = field(inputs.first().toMap(), "id")] {
              if (Client.updateQueuedInput(id, "pause", {}, isSide()))
                queue();
            });
+}
+
+WorkspaceScreen::Action WorkspaceScreen::promoteQueued(const QVariantMap &row,
+                                                       const QVariantMap &run) {
+  if (!run.value("canSteer").toBool() || row.value("textRecovery").toBool() ||
+      imageCount(row.value("context").toList()) ||
+      field(row, "objectId") != field(run, "objectId"))
+    return {};
+  // The list can outlive both the row and the turn. Use the identities
+  // shown to the user; never redirect a replacement run or send the draft.
+  return [this, id = field(row, "id"), target = field(run, "id")] {
+    if (Client.steerQueuedInput(id, target, isSide()))
+      chat();
+    else
+      queue(id);
+  };
 }
 
 void WorkspaceScreen::queueItem(QVariantMap row) {
@@ -526,7 +541,7 @@ void WorkspaceScreen::queueItem(QVariantMap row) {
     queue();
     return;
   }
-  picker(field(row, "text").simplified());
+  picker(inputSummary(row).simplified());
   Back = [this, id] { queue(id); };
   const auto body = field(row, "text");
   choose(paused() ? guiText("InputQueue", "Edit queued message")
@@ -547,13 +562,19 @@ void WorkspaceScreen::queueItem(QVariantMap row) {
                 });
            Back = [this, id] { queue(id); };
          });
-  const auto run = usage().value("run").toMap();
-  if (run.value("canSteer").toBool() && !row.value("textRecovery").toBool() &&
-      field(row, "objectId") == field(run, "objectId"))
-    choose(guiText("Conversation", "Add to the current task"), [this, id, run] {
-      if (Client.steerQueuedInput(id, field(run, "id"), isSide()))
-        chat();
-    });
+  const auto context = row.value("context").toList();
+  for (const auto &item : context) {
+    const auto ref = item.toMap();
+    if (field(ref, "kind") == "image")
+      choose(guiText("ImageStrip", "View image") + "  ·  " +
+                 field(ref, "title"),
+             [this, ref, row] {
+               viewImage(ref, false, [this, row] { queueItem(row); }, true);
+             });
+  }
+  if (auto promote = promoteQueued(row, usage().value("run").toMap()))
+    choose(guiText("Conversation", "Add to the current task"),
+           std::move(promote));
   if (index > 0)
     choose(guiText("InputQueue", "Move up"), [this, id] {
       if (Client.updateQueuedInput(id, "up", {}, isSide()))
@@ -564,17 +585,18 @@ void WorkspaceScreen::queueItem(QVariantMap row) {
       if (Client.updateQueuedInput(id, "down", {}, isSide()))
         queue(id);
     });
-  choose(guiText("InputQueue", "Remove from queue"), [this, id, body] {
-    confirm(
-        guiText("InputQueue", "Remove from queue"), body,
-        [this, id] {
-          if (auto *target = side())
-            target->discardQueuedInput(id);
-          else
-            Client.discardQueuedInput(id);
-          queue();
-        },
-        [this, id] { queue(id); });
-  });
+  choose(guiText("InputQueue", "Remove from queue"),
+         [this, id, body = inputSummary(row)] {
+           confirm(
+               guiText("InputQueue", "Remove from queue"), body,
+               [this, id] {
+                 if (auto *target = side())
+                   target->discardQueuedInput(id);
+                 else
+                   Client.discardQueuedInput(id);
+                 queue();
+               },
+               [this, id] { queue(id); });
+         });
 }
 } // namespace neverd::harness::terminal

@@ -29,17 +29,22 @@
 #include "neverd/ir/low/CallRegisterBody.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <utility>
 #include <vector>
 
 namespace neverd {
 
 struct BinaryImage;
+namespace libc {
+class StackProbeIndex;
+}
 
 /// A register argument the first block of a body stores to its home slot.
 struct X64HomeSpill {
@@ -58,19 +63,39 @@ struct X64HomeSpill {
 };
 
 /// The home spills of \p F.  None is reported for a body another entry or an
-/// exception can enter, whose frame this does not follow.
-std::vector<X64HomeSpill> x64HomeSpills(const BinaryImage &Img,
-                                        CallRegisterBodyView F);
+/// exception can enter, whose frame this does not follow.  \p StackProbes is
+/// \p Img's index, where the caller has one.
+std::vector<X64HomeSpill>
+x64HomeSpills(const BinaryImage &Img, CallRegisterBodyView F,
+              const libc::StackProbeIndex *StackProbes = nullptr);
 
-/// Whether \p F, whose first block stores the argument registers from
-/// \p First on in their home slots, uses those slots and the words behind them
-/// as no variadic body does.  va_arg writes none of them: a body that stores
-/// anything else there has a local in the slot, and the address it hands on is
-/// that local's, no va_list.  And va_arg steps its pointer over them, where a
-/// body with a fixed number of arguments loads one the caller passed on the
-/// stack from its own place.
-bool x64HoldsOwnValues(const BinaryImage &Img, CallRegisterBodyView F,
-                       size_t First);
+/// A store of a whole argument register in its home slot.
+struct X64HomeStore {
+  /// The register's position among the integer arguments.
+  size_t Position = 0;
+  /// The store, by its place among the body's blocks and its block's
+  /// operations.
+  size_t Block = 0;
+  size_t Op = 0;
+};
+
+/// The stores among \p Stores that home the variable arguments of \p F, the
+/// first of them first; none where it takes a fixed number.  \p List is how far
+/// above the stack pointer at the entry an address lies that \p F hands on, or
+/// steps up over the caller's argument area.
+///
+/// A variadic prologue homes the register of the first variable argument and
+/// every later one whole, in one block, which early exits may come before, and
+/// its va_list starts at the first of those slots.  Two uses of such an address
+/// are none.  The slot is a local's where the body stores anything of its own
+/// there: va_arg writes to none of them.  And it is a parameter's where the
+/// body also uses the register as it was entered with it, or loads one of the
+/// words the caller passed on the stack from its own place: va_arg finds its
+/// arguments through the pointer alone.
+std::vector<X64HomeStore>
+x64VariadicHomes(const BinaryImage &Img, CallRegisterBodyView F, int64_t List,
+                 llvm::ArrayRef<X64HomeStore> Stores,
+                 const libc::StackProbeIndex *StackProbes = nullptr);
 
 /// What routines read through the address one of their register arguments
 /// holds at entry, and what those they pass it on to read.
@@ -81,8 +106,9 @@ public:
   using BodyVisitor =
       std::function<void(va_t, llvm::function_ref<void(CallRegisterBodyView)>)>;
 
-  X64ArgumentReads(const BinaryImage &Img, BodyVisitor VisitBody)
-      : Img(Img), VisitBody(std::move(VisitBody)) {}
+  X64ArgumentReads(const BinaryImage &Img, BodyVisitor VisitBody,
+                   const libc::StackProbeIndex *StackProbes = nullptr)
+      : Img(Img), VisitBody(std::move(VisitBody)), StackProbes(StackProbes) {}
 
   enum class Use {
     /// None of them reads a byte of the slot.
@@ -130,16 +156,37 @@ private:
 
   const BinaryImage &Img;
   BodyVisitor VisitBody;
+  const libc::StackProbeIndex *StackProbes;
   std::map<std::pair<va_t, unsigned>, Reads> Known;
 };
 
 /// The summaries of \p Effects in which a home spill has fewer readers left
 /// (StackSlotArgumentRead::Readers) once \p Reads has told which of them read
 /// what the slot holds of the register, or holds no argument by the calls of
-/// \p Effects (StackSlotArgumentRead::Unset).
+/// \p Effects (StackSlotArgumentRead::Unset). Include the entry words a
+/// caller hands on to a local variadic prologue's home slots.
 std::map<va_t, LocalRegisterEffect>
 settleX64HomeSpills(const LocalRegisterEffectRefs &Effects,
                     X64ArgumentReads &Reads);
+
+struct X64VariadicTail {
+  va_t Target = InvalidVA;
+  /// Families with a constant written to the low byte or low word.
+  GPRFamilyMask Partial = 0;
+};
+
+/// The one tail transfer in a straight-line Win64 body with no other calls,
+/// stores or changes of SP. Check the shape of writes to the unnamed suffix
+/// beginning at First. Whether its callers supply the words is separate.
+std::optional<X64VariadicTail> x64VariadicTail(CallRegisterBodyView Body,
+                                               va_t Entry, size_t First);
+
+/// Jumps that pass the unnamed arguments in their original slots. Report each
+/// entry with its immediate destination, starting at the local variadic
+/// prologue, so a fixed declaration can stop the chain at any hop.
+std::vector<std::pair<va_t, va_t>>
+x64VariadicTails(const LocalRegisterEffectRefs &Effects,
+                 const X64ArgumentReads::BodyVisitor &Visit);
 
 } // namespace neverd
 

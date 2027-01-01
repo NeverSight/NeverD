@@ -157,6 +157,7 @@ struct AbiCallContext {
   const MedCallInfo &CI;
   const TargetRegInfo &TRI;
   Arch TheArch = Arch::Unknown;
+  BinaryFormat Format = BinaryFormat::Unknown;
   /// The integer argument registers and stack layout of the call.
   const IntegerArgumentLayout &Layout;
   /// The recovered argument of each position and whether it is known, and
@@ -179,6 +180,10 @@ struct AbiCallContext {
 /// store the corresponding pair of words. The value must be read at the call.
 std::optional<MedVar> armJoinedVariadicDoubleword(const AbiCallContext &C);
 
+/// Separate an outgoing area addressed through ECX from a local passed
+/// in ECX with an independent EDX input at an untyped Win32 call.
+void settleI386StackAddressCall(const AbiCallContext &C, MedCallInfo &Info);
+
 /// An original scalar or an index into CallSetupStackJoins::Nodes. Plans use
 /// no SSA identity until a required argument actually consumes them.
 using CallSetupStackValue = std::variant<MedVar, size_t>;
@@ -187,9 +192,16 @@ struct CallSetupStackJoin {
   uint16_t Bytes;
   std::vector<std::pair<int, CallSetupStackValue>> Args;
 };
+/// A write whose address is available at the call. Its first byte may
+/// lie inside a word initialized on each incoming path.
+struct CallSetupStackReload {
+  MedVar Address;
+  uint16_t ByteOffset = 0;
+};
 struct CallSetupStackJoins {
   std::vector<CallSetupStackJoin> Nodes;
   std::map<int64_t, size_t> Slots;
+  std::map<int64_t, CallSetupStackReload> Reloads;
 };
 
 /// One complete slot from the closest wide store in the call's own block.
@@ -198,6 +210,17 @@ struct CallSetupStackLane {
   MedVar StoredValue;
   uint16_t MemoryOffset;
 };
+
+/// Whether \p V may be made from the stack pointer: some value it is computed
+/// from is, or this cannot follow them all.  A loaded value, a call's result
+/// and an argument are none; where such a one points into the frame, the
+/// function keeps the address of what lies there.
+bool mayBeMadeFromStackPointer(const MedVar &V, const TargetRegInfo &TRI,
+                               MedDefSiteIndex &Definitions);
+
+/// An ordinary, complete write into mapped Win32 data cannot alias a stack
+/// argument. Both stack scans need the same address and extent proof.
+bool storesWin32DataObject(const BinaryImage &Image, const MedOp &Op);
 
 /// Outgoing scalar stores that agree along every predecessor path
 /// to a call. Unknown writes, calls, independent entries and cycles stop the
@@ -219,11 +242,14 @@ struct CallSetupStackLane {
 /// A proven store into that image cannot overwrite the pushed arguments.
 /// ReusedStreamSlot records the two stores to the same call-SP word,
 /// including one that the local slot collector may have missed.
+/// JoinVariadicWords permits trailing padding on a complete shorter
+/// setup of an open local Win64 variadic call.
 std::map<int64_t, MedVar> callSetupStackStores(
     const AbiCallContext &C, CallSetupStackJoins *Joins = nullptr,
     size_t *SharedWork = nullptr, bool *Incomplete = nullptr,
     std::map<int64_t, CallSetupStackLane> *WideSlots = nullptr,
-    const BinaryImage *FrameImage = nullptr, bool *ReusedStreamSlot = nullptr);
+    const BinaryImage *FrameImage = nullptr, bool *ReusedStreamSlot = nullptr,
+    bool JoinVariadicWords = false);
 
 /// Every reaching path leaves this incoming argument register untouched.
 /// Unless \p CallsKeep is false, a call whose callee provably never writes
@@ -231,10 +257,21 @@ std::map<int64_t, MedVar> callSetupStackStores(
 bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex,
                                  bool CallsKeep = true);
 
-/// Whether \p Func, on x86-64 System V or Windows, only passes the integer
-/// arguments it is entered with on to a routine one of them names, returning
-/// what that routine returns: it writes no argument register, and its one
-/// call is an indirect one it returns from at once, whose target comes from
+namespace safety::detail {
+class ExactPhiGraph;
+}
+
+/// Verify that at least one ordinary PHI edge supplies the original
+/// argument register, with no intervening write or call on any such path.
+bool incomingArgumentOnPhiEdge(const MedFunc &Func, const MedBlock &Block,
+                               const PhiNode &Phi,
+                               const safety::detail::ExactPhiGraph &Graph,
+                               size_t &Remaining, size_t BeforeOp = 0);
+
+/// Whether \p Func, on x86-64 System V or Windows, passes the integer
+/// arguments it is entered with on to a routine one of them names. It writes
+/// no argument register before that indirect call. A Win64 wrapper may
+/// pass its result on to a direct callee. The indirect target comes from
 /// an argument register or a stack parameter through loads, constant offsets
 /// and copies.  sqlite's `sqlite3OsRead` is `mov rax,[rdi]; jmp [rax+0x10]`,
 /// and `sqlite3OsDelete` jumps only where the pointer it loads is set; a
@@ -386,8 +423,18 @@ class MedDefSiteIndex {
 public:
   explicit MedDefSiteIndex(const MedFunc &Func) : Func(Func) {}
   MedDefSite find(const MedVar &V);
+  /// The argument setup walk distinguishes widths and ignores the unused
+  /// register field of temporaries. Its first matching PHI can differ from
+  /// the unique definition of the unqualified SSA value.
+  using ArgumentKey = std::tuple<int, int, int, uint64_t, uint16_t>;
+  static ArgumentKey argumentKey(const MedVar &V) {
+    return {static_cast<int>(V.Kind), V.Id, V.SSAVer,
+            V.Kind == MedVar::Reg ? V.RegOff : 0, V.Size};
+  }
+  const PhiNode *argumentPhi(const MedVar &V);
   void invalidate() {
     Sites.clear();
+    ArgumentPhis.reset();
     StackDeltas.clear();
     EntryOffsets.clear();
     Built = false;
@@ -427,12 +474,14 @@ public:
 private:
   using Identity = std::tuple<int, int, int, uint64_t>;
   using StackDeltaKey = std::pair<Identity, uint64_t>;
+  using PhiMap = llvm::DenseMap<ArgumentKey, const PhiNode *>;
   static Identity key(const MedVar &V) {
     return {static_cast<int>(V.Kind), V.Id, V.SSAVer, V.RegOff};
   }
 
   const MedFunc &Func;
   llvm::DenseMap<Identity, MedDefSite> Sites;
+  std::unique_ptr<PhiMap> ArgumentPhis;
   llvm::DenseMap<StackDeltaKey, StackDelta> StackDeltas;
   std::vector<std::unique_ptr<EntryStackOffsetProof>> EntryOffsets;
   bool Built = false;

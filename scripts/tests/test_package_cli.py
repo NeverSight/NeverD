@@ -119,6 +119,108 @@ class PackageCliTests(unittest.TestCase):
             for call in probe.call_args_list:
                 self.assertNotEqual(call.args[0].parent, bin_dir)
 
+    def test_macos_cli_python_runtime_drops_tcl_tk_and_keeps_arm64(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            framework = root / "Python.framework" / "Versions" / "3.13"
+            tcl = framework / "Frameworks" / "Tcl.framework"
+            tk = framework / "Frameworks" / "Tk.framework"
+            tcl.mkdir(parents=True)
+            tk.mkdir(parents=True)
+            (tcl / "tclConfig.sh").write_text("unused\n", encoding="utf-8")
+            (tk / "tkConfig.sh").write_text("unused\n", encoding="utf-8")
+            dynload = framework / "lib" / "python3.13" / "lib-dynload"
+            dynload.mkdir(parents=True)
+            (dynload / "_tkinter.cpython-313-darwin.so").write_bytes(b"tkinter")
+            (framework / "Python").write_bytes(b"python")
+            universal = framework / "lib" / "libssl.3.dylib"
+            intel = framework / "bin"
+            intel.mkdir()
+            helper = intel / "python3.13-intel64"
+            compiler = shutil.which("cc") or shutil.which("clang")
+            self.assertTrue(compiler, "a C compiler is required to build the Mach-O fixture")
+            source = root / "empty.c"
+            source.write_text("int neverd_cli_python_fixture(void) { return 0; }\n", encoding="utf-8")
+            built = subprocess.run(
+                [compiler, "-arch", "arm64", "-arch", "x86_64", "-dynamiclib",
+                 str(source), "-o", str(universal)],
+                capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            intel_only = subprocess.run(
+                [compiler, "-arch", "x86_64", "-dynamiclib", str(source), "-o", str(helper)],
+                capture_output=True, text=True)
+            self.assertEqual(intel_only.returncode, 0, intel_only.stdout + intel_only.stderr)
+            (intel / "python3-intel64").symlink_to(helper.name)
+
+            destination = root / "payload" / "bin"
+            destination.mkdir(parents=True)
+            pack.copy_python_runtime(destination, [framework / "Python"])
+            pack.thin_macos_python_runtime(destination / "Python.framework", "arm64")
+
+            copied = destination / "Python.framework"
+            self.assertFalse((copied / "Versions/3.13/Frameworks/Tcl.framework").exists())
+            self.assertFalse((copied / "Versions/3.13/Frameworks/Tk.framework").exists())
+            self.assertFalse((copied / "Versions/3.13/lib/python3.13/lib-dynload/_tkinter.cpython-313-darwin.so").exists())
+            self.assertEqual(
+                subprocess.check_output(["lipo", "-archs", str(copied / "Versions/3.13/lib/libssl.3.dylib")],
+                                        text=True).split(),
+                ["arm64"])
+            self.assertFalse((copied / "Versions/3.13/bin/python3.13-intel64").exists())
+            self.assertFalse((copied / "Versions/3.13/bin/python3-intel64").exists())
+            self.assertTrue((copied / "Versions/3.13/Python").is_file())
+
+    def test_verify_rejects_unused_macos_python_gui_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            payload = Path(directory) / "payload"
+            write_exe(payload / "bin" / "neverd")
+            tcl = payload / "bin" / "Python.framework" / "Tcl.framework"
+            tcl.mkdir(parents=True)
+            with mock.patch.object(pack.os, "access", return_value=False):
+                with self.assertRaisesRegex(SystemExit, "unused Python GUI runtime"):
+                    pack.verify_standalone(payload, "macos-arm64")
+
+    def test_cli_keeps_desktop_python_runtime_with_the_processor(self):
+        for platform, folder, files in (
+                ("windows-x64", "bin", ("python312.dll", "python312.zip",
+                                        "python312._pth", "_ctypes.pyd")),
+                ("linux-x86_64", "lib", ("python/lib/python3.12/encodings/__init__.py",
+                                         "python/lib/python3.12/lib-dynload/_ctypes.so"))):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as directory:
+                prefix = Path(directory) / "stage"
+                cli = Path(directory) / "cli"
+                write_exe(prefix / "bin" / ("neverd.exe" if folder == "bin" else "neverd"))
+                license = Path("share/neverd/licenses/CPython/LICENSE.txt")
+                write_exe(prefix / license)
+                files += ("plugins/architectures/zenella/zenella.py",
+                          "sdk/python/neverd_plugin/__init__.py")
+                for name in (*files, "other.zip", "other._pth"):
+                    write_exe(prefix / folder / name)
+                pack.stage_payload(prefix, cli, platform)
+                for name in files:
+                    self.assertTrue((cli / "bin" / name).is_file(), name)
+                self.assertTrue((cli / license).is_file())
+                self.assertFalse((cli / "bin/other.zip").exists())
+                self.assertFalse((cli / "bin/other._pth").exists())
+
+    def test_cli_relocates_only_the_bundled_processor_with_the_sdk(self):
+        for folder in ("bin", "lib", "lib64", "NeverD.app/Contents/Resources"):
+            with self.subTest(folder=folder), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                resources = root / "install" / folder
+                files = ("sdk/python/neverd_plugin/__init__.py",
+                         "plugins/architectures/zenella/zenella.py",
+                         "plugins/architectures/zenella/decoder/zenella_core.py",
+                         "plugins/architectures/zenella/LICENSE")
+                for relative in (*files, "plugins/architectures/unregistered.py",
+                                 "plugins/architectures/zenella/__pycache__/old.pyc"):
+                    path = resources / relative
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(relative)
+                pack.copy_python_support(root / "install", root / "cli")
+                target = root / "cli/bin"
+                self.assertEqual({p.relative_to(target).as_posix() for p in target.rglob("*")
+                                  if p.is_file()}, set(files))
+
     def test_cli_packages_keep_available_services_but_not_retired_programs(self):
         services = ("neverd-worker", "neverd-mcp", "neverd-web-mcp", "neverd-plugin-host")
         excluded = ("neverd-harness", "ndh", "neverd-wasm", "neverd-cil",
@@ -135,6 +237,8 @@ class PackageCliTests(unittest.TestCase):
                     root = Path(directory)
                     source = root / "stage" / "bin"
                     expected = {name + suffix for name in ("neverd", *available)} | {alias}
+                    if platform_id.startswith("linux-"):
+                        expected.add("neverd-cli")
                     for name in expected:
                         write_exe(source / name)
                     for name in excluded:
@@ -332,6 +436,14 @@ class PackageCliTests(unittest.TestCase):
             stale = subprocess.run(command, text=True, capture_output=True)
             self.assertNotEqual(stale.returncode, 0)
             self.assertIn("SKILL.md", stale.stderr)
+            shutil.copy2(repo / "resources/skills/neverd-cli/SKILL.md", bundle)
+            # On Linux neverd becomes neverd-cli for most commands.
+            command.insert(1, "-DCPACK_NEVERD_SYSTEM=Linux")
+            alone = subprocess.run(command, text=True, capture_output=True)
+            self.assertNotEqual(alone.returncode, 0)
+            self.assertIn("missing bin/neverd-cli", alone.stderr)
+            write_exe(product / "bin/neverd-cli")
+            subprocess.run(command, check=True)
 
     @unittest.skipUnless(shutil.which("cmake") and shutil.which("ninja")
                          and (shutil.which("c++") or shutil.which("cl")),
@@ -351,12 +463,21 @@ class PackageCliTests(unittest.TestCase):
             (root / "CMakeLists.txt").write_text(
                 "cmake_minimum_required(VERSION 3.20)\n"
                 "project(ToolScope CXX)\n"
+                "add_library(test_mimalloc INTERFACE)\n"
+                "function(neverd_link_mimalloc target)\n"
+                "  target_link_libraries(${target} PRIVATE test_mimalloc)\n"
+                "endfunction()\n"
                 "function(add_neverd_tool name)\n"
                 '  add_executable(${name} "${CMAKE_SOURCE_DIR}/main.cpp")\n'
                 '  add_custom_command(TARGET ${name} POST_BUILD COMMAND "${CMAKE_COMMAND}" '
                 '-E touch "${CMAKE_BINARY_DIR}/${name}.built")\n'
                 "endfunction()\n"
-                "add_subdirectory(tools)\n")
+                "add_subdirectory(tools)\n"
+                # The excluded MIPS executable bypasses add_neverd_tool.
+                "get_target_property(links neverd-mips-bench LINK_LIBRARIES)\n"
+                "if(NOT test_mimalloc IN_LIST links)\n"
+                '  message(FATAL_ERROR "neverd-mips-bench missed the process allocator")\n'
+                "endif()\n")
             for tool in regular_tools:
                 subdir = root / "tools" / tool
                 subdir.mkdir()
@@ -488,7 +609,7 @@ class PackageCliTests(unittest.TestCase):
 
     def test_macos_standalone_drops_build_and_desktop_search_paths(self):
         binary = Path("bin/neverd-mcp")
-        stale = ["/Users/builder/project/build/bin",
+        stale = ["/fixture-build/project/bin",
                  "@loader_path/../NeverD.app/Contents/Frameworks"]
         with mock.patch.object(pack, "is_macho", return_value=True), \
                 mock.patch.object(pack, "macho_dependencies", return_value=[]), \
@@ -522,8 +643,13 @@ class PackageCliTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 pack.verify_standalone(payload, "linux-x86_64")
             write_exe(payload / "bin" / "neverd")
+            # On Linux neverd becomes neverd-cli for most commands.
+            with self.assertRaisesRegex(SystemExit, "missing .*neverd-cli"):
+                pack.verify_standalone(payload, "linux-x86_64")
+            write_exe(payload / "bin" / "neverd-cli")
+            pack.verify_standalone(payload, "linux-x86_64")
             (payload / "signature").mkdir()
-            with self.assertRaises(SystemExit):
+            with self.assertRaisesRegex(SystemExit, "signature"):
                 pack.verify_standalone(payload, "linux-x86_64")
 
 
@@ -550,6 +676,33 @@ Dynamic section at offset 0x100 contains 3 entries:
 
 
 class LinuxDependencyTests(unittest.TestCase):
+    def test_search_path_is_added_only_where_a_library_is_searched(self):
+        for needed, searched in (("", False), ("libm.so.6\nlibc.so.6\n", False),
+                                 ("libneverd.so\nlibc.so.6\n", True)):
+            with self.subTest(needed=needed), \
+                    mock.patch.object(pack, "is_elf", return_value=True), \
+                    mock.patch.object(pack.shutil, "which", return_value="/usr/bin/patchelf"), \
+                    mock.patch.object(pack, "run_text", return_value=needed), \
+                    mock.patch.object(pack.subprocess, "run") as run:
+                pack.rewrite_linux(Path("bin/neverd"))
+                self.assertEqual(run.called, searched)
+
+    def test_only_engine_with_private_python_prioritizes_packaged_libraries(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(pack, "is_elf", return_value=True), \
+                mock.patch.object(pack.shutil, "which", return_value="/usr/bin/patchelf"), \
+                mock.patch.object(pack, "run_text", return_value="libpython3.12.so.1.0"), \
+                mock.patch.object(pack.subprocess, "run") as run:
+            root = Path(folder)
+            engine = root / "libneverd.so"
+            pack.rewrite_linux(engine)
+            self.assertNotIn("--force-rpath", run.call_args.args[0])
+            (root / "python/lib").mkdir(parents=True)
+            pack.rewrite_linux(engine)
+            self.assertIn("--force-rpath", run.call_args.args[0])
+            pack.rewrite_linux(root / "neverd-worker")
+            self.assertNotIn("--force-rpath", run.call_args.args[0])
+
     def test_system_library_check_keeps_libpython(self):
         for path in ("/usr/lib/x86_64-linux-gnu/libpython3.12.so.1.0",
                      "/lib/aarch64-linux-gnu/libpython3.12.so.1.0",

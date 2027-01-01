@@ -10,6 +10,7 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/decode/InstructionRelocations.h"
+#include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/loader/Limits.h"
 #include "neverd/loader/PointerRelocation.h"
@@ -1246,6 +1247,9 @@ void recordIndexedTableBasesInCode(BinaryImage &Img) {
     enqueue(Begin);
   for (const Export &Exp : Img.Exports)
     enqueue(Exp.Addr);
+  // A switch in a filter or a handler has a table like any other's.
+  for (const va_t Addr : getX86RegistrationCallbacks(Img))
+    enqueue(Addr);
   std::make_heap(Work.begin(), Work.end(), std::greater<va_t>());
 
   // Only reached, complete instructions supply table-read evidence. A linear

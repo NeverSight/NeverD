@@ -17,6 +17,7 @@
 #define NEVERD_LIB_FAST_FASTSUMMARY_H
 
 #include "FastKeys.h"
+#include "FastLibraryRecords.h"
 
 #include "neverd/Common.h"
 #include "neverd/fast/FastPrototype.h"
@@ -51,6 +52,9 @@ struct ArgumentShape {
   /// one (RegisterModel::SharesArgumentPositions): the floating cell of a
   /// position an integer argument takes. Bit N is the cell at position N.
   uint8_t FloatSkipped = 0;
+  /// The first cells of pairs of integer registers that carry one
+  /// 64-bit argument of a declared import. Both words remain live.
+  uint8_t IntegerPairs = 0;
   /// Where a word on the stack passes a narrower argument, as a Win64 word
   /// of eight bytes does a 32-bit one: two bits a word, the first word's in
   /// bits 0 and 1, the bytes it passes being the address width shifted right
@@ -170,8 +174,8 @@ struct ParameterFact {
     /// Memory is reached at it itself or as many bytes from it as some number
     /// says.
     IsBase = 8,
-    /// It is added to an address of the image: an index into what lies
-    /// there.
+    /// It indexes a recovered jump table or is added to an image
+    /// address to index what lies there.
     IsIndex = 16,
     /// An imported routine of the C library takes it as a pointer to
     /// anything, as `free` and `memcpy` do and a `%p` says.
@@ -184,12 +188,15 @@ struct ParameterFact {
   uint8_t Uses : 6;
   /// What lies where it points.
   ElementFact At;
+  /// The record of a library's headers it points to.
+  RecordName Record = RecordName::None;
   constexpr ParameterFact() : Low(0), Uses(0) {}
-  constexpr ParameterFact(unsigned Bytes, unsigned Uses, ElementFact At = {})
+  constexpr ParameterFact(unsigned Bytes, unsigned Uses, ElementFact At = {},
+                          RecordName Record = RecordName::None)
       : Low(static_cast<uint8_t>(Bytes == 4   ? 3
                                  : Bytes <= 2 ? Bytes
                                               : 0)),
-        Uses(static_cast<uint8_t>(Uses)), At(At) {}
+        Uses(static_cast<uint8_t>(Uses)), At(At), Record(Record) {}
   /// 1, 2 or 4, or zero for the whole register.
   constexpr unsigned bytes() const { return Low == 3 ? 4 : Low; }
   bool operator==(const ParameterFact &Other) const = default;
@@ -222,12 +229,27 @@ struct ParameterPass {
 /// a value that is no pointer.
 enum class DeclaredResult : uint8_t { Unknown, Number, String, Pointer };
 
+/// What the callers of a function show together of what it takes in the integer
+/// argument registers (settleGiven): a bit for each position.
+struct GivenFacts {
+  /// They give it strings of the image, and none another number but zero.
+  uint8_t Strings = 0;
+  /// It is a number of one byte, or of two, widened with zeros.
+  uint8_t Bytes = 0;
+  uint8_t Halves = 0;
+
+  explicit operator bool() const { return Strings | Bytes | Halves; }
+};
+
 struct CalleeFacts {
   /// The arguments it takes, when ArgumentsKnown: a stub of an import
   /// nothing is known of has facts without them.
   ArgumentShape Arguments;
   /// What it does with each integer argument register it takes.
   ParameterFacts Parameters{};
+  /// The record of the headers of the library it is a routine of that it
+  /// returns a pointer to.
+  RecordName ReturnsRecord = RecordName::None;
   bool ArgumentsKnown = true;
   /// Whether these facts were still to come (CallFacts::Later) when its
   /// callers were first read.
@@ -289,16 +311,32 @@ struct FunctionDependencies {
 
 /// Built between the two passes over the functions; read by every worker.
 struct CallFacts {
+  /// What the headers of the libraries the image joins say.
+  LibraryRecords Records;
   /// By function entry, and by the address of a slot an import is bound to.
   llvm::DenseMap<va_t, CalleeFacts> Functions;
-  llvm::DenseMap<va_t, CalleeFacts> Slots;
-  /// What is stated of functions Functions does not have, by entry, where
-  /// several readings of one image share it; or null.
-  const llvm::DenseMap<va_t, CalleeFacts> *Stated = nullptr;
+  /// Slot declarations owned by the image index outlive every reader.
+  /// A reading that refines a thunk must first take its own copy.
+  const llvm::DenseMap<va_t, CalleeFacts> *DeclaredSlots = nullptr;
+
+  CalleeFacts &editSlot(va_t Address) {
+    auto [At, New] = Slots.try_emplace(Address);
+    if (New && DeclaredSlots)
+      if (const auto *Known = lookup(*DeclaredSlots, Address))
+        At->second = *Known;
+    return At->second;
+  }
+
+  /// A single view can consult the image's declarations on demand. Its
+  /// own facts still take precedence over those declarations.
+  llvm::function_ref<const CalleeFacts *(va_t)> Stated;
   /// The entries, import stubs and import slots of the routines that read
   /// or set the floating environment (isFloatingEnvironmentRoutine). A
   /// function that calls one keeps its floating operations as they are.
   llvm::DenseSet<va_t> FloatingEnvironment;
+  /// Entries whose callers use the scalar SPU argument convention.
+  /// A body shown on its own can use extra words, a call cannot.
+  llvm::DenseSet<va_t> ScalarSPUCallees;
   /// The image's checks of a stack protector's cookie, by entry, ascending.
   /// One that returns leaves every register but its argument's and the flags
   /// as its caller had them, which its own reading comes to say as well: a
@@ -337,6 +375,9 @@ struct CallFacts {
   /// integer result cell, for the functions that return there only
   /// constants and what such functions return.
   llvm::DenseMap<va_t, uint64_t> ResultBounds;
+  /// By function entry: what the function's callers show of its parameters
+  /// where its own code does not.
+  llvm::DenseMap<va_t, GivenFacts> Given;
   /// During the first pass: the functions whose facts are still to come,
   /// by entry. What a call passes one of them is settled once its
   /// parameters are known, not guessed from the call.
@@ -349,13 +390,25 @@ struct CallFacts {
   /// Direct callees whose entry consumes the top floating stack value.
   llvm::DenseSet<va_t> StackInputs;
 
+  /// The selected convention and the evidence in this image allow the
+  /// two result cells to be represented as one value. Other conventions
+  /// may still use PairResults to keep inputs used solely by the second.
+  bool JoinPairs = false;
+  bool joinsResult(va_t Target, bool ThroughSlot = false) const {
+    return JoinPairs &&
+           (ThroughSlot ? SlotPairResults : PairResults).contains(Target);
+  }
+
   const CalleeFacts *find(va_t Target, bool ThroughSlot) const {
     if (!isAddressKey(Target))
       return nullptr;
     if (Dependencies)
       (ThroughSlot ? Dependencies->Slots : Dependencies->Functions)
           .insert(Target);
-    return ThroughSlot ? lookup(Slots, Target) : ofFunction(Target);
+    if (!ThroughSlot)
+      return ofFunction(Target);
+    const CalleeFacts *Known = lookup(Slots, Target);
+    return Known || !DeclaredSlots ? Known : lookup(*DeclaredSlots, Target);
   }
 
   /// The facts of the function at \p Entry where what is stated of it is
@@ -367,6 +420,8 @@ struct CallFacts {
   }
 
 private:
+  llvm::DenseMap<va_t, CalleeFacts> Slots;
+
   static const CalleeFacts *lookup(const llvm::DenseMap<va_t, CalleeFacts> &Map,
                                    va_t Target) {
     const auto Known = Map.find(Target);
@@ -374,7 +429,7 @@ private:
   }
   const CalleeFacts *ofFunction(va_t Entry) const {
     const CalleeFacts *Known = lookup(Functions, Entry);
-    return Known || !Stated ? Known : lookup(*Stated, Entry);
+    return Known || !Stated ? Known : Stated(Entry);
   }
 };
 

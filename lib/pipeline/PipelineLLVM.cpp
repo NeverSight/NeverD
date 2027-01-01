@@ -10,22 +10,30 @@
 //===----------------------------------------------------------------------===//
 
 #include "PipelineLLVMDetail.h"
+#include "PipelineSourceOptimization.h"
 
 #include "neverd/backend/RewriteSourceIdentity.h"
+#include "neverd/backend/c/LLVMC/Win32RuntimeStorage.h"
 #include "neverd/backend/llvm/LLVMCallContract.h"
 #include "neverd/backend/llvm/LLVMSourceMap.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
+#include "neverd/ir/low/X86/AnalysisDispatch.h"
+#include "neverd/ir/med/MedAnalysisDispatch.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/StackSizeMain.h"
 
-#include "llvm/ADT/StringRef.h"
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/Bitcode/BitcodeReader.h"
 #include "llvm/Bitcode/BitcodeWriter.h"
+#include "llvm/IR/BasicBlock.h"
 #include "llvm/IR/Function.h"
+#include "llvm/IR/Instruction.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
+#include "llvm/IR/ValueHandle.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Linker/Linker.h"
 #include "llvm/Support/Error.h"
@@ -38,10 +46,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
-#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -54,63 +63,83 @@ namespace {
 /// They are discarded immediately after parsing its bitcode; transforms and
 /// linking use weak LLVM handles again, never stale instruction ordinals.
 struct SerializedSources {
+  // A name identifies an external symbol across the link. A local name
+  // can change, and two unnamed functions have the same empty spelling.
   std::map<va_t, std::string> Functions;
+  std::map<va_t, size_t> LocalBodies;
   struct Observation {
     va_t Entry;
     sigs::LibraryOccurrence Occurrence;
-    std::string Function;
     size_t Instruction;
     bool ExpressionDerived;
   };
   std::vector<Observation> Observations;
 };
 
+bool needsLocalSourceAnchor(const llvm::Function &F) {
+  return !F.isDeclaration() && (!F.hasName() || F.hasLocalLinkage());
+}
+
 SerializedSources serializeSources(const LLVMSourceMap &Sources,
                                    const llvm::Module &Module) {
   SerializedSources Result;
-  std::map<const llvm::Instruction *, size_t> Ordinals;
+  // Number instructions across this module. A function name and a local
+  // ordinal give the same key to the first instruction of every unnamed body.
+  llvm::DenseMap<const llvm::Function *, size_t> Locals;
+  llvm::DenseMap<const llvm::Instruction *, size_t> Ordinals;
   for (const auto &Function : Module) {
-    size_t Index = 0;
-    for (const auto &Block : Function)
-      for (const auto &Instruction : Block)
-        Ordinals[&Instruction] = Index++;
+    if (needsLocalSourceAnchor(Function))
+      Locals.try_emplace(&Function, Locals.size());
+    if (!Sources.Observations.empty())
+      for (const auto &Block : Function)
+        for (const auto &Instruction : Block)
+          Ordinals.try_emplace(&Instruction, Ordinals.size());
   }
-  for (const auto &[Entry, Handle] : Sources.Functions)
-    if (auto *Function = llvm::dyn_cast_or_null<llvm::Function>(Handle);
-        Function && Function->getParent() == &Module)
+  for (const auto &[Entry, Handle] : Sources.Functions) {
+    auto *Function = llvm::dyn_cast_or_null<llvm::Function>(Handle);
+    if (!Function || Function->getParent() != &Module)
+      continue;
+    if (auto It = Locals.find(Function); It != Locals.end())
+      Result.LocalBodies.emplace(Entry, It->second);
+    else if (Function->hasName())
       Result.Functions.emplace(Entry, Function->getName().str());
+  }
   for (const auto &Source : Sources.Observations) {
     auto *Instruction = llvm::dyn_cast_or_null<llvm::Instruction>(Source.Value);
     auto Found = Ordinals.find(Instruction);
     if (!Instruction || Found == Ordinals.end())
       continue;
     Result.Observations.push_back({Source.Function, Source.Occurrence,
-                                   Instruction->getFunction()->getName().str(),
                                    Found->second, Source.ExpressionDerived});
   }
   return Result;
 }
 
+using LocalSourceAnchors = std::vector<std::pair<va_t, llvm::WeakTrackingVH>>;
+
 void restoreSources(const SerializedSources &Sources, llvm::Module &Module,
-                    LLVMSourceMap &Result) {
-  std::map<std::string, std::vector<llvm::Instruction *>> Instructions;
+                    LLVMSourceMap &Result, LocalSourceAnchors &Anchors) {
+  std::vector<llvm::Function *> Locals;
+  std::vector<llvm::Instruction *> Instructions;
   for (auto &Function : Module) {
-    auto &At = Instructions[Function.getName().str()];
-    for (auto &Block : Function)
-      for (auto &Instruction : Block)
-        At.push_back(&Instruction);
+    if (needsLocalSourceAnchor(Function))
+      Locals.push_back(&Function);
+    if (!Sources.Observations.empty())
+      for (auto &Block : Function)
+        for (auto &Instruction : Block)
+          Instructions.push_back(&Instruction);
   }
   for (const auto &[Entry, Name] : Sources.Functions)
     if (auto *Function = Module.getFunction(Name))
       Result.Functions[Entry] = Function;
-  for (const auto &Source : Sources.Observations) {
-    auto Function = Instructions.find(Source.Function);
-    if (Function != Instructions.end() &&
-        Source.Instruction < Function->second.size())
+  for (const auto &[Entry, Index] : Sources.LocalBodies)
+    if (Index < Locals.size())
+      Anchors.emplace_back(Entry, &Locals[Index]->getEntryBlock());
+  for (const auto &Source : Sources.Observations)
+    if (Source.Instruction < Instructions.size())
       Result.Observations.push_back({Source.Entry, Source.Occurrence,
-                                     Function->second[Source.Instruction],
+                                     Instructions[Source.Instruction],
                                      Source.ExpressionDerived});
-  }
 }
 
 bool isFatalOptimizationStop(OptimizationStopReason Stop) {
@@ -124,8 +153,62 @@ bool isFatalOptimizationStop(OptimizationStopReason Stop) {
 // Parallel LLVM emission + optimization
 //===----------------------------------------------------------------------===//
 
+/// A missing binding in any clone can make that branch compare original
+/// target addresses. All shards have to agree on their storage before the
+/// first one is emitted.
+static bool hasOnlyIndexedDispatches(const MedFunc &Func) {
+  if (Func.JumpTables.empty())
+    return true;
+  std::map<va_t, const JumpTable *> Tables;
+  for (const JumpTable &Table : Func.JumpTables)
+    if (!hasIndexedX86Dispatch(Table) ||
+        !Tables.try_emplace(Table.InsnAddr, &Table).second)
+      return false;
+  std::set<va_t> Bound;
+  for (const MedBlock &Block : Func.Blocks)
+    for (const MedOp &Op : Block.Ops) {
+      if (Op.Opcode != NdOp::INDIR_BR)
+        continue;
+      const auto It = Tables.find(Op.Addr);
+      if (It == Tables.end() || Op.NumInputs != 1 || Op.Inputs[0].isConst() ||
+          !directSwitchSelector(Func, *It->second, Block.Id))
+        return false;
+      Bound.insert(Op.Addr);
+    }
+  return Bound.size() == Tables.size();
+}
+
 bool pipeline_detail::needsOriginalImageStorage(
     const BinaryImage &Img, const std::vector<MedFunc> &Funcs) {
+  // A displayed PE32 registration defers the native frame proof. Its
+  // structured C still owns ordinary program data, including format strings.
+  // Preserve linked storage for incomplete bodies, C++ continuations and
+  // dispatches that may need to compare original target addresses.
+  if (Img.Arch == Arch::X86 && Img.isCOFF() && Img.Bits == Bitness::Bits32 &&
+      !Img.IsRelocatable) {
+    const auto DisplayedSEH = [](const MedFunc &F) {
+      return F.AnalysisOnly && F.ExceptionMetadata &&
+             F.ExceptionMetadata->Registration && !F.ExceptionMetadata->Cxx &&
+             !F.ExceptionMetadata->Registration->Scopes.empty() &&
+             F.RegistrationStates && F.RegistrationStates->Display;
+    };
+    if (llvm::any_of(Funcs, DisplayedSEH))
+      return llvm::any_of(Funcs, [&](const MedFunc &F) {
+        // A runtime routine may be complete in its own right and still
+        // observe the shared layout of several fields through one pointer.
+        if (c_detail::needsWin32RuntimeStorage(Img, F.Entry))
+          return true;
+        if (!F.AnalysisOnly)
+          return false;
+        if (!F.CompleteLiftCoverage || F.SkippedSSA ||
+            F.HasUnresolvedSEHFrame || !F.TruncatedPathAddresses.empty() ||
+            !F.UnsafeIndirectBranchAddresses.empty() ||
+            (!DisplayedSEH(F) && (F.JumpTables.empty() || F.ExceptionMetadata ||
+                                  F.RegistrationStates)))
+          return true;
+        return !hasOnlyIndexedDispatches(F);
+      });
+  }
   // Like the single-entry source view, a kernel unit references the linked
   // image, including per-CPU and zero-fill storage, not a process copy.
   return ((Img.Arch == Arch::X86 || Img.Arch == Arch::X64) && Img.isELF() &&
@@ -189,9 +272,11 @@ Pipeline::LLVMEmissionResult Pipeline::emitLLVMSharded(
         Emitter.setSourceMap(Result.Sources.get());
       }
       try {
-        Result.Module = Emitter.emit(Funcs, ShardCtx, "neverd_output", TheArch,
-                                     Imports, &Img, Fmt,
-                                     /*MergeableGlobals=*/true, &Mask);
+        // runLLVMShardPipeline verifies each attempt before optimization.
+        Result.Module = Emitter.emitImpl(
+            Funcs, ShardCtx, "neverd_output", TheArch, Imports, &Img, Fmt,
+            /*MergeableGlobals=*/true, &Mask,
+            MedLLVMEmitter::Verification::ShardPipeline);
       } catch (const std::exception &) {
         // Any other error, and a refusal the unit cannot name, fails the
         // shard with the emitter's text.
@@ -280,49 +365,71 @@ Pipeline::LLVMEmissionResult Pipeline::runLLVMShardPipeline(
                       " failed: " + Detail;
       };
       try {
-        llvm::LLVMContext ShardCtx;
-        LLVMEmissionResult Emission = Emit(S, ShardCtx);
-        Shard.UnhandledValueIntrinsics = Emission.UnhandledValueIntrinsics;
-        Shard.LLVMVerifierFailed = Emission.LLVMVerifierFailed;
-        Shard.LeftOut = std::move(Emission.LeftOut);
-        auto M = std::move(Emission.Module);
-        if (!Emission.Error.empty()) {
-          fail(Emission.Error);
-          return;
-        }
-        if (!M) {
-          fail("emitter returned no module");
-          return;
-        }
-        ShardPhase = "verification";
-        std::string VerifyError;
-        llvm::raw_string_ostream VerifyStream(VerifyError);
-        if (llvm::verifyModule(*M, &VerifyStream)) {
-          Shard.LLVMVerifierFailed = true;
-          fail(VerifyError);
-          return;
-        }
-        if (!NoOpt) {
-          ShardPhase = "optimization";
-          OptimizationResult Optimization =
-              optimizeOrPromoteModule(*M, Emission.Sources.get(), View);
-          if (Optimization.Stop == OptimizationStopReason::InputInvalid) {
-            // The shard was verified above. A function whose native EH
-            // contract blocks the rewrite keeps its body out of
-            // value-changing passes, the shard's others optimized
-            // (keepBlockedBodies); where every function blocks, or the
-            // schema marker is invalid, the shared helper promoted the
-            // temporary allocas alone.
-          } else if (isFatalOptimizationStop(Optimization.Stop)) {
-            Shard.LLVMVerifierFailed = true;
-            fail(optimizationStopMessage(Optimization));
-            return;
+        std::optional<llvm::LLVMContext> ShardCtx;
+        LLVMEmissionResult Emission;
+        auto &M = Emission.Module;
+        const auto EmitVerified = [&]() {
+          ShardPhase = "emission";
+          Emission = Emit(S, ShardCtx.emplace());
+          Shard.UnhandledValueIntrinsics = Emission.UnhandledValueIntrinsics;
+          Shard.LLVMVerifierFailed = Emission.LLVMVerifierFailed;
+          Shard.LeftOut = std::move(Emission.LeftOut);
+          if (!Emission.Error.empty()) {
+            fail(Emission.Error);
+            return false;
           }
-        } else {
+          if (!M) {
+            fail("emitter returned no module");
+            return false;
+          }
+          ShardPhase = "verification";
+          std::string VerifyError;
+          llvm::raw_string_ostream VerifyStream(VerifyError);
+          if (llvm::verifyModule(*M, &VerifyStream)) {
+            Shard.LLVMVerifierFailed = true;
+            fail(VerifyError);
+            return false;
+          }
+          return true;
+        };
+        if (!EmitVerified())
+          return;
+        if (NoOpt) {
           ShardPhase = "canonicalization";
           promoteScaffoldingAllocas(*M);
           if (Emission.Sources)
             Emission.Sources->refreshExpressionOrigins();
+        } else {
+          // No other stage sees a shard before serialization. Optimize its
+          // verified module directly while its source handles are private.
+          ShardPhase = "optimization";
+          const auto Owned =
+              tryOptimizeOwnedSourceModule(*M, Emission.Sources.get(), View);
+          if (Owned == OwnedSourceResult::Rebuild) {
+            // A rejected pass may have changed both the module and its
+            // handles. Discard them before replacing their context. Only
+            // this shard is replayed, once, with transactional fallback.
+            Emission = {};
+            if (!EmitVerified())
+              return;
+          }
+          if (Owned != OwnedSourceResult::Optimized) {
+            ShardPhase = "optimization";
+            OptimizationResult Optimization =
+                optimizeOrPromoteModule(*M, Emission.Sources.get(), View);
+            if (Optimization.Stop == OptimizationStopReason::InputInvalid) {
+              // The shard was verified above. A function whose native EH
+              // contract blocks the rewrite keeps its body out of
+              // value-changing passes, the shard's others optimized
+              // (keepBlockedBodies); where every function blocks, or the
+              // schema marker is invalid, the shared helper promoted the
+              // temporary allocas alone.
+            } else if (isFatalOptimizationStop(Optimization.Stop)) {
+              Shard.LLVMVerifierFailed = true;
+              fail(optimizationStopMessage(Optimization));
+              return;
+            }
+          }
         }
         ShardPhase = "post-optimization verification";
         // Optimization can make a call direct that was not (threading a
@@ -425,10 +532,11 @@ Pipeline::LLVMEmissionResult Pipeline::runLLVMShardPipeline(
         return Result;
       }
       Phase = "shard " + std::to_string(S) + " linking";
+      LocalSourceAnchors Anchors;
       if (Shards[S].Sources) {
         if (!Result.Sources)
           Result.Sources = std::make_shared<LLVMSourceMap>();
-        restoreSources(*Shards[S].Sources, **Module, *Result.Sources);
+        restoreSources(*Shards[S].Sources, **Module, *Result.Sources, Anchors);
         LinkedFunctionNames.insert(Shards[S].Sources->Functions.begin(),
                                    Shards[S].Sources->Functions.end());
       }
@@ -436,6 +544,12 @@ Pipeline::LLVMEmissionResult Pipeline::runLLVMShardPipeline(
         Result.Error = "LLVM " + Phase + " failed";
         return Result;
       }
+      // The linker moves blocks out of the old Function. Its entry block
+      // follows the body even when a local symbol is renamed or anonymous.
+      for (const auto &[Entry, Handle] : Anchors)
+        if (auto *Block = llvm::dyn_cast_or_null<llvm::BasicBlock>(Handle);
+            Block && Block->getModule() == Linked.get())
+          Result.Sources->Functions[Entry] = Block->getParent();
       ++LinkedShards;
     }
     if (LinkedShards != NumShards) {
@@ -478,28 +592,17 @@ Pipeline::LLVMEmissionResult Pipeline::runLLVMShardPipeline(
         Result.Sources->Functions[Entry] = Linked->getFunction(Name);
     Phase = "function ordering";
 
-    // Restore the original (address-order) function layout.  Sharding + link
-    // order interleaves definitions by shard, but the serial path emits them in
-    // Funcs order and downstream consumers rely on that — notably the
-    // recompiled object's .text starts with the entry function, which the
-    // round-trip harness executes from offset 0.  Stable-sort the module's
-    // function list by original index; declarations not in Funcs
-    // (imports/stubs) keep their relative order at the end.  This makes the
-    // linked module's layout match the serial path.
-    {
-      std::map<llvm::StringRef, size_t> OrigIdx;
-      for (size_t I = 0; I < Funcs.size(); ++I)
-        if (!Funcs[I].Name.empty())
-          OrigIdx.emplace(llvm::StringRef(Funcs[I].Name), I);
-      auto rank = [&](const llvm::Function &F) -> size_t {
-        auto It = OrigIdx.find(F.getName());
-        return It == OrigIdx.end() ? std::numeric_limits<size_t>::max()
-                                   : It->second;
-      };
-      Linked->getFunctionList().sort(
-          [&](const llvm::Function &A, const llvm::Function &B) {
-            return rank(A) < rank(B);
-          });
+    // Restore input order after sharding. The entry function must still
+    // start .text at offset zero. Prepending in reverse makes the first
+    // occurrence of a repeated name win. Unlisted imports and helpers
+    // retain their relative link order after all the named functions.
+    auto &Functions = Linked->getFunctionList();
+    for (const MedFunc &Input : llvm::reverse(Funcs)) {
+      if (Input.Name.empty())
+        continue;
+      auto *F = Linked->getFunction(Input.Name);
+      if (F && F != &Functions.front())
+        Functions.splice(Functions.begin(), Functions, F->getIterator());
     }
 
     Result.Module = std::move(Linked);

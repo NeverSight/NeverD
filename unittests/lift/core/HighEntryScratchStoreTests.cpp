@@ -14,6 +14,7 @@
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/HighIR.h"
+#include "neverd/ir/high/MedToHigh.h"
 #include "neverd/lift/X86/X86Regs.h"
 
 namespace neverd {
@@ -95,6 +96,226 @@ struct Frame {
 
 bool removed(const HighFunc &F, size_t Index = 0) {
   return F.Body[Index].Kind == StmtKind::Block;
+}
+
+// SysV keeps the three unnamed integer registers in their ABI homes even
+// when the only named parameters of the forwarder occupy RDI, RSI and RDX.
+HighFunc variadicFrame(const Frame &X) {
+  HighFunc F;
+  F.FrameSize = 256;
+  F.IsVariadic = true;
+  F.VaListDisplacement = -224;
+  F.VaRegisterSaveArea = -192;
+  F.VaNamedIntegerRegisters = 3;
+  for (uint64_t Reg : {x86reg::RDI, x86reg::RSI, x86reg::RDX})
+    F.Params.push_back({"", NdType::makeInt(8, false), Reg});
+  F.Body.push_back(X.store(X.slot(168), X.reg(x86reg::RCX, 3)));
+  F.Body.push_back(X.store(X.slot(160), X.reg(x86reg::R8, 4)));
+  F.Body.push_back(X.store(X.slot(152), X.reg(x86reg::R9, 5)));
+  F.Body.push_back(X.store(X.slot(224), HighExpr::makeConst(0x3000000018, 8)));
+  F.Body.push_back(
+      X.store(X.slot(216), HighExpr::makeBinop(NdOp::INT_ADD, X.sp(),
+                                               HighExpr::makeConst(8, 8))));
+  F.Body.back().StoreVal->Type = NdType::makeInt(8, false);
+  F.Body.push_back(X.store(X.slot(208), X.slot(192)));
+  F.Body.push_back(X.call({X.slot(224)}));
+  F.Body.back().CallExpr->CallSiteAddr = 0x1010;
+  F.VaListCalls[0x1010] = true;
+  return F;
+}
+
+TEST(HighEntryScratchStores, AnUnnamedWordIsSavedOnlyInItsOwnPlainSlot) {
+  const Frame X(Arch::X64);
+  HighFunc F = variadicFrame(X);
+  F.VaListDisplacement.reset();
+  F.Params.push_back({"", NdType::makeInt(8, false), x86reg::RCX});
+  auto &S = F.Body.front();
+  S.StoreVal->Var.Kind = MedVar::Param;
+  auto Save = [&] { return variadicIntegerRegisterSave(F, X.A, 3); };
+  EXPECT_EQ(Save(), &S);
+  recognizeVaStartForwarder(F, X.A);
+  EXPECT_FALSE(F.VaStart);
+  F.VaNamedIntegerRegisters = 4;
+  EXPECT_EQ(Save(), nullptr);
+  F.VaNamedIntegerRegisters = 3;
+  S.ObservedStore = true;
+  EXPECT_EQ(Save(), nullptr);
+  S.ObservedStore = false;
+  S.StoreAddr = X.slot(160);
+  EXPECT_EQ(Save(), nullptr);
+  S.StoreAddr = X.slot(168);
+  F.Params[3].RegOff = x86reg::R8;
+  EXPECT_EQ(Save(), nullptr);
+  F.Params[3].RegOff = x86reg::RCX;
+  F.VaRegisterSaveArea.reset();
+  EXPECT_EQ(Save(), nullptr);
+}
+
+TEST(HighEntryScratchStores, VariadicForwarderSavesIncomingRegisters) {
+  const Frame X(Arch::X64);
+  HighFunc F = variadicFrame(X);
+  recognizeVaStartForwarder(F, X.A);
+  ASSERT_TRUE(F.VaStart);
+  EXPECT_EQ(F.VaStart->NamedParams, 3u);
+  EXPECT_EQ(F.VaStart->Passes.count({0x1010, 0}), 1u);
+}
+
+TEST(HighEntryScratchStores, VariadicOffsetsMayBeInitializedSeparately) {
+  const Frame X(Arch::X64);
+  HighFunc F = variadicFrame(X);
+  F.Body[3].StoreVal = HighExpr::makeConst(24, 4);
+  F.Body.insert(F.Body.begin() + 4,
+                X.store(X.slot(220), HighExpr::makeConst(48, 4)));
+  recognizeVaStartForwarder(F, X.A);
+  ASSERT_TRUE(F.VaStart);
+  EXPECT_EQ(F.VaStart->NamedParams, 3u);
+}
+
+TEST(HighEntryScratchStores, OtherWritesToTheListAreNotVaStart) {
+  const Frame X(Arch::X64);
+  const auto Reject = [&](HighStmt Write) {
+    HighFunc F = variadicFrame(X);
+    F.Body.insert(F.Body.end() - 1, std::move(Write));
+    recognizeVaStartForwarder(F, X.A);
+    EXPECT_FALSE(F.VaStart);
+  };
+  Reject(X.store(X.slot(224), X.slot(16)));
+  Reject(X.store(X.slot(224), HighExpr::makeConst(0x3000000010, 8)));
+  Reject(X.store(X.slot(224), HighExpr::makeConst(24, 1)));
+  Reject(X.store(X.slot(220), HighExpr::makeConst(64, 4)));
+  Reject(X.store(X.slot(216), X.slot(16)));
+  Reject(X.store(X.slot(208), X.slot(184)));
+  Reject(X.store(X.slot(228), HighExpr::makeConst(0, 8)));
+  Reject(X.assign(X.temp(42, 8), X.load(X.slot(228), 8)));
+  Reject(X.assign(X.temp(43, 8), X.load(X.slot(4), 8)));
+  HighStmt Observed = X.store(X.slot(208), X.slot(192));
+  Observed.ObservedStore = true;
+  Reject(Observed);
+  HighStmt Ordered = X.store(X.slot(224), HighExpr::makeConst(24, 4));
+  Ordered.MemoryOrdering = NdMemoryOrdering::Release;
+  Reject(Ordered);
+  HighStmt Memory = X.assign(X.load(X.slot(208), 8), X.slot(192));
+  Memory.Dst->MemoryOrdering = NdMemoryOrdering::Release;
+  Reject(Memory);
+}
+
+// A separate output record starts with a pointer to a local byte buffer.
+// The helper gets the record and the va_list together. The forwarder
+// itself reads the buffer directly, without following the stored pointer.
+HighFunc bufferedForwarder(const Frame &X) {
+  HighFunc F = variadicFrame(X);
+  F.Body.back().CallExpr->Operands.push_back(X.slot(256));
+  F.Body.insert(F.Body.begin(), X.store(X.slot(256), X.slot(16)));
+  F.Body.push_back(X.returning(X.load(X.slot(16), 1)));
+  return F;
+}
+
+TEST(HighEntryScratchStores, ForwarderPassesASeparateLocalOutputBuffer) {
+  const Frame X(Arch::X64);
+  HighFunc F = bufferedForwarder(X);
+  recognizeVaStartForwarder(F, X.A);
+  ASSERT_TRUE(F.VaStart);
+  EXPECT_EQ(F.VaStart->Passes.size(), 1u);
+  EXPECT_EQ(F.VaStart->Passes.count({0x1010, 0}), 1u);
+  EXPECT_TRUE(F.VaStart->Junk.empty());
+}
+
+TEST(HighEntryScratchStores, AtomicUpdatesKeepTheirOwnFrameWord) {
+  const Frame X(Arch::X64);
+  for (NdOp Opcode :
+       {NdOp::ATOMIC_ADD, NdOp::ATOMIC_XCHG, NdOp::ATOMIC_CMPXCHG}) {
+    SCOPED_TRACE(ndOpName(Opcode));
+    const auto Update = [&](ExprPtr Address) {
+      auto E = HighExpr::makeBinop(Opcode, std::move(Address),
+                                   HighExpr::makeConst(0, 4));
+      if (Opcode == NdOp::ATOMIC_CMPXCHG)
+        E->Operands.push_back(HighExpr::makeConst(1, 4));
+      E->Type = NdType::makeInt(4, false);
+      E->MemoryOrdering = NdMemoryOrdering::SequentiallyConsistent;
+      return E;
+    };
+    const auto Check = [&](ExprPtr E, bool Safe) {
+      HighFunc F = bufferedForwarder(X);
+      F.Body.push_back(X.assign(X.temp(9, 4), E));
+      recognizeVaStartForwarder(F, X.A);
+      EXPECT_EQ(bool(F.VaStart), Safe);
+      EXPECT_EQ(F.Body.back().Val, E);
+      EXPECT_EQ(E->MemoryOrdering, NdMemoryOrdering::SequentiallyConsistent);
+    };
+    // The old contents are the result, not the address of the word.
+    Check(Update(X.slot(228)), true);
+    Check(Update(X.slot(227)), false); // crosses into the list
+    Check(Update(X.slot(195)), false); // crosses into the register saves
+    Check(Update(X.slot(2)), false);   // crosses the return address
+    Check(Update(X.slot(249)), false); // touches the stored buffer pointer
+    Check(Update(HighExpr::makeBinop(NdOp::INT_ADD, X.slot(232), X.temp(8, 8))),
+          false);
+    auto WrongWidth = Update(X.slot(228));
+    WrongWidth->Operands.back() = HighExpr::makeConst(0, 8);
+    Check(WrongWidth, false);
+    auto ExchangeAddress = Update(X.slot(232));
+    ExchangeAddress->Operands.back() = X.slot(224);
+    Check(ExchangeAddress, false);
+    auto Segmented = Update(X.slot(232));
+    Segmented->MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+    Check(Segmented, false);
+  }
+}
+
+TEST(HighEntryScratchStores, StoredFramePointersMustStaySeparateFromVaStart) {
+  const Frame X(Arch::X64);
+  const auto Reject = [&](auto Change) {
+    HighFunc F = bufferedForwarder(X);
+    Change(F);
+    recognizeVaStartForwarder(F, X.A);
+    EXPECT_FALSE(F.VaStart);
+  };
+  Reject([&](HighFunc &F) { F.Body[0].StoreVal = X.slot(224); });
+  Reject([&](HighFunc &F) { F.Body[0].StoreVal = X.slot(17); });
+  Reject([&](HighFunc &F) { F.Body[0].StoreVal = X.slot(0); });
+  Reject([&](HighFunc &F) { F.Body[0].StoreAddr = X.slot(257); });
+  Reject([&](HighFunc &F) { F.Body[0].StoreAddr = X.rax(); });
+  Reject([&](HighFunc &F) {
+    F.Body[0].StoreAddr = X.slot(228);
+    F.Body[F.Body.size() - 2].CallExpr->Operands.back() = X.slot(228);
+  });
+  Reject([&](HighFunc &F) {
+    F.Body.back().RetVal = X.load(X.load(X.slot(256), 8), 1);
+  });
+  Reject([&](HighFunc &F) { F.Body.back().RetVal = X.load(X.slot(249), 1); });
+  Reject([&](HighFunc &F) {
+    F.Body.push_back(X.store(X.slot(250), HighExpr::makeConst(0, 1)));
+  });
+  Reject([&](HighFunc &F) { F.Body.push_back(X.call({X.slot(256)})); });
+  Reject([&](HighFunc &F) {
+    F.Body[F.Body.size() - 2].CallExpr->Operands.back() = X.slot(248);
+  });
+}
+
+TEST(HighEntryScratchStores, VariadicSavesRequireAnUnchangedIncomingWord) {
+  const Frame X(Arch::X64);
+  const auto Reject = [&](auto Change) {
+    HighFunc F = variadicFrame(X);
+    Change(F);
+    recognizeVaStartForwarder(F, X.A);
+    EXPECT_FALSE(F.VaStart);
+  };
+  Reject([&](HighFunc &F) { F.Body[0].StoreAddr = X.slot(167); });
+  Reject([&](HighFunc &F) { F.Body[0].StoreVal = X.reg(x86reg::R8, 4); });
+  Reject([&](HighFunc &F) {
+    F.Body[0] = X.store(X.slot(176), X.reg(x86reg::RDX, 6));
+  });
+  Reject([](HighFunc &F) { F.Body[0].StoreVal->Var.SSAVer = 1; });
+  Reject([](HighFunc &F) { F.Body[0].StoreVal->Var.RenameTag = 7; });
+  Reject([](HighFunc &F) { F.Body[0].StoreVal->Var.Size = 4; });
+  Reject([](HighFunc &F) { F.Body[0].StoreVal->Type = NdType::makeInt(4); });
+  Reject([](HighFunc &F) { F.Body[0].ObservedStore = true; });
+  Reject([&](HighFunc &F) {
+    F.Body.insert(F.Body.begin(), X.assign(X.reg(x86reg::RCX, 3), X.rax()));
+  });
+  Reject([&](HighFunc &F) {
+    F.Body.push_back(X.returning(X.reg(x86reg::RCX, 3)));
+  });
 }
 
 // x64fpc_chain, x64o68_fptern: `push rax`, an intrinsic, then the slot is
@@ -221,6 +442,45 @@ TEST(HighEntryScratchStores, ALoadAtAnUnknownFrameOffsetMayReadThePush) {
     elimUndefinedEntryScratchStores(F, Arch::X64, BinaryFormat::ELF);
     EXPECT_EQ(removed(F), !InFrame);
   }
+}
+
+// A call or fault can reach the landing pad before the later call.
+TEST(HighEntryScratchStores, ALandingPadSeesThePushAtTheFirstPossibleFault) {
+  const Frame X(Arch::X64);
+  for (const auto Op : {NdOp::CALL, NdOp::LOAD, NdOp::INT_DIV, NdOp::INT_ADD})
+    for (const bool OverwrittenFirst : {true, false}) {
+      SCOPED_TRACE(ndOpName(Op));
+      SCOPED_TRACE(OverwrittenFirst);
+      const HighStmt Overwrite = X.store(X.slot(8), X.temp(5, 8));
+      HighStmt Step = X.call();
+      if (Op == NdOp::LOAD)
+        Step = X.assign(X.temp(8, 8), X.load(X.temp(6, 8), 8));
+      else if (Op != NdOp::CALL)
+        Step = X.assign(
+            X.temp(8, 8),
+            HighExpr::makeBinop(Op, HighExpr::makeConst(77, 8), X.temp(6, 8)));
+      std::vector<HighStmt> Body{X.store(X.slot(8), X.rax()), Step, Overwrite,
+                                 X.call(),
+                                 X.returning(HighExpr::makeConst(0, 8))};
+      if (OverwrittenFirst)
+        std::swap(Body[1], Body[2]);
+      for (size_t I = 1; I <= 3; ++I)
+        Body[I].Addr = 0x1010 + I;
+      Body.push_back(X.assign(X.temp(7, 8), X.load(X.slot(8), 8)));
+      Body.back().Addr = 0x1040;
+      Body.push_back(X.returning(X.temp(7, 8)));
+      HighFunc F = X.function(std::move(Body));
+      auto &EH = F.ExceptionMetadata.emplace();
+      EH.Personality = ExceptionPersonality::GxxPersonalityV0;
+      EH.Itanium.emplace();
+      EH.Itanium->IsCallSiteAddressForm = true;
+      ItaniumCallSite Site;
+      Site.GuardedRange = {0x1010, 0x1015};
+      Site.LandingPadVA = 0x1040;
+      EH.Itanium->CallSites.push_back(Site);
+      elimUndefinedEntryScratchStores(F, Arch::X64, BinaryFormat::ELF);
+      EXPECT_EQ(removed(F), OverwrittenFirst || Op == NdOp::INT_ADD);
+    }
 }
 
 // A function that stores both R10 and R11 as it was entered with them was not

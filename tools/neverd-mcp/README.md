@@ -4,10 +4,9 @@ For the offline JavaScript/web analysis surface implemented entirely in C++,
 use the separate [neverd-web-mcp](../neverd-web-mcp/README.md) executable.
 
 `neverd-mcp` is one native executable, built with the worker and installed
-beside it (`NeverD.app/Contents/MacOS/neverd-mcp` on macOS). It runs the
-worker's engine in its own process, over the same C ABI library: no interpreter,
-no worker process and no framing between a query and its answer. It has no Qt,
-network listener, model provider, or agent loop. It implements MCP
+beside it (`NeverD.app/Contents/MacOS/neverd-mcp` on macOS). It uses the same C ABI library as the worker. File sessions can share
+one local analysis process. There is no interpreter, TCP listener, Qt, model
+provider, or agent loop. It implements MCP
 **2025-11-25** JSON-RPC over newline-delimited stdio, and answers a client that
 asks for 2025-06-18 in kind. As with the tools-only Harness gateway, send
 `initialize` as a request with an ID. After its reply, send
@@ -52,12 +51,75 @@ MCP callers cannot select other files, load plugins, edit annotations, run
 targets on the host or launch commands. Two explicit guest tools can emulate
 the opened file. Decompilation and some queries may trigger the existing
 full-image analysis; read-only means no persistent project edits rather than
-no internal analysis work. While no request waits, the server runs
-the workbench's idle-time analysis: function discovery, the reference index,
-then each function's preparation for its first decompile, so a model's later
-calls find that work done. The engine library must be the one the executable
-was built with. `--worker`, which named the worker an earlier Python adapter
-started, is refused.
+no internal analysis work. File mode discovers functions and prepares code
+and incoming references on demand, not by warming every function in the
+background. Deploy the matching SDK with the executable. `--worker`, which
+named the worker an earlier Python adapter started, is refused.
+
+### Shared file engines
+
+Separate clients can launch the ordinary `neverd-mcp --file INPUT` command.
+Each keeps its own stdio process, initialization, IDs, cancellations and
+snapshot links. Compatible processes start **one** additional invocation of
+the same executable to own the image, analysis and caches. For example, 22
+clients still have 22 pipes and 22 small frontends, not 22 copies of the
+engine. Different queries still execute serially, so an unrelated slow query
+on the same image can delay other callers. Use `--no-share` for the prior
+private in-process behavior when isolation or parallel execution matters more.
+
+When clients request the same decompilation page concurrently, the engine can run
+the read once and send each client the same successful result. For
+`list_xrefs` with a label and `source="index"`, the host resolves the exact
+address and reads the index in one round trip. Consecutive identical requests
+in the same batch can share that successful page. A different read ends
+this reuse: rendering another function can add virtual references without
+changing the project revision. Neither labels nor pages are cached between
+batches by the transport.
+
+For both kinds of reads the host matches
+the backend operation, payload, response shape and expected revision.
+The frontend applies presentation options such as `exact` to its own result.
+For example, different directions, offsets, labels, source options, representations
+or expected revisions never merge. There is no batching delay or persistent
+reply cache: only requests admitted before the first reply can reuse it.
+Each frontend still handles its own cancellation and assigns its own
+snapshot links. Metadata, explicit analysis tools and errors
+are not coalesced.
+
+On a cached file decompilation, the tool reads the page text and header
+without rebuilding the worker's row, reference and name tables. Reading
+the corresponding `neverd://project/decompile` resource still returns the
+full page. This does not change the selected representation or introduce
+another cache.
+
+Sharing is local to the user and runtime directory. The canonical input
+path, file identity and version (size and timestamps), executable generation
+and idle setting must agree. A copy at another path has its own engine.
+The socket is local (AF_UNIX, including on modern Windows), not a network
+endpoint. Its protocol only accepts read-only MCP file queries; a client
+cannot request an arbitrary worker operation or choose another file.
+If local sockets are unavailable, use `--no-share`. Workbench attachments
+never participate. Assuming new ARM/Thumb modes moves just that client to a
+private engine; other clients keep their own decoding choices.
+
+After a quiet second the engine host and stdio process each ask their own
+allocator to return unused pages once. The loaded image and live caches remain
+available. The shared engine exits when its last frontend disconnects or after **five minutes**
+without file queries. It never applies this idle limit to running analysis.
+Override the interval with `--engine-idle-seconds N` (1–86400). A connected
+frontend still answers pings, lists tools and serves cached snapshots.
+The next file query starts or joins an engine, checking that the original
+input generation is still available. Reopen the session if the file changed.
+Frontends encode requests before reserving a slot. While the previous call
+guarantees that the host has not yet idled out, only the reply wakes the
+frontend; there is no separate slot acknowledgement. A new or possibly idle
+connection waits for confirmation before submitting work. On POSIX the sender
+writes the frame length and body together when possible. A submitted query
+is never automatically replayed, even if the reply is lost.
+A cache hit still requires scheduling both processes,
+so there is no fixed latency bound under CPU contention. To diagnose sharing,
+add `--trace-engine`: each successful connection reports the engine PID on
+stderr, never on the protocol stream.
 
 `read_file_bytes` reads a window of the original input using a 0x-prefixed
 `file_offset` and a `size` of up to 4096 bytes. Use `next_file_offset` to
@@ -67,8 +129,32 @@ continue until `eof`. `read_bytes` takes a mapped virtual address.
 fields in section records describe the on-disk range.
 
 `inspect_binary_overview` combines image metadata, section samples, the
-function count and a sample of functions and imports. `list_functions` can
-filter by size and category and sort by address, name or size.
+currently known function count and a sample of functions and imports.
+In a native file session the overview samples the current inventory, even
+when a peer requests discovery. Its count and rows come from the same read.
+The overview metadata and `project_metadata` include `function_inventory`.
+`initial` means the loader inventory, `discovered` means discovery succeeded
+and `failed` records a discovery error. Use `list_functions` to run discovery
+before filtering or sorting by address, name, size or category.
+
+`list_xrefs` defaults to `source="direct"` and can prepare the owner's CFG.
+For outgoing references at an exact native function entry, a complete
+fall-through instruction with no references can be answered without that
+preparation when the SDK's function reference scan agrees. Read-only file
+engines remember only that negative instruction evidence for the entry in
+the current inventory. Each request still reads embedded data and current
+virtual references and applies its own pagination. An undecoded instruction,
+an interior address or positive instruction evidence follows the usual path.
+For an exact instruction or data address, `source="index"` reads the current
+reference index in either direction without preparing a new CFG. A label
+resolves to the exact address without first recovering its owner. The first
+read may build the index for the image. A string's printable start can find
+an incoming embedded relocation but does not add a second outgoing edge.
+Results include references already recovered by earlier views. An empty
+indexed page does not rule out computed targets or references that require
+further analysis. Indexed replies identify their source and the scope of
+virtual references.
+
 `read_disassembly` can filter its instruction window by mnemonic and operand
 text, keeping the window's continuation address.
 
@@ -143,9 +229,11 @@ input in the request (`solve_constraints`, `simplify_expression` and
 `optimize_llvm_ir`). Image tools and the functions resource are omitted;
 direct image queries still answer `not_loaded` with that reason. A
 WebAssembly module, whose metadata says `format: WebAssembly`, also lists
-`list_wasm_module` (its functions or its data segments, each segment's
-memory address and file offset) and `read_wasm_source`, the C NeverD
-recovers from the whole module or from one function by name
+`list_wasm_module` (inventory, initial slots, signatures, instructions,
+calls, exceptions, direct callers and paths, argument and return flow,
+and fixed-width memory accesses) and `read_wasm_source`, the C NeverD
+recovers from the whole module or from one function by name or module index.
+Set `infer_fields` for optional offset-based record views
 ([WebAssembly decompilation](../../docs/wasm.md)). Python bytecode, which the
 object inspector names `python`, lists `list_python_code` (its code objects by
 name and id, with how far NeverD reads each) and `read_python_code`, each code
@@ -173,6 +261,22 @@ analysis uses the image's known entry boundaries and names and reads the
 selected body. The same view is available from `neverd fast-decompile --func`
 with a name or address. Whole-image fast decompilation can infer additional
 facts from other functions.
+
+For original instructions in a function wrapper, call `read_decompilation`
+with `{"address":"0x11e90","representation":"asm"}`. The engine chooses a
+C/C++ assembly block, Rust `asm!` or a Go comment block. `asm-c` forces the C
+wrapper. On x86, `asm-att` and `asm-c-att` request AT&T syntax except in Go
+comments. These pages preserve the engine's spelling and return the requested
+`representation` separately from the wrapper's `dialect`. A `partial: true`
+listing does not establish full coverage even on the last page. Both fast and
+assembly are read-only views; omit `source_options`. To continue, send the
+same representation with `offset` set to `next_offset` and `expected_revision`
+set to the first page's `revision`.
+
+The CLI equivalent of `asm` on x86 is
+`neverd decompile binary --func=0x11e90 --inline-asm --asm-syntax=intel`.
+Omit the syntax option for the CLI's format default, or pass
+`--asm-syntax=att` for `asm-att`. Add `--language=c` for the C wrapper.
 
 `read_disassembly` and `read_decompilation` accept `"format":"json"` for
 programmatic readers. The returned text parses as one JSON object containing
@@ -344,6 +448,23 @@ subscriptions and legacy HTTP+SSE transports are not implemented.
 
 ## Budgets and cancellation
 
+File engines ask the SDK to retain at most 64 MiB per analysis cache
+(callee bodies, machine bodies and call graph). Rendered documents and
+encoded pages share 128 MiB without an edit archive for evicted views.
+At file open, Linux cgroup v2 can reduce those ceilings. The tightest visible
+remaining allowance under `memory.max` or `memory.high` across the group
+and its parents is shared with other processes. One eighth of that allowance
+is divided into five parts, one for each analysis cache and two for views.
+The minimum per part is the SDK minimum of 1 MiB. Missing or unlimited
+counters leave the ordinary ceilings in place. These retention budgets do
+not cap live analysis allocations, total RSS or workbench attachments.
+The engine library must provide `neverd_session_set_analysis_cache_limit`.
+
+Analysis workers can retain their own allocator pages. To reduce the working
+set on a many-core machine, set `NEVERD_THREADS` before starting a file host.
+The first client starts the shared host. Use `--no-share` for a private host
+with an independent choice. MCP inherits the SDK's default parallelism.
+
 - MCP input: 1 MiB per newline-delimited message; workbench frames: 8 MiB.
 - Server queue: 16 messages, answered in order by one executor; GUI client: 32
   requests.
@@ -364,8 +485,14 @@ instructions or automatically fed to a model.
 
 ## Verification
 
+For standalone builds, set `NEVERD_ENGINE_LIBRARY` to the matching shared SDK
+and keep `NEVERD_WORKER_REAL_ENGINE_TESTS=ON`. If `solve_constraints` is
+missing, check the library the process actually loads, not just the headers.
+The v1 export alone cannot serve the v2 model and budget options. Reconfigure
+the build with the correct library and relink the MCP and worker targets.
+
 ```sh
-cmake --build build --target neverd-mcp-tests neverd-mcp-process-tests
+python3 scripts/build.py build --target neverd-mcp-tests neverd-mcp-process-tests neverd-worker
 ctest --test-dir build -L '^mcp$' --output-on-failure
 cmake -S tools/neverd-gui/mcp/tests -B build-mcp-tests -DCMAKE_PREFIX_PATH=/path/to/Qt
 cmake --build build-mcp-tests
@@ -375,10 +502,14 @@ ctest --test-dir build-mcp-tests --output-on-failure
 `NeverDMCP` checks the protocol, tools and result shapes against a recording
 backend, the reading view, and attachment to a stand-in workbench (credential
 privacy, handshake, idle events, load progress, fatal messages and timeouts).
-`NeverDMCPProcess` launches the executable on the test's own binary with the
-real engine and reads it as a client does. In a full build,
+`NeverDMCPProcess` (POSIX) launches the executable on the test's own binary with the
+real engine and reads it as a client does. `NeverDMCPSharedFile` checks
+22 independent streams, identical concurrent reads, file replacement,
+idle retirement and reconnection. With Python and a real engine,
 `NeverDMCPAnalysisQueries` runs the same queries through MCP and the Harness
-worker, including the edited LLVM round trip. With driver emulation, Unicorn
+worker, including a v2 solver request without a loadable image and the
+edited LLVM round trip. Only in-tree builds infer guest support from CMake.
+With driver emulation, Unicorn
 and the fixture toolchain, `NeverDMCPDriverInit` also checks the WDM guest
 on both providers. The Qt tests exercise version
 negotiation, initialization ordering, exact addresses,

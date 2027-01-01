@@ -13,13 +13,17 @@
 
 #include "neverd/backend/c/render/HighC/HighCIntrinsicRender.h"
 
+#include "../MIPS/MIPSScalar.h"
+
 #include "neverd/backend/GoRegisterRead.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
+#include "neverd/ir/high/M68K/FieldByte.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64AddressMemory.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ExceptionReturn.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuthLoad.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64WritebackMemory.h"
+#include "neverd/ir/intrinsics/M68K/IntegerTrap.h"
 #include "neverd/ir/intrinsics/X86/X86Unsupported.h"
 
 #include "llvm/Support/ErrorHandling.h"
@@ -77,9 +81,47 @@ std::string renderMemoryIntrinsicStatement(
     std::function<std::string(const MedVar &)> VarFn, IsAliveFn IsAlive,
     SameWidthUnsignedFn SameWidthUnsigned, bool MsvcIntrinsics,
     DisjointMemoryFn Disjoint, llvm::StringRef DivideError) {
+  if (Call.IntrinsicId == Intrinsic::M68KStoreFieldByte) {
+    if (PrimaryDst || !m68k::validFieldByte(Call, TheArch))
+      throw std::invalid_argument(m68k::MalformedFieldByte);
+    return "if ((uint8_t)(" + ExprFn(*Call.Operands[1]) +
+           "))\n    *(uint8_t *)(uintptr_t)(" + ExprFn(*Call.Operands[0]) +
+           ") = (uint8_t)(" + ExprFn(*Call.Operands[2]) + ");\n";
+  }
+  if (Call.Kind == ExprKind::Call && m68k::isIntegerTrap(Call.IntrinsicId)) {
+    const HighExpr *P =
+        Call.Operands.size() == 1 ? Call.Operands.front().get() : nullptr;
+    if (!P || !P->Type || P->Type->Kind != NdTypeKind::Int || PrimaryDst ||
+        !Call.IntrinsicOutputs.empty() ||
+        !m68k::validTrap(
+            TheArch, Call.IntrinsicId, Call.Type ? Call.Type->Size : 0,
+            P->Type->Size,
+            Call.MemoryOrdering == NdMemoryOrdering::None &&
+                Call.MemoryAddressSpace == NdMemoryAddressSpace::Default,
+            P->Kind == ExprKind::Const ? std::optional<uint64_t>(P->ConstVal)
+                                       : std::nullopt))
+      throw std::invalid_argument(m68k::MalformedTrap);
+    if (P->Kind == ExprKind::Const && P->ConstVal)
+      return "__builtin_trap();\n";
+    return "if ((uint8_t)(" + ExprFn(*P) + "))\n    __builtin_trap();\n";
+  }
   if (Call.Kind == ExprKind::Call &&
       Call.IntrinsicId == Intrinsic::RequireAligned)
     return renderAlignmentPrecondition(Call, std::move(ExprFn));
+  if (Call.Kind == ExprKind::Call &&
+      Call.IntrinsicId == Intrinsic::MIPSTrapIf) {
+    if (PrimaryDst || !Call.IntrinsicOutputs.empty() ||
+        !mipsScalarHighShapeIsValid(Call, TheArch))
+      throw std::invalid_argument(mips::kMalformedScalar);
+    const auto &Predicate = *Call.Operands.front();
+    if (Predicate.Kind == ExprKind::Const &&
+        isUnconditionalTrapIntrinsic(Call.IntrinsicId, Predicate.ConstVal))
+      return "__builtin_trap();\n";
+    std::string Condition = ExprFn(Predicate);
+    if (!yieldsTruthValue(Predicate.Op))
+      Condition = "(uint8_t)(" + Condition + ")";
+    return "if (" + Condition + ")\n    __builtin_trap();\n";
+  }
   return renderX86SegmentedIntrinsicStatement(
       TheArch, Call, PrimaryDst, std::move(ExprFn), std::move(VarFn),
       std::move(IsAlive), std::move(SameWidthUnsigned), MsvcIntrinsics,

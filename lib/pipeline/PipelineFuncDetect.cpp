@@ -19,8 +19,10 @@
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/COFF/ARM64CxxCatch.h"
+#include "neverd/loader/COFF/ARMFH3Frame.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/loader/ExceptionInfo.h"
+#include "neverd/loader/LinuxKernelExports.h"
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/ADT/StringExtras.h"
@@ -266,6 +268,25 @@ Pipeline::detectFunctions(const BinaryImage &Img, Decoder &Dec,
       Img.Format == BinaryFormat::COFF)
     FuncDetector::addWindowsArm64Callbacks(Img, Dec, FuncEntries);
 
+  if (Img.Arch == Arch::ARM && Img.isCOFF() && Opts.usesSourceDeclarations() &&
+      Opts.OnlyFunctionEntries.empty() && !Opts.MaxFunctions) {
+    std::set<va_t> Leaves;
+    for (const auto &EH : Img.ExceptionMetadata.Functions)
+      if (EH.Cxx && !EH.Cxx->IsCatchFunclet)
+        for (auto Entry : coff_loader::thumbFH3LeafCallbacks(Img, EH))
+          Leaves.insert(Entry);
+    if (!Leaves.empty()) {
+      for (const auto &F : FuncEntries)
+        Leaves.erase(F.first);
+      for (va_t Entry : Leaves)
+        FuncEntries.emplace_back(
+            Entry, (kAutoFuncPrefix + llvm::utohexstr(Entry)).str());
+      llvm::stable_sort(FuncEntries, [](const auto &L, const auto &R) {
+        return L.first < R.first;
+      });
+    }
+  }
+
   // A leaf destructor may have no pdata and no callers in the text.
   // The nested throw descriptor names its entry. Lift that actual body,
   // including a lone RET, so the generated table retains the callback.
@@ -322,6 +343,12 @@ Pipeline::detectFunctions(const BinaryImage &Img, Decoder &Dec,
         Name = *DF;
     }
   }
+  // Only the requested entry, never a discovered neighbour or an
+  // automatically added unwind handler, may use an explicit-only export.
+  if (Img.AArch64LinuxKernel && Opts.OnlyFunctionEntries.size() == 1)
+    for (auto &[Addr, Name] : FuncEntries)
+      if (Addr == *Opts.OnlyFunctionEntries.begin())
+        nameSelectedKernelFunction(Img, Addr, Name);
   if (Dbg && Dbg->hasInfo() && Opts.OnlyFunctionEntries.empty()) {
     const size_t Detected = FuncEntries.size();
     mergeDebugSymbols(FuncEntries, *Dbg);

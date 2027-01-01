@@ -53,8 +53,19 @@ TEST(StringLiteralSymbols, NamesSpellTheTypeTheSizeAndTheLeadingBytes) {
   const auto Escaped = parseStringLiteralName("??_C@_05GKMNHHOB@?a?Z?6?0@");
   ASSERT_TRUE(Escaped);
   EXPECT_EQ(leading(*Escaped), "\xE1\xDA\n,");
+  // Clang spells the terminator too, and so did MSVC before 2017.
+  const auto Ended = parseStringLiteralName("??_C@_02ABCDEFGH@ab?$AA@");
+  ASSERT_TRUE(Ended);
+  EXPECT_EQ(Ended->Bytes, 3u);
+  EXPECT_EQ(leading(*Ended), "ab");
+  const auto WideEnded =
+      parseStringLiteralName("??_C@_13ABCDEFGH@?$AAx?$AA?$AA@");
+  ASSERT_TRUE(WideEnded);
+  EXPECT_EQ(WideEnded->Bytes, 4u);
+  EXPECT_EQ(leading(*WideEnded), std::string("x\0", 2));
   // "" and L"".
   ASSERT_TRUE(parseStringLiteralName("??_C@_00CNPNBAHC@@"));
+  EXPECT_TRUE(parseStringLiteralName("??_C@_00CNPNBAHC@?$AA@"));
   EXPECT_EQ(parseStringLiteralName("??_C@_00CNPNBAHC@@")->Bytes, 1u);
   ASSERT_TRUE(parseStringLiteralName("??_C@_11LOCGONAA@@NNGAKEGL@"));
   EXPECT_EQ(parseStringLiteralName("??_C@_11LOCGONAA@@NNGAKEGL@")->Bytes, 2u);
@@ -68,8 +79,10 @@ TEST(StringLiteralSymbols, OtherAndMalformedNamesSpellNoLiteral) {
            "??_C@_2",
            "??_C@_0",
            "??_C@_03ABC",
-           // More bytes than precede the terminator.
+           // No terminator, and more bytes than the literal has.
            "??_C@_03ABC@abcd@",
+           "??_C@_03ABC@abcd?$AA@",
+           "??_C@_13ABC@?$AAx?$AAy@",
            // Half a wide character, and an odd size for one.
            "??_C@_15OHIPBLFN@?$AAS?$AA@",
            "??_C@_14ABC@@",

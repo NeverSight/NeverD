@@ -10,6 +10,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../CDeferredValue.h"
+#include "../CLogicalCondition.h"
 #include "../UnalignedMemory.h"
 #include "../render/X86/X86AtomicRmw.h"
 #include "HighCWriter.h"
@@ -175,6 +176,69 @@ bool countBelow(const HighExpr &Count, uint64_t Limit, unsigned Depth = 0) {
 }
 
 } // anonymous namespace
+
+std::optional<c_availability::Predicate>
+HighCWriter::availabilityInArm(const HighExpr &E, bool Taken) const {
+  const auto Test = SelectTests.find(&E);
+  if (Test == SelectTests.end())
+    return SelectedArm;
+  c_availability::Predicate Known = Test->second;
+  if (!Taken)
+    Known.Allowed ^= c_availability::Any;
+  return Known;
+}
+
+std::optional<std::string> HighCWriter::logicalChoiceStr(const HighExpr &E,
+                                                         bool Inverted,
+                                                         bool Tested,
+                                                         int ParentPrec) {
+  const auto IsChoice = [](const HighExpr &Value) {
+    return Value.Kind == ExprKind::BinOp && Value.Op == NdOp::SELECT &&
+           Value.Operands.size() == 3 && Value.Operands[0] &&
+           Value.Operands[1] && Value.Operands[2] && Value.Type &&
+           Value.Type->Kind == NdTypeKind::Int && !Value.Type->IsEnum;
+  };
+  const auto IsFixed = [](const HighExpr &Value) {
+    return Value.Kind == ExprKind::Const && Value.Operands.empty() &&
+           Value.ConstVal <= 1;
+  };
+  // Whether C yields 0 or 1 for a value, which a choice of such ones does too.
+  const auto YieldsTruth = [&](auto &&Self, const HighExpr &Value,
+                               unsigned Depth) -> bool {
+    const HighExpr *Inner = truthTestedValue(&Value);
+    if (!Inner || Depth > limits::kMaxIntegerViewUnwrapDepth)
+      return false;
+    return IsFixed(*Inner) || printsTruthValue(*Inner) ||
+           (IsChoice(*Inner) && Self(Self, *Inner->Operands[1], Depth + 1) &&
+            Self(Self, *Inner->Operands[2], Depth + 1));
+  };
+  if (!IsChoice(E))
+    return std::nullopt;
+  for (const unsigned Fixed : {2u, 1u}) {
+    const HighExpr &Open = *E.Operands[3 - Fixed];
+    if (!IsFixed(*E.Operands[Fixed]) || Open.Kind == ExprKind::Const ||
+        !(YieldsTruth(YieldsTruth, Open, 0) ||
+          (Tested && Open.Type && Open.Type->Kind == NdTypeKind::Int &&
+           Open.Type->Size == E.Type->Size)))
+      continue;
+    // Both `c ? x : 0` and `c ? 1 : x` ask for c, the other two for its
+    // inverse, and the inverse of either for the inverse of both conditions.
+    const bool Holds = E.Operands[Fixed]->ConstVal != 0;
+    const bool Direct = Holds == (Fixed == 1);
+    std::string Test = Direct != Inverted ? condStr(*E.Operands[0])
+                                          : invertCondStr(*E.Operands[0]);
+    llvm::SaveAndRestore<std::optional<c_availability::Predicate>> Scope(
+        SelectedArm, availabilityInArm(E, /*Taken=*/Fixed == 2));
+    std::string Rest = Inverted ? invertCondStr(Open) : condStr(Open);
+    const bool IsAnd = Holds == Inverted;
+    std::string Text =
+        joinLogicalConditions(std::move(Test), std::move(Rest), IsAnd);
+    if (getOpPrecedence(IsAnd ? NdOp::BOOL_AND : NdOp::BOOL_OR) <= ParentPrec)
+      Text = "(" + std::move(Text) + ")";
+    return Text;
+  }
+  return std::nullopt;
+}
 
 std::string HighCWriter::renderBinOp(const HighExpr &E, int ParentPrec) {
   // Integer arithmetic and bitwise operators cannot take an array operand;
@@ -404,17 +468,17 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
     return Result + ")";
   }
   if (E.Op == NdOp::SELECT && E.Operands.size() == 3) {
+    if (std::optional<std::string> Logical = logicalChoiceStr(
+            E, /*Inverted=*/false, /*Tested=*/&E == TruthTested, ParentPrec))
+      return typedText(E, std::move(*Logical), sizeof(int32_t), true);
     const std::string Condition = condStr(*E.Operands[0]);
     auto Arm = [&](bool Taken, bool Integer) {
       llvm::SaveAndRestore<std::optional<c_availability::Predicate>> Scope(
-          SelectedArm);
-      if (auto Test = SelectTests.find(&E); Test != SelectTests.end()) {
-        SelectedArm = Test->second;
-        if (!Taken)
-          SelectedArm->Allowed ^= c_availability::Any;
-      }
+          SelectedArm, availabilityInArm(E, Taken));
       const auto &Value = *E.Operands[Taken ? 1 : 2];
-      return Integer ? integerView(Value, E.Type, 3) : exprStr(Value);
+      auto Text = Integer ? integerView(Value, E.Type, 3) : exprStr(Value);
+      Text += selectedAddressNote(Value);
+      return Text;
     };
     // C converts both arms to the type their printed types share, which an
     // unsigned local would make unsigned under a signed select: each integer
@@ -432,38 +496,76 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
     return "(" + Condition + " ? " + Arm(true, false) + " : " +
            Arm(false, false) + ")";
   }
-  auto atomicMemberAddr = [&]() -> std::string {
-    if (E.SourceReturnSlotOffset) {
+  auto atomicMemberAddr = [&](const HighExpr &Atomic) -> std::string {
+    if (Atomic.SourceReturnSlotOffset) {
       auto Address = renderX86ReturnSlotAddress(
           MemoryIdentifiers.allocate("llvm_return_slot"));
-      if (*E.SourceReturnSlotOffset)
+      if (*Atomic.SourceReturnSlotOffset)
         Address = "((unsigned char *)" + Address + " + " +
-                  std::to_string(*E.SourceReturnSlotOffset) + ")";
+                  std::to_string(*Atomic.SourceReturnSlotOffset) + ")";
       return Address;
     }
-    if (E.Operands.empty() || !E.Operands[0])
+    if (Atomic.Operands.empty() || !Atomic.Operands[0])
       return {};
-    if (E.MemoryAddressSpace == NdMemoryAddressSpace::Default)
-      if (auto Member =
-              typedMemberAccess(*E.Operands[0], E.Type ? E.Type->Size : 0,
-                                /*EnterNestedAtZero=*/true, accessClassOf(&E)))
+    if (Atomic.MemoryAddressSpace == NdMemoryAddressSpace::Default)
+      if (auto Member = typedMemberAccess(
+              *Atomic.Operands[0], Atomic.Type ? Atomic.Type->Size : 0,
+              /*EnterNestedAtZero=*/true, accessClassOf(&Atomic)))
         return "&" + *Member;
-    return addrStr(*E.Operands[0], 0,
-                   E.MemoryAddressSpace == NdMemoryAddressSpace::Default);
+    return memoryAddress(*Atomic.Operands[0], Atomic.MemoryAddressSpace);
+  };
+  auto CompareExchange = [&](const HighExpr &Atomic, bool SuccessOnly) {
+    return atomicCompareExchangeExpr(
+        Atomic.Type, atomicMemberAddr(Atomic), exprStr(*Atomic.Operands[1]),
+        exprStr(*Atomic.Operands[2]), Atomic.MemoryOrdering,
+        Atomic.MemoryAddressSpace, SuccessOnly);
   };
   if (E.Op == NdOp::ATOMIC_CMPXCHG && E.Operands.size() == 3)
-    return atomicCompareExchangeExpr(
-        E.Type, atomicMemberAddr(), exprStr(*E.Operands[1]),
-        exprStr(*E.Operands[2]), E.MemoryOrdering, E.MemoryAddressSpace);
+    return CompareExchange(E, false);
   if (E.Operands.size() != 2)
     return "/* bad binop */";
 
+  // old == expected is exactly the success bit of a strong exchange only
+  // for the same unchanged, full-width word. Do not fold loads, stack
+  // storage, forwarded expressions or a comparison with a different value.
+  if (Fold == FoldedRelation::None &&
+      (E.Op == NdOp::INT_EQUAL || E.Op == NdOp::INT_NOTEQUAL)) {
+    for (unsigned Side : {0u, 1u}) {
+      const auto &CAS = E.Operands[Side];
+      const auto &Word = E.Operands[!Side];
+      if (!CAS || CAS->Kind != ExprKind::BinOp ||
+          CAS->Op != NdOp::ATOMIC_CMPXCHG || CAS->Operands.size() != 3 ||
+          !CAS->Type || CAS->Type->Kind != NdTypeKind::Int || !Word ||
+          Word->Kind != ExprKind::Var ||
+          (Word->Var.Kind != MedVar::Temp && Word->Var.Kind != MedVar::Reg) ||
+          !Word->Type || Word->Type->Kind != NdTypeKind::Int ||
+          Word->Type->Size != CAS->Type->Size ||
+          Word->Var.Size != CAS->Type->Size || !CAS->Operands[1] ||
+          CAS->Operands[1]->Kind != ExprKind::Var || !CAS->Operands[1]->Type ||
+          CAS->Operands[1]->Type->Kind != NdTypeKind::Int ||
+          !sameComparisonValue(Word.get(), CAS->Operands[1].get()))
+        continue;
+      const auto Name = varName(Word->Var);
+      const auto Decl = DeclaredCTypes.find(Name);
+      if (Decl == DeclaredCTypes.end() || !Decl->second ||
+          Decl->second->Kind != NdTypeKind::Int ||
+          Decl->second->Size != CAS->Type->Size || CopyForward.count(Name) ||
+          ValueForward.count(Name))
+        continue;
+      auto Call = CompareExchange(*CAS, true);
+      if (SourceRecorder && CurrentFunc)
+        Call = SourceRecorder->expression(CurrentFunc->Entry, *CAS,
+                                          std::move(Call));
+      return E.Op == NdOp::INT_EQUAL ? Call : "!" + Call;
+    }
+  }
+
   if (E.Op == NdOp::ATOMIC_XCHG)
-    return atomicExchangeExpr(E.Type, atomicMemberAddr(),
+    return atomicExchangeExpr(E.Type, atomicMemberAddr(E),
                               exprStr(*E.Operands[1]), E.MemoryOrdering,
                               E.MemoryAddressSpace);
   if (E.Op == NdOp::ATOMIC_ADD)
-    return atomicFetchAddExpr(E.Type, atomicMemberAddr(),
+    return atomicFetchAddExpr(E.Type, atomicMemberAddr(E),
                               exprStr(*E.Operands[1]), E.MemoryOrdering,
                               E.MemoryAddressSpace);
 
@@ -887,10 +989,9 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
     // names, never as its number: `{a, b}` stored as one 64-bit pair.
     auto Number = [&](const HighExpr &C) {
       return C.Kind == ExprKind::Const &&
-             (C.ConstProvenance == ConstantAddressProvenance::Scalar ||
-              C.ConstProvenance == ConstantAddressProvenance::AddressFragment ||
+             (isPlainNumber(C) ||
               (C.ConstProvenance == ConstantAddressProvenance::Unknown &&
-               !ImageObjects.count(C.ConstVal)));
+               !notesImageObject(C.ConstVal)));
     };
     // The low part zero-extended to the carrier: a constant is its value, and
     // a value already printed at its width converts once.
@@ -1108,8 +1209,10 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
     // Inferred record pointers still participate in machine integer
     // comparisons. Preserve a pointer/null comparison, but give a scalar
     // address the pointer's bits instead of comparing an integer to a pointer.
-    const bool LeftPointer = printsPointer(*E.Operands[0], LHS);
-    const bool RightPointer = printsPointer(*E.Operands[1], RHS);
+    const bool LeftPointer =
+        isStringLiteralText(LHS) || printsPointer(*E.Operands[0], LHS);
+    const bool RightPointer =
+        isStringLiteralText(RHS) || printsPointer(*E.Operands[1], RHS);
     if (LeftPointer && !RightPointer &&
         !(B && B->Kind == ExprKind::Const && B->ConstVal == 0))
       LHS = "(uintptr_t)(" + LHS + ")";
@@ -1321,7 +1424,9 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
                      : "(" + UTy + ")" + Text;
         // Arithmetic of no known printed type compares as C converts its
         // operands, not as its IR type says, like a forwarded variable's.
-        if (printsIntegerArithmetic(*Op))
+        // An address read as a number is unsigned.
+        if (printsIntegerArithmetic(*Op) ||
+            (NeedsSignedCast && AddressNumberTexts.count(Op)))
           return "(" + UTy + ")" + Text;
       }
       if (Op->Type && Op->Type->Kind == NdTypeKind::Int &&
@@ -1402,6 +1507,12 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
       const auto [Bytes, Signed] = commonArithmeticType(*Left, *Right);
       return typedText(E, std::move(Result), Bytes, Signed);
     }
+    // One operand printed wider than the operation widens the text whatever
+    // the other prints as: `(uint32_t)a | slot` over a `uint64_t slot`.
+    if (const auto &Known = Left ? Left : Right;
+        Known && Known->first > sizeof(int) && E.Type &&
+        E.Type->Kind == NdTypeKind::Int && Known->first > E.Type->Size)
+      return typedText(E, std::move(Result), Known->first, Known->second);
   }
   return Result;
 }

@@ -249,10 +249,14 @@ struct Win32ContextReport {
       OS << "    for (frame[-1] = 0; frame[-1] < frame[3]; ++frame[-1])\n"
             "        record[6 + frame[-1]] = ((const word "
             "*)(uintptr_t)frame[4])[frame[-1]];\n";
+    // Clang makes a volatile access atomic here, and calls a library for one
+    // that is not aligned by its type where it knows the object: through a
+    // pointer it does not.
     if (!Args)
       for (unsigned I = 0; I < 2; ++I)
-        OS << "    frame[-" << 2 - I << "] = *(const volatile word *)("
-           << Storage.Cookies[I] << ");\n";
+        OS << "    " << (I ? "" : "const volatile word *")
+           << "cookie = (const volatile word *)(" << Storage.Cookies[I]
+           << ");\n    frame[-" << 2 - I << "] = cookie[0];\n";
     OS << "    return " << Callee << "((" << Type << ")(uintptr_t)("
        << Storage.Info
        << "));\n}\n"

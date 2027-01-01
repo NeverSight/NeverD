@@ -11,6 +11,8 @@
 
 #include "gtest/gtest.h"
 
+#include "neverd/libc/LibCNames.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/COFFLoaderUtils.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
@@ -480,6 +482,28 @@ TEST(RuntimeMetadata, MachOTwoLevelNamespaceUsesActualHeaderFlags) {
       EXPECT_EQ(Img.DynInfo.NeededLibs,
                 (std::vector<std::string>{"display-only"}));
     }
+}
+
+TEST(RuntimeMetadata, AnImportWithoutASlotIsNotAtAddressZero) {
+  // The first function of an object file stands at address zero.
+  BinaryImage Img;
+  Img.Segments.push_back(makeSegment(0, 0x100, true));
+  Import Imp;
+  Imp.Name = "abort";
+  Img.Imports.push_back(Imp);
+  ASSERT_TRUE(Img.recordImportStub(0x40, 0));
+
+  EXPECT_EQ(Img.findImportAt(0), nullptr);
+  EXPECT_EQ(Img.findImportAt(0x40), &Img.Imports[0]);
+  const libc::NoReturnTargetIndex Index(Img);
+  for (const libc::NoReturnTargetIndex *Asked :
+       {static_cast<const libc::NoReturnTargetIndex *>(nullptr), &Index}) {
+    EXPECT_FALSE(libc::isNoReturnTarget(Img, 0, Asked));
+    EXPECT_TRUE(libc::isNoReturnTarget(Img, 0x40, Asked));
+  }
+  // There the address of an import can be one of code.
+  Img.Format = BinaryFormat::MachO;
+  EXPECT_FALSE(Img.isImportStubAt(0));
 }
 
 TEST(RuntimeMetadata, KeepsNativeIATAddressWhenRecordingStub) {
@@ -1079,9 +1103,13 @@ TEST(RuntimeMetadata, ManyAddressesTakeTheNamesEachTakesAlone) {
   AddSymbol("helper", 0x6000, true);
   AddSymbol("helper", 0x7000, true);
   AddSymbol("", 0x8000, true);
+  AddExport("", 0x500);
+  AddExport("later", 0x500);
+  AddSymbol(".data", 0x400, false, NameOrigin::Stated, /*IsSection=*/true);
+  AddSymbol("second_function", 0x2000, true);
   Img.numberSharedFunctionNames();
-  const std::set<va_t> Addrs = {0x1000, 0x2000, 0x3000, 0x4000, 0x5000,
-                                0x6000, 0x7000, 0x8000, 0x9000};
+  const std::set<va_t> Addrs = {0x400,  0x500,  0x1000, 0x2000, 0x3000, 0x4000,
+                                0x5000, 0x6000, 0x7000, 0x8000, 0x9000};
   std::map<va_t, std::string> Alone;
   for (va_t Addr : Addrs)
     Alone.emplace(Addr, Img.getFunctionNameAt(Addr));
@@ -1089,6 +1117,56 @@ TEST(RuntimeMetadata, ManyAddressesTakeTheNamesEachTakesAlone) {
   EXPECT_EQ(Alone.at(0x2000), "function");
   EXPECT_EQ(Alone.at(0x7000), "helper_0");
   EXPECT_EQ(Alone.at(0x9000), "sub_9000");
+
+  // An empty first export and a section symbol still put their addresses
+  // in the image index. Only the explicitly requested gap is absent.
+  Alone.erase(0x9000);
+  EXPECT_EQ(imageFunctionNames(Img), Alone);
+  EXPECT_EQ(Alone.at(0x500), "sub_500");
+  EXPECT_EQ(Alone.at(0x400), "sub_400");
+  EXPECT_TRUE(imageFunctionNames(BinaryImage{}).empty());
+  EXPECT_TRUE(functionNamesAt(Img, {}).empty());
+}
+
+TEST(RuntimeMetadata, WholeImageNamesPreserveAliasesAcrossOrderedRuns) {
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  Img.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  EXPECT_TRUE(imageFunctionNames(Img).empty());
+  const auto Add = [&](va_t Addr, const char *Name, bool Function = true,
+                       bool Section = false) {
+    Symbol S;
+    S.Addr = Addr;
+    S.Name = Name;
+    S.IsFunc = Function;
+    S.IsSection = Section;
+    Img.Symbols.push_back(std::move(S));
+  };
+  Add(0x4000, "first");
+  Add(0x9000, "");
+  Add(0x1000, "shared");
+  Add(0x2000, ".text", false, true);
+  Add(0x3000, "label", false);
+  Add(0x4000, "second");
+  Add(0x5000, "shared");
+  Add(0x6000, "last");
+  Add(0x4000, "third");
+  Add(0x3000, "function");
+  Img.numberSharedFunctionNames();
+  std::map<va_t, std::string> Alone;
+  for (const auto &S : Img.Symbols)
+    Alone.emplace(S.Addr, Img.getFunctionNameAt(S.Addr));
+  EXPECT_EQ(imageFunctionNames(Img), Alone);
+  EXPECT_EQ(Alone.at(0x4000), "first");
+  EXPECT_EQ(Alone.at(0x3000), "function");
+  EXPECT_EQ(Alone.at(0x2000), "sub_2000");
+  EXPECT_EQ(Alone.at(0x9000), "sub_9000");
+  EXPECT_NE(Alone.at(0x1000), Alone.at(0x5000));
+  Img.Exports.emplace_back().Addr = 0x3000;
+  Img.Exports.back().Name = "named_export";
+  Alone.at(0x3000) = Img.getFunctionNameAt(0x3000);
+  EXPECT_EQ(Alone.at(0x3000), "named_export");
+  EXPECT_EQ(imageFunctionNames(Img), Alone);
 }
 
 TEST(RuntimeMetadata, RecoveredNamesKeepTheirProducersOrigin) {

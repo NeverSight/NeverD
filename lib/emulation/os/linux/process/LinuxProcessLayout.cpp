@@ -52,7 +52,8 @@ llvm::Error validateDynamicDependencies(const BinaryImage &Image) {
   return llvm::Error::success();
 }
 } // namespace
-llvm::Expected<ProcessLayout> processLayout(const BinaryImage &Image) {
+llvm::Expected<ProcessLayout> processLayout(const BinaryImage &Image,
+                                            uint64_t PageSize) {
   using namespace llvm::ELF;
   if (!Image.isELF() || Image.Bits != Bitness::Bits64 || !Image.ELFMetadata ||
       (Image.ELFMetadata->Type != ET_EXEC &&
@@ -72,7 +73,9 @@ llvm::Expected<ProcessLayout> processLayout(const BinaryImage &Image) {
                             Architecture);
   if (!Capabilities)
     return Capabilities.takeError();
-  const uint64_t PageSize = Capabilities->PageSize;
+  if (!validPageSize(PageSize, Architecture) ||
+      PageSize % Capabilities->PageSize)
+    return failure(KernelPageSize);
   const uint64_t UserLimit = X64 ? UserLimitX64 : UserLimitARM64;
   if (Metadata.ProgramHeaderEntrySize != sizeof(Elf64_Phdr) ||
       Metadata.ProgramHeaders.empty() ||

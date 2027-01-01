@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../HostCompiler.h"
+#include "CSourceText.h"
 #include "HighCHostExecution.h"
 
 #include <cctype>
@@ -103,6 +104,45 @@ protected:
     EXPECT_EQ(exec(Program.string(), {}).exitCode, 0);
   }
 };
+
+// `if (hook) hook();` behind two ways that each called something: every
+// argument register holds what one of the two calls left in it, and nothing
+// says what the hook takes. It is passed none of them.
+TEST_F(X86_64_CallAbi, ACallbackTakesNothingThatEarlierCallsLeft) {
+  const auto Source = tmpFile("hook.s"), Object = tmpFile("hook.o");
+  std::ofstream(Source) << R"(
+        .globl  order
+        .type   order, @function
+order:
+        pushq   %rbx
+        movq    %rdi, %rbx
+        testq   %rdi, %rdi
+        je      1f
+        call    first
+        jmp     2f
+1:      call    second
+2:      movq    hook(%rip), %rax
+        testq   %rax, %rax
+        je      3f
+        call    *%rax
+3:      movq    %rbx, %rax
+        popq    %rbx
+        ret
+        .size   order, .-order
+        .comm   hook,8,8
+)";
+  const auto Compiled =
+      exec(NEVERD_TEST_CLANG, {"-target", "x86_64-linux-gnu", "-c",
+                               Source.string(), "-o", Object.string()});
+  ASSERT_TRUE(Compiled.ok()) << Compiled.err;
+  const auto Decompiled = decompileToHighC(Object);
+  ASSERT_TRUE(Decompiled.ok()) << Decompiled.err;
+  std::ifstream File(tmpFile("decompiled_high.c"));
+  const std::string C(std::istreambuf_iterator<char>(File), {});
+  const size_t Begin = neverd::test::cDefinitionAt(C, "order");
+  ASSERT_NE(Begin, std::string::npos) << C;
+  EXPECT_NE(C.find("hook)();", Begin), std::string::npos) << C;
+}
 
 // The callee's `setl al; setg cl` writes the low bytes of RAX and RCX and
 // keeps the rest of each, which nothing reads: RCX is no fourth parameter,
@@ -1139,6 +1179,10 @@ int main(void) {
 }
 )C";
       std::vector<std::string> HostArgs = HostFlags;
+      // Apple's implicit stack guard loads the canary into RAX before the
+      // first statement. This oracle needs the registers exactly as enter
+      // left them, without an instrumented prologue.
+      HostArgs.push_back("-fno-stack-protector");
       HostArgs.insert(HostArgs.end(),
                       {"-O1", "-w", "-fno-strict-aliasing", Output.string(),
                        Driver.string(), "-o", Program.string()});
@@ -1232,6 +1276,46 @@ TEST_F(X86_64_CallAbi, AVariadicForwarderPassesItsVaListOn) {
   // Clang keeps x across the first dsum call in [rsp], below the stack
   // arguments: no integer argument.
   EXPECT_NE(Caller.find("dsum(2, 1.5, "), std::string::npos) << C;
+}
+
+// A debug declaration agrees with the register save area. The last named
+// parameter is itself called arguments, the writer's usual va_list name.
+// The calls exercise an empty list and overflow beyond the integer registers.
+TEST_F(X86_64_CallAbi, DebugVariadicForwarderKeepsTheNamedPrefix) {
+#if defined(_WIN32) || !defined(__x86_64__)
+  LinuxX64Entry = fs::path(TEST_SOURCE_DIR).parent_path() /
+                  "emulation/fixtures/linux_process.S";
+#endif
+  expectHighCRunsLikeSource({"-target", "x86_64-linux-gnu", "-g"}, R"C(
+#include <stdarg.h>
+static __attribute__((noinline)) int take(int n, va_list rest) {
+  int s = 0;
+  for (int i = 0; i < n; i++)
+    s += va_arg(rest, int) * (i + 1);
+  return s;
+}
+static __attribute__((noinline)) int relay(int arguments, ...) {
+  va_list cursor;
+  va_start(cursor, arguments);
+  int r = take(arguments, cursor);
+  va_end(cursor);
+  return r;
+}
+int entry(int x) {
+  return relay(0) + relay(1, x) + relay(7, x, 3, 2, 1, 2, 3, x * 2);
+}
+)C",
+                            "entry", {"entry", "relay", "take"},
+                            {0, 1, -1, 7, 1000});
+  if (HasFatalFailure() || IsSkipped())
+    return;
+  std::ifstream Input(tmpFile("decompiled_high.c"));
+  const std::string C((std::istreambuf_iterator<char>(Input)),
+                      std::istreambuf_iterator<char>());
+  EXPECT_NE(C.find(" relay(int32_t arguments, ...) {"), std::string::npos) << C;
+  EXPECT_NE(C.find("relay(0)"), std::string::npos) << C;
+  EXPECT_NE(C.find("va_start(cursor, arguments);"), std::string::npos) << C;
+  EXPECT_NE(C.find("va_end(cursor);"), std::string::npos) << C;
 }
 
 // A run that also holds a call through a pointer takes every call's

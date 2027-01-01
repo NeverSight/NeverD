@@ -31,4 +31,12 @@ std::optional<va_t> normalizedRelocatedCodeTarget(const BinaryImage &Image,
       Image.Mode);
 }
 
+bool relocatesItsAddresses(const BinaryImage &Image) {
+  // A module in a format of its own shows it by the relocations it brings,
+  // which no plain binary does.
+  return !Image.LoadsAtLinkAddress &&
+         (Image.isELF() || Image.isCOFF() || Image.isMachO() ||
+          !Image.BaseRelocations.empty());
+}
+
 } // namespace neverd

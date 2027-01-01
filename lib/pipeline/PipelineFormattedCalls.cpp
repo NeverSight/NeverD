@@ -24,12 +24,15 @@
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/LowLandingPad.h"
+#include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedCallConvention.h"
+#include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/X86/X86LinuxFormat.h"
 #include "neverd/libc/LibCLibintl.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/COFF/RuntimeProviders.h"
 #include "neverd/loader/DataSectionRun.h"
 #include "neverd/loader/ObjC/ObjCFormattedCalls.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
@@ -51,6 +54,10 @@ std::optional<unsigned> formatRegister(Arch A, uint64_t Register) {
   if (A == Arch::AArch64 && Register < a64reg::SP && Register % 8 == 0)
     return static_cast<unsigned>(Register / 8);
   return gprFamilyOf(A, Register);
+}
+
+bool isWin64(const BinaryImage &Img) {
+  return Img.Arch == Arch::X64 && Img.abiFormat() == BinaryFormat::COFF;
 }
 
 /// The complete C string at \p Address in read-only data. Mach-O's
@@ -126,12 +133,24 @@ std::optional<PrintfCallee> printfCallee(const BinaryImage &Img, va_t Target) {
                          cNameOfSymbol(Name, Img.Format, Img.Arch).str());
   if (!Routine || !Routine->ParamCount)
     return std::nullopt;
+  if (isWin64(Img)) {
+    // A same-named export in another DLL has no CRT contract. Neither
+    // do POSIX routines or fortified entry points in the printf table.
+    const Import *I = Img.findImportAt(Target);
+    if (!I || I->Name != Routine->Name ||
+        !(coff_loader::isX64CRTStdioProvider(I->Module) ||
+          llvm::StringRef(I->Module).equals_insensitive("msvcrt.dll")) ||
+        (Routine->Name != "printf" && Routine->Name != "fprintf" &&
+         Routine->Name != "sprintf" && Routine->Name != "snprintf"))
+      return std::nullopt;
+  }
   const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
   const unsigned FormatParameter = Routine->ParamCount - 1;
-  if (FormatParameter >= TRI.IntParamRegs.size())
+  const auto Registers = TRI.integerParamRegs(Img.abiFormat());
+  if (FormatParameter >= Registers.size())
     return std::nullopt;
   const std::optional<unsigned> Family =
-      formatRegister(Img.Arch, TRI.IntParamRegs[FormatParameter]);
+      formatRegister(Img.Arch, Registers[FormatParameter]);
   if (!Family)
     return std::nullopt;
   return PrintfCallee{Routine, *Family};
@@ -144,6 +163,7 @@ std::optional<FormattedCall> formattedCall(const BinaryImage &Img,
                                            uint64_t Format,
                                            std::optional<uint8_t> VectorCount) {
   const auto *KernelLog = Callee.KernelLog;
+  const bool Win64 = isWin64(Img);
   const unsigned Fixed =
       KernelLog ? KernelLog->FixedCount : Callee.Routine->ParamCount;
   SourceFunctionTypeHint Signature;
@@ -161,31 +181,36 @@ std::optional<FormattedCall> formattedCall(const BinaryImage &Img,
       return std::nullopt;
     Signature.Parameters.push_back({"", std::move(Type)});
   }
-  // Each conversion names one promoted argument; a format the strict parser
-  // cannot read whole (%n, long double, a wide string) binds nothing.
-  const std::optional<std::vector<uint16_t>> Units =
-      x86LinuxNullMessage(KernelLog, Format)
-          ? std::vector<uint16_t>{}
-          : constantFormat(Img, Format, KernelLog);
-  const std::optional<std::vector<TypeRef>> Named =
-      !Units      ? std::nullopt
-      : KernelLog ? linuxFormatArgumentTypes(*Units, Img.getPointerSize(),
-                                             KernelLog->Scan)
-                  : objcFormatArgumentTypes(
-                        *Units, SourceCallTypeHint::FormatSyntax::Printf);
+  // Bind only a complete format. Win64 requires the entire literal and
+  // its terminator to occupy a unique, unpatched file-backed range.
+  const auto Named = [&]() -> std::optional<std::vector<TypeRef>> {
+    if (Win64)
+      return win64PrintfArgumentTypes(Img, Format);
+    if (x86LinuxNullMessage(KernelLog, Format))
+      return std::vector<TypeRef>{};
+    const auto Units = constantFormat(Img, Format, KernelLog);
+    if (!Units)
+      return std::nullopt;
+    if (KernelLog)
+      return linuxFormatArgumentTypes(*Units, Img.getPointerSize(),
+                                      KernelLog->Scan);
+    return objcFormatArgumentTypes(*Units,
+                                   SourceCallTypeHint::FormatSyntax::Printf);
+  }();
   if (!Named || Signature.Parameters.size() + Named->size() >
                     static_cast<size_t>(limits::kMaxBoundSourceCallArgs))
     return std::nullopt;
   for (const TypeRef &Type : *Named)
     Signature.Parameters.push_back({"", Type});
-  if (Img.Arch == Arch::X64) {
+  if (Img.Arch == Arch::X64 && !Win64) {
     std::string Diagnostic;
     if (!assignSysVX64VariadicSourceABI(Signature, Fixed, Diagnostic))
       return std::nullopt;
   } else {
-    // AAPCS64's promoted scalar variadic values use the same independent
-    // integer/vector banks as fixed scalars. Darwin and Windows variadics
-    // have different rules and do not enable this convention policy.
+    // AAPCS64 uses the ordinary scalar banks. Win64 integer and pointer
+    // arguments use the ordinary positional slots, including the shadow
+    // space below the first stack argument. Floating arguments would
+    // also need a copy in the corresponding integer slot.
     std::vector<TypeRef> Types;
     for (const auto &Parameter : Signature.Parameters)
       Types.push_back(Parameter.Type);
@@ -226,11 +251,10 @@ std::optional<FormattedCall> formattedCall(const BinaryImage &Img,
          Stack ? static_cast<uint32_t>(Location.EntryStackOffset) : 0u});
     Vectors += Vector;
   }
-  // The caller counts the vector arguments in AL; a format that disagrees
-  // with it is not the one the call passes.
-  // Kernel log calls have no FP arguments; AL is not an SSE count
-  // under the kernel's general-registers-only calling convention.
-  if (KernelLog ? Vectors != 0 : VectorCount && *VectorCount != Vectors)
+  // AL counts vector arguments on System V only. Kernel logging and
+  // the Win64 subset above both use integer carriers exclusively.
+  if ((KernelLog || Win64) ? Vectors != 0
+                           : VectorCount && *VectorCount != Vectors)
     return std::nullopt;
   return Result;
 }
@@ -296,6 +320,8 @@ bool familySurvivesCalls(const BinaryImage &Img, unsigned Family) {
 std::optional<std::set<uint64_t>>
 translatedMessages(const BinaryImage &Img, va_t Target,
                    const FamilyConstants &Constants) {
+  if (isWin64(Img))
+    return std::nullopt;
   const std::string Name = importCalleeName(Img, Target);
   const uint8_t Messages =
       Name.empty() ? 0
@@ -338,7 +364,9 @@ FamilyConstants scanBlock(const BinaryImage &Img, va_t Caller,
                           const LowBlock &Block, FamilyConstants Constants,
                           PrintfCallVisitor OnCall = nullptr) {
   const std::optional<unsigned> VectorCountFamily =
-      Img.Arch == Arch::X64 ? gprFamilyOf(Img.Arch, x86reg::RAX) : std::nullopt;
+      Img.Arch == Arch::X64 && !isWin64(Img)
+          ? gprFamilyOf(Img.Arch, x86reg::RAX)
+          : std::nullopt;
   // The constant each temporary holds here, and the count AL holds.
   std::map<uint64_t, uint64_t> Temporaries;
   std::optional<uint8_t> VectorCount;
@@ -576,7 +604,153 @@ std::optional<SharedFormattedCall> shareFormattedCall(
   return Shared;
 }
 
+// The format word can also supply one or more unnamed operands. Reuse one
+// SSA value per pair of verified conversion roles, specific to this call.
+void selectLogOperands(const X86LinuxPatchSites::Logger &Log,
+                       const MedOp &Choice, llvm::ArrayRef<TypeRef> Left,
+                       llvm::ArrayRef<TypeRef> Right, MedOp &Call,
+                       MedCallInfo *CI, int &Next, size_t I,
+                       std::vector<std::pair<size_t, MedOp>> &Before) {
+  const unsigned Format = 1 + Log.formatIndex();
+  const MedVar Word = Call.Inputs[Format];
+  // Keep the original SSA test. Re-evaluating its machine operation
+  // at the call would repeat an earlier load or other side effect.
+  using Role = ConstantAddressProvenance;
+  std::map<std::pair<Role, Role>, MedVar> Selected;
+  const auto Select = [&](Role Yes, Role No) {
+    auto [At, Added] = Selected.try_emplace({Yes, No});
+    if (!Added)
+      return At->second;
+    MedOp Copy;
+    Copy.Opcode = NdOp::SELECT;
+    Copy.Addr = Choice.Addr;
+    Copy.OriginSeq = Choice.OriginSeq;
+    Copy.Output.Id = Next++;
+    Copy.Output.TheArch = Word.TheArch;
+    Copy.Output.Size = Word.Size;
+    Copy.addInput(Choice.Inputs[0]);
+    Copy.addInput(MedVar::makeConst(Choice.Inputs[1].ConstVal, Word.Size, Yes));
+    Copy.addInput(MedVar::makeConst(Choice.Inputs[2].ConstVal, Word.Size, No));
+    At->second = Copy.Output;
+    Before.emplace_back(I, std::move(Copy));
+    return At->second;
+  };
+  const auto Set = [&](unsigned Index, Role Yes, Role No) {
+    Call.Inputs[Index] = Select(Yes, No);
+    if (CI)
+      CI->Args[Index - 1] = Call.Inputs[Index];
+  };
+  Set(Format, Role::DataAddress, Role::DataAddress);
+  // A clear bit in the joined pointer mask alone is inconclusive:
+  // one conversion can be a pointer and the other an integer.
+  const auto Conversion = [](const TypeRef &Type) {
+    if (Type && Type->Kind == NdTypeKind::Int)
+      return Role::Scalar;
+    if (Type && Type->Kind == NdTypeKind::Ptr)
+      return Role::DataAddress;
+    return Role::Unknown;
+  };
+  for (size_t K = 0; K < Left.size(); ++K) {
+    const unsigned Index = 1 + Log.FixedCount + K;
+    const auto &Tail = Call.Inputs[Index];
+    if (Tail != Word || Tail.Size != Word.Size)
+      continue;
+    const auto Yes = Conversion(Left[K]), No = Conversion(Right[K]);
+    if (Yes != Role::Unknown && No != Role::Unknown)
+      Set(Index, Yes, No);
+  }
+}
+
 } // namespace
+
+void projectSelectedLogFormats(const BinaryImage &Image, MedFunc &F) {
+  if (F.SkippedSSA || !F.CompleteLiftCoverage || Image.IsRelocatable ||
+      Image.functionHasBytePatch(F.Entry))
+    return;
+  std::optional<int> Next;
+  std::map<std::pair<int, int>, MedCallInfo *> Calls;
+  for (auto &Block : F.Blocks) {
+    MedValueMap<const MedOp *> Choices;
+    std::vector<std::pair<size_t, MedOp>> Before;
+    for (size_t I = 0; I < Block.Ops.size(); ++I) {
+      auto &Call = Block.Ops[I];
+      if (Call.Dead)
+        continue;
+      if (Call.Opcode == NdOp::SELECT && Call.NumInputs == 3 &&
+          Call.Inputs.size() >= Call.NumInputs &&
+          Call.Output.Size == Image.getPointerSize() &&
+          Call.Inputs[1].isConst() && Call.Inputs[2].isConst()) {
+        Choices.try_emplace(medValueKey(Call.Output), &Call);
+        continue;
+      }
+      if (Choices.empty() || Call.Opcode != NdOp::CALL ||
+          !Call.ExactArguments || !Call.NumInputs ||
+          Call.NumInputs > 1 + limits::kMaxBoundSourceCallArgs ||
+          Call.NumInputs > Call.Inputs.size() || !Call.Inputs[0].isConst() ||
+          Call.SourceCallHint || Call.IntegerCallSignature ||
+          Call.ScalarCallSignature)
+        continue;
+      const auto *Log = x86LinuxLogger(&Image, Call.Inputs[0].ConstVal);
+      if (!Log || !Log->FixedCount || Log->FixedCount >= Call.NumInputs ||
+          !(Call.ExactPointerInputs & (uint64_t{1} << Log->formatIndex())))
+        continue;
+      const unsigned Format = 1 + Log->formatIndex();
+      const MedVar Word = Call.Inputs[Format];
+      if (Word.isConst() || Word.Size != Image.getPointerSize())
+        continue;
+      const auto *Choice = Choices.lookup(medValueKey(Word));
+      if (!Choice || Word != Choice->Output)
+        continue;
+      const auto Types =
+          [&](const MedVar &V) -> std::optional<std::vector<TypeRef>> {
+        if (V.Size != Word.Size || V.AddressOwnerVA != InvalidVA ||
+            V.Provenance != ConstantAddressProvenance::Unknown)
+          return std::nullopt;
+        auto Units = constantFormat(Image, V.ConstVal, true);
+        if (!Units)
+          return std::nullopt;
+        return linuxFormatArgumentTypes(*Units, Word.Size, Log->Scan);
+      };
+      const auto Left = Types(Choice->Inputs[1]),
+                 Right = Types(Choice->Inputs[2]);
+      if (!Left || !Right || Left->size() != Right->size() ||
+          Left->size() + Log->FixedCount + 1 != Call.NumInputs)
+        continue;
+      if (!Next) {
+        Next = med_calling_conv_detail::nextValueId(F);
+        for (auto &CI : F.CallInfos)
+          Calls.emplace(std::make_pair(CI.BlockId, CI.OpIdx), &CI);
+      }
+      auto It = Calls.find({Block.Id, I});
+      auto *CI = It == Calls.end() ? nullptr : It->second;
+      if (CI &&
+          !std::equal(CI->Args.begin(), CI->Args.end(), Call.Inputs.begin() + 1,
+                      Call.Inputs.begin() + Call.NumInputs,
+                      [](const MedVar &A, const MedVar &B) {
+                        return A == B && A.Size == B.Size;
+                      }))
+        continue;
+      selectLogOperands(*Log, *Choice, *Left, *Right, Call, CI, *Next, I,
+                        Before);
+    }
+    if (Before.empty())
+      continue;
+    // Move the block once and retain the index of every later call.
+    std::vector<MedOp> Ops;
+    Ops.reserve(Block.Ops.size() + Before.size());
+    auto At = Before.begin();
+    for (size_t I = 0; I < Block.Ops.size(); ++I) {
+      while (At != Before.end() && At->first == I) {
+        Ops.push_back(std::move(At->second));
+        ++At;
+      }
+      if (auto It = Calls.find({Block.Id, I}); It != Calls.end())
+        It->second->OpIdx = Ops.size();
+      Ops.push_back(std::move(Block.Ops[I]));
+    }
+    Block.Ops = std::move(Ops);
+  }
+}
 
 void collectFormattedCalls(const BinaryImage &Img, const LowFunc &F,
                            std::map<va_t, FormattedCall> &Calls,

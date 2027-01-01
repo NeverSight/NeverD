@@ -405,10 +405,9 @@ conditionalScalarEntryCandidates(const LowFunc &Function,
                 : std::nullopt;
 }
 
-std::optional<LowScalarOperandValues>
-finiteScalarOperandValues(CallRegisterBodyView Function,
-                          const LowScalarOperandQueries &Queries,
-                          size_t &Remaining) {
+std::optional<LowScalarOperandValues> finiteScalarOperandValues(
+    CallRegisterBodyView Function, const LowScalarOperandQueries &Queries,
+    size_t &Remaining, const LowScalarCallEffects *Calls) {
   if (!Function.Complete || Function.UnsafeIndirectBranches ||
       Function.HasIndependentRoots)
     return {};
@@ -416,8 +415,8 @@ finiteScalarOperandValues(CallRegisterBodyView Function,
   for (size_t B = 0; B != Function.Blocks.size(); ++B)
     Roots[B] = B == 0 || Function.Blocks[B].Preds.empty() ||
                !Function.Blocks[B].ExceptionalPreds.empty();
-  auto Values =
-      finiteOperandValues(Function.Blocks, Roots, Queries, &Remaining);
+  auto Values = finiteOperandValues(Function.Blocks, Roots, Queries, &Remaining,
+                                    {}, false, Calls);
   return Values ? std::optional(std::move(Values->Operands)) : std::nullopt;
 }
 

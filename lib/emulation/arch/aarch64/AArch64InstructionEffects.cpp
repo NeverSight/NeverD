@@ -20,7 +20,8 @@ static_assert((aarch64::SCTLR & aarch64::PAuthEnableMask) == 0,
               "checked PAuth hints require authentication disabled");
 static_assert((aarch64::TCR & 0x3f) == 16 &&
                   ((aarch64::TCR >> 16) & 0x3f) == 16 &&
-                  aarch64::UserMax == 0x0000ffffffffffffULL,
+                  aarch64::UserMax == 0x0000ffffffffffffULL &&
+                  aarch64::KernelMin == 0xffff000000000000ULL,
               "checked XPACLRI requires 48-bit translation ranges");
 bool disabledPAuthHint(uint32_t Word) {
   switch (Word) {
@@ -106,6 +107,75 @@ structureMemoryEffects(uint32_t Word, const AArch64MachineState &State,
   return llvm::Error::success();
 }
 } // namespace
+std::optional<uint64_t>
+decodeAArch64ZeroByAddress(const cs_insn &I, const AArch64MachineState &State) {
+  if (State.UserMode || I.id != AARCH64_INS_SYS ||
+      I.size != aarch64::InstructionBytes)
+    return std::nullopt;
+  const uint32_t Word = llvm::support::endian::read32le(I.bytes);
+  if (!encoding::isZeroByAddress(Word))
+    return std::nullopt;
+  const unsigned Rt = Word & encoding::RegisterMask;
+  return Rt == aarch64::GPRCount ? 0 : State.Registers[Rt];
+}
+
+bool executeAArch64LocalRegister(const cs_insn &I, AArch64MachineState &State,
+                                 std::optional<uint64_t> EL0StackPointer,
+                                 uint64_t &DAIF) {
+  using namespace encoding;
+  if (I.size != aarch64::InstructionBytes)
+    return false;
+  const uint32_t Word = llvm::support::endian::read32le(I.bytes);
+  const unsigned Rt = Word & RegisterMask;
+  if (I.id == AARCH64_INS_MRS && isReadZeroID(Word)) {
+    static_assert((aarch64::SCTLR & (1ull << 14)) == 0,
+                  "EL0 DZE must stay clear");
+    if (Rt != aarch64::GPRCount)
+      State.Registers[Rt] = aarch64::ZeroBlockSizeField |
+                            (State.UserMode ? aarch64::ZeroBlockProhibited : 0);
+    return true;
+  }
+  if (State.UserMode)
+    return false;
+  if (I.id == AARCH64_INS_MRS) {
+    if (isReadEL1ThreadPointer(Word)) {
+      if (Rt != aarch64::GPRCount)
+        State.Registers[Rt] = State.reg(AArch64Register::TPIDR_EL1);
+      return true;
+    }
+    if (isReadDAIF(Word)) {
+      if (Rt != aarch64::GPRCount)
+        State.Registers[Rt] = DAIF;
+      return true;
+    }
+    if (!EL0StackPointer || !isReadEL0StackPointer(Word))
+      return false;
+    if (Rt != aarch64::GPRCount)
+      State.Registers[Rt] = *EL0StackPointer;
+    return true;
+  }
+  if (I.id != AARCH64_INS_MSR)
+    return false;
+  if (isWriteEL1ThreadPointer(Word)) {
+    State.reg(AArch64Register::TPIDR_EL1) =
+        Rt == aarch64::GPRCount ? 0 : State.Registers[Rt];
+    return true;
+  }
+  // DAIF occupies PSTATE[9:6]. For MSR (register), Rt == 31 means XZR.
+  const uint64_t Bits =
+      (Word >> DAIFImmediateToPStateShift) & aarch64::PStateDAIF;
+  if (isDAIFSet(Word))
+    DAIF |= Bits;
+  else if (isDAIFClr(Word))
+    DAIF &= ~Bits;
+  else if (isWriteDAIF(Word))
+    DAIF =
+        Rt == aarch64::GPRCount ? 0 : State.Registers[Rt] & aarch64::PStateDAIF;
+  else
+    return false;
+  return true;
+}
+
 llvm::Error getAArch64InstructionEffects(
     const cs_insn &I, const AArch64MachineState &State,
     llvm::SmallVectorImpl<AArch64MemoryAccess> &Accesses) {
@@ -120,11 +190,14 @@ llvm::Error getAArch64InstructionEffects(
   if (disabledPAuthHint(Word))
     return llvm::Error::success();
   // XPACLRI (HINT #7) strips PAC bits even with authentication disabled.
-  // Low 48-bit addresses are fixed points in this translation regime, so
-  // PAuth stripping and a baseline transport's legacy HINT agree. Execute
-  // the original word; signed/tagged pointers require a separate contract.
+  // Low 48-bit addresses and aligned EL1 return PCs with all 16 upper
+  // bits set already have the extension implied by bit 55. Execute the
+  // original word only on these fixed points. No signed or tagged input.
   if (Word == 0xd50320ff) {
-    if (State.reg(AArch64Register::X30) > aarch64::UserMax)
+    const auto LR = State.reg(AArch64Register::X30);
+    const bool KernelPC = !State.UserMode && LR >= aarch64::KernelMin &&
+                          LR % aarch64::InstructionBytes == 0;
+    if (LR > aarch64::UserMax && !KernelPC)
       return llvm::make_error<UnsupportedExecutionError>();
     return llvm::Error::success();
   }
@@ -139,6 +212,7 @@ llvm::Error getAArch64InstructionEffects(
     StructureMemory,
     System,
     CacheMaintenance,
+    Prefetch,
     Barrier,
     Floating,
     Vector,
@@ -154,6 +228,9 @@ llvm::Error getAArch64InstructionEffects(
   default:
     return llvm::make_error<UnsupportedExecutionError>();
   }
+  // CNT also names optional integer and scalable-vector instructions.
+  if (I.id == AARCH64_INS_CNT && !isCountVectorBits(Word))
+    return llvm::make_error<UnsupportedExecutionError>();
   if (Kind == System &&
       !((I.id == AARCH64_INS_MRS && isReadThreadPointer(Word)) ||
         (I.id == AARCH64_INS_MRS && isReadCacheType(Word)) ||
@@ -165,6 +242,16 @@ llvm::Error getAArch64InstructionEffects(
           isWriteFPStatus(Word)))))
     return llvm::make_error<UnsupportedExecutionError>();
   const auto Source = Word & RegisterMask;
+  if (Kind == Prefetch) {
+    // The low field is prfop, not Rt. Admit only unsigned-offset PLD,
+    // PLI and PST to L1-L3, with either KEEP or STRM. Execute the original
+    // hint on the transport. It has no architectural guest data transfer.
+    if (!isPrefetchUnsignedOffset(Word) ||
+        (Source & PrefetchTypeMask) == PrefetchTypeMask ||
+        (Source & PrefetchLevelMask) == PrefetchLevelMask)
+      return llvm::make_error<UnsupportedExecutionError>();
+    return llvm::Error::success();
+  }
   if (Kind == CacheMaintenance) {
     if (!isCleanDataToUnification(Word) &&
         !isInvalidateInstructionToUnification(Word))
@@ -177,10 +264,12 @@ llvm::Error getAArch64InstructionEffects(
     return llvm::Error::success();
   }
   if (Kind == Barrier) {
-    // Named baseline DSB domains/access types only. The remaining options
-    // include optional speculation barriers and are not baseline DSB forms.
-    if ((I.id == AARCH64_INS_DSB && isDataSynchronization(Word) &&
-         ((Word >> BarrierOptionShift) & BarrierAccessMask)) ||
+    // Only the twelve named DMB and DSB options. Both instructions go
+    // through the transport's ordinary step with the original domain.
+    const bool Data =
+        (I.id == AARCH64_INS_DSB && isDataSynchronization(Word)) ||
+        (I.id == AARCH64_INS_DMB && isDataMemoryBarrier(Word));
+    if ((Data && ((Word >> BarrierOptionShift) & BarrierAccessMask)) ||
         (I.id == AARCH64_INS_ISB && isInstructionSynchronization(Word)))
       return llvm::Error::success();
     return llvm::make_error<UnsupportedExecutionError>();

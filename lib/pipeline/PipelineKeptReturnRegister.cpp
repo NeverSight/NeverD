@@ -9,6 +9,7 @@
 
 #include "PipelineReturnModelingDetail.h"
 
+#include "neverd/debug/DebugContext.h"
 #include "neverd/ir/CallRegisterContract.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
@@ -17,17 +18,23 @@
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/FunctionNames.h"
+#include "neverd/loader/LinkerThunk.h"
+#include "neverd/loader/SymbolDecoration.h"
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <map>
 #include <optional>
+#include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -273,7 +280,136 @@ private:
   std::vector<BlockState> State;
   size_t Visits = 0;
 };
+
+/// What a call gave the caller, and the call's place.
+struct CallResult {
+  size_t Block, Index;
+  MedVar Given;
+};
+
+/// Read the value \p Kept names for each result it holds.
+void readKeptValues(MedFunc &MF, const MedValueMap<MedVar> &Kept) {
+  // The value before one such call may be what an earlier one gave.
+  const auto Resolved = [&](MedVar Value) {
+    for (size_t Step = 0; Step <= Kept.size(); ++Step) {
+      const auto Next = Kept.find(medValueKey(Value));
+      if (Next == Kept.end())
+        break;
+      Value = Next->second;
+    }
+    return Value;
+  };
+  const auto Rewrite = [&](MedVar &Use) {
+    if (Use.isConst() || !Kept.count(medValueKey(Use)))
+      return;
+    MedVar Value = Resolved(Use);
+    // A read of a view keeps its width, which part of an address is none.
+    if (Use.Size && Use.Size < Value.Size) {
+      if (Value.isConst())
+        Value = MedVar::makeConst(
+            Value.ConstVal & llvm::maskTrailingOnes<uint64_t>(8 * Use.Size),
+            Use.Size);
+      Value.Size = Use.Size;
+    }
+    Use = Value;
+  };
+  for (MedBlock &Block : MF.Blocks) {
+    for (PhiNode &Phi : Block.Phis)
+      for (auto &Arm : Phi.Args)
+        Rewrite(Arm.second);
+    for (MedOp &Op : Block.Ops)
+      for (uint8_t I = 0; I < Op.NumInputs; ++I)
+        Rewrite(Op.Inputs[I]);
+  }
+  for (MedCallInfo &Call : MF.CallInfos)
+    for (MedVar &Argument : Call.Args)
+      Rewrite(Argument);
+}
 } // namespace
+
+void readReturnedArguments(const BinaryImage &Img, PipelineResult &Result,
+                           const std::map<va_t, std::string> &Names,
+                           const std::map<va_t, std::string> *ImageNames,
+                           const DebugContext *Dbg) {
+  if (!Img.isCOFF())
+    return;
+  const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
+  // The calls whose whole result register has a name.
+  struct Site {
+    MedFunc *Func;
+    CallResult Call;
+    const MedCallInfo *Info;
+    /// The function the call reaches, past a thunk that only jumps on.
+    va_t Callee;
+  };
+  std::vector<Site> Sites;
+  std::set<va_t> Callees;
+  for (MedFunc &MF : Result.MedFuncs) {
+    llvm::DenseMap<int, size_t> Blocks;
+    for (size_t B = 0; B < MF.Blocks.size(); ++B)
+      Blocks.try_emplace(MF.Blocks[B].Id, B);
+    for (const MedCallInfo &Info : MF.CallInfos) {
+      const auto Block = Blocks.find(Info.BlockId);
+      if (Info.IsIndirect || Info.Args.empty() || Block == Blocks.end() ||
+          Info.OpIdx < 0 ||
+          static_cast<size_t>(Info.OpIdx) >=
+              MF.Blocks[Block->second].Ops.size())
+        continue;
+      const MedVar &Given = MF.Blocks[Block->second].Ops[Info.OpIdx].Output;
+      if (Given.Kind != MedVar::Reg || Given.RegOff != TRI.IntReturnReg ||
+          Given.Size != TRI.FullRegWidth)
+        continue;
+      // 32-bit x86 passes the object in ECX, before the arguments its caller
+      // pushes: the first argument only where a register one was found.
+      if (Img.Arch == Arch::X86 && (Info.IntegerRegisterArgCount <= 0 ||
+                                    Info.ArgumentsInCalleeRegisterOrder))
+        continue;
+      const va_t Callee = forwardedEntry(Img, Info.TargetAddr);
+      Sites.push_back({&MF,
+                       {Block->second, static_cast<size_t>(Info.OpIdx), Given},
+                       &Info,
+                       Callee});
+      Callees.insert(Callee);
+    }
+  }
+  if (Sites.empty())
+    return;
+  std::map<va_t, std::string> Scanned;
+  if (!ImageNames)
+    ImageNames = &(Scanned = functionNamesAt(Img, Callees));
+  std::map<va_t, unsigned> Returned;
+  for (const va_t Callee : Callees) {
+    if (llvm::any_of(llvm::ArrayRef<const std::map<va_t, std::string> *>(
+                         {&Names, ImageNames}),
+                     [&](const std::map<va_t, std::string> *Known) {
+                       const auto Name = Known->find(Callee);
+                       return Name != Known->end() &&
+                              isMsvcConstructorName(Name->second);
+                     }))
+      Returned.try_emplace(Callee, 0);
+    else if (Dbg)
+      if (const auto Stated = Dbg->resolveCallSignature(Callee);
+          Stated && Stated->ReturnedParameter)
+        Returned.try_emplace(Callee, *Stated->ReturnedParameter);
+  }
+  for (size_t First = 0, End; First < Sites.size(); First = End) {
+    MedValueMap<MedVar> Kept;
+    for (End = First;
+         End < Sites.size() && Sites[End].Func == Sites[First].Func; ++End) {
+      const Site &S = Sites[End];
+      const auto Position = Returned.find(S.Callee);
+      if (Position == Returned.end() || Position->second >= S.Info->Args.size())
+        continue;
+      const MedVar &Argument = S.Info->Args[Position->second];
+      if (Argument.Kind == MedVar::Unspecified ||
+          Argument.Size != S.Call.Given.Size)
+        continue;
+      Kept.try_emplace(medValueKey(S.Call.Given), Argument);
+    }
+    if (!Kept.empty())
+      readKeptValues(*Sites[First].Func, Kept);
+  }
+}
 
 void keepCallersValueInReturnRegister(const BinaryImage &Img,
                                       PipelineResult &Result) {
@@ -295,11 +431,7 @@ void keepCallersValueInReturnRegister(const BinaryImage &Img,
       return;
   }
   for (MedFunc &MF : Result.MedFuncs) {
-    struct Site {
-      size_t Block, Index;
-      MedVar Given;
-    };
-    std::vector<Site> Sites;
+    std::vector<CallResult> Sites;
     ValueOfRegister Values(MF, TRI, PreservingLeaves);
     for (size_t B = 0; B < MF.Blocks.size(); ++B)
       for (size_t I = 0; I < MF.Blocks[B].Ops.size(); ++I) {
@@ -321,41 +453,16 @@ void keepCallersValueInReturnRegister(const BinaryImage &Img,
       continue;
     // What each such call gave is the value the register held before it.
     MedValueMap<MedVar> Kept;
-    for (const Site &S : Sites) {
+    for (const CallResult &S : Sites) {
       Values.track(S.Given.RegOff);
       if (const std::optional<MedVar> Before = Values.before(S.Block, S.Index))
         Kept.try_emplace(medValueKey(S.Given), *Before);
     }
     if (Kept.empty())
       continue;
-    // The value before one such call may be what an earlier one gave.
-    const auto Resolved = [&](MedVar Value) {
-      for (size_t Step = 0; Step <= Kept.size(); ++Step) {
-        const auto Next = Kept.find(medValueKey(Value));
-        if (Next == Kept.end())
-          break;
-        Value = Next->second;
-      }
-      return Value;
-    };
-    const auto Rewrite = [&](MedVar &Use) {
-      if (Use.isConst() || !Kept.count(medValueKey(Use)))
-        return;
-      MedVar Value = Resolved(Use);
-      // A read of a view keeps its width.
-      if (Use.Size && Use.Size < Value.Size)
-        Value.Size = Use.Size;
-      Use = Value;
-    };
-    for (MedBlock &Block : MF.Blocks) {
-      for (PhiNode &Phi : Block.Phis)
-        for (auto &Arm : Phi.Args)
-          Rewrite(Arm.second);
-      for (MedOp &Op : Block.Ops)
-        for (uint8_t I = 0; I < Op.NumInputs; ++I)
-          Rewrite(Op.Inputs[I]);
-    }
-    for (const Site &S : Sites) {
+    readKeptValues(MF, Kept);
+    // The callee gives no result.
+    for (const CallResult &S : Sites) {
       if (!Kept.count(medValueKey(S.Given)))
         continue;
       MedOp &Call = MF.Blocks[S.Block].Ops[S.Index];

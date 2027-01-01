@@ -9,9 +9,16 @@
 
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/Limits.h"
+#include "neverd/loader/LinuxBoot.h"
+#include "neverd/loader/LinuxKernelBuild.h"
+#include "neverd/loader/LinuxKernelExports.h"
+#include "neverd/loader/LinuxModuleImports.h"
 #include "neverd/support/BinaryEncoding.h"
 
+#include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/BinaryFormat/ELF.h"
 
 namespace neverd {
 
@@ -70,6 +77,64 @@ linuxKernelTypeBytes(const BinaryImage &Image) {
     Result = {Data, size_t(S.Size)};
   }
   return Result;
+}
+
+llvm::Expected<llvm::ArrayRef<uint8_t>>
+linuxModuleTypeBytes(const BinaryImage &Module) {
+  llvm::ArrayRef<uint8_t> Data;
+  for (const auto &S : Module.Sections) {
+    if (S.Name == ".BTF.base")
+      return llvm::createStringError(
+          "distilled .BTF.base requires type relocation");
+    if (S.Name != ".BTF")
+      continue;
+    // A module's BTF may be non-allocated. A section-relative file span
+    // identifies it even when several ET_REL sections have address zero.
+    if (!Data.empty() || !S.Size || S.Type != llvm::ELF::SHT_PROGBITS ||
+        S.isExecutable() || S.Size != S.FileSz ||
+        !rangeInBounds(S.FileOff, S.FileSz, Module.Raw.size()))
+      return llvm::createStringError(
+          "ambiguous or invalid module .BTF section");
+    Data = llvm::ArrayRef<uint8_t>(Module.Raw).slice(S.FileOff, S.Size);
+  }
+  return Data;
+}
+
+llvm::Expected<llvm::ArrayRef<uint8_t>>
+linuxModuleTypeBytes(const BinaryImage &Module, const BinaryImage &Kernel) {
+  auto Info = linuxModuleInfo(Module);
+  if (!Info)
+    return llvm::createStringError("split BTF requires a Linux module");
+  if (!isLinuxKernelTypeImage(Kernel) || Module.Arch != Kernel.Arch)
+    return llvm::createStringError(
+        "expected a matching base kernel architecture");
+  auto Data = linuxModuleTypeBytes(Module);
+  if (!Data)
+    return Data.takeError();
+  if (Data->empty())
+    return llvm::createStringError("module has no split .BTF section");
+  auto Build = readLinuxKernelBuild(Kernel);
+  if (!Build || Info->VersionMagic.split(' ').first != Build->Release)
+    return llvm::createStringError(
+        "cannot match module vermagic to the base kernel release");
+  auto Versions =
+      linuxModuleVersions(Module, limits::loader::kMaxLinuxModuleInfoRecords);
+  if (!Versions)
+    return Versions.takeError();
+  if (!Versions->empty()) {
+    llvm::StringMap<uint32_t> Required;
+    for (auto [Name, Value] : *Versions)
+      Required.try_emplace(Name, Value);
+    for (const auto &Export : linuxKernelExports(Kernel)) {
+      auto Match = Required.find(Export.Name);
+      if (Export.Version && Match != Required.end() &&
+          *Export.Version != Match->second)
+        return llvm::createStringError(
+            "base kernel export version mismatch for %s",
+            Export.Name.str().c_str());
+    }
+  }
+  return Data;
 }
 
 } // namespace neverd

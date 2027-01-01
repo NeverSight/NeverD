@@ -211,6 +211,38 @@ TEST(ELFWithoutSections, LoadsTheTablesItsRuntimeReads) {
     if (llvm::StringRef(Name) == "test_pic_library_i386.so")
       EXPECT_FALSE(FullFrames.empty());
     expectSameBytes(Full, Stripped, Edited);
+
+    // An unreadable directory must reach the very same program-header
+    // readers. Use an in-memory view, not a rewritten file on disk.
+    std::string Damaged = *Bytes;
+    auto BreakDirectory = [&](auto H) {
+      std::memcpy(&H, Damaged.data(), sizeof(H));
+      H.e_shoff = Damaged.size();
+      H.e_shnum = 1;
+      std::memcpy(Damaged.data(), &H, sizeof(H));
+    };
+    if (Damaged[llvm::ELF::EI_CLASS] == llvm::ELF::ELFCLASS64)
+      BreakDirectory(llvm::ELF::Elf64_Ehdr{});
+    else
+      BreakDirectory(llvm::ELF::Elf32_Ehdr{});
+    auto Recovered = loadBinaryBuffer(llvm::MemoryBufferRef(Damaged, Name));
+    ASSERT_TRUE(bool(Recovered)) << llvm::toString(Recovered.takeError());
+    ASSERT_EQ(Recovered->LoadDiagnostics.size(), 1u);
+    EXPECT_EQ(Recovered->LoadDiagnostics.front().Code,
+              "elf.section_table_invalid");
+    EXPECT_TRUE(Recovered->Sections.empty());
+    EXPECT_EQ(imports(*Recovered), imports(Stripped));
+    EXPECT_EQ(exports(*Recovered), StrippedExports);
+    EXPECT_EQ(Recovered->DynInfo.NeededLibs, Stripped.DynInfo.NeededLibs);
+    EXPECT_EQ(Recovered->DynInfo.PltGotAddr, Stripped.DynInfo.PltGotAddr);
+    EXPECT_EQ(Recovered->Relocations.size(), Stripped.Relocations.size());
+    std::vector<std::pair<va_t, va_t>> RecoveredFrames;
+    for (const auto &Function : Recovered->ExceptionMetadata.Functions)
+      RecoveredFrames.push_back(
+          {Function.CodeRange.Begin, Function.CodeRange.End});
+    EXPECT_EQ(RecoveredFrames, StrippedFrames);
+    expectSameBytes(Stripped, *Recovered, Edited);
+
     // A segment maps the ELF header, but no object data is there: a small
     // constant is no pointer to it.
     for (const Segment &Seg : Stripped.Segments)

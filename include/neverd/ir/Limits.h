@@ -104,6 +104,23 @@ inline constexpr int64_t kMaxIncomingStackOffset = 0x400;
 /// value with more is placed by its size alone or not at all.
 inline constexpr unsigned kSourceParameterPlacementMaxScalarLeaves = 64;
 
+// lib/ir/SourceRegions.cpp
+/// Count edge-split PHI blocks as well as actual decisions. A large series
+/// of retries can occupy twice as many blocks before jump threading.
+/// Bound contraction work separately; incomplete plans keep the original CFG.
+inline constexpr size_t kSourceRegionBlocks = 2048;
+inline constexpr size_t kSourceRegionWork = 1 << 17;
+/// Prefer one scope with early exits to a deeply indented guard ladder.
+/// Decline a plan still too deep to display or visit as a statement tree.
+inline constexpr unsigned kSourceRegionGuardDepth = 4;
+inline constexpr unsigned kSourceRegionNesting = 24;
+/// Separate a large nested choice only when enough work would otherwise
+/// stay deeply indented to justify remembering another decision. A switch
+/// case loses proximity to its label, so require a larger saving there.
+inline constexpr unsigned kSourceRegionSectionDepth = 5;
+inline constexpr unsigned kSourceRegionSectionSize = 12;
+inline constexpr unsigned kSourceRegionCaseSize = 32;
+
 // lib/ir/SourceStackFrame.cpp
 inline constexpr int64_t kSourceStackFrameMaxFrame = 1 << 20;
 
@@ -118,6 +135,15 @@ inline constexpr size_t kSourceEntrySpillWork = 262144;
 // undefined scratch store before anything reads it
 // (markUndefinedScratchStores).
 inline constexpr size_t kUndefinedScratchEscapeWork = 262144;
+// The uses and operations the regions of one function's frame are found from
+// (settleFrameRegions).
+inline constexpr size_t kFrameRegionWork = 262144;
+// How often a function's branches are looked at anew for whether they decide
+// anything (LiveValues). What needs more rounds counts as deciding nothing.
+inline constexpr size_t kMaxLiveValueRounds = 256;
+// The places one value made of a chosen frame address is followed to
+// (FrameAddressWalk).
+inline constexpr size_t kMaxFrameAddressPlaces = 8;
 // Bounded scalar/CPUID leaf summaries and total source expansion per function.
 inline constexpr size_t kSourceRegisterLeafOps = 256;
 inline constexpr size_t kSourceRegisterCallOps = 4096;
@@ -261,6 +287,10 @@ inline constexpr unsigned kHighCFSimplifyMaxRounds = 64;
 inline constexpr size_t kHighCFSimplifyMaxTreeVisits = 4096;
 inline constexpr unsigned kHighCFSimplifyMaxTreeDepth = 128;
 inline constexpr size_t kHighCFSimplifyMaxRegionStmts = 256;
+// Equal case bodies up to this many statements become one body. Every pair of
+// cases may be compared, so the bound keeps a large switch cheap; the values a
+// dispatch block sets for its successors stay well below it.
+inline constexpr size_t kHighCFSimplifyMaxSharedCaseStmts = 64;
 
 // lib/ir/high/structure/HighLoopRecovery.cpp
 inline constexpr size_t kHighLoopRecoveryBudget = 1000000;
@@ -275,10 +305,18 @@ inline constexpr size_t kX86RegistrationFilterRegistrationFilterValueBudget =
     256;
 
 // lib/ir/high/structure/SEHFilterValues.cpp
-/// The expression nodes folding one SEH filter's body into its `__except`
-/// expression may visit, x86 filter code and x64, ARM and AArch64 filter
-/// callbacks alike.  Exhaustion keeps the filter as it was.
+/// The expression nodes folding the body of one x64, ARM or AArch64 SEH filter
+/// callback into its `__except` expression may visit.  Exhaustion keeps the
+/// callback a function of its own.
 inline constexpr size_t kSEHFilterValueBudget = 256;
+
+// lib/ir/high/structure/X86/RegistrationFilterBody.cpp
+/// The same for an x86 filter, whose code is part of its function: it prints as
+/// that expression or not at all.
+inline constexpr size_t kX86SEHFilterValueBudget = 4096;
+/// How often the folding starts over with one more value of the filter's kept
+/// in a word of its own.
+inline constexpr unsigned kSEHFilterValueRounds = 64;
 
 // lib/ir/high/structure/SEHFinallyBodies.cpp
 /// Expression nodes visited while finding what of its frame a parent of SEH
@@ -409,8 +447,20 @@ inline constexpr unsigned kMedFlagsSelectedArmUseDepth = 8;
 inline constexpr size_t kMedFlagsSelectedArmWork = 262144;
 inline constexpr unsigned kMedFlagsSelectedArmRounds = 4;
 
+// lib/ir/med/flags/MedFlagConditions.cpp
+// How many copies and extensions a compared number is followed through, and
+// how deep a condition on flags may be nested.
+inline constexpr unsigned kMaxFlagValueSteps = 8;
+inline constexpr unsigned kMaxFlagConditionDepth = 8;
+
 // lib/ir/med/lower/LowToMedCallReturnStruct.cpp
 inline constexpr size_t kLowToMedCallReturnStructWindow = 4;
+
+// lib/ir/med/X86/X86ScalarSigns.cpp
+/// How far a mask's bytes and its address are followed, and how many values
+/// one operand's scalar, or one result's readers, are looked for in.
+inline constexpr unsigned kX86ScalarSignsDepthLimit = 32;
+inline constexpr size_t kX86ScalarSignsWork = 256;
 
 // lib/ir/med/pass/MedConstantPropagation.cpp
 inline constexpr size_t kMedConstantPropagationMaxDefinitions = 65536;
@@ -570,11 +620,6 @@ inline constexpr int kHighVariableEditsReadEscapeEscapeVisitsLimit = 100000;
 inline constexpr int kHighVariableEditsStatementUnknownUnknownVisitsLimit =
     100000;
 inline constexpr int kHighVariableEditsStatementUnknownDepthLimit = 200;
-
-// lib/ir/high/lower/CallArgCollection.cpp
-inline constexpr int
-    kCallArgCollectionMedToHighConverterCollectCallArgsInlineUniqueLoadVarsDepthLimit =
-        8;
 
 // lib/ir/high/lower/X86/CallArgCollectionWin64.cpp
 inline constexpr int
@@ -934,6 +979,11 @@ inline constexpr int kMedCallingConvFPDetectFPParamsConstantBitsDepthLimit = 16;
 inline constexpr int
     kMedCallingConvX86DetectCdeclStackParamsTraceOffDepthLimit = 4096;
 
+// lib/ir/med/abi/X86/StackArgumentReach.cpp
+/// Definitions followed from an address to the stack address it indexes: a
+/// base, a scaled index, a displacement and their width conversions.
+inline constexpr unsigned kStackArgumentIndexDepth = 16;
+
 // lib/ir/med/abi/MedVariadic.cpp
 inline constexpr int kMedVariadicEntrySpDeltaDepth0Default = 64;
 
@@ -986,6 +1036,9 @@ inline constexpr int kMedTypePassIsReturnRegRestoreDepthLimit = 8;
 inline constexpr int kMedTypePassIntRetEffWidthRecDepthLimit = 8;
 inline constexpr int kMedTypePassInferReturnTypeStepsLimit = 16;
 inline constexpr int kMedTypePassScalarLeftDepthLimit = 16;
+/// The bitwise operations and copies between a result and the scalars their
+/// masks select from.
+inline constexpr size_t kMedTypePassMaskedFloatOperands = 8;
 
 // include/neverd/ir/med/MedSwitchNorm.h
 inline constexpr int kMedSwitchNormPeelAffineSwitchVarHopLimit = 64;
@@ -996,9 +1049,6 @@ inline constexpr int kCallArgCollectionConsiderStorePeelLimit = 4;
 /// arguments.
 inline constexpr size_t kCallArgStoreScanBlocks = 64;
 inline constexpr int kCallArgCollectionExprFromWindowValuePeelLimit = 8;
-inline constexpr int kCallArgCollectionAttachProducingLoadPeelLimit = 8;
-inline constexpr int kCallArgCollectionAttachProducingLoadFromWindowsPeelLimit =
-    8;
 
 // lib/ir/high/lower/MedToHigh.cpp
 inline constexpr int kMedToHighMedToHighConverterReduceLateGotosRoundLimit = 8;
@@ -1070,6 +1120,7 @@ inline constexpr int kMedTypePassViewRootDLimit = 16;
 
 // lib/ir/high/pass/HighDCE.cpp
 inline constexpr int kMaxHighDCEReadDepth = 64;
+inline constexpr size_t kHighDCEStoreBackAddressVisits = 4096;
 
 // lib/ir/high/HighSourceFlow.cpp
 inline constexpr int kMaxSourceFlowIntegerViewDepth = 16;
@@ -1131,10 +1182,23 @@ inline constexpr int kMaxBorrowedOutputBytes = 256;
 // lib/ir/high/HighVariableEdits.cpp
 inline constexpr int kMaxVariableEditNesting = 200;
 
+// lib/ir/med/pass/MedDCE.cpp
+/// Blocks looked at for a write that replaces what a block left in a result
+/// register before a return hands it back.
+inline constexpr unsigned kMaxReturnedValueWalkBlocks = 64;
+
 // lib/ir/med/pass/MedDominatedSelects.cpp
 /// Ways foldUnobservedPhiArms walks on from one PHI arm before it takes what
 /// the arm brings as observed.
 inline constexpr unsigned kUnobservedArmWalkBlocks = 64;
+/// Selections on one predicate that a read, or an arm of another, passes.
+inline constexpr unsigned kMaxNestedSelections = 8;
+/// Operations of predicated instructions that foldDominatedSelects computes
+/// again in one block, for the reads below the branch that decides them.
+inline constexpr unsigned kMaxPredicatedComputations = 32;
+/// Values foldDominatedSelects follows back from one before it takes that for
+/// a value that may be unset.
+inline constexpr unsigned kMaxUnsetValueSteps = 64;
 
 // lib/ir/med/pass/MedConstantDivision.cpp
 /// Definitions followed back from one value to the dividend of a constant

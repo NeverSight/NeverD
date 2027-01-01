@@ -113,6 +113,133 @@ TEST_F(PythonPluginTest, ReportsTerminationTracebackThroughPublicCAPI) {
       << Error;
 }
 
+TEST_F(PythonPluginTest, ArchitectureQueriesUseOneInitializedProcessor) {
+  const unsigned char Input[] = {0x10, 0, 0x20, 42, 0xff};
+  const std::string Request = R"({"schemaVersion":1,"view":"report"})";
+  const auto Query = [&](const char *Name) {
+    return takeString(neverd_plugins_architecture_json_v1(
+        Session, Name, Input, sizeof(Input), Request.data(), Request.size()));
+  };
+  ASSERT_EQ(neverd_plugins_load_file(Session, NEVERD_PYTHON_ARCH_FIXTURE), 1)
+      << takeString(neverd_last_error(Session));
+  EXPECT_TRUE(Query(nullptr).empty());
+  EXPECT_NE(takeString(neverd_last_error(Session)).find("initialized"),
+            std::string::npos);
+  neverd_plugins_init(Session);
+  auto Report = Query(nullptr);
+  ASSERT_FALSE(Report.empty()) << takeString(neverd_last_error(Session));
+  EXPECT_NE(Report.find("\"architecture\":\"tiny8\""), std::string::npos)
+      << Report;
+  EXPECT_NE(Report.find("state->acc"), std::string::npos) << Report;
+  EXPECT_NE(Report.find("\"decoded_bytes\":5"), std::string::npos);
+  EXPECT_EQ(neverd_plugins_load_file(Session, NEVERD_PYTHON_BYTECODE_FIXTURE),
+            1);
+  neverd_plugins_init(Session);
+  EXPECT_TRUE(Query(nullptr).empty());
+  EXPECT_TRUE(Query("Unknown").empty());
+  EXPECT_EQ(Query("Tiny8"), Report);
+  EXPECT_NE(Query("External Bytecode Python").find("\"ok\": false"),
+            std::string::npos);
+  neverd_plugins_term(Session);
+  EXPECT_TRUE(Query("Tiny8").empty());
+}
+
+TEST_F(PythonPluginTest, ProcessorImageIsTransactionalAndSessionScoped) {
+  const unsigned char Bytes[] = {0x90, 0xc3, 0x10, 41, 0x20, 1, 0xff, 0xcc};
+  std::ofstream(TracePath, std::ios::binary)
+      .write(reinterpret_cast<const char *>(Bytes), sizeof(Bytes));
+  const auto Path = TracePath.string();
+  const char *Options =
+      R"({"loader":"plugin","plugin":"Tiny8","processor":"tiny8","offset":"0x2"})";
+  auto Load = [&](const char *Selection) {
+    EXPECT_EQ(neverd_session_set_load_options(Session, Selection), 0);
+    return neverd_session_load(Session, Path.c_str());
+  };
+  EXPECT_EQ(Load(Options), 0);
+  EXPECT_NE(takeString(neverd_last_error(Session)).find("plugin not found"),
+            std::string::npos);
+  EXPECT_EQ(
+      neverd_session_set_load_options(
+          Session,
+          R"({"loader":"plugin","plugin":"Tiny8","processor":"tiny8","path":"/ignored.py"})"),
+      -1);
+  ASSERT_EQ(neverd_plugins_load_file(Session, NEVERD_PYTHON_ARCH_FIXTURE), 1);
+  EXPECT_EQ(Load(Options), 0);
+  neverd_plugins_init(Session);
+  ASSERT_EQ(Load(Options), 1) << takeString(neverd_last_error(Session));
+  EXPECT_EQ(takeString(neverd_session_arch_name(Session)), "tiny8");
+  EXPECT_EQ(takeString(neverd_session_format_name(Session)), "Plugin");
+  EXPECT_EQ(neverd_func_count(Session), 1);
+  EXPECT_EQ(neverd_func_entry(Session, 0), 0u);
+  EXPECT_EQ(takeString(neverd_func_name(Session, 0)), "tiny_main");
+  EXPECT_EQ(neverd_session_file_size(Session), sizeof(Bytes));
+  EXPECT_NE(takeString(neverd_headers_json(Session)).find("\"arch\":\"tiny8\""),
+            std::string::npos);
+  const auto Listing = takeString(neverd_disasm_json(Session, 0, 3));
+  EXPECT_NE(Listing.find("\"bytes\":\"1029\""), std::string::npos) << Listing;
+  const auto Prefix = takeString(neverd_disasm_json(Session, 0, 4));
+  EXPECT_EQ(Prefix, Listing);
+  const auto Error = takeString(neverd_last_error(Session));
+  EXPECT_NE(Error.find("unknown opcode 0xcc"), std::string::npos) << Error;
+  EXPECT_EQ(Error.find("Traceback"), std::string::npos) << Error;
+  const auto Assembly = takeString(neverd_disasm_text(Session, "tiny_main", 0));
+  EXPECT_NE(Assembly.find("add acc, 1"), std::string::npos) << Assembly;
+  EXPECT_NE(Assembly.find("ret"), std::string::npos) << Assembly;
+  EXPECT_EQ(Assembly.find("0xcc"), std::string::npos) << Assembly;
+  const auto First =
+      takeString(neverd_function_disasm_json(Session, 0, 0, 1, 0));
+  EXPECT_NE(First.find("\"next_address\":\"0x2\""), std::string::npos) << First;
+  const auto IR = takeString(neverd_instruction_ir_json(Session, 0, 2));
+  EXPECT_NE(IR.find("INT_ADD"), std::string::npos) << IR;
+  const auto Low = takeString(neverd_ir_low(Session, 0));
+  EXPECT_NE(Low.find("INT_ADD"), std::string::npos) << Low;
+  EXPECT_TRUE(takeString(neverd_ir_med(Session, 0)).empty());
+  EXPECT_FALSE(takeString(neverd_last_error(Session)).empty());
+  EXPECT_NE(takeString(neverd_cfg_json(Session, 0)).find("add acc, 1"),
+            std::string::npos);
+  const auto Text = takeString(neverd_decompile(Session, 0));
+  EXPECT_NE(Text.find("state->acc"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("0x2A"), std::string::npos) << Text;
+  EXPECT_EQ(Load(R"({"loader":"plugin","plugin":"Tiny8","processor":"wrong"})"),
+            0);
+  EXPECT_EQ(takeString(neverd_decompile(Session, 0)), Text);
+  // No architecture, decoder, source or instruction cache leaks across a
+  // switch between a processor image and a native file in the same session.
+  ASSERT_EQ(
+      Load(
+          R"({"loader":"binary","processor":"x86_64","base":"0x1000","size":2})"),
+      1)
+      << takeString(neverd_last_error(Session));
+  EXPECT_EQ(takeString(neverd_session_arch_name(Session)), "x86_64");
+  EXPECT_NE(takeString(neverd_disasm_json(Session, 0x1000, 2)).find("nop"),
+            std::string::npos);
+  ASSERT_EQ(Load(Options), 1) << takeString(neverd_last_error(Session));
+  EXPECT_EQ(takeString(neverd_decompile(Session, 0)), Text);
+  neverd_plugins_term(Session);
+  EXPECT_TRUE(takeString(neverd_decompile(Session, 0)).empty());
+  EXPECT_FALSE(takeString(neverd_last_error(Session)).empty());
+}
+
+TEST_F(PythonPluginTest, ArchitectureQueryRejectsInvalidBuffersAndRequests) {
+  ASSERT_EQ(neverd_plugins_load_file(Session, NEVERD_PYTHON_ARCH_FIXTURE), 1);
+  neverd_plugins_init(Session);
+  const unsigned char Byte = 0xff;
+  const std::string Request = R"({"schemaVersion":1,"view":"list"}X)";
+  const auto Call = [&](const unsigned char *Data, size_t Size, size_t Length) {
+    return takeString(neverd_plugins_architecture_json_v1(
+        Session, "Tiny8", Data, Size, Request.data(), Length));
+  };
+  EXPECT_TRUE(Call(nullptr, 1, Request.size()).empty());
+  EXPECT_TRUE(Call(&Byte, 67108865, Request.size()).empty());
+  EXPECT_TRUE(Call(&Byte, 1, 67108865).empty());
+  EXPECT_TRUE(Call(&Byte, 1, 0).empty());
+  EXPECT_NE(Call(nullptr, 0, Request.size()).find("\"ok\": false"),
+            std::string::npos);
+  EXPECT_NE(Call(nullptr, 0, Request.size() - 1).find("tiny8"),
+            std::string::npos);
+  EXPECT_TRUE(takeString(neverd_last_error(Session)).empty());
+}
+
 TEST_F(PythonPluginTest, ExternalBytecodeRulesUseSharedRecovery) {
   ASSERT_EQ(neverd_plugins_load_file(Session, NEVERD_PYTHON_BYTECODE_FIXTURE),
             1)

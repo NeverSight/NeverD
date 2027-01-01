@@ -552,6 +552,7 @@ private:
                     Native,
                     TRI,
                     Arch::X64,
+                    Format,
                     Layout,
                     Native.Args,
                     FoundMask,

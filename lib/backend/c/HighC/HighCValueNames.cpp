@@ -12,19 +12,13 @@
 
 #include "HighCWriter.h"
 
-#include "llvm/ADT/STLExtras.h"
-#include "llvm/ADT/StringExtras.h"
+#include "neverd/ir/FrameRegion.h"
+#include "neverd/support/HighCValueNumber.h"
 
-#include <optional>
+#include "llvm/ADT/STLExtras.h"
 
 namespace neverd {
 namespace {
-
-/// Whether \p Text is a number as HighC writes one, without leading zeros.
-bool isNumber(llvm::StringRef Text) {
-  return !Text.empty() && llvm::all_of(Text, llvm::isDigit) &&
-         (Text.size() == 1 || Text.front() != '0');
-}
 
 constexpr llvm::StringLiteral SEHExceptionCode = "seh_exception_code";
 constexpr llvm::StringLiteral WriterNames[] = {kFrameStorageName, "frame_base",
@@ -34,21 +28,13 @@ constexpr llvm::StringLiteral WriterNames[] = {kFrameStorageName, "frame_base",
 } // namespace
 
 void HeldValueNumbers::hold(llvm::StringRef Name) {
-  Numbers *Held = Name.starts_with("v")   ? &Variables
-                  : Name.starts_with("t") ? &Temporaries
-                                          : nullptr;
-  if (!Held)
+  const auto Number = highCValueNumber(Name);
+  if (!Number)
     return;
-  const auto [Digits, Version] = Name.drop_front().split('_');
-  int Number = 0;
-  if (!isNumber(Digits) ||
-      (Digits.size() + 1 != Name.size() && !isNumber(Version)) ||
-      // No value of a function has a number an int does not hold.
-      Digits.getAsInteger(10, Number))
-    return;
-  const auto At = llvm::lower_bound(*Held, Number);
-  if (At == Held->end() || *At != Number)
-    Held->insert(At, Number);
+  auto &Held = Name.front() == 'v' ? Variables : Temporaries;
+  const auto At = llvm::lower_bound(Held, *Number);
+  if (At == Held.end() || *At != *Number)
+    Held.insert(At, *Number);
 }
 
 int HeldValueNumbers::passOver(const Numbers &Held, int Number) {
@@ -68,13 +54,8 @@ bool isWriterVariableName(llvm::StringRef Name) {
   if (llvm::is_contained(WriterNames, Name))
     return true;
   if (Name.consume_front(SEHExceptionCode))
-    return Name.consume_front("_") && isNumber(Name);
-  if (!Name.consume_front("var_"))
-    return false;
-  Name.consume_front("m");
-  return !Name.empty() && llvm::all_of(Name, [](char C) {
-    return llvm::isDigit(C) || (C >= 'A' && C <= 'F');
-  });
+    return Name.consume_front("_") && isHighCNumber(Name);
+  return isFrameSlotName(Name);
 }
 
 } // namespace neverd

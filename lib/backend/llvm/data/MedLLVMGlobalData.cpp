@@ -436,7 +436,8 @@ llvm::Constant *MedLLVMEmitter::tryResolveOwnedGlobalData(uint64_t Addr,
     std::tie(RunGV, RunStart) = embedWritableRun(OwnerSeg->VA);
   } else if (segHasPtrRelocSlots(OwnerSeg)) {
     uint64_t OutVA = 0;
-    llvm::Constant *Table = buildCodePtrSegmentGlobal(OwnerSeg->VA, OutVA);
+    llvm::Constant *Table =
+        buildCodePtrSegmentGlobal(OwnerSeg->VA, OutVA, OwnerVA);
     RunGV = llvm::dyn_cast_or_null<llvm::GlobalVariable>(Table);
     RunStart = OutVA;
   } else if (OwnerSeg->isExecutable()) {

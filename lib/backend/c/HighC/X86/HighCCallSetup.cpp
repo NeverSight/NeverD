@@ -98,7 +98,7 @@ void HighCWriter::hideX86CallPushSetup(const HighFunc &Func) {
   walkStmts(Func.Body, [&](const HighStmt &S) {
     HighExprSet Seen;
     std::vector<ExprPtr> Work;
-    forEachExpr(S, [&](const ExprPtr &E) {
+    forEachExprAndFilter(S, [&](const ExprPtr &E) {
       if (E && (E != S.Dst ||
                 (E->Kind != ExprKind::Var && E->Kind != ExprKind::Phi)))
         Work.push_back(E);

@@ -7,6 +7,10 @@
 #include "StackAddressFlow.h"
 
 #include "neverd/ir/low/BlockRegisterConstant.h"
+#include "neverd/ir/low/ImportCallee.h"
+#include "neverd/libc/LibCNames.h"
+#include "neverd/libc/StackProbeIndex.h"
+#include "neverd/loader/BinaryImage.h"
 
 namespace neverd {
 
@@ -29,6 +33,50 @@ void StackAddressFlow::set(StackState &S, const NdVar &V,
     S[*Key] = Value;
 }
 
+bool StackAddressFlow::probesStack(const LowOp &Op) const {
+  return Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst() &&
+         libc::stackProbeEffect(Img, Op.Inputs[0].Offset, StackProbes) ==
+             libc::StackProbeEffect::Probe;
+}
+
+std::set<va_t> StackAddressFlow::stackProbes() const {
+  std::set<va_t> Probes;
+  for (const LowBlock &Block : Body.Blocks)
+    for (const LowOp &Op : Block.Ops)
+      if (probesStack(Op))
+        Probes.insert(Op.Inputs[0].Offset);
+  return Probes;
+}
+
+bool StackAddressFlow::guard(const LowBlock &Block, size_t I,
+                             StackState &S) const {
+  const LowOp &Op = Block.Ops[I];
+  if (Op.Opcode == NdOp::CALL) {
+    if (!Op.NumInputs || !Op.Inputs[0].isConst())
+      return false;
+    const std::vector<va_t> &Checks = Img.DynInfo.SecurityCookieCheckVAs;
+    if (std::binary_search(Checks.begin(), Checks.end(),
+                           va_t(Op.Inputs[0].Offset))) {
+      set(S, NdVar::reg(x86reg::RCX, 8), {});
+      return true;
+    }
+    return probesStack(Op);
+  }
+  if (Op.Opcode != NdOp::INT_XOR || Op.NumInputs != 2 ||
+      !wholeWord(Op.Output) || !Img.DynInfo.SecurityCookieRVA)
+    return false;
+  LoadedCallSlotProof Proof;
+  Proof.AllowAlignmentChecks = true;
+  for (const unsigned K : {0u, 1u})
+    if (stackValueOf(S, Op.Inputs[K]).K != StackValue::Unrelated &&
+        loadedCallSlot(Body.Blocks, Block, I, Op.Inputs[1 - K], &Proof) ==
+            Img.Base + Img.DynInfo.SecurityCookieRVA) {
+      set(S, Op.Output, {});
+      return true;
+    }
+  return false;
+}
+
 bool StackAddressFlow::compute(const LowOp &Op, StackState &S) {
   const auto In = [&](unsigned K) {
     return K < Op.NumInputs ? stackValueOf(S, Op.Inputs[K]) : StackValue{};
@@ -43,7 +91,7 @@ bool StackAddressFlow::compute(const LowOp &Op, StackState &S) {
       return std::pair{Bits, Bits};
     }
     if (!ScalarOffsets)
-      ScalarOffsets = finiteCallStackOffsets(Body);
+      ScalarOffsets = finiteCallStackOffsets(Body, stackProbes());
     if (const auto At = ScalarOffsets->find({&Op, K});
         At != ScalarOffsets->end())
       return At->second;

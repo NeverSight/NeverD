@@ -57,7 +57,64 @@
   push 0
   call dword ptr ["__imp__Sleep@4"]
 #endif
-#if REGISTRATION_CASE == 4
+#if REGISTRATION_DIVIDE_ERROR || REGISTRATION_DIVIDE_OVERFLOW || REGISTRATION_DIVIDE_RESULTS
+  // The observer resets the trace before every call. The protected parent
+  // must raise a hardware fault even when neither result is consumed.
+  call _registration_no_raise
+  mov ecx,dword ptr [_registration_trace]
+#if REGISTRATION_DIVIDE_ERROR
+  xor edx,edx
+  mov eax,42
+  div ecx
+#elif REGISTRATION_DIVIDE_OVERFLOW
+  dec ecx
+  mov edx,-1
+  mov eax,0x80000000
+  idiv ecx
+#else
+  // Both halves of the dividend matter. Check the quotient and remainder
+  // for each width, including negative dividends and their remainders.
+  add ecx,6
+  mov eax,301
+  div cl
+  cmp ax,0x0132
+  jne .Ldivision_done
+  mov eax,-301
+  idiv cl
+  cmp ax,0xffce
+  jne .Ldivision_done
+  mov edx,1
+  mov eax,45
+  div cx
+  cmp ax,10930
+  jne .Ldivision_done
+  cmp dx,1
+  jne .Ldivision_done
+  mov edx,-2
+  mov eax,-45
+  idiv cx
+  cmp ax,-10930
+  jne .Ldivision_done
+  cmp dx,-1
+  jne .Ldivision_done
+  mov edx,1
+  mov eax,45
+  div ecx
+  cmp eax,715827890
+  jne .Ldivision_done
+  cmp edx,1
+  jne .Ldivision_done
+  mov edx,-2
+  mov eax,-45
+  idiv ecx
+  cmp eax,-715827890
+  jne .Ldivision_done
+  cmp edx,-1
+  jne .Ldivision_done
+  mov dword ptr [_registration_trace],7
+.Ldivision_done:
+#endif
+#elif REGISTRATION_CASE == 4
   call _registration_no_raise
 #else
   call _registration_raise
@@ -66,7 +123,7 @@
 #if REGISTRATION_CASE == 4
   call .Lfinally
 #endif
-#if REGISTRATION_CASE == 3 || REGISTRATION_CASE == 4
+#if REGISTRATION_CASE == 3 || REGISTRATION_CASE == 4 || REGISTRATION_DIVIDE_RESULTS
   mov eax,7
 #else
   mov eax,9
@@ -81,7 +138,11 @@
   cmp eax,1
 #else
   mov eax,[eax]
+#if REGISTRATION_DIVIDE_ERROR || REGISTRATION_DIVIDE_OVERFLOW
+  cmp eax,0xc0000094
+#else
   cmp eax,0xe0420042
+#endif
 #endif
   jne .Lwrong_exception
   mov dword ptr [_registration_trace],7

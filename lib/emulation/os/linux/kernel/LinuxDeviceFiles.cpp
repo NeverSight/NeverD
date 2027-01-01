@@ -41,8 +41,8 @@ llvm::Error validateDeviceOptions(const LinuxDeviceOptions &Options,
   std::vector<std::pair<uint64_t, uint64_t>> Ranges;
   for (const auto &Mapping : Options.ReadOnlyMappings) {
     const uint64_t Size = Mapping.Bytes.size();
-    // Both supported LP64 Linux profiles use 4 KiB pages. Complete supplied
-    // pages avoid invented trailing bytes or device-specific SIGBUS behavior.
+    // The standalone catalogue only knows the minimum alignment. Check
+    // complete guest pages once linux_kernel has also been parsed.
     if (!Size || Size % DeviceMappingPageSize ||
         Mapping.Offset % DeviceMappingPageSize || Mapping.Offset > INT64_MAX ||
         Size > uint64_t(INT64_MAX) - Mapping.Offset)
@@ -118,6 +118,8 @@ LinuxFiles::deviceIoctl(uint32_t FD, uint32_t Request, uint64_t Argument,
   auto I = Descriptors.find(FD);
   if (I == Descriptors.end())
     return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
+  if (const auto *Pipe = std::get_if<OpenPipe>(I->second.get()))
+    return pipeIoctl(*Pipe, Request, Argument, Result);
   if (const auto *S = std::get_if<Stream>(I->second.get())) {
     // pipe_ioctl knows no terminal request, so the VFS answers ENOTTY.
     // Other requests, the generic VFS ones included, remain unmodeled.

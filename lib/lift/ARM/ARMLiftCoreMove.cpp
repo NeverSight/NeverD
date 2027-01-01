@@ -206,9 +206,17 @@ bool liftCoreMove(ARMLifter &L, ARMLifter::LiftState &S, const cs_insn *Insn,
     // MOVT writes the upper 16 Bits: Dst = (Dst & 0xFFFF) | (Imm16 << 16)
     NdVar Lo = S.makeTemp(4);
     S.emit(NdOp::INT_AND, Lo,
-           {NdVar::reg(Dst.Offset, 4), NdVar::cst(0xFFFF, 4)});
+           {NdVar::reg(Dst.Offset, 4), NdVar::scalar(0xFFFF, 4)});
+    // The halves of an address have no bit in common, so their sum is the
+    // word, and a sum is what makes an address of a part and a number.
+    if (const std::optional<NdVar> &Half = L.movedHighHalf()) {
+      S.emit(NdOp::INT_ADD, Dst, {*Half, Lo});
+      break;
+    }
     NdVar Hi = S.makeTemp(4);
-    S.emit(NdOp::INT_LEFT, Hi, {NdVar::cst(Imm16, 4), NdVar::cst(16, 4)});
+    S.emit(NdOp::INT_LEFT, Hi,
+           {L.movesNumbers() ? NdVar::scalar(Imm16, 4) : NdVar::cst(Imm16, 4),
+            NdVar::scalar(16, 4)});
     S.emit(NdOp::INT_OR, Dst, {Lo, Hi});
     break;
   }

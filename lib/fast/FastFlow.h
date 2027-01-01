@@ -27,7 +27,9 @@
 #include "llvm/ADT/bit.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace neverd::fast {
@@ -150,19 +152,44 @@ public:
   /// bit 16 for the address of a result.
   uint32_t laterFrom(const FunctionBody &Body, const Statement &S,
                      unsigned Position) const;
-  /// The argument positions of such a transfer that hold something not every
-  /// path to it put there, or only by chance still hold what the function
-  /// was passed: neither passed() nor forwarded() counts them, but a function
-  /// that takes one of them reads it.  Numbered as passed() numbers them, and
-  /// none where nothing the function was passed is left on any path.
-  uint16_t passedBySome(const Statement &S) const;
-  /// For such a position: the arguments, numbered as laterFrom() numbers them,
-  /// that the function does not read itself and that may still stand there,
-  /// with other values added at most.  Whichever bytes the function called
-  /// reads, it reads some of theirs.  Of one that another block moved to
-  /// another register only the text will tell.
-  uint32_t laterFromSome(const FunctionBody &Body, const Statement &S,
-                         unsigned Position) const;
+  /// Calls \p Visit with each argument position of such a transfer that
+  /// holds something not every path to it put there, or only by chance still
+  /// holds what the function was passed, and with what laterFromSome() finds
+  /// there, where that is anything: neither passed() nor forwarded(), which
+  /// is \p Forwarded, counts the position, but a function that takes it reads
+  /// it. Numbered as passed() numbers them.
+  template <typename Fn>
+  void forEachPassedBySome(const FunctionBody &Body, const Statement &S,
+                           uint16_t Forwarded, Fn Visit) const {
+    const uint64_t Kept = keptBySome(S.Block);
+    if (!Kept)
+      return;
+    const llvm::ArrayRef<Value> Operands = Body.operands(S);
+    const unsigned Integers = Registers.IntegerArguments.size();
+    const size_t Positions = std::min<size_t>(
+        Integers + Registers.positionalFloats(), Operands.size());
+    const uint32_t Counted =
+        passed(S) | (Forwarded & 0xff) | (uint32_t(Forwarded >> 8) << Integers);
+    for (auto Left = static_cast<uint16_t>(lowWords(Positions) & ~Counted);
+         Left; Left &= Left - 1) {
+      const unsigned Position = llvm::countr_zero(Left);
+      const Value V = Operands[Position];
+      if (Leaves[V] & Kept)
+        if (const uint32_t From = argumentsMoved(V, Kept))
+          Visit(Position, From);
+    }
+  }
+  /// The arguments, numbered as laterFrom() numbers them, that the function
+  /// does not read itself and that may still stand in \p V, a value \p Block
+  /// computes, with other values added at most.  Whichever bytes of it are
+  /// read, some are theirs.  Of one that another block moved to another
+  /// register only the text will tell.
+  uint32_t laterFromSome(Value V, uint32_t Block) const {
+    const uint64_t Kept = keptBySome(Block);
+    return Leaves[V] & Kept ? argumentsMoved(V, Kept) : 0;
+  }
+  /// Whether laterFromSome() can find anything in what \p Block computes.
+  bool leavesAny(uint32_t Block) const { return keptBySome(Block) != 0; }
   /// Whether laterFrom() can find anything: some argument the function
   /// does not read itself may be passed on to such a function.
   bool defersAny() const { return !Held.empty(); }
@@ -170,6 +197,10 @@ public:
   /// that hold what the function itself was passed there: integer positions
   /// from bit 0, floating ones from bit 8.
   uint16_t forwarded(const Statement &S) const;
+  /// Those of them, \p Forwarded, that a call listing what it shows lists,
+  /// as it does for a function nothing is known of or one that takes a
+  /// variable list: the ones below the last position set for the call.
+  uint16_t forwardedAsShown(const Statement &S, uint16_t Forwarded) const;
   /// Whether the transfer \p S passes on the address of a result the
   /// function itself was passed, in the register kept for it.
   bool forwardsResultAddress(const Statement &S) const;
@@ -214,6 +245,14 @@ public:
   /// The cells, as a mask of tracked ones, \p V reads as they stand where
   /// its block starts.
   uint64_t leaves(Value V) const { return Leaves[V]; }
+  /// Low reads in the analyzed body. The printer may append values to
+  /// retell a loop test at its head. They have no entries in Leaves.
+  llvm::ArrayRef<Value> lowEntryReads() const {
+    return Values.lowEntryReads().slice(0, LowEntryReadCount);
+  }
+  llvm::ArrayRef<Value> lowArithmetic() const {
+    return Values.lowArithmetic().slice(0, LowArithmeticCount);
+  }
   /// The cells, as a mask of tracked ones, that the address of some read
   /// of memory is made from, as they stand where its block starts.
   uint64_t loadLeaves() const { return LoadLeaves; }
@@ -277,6 +316,8 @@ public:
   /// instruction wrote and nothing read since, and no path left the like
   /// in the integer one: a register written to be read again was a place
   /// to work in.
+  /// Where the history of the cells on the ways to one return says neither,
+  /// the other returns of the function do (findResultCell()).
   /// A leaf can also return its first argument unchanged on a separate
   /// exit, or inspect the floating argument through an integer copy.
   /// Where a register stack carries the floating result, its reading says
@@ -502,20 +543,30 @@ public:
                          llvm::SmallVectorImpl<uint32_t> &Calls,
                          llvm::SmallVectorImpl<PassedResult> &Passed) const;
 
-  /// Whether each of \p Slots, which the evaluation of \p Body took to
-  /// hold a constant, does by the values the function has: every store
-  /// to the slot, or to a part of it, is of the whole slot and of that
-  /// constant, the one the assumption names among them; a block that
+  /// Bytes a use takes of each stack load, low byte first. Empty if a
+  /// frame address itself reaches a use other than a direct load or store.
+  /// The next demand analysis reuses this storage.
+  llvm::ArrayRef<uint64_t> stackLoadBytes(const FunctionGraph &Graph,
+                                          const FunctionBody &Body) const;
+
+  /// Index of a slot whose assumed constant cannot be proved, or
+  /// std::nullopt when all hold. After removing a slot, evaluate the body
+  /// again before checking the rest. If the frame itself is unknown,
+  /// any one slot can be rejected. For each slot, a conflicting write
+  /// must not reach a read of the assumed constant without an intervening
+  /// verified save of that whole word. A block that
   /// stores through a computed address, calls or runs an operation on
   /// memory starts and ends with the stack pointer a known address of the
-  /// frame; at no call is the slot below the stack pointer or among the
-  /// words the callee is passed, those the call lists and those the block
-  /// stored from the stack pointer up; and no frame address at or below
-  /// the slot is a value of its own. A callee and a store through any other
-  /// pointer are trusted to leave such a slot alone, as they are with the slot
-  /// of a saved register. For a body analyze() was given.
-  bool slotsHold(const FunctionGraph &Graph, const FunctionBody &Body,
-                 llvm::ArrayRef<Assumptions::Slot> Slots);
+  /// frame; at no call is the slot below the stack pointer, in the argument
+  /// home area or among the words the callee can take; and no frame address at
+  /// or below the slot is a value of its own. A callee and a store through any
+  /// other pointer are trusted to leave such a slot alone, as they are with the
+  /// slot of a saved register. For a body analyze() was given. Set
+  /// \p RecheckSlots on a refusal that may change when the callee is read.
+  std::optional<size_t> unprovedSlot(const FunctionGraph &Graph,
+                                     const FunctionBody &Body,
+                                     llvm::ArrayRef<Assumptions::Slot> Slots,
+                                     bool &RecheckSlots);
 
 private:
   static constexpr uint8_t Unread = 0xFF;
@@ -525,7 +576,12 @@ private:
   static constexpr uint8_t StoreUnread = 1;
   static constexpr uint8_t StoreSave = 2;
 
-  unsigned track(uint32_t Cell);
+  /// The place of \p Cell in the masks, which it gets where it has none.
+  unsigned track(uint32_t Cell) {
+    const uint8_t Index = CellIndex[Cell];
+    return Index == Unread ? trackNew(Cell) : Index;
+  }
+  unsigned trackNew(uint32_t Cell);
   /// Takes back every place track() gave.
   void forgetCells();
   /// Whether the convention passes an argument, a result or a result's
@@ -538,6 +594,14 @@ private:
   /// Reads, LiveIn and LiveOut, from what the statements read: what a store
   /// UnreadStore names stores is read by nothing.
   void computeLiveness(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// Finds whether the function's returns, taken together, show that it hands
+  /// back the floating cell (ReturnsFloatCell).
+  void findResultCell(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// Whether an instruction of the block \p Id left a number in the integer
+  /// result cell that nothing the block does takes: it was at most copied to
+  /// other registers, and what took a copy neither shows in a statement nor
+  /// in another register the block leaves.
+  bool leavesUntakenInteger(const FunctionBody &Body, uint32_t Id) const;
   /// Compare results across a leaf's exits once the forward facts agree.
   void analyzeResultSources(const FunctionGraph &Graph,
                             const FunctionBody &Body);
@@ -584,16 +648,15 @@ private:
   /// function returns; a later block what it reads of a register; and a
   /// value as much of each operand as its own bytes read take. Demanded gets
   /// them. With \p AnyResult the function is taken to return what every
-  /// return finds in the result cells, whether or not it does. The search
-  /// ends once readAtEntry() has every cell of \p Sought, if any. Where
-  /// \p Itself is given, it gets what readAtEntry() has before what a
-  /// transfer to a later function passes in integer registers is counted.
-  void demandedBytes(const FunctionGraph &Graph, const FunctionBody &Body,
-                     bool AnyResult, uint64_t Sought = 0,
-                     uint64_t *Itself = nullptr) const;
-  /// The cells, by index, of which demandedBytes() found something read that
-  /// they held where the function starts.
-  uint64_t readAtEntry() const;
+  /// return finds in the result cells, whether or not it does. Returns the
+  /// cells read at function entry, stopping when all of \p Sought are
+  /// found, if any. Where \p Itself is given, it gets the cells read before
+  /// counting the integer arguments passed to later functions.
+  /// With StackLoads, also track loads independent of the incoming cells.
+  template <bool StackLoads = false>
+  uint64_t demandedBytes(const FunctionGraph &Graph, const FunctionBody &Body,
+                         bool AnyResult, uint64_t Sought = 0,
+                         uint64_t *Itself = nullptr) const;
   /// Above the bytes something reads of a cell of at most eight: those that
   /// only a call reads, of what it is passed in the register.
   static constexpr unsigned PassedShift = 8;
@@ -613,6 +676,11 @@ private:
   /// Fills Used from the reads counted, with every store taken to read
   /// what it stores.
   void markUses(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// What is known of the function \p S calls or leaves for, or null.
+  const CalleeFacts *calleeOf(const Statement &S) const;
+  /// arguments() and listed() of a transfer to what \p Callee describes.
+  ArgumentShape arguments(const Statement &S, const CalleeFacts *Callee) const;
+  uint16_t listed(const Statement &S, const CalleeFacts *Callee) const;
   /// The argument cells \p S finds as the function was passed them or as
   /// its caller happened to leave them, numbered as forwarded() does.
   uint16_t leftAlone(const Statement &S) const;
@@ -636,22 +704,32 @@ private:
   /// reads as passed; \p First is the bit of the first one in OwnReads.
   uint8_t readsItself(const FunctionGraph &Graph,
                       llvm::ArrayRef<uint32_t> Cells, unsigned First) const;
-  /// Fills what laterFrom(), passedBySome() and the first pass's parameters()
+  /// Fills what laterFrom(), laterFromSome() and the first pass's parameters()
   /// read, where the facts of functions of the image are still to come.
   void deferLaterReads(const FunctionGraph &Graph, const FunctionBody &Body);
   /// Its first part: which arguments the function reads itself, and where the
   /// others may be held.
   void findOwnReads(const FunctionGraph &Graph, const FunctionBody &Body);
   /// Calls \p Visit with the number laterFrom() has for each argument in a
-  /// register, and the bit of its cell among the tracked ones.
+  /// register, and its cell.
+  template <typename VisitT> void forEachArgumentCell(VisitT Visit) const;
+  /// The same with the bit of the cell among the tracked ones, for those that
+  /// are.
   template <typename VisitT> void forEachArgument(VisitT Visit) const;
   /// The cells of the arguments the function does not read itself that can
   /// hold where \p Block starts what it was passed in them.
-  uint64_t keptBySome(uint32_t Block) const;
+  uint64_t keptBySome(uint32_t Block) const {
+    return Block == EntryBlock
+               ? LeftCells
+               : LeftCells & KeptIn[Block] & ~Rebinds[EntryBlock];
+  }
   /// The cell, as a mask of tracked ones, whose value where its block starts
   /// \p V has in its low bytes, whatever else was done with the others; none
   /// where they are anything else.
   uint64_t movedCell(Value V) const;
+  /// The arguments whose cells movedCell() finds among \p Kept, those of
+  /// some arguments the function does not read itself.
+  uint32_t argumentsMoved(Value V, uint64_t Kept) const;
 
   const RegisterModel &Registers;
   using Result = StatedFunction::Result;
@@ -667,6 +745,11 @@ private:
   /// The argument positions, as forwarded() numbers them, the function may
   /// have been passed something at.
   uint16_t MayBePassed = ~uint16_t(0);
+  /// A return is left with a result in the floating cell alone, and none with
+  /// one in the integer cell. And whether the function takes a floating
+  /// argument in the cell, which a return can hand back as it came.
+  bool ReturnsFloatCell = false;
+  bool TakesFloatCell = false;
   bool ForwardInteger = false;
   bool ForwardFloat = false;
   bool PreferFloat = false;
@@ -689,6 +772,8 @@ private:
   std::vector<uint32_t> Overflowed;
   std::vector<uint16_t> WideIndex;
   std::vector<uint64_t> Leaves;
+  size_t LowEntryReadCount = 0;
+  size_t LowArithmeticCount = 0;
   uint64_t LoadLeaves = 0;
   std::vector<uint64_t> LiveOut;
   std::vector<uint64_t> LiveIn;
@@ -712,17 +797,18 @@ private:
   uint32_t OwnReads = 0;
   /// The tracked cells of the arguments it does not read itself.
   uint64_t LeftCells = 0;
+  /// By cell that holds an argument: the number laterFrom() has for it.
+  std::vector<uint8_t> ArgumentOf;
   /// What demandedBytes() found last, kept for its room.
   struct ByteDemand {
-    /// By block and tracked cell, Block * Tracked.size() + index: the bytes
-    /// the block reads of what the cell holds where it starts, and those
-    /// later blocks read of what it holds where the block ends.
-    std::vector<uint64_t> In;
+    /// A block whose outgoing demands grew or, after the block numbers,
+    /// a word of Asked with values whose operands need visiting.
+    std::vector<size_t> Work;
+    /// By block and tracked cell, Block * Tracked.size() + index: the
+    /// bytes later blocks read of what the cell holds where the block ends.
     std::vector<uint64_t> Out;
-    /// By block: the cells In and Out have something of, and those of which
-    /// Out has more than the values the block leaves were asked for.
-    std::vector<uint64_t> InCells;
-    std::vector<uint64_t> OutCells;
+    /// By block: the cells of which Out has more than the values the
+    /// block leaves were asked for.
     std::vector<uint64_t> Grown;
     /// By value, the bytes something reads of it, and a bit for each value
     /// whose operands were not asked for all of what those take.

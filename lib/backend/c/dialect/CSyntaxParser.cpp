@@ -13,6 +13,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../COFFSEHHolds.h"
 #include "CSyntaxTree.h"
 
 #include "neverd/backend/Limits.h"
@@ -340,7 +341,7 @@ private:
                .Cases({"__inline", "__inline__", "__declspec"}, true)
                .Cases({"__stdcall", "__cdecl", "__fastcall", "__thiscall"},
                       true)
-               .Default(false);
+               .Default(c_stub::isSEHHoldAttribute(Tok.Text));
   }
 
   /// `__attribute__((...))`, kept as written; `address_space(N)` also
@@ -406,7 +407,7 @@ private:
       else if (W == "volatile")
         S.Volatile = true;
       else if (W == "__stdcall" || W == "__cdecl" || W == "__fastcall" ||
-               W == "__thiscall")
+               W == "__thiscall" || c_stub::isSEHHoldAttribute(W))
         S.Attributes.push_back(W);
       else if (W == "__attribute__" || W == "__declspec") {
         if (!parseAttribute(S.Attributes, &S.AddressSpace))

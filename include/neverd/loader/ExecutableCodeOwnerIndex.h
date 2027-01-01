@@ -24,7 +24,11 @@ struct BinaryImage;
 /// no cached state is attached to the publicly mutable BinaryImage.
 class ExecutableCodeOwnerIndex {
 public:
-  explicit ExecutableCodeOwnerIndex(const BinaryImage &Image);
+  // Builders that classify many direct calls also need the first raw
+  // symbol at each address, including non-function aliases.
+  enum class SymbolLookup { Linear, Indexed };
+  explicit ExecutableCodeOwnerIndex(const BinaryImage &Image,
+                                    SymbolLookup Lookup = SymbolLookup::Linear);
 
   /// Conservative work bound for one exact fragment query, or no bound when
   /// this index belongs to another image. Construction is operation-scoped;
@@ -33,9 +37,13 @@ public:
 
 private:
   friend struct BinaryImage;
+  friend const Symbol *indexedSymbolAt(const BinaryImage &, va_t,
+                                       const ExecutableCodeOwnerIndex *);
   friend bool
   isExplicitlyOwnedFunctionFragment(const BinaryImage &, va_t, va_t,
                                     const ExecutableCodeOwnerIndex *);
+  friend bool hasExecutableCodeOwnerRange(const BinaryImage &, va_t, uint64_t,
+                                          const ExecutableCodeOwnerIndex *);
 
   bool isImportStubAt(va_t Addr) const;
   bool hasFunctionSymbolAt(va_t Addr, bool IncludeBoundaryGuesses) const;
@@ -58,7 +66,20 @@ private:
   // (raw primary entry, fragment begin, fragment end). Ranges merge only
   // within one exact primary owner; callable entries remain a separate fact.
   std::vector<std::tuple<va_t, va_t, va_t>> FunctionFragments;
+  std::optional<std::vector<std::pair<va_t, size_t>>> SymbolOrder;
 };
+
+/// BinaryImage::hasExecutableCodeOwnerRange(). An index of this image finds
+/// the owner of a single byte that no code section holds by search.
+bool hasExecutableCodeOwnerRange(const BinaryImage &Image, va_t Address,
+                                 uint64_t Size,
+                                 const ExecutableCodeOwnerIndex *Index);
+
+/// Equivalent to BinaryImage::findSymbolAt, including its first non-section
+/// alias in input order and unmodified address. Fall back to the live image
+/// for an absent, foreign or ownership-only index.
+const Symbol *indexedSymbolAt(const BinaryImage &Image, va_t Addr,
+                              const ExecutableCodeOwnerIndex *Index);
 
 /// Exact runtime metadata must link a non-primary range to an existing primary
 /// function. Indexed and live queries share the same relationship rules; a

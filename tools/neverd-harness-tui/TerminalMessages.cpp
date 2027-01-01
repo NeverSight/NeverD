@@ -72,7 +72,7 @@ void WorkspaceScreen::messagePicker(QString mode, QString query) {
   const auto speakerWidth = std::max(columns(speakerLabel("user")),
                                      columns(speakerLabel("assistant")));
   for (auto it = Messages.crbegin(); it != Messages.crend(); ++it) {
-    const auto row = it->toMap();
+    const auto row = it->toVariantMap();
     const auto role = field(row, "role");
     const auto state = field(row, "status");
     if (field(row, "id").isEmpty() || (role != "user" && role != "assistant"))
@@ -82,14 +82,16 @@ void WorkspaceScreen::messagePicker(QString mode, QString query) {
         (mode == "rewind" && (role != "user" || state != "saved" ||
                               !field(row, "goalId").isEmpty())))
       continue;
-    if (mode == "edit" && (running() || Client.reviewBusy() ||
-                           (state != "saved" && state != "succeeded")))
+    if (mode == "edit" &&
+        (running() || Client.reviewBusy() || !field(row, "goalId").isEmpty() ||
+         row.value("inherited").toBool() ||
+         (state != "saved" && state != "succeeded")))
       continue;
     if (Located && field(row, "id") == Located->Id)
       Selected = static_cast<int>(Choices.size());
     const auto name = speakerLabel(role);
     choose(name + QString(speakerWidth - columns(name) + 3, ' ') +
-               messageSummary(role, field(row, "text")),
+               messageSummary(role, inputSummary(row)),
            [this, row, mode] {
              if (mode.isEmpty())
                messageActions(row);
@@ -101,6 +103,9 @@ void WorkspaceScreen::messagePicker(QString mode, QString query) {
                branch(row, mode);
            });
     Choices.back().Summary = localStamp(field(row, "createdAt"));
+    if (field(row, "inputKind") == "steer" && state == "saved")
+      Choices.back().Summary +=
+          "  ·  " + guiText("ChatTranscript", "Added to the current task");
   }
   if (!Filter.isEmpty())
     Selected = 0;
@@ -110,15 +115,15 @@ void WorkspaceScreen::jumpTo(const QVariantMap &message, qsizetype position,
                              qsizetype length) {
   const auto id = field(message, "id");
   for (qsizetype i = 0; i < Messages.size(); ++i) {
-    const auto current = Messages[i].toMap();
-    if (field(current, "id") != id)
+    const auto &current = Messages.at(i);
+    if (current["id"] != id)
       continue;
-    const auto text = plain(field(current, "text"), true);
+    const auto text = plain(current["text"].toString(), true);
     const auto begin = text.left(position).toUtf8().size();
     SearchedFor.clear();
     Located = LocatedPassage{i,
                              id,
-                             field(current, "runId"),
+                             messageRun(i),
                              begin,
                              begin + text.mid(position, length).toUtf8().size(),
                              true};
@@ -135,15 +140,21 @@ void WorkspaceScreen::messageActions(QVariantMap row) {
              text = field(row, "text"), status = field(row, "status"),
              run = field(row, "runId");
   const bool reply = role == "assistant";
-  picker(speakerLabel(role) + "  ·  " + messageSummary(role, text));
+  const auto context = row.value("context").toList();
+  const bool photoOnly = text.isEmpty() && imageCount(context) > 0;
+  picker(speakerLabel(role) + "  ·  " +
+         messageSummary(role, inputSummary(row)));
   Back = [this] { messagePicker(); };
-  choose(guiText("ExecutionView", "Details"), [this, row, text, role] {
-    showMessageText(
-        row, speakerLabel(role) + "  ·  " + localStamp(field(row, "createdAt")),
-        text, role == "assistant" ? "markdown" : QString{});
-  });
-  choose(TerminalText::tr("Links and file locations"),
-         [this, row] { messageSource(row); });
+  if (!photoOnly) {
+    choose(guiText("ExecutionView", "Details"), [this, row, text, role] {
+      showMessageText(row,
+                      speakerLabel(role) + "  ·  " +
+                          localStamp(field(row, "createdAt")),
+                      text, role == "assistant" ? "markdown" : QString{});
+    });
+    choose(TerminalText::tr("Links and file locations"),
+           [this, row] { messageSource(row); });
+  }
   choose(reply ? guiText("ChatTranscript", "Start of reply")
                : guiText("PromptHistory", "Go to question"),
          [this, row] { jumpTo(row); });
@@ -156,9 +167,15 @@ void WorkspaceScreen::messageActions(QVariantMap row) {
     choose(guiText("ExecutionView", "Execution"),
            [this, run] { execution(run); });
   }
-  for (const auto &item : row.value("context").toList()) {
+  replyActions(row);
+  for (const auto &item : context) {
     const auto value = item.toMap();
-    choose("↳  " + field(value, "title") + "  ·  " + field(value, "kind"),
+    if (photoOnly && !Selected && field(value, "kind") == "image")
+      Selected = static_cast<int>(Choices.size());
+    choose("↳  " + field(value, "title") + "  ·  " +
+               (field(value, "kind") == "image"
+                    ? guiText("ImageStrip", "View image")
+                    : field(value, "kind")),
            [this, value, row] {
              reference(value, false, [this, row] { messageActions(row); });
            });
@@ -220,7 +237,8 @@ void WorkspaceScreen::messageActions(QVariantMap row) {
                askInSideChat(text, [this, row] { messageActions(row); });
              });
   }
-  if (!running() && !Client.reviewBusy() &&
+  if (!running() && !Client.reviewBusy() && field(row, "goalId").isEmpty() &&
+      !row.value("inherited").toBool() &&
       (status == "saved" || status == "succeeded"))
     choose(guiText("ChatTranscript", "Edit message"),
            [this, row] { editMessage(row); });
@@ -234,8 +252,7 @@ void WorkspaceScreen::messageActions(QVariantMap row) {
   if (!turn.isEmpty())
     choose(guiText("TurnUsageLabel", "Timing and usage"),
            [this, turn] { usageView(turn); });
-  if (reply && !Messages.isEmpty() &&
-      field(Messages.last().toMap(), "id") == id &&
+  if (reply && !Messages.isEmpty() && Messages.constLast()["id"] == id &&
       (status == "interrupted" || status == "failed")) {
     const auto recovery = field(turn, "recovery");
     for (const bool repair : {false, true}) {
@@ -257,6 +274,175 @@ void WorkspaceScreen::messageActions(QVariantMap row) {
       });
     }
   }
+}
+
+qsizetype WorkspaceScreen::replyAfter(qsizetype input) const {
+  for (auto i = input + 1; i < Messages.size(); ++i) {
+    const auto &row = Messages.at(i);
+    const auto role = row["role"];
+    if (role == "assistant")
+      return i;
+    if (role == "user" && row["inputKind"] != "steer")
+      break;
+  }
+  return -1;
+}
+
+QString WorkspaceScreen::messageRun(qsizetype index) const {
+  const auto &row = Messages.at(index);
+  const auto run = row["runId"].toString();
+  if (!run.isEmpty() || row["role"] != "user")
+    return run;
+  return Messages.value(replyAfter(index)).value("runId").toString();
+}
+
+void WorkspaceScreen::replyActions(const QVariantMap &row) {
+  if (Ticket || running() || Client.running() || Client.reviewBusy() ||
+      !pending().empty() || !Client.pendingInputs().empty())
+    return;
+  for (const auto &side : Client.sideChats())
+    if (side.toMap().value("running").toBool())
+      return;
+
+  const auto selected = field(row, "id");
+  const auto found = std::find_if(Messages.cbegin(), Messages.cend(),
+                                  [&selected](const QJsonObject &entry) {
+                                    return entry["id"] == selected;
+                                  });
+  if (found == Messages.cend())
+    return;
+  const auto index = found - Messages.cbegin();
+  const bool answer = field(row, "role") == "assistant";
+  const auto replyIndex = answer ? index : replyAfter(index);
+  if (replyIndex <= 0)
+    return;
+  const auto &reply = Messages.at(replyIndex);
+  const auto questionId = reply["replyQuestionId"].toString();
+  if (questionId.isEmpty())
+    return;
+  auto first = replyIndex - 1;
+  while (first > 0 && Messages.at(first)["inputKind"] == "steer")
+    --first;
+  if (index < first || Messages.at(first)["id"] != questionId)
+    return;
+
+  // Editing the question removes all updates. Editing an update retains
+  // earlier inputs. From the answer, edit the last accepted input.
+  ReplyInputs inputs{{Messages.at(first).toVariantMap()}};
+  for (auto i = first + 1; i < replyIndex; ++i) {
+    const auto input = Messages.at(i).toVariantMap();
+    if (!input.value("canResend").toBool() || input.value("inherited").toBool())
+      continue;
+    if (i > index) {
+      inputs.HasLaterUpdates = true;
+      break;
+    }
+    inputs.Kept.append(input);
+  }
+  if (!answer && field(inputs.Kept.constLast().toMap(), "id") != selected)
+    return;
+
+  if (answer) {
+    const int current = reply.value("replyVersion").toInt();
+    const int total = reply.value("replyVersionCount").toInt();
+    const auto version = [this, selected, first, total](const QString &label,
+                                                        int number) {
+      choose(label + "  ·  " + QString::number(number) + "/" +
+                 QString::number(total),
+             [this, key = chatKey(), selected, first, number] {
+               if (chatKey() != key ||
+                   !Client.selectReplyVersion(selected, number - 1, isSide())) {
+                 Feedback = guiText("Main", "Operation not completed");
+                 return;
+               }
+               // Versions can have different numbers of updates. Resolve the
+               // new reply from the start of this turn before binding F4.
+               refreshMessages();
+               jumpTo(Messages.value(replyAfter(first)).toVariantMap());
+             });
+    };
+    if (current > 1)
+      version(guiText("ChatTranscript", "Previous answer"), current - 1);
+    if (current > 0 && current < total)
+      version(guiText("ChatTranscript", "Next answer"), current + 1);
+    choose(guiText("ChatTranscript", "Regenerate answer"),
+           [this, row, inputs] { reviewReply(row, inputs); });
+  }
+  choose(guiText("ChatTranscript", "Edit and resend"), [this, row, inputs] {
+    editQuestion(row, inputs, field(inputs.Kept.constLast().toMap(), "text"));
+  });
+}
+
+void WorkspaceScreen::editQuestion(QVariantMap origin, ReplyInputs inputs,
+                                   QString text) {
+  edit(guiText("ChatTranscript", "Edit and resend"), std::move(text),
+       [this, origin, inputs](const QString &replacement) {
+         if (replacement.trimmed().isEmpty()) {
+           Feedback =
+               guiText("ChatTranscript", "Could not resend this question.");
+           return false;
+         }
+         reviewReply(origin, inputs, replacement);
+         return false;
+       });
+  Back = [this, origin] { messageActions(origin); };
+}
+
+void WorkspaceScreen::reviewReply(QVariantMap origin, ReplyInputs inputs,
+                                  std::optional<QString> replacement) {
+  const auto title = replacement
+                         ? guiText("ChatTranscript", "Edit and resend")
+                         : guiText("ChatTranscript", "Regenerate answer");
+  QStringList summary{
+      TerminalText::tr("Send again with the original context? Your draft stays "
+                       "here. Switch back "
+                       "to the previous answer to see its follow-ups.")};
+  if (inputs.HasLaterUpdates)
+    summary << TerminalText::tr("Later updates stay with the previous answer.");
+  for (qsizetype i = 0; i < inputs.Kept.size(); ++i) {
+    auto preview = inputs.Kept.at(i).toMap();
+    if (replacement && i + 1 == inputs.Kept.size())
+      preview["text"] = *replacement;
+    if (i)
+      summary << "\n" + guiText("ChatTranscript", "Added to the current task");
+    for (const auto &item : preview.value("context").toList()) {
+      const auto name = field(item.toMap(), "title");
+      if (!name.isEmpty())
+        summary << "↳ " + name;
+    }
+    summary << "\n" + inputSummary(preview);
+  }
+  auto back = [this, origin, inputs, replacement] {
+    if (replacement)
+      editQuestion(origin, inputs, *replacement);
+    else
+      messageActions(origin);
+  };
+  confirm(
+      title, summary.join('\n'),
+      [this, key = chatKey(),
+       target = field(inputs.Kept.constLast().toMap(), "id"),
+       answerId = field(origin, "id"), replacement, back] {
+        if (key != chatKey()) {
+          chat();
+          Feedback = guiText("Main", "Operation not completed");
+          return;
+        }
+        const bool started =
+            replacement ? Client.editAndResend(target, *replacement, isSide())
+                        : Client.regenerateAnswer(answerId, isSide());
+        if (!started) {
+          back();
+          Feedback =
+              guiText("ChatTranscript", "Could not resend this question.");
+          return;
+        }
+        Located.reset();
+        Follow = true;
+        refreshMessages();
+        chat();
+      },
+      back);
 }
 
 void WorkspaceScreen::editMessage(QVariantMap row) {
@@ -451,7 +637,8 @@ void WorkspaceScreen::copyText(const QString &value, Action back) {
             QByteArray("\x1b]52;c;") + value.toUtf8().toBase64() + '\a';
         std::fwrite(data.data(), 1, static_cast<size_t>(data.size()), stdout);
         std::fflush(stdout);
-        chat();
+        if (!CheckingSubscription)
+          chat();
         if (back)
           back();
         Feedback = guiText("ChatTranscript", "Copy") + "  ·  OSC 52";
@@ -462,11 +649,10 @@ void WorkspaceScreen::copyText(const QString &value, Action back) {
 void WorkspaceScreen::copyReply(QString index) {
   int n = index.isEmpty() ? 1 : index.toInt();
   for (auto it = Messages.crbegin(); it != Messages.crend() && n > 0; ++it) {
-    const auto row = it->toMap();
-    if (field(row, "role") != "assistant" ||
-        field(row, "status") != "succeeded" || --n)
+    const auto &row = *it;
+    if (row["role"] != "assistant" || row["status"] != "succeeded" || --n)
       continue;
-    const auto text = field(row, "text");
+    const auto text = row["text"].toString();
     picker(guiText("ReplyPicker", "Copy reply · %1 back")
                .arg(index.isEmpty() ? "1" : index));
     choose(guiText("ReplyPicker", "Full reply"),

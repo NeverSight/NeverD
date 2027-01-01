@@ -61,6 +61,7 @@ const CallArgumentConvention I386CallArguments = {
     .AlternateRegisterOrder = I386RegparmOrder,
     .ArgumentsFromCallSetup = true,
     .ScalarPrototypeCall = i386ScalarPrototypeCall,
+    .ArgumentsPushed = true,
 };
 
 } // namespace neverd

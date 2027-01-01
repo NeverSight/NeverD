@@ -17,10 +17,68 @@
 #include "neverd/libc/LibCFloatingArguments.h"
 #include "neverd/libc/LibCVariadicArguments.h"
 #include "neverd/lift/ARM/ARMRegs.h"
+#include "neverd/lift/M68K/M68KRegisters.h"
 
 using namespace neverd;
 
 namespace {
+
+TEST(FixedIntegerCallArguments, M68KPointerResultUsesTheAddressRegister) {
+  auto Pointer = NdType::makePtr();
+  Pointer->Size = 4;
+  const std::vector<TypeRef> Parameters{Pointer};
+  auto Declared = [&](TypeRef Result) {
+    return fixedIntegerCallArguments(Arch::M68K, BinaryFormat::ELF, Result,
+                                     Parameters);
+  };
+  const auto Address = Declared(Pointer);
+  const auto Word = Declared(NdType::makeInt(4));
+  ASSERT_TRUE(Address);
+  ASSERT_TRUE(Word);
+  EXPECT_EQ(Address->Parameters, Word->Parameters);
+  EXPECT_EQ(Address->PointerResultRegister, m68k::address(0));
+  EXPECT_FALSE(Word->PointerResultRegister);
+  EXPECT_NE(Address, Word);
+  auto WrongWidth = NdType::makePtr();
+  WrongWidth->Size = 8;
+  EXPECT_FALSE(Declared(WrongWidth));
+}
+
+TEST(FixedIntegerCallArguments, M68KEntryOffsetsAndCallWordsAgree) {
+  auto Pointer = NdType::makePtr();
+  Pointer->Size = 4;
+  const auto Word = NdType::makeInt(4);
+  const std::vector<TypeRef> Parameters{NdType::makeInt(1), NdType::makeInt(2),
+                                        Word, NdType::makeInt(8), Pointer};
+  const auto Fixed = fixedIntegerCallArguments(Arch::M68K, BinaryFormat::ELF,
+                                               Word, Parameters);
+  ASSERT_TRUE(Fixed);
+  ASSERT_EQ(Fixed->Parameters.size(), 5u);
+  constexpr int64_t Offsets[] = {7, 10, 12, 16, 24};
+  for (unsigned K = 0; K < Parameters.size(); ++K) {
+    EXPECT_EQ(Fixed->Parameters[K].Kind, SourceABICarrierKind::Stack);
+    EXPECT_EQ(Fixed->Parameters[K].StackOffset, Offsets[K]);
+    EXPECT_EQ(Fixed->Parameters[K].Bytes, Parameters[K]->Size);
+  }
+
+  const auto Call =
+      integerCallArguments(Arch::M68K, BinaryFormat::ELF, Word, Parameters);
+  ASSERT_TRUE(Call);
+  EXPECT_EQ(Call->Registers, 0u);
+  EXPECT_EQ(Call->Positions, 6u);
+  ASSERT_EQ(Call->Parameters.size(), 5u);
+  for (unsigned K = 0; K < Parameters.size(); ++K) {
+    const auto &Pieces = Call->Parameters[K].Pieces;
+    ASSERT_EQ(Pieces.size(), K == 3 ? 2u : 1u);
+    EXPECT_EQ(Pieces[0].Argument, K == 4 ? 5u : K);
+    EXPECT_EQ(Pieces[0].Offset, 0u);
+    EXPECT_EQ(Pieces[0].Bytes, K == 3 ? 4u : Parameters[K]->Size);
+  }
+  const auto &Low = Call->Parameters[3].Pieces[1];
+  EXPECT_EQ(Low.Argument, 4u);
+  EXPECT_EQ(Low.Offset, 4u);
+  EXPECT_EQ(Low.Bytes, 4u);
+}
 
 TEST(FixedIntegerCallArguments, RetainsTargetStackOffsetsAndValueWidths) {
   struct Target {

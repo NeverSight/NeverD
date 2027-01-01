@@ -19,10 +19,12 @@ target_include_directories(neverd-fast-check PRIVATE
   ${CMAKE_SOURCE_DIR}/lib/analysis/arch/x86_64)
 
 add_executable(neverd-mips-bench EXCLUDE_FROM_ALL mips-bench.cpp)
+neverd_link_mimalloc(neverd-mips-bench)
 target_link_libraries(neverd-mips-bench PRIVATE NeverDDecode NeverDLift)
 
 if(TARGET neverd_shared)
   add_executable(neverd-mips-request-bench EXCLUDE_FROM_ALL mips-request-bench.cpp)
+  neverd_link_mimalloc(neverd-mips-request-bench)
   target_link_libraries(neverd-mips-request-bench PRIVATE neverd_shared)
 endif()
 

@@ -35,6 +35,9 @@ private:
   void selectPlugin();
   void filterPlugins();
   void changeEnabled(bool Enabled);
+  void registerProcessor();
+  void changeProcessor(const QString &Path, bool Enabled, bool Remove = false);
+  QString processorPath() const;
   QString selectedId() const;
 
   PluginServices &Services;

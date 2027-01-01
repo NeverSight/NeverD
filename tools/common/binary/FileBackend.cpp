@@ -13,6 +13,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "Backend.h"
+#include "FileCache.h"
 #include "Tools.h"
 #include "neverd-worker/Engine.h"
 #include "neverd-worker/EngineSymbols.h"
@@ -318,13 +319,23 @@ const Json &FileBackend::wasmContents() {
 }
 
 const FileBackend::WasmSource &
-FileBackend::wasmSource(const std::string &Function) {
+FileBackend::wasmSource(const std::string &Function,
+                        std::optional<uint32_t> Index, bool InferFields) {
   namespace limits = ::neverd::limits::binary_tools;
-  if (const auto Found = WasmSources.find(Function); Found != WasmSources.end())
+  auto Key = Index              ? "i" + std::to_string(*Index)
+             : Function.empty() ? std::string()
+                                : "n" + Function;
+  if (InferFields)
+    Key.insert(0, "fields:");
+  if (const auto Found = WasmSources.find(Key); Found != WasmSources.end())
     return Found->second;
-  const auto &Functions = wasmContents().at("functions");
   Json Options = Json::object();
-  if (Function.empty()) {
+  if (InferFields)
+    Options["infer_fields"] = true;
+  if (Index) {
+    Options["functions"] = Json::array({*Index});
+  } else if (Function.empty()) {
+    const auto &Functions = wasmContents().at("functions");
     if (Functions.size() > limits::kToolsWasmWholeSourceMaxFunctions)
       throw transport::Error(
           "budget_exceeded",
@@ -333,6 +344,7 @@ FileBackend::wasmSource(const std::string &Function) {
               std::to_string(limits::kToolsWasmWholeSourceMaxFunctions) +
               "). Name one with function; list_wasm_module lists them.");
   } else {
+    const auto &Functions = wasmContents().at("functions");
     if (std::none_of(Functions.begin(), Functions.end(), [&](const Json &Item) {
           return Item.value("name", std::string()) == Function;
         }))
@@ -357,20 +369,28 @@ FileBackend::wasmSource(const std::string &Function) {
                               {"index", Item.at("index")},
                               {"refusal", Item.at("refusal")}});
   // The whole module's C stays; of single functions, the latest few.
-  if (!Function.empty()) {
-    WasmSourceOrder.push_back(Function);
+  if (!Key.empty()) {
+    WasmSourceOrder.push_back(Key);
     if (WasmSourceOrder.size() > limits::kToolsWasmCachedFunctionSources) {
       WasmSources.erase(WasmSourceOrder.front());
       WasmSourceOrder.erase(WasmSourceOrder.begin());
     }
   }
-  return WasmSources.emplace(Function, std::move(Read)).first->second;
+  return WasmSources.emplace(Key, std::move(Read)).first->second;
 }
 
 Json FileBackend::wasmSourcePage(const Json &Payload) {
   namespace limits = ::neverd::limits::binary_tools;
   const auto Function = Payload.value("function", std::string());
-  const auto &Read = wasmSource(Function);
+  std::optional<uint32_t> Index;
+  if (Payload.contains("function_index")) {
+    if (!Function.empty())
+      throw transport::Error("invalid_request",
+                             "choose function or function_index, not both");
+    Index = Payload.at("function_index").get<uint32_t>();
+  }
+  const auto &Read =
+      wasmSource(Function, Index, Payload.value("infer_fields", false));
   const auto &Lines = Read.Lines;
   const std::size_t Offset = Payload.value("offset", std::size_t(0));
   const std::size_t Limit = Payload.value(
@@ -385,7 +405,9 @@ Json FileBackend::wasmSourcePage(const Json &Payload) {
             {"total_lines", Lines.size()},
             {"next_offset", End < Lines.size() ? Json(End) : Json(nullptr)},
             {"complete", End == Lines.size()}};
-  if (!Function.empty())
+  if (Index)
+    Page["function_index"] = *Index;
+  else if (!Function.empty())
     Page["function"] = Function;
   // What the C leaves out, and why, where it starts.
   if (Offset == 0 && !Read.LeftOut.empty()) {
@@ -407,11 +429,24 @@ Json FileBackend::wasmModulePage(const Json &Payload) {
   namespace limits = ::neverd::limits::binary_tools;
   const auto Part = Payload.value("part", std::string("functions"));
   const auto Filter = Payload.value("filter", std::string());
-  const auto &Contents = wasmContents();
   const bool Data = Part == "data";
-  if (!Data && Part != "functions")
-    throw transport::Error("invalid_request",
-                           "part is functions or data, not " + Part);
+  if (!Data && Part != "functions") {
+    if (!Filter.empty())
+      throw transport::Error("invalid_request",
+                             "filter applies only to functions");
+    auto Query = Payload;
+    Query.erase("expected_revision");
+    if (!Query.contains("limit"))
+      Query["limit"] = limits::kToolsCatalogListWasmModuleLimitDefault;
+    return worker::wasmRecovery(Path, Size, Time,
+                                {{"inspect", std::move(Query)}});
+  }
+  for (const auto *Field : {"function_index", "target_index", "max_depth",
+                            "reuse_summaries", "slot", "table", "table_base"})
+    if (Payload.contains(Field))
+      throw transport::Error("invalid_request",
+                             std::string(Field) + " does not apply to " + Part);
+  const auto &Contents = wasmContents();
   const auto &Items = Contents.at(Data ? "data" : "functions");
   std::vector<Json> Rows;
   for (std::size_t Index = 0; Index < Items.size(); ++Index) {
@@ -566,16 +601,20 @@ std::unique_ptr<Backend> openInput(const fs::path &Input) {
   auto Path = fs::canonical(Input, Error);
   if (Error)
     Path = fs::absolute(Input);
-  auto Owned = std::make_unique<worker::Engine>();
+  const auto Budget = fileCache();
+  auto Owned = std::make_unique<worker::Engine>(
+      worker::Engine::CacheLimits{.analysisBytes = Budget.AnalysisBytes,
+                                  .namedViewBytes = Budget.ViewBytes,
+                                  .archiveEvictedViews = false,
+                                  .reuseEntryScans = true});
   try {
-    // Never written back. Each function's analysis is prepared between
-    // requests because this engine answers the decompiles itself; the
-    // workbench skips that, as its analysis replicas cannot reuse it.
+    // File clients can finish after listing tools. Discover and prepare
+    // functions on the first read that needs them, not across the image.
     return openWith(
         [&] {
           (void)Owned->executeResponse(
               "open",
-              {{"path", utf8(Path)}, {"read_only", true}, {"warm", true}});
+              {{"path", utf8(Path)}, {"read_only", true}, {"analysis", false}});
         },
         [&] { return std::make_unique<EngineBackend>(std::move(Owned)); },
         [&](const std::string &Refusal) {

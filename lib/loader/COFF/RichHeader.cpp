@@ -18,37 +18,46 @@
 
 #include "neverd/loader/COFF/RichHeader.h"
 
+#include "neverd/support/ConstantNames.h"
+
 #include "llvm/Support/Endian.h"
 
 #include <algorithm>
 #include <set>
+#include <string_view>
 
 using namespace neverd;
 
 namespace {
 
+// The records name their description by its place in RichDescriptions.
 struct RichProductRecord {
   uint16_t ProdId;
   RichTool Tool;
-  unsigned Year;
-  const char *Description;
+  uint16_t Year;
+  uint16_t Description;
 };
 
 struct RichBuildRecord {
   uint16_t ProdId;
   uint16_t Build;
   RichTool Tool;
-  unsigned Year;
+  uint16_t Year;
   bool Interpolated;
-  const char *Description;
+  uint16_t Description;
 };
 
 #include "RichCompIds.inc"
+
+constexpr auto kDescriptions = constantTexts<RichDescriptions>(
+    [](std::string_view Description) { return Description; });
 
 constexpr uint32_t RichMarker = 0x68636952; // "Rich"
 constexpr uint32_t DanSMarker = 0x536E6144; // "DanS"
 constexpr uint32_t DosHeaderSize = 0x40;
 constexpr uint32_t PEOffsetField = 0x3C;
+/// The product the linker counts an object under that names no tool.
+constexpr uint16_t UnnamedTool = 0;
 
 uint32_t readLE32(llvm::ArrayRef<uint8_t> File, size_t Off) {
   return llvm::support::endian::read32le(File.data() + Off);
@@ -153,7 +162,7 @@ RichToolInfo neverd::describeRichEntry(uint16_t ProdId, uint16_t Build) {
       Product != std::end(RichProducts) && Product->ProdId == ProdId;
   if (HasProduct) {
     Info.Tool = Product->Tool;
-    Info.Description = Product->Description;
+    Info.Description = kDescriptions.at(Product->Description);
   }
 
   const auto *First = std::lower_bound(
@@ -171,14 +180,14 @@ RichToolInfo neverd::describeRichEntry(uint16_t ProdId, uint16_t Build) {
     Info.VisualStudioYear = Near.Year;
     Info.ExactBuild = Near.Build == Build;
     if (Info.ExactBuild)
-      Info.Description = Near.Description;
+      Info.Description = kDescriptions.at(Near.Description);
     if (!HasProduct)
       Info.Tool = Near.Tool;
     return Info;
   }
   // Without build records, a product id names its release only when it
   // belongs to one release; "VS2015+" spans every release since.
-  if (HasProduct && !llvm::StringRef(Product->Description).contains("+ ("))
+  if (HasProduct && !Info.Description.contains("+ ("))
     Info.VisualStudioYear = Product->Year;
   return Info;
 }
@@ -198,4 +207,18 @@ std::vector<unsigned> neverd::richToolsetYears(const RichHeader &Header) {
   }
   const std::set<unsigned> &Years = Linkers.empty() ? Code : Linkers;
   return std::vector<unsigned>(Years.begin(), Years.end());
+}
+
+bool neverd::hasMicrosoftCode(const RichHeader &Header) {
+  return Header.ChecksumMatches &&
+         llvm::any_of(Header.Entries, [](const RichEntry &E) {
+           return isCodeTool(describeRichEntry(E.ProdId, E.Build).Tool);
+         });
+}
+
+bool neverd::madeByMicrosoftTools(const RichHeader &Header) {
+  return hasMicrosoftCode(Header) &&
+         llvm::none_of(Header.Entries, [](const RichEntry &E) {
+           return E.ProdId == UnnamedTool;
+         });
 }

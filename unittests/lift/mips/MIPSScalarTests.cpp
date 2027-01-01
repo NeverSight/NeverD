@@ -87,6 +87,129 @@ constexpr StoreForm StoreForms[] = {{4, 42, Intrinsic::MIPSSwl, true},
                                     {8, 44, Intrinsic::MIPSSdl, true},
                                     {8, 45, Intrinsic::MIPSSdr, false}};
 
+TEST_P(MIPSScalar, ClassicReservationsUseTheFullAddressAndOriginalStoreValue) {
+  const bool Wide = isMIPS64(GetParam());
+  const bool Little = archLittleEndian(GetParam());
+  const va_t Base = Wide ? 0x100002000ull : 0x2000;
+  for (bool Double : {false, true}) {
+    if (Double && !Wide)
+      continue;
+    SCOPED_TRACE(Double);
+    const uint32_t LL = Double ? 0xd082fff8 : 0xc082fff8; // v0,-8(a0)
+    const uint32_t SC = Double ? 0xf082fff8 : 0xe082fff8;
+    const unsigned Bytes = Double ? 8 : 4;
+    const auto AsGPR = [&](uint64_t Value) -> uint64_t {
+      if (!Wide)
+        return uint32_t(Value);
+      return Double ? Value : uint64_t(int64_t(int32_t(Value)));
+    };
+    std::vector<uint8_t> Data(16, 0xa5);
+    const uint64_t Initial = 0x9123456789abcdefull;
+    for (unsigned I = 0; I < Bytes; ++I)
+      Data[Little ? I : Bytes - 1 - I] = uint8_t(Initial >> (I * 8));
+    auto Image = image(Base, Data);
+    NdOpEmulator E(Image);
+    E.setStrictMode(true);
+    E.setRegister(mipsreg::V0, 7);
+    E.setRegister(mipsreg::A0, Base + 8);
+    EXPECT_FALSE(execute(E, LL)); // No reservation model.
+    EXPECT_EQ(E.getRegister(mipsreg::V0), 7u);
+    ASSERT_TRUE(E.setMIPSReservationModel(16));
+    EXPECT_FALSE(execute(E, SC)); // Unknown incoming reservation.
+    EXPECT_EQ(E.getRegister(mipsreg::V0), 7u);
+    ASSERT_TRUE(execute(E, LL));
+    EXPECT_EQ(E.getRegister(mipsreg::V0), AsGPR(Initial));
+    E.clearMIPSReservation();
+    E.setRegister(mipsreg::V0, 3);
+    ASSERT_TRUE(execute(E, SC));
+    EXPECT_EQ(E.getRegister(mipsreg::V0), 0u);
+    ASSERT_TRUE(execute(E, LL));
+    EXPECT_EQ(E.getRegister(mipsreg::V0), AsGPR(Initial));
+
+    // The SC target register is both its data and its base. The success
+    // flag must overwrite it only after the old value has reached memory.
+    ASSERT_TRUE(execute(E, Double ? 0xf084fff8 : 0xe084fff8));
+    EXPECT_EQ(E.getRegister(mipsreg::A0), 1u);
+    E.setRegister(mipsreg::A0, Base + 8);
+    ASSERT_TRUE(execute(E, SC));
+    EXPECT_EQ(E.getRegister(mipsreg::V0), 0u);
+    ASSERT_TRUE(execute(E, LL));
+    EXPECT_EQ(E.getRegister(mipsreg::V0), AsGPR(Base + 8));
+    for (unsigned I = 0; I != Data.size(); ++I) {
+      LowOp Read;
+      Read.Opcode = NdOp::LOAD;
+      Read.Output = NdVar::tmp(0x9000, 1);
+      Read.addInput(NdVar::cst(Base + I, Wide ? 8 : 4));
+      ASSERT_TRUE(E.step(Read));
+      EXPECT_EQ(E.getRegister(0x9000),
+                I >= Bytes ? 0xa5
+                           : uint8_t((Base + 8) >>
+                                     (8 * (Little ? I : Bytes - 1 - I))));
+    }
+    // Even a discarded result must update reservation state. The zero
+    // register as SC source writes zero and consumes the reservation.
+    E.clearMIPSReservation();
+    ASSERT_TRUE(execute(E, LL & ~0x20000u));
+    if (Wide) {
+      EXPECT_FALSE(execute(E, SC ^ 0x10000000u));
+      EXPECT_EQ(E.getRegister(mipsreg::V0), AsGPR(Base + 8));
+    }
+    ASSERT_TRUE(execute(E, SC & ~0x20000u));
+    ASSERT_TRUE(execute(E, SC));
+    EXPECT_EQ(E.getRegister(mipsreg::V0), 0u);
+    ASSERT_TRUE(execute(E, LL));
+    EXPECT_EQ(E.getRegister(mipsreg::V0), 0u);
+    E.setRegister(mipsreg::V0, 13);
+    E.setRegister(mipsreg::A0, Base + 9);
+    EXPECT_FALSE(execute(E, LL));
+    EXPECT_FALSE(execute(E, SC));
+    EXPECT_EQ(E.getRegister(mipsreg::V0), 13u);
+  }
+}
+
+TEST_P(MIPSScalar, ClassicReservationsRequireTheRightISAAndGPRWidth) {
+  const bool Wide = isMIPS64(GetParam());
+  BinaryImage Image;
+  Image.Arch = GetParam();
+  Image.Bits = Wide ? Bitness::Bits64 : Bitness::Bits32;
+  Image.MIPS.emplace();
+  Image.MIPS->ABI = Wide ? MIPSABI::N64 : MIPSABI::O32;
+  for (unsigned Revision : {1u, 2u, 3u, 5u, 6u}) {
+    SCOPED_TRACE(Revision);
+    Image.MIPS->ISARevision = Revision;
+    Decoder Decode;
+    ASSERT_TRUE(Decode.init(Image));
+    for (uint32_t Word : {0xc0820000, 0xe0820000, 0xd0820000, 0xf0820000}) {
+      SCOPED_TRACE(Word);
+      const bool Double = Word & 0x10000000;
+      const bool Store = Word & 0x20000000;
+      const bool Allowed = Revision != 6 && (!Double || Wide);
+      const auto Bytes = bytes(Word);
+      DecodedInsn Instruction;
+      std::vector<LowOp> Ops;
+      if (!Decode.decodeOneForLift(Bytes.data(), Bytes.size(), 0x1000,
+                                   Instruction)) {
+        EXPECT_FALSE(Allowed);
+        continue;
+      }
+      if (!Allowed) {
+        EXPECT_THROW(Decode.liftToLow(Instruction, Ops), UnliftedInstruction);
+        EXPECT_TRUE(Ops.empty());
+        continue;
+      }
+      Decode.liftToLow(Instruction, Ops);
+      ASSERT_FALSE(Ops.empty());
+      ASSERT_EQ(Ops.front().Opcode, NdOp::INTRINSIC);
+      const auto Transfer =
+          mips::reservationTransfer(Intrinsic(Ops.front().Inputs[0].Offset));
+      ASSERT_TRUE(Transfer);
+      EXPECT_EQ(Transfer->Store, Store);
+      EXPECT_FALSE(Transfer->Paired);
+      EXPECT_EQ(Transfer->bytes(), Double ? 8 : 4);
+    }
+  }
+}
+
 TEST_P(MIPSScalar, MergeStoresWriteOnlySelectedBytesWithoutReadingNeighbors) {
   const bool Little = archLittleEndian(GetParam());
   const unsigned GPRBytes = isMIPS64(GetParam()) ? 8 : 4;
@@ -344,6 +467,68 @@ TEST_P(MIPSScalar, WordDivisionPreservesQuotientRemainderAndUndefinedResults) {
   }
 }
 
+TEST_P(MIPSScalar, ConditionalTrapsCompareFullRegistersAndSignedImmediates) {
+  auto Image = image(0x2000, {});
+  const uint64_t Mask = isMIPS64(GetParam()) ? UINT64_MAX : UINT32_MAX;
+  // Each row supplies one pair that traps and one that continues. The
+  // unsigned immediate comparisons must also sign-extend the immediate.
+  struct Case {
+    unsigned Kind;
+    uint64_t Traps, Continues;
+  };
+  const Case Cases[] = {
+      {0, 0, Mask - 2},   // TGE
+      {1, Mask, 0x10000}, // TGEU
+      {2, Mask - 2, 0},   // TLT
+      {3, 0x10000, Mask}, // TLTU
+      {4, Mask - 1, 0},   // TEQ
+      {6, 0, Mask - 1},   // TNE
+  };
+  for (const auto &C : Cases)
+    for (uint32_t Word : {0x0085fff0u | C.Kind, 0x0488fffeu | (C.Kind << 16)}) {
+      SCOPED_TRACE(Word);
+      const auto Ops = lift(Word);
+      ASSERT_FALSE(Ops.empty());
+      const auto &Check = Ops.back();
+      ASSERT_TRUE(mipsScalarLowShapeIsValid(Check, GetParam()));
+      EXPECT_EQ(Check.Opcode, NdOp::INTRINSIC);
+      EXPECT_EQ(Check.Output.Size, 0u);
+      EXPECT_EQ(Check.NumInputs, 2u);
+      for (const uint64_t A : {C.Traps, C.Continues}) {
+        NdOpEmulator E(Image);
+        E.setStrictMode(true);
+        E.setRegister(mipsreg::A0, A);
+        E.setRegister(mipsreg::A1, Mask - 1);
+        for (size_t I = 0; I + 1 < Ops.size(); ++I)
+          ASSERT_TRUE(E.step(Ops[I]));
+        EXPECT_EQ(E.step(Check), A == C.Continues);
+        EXPECT_EQ(E.getRegister(mipsreg::A0), A);
+        EXPECT_EQ(E.getRegister(mipsreg::A1), Mask - 1);
+      }
+      NdOpEmulator Missing(Image);
+      Missing.setStrictMode(true);
+      EXPECT_FALSE(Missing.step(Check));
+      auto Bad = Check;
+      Bad.Inputs[1] = NdVar::cst(0, 4);
+      EXPECT_FALSE(mipsScalarLowShapeIsValid(Bad, GetParam()));
+      EXPECT_FALSE(Missing.step(Bad));
+      Bad.Inputs[1] = NdVar::cst(2, 1);
+      EXPECT_FALSE(mipsScalarLowShapeIsValid(Bad, GetParam()));
+      EXPECT_FALSE(Missing.step(Bad));
+      Bad.Inputs[1] = NdVar::cst(0, 1);
+      Bad.Output = NdVar::reg(mipsreg::V0, 4);
+      EXPECT_FALSE(mipsScalarLowShapeIsValid(Bad, GetParam()));
+      EXPECT_FALSE(Missing.step(Bad));
+    }
+  if (isMIPS64(GetParam())) {
+    NdOpEmulator E(Image);
+    E.setStrictMode(true);
+    E.setRegister(mipsreg::A0, uint64_t{1} << 32);
+    E.setRegister(mipsreg::A1, 0);
+    EXPECT_TRUE(execute(E, 0x008501f4)); // teq a0,a1,7
+  }
+}
+
 TEST_P(MIPSScalar, WordDivisionValidatesShapesAndAllInputBytesBeforeWriting) {
   auto Image = image(0x2000, {});
   for (Intrinsic Id :
@@ -472,6 +657,92 @@ TEST_P(MIPSScalar, ZeroDestinationStillReadsAndBaseMayEqualDestination) {
   Emulator.setRegister(mipsreg::A0, 0x2000);
   ASSERT_TRUE(execute(Emulator, 0x88840001)); // lwl a0,1(a0)
   EXPECT_NE(Emulator.getRegister(mipsreg::A0), 0x2000u);
+}
+
+TEST_P(MIPSScalar, WordAccumulatesUseTheLowHalvesOfBothMultiplyRegisters) {
+  const bool Wide = isMIPS64(GetParam());
+  const auto Extend = [Wide](uint32_t Bits) -> uint64_t {
+    return Wide ? uint64_t(int64_t(int32_t(Bits))) : Bits;
+  };
+  auto Image = image(0x2000, {});
+  for (uint32_t Word : {0x70850000, 0x70850001, 0x70850004, 0x70850005}) {
+    SCOPED_TRACE(Word);
+    const auto Ops = lift(Word);
+    ASSERT_FALSE(Ops.empty());
+    for (uint32_t A : {0u, 3u, 0x80000000u, 0xffffffffu})
+      for (uint32_t B : {0u, 5u, 0x80000001u, 0xffffffffu})
+        for (uint64_t Seed : {UINT64_C(0), UINT64_C(0x800000007fffffff),
+                              UINT64_C(0x12345678ffffffff), UINT64_MAX}) {
+          SCOPED_TRACE(A);
+          SCOPED_TRACE(B);
+          SCOPED_TRACE(Seed);
+          NdOpEmulator E(Image);
+          E.setStrictMode(true);
+          E.setRegister(mipsreg::A0, Extend(A));
+          E.setRegister(mipsreg::A1, Extend(B));
+          E.setRegister(mipsreg::HI,
+                        (Seed >> 32) |
+                            (Wide ? UINT64_C(0x55aa55aa00000000) : 0));
+          E.setRegister(mipsreg::LO, Wide ? Seed : uint32_t(Seed));
+          E.setRegister(mipsreg::AC0Pending, 1);
+          for (const auto &Op : Ops)
+            ASSERT_TRUE(E.step(Op));
+          const uint64_t Product =
+              Word & 1 ? uint64_t(A) * B
+                       : uint64_t(int64_t(int32_t(A)) * int64_t(int32_t(B)));
+          const uint64_t Result = Word & 4 ? Seed - Product : Seed + Product;
+          EXPECT_EQ(E.getRegister(mipsreg::HI), Extend(uint32_t(Result >> 32)));
+          EXPECT_EQ(E.getRegister(mipsreg::LO), Extend(uint32_t(Result)));
+          EXPECT_EQ(E.getRegister(mipsreg::AC0Pending), 0u);
+        }
+    if (Wide)
+      for (const auto Bad : {mipsreg::A0, mipsreg::A1}) {
+        NdOpEmulator E(Image);
+        E.setStrictMode(true);
+        E.setRegister(mipsreg::A0, 1);
+        E.setRegister(mipsreg::A1, 2);
+        E.setRegister(Bad, UINT64_C(0x0000000080000000));
+        E.setRegister(mipsreg::HI, 3);
+        E.setRegister(mipsreg::LO, 4);
+        E.setRegister(mipsreg::AC0Pending, 1);
+        EXPECT_FALSE(execute(E, Word));
+        EXPECT_EQ(E.getRegister(mipsreg::HI), 3u);
+        EXPECT_EQ(E.getRegister(mipsreg::LO), 4u);
+        EXPECT_EQ(E.getRegister(mipsreg::AC0Pending), 1u);
+      }
+  }
+}
+
+TEST_P(MIPSScalar, WordAccumulatesRequireTheClassicEncodingWithoutDSP) {
+  auto Image = image(0x2000, {});
+  Image.MIPS.emplace();
+  Image.MIPS->ABI = isMIPS64(GetParam()) ? MIPSABI::N64 : MIPSABI::O32;
+  for (unsigned Revision : {1u, 2u, 3u, 5u, 6u}) {
+    SCOPED_TRACE(Revision);
+    Image.MIPS->ISARevision = Revision;
+    Decoder Decode;
+    ASSERT_TRUE(Decode.init(Image));
+    for (uint32_t Base : {0x70850000, 0x70850001, 0x70850004, 0x70850005})
+      for (uint32_t Extra : {0, 0x40, 0x800, 0x2000}) {
+        SCOPED_TRACE(Base | Extra);
+        const auto Bytes = bytes(Base | Extra);
+        DecodedInsn Instruction;
+        std::vector<LowOp> Ops;
+        const bool Allowed = Revision != 6 && Extra == 0;
+        if (!Decode.decodeOneForLift(Bytes.data(), Bytes.size(), 0x1000,
+                                     Instruction)) {
+          EXPECT_FALSE(Allowed);
+          continue;
+        }
+        if (Allowed) {
+          ASSERT_NO_THROW(Decode.liftToLow(Instruction, Ops));
+          EXPECT_FALSE(Ops.empty());
+        } else {
+          EXPECT_THROW(Decode.liftToLow(Instruction, Ops), UnliftedInstruction);
+          EXPECT_TRUE(Ops.empty());
+        }
+      }
+  }
 }
 
 TEST_P(MIPSScalar, MulInvalidatesBothAccumulatorsUntilTheyAreOverwritten) {

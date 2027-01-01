@@ -4,6 +4,22 @@
   <context>
     <name>neverd::harness::TerminalText</name>
     <message>
+      <source>Later updates stay with the previous answer.</source>
+      <translation>Later updates stay with the previous answer.</translation>
+    </message>
+    <message>
+      <source>Send again with the original context? Your draft stays here. Switch back to the previous answer to see its follow-ups.</source>
+      <translation>Send again with the original context? Your draft stays here. Switch back to the previous answer to see its follow-ups.</translation>
+    </message>
+    <message>
+      <source>Cannot read the collaboration profile.</source>
+      <translation>Cannot read the collaboration profile.</translation>
+    </message>
+    <message>
+      <source>Token file</source>
+      <translation>Token file</translation>
+    </message>
+    <message>
       <source>
 
 Project  </source>
@@ -146,9 +162,9 @@ Esc      Go back</translation>
 </translation>
     </message>
     <message>
-      <source>Enter    Send or queue in chat; select in lists
+      <source>Enter    Send (during a task: %1); select in lists
 </source>
-      <translation>Enter    Send or queue in chat; select in lists
+      <translation>Enter    Send (during a task: %1); select in lists
 </translation>
     </message>
     <message>
@@ -164,8 +180,8 @@ Esc      Go back</translation>
       <translation>Ctrl-P Commands</translation>
     </message>
     <message>
-      <source>Enter Send/Queue</source>
-      <translation>Enter Send/Queue</translation>
+      <source>Send</source>
+      <translation>Send</translation>
     </message>
     <message>
       <source>Enter a file path.</source>
@@ -262,10 +278,6 @@ F10      Quit
     <message>
       <source>F5   Send or queue message</source>
       <translation>F5   Send or queue message</translation>
-    </message>
-    <message>
-      <source>F5 Send/Queue</source>
-      <translation>F5 Send/Queue</translation>
     </message>
     <message>
       <source>F6   Steer current run</source>
@@ -828,6 +840,22 @@ F10      Quit
     <message>
       <source>Set start</source>
       <translation>Set start</translation>
+    </message>
+    <message>
+      <source>Add multiple files…</source>
+      <translation>Add multiple files…</translation>
+    </message>
+    <message>
+      <source>One absolute file path per line</source>
+      <translation>One absolute file path per line</translation>
+    </message>
+    <message>
+      <source>Paste image</source>
+      <translation>Paste image</translation>
+    </message>
+    <message>
+      <source>No clipboard image available. Choose a file with F3.</source>
+      <translation>No clipboard image available. Choose a file with F3.</translation>
     </message>
   </context>
   <context>

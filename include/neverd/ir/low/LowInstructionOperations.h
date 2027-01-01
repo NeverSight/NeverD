@@ -82,10 +82,18 @@ isNoReturnBreakpoint(llvm::ArrayRef<LowOp> Ops,
     return false;
   if (Id == Intrinsic::Brk)
     return Ops.size() == 1;
-  // Each Thumb instruction first materializes its architectural PC.
+  // The code is one of the state the instruction runs in.
+  const uint64_t Code = Op.Inputs[1].Offset;
+  const bool Thumb = Mode == InstructionMode::Thumb;
+  if (Thumb ? Size != sizeof(uint16_t) ||
+                  (Code != kWindowsARMFastFailCode &&
+                   !isARMBuiltinTrapCode(Code, /*Thumb=*/true))
+            : Mode != InstructionMode::ARM || Size != sizeof(uint32_t) ||
+                  !isARMBuiltinTrapCode(Code, /*Thumb=*/false))
+    return false;
+  // Each ARM instruction first materializes its architectural PC.
   const auto &PC = Ops.front();
-  return Mode == InstructionMode::Thumb && Size == sizeof(uint16_t) &&
-         Ops.size() == 2 && PC.Addr == Op.Addr && PC.Opcode == NdOp::COPY &&
+  return Ops.size() == 2 && PC.Addr == Op.Addr && PC.Opcode == NdOp::COPY &&
          PC.Output == NdVar::reg(armreg::PC, 4) && PC.NumInputs == 1 &&
          PC.Inputs[0] == NdVar::address(armreg::pcReadValue(Op.Addr, Mode), 4);
 }

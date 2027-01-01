@@ -10,6 +10,7 @@
 #include "MarkdownDocument.h"
 
 #include "Config.h"
+#include "client/Passage.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QClipboard>
@@ -23,6 +24,7 @@
 #include <QTextCursor>
 #include <QTextLayout>
 #include <QTextTable>
+#include <QUrl>
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -79,6 +81,12 @@ MarkdownDocument::MarkdownDocument(QObject *parent) : QObject(parent) {
 QString MarkdownDocument::fileLanguage(const QString &name,
                                        const QString &source) const {
   return syntax::detect(name, source);
+}
+
+QString MarkdownDocument::documentLanguage(const QString &language,
+                                           const QString &dialect,
+                                           const QString &view, int function) {
+  return syntax::documentLanguage(language, dialect, view, function);
 }
 
 QVariantList MarkdownDocument::languages() const { return syntax::languages(); }
@@ -588,6 +596,39 @@ QVariantList MarkdownDocument::codePanels() const {
   return panels;
 }
 
+// Index real rendered citations, not Markdown-like text inside code. Keep
+// repeated occurrences, joining only fragments of a single styled link.
+QVariantList MarkdownDocument::evidenceLinks() const {
+  QVariantList links;
+  int next = -1;
+  QString previous;
+  for (auto block = Document.begin(); block.isValid(); block = block.next()) {
+    for (auto it = block.begin(); !it.atEnd(); ++it) {
+      const auto fragment = it.fragment();
+      const auto format = fragment.charFormat();
+      if (!format.isAnchor())
+        continue;
+      const auto href = format.anchorHref();
+      const QUrl url(href);
+      if (url.scheme() != "nd-evidence" || url.host().isEmpty())
+        continue;
+      if (fragment.position() == next && href == previous) {
+        auto entry = links.last().toMap();
+        entry["title"] = entry["title"].toString() + fragment.text();
+        links.last() = entry;
+      } else {
+        links.append(QVariantMap{{"title", fragment.text()},
+                                 {"context", block.text().simplified()},
+                                 {"link", href},
+                                 {"start", fragment.position()}});
+      }
+      previous = href;
+      next = fragment.position() + fragment.length();
+    }
+  }
+  return links;
+}
+
 QVariantList MarkdownDocument::outline() const {
   // Use rendered positions, not offsets in the Markdown source. Duplicate
   // headings and heading-like text inside fences must remain unambiguous.
@@ -612,6 +653,16 @@ QVariantList MarkdownDocument::quoteBars() const {
     bars.append(Document.documentLayout()->blockBoundingRect(
         Document.findBlock(position)));
   return bars;
+}
+
+QVariantMap MarkdownDocument::selectPassage(const QString &messageId,
+                                            int version, int start,
+                                            const QString &text) const {
+  return passage::select(messageId, version, Document.toRawText(), start, text);
+}
+
+QVariantMap MarkdownDocument::locatePassage(const QVariantMap &anchor) const {
+  return passage::locate(Document.toRawText(), anchor);
 }
 
 // Use the same block boundaries as the inline copy buttons. Never parse

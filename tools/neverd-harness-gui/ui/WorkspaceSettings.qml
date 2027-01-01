@@ -30,9 +30,16 @@ Popup {
     property string saveError: ""
     property string originalAppearance: ""
     property var initialPrompt: null
+    // Capture the settings target, not a binding to a later active project.
+    property var approvalProject: null
+    readonly property var approvalModes: ["inherit", "ask", "allow", "deny"]
+    readonly property bool projectApprovalEdited: !!approvalProject &&
+        approvalModes[projectApprovalMode.currentIndex] !== approvalProject.mode
     readonly property string selectedChannel: updateChannel.currentIndex === 1 ? "nightly" : "stable"
     readonly property bool channelEdited: selectedChannel !== appWindow.updates.channel
+    readonly property string followUp: followUpChoice.currentIndex === 1 ? "steer" : "queue"
     readonly property bool edited: visible && (guiField.text !== backend.guiPath
+        || followUp !== appearance.preferences.followUp
         || (pendingAccess && pendingAccess !== backend.toolAccess)
         || sharingCheck.checked !== backend.sharing
         || channelEdited || autoCheckUpdates.checked !== appWindow.updates.autoCheck
@@ -40,6 +47,7 @@ Popup {
         || useMemoryCheck.checked !== backend.useMemory
         || generateMemoryCheck.checked !== backend.generateMemory
         || (objectApprovalMode.currentIndex === 1) !== backend.autoAddAnalysisObjects
+        || projectApprovalEdited
         || JSON.stringify(appearancePage.values()) !== originalAppearance)
     readonly property string query: search.text.trim().toLowerCase()
     readonly property bool narrow: width < 960
@@ -85,6 +93,7 @@ Popup {
         page = 0
         saveError = ""
         appearancePage.load()
+        followUpChoice.currentIndex = appearance.preferences.followUp === "steer" ? 1 : 0
         originalAppearance = JSON.stringify(appearancePage.values())
         promptDraft.load(initialPrompt?.snapshot)
         if (initialPrompt) {
@@ -98,6 +107,11 @@ Popup {
         useMemoryCheck.checked = backend.useMemory
         generateMemoryCheck.checked = backend.generateMemory
         objectApprovalMode.currentIndex = backend.autoAddAnalysisObjects ? 1 : 0
+        const project = backend.activeProject
+        approvalProject = project?.id && approvalModes.includes(project.objectApprovalMode)
+                ? {id: project.id, name: project.name, directory: project.directory, mode: project.objectApprovalMode}
+                : null
+        projectApprovalMode.currentIndex = approvalProject ? approvalModes.indexOf(approvalProject.mode) : 0
         guiField.text = backend.guiPath
         content.scrollToStart()
     }
@@ -121,15 +135,20 @@ Popup {
         if (pendingAccess && pendingAccess !== backend.toolAccess && !backend.updateToolAccess(pendingAccess))
             return
         const autoAdd = objectApprovalMode.currentIndex === 1
-        if ((sharingCheck.checked !== backend.sharing || guiField.text !== backend.guiPath ||
-             autoAdd !== backend.autoAddAnalysisObjects) &&
-            !backend.updateWorkspaceSettings(sharingCheck.checked, backend.lightTheme, guiField.text, autoAdd))
+        if (projectApprovalEdited) {
+            if (!backend.updateProjectWorkspaceSettings(sharingCheck.checked, backend.lightTheme,
+                    guiField.text, autoAdd, approvalProject.id, approvalModes[projectApprovalMode.currentIndex]))
+                return
+        } else if ((sharingCheck.checked !== backend.sharing || guiField.text !== backend.guiPath ||
+                    autoAdd !== backend.autoAddAnalysisObjects) &&
+                   !backend.updateWorkspaceSettings(sharingCheck.checked, backend.lightTheme, guiField.text, autoAdd)) {
             return
+        }
         if ((useMemoryCheck.checked !== backend.useMemory || generateMemoryCheck.checked !== backend.generateMemory) &&
             !backend.updateMemorySettings(useMemoryCheck.checked, generateMemoryCheck.checked))
             return
         if (!promptDraft.save()) return
-        saveError = appearance.save(appearancePage.values())
+        saveError = appearance.save(Object.assign(appearancePage.values(), {followUp: settings.followUp}))
         if (saveError) return
         if (autoCheckUpdates.checked !== appWindow.updates.autoCheck)
             appWindow.updates.autoCheck = autoCheckUpdates.checked
@@ -138,6 +157,16 @@ Popup {
         close()
     }
 
+    // These lists have a fixed order. Replacing a translated ComboBox
+    // model resets it to row zero, which can silently change a permission.
+    component SettingsChoice: ChoiceField {
+        required property var labels
+        onLabelsChanged: {
+            const index = currentIndex
+            model = labels
+            if (index >= 0) currentIndex = index
+        }
+    }
     component Caption: Label {
         textFormat: Text.PlainText
         color: Theme.secondary
@@ -177,6 +206,7 @@ Popup {
         rightPadding: 10
         font.weight: checked ? Font.DemiBold : Font.Normal
         checked: settings.page === number
+        glyphColor: checked && !Theme.highContrast ? Theme.navigationInk : commandInk
         visible: settings.matches(number, keywords)
         onClicked: settings.page = number
         Layout.minimumWidth: 0
@@ -277,16 +307,16 @@ Popup {
                             objectName: "settingsGeneral"
                             number: 0
                             glyph: "options"
-                            glyphColor: Theme.chrome("RowIconNavigation")
                             keywords: [modelLink.hint, toolLink.text, toolsLabel.text, accessLabel.text, accessChoice.choices.map(c => c.label).join(' '), permissionLabel.text, guiLabel.text, dataLabel.text,
-                                       updatesLabel.text, autoCheckUpdates.title, channelLabel.text, updateChannel.model.join(" "), updateCheck.text, "API"].join(" ")
+                                       projectPermissionLabel.text, projectApprovalMode.labels.join(" "),
+                                       followUpLabel.text, followUpChoice.labels.join(" "), "Enter",
+                                       updatesLabel.text, autoCheckUpdates.title, channelLabel.text, updateChannel.labels.join(" "), updateCheck.text, "API"].join(" ")
                         }
                         SectionButton {
                             id: appearanceTab
                             objectName: "settingsAppearance"
                             number: 1
                             glyph: "sun"
-                            glyphColor: Theme.chrome("RowIconSearch")
                             keywords: [qsTranslate("AppearanceSettings", "Language"), qsTranslate("AppearanceSettings", "Theme"),
                                        qsTranslate("AppearanceSettings", "Interface font size"),
                                        qsTranslate("AppearanceSettings", "Conversation font size"),
@@ -297,7 +327,6 @@ Popup {
                             objectName: "settingsPrompt"
                             number: 2
                             glyph: "quote"
-                            glyphColor: Theme.chrome("RowIconList")
                             keywords: promptDraft.keywords
                             onClicked: promptDraft.focusEditor()
                         }
@@ -314,7 +343,6 @@ Popup {
                             objectName: "settingsMemory"
                             number: 3
                             glyph: "bookmark"
-                            glyphColor: Theme.chrome("RowIconTransform")
                             keywords: [sharingCheck.title, useMemoryCheck.title, generateMemoryCheck.title].join(" ")
                         }
                         SectionButton {
@@ -322,7 +350,6 @@ Popup {
                             objectName: "settingsArchive"
                             number: 4
                             glyph: "archive"
-                            glyphColor: Theme.chrome("RowIconLibrary")
                         }
                         Caption {
                             Layout.topMargin: 16
@@ -417,11 +444,29 @@ Popup {
                             ActionButton {
                                 id: modelLink
                                 glyph: "options"
-                                glyphColor: Theme.activityInk
                                 text: qsTranslate("Conversation", "Configure model…")
                                 hint: qsTr("Model and analysis settings…")
                                 Layout.maximumWidth: content.availableWidth * 0.58
                                 onClicked: settings.openModel()
+                            }
+                        }
+                        Rule {}
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Caption {
+                                id: followUpLabel
+                                text: qsTr("Enter while a task is running")
+                                color: Theme.text
+                                font.pointSize: Theme.basePointSize
+                            }
+                            SettingsChoice {
+                                id: followUpChoice
+                                objectName: "settingsFollowUp"
+                                Accessible.name: followUpLabel.text
+                                labels: [qsTranslate("Conversation", "Queue for the next round"),
+                                         qsTranslate("Conversation", "Add to the current task")]
+                                Layout.preferredWidth: objectApprovalMode.menuWidth
+                                popup.x: mirrored ? 0 : width - popup.width
                             }
                         }
                         Rule {}
@@ -435,7 +480,6 @@ Popup {
                             }
                             ActionButton {
                                 id: toolLink
-                                glyphColor: Theme.activityInk
                                 objectName: "settingsToolCenter"
                                 glyph: "link"
                                 text: qsTr("Tool Center…")
@@ -471,20 +515,54 @@ Popup {
                         Rule { visible: accessChoice.selected >= 0 }
                         RowLayout {
                             Layout.fillWidth: true
-                            Caption {
-                                id: permissionLabel
-                                text: qsTr("Analysis objects added by AI")
-                                color: Theme.text
-                                font.pointSize: Theme.basePointSize
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: Theme.spaceTiny
+                                Caption {
+                                    id: permissionLabel
+                                    text: qsTr("Analysis objects added by AI")
+                                    color: Theme.text
+                                    font.pointSize: Theme.basePointSize
+                                }
+                                Caption { visible: !!settings.approvalProject; text: qsTr("Workspace default") }
                             }
-                            ChoiceField {
+                            SettingsChoice {
                                 id: objectApprovalMode
-                                model: [qsTr("Require approval each time"), qsTr("Allow automatically")]
-                                readonly property real menuWidth: Math.min(Math.max(fittingWidth, accessChoice.implicitWidth),
+                                objectName: "settingsObjectApproval"
+                                labels: [qsTr("Require approval each time"), qsTr("Allow automatically")]
+                                readonly property real menuWidth: Math.min(Math.max(fittingWidth, accessChoice.implicitWidth,
+                                                                           followUpChoice.fittingWidth, projectApprovalMode.fittingWidth),
                                                                            content.availableWidth * 0.48)
                                 Layout.preferredWidth: menuWidth
                                 popup.x: mirrored ? 0 : width - popup.width
                                 Accessible.name: permissionLabel.text
+                            }
+                        }
+                        RowLayout {
+                            visible: !!settings.approvalProject
+                            Layout.fillWidth: true
+                            Caption {
+                                id: projectPermissionLabel
+                                text: settings.approvalProject ? qsTr("This project: %1").arg(settings.approvalProject.name) : ""
+                                color: Theme.text
+                                font.pointSize: Theme.basePointSize
+                                Layout.minimumWidth: 0
+                                maximumLineCount: 2
+                                elide: Text.ElideMiddle
+                                HoverHandler { id: approvalProjectHover }
+                                ThemedToolTip {
+                                    visible: approvalProjectHover.hovered
+                                    text: settings.approvalProject?.directory || ""
+                                }
+                            }
+                            SettingsChoice {
+                                id: projectApprovalMode
+                                objectName: "settingsProjectObjectApproval"
+                                labels: [qsTr("Use workspace default"), qsTr("Require approval each time"),
+                                         qsTr("Allow automatically"), qsTr("Decline automatically")]
+                                Layout.preferredWidth: objectApprovalMode.menuWidth
+                                popup.x: mirrored ? 0 : width - popup.width
+                                Accessible.name: permissionLabel.text + " · " + projectPermissionLabel.text
                             }
                         }
                         Heading { text: qsTr("Local paths"); Layout.topMargin: Theme.spaceLarge }
@@ -496,7 +574,7 @@ Popup {
                             RowLayout {
                                 Layout.fillWidth: true
                                 Field { id: guiField; placeholderText: qsTr("Leave empty to search the adjacent directory and PATH"); Layout.fillWidth: true; Layout.minimumWidth: 0 }
-                                ActionButton { glyph: "open"; glyphColor: Theme.folderInk; hint: qsTr("Choose executable…"); onClicked: settings.chooseWorkbench() }
+                                ActionButton { glyph: "open"; hint: qsTr("Choose executable…"); onClicked: settings.chooseWorkbench() }
                             }
                         }
                         Rule {}
@@ -523,10 +601,10 @@ Popup {
                                 color: Theme.text
                                 font.pointSize: Theme.basePointSize
                             }
-                            ChoiceField {
+                            SettingsChoice {
                                 id: updateChannel
                                 objectName: "settingsUpdateChannel"
-                                model: [qsTr("Stable"), qsTr("Nightly")]
+                                labels: [qsTr("Stable"), qsTr("Nightly")]
                                 enabled: !settings.appWindow.updates.busy
                             }
                         }
@@ -542,7 +620,6 @@ Popup {
                                 id: updateCheck
                                 objectName: "settingsCheckUpdates"
                                 glyph: "sync"
-                                glyphColor: Theme.workspaceInk(glyph)
                                 text: qsTr("Check for Updates…")
                                 enabled: !settings.appWindow.updates.busy && !settings.channelEdited
                                 hint: settings.channelEdited ? qsTr("Save settings") : text

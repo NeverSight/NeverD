@@ -12,6 +12,10 @@ in `lib/pipeline/BytecodeRecovery.cpp`. The decoder remains the authority for
 encoding and CFG validation; the pipeline owns state lowering and source-route
 selection. Plugins supply their own container reader and rules.
 
+For a file reader plus a named register model, disassembler and dynamic
+instruction semantics in one Python plugin, start with
+[architecture plugins](architecture-plugins.md) and `neverd arch`.
+
 ```sh
 python3 scripts/build.py build-release --target neverd NeverDBytecodeAnalysisTests
 build-release/bin/neverd bytecode program.bin --profile language.json \
@@ -511,7 +515,7 @@ a terminating NUL. Each input is limited to 64 MiB. The strict request is:
 
 Replace the empty `encodings` placeholder with a nonempty profile such as the
 example above. Only `schemaVersion`, `profile` and `functions` are mandatory.
-`output` is `check`, `highc` (default) or `llvmc`; optimization requires `llvmc`.
+`output` is `check`, `highc` (default), `llvmc` or `pseudocode`; optimization requires `llvmc`.
 `with_context` is a boolean, default false, selecting the source contract above.
 Unknown fields and wrong field types fail. Function declarations, bindings and
 whole-request instruction/operation budgets are validated by the same engine
@@ -523,9 +527,20 @@ Every non-null response is owned, including errors. Success contains
 `mapped_observations`, and `unmapped_observations`. The boolean
 `with_context` reports the selected ABI even in check mode, without claiming
 source conversion or execution was verified. Scope is `cfg` for check
-mode, whose source is empty, or `state-c` for source emission. Failure contains
+mode, whose source is empty, `pseudocode` for inspection, or `state-c` for C emission. Failure contains
 `ok: false` and `error`, without partial source. Counts cover reachable bytes;
 unvisited input is still unclassified.
+
+Two optional keys work with both static profiles and decoder callbacks:
+
+- `include_cfg: true` adds `cfg`, an array of `{function,start,end,successors}`
+  with unsigned logical addresses, exclusive ends and successor block starts.
+  These are the reachable blocks **before** state-ABI lowering.
+- For `output: "pseudocode"` only, `registers` is an optional ordered array of
+  disjoint `{name,offset,size}` fields in the declared bank. The names must be
+  distinct C identifiers, sizes 1, 2, 4 or 8 bytes. The result contains HighC
+  definitions without the C preamble. Names are for display, not a C layout
+  guarantee. This view rejects observations and `unaligned_pointers: true`.
 
 Python plugins can use the typed wrapper:
 

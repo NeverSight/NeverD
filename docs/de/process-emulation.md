@@ -77,6 +77,12 @@ Implementiert sind `write`, `writev`, `exit`, `exit_group`, `getpid` und `gettid
 
 Implementiert sind außerdem `set_tid_address`, `set_robust_list`, `prlimit64` und `getrandom`. `set_tid_address` speichert das Wort und liefert die TID des Aufrufers; `set_robust_list` akzeptiert nur den 24-Byte-LP64-Kopf und liefert sonst `EINVAL`. Beendet sich eine Task einer Workload mit mehreren Threads, wird ihr `clear_child_tid`-Wort genullt und ein Fehler wie unter Linux ignoriert; hält die Robust-Liste noch einen Futex oder eine ausstehende Sperre, stoppt die Workload, weil der Owner-died-Durchlauf nicht modelliert ist. `prlimit64` sucht die Task per ID (sonst `ESRCH`), prüft die Ressource (`EINVAL` ab 16) und kopiert dann das alte Limit: `RLIMIT_STACK` ist die feste, nie wachsende `stack_size`-Abbildung, `RLIMIT_NOFILE` ist `linux_files.descriptor_limit`. Andere Ressourcen und jedes Setzen eines Limits stoppen als nicht unterstützt. `getrandom` prüft seine Flags wie Linux, begrenzt die Länge auf die Übertragungsgrenze und prüft vor dem Kopieren den ganzen Bereich; ein Fehler nach kopierten Bytes liefert dieses Präfix. Die Bytes stammen aus einem deterministischen Modellstrom: Block N ist der SHA-256 des Eingabe-SHA-256, gefolgt von N als 64-Bit-Little-Endian-Ganzzahl. Wie `AT_RANDOM` ist dies ausdrücklich reproduzierbare Modellentropie, kein kryptografischer Zufall, und keine Anfrage blockiert. Siehe die Linux-Implementierungen von [getrandom](https://github.com/torvalds/linux/blob/v6.12/drivers/char/random.c), [prlimit64](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c) und der [Robust-Liste](https://github.com/torvalds/linux/blob/v6.12/kernel/futex/core.c).
 
+Unter Linux und Android liefert `getppid` den Wert von `linux_files.dynamic_proc.parent_pid`. `prctl` kopiert mit `PR_SET_NAME` bis zu 15 Bytes für den Threadnamen. `PR_GET_NAME` schreibt 16 Bytes und füllt mit Nullen auf. Der Anfangsname stammt aus `dynamic_proc.name`. Neue Threads erben den aktuellen Namen des erzeugenden Threads. `/proc/thread-self/comm` zeigt den eigenen Namen. `get_robust_list` schreibt für eine lokale TID zuerst die Größe 24 und dann den Zeiger auf den Listenkopf, jeweils als 64-Bit-Wert. TID 0 steht für den Aufrufer.
+
+`getresuid` und `getresgid` schreiben die reale, effektive und gespeicherte ID in dieser Reihenfolge als 32-Bit-Werte. Alle drei sind 1000. Ein Fehler lässt frühere Schreibvorgänge bestehen. In `linux_files.dynamic_proc` liefern `groups`, `process_group_id` und `session_id` die Werte für `getgroups`, `getpgid`/`getpgrp` und `getsid`. Eine leere Liste schließt zusätzliche Gruppen aus. Fehlt die angefragte Angabe, hält die lokale Abfrage an. Unter arm64 fragt `getpgid(0)` die eigene Prozessgruppe ab. Bionic bietet `getpgrp()` auf beiden Architekturen an.
+
+Die Pfadsuche beginnt an der Wurzel, im Arbeitsverzeichnis oder, soweit unterstützt, bei einem Verzeichnisdeskriptor. Für jedes durchlaufene Verzeichnis mit bekannten Metadaten gelten die Rechte der ersten passenden Klasse (Eigentümer, primäre oder zusätzliche Gruppe, sonstige Benutzer). Fehlt das Suchrecht, wird auch bei fehlender nächster Komponente `EACCES` zurückgegeben. Relative Pfade prüfen die Vorfahren des Startverzeichnisses nicht erneut.
+
 Statische `PT_TLS`-Vorlagen werden als Loader-Fakten validiert: genau eine Vorlage, begrenzte Datei-/Speicherbereiche, passende Ausrichtung und lesbare initialisierte Bytes. Der Gaststart allokiert und initialisiert TLS-Blöcke und setzt den Thread-Pointer; das Linux-Modell erfindet kein libc-spezifisches TCB oder DTV. Compiler-erzeugtes local-exec TLS in freestanding Programmen wird damit unterstützt. Dynamisches TLS richtet ein geladener Interpreter selbst ein; OS-Threads bleiben außerhalb des Umfangs.
 
 Auf x64 unterstützt `arch_prctl` `ARCH_SET_FS`, `ARCH_GET_FS`, `ARCH_SET_GS` und `ARCH_GET_GS`. Set akzeptiert eine User-Basis auch ohne Mapping; spätere Dereferenzierungen prüfen weiterhin Rechte. Kernel-Basen liefern Gast-`EPERM`, ungültige Get-Ziele Gast-`EFAULT`, ohne CPU-Fault. Andere Operationen schlagen ausdrücklich fehl. ARM64 installiert `TPIDR_EL0` mit `MSR`; `MRS`, FS/GS-Speicherzugriffe und Kontextwiederherstellung erhalten Thread-Pointer über Quanten und Backend-Eintritte. Das implementiert keinen Scheduler.
@@ -93,17 +99,79 @@ Längen werden auf Seiten aufgerundet. `munmap` toleriert Lücken und wiederholt
 
 Gemeinsame Mappings gewöhnlicher Dateien und anonymen Speichers, abwärts wachsender Speicher, große Seiten, Speichersperren, Schutzschlüssel, reine Ausführungs-/Schreibrechte und weitere Flags sind ausdrücklich nicht unterstützt. Sie stoppen vor veröffentlichten Effekten oder erfundenen Rückgabewerten. Normale Bereichs-, Längen- und Ausrichtungsfehler innerhalb der unterstützten Teilmenge liefern Gastfehler und erlauben die Fortsetzung. Kein Gastzeiger oder Mapping-Auftrag wird an das Host-OS weitergereicht.
 
+Für Linux LP64 und native Android-Prozesse beträgt die Gastseitengröße standardmäßig 4096 Byte. AArch64 erlaubt auch 16384 und 65536 Byte. ELF-Segmente, Gerätemappings und Angaben zur Seitenresidenz müssen dazu passen. KGSL setzt 4096 Byte voraus.
+
+```json
+{"linux_kernel":{"page_size":16384}}
+```
+
+`sched_yield` gibt 0 zurück. Eine einzelne Linux-Gastaufgabe läuft sofort weiter. Bei Android API 28 schreiben der direkte Systemaufruf, `syscall` und die gleichnamige Bionic-Funktion zuerst das Ergebnis zurück. Danach läuft der nächste ausführbare Gastthread oder, wenn kein anderer bereit ist, der Aufrufer. Das gemeinsame Befehlsbudget bleibt erhalten.
+
+Die optionalen Objekte `linux_kernel.cpu` und `linux_kernel.sysinfo` liefern Gastwerte für `getcpu`, `sched_getaffinity`, `sysinfo` und Bionic. Im Beispiel sind sechs CPUs online. Die anfängliche Maske lässt CPU 2 und 3 zu. Für `sched_setaffinity` ordnet `allowed_cpus` jeder zulässigen aktiven CPU einen NUMA-Knoten zu. Neue Threads übernehmen die Maske ihres Erzeugers und ändern sie danach unabhängig. Fällt die aktuelle CPU aus der Maske, wechselt der Thread zur kleinsten erlaubten CPU-ID. Die Werte stammen nicht vom Host.
+
+```json
+{"linux_kernel":{
+  "cpu":{"current":3,"node":0,"nr_cpu_ids":8,"mask_bytes":8,
+         "configured":8,"online":6,"affinity":[2,3],
+         "allowed_cpus":[{"cpu":2,"node":0},{"cpu":3,"node":0},
+                         {"cpu":5,"node":1}]},
+  "sysinfo":{"uptime":2700,"loads":[32768,65536,98304],
+             "totalram":8589934592,"freeram":1073741824,
+             "sharedram":4194304,"bufferram":67108864,
+             "totalswap":2147483648,"freeswap":1073741824,
+             "procs":143,"totalhigh":0,"freehigh":0,"mem_unit":1}
+}}
+```
+
+Für `rseq` (x86-64 334, arm64 293) trägt `prepare_linux_process.py` bei `CONFIG_RSEQ=n` den Aufruf als fehlend ein. Ohne Nachweis bleibt die Verfügbarkeit offen. Für einen aktiven Aufruf benötigt jeder Thread eine eigene Registrierung. Geben Sie `linux_kernel.cpu` und `linux_kernel.rseq` mit `abi` und `clear_on_register` an. GKI bis 6.1 verwendet `cpu_id`, ab 6.6 `extended`. Für `extended` und `v2` braucht `mm_cids` eine Zuordnung je zulässiger CPU. Eine Migration aktualisiert den Bereich. Muss eine kritische Sequenz unterbrochen werden, endet der Lauf mit `unsupported_service`. [Beispiel und Ausrichtung](../process-emulation.md).
+
+```json
+{"linux_kernel":{
+  "cpu":{"current":2,"node":0,"nr_cpu_ids":8,"mask_bytes":8,
+         "configured":8,"online":6,"affinity":[2,3],
+         "allowed_cpus":[{"cpu":2,"node":0},{"cpu":3,"node":0}]},
+  "rseq":{"abi":"extended","clear_on_register":true,
+          "mm_cids":[{"cpu":2,"mm_cid":1},{"cpu":3,"mm_cid":0}]}
+}}
+```
+
 Die optionale Eingabe `linux_kernel` erfasst ausdrücklich beobachtete fehlende Kernelschnittstellen. Ein Fixture ohne `pidfd_open`-Implementierung verwendet beispielsweise:
 
 ```json
 {"linux_kernel":{"unavailable_syscalls":["pidfd_open"]}}
 ```
 
-Der ausgewählte rohe Aufruf liefert wie ein fehlender Kerneleinstieg -ENOSYS vor der Argumentprüfung und erzeugt weder Deskriptoren noch Änderungen im Gastspeicher. Bionics `syscall`-Wrapper behält seine übliche -1/errno-Umsetzung bei. Ohne Eingabe oder mit leerer Liste bleibt die bisherige Nichtunterstützung dieser Schnittstelle bestehen; andere unbekannte Aufrufe werden nicht in ENOSYS umgewandelt. Zulässig sind `pidfd_open` und `rseq`; unbekannte Namen, Duplikate und falsche Typen werden abgelehnt. Eine C-Bibliothek registriert rseq beim Start und läuft nach ENOSYS ohne es weiter, wie auf einem Kernel ohne `CONFIG_RSEQ`. Die Eingabe leitet weder Kernelversion noch Hostverfügbarkeit oder eine funktionierende pidfd-Implementierung ab. Siehe die [Kernelimplementierung fehlender Aufrufe](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c).
+Der ausgewählte rohe Aufruf liefert wie ein fehlender Kerneleinstieg -ENOSYS vor der Argumentprüfung und erzeugt weder Deskriptoren noch Änderungen im Gastspeicher. Bionics `syscall`-Wrapper behält seine übliche -1/errno-Umsetzung bei. Ohne Eingabe oder mit leerer Liste bleibt die bisherige Nichtunterstützung dieser Schnittstelle bestehen; andere unbekannte Aufrufe werden nicht in ENOSYS umgewandelt. Zulässig sind `pidfd_open`, `rseq`, `close_range`, `epoll_pwait2`, `statx` und `faccessat2`; unbekannte Namen, Duplikate und falsche Typen werden abgelehnt. Eine C-Bibliothek registriert rseq beim Start und läuft nach ENOSYS ohne es weiter, wie auf einem Kernel ohne `CONFIG_RSEQ`. Die Eingabe leitet weder Kernelversion noch Hostverfügbarkeit oder eine funktionierende pidfd-Implementierung ab. Siehe die [Kernelimplementierung fehlender Aufrufe](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c).
 
 Ein optionales Objekt `linux_kernel.uname` deklariert die Identität, die `uname` meldet: genau `nodename`, `release`, `version` und `domainname`, jeweils höchstens 64 Bytes ohne NUL, das `__NEW_UTS_LEN` des Kernels. Der Systemname ist `Linux`, die Maschine folgt der Gastarchitektur, `x86_64` oder `aarch64`. `uname` kopiert den ganzen mit NUL aufgefüllten utsname; ein nicht beschreibbarer Puffer liefert `EFAULT`, ein teilweise beschreibbarer stoppt. Ohne die Deklaration stoppt der Aufruf, da nie eine Host-Identität gelesen wird. Eine C-Bibliothek vergleicht das Release mit dem ältesten Kernel, den sie unterstützt. Siehe [newuname](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c).
 
 Ein explizites `linux_kernel.gki` wählt einen veröffentlichten Android-common-Zweig von 5.10 bis 6.18. Der implementierte Teil umfasst `pidfd_open` für den lebenden Modellprozess und deklarierte Gast-Tasks sowie versionsabhängigen Vektorimport. Er teilt die Deskriptortabelle mit `linux_files`; Bionic und rohe Traps teilen Eigentum und Fehlerreihenfolge. GKI und beobachtetes Fehlen von `pidfd_open` sind unvereinbar. Das optionale Array `linux_kernel.tasks` deklariert einen festen geschlossenen Katalog weiterer lebender Tasks, etwa `{ "id": 2000, "group_leader": true }`. Ohne Array bleibt die Fremdsuche ununterstützt; ein leeres Array kennt nur den laufenden Gruppenführer. Eine PID außerhalb des deklarierten Katalogs liefert ESRCH. Katalog und Prioritätsbeobachtungen müssen konsistent sein; kooperative Android-Gastthreads sind damit unvereinbar. Android-API-Level wählen keinen Kernel. Acht Quellenstände, Deskriptorverhalten, Tests und Grenzen stehen in den [veröffentlichten GKI-Verträgen](android-gki-kernels.md).
+
+Linux ELF64 und Android API 28 verwenden dieselben zwei optionalen Gruppen von Beobachtungen. Das Beispiel enthält Zähler des Prozesses und seiner Kinder sowie die Planungsparameter des ersten Threads. Die Beobachtungen aus dem Szenario bleiben über mehrere Aufrufe konstant.
+
+```json
+{"linux_priority":{"tasks":[{"id":1000,"nice":2}]},
+ "linux_kernel":{
+   "resource_usage":{
+     "elapsed_ticks":9001,
+     "self":{"user_ns":22999000,"system_ns":4000000,"maxrss_kib":8192,
+             "minflt":42,"majflt":0,"inblock":2,"oublock":0,"nvcsw":6,"nivcsw":1},
+     "children":{"user_ns":0,"system_ns":0,"maxrss_kib":0,
+                 "minflt":0,"majflt":0,"inblock":0,"oublock":0,"nvcsw":0,"nivcsw":0}},
+   "scheduling":[{"id":1000,"policy":0,"priority":0,"reset_on_fork":false,
+     "rr_interval_ns":0,
+     "attributes":{"runtime_ns":4000000,"deadline_ns":0,"period_ns":0,
+                   "util_min":0,"util_max":1024,"deadline_flags":0}}]}}
+```
+
+- [`getrusage`](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c#L1694-L1788) liest `linux_kernel.resource_usage.self`, `children` oder die Zeile des aufrufenden Threads in `threads`. Jede Zeile enthält neun Zähler, bei Threads zusätzlich die `id`. Das 144 Byte lange Ergebnis schneidet CPU-Zeiten auf Mikrosekunden ab und setzt ungenutzte Felder auf null. `maxrss_kib` gibt ganze Gastseiten in KiB an und stimmt für Prozess und Threads überein.
+- [`times`](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c#L970-L992) liefert `elapsed_ticks`. Bei einem Zeiger ungleich null sind auch `self` und `children` nötig. Die 32 Byte enthalten deren Benutzer- und Systemzeiten in 100-Hz-Einheiten, unabhängig von `linux_time.tick_hz`. Im Beispiel ergibt das `[2,0,0,0]`.
+- [`sched_getscheduler`, `sched_getparam` und `sched_getattr`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/syscalls.c#L958-L1091) suchen in `linux_kernel.scheduling` nach der Aufgaben-ID. Null bezeichnet den Aufrufer. Andere IDs müssen zu einem lebenden lokalen Thread oder zu `linux_kernel.tasks` gehören. Eine Beobachtung allein erzeugt keinen Thread. FIFO und RR verwenden Prioritäten von 1 bis 99, alle übrigen Verfahren 0. `reset_on_fork` setzt das Bit `0x40000000` im Ergebnis der Strategieabfrage und Bit 0 in den Attributflags.
+- `sched_getattr` benötigt alle sechs Felder in `attributes`. Normal-, Stapel-, Leerlauf- und unterstützte erweiterte Verfahren lesen den aktuellen nice-Wert aus `linux_priority` einschließlich Änderungen durch `setpriority`. Es gilt `0 ≤ util_min ≤ util_max ≤ 1024`. Nur das Deadline-Verfahren nutzt `deadline_ns`, `period_ns` und `deadline_flags` (Maske `0x6`). Die Aufrufflags müssen null sein. Bei Größen von 48 Byte bis zu einer Gastseite schreibt der Aufruf höchstens 56 Byte, vermerkt die Länge in `size` und lässt den Rest unverändert.
+
+Fehlende Beobachtungen stoppen den Dienst. Bei einem geschlossenen Katalog liefert eine fehlende ID `ESRCH`. Android bietet für die ersten vier Aufrufe auch [Bionic-Funktionen](https://android.googlesource.com/platform/bionic/+/android-9.0.0_r1/libc/SYSCALLS.TXT). Verwenden Sie für `sched_getattr` den direkten Systemaufruf oder `syscall`.
+
+[`sched_rr_get_interval`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/syscalls.c#L1475-L1526) liest `rr_interval_ns` aus dem gewählten Eintrag in `linux_kernel.scheduling`. Null ist gültig. Fehlt das Feld, stoppt die Abfrage. Das Ergebnis in `timespec` (LP64) enthält Sekunden und die restlichen Nanosekunden. Unter Android steht auch die gleichnamige Bionic-Funktion bereit.
 
 Die optionale Eingabe `linux_priority` deklariert den nice-Zustand von Testaufgaben mit der UID des Aufrufers. Rohe `setpriority`- und `getpriority`-Aufrufe teilen diesen Zustand zwischen Linux ELF64 und Android; Hostprioritäten ändern sich nicht.
 
@@ -112,7 +180,7 @@ Die optionale Eingabe `linux_priority` deklariert den nice-Zustand von Testaufga
                    "cap_sys_nice":false,"rlimit_nice":0}}
 ```
 
-Aufgaben-IDs sind eindeutige positive vorzeichenbehaftete 32-Bit-Werte; anfängliches nice liegt bei -20..19 und `rlimit_nice` bei 0..40. `cap_sys_nice` und `rlimit_nice` sind standardmäßig false und 0; Aufgabenstatus ist immer explizit. Fehlende Eingaben, nicht aufgeführte Aufgaben einschließlich neuer Threads ohne deklarierte Werte sowie PRIO_PGRP/PRIO_USER bleiben nicht unterstützt. Vererbung oder fremde Eigentümer werden nicht geraten. PRIO_PROCESS mit who=0 wählt die aktuelle Gastaufgabe, sonst die benannte. Ungültige Selektoren liefern rohes -EINVAL. Setzen begrenzt das vorzeichenbehaftete 32-Bit-nice auf -20..19. Verringern von nice erfordert CAP_SYS_NICE oder ein ausreichendes RLIMIT_NICE; Ablehnung liefert rohes -EACCES ohne Zustandsänderung. Rohe Abfragen liefern `20 - nice` als Kernelkodierung 40..1, nicht das übersetzte libc-Ergebnis.
+Aufgaben-IDs sind eindeutige positive vorzeichenbehaftete 32-Bit-Werte; anfängliches nice liegt bei -20..19 und `rlimit_nice` bei 0..40. `cap_sys_nice` und `rlimit_nice` sind standardmäßig false und 0. Ein neuer Android-Thread übernimmt den aktuellen nice-Wert des erzeugenden Threads. Spätere Änderungen gelten für jeden Thread getrennt. Die Abfrage eines beendeten Threads liefert `ESRCH`. Bei unbekanntem nice-Wert oder einer Auswahl von PRIO_PGRP/PRIO_USER hält die Ausführung mit einem nicht unterstützten Dienst an. PRIO_PROCESS mit who=0 wählt die aktuelle Gastaufgabe, sonst die benannte. Ungültige Selektoren liefern rohes -EINVAL. Setzen begrenzt das vorzeichenbehaftete 32-Bit-nice auf -20..19. Verringern von nice erfordert CAP_SYS_NICE oder ein ausreichendes RLIMIT_NICE; Ablehnung liefert rohes -EACCES ohne Zustandsänderung. Rohe Abfragen liefern `20 - nice` als Kernelkodierung 40..1, nicht das übersetzte libc-Ergebnis.
 
 [Linux setpriority/getpriority](https://man7.org/linux/man-pages/man2/setpriority.2.html).
 
@@ -147,19 +215,31 @@ Die optionale Eingabe `linux_time` liefert feste Zeitwerte für Linux-Systemaufr
 
 Eingaben erlauben statische IDs 0–9 und 11 sowie negative Prozess-CPU-IDs des gewählten GKI. Doppelte Identitäten, unbekannte IDs und mehr als 16384 Werte werden abgelehnt. Sekunden sind vorzeichenbehaftete 64-Bit-Werte, CPU-Sekunden nicht negativ; Nanosekunden liegen in `[0, 1000000000)`. JSON-Ganzzahlen liegen innerhalb `±9007199254740991`, Dezimalzeichenfolgen erhalten den gesamten Bereich; Zeitzonen sind vorzeichenbehaftete 32-Bit-Werte. C++ nutzt `ProcessOptions::LinuxTime`; andere OS-Profile lehnen die Option ab.
 
-`-16006` ist SCHED für PID 2000. PROF und VIRT sind unabhängig. Die aktuellen SCHED-IDs 2, -6 (PID null) und -8006 (PID 1000) teilen einen Wert; PROF-Aliase sind -8/-8008, VIRT -7/-8007. Doppelte Aliase werden auch bei gleichem Wert abgelehnt. CPU-Sekunden sind nicht negativ, Nanosekunden normalisiert. Leerlauffortschritt ändert nur Wanduhren 0, 1 und 7; CPU-Werte bleiben fest. Aus Befehlen wird kein CPU-Verbrauch geschätzt.
+`-16006` ist SCHED für PID 2000. PROF und VIRT sind unabhängig. Die aktuellen SCHED-IDs 2, -6 (PID null) und -8006 (PID 1000) teilen einen Wert; PROF-Aliase sind -8/-8008, VIRT -7/-8007. Doppelte Aliase werden auch bei gleichem Wert abgelehnt. CPU-Sekunden sind nicht negativ, Nanosekunden normalisiert. Leerlauffortschritt ändert nur Wanduhren 0, 1, 4 und 7; CPU-Werte bleiben fest. Aus Befehlen wird kein CPU-Verbrauch geschätzt.
 
-`advance_on_idle: true` aktiviert relatives `nanosleep` auf x64/ARM64 einschließlich benannter/variadischer Android-Wrapper. Wanduhren 0, 1 und 7 dürfen mit festen CPU-Werten bestehen; andere Arten sind bei dieser Strategie ausgeschlossen. Ausführbare Threads laufen zuerst; sind alle blockiert, geht die Zeit bis zur ersten Frist weiter. Ein einzelner Thread schreitet direkt fort. Dynamische/FD/codierte Thread-Uhren bleiben nicht unterstützt.
+`advance_on_idle: true` aktiviert relatives `nanosleep` auf x64/ARM64 einschließlich benannter/variadischer Android-Wrapper. Wanduhren 0, 1, 4 und 7 dürfen mit festen CPU-Werten bestehen; andere Arten sind bei dieser Strategie ausgeschlossen. Ausführbare Threads laufen zuerst; sind alle blockiert, geht die Zeit bis zur ersten Frist weiter. Ein einzelner Thread schreitet direkt fort. Dynamische/FD/codierte Thread-Uhren bleiben nicht unterstützt.
 
 Rohes `clock_nanosleep` (x64 230, ARM64 115) prüft zuerst die Uhr: Eine unbekannte Uhr liefert `EINVAL`, Thread-CPU-Zeit, Monotonic Raw und die Coarse-Uhren liefern `EOPNOTSUPP`. Relatives Schlafen auf Realtime, Monotonic, Boottime oder TAI folgt der `nanosleep`-Richtlinie; andere Uhren und gültige `TIMER_ABSTIME`-Anfragen stoppen. x64-`alarm` und x64/ARM64-`getitimer`/`setitimer` teilen sich einen `ITIMER_REAL`, der verstrichene virtuelle Zeit zählt; gemeldete Werte werden auf Mikrosekunden gekürzt, und `alarm` rundet wie Linux auf. Ein Fortschreiten, das eine aktive Frist erreichen würde, stoppt, bevor sich eine Uhr bewegt, da die Zustellung von SIGALRM nicht modelliert ist; `ITIMER_VIRTUAL` und `ITIMER_PROF` stoppen.
 
 Die eigene TID der aktuellen Aufgabe bezeichnet ebenfalls ihre Prozessgruppe, auch bei kooperativen Android-Threads ohne Fremdkatalog. Fehlende fremde PIDs und lebende Nichtführer im geschlossenen Katalog liefern `EINVAL` vor dem Ausgabezugriff. Ein ausgelassener Katalog oder fehlender Wert einer bekannten Gruppe bleibt vor der Kopie nicht unterstützt. Ungültige Arten liefern `EINVAL`, gültige Werte können beim Benutzerkopieren `EFAULT` liefern. Rohe Traps behalten negative Fehler; nur Bionic setzt errno und liefert -1. [GKI](android-gki-kernels.md).
+
+FD-Uhren bleiben ohne Unterstützung. Codierte Thread-CPU-Uhren folgen der Lebensdauer lokaler Threads. ID 3 bezeichnet den Aufrufer.
+
+`clock_getres` prüft die Uhr auch bei einem Nullzeiger. Die Ausgabe verwendet `hrtimer_resolution_ns` für die Systemuhren und `tick_hz` für grobe Uhren, PROF und VIRT. SCHED liefert eine Nanosekunde. Alarmuhren erfordern einen bekannten RTC-Status.
+
+```json
+{"linux_time":{"tick_hz":300,"hrtimer_resolution_ns":1,"alarm_rtc":false}}
+```
 
 <a id="explicit-memory-files"></a>
 
 <!-- i18n-section: linux-files -->
 
 ## Explizite Speicherdateien
+
+Für reguläre Dateien kann `extended_attributes` die [Antworten pro Name und die geordnete Namensliste](android-gki-kernels.md) getrennt festlegen.
+
+Die beiden Hexadezimalstellen pro Wertbyte und die UTF-8-Bytes der abgefragten oder aufgelisteten Namen zählen zum Datenbudget der Linux-Dateien. Anführungszeichen, zusätzliche Escape-Zeichen und Leerraum zählen weiterhin zum Metadatenlimit von 64 KiB.
 
 `linux_files` gibt Linux ELF64 und Android einen geschlossenen Katalog unveränderlicher Dateien. Das erforderliche Array `files` darf leer sein; jeder Eintrag benötigt den kanonischen absoluten Pfad `path` und Binärdaten `bytes_hex`. Hostdateien und implizite `/proc`-Inhalte werden nicht gelesen. Ohne Option bleiben Dateidienste unmodelliert; fehlende Pfade liefern `ENOENT`.
 
@@ -180,7 +260,7 @@ Die eigene TID der aktuellen Aufgabe bezeichnet ebenfalls ihre Prozessgruppe, au
     "change_time":{"seconds":0,"nanoseconds":0}}}}}
 ```
 
-Jedes Öffnen hat einen eigenen Cursor; Bionic, `syscall`, rohe Traps und Gastthreads teilen Deskriptoren. Schließen erlaubt die Wiederverwendung der kleinsten freien Nummer. Unterstützt werden schreibgeschütztes `open/openat`, `read/close`, normales `lseek`, `O_CLOEXEC` und das architekturspezifische `O_LARGEFILE`. Nur Bionic wandelt errno um. Lesefehler erhalten das kopierte Präfix. stdin enthält nur, was `stdin_hex` deklariert. Relative Namen beginnen beim deklarierten `working_directory`: `open`/`openat` gehen sie wie von einem Verzeichnis-FD ab, einschließlich `.` und `..`, andere Pfaddienste hängen Namen ohne `..` daran an; ohne Arbeitsverzeichnis stoppen sie. Verzeichnisse, Schreiben und Links brauchen ihre expliziten Deklarationen.
+Jedes Öffnen hat einen eigenen Cursor; Bionic, `syscall`, rohe Traps und Gastthreads teilen Deskriptoren. Schließen erlaubt die Wiederverwendung der kleinsten freien Nummer. Unterstützt werden schreibgeschütztes `open/openat`, `read/close`, normales `lseek`, `O_CLOEXEC` und das architekturspezifische `O_LARGEFILE`. Nur Bionic wandelt errno um. Lesefehler erhalten das kopierte Präfix. stdin enthält nur, was `stdin_hex` deklariert. Absolute Pfade ignorieren den Verzeichnisdeskriptor. Relative Pfade beginnen in einem geöffneten Verzeichnis. Für `AT_FDCWD` muss `working_directory` angegeben sein. Öffnen, Zugriffsprüfung, Statusabfrage, Lesen von Links, erweiterte Attribute, Verzeichniserstellung, Umbenennen und Löschen werten `.` und `..` der Reihe nach aus. Daher liefert `missing/../data` den Fehler `ENOENT`. Beim Anlegen, Umbenennen oder Löschen einer regulären Datei müssen alle Lesepositionen des Elternverzeichnisses am Anfang stehen. `dup` teilt die Position, die sich mit `lseek(fd, 0, SEEK_SET)` zurücksetzen lässt. Verzeichnisse, Schreiben und Links brauchen ihre expliziten Deklarationen.
 
 C++: `ProcessOptions::LinuxFiles`. `descriptor_limit`: 3–4096 (256); `files` ≤ 256; `path` < 4096 bytes; component ≤ 255 bytes; data + paths + NUL ≤ 16 MiB; JSON-Metadaten ≤ 64 KiB. [Contract](../process-emulation.md#explicit-memory-files).
 

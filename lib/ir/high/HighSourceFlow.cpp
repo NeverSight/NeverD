@@ -1,13 +1,22 @@
-//===- HighSourceFlow.cpp - Source flow analysis
-//---------------------------===//
+//===- HighSourceFlow.cpp - Source flow analysis --------------------------===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+///
+/// \file
+/// Check control flow and definite assignment in the recovered source.
+///
+//===----------------------------------------------------------------------===//
+
 #include "neverd/ir/high/HighSourceFlow.h"
+
+#include "pass/HighRuntimeEntries.h"
+#include "structure/HighSourceRegions.h"
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/UnsignedBounds.h"
 #include "neverd/libc/LibCNames.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -15,6 +24,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -97,6 +107,8 @@ class SourceFlow {
     const HighStmt *ExpressionStatement = nullptr;
     ExprPtr Test;
     bool PhiCopy = false;
+    /// Assigns a call's result to a local.
+    bool CallResult = false;
     std::optional<size_t> Definition;
     bool Returns = false;
     va_t Address = 0;
@@ -112,11 +124,14 @@ class SourceFlow {
   std::vector<Node> Nodes;
   std::map<HighSourceLocalIdentity, size_t> Locals;
   std::map<va_t, size_t> Labels;
+  bool ForRegions = false;
   std::vector<std::pair<size_t, va_t>> Gotos;
   size_t Operations = 0, EdgeCount = 0, CaseCount = 0;
   std::set<size_t> AddressTaken;
   std::set<size_t> ExceptionUses;
   std::set<const HighStmt *> *DeadCopies;
+  /// Whether DeadCopies names calls with an unread result as well.
+  bool DeadResults;
   std::map<HighSourceLocalIdentity, HighSourceLocalIdentity> *Merges = nullptr;
 
   [[noreturn]] void
@@ -288,10 +303,28 @@ class SourceFlow {
     }
     return E;
   }
+  /// Take the negations off \p Test. Returns whether what is left holds the
+  /// opposite.
+  static bool peelNegations(ExprPtr &Test) {
+    bool Inverted = false;
+    for (unsigned Depth = 0;
+         Depth != ::neverd::limits::ir::kMaxSourceFlowNegationDepth && Test &&
+         Test->Kind == ExprKind::UnaryOp && Test->Op == NdOp::BOOL_NOT &&
+         Test->Operands.size() == 1 && Test->IntrinsicOutputs.empty() &&
+         Test->MemoryOrdering == NdMemoryOrdering::None &&
+         Test->MemoryAddressSpace == NdMemoryAddressSpace::Default;
+         ++Depth) {
+      Inverted = !Inverted;
+      Test = Test->Operands[0];
+    }
+    return Inverted;
+  }
+
   std::optional<Predicate> predicate(const ExprPtr &Expression) {
     ExprPtr Value = Expression;
     ExprPtr Other;
     bool Nonzero = true;
+    const bool Inverted = peelNegations(Value);
     if (Value && Value->Kind == ExprKind::BinOp &&
         (Value->Op == NdOp::INT_EQUAL || Value->Op == NdOp::INT_NOTEQUAL) &&
         Value->Operands.size() == 2) {
@@ -361,7 +394,7 @@ class SourceFlow {
       if (Right < Left)
         std::swap(Left, Right);
     }
-    return Predicate{Left, Right, Value->Type->Size, Nonzero, Bit};
+    return Predicate{Left, Right, Value->Type->Size, Nonzero != Inverted, Bit};
   }
   void branch(size_t Index, const ExprPtr &Condition, size_t Yes, size_t No) {
     Nodes[Index].Test = Condition;
@@ -376,13 +409,107 @@ class SourceFlow {
       edge(Index, No, Fact, false);
   }
 
+  // Copy cleanup can leave an empty block inside another empty block.
+  // Neither is an independent instruction. Keep a labelled child or a
+  // block with an actual operation distinct.
+  static bool emptyEntry(const HighStmt &S) {
+    return S.Kind == StmtKind::Block &&
+           llvm::all_of(S.Body, [](const HighStmt &Child) {
+             return Child.Kind == StmtKind::Block && !Child.Addr &&
+                    Child.Body.empty();
+           });
+  }
+
+  // A branch may still have addressless PHI copies in front of the
+  // redundant anchor. They are private to the taken edge; the entry is
+  // before the test, never between the copies and its first instruction.
+  static bool branchEntry(const HighStmt &Test, const HighStmt &Anchor) {
+    if ((Test.Kind != StmtKind::If && Test.Kind != StmtKind::IfElse) ||
+        !emptyEntry(Anchor))
+      return false;
+    for (const auto *Arm : {&Test.Body, &Test.ElseBody}) {
+      for (const auto &S : *Arm) {
+        if (&S == &Anchor)
+          return true;
+        if (S.Kind != StmtKind::Assign || !S.IsPhiCopy || S.Addr)
+          break;
+      }
+    }
+    return false;
+  }
+
+  // A copied return tail can leave several occurrences of the same
+  // instruction. A jump may use either only if every effect through the
+  // return is the very same operation on the same expression objects.
+  // Do not equate a common prefix, a second test or a similar-looking value.
+  bool copiedReturn(const HighStmt &First, size_t Next, size_t Other) {
+    const HighStmt *A = &First;
+    while (A && Other) {
+      const auto &N = Nodes[Other];
+      const HighStmt *B = N.Statement;
+      if (!B || A->Kind != B->Kind || A->Addr != B->Addr ||
+          A->NonEntryInstruction != B->NonEntryInstruction)
+        return false;
+      switch (A->Kind) {
+      case StmtKind::Assign:
+        if (A->Dst != B->Dst || A->Val != B->Val ||
+            A->IsPhiCopy != B->IsPhiCopy || A->KeepsName != B->KeepsName)
+          return false;
+        break;
+      case StmtKind::Store:
+        if (A->StoreAddr != B->StoreAddr || A->StoreVal != B->StoreVal ||
+            A->MemoryOrdering != B->MemoryOrdering ||
+            A->MemoryAddressSpace != B->MemoryAddressSpace ||
+            A->ObservedStore != B->ObservedStore)
+          return false;
+        break;
+      case StmtKind::Return:
+        return A->RetVal == B->RetVal;
+      default:
+        return false;
+      }
+      if (!Next || N.Next.size() != 1)
+        return false;
+      spend();
+      Other = N.Next.front();
+      A = Nodes[Next].Statement;
+      Next = Nodes[Next].Next.size() == 1 ? Nodes[Next].Next.front() : 0;
+    }
+    return false;
+  }
+
+  // If the missing arm falls through, its PHI copies and empty
+  // instruction anchor can be siblings of the test. They must belong
+  // to this exact straight edge, not a later test or another entry.
+  bool fallthroughAnchor(const HighStmt &Test, size_t Next, size_t Anchor) {
+    if (Test.Kind != StmtKind::If || !emptyEntry(*Nodes[Anchor].Statement))
+      return false;
+    while (Next && Next != Anchor) {
+      spend();
+      const auto &N = Nodes[Next];
+      const auto *S = N.Statement;
+      if (!S || S->Kind != StmtKind::Assign || !S->IsPhiCopy ||
+          S->sourceAddress() || N.Next.size() != 1)
+        return false;
+      Next = N.Next.front();
+    }
+    return Next == Anchor;
+  }
+
   size_t block(const std::vector<HighStmt> &Body, size_t Next, Control Scope,
                unsigned Depth) {
     if (Depth > ::neverd::limits::ir::kHighSourceFlowBlockDepthLimit)
       fail("method control flow exceeds the source projection depth limit",
            HighSourceFlowIssue::Budget);
-    for (auto It = Body.rbegin(); It != Body.rend(); ++It)
+    for (auto It = Body.rbegin(); It != Body.rend(); ++It) {
+      // A loop ending in an explicit continue can still have the
+      // structurer's synthetic break after it. No edge enters that break.
+      if (ForRegions && It->Kind == StmtKind::Break && !It->sourceAddress() &&
+          std::next(It) != Body.rend() &&
+          std::next(It)->Kind == StmtKind::Continue)
+        continue;
       Next = statement(*It, Next, Scope, Depth);
+    }
     return Next;
   }
   size_t statement(const HighStmt &Statement, size_t Next, Control Scope,
@@ -394,8 +521,33 @@ class SourceFlow {
     Nodes[Index].ExpressionStatement = &Statement;
     if (Statement.Addr && Statement.Addr != InvalidVA) {
       auto [It, Fresh] = Labels.emplace(Statement.Addr, Index);
-      if (!Fresh)
-        It->second = NoNode; // An emitted goto label must be unique.
+      if (!Fresh) {
+        // The printed label is either on the test or immediately before
+        // it. In the latter case reverse traversal saw the nested copy
+        // first. Only the region graph uses this emission rule.
+        const HighStmt *Owner =
+            It->second == NoNode ? nullptr : Nodes[It->second].Statement;
+        if (ForRegions && Owner && emptyEntry(Statement) && Next &&
+            Nodes[Next].Statement && !Nodes[Next].Statement->Addr &&
+            branchEntry(*Nodes[Next].Statement, *Owner))
+          It->second = Index;
+        else if (ForRegions && Owner &&
+                 (fallthroughAnchor(Statement, Next, It->second) ||
+                  copiedReturn(Statement, Next, It->second)))
+          It->second = Index;
+        else if (!ForRegions || !Owner ||
+                 !(branchEntry(*Owner, Statement) ||
+                   (Owner->Kind == StmtKind::ItaniumTry &&
+                    !Owner->Body.empty() &&
+                    &Owner->Body.front() == &Statement) ||
+                   (Owner->Kind == StmtKind::While &&
+                    truth(Owner->Cond) == true &&
+                    Owner->LoopHeaderAddr == Owner->Addr &&
+                    !Owner->Body.empty() &&
+                    !Owner->Body.front().sourceAddress() &&
+                    branchEntry(Owner->Body.front(), Statement))))
+          It->second = NoNode;
+      }
     }
     switch (Statement.Kind) {
     case StmtKind::Assign:
@@ -408,6 +560,7 @@ class SourceFlow {
         Nodes[Index].Writes.push_back(Written);
         if (!entryValue(Statement.Dst->Var))
           Nodes[Index].Definition = Written;
+        Nodes[Index].CallResult = callResult(Statement);
         Nodes[Index].PhiCopy =
             Statement.IsPhiCopy && Statement.Body.empty() &&
             Statement.ElseBody.empty() && Statement.Cases.empty() &&
@@ -480,6 +633,9 @@ class SourceFlow {
       // normal back edge evaluate its trailing condition first.
       const size_t Test = node();
       Nodes[Test].Address = Statement.Addr;
+      if (ForRegions)
+        Nodes[Test].Statement =
+            &Statement; // Retain the trailing test's origin.
       Nodes[Index].ExpressionStatement = nullptr;
       Nodes[Test].ExpressionStatement = &Statement;
       const size_t Body = block(Statement.Body, Test, {Next, Test}, Depth + 1);
@@ -514,7 +670,17 @@ class SourceFlow {
           fail("method source switch has duplicate case values");
         FollowingCase = Body;
       }
-      if (Statement.SwitchExpr->Kind == ExprKind::Const) {
+      if (ForRegions) {
+        // The plan spells cases in source order. A shared empty label
+        // belongs to the next body; no branch enters it separately.
+        for (const auto &Case : Statement.Cases) {
+          if (Case.FallsThrough && !Case.Body.empty())
+            fail("source regions require an empty shared case label");
+          if (!Case.FallsThrough)
+            edge(Index, Cases.at(Case.Value));
+        }
+        edge(Index, Default);
+      } else if (Statement.SwitchExpr->Kind == ExprKind::Const) {
         auto It = Cases.find(Statement.SwitchExpr->ConstVal);
         edge(Index, It == Cases.end() ? Default : It->second);
       } else {
@@ -525,7 +691,10 @@ class SourceFlow {
       break;
     }
     case StmtKind::Goto:
-      Gotos.emplace_back(Index, Statement.GotoTarget);
+      // The unproved indirect target is itself a terminal trap in source.
+      // Retain it as a statement. It is not an edge to a guessed address.
+      if (!ForRegions || Statement.GotoTarget != InvalidVA)
+        Gotos.emplace_back(Index, Statement.GotoTarget);
       break;
     case StmtKind::Break:
       edge(Index, Scope.Break);
@@ -538,6 +707,18 @@ class SourceFlow {
       fail("exception-dependent method projection is not supported",
            HighSourceFlowIssue::Exception);
     case StmtKind::ItaniumTry: {
+      // For the region planner, only enumerate ordinary edges in an
+      // unchanged handler suffix. Its out-of-line clauses have no
+      // executable body here. The caller checks the boundary against
+      // every implicit entry before narrowing the graph.
+      if (ForRegions && !Statement.EHClauses.empty() &&
+          Statement.EHClauses.size() == Statement.EHClauseBodies.size() &&
+          std::all_of(Statement.EHClauseBodies.begin(),
+                      Statement.EHClauseBodies.end(),
+                      [](const auto &Body) { return Body.empty(); })) {
+        edge(Index, block(Statement.Body, Next, Scope, Depth + 1));
+        break;
+      }
       // For dead-copy liveness, a terminal catch adds no route back to the
       // ordinary body. Retain every local its call can observe at ANY throw
       // point, including values assigned inside the protected body. This is
@@ -588,15 +769,7 @@ class SourceFlow {
         continue;
       ++BranchTests;
       auto Condition = N.Test;
-      for (unsigned Depth = 0;
-           Depth != ::neverd::limits::ir::kMaxSourceFlowNegationDepth &&
-           Condition && Condition->Kind == ExprKind::UnaryOp &&
-           Condition->Op == NdOp::BOOL_NOT && Condition->Operands.size() == 1 &&
-           Condition->IntrinsicOutputs.empty() &&
-           Condition->MemoryOrdering == NdMemoryOrdering::None &&
-           Condition->MemoryAddressSpace == NdMemoryAddressSpace::Default;
-           ++Depth)
-        Condition = Condition->Operands[0];
+      peelNegations(Condition);
       HasStoredBooleanTest |= scalarLocal(Condition);
     }
     if (BranchTests < 2)
@@ -618,13 +791,24 @@ class SourceFlow {
         }
     std::map<std::pair<size_t, size_t>, bool> Dominance;
     size_t DominanceWork = 0;
+    // The walks are independent and share one budget. Mark their stops and
+    // visits by walk number so a short walk need not clear the whole graph.
+    std::vector<size_t> Visited, Pending;
+    size_t Walk = 0;
+    const auto BeginWalk = [&] {
+      if (Visited.empty())
+        Visited.resize(Nodes.size());
+      ++Walk;
+      Pending.clear();
+    };
     auto Dominates = [&](size_t Definition, size_t Use) {
       const auto Key = std::pair{Definition, Use};
       if (auto It = Dominance.find(Key); It != Dominance.end())
         return It->second;
       bool Result = Definition != Use;
-      std::vector<uint8_t> Seen(Nodes.size());
-      std::vector<size_t> Pending{Entry};
+      BeginWalk();
+      Pending.push_back(Entry);
+      Visited[Definition] = Walk;
       while (Result && !Pending.empty()) {
         const size_t Current = Pending.back();
         Pending.pop_back();
@@ -634,13 +818,13 @@ class SourceFlow {
           Result = false;
           break;
         }
-        if (Current == Definition || Seen[Current])
+        if (Visited[Current] == Walk)
           continue;
         if (Current == Use) {
           Result = false;
           break;
         }
-        Seen[Current] = 1;
+        Visited[Current] = Walk;
         Pending.insert(Pending.end(), Nodes[Current].Next.begin(),
                        Nodes[Current].Next.end());
       }
@@ -699,11 +883,11 @@ class SourceFlow {
       const auto Key = std::pair{Local, Use};
       if (auto It = CopyDominance.find(Key); It != CopyDominance.end())
         return It->second;
-      std::vector<uint8_t> Stops(Nodes.size()), Seen(Nodes.size());
+      BeginWalk();
       for (size_t Definition : Definitions)
-        Stops[Definition] = 1;
+        Visited[Definition] = Walk;
       bool Result = true;
-      std::vector<size_t> Pending{Entry};
+      Pending.push_back(Entry);
       while (Result && !Pending.empty()) {
         const size_t Current = Pending.back();
         Pending.pop_back();
@@ -713,13 +897,13 @@ class SourceFlow {
           Result = false;
           break;
         }
-        if (Stops[Current] || Seen[Current])
+        if (Visited[Current] == Walk)
           continue;
         if (Current == Use) {
           Result = false;
           break;
         }
-        Seen[Current] = 1;
+        Visited[Current] = Walk;
         Pending.insert(Pending.end(), Nodes[Current].Next.begin(),
                        Nodes[Current].Next.end());
       }
@@ -775,6 +959,64 @@ class SourceFlow {
       CopyRoots.emplace(Query, Root);
       return Root;
     };
+    const auto Canonicalize = [&](Predicate &Fact, size_t Use) {
+      const auto Canonical = [&](size_t Local) {
+        return CopyRoot(CopyRoot, Local, Use, 0).value_or(Local);
+      };
+      Fact.Local = Canonical(Fact.Local);
+      Fact.Other = Canonical(Fact.Other);
+      if (Fact.Other < Fact.Local)
+        std::swap(Fact.Local, Fact.Other);
+    };
+    // The comparison that a one-write boolean holds at \p Use. Every path there
+    // passes its definition, and none writes an operand after that: the
+    // boolean tells how the operands compared when it was stored.
+    const auto StoredComparison = [&](const ExprPtr &Boolean,
+                                      size_t Use) -> std::optional<Predicate> {
+      const size_t Local = local(Boolean->Var);
+      if (WriteCount[Local] != 1 || AddressTaken.count(Local) || Use == Entry)
+        return std::nullopt;
+      const size_t At = WriteAt[Local];
+      const auto *Definition = Nodes[At].Statement;
+      if (!Definition || Definition->Kind != StmtKind::Assign ||
+          !scalarLocal(Definition->Dst) ||
+          local(Definition->Dst->Var) != Local || !Definition->Val ||
+          Definition->Val->Kind != ExprKind::BinOp ||
+          (Definition->Val->Op != NdOp::INT_EQUAL &&
+           Definition->Val->Op != NdOp::INT_NOTEQUAL) ||
+          !Definition->Val->Type ||
+          Definition->Val->Type->Kind != NdTypeKind::Int ||
+          Definition->Val->Type->Size != Boolean->Type->Size ||
+          Definition->Dst->Type->Size != Boolean->Type->Size ||
+          !Definition->Body.empty() || !Definition->ElseBody.empty() ||
+          !Definition->Cases.empty() || !Definition->DefaultBody.empty())
+        return std::nullopt;
+      const auto Relation = predicate(Definition->Val);
+      // The store itself may overwrite one operand, as in P = (P == 0).
+      if (!Relation || Relation->Local == Local || Relation->Other == Local)
+        return std::nullopt;
+      BeginWalk();
+      Visited[At] = Walk;
+      Pending = Nodes[Use].Previous;
+      while (!Pending.empty()) {
+        const size_t Current = Pending.back();
+        Pending.pop_back();
+        if (Visited[Current] == Walk)
+          continue;
+        if (Current == Entry ||
+            ++DominanceWork >
+                ::neverd::limits::ir::
+                    kHighSourceFlowRefineDominatesDominanceWorkLimit)
+          return std::nullopt;
+        Visited[Current] = Walk;
+        for (const size_t Written : Nodes[Current].Writes)
+          if (Written == Relation->Local || Written == Relation->Other)
+            return std::nullopt;
+        Pending.insert(Pending.end(), Nodes[Current].Previous.begin(),
+                       Nodes[Current].Previous.end());
+      }
+      return Relation;
+    };
     std::vector<std::vector<std::optional<Predicate>>> CanonicalFacts;
     // A one-write boolean can preserve a repeated equality even when neither
     // operand was copied. Avoid materializing edge facts for direct tests that
@@ -784,60 +1026,21 @@ class SourceFlow {
       for (size_t I = 0; I < Nodes.size(); ++I) {
         CanonicalFacts.push_back(Nodes[I].EdgeFacts);
         // The emitter often stores a scalar equality in a one-write boolean
-        // local before testing it. Borrow the comparison only when every path
-        // to the test passes through that definition.
-        if (const auto &Test = Nodes[I].Test) {
-          ExprPtr Condition = Test;
-          bool Inverted = false;
-          for (unsigned Depth = 0;
-               Depth != ::neverd::limits::ir::kMaxSourceFlowNegationDepth &&
-               Condition && Condition->Kind == ExprKind::UnaryOp &&
-               Condition->Op == NdOp::BOOL_NOT &&
-               Condition->Operands.size() == 1 &&
-               Condition->IntrinsicOutputs.empty() &&
-               Condition->MemoryOrdering == NdMemoryOrdering::None &&
-               Condition->MemoryAddressSpace == NdMemoryAddressSpace::Default;
-               ++Depth) {
-            Inverted = !Inverted;
-            Condition = Condition->Operands[0];
-          }
-          if (Condition && scalarLocal(Condition)) {
-            const size_t Boolean = local(Condition->Var);
-            if (WriteCount[Boolean] == 1 && !AddressTaken.count(Boolean) &&
-                Dominates(WriteAt[Boolean], I)) {
-              const auto *Definition = Nodes[WriteAt[Boolean]].Statement;
-              if (Definition && Definition->Kind == StmtKind::Assign &&
-                  scalarLocal(Definition->Dst) &&
-                  local(Definition->Dst->Var) == Boolean && Definition->Val &&
-                  Definition->Val->Kind == ExprKind::BinOp &&
-                  (Definition->Val->Op == NdOp::INT_EQUAL ||
-                   Definition->Val->Op == NdOp::INT_NOTEQUAL) &&
-                  Definition->Val->Type &&
-                  Definition->Val->Type->Kind == NdTypeKind::Int &&
-                  Definition->Val->Type->Size == Condition->Type->Size &&
-                  Definition->Dst->Type->Size == Condition->Type->Size &&
-                  Definition->Body.empty() && Definition->ElseBody.empty() &&
-                  Definition->Cases.empty() && Definition->DefaultBody.empty())
-                if (auto Relation = predicate(Definition->Val))
-                  for (size_t E = 0; E < CanonicalFacts.back().size(); ++E)
-                    if (Nodes[I].EdgeTruth[E]) {
-                      auto Fact = *Relation;
-                      Fact.Nonzero ^= Inverted ^ !*Nodes[I].EdgeTruth[E];
-                      CanonicalFacts.back()[E] = Fact;
-                    }
-            }
-          }
+        // local before testing it.
+        if (ExprPtr Condition = Nodes[I].Test) {
+          const bool Inverted = peelNegations(Condition);
+          if (scalarLocal(Condition))
+            if (const auto Relation = StoredComparison(Condition, I))
+              for (size_t E = 0; E < CanonicalFacts.back().size(); ++E)
+                if (Nodes[I].EdgeTruth[E]) {
+                  auto Fact = *Relation;
+                  Fact.Nonzero ^= Inverted ^ !*Nodes[I].EdgeTruth[E];
+                  CanonicalFacts.back()[E] = Fact;
+                }
         }
-        const auto Canonical = [&](size_t Local) {
-          return CopyRoot(CopyRoot, Local, I, 0).value_or(Local);
-        };
         for (auto &Fact : CanonicalFacts.back())
-          if (Fact) {
-            Fact->Local = Canonical(Fact->Local);
-            Fact->Other = Canonical(Fact->Other);
-            if (Fact->Other < Fact->Local)
-              std::swap(Fact->Local, Fact->Other);
-          }
+          if (Fact)
+            Canonicalize(*Fact, I);
       }
     }
     const auto Facts =
@@ -863,6 +1066,65 @@ class SourceFlow {
         Seen.FirstNode = I;
       Seen.LastNode = I;
       ++Seen.Count;
+    }
+    // What an assignment leaves in a local that a branch tests alone: a number
+    // is zero or not, and a copy or a stored comparison is what its source
+    // was. Structured code joins its ways with such flags, `Saved = 1` on one
+    // and `Saved = A == B` on another.
+    struct StoredTruth {
+      Relation Tested;
+      std::optional<bool> Nonzero;
+      std::optional<Predicate> Source;
+    };
+    std::map<size_t, StoredTruth> Stored;
+    for (size_t I = 0; I < Nodes.size(); ++I) {
+      const auto *S = Nodes[I].Statement;
+      if (!S || S->Kind != StmtKind::Assign || !scalarLocal(S->Dst) ||
+          !S->Val || !S->Val->Type || S->Val->Type->Kind != NdTypeKind::Int ||
+          S->Val->Type->Size != S->Dst->Type->Size || !S->Body.empty() ||
+          !S->ElseBody.empty() || !S->Cases.empty() || !S->DefaultBody.empty())
+        continue;
+      const Relation Tested{local(S->Dst->Var), NoNode, 0};
+      const auto Test = Tests.find(Tested);
+      if (Test == Tests.end() || Test->second.Width != S->Dst->Type->Size)
+        continue;
+      const auto Observe = [&](Observations &Seen) {
+        ++Seen.Count;
+        Seen.FirstNode = std::min(Seen.FirstNode, I);
+        Seen.LastNode = std::max(Seen.LastNode, I);
+      };
+      // A flag is worth following with a single test. What a wider local is
+      // assigned counts where the local is tested twice anyway.
+      const bool Flag = S->Dst->Type->Size == 1;
+      if (S->Val->Kind == ExprKind::Const && S->Val->Operands.empty()) {
+        Stored.emplace(I, StoredTruth{Tested,
+                                      (S->Val->ConstVal &
+                                       integerMask(S->Dst->Type->Size)) != 0,
+                                      std::nullopt});
+        if (Flag)
+          Observe(Test->second);
+        continue;
+      }
+      // Another flag may hold a comparison itself.
+      ExprPtr Copied = S->Val;
+      const bool Inverted = peelNegations(Copied);
+      std::optional<Predicate> Source;
+      if (scalarLocal(Copied) && (Source = StoredComparison(Copied, I)))
+        Source->Nonzero ^= Inverted;
+      else
+        Source = predicate(S->Val);
+      if (!Source)
+        continue;
+      if (!CanonicalFacts.empty())
+        Canonicalize(*Source, I);
+      const auto Origin = Tests.find(Source->identity());
+      if (Origin == Tests.end() || Origin->second.Width != Source->Width)
+        continue;
+      Stored.emplace(I, StoredTruth{Tested, std::nullopt, *Source});
+      if (Flag) {
+        Observe(Test->second);
+        Observe(Origin->second);
+      }
     }
     std::map<Relation, uint32_t> Masks;
     std::map<size_t, uint32_t> InvalidatedBy;
@@ -936,12 +1198,30 @@ class SourceFlow {
           const auto S = States[I];
           uint32_t Known = S.Known, Nonzero = S.Nonzero;
           const auto &Original = Nodes[S.Original];
+          // Read the source before the write ends what is known of it.
+          uint32_t Tested = 0;
+          std::optional<bool> Left;
+          if (const auto It = Stored.find(S.Original); It != Stored.end())
+            if (const auto Mask = Masks.find(It->second.Tested);
+                Mask != Masks.end()) {
+              Tested = Mask->second;
+              Left = It->second.Nonzero;
+              if (const auto &Source = It->second.Source)
+                if (const auto Origin = Masks.find(Source->identity());
+                    Origin != Masks.end() && (Known & Origin->second))
+                  Left = bool(Nonzero & Origin->second) == Source->Nonzero;
+            }
           for (size_t Written : Original.Writes)
             if (auto It = InvalidatedBy.find(Written);
                 It != InvalidatedBy.end()) {
               Known &= ~It->second;
               Nonzero &= ~It->second;
             }
+          if (Left) {
+            Known |= Tested;
+            if (*Left)
+              Nonzero |= Tested;
+          }
           for (size_t E = 0; E < Original.Next.size(); ++E) {
             uint32_t NextKnown = Known, NextNonzero = Nonzero;
             if (auto Fact = Facts(S.Original)[E])
@@ -1061,31 +1341,9 @@ class SourceFlow {
       if (Value->Operands[1]->Kind != ExprKind::Const ||
           *Right >= Value->Type->Size * 8U)
         return std::nullopt;
-      if (Value->Op == NdOp::INT_RIGHT)
-        return *Left >> *Right;
-      return *Left <= (Mask >> *Right) ? *Left << *Right : Mask;
-    }
-    if (Value->Operands[1]->Type->Size != Value->Type->Size)
+    } else if (Value->Operands[1]->Type->Size != Value->Type->Size)
       return std::nullopt;
-    switch (Value->Op) {
-    case NdOp::INT_AND:
-      return std::min(*Left, *Right);
-    case NdOp::INT_ADD:
-      return *Left <= Mask - *Right ? *Left + *Right : Mask;
-    case NdOp::INT_MULT:
-      return !*Right || *Left <= Mask / *Right ? *Left * *Right : Mask;
-    case NdOp::INT_SUB:
-      return Mask;
-    case NdOp::INT_OR:
-    case NdOp::INT_XOR: {
-      // Upper bounds do not describe known-one bits. Cover every bit either
-      // interval can contain, rather than ORing the two upper endpoints.
-      const uint64_t Bits = *Left | *Right;
-      return Bits ? UINT64_MAX >> llvm::countl_zero(Bits) : 0;
-    }
-    default:
-      return std::nullopt;
-    }
+    return unsignedBinaryUpperBound(Value->Op, *Left, *Right, Mask);
   }
 
   bool purePredicate(const ExprPtr &Test, unsigned Depth = 0) {
@@ -1207,8 +1465,9 @@ class SourceFlow {
   void deadPhiCopies(const std::vector<bool> &Reachable, size_t Words) {
     std::map<const HighStmt *, std::vector<size_t>> Candidates;
     for (size_t I = 0; I < Nodes.size(); ++I)
-      if (Reachable[I] && Nodes[I].PhiCopy && Nodes[I].Definition &&
-          !AddressTaken.count(*Nodes[I].Definition) &&
+      if (Reachable[I] &&
+          (Nodes[I].PhiCopy || (DeadResults && Nodes[I].CallResult)) &&
+          Nodes[I].Definition && !AddressTaken.count(*Nodes[I].Definition) &&
           !ExceptionUses.count(*Nodes[I].Definition))
         Candidates[Nodes[I].Statement].push_back(I);
     while (!Candidates.empty()) {
@@ -1271,7 +1530,9 @@ class SourceFlow {
         }
         DeadCopies->insert(It->first);
         for (size_t Index : It->second) {
-          Nodes[Index].Uses.clear();
+          // The call still reads its operands.
+          if (!Nodes[Index].CallResult)
+            Nodes[Index].Uses.clear();
           Nodes[Index].Definition.reset();
         }
         It = Candidates.erase(It);
@@ -1423,7 +1684,8 @@ class SourceFlow {
     }
     auto Candidate = [&](size_t Local) {
       return !Excluded[Local] && !Frame[Local] && !Unknown[Local] &&
-             Definitions[Local] && !AddressTaken.count(Local);
+             Definitions[Local] && !AddressTaken.count(Local) &&
+             !ExceptionUses.count(Local);
     };
     std::vector<std::pair<size_t, RegisterCopy>> Copies;
     std::vector<bool> Involved(Count);
@@ -1545,6 +1807,47 @@ class SourceFlow {
         (*Merges)[*Identity[L]] = *Identity[Root];
   }
 
+  // Pads still emitted out of line have implicit unwinder entry edges.  A
+  // local that their paths observe must not lose a reaching definition, nor
+  // share its storage with another value, merely because ordinary source
+  // control flow cannot enter them.  Conservatively protect every local
+  // observed on their paths, including continuations into the body.  Several
+  // statements may carry a pad's address, and its label precedes the first.
+  // Returns false for a pad that neither a statement nor a clause shows.
+  bool protectLandingPads() {
+    std::set<va_t> Pads = landingPads(Function);
+    if (Pads.empty())
+      return true;
+    std::set<va_t> Shown;
+    std::vector<size_t> Pending;
+    for (size_t I = 0; I < Nodes.size(); ++I) {
+      spend();
+      if (!Pads.count(Nodes[I].Address))
+        continue;
+      Shown.insert(Nodes[I].Address);
+      Pending.push_back(I);
+    }
+    std::vector<bool> Seen(Nodes.size());
+    while (!Pending.empty()) {
+      spend();
+      const size_t I = Pending.back();
+      Pending.pop_back();
+      if (Seen[I])
+        continue;
+      Seen[I] = true;
+      spend(Nodes[I].Uses.size() + Nodes[I].Next.size());
+      ExceptionUses.insert(Nodes[I].Uses.begin(), Nodes[I].Uses.end());
+      Pending.insert(Pending.end(), Nodes[I].Next.begin(), Nodes[I].Next.end());
+    }
+    walkStmts(Function.Body, [&](const HighStmt &S) {
+      for (const HighEHClause &Clause : S.EHClauses) {
+        Shown.insert(Clause.HandlerVA);
+        Shown.insert(Clause.LandingPadVAs.begin(), Clause.LandingPadVAs.end());
+      }
+    });
+    return std::includes(Shown.begin(), Shown.end(), Pads.begin(), Pads.end());
+  }
+
   std::optional<size_t> build() {
     node(); // Node zero is the emitted function's fallthrough exit.
     size_t Entry = block(Function.Body, 0, {}, 1);
@@ -1567,33 +1870,13 @@ class SourceFlow {
     // The outer validator can still inventory independent expressions.
     if (MissingTarget)
       return std::nullopt;
-    if (DeadCopies && Function.ExceptionMetadata &&
-        Function.ExceptionMetadata->Itanium) {
-      // Pads still emitted out of line have implicit unwinder entry edges.
-      // They must not lose a reaching definition merely because ordinary
-      // source control flow cannot enter them. Conservatively protect every
-      // local observed on their paths, including continuations into the body.
-      std::vector<size_t> Pending;
-      for (const auto &Site : Function.ExceptionMetadata->Itanium->CallSites)
-        if (Site.LandingPadVA)
-          if (auto It = Labels.find(Site.LandingPadVA);
-              It != Labels.end() && It->second != NoNode)
-            Pending.push_back(It->second);
-      std::vector<bool> Seen(Nodes.size());
-      while (!Pending.empty()) {
-        spend();
-        const size_t I = Pending.back();
-        Pending.pop_back();
-        if (Seen[I])
-          continue;
-        Seen[I] = true;
-        spend(Nodes[I].Uses.size() + Nodes[I].Next.size());
-        ExceptionUses.insert(Nodes[I].Uses.begin(), Nodes[I].Uses.end());
-        Pending.insert(Pending.end(), Nodes[I].Next.begin(),
-                       Nodes[I].Next.end());
-      }
+    if ((DeadCopies || Merges) && !protectLandingPads()) {
+      Diagnostics.Complete = false;
+      return std::nullopt;
     }
-    return refine(Entry);
+    // Refinement can bypass a repeated test. A rewrite needs its actual
+    // occurrence and both edges, even when one has no feasible execution.
+    return ForRegions ? Entry : refine(Entry);
   }
 
   void analyze(bool NeedsReturn) {
@@ -1704,8 +1987,21 @@ class SourceFlow {
 
 public:
   SourceFlow(const HighFunc &Function, HighSourceFlowReport &Diagnostics,
-             std::set<const HighStmt *> *DeadCopies = nullptr)
-      : Function(Function), Diagnostics(Diagnostics), DeadCopies(DeadCopies) {}
+             std::set<const HighStmt *> *DeadCopies = nullptr,
+             bool DeadResults = false)
+      : Function(Function), Diagnostics(Diagnostics), DeadCopies(DeadCopies),
+        DeadResults(DeadResults) {}
+
+  /// Whether \p S does nothing but keep a call's result in a local.
+  static bool callResult(const HighStmt &S) {
+    return S.Kind == StmtKind::Assign && !S.IsPhiCopy && S.Dst && S.Val &&
+           S.Dst->Kind == ExprKind::Var && S.Val->Kind == ExprKind::Call &&
+           S.Body.empty() && S.ElseBody.empty() && S.Cases.empty() &&
+           S.DefaultBody.empty() && S.EHClauses.empty() &&
+           S.EHClauseBodies.empty() &&
+           S.MemoryOrdering == NdMemoryOrdering::None &&
+           S.MemoryAddressSpace == NdMemoryAddressSpace::Default;
+  }
 
   void coalescing(
       std::map<HighSourceLocalIdentity, HighSourceLocalIdentity> &Result) {
@@ -1786,7 +2082,8 @@ public:
     }
   }
 
-  void graph(HighSourceFlowGraph &Result) {
+  void graph(HighSourceFlowGraph &Result, bool Exact = false) {
+    ForRegions = Exact;
     try {
       const auto Entry = build();
       if (!Entry)
@@ -1813,6 +2110,12 @@ public:
 };
 
 } // namespace
+HighSourceFlowGraph buildHighRegionGraph(const HighFunc &Function) {
+  HighSourceFlowGraph Result;
+  SourceFlow(Function, Result.Diagnostics).graph(Result, /*Exact=*/true);
+  return Result;
+}
+
 HighSourceFlowGraph buildHighSourceFlowGraph(const HighFunc &Function) {
   HighSourceFlowGraph Result;
   SourceFlow(Function, Result.Diagnostics).graph(Result);
@@ -1832,7 +2135,8 @@ HighSourceFlowReport analyzeHighSourceFlow(const HighFunc &Function,
   SourceFlow(Function, Result).collect(NeedsReturn);
   return Result;
 }
-bool eliminateHighDeadPhiCopies(HighFunc &Function) {
+namespace {
+bool eliminateDeadDefinitions(HighFunc &Function, bool Results) {
   // The exception runtime resumes there along no jump of the body.
   if (!Function.SEHHandlerUnwindTargets.empty())
     return false;
@@ -1840,7 +2144,7 @@ bool eliminateHighDeadPhiCopies(HighFunc &Function) {
   std::vector<std::pair<HighStmt *, unsigned>> Pending;
   for (auto &S : Function.Body)
     Pending.emplace_back(&S, 1);
-  bool HasPhiCopy = false;
+  bool Any = false;
   while (!Pending.empty()) {
     const auto [S, Depth] = Pending.back();
     Pending.pop_back();
@@ -1851,7 +2155,8 @@ bool eliminateHighDeadPhiCopies(HighFunc &Function) {
                 kHighSourceFlowEliminateHighDeadPhiCopiesStatementsSizeLimit)
       return false;
     Statements.push_back(S);
-    HasPhiCopy |= S->Kind == StmtKind::Assign && S->IsPhiCopy;
+    Any |= S->Kind == StmtKind::Assign &&
+           (S->IsPhiCopy || (Results && SourceFlow::callResult(*S)));
     auto Append = [&](auto &Body) {
       for (auto &Child : Body)
         Pending.emplace_back(&Child, Depth + 1);
@@ -1862,21 +2167,34 @@ bool eliminateHighDeadPhiCopies(HighFunc &Function) {
     for (auto &Case : S->Cases)
       Append(Case.Body);
   }
-  if (!HasPhiCopy)
+  if (!Any)
     return false;
   HighSourceFlowReport Report;
   std::set<const HighStmt *> Dead;
-  SourceFlow(Function, Report, &Dead).collect(false);
+  SourceFlow(Function, Report, &Dead, Results).collect(false);
   if (!Report.Complete || Dead.empty())
     return false;
   for (auto *S : Statements)
     if (Dead.count(S)) {
+      if (SourceFlow::callResult(*S)) {
+        S->Kind = StmtKind::ExprStmt;
+        S->Dst.reset();
+        continue;
+      }
       const va_t Address = S->Addr;
       *S = HighStmt{};
       S->Kind = StmtKind::Nop;
       S->Addr = Address; // A goto may still target this source label.
     }
   return true;
+}
+} // namespace
+
+bool eliminateHighDeadPhiCopies(HighFunc &Function) {
+  return eliminateDeadDefinitions(Function, false);
+}
+bool eliminateHighDeadResults(HighFunc &Function) {
+  return eliminateDeadDefinitions(Function, true);
 }
 bool coalesceHighPhiCopies(HighFunc &Function) {
   if (Function.StructuredExceptionRegions ||

@@ -10,11 +10,15 @@
 //===----------------------------------------------------------------------===//
 
 #include "ClientSetup.h"
+#include "FileEngine.h"
 #include "ResourceLimits.h"
 #include "Server.h"
 #include "StdioTransport.h"
+#include "common/IdleMemory.h"
 #include "common/binary/Backend.h"
 
+#include <charconv>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -54,7 +58,11 @@ constexpr const char *Usage =
     "\n"
     "NeverD's read-only MCP server (MCP 2025-11-25, newline JSON-RPC on\n"
     "stdio).\n"
-    "  --file INPUT        analyze INPUT in this process, read-only\n"
+    "  --file INPUT        read-only, share analysis for the same input\n"
+    "  --no-share          use a private in-process file engine\n"
+    "  --engine-idle-seconds N   retire an idle shared file engine after N "
+    "seconds\n"
+    "  --trace-engine      report the shared engine PID on stderr\n"
     "  --attach FILE       query the workbench session shared through FILE\n"
     "  --setup CLIENT      add this server, run as given, to CLIENT's MCP\n"
     "                      configuration: claude-desktop, claude-code (the\n"
@@ -198,6 +206,8 @@ bool writeOutput(int Output, std::string_view Line) {
 int run(const std::vector<std::string> &Arguments) {
   std::optional<std::string> File, Attach, SetupFor, Name, Config;
   bool DryRun = false;
+  std::optional<int> Timeout;
+  bool Host = false, Private = false, Trace = false;
   for (std::size_t I = 1; I < Arguments.size(); ++I) {
     const auto &Argument = Arguments[I];
     if (Argument == "--stdio")
@@ -213,6 +223,32 @@ int run(const std::vector<std::string> &Arguments) {
     if (Argument == "--version") {
       std::cout << "neverd-mcp 0.2.0 (MCP " << ProtocolVersion << ")\n";
       return 0;
+    }
+    if (Argument == "--engine-host") {
+      Host = true;
+      continue;
+    }
+    if (Argument == "--no-share") {
+      Private = true;
+      continue;
+    }
+    if (Argument == "--trace-engine") {
+      Trace = true;
+      continue;
+    }
+    if (Argument == "--engine-idle-seconds" && !Timeout &&
+        I + 1 < Arguments.size()) {
+      const auto &Value = Arguments[++I];
+      int N = 0;
+      auto End = Value.data() + Value.size();
+      auto Parsed = std::from_chars(Value.data(), End, N);
+      if (Parsed.ec != std::errc{} || Parsed.ptr != End || N <= 0 ||
+          N > neverd::limits::mcp::kMaxEngineIdleSeconds) {
+        std::cerr << "neverd-mcp: invalid engine idle interval\n";
+        return 2;
+      }
+      Timeout = N;
+      continue;
     }
     if (Argument == "--worker" || Argument.rfind("--worker=", 0) == 0) {
       std::cerr << "neverd-mcp: --worker is no longer used: neverd-mcp runs "
@@ -246,6 +282,11 @@ int run(const std::vector<std::string> &Arguments) {
               << Usage;
     return 2;
   }
+  if (((Attach || SetupFor) && (Host || Private || Trace || Timeout)) ||
+      (Private && (Host || Trace || Timeout))) {
+    std::cerr << "neverd-mcp: incompatible file engine options\n" << Usage;
+    return 2;
+  }
   if (!SetupFor && (Name || Config || DryRun)) {
     std::cerr << "neverd-mcp: --name, --config and --dry-run go with "
                  "--setup CLIENT\n"
@@ -272,16 +313,25 @@ int run(const std::vector<std::string> &Arguments) {
     }
   }
   try {
+    const auto Idle = std::chrono::seconds(
+        Timeout.value_or(neverd::limits::mcp::kEngineIdleSeconds));
+    if (Host) {
+      hostFileEngine(pathOf(*File), Idle, Trace);
+      return 0;
+    }
     const int Output = protocolOutput();
     std::unique_ptr<Backend> Session;
-    if (File)
+    if (File && !Private)
+      Session = connectFileEngine(pathOf(*File), Idle, Trace);
+    else if (File)
       Session = openInput(pathOf(*File));
     else
       Session = std::make_unique<AttachBackend>(pathOf(*Attach));
     Server Service(*Session);
-    return serve(Service, *Session, readInput, [Output](std::string_view Line) {
-      return writeOutput(Output, Line);
-    });
+    return serve(
+        Service, *Session, readInput,
+        [Output](std::string_view Line) { return writeOutput(Output, Line); },
+        neverd::tools::releaseUnusedMemory);
   } catch (const std::exception &Failure) {
     std::cerr << "neverd-mcp: " << Failure.what() << "\n";
     return 1;

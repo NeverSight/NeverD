@@ -18,6 +18,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../../safety/StackSlotFlow.h"
+#include "../MedMemoryGuard.h"
 #include "../pass/MedEntryStackOffsets.h"
 
 #include "neverd/ArchSupport.h"
@@ -68,7 +69,8 @@ void detectFPParams(
     MedFunc &Func, const MedBlock &Entry, const TargetRegInfo &TRI,
     const std::map<std::pair<uint64_t, uint16_t>, int> &RegVarMap,
     Arch TargetArch, BinaryFormat TargetFormat,
-    llvm::ArrayRef<uint64_t> OwnRegisters, bool Exact);
+    llvm::ArrayRef<uint64_t> OwnRegisters, bool Exact,
+    llvm::function_ref<std::optional<uint8_t>(uint64_t)> ListedBytes);
 
 // ---- MIPS fixed hard-float parameter order (MIPS/MedCallConventionMIPS.cpp)
 // ----
@@ -930,6 +932,48 @@ void detectRegisterParams(
   }
 }
 
+// A Win64 summary can leave an integer gap in a declared scalar position,
+// including when a downstream call lists both banks. A real vector found
+// after the positional prefix belongs in that gap. An untouched scalar
+// forwarded by the wrapper needs only its declared register and width.
+void restorePositionalScalars(MedFunc &Func, const FloatingCallArguments &Args,
+                              llvm::ArrayRef<uint64_t> Integers,
+                              llvm::ArrayRef<uint64_t> Vectors,
+                              const std::set<uint64_t> &Used, size_t Prefix) {
+  if (Args.FixedCount || !Args.ParameterElements.empty())
+    return;
+  const size_t Count =
+      std::min({Args.Scalars.size(), Prefix, Integers.size(), Vectors.size()});
+  for (size_t I = 0; I < Count; ++I) {
+    const auto &S = Args.Scalars[I];
+    auto &P = Func.Params[I];
+    if (!S.Floating || S.Kind != SourceABICarrierKind::FloatingRegister ||
+        S.Register != Vectors[I] ||
+        (S.Bytes != sizeof(float) && S.Bytes != sizeof(double)) ||
+        P.Kind != MedVar::Param || P.Id != -1 ||
+        (P.RegOff != Integers[I] && P.RegOff != Vectors[I]) ||
+        Used.count(Integers[I]))
+      continue;
+    const auto Live =
+        std::find_if(Func.Params.begin() + Prefix, Func.Params.end(),
+                     [&](const MedVar &V) { return V.RegOff == S.Register; });
+    if (Live != Func.Params.end()) {
+      const auto Width = Func.FPParamScalarBytes.find(S.Register);
+      if (Live->Id < 0 || Width == Func.FPParamScalarBytes.end() ||
+          Width->second != S.Bytes)
+        continue;
+      P = *Live;
+      Func.Params.erase(Live);
+      continue;
+    }
+    if (Used.count(Vectors[I]))
+      continue;
+    P.RegOff = S.Register;
+    P.Size = S.Bytes;
+    Func.FPParamScalarBytes[P.RegOff] = P.Size;
+  }
+}
+
 //===----------------------------------------------------------------------===//
 // Common: stack locals and frame size computation
 //===----------------------------------------------------------------------===//
@@ -1091,7 +1135,10 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
                              : Layout.Registers;
   const int MaxRegArgs = static_cast<int>(ParamRegs.size());
   const int Slot = Layout.SlotBytes;
-  if ((MaxRegArgs <= 0 && !Func.StackArgumentsOnly && !BoundStackWords) ||
+  // The 68000 System V ABI starts directly at the first stack word
+  // after the return PC. There is no register prefix to exhaust.
+  if ((MaxRegArgs <= 0 && TargetArch != Arch::M68K &&
+       !Func.StackArgumentsOnly && !BoundStackWords) ||
       Slot <= 0)
     return;
   // The bound is exact there, and an empty frame reads none (MaxStackOff
@@ -1114,10 +1161,20 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
   // Count the leading integer parameter registers already recovered. The
   // position of a stack word accounts for the preceding register slots,
   // but does not by itself prove that the function reads those registers.
+  // A positional convention's slot can hold a floating argument in its vector
+  // register instead. O32 numbers those registers by argument, not by slot.
+  const bool Positional = Convention && Convention->PositionalArgumentSlots &&
+                          !isMIPSO32(TargetArch) && !GoRegisters &&
+                          !Func.StackArgumentsOnly;
+  const auto HoldsSlot = [&](const MedVar &P, int I) {
+    return P.RegOff == ParamRegs[I] ||
+           (Positional && static_cast<size_t>(I) < TRI.FPParamRegs.size() &&
+            P.RegOff == TRI.FPParamRegs[I]);
+  };
   int Leading = 0;
   for (int I = 0; I < MaxRegArgs && I < static_cast<int>(Func.Params.size());
        ++I) {
-    if (Func.Params[I].RegOff != ParamRegs[I])
+    if (!HoldsSlot(Func.Params[I], I))
       break;
     ++Leading;
   }
@@ -1512,6 +1569,13 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
         break;
       }
       for (uint8_t K = 0; K < Op.NumInputs; ++K) {
+        // An alignment precondition inspects the address without exposing
+        // it. Keep the check itself and recover immutable sub-slot loads
+        // from the parameter in the guest's byte order.
+        if (K == 1 && TargetArch == Arch::M68K &&
+            isMemoryPreservingGuard(Op, TargetArch) &&
+            Op.Inputs[0].ConstVal == uint64_t(Intrinsic::RequireAligned))
+          continue;
         if (((Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) && K == 0) ||
             (med_calling_conv_detail::stackMemoryRead(Op) &&
              K == med_calling_conv_detail::stackMemoryRead(Op)->AddressInput))
@@ -1572,17 +1636,25 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
     // just a stack word and a MEMORY-class aggregate passed on the stack
     // while some integer registers are still free.
     const bool MayForward = !HasRegParam && containsCall(Func);
-    std::vector<MedVar> Pad;
-    for (int I = Leading; I < MaxRegArgs; ++I) {
+    for (int I = Leading, At = Leading; I < MaxRegArgs; ++I, ++At) {
+      // A slot whose vector register brings the argument has its parameter.
+      const auto Held =
+          Positional
+              ? std::find_if(Func.Params.begin() + At, Func.Params.end(),
+                             [&](const MedVar &P) { return HoldsSlot(P, I); })
+              : Func.Params.end();
+      if (Held != Func.Params.end()) {
+        std::rotate(Func.Params.begin() + At, Held, Held + 1);
+        continue;
+      }
       MedVar P;
       P.Kind = MedVar::Param;
       P.Id = MayForward ? I : -1;
       P.RegOff = ParamRegs[I];
       P.Size = TRI.FullRegWidth;
       P.TheArch = TargetArch;
-      Pad.push_back(P);
+      Func.Params.insert(Func.Params.begin() + At, P);
     }
-    Func.Params.insert(Func.Params.begin() + Leading, Pad.begin(), Pad.end());
   }
 
   const int StackParamBegin = static_cast<int>(Func.Params.size());
@@ -1899,7 +1971,8 @@ void detectIndirectResultParam(MedFunc &Func, const MedBlock &Entry,
 
 void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
                                  const FixedIntegerCallArguments *BoundEntry,
-                                 const X86LinuxCall *LinuxEntry) {
+                                 const X86LinuxCall *LinuxEntry,
+                                 bool ForCallSignature) {
   const auto &TRI = getTargetRegInfo(TheArch);
   const CallArgumentConvention *Convention =
       callArgumentConvention(TheArch, Fmt);
@@ -1909,7 +1982,8 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
     Func.CC = *CC;
 
   if (TheArch == Arch::X86)
-    med_calling_conv_detail::dropReservingPushes(Func, Image);
+    med_calling_conv_detail::dropReservingPushes(Func, Image, ForCallSignature,
+                                                 SourceCalleeFunctions);
 
   // --- Build the ordered parameter register list ---
   std::vector<uint64_t> ParamRegs;
@@ -2195,7 +2269,9 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
     if (CallEntryReadGPRs && Convention &&
         Convention->ParametersFromIncomingReads)
       if (auto It = CallEntryReadGPRs->find(Func.Entry);
-          It != CallEntryReadGPRs->end())
+          It != CallEntryReadGPRs->end() &&
+          !hasVariadicRegisterSaveArea(*Convention, CallVariadicFrom,
+                                       Func.Entry))
         Summary = &It->second;
     // A Go function's stack-growth path names exactly the register arguments
     // it takes, without a summary (LowToMedConverter::GoArgumentSpillReads).
@@ -2375,9 +2451,32 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
           : GoRegisterArguments || GoFixedOperands || GoArm64
               ? goFloatArgumentRegisters(TheArch)
               : llvm::ArrayRef<uint64_t>();
+      // A summary that lists the vector registers the function reads lists
+      // all of them, and how much it reads of each.
+      const bool ListsVectors =
+          Summary && Summary == OwnReads &&
+          Convention->VectorArgumentsFromCalleeSummary &&
+          !summaryListsNoParameters(*Convention, *Summary, GoRegisterArguments);
+      const auto ListedBytes =
+          [&](uint64_t Register) -> std::optional<uint8_t> {
+        const auto Vectors =
+            TRI.floatingParamRegs(Fmt).take_front(kX64VectorArgumentFamilies);
+        const auto At = llvm::find(Vectors, Register);
+        if (!ListsVectors || At == Vectors.end())
+          return std::nullopt;
+        return (*Summary)[kX64VectorFamilyBase + (At - Vectors.begin())];
+      };
+      const size_t Prefix = Func.Params.size();
       if (!SpilledFloats || !Spilled.empty())
         detectFPParams(Func, Entry, TRI, RegVarMap, TargetArch, TargetFormat,
-                       GoFloats, /*Exact=*/SpilledFloats);
+                       GoFloats, /*Exact=*/SpilledFloats, ListedBytes);
+      if (ListsVectors && Convention->PositionalArgumentSlots &&
+          SummaryVariadicFrom < 0 && CallEntryFloatingArguments)
+        if (const auto It = CallEntryFloatingArguments->find(Func.Entry);
+            It != CallEntryFloatingArguments->end())
+          restorePositionalScalars(Func, It->second, IntegerRegs,
+                                   TRI.floatingParamRegs(Fmt), UsedRegs,
+                                   Prefix);
       if (SpilledFloats)
         for (const auto &[Register, Bytes] : GoArgumentSpillFloats) {
           if (llvm::none_of(Func.Params, [&](const MedVar &Parameter) {

@@ -13,13 +13,15 @@
 
 namespace neverd::emulation::android_model {
 llvm::Error
-validateExecutionObservation(const NativeExecutionObservationOptions &Options);
+validateExecutionObservation(const NativeExecutionObservationOptions &Options,
+                             GuestArchitecture ISA);
 llvm::Expected<uint64_t>
 executionObservationBytes(const NativeExecutionObservationOptions &Options,
-                          uint64_t Available);
+                          uint64_t Available,
+                          GuestArchitecture ISA = GuestArchitecture::AArch64);
 llvm::Expected<uint64_t>
 finalMemorySnapshotBytes(const AndroidNativeOptions &Options,
-                         uint64_t Available);
+                         uint64_t Available, GuestArchitecture ISA);
 void captureStoppedMemory(ExecutionBackend &CPU,
                           const AndroidNativeOptions &Options,
                           bool IncludeFixed,

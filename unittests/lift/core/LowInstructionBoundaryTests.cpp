@@ -4522,6 +4522,31 @@ TEST(LowInstructionBoundary, ARMPCWritesEmitExplicitControlOps) {
   }
 }
 
+TEST(LowInstructionBoundary, ShortThumbArithmeticLeavesNoUnreadState) {
+  // adds r0, #1; movs r1, #0; str r1, [r0]; bx lr
+  // Most short Thumb instructions set the flags, and each begins with a copy
+  // of its PC. Nothing here reads either, so neither may count as a use of a
+  // register when calls and parameters are recovered.
+  const LowFunc Low =
+      buildFunction(Arch::ARM, InstructionMode::Thumb,
+                    {0x01, 0x30, 0x00, 0x21, 0x01, 0x60, 0x70, 0x47});
+  const MedFunc Med =
+      LowToMedConverter().convert(Low, Arch::ARM, BinaryFormat::ELF);
+  unsigned Stores = 0;
+  for (const MedBlock &Block : Med.Blocks)
+    for (const MedOp &Op : Block.Ops) {
+      Stores += Op.Opcode == NdOp::STORE;
+      EXPECT_NE(Op.Output.Kind, MedVar::Flag);
+      if (Op.Output.Kind == MedVar::Reg) {
+        EXPECT_NE(Op.Output.RegOff, armreg::PC);
+        EXPECT_FALSE(Op.Output.RegOff >= armreg::NFLAG &&
+                     Op.Output.RegOff <= armreg::VFLAG)
+            << Op.Output.RegOff;
+      }
+    }
+  EXPECT_EQ(Stores, 1u);
+}
+
 TEST(LowInstructionBoundary, ARMPCReadUsesModeSpecificRelocatableAddress) {
   struct Case {
     InstructionMode Mode;

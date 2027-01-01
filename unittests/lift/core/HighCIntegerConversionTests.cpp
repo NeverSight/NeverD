@@ -510,6 +510,32 @@ int main(void) {
 )");
 }
 
+TEST(HighCIntegerConversion, AWidenedConstantIsTheNumberItHolds) {
+  // A single constant a double takes: one its literal gives exactly, whole
+  // ones, which its own literal may give fewer digits of than they have, and
+  // one it rounded, whose own literal says what was meant.
+  const struct {
+    uint32_t Bits;
+    const char *Text;
+  } Cases[] = {{0x40200000, "return 2.5;"},
+               {0xc0a00000, "return -5.0;"},
+               {0x59800004, "return 4503601774854144.0;"},
+               {0x3dcccccd, "return (double)0.1f;"}};
+  for (const auto &Case : Cases) {
+    const auto Narrow =
+        HighExpr::makeBitCast(constant(Case.Bits, 4), NdType::makeFloat(4));
+    const std::string Source = emit(function(
+        "widened", NdType::makeFloat(8),
+        {result(typed(HighExpr::makeUnary(NdOp::FLOAT_FLOAT2FLOAT, Narrow),
+                      NdType::makeFloat(8)))}));
+    EXPECT_NE(Source.find(Case.Text), std::string::npos) << Source;
+    compileAndRun(Source +
+                  "int main(void) {\n  return widened(0) != "
+                  "(double)__builtin_bit_cast(float, " +
+                  std::to_string(Case.Bits) + "u);\n}\n");
+  }
+}
+
 TEST(HighCIntegerConversion, RecoveredFloatingCallOverridesUnplacedDebug) {
   const TypeRef Bits = integer(4, false), Float = NdType::makeFloat(4);
   auto Parameter = local(0, Bits);
@@ -750,6 +776,49 @@ TEST(HighCIntegerConversion, APointerKeepsItsExplicitConversion) {
   compileAndRun(Source + R"(
 int main(void) {
   return address(0x100000004ull) == 8 ? 0 : 1;
+}
+)");
+}
+
+TEST(HighCIntegerConversion, AnAddressOf32BitsComparesWithItsSign) {
+  // `cmp ecx, edx; jl` of a parameter that is also read through: as a number
+  // the pointer is a `uintptr_t`, which is unsigned and may be wider.
+  const TypeRef I32 = integer(4, true);
+  const auto parameter = [&](int Id) {
+    MedVar V;
+    V.Kind = MedVar::Param;
+    V.Id = Id;
+    V.Size = 4;
+    V.TheArch = Arch::X86;
+    return HighExpr::makeVar(V, I32);
+  };
+  const auto Less = [&](const char *Name, TypeRef Second) {
+    HighFunc F = function(Name, I32,
+                          {result(extend(NdOp::INT_ZEXT,
+                                         op(NdOp::INT_SLESS, parameter(0),
+                                            parameter(1), integer(1, false)),
+                                         I32))});
+    F.Params = {{"arg0", NdType::makePtr()}, {"arg1", std::move(Second)}};
+    return F;
+  };
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X86;
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(HighCEmitter().emit(
+      {Less("below_number", I32), Less("below_address", NdType::makePtr())},
+      Out, Options));
+  compileAndRun(Source + R"(
+int main(void) {
+  const uint32_t xs[] = {0, 1, 0x7FFFFFFF, 0x80000000, 0xFFFFF000, 0xFFFFFFFF};
+  for (unsigned i = 0; i < 6; ++i)
+    for (unsigned j = 0; j < 6; ++j) {
+      const int less = (int32_t)xs[i] < (int32_t)xs[j];
+      void *const p = (void *)(uintptr_t)xs[i], *const q = (void *)(uintptr_t)xs[j];
+      if (below_number(p, (int32_t)xs[j]) != less || below_address(p, q) != less)
+        return 1;
+    }
+  return 0;
 }
 )");
 }
@@ -1095,6 +1164,79 @@ int main(void) {
     if (quotient((uint64_t)xs[i]) != xs[i] / (d == 0 ? 1 : d))
       return 1;
   }
+  return 0;
+}
+)");
+}
+
+TEST(HighCIntegerConversion, AChoiceOfAConditionOrAConstantIsOneCondition) {
+  // `c ? x : 0` is `c && x` and `c ? 1 : x` is `c || x`; the other two ask for
+  // the inverse of c. A number that is only tested stands beside c as well.
+  const TypeRef U8 = integer(1, false), U64 = integer(8, false);
+  enum { Returned, Tested, TestedInverse, TestedNumber, Uses };
+  const auto Choice = [&](bool FixedFirst, bool Fixed, ExprPtr Open) {
+    const auto IsOdd =
+        op(NdOp::INT_NOTEQUAL, op(NdOp::INT_AND, input(), constant(1), U64),
+           constant(0), U8);
+    const auto Constant = constant(Fixed, 1);
+    auto Result = op(NdOp::SELECT, IsOdd, FixedFirst ? Constant : Open, U8);
+    Result->Operands.push_back(FixedFirst ? Open : Constant);
+    return Result;
+  };
+  std::vector<HighFunc> Functions;
+  std::string Checks;
+  for (const bool FixedFirst : {false, true})
+    for (const bool Fixed : {false, true})
+      for (int Use = 0; Use < Uses; ++Use) {
+        const bool IsNumber = Use == TestedNumber;
+        const auto Value =
+            Choice(FixedFirst, Fixed,
+                   IsNumber ? lowPart(input(), U8)
+                            : op(NdOp::INT_LESS, input(), constant(100), U8));
+        std::vector<HighStmt> Body;
+        if (Use == Returned) {
+          Body = {result(extend(NdOp::INT_ZEXT, Value, U64))};
+        } else {
+          HighStmt If;
+          If.Kind = StmtKind::If;
+          If.Cond = Use == TestedInverse
+                        ? typed(HighExpr::makeUnary(NdOp::BOOL_NOT, Value), U8)
+                        : Value;
+          If.Body = {result(constant(1))};
+          Body = {If, result(constant(0))};
+        }
+        const std::string Name = "choice" + std::to_string(Functions.size());
+        Functions.push_back(function(Name, U64, std::move(Body)));
+        Functions.back().Entry += Functions.size() * 0x100;
+        const std::string Open = IsNumber ? "(uint8_t)x" : "x < 100";
+        const std::string Constant = Fixed ? "1" : "0";
+        Checks +=
+            "    if (" + Name +
+            "(x) != " + (Use == TestedInverse ? "!" : "!!") + "(x & 1 ? " +
+            (FixedFirst ? Constant + " : " + Open : Open + " : " + Constant) +
+            ")) return " + std::to_string(Functions.size()) + ";\n";
+      }
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  ASSERT_TRUE(HighCEmitter().emit(Functions, Out, Options));
+  EXPECT_EQ(Source.find('?', Source.find("choice0")), std::string::npos)
+      << Source;
+  compileAndRun(Source +
+                "int main(void) {\n"
+                "  for (uint64_t x = 0; x < 1024; ++x) {\n" +
+                Checks + "  }\n  return 0;\n}\n");
+
+  // As a value, a number chosen against a constant is no condition.
+  const std::string Number = emit(function(
+      "number", U64,
+      {result(extend(NdOp::INT_ZEXT, Choice(false, false, lowPart(input(), U8)),
+                     U64))}));
+  compileAndRun(Number + R"(
+int main(void) {
+  for (uint64_t x = 0; x < 1024; ++x)
+    if (number(x) != (x & 1 ? (uint8_t)x : 0)) return 1;
   return 0;
 }
 )");

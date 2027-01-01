@@ -308,6 +308,43 @@ TEST(GoStackResults, LargeResultAreaEndsAtTheAuthenticatedInputSpills) {
   EXPECT_FALSE(goLargeStackResultBytes(Image.Img, kCode));
 }
 
+TEST(GoStackResults, ARefusedResultLayoutReplacesTheEarlierVerification) {
+  GoTestImage Image;
+  Image.writeText(kCode, {0x31, 0xc0, 0xc3}); // xor eax,eax; ret
+  Image.Img.Symbols.push_back(Symbol::makeFunc(kCode, 3));
+  Image.Img.Symbols.back().Name = "main.large";
+  GoModuleInfo &Module = Image.Img.ExceptionMetadata.GoModule.emplace();
+  Module.RegisterArguments = true;
+  Module.GoCode = {{kCode, kCode + 3}};
+  // The size is known but no debug declaration proves the register results.
+  Module.FrameArguments.push_back({kCode, 200, 2, 184});
+
+  for (bool Omit : {false, true}) {
+    SCOPED_TRACE(Omit);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {kCode};
+    Options.OmitRefusedFunctions = Omit;
+    const auto Result = Pipeline().run(Image.Img, Context, Options);
+    EXPECT_EQ(Result.Success, Omit) << Result.Error;
+    const auto Audit =
+        std::find_if(Result.FunctionAudits.begin(), Result.FunctionAudits.end(),
+                     [](const auto &A) { return A.Entry == kCode; });
+    ASSERT_NE(Audit, Result.FunctionAudits.end());
+    EXPECT_EQ(Audit->Disposition, PipelineFunctionDisposition::MedIRFailed);
+    EXPECT_TRUE(Audit->HasLowIR);
+    EXPECT_FALSE(Audit->HasMedIR);
+    EXPECT_FALSE(Audit->MedIRVerified);
+    EXPECT_NE(Audit->Diagnostic.find("authenticated register-return layout"),
+              std::string::npos)
+        << Audit->Diagnostic;
+    if (!Omit)
+      EXPECT_NE(Result.Error.find(Audit->Diagnostic), std::string::npos)
+          << Result.Error;
+  }
+}
+
 TEST(GoStackResults, ACallReturnsTheResultItsCalleeStores) {
   // The callee's store of its result was a dead store to a copy of its own,
   // and its caller read a word of its frame nobody wrote: no placeholder, a

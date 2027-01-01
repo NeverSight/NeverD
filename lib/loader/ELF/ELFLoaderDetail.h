@@ -39,8 +39,17 @@
 #include <vector>
 
 namespace neverd {
+struct LoadProgress;
 namespace elf_loader {
 namespace LLVM_LIBRARY_VISIBILITY_NAMESPACE detail {
+
+/// Supply text symbols from the linked kernel's module export records when
+/// the ELF static table is absent. Keep the exported names and no guessed end.
+void readLinuxKernelExports(BinaryImage &Image);
+void readX86KernelSymbols(BinaryImage &Image, const LoadProgress &Progress);
+/// The linker supplies the GOT base. It has no external storage or import.
+inline constexpr llvm::StringLiteral
+    kGlobalOffsetTable("_GLOBAL_OFFSET_TABLE_");
 
 /// Name of \p SH, read out of the section header string table \p ShStrTab.
 /// Empty when the header's `sh_name` does not index into that table.
@@ -94,6 +103,14 @@ inline va_t sectionVA(bool IsRelocatable, const std::vector<va_t> &SecBase,
                     : static_cast<va_t>(SH.sh_offset);
 }
 
+/// Check program headers before accepting a fallback or copying segments.
+/// When loading, record their file-order metadata in the same pass.
+template <typename ELFT>
+llvm::Expected<typename ELFT::PhdrRange>
+readProgramHeaders(const llvm::object::ELFFile<ELFT> &ELF,
+                   bool RequireFileMapping,
+                   ELFImageMetadata *Metadata = nullptr);
+
 /// Build the image's address space from the PT_LOAD program headers, falling
 /// back to the SHF_ALLOC sections for a relocatable object that has none, and
 /// name each resulting segment after the section it holds.  Sets `Img.Base`.
@@ -102,7 +119,7 @@ llvm::Error buildSegments(const llvm::object::ELFFile<ELFT> &ELF,
                           llvm::ArrayRef<typename ELFT::Shdr> Sections,
                           llvm::StringRef ShStrTab, const uint8_t *Data,
                           size_t Size, const std::vector<va_t> &SecBase,
-                          bool IsRelocatable, BinaryImage &Img);
+                          bool RequireFileMapping, BinaryImage &Img);
 
 /// Record every section header as an `Img.Sections` entry, together with the
 /// bytes it is backed by.
@@ -190,12 +207,21 @@ void applyDynamicRelativeRelocations(
     llvm::ArrayRef<typename ELFT::Shdr> Sections, const uint8_t *Data,
     size_t Size, BinaryImage &Img, llvm::SmallVectorImpl<va_t> *RelrSlots);
 
+/// A symbol-free MIPS REL word whose initial target the loader recorded.
+bool isMIPSRelativePointer(const BinaryImage &Img, const RelocationEntry &R);
+
 /// MIPS global GOT entries are bound by dynamic symbol order, without one
 /// relocation per cell. Retain those import identities and validate the table.
 template <typename ELFT>
 llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
                                   llvm::ArrayRef<typename ELFT::Shdr> Sections,
                                   BinaryImage &Img);
+
+/// Recover linked classic MIPS procedure starts absent from the symbol table.
+template <typename ELFT>
+llvm::Error collectMIPSProcedures(const llvm::object::ELFFile<ELFT> &ELF,
+                                  llvm::ArrayRef<typename ELFT::Shdr> Sections,
+                                  llvm::StringRef ShStrTab, BinaryImage &Img);
 
 /// Record the defined symbols of every SHT_SYMTAB / SHT_DYNSYM section in
 /// `Img.Symbols`, and every global or weak function among them in

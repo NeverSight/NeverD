@@ -41,6 +41,10 @@ def check_cases(result: dict, permitted_skips: set[int], *, exact: bool) -> dict
     if re.search(r"\bunhandled (?:exception|page fault)\b", diagnostics,
                  re.IGNORECASE):
         raise ValueError("original xcpt4 reported an unhandled Wine exception")
+    # A filter can report an unexpected exception before the surrounding
+    # test prints "succeeded" on the same line and the process exits zero.
+    if re.search(r"\bunexpected exception\b", diagnostics, re.IGNORECASE):
+        raise ValueError("xcpt4 reported an unexpected exception")
     cases = re.findall(r"^\s*test(\d+)\.\.\.(.*)$", output, re.MULTILINE)
     skipped = [int(number) for number, text in cases if text.strip() == "skipped"]
     # xcpt4 can print a failure and still return zero. Check every result.

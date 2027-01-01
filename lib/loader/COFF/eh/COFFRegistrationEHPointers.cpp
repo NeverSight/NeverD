@@ -83,18 +83,39 @@ getCheckedX86RegistrationPointerRoles(const BinaryImage &Img) {
         if (!Charge(Try.Handlers.size()))
           return std::nullopt;
     }
-    const auto Sources = getCheckedX86CxxCallbackPointerSources(Img, Function);
+    std::optional<std::map<va_t, va_t>> Sources;
+    if (Function.Cxx) {
+      Sources = getCheckedX86CxxCallbackPointerSources(Img, Function);
+    } else if (Function.Registration && Function.CodeRange.isValid() &&
+               Function.ParseStatus == ExceptionParseStatus::Complete &&
+               Function.HandlerDataVA == Function.Registration->ScopeTableVA) {
+      // A filter can lie past a different function. Check every word and
+      // fixup before excluding its table field from that function's roots.
+      const auto &Chain = *Function.Registration;
+      const auto Table = getCheckedX86SEHScopeTableBytes(Img, Function, Work);
+      if (!Table)
+        continue;
+      Sources.emplace();
+      for (size_t I = 0; I < Table->size(); I += sizeof(uint32_t)) {
+        const va_t At = Chain.ScopeTableVA + I;
+        if (const auto Target = Chain.scopePointerTarget(At))
+          Sources->emplace(At, *Target);
+      }
+    }
     if (!Sources)
       continue;
-    if (Sources->size() > limits::kMaxRegistrationEHStateWork - Work)
+    if (!Charge(Sources->size()))
       return std::nullopt;
-    Work += Sources->size();
     for (const auto &[Slot, Target] : *Sources) {
       const auto [It, New] = Roles.Sources.emplace(Slot, Target);
       if (!New && It->second != Target)
         return std::nullopt;
       Roles.RuntimeOnlyPointerTargets.insert(Target);
+      if (Function.CodeRange.isValid() && !Function.CodeRange.contains(Target))
+        Roles.OutOfLineCallbacks.insert(Target);
     }
+    if (!Function.Cxx)
+      continue;
     if (const auto Handler =
             getCheckedX86CxxHandlerPointerSource(Img, Function)) {
       if (!Charge(1))

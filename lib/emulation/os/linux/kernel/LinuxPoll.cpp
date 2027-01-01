@@ -7,9 +7,32 @@
 #include "LinuxTime.h"
 #include "LinuxUserMemory.h"
 
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Endian.h"
 
 namespace neverd::emulation::linux_model {
+// ppoll, pselect6 and epoll_pwait2 import the same LP64 relative duration.
+// Only ppoll and pselect6 can write the remaining time back to the caller.
+llvm::Expected<unsigned> LinuxFiles::readWaitTimespec(uint64_t Address,
+                                                      LinuxTimespec &Duration) {
+  uint8_t Bytes[16];
+  if (Address > Layout.UserLimit || sizeof(Bytes) > Layout.UserLimit - Address)
+    return BadAddress;
+  auto Access = CPU.canAccess(Address, sizeof(Bytes), Read | UserAccessible);
+  if (!Access)
+    return Access.takeError();
+  if (!*Access)
+    return BadAddress;
+  if (auto E = CPU.read(Address, Bytes))
+    return std::move(E);
+  Duration = {int64_t(llvm::support::endian::read64le(Bytes)),
+              int64_t(llvm::support::endian::read64le(Bytes + 8))};
+  if (Duration.Seconds < 0 || !isNormalizedTimespec(Duration))
+    return InvalidArgument;
+  return 0;
+}
+
 class LinuxFiles::PollWait final : public KernelWait {
 public:
   explicit PollWait(LinuxFiles &Files) : Files(Files) {}
@@ -24,19 +47,19 @@ public:
   std::optional<uint64_t> Deadline;
   bool Immediate = false;
   struct Observation {
-    std::vector<uint16_t> Events;
     uint64_t Count = 0;
     std::optional<uint64_t> Wake;
     ReadinessFailure Unknown;
   };
-  Observation observe() const {
+  // Scheduler queries need no copyout buffer. Still visit every entry: a
+  // later descriptor can lack an observation even after one is ready.
+  Observation observe(llvm::MutableArrayRef<uint16_t> Events = {}) const {
     Observation O;
-    for (const auto &E : Input) {
-      Readiness R;
-      if (E.FD < 0) {
-        O.Events.push_back(0);
+    for (size_t Index = 0; Index < Input.size(); ++Index) {
+      const auto &E = Input[Index];
+      if (E.FD < 0)
         continue;
-      }
+      Readiness R;
       if (!E.Owner) {
         R.Available = PollInvalidDescriptor;
       } else {
@@ -51,7 +74,8 @@ public:
         O.Unknown = R.Unknown;
         return O;
       }
-      O.Events.push_back(R.Available);
+      if (!Events.empty())
+        Events[Index] = R.Available;
       O.Count += R.Available != 0;
       if (R.Wake && (!O.Wake || *R.Wake < *O.Wake))
         O.Wake = R.Wake;
@@ -90,13 +114,14 @@ public:
   }
   llvm::Expected<std::optional<uint64_t>>
   resume(ProcessResult &Result) override {
-    const auto O = observe();
+    llvm::SmallVector<uint16_t> Events(Input.size(), 0);
+    const auto O = observe(Events);
     if (O.Unknown)
       return O.Unknown.stop(Result);
     if (!O.Count && !Immediate &&
         (!Deadline || Files.Clock->elapsed() < *Deadline))
       return std::optional<uint64_t>(); // Another consumer won; rearm.
-    return copyResults(O.Events, O.Count, Result);
+    return copyResults(Events, O.Count, Result);
   }
   llvm::Expected<std::optional<uint64_t>>
   interrupt(ProcessResult &Result) override {
@@ -135,15 +160,27 @@ LinuxFiles::awaitDescriptors(std::unique_ptr<KernelWait> Pending,
                              ProcessResult &Result, ThreadContext *Thread) {
   if (Pending->ready())
     return Pending->resume(Result);
+  return scheduleDescriptorWait(
+      std::move(Pending), Result, Thread,
+      "descriptor wait requires a virtual readiness schedule");
+}
+
+llvm::Expected<std::optional<uint64_t>>
+LinuxFiles::scheduleDescriptorWait(std::unique_ptr<KernelWait> Pending,
+                                   ProcessResult &Result, ThreadContext *Thread,
+                                   const char *MissingSchedule) {
+  // A single-thread workload is already idle. Otherwise the scheduler must
+  // let other runnable threads make progress before advancing virtual time.
   if (Thread) {
     assert(!Thread->Pending && !Thread->Exit);
     Thread->Pending = std::move(Pending);
     return std::optional<uint64_t>();
   }
-  if (!Clock || !Clock->advancesOnIdle() || !Pending->nextWake())
-    return unsupported(Result,
-                       "descriptor wait requires a virtual readiness schedule");
-  if (!Clock->advanceTo(*Pending->nextWake(), Result))
+  const auto Wake =
+      Clock && Clock->advancesOnIdle() ? Pending->nextWake() : std::nullopt;
+  if (!Wake)
+    return unsupported(Result, MissingSchedule);
+  if (!Clock->advanceTo(*Wake, Result))
     return std::optional<uint64_t>();
   return Pending->resume(Result);
 }
@@ -167,19 +204,11 @@ LinuxFiles::poll(ServiceKind Kind, const ProcessServiceEvent &Event,
     if (MS >= 0)
       Duration = LinuxTimespec{MS / 1000, (MS % 1000) * 1000000};
   } else if (A[2]) {
-    auto Access = Readable(A[2], 16);
-    if (!Access)
-      return Access.takeError();
-    if (!*Access)
-      return Reply(uint64_t(0) - BadAddress);
-    uint8_t Bytes[16];
-    if (auto E = CPU.read(A[2], Bytes))
-      return std::move(E);
-    Duration =
-        LinuxTimespec{int64_t(llvm::support::endian::read64le(Bytes)),
-                      int64_t(llvm::support::endian::read64le(Bytes + 8))};
-    if (Duration->Seconds < 0 || !isNormalizedTimespec(*Duration))
-      return Reply(uint64_t(0) - InvalidArgument);
+    auto Error = readWaitTimespec(A[2], Duration.emplace());
+    if (!Error)
+      return Error.takeError();
+    if (*Error)
+      return Reply(uint64_t(0) - *Error);
     Pending->Timeout = PreserveTimeout ? 0 : A[2];
   }
   if (Kind == ServiceKind::PPoll && A[3]) {

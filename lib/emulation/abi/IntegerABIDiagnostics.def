@@ -6,6 +6,8 @@
 NEVERD_ABI_DIAGNOSTIC(UnknownConvention, "unknown integer calling convention")
 NEVERD_ABI_DIAGNOSTIC(Architecture,
                       "integer calling convention does not match the guest CPU")
+NEVERD_ABI_DIAGNOSTIC(
+    WordRange, "integer call argument or return address exceeds the guest word")
 NEVERD_ABI_DIAGNOSTIC(StackRange,
                       "integer call stack or argument range overflows")
 NEVERD_ABI_DIAGNOSTIC(StackAlignment,

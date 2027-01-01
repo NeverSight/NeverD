@@ -1,10 +1,15 @@
 // Interface languages: bundled catalogs, the first-launch default and live
 // switching of the production window.
+#include "AddressSpace.h"
+#include "CodeTextTestAccess.h"
+#include "CodeView.h"
 #include "ComparisonModel.h"
 #include "ConnectionsDialog.h"
 #include "DiagnosticText.h"
 #include "Docking.h"
 #include "ExportDataDialog.h"
+#include "FindInViewDialog.h"
+#include "JumpDialog.h"
 #include "Language.h"
 #include "LoadFileDialog.h"
 #include "MainWindow.h"
@@ -19,9 +24,11 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenuBar>
@@ -33,6 +40,7 @@
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QToolButton>
 #include <QTranslator>
 #include <kddockwidgets/qtwidgets/views/DockWidget.h>
 #include <utility>
@@ -77,7 +85,13 @@ private slots:
             std::pair{"QFileDialog", "&Look in:"},
             std::pair{"QFileDialog", "Files of &type:"},
             std::pair{"McpConnectionManager", "Disconnected"},
-            std::pair{"Actions", "Version comparison &graph…"},
+            std::pair{"Menus", "Review tools"},
+            std::pair{"Actions", "Object Inspector"},
+            std::pair{"Actions", "Inspect object file…"},
+            std::pair{"Actions", "Inspect artifact folder…"},
+            std::pair{"Actions", "Offline package &review"},
+            std::pair{"Actions", "Compare &binaries"},
+            std::pair{"Actions", "Version comparison &graph"},
             std::pair{"neverd::gui::LineageDialog", "Version comparison graph"},
             std::pair{"neverd::gui::LineagePageView", "Rows per page"},
             std::pair{"neverd::gui::LineageSession", "Version graph loaded."},
@@ -101,7 +115,7 @@ private slots:
         const auto text = translator.translate(context, source);
         QVERIFY2(!text.isEmpty(),
                  qPrintable(language.code + QStringLiteral(": ") +
-                            QLatin1String(source)));
+                            QString::fromUtf8(source)));
       }
     }
   }
@@ -118,13 +132,26 @@ private slots:
       LoadFileDialog dialog("Canvas.o", formats);
       const auto boxes = dialog.findChildren<QCheckBox *>();
       QCOMPARE(boxes.size(), 3);
+      auto *modes = dialog.findChild<QLineEdit *>("armFunctionModes");
+      QVERIFY(modes);
+      QLabel *caption = nullptr;
+      for (auto *label : dialog.findChildren<QLabel *>())
+        if (label->buddy() == modes)
+          caption = label;
+      QVERIFY(caption);
       auto font = dialog.font();
       font.setPixelSize(20);
       for (auto *box : boxes)
         box->setFont(font);
+      // Long captions may wrap above the editor, not over its example.
+      caption->setFont(font);
       dialog.show();
       dialog.resize(1, dialog.height());
       QCoreApplication::processEvents();
+      QVERIFY2(modes->width() >= modes->fontMetrics().horizontalAdvance(
+                                     modes->placeholderText()),
+               qPrintable(language.code));
+      QVERIFY(!caption->geometry().intersects(modes->geometry()));
       for (const auto *box : boxes) {
         QVERIFY2(box->width() >= box->minimumSizeHint().width(),
                  qPrintable(language.code + ": " + box->objectName()));
@@ -148,6 +175,8 @@ private slots:
       QJsonArray steps;
       QStringList english, translated;
       for (const auto &[key, message] : reasons) {
+        const auto method = ComparisonModel::matchStepText(key);
+        QVERIFY2(!method.isEmpty() && method != QLatin1String(key), key);
         const auto original = QString::fromLatin1(message);
         const auto reason = ComparisonModel::matchExplanation(
             {{"step", key}, {"explanation", original}});
@@ -176,6 +205,36 @@ private slots:
                    {{"steps", steps}, {"explanation", detail}}),
                detail);
     }
+  }
+
+  void splitComparisonLabelsPreserveUnknownValues() {
+    static constexpr const char *changes[] = {
+#define NEVERD_DIFF_CHANGE(Id, Bit, Letter, Name, Description) Name,
+#include "neverd/diff/ChangeKinds.def"
+    };
+    for (const auto *key : changes) {
+      const auto text = ComparisonModel::changeKindText(key);
+      QVERIFY2(!text.isEmpty() && text != QLatin1String(key), key);
+    }
+    for (const auto *key : {"identical", "moved", "constant", "operand",
+                            "replaced", "inserted", "deleted", "uncertain"}) {
+      const auto text = ComparisonModel::instructionChangeText(key);
+      QVERIFY2(!text.isEmpty() && text != QLatin1String(key), key);
+    }
+    // A known ID in another field is not a reason to rewrite it.
+    QCOMPARE(ComparisonModel::matchStepText("entry"), QString("entry"));
+    QCOMPARE(ComparisonModel::changeKindText("constant"), QString("constant"));
+    QCOMPARE(ComparisonModel::instructionChangeText("symbol_name"),
+             QString("symbol_name"));
+    const auto saved = currentLanguage();
+    const auto restore = qScopeGuard([&] { applyLanguage(saved); });
+    applyLanguage(QStringLiteral("zh-CN"));
+    QCOMPARE(ComparisonModel::changeKindText("entry"),
+             QStringLiteral("入口块"));
+    QCOMPARE(ComparisonModel::matchStepText("symbol_name"),
+             QStringLiteral("符号名"));
+    QCOMPARE(ComparisonModel::matchStepText("symbol_name_v2"),
+             QString("symbol_name_v2"));
   }
 
   void fixedWorkerFailuresAreTranslatedOnlyAsWholeMessages() {
@@ -697,6 +756,231 @@ private slots:
                               .arg(format->width())
                               .arg(format->sizeHint().width())));
     }
+  }
+
+  void jumpDialogFollowsLanguage() {
+    const auto saved = currentLanguage();
+    const auto restore = qScopeGuard([&] { applyLanguage(saved); });
+    applyLanguage(QStringLiteral("en"));
+    Session session(QStringLiteral("/unused/neverd-worker"));
+    AddressSpace space;
+    JumpDialog dialog(session, space, std::nullopt);
+    auto *input = dialog.findChild<QLineEdit *>("jumpInput");
+    auto *buttons = dialog.findChild<QDialogButtonBox *>();
+    QVERIFY(input && buttons);
+    dialog.show();
+    input->setText(QStringLiteral("main+20"));
+    input->setSelection(0, 4);
+    for (const auto *code : {"zh-CN", "ar", "en"}) {
+      applyLanguage(QString::fromLatin1(code));
+      QTRY_COMPARE(dialog.windowTitle(), JumpDialog::tr("Jump anywhere"));
+      QCOMPARE(buttons->button(QDialogButtonBox::Ok)->text(),
+               JumpDialog::tr("Jump"));
+      QCOMPARE(input->accessibleName(), dialog.windowTitle());
+      QCOMPARE(input->toolTip(),
+               JumpDialog::tr(
+                   "Enter jumps to the expression; arrows choose a match."));
+      QCOMPARE(input->text(), QStringLiteral("main+20"));
+      QCOMPARE(input->selectedText(), QStringLiteral("main"));
+    }
+  }
+
+  void findRangeFollowsLanguageWithoutStepping() {
+    const auto saved = currentLanguage();
+    const auto restore = qScopeGuard([&] { applyLanguage(saved); });
+    applyLanguage(QStringLiteral("en"));
+    Session session(QStringLiteral("/unused/neverd-worker"));
+    CodeView view(session, CodeView::pseudocodeRepresentation());
+    auto *text = view.text();
+    text->showRecovered("python", "return width * height");
+    FindInViewDialog dialog(nullptr);
+    dialog.search(text, nullptr, FindInViewDialog::Content::Bytecode);
+    dialog.show();
+    auto *input = dialog.findChild<QLineEdit *>("findInViewText");
+    auto *wrap = dialog.findChild<QCheckBox *>("findInViewWrap");
+    auto *edge = dialog.findChild<QLabel *>("findInViewBoundary");
+    auto *status = dialog.findChild<QLabel *>("findInViewStatus");
+    QVERIFY(input && wrap && edge && status);
+    wrap->setChecked(false);
+    input->setText("width");
+    QTRY_COMPARE(text->selectedText(), QStringLiteral("width"));
+    QTest::keyClick(input, Qt::Key_Return);
+    QVERIFY(edge->isVisible());
+    for (const auto *code : {"zh-CN", "ar", "en"}) {
+      applyLanguage(QString::fromLatin1(code));
+      QTRY_COMPARE(edge->text(), FindInViewDialog::tr("End of search range"));
+      QVERIFY(edge->isVisible());
+      QCOMPARE(text->selectedText(), input->text());
+      QVERIFY(input->accessibleDescription().contains(edge->text()));
+      QVERIFY(input->accessibleDescription().contains(status->text()));
+      dialog.layout()->activate();
+      QVERIFY(!edge->geometry().intersects(status->geometry()));
+      const auto folder = qEnvironmentVariable("NEVERD_GUI_TEST_CAPTURES");
+      if (!folder.isEmpty())
+        QVERIFY(dialog.grab().save(folder + "/find-end-" + code + ".png"));
+    }
+    wrap->setChecked(true);
+    QVERIFY(!edge->isVisible());
+    QCOMPARE(input->accessibleDescription(), status->text());
+  }
+
+  void foldedPageFollowsLanguage() {
+    const auto saved = currentLanguage();
+    const auto restore = qScopeGuard([&] { applyLanguage(saved); });
+    applyLanguage(QStringLiteral("en"));
+    Session session(QStringLiteral("/unused/neverd-worker"));
+    CodeView view(session, CodeView::pseudocodeRepresentation());
+    auto *text = view.text();
+    auto *status = view.findChild<QLabel *>("codeStatus");
+    QVERIFY(status);
+    const QString head = QStringLiteral("// header\n");
+    const QString body = QStringLiteral("int area() { return 2; }\n");
+    const QString tail = QStringLiteral("// note\n");
+    CodeTextTestAccess::showSourcePage(
+        *text,
+        {{"text", head + body + tail},
+         {"byte_offset", 0},
+         {"library_regions", QJsonArray{}},
+         {"prelude", QJsonObject{{"lines", 1}, {"end_byte", head.size()}}},
+         {"epilogue",
+          QJsonObject{{"lines", 1}, {"begin_byte", head.size() + body.size()}}},
+         {"mapping_status", "instruction_anchors"},
+         {"dialect", "c"}});
+    text->setPreludeFolded(true);
+    text->setEpilogueFolded(true);
+    const auto version = text->documentVersion();
+    const auto source = text->allText();
+    view.resize(800, 300);
+    view.show();
+    for (const auto &language : {QStringLiteral("zh-CN"), QStringLiteral("ar"),
+                                 QStringLiteral("en")}) {
+      applyLanguage(language);
+      QCoreApplication::sendPostedEvents(nullptr, QEvent::LanguageChange);
+      QVERIFY(text->preludeFolded());
+      QVERIFY(text->epilogueFolded());
+      const auto lines = CodeTextTestAccess::shownLines(*text);
+      QCOMPARE(lines.size(), 3);
+      QVERIFY(lines.first().contains(
+          CodeText::tr("%n lines of includes and declarations", nullptr, 1)));
+      QCOMPARE(lines.at(1), body.trimmed());
+      QVERIFY(lines.last().contains(
+          CodeText::tr("%n lines of attributes and metadata", nullptr, 1)));
+      QVERIFY(
+          status->text().contains(CodeText::tr("rows linked to instructions")));
+      QCOMPARE(text->documentVersion(), version);
+      QCOMPARE(text->allText(), source);
+    }
+    text->setPreludeFolded(false);
+    text->setEpilogueFolded(false);
+    applyLanguage(QStringLiteral("zh-CN"));
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::LanguageChange);
+    QVERIFY(!text->preludeFolded() && !text->epilogueFolded());
+    text->setPreludeFolded(true);
+    QVERIFY(CodeTextTestAccess::shownLines(*text).first().contains(
+        CodeText::tr("%n lines of includes and declarations", nullptr, 1)));
+  }
+
+  void pseudocodeToolbarFollowsLanguage() {
+    const auto saved = currentLanguage();
+    const auto restore = qScopeGuard([&] { applyLanguage(saved); });
+    applyLanguage(QStringLiteral("en"));
+    Session session(QStringLiteral("/unused/neverd-worker"));
+    CodeView view(session, CodeView::pseudocodeRepresentation());
+    auto *text = view.text();
+    CodeTextTestAccess::showSourcePage(
+        *text, {{"text", "int area(int x, int y) { return x * y; }"},
+                {"mapping_status", "instruction_anchors"},
+                {"dialect", "c"}});
+    QVERIFY(text->complete());
+    text->selectAll();
+    const auto version = text->documentVersion();
+    const auto selection = text->selectedText();
+    QVERIFY(!selection.isEmpty());
+    view.resize(960, 300);
+    view.show();
+    auto *selector = view.findChild<QComboBox *>();
+    auto *fast = view.findChild<QToolButton *>("codeFastMode");
+    auto *assembly = view.findChild<QToolButton *>("codeAssemblyMode");
+    auto *stack = view.findChild<QToolButton *>("codeStackLayout");
+    auto *optimize = view.findChild<QToolButton *>("sourceOptimization");
+    auto *lock = view.findChild<QToolButton *>("codeLock");
+    QVERIFY(selector && fast && assembly && stack && optimize && lock);
+    auto *fold = view.findChild<QToolButton *>("codeFoldLibrary");
+    QVERIFY(fold && fold->isHidden());
+    lock->setChecked(true);
+    QSignalSpy changed(&view, &CodeView::representationChanged);
+    // A second, inactive tab must keep its own choice when its menu changes.
+    CodeView ir(session, QStringLiteral("low"), &view);
+    ir.hide();
+    auto *other = ir.findChild<QComboBox *>();
+    QVERIFY(other);
+    QSignalSpy irChanged(&ir, &CodeView::representationChanged);
+    const auto captures = qEnvironmentVariable("NEVERD_GUI_TEST_CAPTURES");
+    if (!captures.isEmpty())
+      QVERIFY(QDir().mkpath(captures));
+    for (const auto &language : languages()) {
+      applyLanguage(language.code);
+      QCoreApplication::sendPostedEvents(nullptr, QEvent::LanguageChange);
+      if (!captures.isEmpty()) {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+        QVERIFY(selector->parentWidget()->grab().save(captures + "/f5-" +
+                                                      language.code + ".png"));
+      }
+      QCOMPARE(fast->text(), CodeView::tr("Fast"));
+      QCOMPARE(assembly->text(), CodeView::tr("Assembly only"));
+      QCOMPARE(stack->text(), CodeView::tr("Stack layout"));
+      QCOMPARE(fold->text(), CodeView::tr("Fold library code"));
+      QVERIFY(
+          text->status().contains(CodeText::tr("rows linked to instructions")));
+      QCOMPARE(optimize->text(), CodeView::tr("Optimization"));
+      QCOMPARE(optimize->toolTip(),
+               CodeView::tr("Transform the current function"));
+      QCOMPARE(
+          lock->toolTip(),
+          CodeView::tr("Keep this function while the disassembly moves on"));
+      for (int i = 0; i < selector->count(); ++i)
+        QCOMPARE(selector->itemText(i),
+                 CodeView::titleOf(selector->itemData(i).toString()));
+      QCOMPARE(view.representation(), CodeView::pseudocodeRepresentation());
+      QCOMPARE(text->documentVersion(), version);
+      QCOMPARE(text->selectedText(), selection);
+      QCOMPARE(ir.representation(), QStringLiteral("low"));
+      QCOMPARE(other->itemText(
+                   other->findData(CodeView::pseudocodeRepresentation())),
+               selector->currentText());
+      QVERIFY(irChanged.isEmpty());
+      QVERIFY(view.locked());
+      QVERIFY(changed.isEmpty());
+    }
+    applyLanguage(QStringLiteral("en"));
+    QTRY_COMPARE(fast->text(), QStringLiteral("Fast"));
+    QCOMPARE(selector->currentText(), QStringLiteral("Pseudocode"));
+
+    // A longer caption alone can exceed the available space. No splitter
+    // movement should be necessary in either direction.
+    class LongCaption final : public QTranslator {
+    public:
+      bool isEmpty() const override { return false; }
+      QString translate(const char *context, const char *source, const char *,
+                        int) const override {
+        if (qstrcmp(context, "neverd::gui::CodeView") == 0 &&
+            qstrcmp(source, "Assembly only") == 0)
+          return QString(200, QLatin1Char('W'));
+        return {};
+      }
+    } caption;
+    auto *row = selector->parentWidget();
+    const int width = row->width();
+    QTRY_COMPARE(assembly->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
+    QVERIFY(QCoreApplication::installTranslator(&caption));
+    QTRY_COMPARE(assembly->toolButtonStyle(), Qt::ToolButtonIconOnly);
+    QCOMPARE(row->width(), width);
+    QVERIFY(QCoreApplication::removeTranslator(&caption));
+    QTRY_COMPARE(assembly->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
+    QCOMPARE(row->width(), width);
+    QCOMPARE(text->documentVersion(), version);
+    QCOMPARE(text->selectedText(), selection);
+    QVERIFY(changed.isEmpty());
   }
 
   void liveSwitchRetranslatesTheWindowAndPersists() {

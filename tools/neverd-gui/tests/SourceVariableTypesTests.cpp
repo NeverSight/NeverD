@@ -45,6 +45,7 @@
 #include <QTest>
 #include <QTextBrowser>
 #include <QTimer>
+#include <QToolButton>
 #include <QTreeWidget>
 
 using namespace neverd::gui;
@@ -1028,13 +1029,11 @@ private slots:
   }
   void localType_data() {
     QTest::addColumn<QString>("Representation");
-    QTest::addColumn<QString>("Name");
-    QTest::newRow("pseudocode") << "source" << "v4_0";
-    QTest::newRow("llvm-c") << "llvmc" << "call0";
+    QTest::newRow("pseudocode") << "source";
+    QTest::newRow("llvm-c") << "llvmc";
   }
   void localType() {
     QFETCH(QString, Representation);
-    QFETCH(QString, Name);
     QTemporaryDir Directory;
     const QString Path = fixture(Directory);
     QVERIFY(!Path.isEmpty());
@@ -1071,15 +1070,30 @@ private slots:
           for (auto *Candidate : Window.findChildren<CodeView *>())
             if (Candidate->representation() == Representation)
               View = Candidate;
-          return View && !View->text()->loading() &&
-                 View->text()->allText().contains(Name);
+          return View && View->text()->complete();
         })(),
         30000);
     auto *Code = View->text();
+    // Both writers assign the fixture's only call to a local. Its ordinal
+    // is not its identity, even when no shared frame survives recovery.
+    const QString Call = QStringLiteral(" = sub_40008D(");
+    QCOMPARE(Code->allText().count(Call), 1);
+    QVERIFY(Code->findText(Call, true));
+    const auto Name = Code->cursorLineText().section('=', 0, 0).trimmed();
+    QVERIFY(!Name.isEmpty());
     QVERIFY(Code->findText(Name, true));
     Code->setFocus();
     QTRY_VERIFY(Code->renameTarget() &&
                 Code->renameTarget()->contains("variable_id"));
+    auto *Layout = View->findChild<QToolButton *>("codeStackLayout");
+    QVERIFY(Layout && Layout->isVisible() && Layout->isEnabled());
+    const auto Target = Code->renameTarget();
+    const auto Version = Code->documentVersion();
+    Layout->click();
+    const auto Other = Code->renameTarget();
+    Layout->click();
+    QVERIFY(Other == Target && Code->renameTarget() == Target);
+    QCOMPARE(Code->documentVersion(), Version);
     QTimer Editor;
     bool Edited = false, Refused = false;
     int Stage = 0;

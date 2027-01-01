@@ -23,21 +23,23 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
+ABI_PROBES = {"seh_probe": "SEH probe passed", "cxx_eh_probe": "C++ EH probe passed"}
+PE_FORMATS = {"x86": (0x14C, 0x10B, "x86 PE32"),
+              "x86_64": (0x8664, 0x20B, "x86-64 PE32+")}
 
 
 def probe_cases() -> list[tuple[Path, str]]:
     cases = []
     for security in ("no-gs", "gs"):
         for optimization in ("o0", "o2"):
-            for source, banner in (("seh_probe", "SEH probe passed"),
-                                   ("cxx_eh_probe", "C++ EH probe passed")):
+            for source, banner in ABI_PROBES.items():
                 name = f"{source}-msvc-x86-native-{security}-{optimization}.exe"
                 cases.append((Path(security) / optimization / "abi-probe" / name,
                               banner))
     return cases
 
 
-def image_digest(path: Path) -> str:
+def image_digest(path: Path, *, dll: bool | None = None, arch: str = "x86") -> str:
     data = path.read_bytes()
     if len(data) < 64 or data[:2] != b"MZ":
         raise ValueError(f"not a PE image: {path}")
@@ -46,13 +48,18 @@ def image_digest(path: Path) -> str:
         raise ValueError(f"invalid PE headers: {path}")
     machine = struct.unpack_from("<H", data, pe + 4)[0]
     magic = struct.unpack_from("<H", data, pe + 24)[0]
-    if (machine, magic) != (0x14C, 0x10B):
-        raise ValueError(f"expected an x86 PE32 image: {path}")
+    expected_machine, expected_magic, label = PE_FORMATS[arch]
+    if (machine, magic) != (expected_machine, expected_magic):
+        raise ValueError(f"expected an {label} image: {path}")
+    if dll is not None:
+        characteristics = struct.unpack_from("<H", data, pe + 22)[0]
+        if bool(characteristics & 0x2000) != dll:  # IMAGE_FILE_DLL
+            raise ValueError(f"expected an {label} {'DLL' if dll else 'EXE'}: {path}")
     return hashlib.sha256(data).hexdigest()
 
 
 def run_image(path: Path, launcher: list[str], environment: dict[str, str],
-              timeout: float) -> dict:
+              timeout: float, *, stream_digests: bool = False) -> dict:
     command = [*launcher, str(path.resolve())]
     started = time.monotonic()
     try:
@@ -67,12 +74,13 @@ def run_image(path: Path, launcher: list[str], environment: dict[str, str],
                 observation["exit_code"] = result.returncode
             except subprocess.TimeoutExpired:
                 observation["error"] = f"timeout after {timeout}s"
-            output.seek(0)
-            errors.seek(0)
-            observation.update(
-                stdout=output.read().decode(errors="replace").replace("\r\n", "\n"),
-                stderr=errors.read().decode(errors="replace").replace("\r\n", "\n"),
-                seconds=round(time.monotonic() - started, 3))
+            for name, stream in (("stdout", output), ("stderr", errors)):
+                stream.seek(0)
+                data = stream.read()
+                if stream_digests:
+                    observation[name + "_sha256"] = hashlib.sha256(data).hexdigest()
+                observation[name] = data.decode(errors="replace").replace("\r\n", "\n")
+            observation["seconds"] = round(time.monotonic() - started, 3)
             return observation
     except OSError as error:
         return {"command": command, "error": str(error),

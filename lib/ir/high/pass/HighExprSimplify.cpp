@@ -17,6 +17,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../HighMemoryBoundary.h"
 #include "../HighSignedOrder.h"
 #include "HighDCEDetail.h"
 
@@ -25,7 +26,9 @@
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/med/X86/Win64CallStackInput.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <bit>
 #include <functional>
@@ -103,42 +106,30 @@ static bool isEffectFree(const ExprPtr &E) {
   return discardableIntegerValue(E, Budget);
 }
 
-static bool isZeroConst(const ExprPtr &E) {
-  return E && E->Kind == ExprKind::Const && E->ConstVal == 0;
-}
-
-static bool isScalarLiteral(const ExprPtr &E) {
-  return E && E->Kind == ExprKind::Const && E->Operands.empty() &&
+// Numeric identities apply to ordinary integers. A symbol can have a zero
+// or one image address and still denote a different value after relocation.
+static bool isPlainInteger(const ExprPtr &E) {
+  return E && E->Type && E->Type->Kind == NdTypeKind::Int && E->Type->Size &&
+         E->IntrinsicId == Intrinsic::None && E->IntrinsicOutputs.empty() &&
+         E->MemoryOrdering == NdMemoryOrdering::None &&
+         E->MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+         !E->SourcePointerType && !E->IndirectTarget &&
          E->AddressOwnerVA == InvalidVA &&
          !isAddressProvenance(E->ConstProvenance);
 }
 
-/// Whether \p Op yields a truth value: a comparison, a flag or a boolean
-/// operation, which is 0 or 1.
-static bool isTruthOp(NdOp Op) {
-  switch (Op) {
-  case NdOp::INT_EQUAL:
-  case NdOp::INT_NOTEQUAL:
-  case NdOp::INT_LESS:
-  case NdOp::INT_SLESS:
-  case NdOp::INT_LESSEQUAL:
-  case NdOp::INT_SLESSEQUAL:
-  case NdOp::INT_CARRY:
-  case NdOp::INT_SOVF:
-  case NdOp::INT_SBOR:
-  case NdOp::BOOL_AND:
-  case NdOp::BOOL_OR:
-  case NdOp::BOOL_XOR:
-  case NdOp::BOOL_NOT:
-  case NdOp::FLOAT_EQUAL:
-  case NdOp::FLOAT_NOTEQUAL:
-  case NdOp::FLOAT_LESS:
-  case NdOp::FLOAT_LESSEQUAL:
-  case NdOp::FLOAT_ISNAN:
-    return true;
-  default:
-    return false;
-  }
+static bool isScalarLiteral(const ExprPtr &E) {
+  return E && E->Kind == ExprKind::Const && E->Operands.empty() &&
+         isPlainInteger(E);
+}
+
+/// Bits of a scalar literal that fits in the HighIR constant payload.
+static uint64_t literalBits(const ExprPtr &C) {
+  return C->ConstVal & llvm::maskTrailingOnes<uint64_t>(C->Type->Size * 8);
+}
+
+static bool isZeroConst(const ExprPtr &E) {
+  return isScalarLiteral(E) && E->ConstVal == 0;
 }
 
 /// Whether integer \p E is 0 or 1, whatever it reads: a truth value, or an
@@ -153,12 +144,12 @@ static bool zeroOrOne(const ExprPtr &E, unsigned Depth = 0) {
   case ExprKind::Cast:
     return E->Operands.size() == 1 && zeroOrOne(E->Operands[0], Depth + 1);
   case ExprKind::UnaryOp:
-    if (isTruthOp(E->Op))
+    if (yieldsTruthValue(E->Op))
       return true;
     return (E->Op == NdOp::INT_ZEXT || E->Op == NdOp::INT_SEXT) &&
            E->Operands.size() == 1 && zeroOrOne(E->Operands[0], Depth + 1);
   case ExprKind::BinOp:
-    if (isTruthOp(E->Op))
+    if (yieldsTruthValue(E->Op))
       return true;
     if (E->Op == NdOp::SELECT)
       return E->Operands.size() == 3 && zeroOrOne(E->Operands[1], Depth + 1) &&
@@ -190,6 +181,82 @@ static ExprPtr asIntegerType(const ExprPtr &V, const TypeRef &Ty) {
   Cast->Type = Cast->CastTo = Ty;
   Cast->Operands = {V};
   return Cast;
+}
+
+/// Numeric equality tests the complete word. A logical operation reads
+/// whether that word is nonzero and produces exactly zero or one.
+static ExprPtr foldTruthLiteral(const ExprPtr &E,
+                                DiscardableIntegerValues &Discardability) {
+  if (!isPlainInteger(E) || E->Type->Size != 1)
+    return nullptr;
+  auto literal = [&](bool Value) {
+    auto C = HighExpr::makeConst(Value, E->Type->Size,
+                                 ConstantAddressProvenance::Scalar);
+    C->Type = E->Type;
+    return C;
+  };
+  auto truth = [&](const ExprPtr &Value, bool Invert) -> ExprPtr {
+    if (!isPlainInteger(Value) || Value->Type->Size > sizeof(uint64_t))
+      return nullptr;
+    if (isScalarLiteral(Value))
+      return literal((literalBits(Value) != 0) != Invert);
+    if (!Invert && Value->Type->Size == E->Type->Size && zeroOrOne(Value))
+      return asIntegerType(Value, E->Type);
+    auto Test =
+        Invert ? HighExpr::makeUnary(NdOp::BOOL_NOT, Value)
+               : HighExpr::makeBinop(
+                     NdOp::INT_NOTEQUAL, Value,
+                     HighExpr::makeConst(0, Value->Type->Size,
+                                         ConstantAddressProvenance::Scalar));
+    Test->Type = E->Type;
+    return Test;
+  };
+  if (E->Kind == ExprKind::UnaryOp && E->Op == NdOp::BOOL_NOT &&
+      E->Operands.size() == 1) {
+    const auto &X = E->Operands[0];
+    if (isScalarLiteral(X))
+      return truth(X, true);
+    // !!x cannot return x itself when x still contains other bits.
+    if (isPlainInteger(X) && X->Kind == ExprKind::UnaryOp &&
+        X->Op == NdOp::BOOL_NOT && X->Operands.size() == 1)
+      return truth(X->Operands[0], false);
+    return nullptr;
+  }
+  if (E->Kind != ExprKind::BinOp || E->Operands.size() != 2)
+    return nullptr;
+  const bool Equality = E->Op == NdOp::INT_EQUAL || E->Op == NdOp::INT_NOTEQUAL;
+  if (!Equality && E->Op != NdOp::INT_LESS && E->Op != NdOp::BOOL_AND &&
+      E->Op != NdOp::BOOL_OR && E->Op != NdOp::BOOL_XOR)
+    return nullptr;
+  const bool Right = isScalarLiteral(E->Operands[1]);
+  const auto &C = E->Operands[Right ? 1 : 0];
+  const auto &V = E->Operands[Right ? 0 : 1];
+  if (!isScalarLiteral(C) || C->Type->Size > sizeof(uint64_t) ||
+      !isPlainInteger(V) || V->Type->Size > sizeof(uint64_t))
+    return nullptr;
+  // A fixed result does not imply that evaluating V is optional.
+  auto fixed = [&](bool Value) -> ExprPtr {
+    return Discardability.canDiscard(V) ? literal(Value) : nullptr;
+  };
+  const uint64_t K = literalBits(C);
+  if (E->Op == NdOp::INT_LESS)
+    return Right && !K && V->Type->Size == C->Type->Size ? fixed(false)
+                                                         : nullptr;
+  if (Equality) {
+    if (V->Type->Size != C->Type->Size || !zeroOrOne(V))
+      return nullptr;
+    if (K > 1)
+      return fixed(E->Op == NdOp::INT_NOTEQUAL);
+    // Keep an existing full-width nonzero test as it is.
+    if (V->Type->Size != E->Type->Size)
+      return nullptr;
+    return truth(V, E->Op == NdOp::INT_EQUAL ? K == 0 : K == 1);
+  }
+  if (E->Op == NdOp::BOOL_AND && !K)
+    return fixed(false);
+  if (E->Op == NdOp::BOOL_OR && K)
+    return fixed(true);
+  return truth(V, E->Op == NdOp::BOOL_XOR && K);
 }
 
 /// Comparing a captured word with its masked copy observes only changed bits.
@@ -511,16 +578,27 @@ static ExprPtr foldDifferenceZeroTest(const ExprPtr &E) {
     };
     auto Difference = Bits(Input);
     if (!Difference || Difference->Kind != ExprKind::BinOp ||
-        Difference->Operands.size() != 2 || !Word(Difference->Operands[0]) ||
-        !Word(Difference->Operands[1]))
+        Difference->Operands.size() != 2)
+      return ViewOnly;
+    ExprPtr Terms[] = {Difference->Operands[0], Difference->Operands[1]};
+    // An immediate may be narrower than the word it is taken from. Without a
+    // sign bit both extensions give the same number.
+    if (Word(Terms[0]) && isScalarLiteral(Terms[1]) && Plain(Terms[1]) &&
+        Terms[1]->Type->Size < Bytes &&
+        !(Terms[1]->ConstVal >> (8 * Terms[1]->Type->Size - 1))) {
+      Terms[1] = HighExpr::makeConst(Terms[1]->ConstVal, Bytes,
+                                     Terms[1]->ConstProvenance);
+      Terms[1]->Type = Terms[0]->Type;
+    }
+    if (!Word(Terms[0]) || !Word(Terms[1]))
       return ViewOnly;
     ExprPtr Left, Right;
     if (Difference->Op == NdOp::INT_SUB || Difference->Op == NdOp::INT_XOR) {
-      Left = Difference->Operands[0];
-      Right = Difference->Operands[1];
+      Left = Terms[0];
+      Right = Terms[1];
     } else if (Difference->Op == NdOp::INT_ADD) {
       for (unsigned J = 0; J != 2 && !Left; ++J) {
-        const auto Negative = Bits(Difference->Operands[J]);
+        const auto Negative = Bits(Terms[J]);
         if (!Negative)
           continue;
         ExprPtr Value;
@@ -547,8 +625,8 @@ static ExprPtr foldDifferenceZeroTest(const ExprPtr &E) {
           }
         }
         if (Value) {
-          Left = J == 0 ? Value : Difference->Operands[0];
-          Right = J == 0 ? Difference->Operands[1] : Value;
+          Left = J == 0 ? Value : Terms[0];
+          Right = J == 0 ? Terms[1] : Value;
         }
       }
     }
@@ -1115,24 +1193,17 @@ static ExprPtr foldWordIdentity(const ExprPtr &E, const HighSSAWords *Words) {
        E->Op != NdOp::INT_XOR && E->Op != NdOp::INT_SUB &&
        E->Op != NdOp::INT_ADD) ||
       !E->Type || E->Type->Kind != NdTypeKind::Int || !E->Type->Size ||
-      E->Type->Size > 8 || !isEffectFree(E))
+      E->Type->Size > 8)
     return nullptr;
-  // Undef occurrences do not name one stable word. Also bound the expanded
-  // tree, not just distinct DAG nodes, before recursive equality checks.
-  size_t Budget = ::neverd::limits::ir::kHighExprSimplifyIsEffectFreeBudget;
-  llvm::SmallVector<const HighExpr *, 8> Pending{E.get()};
-  while (!Pending.empty()) {
-    const auto *V = Pending.pop_back_val();
-    if (!V || !Budget-- || V->Kind == ExprKind::Undef || V->IndirectTarget ||
-        (V->Kind == ExprKind::Var && V->Var.Kind == MedVar::Unspecified))
-      return nullptr;
-    for (const auto &Operand : V->Operands)
-      Pending.push_back(Operand.get());
-  }
   const auto Word = [&](const ExprPtr &V) {
     return V && V->Type && V->Type->Kind == NdTypeKind::Int &&
            V->Type->Size == E->Type->Size;
   };
+  const auto &A = E->Operands[0], &B = E->Operands[1];
+  if (!Word(A) || !Word(B) ||
+      !canCompareIntegerTree(
+          E, ::neverd::limits::ir::kHighExprSimplifyIsEffectFreeBudget))
+    return nullptr;
   // The value without conversions between integers of the word's width.
   const auto Plain = [&](ExprPtr V) {
     while (Word(V) && V->Kind == ExprKind::Cast && V->CastTo &&
@@ -1188,10 +1259,10 @@ static ExprPtr foldWordIdentity(const ExprPtr &E, const HighSSAWords *Words) {
   const auto Same = [&](const ExprPtr &A, const ExprPtr &B) {
     return Word(A) && Word(B) && Bits(A)->structuralEq(*Bits(B));
   };
-  const auto &A = E->Operands[0], &B = E->Operands[1];
-  if (!Word(A) || !Word(B))
-    return nullptr;
-  if (Same(A, B)) {
+  // Resolve each input through same-width casts and SSA names once.
+  // A successful rule still returns the original spelling of a kept value.
+  const ExprPtr Inputs[] = {Bits(A), Bits(B)};
+  if (E->Op != NdOp::INT_ADD && Inputs[0]->structuralEq(*Inputs[1])) {
     if (E->Op == NdOp::INT_OR || E->Op == NdOp::INT_AND)
       return asIntegerType(A, E->Type);
     if (E->Op == NdOp::INT_XOR || E->Op == NdOp::INT_SUB) {
@@ -1204,7 +1275,7 @@ static ExprPtr foldWordIdentity(const ExprPtr &E, const HighSSAWords *Words) {
   if (E->Op == NdOp::INT_OR || E->Op == NdOp::INT_AND) {
     const NdOp Inner = E->Op == NdOp::INT_OR ? NdOp::INT_AND : NdOp::INT_OR;
     for (unsigned I = 0; I < 2; ++I) {
-      const auto Nested = Bits(E->Operands[I]);
+      const auto &Nested = Inputs[I];
       const auto &Value = E->Operands[1 - I];
       if (Nested->Kind == ExprKind::BinOp && Nested->Op == Inner &&
           Nested->Operands.size() == 2 &&
@@ -1236,8 +1307,8 @@ static ExprPtr foldWordIdentity(const ExprPtr &E, const HighSSAWords *Words) {
     for (unsigned I = 0; I < 2; ++I) {
       if (E->Op == NdOp::INT_SUB && I != 0)
         continue;
-      const auto Nested = Bits(E->Operands[I]);
-      const auto Offset = Bits(E->Operands[1 - I]);
+      const auto &Nested = Inputs[I];
+      const auto &Offset = Inputs[1 - I];
       if (!ScalarConstant(Offset) ||
           (!Pair(Nested, NdOp::INT_ADD) && !Pair(Nested, NdOp::INT_SUB)))
         continue;
@@ -1296,7 +1367,7 @@ static ExprPtr foldWordIdentity(const ExprPtr &E, const HighSSAWords *Words) {
     return Result;
   };
   for (unsigned I = 0; I < 2; ++I) {
-    const auto L = Bits(E->Operands[I]), R = Bits(E->Operands[1 - I]);
+    const auto &L = Inputs[I], &R = Inputs[1 - I];
     // (a | b) + (a & b) = a + b, modulo the word width.
     if (E->Op == NdOp::INT_ADD && Pair(L, NdOp::INT_OR) &&
         Pair(R, NdOp::INT_AND) && SamePair(L, R))
@@ -1314,7 +1385,7 @@ static ExprPtr foldWordIdentity(const ExprPtr &E, const HighSSAWords *Words) {
   // The bits both words set, and those only one sets, partition their OR:
   // (a | b) - (a & b) = a ^ b and (a | b) - (a ^ b) = a & b.
   if (E->Op == NdOp::INT_SUB) {
-    const auto L = Bits(A), R = Bits(B);
+    const auto &L = Inputs[0], &R = Inputs[1];
     if (Pair(L, NdOp::INT_OR) &&
         (Pair(R, NdOp::INT_AND) || Pair(R, NdOp::INT_XOR)) && SamePair(L, R))
       return Binary(R->Op == NdOp::INT_AND ? NdOp::INT_XOR : NdOp::INT_AND,
@@ -1481,7 +1552,8 @@ static ExprPtr demandMaskedBits(const ExprPtr &E, uint64_t Demand,
       isScalarLiteral(E->Operands[1]) && E->Operands[0]->Type &&
       E->Operands[0]->Type->Kind == NdTypeKind::Int &&
       E->Operands[0]->Type->Size <= 8 &&
-      E->Operands[1]->ConstVal + E->Type->Size <= E->Operands[0]->Type->Size) {
+      E->Operands[1]->ConstVal <= E->Operands[0]->Type->Size &&
+      E->Type->Size <= E->Operands[0]->Type->Size - E->Operands[1]->ConstVal) {
     const auto &In = E->Operands[0];
     auto Projected = demandMaskedBits(
         In, Demand << (E->Operands[1]->ConstVal * 8), Budget, Discardability);
@@ -1943,15 +2015,9 @@ ExprPtr signedOrderFromFlags(const ExprPtr &E) {
   return nullptr;
 }
 
-static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
+static void simplifyExprNode(ExprPtr &E,
                              DiscardableIntegerValues &Discardability,
                              bool &Changed) {
-  // Atomic accesses are observable even when the surrounding value appears
-  // algebraically redundant.  Keep the containing expression intact so a
-  // simplification cannot discard, duplicate, or move the access.
-  if (OrderedMemory.count(E.get()))
-    return;
-
   auto Replace = [&](ExprPtr Value) {
     Changed |= E != Value;
     E = std::move(Value);
@@ -2036,73 +2102,8 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
     for (unsigned I = 0; I < 2; ++I) {
       const auto &Mask = E->Operands[I];
       const auto &Not = E->Operands[1 - I];
-      if (!Mask || Mask->Kind != ExprKind::Const || Mask->ConstVal != 1 ||
-          !Not || Not->Kind != ExprKind::UnaryOp || Not->Op != NdOp::INT_NOT ||
-          Not->Operands.size() != 1 || !Not->Type ||
-          Not->Type->Size != E->Type->Size || !zeroOrOne(Not->Operands[0]))
-        continue;
-      auto Truth = HighExpr::makeUnary(NdOp::BOOL_NOT, Not->Operands[0]);
-      Truth->Type = NdType::makeInt(1, false);
-      auto Extended = HighExpr::makeUnary(NdOp::INT_ZEXT, Truth);
-      Extended->Type = E->Type;
-      Replace(std::move(Extended));
-      return;
-    }
-
-  // Machine sign extension is often lowered as (x << k) >>s k. Preserve the
-  // low-byte truncation and the signed narrow interpretation explicitly.
-  if (E->Kind == ExprKind::BinOp && E->Op == NdOp::INT_ASHR &&
-      E->Operands.size() == 2 && E->Type && E->Type->Kind == NdTypeKind::Int &&
-      E->Type->Size <= 8 && E->Operands[0] && E->Operands[1] &&
-      E->Operands[1]->Kind == ExprKind::Const) {
-    const auto &Shift = E->Operands[0];
-    const uint64_t Bits = E->Type->Size * 8;
-    const uint64_t Amount = E->Operands[1]->ConstVal;
-    if (Shift->Kind == ExprKind::BinOp && Shift->Op == NdOp::INT_LEFT &&
-        Shift->Operands.size() == 2 && Shift->Type &&
-        Shift->Type->Kind == NdTypeKind::Int &&
-        Shift->Type->Size == E->Type->Size && Shift->Operands[0] &&
-        Shift->Operands[0]->Type &&
-        Shift->Operands[0]->Type->Kind == NdTypeKind::Int &&
-        Shift->Operands[0]->Type->Size == E->Type->Size && Shift->Operands[1] &&
-        Shift->Operands[1]->Kind == ExprKind::Const &&
-        Shift->Operands[1]->ConstVal == Amount && Amount && Amount < Bits &&
-        (Bits - Amount == 8 || Bits - Amount == 16 || Bits - Amount == 32)) {
-      auto Narrow = std::make_shared<HighExpr>();
-      Narrow->Kind = ExprKind::Cast;
-      Narrow->Type = Narrow->CastTo =
-          NdType::makeInt((Bits - Amount) / 8, true);
-      Narrow->Operands = {Shift->Operands[0]};
-      auto Extended = HighExpr::makeUnary(NdOp::INT_SEXT, Narrow);
-      Extended->Type = E->Type;
-      Replace(std::move(Extended));
-      return;
-    }
-  }
-
-  if (E->Kind == ExprKind::UnaryOp && E->Op == NdOp::BOOL_NOT &&
-      E->Operands.size() == 1 && E->Operands[0] && zeroOrOne(E->Operands[0])) {
-    const auto &View = E->Operands[0];
-    if (View->Operands.size() == 1 && View->Operands[0] &&
-        (View->Kind == ExprKind::Cast ||
-         (View->Kind == ExprKind::UnaryOp &&
-          (View->Op == NdOp::INT_ZEXT || View->Op == NdOp::INT_SEXT)))) {
-      auto Truth = std::make_shared<HighExpr>(*E);
-      Truth->Operands = {View->Operands[0]};
-      Replace(std::move(Truth));
-      return;
-    }
-  }
-
-  // A widened predicate still contains only zero or one. Negating its low
-  // bit is logical negation, with the original result width kept explicitly.
-  if (E->Kind == ExprKind::BinOp && E->Op == NdOp::INT_AND &&
-      E->Operands.size() == 2 && E->Type && E->Type->Kind == NdTypeKind::Int)
-    for (unsigned I = 0; I < 2; ++I) {
-      const auto &Mask = E->Operands[I];
-      const auto &Not = E->Operands[1 - I];
-      if (!Mask || Mask->Kind != ExprKind::Const || Mask->ConstVal != 1 ||
-          !Not || Not->Kind != ExprKind::UnaryOp || Not->Op != NdOp::INT_NOT ||
+      if (!isScalarLiteral(Mask) || Mask->ConstVal != 1 || !Not ||
+          Not->Kind != ExprKind::UnaryOp || Not->Op != NdOp::INT_NOT ||
           Not->Operands.size() != 1 || !Not->Type ||
           Not->Type->Size != E->Type->Size || !zeroOrOne(Not->Operands[0]))
         continue;
@@ -2228,11 +2229,8 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
     Narrowed = true;
   }
 
-  if (E->Kind == ExprKind::UnaryOp && E->Op == NdOp::BOOL_NOT &&
-      !E->Operands.empty() && E->Operands[0]->Kind == ExprKind::UnaryOp &&
-      E->Operands[0]->Op == NdOp::BOOL_NOT &&
-      !E->Operands[0]->Operands.empty()) {
-    Replace(E->Operands[0]->Operands[0]);
+  if (auto Folded = foldTruthLiteral(E, Discardability)) {
+    Replace(std::move(Folded));
     return;
   }
 
@@ -2300,10 +2298,10 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
 
   // A selection on a constant reads one arm.
   if (E->Kind == ExprKind::BinOp && E->Op == NdOp::SELECT &&
-      E->Operands.size() == 3 && E->Operands[0] &&
-      E->Operands[0]->Kind == ExprKind::Const && E->Operands[1] &&
+      E->Operands.size() == 3 && isScalarLiteral(E->Operands[0]) &&
+      E->Operands[0]->Type->Size <= sizeof(uint64_t) && E->Operands[1] &&
       E->Operands[2] && E->Type && E->Type->Kind == NdTypeKind::Int) {
-    const bool Taken = E->Operands[0]->ConstVal != 0;
+    const bool Taken = literalBits(E->Operands[0]) != 0;
     const ExprPtr Kept = E->Operands[Taken ? 1 : 2];
     size_t Budget = ::neverd::limits::ir::kHighExpressionMemoryReadWork;
     if (Kept->Type && Kept->Type->Kind == NdTypeKind::Int &&
@@ -2327,11 +2325,7 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
   // that may hold another value selects as `c != 0` does, and stays.
   if (E->Kind == ExprKind::BinOp && E->Op == NdOp::SELECT &&
       E->Operands.size() == 3 && E->Type && E->Type->Kind == NdTypeKind::Int &&
-      E->Operands[1] && E->Operands[2] &&
-      E->Operands[1]->Kind == ExprKind::Const &&
-      E->Operands[1]->Operands.empty() &&
-      E->Operands[2]->Kind == ExprKind::Const &&
-      E->Operands[2]->Operands.empty() &&
+      isScalarLiteral(E->Operands[1]) && isScalarLiteral(E->Operands[2]) &&
       E->Operands[1]->ConstVal + E->Operands[2]->ConstVal == 1 &&
       E->Operands[1]->ConstVal <= 1 && zeroOrOne(E->Operands[0]) &&
       E->Operands[0]->Type->Size <= E->Type->Size) {
@@ -2356,24 +2350,28 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
     return;
   }
 
-  // Two constants compare to a constant, at their width.
-  if (E->Operands[0] && E->Operands[1] &&
-      E->Operands[0]->Kind == ExprKind::Const &&
-      E->Operands[1]->Kind == ExprKind::Const && E->Operands[0]->Type &&
-      E->Operands[1]->Type &&
+  // Mask projection can leave two literals. Compute in the machine word,
+  // retaining the result's signed interpretation even for a set high bit.
+  if (isScalarLiteral(E->Operands[0]) && isScalarLiteral(E->Operands[1]) &&
       E->Operands[0]->Type->Size == E->Operands[1]->Type->Size &&
-      E->Operands[0]->Type->Size >= 1 && E->Operands[0]->Type->Size <= 8 &&
-      E->Type && E->Type->Kind == NdTypeKind::Int) {
+      E->Operands[0]->Type->Size <= sizeof(uint64_t) && isPlainInteger(E)) {
     const unsigned Bits = E->Operands[0]->Type->Size * 8;
-    const uint64_t Mask = Bits == 64 ? ~uint64_t{0} : (uint64_t{1} << Bits) - 1;
-    const uint64_t A = E->Operands[0]->ConstVal & Mask;
-    const uint64_t B = E->Operands[1]->ConstVal & Mask;
+    const uint64_t A = literalBits(E->Operands[0]);
+    const uint64_t B = literalBits(E->Operands[1]);
     auto Signed = [&](uint64_t V) {
       return Bits == 64 ? static_cast<int64_t>(V)
                         : static_cast<int64_t>(V << (64 - Bits)) >> (64 - Bits);
     };
-    std::optional<bool> Result;
+    std::optional<uint64_t> Result;
     switch (E->Op) {
+    case NdOp::INT_AND:
+    case NdOp::INT_OR:
+    case NdOp::INT_XOR:
+      if (E->Type->Size == E->Operands[0]->Type->Size)
+        Result = E->Op == NdOp::INT_AND  ? A & B
+                 : E->Op == NdOp::INT_OR ? A | B
+                                         : A ^ B;
+      break;
     case NdOp::INT_EQUAL:
       Result = A == B;
       break;
@@ -2396,7 +2394,10 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
       break;
     }
     if (Result) {
-      Replace(HighExpr::makeConst(*Result ? 1 : 0, E->Type->Size));
+      auto Literal = HighExpr::makeConst(*Result, E->Type->Size,
+                                         ConstantAddressProvenance::Scalar);
+      Literal->Type = E->Type;
+      Replace(std::move(Literal));
       return;
     }
   }
@@ -2480,14 +2481,6 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
     }
   }
 
-  if (E->Operands[1]->Kind == ExprKind::Const &&
-      E->Operands[1]->ConstVal == 0) {
-    if (E->Op == NdOp::INT_LESS) {
-      Replace(HighExpr::makeConst(0, 1));
-      return;
-    }
-  }
-
   // For scalar literals only: subtracting link-time address bits would
   // detach a symbolic operand from its backing when the image moves.
   // (x + c) == k is x == k - c, and likewise !=: the sum wraps at its width
@@ -2499,7 +2492,7 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
       E->Operands[0]->Kind == ExprKind::BinOp &&
       E->Operands[0]->Op == NdOp::INT_ADD &&
       E->Operands[0]->Operands.size() == 2 && isScalarLiteral(E->Operands[1]) &&
-      E->Operands[0]->Type && E->Operands[0]->Type->Kind == NdTypeKind::Int) {
+      isPlainInteger(E->Operands[0]) && isPlainInteger(E)) {
     const ExprPtr Sum = E->Operands[0];
     const unsigned Bytes = Sum->Type->Size;
     const auto SameWidth = [&](const ExprPtr &Operand) {
@@ -2514,7 +2507,8 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
       const uint64_t Mask =
           Bytes == 8 ? ~uint64_t(0) : (uint64_t(1) << (8 * Bytes)) - 1;
       auto Folded = HighExpr::makeConst(
-          (E->Operands[1]->ConstVal - Addend->ConstVal) & Mask, Bytes);
+          (E->Operands[1]->ConstVal - Addend->ConstVal) & Mask, Bytes,
+          ConstantAddressProvenance::Scalar);
       Folded->Type = Sum->Type;
       E->Operands[0] = Value;
       E->Operands[1] = std::move(Folded);
@@ -2549,8 +2543,7 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
   // w8, #1`).
   if (E->Op == NdOp::INT_AND && E->Type && E->Type->Kind == NdTypeKind::Int)
     for (unsigned I = 0; I < 2; ++I)
-      if (E->Operands[I] && E->Operands[I]->Kind == ExprKind::Const &&
-          E->Operands[I]->Operands.empty() && E->Operands[I]->ConstVal == 1 &&
+      if (isScalarLiteral(E->Operands[I]) && E->Operands[I]->ConstVal == 1 &&
           E->Operands[1 - I] && E->Operands[1 - I]->Type &&
           E->Operands[1 - I]->Type->Kind == NdTypeKind::Int &&
           E->Operands[1 - I]->Type->Size == E->Type->Size &&
@@ -2580,7 +2573,7 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
   else if (E->Op == NdOp::INT_ADD && isScalarLiteral(E->Operands[0]) &&
            E->Operands[0]->ConstVal == 0)
     Replace(E->Operands[1]);
-  else if (E->Op == NdOp::INT_MULT && E->Operands[1]->Kind == ExprKind::Const &&
+  else if (E->Op == NdOp::INT_MULT && isScalarLiteral(E->Operands[1]) &&
            E->Operands[1]->ConstVal == 1)
     Replace(E->Operands[0]);
   // A shift by zero, as AArch64's `tbz x, #0` tests bit 0 as `(x >> 0) & 1`.
@@ -2592,13 +2585,8 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
   else if ((E->Op == NdOp::INT_LEFT || E->Op == NdOp::INT_RIGHT ||
             E->Op == NdOp::INT_ASHR) &&
            isZeroConst(E->Operands[0]) && E->Type && E->Type->Size &&
-           E->Type->Size <= 8 && E->Operands[1]->Kind == ExprKind::Const &&
-           E->Operands[1]->ConstVal < E->Type->Size * 8u &&
-           E->Operands[0]->AddressOwnerVA == InvalidVA &&
-           (E->Operands[0]->ConstProvenance ==
-                ConstantAddressProvenance::Unknown ||
-            E->Operands[0]->ConstProvenance ==
-                ConstantAddressProvenance::Scalar)) {
+           E->Type->Size <= 8 && isScalarLiteral(E->Operands[1]) &&
+           E->Operands[1]->ConstVal < E->Type->Size * 8u) {
     auto Zero = HighExpr::makeConst(0, E->Type->Size);
     Zero->Type = E->Type;
     Replace(std::move(Zero));
@@ -2632,37 +2620,108 @@ static void foldWordIdentityNode(ExprPtr &E, const HighSSAWords &Words,
   }
 }
 
+namespace {
+
+// On an operand DAG each child has its final effect when the simplifier
+// returns to its parent. Keep that fact with the existing visit mark.
+class SimplificationEffects {
+  enum class State { Visiting, Plain, Ordered };
+  llvm::SmallDenseMap<const HighExpr *, State> Visits;
+  const std::vector<HighStmt> &Statements;
+  std::optional<HighExprSet> Ancestors;
+  HighExprSet TargetNodes;
+
+  // An unfinished ancestor can reach an ordered sibling we have yet to see.
+  // Resolve such cycles once with the full graph. Earlier replacements
+  // contain only pure operands and preserve every boundary and its ancestors.
+  void indexGraph() {
+    if (Ancestors)
+      return;
+    std::vector<const HighExpr *> Roots;
+    walkStmts(Statements, [&](const HighStmt &S) {
+      forEachRhsExpr(S, [&](const ExprPtr &E) { Roots.push_back(E.get()); });
+    });
+    Ancestors = findOrderedMemoryAncestors(Roots);
+  }
+
+  // Indirect targets are read for effects but are not operand rewrite slots.
+  // Share a separate walk across targets. Until a boundary is found, every
+  // completed walk proves all its nodes clear, even around a back edge.
+  void checkTarget(const HighExpr *Target) {
+    llvm::SmallVector<const HighExpr *> Work{Target};
+    while (!Work.empty()) {
+      const auto *E = Work.pop_back_val();
+      if (!TargetNodes.insert(E).second)
+        continue;
+      if (high_detail::hasOwnMemoryBoundary(*E)) {
+        indexGraph();
+        return;
+      }
+      E->forEachChildExpr(
+          [&](const ExprPtr &Child) { Work.push_back(Child.get()); });
+    }
+  }
+
+public:
+  explicit SimplificationEffects(const std::vector<HighStmt> &Stmts)
+      : Statements(Stmts) {}
+
+  bool enter(const HighExpr &E, bool &ParentOrdered) {
+    if (E.IndirectTarget && !Ancestors)
+      checkTarget(E.IndirectTarget.get());
+    if (E.Operands.empty()) {
+      ParentOrdered |= high_detail::hasOwnMemoryBoundary(E);
+      return false;
+    }
+    const auto [It, Added] = Visits.try_emplace(&E, State::Visiting);
+    if (!Added) {
+      if (It->second == State::Visiting)
+        indexGraph();
+      ParentOrdered |= It->second == State::Ordered;
+    }
+    return Added;
+  }
+
+  bool finish(const HighExpr &E, bool OrderedChild) {
+    const bool Ordered =
+        Ancestors ? Ancestors->contains(&E)
+                  : OrderedChild || high_detail::hasOwnMemoryBoundary(E);
+    Visits.find(&E)->second = Ordered ? State::Ordered : State::Plain;
+    return Ordered;
+  }
+};
+
+} // namespace
+
 // Preserve operand order and the existing once-per-node visitation without
 // placing the large local-rewrite frame on the stack at every expression
 // level. A parent is rewritten only after its operand slots have finished;
 // those slots remain valid while their parent is waiting in the worklist.
 static void
-simplifyExprGraph(ExprPtr &Root, HighExprSet &Seen,
+simplifyExprGraph(ExprPtr &Root, SimplificationEffects &Effects,
                   std::unordered_map<ExprPtr, ExprPtr> &Replacements,
-                  const HighExprSet &OrderedMemory,
                   DiscardableIntegerValues &Discardability,
                   const HighSSAWords *Words, bool &Changed) {
-  auto Enter = [&](ExprPtr &E) {
+  auto Enter = [&](ExprPtr &E, bool &ParentOrdered) {
     if (!E)
       return false;
-    // Every local rewrite below needs an operand. Leaves cannot change, so
-    // they need neither a replacement lookup nor a traversal frame. The
-    // separate effect analysis still includes them and indirect targets.
-    if (E->Operands.empty())
-      return false;
-    if (const auto It = Replacements.find(E); It != Replacements.end()) {
-      Changed |= E != It->second;
-      E = It->second;
-      return false;
-    }
-    return Seen.insert(E.get()).second;
+    if (Effects.enter(*E, ParentOrdered))
+      return true;
+    if (!E->Operands.empty() && !Replacements.empty())
+      if (const auto It = Replacements.find(E); It != Replacements.end()) {
+        Changed |= E != It->second;
+        E = It->second;
+      }
+    return false;
   };
-  if (!Enter(Root))
+  bool RootOrdered = false;
+  if (!Enter(Root, RootOrdered))
     return;
   struct Frame {
     ExprPtr *Slot;
     ExprPtr Original;
     size_t NextOperand;
+    bool OrderedChild = false;
   };
   llvm::SmallVector<Frame, 16> Work{{&Root, Root, 0}};
   while (!Work.empty()) {
@@ -2670,16 +2729,22 @@ simplifyExprGraph(ExprPtr &Root, HighExprSet &Seen,
     auto &Expr = *Current.Slot;
     if (Current.NextOperand < Expr->Operands.size()) {
       auto &Child = Expr->Operands[Current.NextOperand++];
-      if (Enter(Child))
+      if (Enter(Child, Current.OrderedChild))
         Work.push_back({&Child, Child, 0});
       continue;
     }
     auto *Slot = Current.Slot;
     auto Original = std::move(Current.Original);
+    const bool Ordered = Effects.finish(*Original, Current.OrderedChild);
     Work.pop_back();
+    if (Ordered) {
+      if (!Work.empty())
+        Work.back().OrderedChild = true;
+      continue;
+    }
     if (!Words)
-      simplifyExprNode(*Slot, OrderedMemory, Discardability, Changed);
-    else if (!OrderedMemory.count(Slot->get()))
+      simplifyExprNode(*Slot, Discardability, Changed);
+    else
       foldWordIdentityNode(*Slot, *Words, Changed);
     // A replacement changes this pointer slot, not the other parents of the
     // shared node. Publish it to every later use, retaining its old identity
@@ -2703,23 +2768,14 @@ bool foldWordIdentities(std::vector<HighStmt> &Stmts,
 
 static bool simplifyAllExprs(std::vector<HighStmt> &Stmts,
                              const HighSSAWords *Words) {
-  // The statements keep their expressions alive for this pass.
-  std::vector<const HighExpr *> Roots;
-  walkStmts(Stmts, [&](const HighStmt &S) {
-    forEachRhsExpr(S, [&](const ExprPtr &EP) { Roots.push_back(EP.get()); });
-  });
-  // These rewrites only replace pure expressions. No ordered node or its
-  // ancestors can be removed, and new nodes contain only pure operands, so
-  // one graph-wide effect analysis remains valid throughout this pass.
-  const auto OrderedMemory = findOrderedMemoryAncestors(Roots);
+  SimplificationEffects Effects(Stmts);
   DiscardableIntegerValues Discardability;
-  HighExprSet Seen;
   std::unordered_map<ExprPtr, ExprPtr> Replacements;
   bool Changed = false;
   walkStmts(Stmts, [&](HighStmt &S) {
     forEachRhsExpr(S, [&](ExprPtr &EP) {
-      simplifyExprGraph(EP, Seen, Replacements, OrderedMemory, Discardability,
-                        Words, Changed);
+      simplifyExprGraph(EP, Effects, Replacements, Discardability, Words,
+                        Changed);
     });
   });
   return Changed;

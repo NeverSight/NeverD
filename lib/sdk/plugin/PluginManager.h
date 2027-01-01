@@ -17,6 +17,7 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -41,6 +42,9 @@ public:
   void termAll();
   void dispatchEvent(const neverd_event_t &Event);
   int runPlugin(const std::string &Name, neverd_session_t Session, int Arg);
+  PluginRuntime *processor(const char *Name);
+  std::string architecture(const char *Name, std::string_view Data,
+                           std::string_view Request);
 
   const std::vector<LoadedPlugin> &plugins() const { return Plugins; }
   const std::string &lastError() const { return LastError; }

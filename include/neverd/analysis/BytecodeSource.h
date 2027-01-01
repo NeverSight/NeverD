@@ -23,6 +23,10 @@ struct BytecodeStateFunction {
   };
   /// Exact guest stores, distinguished from synthetic state-buffer stores.
   std::vector<StoreOrigin> StoreOrigins;
+  /// For navigation only: original operation sequence for each surviving
+  /// lowered operation, indexed by original block ID and lowered sequence.
+  /// Synthetic entry/failure blocks are not part of this table.
+  std::vector<std::vector<int>> OriginalSequences;
 };
 
 /// Bind byte-addressed virtual registers to a caller-owned state buffer.
@@ -52,7 +56,7 @@ lowerBytecodeState(const LowFunc &Function, uint32_t RegisterBytes,
                    uint64_t MaxOperations =
                        ::neverd::limits::analysis::kBytecodeSourceMaxOperations,
                    llvm::ArrayRef<va_t> BoundCalls = {},
-                   bool WithContext = false);
+                   bool WithContext = false, bool RecordSequences = false);
 
 } // namespace neverd::analysis
 

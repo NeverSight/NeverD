@@ -100,6 +100,8 @@ QString decisionText(const QVariantMap &decision) {
     return guiText("TurnUsageLabel", "One tool result");
   if (reason == "tools")
     return guiText("TurnUsageLabel", "Multiple tool results");
+  if (reason == "object_declined")
+    return guiText("TurnUsageLabel", "Object addition declined");
   if (reason == "failure")
     return guiText("TurnUsageLabel", "Tool failure");
   return {};

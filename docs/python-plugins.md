@@ -15,6 +15,13 @@ reachable coverage and optional state-ABI C. See the
 [bytecode API contract](bytecode-profiles.md#c-and-python-plugin-api) and the
 `examples/external_bytecode.py` plugin staged with the SDK.
 
+For a processor that also owns its file format, disassembly and named
+registers, see [architecture plugins](architecture-plugins.md).
+Zenella ships enabled: open the sample, press **Space** for the CFG and
+**F5** for pseudocode. Use **Plugins → Plugin manager…** to disable it or
+**Register processor…** to confirm a trusted script such as Tiny8.
+`neverd arch` uses Zenella unless you explicitly select `--plugin`.
+
 ## Build and runtime requirements
 
 `Session.cpu_capabilities(configuration=None, probe_host=False)` exposes the
@@ -39,12 +46,15 @@ CPython link dependency. A Python-enabled build stages the matching package and
 examples under `build/bin/sdk/python/`; that directory is also directly
 installable with `python3 -m pip install build/bin/sdk/python`.
 The embedded host finds this SDK relative to the loaded engine. A packaged
-macOS app keeps the SDK in `Contents/Resources/sdk/python`.
+macOS app keeps the SDK in `Contents/Resources/sdk/python`. Its embedded
+interpreter uses the private standard library in `Contents/Frameworks/Python.framework`,
+ignoring `PYTHONHOME`, `PYTHONPATH` and site startup hooks.
 
 For macOS 15 or later deployment targets, builds with CMake 3.24 or later and
-a linker that supports delayed initialization defer the shared CPython library’s
-native initializers until the first call into Python. The library remains a
-required dependency of Python-enabled builds.
+a compatible linker can defer the shared CPython library’s native initializers
+until the first call into Python. This requires an `@rpath` install name:
+a delayed absolute path would still open the build machine’s Python after
+relocation. The library remains a required dependency of Python-enabled builds.
 
 ## Write a plugin
 

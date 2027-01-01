@@ -18,10 +18,12 @@ add_neverd_component_library(NeverDIR
   DeclaredType.cpp
   IntegerCallArguments.cpp
   FloatingCallArguments.cpp
+  FrameRegion.cpp
   RegisterFlow.cpp
   SourceABI.cpp
   SourceCallABI.cpp
   SourceCallOccurrence.cpp
+  SourceRegions.cpp
   SourceStackFrame.cpp
   SourceVariableFlow.cpp
   SourceParameterPlacement.cpp

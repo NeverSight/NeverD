@@ -3,6 +3,30 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## What an SEH callback can see (2026-12-29)
+
+A filter runs before the unwind. When one filter writes a local and resumes
+the search, the next filter and any termination handler can read the new
+value. A saved argument is interchangeable with the parameter only while
+both keep the same bytes. A store through an alias, including a partial
+store, can separate them. Where a callback stays out of line, the original
+frame layout must survive. A filter nested inside a termination handler may
+need that handler's own frame. In that case keep the handler call when its
+parent frame is known and the unwind introduces no jump across the call.
+
+The expression in an `__except` clause evaluates each effect once. Folding a
+load through a temporary needs the same address, width and memory state as
+the write. A register holding a pointer into the frame is distinct from a
+pointer loaded from the frame, which can lead to shared memory. The x86
+registration may put the exception pointers below its saved stack pointer.
+Only the exact runtime slot can justify the exception-information intrinsic.
+
+Run `SEHFilterFolding.*`, `SEHCallbackMemory.*` and
+`X86SEHDisplay.AFrameWithItsRecordInSlotsPrintsItsTry` in
+`NeverDSEHTerminationHandlerTests`. The Wine check
+`SEHSourceRuns.ACallbackReadsWhatAnotherCallbackWrote` rebuilds
+`seh_shared_values.c` in HighC and LLVM C.
+
 ## Whole x64 images rebuilt from their exports (2026-12-23)
 
 Every x64 image of the Windows EH corpus was exported whole in both views,
@@ -150,9 +174,13 @@ clang's syntax check of each):
 
 Open:
 
-- The ARM and ARM64 programs compile and link but have not run with these
-  exports. ARM64 C++ frames with nested tries, a `/GS` cookie or computed
-  continuations still refuse, and there is no bridge for ARM C++ frames at all.
+- ARM32 and ARM64 SEH exports have been cross-compiled. Their native
+  Windows runtime behavior still needs verification. ARM64 C++ frames
+  with unproved nested tries, a `/GS` cookie or computed continuations
+  still refuse. ARM32 has no Microsoft C++ funclet bridge. Both plain-C
+  views retain a compile-time diagnostic on those frames even if comments
+  are stripped. Check `WindowsEHCorpus.AnArm32CxxFrameNeedsItsOwnDispatchBridge`
+  for the distinction between a C++ frame and an ordinary SEH scope.
 - LLVM C leaves 14 functions without their `__try`, each with its note: 10
   clang-cl ARM64 `/O2` ones and 4 clang-cl x86 ones.
 - A user-mode function with `_alloca` and a scope table comes back in both

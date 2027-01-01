@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// RISC-V ILP32/LP64, classic PowerPC System V and SPARC integer carriers.
+/// Integer carriers for the supported ELF System V targets.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -14,12 +14,15 @@
 #include "neverd/ArchSupport.h"
 #include "neverd/lift/AVR/AVRRegisters.h"
 #include "neverd/lift/IntegerRegisters.h"
+#include "neverd/lift/M68K/M68KRegisters.h"
 #include "neverd/lift/PowerPC/PowerPCFloatingRegisters.h"
 #include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
+#include "neverd/lift/SPU/SPURegisters.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
 
 #include <array>
 #include <cstddef>
+#include <cstdio>
 
 namespace neverd {
 namespace {
@@ -327,7 +330,90 @@ TargetRegInfo avrInfo() {
   return Info;
 }
 
+const char *m68kName(uint64_t Off, uint16_t) {
+  static constexpr const char *Names[] = {"d0", "d1", "d2", "d3", "d4", "d5",
+                                          "d6", "d7", "a0", "a1", "a2", "a3",
+                                          "a4", "a5", "a6", "a7"};
+  static constexpr const char *Flags[] = {"c", "v", "z", "n", "x"};
+  if (Off == integerreg::PC)
+    return "pc";
+  if (Off >= m68k::C && Off <= m68k::X)
+    return Flags[Off - m68k::C];
+  if (Off >= m68k::data(0) && Off <= m68k::SP && Off % 8 == 0)
+    return Names[Off / 8 - 1];
+  return "unknown";
+}
+
+constexpr auto SPUWords = [] {
+  std::array<uint64_t, spu::kRegisterCount * spu::kWordsPerRegister> Words{};
+  for (unsigned I = 0; I < Words.size(); ++I)
+    Words[I] =
+        spu::word(I / spu::kWordsPerRegister, I % spu::kWordsPerRegister);
+  return Words;
+}();
+
+const char *spuName(uint64_t Off, uint16_t) {
+  if (Off == spu::kPC)
+    return "pc";
+  if (Off < SPUWords.front() || Off > SPUWords.back() || Off % spu::kWordBytes)
+    return "unknown";
+  static const auto Names = [] {
+    std::array<std::array<char, sizeof("r127_3")>, SPUWords.size()> Result{};
+    for (unsigned I = 0; I < Result.size(); ++I) {
+      const unsigned R = I / spu::kWordsPerRegister;
+      const unsigned L = I % spu::kWordsPerRegister;
+      auto &Name = Result[I];
+      if (L)
+        std::snprintf(Name.data(), Name.size(), "r%u_%u", R, L);
+      else
+        std::snprintf(Name.data(), Name.size(), "r%u", R);
+    }
+    return Result;
+  }();
+  return Names[(Off - SPUWords.front()) / spu::kWordBytes].data();
+}
+
+TargetRegInfo spuInfo() {
+  // Each general register has four word cells. Scalar arguments and
+  // results use the preferred word, but preservation is quadword-wide.
+  static constexpr auto Arguments = [] {
+    std::array<uint64_t, spu::kArgumentCount> Registers{};
+    for (unsigned I = 0; I < Registers.size(); ++I)
+      Registers[I] = spu::word(spu::kFirstArgument + I);
+    return Registers;
+  }();
+  static constexpr auto Preserved = [] {
+    std::array<uint64_t, (1 + spu::kRegisterCount - spu::kFirstSaved) *
+                             spu::kWordsPerRegister>
+        Registers{};
+    unsigned I = 0;
+    for (uint64_t Word : SPUWords)
+      if ((Word >= spu::word(spu::kStackRegister) &&
+           Word < spu::word(spu::kStackRegister + 1)) ||
+          Word >= spu::word(spu::kFirstSaved))
+        Registers[I++] = Word;
+    return Registers;
+  }();
+  TargetRegInfo Info;
+  Info.TheArch = Arch::SPU;
+  Info.FullRegWidth = Info.PointerSize = spu::kWordBytes;
+  Info.MinInsnAlign = spu::kInstructionBytes;
+  Info.GeneralRegs = SPUWords;
+  Info.IntParamRegs = Arguments;
+  Info.IntReturnRegs = Info.IntParamRegs.take_front();
+  Info.IntReturnReg = Arguments.front();
+  Info.StackPointer = spu::word(spu::kStackRegister);
+  Info.LinkRegister = spu::word(spu::kLinkRegister);
+  Info.ProgramCounter = spu::kPC;
+  Info.CallStackArgumentBase = spu::kFrameHeaderBytes;
+  Info.CalleeSaveRegs = Preserved;
+  Info.GetRegName = spuName;
+  return Info;
+}
+
 TargetRegInfo integerInfo(Arch A) {
+  if (A == Arch::SPU)
+    return spuInfo();
   if (isAVR(A))
     return avrInfo();
   if (isSPARC(A))
@@ -338,6 +424,32 @@ TargetRegInfo integerInfo(Arch A) {
   const bool RV = isRISCV(A);
   Info.TheArch = A;
   Info.FullRegWidth = Info.PointerSize = isRISCV64(A) || isPowerPC64(A) ? 8 : 4;
+  if (A == Arch::M68K) {
+    static constexpr uint64_t Saved[] = {
+        m68k::data(2),    m68k::data(3),    m68k::data(4),    m68k::data(5),
+        m68k::data(6),    m68k::data(7),    m68k::address(2), m68k::address(3),
+        m68k::address(4), m68k::address(5), m68k::FP};
+    Info.MinInsnAlign = 2;
+    Info.GeneralRegs = llvm::ArrayRef(GPRs).take_front(16);
+    Info.IntReturnRegs = Info.GeneralRegs.take_front(2);
+    Info.IntReturnReg = m68k::data(0);
+    Info.IntReturnReg2 = m68k::data(1);
+    Info.IntegerReturnPairHighFirst = true;
+    Info.StackPointer = m68k::SP;
+    Info.FramePointer = m68k::FP;
+    Info.ProgramCounter = integerreg::PC;
+    Info.CallPushesReturnAddress = true;
+    Info.ReturnOperandIsValue = true;
+    Info.ArithmeticWritesFlags = true;
+    Info.CalleeSaveRegs = Saved;
+    Info.GetRegName = m68kName;
+    Info.FlagCF = Info.FlagRangeStart = m68k::C;
+    Info.FlagVF = m68k::V;
+    Info.FlagZF = m68k::Z;
+    Info.FlagNF = m68k::N;
+    Info.FlagRangeEnd = m68k::X;
+    return Info;
+  }
   Info.MinInsnAlign = RV ? 2 : 4;
   Info.IntParamRegs = RV ? llvm::ArrayRef(RVArgs) : llvm::ArrayRef(PPCArgs);
   Info.IntReturnRegs = Info.IntParamRegs.take_front(2);

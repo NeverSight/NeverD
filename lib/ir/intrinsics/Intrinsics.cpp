@@ -12,7 +12,9 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
+#include "neverd/support/ConstantNames.h"
 
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <string_view>
@@ -22,6 +24,21 @@ namespace neverd {
 namespace {
 
 constexpr size_t kCount = static_cast<size_t>(Intrinsic::_Count);
+
+/// A name for each intrinsic, null where it has none, for the compiler alone:
+/// a program finds them as text (ConstantTexts).
+using NameRows = std::array<const char *, kCount>;
+
+constexpr std::string_view textOfRow(const char *Name) {
+  return Name ? std::string_view(Name) : std::string_view();
+}
+
+/// The name \p Texts has for \p Id, or null.
+template <typename Texts> const char *nameIn(const Texts &, Intrinsic Id) {
+  const auto Row = static_cast<size_t>(Id);
+  return Row >= kCount || Texts::at(Row).empty() ? nullptr
+                                                 : Texts::cString(Row);
+}
 
 } // anonymous namespace
 
@@ -50,7 +67,7 @@ const char *intrinsicName(Intrinsic Id) {
 namespace {
 
 struct CNameTable {
-  const char *names[kCount] = {};
+  NameRows names = {};
   size_t Duplicate = kCount;
 
   constexpr CNameTable() {
@@ -92,6 +109,16 @@ struct CNameTable {
     C(Intrinsic::RISCVFPControl, "neverd_riscv_fp_control");
     C(Intrinsic::PPCFAdd, "neverd_ppc_fadd");
     C(Intrinsic::PPCFMul, "neverd_ppc_fmul");
+    C(Intrinsic::PPCTrap, "__builtin_trap");
+    C(Intrinsic::M68KInstructionException, "neverd_m68k_instruction_exception");
+    C(Intrinsic::M68KTestAndSet, "neverd_m68k_test_and_set");
+    C(Intrinsic::M68KLoadFieldByte, "neverd_m68k_load_field_byte");
+    C(Intrinsic::M68KStoreFieldByte, "neverd_m68k_store_field_byte");
+#define NEVERD_SPU_EFFECT(Id, Value, Name, ...) C(Intrinsic::Id, Name);
+#include "neverd/ir/intrinsics/SPU/Effects.def"
+#define NEVERD_M68K_INTEGER_TRAP(Name, Value, Vector, Spelling)                \
+  C(Intrinsic::Name, Spelling);
+#include "neverd/ir/intrinsics/M68K/IntegerTrap.def"
     C(Intrinsic::X86LinuxGetUser64, "neverd_x86_linux_get_user64");
     C(Intrinsic::X86LinuxStackPointer, "neverd_x86_linux_stack_pointer");
     C(Intrinsic::X86LinuxStackCall, "neverd_x86_linux_stack_call");
@@ -119,15 +146,18 @@ struct CNameTable {
   }
 };
 
-constexpr CNameTable kCNames;
-static_assert(kCNames.Duplicate == kCount, "duplicate intrinsic ID in C names");
+constexpr NameRows kCNameRows = CNameTable().names;
+static_assert(CNameTable().Duplicate == kCount,
+              "duplicate intrinsic ID in C names");
+constexpr auto kCNames =
+    constantTexts<kCNameRows>([](const char *Name) { return textOfRow(Name); });
 
 } // anonymous namespace
 
 namespace {
 
 struct AsmTable {
-  const char *names[kCount] = {};
+  NameRows names = {};
 
   constexpr AsmTable() {
     auto A = [this](Intrinsic Id, const char *N) {
@@ -140,29 +170,25 @@ struct AsmTable {
   }
 };
 
-constexpr AsmTable kAsm;
+constexpr NameRows kAsmRows = AsmTable().names;
+constexpr auto kAsm =
+    constantTexts<kAsmRows>([](const char *Name) { return textOfRow(Name); });
 
 } // anonymous namespace
 
-const char *intrinsicAsmMnemonic(Intrinsic Id) {
-  auto Idx = static_cast<size_t>(Id);
-  if (Idx >= kCount)
-    return nullptr;
-  return kAsm.names[Idx];
-}
+const char *intrinsicAsmMnemonic(Intrinsic Id) { return nameIn(kAsm, Id); }
 
 const char *intrinsicCName(Intrinsic Id, std::optional<uint64_t> Operand) {
   if (Id == Intrinsic::Brk && isAArch64ResumableBreakCode(Operand))
     return isAArch64DebugBreakCode(Operand) ? "__builtin_debugtrap" : nullptr;
-  auto Idx = static_cast<size_t>(Id);
-  if (Idx >= kCount)
-    return nullptr;
-  return kCNames.names[Idx];
+  return nameIn(kCNames, Id);
 }
 
 bool isUnconditionalTrapIntrinsic(Intrinsic Id,
                                   std::optional<uint64_t> Operand) {
-  if (Id == Intrinsic::Brk)
+  if (Id == Intrinsic::Brk || Id == Intrinsic::MIPSTrapIf)
+    return intrinsicNeverReturns(Id, Operand);
+  if (m68k::isIntegerTrap(Id))
     return intrinsicNeverReturns(Id, Operand);
   const auto *Name = intrinsicCName(Id, Operand);
   return Name &&
@@ -190,16 +216,21 @@ static_assert([] {
   return true;
 }());
 
+constexpr auto kLlvmNames =
+    constantNames<kLlvmCNames>([](const LlvmCNameEntry &Entry) {
+      return std::string_view(Entry.LlvmName);
+    });
+constexpr auto kCNamesOfLlvm = constantTexts<kLlvmCNames>(
+    [](const LlvmCNameEntry &Entry) { return std::string_view(Entry.CName); });
+
 } // anonymous namespace
 
 const char *llvmIntrinsicToCName(const char *LLVMName) {
   if (!LLVMName ||
       std::strncmp(LLVMName, LlvmPrefix.data(), LlvmPrefix.size()) != 0)
     return nullptr;
-  for (auto &E : kLlvmCNames)
-    if (std::strcmp(E.LlvmName, LLVMName) == 0)
-      return E.CName;
-  return nullptr;
+  const size_t Row = kLlvmNames.find(LLVMName);
+  return Row == kLlvmNames.size() ? nullptr : kCNamesOfLlvm.cString(Row);
 }
 
 namespace {
@@ -236,6 +267,15 @@ struct SideEffectTable {
 #include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.def"
     SIDEEFFECT(Intrinsic::PPCFAdd);
     SIDEEFFECT(Intrinsic::PPCFMul);
+    SIDEEFFECT(Intrinsic::PPCTrap);
+    SIDEEFFECT(Intrinsic::M68KInstructionException);
+    SIDEEFFECT(Intrinsic::M68KTestAndSet);
+    SIDEEFFECT(Intrinsic::M68KLoadFieldByte);
+    SIDEEFFECT(Intrinsic::M68KStoreFieldByte);
+#define NEVERD_SPU_EFFECT(Id, ...) SIDEEFFECT(Intrinsic::Id);
+#include "neverd/ir/intrinsics/SPU/Effects.def"
+#define NEVERD_M68K_INTEGER_TRAP(Name, ...) SIDEEFFECT(Intrinsic::Name);
+#include "neverd/ir/intrinsics/M68K/IntegerTrap.def"
     SIDEEFFECT(Intrinsic::X86LinuxStackPointer);
     SIDEEFFECT(Intrinsic::X86LinuxStackCall);
     SIDEEFFECT(Intrinsic::X86LinuxGetUser64);

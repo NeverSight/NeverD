@@ -15,9 +15,20 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace neverd::emulation {
+/// Results observed for this workload on an initial regular file. A list
+/// describes visibility and order, independently of any named read result.
+/// Positive error numbers represent failures. Empty bytes and empty lists
+/// are successful observations.
+struct LinuxExtendedAttributes {
+  using Value = std::variant<std::vector<uint8_t>, uint32_t>;
+  std::map<std::string, Value> Queries;
+  std::variant<std::monostate, std::vector<std::string>, uint32_t> List;
+};
+
 /// Fixed observations for a regular memory file, independent of its bytes.
 /// Device uses Linux's encoded 32-bit device number. No host state is read.
 struct LinuxFileMetadata {
@@ -73,9 +84,10 @@ struct LinuxFileRenameOptions {
   uint32_t Limit = MaxOperations;
 };
 
-/// Separate opt-in for removing closed, single-link tracked regular files.
+/// Separate opt-in for removing names of single-link tracked regular files.
 /// Parents require explicit persistent directories and noatime tmpfs metadata.
-/// Open file/parent descriptors and captured mappings remain unmodeled.
+/// Open files retain the unlinked object. Advanced directory cursors and
+/// captured mappings still prevent removal.
 struct LinuxFileUnlinkOptions {
   static constexpr uint32_t MaxParents =
       limits::emulation::kMaxLinuxFileUnlinkParents;
@@ -99,6 +111,11 @@ struct LinuxProcOptions {
   /// Optional guest backing identities for initial mapped RAM. Permissions
   /// come from AddressSpace; munmap retires identities before address reuse.
   std::vector<LinuxProcMapping> Mappings;
+  /// Visible supplementary GIDs in getgroups order. Absence carries no
+  /// observation, while an empty list explicitly declares no groups.
+  std::optional<std::vector<uint32_t>> Groups;
+  /// Job control IDs shared by all threads of the guest process.
+  std::optional<uint32_t> ProcessGroupID, SessionID;
 };
 
 /// Closed initial file catalogue for Linux ELF64 and Android workloads.
@@ -118,6 +135,9 @@ struct LinuxFileOptions {
   /// Optional status observations keyed by an existing Files path. Absent
   /// metadata is unknown. These observations do not change catalogue access.
   std::map<std::string, LinuxFileMetadata> Metadata;
+  /// Keyed by the same initial identity as Files and Metadata, even after
+  /// rename or unlink. Missing queries are unobserved.
+  std::map<std::string, LinuxExtendedAttributes> ExtendedAttributes;
   /// Immutable link target bytes, without a trailing NUL, for readlink queries.
   /// Keys share the Files namespace. Targets are observations, not host paths;
   /// traversal, link metadata and descriptor-backed links remain unmodeled.

@@ -76,6 +76,9 @@ struct FastFunctionText {
   std::vector<std::pair<va_t, uint32_t>> Instructions;
   /// Why the function is left out; empty where it is written.
   std::string LeftOut;
+  /// This listing contributes to the partial count in the heading. A
+  /// function left out entirely has a reason in LeftOut instead.
+  bool Partial = false;
 };
 
 /// What fastDecompile() writes, function by function.
@@ -130,18 +133,34 @@ llvm::Expected<std::optional<FastFunctionText>> fastDecompileViewFunction(
 
 struct NativeFunctionIndex;
 
-/// Read exact FAST pages for successive entries of the same unchanged image
+/// Read FAST pages for successive entries of the same unchanged image
 /// and function inventory. The image, and what is stated of its functions,
 /// must outlive the reader. Inferred call facts and instruction mappings
 /// belong to each individual read.
 class FastViewReader {
 public:
+  /// By default the reader keeps its own copy of the names. Borrow only
+  /// from an unchanged inventory that outlives the reader.
+  enum class NameLifetime { Borrow, Copy };
+
   FastViewReader(const BinaryImage &Image,
                  llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
                  const StatedFunctions *Stated = nullptr);
+  FastViewReader(const BinaryImage &Image,
+                 llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+                 const StatedFunctions *Stated, NameLifetime Lifetime);
   ~FastViewReader();
 
+  /// An exact page, or no page if it would require reading the whole image.
   llvm::Expected<std::optional<FastFunctionText>> read(va_t Entry) const;
+
+  /// Read a single native body under the preview instruction limit.
+  /// No text on exhaustion. Its results never prove a whole-image page.
+  llvm::Expected<std::optional<FastFunctionText>> preview(va_t Entry) const;
+
+  /// Read just the native body at Entry, as fastDecompileFunction() does.
+  /// This can produce a local listing even when read() has no exact page.
+  llvm::Error readLocal(va_t Entry, FastDecompileOutput &Output) const;
 
 private:
   const BinaryImage &Image;

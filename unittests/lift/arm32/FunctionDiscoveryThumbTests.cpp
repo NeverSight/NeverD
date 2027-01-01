@@ -7,6 +7,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/loader/COFF/COFFLoaderUtils.h"
 #include "neverd/loader/FunctionDiscovery.h"
@@ -14,6 +15,7 @@
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/ISAEncoding.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/Object/COFF.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/MemoryBufferRef.h"
@@ -92,6 +94,72 @@ makeImportThunk(uint32_t IATAddr) {
   encodeThumbMovImm16(Bytes.data() + arm::kThumbMovImmInsnSize,
                       uint16_t(IATAddr >> 16));
   return Bytes;
+}
+
+// A caller passes the address of a leaf callback. The callback tail-calls
+// the function currently stored in a global word. Neither has an import
+// binding, and a leaf like this needs no entry in the PE unwind directory.
+TEST(FunctionDiscoveryThumb, RelocatedCallbackForwardsThroughAWritableWord) {
+  enum Variant {
+    Exact,
+    NoReference,
+    NoSlotReference,
+    EvenReference,
+    OtherBase,
+    OtherBranch,
+    Interior,
+    NoData
+  };
+  for (Variant V : {Exact, NoReference, NoSlotReference, EvenReference,
+                    OtherBase, OtherBranch, Interior, NoData}) {
+    SCOPED_TRACE(V);
+    BinaryImage Img = makeThumbImage();
+    Img.Format = BinaryFormat::COFF;
+    Img.ARMRequiredMode = InstructionMode::Thumb;
+    constexpr va_t Caller = 0x1000, Callback = 0x1020, Slot = 0x2000;
+    Img.Entry = Caller;
+    auto Reference = makeImportThunk(Callback | (V == EvenReference ? 0 : 1));
+    writeLE<uint16_t>(Reference.data() + 8, 0x4770); // bx lr
+    auto Body = makeImportThunk(Slot);
+    Body[3] = Body[7] = 3; // movw r3, #0x2000; movt r3, #0
+    writeLE<uint16_t>(Body.data() + 8,
+                      V == OtherBase ? 0x6813 : 0x681b); // ldr r3, [r3]
+    writeLE<uint16_t>(Body.data() + 10,
+                      V == OtherBranch ? 0x4710 : 0x4718); // bx r3
+    std::vector<uint8_t> Code(Callback - Caller + Body.size());
+    std::copy(Reference.begin(), Reference.end(), Code.begin());
+    std::copy(Body.begin(), Body.end(), Code.begin() + (Callback - Caller));
+    Img.Segments.push_back(makeExecutableSegment(Caller, Code));
+    if (V == Interior)
+      Img.Symbols.push_back(Symbol::makeFunc(Caller, Code.size()));
+    Segment Data;
+    Data.VA = Slot;
+    Data.Size = Data.FileSz = 4;
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Data.Data.resize(Data.Size);
+    if (V != NoData)
+      Img.Segments.push_back(std::move(Data));
+    for (const Segment &Seg : Img.Segments) {
+      Section &Sec = Img.Sections.emplace_back();
+      Sec.VA = Seg.VA;
+      Sec.Size = Sec.FileSz = Seg.Size;
+      Sec.Flags = Seg.Flags;
+    }
+    if (V != NoReference)
+      Img.InstructionPageAddressFragments[Caller + 4] = {
+          Callback | (V == EvenReference ? 0u : 1u), Caller};
+    if (V != NoSlotReference)
+      Img.InstructionPageAddressFragments[Callback + 4] = {Slot, Slot};
+
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Img));
+    const auto Functions = FuncDetector().detect(Img, Dec);
+    EXPECT_EQ(std::count_if(Functions.begin(), Functions.end(),
+                            [](const auto &F) { return F.first == Callback; }),
+              V == Exact ? 1 : 0);
+    EXPECT_EQ(RelocatedFunctionEntryVerifier(Img).accepts(Callback),
+              V == Exact);
+  }
 }
 
 TEST(FunctionDiscoveryThumb, NormalizesCodePointersBeforeDiscovery) {
@@ -330,6 +398,430 @@ TEST(FunctionDiscoveryThumb, CodePointersStateTheModeOfWhatTheyAddress) {
   EXPECT_EQ(ModeAt(0x1000), std::nullopt);
   recordARMCodePointerMode(Img, 0x1001, ARMCodePointerUse::Called);
   EXPECT_EQ(ModeAt(0x1000), InstructionMode::Thumb);
+}
+
+// A32's PC reads two words ahead. The unconditional branch takes the
+// default path and the checked index selects an address or a branch.
+using IndexedARMCode = std::array<uint32_t, 14>;
+
+IndexedARMCode indexedARMCode(bool Branches) {
+  return {0xe3510002, // cmp r1, #2
+          Branches ? 0x908ff101u
+                   : 0x979ff101u,           // addls or ldrls pc, pc + r1 * 4
+          0xea000006,                       // b default
+          Branches ? 0xea000001u : 0x1018u, // case 0
+          Branches ? 0xea000003u : 0x1024u, // case 1
+          Branches ? 0xea000002u : 0x1024u, // case 2
+          0xe92d4010,                       // push {r4, lr}
+          0xeb000003,                       // bl 0x1030
+          0xe8bd8010,                       // pop {r4, pc}
+          0xe12fff1e,                       // bx lr
+          0xe3a00003,
+          0xe12fff1e, // default: mov r0, #3; bx lr
+          0xe3a0002a,
+          0xe12fff1e}; // callee: mov r0, #42; bx lr
+}
+
+BinaryImage indexedARMImage(llvm::ArrayRef<uint32_t> Code) {
+  BinaryImage Img;
+  Img.Arch = Arch::ARM;
+  Img.Bits = Bitness::Bits32;
+  Img.Format = BinaryFormat::ELF;
+  Img.LoadsAtLinkAddress = true;
+  Img.Entry = Img.Base = 0x1000;
+  std::vector<uint8_t> Bytes(Code.size() * sizeof(uint32_t));
+  for (size_t I = 0; I < Code.size(); ++I)
+    writeLE<uint32_t>(&Bytes[I * sizeof(uint32_t)], Code[I]);
+  Img.Segments.push_back(makeExecutableSegment(Img.Base, Bytes));
+  Img.Segments.back().FileSz = Bytes.size();
+  Img.ARMCodeModeEntries.emplace(Img.Base, InstructionMode::ARM);
+  return Img;
+}
+
+TEST(FunctionDiscoveryARM, IndexedARMTransfersReachTheCallsWithinCases) {
+  for (bool Branches : {false, true}) {
+    SCOPED_TRACE(Branches);
+    for (bool WithSection : {false, true}) {
+      SCOPED_TRACE(WithSection);
+      auto Img = indexedARMImage(indexedARMCode(Branches));
+      if (WithSection) {
+        auto &Text = Img.Sections.emplace_back();
+        const auto &Seg = Img.Segments.front();
+        Text.Name = ".text";
+        Text.VA = Seg.VA;
+        Text.Flags = Seg.Flags;
+        Text.Size = Text.FileSz = Seg.Size;
+        Text.Data = Seg.Data;
+      }
+      ARMModeDiscovery Discovery(Img);
+      if (llvm::Error Err = Discovery.discover())
+        FAIL() << llvm::toString(std::move(Err));
+      for (va_t At : {0x1018, 0x1024, 0x1028, 0x1030})
+        EXPECT_EQ(Img.instructionModeAt(At), InstructionMode::ARM) << At;
+      for (va_t At : {0x100c, 0x1010, 0x1014})
+        EXPECT_EQ(Img.instructionModeAt(At).has_value(), Branches) << At;
+      Decoder Dec;
+      ASSERT_TRUE(Dec.init(Img));
+      const auto Functions = FuncDetector().detect(Img, Dec);
+      EXPECT_EQ(std::count_if(Functions.begin(), Functions.end(),
+                              [](const auto &F) { return F.first == 0x1030; }),
+                1);
+    }
+  }
+}
+
+TEST(FunctionDiscoveryARM, IndexedARMTransfersNeedTheGuardAndEverySlot) {
+  for (bool Branches : {false, true}) {
+    SCOPED_TRACE(Branches);
+    auto Check = [](const char *Name, BinaryImage Img) {
+      SCOPED_TRACE(Name);
+      ARMModeDiscovery Discovery(Img);
+      if (llvm::Error Err = Discovery.discover())
+        FAIL() << llvm::toString(std::move(Err));
+      EXPECT_FALSE(Img.instructionModeAt(0x1018));
+      EXPECT_FALSE(Img.instructionModeAt(0x1030));
+    };
+    auto Change = [&](unsigned Word, uint32_t Value) {
+      SCOPED_TRACE(Value);
+      auto Code = indexedARMCode(Branches);
+      Code[Word] = Value;
+      Check("changed instruction or slot", indexedARMImage(Code));
+    };
+    Change(0, 0xe3520002);                         // cmp r2, #2
+    Change(0, 0x13510002);                         // cmpne r1, #2
+    Change(1, Branches ? 0x908ff081 : 0x979ff081); // lsl #1
+    Change(1, Branches ? 0x808ff101 : 0x879ff101); // hi instead of ls
+    Change(1, Branches ? 0x908ff211 : 0x971ff101); // register shift or subtract
+    if (Branches) {
+      // A conditional default also reaches the first slot by fallthrough.
+      // Only an inferred table could reach the call in the second slot.
+      auto Conditional = indexedARMCode(true);
+      Conditional[2] = 0x1a000006; // bne default
+      Conditional[3] = 0xea000004; // b 0x1024
+      Conditional[4] = 0xea000000; // b 0x1018
+      Check("conditional default", indexedARMImage(Conditional));
+    } else {
+      // Word 0x4770 is also a Thumb bx lr. This exact entry must survive
+      // even when the word names a mapped ARM instruction.
+      auto Both = indexedARMCode(false);
+      Both[5] = 0x4770;
+      auto Entry = indexedARMImage(Both);
+      auto &Seg = Entry.Segments.front();
+      Seg.Size = 0x4774 - Seg.VA;
+      Seg.Data.resize(Seg.Size);
+      writeLE<uint32_t>(&Seg.Data[0x4770 - Seg.VA], 0xe12fff1e);
+      Entry.ARMCodeModeEntries.emplace(0x1014, InstructionMode::Thumb);
+      Check("code entry in literal pool", std::move(Entry));
+    }
+    Change(2, 0xe12fff1e);                     // bx lr, no default branch
+    Change(5, Branches ? 0xe1a00000 : 0x1022); // nop or misaligned
+    Change(5, Branches ? 0xeb000001 : 0x1021); // call or Thumb tag
+    Change(5, Branches ? 0xeafffffc : 0x100c); // back into the table
+    auto Writable = indexedARMImage(indexedARMCode(Branches));
+    Writable.Segments.front().Flags = SegmentFlags::Readable |
+                                      SegmentFlags::Writable |
+                                      SegmentFlags::Executable;
+    Check("Writable", std::move(Writable));
+    auto Moved = indexedARMImage(indexedARMCode(Branches));
+    Moved.CodePtrRelocSlots.insert(0x1014);
+    Check("Moved", std::move(Moved));
+    auto Runtime = indexedARMImage(indexedARMCode(Branches));
+    Runtime.RuntimeCallablePointerSlots.push_back(
+        {0x1014, RuntimeCallablePointerSlotKind::ELFLazyResolver});
+    Check("Runtime", std::move(Runtime));
+    auto Unlinked = indexedARMImage(indexedARMCode(Branches));
+    Unlinked.IsRelocatable = true;
+    Check("Unlinked", std::move(Unlinked));
+    auto Short = indexedARMImage(indexedARMCode(Branches));
+    Short.Segments.front().Data.resize(0x16);
+    Check("Short", std::move(Short));
+    auto OtherMode = indexedARMCode(Branches);
+    OtherMode[9] = 0xbf004770; // Thumb bx lr, nop
+    auto Thumb = indexedARMImage(OtherMode);
+    Thumb.ARMCodeModeEntries.emplace(0x1024, InstructionMode::Thumb);
+    Check("Thumb", std::move(Thumb));
+  }
+}
+
+TEST(FunctionDiscoveryARM, IndexedCasesUseOnlyTheTakenPath) {
+  for (bool Branches : {false, true}) {
+    SCOPED_TRACE(Branches);
+    auto Img = indexedARMImage(indexedARMCode(Branches));
+    ARMModeDiscovery Discovery(Img);
+    if (llvm::Error Err = Discovery.discover())
+      FAIL() << llvm::toString(std::move(Err));
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Img));
+    const auto F = CFGBuilder().build(Img, Dec, Img.Entry);
+    ASSERT_TRUE(F.DecodeFailureAddresses.empty());
+    ASSERT_EQ(F.JumpTables.size(), 1u);
+    const auto &Table = F.JumpTables.front();
+    EXPECT_EQ(Table.InsnAddr, 0x1004u);
+    EXPECT_FALSE(Table.ValueDispatch);
+    EXPECT_EQ(Table.Targets, Branches
+                                 ? std::vector<va_t>({0x100c, 0x1010, 0x1014})
+                                 : std::vector<va_t>({0x1018, 0x1024, 0x1024}));
+    EXPECT_EQ(Table.CaseLabels, std::vector<int64_t>({0, 1, 2}));
+    ASSERT_EQ(Table.SelectorUseRefs.size(), 1u);
+    EXPECT_EQ(Table.SelectorUseRefs.front().ExpectedOpcode, NdOp::INT_LEFT);
+    EXPECT_EQ(Table.SelectorUseRefs.front().InputNo, 0);
+    EXPECT_TRUE(Table.IndexDomainAuthenticated);
+    EXPECT_TRUE(Table.StorageRanges.empty());
+    EXPECT_TRUE(
+        std::any_of(F.Blocks.begin(), F.Blocks.end(),
+                    [](const auto &B) { return B.StartAddr == 0x1008; }));
+    EXPECT_TRUE(
+        std::any_of(F.Blocks.begin(), F.Blocks.end(),
+                    [](const auto &B) { return B.StartAddr == 0x1028; }));
+  }
+}
+
+TEST(FunctionDiscoveryARM, AddressSlotsKeepEveryIndexEvenWithOneDestination) {
+  auto Code = indexedARMCode(false);
+  Code[3] = Code[4];
+  auto Img = indexedARMImage(Code);
+  Img.Mode = InstructionMode::ARM;
+  Img.Symbols.push_back(Symbol::makeFunc(Img.Entry, 0x30));
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Img));
+  const auto F = CFGBuilder().build(Img, Dec, Img.Entry);
+  ASSERT_TRUE(F.DecodeFailureAddresses.empty());
+  ASSERT_EQ(F.JumpTables.size(), 1u);
+  const auto &Table = F.JumpTables.front();
+  EXPECT_EQ(Table.Targets, std::vector<va_t>({0x1024, 0x1024, 0x1024}));
+  EXPECT_EQ(Table.CaseLabels, std::vector<int64_t>({0, 1, 2}));
+  EXPECT_EQ(Table.SelectorUseRefs.size(), 1u);
+  EXPECT_TRUE(Table.IndexDomainAuthenticated);
+}
+
+TEST(FunctionDiscoveryARM, AddressSlotsRespectIndependentFunctionEntries) {
+  for (bool Guess : {false, true}) {
+    SCOPED_TRACE(Guess);
+    auto Img = indexedARMImage(indexedARMCode(false));
+    Img.Mode = InstructionMode::ARM;
+    auto &Symbol = Img.Symbols.emplace_back();
+    Symbol.Addr = 0x1018;
+    Symbol.IsFunc = true;
+    Symbol.IsBoundaryGuess = Guess;
+    Symbol.Name = Guess ? "sub_1018" : "another_function";
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Img));
+    const auto F = CFGBuilder().build(Img, Dec, Img.Entry);
+    EXPECT_EQ(F.JumpTables.size(), Guess ? 1u : 0u);
+    EXPECT_TRUE(F.ValueDispatches.empty());
+  }
+}
+
+TEST(FunctionDiscoveryARM, ABypassWithdrawsTheIndexedTargets) {
+  for (bool Branches : {false, true}) {
+    SCOPED_TRACE(Branches);
+    for (bool FromCase : {false, true}) {
+      SCOPED_TRACE(FromCase);
+      auto Code = indexedARMCode(Branches);
+      if (FromCase)
+        Code[9] = 0xeafffff6; // b 0x1004 from a newly discovered case
+      auto Img = indexedARMImage(Code);
+      Img.Mode = InstructionMode::ARM;
+      if (!FromCase) {
+        auto &Seg = Img.Segments.front();
+        Seg.VA -= sizeof(uint32_t);
+        Seg.Size += sizeof(uint32_t);
+        Seg.Data.insert(Seg.Data.begin(), sizeof(uint32_t), 0);
+        writeLE<uint32_t>(Seg.Data.data(), 0x1a000000); // bne 0x1004
+        Img.Entry = Img.Base = Seg.VA;
+        Img.ARMCodeModeEntries.emplace(Img.Entry, InstructionMode::ARM);
+      }
+      Decoder Dec;
+      ASSERT_TRUE(Dec.init(Img));
+      const auto F = CFGBuilder().build(Img, Dec, Img.Entry);
+      EXPECT_TRUE(F.JumpTables.empty());
+      EXPECT_TRUE(F.ValueDispatches.empty());
+    }
+  }
+}
+
+TEST(FunctionDiscoveryARM, IndexedARMTransfersRejectOverlappingRelocations) {
+  for (bool Branches : {false, true}) {
+    for (va_t At : {0xffd, 0x1004, 0x1008, 0x1014}) {
+      SCOPED_TRACE(At);
+      auto Img = indexedARMImage(indexedARMCode(Branches));
+      Img.Mode = InstructionMode::ARM;
+      Img.Relocations.emplace_back().Address = At;
+      Decoder Dec;
+      ASSERT_TRUE(Dec.init(Img));
+      auto F = CFGBuilder().build(Img, Dec, Img.Entry);
+      EXPECT_TRUE(F.JumpTables.empty());
+      EXPECT_TRUE(F.ValueDispatches.empty());
+    }
+  }
+}
+
+// A byte at the index counts A32 instructions from the PC of the ADD.
+// The table base can be formed on either side of the range check.
+using ByteARMCode = std::array<uint32_t, 17>;
+
+ByteARMCode byteARMCode(bool Before, bool Literal) {
+  ByteARMCode Code = {0xe1a01000, // mov r1, r0
+                      0xe3510002, // cmp r1, #2
+                      0x8a000008, // bhi default
+                      Literal ? 0xe59f202cu
+                              : 0xe28f2004u, // ldr r2, pointer or adr r2, table
+                      0xe7d21001,            // ldrb r1, [r2, r1]
+                      0xe08ff101,            // add pc, pc, r1, lsl #2
+                      0x00030300,            // 0, 3, 3, padding
+                      0xe92d4010,            // push {r4, lr}
+                      0xeb000004,            // bl 0x1038
+                      0xe8bd8010,            // pop {r4, pc}
+                      0xe2800014,            // add r0, r0, #20
+                      0xe12fff1e,            // bx lr
+                      0xe3a00003,            // default
+                      0xe12fff1e,
+                      0xe3a0002a, // hidden
+                      0xe12fff1e,
+                      0x1018}; // pointer
+  if (Before) {
+    Code[1] = Literal ? 0xe59f2034 : 0xe28f200c;
+    Code[2] = 0xe3510002;
+    Code[3] = 0x8a000007;
+  }
+  return Code;
+}
+
+TEST(FunctionDiscoveryARM, WordScaledByteTablesExposeTheCaseOnlyCall) {
+  for (bool Before : {false, true}) {
+    SCOPED_TRACE(Before);
+    for (bool Literal : {false, true}) {
+      SCOPED_TRACE(Literal);
+      auto Img = indexedARMImage(byteARMCode(Before, Literal));
+      ARMModeDiscovery Discovery(Img);
+      if (llvm::Error Err = Discovery.discover())
+        FAIL() << llvm::toString(std::move(Err));
+      EXPECT_FALSE(Img.instructionModeAt(0x1018));
+      for (va_t At : {0x101c, 0x1028, 0x1030, 0x1038})
+        EXPECT_EQ(Img.instructionModeAt(At), InstructionMode::ARM) << At;
+      Decoder Dec;
+      ASSERT_TRUE(Dec.init(Img));
+      const auto Functions = FuncDetector().detect(Img, Dec);
+      EXPECT_EQ(std::count_if(Functions.begin(), Functions.end(),
+                              [](const auto &F) { return F.first == 0x1038; }),
+                1);
+    }
+  }
+}
+
+TEST(FunctionDiscoveryARM, PaddingCannotSplitTheFirstCaseFromItsTable) {
+  auto Check = [](BinaryImage Img, va_t Case, bool Entry) {
+    ARMModeDiscovery Discovery(Img);
+    if (llvm::Error Err = Discovery.discover())
+      FAIL() << llvm::toString(std::move(Err));
+    scanPaddingBoundaries(Img);
+    if (llvm::Error Err = Discovery.followLandingPads())
+      FAIL() << llvm::toString(std::move(Err));
+    EXPECT_EQ(
+        std::any_of(Img.Symbols.begin(), Img.Symbols.end(),
+                    [&](const auto &S) { return S.IsFunc && S.Addr == Case; }),
+        Entry);
+  };
+  auto Code = indexedARMCode(false);
+  Check(indexedARMImage(Code), 0x1018, false);
+  Check(indexedARMImage(byteARMCode(false, true)), 0x101c, false);
+
+  // A sized symbol or a separate call is independent evidence even
+  // when the same prologue is an entry in the jump table.
+  auto Named = indexedARMImage(Code);
+  Named.Symbols.push_back(Symbol::makeFunc(0x1018, 12));
+  Check(std::move(Named), 0x1018, true);
+  Code[10] = 0xebfffffa; // bl 0x1018 from the default arm
+  Check(indexedARMImage(Code), 0x1018, true);
+  // A real prologue after a table, but not selected by any slot.
+  Code = indexedARMCode(false);
+  Code[3] = 0x1024;
+  Check(indexedARMImage(Code), 0x1018, true);
+}
+
+TEST(FunctionDiscoveryARM, SlidingImagesKeepOnlyRelativeInlineTables) {
+  auto Check = [](BinaryImage Img, va_t Case, bool Relative) {
+    Img.LoadsAtLinkAddress = false;
+    ARMModeDiscovery Discovery(Img);
+    if (llvm::Error Err = Discovery.discover())
+      FAIL() << llvm::toString(std::move(Err));
+    EXPECT_EQ(Img.instructionModeAt(Case).has_value(), Relative);
+  };
+  for (bool Relative : {false, true}) {
+    SCOPED_TRACE(Relative);
+    Check(indexedARMImage(indexedARMCode(Relative)), 0x1018, Relative);
+    for (bool Before : {false, true})
+      Check(indexedARMImage(byteARMCode(Before, !Relative)), 0x101c, Relative);
+  }
+}
+
+TEST(FunctionDiscoveryARM, WordScaledByteTablesRequireUnchangedOperands) {
+  auto Check = [](BinaryImage Img) {
+    ARMModeDiscovery Discovery(Img);
+    if (llvm::Error Err = Discovery.discover())
+      FAIL() << llvm::toString(std::move(Err));
+    EXPECT_FALSE(Img.instructionModeAt(0x101c));
+    EXPECT_FALSE(Img.instructionModeAt(0x1038));
+  };
+  auto Change = [&](unsigned Index, uint32_t Word) {
+    SCOPED_TRACE(Word);
+    auto Code = byteARMCode(false, false);
+    Code[Index] = Word;
+    Check(indexedARMImage(Code));
+  };
+  Change(1, 0xe3500002); // compare a different register
+  Change(2, 0x1a000008); // bne does not bound the index
+  Change(3, 0xe28f1004); // overwrite the index
+  Change(3, 0xe28e2004); // LR is not a known address
+  Change(4, 0xe7d21000); // unchecked index
+  Change(4, 0xe7d31001); // unknown base
+  Change(4, 0xe7d21081); // scaled load
+  Change(4, 0x17d21001); // conditional load
+  Change(5, 0xe08ff081); // wrong scale
+  Change(5, 0xe08ff102); // add the base instead of the byte
+  Change(6, 0x00ff0300); // last slot is outside the image
+  for (va_t At : {0x1004, 0x1010, 0x1018, 0x101a, 0x103f, 0x1040}) {
+    SCOPED_TRACE(At);
+    auto Img = indexedARMImage(byteARMCode(false, true));
+    Img.Relocations.emplace_back().Address = At;
+    Check(std::move(Img));
+  }
+  auto Short = indexedARMImage(byteARMCode(false, true));
+  Short.Segments.front().FileSz -= 1;
+  Check(std::move(Short));
+  auto Header = indexedARMImage(byteARMCode(false, false));
+  auto &ELF = Header.ELFMetadata.emplace();
+  ELF.ProgramHeaderFileOffset = 0x1a;
+  ELF.ProgramHeaderEntrySize = 32;
+  ELF.ProgramHeaders.emplace_back();
+  Check(std::move(Header));
+  auto Overlap = indexedARMImage(byteARMCode(false, false));
+  const uint8_t Other[] = {7};
+  Overlap.Segments.push_back(makeExecutableSegment(0x101a, Other));
+  Check(std::move(Overlap));
+  auto Aliased = byteARMCode(false, false);
+  Aliased[6] = 0xea030300; // the word at the byte table also spells a B
+  auto Entry = indexedARMImage(Aliased);
+  Entry.ARMCodeModeEntries.emplace(0x1018, InstructionMode::ARM);
+  Check(std::move(Entry));
+  auto Writable = indexedARMImage(byteARMCode(false, false));
+  Writable.Segments.front().Flags = SegmentFlags::Readable |
+                                    SegmentFlags::Writable |
+                                    SegmentFlags::Executable;
+  Check(std::move(Writable));
+  auto Moved = indexedARMImage(byteARMCode(false, true));
+  Moved.CodePtrRelocSlots.insert(0x1040);
+  Check(std::move(Moved));
+  auto Runtime = indexedARMImage(byteARMCode(true, false));
+  Runtime.RuntimeCallablePointerSlots.push_back(
+      {0x1018, RuntimeCallablePointerSlotKind::ELFLazyResolver});
+  Check(std::move(Runtime));
+  auto Unlinked = indexedARMImage(byteARMCode(false, false));
+  Unlinked.IsRelocatable = true;
+  Check(std::move(Unlinked));
+  auto Thumb = indexedARMImage(byteARMCode(true, true));
+  Thumb.ARMCodeModeEntries.emplace(0x1028, InstructionMode::Thumb);
+  Check(std::move(Thumb));
 }
 
 TEST(FunctionDiscoveryThumb, UndefinedAliasesStopReachableModeDiscovery) {

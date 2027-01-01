@@ -4,6 +4,22 @@
   <context>
     <name>neverd::harness::TerminalText</name>
     <message>
+      <source>Later updates stay with the previous answer.</source>
+      <translation>이후에 추가한 내용은 이전 답변에 남습니다.</translation>
+    </message>
+    <message>
+      <source>Send again with the original context? Your draft stays here. Switch back to the previous answer to see its follow-ups.</source>
+      <translation>원래 질문의 맥락으로 다시 보내시겠어요? 현재 초안은 유지됩니다. 이전 답변으로 전환하면 이후에 주고받은 내용을 볼 수 있습니다.</translation>
+    </message>
+    <message>
+      <source>Cannot read the collaboration profile.</source>
+      <translation>협업 프로필을 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+      <source>Token file</source>
+      <translation>토큰 파일</translation>
+    </message>
+    <message>
       <source>
 
 Project  </source>
@@ -146,9 +162,9 @@ Esc      뒤로</translation>
 </translation>
     </message>
     <message>
-      <source>Enter    Send or queue in chat; select in lists
+      <source>Enter    Send (during a task: %1); select in lists
 </source>
-      <translation>Enter    대화에서 전송 또는 대기열에 추가, 목록에서 선택
+      <translation>Enter    전송(작업 실행 중: %1), 목록에서 선택
 </translation>
     </message>
     <message>
@@ -164,8 +180,8 @@ Esc      뒤로</translation>
       <translation>Ctrl-P 명령</translation>
     </message>
     <message>
-      <source>Enter Send/Queue</source>
-      <translation>Enter 전송/대기</translation>
+      <source>Send</source>
+      <translation>전송</translation>
     </message>
     <message>
       <source>Enter a file path.</source>
@@ -262,10 +278,6 @@ F10      종료
     <message>
       <source>F5   Send or queue message</source>
       <translation>F5   메시지 전송 또는 대기열에 추가</translation>
-    </message>
-    <message>
-      <source>F5 Send/Queue</source>
-      <translation>F5 전송/대기</translation>
     </message>
     <message>
       <source>F6   Steer current run</source>
@@ -828,6 +840,22 @@ F10      종료
     <message>
       <source>Set start</source>
       <translation>시작점 설정</translation>
+    </message>
+    <message>
+      <source>Add multiple files…</source>
+      <translation>여러 파일 추가…</translation>
+    </message>
+    <message>
+      <source>One absolute file path per line</source>
+      <translation>한 줄에 파일 절대 경로 하나씩 입력</translation>
+    </message>
+    <message>
+      <source>Paste image</source>
+      <translation>이미지 붙여넣기</translation>
+    </message>
+    <message>
+      <source>No clipboard image available. Choose a file with F3.</source>
+      <translation>클립보드에서 이미지를 가져올 수 없습니다. F3 키로 파일을 선택하세요.</translation>
     </message>
   </context>
   <context>

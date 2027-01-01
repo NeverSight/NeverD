@@ -59,6 +59,26 @@ Bionic 將原始負錯誤轉換為 `-1` 和執行緒區域性 `errno`；成功�
 
 版本間退出與回收通知不同，均不屬於固定存活任務子集。阻塞等待、臨時掩碼、訊號投遞及命名 Bionic `ppoll` 包裝仍需要獨立契約。
 
+## 讀取與列舉延伸屬性
+
+`getxattr`、`lgetxattr`、`fgetxattr` 透過 `linux_kernel.gki` 或 `linux_kernel.xattr_query_import` 取得檢查順序。`listxattr`、`llistxattr`、`flistxattr` 不需要此順序。x86-64 與 arm64 支援原始系統呼叫、Bionic `syscall` 和六個同名函式。
+
+在 `linux_files.files` 的一般檔案加入 `extended_attributes`。`queries` 每筆設定 `bytes_hex` 或正值 `errno`（1 至 4095）。`list` 依序列出可見名稱，每個名稱以 NUL 結尾。列舉失敗時改用 `list_errno`。範例的 `user.kind` 為 3 位元組，清單為 22 位元組。讀取未宣告結果的 `user.hidden` 會停止。
+
+```json
+{
+  "linux_kernel":{"xattr_query_import":"target-before-name"},
+  "linux_files":{"files":[{"path":"/fixture/attrs","bytes_hex":"616263",
+    "extended_attributes":{
+      "queries":[{"name":"user.kind","bytes_hex":"4100ff"},
+                 {"name":"user.empty","bytes_hex":""},
+                 {"name":"user.missing","errno":61}],
+      "list":["user.kind","user.hidden"]}}]}
+}
+```
+
+大小為零時傳回所需長度。緩衝區不足時傳回 `ERANGE` 並保留原資料。空值或空清單傳回零。重新命名保留觀測，讀取時檔案位置不變。尚未支援其他物件、符號連結走訪、`getxattrat` 與修改操作。
+
 ## 已實現的程序 CPU 時鐘子集
 
 顯式選擇 GKI 後，`clock_gettime` 接受 PROF、VIRT、SCHED 的負數編碼程序 CPU 時鐘 ID，取引數的低 32 位有符號值。編碼 PID 與時鐘類別標識 `linux_time` 中的顯式樣本。當前程序隱式存在；提供其他程序的樣本前，必須在封閉任務清單中將其宣告為存活執行緒組首領：
@@ -67,7 +87,7 @@ Bionic 將原始負錯誤轉換為 `-1` 和執行緒區域性 `errno`；成功�
 {"linux_kernel":{"gki":"android17-6.18","tasks":[{"id":2000,"group_leader":true}]},"linux_time":{"advance_on_idle":true,"clocks":[{"id":1,"seconds":10,"nanoseconds":0},{"id":2,"seconds":3,"nanoseconds":4},{"id":-16006,"seconds":7,"nanoseconds":9}]}}
 ```
 
-`-16006` 表示 PID 2000 的 SCHED 時鐘；PROF 與 VIRT 是獨立觀察值。當前程序的 SCHED ID 2、-6（編碼 PID 零）與 -8006（PID 1000）共用一個樣本，對應 PROF 別名為 -8／-8008，VIRT 別名為 -7／-8007。重複別名即使數值相同也拒絕。CPU 秒數須非負，納秒須規範化。空閒推進僅改變牆鍾 ID 0、1、7，所有程序 CPU 樣本保持固定；指令執行不推斷 CPU 用量。
+`-16006` 表示 PID 2000 的 SCHED 時鐘；PROF 與 VIRT 是獨立觀察值。當前程序的 SCHED ID 2、-6（編碼 PID 零）與 -8006（PID 1000）共用一個樣本，對應 PROF 別名為 -8／-8008，VIRT 別名為 -7／-8007。重複別名即使數值相同也拒絕。CPU 秒數須非負，納秒須規範化。空閒推進僅改變牆鍾 ID 0、1、4、7，所有程序 CPU 樣本保持固定；指令執行不推斷 CPU 用量。
 
 當前任務自身 TID 也標識其程序組，包括未宣告外部任務清單的 Android 協作式執行緒模式。外部目標在封閉清單中缺失或為存活非首領時，在訪問目標緩衝區前返回 `EINVAL`；省略清單仍不支援此查詢。已知組缺少顯式樣本時也在訪問目標前停止為不支援。非法 CPU 時鐘類別返回 `EINVAL`；有效樣本進入共享使用者複製，可以返回 `EFAULT`。原始陷阱保留負錯誤，只有 Bionic 更新 errno 並返回 -1。
 
@@ -86,7 +106,7 @@ Bionic 將原始負錯誤轉換為 `-1` 和執行緒區域性 `errno`；成功�
 
 固定版本的 `init/Kconfig` 預設啟用 POSIX 定時器，其 GKI defconfig 未停用；參見 [6.18 init/Kconfig](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/init/Kconfig).
 
-FD 時鐘判別與 CPU 路由還依據固定的 [6.18 分派器](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/time/posix-timers.c)和[時鐘 ID 定義](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/linux/posix-timers_types.h)。基於 FD 的時鐘與編碼的逐執行緒 CPU 時鐘仍不支援。任務清單是固定來賓觀察值；許可權、名稱空間、程序生命週期及 CPU 用量計量的擴充套件需要各自明確的支援契約。
+FD 時鐘判別與 CPU 路由還依據固定的 [6.18 分派器](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/time/posix-timers.c)和[時鐘 ID 定義](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/linux/posix-timers_types.h)。基於 FD 的時鐘仍不支援。編碼的執行緒 CPU 時鐘會檢查本機執行緒的生命週期。ID 3 指向呼叫該函式的執行緒。任務清單是固定來賓觀察值；許可權、名稱空間、程序生命週期及 CPU 用量計量的擴充套件需要各自明確的支援契約。
 
 ## 驗證與後續覆蓋
 

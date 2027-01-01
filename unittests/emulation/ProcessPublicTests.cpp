@@ -31,6 +31,7 @@
 #include "DarwinTimeTestData.h"
 #include "DarwinTimestampMutationTestData.h"
 #include "LinuxFileTestMetadata.h"
+#include "LinuxSystemTestData.h"
 #include "aarch64/AArch64FloatConversionCases.h"
 #include "gtest/gtest.h"
 
@@ -150,7 +151,8 @@ std::string jsonText(llvm::json::Object Value) {
 // CreateProcess command-line limit. The child still runs without a shell.
 int runCLIRequest(llvm::StringRef Path, llvm::StringRef Profile,
                   llvm::StringRef Options, llvm::StringRef Output,
-                  bool CaptureErrors = false) {
+                  bool CaptureErrors = false,
+                  std::optional<llvm::StringRef> Stdin = std::nullopt) {
   // LLVM's redirects open an existing file without truncating it. Repeated
   // invocations can produce a shorter JSON report, so remove the old suffix.
   std::error_code OutputError;
@@ -198,7 +200,7 @@ int runCLIRequest(llvm::StringRef Path, llvm::StringRef Profile,
   const llvm::StringRef Args[] = {NEVERD_PROCESS_CLI, process_cli::Command,
                                   Path, ProfileArg, ResponseArg};
   const std::optional<llvm::StringRef> Redirects[] = {
-      std::nullopt, CaptureErrors ? llvm::StringRef("") : Output,
+      Stdin, CaptureErrors ? llvm::StringRef("") : Output,
       CaptureErrors ? Output : llvm::StringRef("")};
   std::string Error;
   const int Status = llvm::sys::ExecuteAndWait(
@@ -320,6 +322,52 @@ TEST_F(ProcessPublic, ReturnsOutputAndGuestStatusWithoutLoadingAnalysisImage) {
   EXPECT_EQ(takeString(neverd_segments_json(Session)), Before);
 }
 
+TEST_F(ProcessPublic, LinuxSystemQueriesUseTheSameObservationsInSDKAndCLI) {
+  llvm::SmallString<128> Directory;
+  ASSERT_FALSE(llvm::sys::fs::createUniqueDirectory(Prefix, Directory));
+  const std::filesystem::path Root(Directory.str().str());
+  auto Cleanup = llvm::scope_exit([&] { std::filesystem::remove_all(Root); });
+  const auto Output = (Root / OutputFile).string();
+  const auto Fixtures = std::filesystem::path(Path).parent_path();
+  const struct {
+    const char *File;
+    const char *Mode;
+    llvm::StringRef Observations;
+  } Cases[] = {
+      {"AArch64-system-O2.elf", "x", emulation::SystemObservations},
+      {"X64-system-O0.elf", "x", emulation::SystemObservations},
+      {"AArch64-system-O0.elf", "a", emulation::AffinityObservations},
+      {"X64-system-O2.elf", "a", emulation::AffinityObservations},
+      {"AArch64-rseq-O2.elf", "e", emulation::RseqObservations},
+      {"X64-rseq-O0.elf", "e", emulation::RseqObservations},
+      {"AArch64-task-O0.elf", "r", emulation::TaskObservations},
+      {"X64-task-O2.elf", "s", emulation::TaskObservations},
+      {"AArch64-task-O2.elf", "i", emulation::TaskObservations},
+      {"X64-task-O0.elf", "i", emulation::TaskObservations},
+      {"AArch64-task-O2.elf", "u", "{}"},
+      {"X64-task-O0.elf", "u", "{}"},
+      {"AArch64-task-O0.elf", "p", emulation::GroupObservations},
+      {"X64-task-O2.elf", "p", emulation::GroupObservations},
+      {"AArch64-xattrs-O0.elf", "q", emulation::XAttrObservations},
+      {"X64-xattrs-O2.elf", "q", emulation::XAttrObservations},
+  };
+  for (const auto &[Name, Mode, Observations] : Cases) {
+    SCOPED_TRACE(Name);
+    Path = (Fixtures / Name).string();
+    auto Request = llvm::cantFail(llvm::json::parse(Observations));
+    auto &Object = *Request.getAsObject();
+    Object[field::Backend] = emulation::execution::Unicorn;
+    Object[field::Arguments] = llvm::json::Array{Name, Mode};
+    const auto Options = jsonText(std::move(Object));
+    auto Expected = run(Options);
+    ASSERT_EQ(Expected.getAsObject()->getString(field::Stop), "exited");
+    ASSERT_EQ(Expected.getAsObject()->getInteger(field::ExitStatus), 0);
+    EXPECT_EQ(runCLIRequest(Path, LinuxELF64, Options, Output),
+              process_cli::Success);
+    ASSERT_NO_FATAL_FAILURE(expectCLIReport(Output, Expected));
+  }
+}
+
 TEST_F(ProcessPublic, CLIResponsePreservesLargeJSONAndQuotedEnvironment) {
   llvm::SmallString<128> Directory;
   ASSERT_FALSE(llvm::sys::fs::createUniqueDirectory(Prefix, Directory));
@@ -336,14 +384,25 @@ TEST_F(ProcessPublic, CLIResponsePreservesLargeJSONAndQuotedEnvironment) {
   llvm::raw_string_ostream Stream(Options);
   Stream << Request;
   ASSERT_GT(Options.size(), 32767u);
-  auto Expected = run(Options);
+  auto Text = takeString(neverd_emulate_process_json(
+      Session, Path.c_str(), LinuxELF64, Options.c_str()));
+  ASSERT_FALSE(Text.empty()) << takeString(neverd_last_error(Session));
+  auto Expected = llvm::cantFail(llvm::json::parse(Text));
   ASSERT_EQ(Expected.getAsObject()->getString(field::Stop), "exited");
   ASSERT_EQ(Expected.getAsObject()->getInteger(field::ExitStatus), ExitStatus);
   ASSERT_EQ(Expected.getAsObject()->getString(field::Stdout),
             llvm::toHex(Payload, true));
+  // Streaming to stdout or a file must preserve the entire SDK document,
+  // including key order, followed by one newline.
+  Text += '\n';
+  auto CheckBytes = [&] {
+    auto Buffer = llvm::MemoryBuffer::getFile(Output);
+    ASSERT_TRUE(bool(Buffer)) << Buffer.getError().message();
+    EXPECT_EQ((*Buffer)->getBuffer(), Text);
+  };
   EXPECT_EQ(runCLIRequest(Path, LinuxELF64, Options, Output),
             process_cli::GuestFailure);
-  ASSERT_NO_FATAL_FAILURE(expectCLIReport(Output, Expected));
+  ASSERT_NO_FATAL_FAILURE(CheckBytes());
 
   // File transport must preserve the same large request, guest status and
   // report as the inline form, without relying on response-file quoting.
@@ -354,22 +413,58 @@ TEST_F(ProcessPublic, CLIResponsePreservesLargeJSONAndQuotedEnvironment) {
     ASSERT_FALSE(EC) << EC.message();
     File << Options;
   }
+  EXPECT_EQ(runCLIRequest(Path, LinuxELF64, "-", Output, false, Input),
+            process_cli::GuestFailure);
+  ASSERT_NO_FATAL_FAILURE(CheckBytes());
   ASSERT_FALSE(llvm::sys::fs::remove(Output));
   const std::string Profile = "--" + std::string(process_cli::ProfileOption);
   const std::string File = "--" + std::string(process_cli::OptionsFileOption);
-  const llvm::StringRef Args[] = {NEVERD_PROCESS_CLI,
-                                  process_cli::Command,
-                                  Path,
-                                  Profile,
-                                  LinuxELF64,
-                                  File,
-                                  Input,
-                                  "-o",
-                                  Output};
-  EXPECT_EQ(
-      llvm::sys::ExecuteAndWait(NEVERD_PROCESS_CLI, Args, std::nullopt, {}, 30),
-      process_cli::GuestFailure);
-  ASSERT_NO_FATAL_FAILURE(expectCLIReport(Output, Expected));
+  auto RunFile = [&](llvm::StringRef Destination) {
+    const llvm::StringRef Args[] = {NEVERD_PROCESS_CLI,
+                                    process_cli::Command,
+                                    Path,
+                                    Profile,
+                                    LinuxELF64,
+                                    File,
+                                    Input,
+                                    "-o",
+                                    Destination};
+    return llvm::sys::ExecuteAndWait(NEVERD_PROCESS_CLI, Args, std::nullopt, {},
+                                     30);
+  };
+  EXPECT_EQ(RunFile(Output), process_cli::GuestFailure);
+  ASSERT_NO_FATAL_FAILURE(CheckBytes());
+
+  // A valid report must not publish its guest status if commit fails.
+  const auto Occupied = Root / "occupied";
+  ASSERT_TRUE(std::filesystem::create_directories(Occupied / OutputFile));
+  EXPECT_EQ(RunFile(Occupied.string()), process_cli::Error);
+  EXPECT_TRUE(std::filesystem::is_directory(Occupied / OutputFile));
+  for (const auto &Entry : std::filesystem::directory_iterator(Root))
+    EXPECT_NE(Entry.path().extension(), ".tmp");
+
+  // Reject a malformed request without publishing over the last report.
+  {
+    llvm::raw_fd_ostream Invalid(Input, EC);
+    ASSERT_FALSE(EC) << EC.message();
+    Invalid << '{';
+  }
+  EXPECT_EQ(RunFile(Output), process_cli::Error);
+  ASSERT_NO_FATAL_FAILURE(CheckBytes());
+
+  for (const auto &Invalid : {std::string(), Options + '\0' + "{}",
+                              std::string(field::JSONLimit + 1, ' ')}) {
+    {
+      llvm::raw_fd_ostream OS(Input, EC);
+      ASSERT_FALSE(EC);
+      OS << Invalid;
+    }
+    EXPECT_EQ(runCLIRequest(Path, LinuxELF64, "-", Output, true, Input),
+              process_cli::Error);
+    auto Error = llvm::MemoryBuffer::getFile(Output);
+    ASSERT_TRUE(bool(Error));
+    EXPECT_TRUE((*Error)->getBuffer().contains("process options"));
+  }
 }
 
 TEST_F(ProcessPublic, WindowsPE64RunsThroughSDKAndCLIWithoutAnalysisState) {
@@ -2323,6 +2418,97 @@ TEST_F(ProcessPublic, AndroidNativeFunctionReturnsThroughSDKAndCLI) {
     EXPECT_EQ(CLIStatus, process_cli::Success);
     ASSERT_NO_FATAL_FAILURE(expectCLIReport(Output, Parsed));
   }
+#endif
+}
+
+TEST_F(ProcessPublic, AndroidX64SyscallUsesItsStackSlotThroughSDKAndCLI) {
+#ifndef NEVERD_ANDROID_FIXTURE_DIR
+  GTEST_SKIP() << "Android shared library fixtures unavailable";
+#else
+  Path = (std::filesystem::path(NEVERD_ANDROID_FIXTURE_DIR) /
+          "abi-X64-O2-android.so")
+             .string();
+  const std::string Request = R"({
+    "backend":"unicorn",
+    "linux_kernel":{"gki":"android16-6.12"},
+    "linux_files":{"files":[],"descriptor_limit":16},
+    "android":{"entry_symbol":"abi_probe","thread_limit":2,
+               "arguments":["0x20000000",1,2,3,4,5,6,7,8],
+               "memory":[{"address":"0x20000000","size":4096}]}
+  })";
+  auto Text = takeString(neverd_emulate_process_json(
+      Session, Path.c_str(), AndroidNativeX64, Request.c_str()));
+  ASSERT_FALSE(Text.empty()) << takeString(neverd_last_error(Session));
+  auto Parsed = llvm::cantFail(llvm::json::parse(Text));
+  const auto *Report = Parsed.getAsObject();
+  ASSERT_NE(Report, nullptr);
+  EXPECT_EQ(Report->getString(field::Architecture), "x86_64");
+  EXPECT_EQ(Report->getString(field::Stop), "returned") << Text;
+  EXPECT_EQ(Report->getString(field::ReturnValue), "0");
+  const auto *Android = Report->getObject(field::Android);
+  ASSERT_NE(Android, nullptr);
+  const auto *Calls = Android->getArray(field::NativeCalls);
+  ASSERT_NE(Calls, nullptr);
+  bool Seen = false;
+  for (const auto &Call : *Calls) {
+    if (Call.getAsObject()->getString(field::Name) != "syscall")
+      continue;
+    const auto *Args = Call.getAsObject()->getArray(field::Arguments);
+    ASSERT_NE(Args, nullptr);
+    ASSERT_EQ(Args->size(), 7u);
+    EXPECT_EQ((*Args)[6].getAsString(), "123");
+    Seen = true;
+  }
+  EXPECT_TRUE(Seen);
+  llvm::SmallString<128> Directory;
+  ASSERT_FALSE(llvm::sys::fs::createUniqueDirectory(Prefix, Directory));
+  const std::filesystem::path Root(Directory.str().str());
+  auto Cleanup = llvm::scope_exit([&] { std::filesystem::remove_all(Root); });
+  const auto Output = (Root / OutputFile).string();
+  EXPECT_EQ(runCLIRequest(Path, AndroidNativeX64, Request, Output),
+            process_cli::Success);
+  ASSERT_NO_FATAL_FAILURE(expectCLIReport(Output, Parsed));
+  const auto Entry = Report->getString(field::Entry);
+  ASSERT_TRUE(Entry);
+  auto Input = llvm::cantFail(llvm::json::parse(Request));
+  (*Input.getAsObject()->getObject(
+      "android"))["observe_execution"] = llvm::json::Object{
+      {"pcs", llvm::json::Array{"0x" + Entry->str()}},
+      {"limit", 1},
+      {"read_register_memory",
+       llvm::json::Array{
+           llvm::json::Object{{"register", "rsp"}, {"offset", 8}, {"size", 8}},
+           llvm::json::Object{
+               {"register", "fs_base"}, {"offset", 40}, {"size", 8}}}}};
+  auto Observed = llvm::formatv("{0}", Input).str();
+  auto Result = takeString(neverd_emulate_process_json(
+      Session, Path.c_str(), AndroidNativeX64, Observed.c_str()));
+  ASSERT_FALSE(Result.empty()) << takeString(neverd_last_error(Session));
+  auto Value = llvm::cantFail(llvm::json::parse(Result));
+  const auto *Guest = Value.getAsObject()->getObject(field::Android);
+  ASSERT_TRUE(Guest && Guest->getArray(field::ExecutionObservations));
+  const auto &Records = *Guest->getArray(field::ExecutionObservations);
+  ASSERT_EQ(Records.size(), 1u);
+  const auto *Point = Records.front().getAsObject();
+  ASSERT_TRUE(Point && Point->getArray(field::ObservationRegisters));
+  EXPECT_EQ(Point->getArray(field::ObservationRegisters)->size(), 16u);
+  EXPECT_TRUE(Point->getString(field::ObservationRFlags));
+  EXPECT_FALSE(Point->get(field::ObservationNZCV));
+  const auto *Memory = Point->getArray(field::Memory);
+  ASSERT_TRUE(Memory && Memory->size() == 2);
+  EXPECT_EQ(Memory->front().getAsObject()->getString(field::Bytes),
+            "0600000000000000");
+  EXPECT_EQ(Memory->back().getAsObject()->getString(field::Bytes),
+            "00287c34e562ab91");
+  EXPECT_EQ(runCLIRequest(Path, AndroidNativeX64, Observed, Output),
+            process_cli::Success);
+  ASSERT_NO_FATAL_FAILURE(expectCLIReport(Output, Value));
+  EXPECT_EQ(neverd_session_is_loaded(Session), 0);
+  EXPECT_TRUE(takeString(neverd_emulate_process_json(Session, Path.c_str(),
+                                                     AndroidNativeAArch64,
+                                                     Request.c_str()))
+                  .empty());
+  EXPECT_FALSE(takeString(neverd_last_error(Session)).empty());
 #endif
 }
 
@@ -5219,7 +5405,10 @@ TEST_F(ProcessPublic, AndroidJavaBinderDispatchMatchesSDKAndCLI) {
 #endif
 }
 
-TEST_F(ProcessPublic, AndroidParcelBorrowedGrowthMatchesSDKAndCLI) {
+class AndroidParcelPublic : public ProcessPublic,
+                            public testing::WithParamInterface<unsigned> {};
+
+TEST_P(AndroidParcelPublic, AndroidParcelBorrowedGrowthMatchesSDKAndCLI) {
 #ifndef NEVERD_ANDROID_FIXTURE_DIR
   GTEST_SKIP() << "Android shared library fixtures unavailable";
 #else
@@ -5228,16 +5417,16 @@ TEST_F(ProcessPublic, AndroidParcelBorrowedGrowthMatchesSDKAndCLI) {
   const std::filesystem::path Root(Directory.str().str());
   auto Cleanup = llvm::scope_exit([&] { std::filesystem::remove_all(Root); });
   const auto Output = (Root / OutputFile).string();
+  const unsigned Form = GetParam();
   for (const char *Variant : {"O0-none", "O2-relr"}) {
     Path = (std::filesystem::path(NEVERD_ANDROID_FIXTURE_DIR) /
             (std::string("jni-") + Variant + ".so"))
                .string();
-    for (unsigned Mode = 0; Mode != 18; ++Mode)
-      for (unsigned Form = 0; Form != 3; ++Form) {
-        SCOPED_TRACE(Variant);
-        SCOPED_TRACE(Mode);
-        SCOPED_TRACE(Form);
-        auto Request = llvm::cantFail(llvm::json::parse(R"({
+    for (unsigned Mode = 0; Mode != 18; ++Mode) {
+      SCOPED_TRACE(Variant);
+      SCOPED_TRACE(Mode);
+      SCOPED_TRACE(Form);
+      auto Request = llvm::cantFail(llvm::json::parse(R"({
           "backend":"unicorn","instruction_limit":200000,"instruction_quantum":83,
           "linux_time":{"advance_on_idle":true,"clocks":[{"id":7,"seconds":50,"nanoseconds":0}]},
           "linux_files":{"files":[],"devices":[{"path":"/dev/binder","access_mode":2,"open_errno":0,"ioctls":[],"binder":true}]},
@@ -5248,30 +5437,33 @@ TEST_F(ProcessPublic, AndroidParcelBorrowedGrowthMatchesSDKAndCLI) {
               "binder_proxies":[{"key":7,"warn_on_blocking":false,
                 "native_binding":{"fd":3,"handle":0,"alive":true}}]}}}
         })"));
-        auto &Android = *Request.getAsObject()->getObject("android");
-        Android["arguments"] = llvm::json::Array{Form, Mode};
-        const auto Options = jsonText(std::move(*Request.getAsObject()));
-        auto Text = takeString(neverd_emulate_process_json(
-            Session, Path.c_str(), AndroidNativeAArch64, Options.c_str()));
-        ASSERT_FALSE(Text.empty()) << takeString(neverd_last_error(Session));
-        auto Parsed = llvm::cantFail(llvm::json::parse(Text));
-        const bool ReallocFailure = Mode >= 8 && Mode <= 14;
-        const bool Stopped =
-            Mode == 2 || Mode == 3 || Mode == 4 || ReallocFailure || Mode == 15;
-        EXPECT_EQ(Parsed.getAsObject()->getString(field::Stop),
-                  Mode == 2 || ReallocFailure ? "runtime_failure"
-                  : Stopped                   ? "unsupported_service"
-                                              : "returned")
-            << Text;
-        if (!Stopped)
-          EXPECT_EQ(Parsed.getAsObject()->getString(field::ReturnValue), "0");
-        EXPECT_EQ(runCLIRequest(Path, AndroidNativeAArch64, Options, Output),
-                  Stopped ? process_cli::Incomplete : process_cli::Success);
-        ASSERT_NO_FATAL_FAILURE(expectCLIReport(Output, Parsed));
-      }
+      auto &Android = *Request.getAsObject()->getObject("android");
+      Android["arguments"] = llvm::json::Array{Form, Mode};
+      const auto Options = jsonText(std::move(*Request.getAsObject()));
+      auto Text = takeString(neverd_emulate_process_json(
+          Session, Path.c_str(), AndroidNativeAArch64, Options.c_str()));
+      ASSERT_FALSE(Text.empty()) << takeString(neverd_last_error(Session));
+      auto Parsed = llvm::cantFail(llvm::json::parse(Text));
+      const bool ReallocFailure = Mode >= 8 && Mode <= 14;
+      const bool Stopped =
+          Mode == 2 || Mode == 3 || Mode == 4 || ReallocFailure || Mode == 15;
+      EXPECT_EQ(Parsed.getAsObject()->getString(field::Stop),
+                Mode == 2 || ReallocFailure ? "runtime_failure"
+                : Stopped                   ? "unsupported_service"
+                                            : "returned")
+          << Text;
+      if (!Stopped)
+        EXPECT_EQ(Parsed.getAsObject()->getString(field::ReturnValue), "0");
+      EXPECT_EQ(runCLIRequest(Path, AndroidNativeAArch64, Options, Output),
+                Stopped ? process_cli::Incomplete : process_cli::Success);
+      ASSERT_NO_FATAL_FAILURE(expectCLIReport(Output, Parsed));
+    }
   }
 #endif
 }
+
+INSTANTIATE_TEST_SUITE_P(CallForms, AndroidParcelPublic,
+                         testing::Range(0u, 3u));
 
 TEST_F(ProcessPublic, AndroidBinderEntryAndTracingMatchSDKAndCLI) {
 #ifndef NEVERD_ANDROID_FIXTURE_DIR
@@ -6645,7 +6837,7 @@ TEST_F(ProcessPublic, AndroidNegativePrctlMatchesSDKAndCLI) {
   const auto Output = (Root / OutputFile).string();
   const uint64_t Values[] = {0x80000000ULL, 0xffffffffULL,
                              0xffffffff80000000ULL, 0x1234567880000001ULL,
-                             0x800000000000000fULL};
+                             0x800000007ffffffeULL};
   for (const char *Variant : {"proc-O0-none", "proc-O2-relr"}) {
     Path = (std::filesystem::path(NEVERD_ANDROID_FIXTURE_DIR) /
             (std::string(Variant) + ".so"))

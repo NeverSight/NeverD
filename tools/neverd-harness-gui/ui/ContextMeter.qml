@@ -187,6 +187,10 @@ ToolButton {
                         color: Theme.quiet; font.pointSize: Theme.smallPointSize
                     }
                     Detail {
+                        visible: !!meter.usage.imageTokenEstimate
+                        text: qsTr("Images · About %1 tokens").arg(meter.number(meter.usage.imageTokenEstimate || 0))
+                    }
+                    Detail {
                         objectName: "sessionTotals"
                         readonly property var totals: meter.usage.sessionTotals
                         visible: !!totals
@@ -288,7 +292,6 @@ ToolButton {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     glyph: "link"
-                    glyphColor: Theme.highContrast ? Theme.text : Theme.workbenchInk
                     text: qsTr("Next message context")
                     visible: !!meter.sessionBackend && typeof meter.sessionBackend.previewNextContext === "function"
                     enabled: !(meter.sideContext ? meter.sessionBackend?.sideChat?.running : meter.sessionBackend?.running)
@@ -299,7 +302,6 @@ ToolButton {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     glyph: "dashboard"
-                    glyphColor: Theme.highContrast ? Theme.text : Theme.resultInk
                     text: qsTr("Session costs and alerts")
                     visible: typeof meter.sessionBackend?.usageReport === "function"
                     onClicked: {
@@ -314,7 +316,6 @@ ToolButton {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     glyph: "quote"
-                    glyphColor: Theme.highContrast ? Theme.text : Theme.workbenchInk
                     text: qsTr("Quote in a new chat")
                     onClicked: {
                         transfer.snapshot = meter.sessionBackend.previewPublicDraft(meter.sideContext)
@@ -328,7 +329,6 @@ ToolButton {
                     visible: !!meter.usage.textOnlyHistory && !!meter.sessionBackend
                     text: qsTranslate("ProjectSidebar", "New conversation")
                     glyph: "plus"
-                    glyphColor: Theme.highContrast ? Theme.text : Theme.activityInk
                     onClicked: {
                         details.close()
                         meter.sessionBackend.createSession(meter.sessionBackend.activeId)
@@ -770,7 +770,6 @@ ToolButton {
                 ActionButton {
                     id: locate
                     glyph: "go_to"
-                    glyphColor: Theme.highContrast ? Theme.text : Theme.activityInk
                     objectName: "locateContextSource"
                     Layout.alignment: Qt.AlignRight
                     visible: !!review.selected
@@ -784,7 +783,6 @@ ToolButton {
                 ActionButton {
                     id: quote
                     glyph: "quote"
-                    glyphColor: Theme.highContrast ? Theme.text : Theme.workbenchInk
                     objectName: "quoteContextSource"
                     Layout.alignment: Qt.AlignRight
                     visible: !!review.selected?.branchable
@@ -794,7 +792,6 @@ ToolButton {
                 ActionButton {
                     id: branch
                     glyph: "graph"
-                    glyphColor: Theme.highContrast ? Theme.text : Theme.resultInk
                     objectName: "previewContextBranch"
                     visible: !!review.branchId
                     text: review.snapshot.sources ? qsTr("Try in a copy") : qsTr("Preview branch")

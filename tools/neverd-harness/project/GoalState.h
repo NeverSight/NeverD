@@ -32,8 +32,12 @@ struct GoalState {
   QJsonObject toJson() const;
   bool save(const Project &project, QString &error,
             const QString &sessionId = {});
+  // A reader without the project's writer lock can display an interrupted
+  // goal, but only the owner may commit its recovery.
+  enum class Recovery { Commit, Preview };
   static bool load(const Project &project, GoalState &goal, QString &error,
-                   const QString &sessionId = {});
+                   const QString &sessionId = {},
+                   Recovery recovery = Recovery::Commit);
 };
 } // namespace neverd::harness
 #endif // NEVERD_TOOLS_HARNESS_PROJECT_GOALSTATE_H

@@ -8,6 +8,8 @@
 #include "LinuxFiles.h"
 #include "LinuxTime.h"
 
+#include "llvm/ADT/STLExtras.h"
+
 namespace neverd::emulation::linux_model {
 const LinuxFileMetadata *
 LinuxFiles::directoryMetadata(const std::string &Path) const {
@@ -21,26 +23,20 @@ LinuxFiles::directoryMetadata(const std::string &Path) const {
   return nullptr;
 }
 
-uint32_t LinuxFiles::metadataPermissions(const LinuxFileMetadata &M) {
-  return (M.Mode >> (M.UID == UserID ? 6 : M.GID == GroupID ? 3 : 0)) & 7;
-}
-
-bool LinuxFiles::canSearchPath(const std::string &Path) const {
-  // Supplied parents admit unknown ancestors; observed search bits prevail.
-  for (size_t Slash = 0; Slash != std::string::npos;
-       Slash = Path.find('/', Slash + 1)) {
-    const auto Prefix = Slash ? Path.substr(0, Slash) : "/";
-    if (const auto *M = directoryMetadata(Prefix);
-        M && !(metadataPermissions(*M) & 1))
-      return false;
-  }
-  return true;
+uint32_t LinuxFiles::metadataPermissions(const LinuxFileMetadata &M) const {
+  if (M.UID == UserID)
+    return (M.Mode >> 6) & 7;
+  const auto *Proc =
+      Options && Options->DynamicProc ? &*Options->DynamicProc : nullptr;
+  const bool InGroup =
+      M.GID == GroupID ||
+      (Proc && Proc->Groups && llvm::is_contained(*Proc->Groups, M.GID));
+  return (M.Mode >> (InGroup ? 3 : 0)) & 7;
 }
 
 llvm::Expected<std::optional<uint64_t>>
 LinuxFiles::createFile(const std::string &Path, uint32_t Flags, uint32_t Mode,
-                       uint32_t FD, bool SearchAncestors,
-                       ProcessResult &Result) {
+                       uint32_t FD, ProcessResult &Result) {
   if (!Options->FileCreations || !Options->FileCreations->Files.contains(Path))
     return unsupported(
         Result, "memory-file creation requires an explicit object reservation");
@@ -58,16 +54,13 @@ LinuxFiles::createFile(const std::string &Path, uint32_t Flags, uint32_t Mode,
       lookupPath(Parent) != PathKind::Directory)
     return unsupported(Result,
                        "file creation requires explicit parent metadata");
-  // The open component walk has already checked each visited directory.
-  // Rechecking a canonical path would revisit ancestors above a directory FD.
-  if ((SearchAncestors && !canSearchPath(Path)) ||
-      (metadataPermissions(*Previous) & 3) != 3)
+  // open already checked each visited ancestor, including this parent.
+  if ((metadataPermissions(*Previous) & 3) != 3)
     return std::optional<uint64_t>(uint64_t(0) - AccessDenied);
-  for (const auto &[Number, Description] : Descriptors)
-    if (const auto *D = std::get_if<OpenDirectory>(Description.get());
-        D && D->Path == Parent)
-      return unsupported(Result,
-                         "file creation with an open parent is unmodeled");
+  if (hasDirectoryCursor(Parent))
+    return unsupported(
+        Result,
+        "file creation with an advanced parent directory cursor is unmodeled");
   if (Options->DynamicProc)
     for (const auto &Mapping : Options->DynamicProc->Mappings)
       if (Mapping.Path == Path)
@@ -129,17 +122,14 @@ LinuxFiles::makeDirectory(uint32_t DirectoryFD, uint64_t Address, uint32_t Mode,
     return Imported.takeError();
   if (const auto *Error = std::get_if<uint32_t>(&*Imported))
     return std::optional<uint64_t>(uint64_t(0) - *Error);
-  auto Parsed = resolvePath(std::get<std::string>(*Imported), DirectoryFD);
+  auto [Parsed, Error] =
+      walkPath(std::get<std::string>(*Imported), DirectoryFD, Result);
   if (!Parsed)
-    return unsupported(Result, FilePathForm);
+    return Error;
   const auto &Path = Parsed->Name;
   if (Path == "/")
     return std::optional<uint64_t>(uint64_t(0) - AlreadyExists);
 
-  // Supplied parents grant traversal through unknown ancestors. Once an
-  // ancestor has modeled metadata, its search bit remains authoritative.
-  if (!canSearchPath(Path))
-    return std::optional<uint64_t>(uint64_t(0) - AccessDenied);
   // Linux resolves the parent and final component before applying mode,
   // umask or creation policy. Only these catalogue-derived failures are known.
   const size_t Slash = Path.rfind('/');

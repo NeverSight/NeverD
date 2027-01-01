@@ -50,8 +50,7 @@ LinuxMemory::residency(const ProcessServiceEvent &Event,
     Result.Diagnostic = Text;
     return std::nullopt;
   };
-  if (PageSize != ResidencyPageSize || !Options.LinuxKernel ||
-      !Options.LinuxKernel->ResidencyObservations)
+  if (!Options.LinuxKernel || !Options.LinuxKernel->ResidencyObservations)
     return Unsupported(MemoryResidency);
   const auto &Observations = *Options.LinuxKernel->ResidencyObservations;
   if (NextResidencyObservation == Observations.size())

@@ -113,6 +113,22 @@ class CheckGuiIconsTest(unittest.TestCase):
         self.assertIn("broken.svg:", stderr.getvalue())
         self.assertIn("bad.svg:", stderr.getvalue())
 
+    def test_invalid_stroke_width_reports_diagnostic_and_continues(self) -> None:
+        good = self.icon('<path d="M6 4h8" stroke="black"/>', name="misaligned")
+        for width in ("invalid", "nan", "inf", "-inf", "-1"):
+            with self.subTest(width=width):
+                broken = self.icon(
+                    f'<g stroke="black" stroke-width="{width}">'
+                    '<path d="M6 4.5h8"/></g>',
+                    name="bad-stroke")
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    result = icons.main([str(broken), str(good), "--record", str(icons.RECORD)])
+                self.assertEqual(result, 1)
+                self.assertIn("bad-stroke.svg: <g>", stderr.getvalue())
+                self.assertIn("stroke-width", stderr.getvalue())
+                self.assertIn("misaligned.svg:", stderr.getvalue())
+
     def test_unusable_view_box_and_drawn_sizes_are_reported(self) -> None:
         for box, size in (("0 0 0 16", "16"), ("0 0 16 0", "16"),
                           ("nan 0 16 16", "16"), ("0 0 16 16", "nan"),

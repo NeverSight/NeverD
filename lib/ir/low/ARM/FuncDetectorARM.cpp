@@ -15,6 +15,9 @@
 
 #include "neverd/lift/ARM/ARMLifter.h"
 #include "neverd/lift/ARM/ARMRegs.h"
+#include "neverd/object/COFFThumbMove.h"
+#include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/ISAEncoding.h"
 
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
@@ -23,6 +26,45 @@
 
 namespace neverd {
 namespace func_detect_detail {
+
+bool isThumbWordTailCall(const BinaryImage &Img, va_t Entry) {
+  constexpr unsigned Size = COFFThumbMove::Size + 2 * arm::kThumbInsnSize;
+  if (Img.Arch != Arch::ARM || !Img.isCOFF() || Img.IsRelocatable ||
+      Entry > UINT32_MAX - (Size - 1) || (Entry & 1) ||
+      Img.instructionModeAt(Entry) != InstructionMode::Thumb ||
+      Img.instructionModeAt(Entry + Size - 1) != InstructionMode::Thumb)
+    return false;
+  const auto Known = Img.InstructionPageAddressFragments.find(
+      Entry + COFFThumbMove::TopOffset);
+  if (Known == Img.InstructionPageAddressFragments.end() ||
+      !Img.hasExecutableCodeOwnerRange(Entry, Size))
+    return false;
+  const uint8_t *Code = Img.readVA(Entry, Size);
+  if (!Code)
+    return false;
+  const auto Move = COFFThumbMove::read(Code);
+  if (!Move || Move->Value != Known->second.TargetVA)
+    return false;
+
+  // MOVW/MOVT Rn, &slot; LDR Rt, [Rn, #0]; BX Rt. Both narrow LDR
+  // registers must be call-clobbered (r0-r3). An indexed load could be a
+  // switch, and a branch through a different register proves no tail call.
+  const uint16_t Load = readLE<uint16_t>(Code + COFFThumbMove::Size);
+  const uint16_t Branch =
+      readLE<uint16_t>(Code + COFFThumbMove::Size + arm::kThumbInsnSize);
+  const unsigned Base = (Load >> 3) & 7;
+  const unsigned Loaded = Load & 7;
+  if ((Load & 0xffc0) != 0x6800 || Base != Move->Register || Base > 3 ||
+      Loaded > 3 || Branch != (0x4700 | (Loaded << 3)))
+    return false;
+  const va_t Slot = Move->Value;
+  constexpr unsigned Word = sizeof(uint32_t);
+  const Section *Data = Img.getSectionFor(Slot);
+  return Slot % Word == 0 && Data && Data->isWritable() &&
+         !Data->isExecutable() && Data->VA == Known->second.TargetOwnerVA &&
+         Img.getSectionFor(Slot + Word - 1) == Data && Img.readVA(Slot, Word) &&
+         !Img.findImportAt(Slot);
+}
 
 void scanSegmentCallsARM(const BinaryImage &Img, Decoder &Dec,
                          const Segment *Seg, va_t Start, va_t End,

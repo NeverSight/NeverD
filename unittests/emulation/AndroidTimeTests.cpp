@@ -3,44 +3,20 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
-#include "HvfTestPolicy.h"
+#include "AndroidServiceTest.h"
 #include "gtest/gtest.h"
 
-#include "neverd/emulation/ExecutionConfiguration.h"
 #include "neverd/emulation/ProcessSession.h"
 
 #include "llvm/Support/Endian.h"
 
-#include <tuple>
-
 namespace neverd::emulation {
 namespace {
 constexpr uint64_t Buffer = 0x20000000;
-class AndroidTime : public testing::TestWithParam<
-                        std::tuple<const char *, ExecutionBackendKind>> {
+class AndroidTime : public AndroidServiceTest {
 protected:
-  std::filesystem::path Path;
-  ProcessOptions Options;
-  void SetUp() override {
-#ifndef NEVERD_ANDROID_FIXTURE_DIR
-    GTEST_SKIP() << "Clang and ld.lld Android fixtures unavailable";
-#else
-    Path = std::filesystem::path(NEVERD_ANDROID_FIXTURE_DIR) /
-           (std::string(std::get<0>(GetParam())) + ".so");
-    Options.Backend = std::get<1>(GetParam());
-    ExecutionConfiguration C;
-    C.Backend = Options.Backend;
-    C.Architecture = GuestArchitecture::AArch64;
-    C.Contract = ExecutionContract::CheckedUserAArch64;
-    auto Probe = probeExecutionBackend(C);
-    ASSERT_TRUE(bool(Probe)) << llvm::toString(Probe.takeError());
-    if (Probe->Availability != BackendAvailability::Available) {
-      if (requireHvf(Options.Backend, GuestArchitecture::AArch64))
-        FAIL() << Probe->Reason;
-      GTEST_SKIP() << Probe->Reason;
-    }
-    Options.Android.emplace();
-    Options.Android->Initialize = false;
+  void configure() override {
+    selectFixture("time");
     Options.Android->Memory.push_back(
         {Buffer, 8192, std::vector<uint8_t>(8192, 0xa5), false});
     Options.Android->ReadMemory.push_back({Buffer, 8192});
@@ -49,21 +25,6 @@ protected:
     Options.LinuxTime->Clocks = {{0, {4294967297, 987654321}},
                                  {1, {123, 456789}}};
     Options.LinuxTime->Timezone = LinuxTimezone{-60, 2};
-#endif
-  }
-  ProcessResult run(const char *Entry, std::vector<uint64_t> Args) {
-    Options.Android->EntrySymbol = Entry;
-    Options.Android->Arguments = std::move(Args);
-    auto R =
-        emulateProcess(Path, ProcessProfile::AndroidNativeAArch64, Options);
-    if (!R) {
-      ADD_FAILURE() << llvm::toString(R.takeError());
-      return {ProcessProfile::AndroidNativeAArch64,
-              GuestArchitecture::AArch64,
-              Options.Backend,
-              {}};
-    }
-    return std::move(*R);
   }
   ProcessResult call(uint64_t Op, uint64_t A = 0, uint64_t B = 0,
                      uint64_t RO = 0) {
@@ -155,7 +116,7 @@ TEST_P(AndroidTime, RawMonotonicAdvancesAcrossNamedRawAndDynamicCalls) {
   EXPECT_EQ(Dynamic, 2u);
   ASSERT_EQ(R.Services.size(), 2u);
   for (const auto &Service : R.Services) {
-    EXPECT_EQ(Service.Number, 113u);
+    EXPECT_EQ(Service.Number, Arch == GuestArchitecture::X64 ? 228u : 113u);
     EXPECT_EQ(Service.Arguments[0], 0x1234567800000004ULL);
     EXPECT_EQ(Service.Result, 0u);
   }
@@ -199,6 +160,88 @@ TEST_P(AndroidTime, InvalidClockPrecedesPointerAccessAndEncodedClocksStop) {
   incomplete(call(2, UINT64_MAX, 1), ProcessStopReason::UnsupportedService);
   incomplete(call(4, 0xfffffffdu, 1), ProcessStopReason::UnsupportedService);
   incomplete(call(5, 0, Buffer), ProcessStopReason::UnsupportedService);
+}
+TEST_P(AndroidTime, ResolutionProbesErrorsAndPartialWritesAgreeAcrossABIs) {
+  auto &K = Options.LinuxKernel.emplace();
+  K.GKI = AndroidGKIKernel::Android16_6_12;
+  K.Tasks.emplace().emplace(2000, LinuxKernelTask{true});
+  for (unsigned Op : {5, 6}) {
+    const bool Libc = Op == 5;
+    auto &T = Options.LinuxTime.emplace();
+    auto error = [&](int ID, uint64_t To, unsigned Code) {
+      returned(call(Op, uint32_t(ID), To),
+               Libc ? UINT64_MAX : uint64_t(0) - Code, Libc ? Code : 73);
+    };
+    for (int ID : {0, 1, 5, -3, -16006})
+      returned(call(Op, uint32_t(ID), 0), 0);
+    for (int ID : {10, -1, -16002, -16014})
+      error(ID, 1, 22);
+    for (int ID : {0, 5, -3, -29})
+      incomplete(call(Op, uint32_t(ID), Buffer),
+                 ProcessStopReason::UnsupportedService);
+    incomplete(call(Op, 8, 0), ProcessStopReason::UnsupportedService);
+    T.AlarmRTC = false;
+    error(8, 1, 22);
+    error(9, 0, 22);
+    returned(call(Libc ? 2 : 4, 9, 1), Libc ? UINT64_MAX : uint64_t(0) - 22,
+             Libc ? 22 : 73);
+    // Observing either alarm clock establishes an RTC for both.
+    T.AlarmRTC.reset();
+    T.Clocks[8] = {999, 2};
+    T.HRTimerResolutionNS = 37;
+    T.TickHz = 300;
+    error(0, 1, 14);
+    for (auto [ID, NS] :
+         std::initializer_list<std::pair<int, uint64_t>>{{0, 37},
+                                                         {4, 37},
+                                                         {9, 37},
+                                                         {11, 37},
+                                                         {5, 3333333},
+                                                         {-3, 3333334},
+                                                         {-8004, 3333334},
+                                                         {-16006, 1},
+                                                         {2, 1},
+                                                         {3, 1}}) {
+      auto R = call(Op, 0xfedcba9800000000ULL | uint32_t(ID), Buffer + 1);
+      returned(R, 0);
+      ASSERT_EQ(R.MemorySnapshots.size(), 1u);
+      auto Expected = std::vector<uint8_t>(8192, 0xa5);
+      llvm::support::endian::write64le(Expected.data() + 1, 0);
+      llvm::support::endian::write64le(Expected.data() + 9, NS);
+      llvm::support::endian::write32le(Expected.data() + 256, 73);
+      EXPECT_EQ(R.MemorySnapshots[0].Bytes, Expected) << ID;
+    }
+    auto R = call(Op, 1, Buffer + 4088, Buffer + 4096);
+    incomplete(R, ProcessStopReason::UnsupportedService);
+    ASSERT_EQ(R.MemorySnapshots.size(), 1u);
+    EXPECT_EQ(R.MemorySnapshots[0].Bytes, std::vector<uint8_t>(8192, 0xa5));
+  }
+}
+TEST_P(AndroidTime, ThreadClocksFollowTheCallingAndReferencedTaskLifetimes) {
+  Options.Android->ThreadLimit = 2;
+  auto &K = Options.LinuxKernel.emplace();
+  K.GKI = AndroidGKIKernel::Android17_6_18;
+  auto &T = Options.LinuxTime.emplace();
+  T.NanosecondsPerInstruction = 5;
+  T.Clocks = {{3, {7, 8}},
+              {2, {9, 10}},
+              {-8010, {11, 12}},
+              {-8011, {13, 14}},
+              {-8012, {15, 16}}};
+  auto R = run("time_threads", {Buffer});
+  ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+  EXPECT_EQ(R.ReturnValue, 0u);
+  ASSERT_EQ(R.MemorySnapshots.size(), 1u);
+  const uint64_t Expected[] = {11, 12, 11, 12, 11, 12, 7,  8, 9,
+                               10, 0,  1,  13, 14, 15, 16, 7, 8};
+  auto Bytes = std::vector<uint8_t>(8192, 0xa5);
+  for (size_t I = 0; I != std::size(Expected); ++I)
+    llvm::support::endian::write64le(Bytes.data() + I * 8, Expected[I]);
+  EXPECT_EQ(R.MemorySnapshots.front().Bytes, Bytes);
+  T.Clocks.erase(-8010);
+  R = run("time_threads", {Buffer});
+  EXPECT_EQ(R.Stop, ProcessStopReason::UnsupportedService);
+  EXPECT_EQ(R.Diagnostic, "Linux clock -8010 has no explicit linux_time input");
 }
 TEST_P(AndroidTime, ProcessCPUClockContractsShareRawAndBionicObservations) {
   struct KernelCase {
@@ -384,14 +427,7 @@ TEST_P(AndroidTime, NamedDynamicCallsKeepProviderIdentityAndLifetime) {
   incomplete(R, ProcessStopReason::UnsupportedService);
   EXPECT_NE(R.Diagnostic.find("inactive dynamic library"), std::string::npos);
 }
-INSTANTIATE_TEST_SUITE_P(
-    OptimizationPackingAndBackend, AndroidTime,
-    testing::Combine(testing::Values("time-O0-none", "time-O0-android",
-                                     "time-O0-relr", "time-O2-none",
-                                     "time-O2-android", "time-O2-relr"),
-                     testing::Values(ExecutionBackendKind::Unicorn,
-                                     ExecutionBackendKind::KVM,
-                                     ExecutionBackendKind::WHP,
-                                     ExecutionBackendKind::HVF)));
+INSTANTIATE_TEST_SUITE_P(OptimizationPackingAndBackend, AndroidTime,
+                         androidServiceInputs());
 } // namespace
 } // namespace neverd::emulation

@@ -16,10 +16,12 @@
 /// trap part of a frameless function, whose FDE begins with the entry rule;
 /// test_entry_like_parts_x64.s holds entry-like parts that stay functions.
 /// test_gcc_cold_case_x64.s and test_gcc_cold_case_abs_x64.s are GCC's cold
-/// part of a switch whose first case aborts.
+/// part of a switch whose first case aborts. test_gcc_cold_pad_x64.s has a
+/// part that begins with a landing pad.
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../core/SourceCallExecution.h"
 #include "gtest/gtest.h"
 
 #include "neverd/backend/c/CEmitterOptions.h"
@@ -36,6 +38,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 using namespace neverd;
 
@@ -189,6 +192,152 @@ bool boundTo(const BinaryImage &Img, va_t Start, va_t Parent) {
                       [&](const ExceptionAddressRange &Range) {
                         return Range.Begin == Start;
                       });
+}
+
+// A part that begins with a landing pad begins with a `nop`, and the rules of
+// its frame take effect after that.  Read at its first byte they are the entry
+// rule's, and the part was a function whose handler the hot part never reached:
+// an exception out of the handler passed the function's guard by.
+TEST(X86_64ColdFragment, TheLoaderBindsAPartThatBeginsWithALandingPad) {
+  const std::optional<BinaryImage> Img =
+      loadFixture("test_gcc_cold_pad_x64_stripped.so");
+  const std::optional<va_t> Cold =
+      symbolStart("test_gcc_cold_pad_x64.so", "gcc_cold_pad.cold");
+  if (!Img || !Cold)
+    GTEST_SKIP() << "the fixture links with ld.lld";
+  const Symbol *Parent = Img->findSymbol("gcc_cold_pad");
+  ASSERT_NE(Parent, nullptr);
+  EXPECT_TRUE(boundTo(*Img, *Cold, Parent->Addr));
+  const ExceptionFunction *Primary =
+      Img->ExceptionMetadata.findFunctionEntry(Parent->Addr);
+  ASSERT_NE(Primary, nullptr);
+  ASSERT_TRUE(Primary->Itanium);
+  // The function's table has the row of the handler's end, whose pad follows
+  // the `nop`.
+  EXPECT_TRUE(llvm::any_of(Primary->Itanium->CallSites,
+                           [&](const ItaniumCallSite &Site) {
+                             return Site.GuardedRange.Begin > *Cold &&
+                                    Site.LandingPadVA == *Cold + 1;
+                           }));
+}
+
+// The first call of step passes the incoming argument unchanged. The
+// other two set it before their exception-table rows. Selecting only the
+// caller leaves the PLT's indirect jumps out of argument recovery.
+TEST(X86_64ColdFragment, SelectingOnlyTheCallerKeepsTheIncomingArgument) {
+  for (const char *File :
+       {"test_gcc_cold_pad_x64.so", "test_gcc_cold_pad_x64_stripped.so"}) {
+    SCOPED_TRACE(File);
+    const auto Img = loadFixture(File);
+    if (!Img)
+      GTEST_SKIP() << "the fixture links with ld.lld";
+    const Symbol *Caller = Img->findSymbol("gcc_cold_pad");
+    ASSERT_NE(Caller, nullptr);
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    Opts.OnlyFunctionEntries.insert(Caller->Addr);
+    Pipeline P;
+    PipelineResult Result = P.run(*Img, Ctx, Opts);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.MedFuncs.size(), 1u);
+    const auto Source = [&]() {
+      std::string Text;
+      llvm::raw_string_ostream OS(Text);
+      Pipeline::dumpHighIR(Result.HighFuncs, OS);
+      return Text;
+    };
+    const std::string Original = Source();
+    const size_t First = Original.find("step(");
+    ASSERT_NE(First, std::string::npos) << Original;
+    EXPECT_EQ(Original.find("step(arg0)"), First) << Original;
+    EXPECT_EQ(Original.find("step()"), std::string::npos) << Original;
+
+    // Direct the two explicit setups to another import. The untouched
+    // parameter alone cannot establish that step reads it.
+    std::vector<MedOp *> Steps;
+    std::optional<MedVar> Other;
+    for (auto &Block : Result.MedFuncs.front().Blocks)
+      for (auto &Op : Block.Ops) {
+        if (Op.Opcode != NdOp::CALL || !Op.NumInputs || !Op.Inputs[0].isConst())
+          continue;
+        const Import *Target = Img->findImportStubAt(Op.Inputs[0].ConstVal);
+        if (Target && Target->Name == "step")
+          Steps.push_back(&Op);
+        if (Target && Target->Name == "leave")
+          Other = Op.Inputs[0];
+      }
+    ASSERT_EQ(Steps.size(), 3u);
+    ASSERT_TRUE(Other);
+    for (MedOp *Call : llvm::drop_begin(Steps))
+      Call->Inputs[0] = *Other;
+    P.rebuildHighIR(*Img, Opts, Result);
+    const std::string Unrelated = Source();
+    EXPECT_NE(Unrelated.find("step()"), std::string::npos) << Unrelated;
+  }
+}
+
+// Its handler and its cleanup are the function's code.
+TEST(X86_64ColdFragment, APartThatBeginsWithALandingPadIsItsFunctionsCode) {
+  const std::optional<BinaryImage> Img =
+      loadFixture("test_gcc_cold_pad_x64_stripped.so");
+  const std::optional<va_t> Cold =
+      symbolStart("test_gcc_cold_pad_x64.so", "gcc_cold_pad.cold");
+  if (!Img || !Cold)
+    GTEST_SKIP() << "the fixture links with ld.lld";
+  const std::string Source = decompileAll(*Img);
+  const std::string Parent = definitionOf(Source, "gcc_cold_pad");
+  ASSERT_FALSE(Parent.empty()) << Source;
+  EXPECT_NE(Parent.find("catch (...)"), std::string::npos) << Source;
+  EXPECT_NE(Parent.find("throw;"), std::string::npos) << Source;
+  EXPECT_EQ(Parent.find("__cxa_begin_catch("), std::string::npos) << Source;
+  EXPECT_EQ(Parent.find("__cxa_end_catch("), std::string::npos) << Source;
+  EXPECT_EQ(Parent.find("_Unwind_Resume("), std::string::npos) << Source;
+  EXPECT_EQ(Parent.find("unknown"), std::string::npos) << Source;
+  EXPECT_TRUE(definitionOf(Source, "sub_" + llvm::utohexstr(*Cold)).empty())
+      << Source;
+
+  // Steps 1, 2 and 3 record themselves. Leaving the catch destroys the
+  // exception (4) before the guard leaves (5), even if step 3 throws.
+  const std::string Oracle = R"(
+static unsigned Mode, Steps, Trace;
+static void record(unsigned Value) { Trace = Trace * 10 + Value; }
+
+struct Caught {
+  ~Caught() { record(4); }
+};
+
+int64_t step(...) {
+  record(++Steps);
+  if (Steps == 1 && Mode == 1) throw 101;
+  if (Steps == 2 && Mode >= 2) throw Caught{};
+  if (Steps == 3 && Mode == 3) throw 103;
+  return 8 + Steps;
+}
+int64_t leave(...) { record(5); return 0; }
+
+int main() {
+  for (Mode = 0; Mode != 4; ++Mode) {
+    Steps = Trace = 0;
+    int Result = 0, Thrown = 0;
+    try { Result = gcc_cold_pad(125); }
+    catch (int X) { Thrown = X; }
+    if (Mode == 0 && (Trace != 125 || Result != 19 || Thrown)) return 1;
+    if (Mode == 1 && (Trace != 15 || Thrown != 101)) return 2;
+    if (Mode == 2 && (Trace != 12345 || Result != 2 || Thrown)) return 3;
+    if (Mode == 3 && (Trace != 12345 || Thrown != 103)) return 4;
+  }
+}
+)";
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    SCOPED_TRACE(Level.str());
+    source_call_execution_test::compileAndRun(
+        "#include <stdint.h>\nextern \"C\" void _Unwind_Resume(void "
+        "*);\nextern \"C\" void __cxa_end_catch();\nint64_t "
+        "step(...);\nint64_t leave(...);\n" +
+            Parent + "\n}\n" + Oracle,
+        {"--driver-mode=g++", "-x", "c++", "-std=c++17", Level});
+  }
 }
 
 // A frameless function's isolated trap part begins with the entry rule, so

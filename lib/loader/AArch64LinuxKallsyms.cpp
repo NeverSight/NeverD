@@ -11,23 +11,26 @@
 
 #include "AArch64LinuxKallsyms.h"
 
+#include "LinuxKallsyms.h"
+
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LinuxKernelNoReturn.h"
+#include "neverd/loader/Limits.h"
 #include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
 #include "neverd/support/ProloguePatterns.h"
 
-#include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/STLExtras.h"
-#include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <iterator>
 
 namespace neverd::linux_arm64 {
@@ -79,11 +82,13 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
   }
   // ThinLTO adds a decimal module ID to promoted local definitions.
   // Do not bind arbitrary clones: their argument lists can differ.
-  if (const auto [Base, Id] = Name.rsplit(".llvm.");
-      (Base == "do_idle" || Base == "__schedule" ||
-       Base == "flush_smp_call_function_queue") &&
-      !Id.empty() && llvm::all_of(Id, llvm::isDigit))
-    Name = Base;
+  if (!Name.empty() && llvm::isDigit(Name.back())) {
+    if (const auto [Base, Id] = Name.rsplit(".llvm.");
+        (Base == "do_idle" || Base == "__schedule" ||
+         Base == "flush_smp_call_function_queue") &&
+        !Id.empty() && llvm::all_of(Id, llvm::isDigit))
+      Name = Base;
+  }
   // Older Clang disambiguates identically named static trace helpers
   // with a decimal suffix when linking translation units.
   if (auto Id = Name; Id.consume_front("trace_cpu_idle_rcuidle.") &&
@@ -92,180 +97,239 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name) {
   if (auto Clone = Name; Clone.consume_front("cpu_idle_poll.isra.") &&
                          !Clone.empty() && llvm::all_of(Clone, llvm::isDigit))
     return ABI::CPUIdlePoll;
-  return llvm::StringSwitch<std::optional<ABI>>(Name)
-      .Cases({"crc32_le", "crc32_le_base", "__crc32c_le", "__crc32c_le_base"},
-             ABI::CRC32)
-      .Cases(
-          {"__flush_dcache_area", "__inval_dcache_area", "sync_icache_aliases"},
-          ABI::AddressAndSize)
-      .Case("__sync_icache_dcache", ABI::PageTableEntry)
-      .Case("copy_to_user_page", ABI::CopyToUserPage)
-      .Case("clear_page", ABI::ClearPage)
-      .Cases({"__memcpy", "__memmove"}, ABI::MemoryCopy)
-      .Case("__memset", ABI::MemorySet)
-      .Case("copy_page", ABI::CopyPage)
-      .Case("copy_highpage", ABI::CopyHighPage)
-      .Case("copy_user_highpage", ABI::CopyUserHighPage)
-      .Cases({"fpsimd_save_state", "fpsimd_load_state", "__fpsimd_save_state",
-              "__fpsimd_restore_state"},
-             ABI::FPSIMDContext)
-      .Case("cpu_switch_to", ABI::TaskContextSwitch)
-      .Case("__cpu_suspend_enter", ABI::SuspendEnter)
-      .Cases({"cpu_do_suspend", "cpu_do_resume"}, ABI::SuspendRegisters)
-      .Cases({"ret_from_fork", "__primary_switch", "__primary_switched",
-              "__mmap_switched", "secondary_entry", "secondary_startup",
-              "cpu_resume", "__bp_harden_hyp_vecs"},
-             ABI::TailBranchContinuation)
-      .Case("__efi_rt_asm_wrapper", ABI::EFIRuntimeWrapper)
-      .Case("__guest_enter", ABI::KVMGuestEntry)
-      .Case("__hyp_handle_fpsimd", ABI::KVMLoadFPSIMD)
-      .Case("kvm_skip_instr32", ABI::KVMSkipInstruction32)
-      .Cases({"kvm_vgic_load", "kvm_vgic_put", "vgic_v3_load", "vgic_v3_put",
-              "kvm_timer_vcpu_load", "kvm_timer_vcpu_put"},
-             ABI::KVMVCPUOperation)
-      .Case("get_timer_map", ABI::KVMTimerMap)
-      .Case("create_hyp_mappings", ABI::KVMHypMappings)
-      .Case("cpu_hyp_reinit", ABI::KVMCPUReinit)
-      .Case("cpu_idle_poll", ABI::CPUIdlePoll)
-      .Case("cpuidle_select", ABI::CPUIdleSelect)
-      .Cases({"trace_cpu_idle", "trace_cpu_idle_rcuidle"}, ABI::TraceCPUIdle)
-      .Case("hrtimer_cancel", ABI::HRTimerCancel)
-      .Case("finish_task_switch", ABI::FinishTaskSwitch)
-      .Cases({"rcu_note_context_switch", "rcu_note_context_switch.cfi"},
-             ABI::RCUNoteContextSwitch)
-      .Case("rcu_prepare_for_idle", ABI::RCUPrepareForIdle)
-      .Case("sched_ttwu_pending", ABI::PendingWakeups)
-      .Case("ktime_get", ABI::KernelTime)
-      .Case("walt_ktime_clock", ABI::WALTClock)
-      .Case("wq_worker_waking_up", ABI::WorkerWakingUp)
-      .Case("warn_slowpath_null", ABI::WarnSlowpathNull)
-      .Case("fortify_panic", ABI::FortifyPanic)
-      .Case("__fortify_panic", ABI::FortifyPanicSizes)
-      .Case("tlb_remove_table", ABI::TLBRemoveTable)
-      .Case("get_safe_page", ABI::GetSafePage)
-      .Case("move_huge_pmd", ABI::MoveHugePMD)
-      .Case("__list_add_valid_or_report", ABI::ListAddCheck)
-      .Case("__list_del_entry_valid_or_report", ABI::ListDeleteCheck)
-      .Cases({"cpu_hyp_init_features", "cpu_init_hyp_mode"}, ABI::VoidFunction)
-      .Cases({"do_task_dead", "start_kernel"}, ABI::NoReturnVoidFunction)
+  // Nearly all embedded names miss. Index the fixed declarations once,
+  // keeping the family and suffix rules above this exact lookup.
+  static const llvm::StringMap<ABI> Fixed = {
+      {"__apply_alternatives", ABI::ApplyAlternatives},
+      {"__arm_smccc_hvc", ABI::SmcccQuirk},
+      {"__arm_smccc_smc", ABI::SmcccQuirk},
+      {"__arm_smccc_sve_check", ABI::SmcccSVECheck},
+      {"__bad_stack", ABI::MachineContinuation},
+      {"__bp_harden_hyp_vecs", ABI::TailBranchContinuation},
+      {"__cfi_slowpath", ABI::CFISlowPath},
+      {"__cfi_slowpath_diag", ABI::CFISlowPathDiagnostic},
+      {"__clean_dcache_area_poc", ABI::AddressAndSize},
+      {"__clean_dcache_area_pop", ABI::AddressAndSize},
+      {"__clean_dcache_area_pou", ABI::AddressAndSize},
+      {"__cpu_suspend_enter", ABI::SuspendEnter},
+      {"__cpu_suspend_exit", ABI::VoidFunction},
+      {"__crc32c_le", ABI::CRC32},
+      {"__crc32c_le_base", ABI::CRC32},
+      {"__dma_clean_area", ABI::AddressAndSize},
+      {"__dma_flush_area", ABI::AddressAndSize},
+      {"__dma_inv_area", ABI::AddressAndSize},
+      {"__dma_map_area", ABI::DMAWithDirection},
+      {"__dma_unmap_area", ABI::DMAWithDirection},
+      // linux/interrupt.h. The routine can share its address with the
+      // boundary of the softirq entry section even on a BTF-enabled link.
+      {"__efi_rt_asm_wrapper", ABI::EFIRuntimeWrapper},
+      {"__flush_cache_user_range", ABI::RangeReturnsLong},
+      {"__flush_dcache_area", ABI::AddressAndSize},
+      {"__flush_icache_range", ABI::StartAndEnd},
+      {"__fortify_panic", ABI::FortifyPanicSizes},
+      {"__get_free_pages", ABI::AllocatePages},
+      {"__fpsimd_restore_state", ABI::FPSIMDContext},
+      {"__fpsimd_save_state", ABI::FPSIMDContext},
+      {"__guest_enter", ABI::KVMGuestEntry},
+      {"__guest_exit", ABI::MachineContinuation},
+      {"__guest_exit_panic", ABI::MachineContinuation},
+      {"__hyp_handle_fpsimd", ABI::KVMLoadFPSIMD},
+      {"__inval_dcache_area", ABI::AddressAndSize},
+      {"__list_add_valid_or_report", ABI::ListAddCheck},
+      {"__list_del_entry_valid_or_report", ABI::ListDeleteCheck},
+      {"__memcpy", ABI::MemoryCopy},
+      {"__memmove", ABI::MemoryCopy},
+      {"__memset", ABI::MemorySet},
+      {"__mmap_switched", ABI::TailBranchContinuation},
+      {"__primary_switch", ABI::TailBranchContinuation},
+      {"__primary_switched", ABI::TailBranchContinuation},
+      {"__sanitizer_cov_trace_pc", ABI::VoidFunction},
+      {"__schedule", ABI::Schedule},
+      {"__secondary_switched", ABI::MachineContinuation},
+      {"__stack_chk_fail", ABI::VoidFunction},
+      {"__swpan_entry_el0", ABI::MachineContinuation},
+      {"__swpan_entry_el1", ABI::MachineContinuation},
+      {"__swpan_exit_el0", ABI::MachineContinuation},
+      {"__swpan_exit_el1", ABI::MachineContinuation},
+      {"__sync_icache_dcache", ABI::PageTableEntry},
+      // asm-generic/bug.h declares a returning void logger, even where
+      // printk returns int and panic never returns.
+      {"_printk", ABI::Printk},
+      {"_raw_spin_lock", ABI::RawSpinLock},
+      {"_raw_spin_lock_bh", ABI::RawSpinLock},
+      {"_raw_spin_lock_irq", ABI::RawSpinLock},
+      {"_raw_spin_lock_irqsave", ABI::RawSpinLockIRQSave},
+      {"_raw_spin_unlock", ABI::RawSpinLock},
+      {"_raw_spin_unlock_bh", ABI::RawSpinLock},
+      {"_raw_spin_unlock_irq", ABI::RawSpinLock},
+      {"_raw_spin_unlock_irqrestore", ABI::RawSpinUnlockIRQRestore},
+      {"arch_cpu_idle", ABI::VoidFunction},
+      {"arch_cpu_idle.cfi", ABI::VoidFunction},
       // include/linux/cpu.h declares the terminal CPU hotplug hook.
-      .Case("arch_cpu_idle_dead", ABI::NoReturnVoidFunction)
-      .Case("kvm_arm_timer_read_sysreg", ABI::KVMTimerReadSysreg)
-      .Case("kvm_arm_timer_write_sysreg", ABI::KVMTimerWriteSysreg)
-      .Case("work_pending", ABI::UserReturnWork)
-      .Cases({"tramp_exit_native", "tramp_exit_compat"},
-             ABI::ExceptionTrampoline)
-      .Cases({"init_kernel_el", "init_el1", "init_el2"}, ABI::BootModeInit)
-      .Cases({"__arm_smccc_smc", "__arm_smccc_hvc"}, ABI::SmcccQuirk)
-      .Case("__arm_smccc_sve_check", ABI::SmcccSVECheck)
-      .Case("has_spectre_bhb_fw_mitigation",
-            ABI::SpectreBHBHasFirmwareMitigation)
-      .Cases({"__secondary_switched",
-              "__bad_stack",
-              "kretprobe_trampoline",
-              "ret_to_user",
-              "finish_ret_to_user",
-              "__guest_exit",
-              "__guest_exit_panic",
-              "el0_sync",
-              "el0_irq",
-              "el0_error",
-              "el0_sync_compat",
-              "el0_irq_compat",
-              "el0_error_compat",
-              "el0_irq_naked",
-              "el0_error_naked",
-              "el0_sync_invalid",
-              "el0_irq_invalid",
-              "el0_fiq_invalid",
-              "el0_error_invalid",
-              "el0_fiq_invalid_compat",
-              "el1_sync",
-              "el1_trap",
-              "el1_irq",
-              "el1_error",
-              "el1_sync_invalid",
-              "el1_irq_invalid",
-              "el1_fiq_invalid",
-              "el1_error_invalid",
-              "el2_sync",
-              "el2_error",
-              "__swpan_entry_el0",
-              "__swpan_entry_el1",
-              "__swpan_exit_el0",
-              "__swpan_exit_el1",
-              "mutate_to_vhe",
-              "enter_vhe",
-              "switch_to_vhe"},
-             ABI::MachineContinuation)
-      .Cases({"do_idle", "__cpu_suspend_exit", "__stack_chk_fail",
-              "rcu_irq_enter_irqson", "rcu_irq_exit_irqson", "schedule",
-              "task_work_run", "fpsimd_restore_current_state",
-              "fpsimd_save_user_state", "fpsimd_save_and_flush_cpu_state",
-              "mem_cgroup_handle_over_high", "blkcg_maybe_throttle_current",
-              "mte_suspend_enter", "rcu_idle_enter", "rcu_idle_exit",
-              "kvm_arm_init_debug", "kvm_vgic_init_cpu_hardware",
-              "preempt_schedule", "preempt_schedule_notrace"},
-             ABI::VoidFunction)
-      .Case("flush_smp_call_function_queue", ABI::FlushSMPCallQueue)
-      .Case("__schedule", ABI::Schedule)
-      .Case("warn_slowpath_fmt", ABI::WarnSlowpathFormat)
-      .Case("warn_slowpath_fmt_taint", ABI::WarnSlowpathFormatTaint)
-      .Cases({"printk", "_printk"}, ABI::Printk)
-      .Case("panic", ABI::Panic)
-      .Case("rcu_eqs_enter_common", ABI::RCUEnterCommon)
-      .Case("lock_release", ABI::LockRelease)
-      .Cases({"_raw_spin_lock", "_raw_spin_lock_irq", "_raw_spin_lock_bh",
-              "_raw_spin_unlock", "_raw_spin_unlock_irq",
-              "_raw_spin_unlock_bh"},
-             ABI::RawSpinLock)
-      .Case("_raw_spin_lock_irqsave", ABI::RawSpinLockIRQSave)
-      .Case("_raw_spin_unlock_irqrestore", ABI::RawSpinUnlockIRQRestore)
-      .Cases({"rcu_irq_enter", "rcu_irq_exit", "rcu_irq_enter.cfi",
-              "rcu_irq_exit.cfi", "rcu_idle_enter.cfi", "rcu_idle_exit.cfi",
-              "irq_work_run", "irq_work_run.cfi", "arch_cpu_idle",
-              "arch_cpu_idle.cfi", "trace_hardirqs_on", "trace_hardirqs_off",
-              "quiet_vmstat", "quiet_vmstat.cfi", "__sanitizer_cov_trace_pc"},
-             ABI::VoidFunction)
-      .Cases({"arch_local_irq_enable", "arch_cpu_idle_enter",
-              "arch_cpu_idle_exit", "ct_idle_enter", "ct_idle_exit",
-              "cpuhp_report_idle_dead", "default_idle_call",
-              "tick_nohz_idle_enter", "tick_nohz_idle_stop_tick",
-              "tick_nohz_idle_restart_tick", "tick_nohz_idle_retain_tick",
-              "tick_nohz_idle_exit", "flush_smp_call_function_from_idle",
-              "rcu_nocb_flush_deferred_wakeup", "schedule_idle"},
-             ABI::VoidFunction)
-      .Cases({"cpu_pm_enter", "cpu_pm_exit", "smccc_soc_init",
-              "tick_check_broadcast_expired"},
-             ABI::IntFunction)
-      .Case("psci_0_2_get_version", ABI::UnsignedFunction)
-      .Case("psci_cpu_suspend_enter", ABI::PSCICpuSuspendEnter)
-      .Case("__get_free_pages", ABI::AllocatePages)
-      .Case("arm64_notify_segfault", ABI::NotifySegfault)
-      .Case("do_notify_resume", ABI::NotifyResume)
-      .Case("cpu_logical_map", ABI::LogicalCPUMap)
-      .Case("read_sanitised_ftr_reg", ABI::FeatureRegister)
-      .Case("spectre_bhb_loop_affected", ABI::SpectreBHBLoops)
-      .Case("shmem_read_header", ABI::SCMIReadHeader)
-      .Case("__cfi_slowpath", ABI::CFISlowPath)
-      .Case("__cfi_slowpath_diag", ABI::CFISlowPathDiagnostic)
-      .Case("uao_thread_switch", ABI::UserAccessOverride)
-      .Case("spectre_v4_enable_mitigation", ABI::EnableSpectreV4)
-      .Case("check_and_switch_context", ABI::SwitchMemoryContext)
-      .Case("__apply_alternatives", ABI::ApplyAlternatives)
-      .Cases({"__clean_dcache_area_poc", "__clean_dcache_area_pop",
-              "__clean_dcache_area_pou"},
-             ABI::AddressAndSize)
-      .Cases({"__dma_inv_area", "__dma_clean_area", "__dma_flush_area"},
-             ABI::AddressAndSize)
-      .Cases({"__dma_map_area", "__dma_unmap_area"}, ABI::DMAWithDirection)
-      .Case("__flush_icache_range", ABI::StartAndEnd)
-      .Case("__flush_cache_user_range", ABI::RangeReturnsLong)
-      .Case("invalidate_icache_range", ABI::RangeReturnsInt)
-      .Cases({"dcache_clean_inval_poc", "dcache_inval_poc", "dcache_clean_poc",
-              "dcache_clean_pop", "dcache_clean_pou"},
-             ABI::StartAndEnd)
-      .Default(std::nullopt);
+      {"arch_cpu_idle_dead", ABI::NoReturnVoidFunction},
+      {"arch_cpu_idle_enter", ABI::VoidFunction},
+      {"arch_cpu_idle_exit", ABI::VoidFunction},
+      {"arch_local_irq_enable", ABI::VoidFunction},
+      {"arm64_notify_segfault", ABI::NotifySegfault},
+      {"blkcg_maybe_throttle_current", ABI::VoidFunction},
+      {"check_and_switch_context", ABI::SwitchMemoryContext},
+      {"clear_page", ABI::ClearPage},
+      {"copy_highpage", ABI::CopyHighPage},
+      {"copy_page", ABI::CopyPage},
+      {"copy_to_user_page", ABI::CopyToUserPage},
+      {"copy_user_highpage", ABI::CopyUserHighPage},
+      {"cpu_do_resume", ABI::SuspendRegisters},
+      {"cpu_do_suspend", ABI::SuspendRegisters},
+      {"cpu_hyp_init_features", ABI::VoidFunction},
+      {"cpu_hyp_reinit", ABI::KVMCPUReinit},
+      {"cpu_idle_poll", ABI::CPUIdlePoll},
+      {"cpu_init_hyp_mode", ABI::VoidFunction},
+      {"cpu_logical_map", ABI::LogicalCPUMap},
+      {"cpu_pm_enter", ABI::IntFunction},
+      {"cpu_pm_exit", ABI::IntFunction},
+      {"cpu_resume", ABI::TailBranchContinuation},
+      {"cpu_switch_to", ABI::TaskContextSwitch},
+      {"cpuhp_report_idle_dead", ABI::VoidFunction},
+      {"cpuidle_select", ABI::CPUIdleSelect},
+      {"crc32_le", ABI::CRC32},
+      {"crc32_le_base", ABI::CRC32},
+      {"create_hyp_mappings", ABI::KVMHypMappings},
+      {"ct_idle_enter", ABI::VoidFunction},
+      {"ct_idle_exit", ABI::VoidFunction},
+      {"dcache_clean_inval_poc", ABI::StartAndEnd},
+      {"dcache_clean_poc", ABI::StartAndEnd},
+      {"dcache_clean_pop", ABI::StartAndEnd},
+      {"dcache_clean_pou", ABI::StartAndEnd},
+      {"dcache_inval_poc", ABI::StartAndEnd},
+      {"default_idle_call", ABI::VoidFunction},
+      {"do_idle", ABI::VoidFunction},
+      {"do_notify_resume", ABI::NotifyResume},
+      {"do_task_dead", ABI::NoReturnVoidFunction},
+      {"el0_error", ABI::MachineContinuation},
+      {"el0_error_compat", ABI::MachineContinuation},
+      {"el0_error_invalid", ABI::MachineContinuation},
+      {"el0_error_naked", ABI::MachineContinuation},
+      {"el0_fiq_invalid", ABI::MachineContinuation},
+      {"el0_fiq_invalid_compat", ABI::MachineContinuation},
+      {"el0_irq", ABI::MachineContinuation},
+      {"el0_irq_compat", ABI::MachineContinuation},
+      {"el0_irq_invalid", ABI::MachineContinuation},
+      {"el0_irq_naked", ABI::MachineContinuation},
+      {"el0_sync", ABI::MachineContinuation},
+      {"el0_sync_compat", ABI::MachineContinuation},
+      {"el0_sync_invalid", ABI::MachineContinuation},
+      {"el1_error", ABI::MachineContinuation},
+      {"el1_error_invalid", ABI::MachineContinuation},
+      {"el1_fiq_invalid", ABI::MachineContinuation},
+      {"el1_irq", ABI::MachineContinuation},
+      {"el1_irq_invalid", ABI::MachineContinuation},
+      {"el1_sync", ABI::MachineContinuation},
+      {"el1_sync_invalid", ABI::MachineContinuation},
+      {"el1_trap", ABI::MachineContinuation},
+      {"el2_error", ABI::MachineContinuation},
+      {"el2_sync", ABI::MachineContinuation},
+      {"enter_vhe", ABI::MachineContinuation},
+      {"finish_ret_to_user", ABI::MachineContinuation},
+      {"finish_task_switch", ABI::FinishTaskSwitch},
+      {"flush_smp_call_function_from_idle", ABI::VoidFunction},
+      {"flush_smp_call_function_queue", ABI::FlushSMPCallQueue},
+      {"fortify_panic", ABI::FortifyPanic},
+      {"fpsimd_load_state", ABI::FPSIMDContext},
+      {"fpsimd_restore_current_state", ABI::VoidFunction},
+      {"fpsimd_save_and_flush_cpu_state", ABI::VoidFunction},
+      {"fpsimd_save_state", ABI::FPSIMDContext},
+      {"fpsimd_save_user_state", ABI::VoidFunction},
+      {"get_safe_page", ABI::GetSafePage},
+      {"get_timer_map", ABI::KVMTimerMap},
+      {"has_spectre_bhb_fw_mitigation", ABI::SpectreBHBHasFirmwareMitigation},
+      {"hrtimer_cancel", ABI::HRTimerCancel},
+      {"init_el1", ABI::BootModeInit},
+      {"init_el2", ABI::BootModeInit},
+      {"init_kernel_el", ABI::BootModeInit},
+      {"invalidate_icache_range", ABI::RangeReturnsInt},
+      {"irq_work_run", ABI::VoidFunction},
+      {"irq_work_run.cfi", ABI::VoidFunction},
+      {"kretprobe_trampoline", ABI::MachineContinuation},
+      {"ktime_get", ABI::KernelTime},
+      {"kvm_arm_init_debug", ABI::VoidFunction},
+      {"kvm_arm_timer_read_sysreg", ABI::KVMTimerReadSysreg},
+      {"kvm_arm_timer_write_sysreg", ABI::KVMTimerWriteSysreg},
+      {"kvm_skip_instr32", ABI::KVMSkipInstruction32},
+      {"kvm_timer_vcpu_load", ABI::KVMVCPUOperation},
+      {"kvm_timer_vcpu_put", ABI::KVMVCPUOperation},
+      {"kvm_vgic_init_cpu_hardware", ABI::VoidFunction},
+      {"kvm_vgic_load", ABI::KVMVCPUOperation},
+      {"kvm_vgic_put", ABI::KVMVCPUOperation},
+      {"lock_release", ABI::LockRelease},
+      {"mem_cgroup_handle_over_high", ABI::VoidFunction},
+      {"move_huge_pmd", ABI::MoveHugePMD},
+      {"mte_suspend_enter", ABI::VoidFunction},
+      {"mutate_to_vhe", ABI::MachineContinuation},
+      {"panic", ABI::Panic},
+      {"preempt_schedule", ABI::VoidFunction},
+      {"preempt_schedule_notrace", ABI::VoidFunction},
+      {"printk", ABI::Printk},
+      {"psci_0_2_get_version", ABI::UnsignedFunction},
+      {"psci_cpu_suspend_enter", ABI::PSCICpuSuspendEnter},
+      {"quiet_vmstat", ABI::VoidFunction},
+      {"quiet_vmstat.cfi", ABI::VoidFunction},
+      {"rcu_eqs_enter_common", ABI::RCUEnterCommon},
+      {"rcu_idle_enter", ABI::VoidFunction},
+      {"rcu_idle_enter.cfi", ABI::VoidFunction},
+      {"rcu_idle_exit", ABI::VoidFunction},
+      {"rcu_idle_exit.cfi", ABI::VoidFunction},
+      {"rcu_irq_enter", ABI::VoidFunction},
+      {"rcu_irq_enter.cfi", ABI::VoidFunction},
+      {"rcu_irq_enter_irqson", ABI::VoidFunction},
+      {"rcu_irq_exit", ABI::VoidFunction},
+      {"rcu_irq_exit.cfi", ABI::VoidFunction},
+      {"rcu_irq_exit_irqson", ABI::VoidFunction},
+      {"rcu_nocb_flush_deferred_wakeup", ABI::VoidFunction},
+      {"rcu_note_context_switch", ABI::RCUNoteContextSwitch},
+      {"rcu_note_context_switch.cfi", ABI::RCUNoteContextSwitch},
+      {"rcu_prepare_for_idle", ABI::RCUPrepareForIdle},
+      {"read_sanitised_ftr_reg", ABI::FeatureRegister},
+      {"ret_from_fork", ABI::TailBranchContinuation},
+      {"ret_to_user", ABI::MachineContinuation},
+      {"sched_ttwu_pending", ABI::PendingWakeups},
+      {"schedule", ABI::VoidFunction},
+      {"schedule_idle", ABI::VoidFunction},
+      {"secondary_entry", ABI::TailBranchContinuation},
+      {"secondary_startup", ABI::TailBranchContinuation},
+      {"shmem_read_header", ABI::SCMIReadHeader},
+      {"smccc_soc_init", ABI::IntFunction},
+      {"spectre_bhb_loop_affected", ABI::SpectreBHBLoops},
+      {"spectre_v4_enable_mitigation", ABI::EnableSpectreV4},
+      {"start_kernel", ABI::NoReturnVoidFunction},
+      {"switch_to_vhe", ABI::MachineContinuation},
+      {"sync_icache_aliases", ABI::AddressAndSize},
+      {"task_work_run", ABI::VoidFunction},
+      {"tick_check_broadcast_expired", ABI::IntFunction},
+      {"tick_nohz_idle_enter", ABI::VoidFunction},
+      {"tick_nohz_idle_exit", ABI::VoidFunction},
+      {"tick_nohz_idle_restart_tick", ABI::VoidFunction},
+      {"tick_nohz_idle_retain_tick", ABI::VoidFunction},
+      {"tick_nohz_idle_stop_tick", ABI::VoidFunction},
+      {"tlb_remove_table", ABI::TLBRemoveTable},
+      {"trace_cpu_idle", ABI::TraceCPUIdle},
+      {"trace_cpu_idle_rcuidle", ABI::TraceCPUIdle},
+      {"trace_hardirqs_off", ABI::VoidFunction},
+      {"trace_hardirqs_on", ABI::VoidFunction},
+      {"tramp_exit_compat", ABI::ExceptionTrampoline},
+      {"tramp_exit_native", ABI::ExceptionTrampoline},
+      {"uao_thread_switch", ABI::UserAccessOverride},
+      {"vgic_v3_load", ABI::KVMVCPUOperation},
+      {"vgic_v3_put", ABI::KVMVCPUOperation},
+      {"walt_ktime_clock", ABI::WALTClock},
+      {"warn_slowpath_fmt", ABI::WarnSlowpathFormat},
+      {"warn_slowpath_fmt_taint", ABI::WarnSlowpathFormatTaint},
+      {"warn_slowpath_null", ABI::WarnSlowpathNull},
+      {"work_pending", ABI::UserReturnWork},
+      {"wq_worker_waking_up", ABI::WorkerWakingUp}};
+  const auto It = Fixed.find(Name);
+  if (It != Fixed.end())
+    return It->second;
+  return std::nullopt;
 }
 
 std::optional<uint64_t> bootDataAddress(uint32_t Page, uint32_t Add,
@@ -279,108 +343,7 @@ std::optional<uint64_t> bootDataAddress(uint32_t Page, uint32_t Add,
 
 namespace {
 
-using Tokens = std::array<llvm::StringRef, 256>;
-constexpr size_t MarkerStride = 256;
-// KSYM_NAME_LEN in the extended kallsyms layout. The name stream
-// prefixes the symbol type in place of the output buffer's trailing NUL.
-constexpr size_t KernelNameLength = 512;
-using KernelName = llvm::SmallString<128>;
-
-llvm::ArrayRef<uint8_t> nextEncodedName(llvm::ArrayRef<uint8_t> Bytes,
-                                        size_t &Position, bool Extended) {
-  if (Position >= Bytes.size())
-    return {};
-  unsigned Length = Bytes[Position++];
-  if (Extended && (Length & 0x80)) {
-    if (Position == Bytes.size() || !Bytes[Position] || Bytes[Position] & 0x80)
-      return {};
-    Length = (Length & 0x7f) | (unsigned(Bytes[Position++]) << 7);
-  }
-  if (!Length || Length > Bytes.size() - Position)
-    return {};
-  const auto Encoded = Bytes.slice(Position, Length);
-  Position += Length;
-  return Encoded;
-}
-
-bool expandName(llvm::ArrayRef<uint8_t> Encoded, const auto &Dictionary,
-                KernelName &Name) {
-  for (uint8_t Token : Encoded) {
-    if (Name.size() + Dictionary[Token].size() > KernelNameLength)
-      return false;
-    Name += Dictionary[Token];
-  }
-  return Name.size() > 1;
-}
-
-// On arm64 the original assembler directive .align 8 aligned each label
-// to 256 bytes. Later writers use .balign 8 and then .balign 4.
-struct Layout {
-  unsigned Alignment;
-  unsigned MarkerWidth;
-};
-constexpr Layout Wide{256, 8}, Standard{8, 4}, Compact{4, 4};
-
-// scripts/kallsyms.c emits 256 NUL-terminated tokens followed by an aligned
-// array of u16 offsets. Check every string boundary.
-std::optional<size_t> readTokens(llvm::StringRef File, size_t Index,
-                                 Tokens &Dictionary) {
-  const auto *Offsets = reinterpret_cast<const uint8_t *>(File.data() + Index);
-  const uint16_t Last = readLE<uint16_t>(Offsets + 510);
-  if (Last < 255 || Last >= Index || readLE<uint16_t>(Offsets) != 0)
-    return std::nullopt;
-  uint16_t Prev = 0;
-  for (unsigned I = 1; I < 256; ++I) {
-    const uint16_t Next = readLE<uint16_t>(Offsets + 2 * I);
-    if (Next <= Prev)
-      return std::nullopt;
-    Prev = Next;
-  }
-  const size_t Alignment =
-      Index % Wide.Alignment ? Standard.Alignment : Wide.Alignment;
-  for (size_t End = Index; End > Index - Alignment && File[End - 1] == 0;
-       --End) {
-    const size_t Separator = File.rfind('\0', End - 1);
-    if (Separator == llvm::StringRef::npos || Separator + 1 < Last)
-      continue;
-    const size_t Start = Separator + 1 - Last;
-    if (Start % Compact.Alignment)
-      continue;
-    size_t Offset = 0;
-    bool Matches = true;
-    for (unsigned I = 0; I < 256; ++I) {
-      if (Offset != readLE<uint16_t>(Offsets + 2 * I)) {
-        Matches = false;
-        break;
-      }
-      const size_t Zero = File.find('\0', Start + Offset);
-      if (Zero >= End) {
-        Matches = false;
-        break;
-      }
-      Dictionary[I] = File.slice(Start + Offset, Zero);
-      Offset = Zero + 1 - Start;
-    }
-    if (Matches && Start + Offset == End)
-      return Start;
-  }
-  return std::nullopt;
-}
-
-// kallsyms_seqs_of_names is a permutation of 24-bit big-endian indices.
-bool validNameIndex(llvm::ArrayRef<uint8_t> Bytes, size_t Count) {
-  if (Count > (1U << 24) || Count > Bytes.size() / 3)
-    return false;
-  llvm::BitVector Seen(Count);
-  for (size_t At = 0; At < 3 * Count; At += 3) {
-    const unsigned Index = (unsigned(Bytes[At]) << 16) |
-                           (unsigned(Bytes[At + 1]) << 8) | Bytes[At + 2];
-    if (Index >= Count || Seen.test(Index))
-      return false;
-    Seen.set(Index);
-  }
-  return true;
-}
+using namespace linux_kallsyms;
 
 // The first symbol need not describe the Image header. With text-only
 // kallsyms, the branch in the header names primary_entry (formerly stext).
@@ -713,6 +676,160 @@ struct ImageMarkers {
   }
 };
 
+using NameBuffer = char[KernelNameLength + sizeof(uint64_t)];
+
+// A short token has a full word of readable storage. The file-backed
+// dictionary precedes a checked 512-byte offset table and the owned
+// dictionary pads short tokens. Advance by the true length so the next
+// token overwrites any extra bytes.
+llvm::StringRef expandPaddedName(llvm::ArrayRef<uint8_t> Encoded,
+                                 NameBuffer &Buffer, const auto &Get) {
+  size_t Size = 0;
+  for (uint8_t Id : Encoded) {
+    const auto Token = Get(Id);
+    if (Token.size() > KernelNameLength - Size)
+      return {};
+    if (Token.size() <= sizeof(uint64_t))
+      std::memcpy(Buffer + Size, Token.data(), sizeof(uint64_t));
+    else
+      std::memcpy(Buffer + Size, Token.data(), Token.size());
+    Size += Token.size();
+  }
+  return Size > 1 ? llvm::StringRef(Buffer, Size) : llvm::StringRef();
+}
+
+// The first token includes the symbol type. It may hold the whole
+// name, part of a prefix or just the type byte. Classify both possible
+// positions once per dictionary, before visiting the symbol stream.
+struct NameToken {
+  bool First;
+  bool TypeOnly;
+  bool Second;
+  bool LocalText;
+  bool EndsInD;
+};
+
+std::array<NameToken, 256> classifyTokens(const Tokens &Dictionary, bool Flat) {
+  static constexpr llvm::StringLiteral Prefixes[]{
+      "_",
+      "alt_cb_patch_nops",
+      "arch_cpu_idle",
+      "arch_local_irq_enable",
+      "arm64_notify_",
+      "arm64_serror_panic",
+      "blkcg_maybe_throttle_current",
+      "check_and_switch_context",
+      "clear_page",
+      "copy_",
+      "cpu_",
+      "cpuhp_report_idle_dead",
+      "cpuidle_select",
+      "crc32_",
+      "create_hyp_mappings",
+      "ct_idle_",
+      "d",
+      "el0_",
+      "el1_",
+      "el2_",
+      "enter_vhe",
+      "finish_ret_to_",
+      "finish_task_switch",
+      "flush_smp_call_function_",
+      "fortify_panic",
+      "fpsimd_",
+      "get_safe_page",
+      "get_timer_map",
+      "has_spectre_bhb_fw_mitigation",
+      "hrtimer_cancel",
+      "idmap_pg_dir",
+      "init_",
+      "invalidate_icache_range",
+      "irq_work_run",
+      "kallsyms_names",
+      "kretprobe_trampoline",
+      "kthread_exit",
+      "ktime_get",
+      "kunit_try_catch_throw",
+      "kvm_arm_init_debug",
+      "kvm_arm_timer_",
+      "kvm_skip_instr32",
+      "kvm_timer_vcpu_",
+      "kvm_vgic_",
+      "linux_banner",
+      "local_cpu_stop",
+      "lock_release",
+      "make_task_dead",
+      "mem_cgroup_handle_over_high",
+      "move_huge_pmd",
+      "mte_suspend_enter",
+      "mutate_to_vhe",
+      "nmi_panic_self_stop",
+      "panic",
+      "preempt_schedule",
+      "primary_entry",
+      "printk",
+      "psci_0_2_get_version",
+      "psci_cpu_suspend_enter",
+      "quiet_vmstat",
+      "rcu_eqs_enter_common",
+      "rcu_idle_",
+      "rcu_irq_",
+      "rcu_nocb_flush_deferred_wakeup",
+      "rcu_note_context_switch",
+      "rcu_prepare_for_idle",
+      "read_sanitised_ftr_reg",
+      "reserved_pg_dir",
+      "ret_",
+      "rust_begin_unwind",
+      "rust_helper_BUG",
+      "rust_panic",
+      "sched_ttwu_pending",
+      "schedule",
+      "secondary_",
+      "shmem_read_header",
+      "skb_",
+      "smccc_soc_init",
+      "spectre_",
+      "start_kernel",
+      "stext",
+      "swapper_pg_dir",
+      "switch_to_vhe",
+      "sync_icache_aliases",
+      "task_work_run",
+      "tick_check_broadcast_expired",
+      "tick_nohz_idle_",
+      "tlb_remove_table",
+      "trace_cpu_idle",
+      "trace_hardirqs_",
+      "tramp_exit_",
+      "tramp_pg_dir",
+      "uao_thread_",
+      "usercopy_abort",
+      "vectors",
+      "vgic_v3_",
+      "vpanic",
+      "walt_ktime_clock",
+      "warn_slowpath_",
+      "work_pending",
+      "wq_worker_waking_up"};
+  const auto Possible = [&](llvm::StringRef Fragment) {
+    const auto Matches = [&](llvm::StringRef Prefix) {
+      return Fragment.starts_with(Prefix) || Prefix.starts_with(Fragment);
+    };
+    return (Flat && Matches("map_kernel")) || llvm::any_of(Prefixes, Matches);
+  };
+  std::array<NameToken, 256> Result;
+  for (size_t I = 0; I < Result.size(); ++I) {
+    const auto Token = Dictionary[I];
+    const bool First = Token.empty() ||
+                       (llvm::StringRef("TtWwRrDdB").contains(Token.front()) &&
+                        Possible(Token.drop_front()));
+    Result[I] = {First, Token.size() == 1, Possible(Token),
+                 Token.starts_with("t"), Token.ends_with("d")};
+  }
+  return Result;
+}
+
 // Resolve the name stream against every 256th-symbol marker and the symbol
 // count. Address validation below establishes the boot header's origin.
 std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
@@ -742,10 +859,19 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
   std::vector<std::pair<size_t, std::string>> LinkerAddresses;
   std::vector<NamedRoutine> Routines;
   std::vector<std::pair<size_t, std::string>> ColdParts;
-  std::optional<size_t> KVMHostTable, RelaStart, RelaEnd;
+  std::optional<size_t> KVMHostTable, RelaStart, RelaEnd, RelocateKernel;
+  bool AmbiguousRela = false;
+  auto recordRela = [&](std::optional<size_t> &Slot, size_t Index) {
+    if (Slot)
+      AmbiguousRela = true;
+    Slot = Index;
+  };
   std::vector<std::pair<size_t, std::string>> HostHandlers;
   size_t Position = CountAt + Format.Alignment;
   const size_t Names = Position;
+  const auto Class = classifyTokens(Dictionary, FlatEntry.has_value());
+  NameBuffer Buffer;
+  const auto Get = [&](uint8_t Id) { return Dictionary[Id]; };
   for (size_t I = 0; I < Count; ++I) {
     if (Position >= Markers ||
         (I % MarkerStride == 0 &&
@@ -755,169 +881,29 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         nextEncodedName(Bytes.take_front(Markers), Position, Extended);
     if (Encoded.empty())
       return std::nullopt;
-    // Most symbols can be excluded from their first token or two. The
-    // remaining names are the only ones whose expansion we need to inspect.
-    const llvm::StringRef First = Dictionary[Encoded.front()];
-    if (!First.empty()) {
-      if (!llvm::StringRef("TtWwRrDdB").contains(First.front()))
-        continue;
-      const llvm::StringRef Prefix = First.size() == 1 && Encoded.size() > 1
-                                         ? Dictionary[Encoded[1]]
-                                         : First.drop_front();
-      const auto matches = [&](llvm::StringRef Start) {
-        return Prefix.starts_with(Start) || Start.starts_with(Prefix);
-      };
-      // Machine split labels are local text. Test the compressed suffix
-      // before expanding a name outside the ordinary routine allowlist.
-      if (First.front() == 't' && Dictionary[Encoded.back()].ends_with("d")) {
-        llvm::StringRef Suffix = ".cold";
-        for (uint8_t Token : llvm::reverse(Encoded)) {
-          auto Bytes = Dictionary[Token];
-          if (!Suffix.consume_back(Bytes.take_back(Suffix.size())))
-            break;
-          if (Suffix.empty()) {
-            KernelName Name;
-            if (expandName(Encoded, Dictionary, Name))
-              ColdParts.emplace_back(I,
-                                     llvm::StringRef(Name).drop_front().str());
-            break;
-          }
-        }
-      }
-      if (!Prefix.empty()) {
-        switch (Prefix.front()) {
-        case '_':
-        case 'd':
+    const auto &Head = Class[Encoded.front()];
+    // Machine split labels are local text. Test the compressed suffix
+    // before expanding a name outside the ordinary routine allowlist.
+    if (Head.LocalText && Class[Encoded.back()].EndsInD) {
+      llvm::StringRef Suffix = ".cold";
+      for (uint8_t Token : llvm::reverse(Encoded)) {
+        auto Bytes = Dictionary[Token];
+        if (!Suffix.consume_back(Bytes.take_back(Suffix.size())))
           break;
-        case 'c':
-          if (!matches("crc32_") && !matches("copy_") && !matches("cpu_") &&
-              !matches("cpuhp_report_idle_dead") &&
-              !matches("cpuidle_select") && !matches("ct_idle_") &&
-              !matches("clear_page") && !matches("check_and_switch_context") &&
-              !matches("create_hyp_mappings"))
-            continue;
+        if (Suffix.empty()) {
+          if (auto Name = expandPaddedName(Encoded, Buffer, Get); !Name.empty())
+            ColdParts.emplace_back(I, Name.drop_front().str());
           break;
-        case 'a':
-          if (!matches("alt_cb_patch_nops") && !matches("arm64_notify_") &&
-              !matches("arm64_serror_panic") && !matches("arch_cpu_idle") &&
-              !matches("arch_local_irq_enable"))
-            continue;
-          break;
-        case 'b':
-          if (!matches("blkcg_maybe_throttle_current"))
-            continue;
-          break;
-        case 'f':
-          if (!matches("fpsimd_") && !matches("finish_ret_to_") &&
-              !matches("finish_task_switch") &&
-              !matches("flush_smp_call_function_") && !matches("fortify_panic"))
-            continue;
-          break;
-        case 'r':
-          if (!matches("rust_begin_unwind") && !matches("rust_panic") &&
-              !matches("rust_helper_BUG") && !matches("ret_") &&
-              !matches("rcu_irq_") && !matches("rcu_idle_") &&
-              !matches("rcu_prepare_for_idle") &&
-              !matches("rcu_eqs_enter_common") &&
-              !matches("rcu_nocb_flush_deferred_wakeup") &&
-              !matches("rcu_note_context_switch") &&
-              !matches("read_sanitised_ftr_reg") && !matches("reserved_pg_dir"))
-            continue;
-          break;
-        case 'e':
-          if (!matches("el0_") && !matches("el1_") && !matches("el2_") &&
-              !matches("enter_vhe"))
-            continue;
-          break;
-        case 'g':
-          if (!matches("get_timer_map") && !matches("get_safe_page"))
-            continue;
-          break;
-        case 'h':
-          if (!matches("has_spectre_bhb_fw_mitigation") &&
-              !matches("hrtimer_cancel"))
-            continue;
-          break;
-        case 'k':
-          if (!matches("kthread_exit") && !matches("kretprobe_trampoline") &&
-              !matches("kunit_try_catch_throw") && !matches("kallsyms_names") &&
-              !matches("ktime_get") && !matches("kvm_skip_instr32") &&
-              !matches("kvm_vgic_") && !matches("kvm_timer_vcpu_") &&
-              !matches("kvm_arm_init_debug") && !matches("kvm_arm_timer_"))
-            continue;
-          break;
-        case 'v':
-          if (!matches("vgic_v3_") && !matches("vectors") && !matches("vpanic"))
-            continue;
-          break;
-        case 'u':
-          if (!matches("uao_thread_") && !matches("usercopy_abort"))
-            continue;
-          break;
-        case 'i':
-          if (!matches("invalidate_icache_range") && !matches("init_") &&
-              !matches("idmap_pg_dir") && !matches("irq_work_run"))
-            continue;
-          break;
-        case 's':
-          if (!matches("sync_icache_aliases") && !matches("spectre_") &&
-              !matches("skb_") && !matches("switch_to_vhe") &&
-              !matches("secondary_") && !matches("shmem_read_header") &&
-              !matches("schedule") && !matches("sched_ttwu_pending") &&
-              !matches("smccc_soc_init") && !matches("swapper_pg_dir") &&
-              !matches("stext") && !matches("start_kernel"))
-            continue;
-          break;
-        case 'm':
-          if (!matches("make_task_dead") && !matches("mutate_to_vhe") &&
-              !matches("move_huge_pmd") &&
-              !matches("mem_cgroup_handle_over_high") &&
-              !matches("mte_suspend_enter") &&
-              !(FlatEntry && matches("map_kernel")))
-            continue;
-          break;
-        case 'q':
-          if (!matches("quiet_vmstat"))
-            continue;
-          break;
-        case 'p':
-          if (!matches("psci_0_2_get_version") &&
-              !matches("psci_cpu_suspend_enter") &&
-              !matches("preempt_schedule") && !matches("primary_entry") &&
-              !matches("printk") && !matches("panic"))
-            continue;
-          break;
-        case 't':
-          if (!matches("tramp_exit_") && !matches("tramp_pg_dir") &&
-              !matches("task_work_run") && !matches("tick_nohz_idle_") &&
-              !matches("tick_check_broadcast_expired") &&
-              !matches("trace_cpu_idle") && !matches("tlb_remove_table") &&
-              !matches("trace_hardirqs_"))
-            continue;
-          break;
-        case 'w':
-          if (!matches("work_pending") && !matches("warn_slowpath_") &&
-              !matches("walt_ktime_clock") && !matches("wq_worker_waking_up"))
-            continue;
-          break;
-        case 'n':
-          if (!matches("nmi_panic_self_stop"))
-            continue;
-          break;
-        case 'l':
-          if (!matches("linux_banner") && !matches("lock_release") &&
-              !matches("local_cpu_stop"))
-            continue;
-          break;
-        default:
-          continue;
         }
       }
     }
-    KernelName Name;
-    if (!expandName(Encoded, Dictionary, Name))
+    if (!Head.First ||
+        (Head.TypeOnly && Encoded.size() > 1 && !Class[Encoded[1]].Second))
       continue;
-    const llvm::StringRef Symbol = llvm::StringRef(Name).drop_front();
+    const auto Name = expandPaddedName(Encoded, Buffer, Get);
+    if (Name.empty())
+      continue;
+    const auto Symbol = Name.drop_front();
     const char Type = Name.front();
     if (Type == 'T' || Type == 'R') {
       if (Symbol == "__start___kvm_ex_table")
@@ -938,6 +924,10 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
       Image.set(Image.EndText, I);
     if (FlatEntry)
       Image.record(Symbol, Type, I);
+    else if (Type == 'T' && Symbol == "_sinittext")
+      Image.set(Image.Init, I);
+    else if (Type == 'T' && Symbol == "_einittext")
+      Image.set(Image.EndInit, I);
     if (llvm::StringRef("TtWw").contains(Type)) {
       if (Symbol == "_text")
         Text = I;
@@ -949,6 +939,8 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         CreateTables = I;
       else if (Symbol == "__enable_mmu")
         EnableMMU = I;
+      else if (Symbol == "__relocate_kernel")
+        recordRela(RelocateKernel, I);
       else if (Type == 'T' && Symbol == "alt_cb_patch_nops")
         NopCallback = I;
       if (Symbol.starts_with("__kvm_nvhe_handle___") ||
@@ -998,10 +990,10 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
         Banner = I;
       else if (Symbol == "__kvm_nvhe_host_hcall")
         KVMHostTable = I;
-      else if (Symbol == "__pi_rela_start")
-        RelaStart = I;
-      else if (Symbol == "__pi_rela_end")
-        RelaEnd = I;
+      else if (Symbol == "__pi_rela_start" || Symbol == "__rela_start")
+        recordRela(RelaStart, I);
+      else if (Symbol == "__pi_rela_end" || Symbol == "__rela_end")
+        recordRela(RelaEnd, I);
     }
   }
   if ((!Text && (!StartText || !Image.EndText)) ||
@@ -1151,11 +1143,19 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
   if (Image.RodataStart && Image.RodataEnd) {
     Symbols.RodataStart = address(*Image.RodataStart);
     Symbols.RodataEnd = address(*Image.RodataEnd);
+  } else if (!FlatEntry && Symbols.TextOnly && !Image.Ambiguous &&
+             Image.EndText && Image.Init && Image.EndInit && Image.BootEntry) {
+    // An EFI .text section also contains the RO/NX interval between
+    // _etext and the beginning of init text. The boot header's branch,
+    // checked by recoverTextOrigin, can enter *inside* that init section.
+    auto RO = address(*Image.EndText), Init = address(*Image.Init);
+    auto End = address(*Image.EndInit), Entry = address(*Image.BootEntry);
+    if (RO && Init && End && Entry && *RO < *Init && *Init <= *Entry &&
+        *Entry < *End && !((*RO | *Init) % branch::A64PageBytes)) {
+      Symbols.RodataStart = RO;
+      Symbols.RodataEnd = Init;
+    }
   }
-  if (RelaStart)
-    Symbols.RelaStart = address(*RelaStart);
-  if (RelaEnd)
-    Symbols.RelaEnd = address(*RelaEnd);
   const auto bounds = [&](size_t I) -> std::pair<va_t, uint64_t> {
     const auto Begin = address(I);
     if (!Begin)
@@ -1167,6 +1167,32 @@ std::optional<KernelSymbols> readNames(llvm::ArrayRef<uint8_t> Bytes,
     const auto End = Next < Count ? address(Next) : std::nullopt;
     return {*Begin, End && *End > *Begin ? *End - *Begin : 0};
   };
+  if (!AmbiguousRela && RelaStart && RelaEnd) {
+    Symbols.RelaStart = address(*RelaStart);
+    Symbols.RelaEnd = address(*RelaEnd);
+  } else if (!AmbiguousRela && !RelaStart && !RelaEnd && RelocateKernel &&
+             Symbols.TextOnly && Symbols.RelativeBaseField) {
+    // Without KALLSYMS_ALL the two data labels are absent. In head.S
+    // __relocate_kernel loads __rela_start and __rela_end into X9 and X10
+    // immediately after the optional BTI. Never scan for a table by type.
+    const auto [At, Length] = bounds(*RelocateKernel);
+    if (Length >= 16) {
+      auto PC = At - ImageBase;
+      const auto Word = [&](uint64_t Offset) {
+        return readLE<uint32_t>(Bytes.data() + PC + Offset);
+      };
+      if (Word(0) == aarch64::kBTI_C && Length >= 20)
+        PC += 4;
+      auto Begin = bootDataAddress(Word(0), Word(4), PC, 9);
+      auto End = bootDataAddress(Word(8), Word(12), PC + 8, 10);
+      if (Begin && End && *Begin % 8 == 0 && *Begin < *End &&
+          *End <= Bytes.size() && *End <= InvalidVA - ImageBase &&
+          (*End - *Begin) % 24 == 0) {
+        Symbols.RelaStart = ImageBase + *Begin;
+        Symbols.RelaEnd = ImageBase + *End;
+      }
+    }
+  }
   if (NopCallback)
     Symbols.NopCallback = bounds(*NopCallback);
   if (EnableMMU) {
@@ -1221,47 +1247,11 @@ std::optional<KernelSymbols> readMarkers(llvm::ArrayRef<uint8_t> Bytes,
                                          va_t ImageBase, size_t TokenIndexEnd,
                                          Layout Format,
                                          size_t SequenceBytes = 0) {
-  const size_t Alignment = Format.Alignment, Width = Format.MarkerWidth;
-  if (Limit < Alignment || Limit % Alignment)
-    return std::nullopt;
-  const auto marker = [&](size_t At) -> uint64_t {
-    return Width == 8 ? readLE<uint64_t>(&Bytes[At])
-                      : readLE<uint32_t>(&Bytes[At]);
-  };
-  // Skip at most one alignment gap. The first marker itself is zero.
-  size_t End = Limit;
-  while (End > Limit - Alignment + Width && !marker(End - Width))
-    End -= Width;
-  size_t Start = End - Width;
-  uint64_t Value = marker(Start);
-  const uint64_t Last = Value;
-  while (Value && Start >= Width) {
-    Start -= Width;
-    const auto Previous = marker(Start);
-    if (Previous >= Value)
-      return std::nullopt;
-    Value = Previous;
-  }
-  if (Value || Start % Alignment || Last > Start ||
-      Start - Last < 2 * Alignment)
-    return std::nullopt;
-  const size_t NumMarkers = (End - Start) / Width;
-  const size_t MinCount = (NumMarkers - 1) * MarkerStride + 1;
-  // The last marker points at the final group of at most 256 names, each
-  // with a one- or two-byte length. Only this interval can contain the count.
-  const size_t BeforeGroup = Start - Last;
-  const size_t Padding = 2 * Alignment - 1;
-  const size_t LegacyNameBytes = MarkerStride * 256 + Padding;
-  const size_t Min =
-      BeforeGroup -
-      std::min(BeforeGroup, MarkerStride * (KernelNameLength + 2) + Padding);
-  for (size_t At = llvm::alignDown(BeforeGroup - Alignment, Alignment);
-       At >= Alignment && At >= Min; At -= Alignment) {
+  const size_t Alignment = Format.Alignment;
+  const size_t LegacyNameBytes = MarkerStride * 256 + 2 * Alignment - 1;
+  for (auto [At, Start, BeforeGroup] :
+       nameTables(Bytes, Limit, Format, SequenceBytes)) {
     const size_t Count = readLE<uint32_t>(&Bytes[At]);
-    if (Count < MinCount || Count - MinCount >= MarkerStride ||
-        !llvm::all_of(
-            Bytes.slice(At + 4, Alignment - 4), [](uint8_t B) { return !B; }))
-      continue;
     if (Alignment == Compact.Alignment) {
       if (auto Found = readNames(Bytes, Dictionary, At, Start, ImageBase,
                                  Format, /*Extended=*/true, TokenIndexEnd))
@@ -1310,35 +1300,19 @@ std::optional<KernelSymbols> readIndexedNames(llvm::ArrayRef<uint8_t> Bytes,
                                               const Tokens &Dictionary,
                                               va_t ImageBase,
                                               size_t TokenIndexEnd) {
-  // Each symbol also needs a u32 offset and at least two encoded name bytes.
-  const size_t MaxCount = std::min<size_t>(TokenTable / 9, 1U << 24);
-  const size_t MaxBytes = llvm::alignTo(MaxCount * 3, 8);
-  for (size_t Size = 8; Size <= MaxBytes; Size += 8) {
-    const size_t Sequence = TokenTable - Size;
-    const size_t NumMarkers = llvm::divideCeil(Size, 3 * MarkerStride);
-    const size_t MarkerBytes = llvm::alignTo(NumMarkers * 4, 8);
-    if (Sequence < MarkerBytes)
-      break;
-    const size_t Markers = Sequence - MarkerBytes;
-    const size_t End = Markers + NumMarkers * 4;
-    if (readLE<uint32_t>(&Bytes[Markers]) ||
-        (NumMarkers > 1 && !readLE<uint32_t>(&Bytes[Markers + 4])) ||
-        (End != Sequence && readLE<uint32_t>(&Bytes[End])))
-      continue;
-    auto Found = readMarkers(Bytes, Sequence, Dictionary, ImageBase,
-                             TokenIndexEnd, Standard, Size);
-    if (!Found)
-      continue;
-
-    // This gap is evidence for a name index only if it contains a permutation.
-    const size_t Count = Found->count();
-    const auto Padding = Bytes.slice(Sequence + 3 * Count, Size - 3 * Count);
-    if (llvm::any_of(Padding, [](uint8_t B) { return B != 0; }))
-      continue;
-    if (validNameIndex(Bytes.slice(Sequence, Size), Count))
-      return Found;
-  }
-  return std::nullopt;
+  std::optional<KernelSymbols> Found;
+  visitNameIndices(
+      Bytes, TokenTable, Standard.Alignment, [&](size_t Sequence, size_t Size) {
+        Found = readMarkers(Bytes, Sequence, Dictionary, ImageBase,
+                            TokenIndexEnd, Standard, Size);
+        if (!Found)
+          return false;
+        if (validPaddedIndex(Bytes.slice(Sequence, Size), Found->count()))
+          return true;
+        Found.reset();
+        return false;
+      });
+  return Found;
 }
 
 } // namespace
@@ -1366,8 +1340,20 @@ va_t KernelSymbols::linkedAddress(size_t Index) const {
 
 KernelTextNames::KernelTextNames(const KernelSymbols &Symbols)
     : Extended(Symbols.ExtendedNameLengths) {
-  for (size_t I = 0; I < Dictionary.size(); ++I)
-    Dictionary[I] = Symbols.Tokens[I].str();
+  static_assert(KernelNameLength < UINT16_MAX);
+  for (size_t I = 0; I < Dictionary.size(); ++I) {
+    // A longer token cannot belong to a valid name. Retain the first
+    // excess byte so it still causes rejection.
+    const auto Word = Symbols.Tokens[I].take_front(KernelNameLength + 1);
+    Lengths[I] = static_cast<uint16_t>(Word.size());
+    auto &T = Dictionary[I];
+    if (Word.size() <= sizeof(T.Bytes)) {
+      llvm::copy(Word, T.Bytes);
+    } else {
+      T.Offset = LongTokens.size();
+      LongTokens.append(Word.begin(), Word.end());
+    }
+  }
 }
 
 void KernelTextNames::append(va_t Limit, llvm::ArrayRef<uint8_t> Group) {
@@ -1377,20 +1363,34 @@ void KernelTextNames::append(va_t Limit, llvm::ArrayRef<uint8_t> Group) {
 
 bool KernelTextNames::supports(size_t Index, va_t Address, uint64_t Length,
                                llvm::StringRef Name) const {
-  const auto [Limit, End] = Ends[Index];
+  const auto Limit = Ends[Index].Limit;
   // The following label rules out a crossing, not padding before it.
   // A final label without an upper bound cannot establish an interval.
   if (Length &&
       (Limit <= Address || Limit == InvalidVA || Length > Limit - Address))
     return false;
+  return anyTextName(Index,
+                     [&](llvm::StringRef S) { return S.drop_front() == Name; });
+}
+
+bool KernelTextNames::anyTextName(
+    size_t Index, llvm::function_ref<bool(llvm::StringRef)> Accept) const {
+  const size_t End = Ends[Index].End;
   size_t Pos = Index ? Ends[Index - 1].End : 0;
   const auto Bytes = llvm::ArrayRef(Encoded).take_front(End);
+  NameBuffer Buffer;
+  const auto Get = [&](uint8_t Id) {
+    const auto &T = Dictionary[Id];
+    const auto Size = Lengths[Id];
+    const char *Data =
+        Size <= sizeof(T.Bytes) ? T.Bytes : LongTokens.data() + T.Offset;
+    return llvm::StringRef(Data, Size);
+  };
   while (Pos < End) {
-    const auto EncodedName = nextEncodedName(Bytes, Pos, Extended);
-    KernelName Spelling;
-    if (expandName(EncodedName, Dictionary, Spelling) &&
-        llvm::StringRef("TtWw").contains(Spelling.front()) &&
-        llvm::StringRef(Spelling).drop_front() == Name)
+    const auto Spelling =
+        expandPaddedName(nextEncodedName(Bytes, Pos, Extended), Buffer, Get);
+    if (!Spelling.empty() &&
+        llvm::StringRef("TtWw").contains(Spelling.front()) && Accept(Spelling))
       return true;
   }
   return false;
@@ -1487,30 +1487,47 @@ std::optional<KernelSymbols> readKallsyms(llvm::ArrayRef<uint8_t> Bytes,
                                           va_t ImageBase) {
   const llvm::StringRef File = llvm::toStringRef(Bytes);
   Tokens Dictionary;
-  for (size_t I = 8; I + 512 <= Bytes.size(); I += 4) {
-    const auto First = readLE<uint32_t>(&Bytes[I]);
-    if ((First & 0xffff) || !First || (First >> 16) > KernelNameLength + 1)
+  constexpr size_t IndexBytes = 256 * sizeof(uint16_t);
+  if (Bytes.size() < IndexBytes)
+    return std::nullopt;
+  const size_t Last = Bytes.size() - IndexBytes;
+  for (size_t I = 8; I <= Last; I += 4) {
+    // Most of the image is not a token index. Check a group of aligned
+    // offsets together, then visit hits and the final tail in file order.
+    constexpr size_t Batch = limits::loader::kKernelTokenIndexBatch;
+    static_assert(Batch > 0);
+    constexpr size_t Skip = 4 * (Batch - 1);
+    if ((I - 8) % (4 * Batch) == 0 && Last - I >= Skip) {
+      bool Any = false;
+      for (size_t K = 0; K < Batch; ++K)
+        Any |= possibleTokenIndex(Bytes.data() + I + 4 * K);
+      if (!Any) {
+        I += Skip;
+        continue;
+      }
+    }
+    if (!possibleTokenIndex(Bytes.data() + I))
       continue;
     const auto Start = readTokens(File, I, Dictionary);
     if (!Start || *Start < 8)
       continue;
     if (I % Standard.Alignment == 0 && *Start % Standard.Alignment == 0) {
       if (auto Found = readMarkers(Bytes, *Start, Dictionary, ImageBase,
-                                   I + 512, Standard))
+                                   I + IndexBytes, Standard))
         return Found;
       if (I % Wide.Alignment == 0)
         if (auto Found = readMarkers(Bytes, *Start, Dictionary, ImageBase,
-                                     I + 512, Wide))
+                                     I + IndexBytes, Wide))
           return Found;
     }
-    if (auto Found =
-            readMarkers(Bytes, *Start, Dictionary, ImageBase, I + 512, Compact))
+    if (auto Found = readMarkers(Bytes, *Start, Dictionary, ImageBase,
+                                 I + IndexBytes, Compact))
       return Found;
     // Only the indexed writer requires a backwards search for the
     // permutation. Try fixed-position marker tables first.
     if (I % Standard.Alignment == 0 && *Start % Standard.Alignment == 0)
-      if (auto Found =
-              readIndexedNames(Bytes, *Start, Dictionary, ImageBase, I + 512))
+      if (auto Found = readIndexedNames(Bytes, *Start, Dictionary, ImageBase,
+                                        I + IndexBytes))
         return Found;
   }
   return std::nullopt;

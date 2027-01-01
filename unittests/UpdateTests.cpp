@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -896,6 +897,7 @@ TEST(UpdatePortableRoot, FindsTheTreeFromCliAndHarnessBinaries) {
   EXPECT_EQ(portableInstallRoot("C:\\NeverD\\bin\\neverd.exe"), "C:\\NeverD");
 #else
   EXPECT_EQ(portableInstallRoot("/tmp/NeverD/bin/neverd"), "/tmp/NeverD");
+  EXPECT_EQ(portableInstallRoot("/tmp/NeverD/bin/neverd-cli"), "/tmp/NeverD");
   EXPECT_EQ(portableInstallRoot("/tmp/NeverD/bin/neverd-harness-gui"),
             "/tmp/NeverD");
 #endif
@@ -1002,12 +1004,23 @@ TEST(UpdateChannel, SelectedChannelHonorsOverride) {
 }
 
 TEST(UpdateChannel, SelectedChannelFollowsTheInstalledStamp) {
-  const char *Previous = std::getenv("NEVERD_UPDATE_CHANNEL");
-  const std::string Saved = Previous ? Previous : "";
-  unsetenv("NEVERD_UPDATE_CHANNEL");
+  const char *Name = "NEVERD_UPDATE_CHANNEL";
+  const auto SetChannel = [Name](const char *Value) {
+#ifdef _WIN32
+    return _putenv_s(Name, Value ? Value : "");
+#else
+    return Value ? setenv(Name, Value, 1) : unsetenv(Name);
+#endif
+  };
+  std::optional<std::string> Previous;
+  if (const char *Value = std::getenv(Name))
+    Previous = Value;
+  ASSERT_EQ(SetChannel(nullptr), 0);
+  EXPECT_EQ(std::getenv(Name), nullptr);
   EXPECT_EQ(selectedChannel(), defaultChannel(neverd::ReleaseChannel));
   if (std::string_view(neverd::ReleaseChannel) != "stable")
     EXPECT_EQ(selectedChannel(), Channel::Nightly);
   if (Previous)
-    setenv("NEVERD_UPDATE_CHANNEL", Saved.c_str(), 1);
+    EXPECT_EQ(SetChannel(Previous->c_str()), 0);
+  EXPECT_STREQ(std::getenv(Name), Previous ? Previous->c_str() : nullptr);
 }

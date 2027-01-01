@@ -8,13 +8,14 @@
 /// relocations each segment's bytes take, its entry points and their names,
 /// the modules it imports from, and its resources, with any part the format
 /// does not allow and why.  With --code it lists the 16-bit code too, as
-/// NECode decodes it; no part of NeverD lifts that code.
+/// NECode decodes it. With --c it writes a selected AX result instead.
 //===----------------------------------------------------------------------===//
 
 #include "../NeverDCLI.h"
 
 #include "neverd/loader/NE/NECode.h"
 #include "neverd/loader/NE/NEModule.h"
+#include "neverd/pipeline/NERecovery.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
@@ -25,6 +26,8 @@
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -351,8 +354,8 @@ void printText(const ne::Module &Module, raw_ostream &OS) {
     OS << "Entry point " << address(Module.EntrySegment, Module.EntryOffset)
        << ", initial stack " << address(Module.StackSegment, Module.StackOffset)
        << "\n";
-  OS << "NeverD lists this module's structure, and with --code its code; it "
-        "does not lift the module's 16-bit x86 code.\n";
+  OS << "Use --code for the 16-bit listing or --c to recover the AX result "
+        "of a supported routine.\n";
   OS << "\nSegments (" << Module.Segments.size() << "):\n";
   for (size_t I = 0; I < Module.Segments.size(); ++I) {
     const ne::Segment &Seg = Module.Segments[I];
@@ -471,6 +474,20 @@ void printCode(const ne::Module &Module, llvm::ArrayRef<uint8_t> File,
 } // namespace
 
 int runNEModule() {
+  if (NEWordC && (NECode || JsonOutput)) {
+    WithColor::error() << "--c writes C source and cannot be combined with "
+                          "--code or --json\n";
+    return 1;
+  }
+  std::optional<uint16_t> Ordinal;
+  if (NEOrdinal.getNumOccurrences()) {
+    if (!NEWordC || !NEOrdinal || NEOrdinal > UINT16_MAX) {
+      WithColor::error() << "--ordinal requires --c and a positive 16-bit "
+                            "entry number\n";
+      return 1;
+    }
+    Ordinal = static_cast<uint16_t>(NEOrdinal);
+  }
   auto Buffer = MemoryBuffer::getFile(InputFile, /*IsText=*/false,
                                       /*RequiresNullTerminator=*/false);
   if (!Buffer) {
@@ -482,6 +499,16 @@ int runNEModule() {
   if (!ne::hasNEHeader(Bytes)) {
     WithColor::error() << InputFile << " is not an NE module\n";
     return 1;
+  }
+  if (NEWordC) {
+    auto Source = recoverNEWordSource(Bytes, Ordinal);
+    if (!Source) {
+      WithColor::error() << InputFile << ": " << toString(Source.takeError())
+                         << "\n";
+      return 1;
+    }
+    outs() << *Source;
+    return 0;
   }
   auto Module = ne::parseModule(Bytes);
   if (!Module) {

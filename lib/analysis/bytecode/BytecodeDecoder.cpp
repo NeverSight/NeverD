@@ -12,6 +12,7 @@
 
 #include "llvm/ADT/StringExtras.h"
 
+#include <algorithm>
 #include <deque>
 #include <map>
 #include <utility>
@@ -443,9 +444,11 @@ BytecodeDecoder::materialize(const BytecodeEncoding &E,
 llvm::Expected<BytecodeFunction>
 BytecodeDecoder::function(llvm::ArrayRef<uint8_t> Code, va_t Base, va_t Entry,
                           va_t End, llvm::StringRef Name,
-                          const BytecodeDecodeLimits &Limits) const {
-  if (Code.size() > UINT64_MAX - Base || Entry < Base || End <= Entry ||
-      End > Base + Code.size() || !Limits.MaxInstructions ||
+                          const BytecodeDecodeLimits &Limits,
+                          std::optional<va_t> Start) const {
+  const va_t Begin = Start.value_or(Entry);
+  if (Code.size() > UINT64_MAX - Base || Begin < Base || Entry < Begin ||
+      End <= Entry || End > Base + Code.size() || !Limits.MaxInstructions ||
       !Limits.MaxOperations)
     return invalid("invalid function range or budget");
   std::map<va_t, BytecodeInstruction> Instructions;
@@ -456,7 +459,7 @@ BytecodeDecoder::function(llvm::ArrayRef<uint8_t> Code, va_t Base, va_t Entry,
   while (!Pending.empty()) {
     va_t PC = Pending.front();
     Pending.pop_front();
-    if (PC < Entry || PC >= End)
+    if (PC < Begin || PC >= End)
       return invalid("control flow leaves the declared function at 0x" +
                      llvm::utohexstr(PC));
     if (Instructions.count(PC))
@@ -523,6 +526,18 @@ BytecodeDecoder::function(llvm::ArrayRef<uint8_t> Code, va_t Base, va_t Entry,
     }
     // Bytecode is a separate source language. Its encodings do not constitute
     // native instruction boundaries or architecture-definedness certificates.
+  }
+  // Keep block zero as the actual entry, even for a back edge into a
+  // shared package preceding it. No edges have been materialized yet.
+  if (Instructions.begin()->first < Entry) {
+    std::rotate(F.Blocks.begin(), F.Blocks.begin() + IDs.at(Entry),
+                F.Blocks.end());
+    for (auto &B : F.Blocks) {
+      B.Id = &B - F.Blocks.data();
+      for (auto It = IDs.lower_bound(B.StartAddr);
+           It != IDs.end() && It->first < B.EndAddr; ++It)
+        It->second = B.Id;
+    }
   }
   for (const auto &[PC, Edges] : Successors) {
     if (F.Blocks[IDs.at(PC)].EndAddr != PC + Instructions.at(PC).Size)

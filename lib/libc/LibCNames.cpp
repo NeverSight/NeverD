@@ -84,133 +84,71 @@
 #include "neverd/libc/sys/LibCUio.h"
 #include "neverd/libc/sys/LibCUtsname.h"
 #include "neverd/libc/sys/LibCWait.h"
+#include "neverd/support/ConstantNames.h"
 
 #include <array>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <unordered_map>
-#include <unordered_set>
 
 namespace neverd::libc {
 namespace {
 
-template <typename T, size_t N>
-void registerFunctions(std::unordered_set<std::string> &All,
-                       std::unordered_map<std::string, std::string> &ToHeader,
-                       const std::array<T, N> &Names, std::string_view Header) {
-  const std::string Hdr(Header);
-  for (const T &Name : Names) {
-    std::string Key{std::string_view{Name}};
-    All.insert(Key);
-    ToHeader.emplace(std::move(Key), Hdr);
-  }
-}
-
-struct Registry {
-  std::unordered_set<std::string> All;
-  std::unordered_map<std::string, std::string> ToHeader;
-
-  Registry() {
-    registerFunctions(All, ToHeader, kAssertFunctions, kAssertHeader);
-    registerFunctions(All, ToHeader, kComplexFunctions, kComplexHeader);
-    registerFunctions(All, ToHeader, kCtypeFunctions, kCtypeHeader);
-    registerFunctions(All, ToHeader, kFenvFunctions, kFenvHeader);
-    registerFunctions(All, ToHeader, kInttypesFunctions, kInttypesHeader);
-    registerFunctions(All, ToHeader, kLocaleFunctions, kLocaleHeader);
-    registerFunctions(All, ToHeader, kMathFunctions, kMathHeader);
-    registerFunctions(All, ToHeader, kSetjmpFunctions, kSetjmpHeader);
-    registerFunctions(All, ToHeader, kSignalFunctions, kSignalHeader);
-    registerFunctions(All, ToHeader, kStdbitFunctions, kStdbitHeader);
-    registerFunctions(All, ToHeader, kStdfixFunctions, kStdfixHeader);
-    registerFunctions(All, ToHeader, kStdioFunctions, kStdioHeader);
-    registerFunctions(All, ToHeader, kStdlibFunctions, kStdlibHeader);
-    registerFunctions(All, ToHeader, kStringFunctions, kStringHeader);
-    registerFunctions(All, ToHeader, kThreadsFunctions, kThreadsHeader);
-    registerFunctions(All, ToHeader, kTimeFunctions, kTimeHeader);
-    registerFunctions(All, ToHeader, kWcharFunctions, kWcharHeader);
-    registerFunctions(All, ToHeader, kWctypeFunctions, kWctypeHeader);
-    registerFunctions(All, ToHeader, kDirentFunctions, kDirentHeader);
-    registerFunctions(All, ToHeader, kDlfcnFunctions, kDlfcnHeader);
-    registerFunctions(All, ToHeader, kFcntlFunctions, kFcntlHeader);
-    registerFunctions(All, ToHeader, kLibintlFunctions, kLibintlHeader);
-    registerFunctions(All, ToHeader, kFnmatchFunctions, kFnmatchHeader);
-    registerFunctions(All, ToHeader, kGetoptFunctions, kGetoptHeader);
-    registerFunctions(All, ToHeader, kLanginfoFunctions, kLanginfoHeader);
-    registerFunctions(All, ToHeader, kStdioExtFunctions, kStdioExtHeader);
-    registerFunctions(All, ToHeader, kUcharFunctions, kUcharHeader);
-    registerFunctions(All, ToHeader, kLinkFunctions, kLinkHeader);
-    registerFunctions(All, ToHeader, kNlTypesFunctions, kNlTypesHeader);
-    registerFunctions(All, ToHeader, kObjCFunctions, kObjCHeader);
-    registerFunctions(All, ToHeader, kPollFunctions, kPollHeader);
-    registerFunctions(All, ToHeader, kPthreadFunctions, kPthreadHeader);
-    registerFunctions(All, ToHeader, kPwdFunctions, kPwdHeader);
-    registerFunctions(All, ToHeader, kGrpFunctions, kGrpHeader);
-    registerFunctions(All, ToHeader, kShadowFunctions, kShadowHeader);
-    registerFunctions(All, ToHeader, kRegexFunctions, kRegexHeader);
-    registerFunctions(All, ToHeader, kSchedFunctions, kSchedHeader);
-    registerFunctions(All, ToHeader, kSearchFunctions, kSearchHeader);
-    registerFunctions(All, ToHeader, kSemaphoreFunctions, kSemaphoreHeader);
-    registerFunctions(All, ToHeader, kSpawnFunctions, kSpawnHeader);
-    registerFunctions(All, ToHeader, kStringsFunctions, kStringsHeader);
-    registerFunctions(All, ToHeader, kTermiosFunctions, kTermiosHeader);
-    registerFunctions(All, ToHeader, kUcontextFunctions, kUcontextHeader);
-    registerFunctions(All, ToHeader, kUnistdFunctions, kUnistdHeader);
-    registerFunctions(All, ToHeader, kUtimeFunctions, kUtimeHeader);
-    registerFunctions(All, ToHeader, kArpaInetFunctions, kArpaInetHeader);
-    registerFunctions(All, ToHeader, kSysAuxvFunctions, kSysAuxvHeader);
-    registerFunctions(All, ToHeader, kSysEpollFunctions, kSysEpollHeader);
-    registerFunctions(All, ToHeader, kSysIoctlFunctions, kSysIoctlHeader);
-    registerFunctions(All, ToHeader, kSysIpcFunctions, kSysIpcHeader);
-    registerFunctions(All, ToHeader, kSysMmanFunctions, kSysMmanHeader);
-    registerFunctions(All, ToHeader, kSysPrctlFunctions, kSysPrctlHeader);
-    registerFunctions(All, ToHeader, kSysPtraceFunctions, kSysPtraceHeader);
-    registerFunctions(All, ToHeader, kSysRandomFunctions, kSysRandomHeader);
-    registerFunctions(All, ToHeader, kSysResourceFunctions, kSysResourceHeader);
-    registerFunctions(All, ToHeader, kSysSelectFunctions, kSysSelectHeader);
-    registerFunctions(All, ToHeader, kSysSemFunctions, kSysSemHeader);
-    registerFunctions(All, ToHeader, kSysSendfileFunctions, kSysSendfileHeader);
-    registerFunctions(All, ToHeader, kSysSocketFunctions, kSysSocketHeader);
-    registerFunctions(All, ToHeader, kSysStatFunctions, kSysStatHeader);
-    registerFunctions(All, ToHeader, kSysStatvfsFunctions, kSysStatvfsHeader);
-    registerFunctions(All, ToHeader, kSysTimeFunctions, kSysTimeHeader);
-    registerFunctions(All, ToHeader, kSysUioFunctions, kSysUioHeader);
-    registerFunctions(All, ToHeader, kSysUtsnameFunctions, kSysUtsnameHeader);
-    registerFunctions(All, ToHeader, kSysWaitFunctions, kSysWaitHeader);
-    // A large-file routine is its routine's header's (LibCLargeFile.def).
-#define NEVERD_LIBC_LARGE_FILE(NAME, ROUTINE, ARGUMENTS)                       \
-  if (const auto Base = ToHeader.find(ROUTINE); Base != ToHeader.end()) {      \
-    std::string Header = Base->second;                                         \
-    All.insert(NAME);                                                          \
-    ToHeader.emplace(NAME, std::move(Header));                                 \
-  }
-#include "neverd/libc/LibCLargeFile.def"
-  }
+/// The headers whose routines are listed (LibCHeaders.def).
+enum class HeaderId : uint8_t {
+#define NEVERD_LIBC_HEADER(NAME) NAME,
+#include "neverd/libc/LibCHeaders.def"
 };
 
-const Registry &getRegistry() {
-  static const Registry Instance;
-  return Instance;
-}
+constexpr std::string_view kHeaders[] = {
+#define NEVERD_LIBC_HEADER(NAME) k##NAME##Header,
+#include "neverd/libc/LibCHeaders.def"
+};
 
-template <size_t N>
-void registerArity(std::unordered_map<std::string_view, LibCArity> &Map,
-                   const std::array<LibCArityEntry, N> &Entries) {
-  for (const LibCArityEntry &E : Entries)
-    Map.emplace(E.Name, E.Arity);
-}
+struct DeclaredRoutine {
+  std::string_view Name;
+  HeaderId Header;
+};
+
+/// The routines of every header, those of one after those of another.
+constexpr auto kDeclared = [] {
+  constexpr size_t Count = 0
+#define NEVERD_LIBC_HEADER(NAME) +k##NAME##Functions.size()
+#include "neverd/libc/LibCHeaders.def"
+      ;
+  std::array<DeclaredRoutine, Count> Rows{};
+  size_t At = 0;
+#define NEVERD_LIBC_HEADER(NAME)                                               \
+  for (const std::string_view Name : k##NAME##Functions)                       \
+    Rows[At++] = {Name, HeaderId::NAME};
+#include "neverd/libc/LibCHeaders.def"
+  return Rows;
+}();
+constexpr auto kDeclaredNames = constantNames<kDeclared>();
+constexpr auto kDeclaringHeaders = constantColumn<kDeclared>(
+    [](const DeclaredRoutine &Row) { return Row.Header; });
 
 /// The arity of each non-variadic routine of \p Prototypes, keyed as the
 /// arity tables key a name: without its leading underscores.  Every parameter
 /// fills an integer or pointer argument.
-template <size_t N>
-void registerPrototypeArity(
-    std::unordered_map<std::string_view, LibCArity> &Map,
-    const std::array<LibCPrototype, N> &Prototypes) {
-  for (const LibCPrototype &Prototype : Prototypes)
-    if (!Prototype.Variadic)
-      Map.emplace(std::string_view(stripLeadingUnderscores(Prototype.Name)),
-                  LibCArity{static_cast<int>(Prototype.ParamCount), 0});
+template <const auto &Prototypes> constexpr auto prototypeArities() {
+  constexpr size_t Count = [] {
+    size_t Fixed = 0;
+    for (const LibCPrototype &Prototype : Prototypes)
+      Fixed += !Prototype.Variadic;
+    return Fixed;
+  }();
+  std::array<LibCArityEntry, Count> Rows{};
+  size_t At = 0;
+  for (const LibCPrototype &Prototype : Prototypes) {
+    if (Prototype.Variadic)
+      continue;
+    std::string_view Name = Prototype.Name;
+    while (Name.starts_with('_'))
+      Name.remove_prefix(1);
+    Rows[At++] = {Name, {static_cast<int>(Prototype.ParamCount), 0}};
+  }
+  return Rows;
 }
 
 // Curated arity table for common NON-variadic libc functions whose signature is
@@ -221,130 +159,92 @@ void registerPrototypeArity(
 // place the bogus overflow on the stack, corrupting the frame).  The per-header
 // kXxxArity tables in libc_*.h list only entries we are confident about;
 // anything absent is left to the heuristic scans unchanged.
-struct ArityRegistry {
-  std::unordered_map<std::string_view, LibCArity> Map;
-  std::unordered_set<std::string_view> NativeComplex;
-
-  ArityRegistry() {
-    registerArity(Map, kStdioArity);
-    registerArity(Map, kStringArity);
-    registerArity(Map, kStringsArity);
-    registerArity(Map, kCtypeArity);
-    registerArity(Map, kStdlibArity);
-    registerArity(Map, kUnistdArity);
-    registerArity(Map, kMathArity);
-    registerArity(Map, kComplexArity);
-    for (const auto &Entry : kComplexArity)
-      NativeComplex.insert(Entry.Name);
-    registerArity(Map, kTimeArity);
-    registerArity(Map, kExceptionRuntimeArity);
-    registerArity(Map, kCompilerRuntimeArity);
-    registerArity(Map, kSetjmpArity);
-    registerArity(Map, kLibintlArity);
-    registerArity(Map, kAssertArity);
-    registerArity(Map, kDirentArity);
-    registerArity(Map, kDlfcnArity);
-    registerArity(Map, kFcntlArity);
-    registerArity(Map, kFenvArity);
-    registerArity(Map, kInttypesArity);
-    registerArity(Map, kLinkArity);
-    registerArity(Map, kLocaleArity);
-    registerArity(Map, kNlTypesArity);
-    registerArity(Map, kPollArity);
-    registerArity(Map, kPthreadArity);
-    registerArity(Map, kPwdArity);
-    registerArity(Map, kGrpArity);
-    registerArity(Map, kShadowArity);
-    registerArity(Map, kRegexArity);
-    registerArity(Map, kSchedArity);
-    registerArity(Map, kSearchArity);
-    registerArity(Map, kSemaphoreArity);
-    registerArity(Map, kSignalArity);
-    registerArity(Map, kSpawnArity);
-    registerArity(Map, kTermiosArity);
-    registerArity(Map, kThreadsArity);
-    registerArity(Map, kUcontextArity);
-    registerArity(Map, kUtimeArity);
-    registerArity(Map, kWcharArity);
-    registerArity(Map, kWcharFloatArity);
-    registerArity(Map, kWctypeArity);
-    registerArity(Map, kArpaInetArity);
-    registerArity(Map, kSysAuxvArity);
-    registerArity(Map, kSysEpollArity);
-    registerArity(Map, kSysIpcArity);
-    registerArity(Map, kSysMmanArity);
-    registerArity(Map, kSysRandomArity);
-    registerArity(Map, kSysResourceArity);
-    registerArity(Map, kSysSelectArity);
-    registerArity(Map, kSysSemArity);
-    registerArity(Map, kSysSendfileArity);
-    registerArity(Map, kSysSocketArity);
-    registerArity(Map, kSysStatArity);
-    registerArity(Map, kSysStatvfsArity);
-    registerArity(Map, kSysTimeArity);
-    registerArity(Map, kSysUioArity);
-    registerArity(Map, kSysUtsnameArity);
-    registerArity(Map, kSysWaitArity);
-    registerArity(Map, kGetoptArity);
-    registerArity(Map, kLanginfoArity);
-    registerArity(Map, kFnmatchArity);
-    registerArity(Map, kStdioExtArity);
-    registerArity(Map, kUcharArity);
+constexpr auto kArityRows = joinedRows(
+    kStdioArity, kStringArity, kStringsArity, kCtypeArity, kStdlibArity,
+    kUnistdArity, kMathArity, kComplexArity, kTimeArity, kExceptionRuntimeArity,
+    kCompilerRuntimeArity, kCompilerRuntimeIntegerArity, kSetjmpArity,
+    kLibintlArity, kAssertArity, kDirentArity, kDlfcnArity, kFcntlArity,
+    kFenvArity, kInttypesArity, kLinkArity, kLocaleArity, kNlTypesArity,
+    kPollArity, kPthreadArity, kPwdArity, kGrpArity, kShadowArity, kRegexArity,
+    kSchedArity, kSearchArity, kSemaphoreArity, kSignalArity, kSpawnArity,
+    kTermiosArity, kThreadsArity, kUcontextArity, kUtimeArity, kWcharArity,
+    kWcharFloatArity, kWctypeArity, kArpaInetArity, kSysAuxvArity,
+    kSysEpollArity, kSysIpcArity, kSysMmanArity, kSysRandomArity,
+    kSysResourceArity, kSysSelectArity, kSysSemArity, kSysSendfileArity,
+    kSysSocketArity, kSysStatArity, kSysStatvfsArity, kSysTimeArity,
+    kSysUioArity, kSysUtsnameArity, kSysWaitArity, kGetoptArity, kLanginfoArity,
+    kFnmatchArity, kStdioExtArity, kUcharArity,
     // The Windows C runtime's names are those of other runtimes' routines
     // once their underscores go (`_lock`, `terminate`): its prototypes apply
     // by object format alone.
-    registerPrototypeArity(Map, kStartupPrototypes);
-    registerPrototypeArity(Map, kItaniumRuntimePrototypes);
-    registerPrototypeArity(Map, kFortifyPrototypes);
-  }
-};
-
-const ArityRegistry &getArityRegistry() {
-  static const ArityRegistry Instance;
-  return Instance;
-}
+    prototypeArities<kStartupPrototypes>(),
+    prototypeArities<kItaniumRuntimePrototypes>(),
+    prototypeArities<kFortifyPrototypes>());
+constexpr auto kArityNames = constantNames<kArityRows>();
+constexpr auto kArities = constantColumn<kArityRows>(
+    [](const LibCArityEntry &Row) { return Row.Arity; });
+constexpr auto kNativeComplexNames = constantNames<kComplexArity>();
 
 template <size_t N>
-void registerPrototypes(
-    std::unordered_map<std::string_view, const LibCPrototype *> &Map,
-    const std::array<LibCPrototype, N> &Prototypes) {
-  for (const LibCPrototype &Prototype : Prototypes)
-    Map.emplace(Prototype.Name, &Prototype);
+constexpr auto namesOf(const std::array<LibCPrototype, N> &Prototypes) {
+  std::array<std::string_view, N> Names{};
+  for (size_t I = 0; I < N; ++I)
+    Names[I] = Prototypes[I].Name;
+  return Names;
 }
 
 /// The prototypes of the routines no standard header declares, by C name.
-struct PrototypeRegistry {
-  std::unordered_map<std::string_view, const LibCPrototype *> Map;
+constexpr auto kPrototypeRows =
+    joinedRows(namesOf(kStartupPrototypes), namesOf(kItaniumRuntimePrototypes),
+               namesOf(kFortifyPrototypes), namesOf(kWindowsCRTPrototypes),
+               std::array{kDarwinFstatat64.Name});
+constexpr auto kPrototypeNames =
+    constantNames<kPrototypeRows>([](std::string_view Name) { return Name; });
 
-  PrototypeRegistry() {
-    registerPrototypes(Map, kStartupPrototypes);
-    registerPrototypes(Map, kItaniumRuntimePrototypes);
-    registerPrototypes(Map, kFortifyPrototypes);
-    registerPrototypes(Map, kWindowsCRTPrototypes);
-    Map.emplace(kDarwinFstatat64.Name, &kDarwinFstatat64);
+/// The prototype of a row of kPrototypeRows, whose tables it counts through.
+const LibCPrototype &prototypeAt(size_t Row) {
+  for (const llvm::ArrayRef<LibCPrototype> Table :
+       {llvm::ArrayRef<LibCPrototype>(kStartupPrototypes),
+        llvm::ArrayRef<LibCPrototype>(kItaniumRuntimePrototypes),
+        llvm::ArrayRef<LibCPrototype>(kFortifyPrototypes),
+        llvm::ArrayRef<LibCPrototype>(kWindowsCRTPrototypes)}) {
+    if (Row < Table.size())
+      return Table[Row];
+    Row -= Table.size();
   }
-};
-
-const PrototypeRegistry &getPrototypeRegistry() {
-  static const PrototypeRegistry Instance;
-  return Instance;
+  return kDarwinFstatat64;
 }
 
 enum class LargeFileLayout { Routine, Own, OffsetResult };
 
 struct LargeFileEntry {
+  std::string_view Name;
   std::string_view Routine;
   LargeFileLayout Layout;
 };
 
-const LargeFileEntry *largeFileEntry(std::string_view Name) {
-  static const std::unordered_map<std::string_view, LargeFileEntry> Rows = {
+constexpr LargeFileEntry kLargeFiles[] = {
 #define NEVERD_LIBC_LARGE_FILE(NAME, ROUTINE, ARGUMENTS)                       \
-  {NAME, {ROUTINE, LargeFileLayout::ARGUMENTS}},
+  {NAME, ROUTINE, LargeFileLayout::ARGUMENTS},
 #include "neverd/libc/LibCLargeFile.def"
-  };
-  const auto It = Rows.find(Name);
-  return It == Rows.end() ? nullptr : &It->second;
+};
+constexpr auto kLargeFileNames = constantNames<kLargeFiles>();
+
+const LargeFileEntry *largeFileEntry(std::string_view Name) {
+  const size_t Row = kLargeFileNames.find(Name);
+  return Row == kLargeFileNames.size() ? nullptr : &kLargeFiles[Row];
+}
+
+/// The header that declares \p Name, or empty.
+std::string_view declaringHeader(std::string_view Name) {
+  size_t Row = kDeclaredNames.find(Name);
+  // A large-file routine is its routine's header's (LibCLargeFile.def).
+  if (Row == kDeclaredNames.size())
+    if (const LargeFileEntry *Entry = largeFileEntry(Name))
+      Row = kDeclaredNames.find(Entry->Routine);
+  return Row == kDeclaredNames.size()
+             ? std::string_view()
+             : kHeaders[static_cast<size_t>(kDeclaringHeaders[Row])];
 }
 
 } // anonymous namespace
@@ -370,15 +270,12 @@ std::string_view largeFileArgumentsRoutine(std::string_view Name,
 }
 
 bool isKnownFunction(std::string_view Name) {
-  return getRegistry().All.count(std::string(Name)) > 0;
+  return !declaringHeader(Name).empty();
 }
 
 const char *headerFor(std::string_view Name) {
-  const auto &Map = getRegistry().ToHeader;
-  auto It = Map.find(std::string(Name));
-  if (It == Map.end())
-    return nullptr;
-  return It->second.c_str();
+  const std::string_view Header = declaringHeader(Name);
+  return Header.empty() ? nullptr : Header.data();
 }
 
 const char *headerFor(std::string_view Name, BinaryFormat Format) {
@@ -406,28 +303,24 @@ std::optional<LibCArity> libcArity(std::string_view Name, LibCVariant Variant,
     if (variant_rows::variadic(Name, Variant))
       return std::nullopt;
   }
-  const auto &Registry = getArityRegistry();
   // Microsoft's complex.h uses _Dcomplex/_Fcomplex records, whose carrier
   // depends on the target ABI. The native _Complex FP-register shorthand
   // cannot describe them; their full header types own call classification.
-  if (Variant == LibCVariant::Windows && Registry.NativeComplex.count(Name))
+  if (Variant == LibCVariant::Windows && kNativeComplexNames.contains(Name))
     return std::nullopt;
-  const auto &Map = Registry.Map;
-  auto It = Map.find(Name);
-  if (It == Map.end())
+  const size_t Row = kArityNames.find(Name);
+  if (Row == kArityNames.size())
     return std::nullopt;
-  return It->second;
+  return kArities[Row];
 }
 
 const LibCPrototype *libcPrototype(std::string_view Name, BinaryFormat Format) {
-  const auto &Map = getPrototypeRegistry().Map;
-  const auto It = Map.find(Name);
-  if (It == Map.end())
+  const size_t Row = kPrototypeNames.find(Name);
+  if (Row == kPrototypeNames.size())
     return nullptr;
-  const LibCPrototype *Prototype = It->second;
-  return Prototype->Format == BinaryFormat::Unknown ||
-                 Prototype->Format == Format
-             ? Prototype
+  const LibCPrototype &Prototype = prototypeAt(Row);
+  return Prototype.Format == BinaryFormat::Unknown || Prototype.Format == Format
+             ? &Prototype
              : nullptr;
 }
 
@@ -435,6 +328,20 @@ namespace {
 /// What a declaration says of a result: the kinds of LibCReturnKinds.inc,
 /// where a pointer to characters and one to anything have their own.
 enum class ReturnKind : uint8_t { Void, Value, Pointer, Characters, Anything };
+
+struct ReturnKindRow {
+  std::string_view Name;
+  ReturnKind Kind;
+};
+
+constexpr ReturnKindRow kReturnKindRows[] = {
+#define NEVERD_LIBC_RETURN_KIND(NAME, KIND) {NAME, ReturnKind::KIND},
+#include "neverd/libc/LibCReturnKinds.inc"
+#undef NEVERD_LIBC_RETURN_KIND
+};
+constexpr auto kReturnKindNames = constantNames<kReturnKindRows>();
+constexpr auto kReturnKinds = constantColumn<kReturnKindRows>(
+    [](const ReturnKindRow &Row) { return Row.Kind; });
 
 /// The kind of the result type a prototype spells.
 ReturnKind returnKind(std::string_view Type) {
@@ -468,15 +375,10 @@ std::optional<ReturnKind> declaredReturn(std::string_view Name,
     return *Result == LibCResult::Void    ? ReturnKind::Void
            : *Result == LibCResult::Value ? ReturnKind::Value
                                           : ReturnKind::Pointer;
-  static const std::unordered_map<std::string_view, ReturnKind> Kinds = {
-#define NEVERD_LIBC_RETURN_KIND(NAME, KIND) {NAME, ReturnKind::KIND},
-#include "neverd/libc/LibCReturnKinds.inc"
-#undef NEVERD_LIBC_RETURN_KIND
-  };
-  const auto It = Kinds.find(Name);
-  if (It == Kinds.end())
+  const size_t Row = kReturnKindNames.find(Name);
+  if (Row == kReturnKindNames.size())
     return std::nullopt;
-  return It->second;
+  return kReturnKinds[Row];
 }
 } // namespace
 
@@ -507,31 +409,45 @@ std::optional<bool> libcReturnsValue(std::string_view Name,
   return *Result != LibCResult::Void;
 }
 
-const char *headerOfDataObject(std::string_view Name) {
-  static const std::unordered_map<std::string_view, const char *> Headers = {
-#define NEVERD_LIBC_DATA_OBJECT(NAME, HEADER, TYPE) {NAME, HEADER},
+namespace {
+struct DataObjectRow {
+  std::string_view Name;
+  const char *Header;
+  const char *Type;
+};
+
+constexpr DataObjectRow kDataObjects[] = {
+#define NEVERD_LIBC_DATA_OBJECT(NAME, HEADER, TYPE) {NAME, HEADER, TYPE},
 #include "neverd/libc/LibCDataObjects.def"
-  };
-  const auto It = Headers.find(Name);
-  return It == Headers.end() ? nullptr : It->second;
+};
+constexpr auto kDataObjectNames = constantNames<kDataObjects>();
+
+struct DoubleWordRow {
+  std::string_view Name;
+  unsigned WordBytes;
+};
+
+constexpr DoubleWordRow kDoubleWordResults[] = {
+#define NEVERD_DOUBLE_WORD_RESULT(NAME, WORD_BYTES) {NAME, WORD_BYTES},
+#include "neverd/libc/CompilerRuntimeDoubleWord.def"
+};
+constexpr auto kDoubleWordNames = constantNames<kDoubleWordResults>();
+} // namespace
+
+const char *headerOfDataObject(std::string_view Name) {
+  const size_t Row = kDataObjectNames.find(Name);
+  return Row == kDataObjectNames.size() ? nullptr : kDataObjects[Row].Header;
 }
 
 const char *typeOfDataObject(std::string_view Name) {
-  static const std::unordered_map<std::string_view, const char *> Types = {
-#define NEVERD_LIBC_DATA_OBJECT(NAME, HEADER, TYPE) {NAME, TYPE},
-#include "neverd/libc/LibCDataObjects.def"
-  };
-  const auto It = Types.find(Name);
-  return It == Types.end() ? nullptr : It->second;
+  const size_t Row = kDataObjectNames.find(Name);
+  return Row == kDataObjectNames.size() ? nullptr : kDataObjects[Row].Type;
 }
 
 bool returnsDoubleWord(std::string_view Name, unsigned WordBytes) {
-  static const std::unordered_map<std::string_view, unsigned> Words = {
-#define NEVERD_DOUBLE_WORD_RESULT(NAME, WORD_BYTES) {NAME, WORD_BYTES},
-#include "neverd/libc/CompilerRuntimeDoubleWord.def"
-  };
-  const auto It = Words.find(Name);
-  return It != Words.end() && It->second == WordBytes;
+  const size_t Row = kDoubleWordNames.find(Name);
+  return Row != kDoubleWordNames.size() &&
+         kDoubleWordResults[Row].WordBytes == WordBytes;
 }
 
 std::optional<unsigned> outlineAtomicResultBytes(std::string_view Name) {

@@ -10,6 +10,8 @@
 
 #include "neverd/Limits.h"
 #include "neverd/decode/InstructionRelocations.h"
+#include "neverd/ir/intrinsics/X86/X86AtomicMemory.h"
+#include "neverd/ir/intrinsics/X86/X86SystemState.h"
 #include "neverd/ir/low/AArch64LinuxAlternative.h"
 #include "neverd/ir/low/LowAlignmentGuard.h"
 #include "neverd/ir/low/LowScalarConstant.h"
@@ -17,12 +19,14 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
 #include "neverd/lift/IntegerRegisters.h"
+#include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
 #include "neverd/loader/ExceptionEntryPoints.h"
 #include "neverd/sdk/Limits.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/Parallel.h"
+#include "neverd/support/X86/X86Addressing.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
@@ -31,7 +35,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
+#include <bitset>
 #include <cassert>
+#include <cstring>
 #include <deque>
 #include <iterator>
 #include <limits>
@@ -392,6 +399,98 @@ private:
   llvm::SmallVector<Slot, 8> Values;
 };
 
+// For an isolated x86 instruction, an implicit memory operand in these
+// groups (such as the destination of MASKMOVDQU) depends on an unknown
+// incoming register. A direct branch never reads its target as data.
+bool fixedAddressRequiresOperand(const cs_detail &Detail) {
+  if (Detail.groups_count > std::size(Detail.groups))
+    return false;
+  for (unsigned Group : llvm::ArrayRef(Detail.groups, Detail.groups_count)) {
+    switch (Group) {
+    case CS_GRP_JUMP:
+      return Detail.x86.op_count == 1 &&
+             Detail.x86.operands[0].type == X86_OP_IMM;
+    case X86_GRP_CMOV:
+    case X86_GRP_MMX:
+    case X86_GRP_SSE1:
+    case X86_GRP_SSE2:
+    case X86_GRP_SSE3:
+    case X86_GRP_SSSE3:
+    case X86_GRP_SSE41:
+    case X86_GRP_SSE42:
+    case X86_GRP_SSE4A:
+    case X86_GRP_AVX:
+    case X86_GRP_AVX2:
+    case X86_GRP_AVX512:
+    case X86_GRP_F16C:
+    case X86_GRP_FMA:
+    case X86_GRP_FMA4:
+      return true;
+    default:
+      break;
+    }
+  }
+  return false;
+}
+
+// These intrinsics own a single read-modify-write. The output may be
+// flags or a bit, or absent. Use the validated transaction width and the
+// final address from the lift (including a bit string's word offset).
+LowMemoryOperandView referenceMemoryOperands(const LowOp &Op, Arch Target) {
+  if (Op.Opcode != NdOp::INTRINSIC)
+    return lowMemoryOperands(Op);
+  if ((Target != Arch::X86 && Target != Arch::X64) ||
+      Op.MemoryOrdering == NdMemoryOrdering::None || !Op.NumInputs ||
+      Op.NumInputs > std::size(Op.Inputs) || !Op.Inputs[0].isConst() ||
+      Op.Inputs[0].Offset > UINT16_MAX)
+    return {};
+  const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+  if (isX86AtomicIntrinsic(Id)) {
+    const auto Shape = apxAtomicLowShape(Op, Target);
+    if (!intrinsicApxAtomicShapeIsValid(Id, Shape) || Shape.segmentPrefix())
+      return {};
+    return {.Address = &Op.Inputs[1],
+            .AccessSize = Shape.SourceSize,
+            .Complete = true};
+  }
+  const auto Contract = x86SystemStateContract(Id);
+  if (Contract.Kind != X86SystemStateKind::LockedLogic &&
+      Contract.Kind != X86SystemStateKind::LockedBit)
+    return {};
+  const auto Shape = x86SystemStateLowShape(Op, Target);
+  if (!x86SystemStateShapeIsValid(Id, Shape))
+    return {};
+  return {.Address = &Op.Inputs[1 + Contract.MemoryArgument],
+          .AccessSize =
+              x86SystemStateMemoryBytes(Id, x86SystemStateWidth(Id, Shape)),
+          .Complete = true};
+}
+
+llvm::ArrayRef<LowOp> dataAccessPrefix(llvm::ArrayRef<LowOp> Ops, Arch Target) {
+  // Only a memory access or an indirect transfer can publish a read or
+  // write. Keep all computations leading to it, including partially known
+  // addresses. Keep the complete lift available to operations().
+  llvm::ArrayRef<LowOp> Needed(Ops);
+  while (!Needed.empty()) {
+    const LowOp &Last = Needed.back();
+    if (Last.Opcode == NdOp::INDIR_CALL || Last.Opcode == NdOp::INDIR_BR ||
+        referenceMemoryOperands(Last, Target).Complete)
+      break;
+    Needed = Needed.drop_back();
+  }
+  return Needed;
+}
+
+InstructionFlow unliftedFlow() {
+  InstructionFlow Flow;
+  Flow.Kind = UnliftedFlow;
+  Flow.Stack.Unknown = true;
+  return Flow;
+}
+
+enum class FlowUse { Complete, DataAccesses, DataTraversal };
+
+template <FlowUse Use = FlowUse::Complete>
 InstructionFlow
 summarizeLowFlow(const BinaryImage &Img, llvm::ArrayRef<LowOp> Ops, va_t Next,
                  va_t CodeReference, ReferenceValues &Values,
@@ -400,21 +499,27 @@ summarizeLowFlow(const BinaryImage &Img, llvm::ArrayRef<LowOp> Ops, va_t Next,
 
 } // namespace
 
-llvm::SmallVector<InstructionRef, 2>
+InstructionFlowScratch::DataAccesses
 InstructionFlowScratch::dataAccesses(const BinaryImage &Img, Decoder &Dec,
                                      const DecodedInsn &DI) {
   if ((Img.Arch == Arch::X86 || Img.Arch == Arch::X64) && Dec.detailEnabled() &&
       Dec.textEnabled() && DI.Raw && DI.Raw->detail) {
-    // LEA computes an address without accessing memory.
-    if (DI.Id == X86_INS_LEA) {
-      Ops.clear();
-      return {};
-    }
-    // These scalar families access memory only through an explicit operand.
-    // A plain [SP/BP + displacement] has an unknown base when lifted as a
-    // single instruction. It cannot supply an image address to this scan.
-    bool ExplicitMemoryOnly = false;
+    const auto &X86 = DI.Raw->detail->x86;
+    // Pushes, pops and calls use the unknown incoming stack pointer for
+    // their implicit access. Only an explicit operand can name fixed data.
+    bool ExplicitAddressOnly = false;
     switch (DI.Id) {
+    // LEA and NOP do not read the encoded address. A near return reads
+    // only the unknown stack.
+    case X86_INS_LEA:
+    case X86_INS_RET:
+    case X86_INS_NOP:
+      Ops.clear();
+      return {.NoFixedAddress = true};
+    case X86_INS_PUSH:
+    case X86_INS_POP:
+    case X86_INS_CALL:
+    case X86_INS_JMP:
     case X86_INS_MOV:
     case X86_INS_MOVABS:
     case X86_INS_MOVSX:
@@ -447,38 +552,56 @@ InstructionFlowScratch::dataAccesses(const BinaryImage &Img, Decoder &Dec,
     case X86_INS_SHLD:
     case X86_INS_SHRD:
     case X86_INS_BSWAP:
-      ExplicitMemoryOnly = true;
+    case X86_INS_XADD:
+    case X86_INS_XCHG:
+    case X86_INS_CMPXCHG:
+    case X86_INS_BT:
+    case X86_INS_BTC:
+    case X86_INS_BTR:
+    case X86_INS_BTS:
+      ExplicitAddressOnly = true;
       break;
     default:
+      ExplicitAddressOnly = fixedAddressRequiresOperand(*DI.Raw->detail);
       break;
     }
-    const auto &X86 = DI.Raw->detail->x86;
-    if (ExplicitMemoryOnly && X86.op_count &&
+    // A general register contributes an unknown value even when the
+    // displacement is relocated. Keep IP-relative and displacement-only
+    // operands, including the decoder's zero-index SIB aliases.
+    const auto UnknownRegister = [&](x86_reg Reg) {
+      if (Reg == X86_REG_INVALID || Reg == X86_REG_RIP || Reg == X86_REG_EIP)
+        return false;
+      const auto RI = mapCapstoneReg(Reg);
+      return RI.Size == X86.addr_size && x86reg::isGeneralRegOffset(RI.Offset);
+    };
+    if (ExplicitAddressOnly && X86.op_count &&
         X86.op_count <= std::size(X86.operands) &&
         llvm::all_of(llvm::ArrayRef(X86.operands, X86.op_count),
-                     [](const cs_x86_op &Op) {
+                     [&](const cs_x86_op &Op) {
                        if (Op.type != X86_OP_MEM)
                          return Op.type == X86_OP_REG || Op.type == X86_OP_IMM;
-                       if (Op.mem.segment != X86_REG_INVALID ||
-                           Op.mem.index != X86_REG_INVALID)
+                       if (Op.mem.segment != X86_REG_INVALID)
                          return false;
-                       switch (Op.mem.base) {
-                       case X86_REG_SP:
-                       case X86_REG_ESP:
-                       case X86_REG_RSP:
-                       case X86_REG_BP:
-                       case X86_REG_EBP:
-                       case X86_REG_RBP:
-                         return true;
-                       default:
-                         return false;
-                       }
+                       return UnknownRegister(Op.mem.base) ||
+                              (!isNoSibIndex(Op.mem.index, X86.addr_size) &&
+                               UnknownRegister(Op.mem.index));
                      })) {
       Ops.clear();
-      return {};
+      return {.NoFixedAddress = true};
     }
   }
-  return summarize(Img, Dec, DI).Refs;
+  const auto Slot = lift(Img, Dec, DI, nullptr);
+  if (!Slot)
+    return {};
+  const auto Needed = dataAccessPrefix(Ops, Img.Arch);
+  if (Needed.empty())
+    return {};
+  // This scan consumes neither code references nor no-return proofs.
+  // Unsized traversal also keeps the transfers that delimit a body.
+  ReferenceValues Values;
+  return {summarizeLowFlow<FlowUse::DataAccesses>(
+              Img, Needed, DI.Addr + DI.Size + *Slot, InvalidVA, Values)
+              .Refs};
 }
 
 /// The flow of \p DI, with its stack pointer move when \p StackRegisters is
@@ -490,10 +613,11 @@ InstructionFlow summarizeInstructionFlow(const BinaryImage &Img, Decoder &Dec,
   return Scratch.summarize(Img, Dec, DI, StackRegisters);
 }
 
-InstructionFlow InstructionFlowScratch::summarize(
-    const BinaryImage &Img, Decoder &Dec, const DecodedInsn &DI,
-    const TargetRegInfo *StackRegisters, LowUndefinedTransfer *Undefined) {
-  InstructionFlow Flow;
+std::optional<uint16_t>
+InstructionFlowScratch::lift(const BinaryImage &Img, Decoder &Dec,
+                             const DecodedInsn &DI,
+                             LowUndefinedTransfer *Undefined) {
+  uint16_t DelaySlotBytes = 0;
   Ops.clear();
   // Each row is lifted independently of its neighbours.
   Dec.resetX86FpuState();
@@ -506,9 +630,7 @@ InstructionFlow InstructionFlowScratch::summarize(
         UnitDecoder = std::make_unique<Decoder>();
         if (!UnitDecoder->init(Img)) {
           UnitDecoder.reset();
-          Flow.Kind = UnliftedFlow;
-          Flow.Stack.Unknown = true;
-          return Flow;
+          return std::nullopt;
         }
         UnitArch = Img.Arch;
       }
@@ -521,13 +643,11 @@ InstructionFlow InstructionFlowScratch::summarize(
                                           DI.Addr, Unit) ||
           !mips::codeModeRangeMatches(Img, DI.Addr, Unit.spanBytes(),
                                       UnitDecoder->currentMode())) {
-        Flow.Kind = UnliftedFlow;
-        Flow.Stack.Unknown = true;
-        return Flow;
+        return std::nullopt;
       }
       const auto Slot = UnitDecoder->liftUnitToLow(Unit, Ops);
       if (Slot) {
-        Flow.DelaySlotBytes = Slot->Size;
+        DelaySlotBytes = Slot->Size;
         // The listing reports the slot's memory and stack effects in its
         // own physical row. The head still uses the validated unit's transfer.
         llvm::erase_if(Ops,
@@ -542,21 +662,42 @@ InstructionFlow InstructionFlowScratch::summarize(
   } catch (const UnliftedInstruction &) {
     // Nothing is known about what the instruction does, so it states no
     // transfer, no reference and no stack pointer.
-    Flow.Kind = UnliftedFlow;
-    Flow.Stack.Unknown = true;
     Ops.clear();
-    return Flow;
+    return std::nullopt;
   }
   if (Img.AArch64LinuxKernel &&
       (DI.Id == AARCH64_INS_B || DI.Id == AARCH64_INS_HINT ||
        DI.Id == AARCH64_INS_ALIAS_NOP))
     liftLinuxAlternativeBranch(Img, DI.Addr, Ops);
+  return DelaySlotBytes;
+}
+
+InstructionFlow InstructionFlowScratch::x86DataFlow(const BinaryImage &Img,
+                                                    Decoder &Dec,
+                                                    const DecodedInsn &DI) {
+  assert(Img.Arch == Arch::X86 || Img.Arch == Arch::X64);
+  const auto Slot = lift(Img, Dec, DI, nullptr);
+  if (!Slot)
+    return unliftedFlow();
+  assert(!*Slot && "x86 has no delay slot");
   ReferenceValues Values;
-  const auto DelaySlotBytes = Flow.DelaySlotBytes;
-  Flow = summarizeLowFlow(Img, Ops, DI.Addr + DI.Size + DelaySlotBytes,
-                          Dec.pcRelCodeRefTarget(DI), Values, NoReturnTargets,
-                          Undefined ? llvm::ArrayRef(Undefined->Effects)
-                                    : llvm::ArrayRef<LowUndefinedEffect>());
+  return summarizeLowFlow<FlowUse::DataTraversal>(
+      Img, Ops, DI.Addr + DI.Size, InvalidVA, Values, NoReturnTargets);
+}
+
+InstructionFlow InstructionFlowScratch::summarize(
+    const BinaryImage &Img, Decoder &Dec, const DecodedInsn &DI,
+    const TargetRegInfo *StackRegisters, LowUndefinedTransfer *Undefined) {
+  const auto Slot = lift(Img, Dec, DI, Undefined);
+  if (!Slot)
+    return unliftedFlow();
+  ReferenceValues Values;
+  const auto DelaySlotBytes = *Slot;
+  auto Flow =
+      summarizeLowFlow(Img, Ops, DI.Addr + DI.Size + DelaySlotBytes,
+                       Dec.pcRelCodeRefTarget(DI), Values, NoReturnTargets,
+                       Undefined ? llvm::ArrayRef(Undefined->Effects)
+                                 : llvm::ArrayRef<LowUndefinedEffect>());
   Flow.DelaySlotBytes = DelaySlotBytes;
   if (DelaySlotBytes && Flow.Kind == "jump" &&
       llvm::any_of(Ops,
@@ -568,11 +709,19 @@ InstructionFlow InstructionFlowScratch::summarize(
 }
 
 namespace {
+template <FlowUse Use>
 InstructionFlow
 summarizeLowFlow(const BinaryImage &Img, llvm::ArrayRef<LowOp> Ops, va_t Next,
                  va_t CodeReference, ReferenceValues &Values,
                  const libc::NoReturnTargetIndex *NoReturnTargets,
                  llvm::ArrayRef<LowUndefinedEffect> Undefined) {
+  constexpr bool DataOnly = Use != FlowUse::Complete;
+  // A traversal still consumes all transfers, including a conditional
+  // transfer after a call. The last memory reference is the last use of
+  // the local values. No register state flows to the next instruction.
+  const size_t Needed = Use == FlowUse::DataTraversal
+                            ? dataAccessPrefix(Ops, Img.Arch).size()
+                            : Ops.size();
   InstructionFlow Flow;
   Values.beginInstruction();
   llvm::SmallVector<va_t, 2> Offsets;
@@ -617,18 +766,26 @@ summarizeLowFlow(const BinaryImage &Img, llvm::ArrayRef<LowOp> Ops, va_t Next,
     case NdOp::RETURN:
       Flow.Kind = "ret";
       break;
+    case NdOp::INTRINSIC:
+    case NdOp::ATOMIC_XCHG:
+    case NdOp::ATOMIC_ADD:
+    case NdOp::ATOMIC_CMPXCHG:
     case NdOp::LOAD:
     case NdOp::STORE: {
-      const LowMemoryOperandView Memory = lowMemoryOperands(Op);
+      const auto Memory = referenceMemoryOperands(Op, Img.Arch);
       if (!Memory.Complete || !Memory.Address ||
           Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
         break;
-      if (const auto Address = Values.value(*Memory.Address); Address)
-        Flow.Refs.push_back({Address->Value,
-                             Op.Opcode == NdOp::LOAD ? "read" : "write",
-                             Memory.AccessSize});
+      if (const auto Address = Values.value(*Memory.Address)) {
+        // An atomic update reads the old value and may write the same
+        // bytes. Report both effects as for separate load and store rows.
+        if (Op.Opcode != NdOp::STORE)
+          Flow.Refs.push_back({Address->Value, "read", Memory.AccessSize});
+        if (Op.Opcode != NdOp::LOAD)
+          Flow.Refs.push_back({Address->Value, "write", Memory.AccessSize});
+      }
       // A stored address, such as an argument pushed as `offset aText`.
-      if (Op.Opcode == NdOp::STORE && Memory.StoredValue)
+      if (!DataOnly && Op.Opcode == NdOp::STORE && Memory.StoredValue)
         if (const auto Stored = Values.value(*Memory.StoredValue);
             Stored && Stored->Kind == ReferenceValues::Role::Address)
           Offsets.push_back(Stored->Value);
@@ -637,10 +794,17 @@ summarizeLowFlow(const BinaryImage &Img, llvm::ArrayRef<LowOp> Ops, va_t Next,
     default:
       break;
     }
+    // The inventory discards these values after the final access. Other
+    // scans still need offset references and the outgoing register state.
+    if (DataOnly && Completed + 1 >= Needed) {
+      if constexpr (Use == FlowUse::DataAccesses)
+        return Flow;
+      continue;
+    }
     Values.advance(Img.Arch, Op);
     Values.forgetUndefined(Undefined, ++Completed);
     // An address the instruction puts in a register, as `mov eax, offset X`.
-    if (Op.Output.isReg())
+    if (!DataOnly && Op.Output.isReg())
       if (const auto Value = Values.value(Op.Output);
           Value && Value->Kind == ReferenceValues::Role::Address)
         Offsets.push_back(Value->Value);
@@ -766,7 +930,9 @@ std::vector<va_t> unsizedBody(
           }
           Terminated = Dec.isFunctionTerminator(DI);
           if (FollowsJumps || isMIPS(Img.Arch)) {
-            const InstructionFlow Flow = Scratch.summarize(Img, Dec, DI);
+            const InstructionFlow Flow = VisitRefs
+                                             ? Scratch.x86DataFlow(Img, Dec, DI)
+                                             : Scratch.summarize(Img, Dec, DI);
             if (VisitRefs) {
               VisitRefs(Flow.Refs);
               ++Status.Instructions;
@@ -798,17 +964,81 @@ std::vector<va_t> unsizedBody(
   return {Body.begin(), Body.end()};
 }
 
-/// decodeFunctions over the functions of \p Extents, each an entry and its
-/// recorded size; \p Entries are every function's entries.
 using OutlyingChunks = std::map<va_t, std::vector<ExceptionAddressRange>>;
 
+/// A worker can reuse the length of an x86 instruction proven to contribute
+/// no data widths. A short prefix selects a slot, but every byte of the
+/// previously decoded instruction must match. Never read beyond the range.
+class X86DataAccessCache {
+  struct Entry {
+    uint64_t Bytes = 0;
+    unsigned Size = 0;
+  };
+  // A one-byte instruction needs no following byte as part of its key.
+  std::bitset<std::numeric_limits<uint8_t>::max() + 1> Single;
+  llvm::SmallVector<Entry, 2> Table;
+  unsigned Shift = 0;
+  Entry *Slot = nullptr;
+  uint64_t Bytes = 0;
+
+public:
+  explicit X86DataAccessCache(size_t Extents) {
+    if (!Extents)
+      return;
+    // A single changed function needs no allocation. Scale the table with
+    // the work claimed by this scan, up to a fixed per-worker bound.
+    static_assert(kX86DataAccessCacheIndexBits > 0 &&
+                  kX86DataAccessCacheIndexBits < 32);
+    const unsigned Bits = std::min<unsigned>(std::bit_width(Extents),
+                                             kX86DataAccessCacheIndexBits);
+    Table.resize(size_t{1} << Bits);
+    Shift = 32 - Bits;
+  }
+
+  unsigned lookup(const uint8_t *Code, size_t Available) {
+    assert(Available && !Table.empty());
+    if (Single.test(*Code))
+      return 1;
+    if (Available >= sizeof(Bytes)) {
+      Bytes = readLE<uint64_t>(Code);
+    } else {
+      uint8_t Tail[sizeof(Bytes)]{};
+      std::memcpy(Tail, Code, Available);
+      Bytes = readLE<uint64_t>(Tail);
+    }
+    // Hash three bytes so short instructions can match even when the
+    // following instruction differs.
+    const uint32_t Hash =
+        (static_cast<uint32_t>(Bytes) & 0xffffffu) * 0x9e3779b9u;
+    Slot = &Table[Hash >> Shift];
+    const unsigned Size = Slot->Size;
+    // Padding a tail helps select a slot, but never supplies input bytes.
+    if (Size && Size <= Available &&
+        !((Bytes ^ Slot->Bytes) & llvm::maskTrailingOnes<uint64_t>(Size * 8)))
+      return Size;
+    return 0;
+  }
+
+  void remember(unsigned Size) {
+    if (!Slot)
+      return;
+    if (Size == 1)
+      Single.set(static_cast<uint8_t>(Bytes));
+    else if (Size <= sizeof(Bytes))
+      *Slot = {Bytes, Size};
+  }
+};
+
+/// Decode the functions of \p Extents using every entry in \p Entries as a
+/// boundary for unsized bodies. The width inventory supplies \p VisitRefs.
+/// All other consumers require a fresh instruction for every \p Visit.
 bool decodeExtents(
     const BinaryImage &Img, llvm::ArrayRef<std::pair<va_t, uint64_t>> Extents,
     llvm::ArrayRef<va_t> Entries,
     llvm::function_ref<void(size_t, llvm::ArrayRef<InstructionRef>)> VisitRefs,
     llvm::function_ref<void(size_t Index, Decoder &, const DecodedInsn &,
                             InstructionFlowScratch &)>
-        Visit,
+        Visit = {},
     const std::function<bool()> &Stop = {},
     std::vector<FunctionDecodeStatus> *Status = nullptr,
     const libc::NoReturnTargetIndex *NoReturnTargets = nullptr,
@@ -839,23 +1069,46 @@ bool decodeExtents(
       return;
     }
     InstructionFlowScratch Scratch(NoReturnTargets);
+    const bool ReuseLengths = VisitRefs && !Stop && Local.hasUniformX86Mode();
+    X86DataAccessCache Cache(ReuseLengths ? Total : 0);
     for (size_t Index = Claim(); Index < Total && !(Stop && Stop());
          Index = Claim()) {
       const auto [Entry, Size] = Extents[Index];
       auto &Report = Reports[Index];
       const auto ReadRange = [&](va_t Start, uint64_t Span, uint64_t Limit) {
         uint64_t Bytes = 0;
-        const bool ModeKnown =
-            decodeNativeRange(Img, Local, Start, Span, Limit,
-                              [&](const DecodedInsn &DI, const uint8_t *, int) {
-                                if (Stop && Stop())
-                                  return false;
-                                ++Report.Instructions;
-                                Report.Bytes += DI.Size;
-                                Bytes += DI.Size;
-                                Visit(Index, Local, DI, Scratch);
-                                return true;
-                              });
+        const auto Account = [&](unsigned Length) {
+          ++Report.Instructions;
+          Report.Bytes += Length;
+          Bytes += Length;
+        };
+        const auto Reuse = [&](const uint8_t *Code, size_t Available) {
+          const unsigned Length = Cache.lookup(Code, Available);
+          if (Length)
+            Account(Length);
+          return Length;
+        };
+        llvm::function_ref<unsigned(const uint8_t *, size_t)> KnownLength;
+        if (ReuseLengths)
+          KnownLength = Reuse;
+        const bool ModeKnown = decodeNativeRange(
+            Img, Local, Start, Span, Limit,
+            [&](const DecodedInsn &DI, const uint8_t *, int) {
+              if (Stop && Stop())
+                return false;
+              Account(DI.Size);
+              if (VisitRefs) {
+                const auto Access = Scratch.dataAccesses(Img, Local, DI);
+                if (Access.NoFixedAddress)
+                  Cache.remember(DI.Size);
+                else
+                  VisitRefs(Index, Access.Refs);
+              } else {
+                Visit(Index, Local, DI, Scratch);
+              }
+              return true;
+            },
+            KnownLength);
         Report.Incomplete |= !ModeKnown || (Span && Bytes != Span);
         Report.Stopped |= Stop && Stop();
       };
@@ -1365,12 +1618,7 @@ DataAccessScan::update(const BinaryImage &Img,
       if (isDataAccess(Ref))
         Slots[Index].emplace_back(Ref.To, Ref.Bytes);
   };
-  if (!Read.empty() &&
-      !decodeExtents(Img, Read, NextEntries, Collect,
-                     [&](size_t Index, Decoder &Dec, const DecodedInsn &DI,
-                         InstructionFlowScratch &Scratch) {
-                       Collect(Index, Scratch.dataAccesses(Img, Dec, DI));
-                     })) {
+  if (!Read.empty() && !decodeExtents(Img, Read, NextEntries, Collect)) {
     clear();
     return std::nullopt;
   }

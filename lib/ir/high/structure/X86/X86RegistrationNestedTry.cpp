@@ -9,6 +9,7 @@
 #include "X86RegistrationTry.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/med/X86/X86RegistrationCall.h"
 #include "neverd/ir/med/X86/X86RegistrationCallback.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -103,15 +104,14 @@ bool checkNestedRegistrationTry(const HighStmt &Stmt, const MedFunc &Med,
           if (Op.Dead || Op.Opcode != NdOp::CALL)
             continue;
           const auto &States = *Med.RegistrationStates;
-          const auto *Call = States.callFrameEffect(Op.Addr, Op.OriginSeq);
           const auto State = llvm::find_if(States.Blocks, [&](const auto &S) {
             return S.Range.Begin == Block.StartAddr &&
                    S.Range.End == Block.EndAddr;
           });
-          if (!States.CallFrameEffectsComplete || !Call ||
-              Call->DoesNotReturn != Op.DoesNotReturn || Op.NumInputs != 1 ||
-              !Op.Inputs[0].isConst() ||
-              Op.Inputs[0].ConstVal != Call->Target ||
+          // The region already checked each nonreturning call. Check
+          // returning members against the same callee contract here.
+          if ((!Op.DoesNotReturn &&
+               !registrationCallABI(Med, Block, Op, Work)) ||
               State == States.Blocks.end() || State->Unknown ||
               State->levels().size() != 1 ||
               !llvm::any_of(State->CxxSearches, [&](const auto &Search) {

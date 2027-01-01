@@ -7,7 +7,6 @@
 #include "ProgramMain.h"
 
 #include "InstructionFlow.h"
-#include "SessionImpl.h"
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/decode/InstructionRelocations.h"
@@ -299,12 +298,6 @@ std::optional<va_t> findProgramMain(const BinaryImage &Img) {
         cNameOfStatedName(Sym.Name, Img.Format, Img.Arch) == "main")
       return Sym.Addr;
   return std::nullopt;
-}
-
-std::optional<va_t> Session::programMain() {
-  if (!ProgramMainFound)
-    ProgramMainFound = Loaded ? findProgramMain(Img) : std::nullopt;
-  return *ProgramMainFound;
 }
 
 } // namespace neverd::sdk

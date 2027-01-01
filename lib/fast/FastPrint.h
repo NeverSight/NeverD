@@ -35,6 +35,7 @@
 #include "llvm/ADT/StringRef.h"
 
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <string>
 #include <utility>
@@ -150,6 +151,8 @@ private:
     Signed,
     /// The value as a signed number of its own width.
     SignedWide,
+    /// A flag helper takes the arithmetic width from its first argument.
+    FlagWidth,
   };
 
   /// How one way out of a block is written.
@@ -171,6 +174,11 @@ private:
   /// Writes the function's blocks as nested statements. With Dry set it
   /// writes nothing and only learns which blocks a goto names.
   void walk();
+  /// One unsigned selector and a complete set of constant answers.
+  bool writeReturnSwitch();
+  /// Once the dry walk has left internal labels, try a complete control
+  /// plan over the same blocks. Failure has not written or named anything.
+  bool writeRegions();
   /// Each writes a part and says whether control can run off its end into
   /// \p Next: a block and all it dominates; a block and the blocks written
   /// after it; a block and the blocks that alone follow it.
@@ -280,8 +288,16 @@ private:
   const Statement *endOf(uint32_t Id) const { return Ends[Id]; }
   void findEnds();
   static const Statement *endStatement(llvm::ArrayRef<Statement> Statements);
+  /// The ordinary successor of a block without an explicit terminator.
+  uint32_t onward(uint32_t Id) const;
   void condition(Value V, bool Negated, unsigned Parent);
   Shown comparison(Value V, bool Negated, unsigned Parent);
+  /// Register or literal at the base of a short integer view, or NoValue.
+  /// With an incoming literal, require every view to preserve that value.
+  Value simpleReturnBase(Value V, std::optional<uint64_t> Literal = {}) const;
+  /// Whether the integer return in Tail preserves the complete literal
+  /// written to Cell on this edge.
+  bool returnsLiteral(uint32_t Tail, uint32_t Cell, Value V) const;
   /// The block's statements and the registers it assigns where it ends.
   /// \p Tail: the block that only returns which the block goes straight on
   /// to, when it does. True when the block's text then ends with that
@@ -419,8 +435,16 @@ private:
   /// Sets ParameterBytes to the widths \p Told states, as far as the text
   /// keeps to them.
   void stateParameters(const ArgumentShape &Told);
+  /// Keep a right-aligned declaration where only the low bytes of an
+  /// incoming whole word reach a use.
+  void stateStackParameters(const ArgumentShape &Told);
   /// Finds ParameterBytes for the function printed.
   void narrowParameters();
+  /// What the callers of the function printed show of its parameters.
+  GivenFacts givenFacts() const;
+  /// Narrows ParameterBytes of the parameters \p Listed has a bit for to
+  /// what every caller of the function gives, where the text can say so.
+  void narrowGivenParameters(uint32_t Listed);
   /// The loops of the function printed whose last test could open them,
   /// from setLoopTests().
   llvm::ArrayRef<LoopTest> LoopTests;
@@ -477,7 +501,7 @@ private:
   /// its slot's offset: the text names such a parameter as the slot.
   llvm::SmallVector<std::pair<uint32_t, int64_t>, 8> Homes;
   /// What a variable the text declares a pointer points to.
-  enum class Pointee : uint8_t {
+  enum class Pointee : uint16_t {
     /// It is no pointer.
     None,
     /// Nothing told, `void *`: memory is read or written at it itself or a
@@ -497,9 +521,22 @@ private:
     /// Pointers to bytes, and pointers of which nothing is told.
     Strings,
     Pointers,
+    /// The first record library headers name (RecordName), and past it the
+    /// others.
+    Record,
   };
+  static Pointee recordPointee(RecordName Of) {
+    return static_cast<Pointee>(static_cast<unsigned>(Pointee::Record) +
+                                static_cast<unsigned>(Of) - 1);
+  }
+  static bool isRecord(Pointee To) { return To >= Pointee::Record; }
+  /// The record \p To is.
+  static RecordName recordOf(Pointee To) {
+    return static_cast<RecordName>(static_cast<unsigned>(To) -
+                                   static_cast<unsigned>(Pointee::Record) + 1);
+  }
   /// How the text declares a pointer to \p To, up to its name.
-  static const char *pointerType(Pointee To);
+  static llvm::StringRef pointerType(Pointee To);
   /// What a word read through a pointer to \p Of points to.
   static Pointee wordPointee(Pointee Of);
   /// How many bytes one of what \p To names takes, zero where nothing is told.
@@ -630,6 +667,8 @@ private:
   /// The text at \p Address when read-only memory holds a printable string
   /// there, quoted and escaped; empty otherwise.
   const std::string &quoted(uint64_t Address);
+  /// The same of the constant \p V, where its value is an address.
+  const std::string &stringOf(Value V);
   /// Finds the function's stack protector: the guard value stored in a
   /// frame slot where the function starts, and the comparisons of the slot
   /// with the guard that lead to the routine reporting an overwritten
@@ -749,9 +788,12 @@ private:
   const RegisterModel &Registers;
   const ValueGraph &Values;
   const ImageNames &Names;
-  /// The names registerName() has made, by cell. A pass over a small program
-  /// makes several printers, of which most print nothing.
-  std::vector<std::string> CellNames;
+  /// The names registerName() has made, and by cell the place of its name
+  /// among them, counted from one, or zero before it is asked for. A function
+  /// names few of the many cells a machine has, and most of the printers a
+  /// small program's passes make print nothing.
+  std::deque<std::string> CellNames;
+  std::vector<uint32_t> CellNameAt;
   const std::string &registerName(uint32_t Cell);
   std::string spellRegister(uint32_t Cell) const;
   /// Drops the names of the vector registers that the function being printed
@@ -786,6 +828,12 @@ private:
   };
   std::vector<Enclosing> Around;
   std::vector<uint8_t> Emitted;
+  /// Children in the dominator tree, built lazily by unreached().
+  struct DominatorLinks {
+    uint32_t FirstChild = NoBlock;
+    uint32_t Sibling = NoBlock;
+  };
+  std::vector<DominatorLinks> Dominated;
   /// By block: for one that ends in a stack protector comparison, the
   /// block that follows when the guard is intact; and whether the block
   /// only reports an overwritten guard and is left out.
@@ -954,8 +1002,13 @@ private:
   struct SlotUse {
     /// The bytes of every read and write of it; zero where they differ.
     uint8_t Bytes = 0;
+    /// A read-only whole word named by its declared low bytes.
+    uint8_t ArgumentInset = 0;
     /// The bytes of the widest one.
     uint8_t Widest = 0;
+    /// At least one store needs storage in the text. An outgoing word
+    /// already passed as a call operand need not widen a parameter.
+    bool Stored = false;
     /// A read or write at a different offset touches some of its bytes.
     bool Overlaps = false;
     /// The text names it.
@@ -984,10 +1037,13 @@ private:
     /// An operation reads the slot, or a value stored whole in it, as a
     /// signed number, used or not.
     bool SignedRead = false;
-    /// The first value read from the slot whole or stored in it whole.
-    Value FirstValue = UINT32_MAX;
     /// What it points to, where the text declares it a pointer.
     Pointee Points = Pointee::None;
+    /// The first value read from the slot whole or stored in it whole.
+    Value FirstValue = UINT32_MAX;
+    /// Position among the frame slots considered by findPointers(), in
+    /// first store order and excluding the register parameters.
+    uint32_t CandidateIndex = UINT32_MAX;
   };
   /// Counts the reads of each slot as a signed and as an unsigned number
   /// that the text can show (SlotUse::SignedReads).

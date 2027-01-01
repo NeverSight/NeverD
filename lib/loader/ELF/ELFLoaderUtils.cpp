@@ -340,6 +340,14 @@ bool isRelativeRelocation(Arch Target, uint32_t RelocType) {
   return false;
 }
 
+bool isImageRelativePointer(const BinaryImage &Img, const RelocationEntry &R) {
+  if (R.SymbolIndex || Img.IsRelocatable)
+    return false;
+  if (isMIPS(Img.Arch))
+    return detail::isMIPSRelativePointer(Img, R);
+  return isRelativeRelocation(Img.Arch, R.Type);
+}
+
 void recordConstantCodeSlots(BinaryImage &Img) {
   if (Img.IsRelocatable)
     return;
@@ -353,11 +361,10 @@ void recordConstantCodeSlots(BinaryImage &Img) {
   bool CanReuseOwners = false;
   for (const RelocationEntry &Relocation : Img.Relocations) {
     const va_t Slot = Relocation.Address;
-    if (!isRelativeRelocation(Img.Arch, Relocation.Type) ||
-        Relocations[Slot] != 1 || !Img.readOnlyAfterRelocations(Slot, Width))
+    if (!isImageRelativePointer(Img, Relocation) || Relocations[Slot] != 1 ||
+        !Img.readOnlyAfterRelocations(Slot, Width))
       continue;
-    // The loader wrote the relocated address there
-    // (applyDynamicRelativeRelocations).
+    // The loader initialized the pointer or verified its linked value.
     const uint8_t *Bytes = Img.readVA(Slot, Width);
     if (!Bytes)
       continue;

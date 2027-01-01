@@ -1371,7 +1371,7 @@ TEST_F(JTE_X86_32, AdjacentGOTOFFTablesRejectIndependentSecondRunRoot) {
   EXPECT_EQ(countI386AdjacentTwoTableIndirectBranches(Low), 4u);
 }
 
-TEST_F(JTE_X86_32, AdjacentGOTOFFTablesDoNotClaimUnrelatedTailJump) {
+TEST_F(JTE_X86_32, AdjacentGOTOFFTablesDoNotClaimAnUnrelatedJump) {
   auto ImageOrErr = neverd::loadBinary(i386AdjacentTwoTableObj());
   ASSERT_TRUE(static_cast<bool>(ImageOrErr))
       << llvm::toString(ImageOrErr.takeError());
@@ -1408,8 +1408,10 @@ TEST_F(JTE_X86_32, AdjacentGOTOFFTablesDoNotClaimUnrelatedTailJump) {
         SawIndirectCall |= Op.Opcode == neverd::NdOp::INDIR_CALL;
         SawIndirectBranch |= Op.Opcode == neverd::NdOp::INDIR_BR;
       }
-  EXPECT_TRUE(SawIndirectCall);
-  EXPECT_FALSE(SawIndirectBranch);
+  // Nor is it a tail call: the register the function pushed is still on the
+  // stack, where a callee would look for its return address.
+  EXPECT_FALSE(SawIndirectCall);
+  EXPECT_TRUE(SawIndirectBranch);
 }
 
 TEST_F(JTE_X86_32, AdjacentGOTOFFFunctionPointerRunsRemainTailCalls) {
@@ -13025,17 +13027,15 @@ TEST_F(JTE_AArch64, BitClampRequiresABoundedIdenticalProgramCounter) {
   neverd::BinaryImage &Image = *ImageOrErr;
   neverd::Decoder Decoder;
   ASSERT_TRUE(Decoder.init(Image.Arch, Image.Mode));
-  for (const char *Name :
-       {"byte_clamp", "unrelated_counter", "overrun_counter", "wrong_mask",
-        "writable_bytes", "narrowed_counter"}) {
+  const auto Check = [&](const char *Name, bool ExpectTable) {
     SCOPED_TRACE(Name);
     const auto *Function = Image.findSymbol(Name);
     ASSERT_NE(Function, nullptr);
     neverd::CFGBuilder Builder;
     const auto Low = Builder.build(Image, Decoder, Function->Addr, Name);
-    if (Function->Name != "byte_clamp") {
+    if (!ExpectTable) {
       EXPECT_TRUE(Low.JumpTables.empty());
-      continue;
+      return;
     }
     ASSERT_EQ(Low.JumpTables.size(), 1u);
     const auto &Table = Low.JumpTables.front();
@@ -13043,7 +13043,14 @@ TEST_F(JTE_AArch64, BitClampRequiresABoundedIdenticalProgramCounter) {
     for (unsigned I = 0; I != 5; ++I)
       EXPECT_EQ(Table.Targets[I], Table.InsnAddr + 4 + 8 * I);
     EXPECT_TRUE(Low.UnsafeIndirectBranchAddresses.empty());
-  }
+  };
+  for (const char *Name : {"byte_clamp", "first_add", "later_add"})
+    Check(Name, true);
+  for (const char *Name :
+       {"unrelated_counter", "overrun_counter", "wrong_mask", "writable_bytes",
+        "narrowed_counter", "first_unrelated", "first_overrun",
+        "replaced_counter", "first_writable", "later_writable"})
+    Check(Name, false);
 }
 
 // `masked_lane_dispatch` bounds `w1 & 0xf` with `cmp w8, #0xc; b.hi`, then

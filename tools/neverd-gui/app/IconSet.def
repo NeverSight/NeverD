@@ -144,6 +144,8 @@ NEVERD_ICON("source_symbolic_every", Transform, "Codicons: run-all")
 NEVERD_ICON("source_control_flow", Transform, "Codicons: git-merge")
 NEVERD_ICON("source_optimize", Transform, "Codicons: dashboard")
 NEVERD_ICON("source_fast", Transform, "Codicons: symbol-event")
+NEVERD_ICON("source_assembly", View, "NeverD: command: inline instructions")
+NEVERD_ICON("source_stack", List, "NeverD: command: stack frame slots")
 
 // Lists and windows.
 NEVERD_ICON("function_thunk", List, "Codicons: sign-in")
@@ -196,12 +198,16 @@ NEVERD_ICON("dock_back", Navigation,
             "NeverD: command: return a pane to its window")
 NEVERD_ICON("tile", List, "Codicons: layout")
 NEVERD_ICON("subviews", List, "Codicons: split-horizontal")
+NEVERD_ICON("overflow", Inline, "NeverD: command: more actions")
 NEVERD_ICON("close_small", List, "NeverD: a small cross")
 
 // Edit.
 NEVERD_ICON("undo", Edit, "Codicons: discard")
 NEVERD_ICON("redo", Edit, "Codicons: redo")
 NEVERD_ICON("copy", Edit, "Codicons: copy")
+NEVERD_ICON("copy_text", Inline, "NeverD: command: copy a document")
+NEVERD_ICON("save_text", Inline, "NeverD: command: save a document as a file")
+NEVERD_ICON("copied", Edit, "NeverD: command: confirm a copy")
 NEVERD_ICON("select_all", Edit, "Codicons: symbol-snippet")
 NEVERD_ICON("rename", Edit, "Codicons: edit")
 NEVERD_ICON("set_type", Edit, "Codicons: symbol-class")
@@ -272,6 +278,14 @@ NEVERD_ICON("chevron_left-dark", Chrome, "NeverD: a chevron left")
 NEVERD_ICON("chevron_left-light", Chrome, "NeverD: a chevron left")
 NEVERD_ICON("chevron_right-dark", Chrome, "NeverD: a chevron right")
 NEVERD_ICON("chevron_right-light", Chrome, "NeverD: a chevron right")
+NEVERD_ICON("chevron_left_disabled-dark", Chrome,
+            "NeverD: a dimmed chevron left")
+NEVERD_ICON("chevron_left_disabled-light", Chrome,
+            "NeverD: a dimmed chevron left")
+NEVERD_ICON("chevron_right_disabled-dark", Chrome,
+            "NeverD: a dimmed chevron right")
+NEVERD_ICON("chevron_right_disabled-light", Chrome,
+            "NeverD: a dimmed chevron right")
 NEVERD_ICON("grip_horizontal-dark", Chrome, "NeverD: three dots in a row")
 NEVERD_ICON("grip_horizontal-light", Chrome, "NeverD: three dots in a row")
 NEVERD_ICON("grip_vertical-dark", Chrome, "NeverD: three dots in a column")
@@ -298,6 +312,9 @@ NEVERD_ICON("patched_bytes", Transform, "Codicons: diff-multiple")
 NEVERD_ICON("app", Brand, "NeverD: the NeverD logo")
 
 // Tones that differ from the group's.
+// Dismissing a file, window or the application is neither saving nor deleting.
+NEVERD_ICON_TONE("close", Inline)
+NEVERD_ICON_TONE("exit", Inline)
 // Starting work is not a warning. Keep rose for stopping and removing.
 NEVERD_ICON_TONE("analyze", View)
 NEVERD_ICON_TONE("function_create", Edit)

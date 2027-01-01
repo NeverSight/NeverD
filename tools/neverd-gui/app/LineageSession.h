@@ -27,6 +27,8 @@ public:
   bool ready() const { return Ready; }
   bool releaseEditingSupported() const { return ReleaseEditing; }
   bool busy() const { return !Requests.isEmpty(); }
+  /// A user may stop any cancellable job. Quitting may only stop reads.
+  bool onlyReadsPending() const;
   bool cancelRequested() const { return CancelRequested; }
   bool cancellable() const { return !Cancellable.isEmpty(); }
   const QJsonObject &summary() const { return Summary; }
@@ -45,16 +47,20 @@ public:
 
 signals:
   void changed();
-  void collectionChanged(bool Appended);
+  void collectionChanged(bool Appended, const QString &OpenedPath);
   void releasesEdited(const QString &Focus);
   void progress(const QJsonObject &Value);
+  /// A tracked request ended without success. Only a terminal reply can
+  /// confirm cancellation; acknowledging a stop request does not suffice.
+  void requestInterrupted(bool Cancelled);
   void failed(const QString &Message);
-  void saved(const QString &Path);
+  void saved(const QString &Path, bool SourceReport);
 
 private:
   struct Pending {
     QPointer<QObject> Owner;
     Reply Complete;
+    bool ReadOnly;
   };
   EngineClient Client;
   QHash<QString, Pending> Requests;

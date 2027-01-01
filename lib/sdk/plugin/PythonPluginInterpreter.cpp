@@ -43,7 +43,28 @@ std::string initializeInterpreter() {
     Config.parse_argv = 0;
     Config.install_signal_handlers = 0;
     Config.write_bytecode = 0;
-    PyStatus Status = Py_InitializeFromConfig(&Config);
+    PyStatus Status = PyStatus_Ok();
+#if defined(__linux__) || defined(__APPLE__)
+    // The default program name is "python3", not the installed worker. When
+    // shipped, use only the private standard library beside this engine.
+    const fs::path Engine = currentLibraryPath();
+#ifdef __APPLE__
+    const auto Home =
+        Engine.parent_path() / "Python.framework" / "Versions" / "Current";
+#else
+    const auto Home = Engine.parent_path() / "python";
+#endif
+    std::error_code EC;
+    if (Engine.is_absolute() && fs::is_directory(Home / "lib", EC)) {
+      Config.isolated = 1;
+      Config.use_environment = 0;
+      Config.user_site_directory = 0;
+      Config.site_import = 0;
+      Status = PyConfig_SetBytesString(&Config, &Config.home, Home.c_str());
+    }
+#endif
+    if (!PyStatus_Exception(Status))
+      Status = Py_InitializeFromConfig(&Config);
     if (PyStatus_Exception(Status)) {
       InterpreterError =
           Status.err_msg ? Status.err_msg : "CPython initialization failed";
@@ -62,9 +83,13 @@ bool prependPythonPath(const fs::path &Path) {
   std::error_code EC;
   if (!fs::is_directory(Path, EC) || EC)
     return true;
-  const std::string NativePath = Path.string();
+#ifdef _WIN32
+  PyRef Item(PyUnicode_FromWideChar(
+      Path.c_str(), static_cast<Py_ssize_t>(Path.native().size())));
+#else
   PyRef Item(PyUnicode_DecodeFSDefaultAndSize(
-      NativePath.data(), static_cast<Py_ssize_t>(NativePath.size())));
+      Path.c_str(), static_cast<Py_ssize_t>(Path.native().size())));
+#endif
   PyObject *SearchPath = PySys_GetObject("path"); // Borrowed.
   if (!Item || !SearchPath || !PyList_Check(SearchPath)) {
     if (!PyErr_Occurred())

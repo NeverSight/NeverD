@@ -227,3 +227,6 @@ A64_SmeStateTransfer,
 
 // FEAT_LSUI: original unprivileged atomic, including discarded results.
 A64_LsuiAtomic,
+
+// Source projection of the Windows interlocked dispatcher's protected query.
+A64_WindowsLseProbe,

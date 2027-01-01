@@ -592,6 +592,79 @@ class ReviewedFpremHistoryTests(unittest.TestCase):
         self.assertIn("provenance-phrase", findings[0])
 
 
+class CollabPrivatePathFixtureTests(unittest.TestCase):
+    PATH = "tools/neverd-collab/tests/Agents.py"
+    ADDED = "2ebad180f34951dc12b70e4f0fc3992d6a7943ec"
+    LINES = (
+        '                answer("result", "Read /Users/example/private.txt"),',
+        '            self.assertFalse(action(c, "agentStart", objective="/home/test/secret.txt"))',
+    )
+
+    def test_reviewed_model_reply_and_rejected_objective(self) -> None:
+        source = (provenance.REPO_ROOT / self.PATH).read_text(encoding="utf-8")
+        for line in self.LINES:
+            self.assertIn(line, source.splitlines())
+            for commit in (None, self.ADDED):
+                with self.subTest(line=line, commit=commit):
+                    self.assertEqual(provenance._scan_text(
+                        self.PATH, line, provenance.RULES, history_commit=commit), [])
+
+    def test_other_paths_lines_commits_and_external_policy_still_report(self) -> None:
+        external = ProvenanceScanTests.term_rule("private-path", "txt")
+        for line in self.LINES:
+            for commit in (None, self.ADDED):
+                for path, text in (
+                    ("tools/neverd-collab/tests/Collab.py", line),
+                    (self.PATH, line.replace(".txt", ".log")),
+                    (self.PATH, line + "\n# /home/example/other.txt"),
+                ):
+                    with self.subTest(path=path, text=text, commit=commit):
+                        self.assertEqual(len(provenance._scan_text(
+                            path, text, provenance.RULES, history_commit=commit)), 1)
+                self.assertEqual(len(provenance._scan_text(
+                    self.PATH, line, (external,), history_commit=commit)), 1)
+            for commit in (self.ADDED[:12], "0" * 40):
+                self.assertEqual(len(provenance._scan_text(
+                    self.PATH, line, provenance.RULES, history_commit=commit)), 1)
+
+
+class CollabAttributionTests(unittest.TestCase):
+    ADDED = "093cddbea4126e98ff81b89c394bfd17817385ac"
+    CREDITS = (
+        ("tools/neverd-collab/NOTICE",
+         "Adapted from huggingface/msgboard by Hugging Face and contributors:"),
+        ("tools/neverd-collab/src/accounts.rs",
+         "// Adapted from msgboard auth.py and store.py (Apache-2.0); see NOTICE."),
+    )
+
+    def test_current_credits_and_original_commit_are_reviewed(self) -> None:
+        for path, line in self.CREDITS:
+            text = (provenance.REPO_ROOT / path).read_text(encoding="utf-8")
+            self.assertIn(line, text.splitlines())
+            for commit in (None, self.ADDED):
+                with self.subTest(path=path, commit=commit):
+                    self.assertEqual(provenance._scan_text(
+                        path, line, provenance.RULES, history_commit=commit), [])
+
+    def test_scope_is_exact_and_does_not_override_external_policy(self) -> None:
+        external = ProvenanceScanTests.term_rule("provenance-phrase", "msgboard")
+        for path, line in self.CREDITS:
+            for commit in (None, self.ADDED):
+                for name, text in (
+                    ("tools/neverd-collab/src/other.rs", line),
+                    (path, line + "!"),
+                    (path, line + "\n// Adapted from another project"),
+                ):
+                    with self.subTest(path=name, text=text, commit=commit):
+                        self.assertEqual(len(provenance._scan_text(
+                            name, text, provenance.RULES, history_commit=commit)), 1)
+                self.assertEqual(len(provenance._scan_text(
+                    path, line, (external,), history_commit=commit)), 1)
+            for commit in (self.ADDED[:12], "0" * 40):
+                self.assertEqual(len(provenance._scan_text(
+                    path, line, provenance.RULES, history_commit=commit)), 1)
+
+
 class ProvenanceOfThisRepositoryTests(unittest.TestCase):
     def test_node_license_credit_does_not_exempt_implementation_claims(self) -> None:
         line = "Adapted from SES/Caja - Copyright (C) 2011 Google Inc."

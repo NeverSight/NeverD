@@ -233,7 +233,7 @@ LineagePageView::LineagePageView(LineageSession &S, const QStringList &Headers,
   Previous->setToolTip(tr("Previous page"));
   Next->setAccessibleName(tr("Next page"));
   Next->setToolTip(tr("Next page"));
-  Retry = makeRowTool(this, icon("refresh"));
+  Retry = makeRowTool(this, toolIcon("refresh"));
   Retry->setAccessibleName(tr("Refresh page"));
   Retry->setToolTip(tr("Refresh page"));
   Navigation->setSpacing(0);
@@ -327,8 +327,8 @@ void LineagePageView::updateTableMinimumHeight() {
                           Table->frameWidth() * 2);
 }
 void LineagePageView::updateArrows() {
-  Previous->setIcon(icon(isRightToLeft() ? "forward" : "back"));
-  Next->setIcon(icon(isRightToLeft() ? "back" : "forward"));
+  Previous->setIcon(toolIcon(isRightToLeft() ? "forward" : "back"));
+  Next->setIcon(toolIcon(isRightToLeft() ? "back" : "forward"));
 }
 void LineagePageView::buttons() {
   // Until a page has a query its pane already explains what to select.

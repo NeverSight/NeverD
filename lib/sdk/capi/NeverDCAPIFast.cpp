@@ -11,6 +11,7 @@
 
 #include "FastPrototypes.h"
 #include "FastSessionLoad.h"
+#include "FastTextStream.h"
 #include "FastView.h"
 #include "SessionImpl.h"
 
@@ -21,19 +22,27 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/loader/COFF/PEProgramExports.h"
 #include "neverd/loader/Go/GoRuntimeEH.h"
+#include "neverd/loader/LinuxKernelExports.h"
 #include "neverd/sdk/Limits.h"
+#include "neverd/support/Parallel.h"
 
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringRef.h"
 #include "llvm/BinaryFormat/COFF.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/NativeFormatting.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <exception>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -115,74 +124,108 @@ bool readyForRoute(Session &S, neverd_session_t Sess) {
   return true;
 }
 
-/// The session's fast view of \p Only (every listed function when empty),
-/// a view read for other functions, names, prototypes or scope dropped first.
-FastFunctionsView &currentFastView(Session &S, std::optional<va_t> Only) {
+/// The session's fast view, a view read for other functions, names or
+/// prototypes dropped first.
+FastFunctionsView &currentFastView(Session &S) {
   const auto Stated = statedFunctions(S);
-  if (S.FastView && (S.FastView->Only != Only || S.FastView->Stated != Stated))
+  if (S.FastView && S.FastView->Stated != Stated)
     S.FastView.reset();
   if (S.FastView && S.FastView->Revision != S.FunctionListRevision) {
-    std::vector<std::pair<va_t, std::string>> Listed = listedFunctions(S);
-    if (Listed == S.FastView->Listed)
+    // The same spelling can acquire a stated origin. In that case it
+    // no longer admits a kernel label on an explicit local read.
+    if (S.Img.AArch64LinuxKernel) {
+      S.FastView->Local = {};
+      S.FastView->LocalLineStarts.clear();
+    }
+    const auto &Listed = S.FastView->Listed;
+    if (std::equal(S.Functions.begin(), S.Functions.end(), Listed.begin(),
+                   Listed.end(), [](const FuncInfo &F, const auto &Known) {
+                     return F.Entry == Known.first && F.Name == Known.second;
+                   }))
       // Only what the route does not read changed.
       S.FastView->Revision = S.FunctionListRevision;
     else
       S.FastView.reset();
   }
   if (!S.FastView) {
-    auto View = std::make_shared<FastFunctionsView>();
-    View->Only = Only;
+    auto View = std::make_shared<FastFunctionsView>(listedFunctions(S));
     View->Revision = S.FunctionListRevision;
-    View->Listed = listedFunctions(S);
     View->Stated = Stated;
     S.FastView = std::move(View);
   }
   return *S.FastView;
 }
 
-/// Reads the whole scope of \p View, which then pages every function in it.
+fast::FastViewReader &reader(Session &S, FastFunctionsView &View) {
+  if (!View.Reader)
+    View.Reader.emplace(S.Img, View.Listed, View.Stated.get(),
+                        fast::FastViewReader::NameLifetime::Borrow);
+  return *View.Reader;
+}
+
+/// Keep an explicitly requested kernel label local. The reader and any
+/// prepared pages still refer to the original names in View.Listed.
+llvm::Error readNativeLocal(Session &S, FastFunctionsView &View, va_t Entry,
+                            fast::FastDecompileOutput &Output) {
+  if (S.Img.AArch64LinuxKernel) {
+    const auto I = S.functionIndexAt(Entry);
+    if (I && S.Functions[*I].Origin == NameOrigin::Synthesized) {
+      std::string Name = View.Listed[*I].second;
+      nameSelectedKernelFunction(S.Img, Entry, Name);
+      if (Name != View.Listed[*I].second) {
+        auto Selected = View.Listed;
+        Selected[*I].second = std::move(Name);
+        return fast::fastDecompileFunction(S.Img, Selected, Entry, Output,
+                                           nullptr, nullptr, View.Stated.get());
+      }
+    }
+  }
+  return reader(S, View).readLocal(Entry, Output);
+}
+
+/// Read one body without following calls or populating the exact pages.
+bool readLocalFastView(Session &S, FastFunctionsView &View, va_t Entry) {
+  auto &Output = View.Local.Output;
+  if (!View.LocalIsPreview && !Output.Functions.empty() &&
+      Output.Functions.front().Entry == Entry)
+    return true;
+  const auto Settings = bytecodeOptions(S);
+  fast::FastDecompileOutput Local;
+  if (llvm::Error Failure =
+          Settings ? fast::fastDecompileFunction(S.Img, View.Listed, Entry,
+                                                 Local, nullptr, &*Settings,
+                                                 View.Stated.get())
+                   : runWithPipelineStack([&] {
+                       return readNativeLocal(S, View, Entry, Local);
+                     })) {
+    S.setError(llvm::toString(std::move(Failure)));
+    return false;
+  }
+  Output = std::move(Local);
+  View.LocalIsPreview = false;
+  View.LocalLineStarts.clear();
+  return true;
+}
+
+/// Read the whole image so that every listed function can be paged.
 /// False with the session's error when the read fails.
 bool readWholeFastView(Session &S, FastFunctionsView &View) {
   View.Reader.reset();
   const auto Settings = bytecodeOptions(S);
   fast::FastViewPages Pages;
   if (llvm::Error Failure =
-          View.Only
-              ? fast::fastDecompileFunction(
-                    S.Img, View.Listed, *View.Only, Pages.Output, nullptr,
-                    Settings ? &*Settings : nullptr, View.Stated.get())
-              : Pages.read(S.Img, View.Listed, Settings ? &*Settings : nullptr,
-                           View.Stated.get())) {
+          Pages.read(S.Img, View.Listed, Settings ? &*Settings : nullptr,
+                     View.Stated.get())) {
     S.setError(llvm::toString(std::move(Failure)));
     return false;
   }
   View.Pages = std::move(Pages);
+  View.NeedsWhole = {};
   View.ByEntry.clear();
   View.LineStarts.clear();
   View.Complete = true;
   return true;
 }
-
-/// Gives what is written to it to a caller's writer, in pieces.
-class TextWriterStream final : public llvm::raw_ostream {
-public:
-  TextWriterStream(FastTextWrite Write, void *Context)
-      : Write(Write), Context(Context) {
-    SetBufferSize(kFastTextWriteBytes);
-  }
-  ~TextWriterStream() override { flush(); }
-
-private:
-  void write_impl(const char *Bytes, size_t Size) override {
-    Write(Context, Bytes, Size);
-    Position += Size;
-  }
-  uint64_t current_pos() const override { return Position; }
-
-  FastTextWrite Write;
-  void *Context;
-  uint64_t Position = 0;
-};
 
 const char *fastDecompileText(neverd_session_t Sess, std::optional<va_t> Only) {
   auto *S = toSession(Sess);
@@ -191,24 +234,20 @@ const char *fastDecompileText(neverd_session_t Sess, std::optional<va_t> Only) {
   try {
     if (!readyForRoute(*S, Sess))
       return nullptr;
-    const auto Functions = listedFunctions(*S);
-    const auto Settings = bytecodeOptions(*S);
-    const auto Stated = statedFunctions(*S);
     if (Only) {
-      fast::FastDecompileOutput View;
-      if (auto Failure = fast::fastDecompileFunction(
-              S->Img, Functions, *Only, View, nullptr,
-              Settings ? &*Settings : nullptr, Stated.get())) {
-        S->setError(llvm::toString(std::move(Failure)));
+      auto &View = currentFastView(*S);
+      if (!readLocalFastView(*S, View, *Only))
         return nullptr;
-      }
-      const auto &Function = View.Functions.front();
+      const auto &Function = View.Local.Output.Functions.front();
       if (!Function.LeftOut.empty()) {
         S->setError(Function.LeftOut);
         return nullptr;
       }
       return dupStr(Function.Text);
     }
+    const auto Functions = listedFunctions(*S);
+    const auto Settings = bytecodeOptions(*S);
+    const auto Stated = statedFunctions(*S);
     std::string Text;
     llvm::raw_string_ostream OS(Text);
     if (llvm::Error Failure = fast::fastDecompile(
@@ -222,6 +261,88 @@ const char *fastDecompileText(neverd_session_t Sess, std::optional<va_t> Only) {
     S->setError(std::string("fast decompile failed: ") + E.what());
     return nullptr;
   }
+}
+
+// Stream the keys in the same order as json::Object. The fast route
+// answers many bounded requests without producing any text.
+const char *
+emptyFastPage(va_t Entry, llvm::StringRef Status,
+              std::optional<llvm::StringRef> Reason = std::nullopt) {
+  std::string Buf;
+  llvm::raw_string_ostream OS(Buf);
+  llvm::json::OStream J(OS);
+  J.object([&] {
+    J.attribute("address", vaHex(Entry));
+    J.attribute("mapping_status", Status);
+    if (Reason)
+      J.attribute("reason", *Reason);
+    J.attribute("representation", "fast");
+    J.attributeArray("rows", [] {});
+    J.attribute("schema_version", 1);
+  });
+  OS.flush();
+  return dupStr(Buf);
+}
+
+/// Instruction positions are in address order. Lines can run backwards
+/// and recur, so keep an enclosing interval and still check each line.
+template <typename Fn>
+void visitPageInstructions(const fast::FastViewPages &Pages,
+                           FastPageWindows &Windows, bool Repeated,
+                           size_t Total, size_t Begin, size_t End, Fn Visit) {
+  if (Begin == End)
+    return;
+  constexpr size_t Width = kFastViewLinesPerGroup;
+  if (!Repeated || Total < kMinFastViewIndexedLines || End - Begin > Width)
+    return Pages.forEachInstruction(Windows.Page, Visit);
+
+  if (Windows.Groups.empty()) {
+    std::vector<FastPageWindows::Span> Groups(1 + (Total - 1) / Width);
+    size_t I = 0;
+    Pages.forEachInstruction(Windows.Page, [&](va_t Address, uint32_t Line) {
+      if (Line < Total) {
+        auto &G = Groups[Line / Width];
+        G.First = std::min(G.First, I);
+        G.End = I + 1;
+      }
+      ++I;
+      Visit(Address, Line);
+    });
+    Windows.Groups = std::move(Groups);
+    return;
+  }
+
+  FastPageWindows::Span Range;
+  for (size_t I = Begin / Width; I <= (End - 1) / Width; ++I) {
+    const auto &G = Windows.Groups[I];
+    Range.First = std::min(Range.First, G.First);
+    Range.End = std::max(Range.End, G.End);
+  }
+  if (Range.First < Range.End)
+    Pages.forEachInstruction(Windows.Page, Range.First, Range.End, Visit);
+}
+
+void writeFastRow(llvm::json::OStream &J, size_t Line,
+                  llvm::ArrayRef<va_t> Addresses) {
+  // Rows contain only fixed schema strings and numbers. Keep the source
+  // text and all other strings on the normal JSON escaping path.
+  J.rawValue([&](llvm::raw_ostream &OS) {
+    OS << R"({"addresses":[)";
+    for (auto [I, Address] : llvm::enumerate(Addresses)) {
+      if (I)
+        OS << ',';
+      OS << '"';
+      llvm::write_hex(OS, Address, llvm::HexPrintStyle::PrefixUpper);
+      OS << '"';
+    }
+    OS << (Addresses.empty() ? R"(],"kind":"text","line":)"
+                             : R"(],"kind":"statement","line":)")
+       << Line
+       << (Addresses.empty()
+               ? R"(,"mapping_status":"unmapped","object_id":)"
+               : R"(,"mapping_status":"instruction_anchor","object_id":)")
+       << Line << '}';
+  });
 }
 
 } // namespace
@@ -274,7 +395,7 @@ int neverd::sdk::writeFastDecompile(neverd_session_t Sess, FastTextWrite Write,
     if (ReleaseFileBytes && S->Img.Arch != Arch::EVM)
       std::vector<uint8_t>().swap(S->Img.Raw);
     // The route writes once it has read every function.
-    TextWriterStream OS(Write, Context);
+    FastTextStream OS(Write, Context);
     if (llvm::Error Failure = fast::fastDecompile(
             S->Img, Functions, OS, nullptr, Settings ? &*Settings : nullptr,
             Stated.get())) {
@@ -311,36 +432,54 @@ const char *neverd_fast_decompile_function(neverd_session_t Sess,
 
 const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
                                       va_t Entry, size_t Offset, size_t Limit,
-                                      bool Local, bool Bounded) {
-  llvm::json::Object Result;
-  Result["schema_version"] = 1;
-  Result["address"] = vaHex(Entry);
-  Result["representation"] = "fast";
-  Result["rows"] = llvm::json::Array();
+                                      FastPageKind Kind) {
   if (!S.Loaded) {
     S.setError("no binary loaded");
     return nullptr;
   }
   // A program the route does not read says so, as another view does of an
   // architecture it does not take.
-  if (const std::optional<std::string> Why =
-          fast::fastDecompileRefusal(S.Img)) {
-    Result["mapping_status"] = "unsupported_architecture";
-    Result["reason"] = *Why;
-    return dupStr(jsonToString(llvm::json::Value(std::move(Result))));
-  }
+  if (const std::optional<std::string> Why = fast::fastDecompileRefusal(S.Img))
+    return emptyFastPage(Entry, "unsupported_architecture", *Why);
   if (neverd_session_discover_functions(Handle) < 0)
     return nullptr;
   S.clearError();
-  FastFunctionsView &View =
-      currentFastView(S, Local ? std::optional<va_t>(Entry) : std::nullopt);
-  if (!View.Complete && !View.ByEntry.count(Entry)) {
-    if (!Local && View.Listed.size() > 1 &&
+  FastFunctionsView &View = currentFastView(S);
+  const bool Preview = Kind == FastPageKind::Preview;
+  const bool Local = Preview || Kind == FastPageKind::Local;
+  const bool Bounded = Kind == FastPageKind::Bounded;
+  if (Preview) {
+    // Keep at most one speculative body. A preview neither warms the exact
+    // slots nor changes the answer to a later, unrestricted local request.
+    const auto &Cached = View.Local.Output.Functions;
+    if (!View.LocalIsPreview || Cached.empty() ||
+        Cached.front().Entry != Entry) {
+      if (View.PreviewMisses.contains(Entry))
+        return emptyFastPage(Entry, "needs_full_fast_analysis");
+      auto Page =
+          runWithPipelineStack([&] { return reader(S, View).preview(Entry); });
+      if (!Page) {
+        S.setError(llvm::toString(Page.takeError()));
+        return nullptr;
+      }
+      if (!*Page) {
+        View.PreviewMisses.remember(Entry);
+        return emptyFastPage(Entry, "needs_full_fast_analysis");
+      }
+      View.Local = {};
+      View.Local.Output.Functions.push_back(std::move(**Page));
+      View.LocalLineStarts.clear();
+      View.LocalIsPreview = true;
+    }
+  } else if (Local) {
+    if (!readLocalFastView(S, View, Entry))
+      return nullptr;
+  } else if (!View.Complete && !View.ByEntry.count(Entry)) {
+    if (View.Listed.size() > 1 && !View.NeedsWhole.contains(Entry) &&
         (Bounded ||
          View.ByEntry.size() < fast::limits::kMaxIndependentViewFunctions)) {
-      if (!View.Reader)
-        View.Reader.emplace(S.Img, View.Listed, View.Stated.get());
-      auto Single = View.Reader->read(Entry);
+      auto Single =
+          runWithPipelineStack([&] { return reader(S, View).read(Entry); });
       if (!Single) {
         S.setError(llvm::toString(Single.takeError()));
         return nullptr;
@@ -358,20 +497,25 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
           View.ByEntry.try_emplace(Entry, Pages.size());
           Pages.push_back(std::move(**Single));
         }
+      } else {
+        // An empty result, unlike an error, answers the same question for
+        // every requested line. A whole view can still supply the page.
+        View.NeedsWhole.remember(Entry);
       }
     }
     if (!View.ByEntry.count(Entry)) {
-      if (Bounded) {
-        Result["mapping_status"] = "needs_full_fast_analysis";
-        return dupStr(jsonToString(llvm::json::Value(std::move(Result))));
-      }
+      if (Bounded)
+        return emptyFastPage(Entry, "needs_full_fast_analysis");
       if (!readWholeFastView(S, View))
         return nullptr;
     }
   }
-  const auto &Functions = View.Pages.Output.Functions;
+  const auto &Pages = Local ? View.Local : View.Pages;
+  const auto &Functions = Pages.Output.Functions;
   size_t Index;
-  if (View.Complete) {
+  if (Local) {
+    Index = 0;
+  } else if (View.Complete) {
     // FastDecompileOutput keeps one page per entry in address order.
     const auto It =
         std::lower_bound(Functions.begin(), Functions.end(), Entry,
@@ -392,7 +536,12 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
   llvm::StringRef Text = Function.Text;
   while (Text.ends_with("\n\n"))
     Text = Text.drop_back();
-  std::vector<size_t> &Starts = View.LineStarts[Index];
+  auto &Starts = Local ? View.LocalLineStarts : View.LineStarts[Index];
+  auto &Windows = View.Windows;
+  const bool Repeated =
+      !Starts.empty() && Windows.Page == Index && Windows.Local == Local;
+  if (!Repeated)
+    Windows = {Index, Local, {}};
   if (Starts.empty() && !Text.empty()) {
     Starts.push_back(0);
     for (size_t I = 0; I + 1 < Text.size(); ++I)
@@ -402,59 +551,71 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
   const size_t Total = Starts.size();
   const size_t Begin = std::min(Offset, Total);
   const size_t RequestedEnd = Begin + std::min(Limit, Total - Begin);
-  const size_t TextBegin = Begin < Total ? Starts[Begin] : Function.Text.size();
-  size_t TextEnd = TextBegin;
-  llvm::json::Array Rows;
-  // The statement's own instruction first, then the others placed there.
-  std::vector<std::vector<va_t>> Into(RequestedEnd - Begin);
-  View.Pages.forEachLine(Index, Begin, RequestedEnd,
-                         [&](uint32_t Line, va_t Address) {
-                           Into[Line - Begin].push_back(Address);
-                         });
-  View.Pages.forEachInstruction(Index, [&](va_t Address, uint32_t Line) {
-    if (Line < Begin || Line >= RequestedEnd)
-      return;
-    auto &At = Into[Line - Begin];
-    if (!At.empty() && At.front() != Address)
-      At.push_back(Address);
-  });
-  for (size_t I = Begin; I < RequestedEnd; ++I) {
-    const size_t Next = I + 1 < Total ? Starts[I + 1] : Text.size();
-    if (Next - TextBegin > ::neverd::limits::kMaxViewPageBytes)
-      break;
-    llvm::json::Object Row;
-    Row["line"] = static_cast<int64_t>(I);
-    Row["object_id"] = static_cast<int64_t>(I);
-    llvm::json::Array Addresses;
-    if (!Into[I - Begin].empty()) {
-      for (va_t Address : Into[I - Begin])
-        Addresses.push_back(vaHex(Address));
-      Row["kind"] = "statement";
-      Row["mapping_status"] = "instruction_anchor";
-    } else {
-      Row["kind"] = "text";
-      Row["mapping_status"] = "unmapped";
-    }
-    Row["addresses"] = std::move(Addresses);
-    Rows.push_back(std::move(Row));
-    TextEnd = Next;
+  // Bound the text before collecting instruction anchors. A page that
+  // cannot hold even its first line must not send the same offset back.
+  const auto Position = [&](size_t I) {
+    return I < Total ? Starts[I] : Text.size();
+  };
+  const size_t TextBegin = Position(Begin);
+  size_t End = Begin;
+  while (End < RequestedEnd &&
+         Position(End + 1) - TextBegin <= ::neverd::limits::kMaxViewPageBytes)
+    ++End;
+  if (End == Begin && Begin < Total) {
+    S.setError("a fast view line exceeds the page byte limit");
+    return nullptr;
   }
-  const size_t End = Begin + Rows.size();
-  Result["mapping_status"] = "instruction_anchors";
-  Result["provenance_complete"] = false;
-  Result["dialect"] = "c";
-  if (!Function.LeftOut.empty())
-    Result["left_out"] = Function.LeftOut;
-  Result["text"] = Text.substr(TextBegin, TextEnd - TextBegin).str();
-  Result["rows"] = std::move(Rows);
-  Result["offset"] = static_cast<int64_t>(Offset);
-  Result["total_lines"] = static_cast<int64_t>(Total);
-  Result["complete"] = End == Total;
-  if (End == Total)
-    Result["next_offset"] = nullptr;
-  else
-    Result["next_offset"] = static_cast<int64_t>(End);
-  return dupStr(jsonToString(llvm::json::Value(std::move(Result))));
+  const size_t TextEnd = Position(End);
+  // The statement's own instruction first, then the others placed there.
+  llvm::SmallVector<llvm::SmallVector<va_t, 1>> Into(End - Begin);
+  Pages.forEachLine(Index, Begin, End, [&](uint32_t Line, va_t Address) {
+    Into[Line - Begin].push_back(Address);
+  });
+  visitPageInstructions(Pages, Windows, Repeated, Total, Begin, End,
+                        [&](va_t Address, uint32_t Line) {
+                          if (Line < Begin || Line >= End)
+                            return;
+                          auto &At = Into[Line - Begin];
+                          if (!At.empty() && At.front() != Address)
+                            At.push_back(Address);
+                        });
+
+  // Write directly from the cached text and the anchors on this page.
+  std::string Buf;
+  Buf.reserve(kFastViewEnvelopeReserveBytes + (TextEnd - TextBegin) +
+              (End - Begin) * kFastViewRowReserveBytes);
+  llvm::raw_string_ostream OS(Buf);
+  // Coalesce the short writes for each anchor and line number.
+  OS.SetBuffered();
+  llvm::json::OStream J(OS);
+  J.object([&] {
+    J.attribute("address", vaHex(Entry));
+    J.attribute("complete", End == Total);
+    J.attribute("dialect", "c");
+    if (Preview)
+      J.attribute("function_only", true);
+    if (!Function.LeftOut.empty())
+      J.attribute("left_out", Function.LeftOut);
+    J.attribute("mapping_status", "instruction_anchors");
+    if (End == Total)
+      J.attribute("next_offset", nullptr);
+    else
+      J.attribute("next_offset", static_cast<int64_t>(End));
+    J.attribute("offset", static_cast<int64_t>(Offset));
+    if (Function.Partial)
+      J.attribute("partial", true);
+    J.attribute("provenance_complete", false);
+    J.attribute("representation", "fast");
+    J.attributeArray("rows", [&] {
+      for (size_t I = Begin; I < End; ++I)
+        writeFastRow(J, I, Into[I - Begin]);
+    });
+    J.attribute("schema_version", 1);
+    J.attribute("text", Text.slice(TextBegin, TextEnd));
+    J.attribute("total_lines", static_cast<int64_t>(Total));
+  });
+  OS.flush();
+  return dupStr(Buf);
 }
 
 int neverd_prepare_fast_view(neverd_session_t Sess) {
@@ -464,7 +625,7 @@ int neverd_prepare_fast_view(neverd_session_t Sess) {
   try {
     if (!readyForRoute(*S, Sess))
       return 0;
-    FastFunctionsView &View = currentFastView(*S, std::nullopt);
+    FastFunctionsView &View = currentFastView(*S);
     return View.Complete || readWholeFastView(*S, View) ? 1 : 0;
   } catch (const std::exception &E) {
     S->setError(std::string("fast decompile failed: ") + E.what());

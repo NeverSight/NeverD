@@ -2,12 +2,14 @@
 
 #include "Address.h"
 
+#include <QString>
 #include <QTimer>
 #include <QWidget>
 #include <optional>
 
 namespace neverd::gui {
 
+enum class AddressClass : int;
 class AddressSpace;
 class Session;
 
@@ -37,9 +39,15 @@ protected:
   bool event(QEvent *event) override;
 
 private:
+  struct Location {
+    QString prefix;
+    QString digits;
+  };
+
   void requestOverview();
-  void setHover(std::optional<int> x);
-  QString location(Address address) const;
+  void setHover(std::optional<int> x,
+                std::optional<AddressClass> legend = std::nullopt);
+  Location location(Address address) const;
   QRect trackRect() const;
   std::optional<Address> addressAtX(int x) const;
   Session &session_;
@@ -47,6 +55,7 @@ private:
   QByteArray classes_;
   std::optional<Address> current_;
   std::optional<int> hoverX_;
+  std::optional<AddressClass> hoverLegend_;
   QTimer refresh_;
   quint64 serial_ = 0;
 };

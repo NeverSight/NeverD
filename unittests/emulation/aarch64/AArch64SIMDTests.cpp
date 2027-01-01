@@ -666,7 +666,19 @@ TEST_P(AArch64SIMD, SignedZeroComparisonRejectsScalablePredicate) {
   expectRejected(0x25002020);
 }
 TEST_P(AArch64SIMD, IntegerComparisonsAndReductionsPreserveFullState) {
-  enum Operation { Equal, Zero, Unzip, Narrow, NarrowHigh, Maximum, Minimum };
+  enum Operation {
+    Equal,
+    Zero,
+    Unzip,
+    Zip,
+    Narrow,
+    NarrowHigh,
+    PairSum,
+    PairMaximum,
+    Sum,
+    Maximum,
+    Minimum
+  };
   struct LaneCase {
     Operation Op;
     uint32_t Word;
@@ -734,13 +746,24 @@ TEST_P(AArch64SIMD, IntegerComparisonsAndReductionsPreserveFullState) {
           else if (Case.Op == Unzip)
             Value = Element(I < Count / 2 ? Left[Input] : Right[Input],
                             (I % (Count / 2)) * 2, Bits);
+          else if (Case.Op == Zip)
+            Value = Element(I % 2 ? Right[Input] : Left[Input], I / 2, Bits);
           else if (Case.Op == Narrow || Case.Op == NarrowHigh)
             Value = Element(Left[Input], I, Bits * 2) & Mask;
-          else {
-            Expected[0] =
-                Case.Op == Minimum
-                    ? std::min(Expected[0], Element(Left[Input], I, Bits))
-                    : std::max(Expected[0], Element(Left[Input], I, Bits));
+          else if (Case.Op == PairSum || Case.Op == PairMaximum) {
+            const auto &Source = I < Count / 2 ? Left[Input] : Right[Input];
+            const unsigned First = 2 * (I % (Count / 2));
+            const auto A = Element(Source, First, Bits);
+            const auto B = Element(Source, First + 1, Bits);
+            Value = Case.Op == PairSum ? (A + B) & Mask : std::max(A, B);
+          } else {
+            const auto Lane = Element(Left[Input], I, Bits);
+            if (Case.Op == Sum)
+              Expected[0] = (Expected[0] + Lane) & Mask;
+            else if (Case.Op == Minimum)
+              Expected[0] = std::min(Expected[0], Lane);
+            else
+              Expected[0] = std::max(Expected[0], Lane);
             continue;
           }
           const unsigned At = I * Bits + (Case.Op == NarrowHigh ? 64 : 0);
@@ -765,14 +788,23 @@ REJECT_REDUCTION(SingleLaneCompare, 0x2ee28c3f)
 REJECT_REDUCTION(ScalarByteCompare, 0x7e228c3f)
 REJECT_REDUCTION(ScalarByteZeroCompare, 0x5e20983f)
 REJECT_REDUCTION(SingleLaneUnzip, 0x0ec2183f)
+REJECT_REDUCTION(SingleLaneZip, 0x0ec2383f)
 REJECT_REDUCTION(NarrowBeyond64BitElements, 0x0ee1283f)
+REJECT_REDUCTION(SingleLanePairSum, 0x0ee2bc3f)
+REJECT_REDUCTION(ScalarWordPairSum, 0x5eb1b83f)
+REJECT_REDUCTION(DoubleWordPairMaximum, 0x6ee2a43f)
+REJECT_REDUCTION(ScalablePairSum, 0x4491a05f)
+REJECT_REDUCTION(ScalablePairMaximum, 0x4495a05f)
 REJECT_REDUCTION(TwoLaneWordMaximum, 0x2eb0a83f)
+REJECT_REDUCTION(TwoLaneWordSum, 0x0eb1b83f)
+REJECT_REDUCTION(DoubleWordSum, 0x4ef1b83f)
 REJECT_REDUCTION(DoubleWordMaximum, 0x6ef0a83f)
 REJECT_REDUCTION(ScalableMaximum, 0x0409203f)
 REJECT_REDUCTION(TwoLaneWordMinimum, 0x2eb1a83f)
 REJECT_REDUCTION(DoubleWordMinimum, 0x6ef1a83f)
 REJECT_REDUCTION(ScalableMinimum, 0x040b203f)
 REJECT_REDUCTION(ScalableUnzip, 0x0522683f)
+REJECT_REDUCTION(ScalableZip, 0x0522603f)
 #undef REJECT_REDUCTION
 TEST_P(AArch64SIMD, CMHIReservedSingleLaneVectorIsRejected) {
   expectRejected(0x2ee2343f);

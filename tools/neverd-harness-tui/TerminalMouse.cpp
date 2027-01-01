@@ -142,7 +142,7 @@ void WorkspaceScreen::handleMouse(const Mouse &mouse) {
       Mark.reset();
     return;
   }
-  if (dragPassage(mouse))
+  if (dragPassage(mouse) || dragImage(mouse))
     return;
   if ((mouse.button == Mouse::WheelUp || mouse.button == Mouse::WheelDown) &&
       mouse.motion == Mouse::Pressed) {
@@ -155,6 +155,8 @@ void WorkspaceScreen::handleMouse(const Mouse &mouse) {
       Guide->Top += step * std::min(3, Guide->Rows);
     else if (Current == Page::Chat)
       scrollTranscript(delta);
+    else if (Current == Page::Image)
+      handleImage(Event::Character(step < 0 ? '+' : '-'));
     else if (listPage() && Client.connected())
       handleList(step < 0 ? Event::ArrowUp : Event::ArrowDown);
     else if (Current == Page::Reader || Current == Page::Activity ||

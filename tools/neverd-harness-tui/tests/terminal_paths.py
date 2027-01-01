@@ -11,6 +11,13 @@ from terminal_workspace import command, CTRL_K, ESC
 F2, F3, F6, CTRL_U = b"\x1bOQ", b"\x1bOR", b"\x1b[17~", b"\x15"
 
 
+def expect_current_folder(view, name):
+    # ConPTY can still be repainting the parent, which shows both "Select
+    # folder" and the child's name on separate rows. Accept Enter only once
+    # the selected action names the destination itself.
+    view.expect(re.compile(rf"› +Select folder +· +{re.escape(name)} *$", re.M), "Parent folder")
+
+
 def exercise(tui, cli, root, server):
     server.plan, server.requests, server.times = [
         stream("From the conversation."), stream("From the other project.")
@@ -40,8 +47,12 @@ def exercise(tui, cli, root, server):
                        ("文件.txt", "example"), (".private", "hidden")):
         (entries / name).write_text(data, encoding="utf-8")
     output = ws.book / "Saved reports"
+    report = output / "record.md"
 
-    with terminal(tui, root) as view:
+    # Leave room for the filename in the one-line export notice even
+    # when the host puts temporary projects under a long directory.
+    notice = f"  Conversation exported to {report}.  "
+    with terminal(tui, root, columns=max(125, len(notice.encode()))) as view:
         view.expect("Keep the draft")
         # Returning from cross-project search restores the second matching
         # row as well as the text, so Enter still opens the selected action.
@@ -55,7 +66,10 @@ def exercise(tui, cli, root, server):
         view.expect("Analysis object path", "F3 Browse")
         # Cancelling a request also restores the cursor, even if a listing
         # arrives after the dialog has closed.
-        view.write(b"book/abc" + b"\x1b[D" + F3 + ESC)
+        view.write(b"book/abc" + b"\x1b[D" + F3)
+        # Send a discrete key so ConPTY can distinguish Escape from a VT
+        # prefix. Do not wait for the directory listing before cancelling.
+        view.write(ESC)
         view.expect("book/abc", "F3 Browse")
         view.write(b"X")
         view.expect("book/abXc")
@@ -92,7 +106,7 @@ def exercise(tui, cli, root, server):
         view.write(F6 + b"new folder\rSaved reports\r")
         view.expect("Saved reports", "Y Confirm")
         view.write(b"y")
-        view.expect("Select folder", "Saved reports", "Parent folder")
+        expect_current_folder(view, output.name)
         assert output.is_dir()
         view.write(b"\r")
         view.expect("Directory for new project", "Saved reports", "F3 Browse")
@@ -102,16 +116,16 @@ def exercise(tui, cli, root, server):
         command(view, "export", "Export conversation")
         view.write(b"export conversation\r")
         view.expect("F3 Browse", ".md")
-        view.write(b"record.md" + F3)
+        view.write(report.name.encode() + F3)
         view.expect("Saved reports/", "Select folder")
         view.write(b"saved reports\r")
-        view.expect("Select folder", "Saved reports", "Parent folder")
+        expect_current_folder(view, output.name)
         view.write(b"\r")
-        view.expect("Saved reports", "record.md", "Enter Apply")
+        view.expect("Saved reports", report.name, "Enter Apply")
         assert not any(output.iterdir())
         view.write(b"\r")
-        view.expect("Keep the draft", "record.md")
-        assert "From the conversation." in (output / "record.md").read_text(encoding="utf-8")
+        view.expect("Keep the draft", "Conversation exported to", report.name)
+        assert "From the conversation." in report.read_text(encoding="utf-8")
 
         # F2 lists only this project's chats. Expand a failed search to
         # other projects with Ctrl-K without retyping the conversation name.
@@ -127,7 +141,7 @@ def exercise(tui, cli, root, server):
         directory = view.expect("Review copies/", "Select folder")
         assert "Saved reports/" not in directory
         view.write(b"review copies\r")
-        view.expect("Parent folder", "Select folder", "Review copies")
+        expect_current_folder(view, copies.name)
         view.write(b"\r")
         view.expect("Review copies", "other.md", "Enter Apply")
         view.write(b"\r")
@@ -144,6 +158,38 @@ def exercise(tui, cli, root, server):
         ws.open()
         assert ws.state["draft"] == "Keep the draft"
         assert not ws.state["activeProject"].get("objects")
+    finally:
+        ws.close()
+    with terminal(tui, root, columns=128) as view:
+        view.expect("Keep the draft")
+        command(view, "objects", "Add multiple files")
+        view.write(b"add multiple files\r")
+        view.expect("One absolute file path per line", "F5 Save")
+        first, second = entries / "a-long.txt", entries / "文件.txt"
+        view.submit(f"{first}\nfile://example.invalid/share/test.txt", chat=False)
+        view.expect("Check the path and file type.", "example.invalid")
+        view.write(CTRL_U)
+        view.submit(f'"{first}"\n{second.as_uri()}\n{first.as_uri()}', chat=False)
+        preview = view.expect("Y Confirm", "Project  ·  Path fixture", "Files  ·  2",
+                              "1.  ", "a-long.txt", "2.  ", "文件.txt")
+        assert preview.count("a-long.txt") == 1
+        view.write(ESC)
+        view.expect("One absolute file path per line", "F5 Save", "a-long.txt")
+        view.write(b"\x1b[15~")
+        view.expect("Y Confirm", "Path fixture", "文件.txt")
+        view.write(b"y")
+        # The imports run independently. Wait until the project is idle and
+        # confirm both rows in the TUI before closing the workspace.
+        view.expect("READY", "Keep the draft", "Its file fingerprint is saved")
+        command(view, "objects", "Add multiple files", first.name, second.name)
+        view.quit()
+    try:
+        ws.open()
+        assert ws.state["activeId"] == current and ws.state["draft"] == "Keep the draft"
+        assert not ws.state.get("draftContext")
+        assert sorted(row["name"] for row in ws.state["activeProject"]["objects"]) == [
+            first.name, second.name
+        ]
     finally:
         ws.close()
     assert len(server.requests) == 2

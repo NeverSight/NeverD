@@ -1,5 +1,7 @@
 add_neverd_component_library(NeverDPipeline
   BytecodeRecovery.cpp
+  NERecovery.cpp
+  WasmAnalysis.cpp
   WasmRecovery.cpp
   CILRecovery.cpp
   BytecodeSourceEvidence.cpp
@@ -59,7 +61,9 @@ add_neverd_component_library(NeverDPipeline
   PipelineResultSources.cpp
   PipelineStructReturn.cpp
   PipelineStructReturnCallSites.cpp
+  PipelineUnreadArguments.cpp
   PipelineUnsetRecordFields.cpp
+  PipelineReturnComputation.cpp
   PipelineReturnContracts.cpp
   PipelineDoubleWordShift.cpp
   PipelineDoubleWordSum.cpp

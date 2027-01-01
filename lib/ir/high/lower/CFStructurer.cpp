@@ -16,11 +16,14 @@
 //===----------------------------------------------------------------------===//
 
 #include "CompareTreeSwitch.h"
+#include "MIPSAccessChecks.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/med/MedCodeIdentity.h"
+#include "neverd/ir/med/MedDispatchSlots.h"
 
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
@@ -632,7 +635,10 @@ std::vector<int> highBlockLayout(const MedFunc &Med,
     Stack.pop_back();
   }
   std::vector<int> Order(Post.rbegin(), Post.rend());
-  for (int I = 0; I < Count; ++I)
+  // The walk only follows ordinary edges. A handler it did not visit can
+  // contain a split instruction too. Keep its effect next to the guard:
+  // a jump to the shared address would rerun the guard.
+  for (int I : AddressOrder)
     if (!Seen[I])
       Order.push_back(I);
   if (SEHOnly) {
@@ -690,6 +696,11 @@ void MedToHighConverter::structureControlFlow(HighFunc &Func,
       NativeEntries.push_back(Block.StartAddr);
   }
   llvm::sort(NativeEntries);
+  std::set<va_t> DelayedCases;
+  if (isMIPS(TargetArch))
+    for (const JumpTable &Table : Med.JumpTables)
+      if (!Table.MutatedUnsafe)
+        DelayedCases.insert(Table.Targets.begin(), Table.Targets.end());
   const std::vector<CompareTreeSwitch> Trees =
       OpCount > limits::kMaxStructuredHighStmts
           ? std::vector<CompareTreeSwitch>()
@@ -711,6 +722,7 @@ void MedToHighConverter::structureControlFlow(HighFunc &Func,
   }
 
   planDispatchSelectors(Med);
+  const auto DispatchReads = aarch64DispatchReads(Med, Image);
 
   std::set<int> Dispatched = TreeInterior;
   for (const auto &[Root, Tree] : TreeAt)
@@ -724,6 +736,9 @@ void MedToHighConverter::structureControlFlow(HighFunc &Func,
     NextEmitted[Pos - 1] =
         TreeInterior.count(Order[Pos]) ? NextEmitted[Pos] : Order[Pos];
 
+  // Keep all machine checks through argument and return recovery.
+  llvm::SmallPtrSet<const MedOp *, 8> ImpliedChecks;
+  findImpliedMIPSChecks(Med, TargetArch, ImpliedChecks);
   for (size_t Pos = 0; Pos < Order.size(); ++Pos) {
     const int BlkIdx = Order[Pos];
     // A compare tree's interior blocks run at its root, inside its switch.
@@ -755,9 +770,14 @@ void MedToHighConverter::structureControlFlow(HighFunc &Func,
         insertItaniumPadCopies(Func, CurBlock, CurOp, PhiCopies);
         lowerCall(Func, CurBlock, CurOp);
         break;
-      case NdOp::INTRINSIC:
-        lowerIntrinsic(Func, CurBlock, CurOp, OpIdx);
+      case NdOp::INTRINSIC: {
+        if (ImpliedChecks.contains(&CurOp))
+          continue;
+        const auto It = DispatchReads.find(&CurOp);
+        lowerIntrinsic(Func, CurBlock, CurOp, OpIdx,
+                       It == DispatchReads.end() ? 0 : It->second);
         break;
+      }
       case NdOp::INDIR_CALL:
         insertItaniumPadCopies(Func, CurBlock, CurOp, PhiCopies);
         lowerCallInd(Func, CurBlock, CurOp);
@@ -919,13 +939,22 @@ void MedToHighConverter::structureControlFlow(HighFunc &Func,
     // effects and edge PHI copies, even if they are emitted first.
     const auto First = llvm::upper_bound(NativeEntries, CurBlock.StartAddr);
     const bool Guarded = CurBlock.Role == MedBlockRole::PredicatedEffect;
-    if (Guarded ||
+    // A switch arm may start with a delayed jump. Entering the arm runs
+    // its slot before any edge copies. The later transfer is source
+    // provenance, not another entry at the same address.
+    const bool LateHead = DelayedCases.count(Entry) && !CurBlock.Ops.empty() &&
+                          CurBlock.Ops.back().Opcode == NdOp::BRANCH &&
+                          CurBlock.Ops.back().Addr == Entry &&
+                          BlkBodyStart < Func.Body.size() &&
+                          Func.Body[BlkBodyStart].Addr > Entry &&
+                          Func.Body[BlkBodyStart].Addr < CurBlock.EndAddr;
+    if (Guarded || LateHead ||
         (First != NativeEntries.end() && *First < CurBlock.EndAddr)) {
       const auto Last =
           std::lower_bound(First, NativeEntries.end(), CurBlock.EndAddr);
       for (size_t I = BlkBodyStart; I < Func.Body.size(); ++I)
         walkStmt(Func.Body[I], [&](HighStmt &S) {
-          if ((Guarded && Entry && S.Addr == Entry) ||
+          if (((Guarded || LateHead) && Entry && S.Addr == Entry) ||
               std::binary_search(First, Last, S.Addr)) {
             S.NonEntryInstruction = S.Addr;
             S.Addr = 0;

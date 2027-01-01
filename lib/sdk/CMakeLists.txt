@@ -27,6 +27,7 @@ set(NEVERD_SDK_SOURCES
     capi/NeverDCAPIDecompile.cpp
     capi/X86/InlineAssemblyView.cpp
     capi/PartialSource.cpp
+    capi/FunctionAssembly.cpp
     capi/NeverDCAPIDevirtualize.cpp
     capi/NeverDCAPIEmulation.cpp
     capi/NeverDCAPIModules.cpp
@@ -42,6 +43,7 @@ set(NEVERD_SDK_SOURCES
     capi/NeverDCAPISwift.cpp
     capi/BytecodeOperands.cpp
     capi/NeverDCAPIDisasm.cpp
+    capi/ProcessorImage.cpp
     capi/NeverDCAPIEmbeddedObjects.cpp
     capi/InstructionFlow.cpp
     capi/BinaryComparison.cpp
@@ -52,7 +54,6 @@ set(NEVERD_SDK_SOURCES
     capi/ComparisonSource.cpp
     capi/NeverDCAPIDiff.cpp
     capi/NeverDCAPILineage.cpp
-    capi/ProgramMain.cpp
     capi/ImageStrings.cpp
     capi/LLVMFunctionView.cpp
     capi/NeverDCAPICallPaths.cpp
@@ -112,7 +113,8 @@ endif()
 # The instruction reference (resources/isa), embedded so a lookup reads no file
 # at run time. common.json holds the labels, categories and spelling notes
 # every reply uses; each other document is one instruction-set family.
-set(NEVERD_ISA_HELP_DOCUMENTS common x86 arm64 arm mips riscv ppc evm sbf)
+set(NEVERD_ISA_HELP_DOCUMENTS common x86 arm64 arm mips riscv ppc evm sbf
+    jvm dex python lua luajit luau luastack wasm cil)
 set(NEVERD_ISA_HELP_DIR "${CMAKE_CURRENT_BINARY_DIR}/isa")
 set(NEVERD_ISA_HELP_INCLUDES)
 foreach(_document IN LISTS NEVERD_ISA_HELP_DOCUMENTS)
@@ -164,7 +166,7 @@ set_property(SOURCE capi/IRHelp.cpp APPEND PROPERTY
 set(NEVERD_C_SUPPORT_FILES
     neverd_eh.h neverd_eh_itanium.cpp neverd_eh_x86_64.S neverd_eh_aarch64.S
     neverd_eh_i386.S neverd_eh_arm.S neverd_eh_mingw_x86_64.S neverd_eh_msvc.h neverd_eh_msvc.c neverd_eh_msvc_x86_64.S
-    neverd_eh_msvc_aarch64.S
+    neverd_eh_msvc_aarch64.S neverd_eh_msvc_arm.S
     neverd_go.h neverd_go.c neverd_abi.h neverd_abi_aarch64.S)
 set(NEVERD_C_SUPPORT_EMBED_DIR "${CMAKE_CURRENT_BINARY_DIR}/c_support")
 set(NEVERD_C_SUPPORT_INCLUDES)
@@ -188,6 +190,21 @@ set_property(SOURCE capi/NeverDCAPICSupport.cpp APPEND PROPERTY
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDProjectDatabase.cmake)
 neverd_add_project_database()
+# What a session and the command line's light entry, which has none, both
+# read of an image: its list of functions and what its debug information
+# declares of them.
+add_neverd_component_library(NeverDImageFunctions
+    capi/DebugPrototypes.cpp
+    capi/ImageFunctions.cpp
+    capi/ProgramMain.cpp
+
+    LINK_COMPONENTS
+    DebugInfo
+    Decode
+    Fast
+    IRLow
+    LibC
+    Loader)
 add_library(neverd_shared SHARED ${NEVERD_SDK_SOURCES})
 neverd_stage_notices(neverd_shared nlohmann-json "${CMAKE_SOURCE_DIR}/LICENSES/nlohmann-json/LICENSE.MIT")
 if(BUILD_TESTING)
@@ -209,6 +226,7 @@ target_link_libraries(neverd_shared PRIVATE
     NeverDLibC
     NeverDSupport
     NeverDDebugInfo
+    NeverDImageFunctions
     NeverDPipeline)
 if(NEVERD_ENABLE_WEB_ANALYSIS)
     target_sources(neverd_shared PRIVATE capi/TauriInitializer.cpp)
@@ -271,7 +289,8 @@ target_link_libraries(neverd_shared PRIVATE
     ${NEVERD_COMMON_LIBS})
 
 if(NEVERD_ENABLE_CPU_EMULATION OR NEVERD_ENABLE_DRIVER_EMULATION)
-    target_link_libraries(neverd_shared PRIVATE NeverDEmulationCPU NeverDEmulationProcess NeverDEmulationWorkload)
+    target_link_libraries(neverd_shared PRIVATE NeverDEmulationCPU NeverDEmulationProcess
+        NeverDEmulationWorkload NeverDEmulationLinuxSupervisor)
     target_compile_definitions(neverd_shared PRIVATE
         NEVERD_ENABLE_CPU_EMULATION=1)
 endif()
@@ -297,7 +316,14 @@ if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
         set(CMAKE_REQUIRED_LINK_OPTIONS "LINKER:-fatal_warnings,-delay-lm")
         check_cxx_source_compiles("int main() { return 0; }" NEVERD_LINKER_HAS_DELAY_INIT)
         cmake_pop_check_state()
-        if(NEVERD_LINKER_HAS_DELAY_INIT)
+        # ld also writes the install name into the delay helper. Unlike
+        # LC_LOAD_DYLIB this copy cannot be relocated by install_name_tool.
+        get_target_property(_neverd_python_library Python3::Python IMPORTED_LOCATION)
+        if(_neverd_python_library)
+            execute_process(COMMAND otool -D "${_neverd_python_library}"
+                OUTPUT_VARIABLE _neverd_python_id)
+        endif()
+        if(NEVERD_LINKER_HAS_DELAY_INIT AND _neverd_python_id MATCHES "\n@rpath/")
             set(CMAKE_CXX_LINK_LIBRARY_USING_neverd_delay_init_SUPPORTED TRUE)
             set(CMAKE_CXX_LINK_LIBRARY_USING_neverd_delay_init "LINKER:-delay_library,<LIBRARY>")
             set(_neverd_python_host "$<LINK_LIBRARY:neverd_delay_init,Python3::Python>")
@@ -449,6 +475,18 @@ endif()
 
 target_compile_definitions(neverd_shared PRIVATE NEVERD_EXPORTS)
 neverd_own_task_scheduler(neverd_shared)
+# A Zstandard inside the library stays its own in a process that has another.
+if(NEVERD_ZSTD_ARCHIVE_IN_SHARED_LIBRARY)
+  get_filename_component(_neverd_zstd_archive "${NEVERD_ZSTD_ARCHIVE}" NAME)
+  target_link_options(neverd_shared PRIVATE
+    "LINKER:--exclude-libs,${_neverd_zstd_archive}")
+  # Web analysis brings the same notices.
+  if(NOT NEVERD_ENABLE_WEB_ANALYSIS)
+    neverd_stage_notices(neverd_shared zstd "${CMAKE_SOURCE_DIR}/LICENSES/zstd")
+    install(DIRECTORY "${CMAKE_SOURCE_DIR}/LICENSES/zstd/"
+            DESTINATION share/neverd/licenses/zstd)
+  endif()
+endif()
 neverd_stage_performance_notices(neverd_shared)
 
 set_target_properties(neverd_shared PROPERTIES
@@ -697,7 +735,9 @@ if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/_limits.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/abi.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/api.py"
+    "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/architecture.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/bytecode.py"
+    "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/execution.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/ffi.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/lineage.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/py.typed")
@@ -705,7 +745,8 @@ if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/examples/analysis_report.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/examples/external_bytecode.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/examples/minimal.py"
-    "${CMAKE_SOURCE_DIR}/pluginsdk/python/examples/semantic_optimizer.py")
+    "${CMAKE_SOURCE_DIR}/pluginsdk/python/examples/semantic_optimizer.py"
+    "${CMAKE_SOURCE_DIR}/pluginsdk/python/examples/tiny_arch.py")
   add_custom_target(neverd-python-plugin-sdk
     COMMAND ${CMAKE_COMMAND} -E make_directory
         "${NEVERD_STAGED_SDK_DIRECTORY}/python"

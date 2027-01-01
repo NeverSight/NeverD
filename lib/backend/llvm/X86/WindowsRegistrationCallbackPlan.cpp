@@ -7,6 +7,7 @@
 #include "WindowsRegistrationFramePrivate.h"
 
 #include "neverd/Limits.h"
+#include "neverd/backend/LLVMControlFlowFailure.h"
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/llvm/LLVMSourceSEHFilter.h"
 #include "neverd/backend/llvm/WindowsEHMetadata.h"
@@ -219,7 +220,8 @@ prepareCallback(llvm::Function &Parent,
     for (llvm::User *User : Slot->users()) {
       if (++WorkUsed > limits::kMaxRegistrationEHStateWork)
         return reject("callback runtime seed uses exceed the work budget");
-      if (User == Definition || isPrivateSlotInitializer(User, *Slot))
+      if (User == Definition ||
+          isPrivateSlotInitializer(User, *Slot, SourceProjection))
         continue;
       auto *Load = llvm::dyn_cast<llvm::LoadInst>(User);
       if (!Load || Load->getType() != Slot->getAllocatedType() ||
@@ -276,8 +278,9 @@ prepareCallback(llvm::Function &Parent,
       return reject("source EBP lies outside the synthetic frame");
   }
   if (NeedsSP)
-    if (llvm::Error Error = checkPrivateStack(Layout, Entry, Body, Seeds, Frame,
-                                              PrivateSlots, WorkUsed))
+    if (llvm::Error Error =
+            checkPrivateStack(Layout, Entry, Body, Seeds, Frame, PrivateSlots,
+                              WorkUsed, nullptr, {}, nullptr, SourceProjection))
       return std::move(Error);
 
   std::set<llvm::AllocaInst *> Needed;
@@ -372,12 +375,16 @@ prepareCallback(llvm::Function &Parent,
       if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(&Instruction)) {
         const auto *Return =
             llvm::dyn_cast_or_null<llvm::ReturnInst>(Call->getNextNode());
-        const bool SourceResult =
-            SourceProjection && Return && sourceSEHFilterResult(*Return);
+        // The bundles of a filter's result and of a jump without a proved
+        // target name source facts, no state of the original call.
+        const bool SourceMark =
+            (SourceProjection && Return && sourceSEHFilterResult(*Return)) ||
+            (Call->hasOperandBundles() &&
+             llvm_control_flow_failure::get(*Call));
         if ((llvm::isa<llvm::CallInst>(Call) &&
              llvm::cast<llvm::CallInst>(Call)->isMustTailCall()) ||
             (Call->isInlineAsm() && !x86DivideErrorDivisor(*Call, Arch::X86)) ||
-            (Call->hasOperandBundles() && !SourceResult) ||
+            (Call->hasOperandBundles() && !SourceMark) ||
             Call->hasFnAttr(llvm::Attribute::ReturnsTwice))
           return reject("callback call depends on its original ABI context");
       }

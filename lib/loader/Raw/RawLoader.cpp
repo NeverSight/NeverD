@@ -8,6 +8,8 @@
 
 #include "../AArch64LinuxEFI.h"
 #include "../AArch64LinuxKallsyms.h"
+#include "M68KVectorTable.h"
+#include "MegaDrive.h"
 
 #include "neverd/Limits.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
@@ -18,11 +20,13 @@
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/FormatVariadic.h"
 #include "llvm/Support/Path.h"
 
 #include <algorithm>
 #include <map>
+#include <set>
 
 namespace neverd {
 
@@ -167,8 +171,21 @@ llvm::StringRef getRawPlatformText(BinaryFormat Format) {
   return {};
 }
 
-llvm::Expected<RawMapping> resolveRawMapping(const RawLoadOptions &Options,
-                                             uint64_t FileSize) {
+llvm::Error RawLoadOptions::validateProcessorOptions() const {
+  if ((Vectors || !AdditionalEntries.empty()) && TheArch != Arch::M68K)
+    return rawError("vectors and additional entries require a 68000 image");
+  if (isLaterM68KMode(Mode) && TheArch != Arch::M68K)
+    return rawError("68010 and 68020 modes require an M68K image");
+  if (TheArch == Arch::M68K && (getRawProcessorName(TheArch, Mode).empty() ||
+                                (Platform && *Platform != BinaryFormat::ELF)))
+    return rawError("unsupported 68000 processor mode or platform");
+  return llvm::Error::success();
+}
+
+static llvm::Expected<RawMapping>
+resolveRawExtent(const RawLoadOptions &Options, uint64_t FileSize) {
+  if (auto Error = Options.validateProcessorOptions())
+    return std::move(Error);
   // The bytes the options name, all of them, at the address they name.
   if (Options.Offset >= FileSize)
     return rawError(llvm::formatv("file offset {0:x} is not before the end of "
@@ -192,7 +209,54 @@ llvm::Expected<RawMapping> resolveRawMapping(const RawLoadOptions &Options,
   if (Entry < Options.Base || Entry - Options.Base >= Size)
     return rawError(
         llvm::formatv("entry {0:x} is outside the loaded bytes", Entry));
+  if (Options.TheArch == Arch::M68K) {
+    const auto Valid = [&](va_t Address) {
+      return m68k::vectors::namesInstruction(Size, Options.Base, 0, Address);
+    };
+    if (!Valid(Entry) || !llvm::all_of(Options.AdditionalEntries, Valid))
+      return rawError("68000 entry must point to an aligned instruction word");
+  }
   return RawMapping{Size, Entry, Wide ? Bitness::Bits64 : Bitness::Bits32};
+}
+
+llvm::Expected<RawMapping> resolveRawMapping(const RawLoadOptions &Options,
+                                             uint64_t FileSize) {
+  if (Options.Vectors)
+    return rawError("reading the 68000 reset vector requires the file bytes");
+  return resolveRawExtent(Options, FileSize);
+}
+
+llvm::Expected<RawMapping> resolveRawMapping(const RawLoadOptions &Options,
+                                             llvm::ArrayRef<uint8_t> File) {
+  auto Mapping = resolveRawExtent(Options, File.size());
+  if (!Mapping || Options.TheArch != Arch::M68K)
+    return Mapping;
+  const auto Bytes = File.slice(Options.Offset, Mapping->Size);
+  const auto ROM = Options.Base || Options.Mode != InstructionMode::Default
+                       ? std::nullopt
+                       : mega_drive::readHeader(Bytes);
+  if (ROM) {
+    if (!ROM->Diagnostic.empty())
+      return rawError(ROM->Diagnostic);
+    Mapping->Header = RawHeader::MegaDrive;
+    Mapping->CodeOffset = mega_drive::kProgram;
+    Mapping->Entry = Options.Entry.value_or(ROM->Entry);
+  } else if (Options.Vectors) {
+    Mapping->Header = RawHeader::M68KVectors;
+    Mapping->CodeOffset = m68k::vectors::kTableSize;
+    const auto Reset =
+        m68k::vectors::readReset(Bytes, Options.Base, Mapping->CodeOffset);
+    if (!Reset)
+      return rawError("invalid 68000 reset vectors");
+    Mapping->Entry = Options.Entry.value_or(*Reset);
+  }
+  const auto InData = [&](va_t Address) {
+    return Address - Options.Base < Mapping->CodeOffset;
+  };
+  if (InData(Mapping->Entry) || llvm::any_of(Options.AdditionalEntries, InData))
+    return rawError(ROM ? "Mega Drive entry overlaps the vectors or ROM header"
+                        : "68000 entry overlaps the vector table");
+  return Mapping;
 }
 
 std::unique_ptr<RawLoader> RawLoader::detect(llvm::ArrayRef<uint8_t> Bytes) {
@@ -200,6 +264,14 @@ std::unique_ptr<RawLoader> RawLoader::detect(llvm::ArrayRef<uint8_t> Bytes) {
   if (linux_arm64::flatBootEntry(Bytes)) {
     Options.TheArch = Arch::AArch64;
     Options.Platform = BinaryFormat::ELF;
+    return std::make_unique<RawLoader>(std::move(Options));
+  }
+  if (mega_drive::readHeader(Bytes)) {
+    // loadBuffer validates the selected bytes and reads the reset PC.
+    // The cartridge declares no operating system or C calling convention.
+    Options.TheArch = Arch::M68K;
+    Options.ProcessorDetected = true;
+    Options.ProcessorEvidence = kMegaDriveEvidence.str();
     return std::make_unique<RawLoader>(std::move(Options));
   }
   // A Cortex-M part runs only Thumb code, under the AAPCS, from the Reset
@@ -232,7 +304,7 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
     return rawError("no processor to read the file as");
   BinaryImage Img;
   initializeImage(Buffer, Img, BinaryFormat::Raw, true, Progress);
-  auto Mapping = resolveRawMapping(Options, Img.Raw.size());
+  auto Mapping = resolveRawMapping(Options, llvm::ArrayRef<uint8_t>(Img.Raw));
   if (!Mapping)
     return Mapping.takeError();
   const auto Size = Mapping->Size;
@@ -241,12 +313,12 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   Img.Mode = Options.Mode;
   Img.Bits = Mapping->Bits;
   Img.Base = Options.Base;
-  Img.Entry = Entry;
   // Unknown until detection reads the platform from the code.
   Img.ConventionFormat = Options.Platform.value_or(BinaryFormat::Unknown);
   Img.IsRelocatable = false;
 
   const llvm::ArrayRef<uint8_t> Bytes(Img.Raw.data() + Options.Offset, Size);
+  Img.Entry = Entry;
   const auto map = [&](llvm::StringRef Name, uint64_t At, uint64_t Length,
                        uint64_t FileSize, SegmentFlags Flags) {
     auto &Seg = Img.Segments.emplace_back();
@@ -271,7 +343,14 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   const auto RX = SegmentFlags::Readable | SegmentFlags::Executable;
   const auto RW = SegmentFlags::Readable | SegmentFlags::Writable;
   const auto Layout = Whole ? bootSections(Img) : std::nullopt;
-  if (Layout) {
+  if (Mapping->Header != RawHeader::None) {
+    const bool ROM = Mapping->Header == RawHeader::MegaDrive;
+    const auto Program = Mapping->CodeOffset;
+    map(ROM ? kMegaDriveHeaderName : kM68KVectorTableName, 0, Program, Program,
+        SegmentFlags::Readable);
+    map(ROM ? kMegaDriveROMName : kSegmentName, Program, Size - Program,
+        Size - Program, RX);
+  } else if (Layout) {
     // The first words execute in the non-EFI boot path. Keep extra raw
     // bytes after image_size addressable, but not part of executable text.
     map("<Image header>", 0, Layout->Text.VirtualAddress,
@@ -307,8 +386,7 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   } else {
     map(kSegmentName, 0, Size, Size, RX);
   }
-  // A vector table opening Thumb code names a Cortex-M part's handlers, the
-  // entry's among them; the part has no ARM state.
+  // A valid vector names one function even if several exceptions share it.
   std::map<va_t, unsigned> Handlers;
   const bool CortexM = Img.Arch == Arch::ARM &&
                        Img.Mode == InstructionMode::Thumb &&
@@ -325,15 +403,31 @@ RawLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
             kCortexMPlacementCode.str(),
             llvm::formatv(kCortexMPlacementText.data(), Img.Base).str());
   }
+  if (Mapping->Header != RawHeader::None)
+    Handlers = m68k::vectors::readHandlers(Bytes, Img.Base, Mapping->CodeOffset,
+                                           Img.Mode);
+  const auto HandlerName = [&](unsigned Vector) {
+    if (CortexM)
+      return cortexMHandlerName(Vector);
+    if (Vector == m68k::vectors::kResetVector / sizeof(uint32_t))
+      return kM68KResetName.str();
+    return llvm::formatv(kM68KHandlerName.data(), Vector).str();
+  };
   const auto EntryHandler = Handlers.find(Entry);
   Img.addSymbol(EntryHandler != Handlers.end()
-                    ? cortexMHandlerName(EntryHandler->second)
+                    ? HandlerName(EntryHandler->second)
                     : kEntryName.str(),
                 Entry, 0, /*IsFunc=*/true);
   for (const auto &[Handler, Exception] : Handlers)
     if (Handler != Entry)
-      Img.addSymbol(cortexMHandlerName(Exception), Handler, 0,
+      Img.addSymbol(HandlerName(Exception), Handler, 0,
                     /*IsFunc=*/true);
+  std::set<va_t> Extra;
+  for (const auto Address : Options.AdditionalEntries)
+    if (Address != Entry && !Handlers.count(Address) &&
+        Extra.insert(Address).second)
+      Img.addSymbol(llvm::formatv(kM68KExtraEntryName.data(), Address).str(),
+                    Address, 0, /*IsFunc=*/true);
   // Code whose address the image keeps starts a function only if discovery
   // decodes one there.
   if (CortexM)

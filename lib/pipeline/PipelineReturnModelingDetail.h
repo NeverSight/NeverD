@@ -31,9 +31,12 @@
 namespace neverd {
 
 struct BinaryImage;
+struct LowFunc;
 struct MedFunc;
 struct MedReturnReg;
 struct MedOp;
+struct MedVar;
+struct OmittedCalleeBodies;
 struct PipelineResult;
 class DebugContext;
 
@@ -196,15 +199,40 @@ void materializeX64RecordCallSites(
 /// Bind declared scalar floating results to their physical return register,
 /// and propagate the resulting types through forwarding calls in both routes.
 /// A function \p Dbg declares returning its result in an integer register
-/// returns no float, whatever its body leaves in the vector one.
+/// returns no float, whatever its body leaves in the vector one.  With
+/// \p SourceParameterReads, as recoverModuleCallAbi takes it and
+/// \p SourceDeclarations, reads the direct callees the run leaves out that
+/// take or return floats, and settles their results the same way
+/// (OmittedCalleeBodies::FloatResults).
 void bindFloatCallResults(const BinaryImage &Img, PipelineResult &Result,
-                          const DebugContext *Dbg = nullptr);
+                          const DebugContext *Dbg = nullptr,
+                          bool SourceDeclarations = false,
+                          bool SourceParameterReads = false);
+
+/// Scalar floating widths settled by this selection, including zero for
+/// inferred floating results only observed in the x64 integer register.
+std::map<va_t, uint16_t>
+omittedFloatResults(const BinaryImage &Img, const PipelineResult &Result,
+                    const OmittedCalleeBodies &Omitted);
 
 /// After binding float and record results, keep the caller's value where
 /// a callee preserves RAX (x86-64 register summary) or an argument word (ARM
 /// leaf).
 void keepCallersValueInReturnRegister(const BinaryImage &Img,
                                       PipelineResult &Result);
+
+/// A Microsoft C++ constructor returns the object it was called on, which its
+/// callers go on with, and C declares it without a result; a function given
+/// room for its result returns that room's address.  Once call recovery has
+/// bound the arguments, read the argument for the result: a value of the
+/// caller's own, whatever the memory it came from holds after the call.
+/// \p Names gives the link names of the run's functions and imports,
+/// \p ImageNames those of the image's other functions where they are known;
+/// \p Dbg states what other functions return (FunctionSym::ReturnedParameter).
+void readReturnedArguments(const BinaryImage &Img, PipelineResult &Result,
+                           const std::map<va_t, std::string> &Names,
+                           const std::map<va_t, std::string> *ImageNames,
+                           const DebugContext *Dbg);
 
 /// Settle which functions return no value a caller could rely on
 /// (MedFunc::ReturnsNoValue), once for both C backends.
@@ -214,6 +242,18 @@ void settleReturnContracts(
     const BinaryImage &Img, PipelineResult &Result,
     const DebugContext *Dbg = nullptr,
     MedStackProjection Projection = MedStackProjection::Machine);
+
+/// What the returns of \p Func leave in the integer result register, for each
+/// that one value reaches. An x86 return names it; elsewhere a return names
+/// the address it goes to.
+std::vector<MedVar> integerReturnValues(const MedFunc &Func,
+                                        const TargetRegInfo &TRI,
+                                        const BinaryImage &Img);
+
+/// Whether an instruction of \p Low computes the integer return register for a
+/// return alone: from registers, not as a constant or as what another register
+/// held on entry, and read by nothing before the return.
+bool computesResultForReturn(const LowFunc &Low, const TargetRegInfo &TRI);
 
 /// Source signature probe of one complete arm64 Linux idle poll body. Require
 /// an exit that supplies no result. Untyped calls and full-width scratch used
@@ -231,6 +271,12 @@ bool provesOmittedIdlePollReturnsNoValue(const BinaryImage &Img,
 /// \p CallersComplete.
 void proveUnsetRecordFieldsUnread(const BinaryImage &Img,
                                   PipelineResult &Result, bool CallersComplete);
+
+/// Passes zero for each argument a declaration gives a direct call that its
+/// callee never reads, in a register (PipelineResult::CallUnreadGPRs) or on
+/// the stack (PipelineResult::CallUnreadStackWords), where some way into the
+/// call brings in no value the caller computed or was given.
+void passUnreadArguments(const BinaryImage &Img, PipelineResult &Result);
 
 /// Remodel struct-return tail-call forwarders after call-ABI recovery so the
 /// forwarding call produces every field register the RETURN reassembles.

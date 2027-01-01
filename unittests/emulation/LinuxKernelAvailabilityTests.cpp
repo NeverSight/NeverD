@@ -87,6 +87,55 @@ TEST(LinuxKernelAvailability, AbsenceAppliesOnlyToDeclaredInterfaces) {
   ASSERT_TRUE(bool(E));
   EXPECT_EQ(llvm::toString(std::move(E)), KernelOptions);
 }
+TEST(LinuxKernelAvailability, DescriptorCallAbsenceMatchesReleaseTables) {
+  auto Explicit = processOptionsFromJSON(
+      R"({"linux_kernel":{"unavailable_syscalls":["close_range","epoll_pwait2","statx","faccessat2"]}})");
+  ASSERT_TRUE(bool(Explicit)) << llvm::toString(Explicit.takeError());
+  EXPECT_TRUE(
+      unavailableKernelService(ServiceKind::CloseRange, Explicit->LinuxKernel));
+  EXPECT_TRUE(unavailableKernelService(ServiceKind::EpollPwait2,
+                                       Explicit->LinuxKernel));
+  EXPECT_TRUE(
+      unavailableKernelService(ServiceKind::Statx, Explicit->LinuxKernel));
+  EXPECT_TRUE(
+      unavailableKernelService(ServiceKind::FaccessAt2, Explicit->LinuxKernel));
+  for (const char *Release : {
+#define NEVERD_GKI_RELEASE_CASE(Name, Label, ...) Label,
+#include "GKIReleaseCases.def"
+#undef NEVERD_GKI_RELEASE_CASE
+       }) {
+    SCOPED_TRACE(Release);
+    const bool Old = llvm::StringRef(Release).ends_with("-5.10");
+    std::string Start =
+        std::string(R"({"linux_kernel":{"gki":")") + Release + "\"";
+    auto Parsed = processOptionsFromJSON(Start + "}}");
+    ASSERT_TRUE(bool(Parsed)) << llvm::toString(Parsed.takeError());
+    EXPECT_EQ(
+        unavailableKernelService(ServiceKind::EpollPwait2, Parsed->LinuxKernel),
+        Old);
+    EXPECT_FALSE(
+        unavailableKernelService(ServiceKind::CloseRange, Parsed->LinuxKernel));
+    auto Wait = processOptionsFromJSON(
+        Start + R"(,"unavailable_syscalls":["epoll_pwait2"]}})");
+    EXPECT_EQ(bool(Wait), Old);
+    if (!Wait)
+      llvm::consumeError(Wait.takeError());
+    for (const char *Name : {"close_range", "statx", "faccessat2"}) {
+      auto Conflict = processOptionsFromJSON(
+          Start + R"(,"unavailable_syscalls":[")" + Name + R"("]}})");
+      ASSERT_FALSE(bool(Conflict)) << Name;
+      llvm::consumeError(Conflict.takeError());
+    }
+    const auto *Rules = gkiRules(*Parsed->LinuxKernel->GKI);
+    ASSERT_TRUE(Rules);
+    EXPECT_EQ(Rules->NullStatus, llvm::StringRef(Release).ends_with("-6.18")
+                                     ? StatusNullPath::EmptyFDWithNoFollow
+                                 : llvm::StringRef(Release).ends_with("-6.12")
+                                     ? StatusNullPath::EmptyFD
+                                     : StatusNullPath::Fault);
+  }
+}
+
 TEST(LinuxKernelAvailability, JSONAndTypedInputsFailBeforeLoading) {
   auto O = processOptionsFromJSON(
       R"({"linux_kernel":{"unavailable_syscalls":["pidfd_open"]}})");

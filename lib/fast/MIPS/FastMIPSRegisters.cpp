@@ -10,10 +10,13 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../FastExplore.h"
+#include "../FastGraph.h"
 #include "../FastRegisters.h"
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/low/MIPS/MIPSTimingCheck.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/MIPSImageMetadata.h"
@@ -22,10 +25,46 @@
 #include "llvm/BinaryFormat/ELF.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <vector>
 
 using namespace neverd;
 using namespace neverd::fast;
+
+namespace {
+
+/// Whether \p Function uses nothing that a MIPS I to III processor has not
+/// delivered yet, so that its text needs to say nothing of the pipeline.
+bool keepsToPipeline(ExploredFunction &Function, const FunctionGraph &Graph,
+                     const BinaryImage &Image, std::string &Why) {
+  std::vector<mips::TimedRun> Runs(Graph.Blocks.size());
+  for (uint32_t I = 0; I != Runs.size(); ++I) {
+    mips::TimedRun &Run = Runs[I];
+    const Block &B = Graph.Blocks[I];
+    for (const ExploredInstruction &Insn :
+         llvm::ArrayRef(Function.Instructions).slice(B.First, B.Count)) {
+      // What runs of an instruction only under its condition comes behind
+      // the part that tests it, at an address of its own.
+      if (Insn.Address % 4 == 0) {
+        Run.Instructions.push_back(Insn.Address);
+        if (Insn.SlotAt)
+          Run.Instructions.push_back(Insn.Address + Insn.SlotAt);
+      }
+      if (Insn.Calls || Insn.LeavesFunction)
+        Run.Calls.push_back(
+            {static_cast<uint32_t>(Run.Instructions.size()), Insn.Target});
+    }
+    Graph.forEachSuccessor(B, [&](uint32_t To) { Run.Next.push_back(To); });
+  }
+  const std::optional<va_t> Hazard =
+      mips::findTimingHazard(Image, Runs, Graph.Entry);
+  if (Hazard)
+    Why = mips::timingHazardText(*Hazard);
+  return !Hazard;
+}
+
+} // namespace
 
 RegisterModel neverd::fast::mipsRegisterModel(const BinaryImage &Image) {
   RegisterModel Model;
@@ -37,6 +76,8 @@ RegisterModel neverd::fast::mipsRegisterModel(const BinaryImage &Image) {
   // of vector registers of sixteen bytes. The lifter writes the register
   // that is always zero as the number.
   const uint8_t Width = Model.Target->FullRegWidth;
+  if (isMIPSN32(Image.Arch))
+    Model.SignedPointerBytes = Model.Target->PointerSize;
   const unsigned ABIWord = Model.Target->integerReturnWordBytes();
   // The R5900 adds its second HI and LO, its shift amount and its
   // floating-point accumulator and condition after them.
@@ -90,6 +131,8 @@ RegisterModel neverd::fast::mipsRegisterModel(const BinaryImage &Image) {
   Model.PadsNamedArgumentPairs = ABIWord == 4;
   // A call under a condition is lifted as a jump over the call.
   Model.GuardsInstructions = true;
+  if (mips::deliversLate(Image))
+    Model.SettleGraph = keepsToPipeline;
   // Every memory access traps on an address that is not aligned, and
   // every 32-bit operation of a 64-bit machine wants operands that are
   // words widened with their sign.
@@ -101,10 +144,12 @@ RegisterModel neverd::fast::mipsRegisterModel(const BinaryImage &Image) {
       "The trap of a memory access whose address is not aligned is left "
       "out, and so is\n// the check that the operands of a 32-bit operation "
       "are words widened with their\n// sign.";
-  // A word written to a floating register of eight bytes leaves the rest
-  // of it unpredictable, which a later write of that half often replaces.
+  // An unpredictable half of a floating register or the companion of
+  // a HI/LO write matters only when the function reads that value.
   Model.OnlyGivesValue = [](uint64_t Which) {
-    return static_cast<Intrinsic>(Which) == Intrinsic::MIPSUnpredictable;
+    const auto Id = static_cast<Intrinsic>(Which);
+    return Id == Intrinsic::MIPSUnpredictable ||
+           Id == Intrinsic::MIPSAccumulatorAfterWrite;
   };
   // The result registers are v0 and v1.
   Model.TemporaryPrefix = "u";

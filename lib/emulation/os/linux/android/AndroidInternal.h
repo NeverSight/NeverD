@@ -33,7 +33,20 @@ namespace diagnostic {
 #include "AndroidDiagnostics.def"
 #undef NEVERD_ANDROID_DIAGNOSTIC
 } // namespace diagnostic
-inline constexpr uint64_t PageSize = 4096;
+// Private runtime buffers use the fixed CPU mapping unit. Memory visible
+// through the Linux page ABI follows the process layout instead.
+inline constexpr uint64_t PageSize = LinuxKernelOptions::DefaultPageSize;
+inline CPURegister threadPointer(GuestArchitecture ISA) {
+  return ISA == GuestArchitecture::X64 ? CPURegister::X64FSBase
+                                       : CPURegister::AArch64TPIDR_EL0;
+}
+inline unsigned entryAlignment(GuestArchitecture ISA) {
+  return ISA == GuestArchitecture::X64 ? 1 : 4;
+}
+inline uint64_t userLimit(GuestArchitecture ISA) {
+  return ISA == GuestArchitecture::X64 ? linux_model::UserLimitX64
+                                       : linux_model::UserLimitARM64;
+}
 enum class SysconfName : uint32_t {
 #define NEVERD_ANDROID_SYSCONF(Name, Value) Name = Value,
 #include "AndroidSysconf.def"
@@ -52,15 +65,15 @@ namespace once_abi {
 #undef NEVERD_ANDROID_ONCE_VALUE
 } // namespace once_abi
 inline constexpr uint64_t TLSAddress = 0x7000000000;
-inline constexpr uint64_t StdioAddress = TLSAddress - PageSize;
-inline constexpr uint64_t ThunkBase = TLSAddress + PageSize;
 inline constexpr uint64_t ErrnoAddress = TLSAddress + 2 * 8;
 inline constexpr uint64_t GuardAddress = TLSAddress + 5 * 8;
 inline constexpr uint64_t LinkerErrorAddress = TLSAddress + 0x200;
 inline constexpr uint64_t LinkerErrorSlot = TLSAddress + 6 * 8;
 inline constexpr uint64_t StackGuard = 0x91ab62e5347c2800;
 inline constexpr uint16_t ModelTrap = 0x4e44;
-inline constexpr uint64_t ReturnPC = ThunkBase;
+inline uint64_t returnPC(const ProcessOptions &Options) {
+  return TLSAddress + linux_model::processPageSize(Options);
+}
 inline llvm::Error failure(llvm::Twine Message) {
   return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                  diagnostic::FailurePrefix + Message);
@@ -87,13 +100,15 @@ llvm::Error initializeDladdrObservations(AddressSpace &Space,
                                          LinkedImage &Linked);
 llvm::Error initializeErrorStrings(AddressSpace &Space,
                                    const LinkedImage &Linked);
-llvm::Error initializeJNI(AddressSpace &Space, LinkedImage &Linked);
+llvm::Error initializeJNI(AddressSpace &Space, LinkedImage &Linked,
+                          uint64_t ThunkBase);
 llvm::Expected<PropertyTable>
 initializeProperties(AddressSpace &Space, const ProcessOptions &Options,
                      const ExecutionBudget &Budget);
-llvm::Expected<LinkedImage> loadImage(AddressSpace &Space,
-                                      const BinaryImage &Image,
-                                      const ProcessOptions &Options);
+llvm::Expected<LinkedImage>
+loadImage(AddressSpace &Space, const BinaryImage &Image,
+          const ProcessOptions &Options,
+          GuestArchitecture ISA = GuestArchitecture::AArch64);
 /// Populate an already admitted region. File input is bounded by its mapped
 /// extent and the workload's preparation deadline, before any CPU is created.
 llvm::Error initializeMemoryRegion(AddressSpace &Space,
@@ -140,6 +155,9 @@ struct SleepContinuation {
   uint32_t Seconds, Excess;
   std::shared_ptr<LinuxTimespec> Remaining;
 };
+struct EventFDContinuation {};
+using KernelContinuation =
+    std::variant<std::monostate, SleepContinuation, EventFDContinuation>;
 /// A model completes now or transfers control to guest execution.
 using BionicValue = std::variant<uint64_t, GuestCallback, GuestThreadWait,
                                  GuestThreadExit, GuestAbort>;
@@ -195,9 +213,8 @@ public:
   void reportJNIState();
   BionicResult resumeMutex(uint64_t Address, uint16_t Attributes);
   /// Complete a shared kernel result using the current thread's libc errno.
-  BionicResult
-  kernelResult(std::optional<uint64_t> Returned,
-               const std::optional<SleepContinuation> &Sleep = std::nullopt);
+  BionicResult kernelResult(std::optional<uint64_t> Returned,
+                            const KernelContinuation &Continuation = {});
   BionicResult resumeSemaphore(uint64_t Address, bool Shared);
   llvm::Error jniThreadExit();
   BionicResult binderThreadExit();
@@ -340,6 +357,8 @@ private:
                            const SleepContinuation &Continuation);
   BionicResult getcwd(const NativeCallEvent &Call);
   BionicResult pollCall(const NativeCallEvent &Call);
+  BionicResult eventFDTransfer(const NativeCallEvent &Call);
+  BionicResult utsName(const NativeCallEvent &Call);
   BionicResult openLibrary(NativeCallEvent &Call);
   BionicResult lookupSymbol(NativeCallEvent &Call);
   BionicResult closeLibrary(NativeCallEvent &Call);
@@ -498,6 +517,7 @@ private:
   llvm::Error writeMutexWord(uint64_t Address, unsigned Size, uint64_t Value);
 };
 llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
+                                        ProcessProfile Profile,
                                         const ProcessOptions &Options);
 } // namespace neverd::emulation::android_model
 #endif

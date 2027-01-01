@@ -13,18 +13,24 @@
 #include "../FuncDetectorDetail.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
+#include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/ProloguePatterns.h"
 #include "neverd/support/X86AddressReference.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SmallSet.h"
 
 #include <algorithm>
 #include <capstone/x86.h>
+#include <cassert>
 #include <cstring>
 #include <iterator>
 #include <map>
@@ -146,7 +152,7 @@ X86CallScan::X86CallScan(const BinaryImage &Img, Decoder &Dec,
     : Img(Img), Dec(Dec), Seg(Seg), End(End),
       Known(codeIntervalAround(Img, Start)) {}
 
-std::optional<CallScanStep> X86CallScan::step(va_t Cur) {
+std::optional<CallScanStep> X86CallScan::readStep(va_t Cur) {
   const size_t Off = static_cast<size_t>(Cur - Seg.VA);
   if (Cur >= End || Off >= Seg.Data.size())
     return std::nullopt;
@@ -166,8 +172,8 @@ std::optional<CallScanStep> X86CallScan::step(va_t Cur) {
   }
   if (Index < Count) {
     const uint32_t Item = Instructions[Index++];
-    Id = Item >> 8;
-    Sz = Item & 0xff;
+    Id = id(Item);
+    Sz = length(Item);
   } else {
     // The physical decoder may stop at a prefixed fence or MPX form that
     // NeverD owns. Also use the ordinary path when text or detail is enabled.
@@ -181,11 +187,18 @@ std::optional<CallScanStep> X86CallScan::step(va_t Cur) {
   }
   Step.Next = Cur + Sz;
   Next = Step.Next;
+  // Only these instructions can contribute a target. Every decoded length
+  // still determines the boundary of the next instruction in the sweep.
+  if (!mayNameCode(Id))
+    return Step;
   if (Known.Lo != Known.Hi && Cur >= Known.Hi)
     Known = codeIntervalAround(Img, Cur);
   if (!Known.contains(Cur, Sz) &&
       !Img.hasExecutableCodeOwnerRange(Cur, static_cast<uint64_t>(Sz)))
     return Step;
+  const auto IsCode = [&](va_t Target) {
+    return Known.contains(Target, 1) || Img.hasExecutableCodeOwnerAt(Target);
+  };
   // Linked PE/ELF callbacks need not have unwind metadata or a prologue.
   // The size/id sweep already proves the instruction boundary. Its canonical
   // RIP-relative encoding supplies the target without a second decode.
@@ -198,17 +211,18 @@ std::optional<CallScanStep> X86CallScan::step(va_t Cur) {
           Step.Next +
           static_cast<va_t>(readLE<int32_t>(Instruction.data() +
                                             x86::kAddressDisplacementOffset));
-      if (Img.hasExecutableCodeOwnerAt(Target))
+      if (IsCode(Target))
         Step.CodeTarget = Target;
     }
     return Step;
   }
   if (Id != X86_INS_CALL)
     return Step;
-  const va_t Tgt = Dec.detailEnabled()
+  // With text disabled the decoder also omits x86 operand detail.
+  const va_t Tgt = Dec.detailEnabled() && Dec.textEnabled()
                        ? Dec.directCallTarget(DI)
                        : Dec.directX86CallTarget(Bytes.take_front(Sz), Cur);
-  if (Tgt != InvalidVA && Img.hasExecutableCodeOwnerAt(Tgt))
+  if (Tgt != InvalidVA && IsCode(Tgt))
     Step.Target = Tgt;
   return Step;
 }
@@ -330,6 +344,90 @@ void scanCodeAddressImmediatesX86(const BinaryImage &Img, Decoder &Dec,
   Dec.setText(KeptText);
 }
 
+bool passesX64CodeAddress(const BinaryImage &Img, Decoder &Dec, va_t Entry,
+                          va_t Insn, va_t Target, const std::set<va_t> &Calls,
+                          const Cancellation *Control) {
+  if (Img.Arch != Arch::X64 || Img.Format != BinaryFormat::COFF ||
+      Img.IsRelocatable)
+    return false;
+  const auto *F = Img.ExceptionMetadata.findFunction(Insn);
+  if (!F || F->Kind != RuntimeFunctionKind::Primary ||
+      F->ParseStatus != ExceptionParseStatus::Complete ||
+      (F->Encoding != ExceptionEncoding::X64UnwindV1 &&
+       F->Encoding != ExceptionEncoding::X64UnwindV2) ||
+      F->CodeRange.Begin != Entry ||
+      (F->FunctionEntry && F->FunctionEntry != Entry) || F->UnwindFlags ||
+      F->Personality != ExceptionPersonality::None || F->PersonalityVA ||
+      F->HandlerDataVA || !F->FragmentRanges.empty() ||
+      Target < F->CodeRange.End || Img.ExceptionMetadata.findFunction(Target))
+    return false;
+
+  // Each walk stops at the first call or another address calculation.
+  // This keeps the walks disjoint even in a large frame with many LEAs.
+  const auto &TRI = getTargetRegInfo(Img.Arch);
+  const auto Args = TRI.integerParamRegs(Img.Format);
+  const bool Detail = Dec.detailEnabled(), Text = Dec.textEnabled();
+  llvm::scope_exit Restore([&] {
+    Dec.setDetail(Detail);
+    Dec.setText(Text);
+  });
+  Dec.setText(true);
+  Dec.setDetail(true);
+  llvm::SmallSet<uint64_t, 4> Copies;
+  for (va_t PC = Insn; PC < F->CodeRange.End;) {
+    checkCancellation(Control);
+    const auto Remaining = F->CodeRange.End - PC;
+    const auto *Bytes = Img.readVA(PC, Remaining);
+    if (!Bytes)
+      return false;
+    DecodedInsn DI;
+    const int Size = Dec.decodeOneLight(Bytes, Remaining, PC, DI);
+    if (Size <= 0 || !DI.Raw || !DI.Raw->detail ||
+        !Img.hasExecutableCodeOwnerRange(PC, Size))
+      return false;
+    const cs_x86 &X = DI.Raw->detail->x86;
+    const bool First = PC == Insn;
+    PC += Size;
+    if (!First && DI.Id == X86_INS_CALL)
+      return Calls.count(Dec.directCallTarget(DI)) &&
+             llvm::any_of(Args,
+                          [&](uint64_t Reg) { return Copies.count(Reg); });
+    if (!First && DI.Id == X86_INS_NOP)
+      continue;
+    if (X.op_count != 2 || X.operands[0].type != X86_OP_REG)
+      return false;
+    const auto Dst = mapCapstoneReg(X.operands[0].reg);
+    if (!x86reg::isGeneralRegOffset(Dst.Offset) ||
+        Dst.Offset == TRI.StackPointer)
+      return false;
+    if (First) {
+      if (DI.Id != X86_INS_LEA || Dst.Size != TRI.PointerSize ||
+          X.operands[1].type != X86_OP_MEM ||
+          !x86::isRipRelativeAddressInstruction(llvm::ArrayRef(Bytes, Size)) ||
+          PC + static_cast<va_t>(X.operands[1].mem.disp) != Target)
+        return false;
+      Copies.insert(Dst.Offset);
+      continue;
+    }
+    // Only exact register copies propagate the address. A write to the
+    // 32-bit register kills it, even when the two operands name one GPR.
+    const auto &Src = X.operands[1];
+    if ((DI.Id != X86_INS_MOV && DI.Id != X86_INS_XOR) ||
+        (Src.type != X86_OP_REG && Src.type != X86_OP_IMM) ||
+        (Dst.Size != TRI.PointerSize && Dst.Size != sizeof(uint32_t)))
+      return false;
+    if (DI.Id == X86_INS_MOV && Dst.Size == TRI.PointerSize &&
+        Src.type == X86_OP_REG && Src.size == TRI.PointerSize &&
+        Copies.count(mapCapstoneReg(Src.reg).Offset))
+      Copies.insert(Dst.Offset);
+    else
+      Copies.erase(Dst.Offset);
+    if (Copies.empty())
+      return false;
+  }
+  return false;
+}
+
 bool isX86EscapingCodeImmediate(const BinaryImage &Img, va_t Insn) {
   const uint8_t *Bytes = Img.readVA(Insn, 2);
   if (!Bytes)
@@ -343,17 +441,12 @@ void scanSegmentCallsX86(const BinaryImage &Img, Decoder &Dec,
                          std::vector<std::pair<va_t, va_t>> &CodeAddresses,
                          const Cancellation *Control) {
   X86CallScan Scan(Img, Dec, *Seg, Start, End);
-  for (va_t Cur = Start; Cur < End;) {
-    func_detect_detail::checkCancellation(Control);
-    const auto Step = Scan.step(Cur);
-    if (!Step)
-      break;
-    if (Step->Target != InvalidVA)
-      Out.insert(Step->Target);
-    if (Step->CodeTarget != InvalidVA)
-      CodeAddresses.emplace_back(Step->Addr, Step->CodeTarget);
-    Cur = Step->Next;
-  }
+  Scan.sweep(Start, End, Control, [&](const CallScanStep &Step) {
+    if (Step.Target != InvalidVA)
+      Out.insert(Step.Target);
+    if (Step.CodeTarget != InvalidVA)
+      CodeAddresses.emplace_back(Step.Addr, Step.CodeTarget);
+  });
 }
 
 } // namespace func_detect_detail
@@ -692,28 +785,34 @@ bool walkX86OwnCode(const BinaryImage &Img, Decoder &Dec, va_t Entry, va_t End,
 } // namespace
 
 std::set<va_t> FuncDetector::rejectX86InteriorEntries(
-    const BinaryImage &Img, Decoder &Dec, const std::set<va_t> &Evidenced,
+    const BinaryImage &Img, Decoder &Dec, llvm::ArrayRef<va_t> Evidenced,
     const std::set<va_t> &Guessed,
     const std::vector<std::pair<va_t, va_t>> &TableCases,
     const libc::NoReturnTargetIndex *Names) {
+  if (Evidenced.empty())
+    return {};
+  assert(std::is_sorted(Evidenced.begin(), Evidenced.end()));
   std::set<va_t> Candidates;
+  const auto Consider = [&](va_t Addr) {
+    if (!std::binary_search(Evidenced.begin(), Evidenced.end(), Addr) &&
+        Entries.count(Addr))
+      Candidates.insert(Addr);
+  };
   for (va_t Addr : UnsymbolizedX86Entries)
-    if (!Evidenced.count(Addr) && Entries.count(Addr))
-      Candidates.insert(Addr);
+    Consider(Addr);
   for (va_t Addr : Guessed)
-    if (!Evidenced.count(Addr) && Entries.count(Addr))
-      Candidates.insert(Addr);
-  if (Candidates.empty() || Evidenced.empty())
+    Consider(Addr);
+  if (Candidates.empty())
     return {};
 
   // An entry with other evidence owns the code up to the next one.
-  const std::vector<va_t> Starts(Evidenced.begin(), Evidenced.end());
   auto ownerOf = [&](va_t Addr) -> std::optional<std::pair<va_t, va_t>> {
-    const auto Next = std::upper_bound(Starts.begin(), Starts.end(), Addr);
-    if (Next == Starts.begin())
+    const auto Next =
+        std::upper_bound(Evidenced.begin(), Evidenced.end(), Addr);
+    if (Next == Evidenced.begin())
       return std::nullopt;
     return std::make_pair(*std::prev(Next),
-                          Next == Starts.end() ? InvalidVA : *Next);
+                          Next == Evidenced.end() ? InvalidVA : *Next);
   };
   // A pointer table among an owner's code names that owner's cases.
   std::map<va_t, std::vector<va_t>> Cases;

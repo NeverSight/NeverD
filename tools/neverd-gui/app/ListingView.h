@@ -33,6 +33,7 @@ class QLabel;
 namespace neverd::gui {
 
 class AddressSpace;
+class CodeText;
 class Session;
 
 /// The disassembly listing: an address-ordered text view of the whole image
@@ -113,9 +114,20 @@ public:
   void clear();
   /// Read-only method-local PCs. They are not project addresses.
   void showBytecode(const QJsonArray &instructions);
+  /// The left pane of a Web document is the original, never synthetic opcodes.
+  void showOriginal(const CodeText &source);
   bool displaysBytecode() const { return bytecodeColumns_ >= 0; }
   int bytecodeRow() const { return cursorLine_; }
-  void selectBytecodeRow(int row);
+  int bytecodeColumn() const { return cursorColumn_; }
+  int bytecodeRowCount() const { return int(lines_.size()); }
+  /// Exact method-local PC only; neither a row number nor a file offset.
+  int bytecodeRowForPC(qint64 pc) const;
+  void setBytecodeCursor(int row, int column);
+  /// Synchronization keeps an existing cursor on a matching row.
+  void selectBytecodeRow(int row) {
+    if (row != cursorLine_)
+      setBytecodeCursor(row, 0);
+  }
   /// Find \p text forward from the cursor among the loaded lines.
   bool findInLoaded(const QString &text, bool forward);
   /// Searchable loaded rows, including the currently visible address prefixes.

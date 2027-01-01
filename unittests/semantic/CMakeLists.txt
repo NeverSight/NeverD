@@ -12,6 +12,7 @@ endif()
 add_neverd_unittest(NeverDELFIntegerSemanticTests
   ELFIntegerExtendedScalarTests.cpp
   ELFIntegerSemanticTests.cpp
+  PowerPCClassicTests.cpp
   LINK_COMPONENTS IRLow Lift Decode
   LINK_LIBS unicorn)
 

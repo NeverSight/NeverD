@@ -95,8 +95,8 @@
         <translation>&amp;Ouvrir...</translation>
     </message>
     <message>
-        <source>Open a binary for analysis</source>
-        <translation>Ouvrir un binaire pour l'analyser</translation>
+        <source>Open a file for analysis</source>
+        <translation>Ouvrir un fichier pour l'analyser</translation>
     </message>
     <message>
         <source>&amp;Reload the input file</source>
@@ -167,8 +167,8 @@
         <translation>&amp;Fermer</translation>
     </message>
     <message>
-        <source>Close the current binary</source>
-        <translation>Fermer le binaire actuel</translation>
+        <source>Close the current file</source>
+        <translation>Fermer le fichier actuel</translation>
     </message>
     <message>
         <source>&amp;Quick start</source>
@@ -1011,10 +1011,6 @@
         <translation>Définir des instructions à partir de l'adresse actuelle</translation>
     </message>
     <message>
-        <source>Offline package &amp;review...</source>
-        <translation>Examen hors ligne des &amp;paquets...</translation>
-    </message>
-    <message>
         <source>Inspect local package evidence and analyst reviews</source>
         <translation>Inspecter les éléments de preuve locaux des paquets et les examens des analystes</translation>
     </message>
@@ -1243,10 +1239,6 @@
         <translation>Valeur statique du registre...</translation>
     </message>
     <message>
-        <source>Compare &amp;binaries…</source>
-        <translation>Compa&amp;rer des binaires…</translation>
-    </message>
-    <message>
         <source>Compare two binaries, inspect changes and review function correspondence</source>
         <translation>Comparer deux binaires, inspecter les modifications et examiner les correspondances de fonctions</translation>
     </message>
@@ -1399,10 +1391,6 @@
         <translation>Suivre les fonctions et examiner les preuves contradictoires entre comparaisons enregistrées</translation>
     </message>
     <message>
-        <source>Version comparison &amp;graph…</source>
-        <translation>Graphe de comparaison des &amp;versions…</translation>
-    </message>
-    <message>
         <source>Add analysis section...</source>
         <translation>Ajouter une section d'analyse...</translation>
     </message>
@@ -1487,12 +1475,28 @@
         <translation>Inspecter un fichier objet…</translation>
     </message>
     <message>
-        <source>Inspect the open file on disk</source>
-        <translation>Inspecter sur le disque le fichier ouvert</translation>
-    </message>
-    <message>
         <source>Object Inspector</source>
         <translation>Inspecteur d’objets</translation>
+    </message>
+    <message>
+        <source>Jump to a line or instruction PC</source>
+        <translation>Aller à une ligne ou au PC d’une instruction</translation>
+    </message>
+    <message>
+        <source>Compare &amp;binaries</source>
+        <translation>Compa&amp;rer des binaires</translation>
+    </message>
+    <message>
+        <source>Inspect an object file or artifact folder</source>
+        <translation>Inspecter un fichier objet ou un dossier d’artefacts</translation>
+    </message>
+    <message>
+        <source>Offline package &amp;review</source>
+        <translation>Examen hors ligne des &amp;paquets</translation>
+    </message>
+    <message>
+        <source>Version comparison &amp;graph</source>
+        <translation>Graphe de comparaison des &amp;versions</translation>
     </message>
 </context>
 <context>
@@ -1921,6 +1925,10 @@
     <message>
         <source>Patch</source>
         <translation>Modifier le binaire</translation>
+    </message>
+    <message>
+        <source>Review tools</source>
+        <translation>Outils d’examen</translation>
     </message>
 </context>
 <context>
@@ -5518,6 +5526,22 @@ Double-cliquez pour aller à la déclaration.</translation>
         <translation>L’analyse continue en arrière-plan</translation>
     </message>
     <message>
+        <source>Fast preview · current function only</source>
+        <translation>Aperçu rapide · fonction actuelle uniquement</translation>
+    </message>
+    <message>
+        <source>Fast skipped this function (%1). Turn off Fast for full decompilation.</source>
+        <translation>Le mode rapide a ignoré cette fonction (%1). Désactivez le mode rapide pour une décompilation complète.</translation>
+    </message>
+    <message>
+        <source>Inline assembly · read-only</source>
+        <translation>Assembleur intégré · lecture seule</translation>
+    </message>
+    <message>
+        <source>Partial assembly · read-only</source>
+        <translation>Assembleur partiel · lecture seule</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>Pseudo-code rapide, pour la lecture</translation>
     </message>
@@ -5530,6 +5554,14 @@ Double-cliquez pour aller à la déclaration.</translation>
 </context>
 <context>
     <name>neverd::gui::CodeView</name>
+    <message>
+        <source>Stack layout</source>
+        <translation>Agencement de la pile</translation>
+    </message>
+    <message>
+        <source>Show stack storage and padding. Copy and export keep the full code.</source>
+        <translation>Afficher le stockage et le remplissage de la pile. La copie et l’exportation conservent le code complet.</translation>
+    </message>
     <message>
         <source>Fold library code</source>
         <translation>Replier le code de bibliothèque</translation>
@@ -5612,12 +5644,16 @@ Double-cliquez pour aller à la déclaration.</translation>
         <translation>Revenir au code source ordinaire</translation>
     </message>
     <message>
-        <source>Fast</source>
-        <translation>Rapide</translation>
+        <source>Assembly only</source>
+        <translation>Assembleur seul</translation>
     </message>
     <message>
-        <source>Fast pseudocode leaves this function out: %1. Showing the full decompilation.</source>
-        <translation>Le pseudo-code rapide omet cette fonction : %1. La décompilation complète est affichée.</translation>
+        <source>Show the function's original instructions as inline assembly, or as a comment block in Go. For reading only.</source>
+        <translation>Affiche les instructions d’origine de la fonction en assembleur intégré ou, en Go, dans un bloc de commentaire. Lecture seule.</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>Rapide</translation>
     </message>
     <message>
         <source>Fast pseudocode for reading, ready for every function at once but less exact than the full decompilation, which recovers types and names and takes edits.</source>
@@ -5784,6 +5820,10 @@ Double-cliquez pour aller à la déclaration.</translation>
     <message>
         <source> · Offset %1</source>
         <translation> · Décalage %1</translation>
+    </message>
+    <message>
+        <source>Line %1</source>
+        <translation>Ligne %1</translation>
     </message>
     <message>
         <source> · Original line %1</source>
@@ -6333,8 +6373,8 @@ Signé : %4</translation>
         <translation>Aucun bureau enregistré</translation>
     </message>
     <message>
-        <source>Open binary or database</source>
-        <translation>Ouvrir un binaire ou une base de données</translation>
+        <source>Open file or database</source>
+        <translation>Ouvrir un fichier ou une base de données</translation>
     </message>
     <message>
         <source>All files (*);;NeverD databases (*.nddb)</source>
@@ -7210,6 +7250,38 @@ Après :
         <source>Bytecode</source>
         <translation>Bytecode</translation>
     </message>
+    <message>
+        <source>Binary comparison</source>
+        <translation>Comparaison binaire</translation>
+    </message>
+    <message>
+        <source>Drop to compare these files</source>
+        <translation>Déposez les fichiers pour les comparer</translation>
+    </message>
+    <message>
+        <source>Drop to inspect this folder</source>
+        <translation>Déposez le dossier pour l’inspecter</translation>
+    </message>
+    <message>
+        <source>Drop to inspect this object</source>
+        <translation>Déposez l’objet pour l’inspecter</translation>
+    </message>
+    <message>
+        <source>Drop to open offline package review</source>
+        <translation>Déposez pour ouvrir l’examen hors ligne des paquets</translation>
+    </message>
+    <message>
+        <source>Drop to open the version graph</source>
+        <translation>Déposez pour ouvrir le graphe des versions</translation>
+    </message>
+    <message>
+        <source>Offline package review</source>
+        <translation>Examen hors ligne des paquets</translation>
+    </message>
+    <message>
+        <source>Version comparison graph</source>
+        <translation>Graphe de comparaison des versions</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>
@@ -7218,12 +7290,6 @@ Après :
 Byte order: %1</source>
         <translation>
 Ordre des octets : %1</translation>
-    </message>
-    <message>
-        <source>
-Field %1</source>
-        <translation>
-Champ %1</translation>
     </message>
     <message>
         <source>
@@ -7238,10 +7304,8 @@ Raw bytes: %1</source>
 Octets bruts : %1</translation>
     </message>
     <message>
-        <source>
-Target %1</source>
-        <translation>
-Cible %1</translation>
+        <source>%1 bytes</source>
+        <translation>%1 octets</translation>
     </message>
     <message>
         <source>%1–%2 of %3</source>
@@ -7264,12 +7328,12 @@ Cible %1</translation>
         <translation>Annulé</translation>
     </message>
     <message>
-        <source>Choose a file to inspect from the File menu.</source>
-        <translation>Choisissez un fichier à inspecter dans le menu Fichier.</translation>
+        <source>Changes may invalidate the signature on the copy. The original file will not change.</source>
+        <translation>Les modifications peuvent invalider la signature de la copie. Le fichier original restera intact.</translation>
     </message>
     <message>
-        <source>Clear staged plan</source>
-        <translation>Effacer le plan préparé</translation>
+        <source>Compare with original</source>
+        <translation>Comparer à l’original</translation>
     </message>
     <message>
         <source>Copy original bytes</source>
@@ -7292,18 +7356,6 @@ Cible %1</translation>
         <translation>Hard fork EVM</translation>
     </message>
     <message>
-        <source>Edit Plan</source>
-        <translation>Plan de modification</translation>
-    </message>
-    <message>
-        <source>Edit Preview</source>
-        <translation>Aperçu des modifications</translation>
-    </message>
-    <message>
-        <source>Edit plan ready.</source>
-        <translation>Plan de modification prêt.</translation>
-    </message>
-    <message>
         <source>Editable</source>
         <translation>Modifiable</translation>
     </message>
@@ -7312,12 +7364,12 @@ Cible %1</translation>
         <translation>Saisissez %1 paires hexadécimales.</translation>
     </message>
     <message>
-        <source>Entry %1</source>
-        <translation>Entrée %1</translation>
+        <source>Enter 0 to %1 in decimal or hexadecimal (0x…).</source>
+        <translation>Saisissez un nombre de 0 à %1 en décimal ou en hexadécimal (0x…).</translation>
     </message>
     <message>
-        <source>Expected a version 1 object edit plan.</source>
-        <translation>Un plan de modification d’objet de version 1 est attendu.</translation>
+        <source>Entry %1</source>
+        <translation>Entrée %1</translation>
     </message>
     <message>
         <source>Export Artifacts to a New Directory</source>
@@ -7326,18 +7378,6 @@ Cible %1</translation>
     <message>
         <source>Export Artifacts…</source>
         <translation>Exporter les artefacts…</translation>
-    </message>
-    <message>
-        <source>Export Edited Copy</source>
-        <translation>Exporter la copie modifiée</translation>
-    </message>
-    <message>
-        <source>Export copy…</source>
-        <translation>Exporter la copie…</translation>
-    </message>
-    <message>
-        <source>Exported a validated copy.</source>
-        <translation>Copie validée exportée.</translation>
     </message>
     <message>
         <source>Exported validated artifacts.</source>
@@ -7384,18 +7424,6 @@ Cible %1</translation>
         <translation>Filtrer les tables</translation>
     </message>
     <message>
-        <source>Import Object Edit Plan</source>
-        <translation>Importer un plan de modification d’objet</translation>
-    </message>
-    <message>
-        <source>Import plan…</source>
-        <translation>Importer le plan…</translation>
-    </message>
-    <message>
-        <source>Input %1 bytes · Output %2 bytes</source>
-        <translation>Entrée : %1 octets · Sortie : %2 octets</translation>
-    </message>
-    <message>
         <source>Input kind</source>
         <translation>Type d’entrée</translation>
     </message>
@@ -7404,16 +7432,8 @@ Cible %1</translation>
         <translation>Options d’entrée…</translation>
     </message>
     <message>
-        <source>Input range %1</source>
-        <translation>Plage d’entrée %1</translation>
-    </message>
-    <message>
         <source>Inspector worker stopped.</source>
         <translation>Le processus d’inspection s’est arrêté.</translation>
-    </message>
-    <message>
-        <source>JSON files (*.json)</source>
-        <translation>Fichiers JSON (*.json)</translation>
     </message>
     <message>
         <source>Location</source>
@@ -7424,32 +7444,12 @@ Cible %1</translation>
         <translation>Membre ou paquet</translation>
     </message>
     <message>
-        <source>New GGUF edit plan</source>
-        <translation>Nouveau plan de modification GGUF</translation>
-    </message>
-    <message>
-        <source>New Web edit plan</source>
-        <translation>Nouveau plan de modification Web</translation>
-    </message>
-    <message>
-        <source>New edit plan…</source>
-        <translation>Nouveau plan de modification…</translation>
-    </message>
-    <message>
-        <source>New hexadecimal bytes for %1</source>
-        <translation>Nouveaux octets hexadécimaux pour %1</translation>
-    </message>
-    <message>
         <source>New template text</source>
         <translation>Nouveau texte du gabarit</translation>
     </message>
     <message>
         <source>Next</source>
         <translation>Suivant</translation>
-    </message>
-    <message>
-        <source>No bytes change.</source>
-        <translation>Aucun octet modifié.</translation>
     </message>
     <message>
         <source>No items</source>
@@ -7482,22 +7482,6 @@ Cible %1</translation>
     <message>
         <source>Operation</source>
         <translation>Opération</translation>
-    </message>
-    <message>
-        <source>Output range %1</source>
-        <translation>Plage de sortie %1</translation>
-    </message>
-    <message>
-        <source>Output zero padding</source>
-        <translation>Remplissage de zéros en sortie</translation>
-    </message>
-    <message>
-        <source>Preview plan</source>
-        <translation>Afficher l’aperçu du plan</translation>
-    </message>
-    <message>
-        <source>Preview ready.</source>
-        <translation>Aperçu prêt.</translation>
     </message>
     <message>
         <source>Previous</source>
@@ -7536,10 +7520,6 @@ Cible %1</translation>
         <translation>Reconstruire et conserver les gabarits</translation>
     </message>
     <message>
-        <source>Redo staged edit</source>
-        <translation>Rétablir la modification préparée</translation>
-    </message>
-    <message>
         <source>Remove chat template</source>
         <translation>Supprimer le gabarit de conversation</translation>
     </message>
@@ -7552,18 +7532,6 @@ Cible %1</translation>
         <translation>Passe de réécriture</translation>
     </message>
     <message>
-        <source>Save Object Edit Plan</source>
-        <translation>Enregistrer le plan de modification d’objet</translation>
-    </message>
-    <message>
-        <source>Save plan…</source>
-        <translation>Enregistrer le plan…</translation>
-    </message>
-    <message>
-        <source>Saved edit plan.</source>
-        <translation>Plan de modification enregistré.</translation>
-    </message>
-    <message>
         <source>Show bytes encoding the field on disk</source>
         <translation>Afficher les octets qui encodent le champ dans le fichier</translation>
     </message>
@@ -7572,28 +7540,12 @@ Cible %1</translation>
         <translation>Afficher les octets physiques référencés par le champ</translation>
     </message>
     <message>
-        <source>Signature impact %1</source>
-        <translation>Incidence sur la signature %1</translation>
-    </message>
-    <message>
         <source>Signature present, unverified</source>
         <translation>Signature présente, non vérifiée</translation>
     </message>
     <message>
         <source>Slice %1 (%2)</source>
         <translation>Tranche %1 (%2)</translation>
-    </message>
-    <message>
-        <source>Stage field edit</source>
-        <translation>Préparer la modification du champ</translation>
-    </message>
-    <message>
-        <source>Stage field edit…</source>
-        <translation>Préparer la modification du champ…</translation>
-    </message>
-    <message>
-        <source>Staged %1 field edit(s).</source>
-        <translation>Modifications de champ préparées : %1.</translation>
     </message>
     <message>
         <source>Starting inspector worker…</source>
@@ -7616,32 +7568,230 @@ Cible %1</translation>
         <translation>Adresse virtuelle de l’initialiseur Tauri</translation>
     </message>
     <message>
-        <source>The plan names a missing slice.</source>
-        <translation>Le plan désigne une tranche absente.</translation>
-    </message>
-    <message>
-        <source>This field exceeds the structured editor's byte limit.</source>
-        <translation>Ce champ dépasse la limite d’octets de l’éditeur structuré.</translation>
-    </message>
-    <message>
         <source>This field has no mapped instruction destination</source>
         <translation>Aucune adresse d’instruction n’est associée à ce champ</translation>
-    </message>
-    <message>
-        <source>Undo staged edit</source>
-        <translation>Annuler la modification préparée</translation>
-    </message>
-    <message>
-        <source>Unreferenced input ranges omitted during reconstruction</source>
-        <translation>Plages d’entrée non référencées omises lors de la reconstruction</translation>
     </message>
     <message>
         <source>Value</source>
         <translation>Valeur</translation>
     </message>
     <message>
-        <source>Verified tensor payloads %1</source>
-        <translation>Charges utiles de tenseurs vérifiées : %1</translation>
+        <source>Back to folder</source>
+        <translation>Revenir au dossier</translation>
+    </message>
+    <message>
+        <source>Double-click or press Enter to open</source>
+        <translation>Double-cliquez ou appuyez sur Entrée pour ouvrir</translation>
+    </message>
+    <message>
+        <source>Filter files and folders</source>
+        <translation>Filtrer les fichiers et dossiers</translation>
+    </message>
+    <message>
+        <source>Folder unavailable</source>
+        <translation>Dossier indisponible</translation>
+    </message>
+    <message>
+        <source>Modified</source>
+        <translation>Modifié le</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>Nom</translation>
+    </message>
+    <message>
+        <source>No files or folders</source>
+        <translation>Aucun fichier ni dossier</translation>
+    </message>
+    <message>
+        <source>No matching files or folders</source>
+        <translation>Aucun fichier ni dossier correspondant</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>Taille</translation>
+    </message>
+    <message>
+        <source>Find editable field</source>
+        <translation>Chercher un champ modifiable</translation>
+    </message>
+    <message>
+        <source>No editable fields on the pages checked.</source>
+        <translation>Aucun champ modifiable sur les pages examinées.</translation>
+    </message>
+    <message>
+        <source>Search this page and the first page of each visible table.</source>
+        <translation>Rechercher sur cette page et la première page de chaque tableau visible.</translation>
+    </message>
+    <message>
+        <source>
+Field: %1</source>
+        <translation>
+Champ : %1</translation>
+    </message>
+    <message>
+        <source>
+Target: %1</source>
+        <translation>
+Cible : %1</translation>
+    </message>
+    <message>
+        <source>Damaged</source>
+        <translation>Endommagé</translation>
+    </message>
+    <message>
+        <source>Decoded offset</source>
+        <translation>Décalage après décodage</translation>
+    </message>
+    <message>
+        <source>Directory</source>
+        <translation>Dossier</translation>
+    </message>
+    <message>
+        <source>External</source>
+        <translation>Externe</translation>
+    </message>
+    <message>
+        <source>File offset</source>
+        <translation>Décalage dans le fichier</translation>
+    </message>
+    <message>
+        <source>Link</source>
+        <translation>Lien</translation>
+    </message>
+    <message>
+        <source>Member offset</source>
+        <translation>Décalage dans le membre</translation>
+    </message>
+    <message>
+        <source>Slice offset</source>
+        <translation>Décalage dans la tranche</translation>
+    </message>
+    <message>
+        <source>big-endian</source>
+        <translation>gros-boutiste</translation>
+    </message>
+    <message>
+        <source>little-endian</source>
+        <translation>petit-boutiste</translation>
+    </message>
+    <message>
+        <source>Apply value</source>
+        <translation>Appliquer la valeur</translation>
+    </message>
+    <message>
+        <source>Choose a new filename. Existing files are not replaced.</source>
+        <translation>Choisissez un autre nom de fichier. Les fichiers existants ne sont pas écrasés.</translation>
+    </message>
+    <message>
+        <source>Copy value</source>
+        <translation>Copier la valeur</translation>
+    </message>
+    <message>
+        <source>Edit as hex</source>
+        <translation>Modifier en hexadécimal</translation>
+    </message>
+    <message>
+        <source>Edit value</source>
+        <translation>Modifier la valeur</translation>
+    </message>
+    <message>
+        <source>Edited</source>
+        <translation>Modifié</translation>
+    </message>
+    <message>
+        <source>Enter %1 printable ASCII characters.</source>
+        <translation>Saisissez %1 caractères ASCII imprimables.</translation>
+    </message>
+    <message>
+        <source>Modified fields: %1</source>
+        <translation>Champs modifiés : %1</translation>
+    </message>
+    <message>
+        <source>Object Inspector</source>
+        <translation>Inspecteur d’objets</translation>
+    </message>
+    <message>
+        <source>Open a file in the workbench to see its structure.</source>
+        <translation>Ouvrez un fichier dans l’espace de travail pour afficher sa structure.</translation>
+    </message>
+    <message>
+        <source>Original values restored.</source>
+        <translation>Valeurs d’origine rétablies.</translation>
+    </message>
+    <message>
+        <source>Redo</source>
+        <translation>Rétablir</translation>
+    </message>
+    <message>
+        <source>Restore original value</source>
+        <translation>Rétablir la valeur d’origine</translation>
+    </message>
+    <message>
+        <source>Save As…</source>
+        <translation>Enregistrer sous…</translation>
+    </message>
+    <message>
+        <source>Save a new file without changing the original</source>
+        <translation>Enregistrer dans un nouveau fichier sans modifier l’original</translation>
+    </message>
+    <message>
+        <source>Save changes to %1 as a new file?</source>
+        <translation>Enregistrer les modifications de %1 dans un nouveau fichier ?</translation>
+    </message>
+    <message>
+        <source>Saved %1 · Signature may be invalid</source>
+        <translation>%1 enregistré · La signature risque de ne plus être valide</translation>
+    </message>
+    <message>
+        <source>Saved a validated copy: %1</source>
+        <translation>Copie validée enregistrée : %1</translation>
+    </message>
+    <message>
+        <source>Saving…</source>
+        <translation>Enregistrement…</translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <translation>Annuler</translation>
+    </message>
+    <message>
+        <source>Use four numbers from 0 to 65535, e.g. 1.0.0.0.</source>
+        <translation>Saisissez quatre nombres de 0 à 65535, par exemple 1.0.0.0.</translation>
+    </message>
+    <message>
+        <source>Use printable ASCII without quotes or backslashes.</source>
+        <translation>Utilisez des caractères ASCII imprimables sans guillemets ni barres obliques inverses.</translation>
+    </message>
+    <message>
+        <source>Address</source>
+        <translation>Adresse</translation>
+    </message>
+    <message>
+        <source>Edit address</source>
+        <translation>Modifier l’adresse</translation>
+    </message>
+    <message>
+        <source>Edit size</source>
+        <translation>Modifier la taille</translation>
+    </message>
+    <message>
+        <source>Edit all %1 bytes</source>
+        <translation>Modifier les %1 octets</translation>
+    </message>
+    <message>
+        <source>Restore original entry</source>
+        <translation>Rétablir l’entrée d’origine</translation>
+    </message>
+    <message>
+        <source>%1 · Size: %2 (%3 bytes)</source>
+        <translation>%1 · Taille : %2 (%3 octets)</translation>
+    </message>
+    <message>
+        <source>
+Original target: %1</source>
+        <translation>
+Cible d’origine : %1</translation>
     </message>
 </context>
 <context>
@@ -7742,8 +7892,8 @@ Cible %1</translation>
         <translation>&amp;Nouveau</translation>
     </message>
     <message>
-        <source>Disassemble a new file</source>
-        <translation>Désassembler un nouveau fichier</translation>
+        <source>Analyze a new file</source>
+        <translation>Analyser un nouveau fichier</translation>
     </message>
     <message>
         <source>&amp;Go</source>
@@ -8254,6 +8404,34 @@ Cible %1</translation>
         <source>Choose a format to load this file.</source>
         <translation>Choisissez un format pour charger ce fichier.</translation>
     </message>
+    <message>
+        <source> [disassembly only]</source>
+        <translation> [désassemblage uniquement]</translation>
+    </message>
+    <message>
+        <source> [processor plugin]</source>
+        <translation> [extension de processeur]</translation>
+    </message>
+    <message>
+        <source>Processor options</source>
+        <translation>Options du processeur</translation>
+    </message>
+    <message>
+        <source>Open the control flow graph with Space. Pseudocode is unavailable.</source>
+        <translation>Ouvrez le graphe de flot de contrôle avec Espace. Le pseudo-code n’est pas disponible.</translation>
+    </message>
+    <message>
+        <source>Processor default</source>
+        <translation>Par défaut du processeur</translation>
+    </message>
+    <message>
+        <source>Processor plugin: open the graph with Space and pseudocode with F5.</source>
+        <translation>Extension de processeur : Espace pour le graphe de contrôle, F5 pour le pseudo-code.</translation>
+    </message>
+    <message>
+        <source>This processor provides disassembly only, without a graph or pseudocode.</source>
+        <translation>Ce processeur ne propose que le désassemblage, sans graphe ni pseudo-code.</translation>
+    </message>
 </context>
 <context>
     <name>Processors</name>
@@ -8610,6 +8788,18 @@ Cible %1</translation>
             <numerusform>%n correspondances</numerusform>
         </translation>
     </message>
+    <message>
+        <source>Bytecode: current function, including visible PCs</source>
+        <translation>Bytecode : fonction active et PC visibles</translation>
+    </message>
+    <message>
+        <source>Original source: including visible line numbers</source>
+        <translation>Source d’origine et numéros de ligne visibles</translation>
+    </message>
+    <message>
+        <source>Source: displayed text</source>
+        <translation>Source : texte affiché</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::FunctionEditDialog</name>
@@ -8934,10 +9124,6 @@ Cible %1</translation>
         <translation>Lecture bornée des éléments de preuve hors ligne…</translation>
     </message>
     <message>
-        <source>Preview: %1 artifacts, %2 bytes. Capture reads local bytes; source and names remain private.</source>
-        <translation>Aperçu : %1 artefacts, %2 octets. La capture lit les octets locaux ; le code source et les noms restent privés.</translation>
-    </message>
-    <message>
         <source>%1 findings · %2 analyst decisions · partial coverage · head %3</source>
         <translation>%1 constats · %2 décisions de l'analyste · couverture partielle · tête %3</translation>
     </message>
@@ -8980,6 +9166,158 @@ Cible %1</translation>
     <message>
         <source>Discard unsaved analyst assertions and continue?</source>
         <translation>Abandonner les assertions de l'analyste non enregistrées et continuer ?</translation>
+    </message>
+    <message>
+        <source>Drop a package, manifest or folder here</source>
+        <translation>Déposez ici un paquet, un manifeste ou un dossier</translation>
+    </message>
+    <message>
+        <source>Preview: %1. The review below stays unchanged until capture.</source>
+        <translation>Aperçu : %1. L’examen ci-dessous reste inchangé jusqu’à la capture.</translation>
+    </message>
+    <message>
+        <source>Advisory</source>
+        <translation>Avis</translation>
+    </message>
+    <message>
+        <source>Advisory matching</source>
+        <translation>Correspondance des avis</translation>
+    </message>
+    <message>
+        <source>Analyst assertion</source>
+        <translation>Déclaration de l’analyste</translation>
+    </message>
+    <message>
+        <source>Assess the selected evidence to see findings here.</source>
+        <translation>Évaluez les éléments sélectionnés pour afficher les résultats ici.</translation>
+    </message>
+    <message>
+        <source>Attestation</source>
+        <translation>Attestation</translation>
+    </message>
+    <message>
+        <source>Attestation metadata</source>
+        <translation>Métadonnées d’attestation</translation>
+    </message>
+    <message>
+        <source>Behavior</source>
+        <translation>Comportement</translation>
+    </message>
+    <message>
+        <source>Behavior comparison</source>
+        <translation>Comparaison des comportements</translation>
+    </message>
+    <message>
+        <source>Comparison</source>
+        <translation>Comparaison</translation>
+    </message>
+    <message>
+        <source>Conflicting identity</source>
+        <translation>Conflit d’identité</translation>
+    </message>
+    <message>
+        <source>Coverage</source>
+        <translation>Couverture</translation>
+    </message>
+    <message>
+        <source>Declaration only</source>
+        <translation>Déclaration seule</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>Détails</translation>
+    </message>
+    <message>
+        <source>Identity declared</source>
+        <translation>Identité déclarée</translation>
+    </message>
+    <message>
+        <source>Incomplete identity</source>
+        <translation>Identité incomplète</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>Entrées</translation>
+    </message>
+    <message>
+        <source>Inspect the archive, then select a manifest.</source>
+        <translation>Inspectez l’archive, puis sélectionnez un manifeste.</translation>
+    </message>
+    <message>
+        <source>Installation</source>
+        <translation>Installation</translation>
+    </message>
+    <message>
+        <source>Installation traces</source>
+        <translation>Traces d’installation</translation>
+    </message>
+    <message>
+        <source>Integrity</source>
+        <translation>Intégrité</translation>
+    </message>
+    <message>
+        <source>Inventory</source>
+        <translation>Inventaire</translation>
+    </message>
+    <message>
+        <source>Inventory comparison</source>
+        <translation>Comparaison des inventaires</translation>
+    </message>
+    <message>
+        <source>Inventory entry</source>
+        <translation>Entrée d’inventaire</translation>
+    </message>
+    <message>
+        <source>Not reviewed</source>
+        <translation>Non examiné</translation>
+    </message>
+    <message>
+        <source>Original digest in attestation</source>
+        <translation>Empreinte d’origine de l’attestation</translation>
+    </message>
+    <message>
+        <source>Original file integrity</source>
+        <translation>Intégrité du fichier d’origine</translation>
+    </message>
+    <message>
+        <source>Partial evidence</source>
+        <translation>Éléments partiels</translation>
+    </message>
+    <message>
+        <source>Selection only</source>
+        <translation>Sélection seule</translation>
+    </message>
+    <message>
+        <source>Source behavior</source>
+        <translation>Comportement du code source</translation>
+    </message>
+    <message>
+        <source>Unmatched advisories</source>
+        <translation>Avis sans correspondance</translation>
+    </message>
+    <message>
+        <source>Artifacts: %1 · Bytes: %2</source>
+        <translation>Artefacts : %1 · Octets : %2</translation>
+    </message>
+    <message>
+        <source>Capture reads local bytes; source and names remain private.</source>
+        <translation>La capture lit les données locales. Le code source et les noms restent privés.</translation>
+    </message>
+    <message>
+        <source>Archive member</source>
+        <translation>Élément de l’archive</translation>
+    </message>
+    <message>
+        <source>Captured file</source>
+        <translation>Fichier collecté</translation>
+    </message>
+    <message>
+        <source>npm lockfile</source>
+        <translation>Fichier de verrouillage npm</translation>
+    </message>
+    <message>
+        <source>Disposition</source>
+        <translation>Décision</translation>
     </message>
 </context>
 <context>
@@ -10621,10 +10959,6 @@ This records your chosen correspondence. Undo restores previous pairs.</source>
 Ceci enregistre la correspondance que vous avez choisie. Annuler restaure les paires précédentes.</translation>
     </message>
     <message>
-        <source>%1 functions · Select a row to review its current pairing.</source>
-        <translation>%1 fonctions · Sélectionnez une ligne pour examiner son appariement actuel.</translation>
-    </message>
-    <message>
         <source>%1 is already paired with this function.</source>
         <translation>%1 est déjà appariée à cette fonction.</translation>
     </message>
@@ -10735,14 +11069,6 @@ Ceci enregistre la correspondance que vous avez choisie. Annuler restaure les pa
         <translation>Trier les fonctions</translation>
     </message>
     <message>
-        <source>The comparison changed. Close this window and choose the function again.</source>
-        <translation>La comparaison a changé. Fermez cette fenêtre et choisissez à nouveau la fonction.</translation>
-    </message>
-    <message>
-        <source>The comparison worker is unavailable. Close this window and retry the comparison.</source>
-        <translation>Le processus de comparaison est indisponible. Fermez cette fenêtre et relancez la comparaison.</translation>
-    </message>
-    <message>
         <source>This function has no retained ambiguity group. Choose All functions to select a counterpart.</source>
         <translation>Cette fonction n'a aucun groupe d'ambiguïté conservé. Choisissez Toutes les fonctions pour sélectionner une contrepartie.</translation>
     </message>
@@ -10753,6 +11079,18 @@ Ceci enregistre la correspondance que vous avez choisie. Annuler restaure les pa
     <message>
         <source>secondary</source>
         <translation>secondaire</translation>
+    </message>
+    <message>
+        <source>The comparison changed. Choose the function again.</source>
+        <translation>La comparaison a changé. Sélectionnez à nouveau la fonction.</translation>
+    </message>
+    <message>
+        <source>The comparison worker is unavailable. Retry the comparison.</source>
+        <translation>Le processus de comparaison est indisponible. Relancez la comparaison.</translation>
+    </message>
+    <message>
+        <source>Functions: %1 · Select a row to review its current pairing.</source>
+        <translation>Fonctions : %1 · Sélectionnez une ligne pour examiner son appariement actuel.</translation>
     </message>
 </context>
 <context>
@@ -10802,6 +11140,10 @@ La correspondance structurelle n'établit ni l'équivalence sémantique ni la pr
     <message>
         <source>%1 matched  ·  %2 changed  ·  %3 ambiguous  ·  %4 / %5 unmatched  ·  %6 / %7 incomplete  ·  %8 uncertain</source>
         <translation>%1 appariées · %2 modifiées · %3 ambiguës · %4 / %5 non appariées · %6 / %7 incomplètes  ·  %8 incertains</translation>
+    </message>
+    <message>
+        <source>Add to version graph</source>
+        <translation>Ajouter au graphe des versions</translation>
     </message>
     <message>
         <source>All functions</source>
@@ -11014,6 +11356,10 @@ Couverture : %7</translation>
         <translation>Comparaison NeverD (*.nddiff);;JSON (*.json)</translation>
     </message>
     <message>
+        <source>Next change</source>
+        <translation>Modification suivante</translation>
+    </message>
+    <message>
         <source>No accepted counterpart. Inspect ambiguity candidates or choose a pair manually.</source>
         <translation>Aucune contrepartie acceptée. Examinez les candidats ambigus ou choisissez une paire manuellement.</translation>
     </message>
@@ -11024,6 +11370,10 @@ Couverture : %7</translation>
     <message>
         <source>Pair with…</source>
         <translation>Apparier avec…</translation>
+    </message>
+    <message>
+        <source>Previous change</source>
+        <translation>Modification précédente</translation>
     </message>
     <message>
         <source>Primary</source>
@@ -11128,6 +11478,10 @@ Couverture : %7</translation>
     <message>
         <source>Starting comparison worker…</source>
         <translation>Démarrage du processus de comparaison…</translation>
+    </message>
+    <message>
+        <source>Swap sides</source>
+        <translation>Inverser les côtés</translation>
     </message>
     <message>
         <source>The binaries are identical (matching SHA-256). Confidence and coverage describe the analysis, not file differences.</source>
@@ -11288,6 +11642,38 @@ Identités des références : non résolues. Certaines cibles d’appel ou de do
     <message>
         <source>Extend shared regions across direct calls whose targets are paired. Results depend on the current function pairs and are recomputed when pairs change. This does not validate call behavior.</source>
         <translation>Étendre les régions communes au-delà des appels directs dont les cibles sont associées. Les résultats dépendent des paires de fonctions actuelles et sont recalculés lorsque celles-ci changent. Le comportement des appels n’est pas validé.</translation>
+    </message>
+    <message>
+        <source>Discard unsaved changes to this comparison?</source>
+        <translation>Abandonner les modifications non enregistrées de cette comparaison ?</translation>
+    </message>
+    <message>
+        <source>Save the current comparison before replacing it.</source>
+        <translation>Enregistrez la comparaison en cours avant de la remplacer.</translation>
+    </message>
+    <message>
+        <source>Copy primary instruction</source>
+        <translation>Copier l’instruction du fichier principal</translation>
+    </message>
+    <message>
+        <source>Copy secondary instruction</source>
+        <translation>Copier l’instruction du fichier secondaire</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>Entrées</translation>
+    </message>
+    <message>
+        <source>Pairing</source>
+        <translation>Appariement</translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation>Examen</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>Retour</translation>
     </message>
 </context>
 <context>
@@ -12474,6 +12860,162 @@ Chaque utilisation d’un paramètre projeté lit les mêmes bits de poids faibl
     <message>
         <source>The same call position in unique complete blocks of independently matched callers</source>
         <translation>Même position d’appel dans des blocs de base uniques et complets d’appelants associés indépendamment</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <translation>%1 : %2</translation>
+    </message>
+    <message>
+        <source>Address-taking site</source>
+        <translation>Site de prise d’adresse</translation>
+    </message>
+    <message>
+        <source>Bottom-up graph</source>
+        <translation>Graphe ascendant</translation>
+    </message>
+    <message>
+        <source>Branch inversion</source>
+        <translation>Inversion de branche</translation>
+    </message>
+    <message>
+        <source>Call graph position</source>
+        <translation>Position dans le graphe d’appels</translation>
+    </message>
+    <message>
+        <source>Call site</source>
+        <translation>Site d’appel</translation>
+    </message>
+    <message>
+        <source>Call site in block</source>
+        <translation>Site d’appel dans le bloc</translation>
+    </message>
+    <message>
+        <source>Caller and callee roles</source>
+        <translation>Rôles de l’appelant et de l’appelé</translation>
+    </message>
+    <message>
+        <source>Calls</source>
+        <translation>Appels</translation>
+    </message>
+    <message>
+        <source>Calls to imports</source>
+        <translation>Appels aux imports</translation>
+    </message>
+    <message>
+        <source>Constant changed</source>
+        <translation>Constante modifiée</translation>
+    </message>
+    <message>
+        <source>Constants</source>
+        <translation>Constantes</translation>
+    </message>
+    <message>
+        <source>Control-flow edges</source>
+        <translation>Arêtes du flux de contrôle</translation>
+    </message>
+    <message>
+        <source>Data initializer</source>
+        <translation>Initialiseur de données</translation>
+    </message>
+    <message>
+        <source>Data references</source>
+        <translation>Références aux données</translation>
+    </message>
+    <message>
+        <source>Deleted</source>
+        <translation>Supprimée</translation>
+    </message>
+    <message>
+        <source>Entry block</source>
+        <translation>Bloc d’entrée</translation>
+    </message>
+    <message>
+        <source>Graph neighborhood</source>
+        <translation>Voisinage du graphe</translation>
+    </message>
+    <message>
+        <source>Identical</source>
+        <translation>Identique</translation>
+    </message>
+    <message>
+        <source>Identical bytes</source>
+        <translation>Octets identiques</translation>
+    </message>
+    <message>
+        <source>Import name</source>
+        <translation>Nom d’import</translation>
+    </message>
+    <message>
+        <source>Initializer context</source>
+        <translation>Contexte d’initialisation</translation>
+    </message>
+    <message>
+        <source>Inlined tail call</source>
+        <translation>Appel terminal intégré</translation>
+    </message>
+    <message>
+        <source>Inserted</source>
+        <translation>Insérée</translation>
+    </message>
+    <message>
+        <source>Loops</source>
+        <translation>Boucles</translation>
+    </message>
+    <message>
+        <source>Manual</source>
+        <translation>Manuel</translation>
+    </message>
+    <message>
+        <source>Mnemonic counts</source>
+        <translation>Fréquence des mnémoniques</translation>
+    </message>
+    <message>
+        <source>Mnemonics and graph</source>
+        <translation>Mnémoniques et graphe</translation>
+    </message>
+    <message>
+        <source>Moved</source>
+        <translation>Déplacée</translation>
+    </message>
+    <message>
+        <source>Normalized body</source>
+        <translation>Corps normalisé</translation>
+    </message>
+    <message>
+        <source>Operand changed</source>
+        <translation>Opérande modifié</translation>
+    </message>
+    <message>
+        <source>Operands</source>
+        <translation>Opérandes</translation>
+    </message>
+    <message>
+        <source>References</source>
+        <translation>Références</translation>
+    </message>
+    <message>
+        <source>Relocation</source>
+        <translation>Relocalisation</translation>
+    </message>
+    <message>
+        <source>Replaced</source>
+        <translation>Remplacée</translation>
+    </message>
+    <message>
+        <source>Stack roles</source>
+        <translation>Rôles dans la pile</translation>
+    </message>
+    <message>
+        <source>String references</source>
+        <translation>Références aux chaînes</translation>
+    </message>
+    <message>
+        <source>Symbol name</source>
+        <translation>Nom du symbole</translation>
+    </message>
+    <message>
+        <source>Top-down graph</source>
+        <translation>Graphe descendant</translation>
     </message>
 </context>
 <context>
@@ -13832,10 +14374,6 @@ SHA-256 secondaire : %3
         <translation> · non enregistré</translation>
     </message>
     <message>
-        <source>%1 snapshots · %2 source comparisons · %3 functions · %4 conflict groups · %5 incomplete reports%6</source>
-        <translation>%1 instantanés · %2 comparaisons sources · %3 fonctions · %4 groupes de conflits · %5 rapports incomplets%6</translation>
-    </message>
-    <message>
         <source>&amp;Add comparisons…</source>
         <translation>&amp;Ajouter des comparaisons…</translation>
     </message>
@@ -13962,6 +14500,10 @@ SHA-256 secondaire : %3
     <message>
         <source>Diagram of the current source-report page; layout does not indicate release order.</source>
         <translation>Diagramme de la page actuelle des rapports sources ; la disposition n'indique pas l'ordre des versions.</translation>
+    </message>
+    <message>
+        <source>Differences only</source>
+        <translation>Différences uniquement</translation>
     </message>
     <message>
         <source>Direct evidence</source>
@@ -14398,6 +14940,42 @@ Les ambiguïtés et décisions manuelles restent propres au rapport. Les hypoth�
     <message>
         <source>All SSA spans</source>
         <translation>Tous les fragments SSA</translation>
+    </message>
+    <message>
+        <source>Analysis revision</source>
+        <translation>Révision de l’analyse</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Fermer</translation>
+    </message>
+    <message>
+        <source>Compare snapshots</source>
+        <translation>Comparer les instantanés</translation>
+    </message>
+    <message>
+        <source>No matches in this report.</source>
+        <translation>Aucune correspondance dans ce rapport.</translation>
+    </message>
+    <message>
+        <source>Path</source>
+        <translation>Chemin</translation>
+    </message>
+    <message>
+        <source>The saved pair could not be located.</source>
+        <translation>Paire enregistrée introuvable.</translation>
+    </message>
+    <message>
+        <source>Function count</source>
+        <translation>Nombre de fonctions</translation>
+    </message>
+    <message>
+        <source>, </source>
+        <translation>, </translation>
+    </message>
+    <message>
+        <source>Snapshots: %1 · Source reports: %2 · Functions: %3 · Conflict groups: %4 · Incomplete reports: %5%6</source>
+        <translation>Instantanés : %1 · Rapports sources : %2 · Fonctions : %3 · Groupes de conflits : %4 · Rapports incomplets : %5%6</translation>
     </message>
 </context>
 <context>
@@ -15368,10 +15946,6 @@ Votre graphe précédent reste disponible.</translation>
         <translation>Processus externe</translation>
     </message>
     <message>
-        <source>Import a plugin manifest to add workbench commands or views.</source>
-        <translation>Importez un manifeste de plugin pour ajouter des commandes ou des vues à l’espace de travail.</translation>
-    </message>
-    <message>
         <source>Installed plugins</source>
         <translation>Plugins installés</translation>
     </message>
@@ -15394,6 +15968,58 @@ Votre graphe précédent reste disponible.</translation>
     <message>
         <source>Unknown</source>
         <translation>Inconnu</translation>
+    </message>
+    <message>
+        <source>Cannot read processor settings: %1</source>
+        <translation>Lecture impossible des paramètres du processeur : %1</translation>
+    </message>
+    <message>
+        <source>Cannot write processor settings: %1</source>
+        <translation>Écriture impossible des paramètres du processeur : %1</translation>
+    </message>
+    <message>
+        <source>Choose an existing Python processor file.</source>
+        <translation>Choisissez un fichier de processeur Python existant.</translation>
+    </message>
+    <message>
+        <source>Import a workbench manifest or register a trusted Python processor for Open file.</source>
+        <translation>Importez un manifeste ou enregistrez un processeur Python de confiance pour l’ouverture de fichiers.</translation>
+    </message>
+    <message>
+        <source>NeverD will run this Python file in analysis workers when identifying and opening files. It can read and write files with your permissions. Only register code and locations you trust.</source>
+        <translation>NeverD exécutera ce fichier Python dans les processus d’analyse lors de l’identification et de l’ouverture des fichiers. Il peut lire et écrire des fichiers avec vos droits. N’enregistrez que du code et des emplacements de confiance.</translation>
+    </message>
+    <message>
+        <source>On file open</source>
+        <translation>À l’ouverture</translation>
+    </message>
+    <message>
+        <source>Processor settings saved. They apply the next time you open a file.</source>
+        <translation>Paramètres du processeur enregistrés. Ils s’appliqueront à la prochaine ouverture de fichier.</translation>
+    </message>
+    <message>
+        <source>Python processors (*.py)</source>
+        <translation>Processeurs Python (*.py)</translation>
+    </message>
+    <message>
+        <source>Register processor</source>
+        <translation>Enregistrer un processeur</translation>
+    </message>
+    <message>
+        <source>Register processor…</source>
+        <translation>Enregistrer un processeur…</translation>
+    </message>
+    <message>
+        <source>Trust this processor?</source>
+        <translation>Faire confiance à ce processeur ?</translation>
+    </message>
+    <message>
+        <source>Type: Python processor
+File: %1
+Registered architectures appear in Open file. The processor supplies disassembly and, when supported, the graph and F5 pseudocode.</source>
+        <translation>Type : processeur Python
+Fichier : %1
+Les architectures enregistrées apparaissent dans « Ouvrir un fichier ». Le processeur fournit le désassemblage et, si possible, le graphe et le pseudo-code avec F5.</translation>
     </message>
 </context>
 <context>
@@ -16580,6 +17206,13 @@ Installer avec : %2</translation></message></context>
     </message>
 </context>
 <context>
+    <name>neverd::gui::CopyFeedback</name>
+    <message>
+        <source>Copied</source>
+        <translation>Copié</translation>
+    </message>
+</context>
+<context>
     <name>neverd::gui::BytecodeView</name>
     <message>
         <source>Component</source>
@@ -16662,6 +17295,10 @@ Installer avec : %2</translation></message></context>
         <translation>Choisissez un autre fichier pour ne pas modifier le fichier d’entrée.</translation>
     </message>
     <message>
+        <source>Copy original source</source>
+        <translation>Copier le code source d’origine</translation>
+    </message>
+    <message>
         <source>Copy disassembly</source>
         <translation>Copier le désassemblage</translation>
     </message>
@@ -16673,6 +17310,26 @@ Installer avec : %2</translation></message></context>
         <source>Instructions: %1</source>
         <translation>Instructions : %1</translation>
     </message>
+    <message>
+        <source>Enter a line from %1 to %2</source>
+        <translation>Saisissez un numéro de ligne de %1 à %2</translation>
+    </message>
+    <message>
+        <source>Instruction PC:</source>
+        <translation>PC de l’instruction :</translation>
+    </message>
+    <message>
+        <source>No instruction at this PC</source>
+        <translation>Aucune instruction à ce PC</translation>
+    </message>
+    <message>
+        <source>Original line:</source>
+        <translation>Ligne d’origine :</translation>
+    </message>
+    <message>
+        <source>Source line:</source>
+        <translation>Ligne de code source :</translation>
+    </message>
 </context>
 <context>
     <name>BytecodeReader</name>
@@ -16683,6 +17340,257 @@ Installer avec : %2</translation></message></context>
     <message>
         <source>The file changed. Reload it before choosing another component.</source>
         <translation>Le fichier a changé. Rechargez-le avant de choisir un autre composant.</translation>
+    </message>
+</context>
+<context>
+    <name>ObjectStructure</name>
+    <message>
+        <source>Accelerators</source>
+        <translation>Raccourcis clavier</translation>
+    </message>
+    <message>
+        <source>Audio Channels</source>
+        <translation>Canaux audio</translation>
+    </message>
+    <message>
+        <source>Bundle Storage Regions</source>
+        <translation>Zones de stockage du paquet</translation>
+    </message>
+    <message>
+        <source>Bytecode Regions</source>
+        <translation>Zones de bytecode</translation>
+    </message>
+    <message>
+        <source>Cache Mappings</source>
+        <translation>Mappages du cache</translation>
+    </message>
+    <message>
+        <source>Cached Images</source>
+        <translation>Images en cache</translation>
+    </message>
+    <message>
+        <source>Classes</source>
+        <translation>Classes</translation>
+    </message>
+    <message>
+        <source>Code Ranges</source>
+        <translation>Plages de code</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>Composants</translation>
+    </message>
+    <message>
+        <source>Data Directories</source>
+        <translation>Répertoires de données</translation>
+    </message>
+    <message>
+        <source>Declared Mapping</source>
+        <translation>Mappage déclaré</translation>
+    </message>
+    <message>
+        <source>Dialogs</source>
+        <translation>Boîtes de dialogue</translation>
+    </message>
+    <message>
+        <source>Dynamic Entries</source>
+        <translation>Entrées dynamiques</translation>
+    </message>
+    <message>
+        <source>Dynamic Libraries</source>
+        <translation>Bibliothèques dynamiques</translation>
+    </message>
+    <message>
+        <source>Entries</source>
+        <translation>Entrées</translation>
+    </message>
+    <message>
+        <source>Exports</source>
+        <translation>Exportations</translation>
+    </message>
+    <message>
+        <source>File Overlay</source>
+        <translation>Données ajoutées au fichier</translation>
+    </message>
+    <message>
+        <source>File Set Images</source>
+        <translation>Images du jeu de fichiers</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>Fichiers</translation>
+    </message>
+    <message>
+        <source>Findings</source>
+        <translation>Résultats</translation>
+    </message>
+    <message>
+        <source>Headers</source>
+        <translation>En-têtes</translation>
+    </message>
+    <message>
+        <source>Hybrid Code</source>
+        <translation>Code hybride</translation>
+    </message>
+    <message>
+        <source>Imports</source>
+        <translation>Importations</translation>
+    </message>
+    <message>
+        <source>Instructions</source>
+        <translation>Instructions</translation>
+    </message>
+    <message>
+        <source>Keybags</source>
+        <translation>Trousseaux de clés</translation>
+    </message>
+    <message>
+        <source>Load Commands</source>
+        <translation>Commandes de chargement</translation>
+    </message>
+    <message>
+        <source>Local Annotations</source>
+        <translation>Annotations locales</translation>
+    </message>
+    <message>
+        <source>Local Artifacts</source>
+        <translation>Artefacts locaux</translation>
+    </message>
+    <message>
+        <source>Manifest</source>
+        <translation>Manifeste</translation>
+    </message>
+    <message>
+        <source>Manifests</source>
+        <translation>Manifestes</translation>
+    </message>
+    <message>
+        <source>Members</source>
+        <translation>Membres</translation>
+    </message>
+    <message>
+        <source>Menus</source>
+        <translation>Menus</translation>
+    </message>
+    <message>
+        <source>Message Tables</source>
+        <translation>Tables de messages</translation>
+    </message>
+    <message>
+        <source>Metadata</source>
+        <translation>Métadonnées</translation>
+    </message>
+    <message>
+        <source>Metadata Trailers</source>
+        <translation>Métadonnées de fin</translation>
+    </message>
+    <message>
+        <source>Notes</source>
+        <translation>Remarques</translation>
+    </message>
+    <message>
+        <source>ONNX Graphs</source>
+        <translation>Graphes ONNX</translation>
+    </message>
+    <message>
+        <source>Packages</source>
+        <translation>Paquets</translation>
+    </message>
+    <message>
+        <source>Parameters</source>
+        <translation>Paramètres</translation>
+    </message>
+    <message>
+        <source>Payload</source>
+        <translation>Charge utile</translation>
+    </message>
+    <message>
+        <source>Pictures</source>
+        <translation>Images</translation>
+    </message>
+    <message>
+        <source>PlayStation Media</source>
+        <translation>Médias PlayStation</translation>
+    </message>
+    <message>
+        <source>Program Headers</source>
+        <translation>En-têtes de programme</translation>
+    </message>
+    <message>
+        <source>Relocations</source>
+        <translation>Relocalisations</translation>
+    </message>
+    <message>
+        <source>Resources</source>
+        <translation>Ressources</translation>
+    </message>
+    <message>
+        <source>Restore Info</source>
+        <translation>Informations de restauration</translation>
+    </message>
+    <message>
+        <source>SBF Instructions</source>
+        <translation>Instructions SBF</translation>
+    </message>
+    <message>
+        <source>SBF Loader Relocations</source>
+        <translation>Relocalisations du chargeur SBF</translation>
+    </message>
+    <message>
+        <source>SBF VM Regions</source>
+        <translation>Zones de la VM SBF</translation>
+    </message>
+    <message>
+        <source>Section Headers</source>
+        <translation>En-têtes de section</translation>
+    </message>
+    <message>
+        <source>Sections</source>
+        <translation>Sections</translation>
+    </message>
+    <message>
+        <source>Segments</source>
+        <translation>Segments</translation>
+    </message>
+    <message>
+        <source>Selected Image Sections</source>
+        <translation>Sections de l’image sélectionnée</translation>
+    </message>
+    <message>
+        <source>Selected Image Segments</source>
+        <translation>Segments de l’image sélectionnée</translation>
+    </message>
+    <message>
+        <source>Sounds</source>
+        <translation>Sons</translation>
+    </message>
+    <message>
+        <source>String Tables</source>
+        <translation>Tables de chaînes</translation>
+    </message>
+    <message>
+        <source>Structure Records</source>
+        <translation>Enregistrements de structure</translation>
+    </message>
+    <message>
+        <source>Symbols</source>
+        <translation>Symboles</translation>
+    </message>
+    <message>
+        <source>Tensors</source>
+        <translation>Tenseurs</translation>
+    </message>
+    <message>
+        <source>Universal Slices</source>
+        <translation>Tranches universelles</translation>
+    </message>
+    <message>
+        <source>User Metadata</source>
+        <translation>Métadonnées utilisateur</translation>
+    </message>
+    <message>
+        <source>Version Information</source>
+        <translation>Informations de version</translation>
     </message>
 </context>
 </TS>

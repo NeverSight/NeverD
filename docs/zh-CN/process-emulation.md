@@ -58,7 +58,7 @@ output = bytes.fromhex(report["stdout_hex"])
 | `stack_size` | 1048576 | 预算内按页对齐的栈 |
 | `output_limit` | 1048576 | 捕获的 stdout/stderr 总字节数 |
 | `instruction_quantum` | 1024 | 让出给 runtime 前的接纳间隔 |
-| `linux_kernel` | 缺省 | 显式 GKI 分支、固定来宾任务清单、已声明的 uname 身份或内核接口缺失观察值 |
+| `linux_kernel` | 缺省 | 来宾页大小、CPU 和系统观测、显式 GKI 分支、固定来宾任务清单、uname 身份或内核接口缺失观测 |
 | `linux_priority` | 缺省 | 显式任务 nice 值及原始 Linux 优先级服务所需的调用者权限 |
 
 `schema_version` 为 1。结果含 profile、架构、所选后端与原因、`stop_reason`、可空的 `exit_status`、诊断、入口／当前 PC、计数器、服务记录和最后一个类型化 CPU 退出。地址、syscall 编号、参数寄存器及原始返回位均为**不带** `0x` 的十六进制字符串；`stdout_hex`／`stderr_hex` 保留 NUL 和无效 UTF-8。syscall 结果为 null 表示没有建模返回值（例如退出或不支持的请求），不表示成功返回 0。
@@ -77,7 +77,17 @@ OS 策略复用现有 ELF 加载器解析出的 program headers。它验证 ABI 
 
 已实现的调用为 `write`、`exit`、`exit_group`、`getpid`、`gettid`, `mmap`, `mprotect`, `munmap`, `brk`，其编号分别遵循 [x64](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl) 与 [ARM64](https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/unistd.h)。x64 SYSCALL 返回时会应用 RCX/R11 clobber，同时设置 RAX 与下一 PC；ARM64 使用 x8 作为编号、x0 作为结果。未知调用会以 `unsupported_service` 停止，不会执行宿主 syscall。
 
-另外实现了 `set_tid_address`、`set_robust_list`、`prlimit64` 和 `getrandom`。`set_tid_address` 记录该字并返回调用者的 TID；`set_robust_list` 只接受 24 字节的 LP64 链表头，否则返回 `EINVAL`。多线程工作负载中某个任务退出时，其 `clear_child_tid` 字被清零，并像 Linux 一样忽略故障；若鲁棒链表仍持有 futex 或待处理的锁，工作负载会停止，因为 owner-died 遍历未建模。`prlimit64` 按 ID 查找任务（否则返回 `ESRCH`），检查资源（16 及以上返回 `EINVAL`），再复制旧限制：`RLIMIT_STACK` 是固定且不会增长的 `stack_size` 映射，`RLIMIT_NOFILE` 是 `linux_files.descriptor_limit`；其他资源和所有写入限制的请求都会停止。`getrandom` 按 Linux 的方式校验标志，把长度限制在传输上限内，并在复制前检查整个范围；已复制部分之后的故障返回该前缀。其字节来自确定性的模型流：第 N 块是对输入的 SHA-256 加上以 64 位小端整数表示的 N 计算出的 SHA-256。与 `AT_RANDOM` 一样，这是明确可复现的模型熵，不是加密随机数，请求也从不阻塞。参见 Linux 的 [getrandom](https://github.com/torvalds/linux/blob/v6.12/drivers/char/random.c)、[prlimit64](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c) 和[鲁棒链表](https://github.com/torvalds/linux/blob/v6.12/kernel/futex/core.c)实现。
+另外实现了 `set_tid_address`、`set_robust_list`、`getrlimit`、`prlimit64` 和 `getrandom`。`set_tid_address` 记录该字并返回调用者的 TID；`set_robust_list` 只接受 24 字节的 LP64 链表头，否则返回 `EINVAL`。多线程工作负载中某个任务退出时，其 `clear_child_tid` 字被清零，并像 Linux 一样忽略故障；若鲁棒链表仍持有 futex 或待处理的锁，工作负载会停止，因为 owner-died 遍历未建模。
+
+在 Linux 和 Android 上，`getppid` 返回 `linux_files.dynamic_proc.parent_pid`。`prctl` 的 `PR_SET_NAME` 会复制当前线程名称，最多 15 字节。`PR_GET_NAME` 写出 16 字节，尾部补零。初始名称来自 `dynamic_proc.name`，新线程继承创建者当时的名称。`/proc/thread-self/comm` 显示调用线程名称，`/proc/self/comm` 显示主线程名称。未提供父进程号或未确定初始名称时，相应查询会明确停止。`get_robust_list` 按本地 TID 查询，传 0 表示当前线程。先写入长度 24，再写入链表头指针。两个输出都是 64 位，第二次写入失败时第一次仍然生效。
+
+`getresuid` 和 `getresgid` 按实际、有效、保存的顺序写入 3 个 32 位 ID，值均为 1000。后续写入失败时保留已经写入的数据。`linux_files.dynamic_proc` 可分别提供 `groups`、`process_group_id` 和 `session_id`，供 `getgroups`、`getpgid`/`getpgrp` 和 `getsid` 查询。`[]` 表示没有补充组。缺少相应观测值时，本地查询会停止。arm64 通过 `getpgid(0)` 查询调用方的进程组。两种架构的 Bionic 都支持 `getpgrp()`。
+
+查找路径时，从根目录、当前工作目录或支持的目录描述符开始。对路径经过且有元数据的每个目录，依次选择所有者、匹配的主组或补充组、其他用户的权限位。所选类别没有搜索权限时返回 `EACCES`，即使下一项不存在。相对路径不会重新检查起点以上的目录。
+
+`getrlimit` 查询当前任务。`prlimit64` 先按 ID 查找本地任务，找不到时返回 `ESRCH`。两者都检查资源编号的低 32 位，编号大于等于 16 时返回 `EINVAL`。`RLIMIT_STACK` 使用固定的 `stack_size`，`RLIMIT_NOFILE` 使用 `linux_files.descriptor_limit`。当前上限和最大上限分别占一个小端 64 位字，两者相同。对已建模的资源，`getrlimit` 的输出指针为空会返回 `EFAULT`，`prlimit64` 查询允许省略输出。读取其他资源的值或尝试写入上限会以服务不支持停止。Bionic 还支持 `getrlimit64` 和 `prlimit` 这两个 LP64 别名。
+
+`getrandom` 按 Linux 的方式校验标志，把长度限制在传输上限内，并在复制前检查整个范围；已复制部分之后的故障返回该前缀。其字节来自确定性的模型流：第 N 块是对输入的 SHA-256 加上以 64 位小端整数表示的 N 计算出的 SHA-256。与 `AT_RANDOM` 一样，这是明确可复现的模型熵，不是加密随机数，请求也从不阻塞。参见 Linux 的 [getrandom](https://github.com/torvalds/linux/blob/v6.12/drivers/char/random.c)、[prlimit64](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c) 和[鲁棒链表](https://github.com/torvalds/linux/blob/v6.12/kernel/futex/core.c)实现。
 
 静态 `PT_TLS` 模板作为 loader 提供的事实进行验证：仅一个模板，文件／内存范围有界、对齐一致且初始字节可读。来宾启动时分配并初始化 TLS 块，安装 thread pointer；Linux 模型不会虚构 libc 专用 TCB/DTV。这样支持 freestanding 程序中的编译器生成 local-exec TLS。Dynamic TLS 由加载的 interpreter 自行设置；OS 线程仍属独立工作。
 
@@ -95,17 +105,105 @@ x64 的 `arch_prctl` 支持 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS` 和 `A
 
 普通文件与匿名内存的共享映射，向下增长、大页、内存锁定、保护键、仅执行／仅写策略及其他标志都属于明确不支持的服务：在发布效果或构造返回值前停止。已支持子集内的一般范围、长度和对齐错误会返回来宾错误，并允许继续执行。任何内存服务都不会向宿主 OS 转发来宾指针或映射请求。
 
+Linux LP64 和 Android 原生进程默认使用 4096 字节的来宾页。AArch64 也接受 16384 和 65536。以下示例使用 16 KiB 页。
+
+```json
+{"linux_kernel":{"page_size":16384}}
+```
+
+`sched_yield` 返回 0。Linux 只有一个来宾任务时会立即继续。Android API 28 的原始系统调用、`syscall` 和同名 Bionic 函数都会先写回结果，再把执行权交给下一个可运行的来宾线程。没有其他线程就绪时，调用者立即继续。总指令预算不会重置。
+
+`sched_get_priority_min` 和 `sched_get_priority_max` 按策略查询优先级范围，无需提供任务的 nice 值和 CPU 掩码。`SCHED_FIFO` 和 `SCHED_RR` 的范围为 1 到 99，普通、批处理、空闲和截止时间策略的上下限均为 0。策略 7（`SCHED_EXT`）在不同[内核分支](android-gki-kernels.md)的结果不同，未选分支时该查询会停止。未知策略返回 `EINVAL`。
+
+可执行文件和解释器每个 `PT_LOAD` 的文件偏移与虚拟地址对页大小取余应相等。Linux 初始栈的 `AT_PAGESZ`、内存映射与保护、`mincore`、管道缓冲区、设备映射、Android 原生页查询、线程保护页和 Binder 接收区都使用该值。显式 `android.auxiliary_vector` 仍是完整列表。其中的 `AT_PAGESZ` 若与显式 `page_size` 冲突，进程准备失败。KGSL 仅接受 4096。也可[从内核镜像生成进程参数](linux-kernel.md)。
+
+`linux_kernel.cpu` 和 `linux_kernel.sysinfo` 可以分别提供。下面配置了 8 个 CPU，其中 6 个在线。任务最初可在 CPU 2、3 上运行，当前位于 CPU 3。可选的 `allowed_cpus` 还允许后续迁移到 CPU 5。
+
+```json
+{"linux_kernel":{
+  "cpu":{"current":3,"node":0,"nr_cpu_ids":8,"mask_bytes":8,
+         "configured":8,"online":6,"affinity":[2,3],
+         "allowed_cpus":[{"cpu":2,"node":0},{"cpu":3,"node":0},
+                         {"cpu":5,"node":1}]},
+  "sysinfo":{"uptime":2700,"loads":[32768,65536,98304],
+             "totalram":8589934592,"freeram":1073741824,
+             "sharedram":4194304,"bufferram":67108864,
+             "totalswap":2147483648,"freeswap":1073741824,
+             "procs":143,"totalhigh":0,"freehigh":0,"mem_unit":1}
+}}
+```
+
+- `getcpu` 分别写入当前 CPU 编号和 NUMA 节点。两个输出指针都为空时无需观测。`sched_getaffinity` 返回目标线程的当前掩码。新线程继承创建者当时的掩码和 CPU，之后各自独立。编号小于 `nr_cpu_ids`，上限为 8192 个编号。`mask_bytes` 是内核掩码的观测字节数，必须为 8 的倍数，能容纳所有编号，最多 1024 字节。`affinity` 不能重复，须含 `current`。掩码中的 CPU 数量、在线数、配置数和编号上限依次不减。原始调用返回写入的字节数，保留缓冲区尾部。长度无效返回 `-EINVAL`，封闭任务清单中不存在的任务返回 `-ESRCH`。不推测外部任务的掩码。
+- `sched_setaffinity` 需要 `allowed_cpus`，逐项声明任务可使用的在线 CPU 与 NUMA 节点。编号唯一，数量不超过 `online`，覆盖初始 `affinity`，且 `current` 对应的节点必须与 `node` 相同。省略时仍能读取，设置本地掩码会停在 `unsupported_service`。线程 ID 为零表示调用者，正数可指定本进程的其他活动线程。[内核](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/syscalls.c#L1216-L1248)先读取最多 `mask_bytes` 字节再查找线程，短输入高位补零，地址不可读返回 `-EFAULT`。与允许集合的交集为空时返回 `-EINVAL` 并保留原状态。成功返回零，目标线程保留仍可用的当前 CPU，否则确定性地迁移到新掩码中编号最小的 CPU。后续可再次扩大范围。模型假设同进程内有普通设置权限，各线程共享固定的允许集合，未模拟 `SCHED_DEADLINE` 的准入检查。
+- `sysinfo` 写入 112 字节的小端 LP64 结构，填充区清零。`uptime` 以整秒计，`loads` 是放大 65536 倍的三项负载值，`procs` 是 16 位计数。内存字段取系统调用返回的值，单位是 `mem_unit` 字节，须为不超过来宾页大小的 2 的幂。
+- Android API 28 的 `sched_getaffinity` 成功时返回 0，清零多出的缓冲区。`sched_getcpu` 返回调用线程迁移后的当前 CPU。`get_nprocs_conf`、`get_nprocs` 和 `sysconf` 的 `0x60`、`0x61` 使用 CPU 观测。`get_phys_pages`、`get_avphys_pages` 和 `sysconf` 的 `0x62`、`0x63` 分别使用总内存、空闲加缓冲内存，按来宾页大小换算。`sysconf(6)` 使用辅助向量里的 `AT_CLKTCK`，独立于内核 `CONFIG_HZ`。
+
+这些观测不随虚拟时间变化。依赖的观测缺失时明确停止，不读取宿主机状态。
+
+**可重启序列（rseq）**。x86-64 和 arm64 分别使用系统调用号 334 和 293。若目标启用了这项功能，可同时声明来宾 CPU、注册区布局和注册时清理指针的行为。下面的例子允许线程在两个 CPU 上运行，注册区未处于临界区。
+
+```json
+{"linux_kernel":{
+  "cpu":{"current":2,"node":0,"nr_cpu_ids":8,"mask_bytes":8,
+         "configured":8,"online":6,"affinity":[2,3],
+         "allowed_cpus":[{"cpu":2,"node":0},{"cpu":3,"node":0}]},
+  "rseq":{"abi":"extended","clear_on_register":true,
+          "mm_cids":[{"cpu":2,"mm_cid":1},{"cpu":3,"mm_cid":0}]}
+}}
+```
+
+| `abi` | 注册长度与对齐 | 内核更新的字段 | `AT_RSEQ_FEATURE_SIZE` / `AT_RSEQ_ALIGN` |
+|---|---|---|---|
+| [`cpu_id`](https://github.com/torvalds/linux/blob/v5.10/kernel/rseq.c) | 32 字节，按 32 对齐 | `cpu_id_start`、`cpu_id` | 不提供 |
+| [`extended`](https://github.com/torvalds/linux/blob/v6.12/kernel/rseq.c) | 至少 32 字节，按 32 对齐 | 另写入 `node_id` 和 `mm_cid` | 28 / 32 |
+| [`v2`](https://github.com/gregkh/linux/blob/linux-7.0.y/kernel/rseq.c) | 原始 32 字节注册，或至少 33 字节且按 64 对齐 | 同 `extended` | 33 / 64 |
+
+- `clear_on_register` 表明内核注册时是否清除旧的 `rseq_cs` 指针。老内核可能单独回移这项修复。`v2` 要求此值为 `true`，对应关闭 `CONFIG_RSEQ_SLICE_EXTENSION` 的稳定版布局。它会清零注册标志，接受请求默认开启扩展的标志位，但不延长时间片。
+- `cpu_id` 省略 `mm_cids`。另外两种布局要为 `allowed_cpus` 中每个 CPU 提供一个小于 `nr_cpu_ids` 的地址空间并发编号。没有 `allowed_cpus` 时只提供 `current` 的编号。回放期间映射固定。若镜像明确给出 `CONFIG_SCHED_MM_CID=n`，编号必须等于 CPU 号。
+- Linux 初始栈携带表中的辅助向量。Android 没有提供完整向量时，`getauxval` 可直接查询这些值。显式列表决定条目是否存在，已有值必须一致。
+- 各线程独立注册，注销时核对地址、长度和签名，将 CPU 号重置为 `UINT32_MAX`。线程迁移后再次运行时刷新其注册区。若中断临界区需要修正指令指针，或回写故障需要投递信号，则以 `unsupported_service` 停止。当前不模拟调试检查、异步抢占和时间片扩展。
+
+[镜像准备脚本](linux-kernel.md)遇到 `CONFIG_RSEQ=n` 时会自动将 `rseq` 列为不可用。配置开启或缺失时，脚本不会补造 CPU 或 ABI。此时没有相应观测的调用仍以 `unsupported_service` 停止。显式缺失与启用观测不能并存。
+
 可选的 `linux_kernel` 输入记录明确观测到的内核接口缺失。例如，没有 `pidfd_open` 实现的夹具使用：
 
 ```json
 {"linux_kernel":{"unavailable_syscalls":["pidfd_open"]}}
 ```
 
-选中的原始调用在参数检查前返回 -ENOSYS，与内核入口缺失一致，不创建描述符，也不修改客户内存。Bionic 的 `syscall` 包装器保持通常的 -1/errno 转换。省略输入或使用空列表时，这个接口仍停在原有的未支持边界；其他未知调用不会变成 ENOSYS。接受 `pidfd_open` 和 `rseq`，未知名称、重复项和错误类型均被拒绝。C 库在启动时注册 rseq，收到 ENOSYS 后不使用它继续运行，与未启用 `CONFIG_RSEQ` 的内核上一样。输入不推断内核版本、宿主可用性或可工作的 pidfd 实现。参见[内核缺失调用实现](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c)。
+选中的原始调用在参数检查前返回 -ENOSYS，与内核入口缺失一致，不创建描述符，也不修改客户内存。Bionic 的 `syscall` 包装器保持通常的 -1/errno 转换。省略某个接口时，保留其原有行为。支持 `pidfd_open`、`rseq`、`close_range`、`epoll_pwait2`、`statx` 和 `faccessat2`，会拒绝未知名称、重复项、类型错误或与所选 GKI 分支矛盾的声明。C 库在启动时注册 rseq，收到 ENOSYS 后不使用它继续运行，与未启用 `CONFIG_RSEQ` 的内核上一样。输入不推断内核版本、宿主可用性或可工作的 pidfd 实现。参见[内核缺失调用实现](https://github.com/torvalds/linux/blob/master/kernel/sys_ni.c)。
+
+`close_range` 处理含首尾的描述符区间，允许上界为 `UINT_MAX`，跳过未使用的号码。`CLOSE_RANGE_CLOEXEC` 只标记现有号码。单线程进程也支持 `CLOSE_RANGE_UNSHARE`。若设备仍有待处理事务，关闭范围内所有别名前先检查能否释放最后一个引用。`epoll_pwait2` 使用纳秒精度的相对超时，不回写剩余时间。GKI 5.10 在参数校验前返回 `ENOSYS`。两个调用都可以通过 Bionic 的 `syscall` 使用。
 
 可选的 `linux_kernel.uname` 对象声明 `uname` 报告的身份：恰好包含 `nodename`、`release`、`version` 和 `domainname`，每项最多 64 字节（内核的 `__NEW_UTS_LEN`）且不含 NUL。系统名为 `Linux`，机器名取决于客体架构（`x86_64` 或 `aarch64`）。`uname` 复制整个以 NUL 填充的 utsname；不可写的缓冲区返回 `EFAULT`，部分可写的会停止。没有该声明时调用会停止，因为从不读取主机身份。C 库会将 release 与其支持的最旧内核比较。参见 [newuname](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c)。
 
-显式的 `linux_kernel.gki` 选择 5.10 至 6.18 的已发布 Android common 内核分支。实现的子集包含存活模型进程和显式目录中客户任务的 `pidfd_open`，以及随版本选择的向量导入；它与 `linux_files` 共用描述符表，Bionic 与原始陷阱共用所有权和错误顺序。GKI 不能与 `pidfd_open` 缺失观测同时选择。可选的 `linux_kernel.tasks` 数组为其他存活任务声明封闭的固定目录，例如 `{ "id": 2000, "group_leader": true }`。省略数组时，其他目标的查询仍不支持；空数组只确认正在运行的组首领。目标 PID 不在已声明目录中时返回 ESRCH。目录与优先级观测必须一致，且不能与协作式 Android 客户线程同时使用。Android API 级别不选择内核。参见[已发布 GKI 契约](android-gki-kernels.md)，其中列出八个固定源码版本、描述符行为、测试和剩余范围。
+显式指定 `linux_kernel.gki` 可选择 5.10 到 6.18 的已发布 Android common 内核分支。进程描述符和向量导入与 `linux_files` 共用描述符表，Bionic 与原始系统调用采用相同的错误顺序。GKI 不能与 `pidfd_open` 缺失观察值同时指定。可选的 `linux_kernel.tasks` 数组声明其他存活任务，例如 `{ "id": 2000, "group_leader": true }`。省略数组时外部查询仍不支持，空数组表示没有外部任务。任务清单与优先级观察值必须一致，也不能占用 Android 子线程预留的 ID。Android API 级别不决定内核分支。参见[已发布 GKI 契约](android-gki-kernels.md)。
+
+Linux ELF64 和 Android API 28 共用两组可选的任务观测值。下面的配置给出了本进程、子进程的资源计数，以及主线程的调度参数。观测值来自场景，重复查询时保持不变。
+
+```json
+{"linux_priority":{"tasks":[{"id":1000,"nice":2}]},
+ "linux_kernel":{
+   "resource_usage":{
+     "elapsed_ticks":9001,
+     "self":{"user_ns":22999000,"system_ns":4000000,"maxrss_kib":8192,
+             "minflt":42,"majflt":0,"inblock":2,"oublock":0,"nvcsw":6,"nivcsw":1},
+     "children":{"user_ns":0,"system_ns":0,"maxrss_kib":0,
+                 "minflt":0,"majflt":0,"inblock":0,"oublock":0,"nvcsw":0,"nivcsw":0}},
+   "scheduling":[{"id":1000,"policy":0,"priority":0,"reset_on_fork":false,
+     "rr_interval_ns":0,
+     "attributes":{"runtime_ns":4000000,"deadline_ns":0,"period_ns":0,
+                   "util_min":0,"util_max":1024,"deadline_flags":0}}]}}
+```
+
+- [`getrusage`](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c#L1694-L1788) 根据选择器读取 `linux_kernel.resource_usage.self`、`children` 或 `threads` 中对应调用线程的记录。每条记录包含示例中的九个计数，线程还要填写 `id`。144 字节的结果中，CPU 时间截断至微秒，未使用的字段为零。`maxrss_kib` 按来宾整页计量，单位为 KiB，线程与所属进程的值相同。
+- [`times`](https://github.com/torvalds/linux/blob/v6.12/kernel/sys.c#L970-L992) 返回 `elapsed_ticks`。若指针非空，还需提供 `self` 和 `children`。此时将两组用户态和内核态时间写入 32 字节的缓冲区，按 100 Hz 计数，与 `linux_time.tick_hz` 无关。示例的结果为 `[2,0,0,0]`。
+- [`sched_getscheduler`、`sched_getparam` 和 `sched_getattr`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/syscalls.c#L958-L1091) 按任务 ID 查询 `linux_kernel.scheduling`。0 表示当前调用线程。其他 ID 须对应存活的本地线程或 `linux_kernel.tasks` 中的外部任务。提前填入观测值不会创建线程。FIFO 和 RR 的优先级为 1 到 99，其他策略为 0。`reset_on_fork` 会设置策略结果的 `0x40000000` 位和属性标志的第 0 位。
+- `sched_getattr` 需要完整的 `attributes` 六个字段。普通、批处理、空闲及受支持的扩展策略从 `linux_priority` 读取当前 nice 值，会反映 `setpriority` 的修改。利用率范围满足 `0 ≤ util_min ≤ util_max ≤ 1024`。只有截止时间策略使用 `deadline_ns`、`period_ns` 和 `deadline_flags`（掩码 `0x6`）。调用标志须为 0，长度从 48 字节到一个来宾页。最多写入 56 字节，`size` 为实际写入长度，尾部保持不变。
+
+缺少相应观测值时，该服务停止。启用封闭任务目录后，查询不存在的任务返回 `ESRCH`。Android 的前四个调用还可使用 [Bionic 同名函数](https://android.googlesource.com/platform/bionic/+/android-9.0.0_r1/libc/SYSCALLS.TXT)。`sched_getattr` 使用原始系统调用或 `syscall`。
+
+[`sched_rr_get_interval`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/syscalls.c#L1475-L1526) 从 `linux_kernel.scheduling` 中读取目标任务的 `rr_interval_ns`。零是有效值，省略该字段时这项查询会停止。返回的 LP64 `timespec` 依次写入整秒和剩余纳秒。Android 还支持 Bionic 同名函数。
 
 可选的 `linux_priority` 声明与调用者 UID 相同的测试任务的 nice 状态。Linux ELF64 与 Android 的原始 `setpriority` / `getpriority` 共用此状态，不改变宿主优先级。
 
@@ -114,7 +212,7 @@ x64 的 `arch_prctl` 支持 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS` 和 `A
                    "cap_sys_nice":false,"rlimit_nice":0}}
 ```
 
-任务 ID 是互不重复的正有符号 32 位值；初始 nice 为 -20..19，`rlimit_nice` 为 0..40。`cap_sys_nice` 和 `rlimit_nice` 默认 false 与 0，但任务状态始终显式声明。缺少输入、未列出的任务（包括未声明状态的新线程）以及 PRIO_PGRP / PRIO_USER 都停止为不支持的服务，不猜测继承或所有权。PRIO_PROCESS 的 who=0 选择当前来宾任务，否则选择指定任务。无效选择器返回原始 -EINVAL；设置请求将有符号 32 位 nice 限制到 -20..19。降低 nice 值需要 CAP_SYS_NICE 或足够的 RLIMIT_NICE；拒绝返回原始 -EACCES 且不修改状态。原始查询返回 `20 - nice`，保留内核 40..1 编码，不是 libc 转换后的结果。
+任务 ID 是互不重复的正有符号 32 位值；初始 nice 为 -20..19，`rlimit_nice` 为 0..40。`cap_sys_nice` 和 `rlimit_nice` 默认分别为 false 和 0。Android 新线程会复制创建者当前的 nice 值，之后各自修改，互不影响。查询已退出的线程返回 `ESRCH`。nice 未知或选择 PRIO_PGRP / PRIO_USER 时按不支持的服务停止。PRIO_PROCESS 的 who=0 选择当前来宾任务，否则选择指定任务。无效选择器返回原始 -EINVAL；设置请求将有符号 32 位 nice 限制到 -20..19。降低 nice 值需要 CAP_SYS_NICE 或足够的 RLIMIT_NICE；拒绝返回原始 -EACCES 且不修改状态。原始查询返回 `20 - nice`，保留内核 40..1 编码，不是 libc 转换后的结果。
 
 [Linux setpriority/getpriority](https://man7.org/linux/man-pages/man2/setpriority.2.html).
 
@@ -130,9 +228,9 @@ x64 的 `arch_prctl` 支持 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS` 和 `A
 
 <a id="windows-pe64-profile"></a>
 
-`linux_kernel.gki` 显式选择 5.10–6.18 已发布分支，控制 `pidfd_open` 与版本化向量导入；Android API 级别不选择内核。`linux_kernel.tasks` 是可选的固定存活任务清单，条目如 `{ "id": 2000, "group_leader": true }`；省略时外部目标仍不支持，空数组仅含当前组首领，清单外 PID 返回 ESRCH。任务与优先级观察值须一致，且不能组合协作式 Android 线程。描述符与 `linux_files` 共用表；GKI 与显式缺失 pidfd 观察值不能并存。参见[完整契约与限制](android-gki-kernels.md)。
+`pidfd_getfd` 和 `pidfd_send_signal` 仅处理本地来宾目标。6.12 和 6.18 支持用 `PIDFD_THREAD` 打开子线程。子线程退出时，即使尚未执行 `pthread_join`，轮询也能观察到可读和挂断事件。事件计数器、定时器和管道沿用相同的描述符表，私有 futex 等待与唤醒由协作式调度器处理。参见[完整契约与限制](android-gki-kernels.md)。
 
-该 GKI 子集支持已观察的进程 CPU 时钟。`poll/ppoll` 和受支持的 level-triggered epoll 由共享描述符所有者处理，轮询不再要求选择 GKI；它们按序写 `revents`、保留描述符身份与显式定时接收条件，有限等待使用虚拟时钟。存活 pidfd 不产生虚构的退出通知，已关闭描述符返回 `POLLNVAL`。完整边界见[共享 poll/epoll 契约](../linux-network-contracts.md#poll-and-epoll-waits)。
+该 GKI 子集支持已观察的进程与本地线程 CPU 时钟。`poll/ppoll` 和受支持的 level-triggered epoll 由共享描述符所有者处理，轮询不再要求选择 GKI；它们按序写 `revents`、保留描述符身份与显式定时接收条件，有限等待使用虚拟时钟。存活 pidfd 不产生虚构的退出通知，已关闭描述符返回 `POLLNVAL`。完整边界见[共享 poll/epoll 契约](../linux-network-contracts.md#poll-and-epoll-waits)。
 
 <!-- i18n-section: linux-clocks -->
 
@@ -147,19 +245,49 @@ x64 的 `arch_prctl` 支持 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS` 和 `A
   "timezone":{"minutes_west":-60,"dst_time":0}}}
 ```
 
-时钟输入包括静态 ID 0–9、11，以及显式 GKI 支持的负数编码进程 CPU 时钟。PROF、VIRT、SCHED 独立，当前进程别名共用样本；重复身份、未知 ID 或超过 16384 个观察值均拒绝。外部进程须在固定清单中声明为存活组首领。秒数为有符号 64 位，CPU 时钟须非负，纳秒范围为 `[0, 1000000000)`；JSON 整数限于 `±9007199254740991`，十进制字符串保留完整范围，时区为有符号 32 位。C++ 使用 `ProcessOptions::LinuxTime`；其他 OS 配置拒绝此选项。
+时钟输入包括静态 ID 0–9、11，以及通过 GKI 或封闭任务清单启用的负数编码进程和本地线程 CPU 时钟。PROF、VIRT、SCHED 独立，当前进程别名共用样本；重复身份、未知 ID 或超过 16384 个观察值均拒绝。外部进程须在固定清单中声明为存活组首领。秒数为有符号 64 位，CPU 时钟须非负，纳秒范围为 `[0, 1000000000)`；JSON 整数限于 `±9007199254740991`，十进制字符串保留完整范围，时区为有符号 32 位。C++ 使用 `ProcessOptions::LinuxTime`；其他 OS 配置拒绝此选项。
 
-`advance_on_idle: true` 显式启用 x64／ARM64 的相对 `nanosleep`，包括 Android 命名及 variadic 包装。墙钟 ID 0、1、7 随虚拟空闲时间推进，进程 CPU 样本可同时存在且保持固定；其他时钟不接受此策略。已阻塞线程保留原服务，其他可运行线程先执行；全部阻塞时推进至最早期限，单线程直接推进。指令执行不增加时间或 CPU 用量。
+`advance_on_idle: true` 显式启用 x64／ARM64 的相对 `nanosleep`，包括 Android 命名及 variadic 包装。墙钟 ID 0、1、4、7 随虚拟空闲时间推进。进程与线程 CPU 样本可同时存在且保持固定。其他时钟不接受此策略。已阻塞线程保留原服务，其他可运行线程先执行；全部阻塞时推进至最早期限，单线程直接推进。`nanoseconds_per_instruction` 可指定每条指令增加的虚拟墙钟时间，CPU 用量仍取自观察值。
 
 原始 `clock_nanosleep`（x64 230、ARM64 115）先检查时钟：未知时钟返回 `EINVAL`，线程 CPU 时间、monotonic raw 与 coarse 时钟返回 `EOPNOTSUPP`。realtime、monotonic、boottime 或 TAI 上的相对睡眠遵循 `nanosleep` 策略；其他时钟及有效的 `TIMER_ABSTIME` 请求明确停止。x64 `alarm` 与 x64／ARM64 `getitimer`／`setitimer` 共用一个按已流逝虚拟时间计时的 `ITIMER_REAL`；报告值截断到微秒，`alarm` 按 Linux 规则向上取整。会到达已设定期限的时间推进在任何时钟变化前停止，因为 SIGALRM 投递尚未建模；`ITIMER_VIRTUAL` 与 `ITIMER_PROF` 停止。
 
-`clock_gettime` 取 ID 的低 32 位有符号值，在目标复制前检查类别、任务及观察值；非法类别／外部目标可返回 `EINVAL`，有效样本的目标复制可返回 `EFAULT`。缺少观察值和未支持的动态／FD／编码线程时钟明确停止。原始陷阱保留负错误，Bionic 单独转换 errno。已有 `gettimeofday` 与 `time` 的有序写入及部分故障规则仍适用；参见[已发布 GKI 时钟契约](android-gki-kernels.md)与[完整时钟规则](../process-emulation.md#explicit-guest-clocks)。
+`clock_getres`（x64 229、ARM64 114）先检查时钟和目标身份。输出地址为空时只探测有效性，无需时间样本。写入分辨率时，普通墙钟、TAI 和可用的闹钟采用 `hrtimer_resolution_ns`（1 至 999999999）。粗粒度墙钟把每秒 10 亿纳秒除以 `tick_hz`（12 至 12287）后四舍五入。PROF 和 VIRT 向上取整。SCHED 固定为 1 纳秒。闹钟要求已知的 `alarm_rtc` 状态，提供任一闹钟样本即可证明 RTC 可用。明确设为 false 时闹钟查询返回 `EINVAL`，同时提供闹钟样本会导致配置被拒绝。
+
+```json
+{"linux_time":{"tick_hz":300,"hrtimer_resolution_ns":1,"alarm_rtc":false}}
+```
+
+`clock_gettime` 取 ID 的低 32 位有符号值，在目标复制前检查类别、任务及观察值；非法类别／外部目标可返回 `EINVAL`，有效样本的目标复制可返回 `EFAULT`。缺少观察值或遇到基于文件描述符的动态时钟时明确停止。原始陷阱保留负错误，Bionic 单独转换 errno。已有 `gettimeofday` 与 `time` 的有序写入及部分故障规则仍适用；参见[已发布 GKI 时钟契约](android-gki-kernels.md)与[完整时钟规则](../process-emulation.md#explicit-guest-clocks)。
 
 <a id="explicit-memory-files"></a>
 
 <!-- i18n-section: linux-files -->
 
 ## 显式内存文件
+
+普通文件可配置 `extended_attributes`，分别声明[按名称读取的结果与有序名称列表](android-gki-kernels.md)。
+
+属性值每个字节对应的两位十六进制字符，以及查询和列表中名称的 UTF-8 字节，计入 Linux 文件数据预算。引号、转义开销和空白仍计入 64 KiB 的元数据限额。
+
+[`truncate` 和 `ftruncate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L66-L196) 可按路径或可写描述符设置普通来宾文件的字节长度。调用号在 x86-64 上为 76 和 77，在 arm64 上为 45 和 46。两种架构的 [API 28 Bionic](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT) 也支持 `truncate64` 和 `ftruncate64`。缩短会丢弃尾部数据，再次扩展时读到零。所有已打开的文件都保留原游标，即使游标已经越过文件尾。
+
+负长度先于路径或描述符检查返回 `EINVAL`。只读描述符返回 `EINVAL`，已关闭的描述符返回 `EBADF`，目录路径返回 `EISDIR`。缺少 `write_limit` 或新长度超过额度时，程序以 `unsupported_service` 停止，内容和元数据保持原样。启用 `track_write_metadata` 后，扩展形成的空洞不占块，缩短会释放完全移除的 4 KiB 页。修改时间和状态变更时间使用来宾实时时钟。
+
+启用 `track_write_metadata` 的普通文件，以及工作负载中新建的文件，支持通过原始 `lseek` 或 Bionic 的 `lseek`、`lseek64` 查询 `SEEK_DATA` 和 `SEEK_HOLE`。查询从指定字节开始，使用与块计数相同的 4 KiB 分配页。写入全零的页仍算数据，扩展时未分配的整页是空洞。连续数据一直延伸到文件末尾时，`SEEK_HOLE` 返回文件长度。
+
+起始偏移为负、达到或越过文件末尾，或 `SEEK_DATA` 找不到后续数据时，调用返回 `ENXIO`，已共享的游标保持原样。没有分配记录的文件仍会以 `unsupported_service` 停止。规则参考 Linux 的 [shmem 定位](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L3144-L3162)和[页缓存查找](https://github.com/torvalds/linux/blob/v6.12/mm/filemap.c#L2840-L2898)。
+
+`file_unlinks` 可授权删除指定父目录内的单链接普通文件，文件和父目录需要提供可更新的元数据。父目录的所有目录游标必须为零。成功的 [`unlink` 或 `unlinkat`](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L3448-L3464) 会移除目录项并把链接数降为零。已打开的描述符仍能按原权限访问原文件，保留偏移、数据、inode、扩展属性和写入额度。重新创建同名文件需要单独的 `file_creations` 额度。
+
+启用动态进程文件后，`/proc/self/fd/N` 的[链接目标](https://github.com/torvalds/linux/blob/v6.12/fs/d_path.c#L238-L274)会在删除前的路径后加上 ` (deleted)`。即使另有一个真实文件恰好叫这个名字，`/proc/self/fdinfo/N` 仍返回已打开对象的 inode。关闭最后一个描述符后，旧文件不能再访问，工作负载保留已计入预算的空间。
+
+对普通来宾文件，`pread64`、`pwrite64` 使用一个缓冲区，`preadv`、`pwritev` 使用与 `readv`、`writev` 相同的向量导入规则。显式偏移以字节为单位，部分传输也不会移动通过 `dup` 共享的文件游标。以 `O_APPEND` 打开的文件仍从文件尾写入。写入需要 `write_limit`。负偏移会在查询描述符前返回 `EINVAL`，管道返回 `ESPIPE`。
+
+[`preadv2` 和 `pwritev2`](https://github.com/torvalds/linux/blob/v6.12/fs/read_write.c#L1060-L1156) 目前仅支持零标志。偏移为 `-1` 时使用普通 `readv`、`writev`，传输后会更新普通文件的共享游标。两个 LP64 架构的原始调用都从第 4 个参数读取完整偏移，忽略第 5 个参数，取第 6 个参数的低 32 位作为标志。非零标志会以 `unsupported_service` 停止。[API 28 Bionic](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT) 可直接调用 `pread`、`pwrite`、`preadv`、`pwritev` 及带 `64` 后缀的别名，v2 通过原始调用或 `syscall` 进入。
+
+x86-64 的原始 `stat` 和 `lstat` 与 `newfstatat` 共享路径和元数据检查。两种架构都支持 `statx`，x86-64 的调用号为 332，arm64 为 291。Bionic 可经 `syscall` 调用。结果固定为 256 字节，返回 `STATX_BASIC_STATS`、分开的主次设备号和已声明的时间戳。未提供的出生时间、挂载标识、扩展属性位和填充字节均为零。可指定 `AT_STATX_DONT_SYNC` 读取当前快照。强制刷新会停止，保留掩码位或冲突的同步标志返回 `EINVAL`。
+
+`statx` 和 `newfstatat` 使用空字符串和 `AT_EMPTY_PATH` 时查询现有描述符。若路径指针本身为零，已选 GKI 5.10 至 6.6 时返回 `EFAULT`，6.12 和 6.18 可查询非负描述符，6.18 还接受同时设置的 `AT_SYMLINK_NOFOLLOW`。6.12 的 `statx` 会先忽略 `AT_NO_AUTOMOUNT`，而 `newfstatat` 遇到这个标志和空指针时返回 `EFAULT`。未选版本时不猜测空指针行为。两种架构的 `faccessat2` 调用号均为 439，支持在已声明的路径或描述符上用 `F_OK` 检查存在性。需要权限、ACL 或挂载策略的访问检查仍不支持。
 
 `linux_files` 为 Linux ELF64 与 Android 提供封闭的只读文件目录；C++ 使用 `ProcessOptions::LinuxFiles`。`files` 必填且可为空，每项必填规范绝对路径 `path` 和二进制 `bytes_hex`。不读取宿主文件，也不推断进程命令行或 `/proc` 内容。缺失目录选项时文件服务仍明确停止；目录中未列出的路径返回 `ENOENT`。
 
@@ -169,7 +297,7 @@ x64 的 `arch_prctl` 支持 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS` 和 `A
   "descriptor_limit":256}}
 ```
 
-`stdin_hex` 声明描述符 0 上的管道所含的字节；读完后管道报告文件结束。读取先检查整个用户范围，空请求返回 0，每次最多传输 64 KiB 的默认管道容量。缓冲区完全不可访问时返回 `EFAULT`；只有部分可访问时会停止，因为 Linux 按管道缓冲区计算这类复制，而声明的输入并不确定管道缓冲区的划分。描述符 0 随后与输出流一样，`lseek` 返回 `ESPIPE`。没有 `stdin_hex` 时，读取描述符 0 会停止，而不是编造数据或文件结束。可选的 `stream_metadata` 为 `stdin`、`stdout` 和 `stderr` 提供观测值，格式与 `metadata` 对象相同，且必须描述 pipefs 的 FIFO：模式为带权限位的 `S_IFIFO`，大小和块数为 0，块大小为 4096 字节。`fstat` 和空路径的 `newfstatat` 报告这些值；未声明的流仍会停止。已声明的管道对 `TCGETS`、`TIOCGPGRP` 和 `TIOCGWINSZ` 返回 `ENOTTY`，与 Linux 管道的 ioctl 一致；其他流 ioctl 会停止。输入字节计入目录的字节预算。参见 [Linux 管道实现](https://github.com/torvalds/linux/blob/v6.12/fs/pipe.c)。
+`stdin_hex` 声明描述符 0 上的管道所含的字节；读完后管道报告文件结束。读取先检查整个用户范围，空请求返回 0，每次最多传输 16 个来宾页，默认共 64 KiB。缓冲区完全不可访问时返回 `EFAULT`；只有部分可访问时会停止，因为 Linux 按管道缓冲区计算这类复制，而声明的输入并不确定管道缓冲区的划分。描述符 0 随后与输出流一样，`lseek` 返回 `ESPIPE`。没有 `stdin_hex` 时，读取描述符 0 会停止，而不是编造数据或文件结束。可选的 `stream_metadata` 为 `stdin`、`stdout` 和 `stderr` 提供观测值，格式与 `metadata` 对象相同，且必须描述 pipefs 的 FIFO：模式为带权限位的 `S_IFIFO`，大小和块数为 0，块大小为 4096 字节。`fstat` 和空路径的 `newfstatat` 报告这些值；未声明的流仍会停止。已声明的管道对 `TCGETS`、`TIOCGPGRP` 和 `TIOCGWINSZ` 返回 `ENOTTY`，与 Linux 管道的 ioctl 一致；其他流 ioctl 会停止。输入字节计入目录的字节预算。参见 [Linux 管道实现](https://github.com/torvalds/linux/blob/v6.12/fs/pipe.c)。
 
 ```json
 {"linux_files":{"files":[],"stdin_hex":"666c61670a",
@@ -180,7 +308,7 @@ x64 的 `arch_prctl` 支持 `ARCH_SET_FS`、`ARCH_GET_FS`、`ARCH_SET_GS` 和 `A
     "change_time":{"seconds":0,"nanoseconds":0}}}}}
 ```
 
-每次打开建立独立游标，所有 guest 线程、Bionic、`syscall` 与原始陷阱共用描述符表；关闭释放最低可用编号。0–2 初始保留 stdin/stdout/stderr，stdin 没有默认内容。支持只读 `open/openat`、`read/close` 和普通 `lseek`，可选 `O_CLOEXEC` 及架构对应的 `O_LARGEFILE`。Bionic 单独处理 errno。读取故障保留已复制前缀，EOF 不探测目标映射。stdin 只含 `stdin_hex` 声明的内容。相对名称从已声明的 `working_directory` 起算：`open`/`openat` 像从目录 FD 出发一样逐段遍历，包括 `.` 和 `..`；其他路径服务把不含 `..` 的名称接在其后；没有该声明时停止。目录、写入和链接需要各自的显式声明，未知形式仍不支持。
+每次打开建立独立游标，所有 guest 线程、Bionic、`syscall` 与原始陷阱共用描述符表；关闭释放最低可用编号。0–2 初始保留 stdin/stdout/stderr，stdin 没有默认内容。支持只读 `open/openat`、`read/close` 和普通 `lseek`，可选 `O_CLOEXEC` 及架构对应的 `O_LARGEFILE`。Bionic 单独处理 errno。读取故障保留已复制前缀，EOF 不探测目标映射。stdin 只含 `stdin_hex` 声明的内容。绝对路径忽略目录描述符。相对路径可以从已打开的目录出发，`AT_FDCWD` 需要显式声明 `working_directory`。打开、访问检查、状态查询、读链接、扩展属性、创建目录、改名和删除会逐段处理 `.` 和 `..`，因此 `missing/../data` 会返回 `ENOENT`。创建普通文件、改名和删除时，父目录的所有打开游标必须位于起点。`dup` 副本共享游标，可用 `lseek(fd, 0, SEEK_SET)` 回到起点。目录、写入和链接需要各自的显式声明，未知形式仍不支持。
 
 `descriptor_limit`: 3–4096 (256). `files`: ≤ 256. `path`: < 4096 bytes; component ≤ 255 bytes. Total bytes + paths + NUL ≤ 16 MiB; JSON 元数据 ≤ 64 KiB. [Complete contract / 完整约定](../process-emulation.md#explicit-memory-files).
 

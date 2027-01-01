@@ -5,9 +5,18 @@
 //===----------------------------------------------------------------------===//
 #include "gtest/gtest.h"
 
+#include "neverd/backend/Limits.h"
+#include "neverd/backend/RewriteSourceIdentity.h"
+#include "neverd/backend/c/CSourceMap.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
+#include "neverd/backend/llvm/LLVMSourceMap.h"
+#include "neverd/debug/DebugContext.h"
+#include "neverd/loader/BinaryImage.h"
 
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/AsmParser/Parser.h"
+#include "llvm/IR/Instructions.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/FileUtilities.h"
@@ -37,7 +46,9 @@ size_t definitionAt(llvm::StringRef Source, llvm::StringRef Header) {
   return llvm::StringRef::npos;
 }
 
-std::string emit(const std::string &IR) {
+std::string emit(const std::string &IR,
+                 const neverd::BinaryImage *Image = nullptr,
+                 neverd::DebugContext *Debug = nullptr) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;
   auto M = llvm::parseAssemblyString(IR, Error, Context);
@@ -45,6 +56,8 @@ std::string emit(const std::string &IR) {
     ADD_FAILURE() << Error.getMessage().str();
     return {};
   }
+  if (Debug)
+    neverd::rewrite_source::setOriginalVA(*M->getFunction("exercise"), 0x1000);
   EXPECT_FALSE(llvm::verifyModule(*M, &llvm::errs()));
   auto Text = [&] {
     std::string S;
@@ -55,11 +68,12 @@ std::string emit(const std::string &IR) {
   const auto Before = Text();
   neverd::CEmitterOptions Options;
   Options.PreserveLLVMFunctionTypes = true;
+  Options.Image = Image;
   std::string Whole, Selected;
   llvm::raw_string_ostream Out(Whole), SelectedOut(Selected);
-  EXPECT_TRUE(neverd::LLVMCEmitter().emit(*M, Out, Options));
-  EXPECT_TRUE(neverd::LLVMCEmitter().emit(*M, SelectedOut, Options, nullptr,
-                                          nullptr, M->getFunction("exercise")));
+  EXPECT_TRUE(neverd::LLVMCEmitter().emit(*M, Out, Options, Debug, Image));
+  EXPECT_TRUE(neverd::LLVMCEmitter().emit(*M, SelectedOut, Options, Debug,
+                                          Image, M->getFunction("exercise")));
   auto At = definitionAt(Whole, " exercise("),
        SelectedAt = definitionAt(Selected, " exercise(");
   EXPECT_NE(At, std::string::npos);
@@ -561,6 +575,1614 @@ prefix.end:
         if ((seed&1u) && i==1) break;
       }
       expect(3,v); expected=v;
+)"));
+}
+
+TEST(LLVMCImageRegions, AHeaderExitCanBeTheLoopCondition) {
+  // A switch and two entries to the exit exercise image regions rather
+  // than the dedicated counted-loop writer. The header has no work.
+  const std::string IR = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  switch i32 %seed, label %head [ i32 0, label %done
+                                  i32 -1, label %skip ]
+head:
+  %i = phi i32 [0, %entry], [%next, %work]
+  %run = icmp ult i32 %i, %n
+  br i1 %run, label %work, label %done
+work:
+  call void @observe(i32 1, i32 %i)
+  %next = add i32 %i, 1
+  br label %head
+done:
+  call void @observe(i32 2, i32 %n)
+  br label %exit
+skip:
+  br label %exit
+exit:
+  %result = phi i32 [%seed, %skip], [%n, %done]
+  ret i32 %result
+})";
+  neverd::BinaryImage Image;
+  const auto C = emit(IR, &Image);
+  const auto Head = C.find("while (");
+  ASSERT_NE(Head, std::string::npos) << C;
+  EXPECT_EQ(C.find("while (1)"), std::string::npos) << C;
+  // The switch still needs breaks. Its case must reach the first
+  // observation without testing another break inside the loop.
+  EXPECT_LT(C.find("observe(1,", Head), C.find("break;", Head)) << C;
+  EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+  runOracle(IR, C, harness(R"(
+      if (seed == UINT32_MAX) {
+        expected = seed;
+      } else {
+        if (seed)
+          for (uint32_t i = 0; i < n; ++i) expect(1, i);
+        expect(2, n);
+        expected = n;
+      }
+)"));
+}
+
+TEST(LLVMCImageRegions, ACoalescedLoopCarryNeedsNoEmptyArm) {
+  // The direct path from head to latch keeps the previous sum. After PHI
+  // coalescing there is nothing to print on that edge, in either polarity.
+  for (bool First : {true, false}) {
+    std::string IR = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [0, %entry], [%next, %latch]
+  %sum = phi i32 [%seed, %entry], [%out, %latch]
+  %low = and i32 %i, 3
+  %skip = icmp eq i32 %low, 0
+  br i1 %skip, label %latch, label %work
+work:
+  %added = add i32 %sum, %i
+  call void @observe(i32 1, i32 %added)
+  br label %latch
+latch:
+  %out = phi i32 [%sum, %head], [%added, %work]
+  %next = add i32 %i, 1
+  %more = icmp ult i32 %next, %n
+  br i1 %more, label %head, label %exit
+exit:
+  ret i32 %out
+})";
+    if (!First) {
+      replaceAll(IR, "icmp eq i32 %low", "icmp ne i32 %low");
+      replaceAll(IR, "label %latch, label %work", "label %work, label %latch");
+    }
+    neverd::BinaryImage Image;
+    const auto C = emit(IR, &Image);
+    EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+    EXPECT_EQ(C.find("else {"), std::string::npos) << C;
+    EXPECT_EQ(C.find("if (!(!("), std::string::npos) << C;
+    EXPECT_EQ(llvm::StringRef(C).count("return "), 1u) << C;
+    runOracle(IR, C, harness(R"(
+      uint32_t sum = seed, i = 0;
+      do {
+        if (i & 3) {
+          sum += i;
+          expect(1, sum);
+        }
+      } while (++i < n);
+      expected = sum;
+    )"));
+  }
+}
+
+TEST(LLVMCImageRegions, SplitCarryAndExitChainHaveNoEmptyArm) {
+  // The bypass keeps the live sum but assigns a different value to a
+  // dead cycle. Only the live transfers can require an arm in the C text.
+  const std::string IR = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [0, %entry], [%next, %repeat]
+  %sum = phi i32 [%seed, %entry], [%out, %repeat]
+  %unused = phi i32 [%n, %entry], [%carry, %repeat]
+  %low = and i32 %i, 3
+  %skip = icmp eq i32 %low, 1
+  br i1 %skip, label %bypass, label %work
+bypass:
+  br label %check
+work:
+  %added = add i32 %sum, %i
+  call void @observe(i32 1, i32 %added)
+  br label %check
+check:
+  %out = phi i32 [%sum, %bypass], [%added, %work]
+  %carry = phi i32 [42, %bypass], [%unused, %work]
+  %next = add i32 %i, 1
+  %more = icmp ult i32 %next, %n
+  br i1 %more, label %limit, label %finish
+limit:
+  call void @observe(i32 2, i32 %next)
+  %ok = icmp ult i32 %next, 17
+  br i1 %ok, label %repeat, label %finish
+repeat:
+  call void @observe(i32 3, i32 %out)
+  br label %head
+finish:
+  call void @observe(i32 4, i32 %out)
+  ret i32 %out
+})";
+  neverd::BinaryImage Image;
+  const auto C = emit(IR, &Image);
+  EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+  EXPECT_EQ(C.find("else {"), std::string::npos) << C;
+  runOracle(IR, C, harness(R"(
+      uint32_t sum = seed;
+      for (uint32_t i = 0;;) {
+        if ((i & 3) != 1) { sum += i; expect(1, sum); }
+        if (++i >= n) break;
+        expect(2, i);
+        if (i >= 17) break;
+        expect(3, sum);
+      }
+      expect(4, sum); expected = sum;
+  )"));
+}
+
+TEST(LLVMCImageRegions, DeadLoopPhisDoNotCreateASpuriousAlternative) {
+  // The switch takes the image path. Only the call is conditional: the
+  // cycle of PHIs has no observable use, even across the split edge.
+  const std::string IR = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [%n, %entry], [%next, %latch]
+  %unused = phi i32 [%seed, %entry], [%carry, %latch]
+  %low = and i32 %i, 3
+  %skip = icmp eq i32 %low, 1
+  br i1 %skip, label %bypass, label %work
+bypass:
+  br label %latch
+work:
+  call void @observe(i32 1, i32 %i)
+  br label %latch
+latch:
+  %carry = phi i32 [%unused, %bypass], [%i, %work]
+  %next = lshr i32 %i, 1
+  switch i32 %i, label %head [i32 0, label %done
+                             i32 1, label %done]
+done:
+  ret i32 %seed
+})";
+  neverd::BinaryImage Image;
+  const auto C = emit(IR, &Image);
+  EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+  EXPECT_EQ(C.find("else {"), std::string::npos) << C;
+  runOracle(IR, C, harness(R"(
+      for (uint32_t i = n;; i >>= 1) {
+        if ((i & 3) != 1) expect(1, i);
+        if (i <= 1) break;
+      }
+      expected = seed;
+  )"));
+}
+
+// Both incoming tests should still navigate to the surviving condition.
+void checkAddresses(const std::string &IR, const neverd::BinaryImage &Image,
+                    llvm::ArrayRef<llvm::StringRef> Blocks,
+                    unsigned Instructions, llvm::StringRef Text,
+                    unsigned Lines) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto M = llvm::parseAssemblyString(IR, Error, Context);
+  ASSERT_TRUE(M);
+  auto *F = M->getFunction("exercise");
+  neverd::LLVMSourceMap Sources;
+  Sources.Functions[0x1000] = F;
+  for (auto &BB : *F)
+    if (llvm::is_contained(Blocks, BB.getName()))
+      for (auto &I : BB)
+        if (!llvm::isa<llvm::CallInst>(I))
+          Sources.Observations.push_back(
+              {0x1000, {0x1010 + 4 * Sources.Observations.size(), 0}, &I});
+  ASSERT_EQ(Sources.Observations.size(), Instructions);
+  neverd::CEmitterOptions Options;
+  Options.PreserveLLVMFunctionTypes = true;
+  Options.Image = &Image;
+  Options.LLVMSources = &Sources;
+  std::string Plain, Mapped;
+  llvm::raw_string_ostream Out(Plain), MappedOut(Mapped);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*M, Out, Options, nullptr, &Image));
+  neverd::CSourceMap Map;
+  Options.SourceMap = &Map;
+  ASSERT_TRUE(
+      neverd::LLVMCEmitter().emit(*M, MappedOut, Options, nullptr, &Image));
+  EXPECT_EQ(Plain, Mapped);
+  const llvm::StringRef Source(Mapped);
+  unsigned Count = 0;
+  for (auto At = Source.find(Text); At != llvm::StringRef::npos;
+       At = Source.find(Text, At + Text.size())) {
+    const auto Begin = Mapped.rfind('\n', At) + 1;
+    const auto End = Mapped.find('\n', At);
+    for (unsigned I = 0; I < Instructions; ++I) {
+      const auto Address = 0x1010 + 4 * I;
+      bool Found = false;
+      for (const auto &Anchor : Map.Anchors)
+        if (Anchor.Span.Begin < End && Anchor.Span.End > Begin)
+          for (const auto &Occ : Anchor.Occurrences)
+            Found |= Occ.Address == Address;
+      EXPECT_TRUE(Found) << Address << ": "
+                         << Mapped.substr(Begin, End - Begin);
+    }
+    ++Count;
+  }
+  EXPECT_EQ(Count, Lines) << Mapped;
+}
+
+TEST(LLVMCImageRegions, SharedBitTestsFollowTheSelectedCalls) {
+  const std::string Template = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %first = icmp ult i32 %n, 40
+  br i1 %first, label %skip, label %visit
+skip:
+  %a = and i32 %seed, 4
+  %test.a = icmp eq i32 %a, 0
+  br i1 %test.a, label %next, label %record
+visit:
+  call void @observe(i32 1, i32 %n)
+  %b = and i32 %seed, MASK
+  %test.b = icmp eq i32 %b, 0
+  br i1 %test.b, label %next, label %record
+next:
+  %c = and i32 %seed, 8
+  %test.c = icmp eq i32 %c, 0
+  br i1 %test.c, label %done, label %last
+record:
+  call void @observe(i32 2, i32 %seed)
+  %d = and i32 %seed, 8
+  %test.d = icmp eq i32 %d, 0
+  br i1 %test.d, label %done, label %last
+last:
+  call void @observe(i32 3, i32 %n)
+  br label %done
+done:
+  PHI
+  call void @observe(i32 4, i32 RESULT)
+  ret i32 RESULT
+})";
+  neverd::BinaryImage Image;
+  for (unsigned Mode = 0; Mode < 3; ++Mode) {
+    // First share both tests, then vary one operand, then require
+    // different transfers into the last PHI.
+    const unsigned Mask = Mode == 1 ? 1 : 4;
+    const bool Copies = Mode == 2;
+    SCOPED_TRACE(Copies);
+    SCOPED_TRACE(Mask);
+    auto IR = Template;
+    replaceAll(IR, "MASK", std::to_string(Mask));
+    replaceAll(
+        IR, "PHI",
+        Copies ? "%v = phi i32 [ %n, %last ], [ %seed, %next ], [ 7, %record ]"
+               : "");
+    replaceAll(IR, "RESULT", Copies ? "%v" : "%seed");
+    const auto C = emit(IR, &Image);
+    EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+    if (Mode == 0) {
+      EXPECT_EQ(C.find("guard"), std::string::npos) << C;
+      checkAddresses(IR, Image, {"skip", "visit"}, 6, "& 4", 1);
+    }
+    auto H = harness(R"(
+      if (n >= 40) expect(1, n);
+      uint32_t bit = seed & (n < 40 ? 4u : MASK);
+      if (bit) expect(2, seed);
+      if (seed & 8) expect(3, n);
+      expected = seed;
+      if (COPIES)
+        expected = (seed & 8) ? n : bit ? 7 : seed;
+      expect(4, expected);
+    )");
+    replaceAll(H, "MASK", std::to_string(Mask));
+    replaceAll(H, "COPIES", Copies ? "1" : "0");
+    runOracle(IR, C, H);
+  }
+}
+
+TEST(LLVMCImageRegions, AFailedFirstTestSkipsTheSecondAndItsWork) {
+  const std::string Template = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  switch i32 %n, label %first [i32 0, label %done
+                               i32 7, label %done]
+first:
+  %a = icmp ult i32 %seed, 9
+  br i1 %a, label %second, label %join
+second:
+  PREFIX
+  %b = icmp ult i32 %n, BOUND
+  br i1 %b, label %action, label %join
+action:
+  call void @observe(i32 2, i32 %n)
+  br label %join
+join:
+  call void @observe(i32 3, i32 %seed)
+  br label %done
+done:
+  ret i32 %seed
+})";
+  neverd::BinaryImage Image;
+  for (bool Named : {false, true})
+    for (bool Prefix : {false, true}) {
+      SCOPED_TRACE(Named);
+      SCOPED_TRACE(Prefix);
+      std::string IR = Template;
+      replaceAll(IR, "BOUND", Named ? "%seed" : "5");
+      replaceAll(IR, "PREFIX",
+                 Prefix ? "call void @observe(i32 1, i32 %n)" : "");
+      const auto C = emit(IR, &Image);
+      EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+      EXPECT_EQ(C.find(" && ") == std::string::npos, Prefix) << C;
+      if (!Prefix)
+        checkAddresses(IR, Image, {"first", "second"}, 4, " && ", 1);
+      auto H = harness(R"(
+      if (n != 0 && n != 7) {
+        if (PREFIX && seed < 9) expect(1, n);
+        if (seed < 9 && n < BOUND) expect(2, n);
+        expect(3, seed);
+      }
+      expected = seed;
+    )");
+      replaceAll(H, "PREFIX", Prefix ? "1" : "0");
+      replaceAll(H, "BOUND", Named ? "seed" : "5");
+      runOracle(IR, C, H);
+    }
+}
+
+TEST(LLVMCImageRegions, ElseIfKeepsTheInnerPredicateAndItsOwnSideEffects) {
+  const std::string Template = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  switch i32 %seed, label %first [i32 0, label %done
+                                  i32 7, label %done]
+first:
+  %a = icmp ult i32 %n, 2
+  br i1 %a, label %one, label %second
+one:
+  call void @observe(i32 1, i32 %n)
+  br label %join
+second:
+  PREFIX
+  %b = icmp ult i32 %n, 5
+  br i1 %b, label %two, label %three
+two:
+  call void @observe(i32 2, i32 %n)
+  br label %join
+three:
+  call void @observe(i32 3, i32 %n)
+  br label %join
+join:
+  call void @observe(i32 4, i32 %seed)
+  br label %done
+done:
+  ret i32 %seed
+})";
+  neverd::BinaryImage Image;
+  for (bool Reversed : {false, true}) {
+    SCOPED_TRACE(Reversed);
+    for (bool Prefix : {false, true}) {
+      SCOPED_TRACE(Prefix);
+      std::string IR = Template;
+      if (Reversed) {
+        replaceAll(IR, "icmp ult i32 %n, 2", "icmp uge i32 %n, 2");
+        replaceAll(IR, "label %one, label %second",
+                   "label %second, label %one");
+      }
+      replaceAll(IR, "PREFIX",
+                 Prefix ? "call void @observe(i32 5, i32 %n)" : "");
+      const auto C = emit(IR, &Image);
+      EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+      EXPECT_EQ(C.find("} else if (") == std::string::npos, Prefix) << C;
+      auto H = harness(R"(
+      if (seed != 0 && seed != 7) {
+        if (PREFIX && n >= 2) expect(5, n);
+        expect(n < 2 ? 1 : n < 5 ? 2 : 3, n);
+        expect(4, seed);
+      }
+      expected = seed;
+    )");
+      replaceAll(H, "PREFIX", Prefix ? "1" : "0");
+      runOracle(IR, C, H);
+    }
+  }
+}
+
+TEST(LLVMCImageRegions, AnEmptySplitDoesNotReserveAnArm) {
+  const std::string Template = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %frame = alloca [64 x i8], align 8
+  %slot = getelementptr i8, ptr %frame, i64 16
+  switch i32 %seed, label %check [i32 0, label %done
+                                  i32 7, label %done]
+check:
+  %a = icmp ult i32 %n, 3
+  br i1 %a, label %split, label %other
+split:
+  %next = add i32 %seed, 3
+  br label %join
+other:
+  call void @observe(i32 1, i32 %seed)
+  br label %join
+join:
+  %v = phi i32 [%next, %split], [%n, %other]
+  store i32 %v, ptr %slot, align 4
+  ACTION
+  br label %done
+done:
+  ret i32 %seed
+})";
+  neverd::BinaryImage Image;
+  for (bool Used : {false, true}) {
+    SCOPED_TRACE(Used);
+    std::string IR = Template;
+    replaceAll(IR, "ACTION", Used ? "call void @observe(i32 2, i32 %v)" : "");
+    const auto C = emit(IR, &Image);
+    EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+    if (!Used)
+      EXPECT_EQ(C.find("else {"), std::string::npos) << C;
+    auto H = harness(R"(
+      if (seed != 0 && seed != 7) {
+        if (n >= 3) expect(1, seed);
+        if (USED) expect(2, n < 3 ? seed + 3 : n);
+      }
+      expected = seed;
+    )");
+    replaceAll(H, "USED", Used ? "1" : "0");
+    runOracle(IR, C, H);
+  }
+}
+
+TEST(LLVMCImageRegions, AnUnusedSplitSeedIsNotAScalarElse) {
+  std::string IR = R"(
+declare void @observe(i32, i32)
+declare i32 @missing() "neverd.source.unknown-value"
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %a = icmp ult i32 %n, 4
+  br i1 %a, label %work, label %split
+work:
+  call void @observe(i32 1, i32 %seed)
+  br label %join
+split:
+  %unused = call i32 @missing()
+  br label %join
+join:
+  br label %loop
+loop:
+  %i = phi i32 [0, %join], [%step, %loop]
+  call void @observe(i32 2, i32 %i)
+  %step = add i32 %i, 1
+  %repeat = icmp ult i32 %step, 2
+  br i1 %repeat, label %loop, label %end
+end:
+  ret i32 %seed
+})";
+  neverd::BinaryImage Image;
+  const auto C = emit(IR, &Image);
+  EXPECT_EQ(C.find("else {"), std::string::npos) << C;
+  replaceAll(IR, "%unused = call i32 @missing()",
+             "call void @observe(i32 3, i32 %n)");
+  runOracle(IR, emit(IR, &Image), harness(R"(
+    if (n < 4) expect(1, seed);
+    else expect(3, n);
+    expect(2, 0);
+    expect(2, 1);
+    expected = seed;
+  )"));
+}
+
+std::string guardedReadProgram(llvm::StringRef Width, llvm::StringRef Read,
+                               llvm::StringRef Join = {}) {
+  std::string Program = R"(
+declare void @observe(i32, i32)
+declare i32 @live(i32)
+declare WIDTH @missing() "neverd.source.unknown-value"
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %skip = icmp ult i32 %n, 7
+  br i1 %skip, label %join, label %start
+start:
+  %v = call i32 @live(i32 %n)
+READ
+  %take = icmp ugt i32 %n, 9
+  br i1 %take, label %b0, label %join
+)";
+  for (unsigned I = 0; I < 6; ++I) {
+    auto N = std::to_string(I);
+    Program += "b" + N + ":\n  %t" + N + " = icmp ugt i32 %n, " +
+               std::to_string(I + 12) + "\n  br i1 %t" + N + ", label %b" +
+               std::to_string(I + 1) + ", label %s" + N + "\n";
+  }
+  Program += "b6:\n  call void @observe(i32 1, i32 %v)\n  br label %s5\n";
+  for (unsigned Count = 6; Count > 0; --Count) {
+    const unsigned I = Count - 1;
+    Program += "s" + std::to_string(I) + ":\n  call void @observe(i32 " +
+               std::to_string(I + 2) + ", i32 %n)\n  br label %" +
+               (I ? "s" + std::to_string(I - 1) : "join") + "\n";
+  }
+  Program += R"(join:
+JOIN
+  call void @observe(i32 14, i32 %seed)
+  ret i32 %seed
+})";
+  replaceAll(Program, "WIDTH", Width);
+  replaceAll(Program, "READ", Read);
+  replaceAll(Program, "JOIN", Join);
+  return Program;
+}
+
+TEST(LLVMCImageRegions, AFailedObservationKeepsItsDependentReadsInside) {
+  // A deep arm is normally worth separating. Once a required input is
+  // missing, a separate sibling would appear to read v on the bypass:
+  // the assignment and the test leading to that arm cannot both finish.
+  const auto Program =
+      guardedReadProgram("i32", R"(  %lost = call i32 @missing()
+  call void @observe(i32 0, i32 %lost))");
+  neverd::BinaryImage Image;
+  enum class Input { Live, Missing, Masked };
+  for (auto Kind : {Input::Live, Input::Missing, Input::Masked}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
+    const bool Missing = Kind != Input::Live;
+    auto IR = Program;
+    if (!Missing)
+      replaceAll(IR, "call i32 @missing()", "add i32 %n, 1");
+    // Transport to a mask defers the failed read to the call.
+    if (Kind == Input::Masked)
+      replaceAll(IR, "%lost = call i32 @missing()",
+                 R"(%word = call i32 @missing()
+  %lost = and i32 %word, -16)");
+    auto C = emit(IR, &Image);
+    EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+    EXPECT_EQ(C.find("__builtin_trap()") != std::string::npos, Missing) << C;
+    auto H = harness(R"(
+      if (MISSING && n >= 7) continue;
+      if (n >= 7) {
+        expect(0, n+1);
+        if (n > 9) {
+          if (n > 17) expect(1, n+1);
+          for (int i = 5; i >= 0; --i)
+            if (!i || n > 11 + i) expect(i+2, n);
+        }
+      }
+      expect(14, seed);
+      expected = seed;
+    )");
+    // The failing path is checked by Clang, not executed by the oracle.
+    replaceAll(H, "MISSING", Missing ? "1" : "0");
+    H += R"(
+uint32_t live(uint32_t x) { return x + 1; }
+uint32_t missing(void) { __builtin_trap(); }
+)";
+    runOracle(IR, C, H);
+  }
+}
+
+TEST(LLVMCImageRegions, ForwardingAMissingValueIsNotAnObservation) {
+  // Only the PHI input from start is unknown. Dropping its truncation
+  // should give the same branches as passing that input directly.
+  llvm::StringRef Join =
+      R"(  %saved = phi i32 [ 1, %entry ], [ %low, %start ], [ %v, %s0 ]
+  call void @observe(i32 0, i32 %saved))";
+  auto Direct = guardedReadProgram("i32", "  %low = call i32 @missing()", Join);
+  auto ViaCast = guardedReadProgram("i64", R"(  %lost = call i64 @missing()
+  %low = trunc i64 %lost to i32)",
+                                    Join);
+  neverd::BinaryImage Image;
+  auto C = emit(ViaCast, &Image);
+  EXPECT_EQ(C, emit(Direct, &Image));
+  EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+  EXPECT_NE(C.find("__builtin_trap()"), std::string::npos) << C;
+
+  // Check both known inputs, including the path through start. The dummy
+  // value returned to native IR must not be observed on either path.
+  auto H = harness(R"(
+      if (n >= 7 && n <= 9) continue;
+      if (n > 9) {
+        if (n > 17) expect(1, n+1);
+        for (int i = 5; i >= 0; --i)
+          if (!i || n > 11 + i) expect(i+2, n);
+      }
+      expect(0, n < 7 ? 1 : n+1);
+      expect(14, seed);
+      expected = seed;
+  )");
+  H += R"(
+uint32_t live(uint32_t x) { return x + 1; }
+uint64_t missing(void) { return UINT64_MAX; }
+)";
+  runOracle(ViaCast, C, H);
+}
+
+TEST(LLVMCImageRegions, AnUnusedStateMarkerIsNotAConditionalAction) {
+  std::string IR = R"(
+declare void @observe(i32, i32)
+declare i32 @missing() "neverd.source.unknown-value"
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  switch i32 %n, label %join [i32 0, label %path
+                              i32 1, label %test]
+test:
+  switch i32 %seed, label %join [i32 0, label %path]
+path:
+  %unused = call i32 @missing()
+  br label %join
+join:
+  call void @observe(i32 2, i32 %n)
+  ret i32 %seed
+})";
+  neverd::BinaryImage Image;
+  auto C = emit(IR, &Image);
+  EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+  EXPECT_EQ(C.find("guard"), std::string::npos) << C;
+  // A real call in the same position still belongs to those two paths.
+  replaceAll(IR, "%unused = call i32 @missing()",
+             "call void @observe(i32 1, i32 %seed)");
+  C = emit(IR, &Image);
+  runOracle(IR, C, harness(R"(
+      if (n == 0 || (n == 1 && seed == 0))
+        expect(1, seed);
+      expect(2, n);
+      expected = seed;
+    )"));
+}
+
+TEST(LLVMCImageRegions, RetryAndBypassKeepTheObservedValue) {
+  const std::string IR = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %slot = alloca i32, align 4
+  %value = and i32 %n, 3
+  store volatile i32 %value, ptr %slot, align 4
+  %guess = and i32 %seed, 3
+  %skip = icmp eq i32 %guess, 0
+  br i1 %skip, label %done, label %first
+first:
+  %initial = cmpxchg ptr %slot, i32 %guess, i32 0 acq_rel acquire
+  %won = extractvalue {i32, i1} %initial, 1
+  br i1 %won, label %use, label %retry
+retry:
+  %observed = load volatile i32, ptr %slot, align 4
+  call void @observe(i32 1, i32 %observed)
+  %again = cmpxchg ptr %slot, i32 %observed, i32 0 acq_rel acquire
+  %ok = extractvalue {i32, i1} %again, 1
+  br i1 %ok, label %test, label %retry
+test:
+  %empty = icmp eq i32 %observed, 0
+  br i1 %empty, label %done, label %use
+use:
+  %old = phi i32 [%guess, %first], [%observed, %test]
+  call void @observe(i32 2, i32 %old)
+  br label %done
+done:
+  %result = phi i32 [17, %entry], [23, %test], [%old, %use]
+  %remaining = load volatile i32, ptr %slot, align 4
+  call void @observe(i32 3, i32 %remaining)
+  ret i32 %result
+})";
+  neverd::BinaryImage Image;
+  const auto C = emit(IR, &Image);
+  EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+  EXPECT_NE(C.find("do {"), std::string::npos) << C;
+  EXPECT_EQ(llvm::StringRef(C).count("__atomic_compare_exchange_n("), 2u);
+  EXPECT_EQ(C.find(".field_"), std::string::npos) << C;
+  EXPECT_EQ(llvm::StringRef(C).count("&(uint32_t){"), 2u) << C;
+  runOracle(IR, C, harness(R"(
+      uint32_t guess = seed & 3, value = n & 3;
+      if (guess && value != guess) expect(1, value);
+      if (guess && value) expect(2, value);
+      expect(3, guess ? 0 : value);
+      expected = !guess ? 17 : value ? value : 23;
+)"));
+}
+
+TEST(LLVMCImageRegions, ObservedOldWordsStillComeFromTheOnlyAttempt) {
+  // Reading the old word asks for both fields. Even on failure it must be
+  // the value at the attempt, not a new load or the initial guess.
+  const std::string IR = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %slot = alloca i32, align 4
+  store volatile i32 %n, ptr %slot, align 4
+  %pair = cmpxchg volatile ptr %slot, i32 %seed, i32 42 acq_rel acquire
+  %won = extractvalue {i32, i1} %pair, 1
+  %old = extractvalue {i32, i1} %pair, 0
+  br i1 %won, label %yes, label %done
+yes:
+  call void @observe(i32 1, i32 %seed)
+  br label %done
+done:
+  %remaining = load volatile i32, ptr %slot, align 4
+  call void @observe(i32 2, i32 %remaining)
+  ret i32 %old
+})";
+  neverd::BinaryImage Image;
+  const auto C = emit(IR, &Image);
+  EXPECT_EQ(llvm::StringRef(C).count("__atomic_compare_exchange_n("), 1u);
+  EXPECT_EQ(C.find("&(uint32_t){"), std::string::npos) << C;
+  runOracle(IR, C, harness(R"(
+      if (seed == n) expect(1, seed);
+      expect(2, seed == n ? 42 : n);
+      expected = n;
+)"));
+}
+
+TEST(LLVMCImageRegions, OnlyAProvenNonzeroIncomingCanShareTheTailTest) {
+  // A merge can use its own incoming value as a guard only if the other
+  // path proves it nonzero. The unguarded first path must still observe zero.
+  for (bool Transfers : {false, true})
+    for (bool Proved : {false, true}) {
+      SCOPED_TRACE(Transfers);
+      SCOPED_TRACE(Proved);
+      std::string IR = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %value = and i32 %seed, 3
+  %alternate = and i32 %n, 3
+  %skip = icmp eq i32 %value, 0
+  br i1 %skip, label %finish, label %first
+first:
+  %won = icmp ult i32 %n, 100
+  br i1 %won, label %work, label %check
+check:
+  call void @observe(i32 1, i32 %alternate)
+  %empty = icmp eq i32 %alternate, 0
+  br i1 %empty, label %finish, label %work
+work:
+  %chosen = phi i32 [%value, %first], [%alternate, %check]
+  call void @observe(i32 2, i32 %chosen)
+  br label %finish
+finish:
+  call void @observe(i32 3, i32 %seed)
+  ret i32 %seed
+})";
+      // The continuation can have different parallel copies on every
+      // incoming edge, including the path that never calls observe(2).
+      if (Transfers) {
+        replaceAll(
+            IR,
+            "finish:\n  call void @observe(i32 3, i32 %seed)\n  ret i32 %seed",
+            R"(
+finish:
+  %a = phi i32 [%seed, %entry], [%alternate, %check], [%n, %work]
+  %b = phi i32 [%n, %entry], [%seed, %check], [%value, %work]
+  call void @observe(i32 3, i32 %a)
+  ret i32 %b)");
+      }
+      if (!Proved)
+        replaceAll(IR, "icmp eq i32 %value, 0", "icmp eq i32 %n, 0");
+      neverd::BinaryImage Image;
+      const auto C = emit(IR, &Image);
+      EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+      if (Proved)
+        EXPECT_EQ(C.find("bool guard"), std::string::npos) << C;
+      auto Oracle = harness(R"(
+      uint32_t value=seed&3, alt=n&3;
+      if (ENTER) {
+        if (n<100) expect(2,value);
+        else { expect(1,alt); if (alt) expect(2,alt); }
+      }
+      if (!TRANSFERS) { expect(3,seed); expected=seed; }
+      else if (!ENTER) { expect(3,seed); expected=n; }
+      else if (n>=100 && !alt) { expect(3,alt); expected=seed; }
+      else { expect(3,n); expected=value; }
+)");
+      replaceAll(Oracle, "TRANSFERS", Transfers ? "1" : "0");
+      replaceAll(Oracle, "ENTER", Proved ? "value" : "n");
+      runOracle(IR, C, Oracle);
+    }
+}
+
+TEST(LLVMCImageRegions, RetryCanEnterAtTheLoadOrTheFirstAttempt) {
+  // The first compare reuses the incoming value on one path. A refresh or
+  // any failed attempt must instead enter at the volatile read. Force 0..3
+  // failures without relying on thread scheduling.
+  const std::string IR = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %slot = alloca i32, align 4
+  store volatile i32 %seed, ptr %slot, align 4
+  %bound = and i32 %n, 3
+  %mask = and i32 %n, 4
+  %refresh = icmp ne i32 %mask, 0
+  br i1 %refresh, label %touch, label %attempt
+touch:
+  call void @observe(i32 1, i32 %seed)
+  br label %reload
+reload:
+  %count = phi i32 [0, %touch], [%next, %attempt]
+  %read = load volatile i32, ptr %slot, align 4
+  call void @observe(i32 2, i32 %read)
+  br label %attempt
+attempt:
+  %i = phi i32 [0, %entry], [%count, %reload]
+  %old = phi i32 [%seed, %entry], [%read, %reload]
+  %next = add i32 %i, 1
+  %flip = xor i32 %old, 1
+  %busy = icmp ult i32 %i, %bound
+  %actual = select i1 %busy, i32 %flip, i32 %old
+  store volatile i32 %actual, ptr %slot, align 4
+  %pair = cmpxchg ptr %slot, i32 %old, i32 0 acq_rel acquire
+  %won = extractvalue {i32, i1} %pair, 1
+  br i1 %won, label %done, label %reload
+done:
+  call void @observe(i32 3, i32 %old)
+  ret i32 %old
+})";
+  neverd::BinaryImage Image;
+  const auto C = emit(IR, &Image);
+  EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+  EXPECT_EQ(llvm::StringRef(C).count("__atomic_compare_exchange_n("), 1u);
+  runOracle(IR, C, harness(R"(
+      uint32_t old=seed;
+      if (n&4) { expect(1, seed); expect(2, old); }
+      for (unsigned i=0; i<(n&3); ++i) { old^=1; expect(2,old); }
+      expect(3, old);
+      expected=old;
+)"));
+}
+
+TEST(LLVMCImageRegions, AlternateEntryDoesNotRepeatTheInitialDecision) {
+  const std::string IR = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %first = trunc i32 %seed to i1
+  %count = add i32 %n, 1
+  br i1 %first, label %left, label %right
+left:
+  %x = phi i32 [%seed, %entry], [%b, %right]
+  %i = phi i32 [%count, %entry], [%j1, %right]
+  call void @observe(i32 1, i32 %x)
+  %a = add i32 %x, 5
+  %i1 = sub i32 %i, 1
+  %go = icmp ne i32 %i1, 0
+  br i1 %go, label %right, label %done
+right:
+  %y = phi i32 [%seed, %entry], [%a, %left]
+  %j = phi i32 [%count, %entry], [%i1, %left]
+  call void @observe(i32 2, i32 %y)
+  %b = xor i32 %y, 135
+  %j1 = sub i32 %j, 1
+  %again = icmp ne i32 %j1, 0
+  br i1 %again, label %left, label %done
+done:
+  %result = phi i32 [%a, %left], [%b, %right]
+  call void @observe(i32 3, i32 %result)
+  ret i32 %result
+})";
+  neverd::BinaryImage Image;
+  const auto C = emit(IR, &Image);
+  EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+  runOracle(IR, C, harness(R"(
+      uint32_t value=seed;
+      for (unsigned i=0; i<=n; ++i) {
+        if ((i^seed)&1) { expect(1,value); value+=5; }
+        else { expect(2,value); value^=135; }
+      }
+      expect(3,value);
+      expected=value;
+)"));
+}
+
+TEST(LLVMCImageRegions, CrossedJoinsKeepAllFourIncomingValues) {
+  const std::string IR = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %first = trunc i32 %seed to i1
+  br i1 %first, label %left, label %right
+left:
+  call void @observe(i32 1, i32 %seed)
+  %small = icmp ult i32 %n, 37
+  br i1 %small, label %a, label %b
+right:
+  call void @observe(i32 2, i32 %n)
+  %large = icmp ugt i32 %n, 190
+  br i1 %large, label %b, label %a
+a:
+  %x = phi i32 [12, %left], [21, %right]
+  call void @observe(i32 3, i32 %x)
+  br label %done
+b:
+  %y = phi i32 [%n, %left], [%seed, %right]
+  call void @observe(i32 4, i32 %y)
+  br label %done
+done:
+  %result = phi i32 [%x, %a], [%y, %b]
+  call void @observe(i32 5, i32 %result)
+  ret i32 %result
+})";
+  neverd::BinaryImage Image;
+  const auto C = emit(IR, &Image);
+  EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+  runOracle(IR, C, harness(R"(
+      if (seed&1) {
+        expect(1,seed);
+        if (n<37) { expected=12; expect(3,12); }
+        else { expected=n; expect(4,n); }
+      } else {
+        expect(2,n);
+        if (n>190) { expected=seed; expect(4,seed); }
+        else { expected=21; expect(3,21); }
+      }
+      expect(5,expected);
+)"));
+}
+
+class ExerciseSymbols final : public neverd::NullDebugContext {
+public:
+  bool Typed = false;
+  std::optional<neverd::FunctionSym>
+  resolveFunction(neverd::va_t Address) const override {
+    if (Address != 0x1000)
+      return std::nullopt;
+    neverd::FunctionSym F;
+    F.Name = "exercise";
+    F.Addr = Address;
+    F.PlatformConvention = Typed;
+    if (Typed) {
+      F.ReturnType = neverd::NdType::makeInt(4, false);
+      F.Params = {{"seed", F.ReturnType}, {"n", F.ReturnType}};
+    }
+    return F;
+  }
+};
+
+TEST(LLVMCImageRegions, ReturnAfterAnUnusedSeedNeedsNoLabel) {
+  // The scan expects to inline both early returns. Only the second
+  // still has a state marker in front of it.
+  std::string IR = R"(
+declare i32 @missing() "neverd.source.unknown-value"
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %zero = icmp eq i32 %n, 0
+  br i1 %zero, label %first, label %test
+test:
+  %one = icmp eq i32 %n, 1
+  br i1 %one, label %second, label %work
+work:
+  %take = icmp eq i32 %seed, 0
+  br i1 %take, label %record, label %skip
+skip:
+  ret i32 %seed
+record:
+  call void @observe(i32 1, i32 %n)
+  ret i32 %n
+first:
+  ret i32 %seed
+second:
+  %unused = call i32 @missing()
+  ret i32 %seed
+})";
+  neverd::BinaryImage Image;
+  auto C = emit(IR, &Image);
+  EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+  auto H = harness(R"(
+      if (n >= 2 && seed == 0) expect(1, n);
+      expected = n >= 2 && seed == 0 ? n : seed;
+  )");
+  H += "uint32_t missing(void) { return UINT32_MAX; }\n";
+  runOracle(IR, C, H);
+}
+
+TEST(LLVMCImageRegions, AnEmptyEdgeStillTransfersMissingState) {
+  const std::string IR = R"(
+declare i32 @missing() "neverd.source.unknown-value"
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %a = icmp ult i32 %n, 4
+  br i1 %a, label %work, label %split
+work:
+  call void @observe(i32 1, i32 %seed)
+  br label %join
+split:
+  %blank = call i32 @missing()
+  br label %join
+join:
+  %v = phi i32 [ %blank, %split ], [ %seed, %work ]
+  %r = add i32 %v, 1
+  ret i32 %r
+})";
+  neverd::BinaryImage Image;
+  auto C = emit(IR, &Image);
+  EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+  EXPECT_NE(C.find("__builtin_trap()"), std::string::npos) << C;
+  // The other path has a real value and must never see this diagnostic.
+  auto H = harness(R"(
+      if (n >= 4) continue;
+      expect(1, seed);
+      expected = seed + 1;
+  )");
+  H += "uint32_t missing(void) { return UINT32_MAX; }\n";
+  runOracle(IR, C, H);
+}
+
+TEST(LLVMCImageRegions, LongBodiesCanStillUseDirectLoopEdges) {
+  // Use a marker that survives IR simplification but needs no statement
+  // in C. The loop exits and the zero-trip path must not pick up copies
+  // from retry edges when the function exceeds the scalar scan budget.
+  std::string IR = R"(
+declare void @observe(i32, i32)
+declare void @llvm.sideeffect()
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+)";
+  for (int I = 0;
+       I < neverd::limits::backend::kLLVMCScalarRegionsBuildInstructionsLimit;
+       ++I)
+    IR += "  call void @llvm.sideeffect()\n";
+  IR += R"(
+  %zero = icmp eq i32 %n, 0
+  br i1 %zero, label %end, label %first
+first:
+  %i = phi i32 [0, %entry], [%next, %first]
+  %sum = phi i32 [%seed, %entry], [%add, %first]
+  %add = add i32 %sum, %i
+  call void @observe(i32 1, i32 %add)
+  %next = add i32 %i, 1
+  %again = icmp ult i32 %next, %n
+  br i1 %again, label %first, label %second
+second:
+  %j = phi i32 [%n, %first], [%prev, %second]
+  %old = phi i32 [%add, %first], [%sub, %second]
+  %sub = sub i32 %old, %j
+  call void @observe(i32 2, i32 %sub)
+  %prev = sub i32 %j, 1
+  %last = icmp eq i32 %prev, 0
+  br i1 %last, label %end, label %second
+end:
+  %result = phi i32 [%seed, %entry], [%sub, %second]
+  ret i32 %result
+})";
+  neverd::BinaryImage Image;
+  const auto C = emit(IR, &Image);
+  EXPECT_EQ(llvm::StringRef(C).count("goto "), 0u);
+  runOracle(IR, C, harness(R"(
+    uint32_t s = seed;
+    for (uint32_t i=0; i<n; ++i) { s += i; expect(1, s); }
+    for (uint32_t j=n; j; --j) { s -= j; expect(2, s); }
+    expected = s;
+  )"));
+}
+
+TEST(LLVMCImageRegions, LargeBodiesCanEndAtAnIsolatedReturnPhi) {
+  // Either of the first two tests can pick short. The observation
+  // between them must not move out of the first branch. An actual
+  // call in the end block, unlike a bare return, must stay shared.
+  // The unused xor disappears after early return distribution, leaving
+  // a single PHI and return for the control-only projection.
+  std::string Prefix = R"(
+declare void @observe(i32, i32)
+declare void @llvm.sideeffect()
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+)";
+  for (int I = 0;
+       I < neverd::limits::backend::kLLVMCScalarRegionsBuildInstructionsLimit;
+       ++I)
+    Prefix += "  call void @llvm.sideeffect()\n";
+  Prefix += R"(
+  %go = icmp ugt i32 %n, 4
+  br i1 %go, label %check, label %short
+check:
+  call void @observe(i32 1, i32 %n)
+  %again = icmp ne i32 %n, 6
+  br i1 %again, label %long, label %short
+long:
+  call void @observe(i32 2, i32 %seed)
+  br label %end
+short:
+  call void @observe(i32 3, i32 %n)
+  br label %end
+end:
+  %result = phi i32 [ %seed, %long ], [ 7, %short ]
+  %unused = xor i32 %n, 7
+)";
+  for (bool Shared : {false, true}) {
+    SCOPED_TRACE(Shared);
+    std::string IR = Prefix;
+    if (Shared)
+      IR += "  call void @observe(i32 4, i32 %result)\n";
+    IR += "  ret i32 %result\n}";
+    neverd::BinaryImage Image;
+    const auto C = emit(IR, &Image);
+    if (!Shared) {
+      EXPECT_EQ(llvm::StringRef(C).count("goto "), 0u) << C;
+      EXPECT_EQ(llvm::StringRef(C).count("guard"), 0u) << C;
+    } else {
+      EXPECT_EQ(llvm::StringRef(C).count("observe(4,"), 1u) << C;
+    }
+    std::string Effects = R"(
+      if (n > 4) expect(1, n);
+      if (n > 4 && n != 6) {
+        expect(2, seed);
+        expected = seed;
+      } else {
+        expect(3, n);
+        expected = 7;
+      }
+    )";
+    if (Shared)
+      Effects += "    expect(4, expected);\n";
+    runOracle(IR, C, harness(Effects));
+  }
+}
+
+TEST(LLVMCImageRegions, NamedTrappingEntryPreservesTheJoinTransfers) {
+  // Two disjoint cold reads share different joins with the live path.
+  // Their original order separates both transfers from their targets.
+  auto IR = guardedReadProgram("i32", "", R"(  %value = phi i32
+    [ %n, %entry ], [ %second, %stop2 ], [ %r, %resume ], [ %v, %s0 ])");
+  replaceAll(IR, "label %join, label %start", R"(label %join, label %check
+check:
+  %bad = icmp eq i32 %n, 7
+  br i1 %bad, label %stop, label %next
+next:
+  %other = icmp eq i32 %n, 8
+  br i1 %other, label %stop2, label %start
+stop:
+  %lost = call i32 @missing()
+  call void @observe(i32 0, i32 %lost)
+  br label %resume
+stop2:
+  %second = call i32 @missing()
+  call void @observe(i32 0, i32 %second)
+  br label %join)");
+  replaceAll(IR, "label %b0, label %join", R"(label %b0, label %resume
+resume:
+  %r = phi i32 [ %lost, %stop ], [ %seed, %start ]
+  call void @observe(i32 13, i32 %r)
+  br label %join)");
+  replaceAll(IR, "ret i32 %seed", "ret i32 %value");
+  neverd::BinaryImage Image;
+  ExerciseSymbols Debug;
+  for (bool Typed : {false, true}) {
+    SCOPED_TRACE(Typed);
+    Debug.Typed = Typed;
+    auto C = emit(IR, &Image, &Debug);
+    // Both the hot path and one cold join can fall through.
+    EXPECT_LE(llvm::StringRef(C).count("goto "), 5u) << C;
+    EXPECT_NE(C.find("__builtin_trap()"), std::string::npos) << C;
+    // Check the failed observation in C, but never run its trapping path.
+    auto H = harness(R"(
+      if (n == 7 || n == 8) continue;
+      if (n == 9) expect(13, seed);
+      if (n > 9) {
+        if (n > 17) expect(1, n+1);
+        for (int i = 5; i >= 0; --i)
+          if (!i || n > 11 + i) expect(i+2, n);
+      }
+      expect(14, seed);
+      expected = n < 7 ? n : n > 9 ? n+1 : seed;
+    )");
+    H += R"(
+uint32_t live(uint32_t x) { return x + 1; }
+uint32_t missing(void) { __builtin_trap(); }
+)";
+    runOracle(IR, C, H);
+  }
+}
+
+TEST(LLVMCImageRegions, CountOnlyTheTransfersLeftBetweenChains) {
+  // Two cold inputs are distinct section entries. Their join also
+  // accepts values from the live path. Do not charge the section
+  // planner for an edge it eliminates through fallthrough.
+  const char *IR = R"(
+declare void @observe(i32, i32)
+declare i32 @missing() "neverd.source.unknown-value"
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %first = icmp eq i32 %n, 7
+  br i1 %first, label %one, label %next
+one:
+  %x = call i32 @missing()
+  call void @observe(i32 2, i32 %x)
+  br label %join
+next:
+  %second = icmp eq i32 %n, 8
+  br i1 %second, label %two, label %check
+check:
+  %large = icmp ugt i32 %n, 9
+  br i1 %large, label %work, label %join
+work:
+  call void @observe(i32 1, i32 %n)
+  %large2 = icmp ugt i32 %n, 13
+  br i1 %large2, label %again, label %live
+again:
+  call void @observe(i32 5, i32 %seed)
+  br label %live
+live:
+  %changed = add i32 %seed, %n
+  br label %join
+two:
+  %y = call i32 @missing()
+  call void @observe(i32 3, i32 %y)
+  br label %join
+join:
+  %v = phi i32 [ %seed, %check ], [ %changed, %live ], [ %x, %one ], [ %y, %two ]
+  call void @observe(i32 4, i32 %v)
+  ret i32 %v
+})";
+  neverd::BinaryImage Image;
+  ExerciseSymbols Debug;
+  for (bool Typed : {false, true}) {
+    SCOPED_TRACE(Typed);
+    Debug.Typed = Typed;
+    auto C = emit(IR, &Image, &Debug);
+    // Counting the fallthrough charges five transfers, enough to reject
+    // the region and print eight gotos. Only four remain after layout.
+    EXPECT_LE(llvm::StringRef(C).count("goto "), 4u) << C;
+    EXPECT_GE(llvm::StringRef(C).count("__builtin_trap()"), 2u) << C;
+    auto H = harness(R"(
+      if (n == 7 || n == 8) continue;
+      if (n > 9) expect(1, n);
+      if (n > 13) expect(5, seed);
+      expected = n > 9 ? seed + n : seed;
+      expect(4, expected);
+    )");
+    H += R"(
+uint32_t missing(void) { __builtin_trap(); }
+)";
+    EXPECT_EQ(llvm::StringRef(C).count("observe(4, "), 1u) << C;
+    runOracle(IR, C, H);
+
+    // A dead calculation vanishes after the early return-edge pass.
+    // Without the final call there is only the selected value to return.
+    std::string Tail = IR;
+    replaceAll(Tail, "call void @observe(i32 4, i32 %v)",
+               "%unused = xor i32 %v, 1");
+    const auto Direct = emit(Tail, &Image, &Debug);
+    EXPECT_EQ(Direct.find("goto L_join;"), std::string::npos) << Direct;
+    EXPECT_GE(llvm::StringRef(Direct).count("__builtin_trap()"), 2u) << Direct;
+    replaceAll(H, "expect(4, expected);", "");
+    runOracle(Tail, Direct, H);
+  }
+}
+
+TEST(LLVMCImageRegions, APlacedJoinDoesNotForceBothArmsToJump) {
+  // The normal path already fell into join. At first, invert the
+  // decision so its other arm can fall through to second. Keep the
+  // two edge transfers and both potentially failing reads in place.
+  enum class Tail { Copy, Work, Return };
+  for (auto Exit : {Tail::Copy, Tail::Work, Tail::Return}) {
+    SCOPED_TRACE(static_cast<int>(Exit));
+    auto IR = guardedReadProgram("i32", "", R"(  %result = phi i32
+    [ %n, %first ], [ %seed, %second ], [ %seed, %start ], [ %v, %s0 ])");
+    replaceAll(IR, "label %join, label %start", R"(label %first, label %start
+first:
+  %one = call i32 @missing()
+  call void @observe(i32 8, i32 %one)
+  %again = icmp eq i32 %n, 1
+  br i1 %again, label %second, label %join
+second:
+  %two = call i32 @missing()
+  call void @observe(i32 9, i32 %two)
+  br label %join)");
+    replaceAll(IR, "ret i32 %seed", "ret i32 %result");
+    if (Exit != Tail::Copy) {
+      // Only the edge away from second can run the extra call.
+      replaceAll(IR, "label %second, label %join", R"(label %second, label %work
+work:
+  call void @observe(i32 10, i32 %n)
+  TAIL)");
+      replaceAll(IR, "TAIL",
+                 Exit == Tail::Work ? "br label %join" : "ret i32 %n");
+      replaceAll(IR, "[ %n, %first ], ",
+                 Exit == Tail::Work ? "[ %n, %work ], " : "");
+    }
+    neverd::BinaryImage Image;
+    ExerciseSymbols Debug;
+    const auto C = emit(IR, &Image, &Debug);
+    EXPECT_LE(llvm::StringRef(C).count("goto "), Exit == Tail::Return ? 2u : 3u)
+        << C;
+    EXPECT_EQ(llvm::StringRef(C).count("observe(10, "),
+              Exit == Tail::Copy ? 0u : 1u)
+        << C;
+    EXPECT_EQ(llvm::StringRef(C).count("__builtin_trap()"), 2u) << C;
+    auto H = harness(R"(
+      if (n < 7) continue;
+      if (n > 9) {
+        if (n > 17) expect(1, n+1);
+        for (int i = 5; i >= 0; --i)
+          if (!i || n > 11 + i) expect(i+2, n);
+      }
+      expect(14,seed);
+      expected = n > 9 ? n+1 : seed;
+  )");
+    H += R"(
+uint32_t live(uint32_t x) { return x + 1; }
+uint32_t missing(void) { __builtin_trap(); }
+)";
+    runOracle(IR, C, H);
+  }
+}
+
+TEST(LLVMCImageRegions, SimpleDebugEntriesKeepTheirSharedPhiEdges) {
+  ExerciseSymbols Debug;
+  const std::string IR = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %odd = trunc i32 %seed to i1
+  br i1 %odd, label %left, label %right
+left:
+  call void @observe(i32 1, i32 %n)
+  %small = icmp ult i32 %n, 17
+  br i1 %small, label %both, label %one
+right:
+  call void @observe(i32 2, i32 %seed)
+  %large = icmp ugt i32 %n, 53
+  br i1 %large, label %one, label %both
+both:
+  %v = phi i32 [%seed, %left], [%n, %right]
+  call void @observe(i32 3, i32 %v)
+  ret i32 %v
+one:
+  %w = phi i32 [%n, %left], [%seed, %right]
+  call void @observe(i32 4, i32 %w)
+  ret i32 %w
+})";
+  neverd::BinaryImage Image;
+  for (bool Typed : {false, true}) {
+    SCOPED_TRACE(Typed);
+    Debug.Typed = Typed;
+    const auto C = emit(IR, &Image, &Debug);
+    EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+    runOracle(IR, C, harness(R"(
+      if (seed & 1) {
+        expect(1, n);
+        if (n < 17) { expected = seed; expect(3, seed); }
+        else { expected = n; expect(4, n); }
+      } else {
+        expect(2, seed);
+        if (n > 53) { expected = seed; expect(4, seed); }
+        else { expected = n; expect(3, n); }
+      }
+)"));
+  }
+}
+
+TEST(LLVMCImageRegions, SwitchKeepsSharedCasesAndTheReturningEdge) {
+  const std::string IR = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %key = and i32 %n, 7
+  %early = icmp ult i32 %key, 2
+  br i1 %early, label %left, label %dispatch
+dispatch:
+  switch i32 %key, label %default [
+    i32 2, label %right
+    i32 3, label %done
+    i32 5, label %right
+  ]
+right:
+  call void @observe(i32 1, i32 %seed)
+  br label %done
+left:
+  call void @observe(i32 2, i32 %key)
+  br label %done
+default:
+  call void @observe(i32 3, i32 %n)
+  br label %done
+done:
+  %result = phi i32 [%key, %left], [%seed, %right], [99, %dispatch], [%n, %default]
+  ret i32 %result
+})";
+  neverd::BinaryImage Image;
+  const auto C = emit(IR, &Image);
+  EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+  EXPECT_NE(C.find("switch ("), std::string::npos) << C;
+  EXPECT_NE(C.find("return seed;"), std::string::npos) << C;
+  EXPECT_NE(C.find("return n;"), std::string::npos) << C;
+  EXPECT_NE(C.find("return 99;"), std::string::npos) << C;
+  EXPECT_EQ(C.find("uint32_t result"), std::string::npos) << C;
+  checkAddresses(IR, Image, {"done"}, 2, "return ", 4);
+  const std::string Expected = R"(
+      uint32_t k = n & 7;
+      if (k < 2) { expect(2, k); expected = k; }
+      else if (k == 2 || k == 5) { expect(1, seed); expected = seed; }
+      else if (k == 3) expected = 99;
+      else { expect(3, n); expected = n; }
+)";
+  runOracle(IR, C, harness(Expected));
+
+  // A use at the join must observe the selected value before the return.
+  std::string Joined = IR;
+  replaceAll(Joined, "ret i32 %result",
+             "call void @observe(i32 4, i32 %result)\n  ret i32 %result");
+  const auto Shared = emit(Joined, &Image);
+  runOracle(Joined, Shared, harness(Expected + "expect(4, expected);"));
+}
+
+TEST(LLVMCImageRegions, SwitchRetriesPublishTheSelectedReturn) {
+  // One case retries immediately, another can leave before the update.
+  // The loop exit publishes a value to the return shared with the bypass.
+  const std::string Input = R"(
+declare void @observe(i32, i32)
+define i64 @exercise(i32 %seed, i32 %n) {
+entry:
+  %empty = icmp eq i32 %n, 0
+  br i1 %empty, label %done, label %head
+head:
+  %v = phi i32 [%n, %entry], [%rest, %skip], [%rest, %work]
+  %sum = phi i32 [%seed, %entry], [%sum, %skip], [%updated, %work]
+  %rest = lshr i32 %v, 2
+  %tag = and i32 %v, 3
+  switch i32 %tag, label %invalid [
+    i32 0, label %skip
+    i32 1, label %work
+    i32 2, label %check
+    i32 3, label %work
+  ]
+invalid:
+  unreachable
+skip:
+  call void @observe(i32 1, i32 %v)
+  br label %head
+check:
+  %bit = and i32 %sum, 16
+  %stop = icmp ne i32 %bit, 0
+  br i1 %stop, label %leave, label %work
+work:
+  %updated = add i32 %sum, %tag
+  call void @observe(i32 2, i32 %updated)
+  %more = icmp ne i32 %rest, 0
+  br i1 %more, label %head, label %leave
+leave:
+  %value = phi i32 [%sum, %check], [%updated, %work]
+  %out = zext i32 %value to i64
+  br label %done
+done:
+  %result = phi i64 [0, %entry], [%out, %leave]
+  ret i64 %result
+})";
+  neverd::BinaryImage Image;
+  for (bool Wide : {true, false}) {
+    SCOPED_TRACE(Wide);
+    auto IR = Input;
+    if (!Wide) {
+      replaceAll(IR, "zext i32 %value to i64", "add i32 %value, 7");
+      replaceAll(IR, "i64", "i32");
+    }
+    const auto C = emit(IR, &Image);
+    EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+    EXPECT_NE(C.find("switch ("), std::string::npos) << C;
+    EXPECT_NE(C.find("continue;"), std::string::npos) << C;
+    std::string Body = R"(
+      uint32_t sum = seed;
+      for (uint32_t v = n; v; v >>= 2) {
+        uint32_t tag = v & 3;
+        if (!tag) { expect(1, v); continue; }
+        if (tag == 2 && (sum & 16)) break;
+        sum += tag; expect(2, sum);
+      }
+    )";
+    Body += Wide ? "expected = n ? sum : 0;" : "expected = n ? sum + 7u : 0;";
+    runOracle(IR, C, harness(Body, Wide));
+  }
+}
+
+TEST(LLVMCImageRegions, SparseReturnSwitchCoversTheUnsignedDomain) {
+  const std::string Input = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %low = icmp ult i32 %seed, -2147483648
+  br i1 %low, label %small, label %large
+small:
+  switch i32 %seed, label %otherwise [
+    i32 0, label %zero
+    i32 7, label %seven
+  ]
+zero:
+  br label %done
+seven:
+  br label %done
+otherwise:
+  br label %done
+large:
+  %last = icmp eq i32 %seed, -1
+  %pick = select i1 %last, i32 1, i32 99
+  %sign = icmp eq i32 %seed, -2147483648
+  %upper = select i1 %sign, i32 2, i32 %pick
+  br label %done
+done:
+  %value = phi i32 [11, %zero], [4, %seven], [99, %otherwise], [%upper, %large]
+  ret i32 %value
+})";
+  for (bool WithCall : {false, true}) {
+    std::string IR = Input;
+    if (WithCall)
+      replaceAll(IR, "large:\n",
+                 "large:\n  call void @observe(i32 1, i32 %seed)\n");
+    neverd::BinaryImage Image;
+    const auto C = emit(IR, &Image);
+    EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+    if (!WithCall) {
+      EXPECT_EQ(llvm::StringRef(C).count("switch ("), 1u) << C;
+      EXPECT_EQ(llvm::StringRef(C).count("case "), 4u) << C;
+      EXPECT_EQ(C.find(" ? "), std::string::npos) << C;
+      // LLVM's new same-sign promise is valid on this path. Keep it out
+      // of the runtime fixture: the system clang may predate the spelling.
+      auto SameSign = IR;
+      replaceAll(SameSign, "icmp eq i32 %seed, -1",
+                 "icmp samesign eq i32 %seed, -1");
+      EXPECT_EQ(emit(SameSign, &Image), C);
+      replaceAll(SameSign, "samesign eq i32 %seed, -1",
+                 "samesign eq i32 %seed, 3");
+      EXPECT_NE(emit(SameSign, &Image).find(" ? "), std::string::npos);
+    }
+    auto Oracle = harness(R"(
+      if (OBSERVE && seed >= 0x80000000u) expect(1,seed);
+      expected = seed==0 ? 11 : seed==7 ? 4 : seed==0x80000000u ? 2 :
+                 seed==UINT32_MAX ? 1 : 99;
+)");
+    replaceAll(Oracle, "OBSERVE", WithCall ? "1" : "0");
+    replaceAll(Oracle, "trace=expected_trace=", R"(
+      if (sample==2) seed=7;
+      if (sample==3) seed=0x80000000u;
+      if (sample==4) seed=0x7fffffffu;
+      trace=expected_trace=)");
+    runOracle(IR, C, Oracle);
+  }
+}
+
+TEST(LLVMCImageRegions, SharedFinishRunsOnceAfterTheFirstFailedCheck) {
+  std::string IR = R"(
+declare void @observe(i32, i32)
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %bound = and i32 %n, 15
+  br label %step0
+)";
+  std::string Incoming;
+  for (unsigned I = 0; I < 12; ++I) {
+    const std::string N = std::to_string(I);
+    IR += "step" + N + ":\n  call void @observe(i32 1, i32 " + N +
+          ")\n  %stop" + N + " = icmp eq i32 %bound, " + N + "\n  br i1 %stop" +
+          N + ", label %finish, label %step" + std::to_string(I + 1) + "\n";
+    Incoming += "[" + N + ", %step" + N + "], ";
+  }
+  IR += "step12:\n  br label %finish\nfinish:\n  %i = phi i32 " + Incoming +
+        R"([12, %step12]
+  call void @observe(i32 2, i32 %i)
+  ret i32 %i
+})";
+  neverd::BinaryImage Image;
+  const auto C = emit(IR, &Image);
+  EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+  EXPECT_EQ(C.find("                    if ("), std::string::npos) << C;
+  runOracle(IR, C, harness(R"(
+      uint32_t i=0;
+      for (; i<12; ++i) {
+        expect(1, i);
+        if (i == (n & 15)) break;
+      }
+      expect(2, i); expected = i;
 )"));
 }
 } // namespace

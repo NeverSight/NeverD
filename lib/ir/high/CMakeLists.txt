@@ -15,6 +15,7 @@ add_neverd_component_library(NeverDIRHigh
   lower/AArch64/CallArgCollectionAArch64.cpp
   lower/X86/CallArgCollectionWin64.cpp
   lower/CompareTreeSwitch.cpp
+  lower/MIPSAccessChecks.cpp
   lower/X86/I386PicAddresses.cpp
   lower/MedOpToExpr.cpp
   lower/MedToHighDynamicStack.cpp
@@ -51,12 +52,15 @@ add_neverd_component_library(NeverDIRHigh
   structure/HighCommonContinuations.cpp
   structure/CxxObjectActions.cpp
   structure/SEHFilterValues.cpp
+  structure/SEHExitRouting.cpp
   structure/SEHFinallyBodies.cpp
+  structure/SEHFrameTouches.cpp
   structure/ARM/ARMSEHFinallyBodies.cpp
   structure/X86/X64SEHFinallyBodies.cpp
   structure/HighEHStructurer.cpp
   structure/SEHRegionLayout.cpp
   structure/ItaniumHandlers.cpp
+  structure/X86/RegistrationFilterBody.cpp
   structure/X86/X86RegistrationDisplay.cpp
   structure/X86/X86RegistrationRegions.cpp
   structure/X86/X86RegistrationFilter.cpp
@@ -65,6 +69,8 @@ add_neverd_component_library(NeverDIRHigh
   structure/X86/X86RegistrationNestedTry.cpp
   structure/HighIfChainToSwitch.cpp
   structure/HighLoopRecovery.cpp
+  structure/HighReturnSwitch.cpp
+  structure/HighSourceRegions.cpp
 
   LINK_COMPONENTS
   IRMed

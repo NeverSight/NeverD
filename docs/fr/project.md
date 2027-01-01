@@ -1,6 +1,6 @@
 **Langues**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 59967443a6d05b6c43e1c08a5660894e007a272c29aa6e135ee366f11188f5e7 -->
+<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
 
 <div align="center">
 
@@ -46,7 +46,7 @@ NeverD est un moteur d’analyse et de décompilation pour le code natif et les 
 - **Un pipeline, plusieurs sorties** — `lift` → LLVM IR · `decompile` → C / Solidity / Rust · `patch` → PE / ELF / Mach-O réécrit (trampolines de section ou écrasement sur place).
 - **Conçu pour l’IA et les intégrateurs** — la CLI, les intégrateurs et les agents partagent un seul moteur, **`libneverd`**, via une API C pure aux erreurs déterministes, avec des sorties structurées en C, LLVM IR et JSON. Aucun d’eux n’est lié directement à Capstone, à LLVM ni au C++ interne.
 - **Boîte à outils d’analyse** — informations de débogage, signatures, plugins et passes d’obfuscation optionnelles.
-- **Exécution invitée** — des processus bornés, des bibliothèques natives Android et des pilotes Windows x64 s’exécutent sur Unicorn (exécution logicielle x64/ARM64) ou, sur les hôtes compatibles, sur KVM (Linux), WHP (Windows) ou HVF (macOS). Voir [Exécution CPU et environnements invités](emulation.md).
+- **Exécution invitée** — des processus bornés, des bibliothèques natives Android, [des fonctions et des modules du noyau Linux et Android](../linux-kernel.md) et des pilotes Windows x64 s’exécutent sur Unicorn (exécution logicielle x64/ARM64) ou, sur les hôtes compatibles, sur KVM (Linux), WHP (Windows) ou HVF (macOS). Voir [Exécution CPU et environnements invités](emulation.md).
 
 <!-- i18n-section: supported-targets -->
 
@@ -58,7 +58,7 @@ NeverD est un moteur d’analyse et de décompilation pour le code natif et les 
 | **ELF** (Linux / Android) | ✓ | ✓ | ✓ | ✓ |
 | **Mach-O** (macOS / iOS) | ✓ | ✓ | ✓ | ✓ |
 
-Chaque case est implémentée, même si la profondeur d’intégration varie ; voir la [matrice de couverture de l’architecture](architecture.md#support-and-test-depth). Mach-O i386 utilise des objets relogeables thin (mono-architecture), car le macOS actuel ne sait plus lier les anciens exécutables i386. Une bibliothèque statique (`.a` ou `.lib`) se charge un membre objet à la fois, choisi avec `--archive-member`.
+Chaque case est implémentée, même si la profondeur d’intégration varie ; voir la [matrice de couverture de l’architecture](architecture.md#support-and-test-depth). Mach-O i386 utilise des objets relogeables thin (mono-architecture), car le macOS actuel ne sait plus lier les anciens exécutables i386. Une bibliothèque statique (`.a` ou `.lib`) se charge un membre objet à la fois, choisi avec `--archive-member`. Les programmes et bibliothèques PlayStation Vita non chiffrés (SELF ou ELF) se chargent comme du code ARM32, et les fonctions système qu’ils importent reçoivent leurs noms publiés.
 
 Les autres cibles ont chacune leur propre guide :
 
@@ -66,10 +66,12 @@ Les autres cibles ont chacune leur propre guide :
 |-------|-----------|-------|
 | **MIPS** ELF | Désassemblage, reconstruction du CFG, sortie C et LLVM. Les fonctions admises se recompilent en ELF relogeable, et `neverd patch --relink` reconstruit des exécutables à adresse fixe, des PIE et des bibliothèques partagées. Les fichiers R5900 de la PlayStation 2 (EABI, n32 et o32) se décompilent avec leur cœur entier, les multiplications de l’Emotion Engine et ses chargements et rangements de 128 bits. | [MIPS](mips.md) |
 | **RISC-V** ELF, UEFI PE, image d’application ESP | Expérimental. ELF prend en charge RV32 (ILP32, ILP32D) et RV64 (LP64, LP64D) little-endian avec les extensions M, A, C et certaines fonctions Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm et Zicsr. Les images EFI liées pour RV32 et RV64 utilisent l’ABI pour les entiers avec M, A, C et Zicsr. Les images d’application ESP32-C2, ESP32-C3, ESP32-C6 et ESP32-H2 se chargent en RV32IMC ou RV32IMAC sous l’ABI pour les entiers. | [RISC-V et PowerPC](riscv-powerpc.md) |
-| **PowerPC** ELF, module Wii U | Expérimental. PPC32 System V et PPC64 ELFv1 / ELFv2, big-endian et little-endian : un sous-ensemble d’instructions entières scalaires, les instructions préfixées POWER10 et une partie de VMX. Les programmes et bibliothèques Wii U (RPX, RPL) se chargent en PPC32. | [RISC-V et PowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF, module Wii U | Expérimental. PPC32 System V et PPC64 ELFv1 / ELFv2, big-endian et little-endian : un sous-ensemble d’instructions entières scalaires, la virgule flottante scalaire sur PPC32, les instructions préfixées POWER10 et une partie de VMX. Les programmes et bibliothèques Wii U (RPX, RPL) se chargent en PPC32. | [RISC-V et PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | Expérimental. SPARC32 (V8, V8+) et SPARC64 (V9), big-endian : un sous-ensemble d’instructions entières avec créneaux de délai, fenêtres de registres, imports PLT et code indépendant de la position de GCC. | [SPARC](../sparc.md) |
 | **Xtensa** ELF, image d’application ESP | Expérimental. Code little-endian ESP32 et ESP8266 sous les ABI fenêtrée et CALL0, et images d’application ESP32, ESP32-S2 et ESP32-S3 : fenêtres de registres, réserves de littéraux, boucles sans surcoût, virgule flottante simple précision, opérations atomiques et registres propres au processeur. | [Xtensa](../xtensa.md) |
 | **AVR** ELF | Expérimental. Exécutables pour microcontrôleurs AVR 8 bits des cœurs avr2 à avr6, tels que avr-gcc et Clang les lient : opérations 16 bits sur les paires de registres, cadre de pile, drapeaux, instructions de saut conditionnel et mémoire programme. | [AVR](../avr.md) |
+| **Motorola 68000** ELF et binaires plats | Prise en charge expérimentale des instructions sur entiers et de la sortie C pour les objets gros-boutistes, les exécutables statiques et les cartouches Mega Drive à adressage linéaire. Pour les binaires plats, on peut aussi choisir le 68010 ou le 68020. | [Analyse du 68000](../architecture-details.md#motorola-68000) |
+| **Cell SPU** ELF | Prise en charge expérimentale des images ELF32 statiques gros-boutistes en mémoire locale. La sortie C couvre les opérations entières et flottantes. Les accès aux périphériques exigent des fonctions externes. | [Cell SPU](architecture-details.md#cell-spu) |
 | **EVM** | Les 150 opcodes attribués jusqu’à Fusaka → LLVM `i256`, C23 `_BitInt(256)` et Solidity. | [EVM](evm.md) |
 | **Solana SBF** | Programmes ELF v0–v4 → LLVM, C11 portable et Rust sûr. | [Solana SBF](sbf.md) |
 | **Android / iOS** | `neverd mobile` expérimental : APK, DEX et smali → Java ; IPA, `.app` et Mach-O → C, Objective-C et Swift ; rapports JSON. | [Présentation](mobile.md), [Android](android.md), [iOS](ios.md) |
@@ -214,6 +216,8 @@ L’[atelier de bureau](gui.md), optionnel, reprend la disposition et les raccou
 
 ## CLI
 
+`neverd --version` affiche la version de NeverD et celle de LLVM utilisée pour la compilation.
+
 Dans l’[inspecteur d’objets](object-inspector.md), `neverd objdump` examine les champs sur disque et `neverd objedit` permet de prévisualiser les modifications et d’exporter une copie.
 
 ```text
@@ -233,6 +237,7 @@ neverd <command> [options] <binary>
 | `decompile` | `.c` / `.sol` / `.rs` | C, Solidity pour EVM ou Rust pour SBF, au choix avec `--language` |
 | `decompile --check-all` | compteurs | Traite chaque fonction chargée en C par défaut ; chaque corps est supprimé après vérification |
 | `decompile --llvm` | `.c` | Via LLVM IR et l’optimiseur |
+| `decompile --stack-layout` | `.c` | Dans le code C, afficher la disposition complète de la pile au lieu des variables locales compactes, y compris avec `--llvm` |
 | `decompile --devirtualize` | `.c` + JSON optionnel | Reconstruction expérimentale d’interpréteurs x64 ; nécessite `--func` ; voir le [contrat et les exemples](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Pseudo-code rapide pour la lecture ; non recompilable |
 | `wasm` | `.c` / JSON | [Modules binaires WebAssembly](../wasm.md) |
@@ -308,6 +313,7 @@ Une déclaration en conflit avec les métadonnées vérifiées du binaire fait �
 | `sigs` | Motifs de signatures (`--auto`) |
 | `rename` / `annotate` / `bookmarks` | Annotations de session |
 | `export` | Exporter les résultats |
+| `arch` | [Afficher le désassemblage, le graphe de contrôle ou le pseudocode avec un plugin de processeur Python (exemples Tiny8 et Zenella)](architecture-plugins.md) |
 | `plugins` | Lister ou exécuter des plugins |
 
 La plupart des commandes d’analyse acceptent `--json`. `sigs --auto` choisit le jeu de signatures fourni qui correspond au format, à l’architecture et à la largeur en bits (voir la [sélection des signatures](signature-selection.md)). `sigs --fetch` installe la bibliothèque dans `signature/` à côté du programme ou de l’`.app`. Seuls les paquets macOS signés avec un certificat utilisent le dossier Application Support de l’utilisateur. Les grandes bibliothèques analysées sont mises en cache dans le répertoire de cache de l’utilisateur ; `NEVERD_SIGNATURE_CACHE` désigne un autre répertoire, et `off` désactive le cache.

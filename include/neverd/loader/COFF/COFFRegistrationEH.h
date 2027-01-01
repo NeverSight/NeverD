@@ -113,14 +113,18 @@ std::optional<std::pair<va_t, va_t>>
 getCheckedX86CxxHandlerPointerSource(const BinaryImage &Img,
                                      const ExceptionFunction &Function);
 
-/// Image-wide runtime pointer roles, reconstructed from the checked FuncInfo,
-/// registration prefix and SafeSEH parsers. These sources name runtime code or
-/// table storage, not ordinary function entries. RuntimeOnlyPointerTargets have
-/// no independent relocated code-pointer source. Exports, stated symbols and
-/// ordinary calls retain their separate function-entry roles.
+/// Image-wide runtime pointer roles, reconstructed from checked FuncInfo,
+/// scope tables, registration prefixes and SafeSEH. These sources name runtime
+/// code or table storage, not ordinary function entries.
+/// RuntimeOnlyPointerTargets have no independent relocated code-pointer source.
+/// Exports, stated symbols and ordinary calls retain their separate
+/// function-entry roles.
 struct X86RegistrationPointerRoles {
   std::map<va_t, va_t> Sources;
   std::set<va_t> RuntimeOnlyPointerTargets;
+  /// Checked callbacks outside the installing code range. They bound
+  /// local labels even when the runtime is their only caller.
+  std::set<va_t> OutOfLineCallbacks;
 };
 std::optional<X86RegistrationPointerRoles>
 getCheckedX86RegistrationPointerRoles(const BinaryImage &Img);
@@ -345,6 +349,21 @@ X86SecurityCookieChecks getX86SecurityCookieChecks(const BinaryImage &Img);
 std::set<va_t>
 getX86RegistrationBodyInstructions(const BinaryImage &Image,
                                    const ExceptionFunction &Function);
+
+/// The addresses inside \p Function's `__finally` bodies that have only
+/// register setups before them, such as `mov r, [ebp + k]` and `xor r, r`: the
+/// handler starts with what the runtime's way in does not have, and an
+/// optimized normal path, which has it, calls in past that.  None of them
+/// starts a function.
+std::set<va_t> getX86FinallyInteriors(const BinaryImage &Image,
+                                      const ExceptionFunction &Function);
+
+/// The filters, handlers and catches named by the tables \p Image's code
+/// installs with a registration record. Only the runtime enters them, so no
+/// function's flow leads there. Known before any function is: each is the
+/// value of a relocated word of a table beside a read of the chain's head,
+/// which says that code begins there and nothing about a frame.
+std::set<va_t> getX86RegistrationCallbacks(const BinaryImage &Image);
 
 } // namespace neverd::coff_loader
 

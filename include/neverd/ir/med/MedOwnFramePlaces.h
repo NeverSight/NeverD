@@ -30,9 +30,10 @@ namespace neverd {
 
 struct TargetRegInfo;
 
-/// Two loads say nothing of a word: one by an instruction that changes it in
-/// place (`or dword ptr [rsp+20h], 1`), and one that stands for what a declared
-/// callee reads (LowToMedSourceCalls.cpp).
+/// Three loads say nothing of a word: one by an instruction that changes it in
+/// place (`or dword ptr [rsp+20h], 1`), one that pops it, which is how a caller
+/// can free a word it passed, and one that stands for what a declared callee
+/// reads (LowToMedSourceCalls.cpp).
 class OwnFramePlaces {
 public:
   /// \p PlaceOf tells how far an address lies from the stack pointer at the
@@ -44,8 +45,13 @@ public:
   /// Whether one of them lies in the \p Bytes from \p Offset on.
   bool anyIn(int64_t Offset, int64_t Bytes) const;
 
+  /// The first place at or above \p Offset whose address the function keeps:
+  /// a callee may write what lies there, however far the object reaches.
+  std::optional<int64_t> keptFrom(int64_t Offset) const;
+
 private:
   std::vector<int64_t> Offsets; // in order
+  std::vector<int64_t> Kept;    // in order, those whose address is kept
 };
 
 } // namespace neverd

@@ -289,6 +289,12 @@ decodeDirectRegistrationLayout(const BinaryImage &Img,
     Site.Range.Begin += 2;
   }
   const bool IsCxx = Site.Identity.CxxFuncInfoVA != 0;
+  if (!IsCxx) {
+    size_t Work = 0;
+    if (auto Layout = registration_detail::decodeRealignedEH3RegistrationLayout(
+            Img, Site, Work))
+      return Layout;
+  }
   if (IsCxx)
     if (auto Layout =
             registration_detail::decodeFixedCxxRegistrationLayout(Img, Site))
@@ -601,8 +607,9 @@ void parseX86RegistrationExceptions(BinaryImage &Img) {
   // scope-table pointer for a function.  The thunks are code of the function
   // that installed the record, as FuncDetector treats them: a guess goes, and
   // a stated symbol stays as a label.
-  const std::set<va_t> Thunks = Img.ExceptionMetadata.registrationScopeThunks();
   const auto PointerRoles = getCheckedX86RegistrationPointerRoles(Img);
+  const auto Thunks = Img.ExceptionMetadata.registrationScopeThunks(
+      PointerRoles ? &PointerRoles->OutOfLineCallbacks : nullptr);
   llvm::erase_if(Img.Symbols, [&](const Symbol &Sym) {
     return Sym.IsFunc && Sym.Origin == NameOrigin::Synthesized &&
            (Thunks.count(Sym.Addr) ||
@@ -623,13 +630,23 @@ void parseX86RegistrationExceptions(BinaryImage &Img) {
   for (const ExceptionFunction &F : Img.ExceptionMetadata.Functions) {
     if (!F.Registration)
       continue;
-    const auto First = llvm::upper_bound(Guesses, F.CodeRange.Begin);
-    if (First == Guesses.end() || *First >= F.CodeRange.End)
-      continue;
-    const std::set<va_t> Body = getX86RegistrationBodyInstructions(Img, F);
-    for (auto It = First; It != Guesses.end() && *It < F.CodeRange.End; ++It)
-      if (Body.count(*It))
-        Interior.insert(*It);
+    // An out-of-line filter can branch over padding to a return path
+    // shared with a second frame. Leaving a guessed symbol in its fragment
+    // would turn the second branch into a call to a nonexistent function.
+    std::optional<std::set<va_t>> Body;
+    const auto Collect = [&](ExceptionAddressRange Range) {
+      auto It = llvm::upper_bound(Guesses, Range.Begin);
+      if (It == Guesses.end() || *It >= Range.End)
+        return;
+      if (!Body)
+        Body = getX86RegistrationBodyInstructions(Img, F);
+      for (; It != Guesses.end() && *It < Range.End; ++It)
+        if (Body->count(*It))
+          Interior.insert(*It);
+    };
+    Collect(F.CodeRange);
+    for (const auto &Fragment : F.FragmentRanges)
+      Collect(Fragment);
   }
   if (!Interior.empty())
     llvm::erase_if(Img.Symbols, [&](const Symbol &Sym) {

@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <initializer_list>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string>
@@ -54,6 +55,11 @@ void checkJsonFrameBounds(std::string_view Text, std::size_t MaxBytes);
 Json parseJson(
     std::string_view Text,
     std::size_t MaxBytes = ::neverd::limits::transport::kJsonMaxJsonBytes);
+/// Project an object serialized in this process from a Json object (unique
+/// keys). Omit only top-level fields. Never use this for incoming frames:
+/// nested keys in skipped fields are not checked for duplicates.
+Json projectGeneratedObject(std::string_view Text, std::size_t MaxBytes,
+                            std::initializer_list<const char *> Omit);
 /// Parse SDK-owned output with Json::parse's number and last-duplicate-key
 /// semantics, without imposing transport frame limits. Frames and sidecar files
 /// must use parseJson instead. Syntax failures remain Json::exception values.

@@ -347,7 +347,7 @@ SheetDialog {
                     wrapLabel: true
                     objectName: "copyUsageReport"
                     glyph: copied.running ? "check" : "copy"
-                    glyphColor: copied.running && !Theme.highContrast ? Theme.resultInk : Theme.secondary
+                    glyphColor: copied.running && !Theme.highContrast ? Theme.resultInk : commandInk
                     glyphSize: Theme.iconSize - 2
                     visible: !!sheet.report.session
                     text: qsTranslate("ChatTranscript", "Copy") + " JSON"

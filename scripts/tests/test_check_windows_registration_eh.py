@@ -22,6 +22,19 @@ def pe32_image(extra: bytes = b"") -> bytes:
 
 
 class WindowsRegistrationEHRunnerTests(unittest.TestCase):
+    def test_digests_cover_the_original_stream_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "probe.py"
+            path.write_text("import sys\n"
+                            "sys.stdout.buffer.write(b'passed\\r\\n')\n"
+                            "sys.stderr.buffer.write(b'\\xff')\n")
+            result = runner.run_image(path, [sys.executable], os.environ.copy(), 5,
+                                      stream_digests=True)
+        self.assertEqual(result.get("exit_code"), 0, result)
+        self.assertEqual(result["stdout"], "passed\n")
+        self.assertEqual(result["stdout_sha256"], hashlib.sha256(b"passed\r\n").hexdigest())
+        self.assertEqual(result["stderr_sha256"], hashlib.sha256(b"\xff").hexdigest())
+
     def test_process_exit_does_not_wait_for_inherited_output_handles(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

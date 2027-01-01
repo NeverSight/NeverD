@@ -170,6 +170,15 @@ static_assert(kMaxJumpTableJoinedDomainValues >=
                   kMaxJumpTableFeasibleSetValues &&
               kMaxJumpTableJoinedDomainValues < 256);
 
+/// Separate runs of entry numbers that one target of a resolved jump may give
+/// the jump's index in a joined predecessor domain.  Each run is a path of its
+/// own there; a target with more of them gives the range that holds them all.
+constexpr uint32_t kMaxJumpTableEdgeRuns = 8;
+
+/// The part of a candidate's remaining evidence account that a joined domain
+/// may spend on a second proof, which reads the edges of resolved jumps too.
+constexpr uint32_t kJumpTableResolvedEdgeAccountDivisor = 2;
+
 /// Local symbolization allowance for an exact finite-coordinate query.  Such
 /// a query may symbolize the expanded candidate graph before enumerating at
 /// most 64 coordinates (128 for a joined predecessor domain, whose members
@@ -348,6 +357,12 @@ constexpr uint32_t kMaxJumpTableExpandedResolverDepth = 128;
 constexpr uint32_t kMaxJumpTableLargeExpressionRoleResolverDepth = 256;
 static_assert(kMaxJumpTableLargeExpressionRoleResolverDepth >=
               kMaxJumpTableExpandedResolverDepth);
+
+/// The part of those levels a value may spend on blocks that only pass its
+/// register on.  Each such block still lets its condition narrow the value.
+/// The levels after it are for the operations that made the value, however
+/// many blocks lie between them.
+constexpr uint32_t kJumpTablePassedBlockDepthDivisor = 2;
 
 /// Deterministic resource ceilings for the exact bit-domain query used to
 /// validate a reconstructed jump-table guard.  Exhaustion means "no proof"
@@ -619,8 +634,9 @@ constexpr int64_t kMaxFrameSize = 16 * 1024 * 1024; // 16 MiB
 constexpr int64_t kMaxStackPointerMove =
     (int64_t(1) << 30) + (int64_t(1) << 20); // 1 GiB + 1 MiB
 
-/// Operations, graph edges and retained-word visits in the necessary AArch64
-/// indirect-tail frame guard. Exhaustion retains the original indirect branch.
+/// Operations, graph edges and retained-word visits in the proof that an
+/// indirect jump is a tail call, or that it stays inside its function.
+/// Exhaustion retains the original indirect branch.
 constexpr size_t kMaxIndirectTailFrameWork = 262144;
 
 /// Taint-walk steps across one candidate's whole private-frame audit, the
@@ -650,6 +666,11 @@ constexpr int kCallArgStoreAddressDepth = 32;
 /// How many definitions a register an indirect call goes through is
 /// followed back to the slot it was loaded from.
 constexpr int kCallTargetSlotDepth = 16;
+
+/// Total predecessor and definition search work for rewriting register
+/// calls through immutable slots in one function. Keep remaining calls
+/// indirect on exhaustion.
+constexpr size_t kCallTargetSlotWork = 262144;
 
 /// A call that fills every integer argument register (AArch64 x0-x7, ARM
 /// r0-r3) can have an integer argument at [sp]. Materializing each value may
@@ -710,6 +731,13 @@ constexpr size_t kMaxSingleGlobalEmbedLen = 1u << 20; // 1 MiB
 /// a quarter of its functions keep such an address).  The cap bounds one
 /// initializer, about six characters a byte.
 constexpr size_t kMaxWholeProgramStretchLen = 1u << 26; // 64 MiB
+
+/// Maximum bytes of one stretch of image data no symbol begins that a view of
+/// functions of a linked image defines as a single object.  A longer one, such
+/// as the data section of a program without symbols, is many objects whose
+/// extents nothing states: the view names the image's own storage
+/// (CEmitterOptions::AllowMappedImageReferences) instead of copying them all.
+constexpr size_t kMaxImageViewStretchLen = 4096;
 
 /// Bytes of alignment padding one embedded run of read-only segments may
 /// cross between two of them.  No other segment may map the padding: one
@@ -822,6 +850,10 @@ constexpr size_t kMinFuncScanPiece = 16 * 1024;
 /// Pieces an x86 call sweep gives each worker.  Workers claim pieces as they
 /// finish, so with several each a slow core holds up only its last piece.
 constexpr size_t kFuncScanPiecesPerWorker = 8;
+
+/// Below this many direct calls, sorting costs less than setting up a
+/// bitmap. Larger sweeps still use the comparison sort for sparse targets.
+constexpr size_t kMinFuncScanBitmapEntries = 256;
 
 /// Instructions of a binary file's x86 code read for evidence of its
 /// platform, and bytes of other code: enough for thousands of call sites,
@@ -975,6 +1007,10 @@ constexpr int kIfElseLargeCfgPasses = 3;
 /// them with this many passes; the parent still runs kIfElseStructuringPasses
 /// and structureIfElseNested already structured existing children.
 constexpr int kIfElseNestedArmPasses = 1;
+
+/// Maximum stack offset entries examined per Itanium epilogue. Retain
+/// the exceptional edge if the proof runs out of work.
+constexpr size_t kMaxItaniumRestoreWork = 4096;
 
 /// x86 registration-chain prologue helper expansion fixed point.
 constexpr unsigned kMaxRegistrationEHFixedPoint = 16;

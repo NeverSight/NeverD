@@ -24,6 +24,14 @@
 
 namespace neverd {
 
+struct MedFunc;
+
+/// Write each condition of \p Func that is a matter of how two numbers
+/// compare as one comparison of them, whichever block set the flags it reads,
+/// and drop what then reads nothing (MedFlagConditions.cpp).  A flag another
+/// block tests for a difference of zero becomes a test for equality.
+void foldFlagConditions(MedFunc &Func);
+
 /// Classification of a single sub-expression in a compound flag pattern.
 enum class FlagSubPat {
   None,

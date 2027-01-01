@@ -6,8 +6,8 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
 
 ## What has landed
 
-- The engine (`lookup`, `list` in `lib/sdk/capi/InstructionHelp.cpp`) reads nine
-  embedded documents: `common.json` and one file per family. Every front end
+- The engine (`lookup`, `list` in `lib/sdk/capi/InstructionHelp.cpp`) reads
+  eighteen embedded documents: `common.json` and one file per family. Every front end
   asks it: the C API (`neverd_instruction_help_json`,
   `neverd_instruction_help_list_json`), `neverd isa`, the worker operation
   `instruction_help`, and the workbench's instruction inspector, whose first
@@ -15,7 +15,7 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
   "Inspect instruction…", or "Explain instruction…" in the Help menu). It
   follows the cursor, copies as plain text and answers in the interface
   language.
-- 8 families, 11 languages. Entries / aliases / examples / run, from `stats`:
+- 17 families, 11 languages. Entries / aliases / examples / run, from `stats`:
 
   | Family | Entries | Aliases | Examples | Run |
   | --- | ---: | ---: | ---: | ---: |
@@ -27,9 +27,22 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
   | PowerPC | 847 | 579 | 655 | 297 |
   | EVM | 89 | 1 | 40 | 40 |
   | Solana SBF | 80 | 0 | 83 | 83 |
+  | JVM | 202 | 0 | 36 | 36 |
+  | Dalvik / DEX | 224 | 0 | 50 | 50 |
+  | CPython bytecode | 258 | 0 | 11 | 11 |
+  | Lua | 89 | 0 | 7 | 7 |
+  | LuaJIT | 96 | 0 | 6 | 6 |
+  | Luau | 94 | 0 | 6 | 6 |
+  | Classic Lua | 203 | 0 | 15 | 15 |
+  | WebAssembly | 496 | 0 | 12 | 12 |
+  | CIL | 218 | 0 | 31 | 31 |
 
-  EVM and SBF are complete: every opcode the engine defines has an entry
-  (`check --complete`). MIPS, RISC-V, PowerPC and AArch64 answer every name the
+  EVM, SBF and the bytecode families are complete: every opcode the engine
+  defines, and every listed WebAssembly and CIL mnemonic, has an entry
+  (`check --complete`). Each bytecode summary states the opcode's effect in
+  all 11 languages. The bytecode evaluators run an integer subset, so many
+  entries have no example. JVM opcode `0xc9` is named `jsr_w`, matching the
+  decoder. Dalvik `rsub-int` is `vA = literal - vB`. MIPS, RISC-V, PowerPC and AArch64 answer every name the
   engine's Capstone prints (1,231, 1,508, 1,633 and 1,527 names); x86-64 and
   ARM lack four names between them (`fstpnce`, `rmpchkd` and the two ARM
   spellings of an undefined encoding). The guide's "Coverage of real code"
@@ -43,7 +56,7 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
 ## Known defects
 
 1. **The first lookup parses every document.** `load()` parses `common` and all
-   eight families on the first call, whichever family is asked. Measured with
+   seventeen families on the first call, whichever family is asked. Measured with
    `/usr/bin/time -l` on one machine: `neverd isa --arch=sbf add64` and
    `neverd isa --arch=x86_64 jz` each cost about 0.3 s of CPU and 147 MB of peak
    resident memory, against 0.06 s and 13 MB for `neverd --help`. The CLI took

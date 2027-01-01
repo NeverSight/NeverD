@@ -35,7 +35,18 @@ inline constexpr size_t kMaxAnalysisSectionFunctions = 4096;
 
 /// Lines admitted by one C/IR view page, shared with transport adapters.
 inline constexpr int kMaxCodeViewPageLines = 2048;
+/// Index repeated narrow FAST reads in groups of this many source lines.
+/// Small functions and a first visit need no additional table.
+inline constexpr size_t kFastViewLinesPerGroup = 64;
+inline constexpr size_t kMinFastViewIndexedLines = 1024;
+/// Initial JSON capacity estimates. Extra addresses and escaped text may
+/// grow the buffer without changing either the line or the byte limit.
+inline constexpr size_t kFastViewEnvelopeReserveBytes = 320;
+inline constexpr size_t kFastViewRowReserveBytes = 128;
 inline constexpr int kDecodeBenchmarkMaxRepetitions = 100;
+/// Per-worker table of short x86 encodings proven to have no fixed data
+/// access. One entry per index, discarded at the end of the width scan.
+inline constexpr unsigned kX86DataAccessCacheIndexBits = 12;
 /// Maximum wait between cancellation probes while joining an owned discovery.
 inline constexpr unsigned kFunctionDiscoveryPollMilliseconds = 5;
 
@@ -45,6 +56,14 @@ inline constexpr uint64_t kInitialViewGraphBodyBytes = 16u << 10;
 inline constexpr uint64_t kInitialViewGraphBytes = 1u << 20;
 inline constexpr size_t kInitialViewReachableFunctions = 256;
 inline constexpr size_t kInitialViewReachableEdges = 1024;
+
+// A VM document travels in one reply, as do JVM and Lua documents.
+// Bound the input before reading it, the inventory and instructions before
+// lowering them and the combined source and listing at serialization.
+inline constexpr size_t kMaxVMDocumentInputBytes = 32u << 20;
+inline constexpr size_t kMaxVMDocumentFunctions = 4096;
+inline constexpr size_t kMaxVMDocumentInstructions = 32u << 10;
+inline constexpr size_t kMaxVMDocumentReportBytes = 4u << 20;
 
 // Query paging and decoding.
 
@@ -138,6 +157,7 @@ inline constexpr unsigned kMaxSourcePatchEntryPadding = 1024;
 
 // Retained views and diagnostic output.
 
+inline constexpr size_t kMinAnalysisCacheLimit = 1u << 20;
 inline constexpr size_t kMaxFunctionLlvmModules = 8;
 inline constexpr size_t kMaxFunctionSources = 8;
 /// EVM and SBF emit an entire program for a single C view.
@@ -147,6 +167,8 @@ inline constexpr size_t kMaxNativeSourceDependencyCalls = 1000000;
 inline constexpr size_t kMaxLLVMCommentSections = 6;
 inline constexpr size_t kMaxLLVMCommentReaches = 16;
 inline constexpr size_t kLLVMCommentWidth = 78;
+/// Physical lines per saved offset in a cached LLVM view.
+inline constexpr size_t kLLVMViewLineStride = 64;
 inline constexpr size_t kDebugFileSampleNames = 8;
 
 // Symbolic C API defaults.

@@ -12,6 +12,7 @@
 
 #include "neverd/debug/DebugInfoDiscovery.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/LinuxKernelExports.h"
 #include "neverd/modules/Limits.h"
 #include "neverd/support/BinaryLoading.h"
 #include "neverd/support/FilePath.h"
@@ -24,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <fstream>
+#include <mutex>
 #include <vector>
 
 namespace neverd::modules {
@@ -135,6 +137,11 @@ loadDebug(const SourceSnapshot &Image, const BinaryImage &Parsed,
 struct ModuleImage::Storage {
   std::shared_ptr<SourceSnapshot> ImageSource;
   std::shared_ptr<const BinaryImage> Image;
+  // Borrow names from the immutable image. Module requests can resolve them
+  // repeatedly without decoding kallsyms or expanding the analysis root set.
+  std::vector<LinuxKernelExport> KernelText;
+  std::once_flag IndexDefinitions;
+  std::vector<LinuxKernelTextDefinition> KernelDefinitions;
   std::shared_ptr<SourceSnapshot> DebugSource;
   // Destroy debug providers before their mapped source copies.
   std::shared_ptr<const DebugContext> Debug;
@@ -201,6 +208,7 @@ ModuleImage::load(const ModuleInput &Input, const ModuleLimits &Limits,
   auto Data = std::make_unique<Storage>();
   Data->ImageSource = std::move(*Source);
   Data->Image = std::make_shared<BinaryImage>(std::move(*Image));
+  Data->KernelText = linuxArm64TextExports(*Data->Image);
   Data->SymbolLimit = Limits.Symbols;
   auto Result =
       std::shared_ptr<const ModuleImage>(new ModuleImage(std::move(Data)));
@@ -226,6 +234,7 @@ ModuleImage::withDebug(const ModuleImage &Original, const DebugInput &Input,
   auto Data = std::make_unique<Storage>();
   Data->ImageSource = Original.Data->ImageSource;
   Data->Image = Original.Data->Image;
+  Data->KernelText = Original.Data->KernelText;
   Data->DebugSource = std::move(*Source);
   Data->Debug = std::move(*Debug);
   Data->Kind = Input.Kind;
@@ -268,12 +277,30 @@ ModuleImage::lookupSymbol(llvm::StringRef Name) const {
                          Code ? SymbolKind::Function : SymbolKind::Data))
       return std::move(E);
   }
+  for (const auto &S : Data->KernelText)
+    if (auto E = Observe(S.Name, S.Address, 0, SymbolKind::Function))
+      return std::move(E);
   if (Data->Debug) {
     for (const auto &S : Data->Debug->allFunctions())
       if (auto E = Observe(S.Name, S.Addr, S.Size, SymbolKind::Function))
         return std::move(E);
     for (const auto &S : Data->Debug->allDataObjects())
       if (auto E = Observe(S.Name, S.Addr, S.Size, SymbolKind::Data))
+        return std::move(E);
+  }
+  // Parse BTF only for a miss on an immutable flat kernel image. Existing
+  // symbol, export and debug results retain their normal precedence.
+  if (!Result && image().AArch64LinuxKernel) {
+    std::call_once(Data->IndexDefinitions, [&] {
+      Data->KernelDefinitions = linuxArm64TextDefinitions(image());
+    });
+    const auto &Entries = Data->KernelDefinitions;
+    const auto I = llvm::lower_bound(
+        Entries, Name, [](const auto &Entry, llvm::StringRef Key) {
+          return Entry.Name < Key;
+        });
+    if (I != Entries.end() && I->Name == Name)
+      if (auto E = Observe(I->Name, I->Address, 0, SymbolKind::Function))
         return std::move(E);
   }
   return Result;

@@ -14,6 +14,7 @@
 #include "neverd/loader/Apple/Img4.h"
 #include "neverd/loader/ISO/ISO9660.h"
 #include "neverd/loader/RPX/RPXModule.h"
+#include "neverd/loader/Vita/VitaModule.h"
 #include "neverd/loader/XBE/XboxDisc.h"
 #include "neverd/object/Limits.h"
 #include "neverd/object/PEChecksum.h"
@@ -359,10 +360,20 @@ json::Object edit(StringRef Source, const json::Object &Request,
   const auto &Operations = *Plan->getArray("operations");
   if (Operations.size() > object::limits::kMaxOperations)
     return failure("budget_exceeded", "Too many structured edits");
-  if (!Operations.empty() &&
-      (Summary.getString("signature") == "present_unverified" ||
-       Summary.getString("container_signature") == "present_unverified"))
-    return failure("input_signed", "Signed native artifacts are read-only");
+  const bool Signed =
+      Summary.getString("signature") == "present_unverified" ||
+      Summary.getString("container_signature") == "present_unverified";
+  // Consent belongs to the current export, not to an imported plan. In
+  // particular, it never authorizes a mapped write or a legacy field edit.
+  if (Signed && !Operations.empty() &&
+      (Request.getBoolean("acknowledge_signature_impact") != true ||
+       !llvm::all_of(Operations, [](const json::Value &Item) {
+         const auto *Op = Item.getAsObject();
+         return Op && Op->getString("kind") == "stored_field";
+       })))
+    return failure(
+        "input_signed",
+        "Signed input requires confirmation for a stored-field copy");
   std::vector<Change> Changes;
   std::optional<MappedEdit> Mapped;
   for (const auto &Operation : Operations) {
@@ -371,7 +382,7 @@ json::Object edit(StringRef Source, const json::Object &Request,
     const auto *Entry = Operation.getAsObject();
     const auto Op =
         Entry ? Entry->getString("kind").value_or("field") : "field";
-    if (Op != "field" && Op != "mapped_bytes")
+    if (Op != "field" && Op != "mapped_bytes" && Op != "stored_field")
       return failure("invalid_plan", "Unknown edit operation");
     const auto Field = Op == "mapped_bytes"
                            ? std::optional(StringRef("mapped_bytes"))
@@ -415,13 +426,22 @@ json::Object edit(StringRef Source, const json::Object &Request,
       continue;
     }
     StringRef Table;
-    if (((Format == "elf" || Format == "sbf") &&
-         Field->starts_with("elf.note.")) ||
-        (Format == "macho" && Field->starts_with("macho.note.")))
+    if (Op == "stored_field") {
+      Table = Entry->getString("table").value_or("");
+      if (Table.empty())
+        return failure("invalid_plan",
+                       "A stored field requires its owning table");
+    } else if (((Format == "elf" || Format == "sbf") &&
+                Field->starts_with("elf.note.")) ||
+               (Format == "macho" && Field->starts_with("macho.note.")))
       Table = "notes";
     else if ((Format == "pe" && *Field == "pe.metadata.trailer") ||
              (Format == "coff" && Field->starts_with("coff.metadata.")))
       Table = "metadata";
+    else if (Format == "pe" && Field->starts_with("pe.optional."))
+      Table = "headers";
+    else if (Format == "pe" && Field->starts_with("pe.version."))
+      Table = "version";
     else if (Format == "evm" && *Field == "evm.annotation.label")
       Table = "annotations";
     else
@@ -444,7 +464,11 @@ json::Object edit(StringRef Source, const json::Object &Request,
       return failure("read_only",
                      "The field is missing or has conflicting owners");
     const auto &Row = *Rows->front().getAsObject();
-    if (Row.getBoolean("editable") != true)
+    if (Op == "stored_field") {
+      const auto *Copy = Row.getObject("copy_edit");
+      if (!Copy || Copy->getString("table") != Table)
+        return failure("read_only", "The field has no stored copy encoding");
+    } else if (Row.getBoolean("editable") != true)
       return failure("read_only", "The field has no writable file span");
     const auto &Physical = *Row.getArray("encoding")->front().getAsObject();
     const auto At = quantity(Physical, "start");
@@ -502,7 +526,10 @@ json::Object edit(StringRef Source, const json::Object &Request,
     const auto &Checksum = *Header.getArray("rows")->front().getAsObject();
     const auto &Loc = *Checksum.getArray("encoding")->front().getAsObject();
     const auto At = *quantity(Loc, "start");
-    if (llvm::support::endian::read32le(Input.data() + At)) {
+    const auto Explicit = llvm::any_of(Changes, [](const Change &Edit) {
+      return Edit.Field == "pe.optional.CheckSum";
+    });
+    if (!Explicit && llvm::support::endian::read32le(Input.data() + At)) {
       // Compute the checksum of the candidate bytes using the owning PE
       // checksum algorithm and the sorted output ranges.
       size_t Current = 0;
@@ -526,8 +553,12 @@ json::Object edit(StringRef Source, const json::Object &Request,
                        "Cannot compute the candidate PE checksum");
       std::string Bytes(sizeof(uint32_t), '\0');
       llvm::support::endian::write32le(Bytes.data(), *Value);
-      Changes.insert(Changes.begin(),
-                     {"pe.optional.CheckSum", At, std::move(Bytes)});
+      // Keep the write cursor ordered across fields on either side.
+      auto Position = llvm::lower_bound(
+          Changes, At, [](const Change &Edit, uint64_t Offset) {
+            return Edit.Offset < Offset;
+          });
+      Changes.insert(Position, {"pe.optional.CheckSum", At, std::move(Bytes)});
     }
   }
   uint64_t End = 0;
@@ -567,6 +598,7 @@ json::Object edit(StringRef Source, const json::Object &Request,
   if (Action == "apply" && !Destination)
     return failure("invalid_request",
                    "Applying a plan requires a new output path");
+  const bool SignatureAffected = Signed && !Ranges.empty();
   json::Object Preview{
       {"schema_version", 1},
       {"status", "ok"},
@@ -574,7 +606,7 @@ json::Object edit(StringRef Source, const json::Object &Request,
       {"input_sha256", InputDigest},
       {"published", false},
       {"changes", std::move(Ranges)},
-      {"signature_impact", "preserved"},
+      {"signature_impact", SignatureAffected ? "may_be_invalid" : "preserved"},
       {"verified_invariants",
        json::Array{"plan_binding", "expected_bytes", "field_admission"}},
       {"unsupported_invariants",
@@ -700,6 +732,17 @@ json::Object extractNative(const std::filesystem::path &Path,
       return failure("invalid_selection",
                      "Choose a module's section by its name or its index");
     Expected<std::vector<uint8_t>> Data = extractRPXSection(Image, *Member);
+    if (!Data)
+      return failure("invalid_selection", toString(Data.takeError()));
+    return publishExtracted(toStringRef(*Data),
+                            Request.getString("output").value_or(""), Stop);
+  }
+  if (vita::hasVitaHeader(arrayRefFromStringRef(Image))) {
+    const json::Value *Member = Request.get("member");
+    if (!Member)
+      return failure("invalid_selection",
+                     "Choose a module's segment by its index");
+    Expected<std::vector<uint8_t>> Data = extractVitaSegment(Image, *Member);
     if (!Data)
       return failure("invalid_selection", toString(Data.takeError()));
     return publishExtracted(toStringRef(*Data),

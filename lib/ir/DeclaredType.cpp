@@ -12,6 +12,7 @@
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 
+#include <limits>
 #include <utility>
 
 namespace neverd {
@@ -93,6 +94,23 @@ bool sameDeclaredType(const TypeRef &Left, const TypeRef &Right) {
   return Left && Right &&
          (Left == Right || equalSourceTypes(Left, Right) ||
           SpellingComparison().same(Left, Right));
+}
+
+std::optional<uint64_t> declaredTypeSize(const TypeRef &Type) {
+  uint64_t Count = 1;
+  const NdType *Element = Type.get();
+  llvm::SmallDenseSet<const NdType *, 4> Entered;
+  for (; Element && Element->Kind == NdTypeKind::Array;
+       Element = Element->ElemType.get()) {
+    if (!Entered.insert(Element).second || !Element->ArrayCount ||
+        Count > std::numeric_limits<uint64_t>::max() / Element->ArrayCount)
+      return std::nullopt;
+    Count *= Element->ArrayCount;
+  }
+  if (!Element || !Element->Size ||
+      Count > std::numeric_limits<uint64_t>::max() / Element->Size)
+    return std::nullopt;
+  return Count * Element->Size;
 }
 
 } // namespace neverd

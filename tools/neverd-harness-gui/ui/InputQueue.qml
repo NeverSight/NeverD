@@ -122,7 +122,8 @@ Rectangle {
                 readonly property bool controls: tracking.hovered || visualFocus || upButton.visualFocus
                                                  || downButton.visualFocus || steer.visualFocus
                                                  || edit.visualFocus || remove.visualFocus
-                readonly property bool canSteer: !!queue.run?.canSteer && !modelData.textRecovery
+                readonly property int imageCount: (modelData.context || []).filter(ref => ref.kind === "image").length
+                readonly property bool canSteer: !imageCount && !!queue.run?.canSteer && !modelData.textRecovery
                                                  && modelData.objectId === queue.run.objectId
                 readonly property real reorderWidth: rows.count > 1 ? upButton.implicitWidth + downButton.implicitWidth : 0
                 // Reserve a readable excerpt and the reorder pair even at rest.
@@ -173,7 +174,8 @@ Rectangle {
                         id: preview
                         objectName: "queuedPreview-" + row.index
                         textFormat: Text.PlainText
-                        text: row.modelData.text.trim().replace(/\s+/g, " ")
+                        text: (row.imageCount ? qsTr("Images (%1)").arg(row.imageCount) + "  " : "")
+                              + row.modelData.text.trim().replace(/\s+/g, " ")
                         elide: Text.ElideRight
                         color: row.controls ? Theme.text : Theme.secondary
                         font.pointSize: Theme.smallPointSize

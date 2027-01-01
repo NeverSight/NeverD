@@ -20,6 +20,9 @@ namespace neverd::fast::limits {
 /// Instructions one function may decode. A walk that reaches the bound has
 /// run into data or another function's code, and the function is left out.
 inline constexpr size_t kMaxFunctionInstructions = size_t{1} << 20;
+/// At most eight extra decodes per walk to verify that two x64 store
+/// streams rejoin. Each check reads one instruction on either side.
+inline constexpr size_t kMaxStoreEntryChecks = 4;
 /// The words an ARM function's instructions read by an offset from the
 /// program counter that its walk remembers, to end a path that runs into
 /// one right after a call. A function that reads more keeps the first.
@@ -33,6 +36,10 @@ inline constexpr size_t kMaxInferredEnds = 64;
 /// can grow it one word at a time until a distant start needs the map.
 inline constexpr uint64_t kWalkBitmapBytes = uint64_t{1} << 16;
 
+/// On smaller graphs short climbs cost less than building and restoring
+/// one extra link per reachable block. Both walks reach the same ancestor.
+inline constexpr size_t kMinDominatorJumpBlocks = 128;
+
 /// Target operations per chunk of a walk. One instruction can require
 /// more and always stays together.
 inline constexpr size_t kWalkChunkOperations = 1024;
@@ -45,12 +52,19 @@ inline constexpr size_t kRetainedWalkChunks = 1;
 /// a smaller table. Adjacent slots let recurring forms with the same
 /// index share the bucket even when their full encodings differ.
 inline constexpr unsigned kX86TemplateIndexBits = 9;
+inline constexpr unsigned kMinX64TemplateIndexBits = 6;
 inline constexpr unsigned kX64TemplateIndexBits = 13;
+/// A viewer may keep one small x64 table until its inventory is released.
+inline constexpr unsigned kX64ViewTemplateIndexBits = 9;
 inline constexpr size_t kX64TemplateWays = 4;
 
 /// Bytes of an image's code for each slot of its table of 64-bit lifts,
-/// which has at least the 32-bit table's index and at most its own.
+/// whose index has no fewer and no more bits than the limits above.
 inline constexpr size_t kX64TemplateCodeBytes = 4;
+
+/// One part in this many of a table with fewer slots than that takes a
+/// lift the first time it is seen. The others wait for one that recurs.
+inline constexpr size_t kX64TemplateOpenShare = 4;
 
 /// Include integer shifts with their flag writes.
 /// Longer sequences still lift normally without occupying a slot.
@@ -84,6 +98,9 @@ inline constexpr size_t kHeldTextBytes = size_t{16} << 20;
 /// one pass to the next, which reads the functions past it again
 /// (FastKept.h): all those of some 45 MB of code.
 inline constexpr size_t kKeptReadingBytes = size_t{512} << 20;
+/// One unrestricted local listing keeps at most this many packed bytes
+/// between its summary and its text. A larger body is read again.
+inline constexpr size_t kLocalKeptReadingBytes = size_t{1} << 20;
 /// What it keeps for each byte of a larger image's code, where that is more:
 /// about half of them. Below a quarter, walking every function first costs
 /// more than it saves.
@@ -111,6 +128,10 @@ inline constexpr size_t kShortWalkBatch = 8;
 /// Adjacent callers inspected together when a pass changes callee facts.
 inline constexpr size_t kCallersPerPiece = 256;
 
+/// Scan contiguous call facts while short chains usually settle. Beyond
+/// this many scans, index readers and follow changes to convergence.
+inline constexpr unsigned kDenseCallRounds = 8;
+
 /// The bytes of data one worker looks through at a time for the words that
 /// hold a function's entry; a multiple of any address's width.
 inline constexpr size_t kDataScanPieceBytes = size_t{1} << 20;
@@ -120,6 +141,10 @@ inline constexpr size_t kMaxViewDependencies = 512;
 
 /// Decoded instructions across all passes of one foreground page request.
 inline constexpr size_t kMaxViewInstructions = size_t{1} << 17;
+
+/// A speculative local preview shares this allowance across the summary
+/// and text walks. A missed preview must not hold up the owner's next read.
+inline constexpr size_t kMaxPreviewInstructions = size_t{1} << 12;
 
 /// Distinct exact pages retained per session. An unrestricted request then
 /// amortizes setup over a whole-image read. A bounded reader reuses slots.
@@ -135,7 +160,7 @@ inline constexpr size_t kRetainedValueNodes = 4096;
 
 /// Bytes of a register file found by table: the cell of each byte below
 /// this is looked up directly, and a byte above it among the cells' ranges.
-inline constexpr uint64_t kMaxRegisterTableBytes = uint64_t{1} << 16;
+inline constexpr uint64_t kMaxRegisterTableBytes = uint64_t{1} << 12;
 
 /// The vector registers of a machine that a function may have in one cell
 /// each, and the bytes of the widest of them.
@@ -148,6 +173,11 @@ inline constexpr uint64_t kMaxJumpTableEntries = 4096;
 /// Entries that have to be cases before a table whose index nothing checks
 /// may end at a slot that holds no case.
 inline constexpr uint64_t kMinUnguardedTableEntries = 2;
+/// The entries read of a table nothing checks the index of to tell that it
+/// holds functions.
+inline constexpr uint64_t kMaxFunctionsReadOfATable = 16;
+/// The values such a table has no code for that the text names one by one.
+inline constexpr size_t kMaxUnusedEntriesNamed = 4;
 /// The work the loader may spend proving one entry of a jump table, in its
 /// own measure of lookups.
 inline constexpr size_t kMaxTableEntryReadWork = size_t{1} << 16;
@@ -314,6 +344,9 @@ inline constexpr unsigned kMaxCallTestNodes = 16;
 /// Terms of the sum an address is that are looked at for the parameter it
 /// is counted from. An address of more says nothing of any.
 inline constexpr unsigned kMaxAddressTerms = 8;
+/// Operations nested in a value a call gives that are looked at for how many
+/// bytes it takes.
+inline constexpr unsigned kMaxGivenValueDepth = 6;
 /// How many operations deep the distance between the records of an array is
 /// looked for in how the code counts to one: `((x << 3) - x) << 3` are 56
 /// bytes for each x.
@@ -391,6 +424,32 @@ inline constexpr unsigned kMaxFunctionTable = 1u << 16;
 /// Bytes of a string in read-only memory that the text quotes where its
 /// address is used; a longer one is cut there.
 inline constexpr size_t kMaxQuotedString = 48;
+
+/// Characters a string has at least: a few printable bytes before a zero may
+/// be any data.
+inline constexpr size_t kMinQuotedString = 4;
+
+/// Characters read of a string to tell that it is one.
+inline constexpr size_t kMaxStringRead = kMaxQuotedString * 4;
+
+/// Where no loader moves an image, its code holds an address as it holds any
+/// other number. The least number that is one by what the image has there: a
+/// function, a string or a variable. Sizes, counts and error codes are smaller.
+inline constexpr uint64_t kMinNamedNumber = uint64_t{1} << 16;
+
+/// The least that is one where any data of the image lies. A line number of a
+/// large source file, a date or a count may be as large as the one above.
+inline constexpr uint64_t kMinDataNumber = uint64_t{1} << 21;
+
+/// The least that is one where data may lie among the code.
+inline constexpr uint64_t kMinNumberAmongCode = uint64_t{1} << 24;
+
+/// What makes a number one that people write, and no address by itself: no more
+/// bits set than a few flags, the start or the end of a page, a round decimal
+/// number.
+inline constexpr int kMaxWrittenFlags = 3;
+inline constexpr uint64_t kWrittenPage = uint64_t{1} << 12;
+inline constexpr uint64_t kWrittenDecimal = 1000;
 
 /// Operations one printed expression nests before the rest gets a name.
 inline constexpr unsigned kMaxExpressionDepth = 6;

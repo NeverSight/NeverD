@@ -174,9 +174,9 @@ BionicResult Bionic::propertySerial(const NativeCallEvent &Call) {
 }
 
 llvm::Error Bionic::propertyCallbackEntry(uint64_t Entry) {
-  if (Entry % 4)
+  if (Entry % entryAlignment(CPU.architecture()))
     return failure(diagnostic::PropertyCallbackAlignment);
-  return access(Entry, 4, Execute);
+  return access(Entry, entryAlignment(CPU.architecture()), Execute);
 }
 
 BionicResult Bionic::readPropertyCallback(const NativeCallEvent &Call) {

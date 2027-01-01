@@ -549,13 +549,15 @@ struct ResolverGraphCacheTestAccess {
       R.Ops[I].Seq = int(I);
   }
 
+  /// A value set in the first of \p Length blocks and read in the last. The
+  /// blocks between leave its register alone, or each moves it to another one.
   static Query seedPredecessorLane(CFGBuilder &B, const BinaryImage &Image,
-                                   unsigned Length) {
+                                   unsigned Length, bool EachMovesIt = false) {
     B.CurrentImg = &Image;
     B.CurrentFuncEntry = 0x100;
     B.JumpTableProofContextComplete = true;
     B.PersistentCFGRoots = {0x100};
-    const auto Lane = NdVar::reg(0, 8);
+    auto Lane = NdVar::reg(0, 8);
     for (unsigned I = 0; I <= Length; ++I) {
       const va_t Address = 0x100 + I;
       CFGBuilder::InsnRecord R{};
@@ -572,6 +574,16 @@ struct ResolverGraphCacheTestAccess {
         Op.Opcode = NdOp::RETURN;
         Op.addInput(Lane);
       } else {
+        if (EachMovesIt) {
+          LowOp Move;
+          Move.Addr = Address;
+          Move.Opcode = NdOp::COPY;
+          Move.Output = NdVar::reg(I % 2 ? 8 : 0, 8);
+          Move.addInput(Lane);
+          Lane = Move.Output;
+          R.Ops.push_back(Move);
+          Op.Seq = 1;
+        }
         R.IsBranch = true;
         R.BranchTarget = Address + 1;
         Op.Opcode = NdOp::BRANCH;
@@ -2497,6 +2509,42 @@ struct ResolverGraphCacheTestAccess {
   static void addPEBaseRoot(CFGBuilder &B) {
     B.PersistentCFGRoots.insert(0x102);
   }
+
+  static void rebuildDispatch(CFGBuilder &B, const BinaryImage &Image,
+                              LowFunc &Func, bool TableOwnsSlot) {
+    B.CurrentImg = &Image;
+    Func.Entry = B.CurrentFuncEntry = 0x100;
+    B.DurableCFGRoots = {0x100};
+    B.OrdinaryCFGRoots = B.PersistentCFGRoots = {0x100, 0x200};
+    B.RelocationCFGRootSources[0x200] = {0x4000};
+    B.BlockStarts = {0x100, 0x180, 0x190, 0x200, 0x210, 0x220, 0x230};
+    for (va_t Addr : B.BlockStarts) {
+      auto &R = B.Insns[Addr];
+      R.Addr = Addr;
+      R.Size = 1;
+      R.IsRet = Addr != 0x100;
+    }
+    // The dispatch is inside the first block. Its instruction address
+    // supplies both a potential table owner and an independent code reference.
+    auto &Jump = B.Insns[0x101];
+    Jump.Addr = 0x101;
+    Jump.Size = 2;
+    Jump.IsBranch = Jump.IsIndirect = true;
+    Jump.JumpTableTargets = {0x180, 0x190};
+    B.DiscoveredCodeRefSources[0x210] = {0x101};
+    B.DiscoveredCodeRefSources[0x220] = {0x210};
+    B.DiscoveredCodeRefSources[0x230] = {0x200};
+
+    B.ResolvedTableInfo.clear();
+    if (TableOwnsSlot) {
+      auto &Info = B.ResolvedTableInfo[Jump.Addr];
+      Info.setBaseAddr(0x4000);
+      Info.EntrySize = 8;
+      Info.MaxEntries = 2;
+      Info.SuppressibleRelocationSlots = {0x4000};
+    }
+    B.rebuildBlocks(Func);
+  }
 };
 
 } // namespace neverd::detail
@@ -2516,6 +2564,31 @@ BinaryImage image() {
 void expectColdAnswer(CFGBuilder &B, const Access::Answer &Warm) {
   Access::clear(B);
   EXPECT_EQ(Access::query(B), Warm);
+}
+
+TEST(ResolverGraphCache, RebuildRestoresRootsWhenTableOwnershipIsLost) {
+  auto Image = image();
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  CFGBuilder B;
+  LowFunc Func;
+  for (bool Owned : {false, true, false}) {
+    SCOPED_TRACE(Owned);
+    Access::rebuildDispatch(B, Image, Func, Owned);
+    ASSERT_NE(Func.blockFor(0x101), nullptr);
+    EXPECT_EQ(Func.blockFor(0x101), Func.blockFor(0x100));
+    EXPECT_NE(Func.blockFor(0x180), nullptr);
+    EXPECT_NE(Func.blockFor(0x190), nullptr);
+    // The slot supplies 0x200, which alone references 0x230. The other
+    // two code references are reachable by way of the dispatch itself.
+    std::set<va_t> Roots = {0x100, 0x210, 0x220};
+    if (!Owned)
+      Roots.insert({0x200, 0x230});
+    EXPECT_EQ(Func.ModuleAnalysisRoots, Roots);
+    EXPECT_EQ(Func.OrdinaryModuleAnalysisRoots, Roots);
+    EXPECT_EQ(Func.blockFor(0x200) == nullptr, Owned);
+    EXPECT_EQ(Func.blockFor(0x230) == nullptr, Owned);
+  }
 }
 
 TEST(ResolverPEImageBase, SharedBudgetAndIncompleteContextCannotGrantABase) {
@@ -5147,10 +5220,12 @@ TEST(ResolverQueryScope, RefusalsAndOversizedKeysKeepTheOrdinaryPath) {
 
 TEST(ResolverValueQueryCache, ExpandedValueDepthKeepsTheDefaultGuardCap) {
   const auto Image = image();
-  for (unsigned Length : {80u, 160u}) {
+  // A block that moves the value costs two levels: the move and the edge.
+  for (unsigned Length : {40u, 80u}) {
     SCOPED_TRACE(Length);
     CFGBuilder Builder;
-    const auto Query = Access::seedPredecessorLane(Builder, Image, Length);
+    const auto Query = Access::seedPredecessorLane(Builder, Image, Length,
+                                                   /*EachMovesIt=*/true);
     const auto Default = Access::batch(Builder, {Query});
     EXPECT_FALSE(Default.Complete);
     EXPECT_EQ(Default.QueryComplete, (std::vector<bool>{false}));
@@ -5158,11 +5233,11 @@ TEST(ResolverValueQueryCache, ExpandedValueDepthKeepsTheDefaultGuardCap) {
     EXPECT_GT(Default.Remaining, 0u); // Depth, not aggregate work exhaustion.
     const auto Expanded = Access::batch(
         Builder, {Query}, 1000000, limits::kMaxJumpTableExpandedResolverDepth);
-    EXPECT_EQ(Expanded.Complete, Length == 80);
-    EXPECT_EQ(Expanded.QueryComplete, (std::vector<bool>{Length == 80}));
-    EXPECT_EQ(Expanded.Values, (std::vector<bool>{Length == 80}));
+    EXPECT_EQ(Expanded.Complete, Length == 40);
+    EXPECT_EQ(Expanded.QueryComplete, (std::vector<bool>{Length == 40}));
+    EXPECT_EQ(Expanded.Values, (std::vector<bool>{Length == 40}));
     EXPECT_GT(Expanded.Remaining, 0u);
-    if (Length == 80) {
+    if (Length == 40) {
       const auto Hits = Access::stats(Builder)[0];
       EXPECT_EQ(Access::batch(Builder, {Query}, 1000000,
                               limits::kMaxJumpTableExpandedResolverDepth),
@@ -5172,6 +5247,30 @@ TEST(ResolverValueQueryCache, ExpandedValueDepthKeepsTheDefaultGuardCap) {
     // A successful expanded query cannot turn a later default-depth request
     // into evidence, including when both requests use the same graph cache.
     EXPECT_EQ(Access::batch(Builder, {Query}), Default);
+  }
+}
+
+TEST(ResolverValueQueryCache, BlocksThatLeaveTheRegisterAloneCostNoDepth) {
+  // The depth cap bounds how far a value is taken apart. A value that a large
+  // function only carries to its use is as near there as in the next block.
+  const auto Image = image();
+  for (unsigned Length : {80u, 160u, 1000u}) {
+    SCOPED_TRACE(Length);
+    CFGBuilder Builder;
+    const auto Query = Access::seedPredecessorLane(Builder, Image, Length);
+    const auto Result = Access::batch(Builder, {Query});
+    EXPECT_TRUE(Result.Complete);
+    EXPECT_EQ(Result.QueryComplete, (std::vector<bool>{true}));
+    EXPECT_EQ(Result.Values, (std::vector<bool>{true}));
+    auto Other = Query;
+    Other.Alternatives.front().Value = NdVar::cst(8, 8);
+    const auto Mismatch = Access::batch(Builder, {Other});
+    EXPECT_TRUE(Mismatch.Complete);
+    EXPECT_EQ(Mismatch.Values, (std::vector<bool>{false}));
+    // Nothing but the depth ends a walk that no account pays for.
+    const auto Unmetered = Access::unmeteredBatch(Builder, {Query});
+    EXPECT_FALSE(Unmetered.Complete);
+    EXPECT_EQ(Unmetered.Values, (std::vector<bool>{false}));
   }
 }
 

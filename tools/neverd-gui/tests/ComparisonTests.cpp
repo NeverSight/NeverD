@@ -21,11 +21,13 @@
 #include "ComparisonSourceView.h"
 #include "ComparisonValidationDialog.h"
 #include "DialogReturnKey.h"
+#include "Icons.h"
 #include "ProjectDatabase.h"
 #include "Theme.h"
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDebug>
@@ -33,23 +35,27 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
+#include <QFontMetrics>
 #include <QHeaderView>
 #include <QHoverEvent>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
 #include <QMenu>
 #include <QPalette>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSet>
 #include <QSettings>
+#include <QShortcut>
 #include <QSignalSpy>
 #include <QSpinBox>
 #include <QTabWidget>
@@ -61,6 +67,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QTranslator>
+#include <QWindow>
 #include <algorithm>
 #include <memory>
 #include <utility>
@@ -461,6 +468,881 @@ private slots:
       QCOMPARE(View.focusWidget(), Browse);
       QTest::keyClick(Browse, Qt::Key_Return);
       QCOMPARE(Clicks.size(), 1);
+    }
+  }
+  void embeddedComparisonForm_data() {
+    QTest::addColumn<int>("Choice");
+    QTest::addColumn<QString>("Language");
+    QTest::newRow("dark") << int(Theme::Choice::Dark) << QString("zh_CN");
+    QTest::newRow("light") << int(Theme::Choice::Light) << QString();
+    QTest::newRow("hc-dark")
+        << int(Theme::Choice::HighContrastDark) << QString("ar");
+    QTest::newRow("hc-light")
+        << int(Theme::Choice::HighContrastLight) << QString("de");
+    QTest::newRow("system") << int(Theme::Choice::System) << QString("ja");
+  }
+  void embeddedComparisonForm() {
+    QFETCH(int, Choice);
+    QFETCH(QString, Language);
+    QTranslator Translator;
+    auto &Colors = Theme::instance();
+    const auto OldChoice = Colors.choice();
+    const auto Direction = QApplication::layoutDirection();
+    const auto Restore = qScopeGuard([&] {
+      QApplication::removeTranslator(&Translator);
+      QApplication::setLayoutDirection(Direction);
+      Colors.setChoice(OldChoice);
+      Colors.apply();
+    });
+    if (!Language.isEmpty()) {
+      QVERIFY(Translator.load(":/i18n/neverd_" + Language + ".qm"));
+      QApplication::installTranslator(&Translator);
+    }
+    QApplication::setLayoutDirection(Language == "ar" ? Qt::RightToLeft
+                                                      : Qt::LeftToRight);
+    Colors.setChoice(Theme::Choice(Choice));
+    Colors.apply();
+    const auto Geometry = QSettings().value("comparison/geometry");
+    QScrollArea Host;
+    Host.resize(540, 610);
+    Host.setWidgetResizable(true);
+    auto *View = new ComparisonDialog(TEST_COMPARISON_WORKER, {}, &Host,
+                                      ToolPlacement::Dock);
+    Host.setWidget(View);
+    Host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&Host));
+    QTRY_VERIFY_WITH_TIMEOUT(View->session().ready(), Timeout);
+    QVERIFY(!View->isWindow() && !View->isSizeGripEnabled());
+    QVERIFY(!View->testAttribute(Qt::WA_DeleteOnClose));
+    auto *Primary = View->findChild<QLineEdit *>("comparisonPrimary");
+    auto *Secondary = View->findChild<QLineEdit *>("comparisonSecondary");
+    auto *Report = View->findChild<QLineEdit *>("comparisonRestorePath");
+    auto *Start = View->findChild<QPushButton *>("comparisonStart");
+    auto *Reopen = View->findChild<QPushButton *>("comparisonReopen");
+    auto *Clear = View->findChild<QPushButton *>("comparisonClearRestore");
+    QVERIFY(Primary && Secondary && Report && Start && Reopen && Clear);
+    const auto Saved = QStringLiteral("/reviews/December/release.nddiff");
+    View->openComparison(Saved);
+    QVERIFY(Report->isReadOnly() && Report->isVisible() && Clear->isVisible());
+    QCOMPARE(Report->text(), Saved);
+    QVERIFY(!Reopen->isEnabled());
+    View->setInputs({}, "original.bin");
+    QCOMPARE(Primary->text(), QString("original.bin"));
+    QVERIFY(Secondary->text().isEmpty());
+    View->setInputs({}, "modified.bin");
+    QCOMPARE(Primary->text(), QString("original.bin"));
+    QCOMPARE(Secondary->text(), QString("modified.bin"));
+    QVERIFY(Reopen->isEnabled() && !Start->isEnabled());
+    Secondary->setFocus();
+    QTest::keyClick(Secondary, Qt::Key_Return);
+    QTest::keyClick(Secondary, Qt::Key_Escape);
+    QVERIFY(View->isVisible() && Report->isVisible());
+    QVERIFY(!View->session().busy() && View->session().revision().isEmpty());
+    View->findChild<QToolButton *>("comparisonSettings")->setChecked(true);
+    for (const auto *Name : {"primaryLoader", "secondaryLoader"})
+      View->findChild<QComboBox *>(Name)->setCurrentIndex(1);
+    QTRY_COMPARE(Host.horizontalScrollBar()->maximum(), 0);
+    QTRY_VERIFY(View->width() <= Host.viewport()->width());
+    // Reopen takes Compare's leading position, with the entire translated
+    // caption visible even after changing which form controls are present.
+    QTRY_VERIFY(Reopen->visibleRegion().contains(Reopen->rect()));
+    QVERIFY(Reopen->width() >= Reopen->sizeHint().width());
+    QVERIFY(Reopen->icon().isNull());
+    const auto Leading = [View](QWidget *Button) {
+      return Button
+          ->mapTo(View, View->isRightToLeft() ? Button->rect().topRight()
+                                              : Button->rect().topLeft())
+          .x();
+    };
+    const auto ReopenEdge = Leading(Reopen);
+    for (auto *Field : {Primary, Secondary, Report}) {
+      QVERIFY(Field->width() > Field->height() * 2);
+      QVERIFY(View->rect().contains(Field->geometry()));
+    }
+    const auto Captures = qEnvironmentVariable("NEVERD_DIFF_SCREENSHOTS");
+    if (!Captures.isEmpty()) {
+      QDir().mkpath(Captures);
+      QTest::qWait(100);
+      QVERIFY(Host.grab().save(Captures + "/comparison-dock-form-" +
+                               QTest::currentDataTag() + ".png"));
+    }
+    View->setInputs("another.bin", {});
+    QCOMPARE(Primary->text(), QString("another.bin"));
+    QCOMPARE(Secondary->text(), QString("modified.bin"));
+    QVERIFY(Report->isVisible() && !Start->isEnabled());
+    // Even when both path strings match, an explicit pair starts a fresh
+    // comparison rather than applying a previously staged report.
+    View->setInputs("another.bin", "modified.bin");
+    QVERIFY(!Report->isVisible() && Start->isEnabled());
+    QTRY_COMPARE(Leading(Start), ReopenEdge);
+    QVERIFY(!Reopen->icon().isNull());
+    QCOMPARE(Reopen->icon().pixmap(Reopen->iconSize()).toImage(),
+             toolIcon("open").pixmap(Reopen->iconSize()).toImage());
+    QVERIFY(!View->session().busy());
+    View->openComparison(Saved);
+    Clear->click();
+    QVERIFY(!Report->isVisible() && Start->isEnabled());
+    View->hide();
+    View->show();
+    QCOMPARE(Secondary->text(), QString("modified.bin"));
+    QCOMPARE(QSettings().value("comparison/geometry"), Geometry);
+  }
+  void embeddedComparisonSplit_data() { embeddedComparisonForm_data(); }
+  void embeddedComparisonSplit() {
+    QFETCH(int, Choice);
+    QFETCH(QString, Language);
+    QTranslator Translator;
+    auto &Colors = Theme::instance();
+    const auto OldChoice = Colors.choice();
+    const auto Direction = QApplication::layoutDirection();
+    const auto Restore = qScopeGuard([&] {
+      QApplication::removeTranslator(&Translator);
+      QApplication::setLayoutDirection(Direction);
+      Colors.setChoice(OldChoice);
+      Colors.apply();
+    });
+    if (!Language.isEmpty()) {
+      QVERIFY(Translator.load(":/i18n/neverd_" + Language + ".qm"));
+      QApplication::installTranslator(&Translator);
+    }
+    QApplication::setLayoutDirection(Language == "ar" ? Qt::RightToLeft
+                                                      : Qt::LeftToRight);
+    Colors.setChoice(Theme::Choice(Choice));
+    Colors.apply();
+    QScrollArea Host;
+    Host.setWidgetResizable(true);
+    Host.resize(1370, 675);
+    auto *View = new ComparisonDialog(TEST_COMPARISON_WORKER, {}, &Host,
+                                      ToolPlacement::Dock);
+    Host.setWidget(View);
+    // Separate build directories often contain two files with the same name.
+    QVERIFY(QDir().mkpath(Directory.filePath("release-1")));
+    QVERIFY(QDir().mkpath(Directory.filePath("release-2")));
+    const auto A = Directory.filePath("release-1/core.bin");
+    const auto B = Directory.filePath("release-2/core.bin");
+    const auto Tail = QByteArray::fromHex("83c001").repeated(32) + char(0xc3);
+    QVERIFY(write(A, QByteArray::fromHex("b807000000") + Tail));
+    QVERIFY(write(B, QByteArray::fromHex("b809000000") + Tail));
+    View->setInputs(A, B);
+    for (const auto *Name : {"primaryLoader", "secondaryLoader"})
+      View->findChild<QComboBox *>(Name)->setCurrentIndex(1);
+    for (const auto *Name : {"primaryBase", "secondaryBase"})
+      View->findChild<QLineEdit *>(Name)->setText("0x1000");
+    Host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&Host));
+    auto *Primary = View->findChild<QLineEdit *>("comparisonPrimary");
+    auto *Secondary = View->findChild<QLineEdit *>("comparisonSecondary");
+    auto *Start = View->findChild<QPushButton *>("comparisonStart");
+    auto *Settings = View->findChild<QToolButton *>("comparisonSettings");
+    QVERIFY(Primary && Secondary && Start && Settings);
+    QTRY_VERIFY_WITH_TIMEOUT(Start->isEnabled(), Timeout);
+    const auto Position = [View](QWidget *W) {
+      return W->mapTo(View, QPoint{});
+    };
+    QTRY_COMPARE(Position(Primary).y(), Position(Secondary).y());
+    QVERIFY(Position(Primary).x() + Primary->width() < Position(Secondary).x());
+    QVERIFY(qAbs(Primary->width() - Secondary->width()) <= 1);
+    const auto Captures = qEnvironmentVariable("NEVERD_DIFF_SCREENSHOTS");
+    const auto Capture = [&](const QString &Name) {
+      if (Captures.isEmpty())
+        return;
+      QDir().mkpath(Captures);
+      QTest::qWait(100);
+      QVERIFY(Host.grab().save(Captures + "/comparison-dock-" + Name + "-" +
+                               QTest::currentDataTag() + ".png"));
+    };
+    Capture("pair");
+    auto *Swap = View->findChild<QPushButton *>("comparisonSwap");
+    auto *FormatA = View->findChild<QComboBox *>("primaryLoader");
+    auto *FormatB = View->findChild<QComboBox *>("secondaryLoader");
+    auto *BaseA = View->findChild<QLineEdit *>("primaryBase");
+    auto *BaseB = View->findChild<QLineEdit *>("secondaryBase");
+    QVERIFY(Swap && Swap->isVisible() && Swap->isEnabled());
+    QCOMPARE(Swap->icon().pixmap(Swap->iconSize()).toImage(),
+             toolIcon("lineage").pixmap(Swap->iconSize()).toImage());
+    FormatB->setCurrentIndex(2);
+    BaseB->setText("0x2000");
+    Swap->click();
+    QCOMPARE(Primary->text(), B);
+    QCOMPARE(Secondary->text(), A);
+    QCOMPARE(FormatA->currentIndex(), 2);
+    QCOMPARE(FormatB->currentIndex(), 1);
+    QCOMPARE(BaseA->text(), QString("0x2000"));
+    QCOMPARE(BaseB->text(), QString("0x1000"));
+    QVERIFY(!View->session().busy());
+    Swap->click();
+    FormatB->setCurrentIndex(1);
+    BaseB->setText("0x1000");
+    Settings->setChecked(true);
+    Start->click();
+    auto *Functions = View->findChild<QTableView *>("comparisonFunctions");
+    auto *Left = View->findChild<QTableView *>("comparisonInstructions");
+    auto *Right =
+        View->findChild<QTableView *>("comparisonSecondaryInstructions");
+    auto *Inputs = View->findChild<QToolButton *>("comparisonInputs");
+    QVERIFY(Functions && Left && Right && Inputs);
+    QTRY_VERIFY_WITH_TIMEOUT(Left->model()->rowCount() > 2 &&
+                                 !View->session().cancellable(),
+                             Timeout);
+    QVERIFY(!Primary->isVisible() && !Secondary->isVisible());
+    QVERIFY(Inputs->isVisible() && !Inputs->isChecked() &&
+            !Settings->isChecked());
+    QCOMPARE(Functions->currentIndex().row(), 0);
+    QCOMPARE(Left->model(), Right->model());
+    QCOMPARE(Left->currentIndex().row(), 0);
+    QCOMPARE(Right->currentIndex().row(), 0);
+    QVERIFY(!Left->isColumnHidden(2) && Left->isColumnHidden(4));
+    QVERIFY(!Right->isColumnHidden(4) && Right->isColumnHidden(2));
+    QVERIFY(Left->model()->index(0, 2).data() !=
+            Right->model()->index(0, 4).data());
+    // Localize only the footers, not the saved kind or the bytes to copy.
+    QCOMPARE(Left->model()->index(0, 3).data().toString(), QString("constant"));
+    for (const auto *Name :
+         {"comparisonPrimaryBytes", "comparisonSecondaryBytes"}) {
+      auto *Footer = View->findChild<QLabel *>(Name);
+      QVERIFY(Footer);
+      if (Language == "zh_CN")
+        QVERIFY(Footer->accessibleName().startsWith("常量变化  ·  字节："));
+      else
+        QVERIFY(!Footer->accessibleName().startsWith("constant"));
+    }
+    auto *TitleA = View->findChild<QLabel *>("comparisonPrimaryFile");
+    auto *TitleB = View->findChild<QLabel *>("comparisonSecondaryFile");
+    QVERIFY(TitleA && TitleB);
+    QCOMPARE(TitleA->accessibleName(), QString("release-1/core.bin"));
+    QCOMPARE(TitleB->accessibleName(), QString("release-2/core.bin"));
+    auto *GraphA = View->findChild<QLabel *>("comparisonPrimaryGraphFile");
+    auto *GraphB = View->findChild<QLabel *>("comparisonSecondaryGraphFile");
+    QVERIFY(GraphA && GraphB);
+    QCOMPARE(GraphA->accessibleName(), TitleA->accessibleName());
+    QCOMPARE(GraphB->accessibleName(), TitleB->accessibleName());
+    auto *Pairing = View->findChild<QPushButton *>("comparisonPairing");
+    auto *Review = View->findChild<QPushButton *>("comparisonReviewMenu");
+    QVERIFY(Pairing && Pairing->isVisible() && Pairing->menu());
+    QVERIFY(Review && Review->isVisible() && Review->menu());
+    QCOMPARE(Pairing->icon().pixmap(Pairing->iconSize()).toImage(),
+             toolIcon("link").pixmap(Pairing->iconSize()).toImage());
+    auto *Remap = View->findChild<QPushButton *>("comparisonPairWith");
+    QVERIFY(Remap && Remap->isEnabled() && !Remap->isVisible());
+    const auto PairActions = Pairing->menu()->actions();
+    QVERIFY(std::any_of(
+        PairActions.begin(), PairActions.end(),
+        [Remap](QAction *Item) { return Item->text() == Remap->text(); }));
+    auto *Regions = View->findChild<QPushButton *>("comparisonRegionReview");
+    QVERIFY(Regions && Regions->menu());
+    const auto ReviewActions = Review->menu()->actions();
+    QVERIFY(std::any_of(
+        ReviewActions.begin(), ReviewActions.end(),
+        [Regions](QAction *Item) { return Item->menu() == Regions->menu(); }));
+    for (const auto Size : {QSize(1370, 675), QSize(940, 445)}) {
+      Host.resize(Size);
+      Capture(QString::number(Size.width()));
+      QTRY_COMPARE(Host.horizontalScrollBar()->maximum(), 0);
+      QTRY_COMPARE(Host.verticalScrollBar()->maximum(), 0);
+      QTRY_COMPARE(Position(Left).y(), Position(Right).y());
+      QVERIFY(Position(Left).x() + Left->width() < Position(Right).x());
+      QVERIFY(Left->width() > Size.width() / 4);
+      QVERIFY(Right->width() > Size.width() / 4);
+      QVERIFY(Left->viewport()->height() > Size.height() / 2);
+    }
+    // A single-digit change shouldn't highlight the whole instruction.
+    // Check the rendered match on the selected row in both panes.
+    for (auto *Pane : {Left, Right}) {
+      const int Column = Pane == Left ? 2 : 4;
+      const auto Index = Pane->model()->index(0, Column);
+      const auto Cell =
+          Pane->viewport()->grab(Pane->visualRect(Index)).toImage();
+      const auto Ink = Colors.chrome("FilterMatch");
+      int First = Cell.width(), Last = -1;
+      for (int Y = 0; Y < Cell.height(); ++Y) {
+        for (int X = 0; X < Cell.width(); ++X) {
+          const auto P = Cell.pixelColor(X, Y);
+          if (qAbs(P.red() - Ink.red()) <= 12 &&
+              qAbs(P.green() - Ink.green()) <= 12 &&
+              qAbs(P.blue() - Ink.blue()) <= 12) {
+            First = qMin(First, X);
+            Last = qMax(Last, X);
+          }
+        }
+      }
+      const QFontMetrics Metrics(Colors.codeFont());
+      const auto Unit =
+          Metrics.horizontalAdvance('0') * Cell.devicePixelRatio();
+      QVERIFY(Last >= First);
+      QVERIFY(Last - First < 2 * Unit);
+      QVERIFY(First >
+              Metrics.horizontalAdvance("mov") * Cell.devicePixelRatio());
+    }
+    auto *Forward = View->findChild<QToolButton *>("comparisonNextChange");
+    auto *Back = View->findChild<QToolButton *>("comparisonPreviousChange");
+    QVERIFY(Forward && Back && Forward->isVisible() && Back->isVisible());
+    QVERIFY(!Swap->isVisible());
+    // Confirmation belongs to the instruction on the last side copied.
+    auto *CopyA = View->findChild<QToolButton *>("comparisonCopyPrimary");
+    auto *CopyB = View->findChild<QToolButton *>("comparisonCopySecondary");
+    QVERIFY(CopyA && CopyB && CopyA->isEnabled() && CopyB->isEnabled());
+    const auto Glyph = [](QToolButton *Button) {
+      return Button->icon().pixmap(Button->iconSize()).toImage();
+    };
+    const auto Idle = Glyph(CopyA);
+    const auto Done = icon("copied").pixmap(CopyA->iconSize()).toImage();
+    QVERIFY(Idle != Done);
+    const auto Bounds = CopyB->geometry();
+    QTest::mouseClick(CopyA, Qt::LeftButton);
+    QCOMPARE(QApplication::clipboard()->text().section('\t', 2),
+             Left->model()->index(0, 2).data().toString().trimmed());
+    QCOMPARE(Glyph(CopyA), Done);
+    QCOMPARE(Glyph(CopyB), Idle);
+    QVERIFY(!CopyA->accessibleDescription().isEmpty());
+    CopyB->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(CopyB, Qt::Key_Space);
+    QCOMPARE(QApplication::clipboard()->text().section('\t', 2),
+             Right->model()->index(0, 4).data().toString().trimmed());
+    QCOMPARE(Glyph(CopyA), Idle);
+    QCOMPARE(Glyph(CopyB), Done);
+    QVERIFY(CopyA->accessibleDescription().isEmpty());
+    QCOMPARE(CopyA->toolTip(), CopyA->accessibleName());
+    Capture("copied");
+    QCOMPARE(CopyB->geometry(), Bounds);
+    if (Language.isEmpty()) {
+      QTRY_COMPARE_WITH_TIMEOUT(Glyph(CopyB), Idle, 3000);
+      QVERIFY(CopyB->accessibleDescription().isEmpty());
+      CopyB->click();
+      QCOMPARE(Glyph(CopyB), Done);
+    }
+    Right->setFocus();
+    QTest::keyClick(Right, Qt::Key_Down);
+    QCOMPARE(Left->currentIndex().row(), 1);
+    QCOMPARE(Glyph(CopyB), Idle);
+    QCOMPARE(CopyB->toolTip(), CopyB->accessibleName());
+    // There is a single change. Forward wraps; backward stops on the same
+    // row. The shortcut belongs to the pair, not the rest of the workbench.
+    Forward->click();
+    QTRY_COMPARE(Right->currentIndex().row(), 0);
+    QTest::keyClick(Right, Qt::Key_Down);
+    Back->click();
+    QTRY_COMPARE(Left->currentIndex().row(), 0);
+    QTest::keyClick(Right, Qt::Key_Down);
+    QTest::keyClick(Right, Qt::Key_F8, Qt::ShiftModifier);
+    QTRY_COMPARE(Left->currentIndex().row(), 0);
+    QTest::keyClick(Right, Qt::Key_Down);
+    QCOMPARE(Left->currentIndex().row(), 1);
+    QVERIFY(Right->verticalScrollBar()->maximum() > 0);
+    Right->verticalScrollBar()->setValue(Right->verticalScrollBar()->maximum());
+    QCOMPARE(Left->rowAt(0), Right->rowAt(0));
+    Left->verticalScrollBar()->setValue(0);
+    QCOMPARE(Right->rowAt(0), 0);
+    Inputs->click();
+    QVERIFY(Primary->isVisible() && Secondary->isVisible());
+    QCOMPARE(Primary->text(), A);
+    QCOMPARE(Secondary->text(), B);
+    // Editing a path cannot relabel the previous result.
+    Secondary->setText("new.bin");
+    QCOMPARE(TitleB->accessibleName(), QString("release-2/core.bin"));
+    Secondary->setText(B);
+    Inputs->click();
+    QCOMPARE(Right->currentIndex().row(), 1);
+    auto *Search = View->findChild<QLineEdit *>("comparisonSearch");
+    Search->setText("absent-function");
+    QTRY_COMPARE_WITH_TIMEOUT(Functions->model()->rowCount(), 0, Timeout);
+    QCOMPARE(Left->model()->rowCount(), 0);
+    Search->clear();
+    QTRY_VERIFY_WITH_TIMEOUT(Left->model()->rowCount() > 2, Timeout);
+    QCOMPARE(Right->currentIndex().row(), 0);
+  }
+  void changeNavigationCrossesPagesAndRespectsManualSelection() {
+    constexpr int Span = ::neverd::limits::gui::kComparisonPageSize + 2;
+    const auto A = Directory.filePath("page-a.bin");
+    const auto B = Directory.filePath("page-b.bin");
+    const auto Body = QByteArray::fromHex("83c001").repeated(Span);
+    QVERIFY(write(A, QByteArray::fromHex("b807000000") + Body +
+                         QByteArray::fromHex("83f002c3")));
+    QVERIFY(write(B, QByteArray::fromHex("b809000000") + Body +
+                         QByteArray::fromHex("83f004c3")));
+    QScrollArea Host;
+    Host.setWidgetResizable(true);
+    Host.resize(1050, 660);
+    auto *View = new ComparisonDialog(TEST_COMPARISON_WORKER, {}, &Host,
+                                      ToolPlacement::Dock);
+    Host.setWidget(View);
+    View->setInputs(A, B);
+    for (const auto *Name : {"primaryLoader", "secondaryLoader"})
+      View->findChild<QComboBox *>(Name)->setCurrentIndex(1);
+    Host.show();
+    Host.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&Host));
+    auto *Start = View->findChild<QPushButton *>("comparisonStart");
+    auto *Right =
+        View->findChild<QTableView *>("comparisonSecondaryInstructions");
+    auto *Left = View->findChild<QTableView *>("comparisonInstructions");
+    auto *Next = View->findChild<QToolButton *>("comparisonNextChange");
+    QVERIFY(Start && Left && Right && Next);
+    QTRY_VERIFY_WITH_TIMEOUT(Start->isEnabled(), Timeout);
+    Start->click();
+    QTRY_COMPARE_WITH_TIMEOUT(Left->model()->rowCount(), Span + 3, Timeout);
+    QTRY_COMPARE(Left->currentIndex().row(), 0);
+    // An in-flight read of the second page cannot pull the user back
+    // from a row selected by hand in the meantime.
+    Next->click();
+    Right->setCurrentIndex(Right->model()->index(3, 4));
+    auto *Rows = qobject_cast<ComparisonModel *>(Left->model());
+    QVERIFY(Rows);
+    QTRY_VERIFY_WITH_TIMEOUT(Rows->cachedPages() >= 2, Timeout);
+    QCOMPARE(Left->currentIndex().row(), 3);
+    Left->setFocus();
+    QTest::keyClick(Left, Qt::Key_F8);
+    QTRY_COMPARE(Right->currentIndex().row(), Span + 1);
+    Next->click();
+    QTRY_COMPARE(Left->currentIndex().row(), 0);
+    QTest::keyClick(Left, Qt::Key_F8, Qt::ShiftModifier);
+    QTRY_COMPARE(Right->currentIndex().row(), Span + 1);
+    QCOMPARE(Left->rowAt(0), Right->rowAt(0));
+  }
+
+  void embeddedComparisonKeepsItsOwnInputsAndCommands() {
+    QScrollArea Host;
+    Host.resize(860, 640);
+    Host.setWidgetResizable(true);
+    auto *View = new ComparisonDialog(TEST_COMPARISON_WORKER, {}, &Host,
+                                      ToolPlacement::Dock);
+    Host.setWidget(View);
+    QShortcut Find(QKeySequence::Find, &Host), Save(QKeySequence::Save, &Host);
+    QSignalSpy OtherFind(&Find, &QShortcut::activated);
+    QSignalSpy OtherSave(&Save, &QShortcut::activated);
+    QShortcut HostUndo(QKeySequence::Undo, &Host);
+    QShortcut HostRedo(QKeySequence::Redo, &Host);
+    QSignalSpy OtherUndo(&HostUndo, &QShortcut::activated);
+    QSignalSpy OtherRedo(&HostRedo, &QShortcut::activated);
+    auto &Session = View->session();
+    const auto A = Directory.filePath("dock-original.bin");
+    const auto B = Directory.filePath("dock-modified.bin");
+    const auto Saved = Directory.filePath("dock.nddiff");
+    QVERIFY(write(A, QByteArray::fromHex("b807000000c3")));
+    QVERIFY(write(B, QByteArray::fromHex("b809000000c3")));
+    // A normal drop supersedes any queued command, even for the same paths.
+    QVERIFY(!Session.ready());
+    View->compareProduced(A, B);
+    View->setInputs(A, B);
+    Host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&Host));
+    QTRY_VERIFY_WITH_TIMEOUT(Session.ready(), Timeout);
+    QVERIFY(Session.operationMessage().isEmpty());
+    for (const auto *Name : {"primaryLoader", "secondaryLoader"})
+      View->findChild<QComboBox *>(Name)->setCurrentIndex(1);
+    for (const auto *Name : {"primaryBase", "secondaryBase"})
+      View->findChild<QLineEdit *>(Name)->setText("0x1000");
+    auto *Primary = View->findChild<QLineEdit *>("comparisonPrimary");
+    auto *Secondary = View->findChild<QLineEdit *>("comparisonSecondary");
+    auto *Report = View->findChild<QLineEdit *>("comparisonRestorePath");
+    auto *Reopen = View->findChild<QPushButton *>("comparisonReopen");
+    auto *Clear = View->findChild<QPushButton *>("comparisonClearRestore");
+    auto *Export = View->findChild<QPushButton *>("comparisonSave");
+    auto *Inventory = View->findChild<QTableView *>("comparisonFunctions");
+    auto *Search = View->findChild<QLineEdit *>("comparisonSearch");
+    QVERIFY(Primary && Secondary && Report && Reopen && Clear && Export &&
+            Inventory && Search);
+    QVERIFY(!Session.busy() && Session.revision().isEmpty());
+    Secondary->setFocus();
+    QTRY_VERIFY(Secondary->hasFocus());
+    QTest::keyClick(Secondary, Qt::Key_Return);
+    QVERIFY(Session.busy());
+    View->setInputs(B, A);
+    View->openComparison(Saved);
+    QCOMPARE(Primary->text(), A);
+    QCOMPARE(Secondary->text(), B);
+    QVERIFY(!Report->isVisible());
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && !Session.cancellable() &&
+                                 !Session.revision().isEmpty(),
+                             Timeout);
+    const auto Revision = Session.revision();
+    // An external selection must not displace the unsaved comparison.
+    View->setInputs(B, A);
+    View->openComparison(Saved);
+    QCOMPARE(Primary->text(), A);
+    QCOMPARE(Secondary->text(), B);
+    QVERIFY(!Report->isVisible());
+    Session.command("comparison_save", {{"path", Saved}});
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && !Session.cancellable() &&
+                                 QFile::exists(Saved),
+                             Timeout);
+    // A failed restore keeps the old result and the pending report, so the
+    // reader can fix either input or choose a different report.
+    const auto Missing = Directory.filePath("missing-dock.nddiff");
+    View->openComparison(Missing);
+    Reopen->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && !Session.cancellable() &&
+                                 !Session.operationMessage().isEmpty(),
+                             Timeout);
+    QCOMPARE(Session.revision(), Revision);
+    QVERIFY(Report->isVisible() && Reopen->isEnabled());
+    QCOMPARE(Report->text(), Missing);
+    View->openComparison(Saved);
+    QVERIFY(Report->isVisible());
+    QCOMPARE(Report->text(), Saved);
+    QVERIFY(!Session.busy());
+    QCOMPARE(Session.revision(), Revision);
+    Reopen->click();
+    QTRY_VERIFY_WITH_TIMEOUT(
+        !Session.busy() && !Session.cancellable() &&
+            Session.summary()["restore_completed"].toBool(),
+        Timeout);
+    QVERIFY(!Report->isVisible());
+    const auto Restored = Session.revision();
+    View->openComparison(Saved);
+    QVERIFY(Report->isVisible());
+    Session.command(
+        "comparison_override",
+        {{"kind", "confirm"}, {"primary", "0x1000"}, {"secondary", "0x1000"}});
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && !Session.cancellable() &&
+                                 Session.revision() != Restored,
+                             Timeout);
+    // A window-level undo must not touch a different project. Text
+    // editors still own their own ordinary typing history.
+    auto *Undo = View->findChild<QPushButton *>("comparisonUndo");
+    auto *Redo = View->findChild<QPushButton *>("comparisonRedo");
+    QVERIFY(Undo && Redo);
+    QTRY_VERIFY_WITH_TIMEOUT(Undo->isEnabled() && Undo->isVisible(), Timeout);
+    Search->setFocus();
+    QTest::keyClicks(Search, "abc");
+    QTest::keySequence(Search, QKeySequence::Undo);
+    QVERIFY(Search->text().isEmpty());
+    QVERIFY(Undo->isEnabled());
+    Inventory->setFocus();
+    QTest::keySequence(Inventory, QKeySequence::Undo);
+    QTRY_VERIFY_WITH_TIMEOUT(Redo->isEnabled(), Timeout);
+    QTest::keySequence(Inventory, QKeySequence::Redo);
+    QTRY_VERIFY_WITH_TIMEOUT(Undo->isEnabled() && !Redo->isEnabled() &&
+                                 !Session.cancellable(),
+                             Timeout);
+    QVERIFY(OtherUndo.isEmpty() && OtherRedo.isEmpty());
+    // A review edit made after staging is protected too.
+    Reopen->click();
+    QVERIFY(!Session.busy() && Report->isVisible());
+    Clear->click();
+    View->openComparison(Saved);
+    View->setInputs({}, A);
+    QVERIFY(!Report->isVisible());
+    QCOMPARE(Secondary->text(), B);
+    Inventory->setFocus();
+    QTRY_VERIFY(Inventory->hasFocus());
+    QTest::keyClick(Inventory, Qt::Key_F, Qt::ControlModifier);
+    QTRY_VERIFY(Search->hasFocus());
+    // Test dispatch without showing a platform save panel.
+    QObject::disconnect(Export, &QPushButton::clicked, View, nullptr);
+    QSignalSpy Saves(Export, &QPushButton::clicked);
+    QTest::keyClick(Search, Qt::Key_S, Qt::ControlModifier);
+    QCOMPARE(Saves.size(), 1);
+    QVERIFY(OtherFind.isEmpty() && OtherSave.isEmpty());
+    const auto Captures = qEnvironmentVariable("NEVERD_DIFF_SCREENSHOTS");
+    if (!Captures.isEmpty()) {
+      QDir().mkpath(Captures);
+      QTest::qWait(100);
+      QVERIFY(Host.grab().save(Captures + "/comparison-dock-results.png"));
+    }
+    QSignalSpy Reveal(View, &ComparisonDialog::revealRequested);
+    View->findChild<QPushButton *>("comparisonFlowReview")->click();
+    const QPointer<ComparisonFlowDialog> Child =
+        View->findChild<ComparisonFlowDialog *>();
+    QVERIFY(Child && !Child->isWindow() && Child->isVisible());
+    QCOMPARE(Child->window(), &Host);
+    QVERIFY(!Inventory->isVisible());
+    QVERIFY(!Child->testAttribute(Qt::WA_DeleteOnClose));
+    QScrollArea Floating;
+    Floating.setWidgetResizable(true);
+    Floating.resize(Host.size());
+    Floating.setWidget(Host.takeWidget());
+    Floating.show();
+    QTRY_VERIFY(Child && Child->isVisible());
+    QCOMPARE(Child->window(), &Floating);
+    Session.command("comparison_save", {{"path", Saved}});
+    QVERIFY(Session.busy());
+    emit Child->inspectFunction("primary", "0x1000");
+    QVERIFY(Reveal.isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy(), Timeout);
+    View->hide();
+    emit Child->inspectFunction("primary", "0x1000");
+    QCOMPARE(Reveal.size(), 1);
+    View->show();
+    QTRY_VERIFY(!Child->isVisible() && Inventory->isVisible());
+    QCOMPARE(View->focusProxy(), Inventory);
+    QCOMPARE(Primary->text(), A);
+    QCOMPARE(Secondary->text(), B);
+  }
+  void embeddedReviewPages_data() { layoutDirections(); }
+  void embeddedReviewPages() {
+    QFETCH(bool, RightToLeft);
+    QScrollArea Host;
+    Host.setLayoutDirection(RightToLeft ? Qt::RightToLeft : Qt::LeftToRight);
+    Host.setWidgetResizable(true);
+    Host.resize(940, 445);
+    auto *View = new ComparisonDialog(TEST_COMPARISON_WORKER, {}, &Host,
+                                      ToolPlacement::Dock);
+    Host.setWidget(View);
+    Host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&Host));
+    const auto A = Directory.filePath("review-original.bin");
+    const auto B = Directory.filePath("review-modified.bin");
+    QVERIFY(write(A, QByteArray::fromHex("b807000000c3")));
+    QVERIFY(write(B, QByteArray::fromHex("b809000000c3")));
+    View->setInputs(A, B);
+    for (const auto *Name : {"primaryLoader", "secondaryLoader"})
+      View->findChild<QComboBox *>(Name)->setCurrentIndex(1);
+    for (const auto *Name : {"primaryBase", "secondaryBase"})
+      View->findChild<QLineEdit *>(Name)->setText("0x1000");
+    auto *Start = View->findChild<QPushButton *>("comparisonStart");
+    auto *Menu = View->findChild<QPushButton *>("comparisonReviewMenu");
+    auto *History = View->findChild<QPushButton *>("comparisonReviewHistory");
+    auto *Changes = View->findChild<QPushButton *>("comparisonChangesReview");
+    auto *Back = View->findChild<QPushButton *>("comparisonReviewBack");
+    QVERIFY(Start && Menu && History && Changes && Back);
+    QTRY_VERIFY_WITH_TIMEOUT(Start->isEnabled(), Timeout);
+    Start->click();
+    QTRY_VERIFY_WITH_TIMEOUT(Changes->isEnabled(), Timeout);
+    QVERIFY(!Back->isVisible());
+    Menu->setFocus();
+    QTRY_VERIFY(Menu->hasFocus());
+    History->click();
+    auto *Review = View->findChild<ComparisonReviewDialog *>();
+    auto *Note = View->findChild<QPlainTextEdit *>("reviewNote");
+    auto *Case = View->findChild<QLineEdit *>("reviewCaseFilter");
+    QVERIFY(Review && Note && Case && Back->isVisible());
+    QVERIFY(Review->isVisible() && !Review->isWindow() && !Start->isVisible());
+    QCOMPARE(Note->window(), &Host);
+    QCOMPARE(Back->isRightToLeft(), RightToLeft);
+    QTRY_VERIFY(Review->width() > Host.viewport()->width() * 9 / 10);
+    QTRY_VERIFY(Review->height() > Host.viewport()->height() * 2 / 3);
+    auto *Empty = Review->findChild<QLabel *>("reviewEmpty");
+    QVERIFY(Empty);
+    QTRY_VERIFY_WITH_TIMEOUT(Empty->isVisible() && Case->isEnabled(), Timeout);
+    Note->setPlainText("Unsubmitted note");
+    Note->setFocus();
+    auto *Save = View->findChild<QPushButton *>("comparisonSave");
+    QObject::disconnect(Save, &QPushButton::clicked, View, nullptr);
+    QSignalSpy Saves(Save, &QPushButton::clicked);
+    QTest::keySequence(Note, QKeySequence::Save);
+    QCOMPARE(Saves.size(), 1);
+    QTest::keySequence(Note, QKeySequence::Find);
+    QTRY_VERIFY(Case->hasFocus());
+    const auto Capture = [&](const QString &Page) {
+      const auto Path = qEnvironmentVariable("NEVERD_DIFF_SCREENSHOTS");
+      if (Path.isEmpty())
+        return;
+      QDir().mkpath(Path);
+      QTest::qWait(100);
+      QVERIFY(Host.grab().save(Path + "/comparison-dock-" + Page + "-" +
+                               QTest::currentDataTag() + ".png"));
+    };
+    Capture("review");
+    QTRY_COMPARE(Host.verticalScrollBar()->maximum(), 0);
+    auto *SaveHistory = View->findChild<QPushButton *>("reviewSave");
+    QVERIFY(SaveHistory && SaveHistory->isVisible());
+    QVERIFY(Host.viewport()->rect().contains(SaveHistory->mapTo(
+        Host.viewport(), SaveHistory->rect().bottomRight())));
+    Note->setFocus();
+    QTest::keyClick(Note, Qt::Key_Escape);
+    QTRY_VERIFY(Start->isVisible() && !Back->isVisible());
+    QTRY_VERIFY(Menu->hasFocus());
+    QVERIFY(Review->hasDraftNote());
+    History->click();
+    QCOMPARE(View->findChildren<ComparisonReviewDialog *>().size(), 1);
+    QVERIFY(Note->isVisible());
+    QCOMPARE(Note->toPlainText(), QString("Unsubmitted note"));
+    Back->click();
+    // A nested call path returns to its change page, not to a new query.
+    QTRY_VERIFY_WITH_TIMEOUT(Changes->isEnabled(), Timeout);
+    Changes->click();
+    auto *Change = View->findChild<ComparisonChangesDialog *>();
+    auto *Calls = View->findChild<QPushButton *>("changesCalls");
+    auto *Inspect = View->findChild<QPushButton *>("changesInspect");
+    QVERIFY(Change && !Change->isWindow() && Calls && Inspect);
+    QTRY_VERIFY_WITH_TIMEOUT(Calls->isEnabled(), Timeout);
+    Calls->setFocus();
+    Capture("changes");
+    Calls->click();
+    auto *Impact = View->findChild<ComparisonImpactDialog *>();
+    QVERIFY(Impact && !Impact->isWindow() && Impact->isVisible());
+    QVERIFY(!Change->isVisible() && !Start->isVisible());
+    auto *Reached = Impact->findChild<QTableView *>("impactFunctions");
+    QVERIFY(Reached);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        Reached->model()->rowCount() && Inspect->isEnabled(), Timeout);
+    Impact->close();
+    QTRY_VERIFY(Change->isVisible() && Back->isVisible());
+    QTRY_VERIFY(Calls->hasFocus());
+    QSignalSpy Reveal(View, &ComparisonDialog::revealRequested);
+    Inspect->click();
+    QCOMPARE(Reveal.size(), 1);
+    QTRY_VERIFY(Start->isVisible() && !Back->isVisible());
+    QTRY_VERIFY(
+        View->findChild<QTableView *>("comparisonFunctions")->hasFocus());
+    QTRY_COMPARE(Host.horizontalScrollBar()->maximum(), 0);
+    QTRY_COMPARE(Host.verticalScrollBar()->maximum(), 0);
+    auto *Validation =
+        View->findChild<QPushButton *>("comparisonValidateReturns");
+    QTRY_VERIFY_WITH_TIMEOUT(Validation->isEnabled(), Timeout);
+    Validation->click();
+    auto *Check = View->findChild<ComparisonValidationDialog *>();
+    QVERIFY(Check && Check->isVisible() && !Check->isWindow());
+    Back->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!View->session().cancellable(), Timeout);
+    auto *Regions = View->findChild<QPushButton *>("comparisonRegionReview");
+    for (auto *Action : Regions->menu()->actions()) {
+      Action->trigger();
+      QVERIFY(Back->isVisible() && !Start->isVisible());
+      auto *Page = View->findChild<ComparisonRegionsDialog *>(
+          Action == Regions->menu()->actions().first()
+              ? "comparisonRegions"
+              : "comparisonFlowRegions");
+      QVERIFY(Page && Page->isVisible() && !Page->isWindow());
+      QVERIFY(!Page->testAttribute(Qt::WA_DeleteOnClose));
+      QTest::keyClick(Back, Qt::Key_Escape);
+      QVERIFY(Start->isVisible() && !Back->isVisible());
+    }
+    // Unlike the draft, a candidate list is tied to just one pairing
+    // request. Leaving it must not keep a stale chooser or change a match.
+    auto *Choose = View->findChild<QPushButton *>("comparisonPairWith");
+    auto *Pairing = View->findChild<QPushButton *>("comparisonPairing");
+    QVERIFY(Choose && Pairing);
+    const auto Revision = View->session().revision();
+    enum Leave { Escape, ReturnToPair, Accept };
+    for (auto How : {Escape, ReturnToPair, Accept}) {
+      if (How == Accept) {
+        // After explicitly separating the two rows, pairing them from
+        // this same page must now succeed, not reuse the previous target.
+        auto *Unmatch =
+            Pairing->menu()->findChild<QAction *>("comparisonUnmatch");
+        QVERIFY(Unmatch);
+        Unmatch->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(!View->session().busy() &&
+                                     View->session().revision() != Revision,
+                                 Timeout);
+        QCOMPARE(
+            View->session().summary()["counts"].toObject()["matches"].toInt(-1),
+            0);
+      }
+      QTRY_VERIFY_WITH_TIMEOUT(Choose->isEnabled(), Timeout);
+      Pairing->setFocus();
+      Choose->click();
+      QPointer<ComparisonCounterpartDialog> Picker =
+          View->findChild<ComparisonCounterpartDialog *>();
+      QVERIFY(Picker && Picker->isVisible() && !Picker->isWindow());
+      QVERIFY(!Picker->isSizeGripEnabled());
+      QCOMPARE(Picker->window(), &Host);
+      QVERIFY(Back->isVisible() && !Start->isVisible());
+      auto *Search = Picker->findChild<QLineEdit *>("counterpartSearch");
+      auto *Scope = Picker->findChild<QComboBox *>("counterpartScope");
+      auto *Candidates =
+          Picker->findChild<QTableView *>("counterpartFunctions");
+      QVERIFY(Search && Scope && Candidates);
+      QTRY_VERIFY_WITH_TIMEOUT(Search->isEnabled(), Timeout);
+      Scope->setCurrentIndex(1);
+      QTRY_VERIFY_WITH_TIMEOUT(Candidates->model()->rowCount(), Timeout);
+      Candidates->setFocus();
+      QTest::keySequence(Candidates, QKeySequence::Find);
+      QTRY_VERIFY(Search->hasFocus());
+      Search->setText("0x1000");
+      QTest::keyClick(Search, Qt::Key_Return);
+      QTRY_VERIFY_WITH_TIMEOUT(Candidates->model()->rowCount(), Timeout);
+      QVERIFY(Picker && Picker->isVisible());
+      QTRY_COMPARE(Host.horizontalScrollBar()->maximum(), 0);
+      QTRY_COMPARE(Host.verticalScrollBar()->maximum(), 0);
+      // Click a visible function name as a reader would. selectRow(0)
+      // can hit a header edge in a mirrored table.
+      const auto Name = Candidates->model()->index(0, 1);
+      QTRY_VERIFY(Candidates->viewport()->rect().contains(
+          Candidates->visualRect(Name).center()));
+      const auto Point = Candidates->visualRect(Name).center();
+      QCOMPARE(Candidates->indexAt(Point), Name);
+      QTest::mouseClick(Candidates->viewport(), Qt::LeftButton, Qt::NoModifier,
+                        Point);
+      QTRY_COMPARE(Candidates->currentIndex().row(), 0);
+      QVERIFY(Candidates->selectionModel()->isRowSelected(0));
+      auto *Pair = Picker->findChild<QPushButton *>("counterpartPair");
+      QVERIFY(Pair);
+      if (How == ReturnToPair) {
+        QVERIFY(!Pair->isEnabled());
+        Capture("pairing");
+        Back->click();
+      } else if (How == Accept) {
+        QTRY_VERIFY_WITH_TIMEOUT(Pair->isEnabled(), Timeout);
+        Pair->click();
+      } else {
+        QTest::keyClick(Candidates, Qt::Key_Escape);
+      }
+      QTRY_VERIFY(Picker.isNull());
+      QVERIFY(Start->isVisible() && !Back->isVisible());
+      if (How == Accept) {
+        QTRY_VERIFY_WITH_TIMEOUT(!View->session().busy(), Timeout);
+        QCOMPARE(
+            View->session().summary()["counts"].toObject()["matches"].toInt(-1),
+            1);
+      } else {
+        QTRY_VERIFY(Pairing->hasFocus());
+        QCOMPARE(View->session().revision(), Revision);
+      }
+    }
+    QVERIFY(Review->hasDraftNote());
+  }
+  void producedComparisonWaitsForWorker() {
+    // Use two local test projects so the normal Auto input path can read
+    // the same tiny fixtures as the rest of the comparison tests.
+    const auto A = Directory.filePath("produced-original.bin");
+    const auto B = Directory.filePath("produced-output.bin");
+    QVERIFY(write(A, QByteArray::fromHex("b807000000c3")));
+    QVERIFY(write(B, QByteArray::fromHex("b809000000c3")));
+    const auto Load = QJsonDocument(QJsonObject{{"loader", "binary"},
+                                                {"processor", "x86_64"},
+                                                {"platform", "sysv"},
+                                                {"base", "0x1000"}});
+    for (const auto &Path : {A, B}) {
+      QCOMPARE(
+          ProjectDatabase::writeProjectFile(Path, ".neverd-load.json", Load),
+          QString());
+      QCOMPARE(ProjectDatabase::save(ProjectDatabase::pathFor(Path), Path, {}),
+               QString());
+    }
+    const auto Original = ProjectDatabase::pathFor(A);
+    const auto Output = ProjectDatabase::pathFor(B);
+    for (const bool Edit : {false, true}) {
+      QWidget Host;
+      ComparisonDialog View(TEST_COMPARISON_WORKER, {}, &Host,
+                            ToolPlacement::Dock);
+      auto &Session = View.session();
+      QSignalSpy Failures(&Session, &ComparisonSession::failed);
+      QSignalSpy Results(&Session, &ComparisonSession::mappingChanged);
+      auto *Primary = View.findChild<QLineEdit *>("comparisonPrimary");
+      auto *Secondary = View.findChild<QLineEdit *>("comparisonSecondary");
+      auto *Loader = View.findChild<QComboBox *>("primaryLoader");
+      Loader->setCurrentIndex(1);
+      QVERIFY(!Session.ready());
+      View.compareProduced(Original, Output);
+      QCOMPARE(Primary->text(), Original);
+      QCOMPARE(Secondary->text(), Output);
+      QCOMPARE(Loader->currentIndex(), 0);
+      if (Edit) {
+        // An edit cancels the queued command, even if the text is reverted.
+        Secondary->clear();
+        Secondary->setText(Output);
+        QTRY_VERIFY_WITH_TIMEOUT(Session.ready(), Timeout);
+        QVERIFY(!Session.busy() && Session.revision().isEmpty());
+        View.compareProduced(Original, Output);
+        QVERIFY(Session.busy());
+        View.compareProduced(Output, Original);
+        QCOMPARE(Primary->text(), Original);
+      }
+      QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && !Session.cancellable() &&
+                                   !Session.revision().isEmpty(),
+                               Timeout);
+      QCOMPARE(Session.summary()["primary"].toObject()["path"].toString(),
+               Original);
+      QCOMPARE(Session.summary()["secondary"].toObject()["path"].toString(),
+               Output);
+      View.compareProduced(Output, Original);
+      QVERIFY(!Session.busy());
+      QCOMPARE(Primary->text(), Original);
+      QCOMPARE(Secondary->text(), Output);
+      QCOMPARE(Results.size(), 1);
+      QVERIFY(Failures.isEmpty());
     }
   }
   void compareIsTheDefaultOnlyUntilAComparisonExists() {

@@ -82,7 +82,10 @@ struct IntrinsicUse {
   /// What \p V, a cell's value where the instruction's block starts, is:
   /// what the only block before it computed and left in the cell, or \p V.
   Value (*Carried)(void *Context, Value V) = nullptr;
-  /// What the two above are given.
+  /// The preceding or following instruction in this block. An empty span
+  /// marks a boundary, a gap or a transfer with a delay slot.
+  llvm::ArrayRef<WalkOp> (*Adjacent)(void *Context, bool Next) = nullptr;
+  /// What the queries above are given.
   void *FactsContext = nullptr;
 };
 
@@ -173,6 +176,9 @@ struct RegisterModel {
 
   /// Bytes of an address: of the stack pointer and of what a jump goes to.
   unsigned AddressBytes = 8;
+  /// A narrower pointer represented in an address register by sign extension.
+  /// Zero when the ABI does not have such a representation.
+  unsigned SignedPointerBytes = 0;
   uint32_t StackPointer = 0;
   /// The cell the convention keeps a frame address in, or UINT32_MAX.
   uint32_t FramePointer = UINT32_MAX;
@@ -353,6 +359,10 @@ struct RegisterModel {
   /// keeps the others, and a cell whose incoming bytes nothing reads is no
   /// argument (FunctionFlow::undemandedArguments).
   bool WritesArgumentBytes = false;
+  /// Leaf functions may preserve an otherwise unused integer argument
+  /// register by saving an entire word in their own frame and restoring
+  /// it before returning. Any exposed frame address keeps such a save.
+  bool PreservesArgumentWords = false;
   /// Where the stack lies in a window of the address space that pointers
   /// narrower than an address reach: the AVR's 16-bit data pointers reach
   /// its data space, at 0x800000 in the image. A frame address cut to such
@@ -515,11 +525,11 @@ struct RegisterModel {
   /// conversions name another number of floating arguments is not the one
   /// the call passes.
   uint32_t FloatArgumentCount = UINT32_MAX;
-  /// A function that reads every floating argument register keeps them all
-  /// for a variable argument list, whose floating arguments are passed there,
-  /// as System V passes them on x86-64 and 32-bit PowerPC, and AAPCS64. Where
-  /// the convention passes them in integer registers, such a function takes
-  /// that many floating arguments.
+  /// A function that reads every floating argument register, and computes with
+  /// not the last, keeps them all for a variable argument list, whose floating
+  /// arguments are passed there, as System V passes them on x86-64 and 32-bit
+  /// PowerPC, and AAPCS64. Where the convention passes them in integer
+  /// registers, such a function takes that many floating arguments.
   bool ListsUseFloatRegisters = false;
   /// The code keeps constants among its instructions and reads them by
   /// their address: such a read, of bytes the image never changes, is the
@@ -530,6 +540,13 @@ struct RegisterModel {
   /// give a jump through a table.
   bool (*MatchJumpTable)(const ValueGraph &Values, unsigned AddressBytes,
                          Value Destination, JumpTableShape &Shape) = nullptr;
+  /// Adds to \p Named every address in [\p Begin, \p End) that one
+  /// instruction of \p Code, the bytes at \p At, makes whole, as code does
+  /// that names a jump table. Null where the architecture takes several
+  /// instructions for an address.
+  void (*FindNamedAddresses)(llvm::ArrayRef<uint8_t> Code, va_t At, va_t Begin,
+                             va_t End,
+                             llvm::SmallVectorImpl<va_t> &Named) = nullptr;
   /// Reads an intrinsic of the architecture's lifter as plain operations,
   /// or null where the architecture has none to read so.
   IntrinsicMeaning (*ReadIntrinsic)(ValueGraph &Values,
@@ -576,13 +593,14 @@ struct RegisterModel {
   bool (*KeepsConvention)(const ExploredFunction &Function,
                           llvm::StringRef Name, const BinaryImage &Image,
                           std::string &Why) = nullptr;
-  /// Lifts again as one operation the instructions of a block of \p Graph
-  /// that are one operation on the machine's register pairs, as the AVR's
-  /// byte instructions are: called with each round's graph before the
-  /// function is evaluated. False, with \p Why, where a jump a later round
-  /// found enters a run fused before.
-  bool (*FuseRuns)(ExploredFunction &Function, const FunctionGraph &Graph,
-                   const BinaryImage &Image, std::string &Why) = nullptr;
+  /// Settles what only the graph shows of a function's instructions, called
+  /// with each round's graph before the function is evaluated: lifts again
+  /// as one operation the instructions of a block that are one operation on
+  /// the machine's register pairs, as the AVR's byte instructions are, or
+  /// checks that code for an early MIPS processor keeps to its pipeline.
+  /// False, with \p Why, for a function that cannot be read so.
+  bool (*SettleGraph)(ExploredFunction &Function, const FunctionGraph &Graph,
+                      const BinaryImage &Image, std::string &Why) = nullptr;
   /// Where 32-bit SEH's runtime puts the frame pointer it enters an
   /// __except body with: these bytes above the registration record the
   /// function put in fs:[0]. Zero where the platform has no such runtime.
@@ -654,6 +672,11 @@ struct RegisterModel {
   unsigned StackWordBytes = 0;
   unsigned stackWord() const {
     return StackWordBytes ? StackWordBytes : AddressBytes;
+  }
+  /// First byte of the low part of a stack word, in memory order.
+  unsigned lowStackInset(unsigned Bytes) const {
+    const unsigned Word = stackWord();
+    return !LittleEndian && Bytes < Word ? Word - Bytes : 0;
   }
   /// A floating argument past the floating argument registers goes where
   /// an integer would, in the next integer register while one is left and
@@ -781,6 +804,14 @@ struct RegisterModel {
                Vectors.Count * (Vectors.Stride / VectorFile::PartBytes) &&
            CellWidths[Cell] > VectorFile::PartBytes;
   }
+  /// Whether \p Cell is of the register file that has the integer result, the
+  /// general registers'. Flags and floating and vector registers are of others.
+  bool isGeneral(uint32_t Cell) const {
+    for (const CellRange &Range : Ranges)
+      if ((Range.FirstCell <= Cell) != (Range.FirstCell <= IntegerResult))
+        return false;
+    return true;
+  }
 
   /// Whether \p V reads the guard the image's functions keep in their
   /// frames, as the fields above say where it is kept. \p ImportAt gives
@@ -806,7 +837,7 @@ private:
   static constexpr uint32_t NoByteCell = UINT32_MAX;
   std::vector<uint32_t> ByteCells;
   std::vector<uint8_t> CellWidths;
-  std::vector<uint64_t> CellOffsets;
+  std::vector<uint32_t> CellOffsets;
   VectorView Held = 0;
 };
 
@@ -848,6 +879,11 @@ bool x64WindowsUserImportPositions(const BinaryImage &Image,
                                    RegisterModel::DeclaredPositions &Positions);
 RegisterModel aarch64RegisterModel(const BinaryImage &Image);
 RegisterModel armRegisterModel(const BinaryImage &Image);
+RegisterModel m68kRegisterModel(const BinaryImage &Image);
+RegisterModel spuRegisterModel(const BinaryImage &Image);
+/// Keep an indirect target live when a guarded SPU instruction
+/// overwrites its source with the link before taking either path.
+void holdSPUGuardedTarget(llvm::MutableArrayRef<LowOp> Ops);
 RegisterModel mipsRegisterModel(const BinaryImage &Image);
 RegisterModel powerPCRegisterModel(const BinaryImage &Image);
 unsigned armInstructionFollowers(InstructionMode Mode, const uint8_t *Bytes,
@@ -856,6 +892,8 @@ RegisterModel riscvRegisterModel(const BinaryImage &Image);
 RegisterModel sparcRegisterModel(const BinaryImage &Image);
 RegisterModel xtensaRegisterModel(const BinaryImage &Image);
 RegisterModel avrRegisterModel(const BinaryImage &Image);
+void findX64NamedAddresses(llvm::ArrayRef<uint8_t> Code, va_t At, va_t Begin,
+                           va_t End, llvm::SmallVectorImpl<va_t> &Named);
 bool matchX86JumpTable(const ValueGraph &Values, unsigned AddressBytes,
                        Value Destination, JumpTableShape &Shape);
 bool matchAArch64JumpTable(const ValueGraph &Values, unsigned AddressBytes,
@@ -904,6 +942,9 @@ uint8_t touchesX86FloatingEnvironment(llvm::ArrayRef<WalkOp> Ops);
 bool rebaseX87Stack(ExploredFunction &Function, const FunctionGraph &Graph,
                     const CallFacts *Facts, bool CanTakeInput, bool Listing,
                     bool &ReturnsOnStack, std::string &Why);
+/// Bind physical MMX accesses to the image's owned x87 context.
+bool bindMMXContext(const BinaryImage &Image, va_t Address,
+                    std::vector<LowOp> &Ops);
 /// Preserve unplaced x87 instructions in a partial listing.
 bool listUnplacedX87(ExploredFunction &Function, const BinaryImage &Image,
                      const RegisterModel &Registers, const CallFacts &Facts);

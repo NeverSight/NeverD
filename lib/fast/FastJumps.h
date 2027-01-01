@@ -50,11 +50,16 @@ struct ResolvedJump {
   bool OpenTarget = false;
   /// Keep the evidence for a runtime source in the listing.
   bool Describe = false;
+  /// The cases are places in a run of code (JumpTableShape::Entry::Place).
+  bool IntoCode = false;
   /// The destination is read from a register a call was taken to leave
   /// anything in.
   bool LeftByCall = false;
   /// What a function it calls returns was asked for, to bound its index.
   bool AsksResults = false;
+  /// Its table was read to where the image shows it to end, not to a bound
+  /// the code gives the index.
+  bool OpenTable = false;
 };
 
 /// How a jump table's destination is formed from its index, as an
@@ -72,6 +77,11 @@ struct JumpTableShape {
     UnsignedOffset,
     /// The destination itself.
     Address,
+    /// Nothing is read: the destination is the place of the entry, in a run
+    /// of code that often holds a jump for each case.
+    Place,
+    /// Add a word to Base at the entry width, then sign extend the sum.
+    SignedWordOffset,
   } Entries = Entry::SignedOffset;
   uint64_t Base = 0;
   /// An offset counts units of two to the power Shift.
@@ -126,15 +136,17 @@ bool sourcesOf(const RegisterModel &Registers, const FunctionGraph &Graph,
 bool sourcesFit(uint64_t Largest, unsigned Narrowest, unsigned NarrowestSigned);
 /// Classifies the computed jumps of \p Body, evaluated from
 /// \p Function, into \p Jumps, one entry for each. \p Facts, where
-/// given, says what the functions it calls return. May add values to
-/// \p Values.
+/// given, says what the functions it calls return. A table whose index
+/// nothing checks is read where \p ReadsOpenTables is set, and otherwise
+/// leaves where its jump goes unknown. May add values to \p Values.
 void resolveComputedJumps(const BinaryImage &Image,
                           const RegisterModel &Registers,
                           const ImageNames &Names, const FunctionGraph &Graph,
                           const FunctionBody &Body, ValueGraph &Values,
                           const ExploredFunction &Function,
                           std::vector<ResolvedJump> &Jumps,
-                          const CallFacts *Facts = nullptr);
+                          const CallFacts *Facts = nullptr,
+                          bool ReadsOpenTables = true);
 
 } // namespace fast
 } // namespace neverd

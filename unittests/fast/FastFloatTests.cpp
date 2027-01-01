@@ -888,7 +888,8 @@ TEST(FastFloat, FollowsTheScalarAcrossRangeAndSignTests) {
   // EAX holds the magnitude, then either the biased range or the
   // original bits for a sign test. The bare return joins an unchanged
   // input with its square. Both arms also copy EAX to ESI, so a read
-  // since the last write alone cannot justify ignoring that write.
+  // since the last write alone cannot justify ignoring that write: only
+  // a comparison of what it wrote can, whatever the mask.
   auto Text = [](uint8_t Range, uint8_t Sign, uint8_t Mask,
                  SegmentFlags Flags) {
     const uint8_t Bytes[] = {
@@ -937,9 +938,9 @@ TEST(FastFloat, FollowsTheScalarAcrossRangeAndSignTests) {
   EXPECT_EQ(Scalar.find("return rax;"), std::string::npos) << Scalar;
   expectHas(Text(0xff, 0xc0, 0x7f, Read), {"return rax;"});
   expectHas(Text(0xf8, 0xff, 0x7f, Read), {"return rax;"});
-  expectHas(Text(0xf8, 0xc0, 0x3f, Read), {"return rax;"});
+  expectHas(Text(0xf8, 0xc0, 0x3f, Read), {"return xmm0_0;"});
   expectHas(Text(0xf8, 0xc0, 0x7f, Read | SegmentFlags::Writable),
-            {"return rax;"});
+            {"return xmm0_0;"});
 }
 
 // An SSE instruction that leaves MXCSR alone is C's operation: the minimum
@@ -1202,6 +1203,68 @@ TEST(FastFloat, LeavesOutTheSaveOfAFloatingRegisterWiderThanAnAddress) {
                    "return s0_0 == v1;"});
   EXPECT_FALSE(fasttest::namesFrameSlot(Wide)) << Wide;
   expectHas(functionText(Text, "other"), {"return 1.0;"});
+}
+
+// A function with a variable argument list keeps every floating argument
+// register in its frame for `va_arg`, also where it takes only numbers from
+// the list and so keeps no integer one. One that takes eight numbers by name
+// uses them:
+//
+//   eight: addsd %xmm1, %xmm0; ... addsd %xmm7, %xmm0; ret
+//   homes: movsd %xmm0, -0x8(%rsp); ... movsd %xmm7, -0x40(%rsp);
+//          movsd -0x8(%rsp), %xmm0; addsd -0x38(%rsp), %xmm0; ret
+//   sums:  sub $0xd8, %rsp; test %al, %al; je 1f;
+//          movaps %xmm0, 0x50(%rsp); ... movaps %xmm7, 0xc0(%rsp);
+//          1: lea 0xe0(%rsp), %rax; mov %rax, 0x10(%rsp);
+//          lea 0x20(%rsp), %rax; mov %rax, 0x18(%rsp);
+//          movl $0x30, 0xc(%rsp); lea 0x8(%rsp), %rsi; add $1, %edi;
+//          call sink; add $0xd8, %rsp; ret
+//   sink:  mov 0x8(%rsi), %rax; add %edi, %eax; ret
+TEST(FastFloat, EightNumbersAreNoVariableArgumentList) {
+  constexpr uint8_t Bytes[] = {
+      0xf2, 0x0f, 0x58, 0xc1, 0xf2, 0x0f, 0x58, 0xc2, 0xf2, 0x0f, 0x58, 0xc3,
+      0xf2, 0x0f, 0x58, 0xc4, 0xf2, 0x0f, 0x58, 0xc5, 0xf2, 0x0f, 0x58, 0xc6,
+      0xf2, 0x0f, 0x58, 0xc7, 0xc3, 0xf2, 0x0f, 0x11, 0x44, 0x24, 0xf8, 0xf2,
+      0x0f, 0x11, 0x4c, 0x24, 0xf0, 0xf2, 0x0f, 0x11, 0x54, 0x24, 0xe8, 0xf2,
+      0x0f, 0x11, 0x5c, 0x24, 0xe0, 0xf2, 0x0f, 0x11, 0x64, 0x24, 0xd8, 0xf2,
+      0x0f, 0x11, 0x6c, 0x24, 0xd0, 0xf2, 0x0f, 0x11, 0x74, 0x24, 0xc8, 0xf2,
+      0x0f, 0x11, 0x7c, 0x24, 0xc0, 0xf2, 0x0f, 0x10, 0x44, 0x24, 0xf8, 0xf2,
+      0x0f, 0x58, 0x44, 0x24, 0xc8, 0xc3, 0x48, 0x81, 0xec, 0xd8, 0x00, 0x00,
+      0x00, 0x84, 0xc0, 0x74, 0x37, 0x0f, 0x29, 0x44, 0x24, 0x50, 0x0f, 0x29,
+      0x4c, 0x24, 0x60, 0x0f, 0x29, 0x54, 0x24, 0x70, 0x0f, 0x29, 0x9c, 0x24,
+      0x80, 0x00, 0x00, 0x00, 0x0f, 0x29, 0xa4, 0x24, 0x90, 0x00, 0x00, 0x00,
+      0x0f, 0x29, 0xac, 0x24, 0xa0, 0x00, 0x00, 0x00, 0x0f, 0x29, 0xb4, 0x24,
+      0xb0, 0x00, 0x00, 0x00, 0x0f, 0x29, 0xbc, 0x24, 0xc0, 0x00, 0x00, 0x00,
+      0x48, 0x8d, 0x84, 0x24, 0xe0, 0x00, 0x00, 0x00, 0x48, 0x89, 0x44, 0x24,
+      0x10, 0x48, 0x8d, 0x44, 0x24, 0x20, 0x48, 0x89, 0x44, 0x24, 0x18, 0xc7,
+      0x44, 0x24, 0x0c, 0x30, 0x00, 0x00, 0x00, 0x48, 0x8d, 0x74, 0x24, 0x08,
+      0x83, 0xc7, 0x01, 0xe8, 0x08, 0x00, 0x00, 0x00, 0x48, 0x81, 0xc4, 0xd8,
+      0x00, 0x00, 0x00, 0xc3, 0x48, 0x8b, 0x46, 0x08, 0x01, 0xf8, 0xc3,
+  };
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  const std::string Text =
+      fasttest::decompile(Image, {{Image.Entry, "eight"},
+                                  {Image.Entry + 0x1d, "homes"},
+                                  {Image.Entry + 0x5a, "sums"},
+                                  {Image.Entry + 0xd0, "sink"}});
+  const std::string Eight = functionText(Text, "eight");
+  EXPECT_NE(Eight.find("double eight(double xmm0_0, "), std::string::npos)
+      << Text;
+  EXPECT_NE(Eight.find(", double xmm7_0)"), std::string::npos) << Text;
+  const std::string Homes = functionText(Text, "homes");
+  EXPECT_NE(Homes.find("double homes(double"), std::string::npos) << Text;
+  EXPECT_EQ(Homes.find("..."), std::string::npos) << Text;
+  EXPECT_NE(functionText(Text, "sums").find("sums(uint32_t rdi, ...)"),
+            std::string::npos)
+      << Text;
 }
 
 } // namespace

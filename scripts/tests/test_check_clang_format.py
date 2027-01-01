@@ -3,7 +3,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from unittest import mock
 
 from scripts import check_clang_format
 
@@ -146,6 +147,59 @@ class ClangFormatCheckTests(unittest.TestCase):
         self.assertEqual(
             [path for command in format_commands for path in command[3:]], paths
         )
+
+    def test_windows_batches_respect_utf16_command_line_limit(self) -> None:
+        paths = [f"lib/{'long folder 😀/' * 60}file_{index:03}.cpp"
+                 for index in range(129)]
+        format_commands = []
+
+        def run_command(command, **kwargs):
+            # Model CreateProcessW's UTF-16 command-line budget, including NUL.
+            units = len(subprocess.list2cmdline(command).encode("utf-16-le")) // 2 + 1
+            if units > 32767:
+                raise OSError("command line too long")
+            format_commands.append(command)
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        context = check_clang_format.ExecutionContext(
+            Path("/repo"), "C:/Program Files/clang-format.exe", run_command,
+            io.StringIO(),
+        )
+        with mock.patch.object(check_clang_format.sys, "platform", "win32"):
+            result = check_clang_format.check_paths(paths, context)
+        self.assertEqual(result, 0, context.stderr.getvalue())
+        self.assertEqual([path for cmd in format_commands for path in cmd[3:]], paths)
+        self.assertGreater(len(format_commands), 3)
+
+    def test_single_oversized_windows_argument_fails_before_invocation(self) -> None:
+        def run_command(command, **kwargs):
+            self.fail(f"unexpected formatter command: {command[:3]}")
+
+        context = check_clang_format.ExecutionContext(
+            Path("/repo"), "clang-format", run_command, io.StringIO(),
+        )
+        with mock.patch.object(check_clang_format.sys, "platform", "win32"):
+            result = check_clang_format.check_paths(
+                ["lib/" + "😀" * 17000 + ".cpp"], context
+            )
+        self.assertEqual(result, 2)
+        self.assertIn("single formatter path exceeds Windows command-line limit",
+                      context.stderr.getvalue())
+
+    def test_source_filter_matches_pure_posix_path_semantics(self) -> None:
+        for directory in ("lib", "include", "./lib", "/lib", "docs",
+                          "tools//nested", "plugins/./nested", "unittests/.."):
+            for name in ("a.cpp", ".cpp", "a.CPP", "a.", "a..hpp",
+                         "a.test.cc", ".hidden.hpp", "a.cpp/", "a.cpp/.",
+                         ".", "..", "😀 space.h", "no_extension"):
+                path = directory + "/" + name
+                candidate = PurePosixPath(path)
+                expected = (len(candidate.parts) > 1
+                            and candidate.parts[0] in check_clang_format.SOURCE_ROOTS
+                            and candidate.suffix.lower() in check_clang_format.SOURCE_SUFFIXES)
+                with self.subTest(path=path):
+                    self.assertEqual(check_clang_format.is_first_party_source(path),
+                                     expected)
 
     def test_format_violation_reports_the_checked_path(self) -> None:
         def run_command(command: list[str], **kwargs: object):

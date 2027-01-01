@@ -13,9 +13,13 @@ import re
 import tempfile
 
 try:
-    from .generate_objc_declarations import Clang, CXCursor, CXString, TARGETS, catalog_rows, framework_module_aliases
+    from .generate_objc_declarations import (
+        Clang, CXCursor, CXString, TARGETS, catalog_rows, declaration_lines,
+        framework_module_aliases)
 except ImportError:
-    from generate_objc_declarations import Clang, CXCursor, CXString, TARGETS, catalog_rows, framework_module_aliases
+    from generate_objc_declarations import (
+        Clang, CXCursor, CXString, TARGETS, catalog_rows, declaration_lines,
+        framework_module_aliases)
 
 DEFAULT_FRAMEWORKS = (
     "CoreData", "CoreLocation", "CoreSpotlight", "QuartzCore",
@@ -98,13 +102,11 @@ def render(frameworks, version, compiler):
              f"// {compiler}", "// Target profiles: " + ", ".join(TARGETS),
              "// Public imports: " + ", ".join(framework_header(name) for name, _, _ in sorted(frameworks)),
              "// No framework source implementation is included.",
-             "// Empty encodings are negative evidence; nullptr means no declaration."]
-    for name, modules, profiles in sorted(frameworks):
-        for row in catalog_rows(profiles):
-            lines.append("{" + ", ".join(
-                "nullptr" if value is None else json.dumps(value)
-                for value in (name, modules, *row)) + "},")
-    return "\n".join(lines + ["    // clang-format on", ""])
+             "// Empty encodings are negative evidence; OBJC_NO_DECLARATION means none."]
+    lines.extend(declaration_lines(
+        (name, modules, *row) for name, modules, profiles in sorted(frameworks)
+        for row in catalog_rows(profiles)))
+    return "\n".join(lines + ["// clang-format on", ""])
 
 
 def main():
@@ -134,7 +136,7 @@ def main():
             parser.error("generated catalog differs; regenerate with this SDK")
     else:
         args.output.write_text(output)
-    print(f"verified {sum(line.startswith('{') for line in output.splitlines())} framework declarations")
+    print(f"verified {output.count('OBJC_DECLARATION(')} framework declarations")
 
 
 if __name__ == "__main__":

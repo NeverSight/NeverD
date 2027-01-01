@@ -14,6 +14,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../ARM/ARMIndexedTransfer.h"
 #include "JumpTableResolverDetail.h"
 
 #include "neverd/Limits.h"
@@ -684,6 +685,19 @@ void CFGBuilder::extractJumpTables(LowFunc &Func) {
     for (const LowInstructionBoundary &Boundary : Block.InstructionBoundaries)
       ReachableInsns.insert(Boundary.Address);
 
+  // The unit an operation at this address belongs to.  A branch and the
+  // instruction in its delay slot are one unit, recorded at the branch.
+  auto unitAt = [&](va_t Addr) -> const InsnRecord * {
+    const auto Next = Insns.upper_bound(Addr);
+    if (Next == Insns.begin())
+      return nullptr;
+    const auto &[Start, Unit] = *std::prev(Next);
+    const bool Holds =
+        Start == Addr ||
+        (Unit.DelaySlot && Start + Unit.DelaySlot->Offset == Addr);
+    return Holds && ReachableInsns.count(Start) ? &Unit : nullptr;
+  };
+
   auto selectorUseRef = [&](const JumpTableValueOccurrence &Occurrence)
       -> std::optional<JumpTableSelectorUseRef> {
     // A constant has no SSA lifetime to bind. The shared dispatch owner uses
@@ -691,15 +705,15 @@ void CFGBuilder::extractJumpTables(LowFunc &Func) {
     if (Occurrence.Value.isConst())
       return std::nullopt;
     if (Occurrence.Addr == InvalidVA || Occurrence.Seq < 0 ||
-        Occurrence.Value.Size == 0 || !ReachableInsns.count(Occurrence.Addr))
+        Occurrence.Value.Size == 0)
       return std::nullopt;
-    auto InsnIt = Insns.find(Occurrence.Addr);
-    if (InsnIt == Insns.end())
+    const InsnRecord *Unit = unitAt(Occurrence.Addr);
+    if (!Unit)
       return std::nullopt;
 
     const LowOp *UseOp = nullptr;
     std::optional<uint8_t> MatchedInputNo;
-    for (const LowOp &Op : InsnIt->second.Ops) {
+    for (const LowOp &Op : Unit->Ops) {
       if (Op.Addr != Occurrence.Addr || Op.Seq != Occurrence.Seq)
         continue;
 
@@ -762,6 +776,24 @@ void CFGBuilder::extractJumpTables(LowFunc &Func) {
     if ((Rec.ScalarBranchInput || Rec.ComputedScalarTargets ||
          Rec.ValueDispatch) &&
         Rec.IsIndirect) {
+      if (Rec.ComputedScalarTargets && Rec.Mode == InstructionMode::ARM &&
+          Rec.IsInstructionGuard) {
+        // Only the taken path is in range. Compare the index instead of
+        // loading an address from the original image in generated code.
+        const auto *Shift = detail::armIndexShift(Rec.Ops);
+        if (!Shift) {
+          Func.AnalysisOnly = true;
+          continue;
+        }
+        JT.SelectorUseRefs.push_back({Shift->Addr, Shift->Seq, Shift->Opcode,
+                                      JumpTableSelectorUseRef::ValueRole::Input,
+                                      0, Shift->Inputs[0].Size});
+        JT.IndexDomainAuthenticated = true;
+        for (size_t I = 0; I < JT.Targets.size(); ++I)
+          JT.CaseLabels.push_back(static_cast<int64_t>(I));
+        Func.JumpTables.push_back(std::move(JT));
+        continue;
+      }
       JT.OriginalAddressSelector = Rec.ScalarBranchInput.has_value();
       JT.ValueDispatch = JT.MutatedUnsafe = Rec.ValueDispatch;
       // A jump through a relative table of this function's code adds the
@@ -804,10 +836,20 @@ void CFGBuilder::extractJumpTables(LowFunc &Func) {
                Op.Inputs[0].Size});
       if (JT.SelectorUseRefs.size() != 1)
         continue;
-      for (va_t Target : JT.Targets)
-        JT.CaseLabels.push_back(static_cast<int64_t>(Target));
-      (JT.ValueDispatch ? Func.ValueDispatches : Func.JumpTables)
-          .push_back(std::move(JT));
+      if (!JT.ValueDispatch) {
+        for (va_t Target : JT.Targets)
+          JT.CaseLabels.push_back(static_cast<int64_t>(Target));
+        Func.JumpTables.push_back(std::move(JT));
+        continue;
+      }
+      std::vector<va_t> Labels;
+      Labels.swap(JT.Targets);
+      for (va_t Label : Labels)
+        for (va_t Value : valuesNaming(Rec, Label)) {
+          JT.Targets.push_back(Label);
+          JT.CaseLabels.push_back(static_cast<int64_t>(Value));
+        }
+      Func.ValueDispatches.push_back(std::move(JT));
       continue;
     }
 

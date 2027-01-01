@@ -42,6 +42,7 @@ class DebugContext;
 struct MedValueReads;
 
 struct BinaryImage;
+struct CalleeEntryRegisters;
 struct AnalysisCacheWarmup;
 struct OmittedCalleeBodies;
 struct PipelineResult;
@@ -58,6 +59,24 @@ void visitOmittedCallSignatureBodies(
     const BinaryImage &Img, const PipelineResult &Result,
     llvm::ArrayRef<va_t> Entries,
     llvm::function_ref<void(const LowFunc &)> Visit);
+
+/// Observe native n32/n64 direct targets in the same way for frame
+/// qualification and call recovery, including omitted original bodies.
+std::map<va_t, CalleeEntryRegisters> mipsEntryRegisterReads(
+    const BinaryImage &Image, const PipelineResult &Result,
+    std::set<va_t> Entries, const DebugContext *Debug,
+    llvm::function_ref<bool(const LowFunc &)> Accept = nullptr);
+
+/// The imports an omitted MIPS body can call, without adding these
+/// declarations to the caller's selected functions.
+struct MIPSImportBindings {
+  std::map<va_t, FloatingCallArguments> Signatures;
+  std::set<va_t> UserPrototypes;
+};
+
+MIPSImportBindings omittedMIPSImports(const BinaryImage &Image,
+                                      const PipelineResult &Result,
+                                      const DebugContext *Debug);
 /// Scalar call contracts from the image-wide inventory, including functions
 /// with no calls in the selection. A run without that inventory uses its own.
 const std::map<va_t, FixedIntegerCallArguments> &
@@ -75,6 +94,26 @@ struct GlobalCalleeSolve;
 class RelocationSymbolIndex;
 class NoReturnCalleeProver;
 
+/// Both the selected functions and their omitted callees read these maps
+/// from the same unchanged image. Build each at its first use, before the
+/// workers that borrow it start. No selection or call summary enters either.
+class ImageCallIndexes {
+public:
+  explicit ImageCallIndexes(const BinaryImage &Img);
+  bool readFrom(const BinaryImage &Img) const;
+  const std::map<va_t, std::string> &functionNames() const;
+  const std::map<va_t, PointerVariableCallee> &pointerCallees() const;
+
+private:
+  const BinaryImage &Image;
+  const Symbol *SymbolData;
+  size_t SymbolCount;
+  const Export *ExportData;
+  size_t ExportCount;
+  mutable std::optional<std::map<va_t, std::string>> FunctionNames;
+  mutable std::optional<std::map<va_t, PointerVariableCallee>> PointerCallees;
+};
+
 /// What reading the signature bodies of omitted callees read of each callee
 /// (recoverModuleCallAbi): how its lift's blocks count against the bound on
 /// the operations read, and the typed body its conversion gives.  The lift
@@ -82,6 +121,8 @@ class NoReturnCalleeProver;
 /// read, so a restricted run takes it as read where those summaries read the
 /// same under the keys the conversion read them under.
 struct OmittedCalleeMemo {
+  explicit OmittedCalleeMemo(size_t Limit = SIZE_MAX) : Limit(Limit) {}
+
   /// The call summaries of a run under one key.
   struct SummaryRead {
     va_t Key = 0;
@@ -169,6 +210,9 @@ struct OmittedCalleeMemo {
     /// What the pass counts against the memo's bound.
     size_t Bytes = 0;
   };
+  /// What recovery changed of the signature the conversion of a body has:
+  /// nothing, only its result's type, or its parameters.
+  enum class SignatureChange : uint8_t { None, Result, Parameters };
   /// A run's recovery (recoverModuleCallAbi) of a conversion's body as an
   /// omitted callee: what it read under each key it read, the body's entry
   /// first, the summaries it left at the entry, what bounds the run's calls
@@ -184,9 +228,10 @@ struct OmittedCalleeMemo {
     size_t Parameters = 0;
     bool IsVariadic = false;
     bool SourceParametersBound = false;
-    /// Recovery retained every carrier and type of the conversion's signature.
-    /// A warm selection must not publish a declaration a cold one rejected.
-    bool PreservesDeclaration = false;
+    /// Whether recovery retained every carrier and type of the conversion's
+    /// signature.  A warm selection must not publish a declaration a cold one
+    /// rejected.
+    SignatureChange Changed = SignatureChange::Parameters;
     int RegisterArity = 0;
     int TotalArity = 0;
     std::vector<uint64_t> IntegerArgumentRegisters;
@@ -229,7 +274,7 @@ struct OmittedCalleeMemo {
     size_t Parameters = 0;
     bool RecoveredVariadic = false;
     bool SourceParametersBound = false;
-    bool PreservesDeclaration = false;
+    SignatureChange Changed = SignatureChange::Parameters;
     /// The summaries the omitted recovery leaves at the body's entry.
     std::optional<int> EntryRegArity;
     std::optional<int> EntryTotalArity;
@@ -329,10 +374,16 @@ struct OmittedCalleeMemo {
   /// read-ahead fills three quarters of it, the more the larger it is: a
   /// share of the host's physical memory, between
   /// kPipelineCallAbiDetailMaxBytes and kPipelineCallAbiDetailMaxBytesCeiling.
-  static size_t maxBytes();
+  /// A session can opt into a smaller cache without changing other sessions.
+  size_t maxBytes() const;
   /// Read of \p Img with \p Result's function-pointer variables; starts
   /// again when this was read of another image or with other variables.
   void adopt(const BinaryImage &Img, const PipelineResult &Result);
+  /// A selection may create its inventory before or after this memo.
+  /// Only the adopted image keeps a strong reference on the memo's behalf.
+  std::weak_ptr<const ImageCallIndexes> InventoryCalls;
+  std::shared_ptr<const ImageCallIndexes>
+  callIndexes(const BinaryImage &Img) const;
   /// The conversion whose body \p Body is, where the memo holds it.
   Conversion *conversionOf(const MedFunc &Body);
   /// Keeps \p Kept as \p Holder's probe used last, where its probe used
@@ -369,7 +420,7 @@ struct OmittedCalleeMemo {
   /// The function-pointer variables of the image the memo adopted
   /// (collectPointerVariableCallees), read when it adopts the image.
   const std::map<va_t, PointerVariableCallee> &pointerCallees() const {
-    return PointerCallees;
+    return Calls->pointerCallees();
   }
   /// The code owners of the image the memo adopted, indexed for the lifts of
   /// the callees read of it, where they first need them.  Like the analysis
@@ -429,11 +480,8 @@ private:
   SharedValue<std::map<va_t, va_t>> CallArgumentSources;
   std::shared_ptr<const std::set<va_t>> KnownEntries;
   std::set<va_t> FunctionEntries;
-  std::map<va_t, PointerVariableCallee> PointerCallees;
+  std::shared_ptr<const ImageCallIndexes> Calls;
   std::optional<ExecutableCodeOwnerIndex> CodeOwners;
-  std::optional<std::map<va_t, std::string>> FunctionNames;
-  const Export *NamedExports = nullptr;
-  size_t NamedExportCount = 0;
   std::shared_ptr<const detail::AbsoluteRelocationRootIndex>
       AbsoluteRelocationRoots;
   std::shared_ptr<const libc::NoReturnTargetIndex> NoReturnTargets;
@@ -441,6 +489,7 @@ private:
   std::optional<std::vector<va_t>> CodePointerTargets;
   // 注：NoReturnTargets 成员已在上方声明；此处仅保留 fork 的 prover 成员。
   std::shared_ptr<const NoReturnCalleeProver> NoReturnCallees;
+  size_t Limit;
   size_t Bytes = 0;
   uint64_t Clock = 0;
 };
@@ -475,20 +524,24 @@ void refineSourcePointerParameters(const BinaryImage &Image,
 /// width, its hidden indirect-result pointer, and whether it is variadic or
 /// consumes a va_list.  A forwarder's signature grows from its callee's to a
 /// fixed point first, so the order of the functions does not matter.  Reads
-/// the types the functions have already been given (inferMedTypes).
+/// the types the functions have already been given (inferMedTypes).  Where
+/// \p SourceParameterReads holds, a callee known to return one of its
+/// arguments, as \p Dbg may state, gives its callers that argument's value.
 void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
                           const std::map<va_t, std::string> &AllFuncNames,
                           bool SourceDeclarations = false,
-                          bool SourceParameterReads = false);
+                          bool SourceParameterReads = false,
+                          const DebugContext *Dbg = nullptr);
 
 /// The bodies of the callees a run of some functions leaves out, read for
 /// their signatures as recoverModuleCallAbi reads them
 /// (PipelineResult::OmittedCallees), which keeps them for it: a pass before
-/// recovery that needs a callee's own facts reads the same bodies.
-const OmittedCalleeBodies &omittedCalleeBodies(const BinaryImage &Img,
-                                               PipelineResult &Result,
-                                               bool SourceDeclarations,
-                                               bool SourceParameterReads);
+/// recovery that needs a callee's own facts reads the same bodies.  Those of
+/// \p Floating are read too (OmittedCalleeBodies::FloatResults).
+const OmittedCalleeBodies &
+omittedCalleeBodies(const BinaryImage &Img, PipelineResult &Result,
+                    bool SourceDeclarations, bool SourceParameterReads,
+                    llvm::ArrayRef<va_t> Floating = {});
 
 /// Confirm caller-observed return shapes in omitted local callees. Uses the
 /// signature reader's complete lifts, conversion memo and work bounds; support

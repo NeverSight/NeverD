@@ -13,7 +13,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
-#include "../ARM/MedLLVMARMCodePointer.h"
+#include "../../RelocatedCodePointer.h"
 
 #include "neverd/Limits.h"
 #include "neverd/backend/LLVMValueProvenance.h"
@@ -196,6 +196,33 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       Base = Builder.CreateIntToPtr(FrameBaseInt, Builder.getPtrTy());
     }
     return Builder.CreateConstGEP1_64(Builder.getInt8Ty(), Base, Offset);
+  };
+
+  // A 68000 address is 32 bits even when the generated IR is compiled
+  // on a 64-bit host. Preserve the alloca pointer for a proved, bounded
+  // slot instead of truncating the host pointer to the guest's width.
+  const auto FrameSlotAddress = [&](const MedVar &V,
+                                    unsigned Bytes) -> llvm::Value * {
+    if (TargetArch != Arch::M68K || !FrameAlloca || !Bytes ||
+        V.Size != getTargetRegInfo(TargetArch).PointerSize)
+      return nullptr;
+    auto *Storage =
+        llvm::dyn_cast<llvm::ArrayType>(FrameAlloca->getAllocatedType());
+    if (!Storage || !Storage->getElementType()->isIntegerTy(8))
+      return nullptr;
+    const auto Slot =
+        canonicalFrameSlotKey(V, /*RequireEntryStackPointer=*/true);
+    if (!Slot || FrameEntrySPOffset > Storage->getNumElements())
+      return nullptr;
+    const uint64_t Size = Storage->getNumElements();
+    const int64_t Offset = Slot->second;
+    if (Offset < 0 ? -uint64_t(Offset) > FrameEntrySPOffset
+                   : uint64_t(Offset) > Size - FrameEntrySPOffset)
+      return nullptr;
+    const uint64_t Index = FrameEntrySPOffset + uint64_t(Offset);
+    if (Bytes > Size - Index)
+      return nullptr;
+    return Builder.CreateConstGEP1_64(Builder.getInt8Ty(), FrameAlloca, Index);
   };
 
   // Only machine instruction outputs write the physical error result. SSA edge
@@ -1162,6 +1189,8 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     }
     if (!Ptr && !IsSegmentRelative)
       Ptr = VariadicAddress({&AddrVar});
+    if (!Ptr && !IsSegmentRelative)
+      Ptr = FrameSlotAddress(AddrVar, Op.Output.Size);
     if (!Ptr) {
       rejectEscapingAddressFragment(AddrVar, "an unresolved load address");
       auto *Addr = IsSegmentRelative ? getRawSegmentOffset(AddrVar, Builder)
@@ -1311,6 +1340,8 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     }
     if (!Ptr && !IsSegmentRelative)
       Ptr = VariadicAddress({&AddrVar});
+    if (!Ptr && !IsSegmentRelative)
+      Ptr = FrameSlotAddress(AddrVar, Op.Inputs[1].Size);
     if (!Ptr) {
       rejectEscapingAddressFragment(AddrVar, "an unresolved store address");
       auto *Addr = IsSegmentRelative ? getRawSegmentOffset(AddrVar, Builder)
@@ -1373,9 +1404,12 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       return StoredAddressRelation ? traceValueVA(Op.Inputs[1])
                                    : traceSSAConst(Op.Inputs[1]);
     };
+    // A number a relocated image stores is none of its objects' addresses
+    // (constantNamesNoImageObject), whatever lies at that place.
     if (Img && !usesOriginalImageStorage() && StoresInput && Val &&
         Val->getType()->isIntegerTy() &&
-        (!StoredOccurrence.hasExplicitProvenance() || StoredAddressRelation)) {
+        (!StoredOccurrence.hasExplicitProvenance() || StoredAddressRelation) &&
+        !constantNamesNoImageObject(Op.Inputs[1])) {
       const bool HasMatchingSlotReload =
           frameSlotHasMatchingKeyLoad(Op.Inputs[0]);
       bool FrameReSymbolized =
@@ -1578,8 +1612,12 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
           Builder.CreateIntCast(Desired, ValTy, false, "atomic_cmp_desired");
     llvm::Value *Ptr = resolveAtomicMemoryPtr(
         Op.Inputs[0], Op.Output.Size, ValTy, Builder, Op.MemoryAddressSpace);
+    // MC68020 CAS can address an unaligned operand. The size of a
+    // transfer alone is not an alignment promise on this processor.
+    const auto Alignment =
+        TargetArch == Arch::M68K ? llvm::Align(1) : llvm::Align(Op.Output.Size);
     auto *CmpXchg = Builder.CreateAtomicCmpXchg(
-        Ptr, Expected, Desired, llvm::MaybeAlign(Op.Output.Size),
+        Ptr, Expected, Desired, Alignment,
         toLLVMAtomicOrdering(Op.MemoryOrdering),
         toLLVMAtomicCmpXchgFailureOrdering(Op.MemoryOrdering));
     CmpXchg->setWeak(false);

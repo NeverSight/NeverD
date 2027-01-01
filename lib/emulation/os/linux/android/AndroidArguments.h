@@ -1,4 +1,4 @@
-//===- AndroidArguments.h - Bionic AAPCS64 scalar varargs -------*- C++ -*-===//
+//===- AndroidArguments.h - Bionic LP64 scalar varargs ----------*- C++ -*-===//
 //
 // NeverD Decompiler
 //

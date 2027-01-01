@@ -48,11 +48,17 @@ struct ReferenceImageIndex;
 /// Linear native decode from \p Addr, bounded by \p Span bytes when nonzero
 /// and by \p Limit instructions.  Mode selection, segment bounds and ARM state
 /// checks are those of the published disassembly; \p Visit returns false to
-/// stop after an instruction.
+/// stop after an instruction. Visitors leave the decoder configured for
+/// this image. A consumer that already knows the length
+/// and its complete result for this instruction can account for it in
+/// \p Reuse and return the length. Zero requests a fresh decode and visit.
 template <typename VisitorT>
-bool decodeNativeRange(const BinaryImage &Img, Decoder &Dec, va_t Addr,
-                       uint64_t Span, uint64_t Limit, VisitorT Visit) {
+bool decodeNativeRange(
+    const BinaryImage &Img, Decoder &Dec, va_t Addr, uint64_t Span,
+    uint64_t Limit, VisitorT Visit,
+    llvm::function_ref<unsigned(const uint8_t *, size_t)> Reuse = {}) {
   va_t Cur = Addr;
+  bool UniformX86 = false;
   std::optional<InstructionMode> PathMode = Img.instructionModeAt(Addr);
   for (uint64_t I = 0; I < Limit; ++I) {
     if (Cur < Addr)
@@ -77,19 +83,31 @@ bool decodeNativeRange(const BinaryImage &Img, Decoder &Dec, va_t Addr,
       break;
     const uint8_t *Bytes = Seg->Data.data() + Off;
 
-    if (!Dec.selectMode(Img, Cur, PathMode))
-      return false; // Unknown or conflicting instruction mode.
-    PathMode = Dec.currentMode();
-    DecodedInsn DI;
-    int Sz = Dec.decodeOne(Bytes, static_cast<size_t>(Avail64), Cur, DI);
-    if (Sz <= 0)
-      break;
-    if (Img.Arch == Arch::ARM &&
-        Img.instructionModeAt(Cur + Sz - 1, Dec.currentMode()) !=
-            Dec.currentMode())
-      break;
-    if (!Visit(DI, Bytes, Sz))
-      break;
+    // A previous range may have used another mode. Validate the first
+    // instruction before reusing a mode that covers the entire x86 image.
+    if (!UniformX86) {
+      if (!Dec.selectMode(Img, Cur, PathMode))
+        return false; // Unknown or conflicting instruction mode.
+      PathMode = Dec.currentMode();
+      UniformX86 = Dec.hasUniformX86Mode();
+    }
+    unsigned Sz = Reuse ? Reuse(Bytes, Avail64) : 0;
+    if (!Sz) {
+      DecodedInsn DI;
+      const int Decoded =
+          Dec.decodeOne(Bytes, static_cast<size_t>(Avail64), Cur, DI);
+      if (Decoded <= 0)
+        break;
+      Sz = Decoded;
+      if (Img.Arch == Arch::ARM &&
+          Img.instructionModeAt(Cur + Sz - 1, Dec.currentMode()) !=
+              Dec.currentMode())
+        break;
+      if (!Visit(DI, Bytes, Decoded))
+        break;
+    } else if (Sz > Avail64) {
+      return false;
+    }
     if (static_cast<uint64_t>(Sz) > InvalidVA - Cur)
       break;
     Cur += Sz;
@@ -154,15 +172,29 @@ public:
                             const DecodedInsn &DI,
                             const TargetRegInfo *StackRegisters = nullptr,
                             LowUndefinedTransfer *Undefined = nullptr);
-  /// References needed by the width inventory. Skip x86 scalar forms whose
-  /// operands prove that the single instruction cannot access a fixed address.
-  llvm::SmallVector<InstructionRef, 2>
-  dataAccesses(const BinaryImage &Img, Decoder &Dec, const DecodedInsn &DI);
-  /// The most recent lift, borrowed until the next summarize/dataAccesses.
+  struct DataAccesses {
+    llvm::SmallVector<InstructionRef, 2> Refs;
+    /// True only when the x86 operands exclude a fixed access at every
+    /// address. An empty result from an incomplete lift proves nothing.
+    bool NoFixedAddress = false;
+  };
+  /// References needed by the width inventory.
+  DataAccesses dataAccesses(const BinaryImage &Img, Decoder &Dec,
+                            const DecodedInsn &DI);
+  /// X86 width scans with no stated function size still need transfers
+  /// and no-return evidence to find the next instruction.
+  InstructionFlow x86DataFlow(const BinaryImage &Img, Decoder &Dec,
+                              const DecodedInsn &DI);
+  /// The last lift, borrowed until the next flow or data query.
   /// Only a successfully lifted instruction supplies operations to a sweep.
   llvm::ArrayRef<LowOp> operations() const { return Ops; }
 
 private:
+  /// Lift one physical row into Ops. Return the delay-slot length, zero
+  /// for an ordinary instruction, or no value for an unlifted row.
+  std::optional<uint16_t> lift(const BinaryImage &Img, Decoder &Dec,
+                               const DecodedInsn &DI,
+                               LowUndefinedTransfer *Undefined);
   const libc::NoReturnTargetIndex *NoReturnTargets;
   std::vector<LowOp> Ops;
   // The physical listing's borrowed cs_insn must survive slot decoding.

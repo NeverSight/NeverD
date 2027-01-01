@@ -28,6 +28,15 @@
 #include <QKeySequence>
 #endif
 
+#if defined(QT_GUI_LIB) && defined(Q_OS_MACOS)
+#include <QProcess>
+#elif defined(QT_GUI_LIB) && defined(Q_OS_WIN)
+#include <QScopeGuard>
+#include <objbase.h>
+#include <qt_windows.h>
+#include <shlobj.h>
+#endif
+
 namespace neverd::harness {
 namespace {
 constexpr int kRequestTimeoutMs = 30000;
@@ -146,6 +155,52 @@ bool WorkspaceClient::prepareClose() {
 
 QString WorkspaceClient::pathFromUrl(const QString &url) const {
   return localPath(url);
+}
+
+QString WorkspaceClient::fileLinkPath(const QString &link) const {
+  return QDir::toNativeSeparators(
+      projectFileLink(activeProject()["directory"].toString(), link));
+}
+
+bool WorkspaceClient::revealFileLink(const QString &link,
+                                     const QString &expected) {
+  // A file or project may have changed while the menu was open. Reveal
+  // only the original file; never launch the file itself, even for scripts.
+  const auto path = fileLinkPath(link);
+  if (!path.isEmpty() && path == expected) {
+#ifdef QT_GUI_LIB
+#ifdef Q_OS_MACOS
+    if (QProcess::startDetached(QStringLiteral("/usr/bin/open"), {"-R", path}))
+      return true;
+#elif defined(Q_OS_WIN)
+    // The terminal uses QCoreApplication and has no GUI platform plugin to
+    // initialize COM. Balance S_OK and S_FALSE, leaving an existing apartment
+    // with a different concurrency model untouched.
+    const auto apartment = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const auto cleanup = qScopeGuard([apartment] {
+      if (SUCCEEDED(apartment))
+        CoUninitialize();
+    });
+    PIDLIST_ABSOLUTE item = nullptr;
+    if ((SUCCEEDED(apartment) || apartment == RPC_E_CHANGED_MODE) &&
+        SUCCEEDED(SHParseDisplayName(reinterpret_cast<LPCWSTR>(path.utf16()),
+                                     nullptr, &item, 0, nullptr))) {
+      const auto shown = SHOpenFolderAndSelectItems(item, 0, nullptr, 0);
+      CoTaskMemFree(item);
+      if (SUCCEEDED(shown))
+        return true;
+    }
+#endif
+#ifndef Q_OS_MACOS
+    const auto folder = QUrl::fromLocalFile(QFileInfo(path).absolutePath());
+    if (qobject_cast<QGuiApplication *>(QCoreApplication::instance()) &&
+        QDesktopServices::openUrl(folder))
+      return true;
+#endif
+#endif
+  }
+  emit operationError(tr("Could not show this file in its folder."));
+  return false;
 }
 
 QString WorkspaceClient::shortcutText(const QString &sequence) const {
@@ -438,6 +493,8 @@ void WorkspaceClient::notify() {
       emit modelContextResolved(
           event.value("requestId").toInt(), event.value("tokens").toInt(), text,
           event.value("capabilities").toObject().toVariantMap());
+    else if (type == "passage_updated")
+      emit passageUpdated(event.value("thread").toObject().toVariantMap());
     else if (type == "advisor_resolved")
       emit advisorResolved(event.value("requestId").toString(),
                            event.value("answer").toString(), text);

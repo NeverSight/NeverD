@@ -1,0 +1,86 @@
+name: Desktop packages
+run-name: Zenella install · ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installed:
+    name: Installed Zenella (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 300
+    strategy:
+      max-parallel: 2
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: windows-2025, host: windows, arch: win64_msvc2022_64, qt_dir: msvc2022_64, cc: clang-cl, cxx: clang-cl}
+          - {runner: ubuntu-24.04, host: linux, arch: linux_gcc_64, qt_dir: gcc_64, cc: clang-18, cxx: clang++-18}
+    env:
+      SCCACHE_GHA_ENABLED: 'true'
+      PYTHONUTF8: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12.10'
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        if: runner.os == 'Windows'
+        with:
+          arch: x64
+      - name: Select the pinned Clang for the Visual Studio STL
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/ci/Install-WindowsFixtureClang.ps1 -AddToPath
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      - name: Install Qt, packaging tools and runtime inputs
+        run: |
+          git submodule update --init --depth 1 third_party/llvm-project third_party/capstone signatures
+          if [ "$RUNNER_OS" = Windows ]; then
+            python -m pip install 'aqtinstall @ git+https://github.com/miurahr/aqtinstall.git@8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b' ninja==1.11.1.3
+            echo "QT_QPA_FONTDIR=$WINDIR/Fonts" >> "$GITHUB_ENV"
+            curl --fail --location --retry 3 -o python.zip https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip
+            echo '4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3  python.zip' | sha256sum -c -
+            python -m zipfile -e python.zip embedded
+          else
+            sudo apt-get update
+            sudo apt-get install -y python3-dev patchelf libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 \
+              libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xkb1 libegl1 libopengl0
+            python -m pip install aqtinstall==3.3.0 ninja==1.11.1.3
+          fi
+          python -m aqt install-qt '${{ matrix.host }}' desktop 6.12.0 '${{ matrix.arch }}' -O "$RUNNER_TEMP/Qt"
+          echo "$RUNNER_TEMP/Qt/6.12.0/${{ matrix.qt_dir }}/bin" >> "$GITHUB_PATH"
+      - name: Build Release workbench, CLI, real Python engine and GUI test
+        run: |
+          args=()
+          if [ "$RUNNER_OS" = Windows ]; then
+            args+=("-DPython3_ROOT_DIR=$pythonLocation" "-DNEVERD_DESKTOP_PYTHON_RUNTIME=$GITHUB_WORKSPACE/embedded")
+            workspace=$(cygpath -m "$GITHUB_WORKSPACE")
+            export CFLAGS="-clang:-ffile-prefix-map=$workspace=."
+            export CXXFLAGS="$CFLAGS"
+          else
+            # Match the version resolved by the distribution's ELF loader.
+            args+=(-DPython3_EXECUTABLE=/usr/bin/python3 -DPython3_ROOT_DIR=/usr)
+            # Qt headers live under RUNNER_TEMP, outside the checkout.
+            # Map both roots before the release audit checks the entire home.
+            export CFLAGS="-ffile-prefix-map=$HOME=."
+            export CXXFLAGS="$CFLAGS"
+          fi
+          cmake -S . -B build-package -G Ninja -DCPACK_THREADS=4 \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} \
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/Qt/6.12.0/${{ matrix.qt_dir }}" \
+            -DNEVERD_ENABLE_PYTHON_PLUGINS=ON \
+            -DNEVERD_BUILD_GUI=ON -DNEVERD_BUILD_HARNESS=OFF -DNEVERD_WORKER_REAL_ENGINE_TESTS=ON \
+            -DBUILD_TESTING=ON -DNEVERD_ENABLE_SEMANTIC_TESTS=OFF "${args[@]}"
+          python scripts/build.py build-package --parallel 4 --target neverd-desktop-archive neverd-gui-processor-tests
+      - name: Extract desktop and CLI, check automatic open, graph and F5
+        run: python tools/neverd-worker/tests/installed_zenella.py build-package

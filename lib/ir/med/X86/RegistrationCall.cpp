@@ -6,6 +6,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/X86/X86RegistrationCall.h"
 #include "neverd/lift/X86/X86Regs.h"
 
@@ -18,6 +19,43 @@ llvm::ArrayRef<uint64_t> RegistrationCallABI::integerArgumentRegisters() const {
 }
 
 namespace {
+/// A declared CRT import can already have the object and ThrowInfo on
+/// its CALL before SSA. Match both physical stack words and the current
+/// operands. The historical effect cannot supply either value.
+bool hasBoundThrowArguments(const MedFunc &Func, const MedBlock &Block,
+                            const MedOp &Call, int Index, size_t &Work) {
+  constexpr unsigned Word = sizeof(uint32_t);
+  if (Call.NumInputs != 3 || Call.IsTailCall || Call.CalleeRegisterArgs ||
+      Call.CalleeVectorArgs || Call.CalleeStackArgs != 2 ||
+      !hasBoundIntegerCallArguments(Call))
+    return false;
+  static const auto Expected = fixedIntegerCallArguments(
+      Arch::X86, BinaryFormat::COFF, NdType::makeVoid(),
+      {NdType::makeInt(Word, false), NdType::makeInt(Word, false)});
+  if (!Expected || *Call.IntegerCallSignature != *Expected)
+    return false;
+  // A stale second record at the same occurrence is ambiguous even when
+  // the first record still agrees with the surviving operands.
+  if (Func.CallInfos.size() > limits::kMaxRegistrationEHStateWork - Work)
+    return false;
+  Work += Func.CallInfos.size();
+  const MedCallInfo *Info = nullptr;
+  for (const auto &Candidate : Func.CallInfos)
+    if (Candidate.BlockId == Block.Id && Candidate.OpIdx == Index) {
+      if (Info)
+        return false;
+      Info = &Candidate;
+    }
+  if (!Info || Info->IsIndirect ||
+      Info->TargetAddr != Call.Inputs[0].ConstVal || Info->Args.size() != 2)
+    return false;
+  for (unsigned I = 0; I != 2; ++I)
+    if (Info->Args[I].Size != Word || Call.Inputs[I + 1].Size != Word ||
+        Info->Args[I] != Call.Inputs[I + 1])
+      return false;
+  return true;
+}
+
 /// The cleanup a complete registration proof binds to this exact call.
 std::optional<uint32_t> checkedCallStackPop(const LowFunc &Func,
                                             const LowBlock &Block,
@@ -129,11 +167,19 @@ std::optional<uint32_t> registrationCallStackPop(const LowFunc &Func,
 std::optional<RegistrationCallABI> registrationCallABI(const MedFunc &Func,
                                                        const MedBlock &Block,
                                                        const MedOp &Call) {
+  size_t Work = 0;
+  return registrationCallABI(Func, Block, Call, Work);
+}
+
+std::optional<RegistrationCallABI> registrationCallABI(const MedFunc &Func,
+                                                       const MedBlock &Block,
+                                                       const MedOp &Call,
+                                                       size_t &Work) {
   if (!Func.ExceptionMetadata || !Func.RegistrationStates || Func.SkippedSSA ||
-      Call.Opcode != NdOp::CALL || Call.Dead || Call.NumInputs != 1 ||
-      !Call.Inputs[0].isConst() || Call.Inputs[0].Size != 4 ||
-      Call.Inputs[0].ConstVal > UINT32_MAX || Call.OriginSeq < 0 ||
-      Call.ExactArguments || Call.SourceCallHint ||
+      Call.Opcode != NdOp::CALL || Call.Dead || !Call.NumInputs ||
+      Call.NumInputs > Call.Inputs.size() || !Call.Inputs[0].isConst() ||
+      Call.Inputs[0].Size != 4 || Call.Inputs[0].ConstVal > UINT32_MAX ||
+      Call.OriginSeq < 0 || Call.ExactArguments || Call.SourceCallHint ||
       Func.Blocks.size() > limits::kMaxRegistrationEHRecords)
     return std::nullopt;
   const auto &EH = *Func.ExceptionMetadata;
@@ -145,6 +191,11 @@ std::optional<RegistrationCallABI> registrationCallABI(const MedFunc &Func,
       State.CallFrameEffects.size() > limits::kMaxRegistrationEHRecords ||
       State.CalleeContracts.size() > limits::kMaxRegistrationEHRecords)
     return std::nullopt;
+  if (Work >= limits::kMaxRegistrationEHStateWork ||
+      State.CallFrameEffects.size() >
+          limits::kMaxRegistrationEHStateWork - Work)
+    return std::nullopt;
+  Work += State.CallFrameEffects.size();
   const RegistrationCallFrameEffect *Effect = nullptr;
   for (const auto &Candidate : State.CallFrameEffects)
     if (Candidate.Address == Call.Addr && Candidate.OpSeq == Call.OriginSeq) {
@@ -184,7 +235,6 @@ std::optional<RegistrationCallABI> registrationCallABI(const MedFunc &Func,
                                            Callee.HasIndependentScalarReturn))))
     return std::nullopt;
 
-  size_t Work = 0;
   bool Found = false;
   for (const auto &CurrentBlock : Func.Blocks)
     for (const auto &Current : CurrentBlock.Ops) {
@@ -193,6 +243,11 @@ std::optional<RegistrationCallABI> registrationCallABI(const MedFunc &Func,
       if (Current.Addr != Call.Addr || Current.OriginSeq != Call.OriginSeq)
         continue;
       if (Found || &Current != &Call || &CurrentBlock != &Block)
+        return std::nullopt;
+      if ((Call.NumInputs != 1 || Call.IntegerCallSignature) &&
+          (!Callee.isRuntimeThrow() ||
+           !hasBoundThrowArguments(Func, Block, Call,
+                                   &Current - Block.Ops.data(), Work)))
         return std::nullopt;
       Found = true;
     }

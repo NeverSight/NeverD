@@ -29,6 +29,8 @@
 
 #include "llvm/ADT/ArrayRef.h"
 
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -63,6 +65,14 @@ ARMUnwindDecode decodeARM64UnwindCodes(llvm::ArrayRef<uint8_t> Codes,
 /// Decode an ARM32 (Thumb-2) unwind code array.  \see decodeARM64UnwindCodes.
 ARMUnwindDecode decodeARM32UnwindCodes(llvm::ArrayRef<uint8_t> Codes,
                                        uint32_t StartOffset = 0);
+
+/// Check the inverse of a Thumb prologue ending in MOV R7,SP. The caller
+/// decoded the local allocation, the register list including LR and any
+/// incoming R0-R1 homes from instructions. Return incoming SP minus R7
+/// only if the unwind codes agree, including the guard helper's word.
+std::optional<uint32_t> thumbR7FrameBytes(const ExceptionFunction &F,
+                                          uint32_t LocalBytes,
+                                          uint16_t SavedMask, bool Homes);
 
 /// Expand the packed unwind data in the second `.pdata` word of an ARM64
 /// runtime function into the canonical prologue it stands for.

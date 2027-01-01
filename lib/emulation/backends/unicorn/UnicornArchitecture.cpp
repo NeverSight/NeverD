@@ -29,6 +29,10 @@ llvm::Error initializeUnicornArchitecture(uc_engine *CPU,
     uint64_t Flags = x64::InitialFlags;
     if (uc_reg_write(CPU, UC_X86_REG_RFLAGS, &Flags) != UC_ERR_OK)
       return diagnostic::error(diagnostic::UnicornFlags);
+  } else if (Architecture == GuestArchitecture::X86) {
+    uint32_t Flags = x64::InitialFlags;
+    if (uc_reg_write(CPU, UC_X86_REG_EFLAGS, &Flags) != UC_ERR_OK)
+      return diagnostic::error(diagnostic::UnicornFlags);
   } else if (Architecture == GuestArchitecture::AArch64) {
     uint32_t PState = aarch64::PStateEL1h | aarch64::PStateDAIF;
     if (uc_reg_write(CPU, UC_ARM64_REG_PSTATE, &PState) != UC_ERR_OK)

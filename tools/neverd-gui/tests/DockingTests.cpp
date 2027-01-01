@@ -29,6 +29,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFocusEvent>
+#include <QFontMetrics>
+#include <QHelpEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
@@ -44,9 +46,13 @@
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QStyle>
+#include <QTabBar>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextDocumentFragment>
 #include <QTimer>
+#include <QToolButton>
+#include <QToolTip>
 #include <QWindow>
 #include <algorithm>
 #include <chrono>
@@ -471,6 +477,132 @@ private slots:
     }
   }
 
+  void crowdedDockTitles_data() {
+    QTest::addColumn<int>("choice");
+    QTest::addColumn<bool>("mirrored");
+    for (auto choice :
+         {Theme::Choice::Dark, Theme::Choice::Light,
+          Theme::Choice::HighContrastDark, Theme::Choice::HighContrastLight,
+          Theme::Choice::System}) {
+      const auto tag = Theme::choiceName(choice).toLatin1();
+      QTest::newRow(tag.constData()) << int(choice) << false;
+      QTest::newRow((tag + "-rtl-large").constData()) << int(choice) << true;
+    }
+  }
+
+  void crowdedDockTitles() {
+    QFETCH(int, choice);
+    QFETCH(bool, mirrored);
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] {
+      QToolTip::hideText();
+      theme.setChoice(previous);
+    });
+    theme.setChoice(Theme::Choice(choice));
+    Desktop desktop;
+    desktop.Target.setTitle(QStringLiteral("Imports"));
+    desktop.Target.setIcon(icon("imports"));
+    desktop.Source.setTitle(QStringLiteral("Intermediate representation-A"));
+    desktop.Source.setIcon(icon("pseudocode"));
+    QVERIFY(QTest::qWaitForWindowExposed(&desktop.Window));
+    QTabBar *bar = desktop.Window.findChild<KD::QtWidgets::TabBar *>();
+    QVERIFY(bar);
+    if (mirrored) {
+      bar->setLayoutDirection(Qt::RightToLeft);
+      auto font = bar->font();
+      font.setPixelSize(22);
+      bar->setFont(font);
+    }
+    QCOMPARE(bar->tabText(1), desktop.Source.title());
+    QCOMPARE(bar->elideMode(), Qt::ElideMiddle);
+    bar->resize(bar->sizeHint());
+    const int shortWidth = bar->tabRect(0).width();
+    const int longWidth = bar->tabRect(1).width();
+    const auto fullSize = bar->size();
+    const auto captures = qEnvironmentVariable("NEVERD_DOCK_CAPTURE_DIR");
+    const auto capture = [&](const QString &state) {
+      if (!captures.isEmpty()) {
+        QDir().mkpath(captures);
+        QVERIFY(bar->grab().save(captures + "/tabs-" + QTest::currentDataTag() +
+                                 "-" + state + ".png"));
+      }
+    };
+    capture("full");
+    // Only the long title gives way. Two otherwise identical sibling
+    // views must still look different after the middle has gone.
+    bar->resize(fullSize.width() - bar->fontMetrics().horizontalAdvance(
+                                       QStringLiteral("representation")),
+                fullSize.height());
+    const QRect narrow = bar->tabRect(1);
+    QCOMPARE(bar->tabRect(0).width(), shortWidth);
+    QVERIFY(narrow.width() < longWidth);
+    QVERIFY(bar->rect().contains(narrow));
+    capture("narrow");
+    const auto first = bar->grab(narrow).toImage();
+    desktop.Source.setTitle(QStringLiteral("Intermediate representation-B"));
+    QCOMPARE(bar->tabRect(1), narrow);
+    QVERIFY(first != bar->grab(narrow).toImage());
+    const QPoint at = narrow.center();
+    QHelpEvent help(QEvent::ToolTip, at, bar->mapToGlobal(at));
+    QCoreApplication::sendEvent(bar, &help);
+    QCOMPARE(QTextDocumentFragment::fromHtml(QToolTip::text()).toPlainText(),
+             desktop.Source.title());
+
+    // Keep the scroll controls rather than reducing every title to initials.
+    bar->resize(narrow.width() + shortWidth / 2, fullSize.height());
+    QVERIFY(bar->tabRect(1).width() > shortWidth);
+    QList<QToolButton *> arrows;
+    for (auto *button :
+         bar->findChildren<QToolButton *>(Qt::FindDirectChildrenOnly))
+      if (button->arrowType() == Qt::LeftArrow ||
+          button->arrowType() == Qt::RightArrow)
+        arrows.append(button);
+    QCOMPARE(arrows.size(), 2);
+    for (auto *arrow : arrows) {
+      QVERIFY(arrow->isVisible());
+      QVERIFY(arrow->width() >=
+              ::neverd::limits::gui_config::kIconButtonFaceSize);
+    }
+    QVERIFY(!arrows[0]->geometry().intersects(arrows[1]->geometry()));
+    if (!arrows[0]->isEnabled())
+      arrows.swapItemsAt(0, 1);
+    QVERIFY(arrows[0]->isEnabled());
+    QVERIFY(!arrows[1]->isEnabled());
+    capture("overflow");
+    const int selected = bar->currentIndex();
+    const QRect beforeScroll = bar->tabRect(0);
+    arrows[0]->setAttribute(Qt::WA_UnderMouse, false);
+    const auto enabledArrow = arrows[0]->grab().toImage();
+    arrows[0]->setAttribute(Qt::WA_UnderMouse);
+    const auto hovered = arrows[0]->grab().toImage();
+    QVERIFY(hovered != enabledArrow);
+    capture("scroll-hover");
+    arrows[0]->setDown(true);
+    QVERIFY(arrows[0]->grab().toImage() != hovered);
+    arrows[0]->setDown(false);
+    arrows[0]->setAttribute(Qt::WA_UnderMouse, false);
+    QTest::mouseClick(arrows[0], Qt::LeftButton);
+    QCOMPARE(bar->currentIndex(), selected);
+    QVERIFY(bar->tabRect(0) != beforeScroll);
+    QVERIFY(!arrows[0]->isEnabled());
+    QVERIFY(arrows[1]->isEnabled());
+    QVERIFY(enabledArrow != arrows[0]->grab().toImage());
+    capture("scrolled");
+    bar->resize(fullSize);
+    QCOMPARE(bar->tabRect(0).width(), shortWidth);
+    QCOMPARE(bar->tabText(1), desktop.Source.title());
+
+    // A single tab in a thin side pane has no other tabs to scroll to.
+    QVERIFY(desktop.Target.close());
+    QCOMPARE(bar->count(), 1);
+    bar->resize(shortWidth, fullSize.height());
+    QVERIFY(bar->rect().contains(bar->tabRect(0)));
+    for (auto *arrow : arrows)
+      QVERIFY(!arrow->isVisible());
+    capture("single");
+  }
+
   void floatingCaption_data() {
     QTest::addColumn<bool>("nativeCaption");
     QTest::newRow("custom") << false;
@@ -552,7 +684,7 @@ private slots:
     QVERIFY(lockOverCaption());
     lock->setChecked(false);
     QCOMPARE(lock->icon().cacheKey(),
-             icon(QStringLiteral("lock_open")).cacheKey());
+             toolIcon(QStringLiteral("lock_open")).cacheKey());
     QVERIFY(lockOverCaption());
     lock->setChecked(true);
     QSettings().remove(settings::NativeTitleBar);

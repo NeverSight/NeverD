@@ -131,7 +131,7 @@ bool valueIsDisposable(const ExprPtr &E) {
 
 void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
   const auto &TRI = getTargetRegInfo(TargetArch);
-  const std::set<va_t> BranchTargets = gotoTargets(Func.Body);
+  const std::set<va_t> BranchTargets = enteredAddresses(Func);
 
   auto IsSPReg = [&TRI](const MedVar &V) -> bool {
     return V.Kind == MedVar::Reg && TRI.isStackPointer(V.RegOff);
@@ -186,13 +186,13 @@ void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
   std::vector<FrameRead> FrameReads;
   // Where the addresses the function hands on point: stored to memory or
   // passed to a call (MedIR's callee-save observers count both).
-  std::vector<int64_t> HandedOn;
+  std::vector<int64_t> StoredAddresses, CallArguments;
   VarKeySet ReadValues;
   HighExprSet ReadExpressions;
   // Renaming gives an address a local of its own (`v0 = RSP - 8`), which a
   // later run of this strip meets where the address was. A local the body
   // assigns once stands for that assignment in a handed-on address: one
-  // found through it only keeps a frame pointer save.
+  // found through it can still make the saved register observable.
   VarKeyMap<ExprPtr> SingleDefinitions;
   if (SavesEntryValue) {
     VarKeyMap<unsigned> Definitions;
@@ -205,9 +205,14 @@ void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
       if (Count != 1)
         SingleDefinitions.erase(Key);
   }
-  const auto FrameOffset = [&](const ExprPtr &E) {
-    return high_detail::frameAddressOffset(forceInlineExpr(E), Func, TargetArch,
-                                           FrameBudget, 0, &SingleDefinitions);
+  const auto FrameOffset = [&](const ExprPtr &E,
+                               const VarKeyMap<ExprPtr> *Aliases =
+                                   nullptr) -> std::optional<int64_t> {
+    if (!FrameBudget)
+      return std::nullopt;
+    return high_detail::frameAddressOffset(
+        forceInlineExpr(E, InlineUse::FrameAddress), Func, TargetArch,
+        FrameBudget, 0, Aliases);
   };
   if (SavesEntryValue)
     walkStmts(Func.Body, [&](const HighStmt &S) {
@@ -235,8 +240,8 @@ void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
     walkStmts(Func.Body, [&](const HighStmt &S) {
       if (S.Kind == StmtKind::Store && S.StoreVal &&
           S.StoreVal->Kind != ExprKind::Const)
-        if (const auto At = FrameOffset(S.StoreVal))
-          HandedOn.push_back(*At);
+        if (const auto At = FrameOffset(S.StoreVal, &SingleDefinitions))
+          StoredAddresses.push_back(*At);
       const HighExpr *Restore = S.Kind == StmtKind::Assign && S.Dst &&
                                         S.Dst->Kind == ExprKind::Var &&
                                         S.Dst->Var.Kind == MedVar::Reg &&
@@ -251,13 +256,11 @@ void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
         if (E->Kind == ExprKind::Call && E->IntrinsicId == Intrinsic::None)
           for (const ExprPtr &Argument : E->Operands)
             if (Argument && Argument->Kind != ExprKind::Const)
-              if (const auto At = FrameOffset(Argument))
-                HandedOn.push_back(*At);
+              if (const auto At = FrameOffset(Argument, &SingleDefinitions))
+                CallArguments.push_back(*At);
         if (E->Kind == ExprKind::Load && !E->Operands.empty() && E->Type &&
             E->Type->Size)
-          if (const auto At = high_detail::frameAddressOffset(
-                  forceInlineExpr(E->Operands[0]), Func, TargetArch,
-                  FrameBudget)) {
+          if (const auto At = FrameOffset(E->Operands[0])) {
             FrameRead Read{*At, E->Type->Size, std::nullopt};
             if (E.get() == Restore && !ReadValues.count(varKey(S.Dst->Var)))
               Read.Restores = S.Dst->Var;
@@ -293,8 +296,7 @@ void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
     if (V.SSAVer != 0 || V.RenameTag >= 0 || Func.FrameSize <= 0 || !V.Size ||
         Assigned.count(varKey(V)))
       return false;
-    const auto Offset = high_detail::frameAddressOffset(
-        forceInlineExpr(S.StoreAddr), Func, TargetArch, FrameBudget);
+    const auto Offset = FrameOffset(S.StoreAddr);
     if (!Offset)
       return false;
     const int64_t End = *Offset + V.Size;
@@ -306,13 +308,15 @@ void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
     // initializer leaves a later source load undefined.
     if ((!OwnFrame && !Home) || !OnlyRestored(*Offset, V))
       return false;
-    // Handing on a frame record's address makes its incoming FP observable
-    // even if no load in this body walks the link. A callee-saved register
-    // a handed-on address reaches (x86 C++ EH's SavedESP) is the ABI's to
-    // restore, as C keeps its own.
-    if ((IsFPReg(V) || IsLRReg(V)) && llvm::any_of(HandedOn, [&](int64_t At) {
-          return At >= *Offset && At < End;
-        }))
+    // A call can read the save through any byte of its slot. MedIR has
+    // already marked the unobserved saves, including those a known
+    // callee's bounded accesses avoid. Do not undo its decision here.
+    const auto InSave = [&](int64_t At) { return At >= *Offset && At < End; };
+    if (llvm::any_of(CallArguments, InSave))
+      return false;
+    // A stored frame link also lets an unwinder walk the record, whereas
+    // the SavedESP in a registration frame just records the post-save SP.
+    if ((IsFPReg(V) || IsLRReg(V)) && llvm::any_of(StoredAddresses, InSave))
       return false;
     if (OwnFrame && (IsFPReg(V) || IsLRReg(V)))
       return true;

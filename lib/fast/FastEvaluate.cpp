@@ -15,18 +15,24 @@
 #include "FastImageBytes.h"
 #include "FastImageNames.h"
 #include "FastOperation.h"
+#include "FastPrototype.h"
 #include "FastVectors.h"
 #include "PowerPC/FastPowerPCLinkage.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/fast/Limits.h"
+#include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/low/GuardedZeroSelect.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowIntrinsicOutputs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/COFFStackProbe.h"
 #include "neverd/loader/ReadOnlyBytes.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/support/GraphCycles.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
@@ -50,6 +56,46 @@ using namespace neverd::fast;
 namespace {
 
 std::string hex(va_t Address) { return "0x" + llvm::utohexstr(Address); }
+
+// A bit scan keeps its old destination only on zero. Test the evaluated
+// source: a private spill and reload can still name the exact incoming
+// value, while a partial write or an intervening call can change it.
+bool excludesScanZero(const ExploredFunction &F, const FunctionGraph &G,
+                      const RegisterModel &Registers, const ValueGraph &Values,
+                      uint32_t Current, Value Condition) {
+  const Block &B = G.Blocks[Current];
+  if (Current == G.Entry || B.ExceptionEntry || B.PredCount != 1 ||
+      !Values.isOperation(Condition, NdOp::INT_EQUAL))
+    return false;
+  const auto &Test = Values.node(Condition);
+  const Value Tested = Values.asConstant(Test.B) == 0   ? Test.A
+                       : Values.asConstant(Test.A) == 0 ? Test.B
+                                                        : NoValue;
+  if (Tested == NoValue)
+    return false;
+  const auto &Source = Values.node(Tested);
+  if (Source.Kind != ValueKind::Entry || Source.B != Current)
+    return false;
+  const Block &Pred = G.Blocks[G.preds(B).front()];
+  if (Pred.Count < 2 || Pred.Taken == Pred.Next || Pred.CaseCount)
+    return false;
+  const auto &Jump = F.Instructions[Pred.First + Pred.Count - 1];
+  const auto &Compare = F.Instructions[Pred.First + Pred.Count - 2];
+  if (Jump.Leaves != Transfer::ConditionalJump || Jump.Gap || Compare.Gap)
+    return false;
+  // Replay only the comparison and branch. Bind their occurrence operands
+  // without editing shared instruction templates.
+  std::vector<LowOp> Ops;
+  Ops.reserve(Compare.Count + Jump.Count);
+  for (const auto *I : {&Compare, &Jump})
+    for (const auto &Op : F.Ops[*I])
+      Ops.push_back(F.Ops.expand(*I, Op));
+  const auto Reg = guardedNonzeroRegister(Ops, Pred.Taken == Current);
+  uint32_t Cell = 0;
+  unsigned Within = 0;
+  return Reg && Registers.locate(Reg->Offset, Cell, Within) &&
+         Cell == Source.A && Within + Reg->Size <= Source.Size;
+}
 
 /// Whether an operation only computes a value from its inputs.
 constexpr bool computesValue(NdOp Opcode) {
@@ -93,7 +139,7 @@ BlockEvaluator::BlockEvaluator(const RegisterModel &Registers,
       ResultPlace(Registers.CellCount, NoResult) {
   TouchedBits.assign((Registers.CellCount + 63) / 64, 0);
   EntryFacts.resize(Registers.CellCount);
-  Values.setAddressBytes(Registers.AddressBytes);
+  Values.setAddressBytes(Registers.AddressBytes, Registers.SignedPointerBytes);
   Values.setLittleEndian(Registers.LittleEndian);
   Values.setStackWindow(Registers.StackWindowBase, Registers.StackWindowBytes);
   uint8_t Position = 0;
@@ -395,8 +441,27 @@ bool BlockEvaluator::startsAnother(va_t Address) const {
     return false;
   return ImportSlots &&
          (ImportSlots->Functions.count(Address) ||
-          std::binary_search(ImportSlots->ImportStubs.begin(),
-                             ImportSlots->ImportStubs.end(), Address));
+          std::binary_search(ImportSlots->Bound.ImportStubs.begin(),
+                             ImportSlots->Bound.ImportStubs.end(), Address));
+}
+
+std::optional<va_t> BlockEvaluator::functionHeldAt(va_t Slot,
+                                                   unsigned Bytes) const {
+  if (!FixedImage || !ImportSlots || ImportSlots->importAt(Slot))
+    return std::nullopt;
+  if (Registers.SignedPointerBytes && (Bytes != Registers.SignedPointerBytes ||
+                                       Bytes != FixedImage->getPointerSize()))
+    return std::nullopt;
+  std::optional<uint64_t> Held = objectCodePointer(*FixedImage, Slot);
+  if (!Held)
+    Held = settledAddress(*FixedImage, ImportSlots->RelocatedAt,
+                          ImportSlots->RelativeAt, Slot, Bytes);
+  if (!Held)
+    return std::nullopt;
+  const va_t Entry = *Held & ~Registers.JumpClears;
+  return isAddressKey(Entry) && ImportSlots->Functions.count(Entry)
+             ? std::optional(Entry)
+             : std::nullopt;
 }
 
 uint8_t BlockEvaluator::resultBytesRead(unsigned Bytes) const {
@@ -412,6 +477,20 @@ uint8_t BlockEvaluator::resultBytesRead(unsigned Bytes) const {
   return static_cast<uint8_t>(std::min(Bytes, 8u));
 }
 
+bool BlockEvaluator::onlyCopies() const {
+  return llvm::all_of(CurrentOps, [&](const WalkOp &Op) {
+    if ((Op.Opcode != NdOp::COPY && Op.Opcode != NdOp::INT_ZEXT &&
+         Op.Opcode != NdOp::INT_SEXT && Op.Opcode != NdOp::SUBBYTES) ||
+        Op.Elements != 0)
+      return false;
+    uint32_t Cell = 0;
+    unsigned Within = 0;
+    return !Op.Output.isReg() ||
+           (Registers.locate(Op.Output.Offset, Cell, Within) &&
+            Registers.isGeneral(Cell));
+  });
+}
+
 void BlockEvaluator::noteResultRead(uint8_t K, uint32_t Cell, unsigned Bytes) {
   uint8_t &Use = ResultUses[K];
   if (K != 1) {
@@ -425,8 +504,12 @@ void BlockEvaluator::noteResultRead(uint8_t K, uint32_t Cell, unsigned Bytes) {
   if (!(Use & (ResultWritten | ResultLeftByCall))) {
     Use |= ResultReadFirst;
   } else if (!(Use & ResultWritten) || ResultWriter[K] != Instruction) {
-    if (K == 0 && !(Use & ResultReadSince))
-      ResultReader = Instruction;
+    if (K == 0) {
+      if (!(Use & ResultReadSince))
+        ResultReader = Instruction;
+      if (!(Use & ResultTakenSince) && !onlyCopies())
+        Use |= ResultTakenSince;
+    }
     Use |= ResultReadSince;
   }
   if (Use & ResultPastCall)
@@ -810,6 +893,206 @@ bool BlockEvaluator::clearAbove(const WalkOp &Op, unsigned Kept) {
   return true;
 }
 
+/// The low word of an ABI pointer, plus a displacement, sign extended back
+/// to a register. Keep the origin only for a stack or image address. An
+/// arbitrary register can have significant high bits.
+static Value signedAddress(ValueGraph &Values, Value Word, unsigned Width) {
+  const unsigned Bytes = Values.node(Word).Size;
+  int64_t By = 0;
+  if (Values.isOperation(Word, NdOp::INT_ADD)) {
+    const auto &Add = Values.node(Word);
+    if (Add.B == NoValue || !Values.isConstant(Add.B) ||
+        Values.node(Add.B).Aux != ValueGraph::NotAddress ||
+        Values.node(Add.B).Size != Bytes)
+      return NoValue;
+    By = Values.signedConstant(Add.B);
+    Word = Add.A;
+  }
+  if (Word == NoValue || !Values.isOperation(Word, NdOp::SUBBYTES))
+    return NoValue;
+  const auto &Part = Values.node(Word);
+  if (Part.Size != Bytes || Values.asConstant(Part.B) != 0 ||
+      Values.node(Part.A).Size != Width)
+    return NoValue;
+  const auto Base = Part.A;
+  const unsigned Bits = Bytes * 8;
+  if (Values.isStackRelative(Base)) {
+    int64_t Offset;
+    if (llvm::AddOverflow(Values.stackOffset(Base), By, Offset) ||
+        !llvm::isIntN(Bits, Offset))
+      return NoValue;
+    return Values.stack(Offset, Width, Values.stackAfter(Base));
+  }
+  if (!Values.isConstant(Base) ||
+      Values.node(Base).Aux != ValueGraph::IsAddress)
+    return NoValue;
+  const uint64_t Address = Values.constantBits(Base) + By;
+  return Values.constant(llvm::SignExtend64(Address, Bits), Width,
+                         ValueGraph::IsAddress);
+}
+
+struct PointerSlotRead {
+  va_t Slot;
+  uint32_t Order;
+  unsigned Bytes;
+
+  bool overlaps(va_t At, unsigned Size) const {
+    // Either start lies in the other range. Compare distances modulo the
+    // pointer width so n32's sign extension and a wrapping end are harmless.
+    const auto Mask = llvm::maskTrailingOnes<uint64_t>(Bytes * 8);
+    return ((At - Slot) & Mask) < Bytes || ((Slot - At) & Mask) < Size;
+  }
+};
+
+/// A loaded pointer must have the ABI pointer width and reach the jump
+/// with the promised extension.
+static const ValueNode *pointerLoad(const ValueGraph &Values,
+                                    const RegisterModel &Registers,
+                                    Value Target) {
+  unsigned Width = Registers.AddressBytes;
+  if (Registers.SignedPointerBytes) {
+    const auto &Extended = Values.node(Target);
+    if (!Values.isOperation(Target, NdOp::INT_SEXT) || Extended.Size != Width)
+      return nullptr;
+    Target = Extended.A;
+    Width = Registers.SignedPointerBytes;
+  }
+  const auto &Read = Values.node(Target);
+  if (Read.Kind != ValueKind::Load || Read.Aux != 0 || Read.Size != Width)
+    return nullptr;
+  return &Read;
+}
+
+/// The ELF slot key is the narrow virtual address.
+static std::optional<PointerSlotRead>
+readPointerSlot(const ValueGraph &Values, const RegisterModel &Registers,
+                Value Target) {
+  const auto *Read = pointerLoad(Values, Registers, Target);
+  if (!Read)
+    return std::nullopt;
+  const unsigned Width = Read->Size;
+  const auto Slot = Values.asConstant(Read->A);
+  if (!Slot)
+    return std::nullopt;
+  if (!Registers.SignedPointerBytes)
+    return PointerSlotRead{*Slot, Read->B, Width};
+  if (uint64_t(llvm::SignExtend64(*Slot, Width * 8)) != *Slot)
+    return std::nullopt;
+  return PointerSlotRead{*Slot & llvm::maskTrailingOnes<uint64_t>(Width * 8),
+                         Read->B, Width};
+}
+
+// A call can use a pointer loaded on the incoming edges. Use the same
+// reaching definitions when requesting a base proof and checking its result.
+template <typename Predicate>
+static bool everyIncomingTarget(const ValueGraph &Values,
+                                const RegisterModel &Registers, Value Target,
+                                const FunctionGraph &Graph,
+                                const FunctionBody &Body, uint32_t BlockId,
+                                Predicate Accept) {
+  const ValueNode &N = Values.node(Target);
+  if (N.Kind != ValueKind::Entry || N.A != Registers.EntryAddress ||
+      N.B != BlockId || N.Size != Registers.AddressBytes)
+    return false;
+  const Block &B = Graph.Blocks[BlockId];
+  if (BlockId == Graph.Entry || B.Joined || B.ExceptionEntry || B.LandingPad ||
+      B.Dominator == NoBlock || !B.PredCount)
+    return false;
+  for (uint32_t Pred : Graph.preds(B)) {
+    const BlockBody &P = Body.Blocks[Pred];
+    if (Pred == BlockId || !P.Evaluated)
+      return false;
+    const auto Outs = Body.outs(P);
+    const auto It = llvm::find_if(
+        Outs, [&](const CellValue &Out) { return Out.Cell == N.A; });
+    if (It == Outs.end())
+      return false;
+    if (!Accept(It->V, P))
+      return false;
+  }
+  return true;
+}
+
+bool BlockEvaluator::mayReadAddressTable(const Statement &Call) const {
+  if (!TableImage)
+    return false;
+  const auto NeedsBase = [&](Value V) {
+    const auto *Read = pointerLoad(Values, Registers, V);
+    return Read && Values.isOperation(Read->A, NdOp::INT_ADD) &&
+           Values.isConstant(Values.node(Read->A).B);
+  };
+  if (NeedsBase(Call.A))
+    return true;
+  if (!isMIPS(TableImage->Arch) || !TableImage->isELF())
+    return false;
+  bool Missing = false;
+  return everyIncomingTarget(
+             Values, Registers, Call.A, *Graph, *Body, Call.Block,
+             [&](Value V, const BlockBody &) {
+               if (!NeedsBase(V))
+                 return readPointerSlot(Values, Registers, V).has_value();
+               Missing = true;
+               return true;
+             }) &&
+         Missing;
+}
+
+/// A store in the frame or to disjoint image bytes cannot rebind the
+/// import. Other writes, including one in the jump's delay slot, may do so.
+static bool keepsImportRead(const ValueGraph &Values,
+                            llvm::ArrayRef<Statement> Statements,
+                            const PointerSlotRead &Read, uint32_t From) {
+  for (const Statement &S : llvm::reverse(Statements)) {
+    if (S.Order < From)
+      break;
+    if (!S.ChangesMemory)
+      continue;
+    if (S.Kind != StatementKind::Store || S.Space != 0 || !S.Size)
+      return false;
+    if (Values.isStackRelative(S.A))
+      continue;
+    const auto At = Values.asConstant(S.A);
+    if (!At || Read.overlaps(*At, S.Size))
+      return false;
+  }
+  return true;
+}
+
+/// MIPS can load t9 before a branch or in its delay slot. At a join the
+/// loads have different memory orders even if every edge read the same slot.
+static std::optional<va_t> importSlot(const ValueGraph &Values,
+                                      const RegisterModel &Registers,
+                                      Value Target, const FunctionGraph &Graph,
+                                      const FunctionBody &Body, uint32_t Id,
+                                      bool MIPS) {
+  const Statement &Jump = Body.Statements[Id];
+  const BlockBody &Here = Body.Blocks[Jump.Block];
+  const auto Prefix = llvm::ArrayRef(Body.Statements)
+                          .slice(Here.FirstStatement, Id - Here.FirstStatement);
+  if (const auto Read = readPointerSlot(Values, Registers, Target)) {
+    if (MIPS && Jump.Order != Read->Order &&
+        !keepsImportRead(Values, Prefix, *Read, Read->Order))
+      return std::nullopt;
+    return Read->Slot;
+  }
+  if (!MIPS || Jump.Kind != StatementKind::Call)
+    return std::nullopt;
+  std::optional<va_t> Slot;
+  const bool Same = everyIncomingTarget(
+      Values, Registers, Target, Graph, Body, Jump.Block,
+      [&](Value V, const BlockBody &P) {
+        const auto Read = readPointerSlot(Values, Registers, V);
+        if (!Read || (Slot && *Slot != Read->Slot) ||
+            (!Slot && !keepsImportRead(Values, Prefix, *Read, 0)) ||
+            (Read->Order != P.OrderOut &&
+             !keepsImportRead(Values, Body.statements(P), *Read, Read->Order)))
+          return false;
+        Slot = Read->Slot;
+        return true;
+      });
+  return Same ? Slot : std::nullopt;
+}
+
 Value BlockEvaluator::address(Value V) const {
   // A lifter may widen an address past the machine's own width with
   // zeros before it reads through it: the address is the one widened.
@@ -822,12 +1105,38 @@ Value BlockEvaluator::address(Value V) const {
   return V;
 }
 
-bool BlockEvaluator::releasedNext(const ExploredInstruction &Insn,
-                                  uint64_t Bytes) const {
+/// The allocation following the call decides whether to inspect a helper.
+/// Only the immutable caller and the complete helper prove the identity of
+/// RAX on normal return.
+static bool checkedStackProbe(const BinaryImage &Image,
+                              const RegisterModel &Registers,
+                              const ExploredFunction &F,
+                              const ExploredInstruction &Insn, va_t Target) {
+  const auto *Next = &Insn + 1;
+  if (Next >= F.Instructions.data() + F.Instructions.size() || Next->Gap ||
+      !Next->Count || Next->Address != Insn.Address + Insn.Size)
+    return false;
+  const auto IsCell = [&](const WalkVar &V, uint32_t Cell) {
+    return V.isReg() && V.Size == Registers.AddressBytes &&
+           V.Offset == Registers.cellOffset(Cell);
+  };
+  if (llvm::none_of(F.Ops[*Next], [&](const WalkOp &Op) {
+        return Op.Opcode == NdOp::INT_SUB && Op.NumInputs == 2 &&
+               IsCell(Op.Output, Registers.StackPointer) &&
+               IsCell(Op.Inputs[0], Registers.StackPointer) &&
+               IsCell(Op.Inputs[1], Registers.IntegerResult);
+      }))
+    return false;
+  const auto Probe =
+      coff_loader::getCheckedX64StackProbeCall(Image, Insn.Address);
+  return Probe && Probe->Helper.Begin == Target;
+}
+
+uint64_t BlockEvaluator::releasedNext(const ExploredInstruction &Insn) const {
   const ExploredInstruction *Next = &Insn + 1;
   if (Next >= Function->Instructions.data() + Function->Instructions.size() ||
       Next->Address != Insn.Address + Insn.Size)
-    return false;
+    return 0;
   const auto IsStackPointer = [&](const WalkVar &Var) {
     uint32_t Cell = 0;
     unsigned Within = 0;
@@ -840,11 +1149,271 @@ bool BlockEvaluator::releasedNext(const ExploredInstruction &Insn,
   for (const WalkOp &Op : Function->Ops[*Next]) {
     if (!IsStackPointer(Op.Output))
       continue;
-    return Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
-           IsStackPointer(Op.Inputs[0]) && Op.Inputs[1].isConst() &&
-           Op.Inputs[1].Offset == Bytes;
+    if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
+        IsStackPointer(Op.Inputs[0]) && Op.Inputs[1].isConst())
+      return Op.Inputs[1].Offset;
+    return 0;
   }
-  return false;
+  return 0;
+}
+
+static bool constantFromStack(const WalkOp &Op, WalkVar Stack) {
+  return Op.NumInputs == 2 && Op.Inputs[0] == Stack && Op.Inputs[1].isConst() &&
+         Op.Bind == WalkOp::Binding::None;
+}
+
+// Accept only a stand-alone stack adjustment, including the temporary
+// and copy of an effective address. A load with post-increment raises
+// the stack pointer too, but reads a saved value.
+static uint64_t callerRelease(llvm::ArrayRef<WalkOp> Ops, WalkVar Stack) {
+  if (Ops.empty())
+    return 0;
+  const WalkOp &Add = Ops.front();
+  if (Add.Opcode != NdOp::INT_ADD || !constantFromStack(Add, Stack))
+    return 0;
+  if ((Ops.size() == 1 && Add.Output == Stack) ||
+      (Ops.size() == 2 && Add.Output.isTemp() &&
+       Add.Output.Size == Stack.Size && Ops.back().Opcode == NdOp::COPY &&
+       Ops.back().NumInputs == 1 && Ops.back().Inputs[0] == Add.Output &&
+       Ops.back().Output == Stack))
+    return Add.Inputs[1].Offset;
+  return 0;
+}
+
+static bool touchesStackPointer(const WalkVar &V, WalkVar Stack) {
+  return V.isReg() && V.Size && V.Offset < Stack.Offset + Stack.Size &&
+         V.Offset + V.Size > Stack.Offset;
+}
+
+// Walking backwards from a release, account for a whole word pushed
+// for a later call. Independent work can touch memory only above the
+// outstanding bytes. An address taken for any other use stops the walk.
+static bool beforeRelease(llvm::ArrayRef<WalkOp> Ops, WalkVar Stack,
+                          unsigned Word, bool BeforeCall, uint64_t &Bytes) {
+  const auto Independent = [&](const WalkOp &Step,
+                               std::optional<WalkVar> Address = std::nullopt) {
+    if ((!isPure(Step.Opcode) && Step.Opcode != NdOp::NOP) ||
+        touchesStackPointer(Step.Output, Stack) || Step.Output == Address)
+      return false;
+    for (unsigned K = 0; K < Step.NumInputs; ++K)
+      if (touchesStackPointer(Step.Inputs[K], Stack) ||
+          Step.Inputs[K] == Address)
+        return false;
+    return true;
+  };
+  // A push reads its source before it decrements the stack pointer.
+  const uint64_t After = Bytes;
+  uint64_t Lowest = fast::limits::kMaxStackReach;
+  while (!Ops.empty()) {
+    const WalkOp &Op = Ops.front();
+    Ops = Ops.drop_front();
+    if ((Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
+        constantFromStack(Op, Stack)) {
+      const uint64_t Offset = Op.Inputs[1].Offset;
+      const bool Push = Op.Opcode == NdOp::INT_SUB;
+      if (Push) {
+        if (!BeforeCall || Op.Output != Stack || Offset != Word || Bytes < Word)
+          return false;
+        Bytes -= Word;
+      } else if (!Op.Output.isTemp() || Op.Output.Size != Stack.Size ||
+                 After != Bytes || Offset >= fast::limits::kMaxStackReach) {
+        return false;
+      }
+      if (!Push)
+        Lowest = std::min(Lowest, Offset);
+      // A strict-alignment core checks the address before the access.
+      if (Ops.size() >= 2 && Ops[0].Opcode == NdOp::INT_ZEXT &&
+          Ops[0].NumInputs == 1 && Ops[0].Inputs[0] == Op.Output &&
+          Ops[0].Output.isTemp() && Ops[1].Opcode == NdOp::INTRINSIC &&
+          Ops[1].NumInputs == 3 && Ops[1].Inputs[0].isConst() &&
+          Ops[1].Inputs[0].Offset ==
+              static_cast<uint64_t>(Intrinsic::RequireAligned) &&
+          Ops[1].Inputs[1] == Ops[0].Output && Ops[1].Inputs[2].isConst())
+        Ops = Ops.drop_front(2);
+      // A move can set flags between forming the address and storing.
+      while (!Ops.empty() && Independent(Ops.front(), Op.Output))
+        Ops = Ops.drop_front();
+      if (Ops.empty())
+        return false;
+      const WalkOp &Access = Ops.front();
+      if (Access.Opcode == NdOp::STORE && Access.NumInputs == 2) {
+        if (touchesStackPointer(Access.Inputs[1], Stack) ||
+            Access.Inputs[1] == Op.Output ||
+            (Push && Access.Inputs[1].Size != Word))
+          return false;
+      } else if (Push || Access.Opcode != NdOp::LOAD || Access.NumInputs != 1 ||
+                 touchesStackPointer(Access.Output, Stack))
+        return false;
+      if (Access.Inputs[0] != Op.Output)
+        return false;
+      Ops = Ops.drop_front();
+      continue;
+    }
+    if (!Independent(Op))
+      return false;
+  }
+  return Lowest >= Bytes;
+}
+
+// A single adjustment can give back both outgoing words and space
+// allocated separately at entry. Only split off that space when each
+// of its words has a store and a subsequent read across a call. Match
+// the stack depth at the first release, before any reuse of this space.
+static std::pair<uint32_t, uint64_t>
+releaseWithLocals(const ExploredFunction &F, const Block &B, WalkVar Stack,
+                  const RegisterModel &Registers) {
+  const unsigned Word = Registers.stackWord();
+  const auto &First = F.Instructions[B.First];
+  const auto Entry = F.Ops[First];
+  if (First.Gap || First.Calls || First.Leaves != Transfer::None ||
+      Entry.size() != 1 || Entry.front().Opcode != NdOp::INT_SUB ||
+      Entry.front().Output != Stack || !constantFromStack(Entry.front(), Stack))
+    return {};
+  const uint64_t Local = Entry.front().Inputs[1].Offset;
+  if (!Local || Local % Word || Local >= fast::limits::kMaxStackReach)
+    return {};
+  uint64_t Pushed = 0, Stored = 0, Saved = 0, Read = 0;
+  for (uint32_t I = 1; I < B.Count; ++I) {
+    const auto &Insn = F.Instructions[B.First + I];
+    if (Insn.Gap || Insn.Leaves != Transfer::None)
+      return {};
+    if (Insn.Calls) {
+      Saved = Stored;
+      continue;
+    }
+    const auto Ops = F.Ops[Insn];
+    if (const uint64_t Release = callerRelease(Ops, Stack)) {
+      if (Pushed && Local == Read && Release == Pushed + Local)
+        return {I, Pushed};
+      return {};
+    }
+    std::optional<WalkVar> Address;
+    uint64_t Offset = 0;
+    bool Push = false;
+    for (const WalkOp &Op : Ops) {
+      if (touchesStackPointer(Op.Output, Stack)) {
+        if (Push || Op.Opcode != NdOp::INT_SUB || Op.Output != Stack ||
+            !constantFromStack(Op, Stack) || Op.Inputs[1].Offset != Word)
+          return {};
+        Pushed += Word;
+        Push = true;
+        Address.reset();
+        continue;
+      }
+      if (Op.Opcode == NdOp::INT_ADD && Op.Output.isTemp() &&
+          Op.Output.Size == Stack.Size && constantFromStack(Op, Stack)) {
+        Address = Op.Output;
+        Offset = Op.Inputs[1].Offset;
+        continue;
+      }
+      if (Op.Opcode != NdOp::LOAD && Op.Opcode != NdOp::STORE)
+        continue;
+      if (!Op.NumInputs || (Op.Inputs[0] != Stack && Op.Inputs[0] != Address))
+        return {};
+      const uint64_t At = Op.Inputs[0] == Stack ? 0 : Offset;
+      Address.reset();
+      if (Op.Opcode == NdOp::STORE) {
+        if (Op.NumInputs != 2 || Op.Inputs[1].Size != Word || At % Word)
+          return {};
+        if (Push && Op.Inputs[0] == Stack)
+          Push = false;
+        else if (At >= Pushed && At < Pushed + Local) {
+          // Count consecutive stores only. A replacement after a call
+          // would not be a value saved across it.
+          if (At != Pushed + Stored)
+            return {};
+          Stored += Word;
+        }
+      } else if (Read < Saved && Op.Output.Size <= Word &&
+                 llvm::isPowerOf2_32(Op.Output.Size) &&
+                 At ==
+                     Pushed + Read + Registers.lowStackInset(Op.Output.Size)) {
+        // A promoted local can be saved as a whole word and read back
+        // as just its low byte or halfword.
+        Read += Word;
+      }
+    }
+    if (Push)
+      return {};
+  }
+  return {};
+}
+
+void BlockEvaluator::stackReleases(
+    llvm::SmallVectorImpl<uint8_t> &Releases) const {
+  const Block &B = Graph->Blocks[Current];
+  Releases.resize(B.Count);
+  const auto Stack = WalkVar::reg(Registers.cellOffset(Registers.StackPointer),
+                                  Registers.AddressBytes);
+  const unsigned Word = Registers.stackWord();
+  std::pair<uint32_t, uint64_t> FrameRelease{};
+  if (Current == Graph->Entry)
+    FrameRelease = releaseWithLocals(*Function, B, Stack, Registers);
+  // Two arms may share one adjustment at their join. Look only at
+  // the first instruction on the block's sole continuation. A jump
+  // must transfer control without performing any other operation.
+  const auto Valid = [&](uint64_t Bytes) {
+    return Bytes < fast::limits::kMaxStackReach && Bytes % Word == 0 ? Bytes
+                                                                     : 0;
+  };
+  const auto &Last = Function->Instructions[B.First + B.Count - 1];
+  uint32_t End = B.Count;
+  uint32_t Next = NoBlock;
+  if (!Last.Gap && !Last.LeavesFunction && !Last.FallsIntoEntry) {
+    if (Last.Leaves == Transfer::None)
+      Next = B.Next;
+    else if (Last.Leaves == Transfer::Jump && !Last.Calls && !Last.SlotAt) {
+      const auto Ops = Function->Ops[Last];
+      if (Ops.size() == 1 && Ops.front().Opcode == NdOp::BRANCH) {
+        Next = B.Taken;
+        --End;
+      }
+    }
+  }
+  uint64_t Remaining = 0;
+  if (Next != NoBlock && Next != Current && Next != Graph->Entry) {
+    const Block &To = Graph->Blocks[Next];
+    const auto &First = Function->Instructions[To.First];
+    if (!To.ExceptionEntry && !First.Gap && !First.Calls &&
+        First.Leaves == Transfer::None)
+      Remaining = Valid(callerRelease(Function->Ops[First], Stack));
+  }
+  // Work back once per block. A shared adjustment pays for the words
+  // pushed between two calls first. Only the remainder can belong to
+  // the earlier call. Each call still needs stores for all its words.
+  uint64_t AtCall = 0;
+  uint32_t Call = 0;
+  const auto Record = [&](uint64_t Bytes) {
+    if (Bytes && Bytes / Word <= fast::limits::kMaxStackArguments)
+      Releases[Call] = static_cast<uint8_t>(Bytes / Word);
+  };
+  for (uint32_t I = End; I; --I) {
+    const ExploredInstruction &Insn = Function->Instructions[B.First + I - 1];
+    uint64_t Release = 0;
+    if (!Insn.Gap && Insn.Leaves == Transfer::None) {
+      if (Insn.Calls) {
+        if (AtCall) {
+          Record(AtCall - Remaining);
+          if (AtCall == Remaining)
+            Remaining = 0;
+        }
+        Call = I - 1;
+        AtCall = Remaining;
+        continue;
+      }
+      const auto Ops = Function->Ops[Insn];
+      Release = FrameRelease.second && FrameRelease.first == I - 1
+                    ? FrameRelease.second
+                    : callerRelease(Ops, Stack);
+      if (!Release && Remaining &&
+          beforeRelease(Ops, Stack, Word, AtCall != 0, Remaining))
+        continue;
+    }
+    Record(AtCall);
+    AtCall = 0;
+    Remaining = Valid(Release);
+  }
+  Record(AtCall);
 }
 
 bool BlockEvaluator::replacesStackBeforeUse() {
@@ -1310,11 +1879,14 @@ Value BlockEvaluator::loadAt(Value Address, unsigned Size, uint8_t Space) {
     }
     // A slot taken to hold a constant, in a block every path enters past a
     // block that stores it.
-    if (Given && Size == Registers.AddressBytes && After == 0)
+    if (Given && After == 0)
       for (size_t K = 0; K < Given->Slots.size(); ++K)
-        if (Given->Slots[K].Offset == Offset && SlotCovered[K][Current])
+        if (Given->Slots[K].Offset == Offset && Given->Slots[K].Bytes == Size &&
+            SlotCovered[K][Current]) {
+          Body->Blocks[Current].AssumedSlotReads |= uint8_t(1u << K);
           return Values.constant(Given->Slots[K].Bits, Size,
                                  Given->Slots[K].Address);
+        }
   }
   // An address the image's own table holds, which only moves with the
   // image.
@@ -1328,11 +1900,16 @@ Value BlockEvaluator::loadAt(Value Address, unsigned Size, uint8_t Space) {
         return Values.constant(*Bits, Size, ValueGraph::IsAddress);
   // A constant the code keeps among its instructions.
   if (LiteralImage && Space == 0)
-    if (const std::optional<uint64_t> At = Values.asConstant(Address))
+    if (const std::optional<uint64_t> At = Values.asConstant(Address)) {
       if (const std::optional<uint64_t> Bits =
               unrelocatedBytes(*LiteralImage, LiteralRelocations, *At, Size,
                                /*AmongCode=*/true))
         return Values.constant(*Bits, Size);
+      if (const std::optional<CodeLiteral> Literal =
+              relocatedLiteral(*LiteralImage, *At, Size))
+        return Values.constant(Literal->Bits, Size,
+                               Literal->IsAddress ? ValueGraph::IsAddress : 0);
+    }
   return Values.load(Address, Order, Size, Space);
 }
 
@@ -1363,6 +1940,14 @@ void BlockEvaluator::storeAt(Value Address, Value V, uint8_t Space, va_t At) {
     if (After == 0) {
       Body->Blocks[Current].IncomingStored |= incomingWords(Offset, S.Size);
       Body->FrameStores.push_back(Id);
+      // A call can clear the block's ordinary store forwarding between a
+      // save and a reload. Start the checked fact at the actual save and
+      // stop at the first overlapping change, including a partial store.
+      // The next pass rebuilds SlotCovered before evaluating any block.
+      if (Given)
+        for (size_t K = 0; K < Given->Slots.size(); ++K)
+          Given->Slots[K].observeStore(Values, Offset, S,
+                                       SlotCovered[K][Current]);
       if (const ValueNode &Kept = Values.node(V);
           Kept.Kind == ValueKind::Entry && Kept.Size == Registers.AddressBytes)
         Body->KeepsArguments |=
@@ -1578,8 +2163,25 @@ void BlockEvaluator::formatArguments(Statement &S) {
   Body->FormatsFloats |= Floats != 0;
 }
 
+// A tail jump may only need to promote a later argument in place.
+// The value must come from the low bytes of the very word it replaces.
+static bool promotesStackWord(const RegisterModel &Registers,
+                              const ValueGraph &Values, Value Stored,
+                              int64_t At) {
+  if (Stored == NoValue)
+    return false;
+  const auto &Wide = Values.node(Stored);
+  if (Wide.Kind != ValueKind::Operation || Wide.Size != Registers.stackWord() ||
+      (Wide.Opcode != NdOp::INT_ZEXT && Wide.Opcode != NdOp::INT_SEXT))
+    return false;
+  const auto &Part = Values.node(Wide.A);
+  return Part.Kind == ValueKind::Load && !Part.Aux && Part.Size < Wide.Size &&
+         llvm::isPowerOf2_32(Part.Size) && Values.isStack(Part.A) &&
+         Values.stackOffset(Part.A) == At + Registers.lowStackInset(Part.Size);
+}
+
 void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves,
-                                        Value StackPointer) {
+                                        Value StackPointer, unsigned Released) {
   const unsigned Word = Registers.stackWord();
   const unsigned Address = Registers.AddressBytes;
   // A call's words start at the stack pointer, past any room the
@@ -1600,16 +2202,33 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves,
   // found it where no path from the function's start to the block may have
   // written it.
   const bool Pushed = Registers.ArgumentsOnStack;
-  Value Top = Pushed ? First() : NoValue;
+  // A caller that releases its arguments in this block can also show
+  // them. Require every released word to have been stored in this block,
+  // below the entry stack pointer. Adjacent locals are still live.
+  // On a tail jump the caller has no return site at which to release
+  // words. With its frame given back, the consecutive argument slots
+  // it rewrote above the return address show what it passes instead.
+  const auto &Transfer = Body->Statements[Id];
+  const bool Replaced = Leaves && Transfer.Kind == StatementKind::TailCall &&
+                        Transfer.A == NoValue && !Transfer.ThroughSlot &&
+                        callerReleasesArguments() &&
+                        Values.isStack(StackPointer) &&
+                        Values.stackOffset(StackPointer) == 0;
+  const unsigned Limit =
+      Pushed || Replaced ? fast::limits::kMaxStackArguments : Released;
+  Value Top = Limit ? First() : NoValue;
   unsigned Shown = 0;
-  if (Pushed && !Leaves && Values.isStackRelative(Top))
-    for (int64_t At = Values.stackOffset(Top);
-         Shown < fast::limits::kMaxStackArguments;) {
+  if (Replaced ||
+      (Limit && !Leaves &&
+       (Pushed ? Values.isStackRelative(Top)
+               : Values.isStack(Top) &&
+                     Values.stackOffset(Top) <= -int64_t(Released) * Word)))
+    for (int64_t At = Values.stackOffset(Top); Shown < Limit;) {
       const Value Stored = storedInFrame(At, Values.stackAfter(Top));
       if (Stored == NoValue)
         break;
       const ValueNode &N = Values.node(Stored);
-      if (N.Size % Word != 0 ||
+      if ((Pushed ? N.Size % Word != 0 : N.Size != Word) ||
           (N.Kind == ValueKind::Entry && Registers.CallPreserved[N.A] &&
            N.B == Current &&
            !(N.A < 64 && ((writtenBefore(Current) >> N.A) & 1))))
@@ -1617,6 +2236,22 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves,
       Shown += N.Size / Word;
       At += N.Size;
     }
+  // On a convention with no skipped words, a later argument read
+  // and promoted in place leaves the untouched earlier ones in their
+  // incoming slots. Stop at the first intervening write.
+  if (Replaced && !Registers.LeavesOutUntakenStackWords && Shown < Limit) {
+    const auto &Block = Body->Blocks[Current];
+    const uint32_t Writes = Block.IncomingStored & ~lowWords(Shown);
+    if (Writes) {
+      const unsigned K = llvm::countr_zero(Writes);
+      if (K > Shown && K < Limit && ((Block.IncomingRead >> K) & 1)) {
+        const int64_t At = Values.stackOffset(Top) + int64_t(K) * Word;
+        if (promotesStackWord(Registers, Values,
+                              storedInFrame(At, Values.stackAfter(Top)), At))
+          Shown = K + 1;
+      }
+    }
+  }
   // A callee whose parameters are known takes those; a variadic one at
   // least those, and so does one whose arguments were only counted, since
   // an argument may take more than a word. One whose facts are still to
@@ -1625,10 +2260,11 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves,
   // room the function's frame keeps for them, they are as likely its
   // lowest locals: only a callee known to take words is passed any, and
   // only those it takes.
-  unsigned Count = Pushed ? Shown : 0;
+  unsigned Count = !Released || Shown == Released ? Shown : 0;
   unsigned Taken = 0;
   // Whose shape says how wide each word's argument is.
   const ArgumentShape *Widths = nullptr;
+  const StatedFunction *Stated = nullptr;
   if (Pushed && Leaves && Facts)
     if (const CalleeFacts *Own = Facts->find(Function->Entry, false)) {
       Count = Own->Arguments.Stack;
@@ -1641,6 +2277,7 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves,
           Callee && Callee->ArgumentsKnown) {
         Taken = Callee->Arguments.Stack;
         Widths = &Callee->Arguments;
+        Stated = Callee->Stated;
         // A partial register write can leave an unrelated incoming value
         // in the high bytes. Keep the full cell for subsequent instructions
         // and take only the declared part for this call.
@@ -1685,6 +2322,9 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves,
         Values.operation(NdOp::INT_ADD, Address, Top,
                          Values.constant(uint64_t(K) * Word, Address));
     unsigned Bytes = Widths ? stackArgumentBytes(*Widths, K, Word) : Word;
+    unsigned Inset = Stated && Bytes < Word && !Registers.LittleEndian
+                         ? statedStackInset(Registers, *Stated, K, Bytes)
+                         : 0;
     // A word the block stored as wide as the callee reads it or wider, as
     // a push stores a whole word for a narrower argument, is passed as it
     // was stored: what the callee reads of it is that value's.
@@ -1693,10 +2333,16 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves,
               storedInFrame(Values.stackOffset(At), Values.stackAfter(At));
           V != NoValue) {
         const unsigned Stored = Values.node(V).Size;
-        if (Stored > Bytes && Stored <= Word)
+        if (Stored > Bytes && Stored <= Word && Stored >= Inset + Bytes) {
           Bytes = Stored;
+          Inset = 0;
+        }
       }
-    Body->Operands.push_back(loadAt(At, Bytes, 0));
+    const Value Start = Inset
+                            ? Values.operation(NdOp::INT_ADD, Address, At,
+                                               Values.constant(Inset, Address))
+                            : At;
+    Body->Operands.push_back(loadAt(Start, Bytes, 0));
   }
   Statement &S = Body->Statements[Id];
   S.StackArguments = static_cast<uint8_t>(Count);
@@ -1813,9 +2459,7 @@ bool BlockEvaluator::factsTaken(const CallFacts &Facts, va_t Target,
   const CalleeFacts *Callee = Facts.find(Target, ThroughSlot);
   // How it returns.
   Flag(!ThroughSlot && returnsOne(Registers, Callee), 1);
-  Flag(Registers.returnsPairs() &&
-           Has(Facts.PairResults, Facts.SlotPairResults),
-       1);
+  Flag(Facts.joinsResult(Target, ThroughSlot), 1);
   // What its register arguments are cut to.
   const bool Declared = Callee && Callee->Declared;
   Flag(Declared, 1);
@@ -1836,9 +2480,10 @@ bool BlockEvaluator::factsTaken(const CallFacts &Facts, va_t Target,
                     tellsStackArguments();
   const bool Pushed = Registers.ArgumentsOnStack;
   Flag(Told ? 0 : Takes, 8);
-  Flag(Pushed && (Shape ? Callee->Variadic || Callee->Counted
-                        : Callee || ThroughSlot || !Facts.Later ||
-                              !Facts.Later(Target)),
+  Flag(Shape ? Pushed && (Callee->Variadic || Callee->Counted)
+             : (Pushed || callerReleasesArguments()) &&
+                   (Callee || ThroughSlot || !Facts.Later ||
+                    !Facts.Later(Target)),
        1);
   // Whether the caller's cleanup can be told, which only a listing asks.
   Flag(Pushed && !ThroughSlot && Facts.UnbalancedStack.contains(Target), 1);
@@ -1884,8 +2529,7 @@ void BlockEvaluator::ownFactsTaken(
   const CalleeFacts *Stated = Facts.stated(Entry);
   Taken.push_back(
       (Stated ? 1 + static_cast<uint64_t>(Stated->Stated->Returns) : 0) |
-      uint64_t(Registers.returnsPairs() && Facts.PairResults.contains(Entry))
-          << 8 |
+      uint64_t(Facts.joinsResult(Entry)) << 8 |
       uint64_t(Stated ? Stated->Stated->ResultBytes : 0) << 32);
   if (!Leaves || !Registers.ListsStackArguments || !Registers.ArgumentsOnStack)
     return;
@@ -2213,6 +2857,276 @@ static bool isPreparedValue(const ValueGraph &Values, Value V) {
   return !Values.isStackRelative(N.A) ||
          (Values.isStack(N.A) &&
           Values.stackOffset(N.A) >= Values.node(N.A).Size);
+}
+
+Value neverd::fast::cellAtEnd(const RegisterModel &Registers,
+                              const FunctionBody &Body, ValueGraph &Values,
+                              uint32_t Block, uint32_t Cell) {
+  const BlockBody &B = Body.Blocks[Block];
+  for (const CellValue &Out : Body.outs(B))
+    if (Out.Cell == Cell)
+      return Out.V;
+  const unsigned Width = Registers.cellBytes(Cell);
+  if (Cell < 64 ? (B.Lost >> Cell) & 1
+                : B.WideLost && !Registers.CallPreserved[Cell]) {
+    // What a call of the block left there.
+    const uint32_t Results[3] = {Registers.IntegerResult,
+                                 Registers.IntegerResultHigh,
+                                 Registers.FloatResult};
+    for (unsigned K = 0; K < 3; ++K)
+      if (Cell == Results[K] && B.ResultOf[K] != NoStatement)
+        return Values.result(B.ResultOf[K], K, Width);
+    return Values.clobbered(B.LastCall, Cell, Width);
+  }
+  for (const CellValue &Fact : Body.known(B))
+    if (Fact.Cell == Cell)
+      return Fact.V;
+  return Values.entry(Cell, Block, Width);
+}
+
+namespace {
+
+// The consecutive bytes that initialize a local string through its
+// terminator. Do not extend the buffer to an adjacent local merely because
+// another byte-sized variable follows it.
+uint32_t initializedStringBytes(const FunctionGraph &Graph,
+                                const FunctionBody &Body,
+                                const ValueGraph &Values, uint32_t Call,
+                                int64_t Base) {
+  uint32_t At = Body.Statements[Call].Block;
+  uint32_t End = Call;
+  int64_t Next = 0;
+  uint32_t Span = 0;
+  unsigned Budget = fast::limits::kMaxSourceValues;
+  for (unsigned Depth = 0; Depth < fast::limits::kMaxGuardChain; ++Depth) {
+    const BlockBody &B = Body.Blocks[At];
+    while (End > B.FirstStatement) {
+      if (Budget-- == 0)
+        return 0;
+      const Statement &S = Body.Statements[--End];
+      if (!S.ChangesMemory)
+        continue;
+      if (S.Kind != StatementKind::Store || S.Space || S.Size != 1 ||
+          !Values.isStack(S.A))
+        return 0;
+      const int64_t Offset = Values.stackOffset(S.A);
+      if (Offset < Base || Offset >= 0)
+        return 0;
+      if (!Span) {
+        if (Values.asConstant(S.B) != 0)
+          return 0;
+        Span = static_cast<uint32_t>(Offset - Base + 1);
+      } else if (Offset != Next)
+        return 0;
+      if (Offset == Base)
+        return Span;
+      Next = Offset - 1;
+    }
+    const Block &G = Graph.Blocks[At];
+    if (G.PredCount != 1 || G.ExceptionEntry || At == Graph.Entry)
+      break;
+    At = Graph.preds(G).front();
+    const BlockBody &Pred = Body.Blocks[At];
+    End = Pred.FirstStatement + Pred.StatementCount;
+  }
+  return 0;
+}
+
+// Use equality only on its own edge, with the value the register
+// actually carries across it. A delay slot can replace the tested value.
+Value indexOnEdge(const FunctionGraph &Graph, const FunctionBody &Body,
+                  const ValueGraph &Values, uint32_t Pred, uint32_t To,
+                  Value V) {
+  const Block &P = Graph.Blocks[Pred];
+  const auto Statements = Body.statements(Body.Blocks[Pred]);
+  if ((P.Taken == To) == (P.Next == To) || P.CaseCount || Statements.empty() ||
+      Statements.back().Kind != StatementKind::Branch)
+    return V;
+  const Value Test = Statements.back().A;
+  if (!Values.isOperation(Test,
+                          P.Taken == To ? NdOp::INT_EQUAL : NdOp::INT_NOTEQUAL))
+    return V;
+  const ValueNode &C = Values.node(Test);
+  if (C.A != V && C.B != V)
+    return V;
+  const Value Other = C.A == V ? C.B : C.A;
+  if (Values.isConstant(Other) && !Values.node(Other).Aux &&
+      Values.node(Other).Size == Values.node(V).Size)
+    return Other;
+  return V;
+}
+
+// A branch can append one byte and increment an index, or leave it alone.
+// At a join keep the displacement common to every path and the largest
+// constant reached on any path. A length contributes only an observed span.
+struct FrameIndices {
+  uint32_t Bias = 0;
+  uint32_t Last = 0;
+  uint32_t StringBytes = 0;
+};
+
+std::optional<FrameIndices>
+frameByteRange(const RegisterModel &Registers, const ImageNames &Names,
+               const FunctionGraph &Graph, const FunctionBody &Body,
+               ValueGraph &Values, Value Index, int64_t Offset) {
+  // Paths that append individual bytes repeatedly meet at the same
+  // register. Visit each value once. A revisit before it is known is a
+  // cycle, for which this proof gives no range.
+  const unsigned Word = Registers.AddressBytes;
+  llvm::SmallDenseMap<Value, std::optional<FrameIndices>, 16> Seen;
+  auto Visit = [&](auto &&Self, Value V) -> std::optional<FrameIndices> {
+    if (auto It = Seen.find(V); It != Seen.end())
+      return It->second;
+    if (Seen.size() >= fast::limits::kMaxSourceValues)
+      return std::nullopt;
+    Seen.try_emplace(V, std::nullopt);
+    // cellAtEnd can grow the value graph.
+    const ValueNode N = Values.node(V);
+    if (N.Size != Word)
+      return std::nullopt;
+    FrameIndices Range;
+    if (const auto C = Values.asConstant(V)) {
+      if (*C > INT32_MAX)
+        return std::nullopt;
+      Range.Last = static_cast<uint32_t>(*C);
+    } else if (N.Kind == ValueKind::Entry) {
+      const Block &B = Graph.Blocks[N.B];
+      if (B.Dominator == NoBlock || B.ExceptionEntry || !B.PredCount ||
+          B.PredCount > fast::limits::kMaxSourceValues)
+        return std::nullopt;
+      Range.Bias = UINT32_MAX;
+      for (uint32_t Pred : Graph.preds(B)) {
+        if (!Body.Blocks[Pred].Evaluated)
+          return std::nullopt;
+        const Value Out = cellAtEnd(Registers, Body, Values, Pred, N.A);
+        const auto Path =
+            Self(Self, indexOnEdge(Graph, Body, Values, Pred, N.B, Out));
+        if (!Path)
+          return std::nullopt;
+        Range.Bias = std::min(Range.Bias, Path->Bias);
+        Range.Last = std::max(Range.Last, Path->Last);
+        Range.StringBytes = std::max(Range.StringBytes, Path->StringBytes);
+      }
+    } else if (Values.isOperation(V, NdOp::INT_ADD)) {
+      const bool Left = Values.isConstant(N.A);
+      const Value Delta = Left ? N.A : N.B;
+      const auto Add = Values.asConstant(Delta);
+      if (!Add || Values.node(Delta).Size != Word)
+        return std::nullopt;
+      const auto Base = Self(Self, Left ? N.B : N.A);
+      if (!Base || Base->StringBytes || *Add > INT32_MAX - Base->Last)
+        return std::nullopt;
+      Range.Bias = Base->Bias + static_cast<uint32_t>(*Add);
+      Range.Last = Base->Last + static_cast<uint32_t>(*Add);
+    } else if (N.Kind == ValueKind::Result && N.B == 0) {
+      // On normal return from strlen(buf), buf + length addresses the
+      // terminator in that same object. A different argument or a truncated
+      // result gives no such guarantee.
+      const Statement &S = Body.Statements[N.A];
+      if (S.Kind != StatementKind::Call || S.A || !S.ThroughSlot ||
+          Registers.IntegerArguments.empty() || Body.operands(S).empty())
+        return std::nullopt;
+      const std::string *Name = Names.importAt(S.Target);
+      const Value Arg = Body.operands(S).front();
+      if (!Name || *Name != "strlen" || !Values.isStack(Arg) ||
+          Values.node(Arg).Size != Word || Values.stackOffset(Arg) != Offset)
+        return std::nullopt;
+      Range.StringBytes = std::max(
+          1u, initializedStringBytes(Graph, Body, Values, N.A, Offset));
+    } else {
+      return std::nullopt;
+    }
+    Seen[V] = Range;
+    return Range;
+  };
+  return Visit(Visit, Index);
+}
+
+// In a byte write to buf[i], a compiler may form the buffer's frame offset
+// in pieces. Prove the final address without treating each summand as a
+// pointer the function could have handed to another operation.
+Value frameByteAddress(const RegisterModel &Registers, const ImageNames &Names,
+                       const FunctionGraph &Graph, const FunctionBody &Body,
+                       ValueGraph &Values, Value Address, uint32_t &Span) {
+  const unsigned Word = Registers.AddressBytes;
+  if (!Values.isOperation(Address, NdOp::INT_ADD))
+    return NoValue;
+  Value Frame = NoValue, Index = NoValue;
+  int64_t Offset = 0;
+  llvm::SmallVector<Value, 8> Terms{Address};
+  unsigned Budget = fast::limits::kMaxAddressTerms;
+  while (!Terms.empty()) {
+    if (Budget-- == 0)
+      return NoValue;
+    const Value Term = Terms.pop_back_val();
+    const ValueNode &N = Values.node(Term);
+    if (N.Size != Word)
+      return NoValue;
+    if (Values.isOperation(Term, NdOp::INT_ADD)) {
+      Terms.push_back(N.A);
+      Terms.push_back(N.B);
+    } else if (Values.isStack(Term)) {
+      if (Frame != NoValue)
+        return NoValue;
+      Frame = Term;
+    } else if (Values.isConstant(Term)) {
+      if (llvm::AddOverflow(Offset, Values.signedConstant(Term), Offset))
+        return NoValue;
+    } else {
+      if (Index != NoValue)
+        return NoValue;
+      Index = Term;
+    }
+  }
+  if (!Frame || !Index ||
+      llvm::AddOverflow(Offset, Values.stackOffset(Frame), Offset) ||
+      !llvm::isIntN(Word * 8, Offset) || Offset >= 0)
+    return NoValue;
+  const auto Range =
+      frameByteRange(Registers, Names, Graph, Body, Values, Index, Offset);
+  if (!Range || Offset + Range->Last >= 0)
+    return NoValue;
+  const uint32_t Bias = Range->Bias;
+  const uint32_t Bytes = std::max(Range->Last - Bias + 1, Range->StringBytes);
+  Offset += Bias;
+  if (Offset < Values.stackOffset(Frame))
+    return NoValue;
+  // Never subsume an independently saved word in an inferred buffer.
+  // Keep the old expression if the frame needs more than a linear scan.
+  if (Body.FrameStores.size() > fast::limits::kMaxLinearFrameSlots)
+    return NoValue;
+  for (uint32_t Id : Body.FrameStores) {
+    const Statement &Store = Body.Statements[Id];
+    if (Store.Size > 1 &&
+        frameSlotsOverlap(Offset, Bytes, Values.stackOffset(Store.A),
+                          Store.Size))
+      return NoValue;
+  }
+  if (Bias)
+    Index = Values.operation(NdOp::INT_SUB, Word, Index,
+                             Values.constant(Bias, Word));
+  if (Bytes > 1)
+    Span = Bytes;
+  return Values.operation(NdOp::INT_ADD, Word, Values.stack(Offset, Word),
+                          Index);
+}
+
+} // namespace
+
+void neverd::fast::normalizeFrameByteStores(const BinaryImage &Image,
+                                            const RegisterModel &Registers,
+                                            const ImageNames &Names,
+                                            const FunctionGraph &Graph,
+                                            FunctionBody &Body,
+                                            ValueGraph &Values) {
+  if (!isMIPSO32(Image.Arch) || !Image.isELF() ||
+      Image.getPointerSize() != Registers.AddressBytes)
+    return;
+  for (Statement &S : Body.Statements)
+    if (S.Kind == StatementKind::Store && S.Space == 0 && S.Size == 1)
+      if (const Value Address = frameByteAddress(
+              Registers, Names, Graph, Body, Values, S.A, S.IndexedFrameBytes))
+        S.A = Address;
 }
 
 bool FunctionBody::hasIndependentEffect(const ValueGraph &Values,
@@ -2614,7 +3528,8 @@ bool BlockEvaluator::divisionFits(llvm::ArrayRef<Value> Operands) const {
          (!Zeros || Half < Bytes || *By != 1);
 }
 
-bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
+bool BlockEvaluator::evaluateInstruction(
+    const ExploredInstruction &Insn, llvm::SmallVectorImpl<uint8_t> &Releases) {
   Temps.clear();
   InstructionAt = Insn.Address;
   if (Insn.Gap) {
@@ -2676,6 +3591,21 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
                                                                           : 0);
         else if (Op.NumInputs && (A = read(Op.Inputs[0])) == NoValue)
           return false;
+        if (Op.Opcode == NdOp::SELECT && Op.NumInputs == 3 &&
+            Op.Output.isReg() && Op.Inputs[1] == Op.Output &&
+            Op.Inputs[2].Size == Op.Output.Size &&
+            llvm::any_of(Ops.take_front(Index),
+                         [](const WalkOp &Prev) {
+                           return Prev.Opcode == NdOp::LZCOUNT;
+                         }) &&
+            excludesScanZero(*Function, *Graph, Registers, Values, Current,
+                             A)) {
+          // Do not mark the old destination as an incoming parameter.
+          const Value V = read(Op.Inputs[2]);
+          if (V == NoValue || !write(Op.Output, V))
+            return false;
+          continue;
+        }
         if (Op.NumInputs >= 2 && (B = read(Op.Inputs[1])) == NoValue)
           return false;
         if (Op.NumInputs == 3 && (C = read(Op.Inputs[2])) == NoValue)
@@ -2695,7 +3625,13 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         if (Op.NumInputs == 2 && (Values.node(A).Size != Op.Output.Size ||
                                   Values.node(B).Size != Op.Output.Size))
           level(Op, A, B);
-        Made = Values.operation(Op.Opcode, Op.Output.Size, A, B, C);
+        Made = NoValue;
+        if (Registers.SignedPointerBytes && Op.Opcode == NdOp::INT_SEXT &&
+            Op.Output.Size == Registers.AddressBytes &&
+            Values.node(A).Size == Registers.SignedPointerBytes)
+          Made = signedAddress(Values, A, Op.Output.Size);
+        if (Made == NoValue)
+          Made = Values.operation(Op.Opcode, Op.Output.Size, A, B, C);
       }
       // `or %edi, %eax` with every bit of edi set reads no result in eax.
       if (Op.NumInputs == 2 && BeforeRead.Instruction == Instruction &&
@@ -2732,6 +3668,33 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       const Value V = read(Op.Inputs[1]);
       if (Address == NoValue || V == NoValue)
         return false;
+      // A compiler may reserve a word with PUSH of an incoming register
+      // and immediately replace the whole word. The stack adjustment stays.
+      // No intervening instruction or memory read can have seen the store.
+      if (FixedImage && FixedImage->Arch == Arch::X64 &&
+          Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+          Op.MemoryOrdering == NdMemoryOrdering::None &&
+          Values.isStack(Address) && Values.stackOffset(Address) <= -8 &&
+          Values.node(V).Size == 8 &&
+          Body->Statements.size() > Body->Blocks[Current].FirstStatement &&
+          Instruction > Graph->Blocks[Current].First + 1) {
+        const Statement &Last = Body->Statements.back();
+        const auto &Prior = Function->Instructions[Instruction - 2];
+        if (Last.Kind == StatementKind::Store &&
+            Last.Address == Prior.Address && !Last.Space && Last.Size == 8 &&
+            Values.isStack(Last.A) &&
+            Values.stackOffset(Last.A) == Values.stackOffset(Address) &&
+            Values.node(Last.B).Kind == ValueKind::Entry && !Prior.Gap &&
+            Prior.Count == 2 &&
+            llvm::all_of(Ops.take_front(Index),
+                         [](const WalkOp &P) { return isPure(P.Opcode); })) {
+          const auto Push = Function->Ops[Prior];
+          if (Push[0].Opcode == NdOp::INT_SUB &&
+              Push[1].Opcode == NdOp::STORE &&
+              Push[1].MemoryOrdering == NdMemoryOrdering::None)
+            Body->Statements.pop_back();
+        }
+      }
       const size_t Before = Body->Statements.size();
       storeAt(Address, V, static_cast<uint8_t>(Op.MemoryAddressSpace),
               Insn.Address);
@@ -2798,11 +3761,32 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           return false;
         Read.push_back(V);
       }
+      // A check such as CHK can examine a computed result before the
+      // return. If the instruction only tests that value and updates
+      // flags, its one read does not make the result a scratch value.
+      // Keep the check itself, including its dependency on the value.
+      if (BeforeRead.Instruction == Instruction && BeforeRead.Reads == 1 &&
+          BeforeRead.Place == 0 && (BeforeRead.Uses & ResultWritten) &&
+          onlyChecksForAFault(Which) &&
+          llvm::all_of(Ops, [&](const WalkOp &Step) {
+            if (&Step == &Op)
+              return true;
+            if (!isPure(Step.Opcode))
+              return false;
+            if (Step.Output.isTemp())
+              return true;
+            uint32_t Cell = 0;
+            unsigned Within = 0;
+            return Step.Output.isReg() &&
+                   Registers.locate(Step.Output.Offset, Cell, Within) &&
+                   Registers.TruthValued[Cell];
+          }))
+        forgetResultRead(0);
       if (Which == Intrinsic::RequireAligned && Read.size() == 2 &&
           Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
         if (const std::optional<uint64_t> Alignment =
                 Values.asConstant(Read[1]);
-            Alignment && knownAligned(Read[0], *Alignment))
+            Alignment && knownAligned(address(Read[0]), *Alignment))
           continue;
       // One the architecture reads as a plain operation is that operation.
       if (Registers.ReadIntrinsic) {
@@ -2830,6 +3814,23 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         Use.FactsContext = this;
         Use.Carried = [](void *Context, Value V) {
           return static_cast<const BlockEvaluator *>(Context)->carriedValue(V);
+        };
+        Use.Adjacent = [](void *Context, bool Next) -> llvm::ArrayRef<WalkOp> {
+          const auto &E = *static_cast<const BlockEvaluator *>(Context);
+          const Block &B = E.Graph->Blocks[E.Current];
+          if (!E.Instruction)
+            return {};
+          const auto I = E.Instruction - 1;
+          if (Next ? I + 1 >= B.First + B.Count : I <= B.First)
+            return {};
+          const auto &Here = E.Function->Instructions[I];
+          const auto &Other = E.Function->Instructions[Next ? I + 1 : I - 1];
+          if (Here.SlotAt || Other.SlotAt || Here.Gap || Other.Gap ||
+              Here.Template || Other.Template ||
+              (Next ? Here.Address + Here.Size != Other.Address
+                    : Other.Address + Other.Size != Here.Address))
+            return {};
+          return E.Function->Ops[Other];
         };
         const IntrinsicMeaning Meaning = Registers.ReadIntrinsic(Values, Use);
         Value Result = NoValue;
@@ -3028,6 +4029,17 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
             Values.node(Target).Size == Registers.AddressBytes &&
             isAddressKey(Values.constantBits(Target) & ~Registers.JumpClears))
           Named = Values.constantBits(Target) & ~Registers.JumpClears;
+      // Or what a slot at a constant address holds for good: a pointer to a
+      // function that the image may know by that pointer alone.
+      if (Op.Opcode != NdOp::CALL && !Named) {
+        if (Destination == NoValue) {
+          Named = functionHeldAt(Op.Inputs[0].Offset, Registers.AddressBytes);
+        } else if (const auto Read = readPointerSlot(
+                       Values, Registers,
+                       jumpTarget(Values, Registers, Destination))) {
+          Named = functionHeldAt(Read->Slot, Read->Bytes);
+        }
+      }
       // A call of linkage code that goes on through a slot at a register
       // of this function's is a call through that slot, where the register
       // holds a constant there and the slot is an import's.
@@ -3096,29 +4108,60 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           S.ThroughSlot = true;
         }
         if (S.A != NoValue && ImportSlots) {
-          const ValueNode &Read =
-              Values.node(jumpTarget(Values, Registers, Destination));
-          if (Read.Kind == ValueKind::Load && Read.Aux == 0 &&
-              Read.Size == Registers.AddressBytes)
-            if (const std::optional<uint64_t> Slot = Values.asConstant(Read.A);
-                Slot && ImportSlots->importAt(*Slot)) {
-              S.A = NoValue;
-              S.Target = *Slot;
-              S.ThroughSlot = true;
-            }
+          const Value Target = jumpTarget(Values, Registers, Destination);
+          const bool MIPS =
+              FixedImage && isMIPS(FixedImage->Arch) && FixedImage->isELF();
+          if (const auto Slot = importSlot(Values, Registers, Target, *Graph,
+                                           *Body, Id, MIPS);
+              Slot && ImportSlots->importAt(*Slot)) {
+            S.A = NoValue;
+            S.Target = *Slot;
+            S.ThroughSlot = true;
+          }
         }
         S.NeverReturns = Calls && Insn.CallNeverReturns;
         S.Size =
             static_cast<uint8_t>(Registers.cellBytes(Registers.IntegerResult));
         // What returns a value of two registers returns it whole.
-        if (Calls && Facts && S.A == NoValue && Registers.returnsPairs() &&
-            (S.ThroughSlot ? Facts->SlotPairResults : Facts->PairResults)
-                .count(S.Target))
+        if (Calls && Facts && S.A == NoValue &&
+            Facts->joinsResult(S.Target, S.ThroughSlot))
           S.Size = static_cast<uint8_t>(2 * S.Size);
+        // A checked page probe consumes RAX outside the ordinary calling
+        // convention. Only carry an exact allocation over the call.
+        if (Named && Op.Opcode == NdOp::CALL && FixedImage &&
+            FixedImage->Arch == Arch::X64 &&
+            FixedImage->Format == BinaryFormat::COFF &&
+            Registers.IntegerResult < 64 &&
+            checkedStackProbe(*FixedImage, Registers, *Function, Insn,
+                              *Named)) {
+          const Value Bytes = cell(Registers.IntegerResult);
+          if (Values.isConstant(Bytes) &&
+              Values.constantBits(Bytes) <=
+                  coff_loader::X64StackProbeCall::MaximumAllocation)
+            S.B = Bytes;
+        }
+        if (Calls && S.A != NoValue && !S.ThroughSlot && ModuleImage &&
+            usesCellPPUDescriptors(*ModuleImage)) {
+          const Value Target = jumpTarget(Values, Registers, S.A);
+          const Value TOC = cell(Registers.ModuleRegister);
+          if (const Value Descriptor =
+                  cellPPUDescriptor(Values, Target, TOC, S.Order);
+              Descriptor != NoValue)
+            S.A = Descriptor;
+        }
         snapshotArguments(S);
       }
-      if (Calls && Registers.ListsStackArguments)
-        listStackArguments(Id, /*Leaves=*/false, cell(Registers.StackPointer));
+      if (Calls && Registers.ListsStackArguments &&
+          stackProbeBytes(Body->Statements[Id]) == NoValue) {
+        unsigned Released = 0;
+        if (callerReleasesArguments()) {
+          if (Releases.empty())
+            stackReleases(Releases);
+          Released = Releases[Instruction - 1 - Graph->Blocks[Current].First];
+        }
+        listStackArguments(Id, /*Leaves=*/false, cell(Registers.StackPointer),
+                           Released);
+      }
       // A jump through an import's slot leaves for the import with the
       // frame given back: it passes on the words above the address its own
       // caller is returned to, as many as the import takes.
@@ -3141,10 +4184,22 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
               Facts->LaterWrites && !Checks && !(Callee && Callee->WritesKnown);
           Body->Statements[Id].OneResult = returnsOne(Registers, Callee);
         }
+        if (stackProbeBytes(Body->Statements[Id]) != NoValue)
+          Written &= ~(uint64_t(1) << Registers.IntegerResult);
         // What is called returns with the module register as it found it.
         if (Insn.KeepsModule && Op.Opcode == NdOp::CALL &&
             Registers.ModuleRegister < 64)
           Written &= ~(uint64_t(1) << Registers.ModuleRegister);
+        // Keep the instrumentation call visible. A checked, inactive
+        // __fentry__ returns with the argument registers untouched even
+        // when the selected function is the only body being read.
+        const bool PreservesRegisters =
+            FixedImage && FixedImage->X86LinuxSites && Named &&
+            Op.Opcode == NdOp::CALL &&
+            FixedImage->X86LinuxSites->isPreservingProbe(
+                *FixedImage, Function->Entry, Insn.Address, *Named);
+        if (PreservesRegisters)
+          Written = 0;
         SinceCall = {};
         LeftSome |= ByWalk && (Written & OnlyArguments) != OnlyArguments;
         const uint32_t Now = ++Tick;
@@ -3154,14 +4209,16 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           LostTick[Cell] = Now;
           LostBy[Cell] = Id;
         }
-        WideLostTick = Now;
-        WideLostBy = Id;
+        if (!PreservesRegisters) {
+          WideLostTick = Now;
+          WideLostBy = Id;
+        }
         for (unsigned K = 0; K < 3; ++K) {
           const uint32_t Cell = resultCell(K);
           if (Cell == UINT32_MAX)
             continue;
           if (Cell < 64 ? (Written >> Cell) & 1
-                        : !Registers.CallPreserved[Cell])
+                        : !PreservesRegisters && !Registers.CallPreserved[Cell])
             ResultUses[K] =
                 (ResultUses[K] & ResultReadFirst) | ResultLeftByCall;
           else if (!Checks)
@@ -3199,8 +4256,8 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           // words it listed for it is of a routine that leaves its
           // arguments: the caller would release them twice otherwise.
           if (Takes == CallFacts::UnknownPops && Made.StackArguments &&
-              releasedNext(Insn, uint64_t(Made.StackArguments) *
-                                     Registers.AddressBytes))
+              releasedNext(Insn) ==
+                  uint64_t(Made.StackArguments) * Registers.AddressBytes)
             Takes = 0;
           // A solution for the caller constrains only the continuation.
           // A displaced callee has no verified return to that position.
@@ -3328,6 +4385,7 @@ static void drainCells(std::vector<uint64_t> &Mask, Fn Visit) {
 bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   const Block &B = Graph->Blocks[Id];
   BlockBody &Out = Body->Blocks[Id];
+  Out.AssumedSlotReads = 0;
   Current = Id;
   // Every path here passed the block that dominates it, and what a check
   // there found holds here too.
@@ -3548,9 +4606,10 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
       SinglePred != NoBlock ? Body->Blocks[SinglePred].OrderOut : ++NextOrder;
 
   Out.FirstStatement = static_cast<uint32_t>(Body->Statements.size());
+  llvm::SmallVector<uint8_t> Releases;
   for (uint32_t I = B.First; I != B.First + B.Count; ++I) {
     Instruction = I + 1;
-    if (!evaluateInstruction(Function->Instructions[I])) {
+    if (!evaluateInstruction(Function->Instructions[I], Releases)) {
       // A reason that names no place gets the instruction's.
       if (!Refusal.empty() && Refusal.find("0x") == std::string::npos)
         Refusal += " at " + hex(Function->Instructions[I].Address);
@@ -3790,7 +4849,7 @@ bool BlockEvaluator::evaluateOnce() {
         for (uint32_t I = Candidate.First;
              I != Candidate.First + Candidate.Count; ++I)
           if (const va_t At = Function->Instructions[I].Address;
-              At == Slot.StoreAt || llvm::is_contained(Slot.Others, At))
+              Slot.namesStore(At))
             Storing[Id] = 1;
         if (Candidate.Dominator == NoBlock) {
           Open[Id] = 1;
@@ -3875,12 +4934,7 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   const CalleeFacts *Own = Known ? Known->stated(F.Entry) : nullptr;
   OwnStated = Own ? Own->Stated : nullptr;
   Body = &B;
-  Refusal.clear();
-  // Instructions are numbered from the start of each function.
-  TestsAsked = UINT32_MAX;
-  assumeAll(/*Take=*/true);
   AllowSymbolicStack = Listing;
-  TookOff.clear();
   // A function that reads or sets the floating environment sees what its
   // floating operations did to it, in their order.
   FloatingTouched = 0;
@@ -3908,8 +4962,7 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   // function that names a register of that stack reads: every block of
   // another would carry it for nothing.
   StackNamed = F.UsesUnfollowed;
-  ReturnsPair =
-      Known && Registers.returnsPairs() && Known->PairResults.count(F.Entry);
+  ReturnsPair = Known && Known->joinsResult(F.Entry);
   ConstantCell = UINT32_MAX;
   if (F.UsesUnfollowed)
     for (const RegisterModel::EntryConstant &Known : Registers.EntryConstants)
@@ -3917,13 +4970,22 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
         ConstantCell = Known.Cell;
         ConstantBits = Known.Bits;
       }
-  // Changing an assumption never changes the operations or graph.
-  InLoop.clear();
-  LoopStamp = 0;
-  ResetsStack.clear();
   markAllUnseen();
   if (OwnRegisters)
     OwnRegisters->holdVectors(vectorsHeldBy(Registers, F, G));
+  return reevaluate(Why);
+}
+
+bool BlockEvaluator::reevaluate(std::string &Why) {
+  FunctionBody &B = *Body;
+  Refusal.clear();
+  // Instructions are numbered from the start of each function.
+  TestsAsked = UINT32_MAX;
+  assumeAll(/*Take=*/true);
+  TookOff.clear();
+  InLoop.clear();
+  LoopStamp = 0;
+  ResetsStack.clear();
   // An assumption that fails is dropped and the function evaluated again:
   // at most once for each of them. Where the last of what a computed jump
   // asked for is gone, the function would only be evaluated as it was
@@ -3967,7 +5029,7 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
         Why = Refusal;
         return false;
       }
-      if (!Found && Listing && listUnknownEffects())
+      if (!Found && AllowSymbolicStack && listUnknownEffects())
         return true;
     }
     if (!Found || Rounds++ == fast::limits::kMaxStackEffectRounds) {

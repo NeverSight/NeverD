@@ -86,8 +86,19 @@ public:
   }
   std::optional<int64_t> offset(const MedVar &Value);
 
+  struct Alternatives {
+    std::vector<int64_t> Offsets;
+    std::vector<const PhiNode *> Joins;
+  };
+
+  /// The distinct, individually proven offsets selected by a PHI/copy graph
+  /// and the joins it traversed. No result for unknown sources or a bounded
+  /// dynamic displacement that does not name individual places.
+  std::optional<Alternatives> fixedAlternatives(const MedVar &Value);
+
 private:
   class Proof;
+  Proof *proof();
   const MedFunc &Func;
   Arch Architecture;
   BinaryFormat Format;

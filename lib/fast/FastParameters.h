@@ -32,6 +32,7 @@
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -104,7 +105,7 @@ public:
   /// Whether the text assigns \p Cell: a block leaves in it, for a later
   /// one to read, something other than what the block was entered with
   /// there.
-  bool assigns(uint32_t Cell) const;
+  bool assigns(uint32_t Cell) const { return assignedBeside(Cell, NoBlock); }
   /// Whether the text assigns \p Cell anything but what it holds, moved:
   /// a block leaves in it, for a later one to read, a call's result or
   /// another value than the register itself with other values added to it
@@ -125,6 +126,11 @@ public:
   /// function keeps an integer argument register in (findCopies), and then
   /// the position of that argument.
   bool isCopy(Value V, unsigned &Position) const;
+  /// Whether \p V is an integer argument just as the function was passed it,
+  /// in its register or in one it is kept in, and then its position: nothing
+  /// else is ever there. \p Assigned remembers the registers looked at.
+  bool isPassedOn(Value V, unsigned &Position,
+                  llvm::SmallDenseMap<uint32_t, bool, 8> &Assigned) const;
   /// Whether \p V is a read of a slot of the frame that can hold there an
   /// integer argument as wide as an address, as the function was passed it or
   /// moved in that slot (findHomes), and then the position of that argument.
@@ -184,6 +190,38 @@ public:
     /// ParameterFact's bits for what the destinations it is passed on to do
     /// with the words as wide as an address it points to.
     uint8_t Words = 0;
+    /// The record of a library's headers it points to, by the destinations it
+    /// is passed on to and by the routines whose result it is given.
+    RecordName Record = RecordName::None;
+    /// How many bytes from it on the function reads or writes, as far as the
+    /// code names them; Outside for more than a record takes, and for any in
+    /// front of it.
+    uint16_t Extent = 0;
+    static constexpr uint16_t Outside = UINT16_MAX;
+    void touches(int64_t Distance, unsigned Size) {
+      if (Distance < 0 || Distance + Size >= Outside)
+        Extent = Outside;
+      else
+        Extent = std::max(Extent, static_cast<uint16_t>(Distance + Size));
+    }
+    /// Whether pointers() stopped looking at what is read through it.
+    bool Dropped = false;
+    /// The record it points to, unless the function does with it what no
+    /// pointer to that record is for (contradicts()).
+    RecordName record(const LibraryRecords &Records) const {
+      return contradicts(Records, Record, Seen, Extent) ? RecordName::Several
+                                                        : Record;
+    }
+    /// Whether a variable that is used as ParameterFact's bits \p Uses say, and
+    /// that memory is reached through up to \p Extent, points to no \p Record:
+    /// it is a string or an index, or some of that lies outside of what
+    /// \p Records say the record takes.
+    static bool contradicts(const LibraryRecords &Records, RecordName Record,
+                            unsigned Uses, uint16_t Extent) {
+      return namesRecord(Record) &&
+             ((Uses & (ParameterFact::IsString | ParameterFact::IsIndex)) ||
+              Extent == Outside || !Records.holds(Record, Extent));
+    }
     void reaches(unsigned Size, bool IsElement) {
       const uint8_t Width = IsElement ? static_cast<uint8_t>(Size) : Unlike;
       Element = Element == 0 || Element == Width ? Width : Unlike;
@@ -229,7 +267,9 @@ public:
   /// is what a destination it is passed to does with it, as the facts know.
   /// \p Accesses is each address read or written outside the frame with
   /// the bytes accessed there.
+  /// \p Home maps a stack offset to its candidate in \p Slots, if any.
   void slots(llvm::MutableArrayRef<Candidate> Slots,
+             llvm::function_ref<Candidate *(int64_t)> Home,
              llvm::ArrayRef<MemoryAccess> Accesses,
              llvm::ArrayRef<uint32_t> Stores, llvm::ArrayRef<uint8_t> LeftOut);
 
@@ -287,7 +327,17 @@ public:
                                                 : 0;
   }
 
+  /// The record of a library's headers \p V points to, the result of one of
+  /// its routines.
+  RecordName givenRecord(Value V) const {
+    const CalleeFacts *Callee = calledFor(V);
+    return Callee ? Callee->ReturnsRecord : RecordName::None;
+  }
+
 private:
+  /// Whether a block other than \p Block leaves in \p Cell, for a later one
+  /// to read, something else than what it was entered with there.
+  bool assignedBeside(uint32_t Cell, uint32_t Block) const;
   /// Adds to what the function itself does with \p W what the destinations
   /// it is passed on to do with it, \p Told. What the function does itself, and
   /// a routine that takes a string, outrank what else a destination does: an
@@ -296,8 +346,10 @@ private:
   struct ToldUses {
     uint8_t Uses = 0;
     ElementFact At;
+    RecordName Record = RecordName::None;
   };
   static void addTold(Candidate &W, ToldUses By) {
+    W.Record = joined(W.Record, By.Record);
     if (W.isBytes() || (!(W.Seen & ParameterFact::ReadsOther) &&
                         (By.Uses & ParameterFact::IsString)))
       By.Uses &= static_cast<uint8_t>(~ParameterFact::ReadsOther);
@@ -323,10 +375,19 @@ private:
   /// Whether \p V is made as no address is: a narrower number widened, one
   /// scaled or divided and not brought back, the low bits of a value, or what
   /// a routine of the C library returns that is declared no pointer.
-  bool isCount(Value V) const;
+  bool isCount(Value V);
+  /// The answer from a single operation, absent for a rounding pair
+  /// whose input determines the answer.
+  std::optional<bool> countKind(Value V) const;
   /// What the routine of the C library \p V is the integer result of a call
   /// of is declared to return.
-  DeclaredResult declaredResult(Value V) const;
+  DeclaredResult declaredResult(Value V) const {
+    const CalleeFacts *Callee = calledFor(V);
+    return Callee ? Callee->Returns : DeclaredResult::Unknown;
+  }
+  /// What the facts know of the destination of the call \p V is the integer
+  /// result of; null for any other value.
+  const CalleeFacts *calledFor(Value V) const;
   /// What the format the transfer \p S passes \p Callee, if it names what
   /// follows it, says of each integer argument register, by the same bits.
   std::array<uint8_t, kParameterFacts>

@@ -21,9 +21,11 @@
 #include "neverd/support/Checksum.h"
 #include "neverd/support/FilePath.h"
 
+#include <QAbstractTextDocumentLayout>
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QDir>
+#include <QEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QFutureWatcher>
@@ -38,11 +40,15 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSettings>
+#include <QSizePolicy>
+#include <QStyle>
 #include <QTextBrowser>
+#include <QTextDocument>
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
+#include <QtMath>
 #include <algorithm>
 
 namespace neverd::gui {
@@ -75,20 +81,23 @@ SoftwareUpdateDialog::SoftwareUpdateDialog(
   layout->setContentsMargins(margin, margin, margin, margin);
   layout->setSpacing(config::kPdbPromptDialogGroupSpacing);
 
+  auto *summary = new QVBoxLayout;
+  summary->setSpacing(config::kPdbPromptDialogLineSpacing);
+  layout->addLayout(summary);
   status_ = new QLabel(this);
   status_->setObjectName(QStringLiteral("updateStatus"));
   status_->setWordWrap(true);
   status_->setTextFormat(Qt::PlainText);
   status_->setTextInteractionFlags(Qt::TextSelectableByMouse |
                                    Qt::TextSelectableByKeyboard);
-  layout->addWidget(status_);
+  summary->addWidget(status_);
 
   versions_ = new QLabel(this);
   versions_->setObjectName(QStringLiteral("updateVersions"));
   versions_->setTextFormat(Qt::PlainText);
   versions_->setWordWrap(true);
   versions_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-  layout->addWidget(versions_);
+  summary->addWidget(versions_);
 
   detail_ = new QLabel(this);
   detail_->setObjectName(QStringLiteral("updateDetail"));
@@ -96,27 +105,41 @@ SoftwareUpdateDialog::SoftwareUpdateDialog(
   detail_->setTextFormat(Qt::PlainText);
   detail_->setWordWrap(true);
   detail_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-  layout->addWidget(detail_);
+  summary->addWidget(detail_);
 
   notes_ = new QTextBrowser(this);
   notes_->setObjectName(QStringLiteral("updateNotes"));
   notes_->setProperty("readPanel", true);
   notes_->setFrameStyle(QFrame::NoFrame);
   notes_->document()->setDocumentMargin(config::kPdbPromptDialogGroupSpacing);
+  const auto fitNotes = [this](const QSizeF &size) {
+    const int line = notes_->fontMetrics().lineSpacing();
+    const int inset = 2 * config::kPdbPromptDialogGroupSpacing;
+    notes_->setMinimumHeight(
+        2 * notes_->frameWidth() +
+        std::clamp(qCeil(size.height()), 2 * line + inset, 9 * line + inset));
+  };
+  fitNotes({});
+  connect(notes_->document()->documentLayout(),
+          &QAbstractTextDocumentLayout::documentSizeChanged, this, fitNotes);
   layout->addWidget(notes_, 1);
 
+  auto *transfer = new QVBoxLayout;
+  transfer->setSpacing(config::kPdbPromptDialogLineSpacing);
+  layout->addLayout(transfer);
   progress_ = new QProgressBar(this);
   progress_->setObjectName(QStringLiteral("updateProgress"));
   progress_->setTextVisible(false);
   progress_->setFixedHeight(config::kPdbPromptDialogProgressHeight);
-  layout->addWidget(progress_);
+  transfer->addWidget(progress_);
 
   progressText_ = new QLabel(this);
   progressText_->setObjectName(QStringLiteral("updateProgressText"));
   progressText_->setProperty("statusLine", true);
   progressText_->setTextFormat(Qt::PlainText);
   progressText_->setWordWrap(true);
-  layout->addWidget(progressText_);
+  transfer->addWidget(progressText_);
+  alignSummary();
 
   auto *buttons = new FlowLayout;
   buttons->setSpacing(config::kPdbPromptDialogGroupSpacing);
@@ -132,17 +155,20 @@ SoftwareUpdateDialog::SoftwareUpdateDialog(
   copyCommand_->setObjectName(QStringLiteral("updateCopyCommand"));
   primary_ = new QPushButton(tr("Download"), this);
   primary_->setObjectName(QStringLiteral("updatePrimary"));
-  skip_->setFlat(true);
   styleCommandButton(*copyCommand_, QStringLiteral("copy"));
-  buttons->addWidget(skip_);
+  buttons->addItem(leadingCommandItem(*skip_));
   buttons->addWidget(copyCommand_);
   // Let supplementary commands wrap first. Keep the final choice together
   // and aligned to the reading edge even when it needs a separate row.
   auto *choice = new QHBoxLayout;
-  choice->addWidget(later_);
-  choice->addWidget(retry_);
-  choice->addWidget(cancel_);
-  choice->addWidget(primary_);
+  // Share the tallest button's height. Centring fixed odd and even heights
+  // independently can put their integer centres on different pixels.
+  for (auto *button : {later_, retry_, cancel_, primary_}) {
+    auto policy = button->sizePolicy();
+    policy.setVerticalPolicy(QSizePolicy::Minimum);
+    button->setSizePolicy(policy);
+    choice->addWidget(button);
+  }
   buttons->addLayout(choice);
   buttons->setAlignment(choice, Qt::AlignTrailing);
   // Keep the status and version together when retrying in a window
@@ -154,10 +180,6 @@ SoftwareUpdateDialog::SoftwareUpdateDialog(
   showAsMainAction(*primary_);
   showAsMainAction(*retry_);
   copyFeedback_.setSingleShot(true);
-  connect(&copyFeedback_, &QTimer::timeout, this, [this] {
-    copyCommand_->setText(tr("Copy Install Command"));
-    copyCommand_->setMinimumWidth(0);
-  });
   connect(later_, &QPushButton::clicked, this, &QDialog::reject);
   connect(skip_, &QPushButton::clicked, this,
           &SoftwareUpdateDialog::skipVersion);
@@ -287,10 +309,15 @@ void SoftwareUpdateDialog::showRelease() {
   detail_->setText(tr("Commit %1 · %2 · %3")
                        .arg(commit.isEmpty() ? tr("unknown") : commit, size,
                             installModeLabel()));
-  notes_->setPlainText(QString::fromStdString(available_->Notes).trimmed());
-  const int lines = std::clamp(notes_->document()->blockCount(), 2, 9);
-  notes_->setMinimumHeight(lines * notes_->fontMetrics().lineSpacing() +
-                           2 * config::kPdbPromptDialogGroupSpacing);
+  // Lay the browser out before wrapping the paragraph. Its hidden width
+  // can be a fraction of the available space; using it would enlarge the
+  // dialog for a long release even when the notes only need three lines.
+  const auto notes = QString::fromStdString(available_->Notes).trimmed();
+  if (!notes.isEmpty()) {
+    notes_->show();
+    layout()->activate();
+  }
+  notes_->setPlainText(notes);
   status_->setText(tr("A newer NeverD is available."));
   setState(State::Ready);
 }
@@ -505,10 +532,26 @@ void SoftwareUpdateDialog::copyInstallCommand() {
   if (command.isEmpty())
     return;
   QGuiApplication::clipboard()->setText(command);
-  // Do not reflow the footer under the pointer for a short confirmation.
-  copyCommand_->setMinimumWidth(copyCommand_->width());
-  copyCommand_->setText(tr("Copied"));
-  copyFeedback_.start(1500);
+  // The confirmation can be shorter but a pixel taller. Keep the whole
+  // footprint, and don't capture the temporary limits on a second click.
+  if (!copyFeedback_.isActive()) {
+    const auto minimum = copyCommand_->minimumSize();
+    const auto maximum = copyCommand_->maximumSize();
+    const auto idle = copyCommand_->icon();
+    copyCommand_->setFixedSize(copyCommand_->size());
+    copyCommand_->setIcon(icon(QStringLiteral("copied")));
+    copyCommand_->setText(tr("Copied"));
+    connect(
+        &copyFeedback_, &QTimer::timeout, this,
+        [this, minimum, maximum, idle] {
+          copyCommand_->setIcon(idle);
+          copyCommand_->setText(tr("Copy Install Command"));
+          copyCommand_->setMinimumSize(minimum);
+          copyCommand_->setMaximumSize(maximum);
+        },
+        Qt::SingleShotConnection);
+  }
+  copyFeedback_.start(config::kCopyFeedbackMs);
 }
 
 void SoftwareUpdateDialog::skipVersion() {
@@ -564,6 +607,21 @@ void SoftwareUpdateDialog::ensureInstallMode() {
   modeReady_ = true;
 }
 
+void SoftwareUpdateDialog::changeEvent(QEvent *event) {
+  WrappingDialog::changeEvent(event);
+  if (event->type() == QEvent::LayoutDirectionChange)
+    alignSummary();
+}
+
+void SoftwareUpdateDialog::alignSummary() {
+  // A version pair or byte count has no strong RTL character. Keep the
+  // whole summary on the same edge without changing the order of the digits.
+  const auto leading = QStyle::visualAlignment(
+      layoutDirection(), Qt::AlignLeading | Qt::AlignVCenter);
+  for (auto *line : {status_, versions_, detail_, progressText_})
+    line->setAlignment(leading);
+}
+
 void SoftwareUpdateDialog::setState(State state) {
   state_ = state;
   const bool offered = state == State::Ready || state == State::Downloaded;
@@ -576,10 +634,11 @@ void SoftwareUpdateDialog::setState(State state) {
                     : done                 ? "check"
                                            : "sync";
   setWindowIcon(icon(QString::fromLatin1(mark)));
-  auto heading = font();
-  if (!package && state != State::Failed)
-    heading.setWeight(QFont::DemiBold);
-  status_->setFont(heading);
+  // Keep the role in the style sheet. A theme change must not restore
+  // the old title weight after the label starts showing a package path.
+  setStatusTone(*status_, package || state == State::Failed
+                              ? QString()
+                              : QStringLiteral("heading"));
   detail_->setVisible(!detail_->text().isEmpty());
   notes_->setVisible(!notes_->document()->isEmpty());
   progress_->setVisible(downloading);

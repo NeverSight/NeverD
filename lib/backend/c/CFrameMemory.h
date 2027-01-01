@@ -14,11 +14,28 @@
 #ifndef NEVERD_LIB_BACKEND_C_CFRAMEMEMORY_H
 #define NEVERD_LIB_BACKEND_C_CFRAMEMEMORY_H
 
+#include "llvm/ADT/StringRef.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <limits>
 
 namespace neverd {
+
+/// How many leading arguments of the C runtime's \p Name, called with \p Arity
+/// arguments, point to as many bytes as its last one says; zero for any other
+/// routine. The name proves no contract: it only tells which bytes a reader
+/// takes for one object.
+inline unsigned byteCountedPointers(llvm::StringRef Name, size_t Arity) {
+  if (Arity == 3) {
+    if (Name == "memcpy" || Name == "memmove" || Name == "RtlCopyMemory" ||
+        Name == "RtlMoveMemory")
+      return 2;
+    if (Name == "memset")
+      return 1;
+  }
+  return Arity == 2 && Name == "RtlZeroMemory" ? 1 : 0;
+}
 
 /// A byte count never establishes the object's size. Require a complete,
 /// independently observed scalar contained below the entry SP.

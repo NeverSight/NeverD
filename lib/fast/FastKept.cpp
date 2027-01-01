@@ -89,6 +89,7 @@ void KeptBody::restore(const ReadParts &Parts,
   size_t Next = 0;
   Parts.eachArray(
       [&](auto &Array) { take(From, First.Counts[Next++], Array); });
+  Parts.Graph.indexDominators();
   Parts.Values.forgetValueIndex();
 }
 

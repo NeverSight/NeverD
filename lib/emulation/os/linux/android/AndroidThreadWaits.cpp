@@ -14,13 +14,32 @@ llvm::Error GuestThreads::startCallback(const GuestCallback &Callback) {
   // callback signatures fit the ordinary scalar register ABI.
   if (Callback.Arguments.size() > Calls.info().Arguments.size())
     return failure(diagnostic::CallbackArguments);
-  for (size_t I = 0; I < Callback.Arguments.size(); ++I)
-    if (auto E = CPU.writeRegister(Calls.info().Arguments[I],
-                                   {Callback.Arguments[I], 0}))
+  if (Calls.info().returnAddressSize()) {
+    // The import's return word stays intact. Round down to the next SysV
+    // caller boundary and put the callback's own return slot below it.
+    auto SP = CPU.readRegister(Calls.info().StackPointer);
+    if (!SP)
+      return SP.takeError();
+    const auto &Thread = current().Report;
+    const auto Base = Thread.StackBase + Thread.GuardSize;
+    if ((*SP)[0] < Base + Calls.info().returnAddressSize() ||
+        (*SP)[0] >= Thread.StackBase + Thread.StackSize)
+      return failure(diagnostic::CallbackStack);
+    const auto Limit = (*SP)[0] - Calls.info().returnAddressSize();
+    auto Frame = Calls.prepareCall(CPU, Base, Limit - Base, returnPC(Options),
+                                   Callback.Arguments);
+    if (!Frame)
+      return Frame.takeError();
+  } else {
+    for (size_t I = 0; I < Callback.Arguments.size(); ++I)
+      if (auto E = CPU.writeRegister(Calls.info().Arguments[I],
+                                     {Callback.Arguments[I], 0}))
+        return E;
+    if (auto E = CPU.writeRegister(Calls.info().Link, {returnPC(Options), 0}))
       return E;
-  if (auto E = CPU.writeRegister(Calls.info().Link, {ReturnPC, 0}))
-    return E;
-  if (auto E = CPU.writeRegister(CPURegister::AArch64PC, {Callback.Entry, 0}))
+  }
+  if (auto E = CPU.writeRegister(linux_model::serviceABI(CPU.architecture()).PC,
+                                 {Callback.Entry, 0}))
     return E;
   Result.PC = Callback.Entry;
   return llvm::Error::success();
@@ -28,17 +47,15 @@ llvm::Error GuestThreads::startCallback(const GuestCallback &Callback) {
 llvm::Error GuestThreads::pushCallback(const GuestCallback &Callback,
                                        const ServiceRequest &Request,
                                        size_t Event) {
-  auto Link = CPU.readRegister(Calls.info().Link);
-  if (!Link)
-    return Link.takeError();
   auto SP = CPU.readRegister(Calls.info().StackPointer);
   if (!SP)
     return SP.takeError();
-  if (auto E = Calls.validateStackPointer((*SP)[0]))
-    return E;
+  auto Link = Calls.readReturnAddress(CPU, (*SP)[0]);
+  if (!Link)
+    return Link.takeError();
   if (auto E = startCallback(Callback))
     return E;
-  callbacks().push_back({Callback, Request, Event, (*Link)[0], (*SP)[0]});
+  callbacks().push_back({Callback, Request, Event, *Link, (*SP)[0]});
   return llvm::Error::success();
 }
 
@@ -101,12 +118,12 @@ void GuestThreads::wakeMutex(uint64_t Address) {
   }
 }
 
-bool GuestThreads::waitKernel(const std::optional<SleepContinuation> &Sleep) {
+bool GuestThreads::waitKernel(const KernelContinuation &Continuation) {
   auto &T = current();
   if (T.Kernel.Pending) {
     assert(!T.Waiting);
     T.Waiting = Wait{std::move(T.Kernel.Pending), std::nullopt};
-    T.Waiting->Sleep = Sleep;
+    T.Waiting->Adaptation = Continuation;
     return true;
   }
   return false;
@@ -210,7 +227,7 @@ BionicResult GuestThreads::resumeWait(Bionic &LibC) {
                           if (!R)
                             return R.takeError();
                           if (Pending.Source == WaitSource::NativeCall)
-                            return LibC.kernelResult(*R, Pending.Sleep);
+                            return LibC.kernelResult(*R, Pending.Adaptation);
                           if (!*R)
                             return std::optional<BionicValue>();
                           return value(**R);
@@ -280,7 +297,8 @@ GuestThreads::interruptWait(const LinuxSignalAction &Action) {
     // A handler may redirect it, change arguments, close/reuse the FD, or issue
     // a nested wait. Re-execute only the trap, never the caller's earlier code.
     if (auto E =
-            CPU.writeRegister(CPURegister::AArch64PC, {Pending.Request->PC, 0}))
+            CPU.writeRegister(linux_model::serviceABI(CPU.architecture()).PC,
+                              {Pending.Request->PC, 0}))
       return std::move(E);
     current().Waiting.reset();
     // This attempt did not return. A re-entered trap has its own event; do not
@@ -304,7 +322,7 @@ GuestThreads::interruptWait(const LinuxSignalAction &Action) {
       return std::move(E);
     current().SignalReturns.push_back({*Pending.Request, Pending.Event,
                                        Signals.frameDepth(id()),
-                                       Pending.Sleep});
+                                       Pending.Adaptation});
     current().Waiting.reset();
   }
   return true;
@@ -312,11 +330,14 @@ GuestThreads::interruptWait(const LinuxSignalAction &Action) {
 
 llvm::Error GuestThreads::suspendAbort(const ServiceRequest &Request,
                                        size_t Event) {
-  if (auto E = CPU.writeRegister(CPURegister::AArch64PC, {Request.NextPC, 0}))
+  if (auto E = CPU.writeRegister(linux_model::serviceABI(CPU.architecture()).PC,
+                                 {Request.NextPC, 0}))
     return E;
   Result.PC = Request.NextPC;
-  current().SignalReturns.push_back({Request, Event, Signals.frameDepth(id()),
-                                     std::nullopt,
+  current().SignalReturns.push_back({Request,
+                                     Event,
+                                     Signals.frameDepth(id()),
+                                     {},
                                      SignalReturn::AbortUnblocked});
   return llvm::Error::success();
 }
@@ -327,7 +348,7 @@ llvm::Expected<bool> GuestThreads::resumeSignal(Bionic &LibC) {
     if (Returns.empty() || Signals.frameDepth(id()) != Returns.back().Depth)
       return true;
     const auto Pending = Returns.back();
-    auto PC = CPU.readRegister(CPURegister::AArch64PC);
+    auto PC = CPU.readRegister(linux_model::serviceABI(CPU.architecture()).PC);
     if (!PC)
       return PC.takeError();
     // A ucontext redirect can deliberately bypass the modeled wrapper. Do not
@@ -349,15 +370,15 @@ llvm::Expected<bool> GuestThreads::resumeSignal(Bionic &LibC) {
     Returns.pop_back();
     if (Pending.Continuation == SignalReturn::AbortSignaled)
       return LibC.continueAbort(true);
-    auto Raw = CPU.readRegister(CPURegister::AArch64X0);
+    auto Raw = CPU.readRegister(Calls.info().Result);
     if (!Raw)
       return Raw.takeError();
-    auto Adapted = LibC.kernelResult((*Raw)[0], Pending.Sleep);
+    auto Adapted = LibC.kernelResult((*Raw)[0], Pending.Adaptation);
     if (!Adapted)
       return Adapted.takeError();
     assert(*Adapted && std::holds_alternative<uint64_t>(**Adapted));
     const auto Value = std::get<uint64_t>(**Adapted);
-    if (auto E = CPU.writeRegister(CPURegister::AArch64X0, {Value, 0}))
+    if (auto E = CPU.writeRegister(Calls.info().Result, {Value, 0}))
       return std::move(E);
     Result.NativeCalls[Pending.Event].Result = Value;
     return true;

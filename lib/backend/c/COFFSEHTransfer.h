@@ -45,23 +45,46 @@ inline void preserveWin32HandlerRegisters(llvm::raw_ostream &OS) {
         "\"ebx\");\n#endif\n";
 }
 
-/// In Win32 EH funclets Clang can reserve the base register both for
-/// realignment and for inline assembly. Align the address inside byte
-/// storage so FWAIT and the callee saves can stay in their original scope.
-inline std::string win32AlignedRecord(llvm::StringRef Tag,
-                                      llvm::StringRef Pointer) {
+/// The storage that win32AlignedStorage declares.
+inline constexpr llvm::StringLiteral Win32AlignedStorage = "__neverd_frame";
+
+/// The frame of a function with a `__finally` on 32-bit x86. In Win32 EH
+/// funclets Clang can reserve the base register both for realignment and for
+/// inline assembly, and up to Clang 23 it may refuse a realigned function that
+/// has any: its own, or that of a function it expands there. Align the address
+/// inside byte storage so FWAIT and the callee saves can stay in their
+/// original scope.
+inline std::string win32AlignedStorage(const llvm::Twine &Bytes,
+                                       const llvm::Twine &Object,
+                                       const llvm::Twine &Pointer,
+                                       const llvm::Twine &PointerType) {
   constexpr uint64_t Mask = kSyntheticStackAlignment - 1;
   std::string Text;
   llvm::raw_string_ostream OS(Text);
-  OS << ClangWinEH;
-  OS << "    uint8_t __neverd_frame[sizeof(" << Tag << ") + " << Mask
-     << "];\n    " << Tag << " *const " << Pointer << " = (" << Tag
-     << " *)(((uintptr_t)__neverd_frame + " << Mask << ") & ~(uintptr_t)"
-     << Mask << ");\n#else\n";
-  OS << "    _Alignas(" << kSyntheticStackAlignment << ") " << Tag
-     << " __neverd_frame;\n    " << Tag << " *const " << Pointer
-     << " = &__neverd_frame;\n#endif\n";
+  OS << ClangWinEH << "    uint8_t " << Win32AlignedStorage << "[" << Bytes
+     << " + " << Mask << "];\n    " << Pointer << " = (" << PointerType
+     << ")(((uintptr_t)" << Win32AlignedStorage << " + " << Mask
+     << ") & ~(uintptr_t)" << Mask << ");\n#else\n    _Alignas("
+     << kSyntheticStackAlignment << ") " << Object << ";\n    " << Pointer
+     << " = &" << Win32AlignedStorage << ";\n#endif\n";
   return Text;
+}
+
+/// Declare \p Pointer to such a frame, a record with the tag \p Tag.
+inline std::string win32AlignedRecord(llvm::StringRef Tag,
+                                      llvm::StringRef Pointer) {
+  return win32AlignedStorage("sizeof(" + Tag + ")",
+                             Tag + " " + Win32AlignedStorage,
+                             Tag + " *const " + Pointer, Tag + " *");
+}
+
+/// Declare \p Pointer to one that is an array of \p Size bytes.
+inline std::string win32AlignedBytes(uint64_t Size, llvm::StringRef Pointer) {
+  const std::string Bytes = std::to_string(Size);
+  return win32AlignedStorage(
+      Bytes, "uint8_t " + Win32AlignedStorage + "[" + Bytes + "]",
+      "uint8_t (*const " + Pointer + ")[" + Bytes + "]",
+      "uint8_t (*)[" + Bytes + "]");
 }
 
 /// Both C backends require the unpatched Win32 import jump and its exact

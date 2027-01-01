@@ -25,6 +25,7 @@
 #include "neverd/loader/ESP/ESPImageLoader.h"
 #include "neverd/loader/EVM/EVMLoader.h"
 #include "neverd/loader/Limits.h"
+#include "neverd/loader/LinuxBoot.h"
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/loader/MachO/DyldSharedCache.h"
 #include "neverd/loader/MachO/MachOLoader.h"
@@ -36,6 +37,8 @@
 #include "neverd/loader/RPX/RPXLoader.h"
 #include "neverd/loader/RPX/RPXModule.h"
 #include "neverd/loader/Raw/RawLoader.h"
+#include "neverd/loader/Vita/VitaLoader.h"
+#include "neverd/loader/Vita/VitaModule.h"
 #include "neverd/loader/XBE/XBELoader.h"
 #include "neverd/loader/XBE/XBEModule.h"
 #include "neverd/loader/XBE/XboxDisc.h"
@@ -131,12 +134,13 @@ void Loader::copyImageBytes(llvm::ArrayRef<uint8_t> Bytes,
 
 void Loader::initializeImage(llvm::MemoryBufferRef Buffer, BinaryImage &Img,
                              BinaryFormat Fmt, bool CopyRaw,
-                             const LoadProgress &Control) {
+                             const LoadProgress &Control) const {
   Img.Format = Fmt;
   const llvm::ArrayRef<uint8_t> Bytes(
       reinterpret_cast<const uint8_t *>(Buffer.getBufferStart()),
       Buffer.getBufferSize());
-  Img.InputFileSHA256 = sha256(Bytes, Control);
+  if (DigestsInput)
+    Img.InputFileSHA256 = sha256(Bytes, Control);
   if (CopyRaw)
     copyImageBytes(Bytes, Img.Raw, Control);
 }
@@ -144,7 +148,7 @@ void Loader::initializeImage(llvm::MemoryBufferRef Buffer, BinaryImage &Img,
 llvm::Expected<std::unique_ptr<llvm::MemoryBuffer>>
 Loader::readFileInto(const std::filesystem::path &Path, BinaryImage &Img,
                      BinaryFormat Fmt, bool CopyRaw,
-                     const LoadProgress &Control) {
+                     const LoadProgress &Control) const {
   auto Buffer = readFileBuffer(Path, Fmt, Control);
   if (!Buffer)
     return Buffer.takeError();
@@ -206,13 +210,16 @@ std::vector<LoadCandidate> identifyFile(const std::filesystem::path &Path) {
       Row.Description = getLoadRowText(Row.Row).str();
       Row.Reason = macho_loader::cache_load::kSelectionRequired;
       Rows.push_back(std::move(Row));
+    } else if (const auto Bytes = llvm::arrayRefFromStringRef(Ref.getBuffer());
+               LinuxBootLoader::recognizes(Bytes)) {
+      Rows.push_back(LinuxBootLoader::identify(Bytes));
     } else if (linux_arm64::flatBootEntry(
                    llvm::arrayRefFromStringRef(Ref.getBuffer()))) {
       BootImage = true;
     } else if (const auto Bytes = llvm::arrayRefFromStringRef(Ref.getBuffer());
                ne::hasNEHeader(Bytes)) {
-      // Its header names its format, which no loader of NeverD lifts: the
-      // bytes of its 16-bit code would read as some other mode's.
+      // Segmented code needs the NE reader. A flat native loader would
+      // decode the same bytes in a different mode.
       SixteenBit = true;
       LoadCandidate Row;
       Row.Row = LoadRow::NE;
@@ -398,6 +405,31 @@ std::vector<LoadCandidate> identifyFile(const std::filesystem::path &Path) {
           llvm::formatv(getLoadRowText(LoadRow::RPX).data(), Kind, Name).str();
       Rows.push_back(std::move(Row));
     } else if (const auto Bytes = llvm::arrayRefFromStringRef(Ref.getBuffer());
+               vita::hasVitaHeader(Bytes)) {
+      // An ELF file of the console's own types, or a signed file around one.
+      // Its headers are in plain where the rest of it is encrypted.
+      LoadCandidate Row;
+      Row.Row = LoadRow::Vita;
+      Row.Format = BinaryFormat::Raw;
+      Row.TheArch = Arch::ARM;
+      Row.Bits = 32;
+      Row.First = true;
+      llvm::Expected<vita::Headers> File = vita::readVitaHeaders(Bytes);
+      const LoadReason Kind =
+          File ? LoadReason::Unreadable : LoadReason::Malformed;
+      const std::optional<std::string> Reason =
+          File ? vita::unreadableReason(*File)
+               : llvm::toString(File.takeError());
+      Row.Loadable = !Reason;
+      if (Reason)
+        Row.Reason =
+            llvm::formatv(getLoadReasonText(Kind).data(), *Reason).str();
+      const bool IsPlain = Bytes.front() == llvm::ELF::ElfMagic[0];
+      Row.Description = llvm::formatv(getLoadRowText(LoadRow::Vita).data(),
+                                      IsPlain ? "ELF" : "SELF")
+                            .str();
+      Rows.push_back(std::move(Row));
+    } else if (const auto Bytes = llvm::arrayRefFromStringRef(Ref.getBuffer());
                img4::isImg4(Bytes)) {
       // An Image4 container's payload, decoded: a row for each row its own
       // loader gives it, as each image of a kernel collection's file set.
@@ -571,14 +603,19 @@ std::unique_ptr<Loader> Loader::create(BinaryFormat Format) {
 
 std::unique_ptr<Loader> Loader::create(const std::filesystem::path &Path) {
   const BinaryFormat Fmt = detectFormat(Path);
-  // A Wii U module starts as an ELF file does. Only its header is read here,
-  // and any other ELF file goes to the loader it always did.
+  // A module of the Wii U or the PlayStation Vita starts as an ELF file does.
+  // Only its header is read here, and any other ELF file goes to the loader
+  // it always did.
   if (Fmt == BinaryFormat::ELF) {
     auto Header = llvm::MemoryBuffer::getFileSlice(
         pathToUTF8(Path), sizeof(llvm::ELF::Elf32_Ehdr), /*Offset=*/0);
-    if (Header &&
-        rpx::hasRPXHeader(llvm::arrayRefFromStringRef((*Header)->getBuffer())))
-      return std::make_unique<RPXLoader>();
+    if (Header) {
+      const auto Bytes = llvm::arrayRefFromStringRef((*Header)->getBuffer());
+      if (rpx::hasRPXHeader(Bytes))
+        return std::make_unique<RPXLoader>();
+      if (vita::hasVitaHeader(Bytes))
+        return std::make_unique<VitaLoader>();
+    }
   }
   if (Fmt != BinaryFormat::Unknown && Fmt != BinaryFormat::COFF)
     return create(Fmt);
@@ -586,6 +623,8 @@ std::unique_ptr<Loader> Loader::create(const std::filesystem::path &Path) {
                                             /*RequiresNullTerminator=*/false);
   if (Buffer) {
     const auto Bytes = (*Buffer)->getBuffer();
+    if (LinuxBootLoader::recognizes(llvm::arrayRefFromStringRef(Bytes)))
+      return std::make_unique<LinuxBootLoader>();
     // A header LLVM's readers do not know names an XBE image.
     if (xbe::hasXBEHeader(llvm::arrayRefFromStringRef(Bytes)))
       return std::make_unique<XBELoader>();
@@ -595,6 +634,8 @@ std::unique_ptr<Loader> Loader::create(const std::filesystem::path &Path) {
       return std::make_unique<psx::PSXDiscLoader>();
     if (xbe::hasXboxDisc(llvm::arrayRefFromStringRef(Bytes)))
       return std::make_unique<xbe::XboxDiscLoader>();
+    if (vita::hasVitaHeader(llvm::arrayRefFromStringRef(Bytes)))
+      return std::make_unique<VitaLoader>();
     if (esp::isAppImage(llvm::arrayRefFromStringRef(Bytes)))
       return std::make_unique<ESPImageLoader>();
     if (img4::isImg4(llvm::arrayRefFromStringRef(Bytes)))
@@ -620,9 +661,8 @@ std::string Loader::describeRefusal(const std::filesystem::path &Path) {
       Buffer &&
       ne::hasNEHeader(llvm::arrayRefFromStringRef((*Buffer)->getBuffer())))
     return pathToUTF8(Path) +
-           ": a segmented (NE) module for 16-bit Windows or OS/2; NeverD "
-           "lists its structure and its 16-bit x86 code (neverd ne --code) "
-           "but does not lift that code";
+           ": a segmented (NE) module for 16-bit Windows or OS/2. " +
+           getLoadReasonText(LoadReason::SixteenBit).str();
   if (evm::matchEVMInput(Path) == evm::EVMInputMatch::Name)
     return pathToUTF8(Path) +
            ": only its name ties it to EVM bytecode, a name other tools give "

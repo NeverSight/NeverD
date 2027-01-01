@@ -31,6 +31,7 @@
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedGoResults.h"
+#include "neverd/ir/med/ReadUnknownArgument.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/FunctionNames.h"
@@ -140,7 +141,8 @@ void collectSpilledStackArgs(const CallArgScan &Scan,
       return;
     // Nor does an indirect call take a prologue's save of a register's
     // incoming value (`push {r4, r6, r7, lr}` above the outgoing area).
-    if (Scan.Indirect && isIncomingRegisterSave(TRI, Stored, Scan.Function))
+    if (Scan.Indirect &&
+        isIncomingRegisterSave(TRI, Format, Stored, Scan.Function))
       return;
     // Nor the results an earlier Go call left in the frame
     // (storeGoStackCallResults): no callee says it reads their words.
@@ -379,17 +381,10 @@ void collectFullBankStackArgs(const CallArgScan &Scan,
 void takePredecessorRegisters(CallArgContext &C, const MedBlock &Pred,
                               std::vector<std::optional<MedVar>> &FoundSource) {
   std::vector<ExprPtr> &Found = C.Found;
-  for (int J = static_cast<int>(Pred.Ops.size()) - 1; J >= 0; --J) {
-    const MedOp &Prev = Pred.Ops[static_cast<size_t>(J)];
-    if (endsCallSetup(Prev))
-      break;
-    if (isNoopRegisterCopy(Prev) || isLandingPadEntryState(Prev, Pred))
-      continue;
-    if (Prev.Output.Kind != MedVar::Reg || Prev.Output.Size == 0)
-      continue;
+  forEachSetupWrite(Pred, [&](const MedOp &Prev, int J) {
     const int ArgIdx = C.IntegerSlot(Prev.Output.RegOff);
     if (ArgIdx < 0 || ArgIdx >= C.MaxArgs || Found[ArgIdx])
-      continue;
+      return;
     if (Prev.Opcode == NdOp::COPY && Prev.NumInputs >= 1) {
       FoundSource[ArgIdx] = Prev.Inputs[0];
       Found[ArgIdx] = C.FromWindowValue(Prev.Inputs[0], Pred.Ops, J - 1);
@@ -399,7 +394,7 @@ void takePredecessorRegisters(CallArgContext &C, const MedBlock &Pred,
     }
     if (!Found[ArgIdx] || Found[ArgIdx]->Kind == ExprKind::Undef)
       Found[ArgIdx] = C.FromWindowValue(Prev.Output, Pred.Ops, J - 1);
-  }
+  });
 }
 
 } // namespace call_args_detail
@@ -413,14 +408,23 @@ int MedToHighConverter::forwardedParameterCount(
       callArgumentConvention(TargetArch, Image->abiFormat());
   if (Convention && Convention->ArgumentsFromCallSetup)
     return 0;
-  // A jump, by its own provenance: a call a return follows sets what it
-  // passes.
   const MedOp &Call = Ops[CallIdx];
-  if (Call.Opcode != NdOp::CALL || !Call.IsTailCall || Call.NumInputs < 1 ||
+  if (Call.Opcode != NdOp::CALL || Call.NumInputs < 1 ||
       !Call.Inputs[0].isConst() || Call.CalleeRegisterArgs >= 0 ||
       Call.SourceCallHint || Call.IntegerCallSignature ||
       Call.ScalarCallSignature)
     return 0;
+  if (!Call.IsTailCall) {
+    if (TargetArch != Arch::X64 || !Image->isELF() || CurMed->Params.empty() ||
+        !CurMed->CallInfos.empty() ||
+        !call_args_detail::unboundRegisterCall(Call) ||
+        !Image->findImportStubAt(Call.Inputs[0].ConstVal))
+      return 0;
+    ParamRegs = ParamRegs.take_front(detail::protectedArgumentPrefix(
+        *registerWalks(), Call.Inputs[0].ConstVal, ParamRegs));
+    if (ParamRegs.empty())
+      return 0;
+  }
   // No summary, binding or declaration says what the callee reads, and the
   // C library's tables do not know its name.
   const va_t Target = Call.Inputs[0].ConstVal;
@@ -1032,15 +1036,13 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
   // says whether to read it there. An Itanium call-site row GCC starts at
   // the call itself draws such a boundary under every convention: the setup
   // before it falls through to the call.
+  const bool AtBoundary =
+      ReachedBlockStart && CallIdx == 0 && CurBlock.Preds.size() == 1;
   const bool RowStartsAtCall =
-      CurMed && CurMed->ExceptionMetadata &&
+      AtBoundary && CurMed && CurMed->ExceptionMetadata &&
       CurMed->ExceptionMetadata->Itanium &&
-      CurMed->ExceptionMetadata->Itanium->IsCallSiteAddressForm &&
-      llvm::any_of(CurMed->ExceptionMetadata->Itanium->CallSites,
-                   [&](const ItaniumCallSite &Site) {
-                     return Site.GuardedRange.Begin == CurBlock.StartAddr;
-                   });
-  if (ReachedBlockStart && CallIdx == 0 && CurBlock.Preds.size() == 1 &&
+      detail::startsCallSite(*registerWalks(), CurBlock.StartAddr);
+  if (AtBoundary &&
       ((Policy && Policy->ReadsPredecessorWindow) || RowStartsAtCall)) {
     for (int PredId : CurBlock.Preds) {
       const MedBlock *Pred = blockById(PredId);
@@ -1116,17 +1118,15 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
           std::max(FillLast, std::min(static_cast<int>(Fixed),
                                       static_cast<int>(ParamRegs.size())) -
                                  1);
-    // A jump to an import nothing describes hands it the registers as they
-    // are.  The leading register parameters of this function that still hold
-    // their incoming value there are passed on, in order from the first, as
-    // MedIR's call recovery passes them (MedABIPass) and LLVM C prints them.
-    // A call that returns sets what it passes; a convention whose arguments
-    // come from that recovery, or that fills unwritten positions by its own
-    // rule, keeps them.
-    const int Forwarded =
-        Fixed || (Policy && Policy->FillUnwrittenParams)
-            ? 0
-            : forwardedParameterCount(CallIdx, Ops, ParamRegs);
+    // A jump can hand on the incoming registers. A returning PLT call
+    // isolated by an exception table needs independent setup evidence:
+    // a parameter untouched at this site alone says nothing about arity.
+    const bool ProtectedInput =
+        RowStartsAtCall && MaxRegArg < 0 && !CurBlock.ExceptionalSuccs.empty();
+    int Forwarded = 0;
+    if (!Fixed && !(Policy && Policy->FillUnwrittenParams) &&
+        CallIdx < Ops.size() && (Ops[CallIdx].IsTailCall || ProtectedInput))
+      Forwarded = forwardedParameterCount(CallIdx, Ops, ParamRegs);
     FillLast = std::max(FillLast, std::min(Forwarded, MaxArgs) - 1);
     // Whether \p Value is what the register at \p RegOff held when this
     // function was entered: its parameter, or the copy of it the entry makes.
@@ -1237,136 +1237,6 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
         if (const int K = integerSlot(Vector);
             K >= RegisterSlots && K < MaxArgs)
           Found[K] = nullptr;
-  }
-
-  // `mov r8d, [p+field]; call` is often `LOAD t; ZEXT r8, t`. The zext is the
-  // last param-reg write, so the call would keep a dangling SSA of t if the
-  // load assign is later DCE'd. The argument is the loaded value.
-  auto sameSsaDef = [](const MedVar &Out, const MedVar &Wanted) {
-    if (Out.Id != Wanted.Id || Out.SSAVer != Wanted.SSAVer || Out.Size == 0 ||
-        Out.Kind != Wanted.Kind)
-      return false;
-    if (Out.Kind == MedVar::Reg)
-      return Out.RegOff == Wanted.RegOff;
-    return true;
-  };
-  auto attachProducingLoad = [&](ExprPtr E, const std::vector<MedOp> &Win,
-                                 int Before) -> ExprPtr {
-    if (!E)
-      return E;
-    const HighExpr *Cur = E.get();
-    bool PeeledView = false;
-    for (int Peel = 0;
-         Peel < ::neverd::limits::ir::
-                    kCallArgCollectionAttachProducingLoadPeelLimit &&
-         Cur;
-         ++Peel) {
-      if (Cur->Kind == ExprKind::Load)
-        return E;
-      const bool View =
-          (Cur->Kind == ExprKind::UnaryOp &&
-           (Cur->Op == NdOp::INT_ZEXT || Cur->Op == NdOp::INT_SEXT ||
-            Cur->Op == NdOp::CAST)) ||
-          Cur->Kind == ExprKind::Cast || Cur->Kind == ExprKind::BitCast;
-      if (!View || Cur->Operands.empty() || !Cur->Operands[0])
-        break;
-      PeeledView = true;
-      Cur = Cur->Operands[0].get();
-    }
-    // A bare live-in register is not a widened load. Matching Id/SSA across
-    // Kind would steal a later integer LOAD onto a dominating `lea rcx`.
-    if (!PeeledView || !Cur || Cur->Kind != ExprKind::Var || Cur->Var.Id < 0)
-      return E;
-    MedVar Wanted = Cur->Var;
-    for (int K = Before; K >= 0; --K) {
-      const MedOp &Def = Win[static_cast<size_t>(K)];
-      if (!sameSsaDef(Def.Output, Wanted))
-        continue;
-      if (Def.Opcode == NdOp::LOAD)
-        return medOpToExpr(Def);
-      if ((Def.Opcode == NdOp::COPY || Def.Opcode == NdOp::INT_ZEXT ||
-           Def.Opcode == NdOp::INT_SEXT || Def.Opcode == NdOp::CAST) &&
-          Def.NumInputs >= 1) {
-        Wanted = Def.Inputs[0];
-        continue;
-      }
-      break;
-    }
-    return E;
-  };
-  auto uniqueLoadDef = [&](const MedVar &V) -> const MedOp * {
-    if (!CurMed || V.Id < 0)
-      return nullptr;
-    const MedOp *Definition = uniqueMedDefinition(V);
-    return Definition && Definition->Opcode == NdOp::LOAD ? Definition
-                                                          : nullptr;
-  };
-  std::function<ExprPtr(ExprPtr, int)> inlineUniqueLoadVars =
-      [&](ExprPtr E, int Depth) -> ExprPtr {
-    if (!E ||
-        Depth >
-            ::neverd::limits::ir::
-                kCallArgCollectionMedToHighConverterCollectCallArgsInlineUniqueLoadVarsDepthLimit)
-      return E;
-    if (E->Kind == ExprKind::Var) {
-      if (const MedOp *Load = uniqueLoadDef(E->Var))
-        return inlineUniqueLoadVars(medOpToExpr(*Load), Depth + 1);
-      return E;
-    }
-    if (E->Kind != ExprKind::BinOp && E->Kind != ExprKind::UnaryOp &&
-        E->Kind != ExprKind::Load && E->Kind != ExprKind::Cast &&
-        E->Kind != ExprKind::BitCast)
-      return E;
-    auto Copy = std::make_shared<HighExpr>(*E);
-    for (auto &Op : Copy->Operands)
-      Op = inlineUniqueLoadVars(Op, Depth + 1);
-    return Copy;
-  };
-  auto attachProducingLoadFromWindows = [&](ExprPtr E) -> ExprPtr {
-    ExprPtr Attached =
-        attachProducingLoad(E, Ops, static_cast<int>(CallIdx) - 1);
-    if (Attached && Attached->Kind == ExprKind::Load)
-      return Attached;
-    for (const auto &Window : ExtraWindows) {
-      if (!Window.Ops)
-        continue;
-      Attached = attachProducingLoad(E, *Window.Ops, Window.Before);
-      if (Attached && Attached->Kind == ExprKind::Load)
-        return Attached;
-    }
-    if (!CurMed || !E)
-      return E;
-    const HighExpr *Cur = E.get();
-    bool PeeledView = false;
-    for (int Peel = 0;
-         Peel < ::neverd::limits::ir::
-                    kCallArgCollectionAttachProducingLoadFromWindowsPeelLimit &&
-         Cur;
-         ++Peel) {
-      if (Cur->Kind == ExprKind::Load)
-        return E;
-      const bool View =
-          (Cur->Kind == ExprKind::UnaryOp &&
-           (Cur->Op == NdOp::INT_ZEXT || Cur->Op == NdOp::INT_SEXT ||
-            Cur->Op == NdOp::CAST)) ||
-          Cur->Kind == ExprKind::Cast || Cur->Kind == ExprKind::BitCast;
-      if (!View || Cur->Operands.empty() || !Cur->Operands[0])
-        break;
-      PeeledView = true;
-      Cur = Cur->Operands[0].get();
-    }
-    if (!PeeledView || !Cur || Cur->Kind != ExprKind::Var)
-      return E;
-    if (const MedOp *UniqueLoad = uniqueLoadDef(Cur->Var))
-      return medOpToExpr(*UniqueLoad);
-    return E;
-  };
-  for (int K = 0; K < MaxArgs; ++K) {
-    if (!Found[K])
-      continue;
-    Found[K] = attachProducingLoadFromWindows(Found[K]);
-    if (Found[K] && Found[K]->Kind == ExprKind::Load)
-      Found[K] = inlineUniqueLoadVars(Found[K], 0);
   }
 
   // A call through a pointer passes no register argument where only directly
@@ -1794,7 +1664,11 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
       // already describe the entire call. A stack-only rescan would
       // discard that prefix, including any address-taken frame input.
       const bool CompleteSetup =
-          CI->ArgumentsFromPrototype ||
+          CI->ArgumentsFromPrototype || CI->StackAddressSetup ||
+          (TargetArch == Arch::X86 && !ResolvedSlot &&
+           call_args_detail::callerCleansI386Pushes(
+               Scan, *CI,
+               llvm::ArrayRef(FoundSource).take_front(ParamRegs.size()))) ||
           (TargetArch == Arch::X86 && CI->IsIndirect &&
            CI->ArgumentsInCalleeRegisterOrder && CI->SourceCalleeType &&
            !CI->SourceCallHint) ||
@@ -1822,7 +1696,10 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
       const auto Required =
           static_cast<size_t>(std::max<int>(Call.CalleeRegisterArgs, 0));
       if (HeuristicRegisterTail && !CI->ArgumentsFromPrototype) {
+        // A required unknown also has no reaching value. Its consumer is
+        // known even when the rest of the signature is missing.
         while (Recovered > Required &&
+               !ReadUnknownArgument::is(CI->Args[Recovered - 1]) &&
                LeftByCall(CI->Args[Recovered - 1], ParamRegs[Recovered - 1]))
           --Recovered;
         if (Recovered < CI->Args.size())
@@ -1849,14 +1726,25 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
         // The scan gives such a call its stack arguments, though not the
         // incoming ones a tail jump passes on untouched, which recovery
         // promotes to stack parameters.
+        size_t Checked = Recovered;
         if (Convention->RegparmOnlyForInternalCalls) {
-          Recovered = 0;
-          while (Recovered < CI->Args.size() &&
-                 CI->Args[Recovered].Kind == MedVar::Param &&
-                 CI->Args[Recovered].RegOff == kNoParamReg)
-            ++Recovered;
+          size_t Scanned = 0;
+          while (Scanned < Found.size() && Found[Scanned])
+            ++Scanned;
+          // Nor the words pushed before the call that computes another
+          // argument, where recovery finds every word of the list.
+          if (Convention->ArgumentsPushed && Recovered > Scanned) {
+            Checked = 0;
+          } else {
+            Recovered = 0;
+            while (Recovered < CI->Args.size() &&
+                   CI->Args[Recovered].Kind == MedVar::Param &&
+                   CI->Args[Recovered].RegOff == kNoParamReg)
+              ++Recovered;
+            Checked = Recovered;
+          }
         }
-        for (size_t K = 0; K < Recovered; ++K) {
+        for (size_t K = 0; K < Checked; ++K) {
           JoinsSeen.clear();
           if (!SetInFunction(CI->Args[K])) {
             Recovered = K;
@@ -1892,6 +1780,8 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
         FromABI.reserve(Recovered);
         const auto FloatingSignature =
             recoveredFloatingCallArguments(Call, *CI, TargetArch, Format);
+        const bool PositionalScalars =
+            hasPositionalScalarProjection(*CI, TargetArch, Format);
         // n32 passes a sign-extended pointer in a full-width GPR. Convert
         // proven pointer operands using the same frame coordinates as
         // loads and stores. Do not project arbitrary 64-bit arguments.
@@ -1917,9 +1807,11 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
               K - CI->IntegerRegisterArgCount <
                   static_cast<size_t>(
                       std::max(0, CI->FloatingRegisterArgCount));
-          if (Read && FloatingLane &&
-              (Call.CalleeFloatReturnBytes || FloatingSignature) && Arg &&
-              Arg->Type && Arg->Type->Kind == NdTypeKind::Int &&
+          if (Read &&
+              (PositionalScalars ||
+               (FloatingLane &&
+                (Call.CalleeFloatReturnBytes || FloatingSignature))) &&
+              Arg && Arg->Type && Arg->Type->Kind == NdTypeKind::Int &&
               Arg->Type->Size == Read)
             Arg =
                 HighExpr::makeBitCast(std::move(Arg), NdType::makeFloat(Read));
@@ -1964,6 +1856,7 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
         for (size_t I = 0; I < FromABI.size(); ++I)
           if (!CompleteSetup &&
               (!FromABI[I] || FromABI[I]->Kind == ExprKind::Undef) &&
+              !(I < Recovered && ReadUnknownArgument::is(CI->Args[I])) &&
               !CI->ArgumentsFromPrototype &&
               !CI->ArgumentsInCalleeRegisterOrder && Found[I] &&
               Found[I]->Kind != ExprKind::Undef)
@@ -2407,7 +2300,7 @@ void MedToHighConverter::resolveCalleeNames(
   // symbol, which that name skips.
   std::map<va_t, const Import *> ImportsByIAT;
   for (const Import &Imp : Image->Imports)
-    if (Targets.count(Imp.IATAddr))
+    if (Imp.IATAddr && Targets.count(Imp.IATAddr))
       ImportsByIAT.try_emplace(Imp.IATAddr, &Imp);
   std::map<va_t, std::string> ScannedNames;
   if (!ImageFunctionNames)

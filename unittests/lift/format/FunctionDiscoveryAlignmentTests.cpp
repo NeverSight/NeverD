@@ -23,6 +23,7 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/BinaryFormat/Dwarf.h"
 #include "llvm/BinaryFormat/ELF.h"
 
 #include <algorithm>
@@ -662,6 +663,7 @@ TEST(FunctionDiscoveryAlignment, UsesVirtualAddressForEveryArchitecture) {
   const Case Cases[] = {
       {Arch::AArch64, 4, {0xff, 0x83, 0x00, 0xd1}}, // sub sp, sp, #32
       {Arch::ARM, 2, {0x10, 0xb5, 0x70, 0x47}},     // push; bx lr (Thumb)
+      {Arch::ARM, 4, {0x00, 0x48, 0x2d, 0xe9}},     // push {fp, lr} (ARM)
       {Arch::X86, 1, {0x55, 0x89, 0xe5, 0xc3}},
       {Arch::X64, 1, {0x55, 0x48, 0x89, 0xe5}},
   };
@@ -1308,6 +1310,105 @@ TEST(FunctionDiscoveryAlignment, ELFRelocationRecordsHoldNoFunctionPointers) {
       ASSERT_EQ(Img.Symbols.size(), 1u);
       EXPECT_EQ(Img.Symbols.front().Addr, 0x1010u);
     }
+  }
+}
+
+// The addresses of an image linked from zero are small numbers, so a table of
+// sizes or distances is full of words that equal one. The loader of such an
+// image relocates every pointer, and the file lists each.
+TEST(FunctionDiscoveryAlignment, AMovableELFImageRelocatesItsPointers) {
+  enum Image { AtAFixedAddress, WithoutTheSlot, WithTheSlot, WithoutAny };
+  for (const Image Kind :
+       {AtAFixedAddress, WithoutTheSlot, WithTheSlot, WithoutAny}) {
+    SCOPED_TRACE(static_cast<unsigned>(Kind));
+    BinaryImage Img;
+    Img.Arch = Arch::X64;
+    Img.Bits = Bitness::Bits64;
+    Img.Format = BinaryFormat::ELF;
+    Img.LoadsAtLinkAddress = Kind == AtAFixedAddress;
+    std::vector<uint8_t> Code(0x40, x86::kInt3);
+    // push rbp; mov rbp, rsp; pop rbp; ret
+    const std::array<uint8_t, 6> Function = {0x55, 0x48, 0x89,
+                                             0xe5, 0x5d, 0xc3};
+    for (const size_t Offset : {0x10u, 0x20u})
+      std::copy(Function.begin(), Function.end(), Code.begin() + Offset);
+    Img.Segments.push_back(executableSegment(0x1000, Code));
+    const std::array<va_t, 3> Words = {0x1010, 0x1020, 0x1010};
+    Segment Data;
+    Data.VA = 0x2000;
+    Data.Size = Words.size() * sizeof(uint64_t);
+    Data.Flags = SegmentFlags::Readable;
+    Data.Data.resize(Data.Size);
+    for (size_t I = 0; I != Words.size(); ++I)
+      writeLE<uint64_t>(Data.Data.data() + I * sizeof(uint64_t), Words[I]);
+    Img.Segments.push_back(std::move(Data));
+    if (Kind == WithoutTheSlot || Kind == WithTheSlot)
+      Img.BaseRelocations.push_back({0x3000, 0});
+    if (Kind == WithTheSlot)
+      Img.CodePtrRelocSlots.insert(0x2008);
+
+    scanDataFuncPointers(Img);
+
+    std::map<va_t, bool> Guesses;
+    for (const Symbol &Sym : Img.Symbols)
+      Guesses.emplace(Sym.Addr, Sym.IsBoundaryGuess);
+    std::map<va_t, bool> Expected;
+    if (Kind == WithTheSlot)
+      Expected = {{0x1020, false}};
+    else if (Kind != WithoutTheSlot) // Its relocations are perhaps not read.
+      Expected = {{0x1010, true}, {0x1020, true}};
+    EXPECT_EQ(Guesses, Expected);
+  }
+}
+
+// A linker that keeps constants with the code loads the unwinder's tables with
+// it, and only a program header says where they are once the file has no
+// section headers. A padding byte in one of them ends no function.
+TEST(FunctionDiscoveryAlignment, UnwindTablesAmongCodeBeginNoFunctions) {
+  constexpr va_t Header = 0x1020, Frames = 0x1030;
+  for (const bool Stated : {false, true}) {
+    SCOPED_TRACE(Stated);
+    BinaryImage Img;
+    Img.Arch = Arch::X64;
+    Img.Bits = Bitness::Bits64;
+    Img.Format = BinaryFormat::ELF;
+    std::vector<uint8_t> Bytes(0x60, 0);
+    // int3; push rbp; mov rbp, rsp; pop rbp; ret
+    const std::array<uint8_t, 7> Lookalike = {x86::kInt3, 0x55, 0x48, 0x89,
+                                              0xe5,       0x5d, 0xc3};
+    const auto Put = [&](va_t At) {
+      std::copy(Lookalike.begin(), Lookalike.end(),
+                Bytes.begin() + (At - 0x1000));
+    };
+    // Version 1, the place of the frames as a distance, and no search table.
+    const std::array<uint8_t, 4> Encodings = {
+        1, llvm::dwarf::DW_EH_PE_pcrel | llvm::dwarf::DW_EH_PE_sdata4,
+        llvm::dwarf::DW_EH_PE_omit, llvm::dwarf::DW_EH_PE_omit};
+    std::copy(Encodings.begin(), Encodings.end(),
+              Bytes.begin() + (Header - 0x1000));
+    writeLE<int32_t>(Bytes.data() + (Header + 4 - 0x1000),
+                     Frames - (Header + 4));
+    Put(Header + 8);
+    // One record, then the zero length that ends the frames.
+    writeLE<uint32_t>(Bytes.data() + (Frames - 0x1000), 12);
+    Put(Frames + 4);
+    // A function behind the tables is found all the same.
+    Put(Frames + 0x20);
+    Img.Segments.push_back(executableSegment(0x1000, Bytes));
+    Img.ELFMetadata.emplace();
+    if (Stated)
+      Img.ELFMetadata->ProgramHeaders.push_back(
+          {llvm::ELF::PT_GNU_EH_FRAME, 0, 0, Header, 16, 16, 1});
+
+    scanPaddingBoundaries(Img);
+
+    std::vector<va_t> Guessed;
+    for (const Symbol &Sym : Img.Symbols)
+      Guessed.push_back(Sym.Addr);
+    llvm::sort(Guessed);
+    EXPECT_EQ(Guessed, Stated ? std::vector<va_t>{Frames + 0x21}
+                              : (std::vector<va_t>{Header + 9, Frames + 5,
+                                                   Frames + 0x21}));
   }
 }
 

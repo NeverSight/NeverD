@@ -47,10 +47,18 @@ add_neverd_component_library(NeverDX64UnwindFrame
 
 add_neverd_component_library(NeverDLoader
   Apple/Img4.cpp
+  LinuxKallsyms.cpp
   AArch64LinuxKallsyms.cpp
   AArch64LinuxKernel.cpp
+  LinuxBoot.cpp
+  LinuxBootCompression.cpp
+  LinuxBootEFI.cpp
+  LinuxKernelBuild.cpp
+  LinuxKernelConfig.cpp
   LinuxKernelTypes.cpp
   X86LinuxPatchSites.cpp
+  AArch64/PrologueStack.cpp
+  FrameRegisters.cpp
   ItaniumVTable.cpp
   Cxx/CxxClasses.cpp
   Cxx/ItaniumRTTI.cpp
@@ -69,6 +77,9 @@ add_neverd_component_library(NeverDLoader
   PSX/PSXLoader.cpp
   RPX/RPXLoader.cpp
   RPX/RPXModule.cpp
+  Vita/VitaLoader.cpp
+  Vita/VitaModule.cpp
+  Vita/VitaNames.cpp
   Archive/StaticLibrary.cpp
   Archive/StaticLibraryLoader.cpp
   ESP/ESPAppImage.cpp
@@ -92,6 +103,7 @@ add_neverd_component_library(NeverDLoader
   COFF/RichHeader.cpp
   COFF/RTTI.cpp
   COFF/ARM64CxxCatch.cpp
+  COFF/ARMFH3Frame.cpp
   COFF/MsvcCxxStates.cpp
   COFF/eh/COFFDelphiEH.cpp
   COFF/eh/COFFException.cpp
@@ -141,6 +153,7 @@ add_neverd_component_library(NeverDLoader
   DWARF/ItaniumEH.cpp
   DWARF/LSDA.cpp
   CodePointerSources.cpp
+  ConstantCodeSlots.cpp
   DataSymbolBinding.cpp
   DirectBranch.cpp
   ELF/ARMEHABI.cpp
@@ -164,6 +177,7 @@ add_neverd_component_library(NeverDLoader
   ELF/ELFMIPSProfile.cpp
   ELF/ELFMIPSInstructionRelocations.cpp
   ELF/ELFMIPSDynamic.cpp
+  ELF/ELFMIPSProcedures.cpp
   ELF/EmbeddedELF.cpp
   ELF/ELFLoaderExterns.cpp
   ELF/ELFLoaderRelocations.cpp
@@ -172,10 +186,16 @@ add_neverd_component_library(NeverDLoader
   ELF/ELFLoaderUtils.cpp
   ELF/ELFProgramMetadata.cpp
   ELF/ELFProgramLinking.cpp
+  ELF/LinuxKernelExports.cpp
+  ELF/LinuxModuleImports.cpp
+  ELF/LinuxModuleVersions.cpp
+  ELF/X86KernelSymbols.cpp
   ELF/SBFELFLoader.cpp
   EVM/EVMLoader.cpp
   Raw/CortexM.cpp
   Raw/ISAIdentify.cpp
+  Raw/M68KVectorTable.cpp
+  Raw/MegaDrive.cpp
   Raw/RawFingerprints.cpp
   Raw/RawLoader.cpp
   ${NEVERD_ISA_MODEL_INC}
@@ -268,6 +288,8 @@ add_neverd_component_library(NeverDLoader
   discovery/FunctionDiscovery.cpp
   discovery/AArch64/FunctionDiscoveryAArch64.cpp
   discovery/ARM/FunctionDiscoveryARM.cpp
+  discovery/ARM/LiteralPoolARM.cpp
+  discovery/ARM/RelocatedCodeARM.cpp
   discovery/X86/FunctionDiscoveryX86.cpp
   discovery/MIPS/FunctionDiscoveryMIPS.cpp
   language/LanguageEH.cpp
@@ -288,6 +310,7 @@ add_neverd_component_library(NeverDLoader
   IR
   SBF
   Support
+  Types
   X64UnwindFrame
 
   LINK_LIBS
@@ -299,3 +322,56 @@ add_neverd_component_library(NeverDLoader
 
 target_include_directories(NeverDLoader PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/Raw")
 target_include_directories(NeverDLoader PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/COFF")
+
+# Stream standalone frames with the same static SDK as debug and web readers.
+# LLVM can still decode sized x86 payloads in builds without this SDK.
+find_package(zstd 1.5.7 EXACT CONFIG QUIET)
+if(zstd_FOUND AND TARGET zstd::libzstd_static)
+  target_link_libraries(NeverDLoader PRIVATE zstd::libzstd_static)
+  set_property(SOURCE LinuxBootCompression.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS NEVERD_BOOT_ZSTD=1)
+endif()
+
+# Let the CLI's static entry check see each archive's actual location.
+# Only promote imports defined here, leaving any parent targets alone.
+function(neverd_link_kernel_codec target feature)
+  get_property(_imports DIRECTORY PROPERTY IMPORTED_TARGETS)
+  if(target IN_LIST _imports)
+    set_property(TARGET ${target} PROPERTY IMPORTED_GLOBAL TRUE)
+  endif()
+  target_link_libraries(NeverDLoader PRIVATE ${target})
+  set_property(SOURCE LinuxBootCompression.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS NEVERD_BOOT_${feature}=1)
+endfunction()
+
+# Keep optional stream decoders out of the runtime dependency list.
+function(neverd_linux_kernel_codecs)
+  set(CMAKE_FIND_LIBRARY_SUFFIXES "${CMAKE_STATIC_LIBRARY_SUFFIX}")
+  find_package(LibLZMA QUIET)
+  if(LibLZMA_FOUND AND TARGET LibLZMA::LibLZMA)
+    neverd_link_kernel_codec(LibLZMA::LibLZMA XZ)
+  endif()
+
+  # Some distributions provide a static bzip2 archive that the ELF
+  # linker cannot include in libneverd. Check the actual decoder.
+  find_package(BZip2 QUIET)
+  if(NOT TARGET BZip2::BZip2)
+    return()
+  endif()
+  if(UNIX AND NOT APPLE)
+    include(CheckCXXSourceCompiles)
+    set(CMAKE_REQUIRED_FLAGS -fPIC)
+    set(CMAKE_REQUIRED_LINK_OPTIONS -shared)
+    set(CMAKE_REQUIRED_LIBRARIES BZip2::BZip2)
+    check_cxx_source_compiles([=[
+      #include <bzlib.h>
+      int decode(bz_stream *Stream) { return BZ2_bzDecompress(Stream); }
+    ]=] NEVERD_BZIP2_IN_SHARED_LIBRARY)
+    if(NOT NEVERD_BZIP2_IN_SHARED_LIBRARY)
+      message(STATUS "Linux boot bzip2 disabled: archive cannot link into a shared library")
+      return()
+    endif()
+  endif()
+  neverd_link_kernel_codec(BZip2::BZip2 BZIP2)
+endfunction()
+neverd_linux_kernel_codecs()

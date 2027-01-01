@@ -14,12 +14,12 @@ namespace neverd::emulation::android_model {
 llvm::Expected<uint64_t> Bionic::allocate(uint64_t Size, uint8_t FillByte) {
   uint64_t Effective = std::max(uint64_t(1), Size);
   if (Effective > Options.MemoryLimit ||
-      Effective > UINT64_MAX - PageSize + 1) {
+      Effective > UINT64_MAX - Layout.PageSize + 1) {
     if (auto E = setErrno(linux_model::NoMemory))
       return std::move(E);
     return uint64_t(0);
   }
-  uint64_t Mapped = (Effective + PageSize - 1) & ~(PageSize - 1);
+  uint64_t Mapped = (Effective + Layout.PageSize - 1) & ~(Layout.PageSize - 1);
   ProcessServiceEvent Event{
       0,
       0,

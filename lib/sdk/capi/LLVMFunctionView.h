@@ -58,6 +58,15 @@ struct LLVMFunctionView {
   size_t DefinitionEnd = 0;
   /// One for each name of a global with an image address, in text order.
   std::vector<LLVMViewReference> References;
+  /// Page boundaries are physical lines, including comments and declarations.
+  size_t LineCount = 0;
+  size_t PreludeLines = 0;
+  size_t EpilogueLines = 0;
+  /// Byte positions of regularly spaced lines. The session keeps several
+  /// views, so keep only enough positions to bound a seek within each one.
+  std::vector<size_t> LineBlocks;
+  /// Start of a zero-based line, or the text size past the last line.
+  size_t lineOffset(size_t Line) const;
 };
 
 /// What a comment says of an image address after the address: the name and

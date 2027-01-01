@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
+#include <QVariantList>
 #include <optional>
 
 namespace neverd::harness {
@@ -17,6 +18,25 @@ namespace neverd::harness {
 int savedDraftCursor(const QJsonObject &conversation);
 bool exchangeDraft(QJsonObject &conversation, int cursor);
 
+/// Project a saved question as public input to the same conversation. Image
+/// references become labels, and UI-only selection positions stay local.
+QString messagePrompt(const QJsonObject &message);
+
+/// The bridge issues edit handles only for messages the runtime can change.
+/// A live update becomes editable after it has actually joined the turn.
+bool editableMessage(const QJsonObject &message);
+
+/// A reply version belongs to an adjacent saved question and assistant
+/// answer in storage order, not to a row number in the rendered list.
+bool isReplyPair(const QJsonObject &question, const QJsonObject &answer,
+                 bool allowLive = false);
+/// The workbench receives only non-editable navigation handles, never a
+/// persistent message ID. Reply versions keep separate follow-up histories.
+QString passageHandle(const QString &id);
+QString passageSlot(const QString &id, int version);
+QJsonObject passageReference(QJsonObject anchor, const QString &title);
+bool validPassageThreads(const QJsonObject &conversation);
+QVariantList visibleMessages(const QJsonObject &conversation, bool side);
 struct ConversationInput {
   QString Id, Text, ObjectId, CreatedAt;
   QJsonArray Context;

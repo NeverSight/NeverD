@@ -43,6 +43,15 @@ inline constexpr int64_t homeSlot(size_t Position) {
   return kPointerBytes * (int64_t(Position) + 1);
 }
 
+/// A floating-point intrinsic's bounded access in the ordinary address
+/// space. The address is an input index in the LowIR operation.
+struct FloatingAccess {
+  unsigned Address;
+  unsigned Bytes;
+  bool Writes;
+};
+std::optional<FloatingAccess> floatingAccess(const LowOp &Op);
+
 /// What a walk knows at one point of a body.
 struct WalkState {
   /// The addresses values may hold.
@@ -90,9 +99,12 @@ class AddressWalk {
 public:
   /// \p Kept is the register that always holds an address of the followed
   /// object: the stack pointer, where that is the body's own frame.
-  AddressWalk(CallRegisterBodyView F, const IntegerArgumentLayout &Layout,
-              std::optional<StackKey> Kept)
-      : Layout(Layout), Flow(F, Kept), OwnFrame(Kept.has_value()) {
+  /// \p StackProbes is \p Img's index, where the caller has one.
+  AddressWalk(const BinaryImage &Img, CallRegisterBodyView F,
+              const IntegerArgumentLayout &Layout, std::optional<StackKey> Kept,
+              const libc::StackProbeIndex *StackProbes)
+      : Layout(Layout), Flow(Img, F, Kept, StackProbes),
+        OwnFrame(Kept.has_value()) {
     for (const LowBlock &Block : F.Blocks)
       Starts.insert(Block.StartAddr);
   }
@@ -115,6 +127,10 @@ protected:
   /// code no one names (InvalidVA).
   virtual bool pass(va_t Callee, unsigned Position, const StackValue &Address,
                     WalkState &S) = 0;
+
+  /// Whether \p Op changes what the argument register \p Register holds: a
+  /// call may change any of them, but for one of the stack probe.
+  bool changes(const LowOp &Op, uint64_t Register) const;
 
   const IntegerArgumentLayout &Layout;
 

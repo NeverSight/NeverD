@@ -17,6 +17,7 @@
 #include "neverd/Common.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/bit.h"
 
 #include <cstdint>
@@ -47,14 +48,64 @@ std::optional<uint64_t> unrelocatedBytes(const BinaryImage &Image,
                                          bool AmongCode = false,
                                          bool Writable = false);
 
+/// The number the \p Bytes bytes at \p At of the object file \p Image hold,
+/// where the program only reads them: no relocation writes there, or one that
+/// the loader applied and that makes them the distance from there to code.
+/// Nothing for a linked image.
+std::optional<uint64_t> objectNumber(const BinaryImage &Image, va_t At,
+                                     unsigned Bytes);
+
+/// The address of code that a relocation puts into the slot at \p At of the
+/// object file \p Image, where the program only reads it. Nothing for a linked
+/// image.
+std::optional<va_t> objectCodePointer(const BinaryImage &Image, va_t At);
+
+/// A word that code keeps among its instructions.
+struct CodeLiteral {
+  uint64_t Bits = 0;
+  /// Whether a relocation made it an address of the image.
+  bool IsAddress = false;
+};
+
+/// The \p Bytes bytes at \p At among the code of \p Image, where
+/// unrelocatedBytes() reads none: a relocation makes them an address of the
+/// image, or writes close by, or \p Image is an object file and its
+/// relocations leave them alone.
+std::optional<CodeLiteral> relocatedLiteral(const BinaryImage &Image, va_t At,
+                                            unsigned Bytes);
+
+/// The characters of the string at \p At of \p Image: printable ones up to a
+/// zero, at least four of them, in memory the image never changes. Of a string
+/// far longer than the text quotes, its start. Empty where no string is, and
+/// where code is, unless \p AmongCode says that data may lie there too, as the
+/// read-only data of a firmware image does.
+llvm::StringRef stringAt(const BinaryImage &Image, va_t At,
+                         bool AmongCode = false);
+
+/// The number the \p Bytes bytes at \p At of a linked image start with, where
+/// the program may write there later: an address of the image itself, if the
+/// loader makes the slot one. Nothing where the file holds no bytes.
+std::optional<uint64_t> initialBytes(const BinaryImage &Image, va_t At,
+                                     unsigned Bytes);
+
 /// The addresses of a linked ELF image, ascending, that one relocation and
 /// no other names, of the kind that starts the slot there at an address of
 /// the image itself, as the loader's own table of relocation kinds has it.
+/// Those of a console's module that its loader places as the system does.
 /// Empty for any other image.
 std::vector<va_t> relativeAddresses(const BinaryImage &Image);
 
+/// The initial address in a linked ELF slot, accounting for relocation
+/// overlap as in settledAddress(). The slot may be writable. This is evidence
+/// of its initial use only and cannot replace a run-time load.
+std::optional<uint64_t> initialAddress(const BinaryImage &Image,
+                                       llvm::ArrayRef<va_t> RelocatedAt,
+                                       llvm::ArrayRef<va_t> RelativeAt, va_t At,
+                                       unsigned Bytes);
+
 /// The address that the slot of \p Bytes bytes at \p At of a linked ELF
-/// image holds once the image is loaded, where nothing changes it after.
+/// image, or of another that follows its conventions and has no format of its
+/// own here, holds once the image is loaded, where nothing changes it after.
 /// The slot lies in memory that is read-only by then, or that the linker
 /// declares so (PT_GNU_RELRO). And the loader either writes nothing over it, so
 /// that the file's bytes are the address, as in an executable linked for fixed

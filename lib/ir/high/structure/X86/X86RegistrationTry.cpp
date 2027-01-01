@@ -118,7 +118,7 @@ terminalRegistrationRegion(const MedFunc &Med, int32_t TryLow,
       }
       if (Op.Opcode != NdOp::CALL)
         continue;
-      Work += OperationCount + State.Blocks.size();
+      Work += State.Blocks.size();
       if (Work > limits::kMaxRegistrationEHStateWork)
         return std::nullopt;
       // Extending a synchronous language scope over its branch and frame
@@ -126,7 +126,7 @@ terminalRegistrationRegion(const MedFunc &Med, int32_t TryLow,
       // returning leaf has no calls or C++ throws, so synchronous EH permits
       // its placement before the compiler's first state store. Unknown calls
       // and asynchronous memory faults cannot use this exception.
-      if (!registrationCallABI(Med, Block, Op) ||
+      if (!registrationCallABI(Med, Block, Op, Work) ||
           !llvm::any_of(
               State.Blocks,
               [&](const auto &S) {

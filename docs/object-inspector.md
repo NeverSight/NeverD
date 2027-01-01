@@ -6,7 +6,7 @@
 
 Object Inspector reads the stored structure of a local artifact before NeverD
 starts program analysis. The CLI, the version 1 C API (`neverd_object_inspector_json_v1`), and the workbench use
-the same queries, field IDs, coordinates, diagnostics, and edit plans.
+the same queries, field IDs, coordinates, diagnostics, and validation rules.
 
 ## Inspect an artifact
 
@@ -28,12 +28,55 @@ Use `--bytes=START:SIZE` to read a bounded physical file range.
 The JSON schema represents coordinates as hexadecimal strings to preserve
 their full precision.
 
-The workbench opens the dock from **File → Inspect object file…** or
-**View → Open subviews → Object Inspector**. Use **Filter tables** to narrow the
-tree. Choose a table, type a field filter and press Enter, or click a column
-header to sort. Ties between case-insensitive names or equal numeric
-values are resolved in ascending lexicographic order by field ID, even when
-the primary sort is descending. **Field Hex**
+**View → Review tools → Object Inspector** follows the open program or script.
+Restoring the tab and opening the file work in either order. Returning to a
+hidden tab preserves its table and filters. Switching targets refreshes the
+page; closing the project clears it. The layout never selects a recent file
+on its own.
+
+Without a project, drop a file or folder on the page or use **Inspect object
+file…** or **Inspect artifact folder…** in the command palette. While a
+project is open, another drop cannot replace the inspector's target.
+
+In an ordinary folder, the tab lists one level at a time. Filter by name
+and double-click or press Enter to open an item. **Back to folder**
+returns to the filtered list. An application bundle (`.app`) still opens
+as one artifact.
+
+Right-click a writable row and choose **Edit value**, double-click the row,
+or press **F2** or **Enter**. Edit the value in place. Enter confirms it;
+Esc cancels. For fixed-width text, keep the same number of printable ASCII
+characters. **Edit as hex** accepts byte pairs of the same total width.
+Enter a numeric header field in decimal or with a 0x prefix. The inspector
+checks its width and uses the file's byte order. An entire record, such as
+a section header, opens as hexadecimal bytes, not as the area it describes.
+On mixed tables, **Find editable field** checks the current page and the
+first page of each visible table. A miss does not rule out later pages.
+
+In **Data Directories** for a PE file, each 8-byte entry holds two 4-byte
+numbers: an RVA (a file offset for the certificate table) and a size in bytes.
+For example, `00 50 00 00 b0 01 00 00` means RVA `0x5000` and size `0x1b0`
+(432 bytes).
+Double-click the address or the size to edit just that number. On a writable
+entry, right-click and choose **Edit all 8 bytes** to edit the entire record.
+The target ranges still refer to the original file until you open the copy.
+
+**Details** marks original bytes with `−` and changed bytes with `+`.
+**File Hex** still reads the file on disk. Use **Undo**, **Redo** or
+**Restore original value** to revise a change. **Save As…** validates
+and writes a new file, never over the source. A prompt protects unsaved
+changes even when the inspector tab is hidden. On supported native inputs,
+**Compare with original** sends the saved pair to Binary comparison. That
+view compares code; **Details** shows the actual field bytes.
+
+**Filter tables** accepts the displayed title, its English equivalent, or
+the table ID. For example, `Dynamic Libraries` and `dylibs` find the same
+Mach-O table in every interface language.
+
+Choose a table, type a field filter
+and press Enter, or click a column header to sort. Ties between case-insensitive
+names or equal numeric values are resolved in ascending lexicographic order
+by field ID, even when the primary sort is descending. **Field Hex**
 opens the field's encoding. **Target Hex** opens the file data referenced by a
 field. **Disassembly** requires a uniquely mapped instruction location in the
 workbench's loaded input. Select a different artifact, profile, member, or
@@ -100,6 +143,19 @@ neverd objdump program.rpx --table=imports
 neverd objdump program.rpx --member=.rodata --extract -o rodata.bin
 ```
 
+A PlayStation Vita module, a signed file (SELF) or the ELF file on its own,
+gives its headers, what it is signed as and the record that describes it, its
+segments with how the file stores each, the functions and variables that it
+imports and exports by library, named where the public headers name them, and
+its relocations. Of an encrypted module only the headers and the segment
+table can be read, and a diagnostic says so. A segment extracts expanded and
+as the file has it, not relocated, by its index in the segments table:
+
+```sh
+neverd objdump eboot.bin --table=imports
+neverd objdump eboot.bin --member=0 --extract -o code.bin
+```
+
 A PARAM.SFO lists its values as the Parameters table, each key with its
 text, number or bytes. A PlayStation 3, PSP or PS Vita package
 (`\x7FPKG`) gives its header fields and its metadata packets, its content
@@ -154,7 +210,7 @@ A compressed member can have a physical storage range for its compressed
 bytes and decoded offsets for a member's fields. The same slice-relative
 offset in two slices identifies two different physical ranges.
 
-## Plans and export
+## CLI plans and export
 
 ```sh
 neverd objedit sample.o --new-plan > changes.json
@@ -166,20 +222,41 @@ neverd objdump library.a --member=0 --extract -o member.o --json
 A v1 plan binds to the original SHA-256 and profile, including any selected
 slice, EVM contract, and hardfork. A byte-preserving field operation includes
 the stable `field` ID and equal-width `old_bytes` and `new_bytes` in hexadecimal.
-In the workbench, stage a qualified field to populate these values. **Undo**
-and **Redo** govern staged operations. Importing a CLI plan requires a fresh
-preview before export. Exports require a new destination. The exporter reopens
-its temporary output before publication and leaves the input unchanged.
+In the workbench, editing a value supplies these details automatically.
+The CLI still accepts explicit plans. Exports require a new destination.
+The exporter reopens its temporary output before publication and leaves
+the input unchanged.
+
+Rows with a `copy_edit` descriptor support a separate fixed-width copy operation.
+Use `kind: "stored_field"` with its `table` and the field ID and byte strings
+above. The worker looks the field up again; the client cannot choose a file
+offset or redirect the operation to the field's target. This applies to
+stored headers and supported records of standalone PE, COFF, ELF and thin
+Mach-O inputs. Derived values, ambiguous storage and certificate data are
+not writable fields. Changing a header does not convert a file to another
+format. An invalid reparse or changed file identity prevents publication.
+
+For a PE with a certificate table, confirm each export in the workbench.
+The request (not the plan) must set `acknowledge_signature_impact` to true.
+A changed copy reports `signature_impact: "may_be_invalid"`. The operation
+neither verifies nor renews a signature. Other signed inputs are excluded.
+The original `editable` flag continues to describe the metadata operation.
+
+In a supported unsigned PE, the optional header's `MajorImageVersion` and
+`MinorImageVersion` accept values from 0 to 65535. In eligible version
+resources, the fixed `FileVersion` and `ProductVersion` accept `a.b.c.d`
+with each part in the same range. This changes only the fixed numbers,
+not the similarly named strings.
 
 The native structured writers admit an unsigned PE NeverD overlay record, a
 linker-removed COFF metadata section, a nonallocated ELF NeverD note, and an
 unsigned Mach-O NeverD note in a qualified thin file or selected universal
 slice. A `mapped_bytes` operation supplies a `va` and equal-width old and new
 hexadecimal bytes. Mapped edits use the existing loader and byte overlay for
-admission, including its relocation and mapping checks. Nonempty writes to
-signed native artifacts are refused. Read the
-`changes` list for the exact differing bytes, including a nonzero PE checksum
-when it needs recomputing. An empty byte-preserving plan copies the entire
+admission, including its relocation and mapping checks. Metadata and mapped
+operations cannot modify signed native files. Read the `changes` list for the
+exact differing bytes. A nonzero PE checksum is refreshed unless explicitly
+edited. An empty byte-preserving plan copies the entire
 original, including its padding and trailing bytes.
 
 SBF v0 notes require a successful comparison of the legacy VM image, entry,
@@ -199,8 +276,9 @@ offline source rewrite proof and exports to a fresh directory.
 
 `neverd objdump --capabilities` prints the versioned release matrix. Each row
 identifies the input family, container, profile, architecture and file kind,
-with separate inspection, extraction, preview, and write columns. Structured
-writes apply only within the scope listed on their row. Existing domain tools
+with separate inspection, extraction, preview, and write columns. For a
+fixed-width copy, check each field's `copy_edit` descriptor separately; the
+matrix below describes the original metadata writers. Existing domain tools
 remain available for their specialized operations.
 
 Raw inputs require an explicit map. Archive member selection requires an
@@ -253,11 +331,12 @@ enabled. The executable reports availability for its own build.
 | native | dyld-cache / shared-cache | arm64e | cache | Yes | — | — | — | Main cache and subcache coordinates |
 | native | firmware / extracted-members | selected | image | Yes | — | — | — | Select the extracted image or raw mapping |
 | native | firmware / outer-container | selected | container | — | — | — | — | No common outer writer or container reader |
-| native | ne / windows,os2 | x86-16 | image | — | — | — | — | Structure and 16-bit code listed by neverd ne |
+| native | ne / windows,os2 | x86-16 | image | — | — | — | — | [Module listing and AX result recovery](ne.md) with `neverd ne` |
 | native | xbe / retail,debug,chihiro,beta | i386 | image | — | — | — | — | Sections and kernel imports loaded by neverd decompile |
 | native | psx / ps-x-exe | mipsel | image | — | — | — | — | Program and zero-filled region loaded by neverd decompile |
 | native | esp / esp32,esp32-s2,esp32-s3,esp32-c2,esp32-c3,esp32-c6,esp32-h2 | xtensa,riscv32 | image | — | — | — | — | Checked segments loaded by neverd decompile |
 | native | rpx / rpx,rpl | powerpc | executable,shared | Yes | Yes | — | — | Sections as they expand, imports, exports, symbols and relocations; loaded by neverd decompile |
+| native | vita / self,elf | arm | executable,image | Yes | Yes | — | — | Module record, segments as they expand, imports, exports and relocations; loaded by neverd decompile |
 | native | psx-disc / iso9660,raw-mode1,raw-mode2 | mipsel | container | Yes | Yes | — | — | Files of the volume's tree; the boot file loaded by neverd decompile |
 | native | xbox-disc / xdvdfs | i386 | container | Yes | Yes | — | — | Files of the volume's tree; default.xbe loaded by neverd decompile |
 | native | img4 / img4,im4p,im4m,im4r | — | container | Yes | Yes | — | — | Payload, keybags, manifest and restore info; the payload decoded or as kept, a Mach-O one loaded |
@@ -327,8 +406,9 @@ The native reference harness compares stored fields and byte spans with
 `llvm-readobj` and `llvm-objdump`. It uses ELF JSON for the ELF comparison and
 format-specific text for PE and Mach-O. Go's `debug/elf`, `debug/pe`, and
 `debug/macho` reopen the changed artifacts. The harness compares the observed
-byte differences with the previewed spans, imports the CLI plans in the workbench,
-and replays the plans saved by Qt in the CLI. It checks PE32 and PE32+ on the qualified x86 and ARM profiles,
+byte differences with the previewed spans and replays CLI plans through
+the Qt worker client and back through the CLI. A separate workbench test
+compares a directly edited copy with the CLI output. It checks PE32 and PE32+ on the qualified x86 and ARM profiles,
 COFF on x86/x64/ARM/ARM64, all four ELF class and byte-order combinations,
 and unsigned x64 and ARM64 Mach-O. The universal Mach-O test changes one
 slice and checks that the outer headers and the other slice remain identical.

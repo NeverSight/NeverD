@@ -459,11 +459,18 @@ struct RegistrationDisplayFacts {
   /// The registration record's distance from the frame pointer: clang-cl's sits
   /// lower than MSVC's by what its prologue pushes after setting EBP.
   int32_t RecordFromFrame = -16;
-  /// What each outlined `__finally` handler calls with its frame, and the calls
-  /// of that function that run it on the normal path: clang-cl compiles the
-  /// body to a function of its own.
+  /// What each `__finally` handler that does nothing else calls with this
+  /// frame's address, and by the call's address the handler whose body a call
+  /// of that function runs once its scope is left: clang-cl compiles the body
+  /// to a function of its own.
   std::map<va_t, va_t> OutlinedBodies;
   std::map<va_t, va_t> OutlinedCalls;
+  /// The `__finally` handlers whose body some way out of the scope does not run
+  /// as a call right after it: an optimizing clang-cl gives the normal path a
+  /// copy of its own, and passes an outlined body what says how the scope was
+  /// left.  The clause is then what an unwind runs, and the function's own code
+  /// says what every other way out does.
+  std::set<va_t> UnwindOnlyBodies;
   /// The calls of `_local_unwind4` and `_local_unwind2`: the `return` or `goto`
   /// that follows each says the same in C.
   std::set<va_t> LocalUnwinds;
@@ -491,8 +498,18 @@ struct RegistrationDisplayFacts {
     bool operator==(const BoundInteriorCall &) const = default;
   };
   std::map<va_t, BoundInteriorCall> BoundInteriorCalls;
-  /// Where the code reads and writes each word of the frame, by its distance
-  /// from the frame pointer, and the words whose address it takes.
+  /// A local finally can change a register that an ordinary i386 callee
+  /// would preserve. When there is no single value to reload at the normal
+  /// return, invalidate its whole register family at this call occurrence.
+  struct FinallyClobber {
+    va_t Target;
+    uint8_t Families;
+
+    bool operator==(const FinallyClobber &) const = default;
+  };
+  std::map<std::pair<va_t, int>, FinallyClobber> FinallyClobbers;
+  /// Where the code reads and writes each byte of the frame, by its distance
+  /// from the frame pointer, and the locations whose address it takes.
   std::map<int32_t, std::vector<va_t>> FrameReads;
   std::map<int32_t, std::vector<va_t>> FrameWrites;
   std::set<int32_t> FrameAddressesTaken;

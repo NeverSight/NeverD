@@ -6,68 +6,52 @@
 /// \file
 /// Executes independent callers and checks refused transactions before effects.
 //===----------------------------------------------------------------------===//
+#include "AndroidServiceTest.h"
 #include "LinuxDeviceTestData.h"
+#include "LinuxPageTestData.h"
 #include "gtest/gtest.h"
 #include "os/linux/kernel/LinuxServices.h"
 
-#include "neverd/emulation/ExecutionConfiguration.h"
 #include "neverd/emulation/ProcessReport.h"
 
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/JSON.h"
 
 #include <algorithm>
-#include <tuple>
 
 namespace neverd::emulation {
 namespace {
-class AndroidDevices : public testing::TestWithParam<
-                           std::tuple<const char *, ExecutionBackendKind>> {
+class AndroidDevices : public AndroidServiceTest {
 protected:
-  std::filesystem::path Path;
-  ProcessOptions Options;
   static constexpr uint64_t Buffer = 0x21000000;
-  void SetUp() override {
-#ifndef NEVERD_ANDROID_FIXTURE_DIR
-    GTEST_SKIP() << "Clang and ld.lld Android fixtures unavailable";
-#else
-    Path = std::filesystem::path(NEVERD_ANDROID_FIXTURE_DIR) /
-           (std::string(std::get<0>(GetParam())) + ".so");
-    Options.Backend = std::get<1>(GetParam());
-    ExecutionConfiguration C;
-    C.Backend = Options.Backend;
-    C.Architecture = GuestArchitecture::AArch64;
-    C.Contract = ExecutionContract::CheckedUserAArch64;
-    auto Probe = probeExecutionBackend(C);
-    ASSERT_TRUE(bool(Probe)) << llvm::toString(Probe.takeError());
-    if (Probe->Availability != BackendAvailability::Available)
-      GTEST_SKIP() << Probe->Reason;
-    Options.Android.emplace();
-    Options.Android->Initialize = false;
+  void configure() override {
+    selectFixture("devices");
     Options.Android->Libraries["libdevice.so"] = {"ioctl", "mmap", "dup",
                                                   "dup3"};
     Options.LinuxFiles.emplace().Devices["/fixture/control"] =
         deviceTestInput();
     Options.Limits.Instructions = 200000;
-#endif
-  }
-  ProcessResult run(const char *Entry, std::vector<uint64_t> Arguments = {}) {
-    Options.Android->EntrySymbol = Entry;
-    Options.Android->Arguments = std::move(Arguments);
-    auto Result =
-        emulateProcess(Path, ProcessProfile::AndroidNativeAArch64, Options);
-    if (Result)
-      return std::move(*Result);
-    ProcessResult Failure{ProcessProfile::AndroidNativeAArch64,
-                          GuestArchitecture::AArch64,
-                          Options.Backend,
-                          {}};
-    Failure.Stop = ProcessStopReason::RuntimeFailure;
-    Failure.Diagnostic = llvm::toString(Result.takeError());
-    ADD_FAILURE() << Failure.Diagnostic;
-    return Failure;
   }
 };
+
+TEST_P(AndroidDevices, PageQueriesMatchGuestMemoryAndPipeGeometry) {
+  selectFixture("pages");
+  for (uint32_t Page : {4096u, 16384u, 65536u}) {
+    SCOPED_TRACE(Page);
+    preparePageWorkload(Options, Page);
+    if (Page != 4096 && Arch == GuestArchitecture::X64) {
+      Options.Android->EntrySymbol = "page_queries";
+      auto Rejected = emulateProcess(Path, Profile, Options);
+      ASSERT_FALSE(bool(Rejected));
+      EXPECT_NE(llvm::toString(Rejected.takeError()).find("page_size"),
+                std::string::npos);
+      continue;
+    }
+    auto R = run("page_queries");
+    ASSERT_EQ(R.Stop, ProcessStopReason::Returned) << R.Diagnostic;
+    EXPECT_EQ(R.ReturnValue, Page / 1024);
+  }
+}
 
 TEST_P(AndroidDevices, DuplicatesShareCursorsTransactionsAndOutputTargets) {
   Options.LinuxFiles->Files["/fixture/bytes"] = {'a', 'b', 'c'};
@@ -579,8 +563,9 @@ TEST_P(AndroidDevices, DeviceMappingAccessFaultsReachTheGuest) {
                                     : BackendFaultKind::Protection);
     EXPECT_EQ(Fault.Access,
               Mode == 1 ? BackendAccessKind::Write : BackendAccessKind::Read);
+    const auto MMap = Arch == GuestArchitecture::X64 ? 9u : 222u;
     auto Map = std::find_if(R.Services.begin(), R.Services.end(),
-                            [](const auto &S) { return S.Number == 222; });
+                            [MMap](const auto &S) { return S.Number == MMap; });
     ASSERT_NE(Map, R.Services.end());
     ASSERT_TRUE(Map->Result);
     EXPECT_LT(*Map->Result, uint64_t(-4095));
@@ -799,14 +784,6 @@ TEST(AndroidDeviceMemory, LegacyGPURefusedCopyoutKeepsAllocationAndFreeState) {
   EXPECT_EQ(Space.physicalMemory()->allocatedBytes(), Before);
 }
 
-INSTANTIATE_TEST_SUITE_P(
-    Compiled, AndroidDevices,
-    testing::Combine(testing::Values("devices-O0-none", "devices-O0-android",
-                                     "devices-O0-relr", "devices-O2-none",
-                                     "devices-O2-android", "devices-O2-relr"),
-                     testing::Values(ExecutionBackendKind::Unicorn,
-                                     ExecutionBackendKind::HVF,
-                                     ExecutionBackendKind::KVM,
-                                     ExecutionBackendKind::WHP)));
+INSTANTIATE_TEST_SUITE_P(Compiled, AndroidDevices, androidServiceInputs());
 } // namespace
 } // namespace neverd::emulation

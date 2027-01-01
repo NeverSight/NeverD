@@ -12,11 +12,13 @@
 
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/ir/med/MedScalarShapes.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -61,37 +63,46 @@ struct ConstantNode {
   Knowledge State = Knowledge::Pending;
   MedVar Value;
   bool Queued = false;
-  /// A width view of the single input, an extension or the bytes SUBBYTES
-  /// takes from ViewOffset, rather than a copy or a PHI.
-  NdOp View = NdOp::COPY;
-  uint64_t ViewOffset = 0;
+  /// A width view of the single input. Null for a copy or a PHI.
+  const MedOp *View = nullptr;
   /// The value passes through a width view on the way here.
   bool FromView = false;
 };
 
-/// The constant \p View makes of constant \p In, sized \p Size: the view
-/// of a register that `xor edx, edx` zeroes and the next instruction reads
-/// as RDX is still that constant, and a number like it.  A view of an
-/// address is no address, and none is made.
-std::optional<MedVar> viewOfConstant(NdOp View, uint64_t ViewOffset,
-                                     const MedVar &In, uint16_t Size) {
-  if (In.Provenance != ConstantAddressProvenance::Unknown &&
-      In.Provenance != ConstantAddressProvenance::Scalar)
-    return std::nullopt;
-  uint64_t Bits = In.ConstVal;
-  const unsigned InBits = In.Size * 8u;
-  if (InBits < 64)
-    Bits &= (uint64_t(1) << InBits) - 1;
-  if (View == NdOp::SUBBYTES)
-    Bits = ViewOffset < 8 ? Bits >> (ViewOffset * 8) : 0;
-  else if (View == NdOp::INT_SEXT && InBits && InBits < 64 &&
-           ((Bits >> (InBits - 1)) & 1))
-    Bits |= ~uint64_t(0) << InBits;
-  if (Size < 8)
-    Bits &= (uint64_t(1) << (Size * 8u)) - 1;
-  return MedVar::makeConst(Bits, Size, In.Provenance);
+bool transportsConstantInput(const MedOp &Op) {
+  if (Op.RegistrationRoot != MedOp::RegistrationRootKind::None || Op.Dead ||
+      Op.SourceCallHint || !Op.IntrinsicOutputs.empty() ||
+      Op.MemoryOrdering != NdMemoryOrdering::None ||
+      Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return false;
+  if (Op.Opcode == NdOp::COPY)
+    return Op.NumInputs == 1;
+  if (!Op.Output.Size || Op.Output.Size > sizeof(uint64_t))
+    return false;
+  if (Op.Opcode == NdOp::SUBBYTES)
+    return medScalarByteProjectionIsValid(Op) &&
+           Op.Inputs[0].Size <= sizeof(uint64_t) &&
+           !isAddressProvenance(Op.Inputs[1].Provenance);
+  return (Op.Opcode == NdOp::INT_ZEXT || Op.Opcode == NdOp::INT_SEXT) &&
+         Op.NumInputs == 1 && Op.Inputs[0].Size &&
+         Op.Inputs[0].Size < Op.Output.Size;
 }
 } // namespace
+
+std::optional<MedVar> medConstantView(const MedOp &View, const MedVar &Input) {
+  if (View.Opcode == NdOp::COPY || !transportsConstantInput(View) ||
+      !Input.isConst() || Input.Size != View.Inputs[0].Size ||
+      isAddressProvenance(Input.Provenance))
+    return std::nullopt;
+  const unsigned InBits = Input.Size * 8u;
+  uint64_t Bits = Input.ConstVal & llvm::maskTrailingOnes<uint64_t>(InBits);
+  if (View.Opcode == NdOp::SUBBYTES)
+    Bits >>= View.Inputs[1].ConstVal * 8;
+  else if (View.Opcode == NdOp::INT_SEXT)
+    Bits = llvm::SignExtend64(Bits, InBits);
+  Bits &= llvm::maskTrailingOnes<uint64_t>(View.Output.Size * 8u);
+  return MedVar::makeConst(Bits, View.Output.Size, Input.Provenance);
+}
 
 std::optional<bool> selfComparisonConstant(NdOp Opcode, const MedVar &A,
                                            const MedVar &B) {
@@ -115,25 +126,6 @@ std::optional<bool> selfComparisonConstant(NdOp Opcode, const MedVar &A,
 }
 
 namespace {
-bool transportsConstantInput(const MedOp &Op) {
-  const bool Plain = Op.RegistrationRoot == MedOp::RegistrationRootKind::None &&
-                     !Op.Dead && !Op.SourceCallHint &&
-                     Op.MemoryOrdering == NdMemoryOrdering::None &&
-                     Op.MemoryAddressSpace == NdMemoryAddressSpace::Default;
-  const bool Copy = Plain && Op.Opcode == NdOp::COPY && Op.NumInputs == 1;
-  // A constant holds a word: a view into a wider value (a vector lane, a
-  // register pair, a double-word dividend) has none.
-  const bool Extend =
-      Plain && (Op.Opcode == NdOp::INT_ZEXT || Op.Opcode == NdOp::INT_SEXT) &&
-      Op.NumInputs == 1 && Op.Inputs[0].Size &&
-      Op.Inputs[0].Size < Op.Output.Size && Op.Output.Size <= 8;
-  const bool Slice =
-      Plain && Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
-      Op.Inputs[1].isConst() && Op.Inputs[0].Size <= 8 &&
-      Op.Inputs[1].ConstVal + Op.Output.Size <= Op.Inputs[0].Size;
-  return Copy || Extend || Slice;
-}
-
 bool hasCompleteOrdinaryPredecessors(const MedBlock &Block,
                                      const std::set<int> &Incoming) {
   if (Block.Preds.empty() || Block.Preds.size() != Incoming.size())
@@ -273,11 +265,8 @@ bool solveInvariantConstants(
       Add(Op.Output, {.Single = Tracked ? &Op.Inputs[0] : nullptr}, Tracked);
       if (Tracked && Op.Opcode != NdOp::COPY && !Op.Output.isConst() &&
           Op.Output.Id >= 0)
-        if (auto *Node = Find(Op.Output)) {
-          Node->View = Op.Opcode;
-          Node->ViewOffset =
-              Op.Opcode == NdOp::SUBBYTES ? Op.Inputs[1].ConstVal : 0;
-        }
+        if (auto *Node = Find(Op.Output))
+          Node->View = &Op;
     }
   }
 
@@ -325,7 +314,7 @@ bool solveInvariantConstants(
         const MedVar &Input = Node.Inputs[I];
         if (!Budget--)
           return false;
-        if (Node.View == NdOp::COPY && Input.Size != Node.Output.Size) {
+        if (!Node.View && Input.Size != Node.Output.Size) {
           State = Knowledge::Varying;
           break;
         }
@@ -342,10 +331,7 @@ bool solveInvariantConstants(
           Constant = &Definition->Value;
         }
         const std::optional<MedVar> Viewed =
-            Node.View == NdOp::COPY
-                ? *Constant
-                : viewOfConstant(Node.View, Node.ViewOffset, *Constant,
-                                 Node.Output.Size);
+            Node.View ? medConstantView(*Node.View, *Constant) : *Constant;
         if (!Viewed || (State == Knowledge::Constant && Value != *Viewed)) {
           State = Knowledge::Varying;
           break;
@@ -400,7 +386,7 @@ bool solveInvariantConstants(
   // each reachable node and use edge once, including cycles and shared tails.
   // Rescanning every input would take quadratic work on a reverse-ID chain.
   for (auto *Node : Ordered) {
-    if (Node->View != NdOp::COPY) {
+    if (Node->View) {
       Node->FromView = true;
       Work.push_back(Node);
     }

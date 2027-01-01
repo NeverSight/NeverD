@@ -12,11 +12,14 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../../lib/sdk/capi/KernelTextExport.h"
 #include "../../common/reading/Reading.h"
+#include "../../common/reading/StackLayout.h"
 #include "../NeverDCLI.h"
 #include "../ResourceLimits.h"
 #include "NeverDSanitizerPublicationCLI.h"
 
+#include "neverd/sdk/AssemblyView.h"
 #include "neverd/sdk/Limits.h"
 #include "neverd/sdk/SupportNote.h"
 
@@ -95,7 +98,8 @@ int writeSupportFiles(StringRef Text) {
     OS << Body;
     neverd_free_string(Body);
   }
-  outs() << "Support files written to " << SupportDir.getValue() << "\n";
+  (decompileCToStdout() ? errs() : outs())
+      << "Support files written to " << SupportDir.getValue() << "\n";
   return 0;
 }
 
@@ -553,6 +557,9 @@ std::optional<uint64_t> resolveDecompileEntry(neverd_session_t Sess,
       return neverd_func_entry(Sess, Index);
     if (auto Address = exportedAddress(Sess, Name))
       return Address;
+    neverd_va_t Entry = 0;
+    if (nd_find_kernel_text_definition(Sess, Name.c_str(), &Entry))
+      return Entry;
   }
   const std::optional<uint64_t> Address = parseAddrArg(Name);
   if (Address)
@@ -793,6 +800,27 @@ void returnFreedHeapPages() {
 #endif
 }
 
+/// Snapshot the list before reading the first body: an analysis can
+/// publish new entries and sizes. A zero limit selects the entire list.
+std::vector<uint64_t> loadedEntries(neverd_session_t Sess, size_t Limit) {
+  if (neverd_session_discover_functions(Sess) < 0) {
+    WithColor::error() << "function discovery failed: " << takeLastError(Sess)
+                       << "\n";
+    return {};
+  }
+  const int Count = neverd_func_count(Sess);
+  if (Count <= 0) {
+    WithColor::error() << "no loaded functions: " << takeLastError(Sess)
+                       << "\n";
+    return {};
+  }
+  const size_t Selected = Limit ? std::min<size_t>(Limit, Count) : Count;
+  std::vector<uint64_t> Entries(Selected);
+  for (size_t Index = 0; Index < Selected; ++Index)
+    Entries[Index] = neverd_func_entry(Sess, static_cast<int>(Index));
+  return Entries;
+}
+
 /// Walk every function the loaded image lists, once discovery has reconciled
 /// the list as the workbench and fast-decompile read it: the functions it
 /// finds are in, the boundary guesses it refutes out. Each body is the default
@@ -817,21 +845,10 @@ int auditEveryLoadedFunction(neverd_session_t Sess) {
     return 1;
   }
 
-  if (neverd_session_discover_functions(Sess) < 0) {
-    WithColor::error() << "function discovery failed: " << takeLastError(Sess)
-                       << "\n";
+  const auto Entries = loadedEntries(Sess, 0);
+  if (Entries.empty())
     return 1;
-  }
-  const int Count = neverd_func_count(Sess);
-  if (Count <= 0) {
-    WithColor::error() << "no loaded functions: " << takeLastError(Sess)
-                       << "\n";
-    return 1;
-  }
-  std::vector<uint64_t> Entries(static_cast<size_t>(Count));
-  for (int Index = 0; Index < Count; ++Index)
-    Entries[static_cast<size_t>(Index)] = neverd_func_entry(Sess, Index);
-
+  const int Count = static_cast<int>(Entries.size());
   uint64_t Attempted = 0, Failed = 0, Empty = 0;
   uint64_t UnknownRegister = 0, UnknownValue = 0, UnknownReturnValue = 0;
   uint64_t UnresolvedIndirect = 0, ZeroUnknown = 0, AdapterBudget = 0;
@@ -946,7 +963,266 @@ int auditEveryLoadedFunction(neverd_session_t Sess) {
   return Ok ? 0 : 1;
 }
 
+static reading::StackProof sourceStackProof(const json::Object &Page) {
+  if (const auto *Views = Page.getObject("frame_views")) {
+    reading::StackProof Proof;
+    Proof.Bytes = Views->getInteger("bytes").value_or(0);
+    const auto *Objects = Views->getArray("objects");
+    const auto *Zeros = Views->getArray("zeros");
+    if (Proof.Bytes <= 0 || !Objects || !Zeros)
+      return {};
+    for (const auto &Value : *Objects) {
+      const auto *Part = Value.getAsObject();
+      if (!Part)
+        return {};
+      Proof.Objects.push_back({Part->getInteger("offset").value_or(-1),
+                               Part->getString("kind").value_or("").str()});
+    }
+    for (const auto &Value : *Zeros) {
+      const auto *Zero = Value.getAsObject();
+      if (!Zero)
+        return {};
+      Proof.Zeros.push_back({Zero->getInteger("begin").value_or(-1),
+                             Zero->getInteger("end").value_or(-1),
+                             Zero->getInteger("offset").value_or(-1),
+                             Zero->getInteger("bytes").value_or(0)});
+    }
+    return Proof;
+  }
+  if (const auto *Suffix = Page.getObject("frame_suffix"))
+    return {Suffix->getInteger("bytes").value_or(0),
+            Suffix->getInteger("scalar_bytes").value_or(0),
+            Suffix->getInteger("offset").value_or(0),
+            Suffix->getInteger("alignment").value_or(0)};
+  if (const auto *Whole = Page.getObject("frame_alignment"))
+    return {Whole->getInteger("bytes").value_or(0),
+            0,
+            0,
+            Whole->getInteger("alignment").value_or(0),
+            true,
+            Whole->getInteger("element_bytes").value_or(0)};
+  return {};
+}
+
+// Ordinary CLI emission also accepts non-paged sources and has its own
+// refusal semantics. Only ask for a presentation proof on an explicitly
+// aligned or address-taken frame. Bind it to the *entire* unit, never to
+// a name or the page that happens to contain the declaration.
+static reading::StackProof matchingStackProof(neverd_session_t Sess,
+                                              uint64_t Entry, StringRef Text) {
+  if ((!Text.contains("} stack_storage;") && !Text.contains("} frame")) ||
+      (!Text.contains("_Alignas(") && !Text.contains("&frame") &&
+       !Text.contains("&stack_storage")))
+    return {};
+  reading::StackProof Proof;
+  size_t Offset = 0;
+  for (;;) {
+    const char *Raw = neverd_ir_view_json(
+        Sess, Entry, LlvmRoute ? "llvmc" : "c", Offset, 2048);
+    if (!Raw)
+      return {};
+    auto Value = json::parse(Raw);
+    neverd_free_string(Raw);
+    if (!Value) {
+      consumeError(Value.takeError());
+      return {};
+    }
+    const auto *Page = Value->getAsObject();
+    if (!Page)
+      return {};
+    if (!Offset) {
+      Proof = sourceStackProof(*Page);
+      if (!Proof.Bytes)
+        return {};
+    }
+    const auto Chunk = Page->getString("text");
+    if (!Chunk || Chunk->empty() || !Text.consume_front(*Chunk))
+      return {};
+    if (Page->getBoolean("complete").value_or(false))
+      return Text.empty() ? Proof : reading::StackProof{};
+    const auto Next = Page->getInteger("next_offset");
+    if (!Next || *Next <= 0 || size_t(*Next) <= Offset)
+      return {};
+    Offset = size_t(*Next);
+  }
+}
+
+/// Use the same SDK page boundaries, diagnostics and output budgets for
+/// assembly and source. Finish the read before opening the output file.
+static int writeSourceViews(neverd_session_t Sess, ArrayRef<uint64_t> Entries,
+                            const char *Stage, const char *Options,
+                            bool CompactStack, bool ToFile) {
+  json::Array Pages;
+  std::string Text;
+  size_t Bytes = 0;
+  reading::StackProof Proof;
+  for (uint64_t Entry : Entries) {
+    size_t Offset = 0;
+    for (;;) {
+      const char *Raw =
+          Options ? neverd_ir_view_ex_json(Sess, Entry, Stage, Offset, 2048,
+                                           Options)
+                  : neverd_ir_view_json(Sess, Entry, Stage, Offset, 2048);
+      if (!Raw) {
+        WithColor::error() << "source view failed: " << takeLastError(Sess)
+                           << "\n";
+        return 1;
+      }
+      const size_t Size = StringRef(Raw).size();
+      if (JsonOutput &&
+          Size >
+              ::neverd::limits::cli::kMaxPipelineAggregateSourceBytes - Bytes) {
+        neverd_free_string(Raw);
+        WithColor::error()
+            << "JSON source view exceeds the 64 MiB output budget\n";
+        return 1;
+      }
+      if (JsonOutput)
+        Bytes += Size;
+      auto Value = json::parse(Raw);
+      neverd_free_string(Raw);
+      if (!Value || !Value->getAsObject()) {
+        if (!Value)
+          consumeError(Value.takeError());
+        WithColor::error() << "invalid source view response\n";
+        return 1;
+      }
+      auto *Page = Value->getAsObject();
+      if (Page->getString("mapping_status") == "unsupported_architecture") {
+        if (sdk::isAssemblyView(Stage)) {
+          WithColor::error() << "--inline-asm requires a native image\n";
+          return 1;
+        }
+        WithColor::error() << "--func spells only native code in Rust or "
+                              "Go; use the whole-program output\n";
+        return 1;
+      }
+      // Rust and Go are offered for programs written in them.
+      if (Page->getString("mapping_status") == "unsupported_representation") {
+        WithColor::error() << Page->getString("reason").value_or(
+                                  "this view is not offered for this program")
+                           << '\n';
+        return 1;
+      }
+      if (!Offset && CompactStack)
+        Proof = sourceStackProof(*Page);
+      if (!JsonOutput)
+        if (auto PageText = Page->getString("text")) {
+          if (PageText->size() >
+              ::neverd::limits::cli::kMaxPipelineAggregateSourceBytes -
+                  Text.size()) {
+            WithColor::error()
+                << "source text exceeds the 64 MiB output budget\n";
+            return 1;
+          }
+          Text += *PageText;
+        }
+      const bool Complete = Page->getBoolean("complete").value_or(false);
+      auto Next = Page->getInteger("next_offset");
+      if (!Complete &&
+          (!Next || *Next < 0 || static_cast<size_t>(*Next) <= Offset)) {
+        WithColor::error() << "source view did not advance\n";
+        return 1;
+      }
+      if (JsonOutput)
+        Pages.push_back(std::move(*Value));
+      if (Complete)
+        break;
+      Offset = static_cast<size_t>(*Next);
+    }
+  }
+  json::Value Output(
+      json::Object{{"schema_version", 1}, {"pages", std::move(Pages)}});
+  std::error_code EC;
+  std::optional<raw_fd_ostream> File;
+  if (ToFile) {
+    File.emplace(OutputFile, EC);
+    if (EC) {
+      WithColor::error() << "cannot open: " << EC.message() << '\n';
+      return 1;
+    }
+  }
+  if (CompactStack)
+    if (auto Locals = reading::compactStacks(Text, Proof))
+      Text = std::move(*Locals);
+  raw_ostream &OS = File ? *File : outs();
+  if (JsonOutput)
+    OS << Output << '\n';
+  else
+    OS << Text;
+  return 0;
+}
+
+static const char *assemblyStage(neverd_session_t Sess) {
+  bool ATT = AssemblySyntax == "att";
+  if (AssemblySyntax == "auto") {
+    const char *Format = neverd_session_format_name(Sess);
+    const StringRef Name(Format);
+    ATT = Name == "ELF" || Name == "Mach-O";
+    neverd_free_string(Format);
+  }
+  // The CLI defaults to C for ordinary source, but F5 assembly follows the
+  // function language unless the caller explicitly asks for C.
+  if (OutputLanguage.getNumOccurrences() && OutputLanguage == NEVERD_OUTPUT_C)
+    return ATT ? "asm-c-att" : "asm-c";
+  return ATT ? "asm-att" : "asm";
+}
+
+static bool decompileCText() {
+  return !InlineAssembly && OutputLanguage == NEVERD_OUTPUT_C && !JsonOutput &&
+         !StackFrameInfo && !OriginalCallState.getNumOccurrences() &&
+         !Devirtualize && !DecompileCheckAll &&
+         !X64Continuation.getNumOccurrences() &&
+         !X86LegacySource.getNumOccurrences() &&
+         !ContinuationReport.getNumOccurrences() &&
+         !X64XbeginObservation.getNumOccurrences();
+}
+
+bool decompileCToStdout() {
+  return (OutputFile.empty() || OutputFile == "-") && decompileCText();
+}
+
 int runDecompile(neverd_session_t Sess) {
+  if (!InlineAssembly && AssemblySyntax.getNumOccurrences()) {
+    WithColor::error() << "--asm-syntax requires --inline-asm\n";
+    return 1;
+  }
+  if (InlineAssembly) {
+    if (AssemblySyntax != "auto" && AssemblySyntax != "intel" &&
+        AssemblySyntax != "att") {
+      WithColor::error()
+          << "--inline-asm expects --asm-syntax=auto, intel or att\n";
+      return 1;
+    }
+    if (OutputLanguage != NEVERD_OUTPUT_C &&
+        OutputLanguage != NEVERD_OUTPUT_SOURCE) {
+      WithColor::error()
+          << "--inline-asm follows each native function's language; "
+             "use --language=source or --language=c\n";
+      return 1;
+    }
+    if (LlvmRoute || NoOpt || Devirtualize || DecompileCallees ||
+        DecompileCheckAll || DecompileExact ||
+        StackLayout.getNumOccurrences() || StackFrameInfo ||
+        StackFrameFile.getNumOccurrences() ||
+        OriginalCallState.getNumOccurrences() ||
+        SupportDir.getNumOccurrences() || SourceSymbolic.getNumOccurrences() ||
+        SourceLLVMControlFlow.getNumOccurrences() ||
+        SourceLLVMLevel.getNumOccurrences() ||
+        SourceLLVMPasses.getNumOccurrences() ||
+        X64Continuation.getNumOccurrences() ||
+        X86LegacySource.getNumOccurrences() ||
+        ContinuationReport.getNumOccurrences() ||
+        X64XbeginObservation.getNumOccurrences()) {
+      WithColor::error() << "--inline-asm is a read-only view; omit C, LLVM, "
+                            "recovery and analysis options\n";
+      return 1;
+    }
+  }
+  if (StackLayout.getNumOccurrences() && !decompileCText()) {
+    WithColor::error() << "--stack-layout requires ordinary C text output\n";
+    return 1;
+  }
   if (X64Continuation.getNumOccurrences() ||
       X86LegacySource.getNumOccurrences() ||
       ContinuationReport.getNumOccurrences() ||
@@ -968,6 +1244,9 @@ int runDecompile(neverd_session_t Sess) {
     return 1;
   }
   const bool HasStackFrame = StackFrameFile.getNumOccurrences() != 0;
+  const bool ToFile = !OutputFile.empty() && !decompileCToStdout();
+  const bool CompactStack =
+      decompileCText() && !StackLayout && !DecompileExact && !HasStackFrame;
   if ((StackFrameInfo || HasStackFrame) &&
       (ExportFunc.empty() || NoOpt || Devirtualize ||
        OutputLanguage != NEVERD_OUTPUT_C)) {
@@ -1061,12 +1340,13 @@ int runDecompile(neverd_session_t Sess) {
   const bool DedicatedLanguage = Language != NEVERD_OUTPUT_C;
   // C++, Rust, Go and the program's own language spell a native function's
   // HighC source, one function as well as the whole program.
-  const char *SourceStage = Language == NEVERD_OUTPUT_CPP      ? "cpp"
+  const char *SourceStage = InlineAssembly ? assemblyStage(Sess)
+                            : Language == NEVERD_OUTPUT_CPP    ? "cpp"
                             : Language == NEVERD_OUTPUT_RUST   ? "rust"
                             : Language == NEVERD_OUTPUT_GO     ? "go"
                             : Language == NEVERD_OUTPUT_SOURCE ? "source"
                                                                : nullptr;
-  if (JsonOutput &&
+  if (JsonOutput && !InlineAssembly &&
       (ExportFunc.empty() || (DedicatedLanguage && !SourceStage) ||
        Devirtualize || NoOpt)) {
     WithColor::error()
@@ -1211,7 +1491,14 @@ int runDecompile(neverd_session_t Sess) {
     }
     // The engine owns range validity and the nonwrapping entry predicate.
   }
+  if (InlineAssembly && ExportFunc.empty()) {
+    const auto Entries = loadedEntries(Sess, MaxFunc);
+    if (Entries.empty())
+      return 1;
+    return writeSourceViews(Sess, Entries, SourceStage, nullptr, false, ToFile);
+  }
   const char *Source = nullptr;
+  reading::StackProof Proof;
   if (!ExportFunc.empty()) {
     const auto SelectedEntry =
         resolveDecompileEntry(Sess, ExportFunc.getValue());
@@ -1240,7 +1527,10 @@ int runDecompile(neverd_session_t Sess) {
         WithColor::error() << "decompile failed: " << *Refused << "\n";
         return 1;
       }
-      if (OutputFile.empty()) {
+      if (CompactStack)
+        if (auto Locals = reading::compactStacks(Text))
+          Text = std::move(*Locals);
+      if (!ToFile) {
         outs() << Text;
         return 0;
       }
@@ -1295,93 +1585,11 @@ int runDecompile(neverd_session_t Sess) {
     if (JsonOutput || SourceTransforms || HasStackFrame ||
         (SourceStage && !Devirtualize)) {
       const char *Stage = SourceStage ? SourceStage : LlvmRoute ? "llvmc" : "c";
-      json::Array Pages;
-      std::string Text;
-      size_t Offset = 0, Bytes = 0;
-      for (;;) {
-        const char *Raw =
-            SourceTransforms || HasStackFrame || Precall
-                ? neverd_ir_view_ex_json(Sess, Entry, Stage, Offset, 2048,
-                                         ViewOptionsText.c_str())
-                : neverd_ir_view_json(Sess, Entry, Stage, Offset, 2048);
-        if (!Raw) {
-          WithColor::error()
-              << "source view failed: " << takeLastError(Sess) << "\n";
-          return 1;
-        }
-        const size_t Size = StringRef(Raw).size();
-        if (JsonOutput &&
-            Size > ::neverd::limits::cli::kMaxPipelineAggregateSourceBytes -
-                       Bytes) {
-          neverd_free_string(Raw);
-          WithColor::error()
-              << "JSON source view exceeds the 64 MiB output budget\n";
-          return 1;
-        }
-        if (JsonOutput)
-          Bytes += Size;
-        auto Value = json::parse(Raw);
-        neverd_free_string(Raw);
-        if (!Value || !Value->getAsObject()) {
-          if (!Value)
-            consumeError(Value.takeError());
-          WithColor::error() << "invalid source view response\n";
-          return 1;
-        }
-        auto *Page = Value->getAsObject();
-        if (Page->getString("mapping_status") == "unsupported_architecture") {
-          WithColor::error() << "--func spells only native code in Rust or "
-                                "Go; use the whole-program output\n";
-          return 1;
-        }
-        // Rust and Go are offered for programs written in them.
-        if (Page->getString("mapping_status") == "unsupported_representation") {
-          WithColor::error() << Page->getString("reason").value_or(
-                                    "this view is not offered for this program")
-                             << '\n';
-          return 1;
-        }
-        if (!JsonOutput)
-          if (auto PageText = Page->getString("text")) {
-            if (PageText->size() >
-                ::neverd::limits::cli::kMaxPipelineAggregateSourceBytes -
-                    Text.size()) {
-              WithColor::error()
-                  << "source text exceeds the 64 MiB output budget\n";
-              return 1;
-            }
-            Text += *PageText;
-          }
-        const bool Complete = Page->getBoolean("complete").value_or(false);
-        auto Next = Page->getInteger("next_offset");
-        if (!Complete &&
-            (!Next || *Next < 0 || static_cast<size_t>(*Next) <= Offset)) {
-          WithColor::error() << "source view did not advance\n";
-          return 1;
-        }
-        if (JsonOutput)
-          Pages.push_back(std::move(*Value));
-        if (Complete)
-          break;
-        Offset = static_cast<size_t>(*Next);
-      }
-      json::Value Output(
-          json::Object{{"schema_version", 1}, {"pages", std::move(Pages)}});
-      std::error_code EC;
-      std::optional<raw_fd_ostream> File;
-      if (!OutputFile.empty()) {
-        File.emplace(OutputFile, EC);
-        if (EC) {
-          WithColor::error() << "cannot open: " << EC.message() << '\n';
-          return 1;
-        }
-      }
-      raw_ostream &OS = File ? *File : outs();
-      if (JsonOutput)
-        OS << Output << '\n';
-      else
-        OS << Text;
-      return 0;
+      const char *Options = SourceTransforms || HasStackFrame || Precall
+                                ? ViewOptionsText.c_str()
+                                : nullptr;
+      return writeSourceViews(Sess, {Entry}, Stage, Options, CompactStack,
+                              ToFile);
     }
     if (Devirtualize) {
       std::vector<const char *> Controls;
@@ -1521,6 +1729,8 @@ int runDecompile(neverd_session_t Sess) {
                                  OriginalCallState.getValue().c_str())
                : LlvmRoute ? neverd_decompile_llvm_ex(Sess, Entry, NoOpt)
                            : neverd_decompile_image_view(Sess, Entry);
+      if (Source && CompactStack && !(LlvmRoute && NoOpt))
+        Proof = matchingStackProof(Sess, Entry, Source);
     }
   } else {
     neverd_session_set_source_symbolic(Sess, SourceSymbolic ? 1 : 0);
@@ -1535,13 +1745,15 @@ int runDecompile(neverd_session_t Sess) {
     neverd_free_string(Source);
     return 1;
   }
-  const StringRef Text(Source);
+  const auto Locals =
+      CompactStack ? reading::compactStacks(Source, Proof) : std::nullopt;
+  const StringRef Text = Locals ? StringRef(*Locals) : StringRef(Source);
   const auto Compact =
       Language == NEVERD_OUTPUT_C && !Precall && !DecompileExact
           ? reading::compactX87Calls(Text)
           : std::nullopt;
   const StringRef Printed = Compact ? StringRef(*Compact) : Text;
-  if (!OutputFile.empty()) {
+  if (ToFile) {
     std::error_code EC;
     raw_fd_ostream OS(OutputFile, EC);
     if (EC) {

@@ -21,6 +21,13 @@
 namespace neverd::gui {
 // The workbench never includes this test header.
 struct CodeTextTestAccess {
+  /// Load a complete pseudocode page through the normal folding path.
+  static void showSourcePage(CodeText &view, const QJsonObject &page) {
+    view.beginLoad(0x1000, CodeView::pseudocodeRepresentation(), std::nullopt,
+                   true);
+    view.takePage(page, 0);
+  }
+
   /// Highlights \p word without telling the view that what it shows
   /// changed, as none of the view's own code does: a change the view has to
   /// find by itself.
@@ -91,6 +98,11 @@ struct CodeTextTestAccess {
   }
   /// The pixels the view has asked its viewport to paint, all told.
   static quint64 pixelsAsked(const CodeText &view) { return view.pixelsAsked_; }
+  /// The rendered gutter number, not an offset into the current excerpt.
+  static int gutterNumber(CodeText &view, int row) {
+    view.showChanges();
+    return view.knownRows_.value(row).number;
+  }
   /// The lines as the view shows them: what its rows paint.
   static QStringList shownLines(const CodeText &view) {
     QStringList lines;

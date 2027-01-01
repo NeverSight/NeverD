@@ -100,6 +100,12 @@ public:
   PipelineAnalysisCache() = default;
   PipelineAnalysisCache(const PipelineAnalysisCache &) = delete;
   PipelineAnalysisCache &operator=(const PipelineAnalysisCache &) = delete;
+  /// An optional lower ceiling for each retained body/graph cache. This
+  /// survives image resets and never limits the work of a selected function.
+  void setRetentionLimit(size_t Bytes) {
+    reset();
+    RetentionLimit = Bytes ? Bytes : SIZE_MAX;
+  }
   void reset() {
     Facts.reset();
     SelectionFacts.reset();
@@ -124,6 +130,8 @@ private:
   friend class PipelineTestPeer;
   struct Impl;
   struct SymbolInventory;
+  size_t RetentionLimit = SIZE_MAX;
+  std::shared_ptr<OmittedCalleeMemo> calleeSignatures();
   std::shared_ptr<Impl> Facts;
   /// The latest selection whose entries the symbol inventory lacks.
   std::shared_ptr<Impl> SelectionFacts;
@@ -393,6 +401,11 @@ struct OmittedCalleeBodies {
   /// bounded conversions; optimized MedIR cannot certify physical exit state.
   std::map<va_t, std::shared_ptr<const std::vector<LowBlock>>>
       SourceOriginalBlocks;
+  /// The callees read also because a call of these functions passes them a
+  /// float or goes on with one they leave (bindFloatCallResults), each with
+  /// the bytes of the scalar float it returns by its body and those calls, 0
+  /// where it returns none.
+  std::map<va_t, uint16_t> FloatResults;
 };
 
 struct PipelineResult {
@@ -424,6 +437,9 @@ struct PipelineResult {
   SharedValue<std::map<va_t, GPRReadWidths>> CallEntryReadGPRs;
   /// Incoming GPR values proved unobserved independently of argument inference.
   SharedValue<std::map<va_t, GPRFamilyMask>> CallUnreadGPRs;
+  /// The stack arguments a declaration gives a callee that no code reads
+  /// (unreadStackWords), keyed by callee entry; no row where there is none.
+  SharedValue<std::map<va_t, StackWordMask>> CallUnreadStackWords;
   /// The instructions that store an argument register to its home slot where
   /// nothing reads it there (LocalRegisterEffect::UnreadHomeSpills).
   SharedValue<std::set<va_t>> UnreadHomeSpills;
@@ -544,9 +560,8 @@ struct PipelineResult {
   /// with on to a routine one of them names (argumentForwarders): call
   /// recovery passes such a function's parameters through its call.
   SharedValue<std::set<va_t>> CallArgumentForwarders;
-  /// Register position of the first variadic argument of each lifted Win64
-  /// variadic callee, keyed by callee entry: a call to one passes the fixed
-  /// arguments and the variadic argument registers its caller set.
+  /// First integer register saved for variadic arguments, keyed by callee
+  /// entry. Win64 uses the home slots and System V a register save area.
   SharedValue<std::map<va_t, int>> CallVariadicFrom;
   /// What the exception handlers of Win64 functions do with the stack
   /// arguments of their function, keyed by its entry (x64HandlerArguments).
@@ -1038,8 +1053,10 @@ private:
       bool OmitRefusedBodies = false, bool AnalysisRecoveryForSource = false);
 
   /// Execute the common shard lifecycle. The emitter creates each module in
-  /// its worker's context; only a complete linked module is returned in the
-  /// caller's context. All workers finish before diagnostics or output are
+  /// its worker's context and keeps no live observers. A failed check after
+  /// in-place optimization can request one fresh emission of that shard.
+  /// Only a complete linked module is returned in the caller's context.
+  /// All workers finish before diagnostics or output are
   /// published. With \p OmitRefusedBodies, a body of \p Funcs whose resolved
   /// call the linked module cannot reconcile is declared only and listed in
   /// LeftOut instead of failing the unit.

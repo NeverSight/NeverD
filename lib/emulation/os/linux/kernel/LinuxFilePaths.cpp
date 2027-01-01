@@ -103,16 +103,87 @@ LinuxFiles::parsePath(llvm::StringRef Path) {
   return ParsedPath{std::move(Name), RequiresDirectory};
 }
 
-std::optional<LinuxFiles::ParsedPath>
-LinuxFiles::resolvePath(llvm::StringRef Name, uint32_t Directory) const {
-  if (Name.starts_with('/'))
-    return parsePath(Name);
-  // A relative name starts at the working directory, as at a directory FD;
-  // this join leaves parent components, which need that walk, refused.
-  if (Name.empty() || Directory != AtCurrentDirectory ||
-      !Options->WorkingDirectory)
-    return std::nullopt;
-  return parsePath(*Options->WorkingDirectory + "/" + Name.str());
+LinuxFiles::PathWalk LinuxFiles::walkPath(llvm::StringRef Name,
+                                          uint32_t DirectoryFD,
+                                          ProcessResult &Result) const {
+  // The common absolute case needs no directory-FD lookup. Keep the fast
+  // catalogue path for it, including the search checks on observed parents.
+  if (Name.starts_with('/')) {
+    if (auto Path = parsePath(Name)) {
+      if (Path->Name != "/" &&
+          (!DirectoryMetadata.empty() || Options->DirectoryCreation)) {
+        for (size_t Slash = 0; Slash != std::string::npos;
+             Slash = Path->Name.find('/', Slash + 1)) {
+          const auto Prefix = Slash ? Path->Name.substr(0, Slash) : "/";
+          if (const auto *M = directoryMetadata(Prefix);
+              M && !(metadataPermissions(*M) & 1))
+            return {{}, uint64_t(0) - AccessDenied};
+        }
+      }
+      return {std::move(Path), {}};
+    }
+  }
+
+  std::string Current = "/";
+  if (!Name.starts_with('/')) {
+    if (DirectoryFD == AtCurrentDirectory) {
+      if (!Options->WorkingDirectory)
+        return {{}, unsupported(Result, FilePathForm)};
+      Current = *Options->WorkingDirectory;
+    } else {
+      auto I = Descriptors.find(DirectoryFD);
+      if (I == Descriptors.end())
+        return {{}, uint64_t(0) - BadDescriptor};
+      const auto *D = std::get_if<OpenDirectory>(I->second.get());
+      if (!D)
+        return {{}, uint64_t(0) - NotDirectory};
+      Current = D->Path;
+    }
+  }
+
+  // Check each directory before consuming the next component. Cancelling
+  // ".." lexically would hide ENOENT, ENOTDIR or EACCES. Starting at a live
+  // directory description or cwd must not revisit its own ancestors.
+  llvm::SmallVector<llvm::StringRef> Components;
+  Name.split(Components, '/', -1, false);
+  for (llvm::StringRef Part : Components) {
+    Current = procPath(Current);
+    switch (lookupPath(Current, true)) {
+    case PathKind::Directory:
+      break;
+    case PathKind::Missing:
+      return {{}, uint64_t(0) - NoEntry};
+    case PathKind::File:
+    case PathKind::Device:
+    case PathKind::ProcFile:
+    case PathKind::NotDirectory:
+      return {{}, uint64_t(0) - NotDirectory};
+    case PathKind::SymbolicLink:
+    case PathKind::LinkTraversal:
+      return {{}, unsupported(Result, FileLinkTraversal)};
+    case PathKind::UnmodeledProc:
+      return {{}, unsupported(Result, "proc entry has no modeled semantics")};
+    }
+    if (const auto *M = directoryMetadata(Current);
+        M && !(metadataPermissions(*M) & 1))
+      return {{}, uint64_t(0) - AccessDenied};
+    if (Part.size() > FileNameLimit)
+      return {{}, unsupported(Result, FilePathForm)};
+    if (Part == ".")
+      continue;
+    if (Part == "..") {
+      const size_t Slash = Current.rfind('/');
+      Current.resize(Slash ? Slash : 1);
+      continue;
+    }
+    if (Current != "/")
+      Current.push_back('/');
+    Current.append(Part.data(), Part.size());
+  }
+  const bool Directory = Name.ends_with('/') ||
+                         (!Components.empty() && (Components.back() == "." ||
+                                                  Components.back() == ".."));
+  return {ParsedPath{std::move(Current), Directory}, {}};
 }
 
 LinuxFiles::PathKind LinuxFiles::lookupPath(const std::string &Path,
@@ -171,19 +242,32 @@ LinuxFiles::PathKind LinuxFiles::lookupPath(const std::string &Path,
 
 llvm::Expected<std::optional<uint64_t>>
 LinuxFiles::access(uint32_t DirectoryFD, uint64_t Address, uint32_t Mode,
-                   ProcessResult &Result) {
+                   ProcessResult &Result, uint32_t Flags) {
   // Linux validates the int mode before importing the pathname. Credentials,
   // ACLs and mount policy are not implied by a file's metadata observation.
-  if (Mode & ~uint32_t(FileAccessMask))
+  constexpr uint32_t AtEffectiveAccess = 0x200;
+  if ((Mode & ~uint32_t(FileAccessMask)) ||
+      (Flags & ~(AtEffectiveAccess | AtSymlinkNoFollow | AtEmptyPath)))
     return std::optional<uint64_t>(uint64_t(0) - InvalidArgument);
-  auto Imported = readPath(Address);
+  auto Imported = readPath(Address, Flags & AtEmptyPath);
   if (!Imported)
     return Imported.takeError();
   if (const auto *Error = std::get_if<uint32_t>(&*Imported))
     return std::optional<uint64_t>(uint64_t(0) - *Error);
-  auto Path = resolvePath(std::get<std::string>(*Imported), DirectoryFD);
+  const auto &Name = std::get<std::string>(*Imported);
+  if (Name.empty()) {
+    if (DirectoryFD == AtCurrentDirectory) {
+      if (!Options->WorkingDirectory)
+        return unsupported(Result, FileCurrentDirectory);
+    } else if (!Descriptors.contains(DirectoryFD))
+      return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
+    if (Mode)
+      return unsupported(Result, FileAccessMode);
+    return std::optional<uint64_t>(0);
+  }
+  auto [Path, Error] = walkPath(Name, DirectoryFD, Result);
   if (!Path)
-    return unsupported(Result, FilePathForm);
+    return Error;
   switch (lookupPath(Path->Name, Path->RequiresDirectory)) {
   case PathKind::SymbolicLink:
   case PathKind::LinkTraversal:
@@ -226,81 +310,10 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
     return Imported.takeError();
   if (const auto *Error = std::get_if<uint32_t>(&*Imported))
     return std::optional<uint64_t>(uint64_t(0) - *Error);
-  const auto &Original = std::get<std::string>(*Imported);
-  std::string Start = "/";
-  const bool Relative = !llvm::StringRef(Original).starts_with('/');
-  const bool FromDirectory = Relative && DirectoryFD != AtCurrentDirectory;
-  // The working directory is where a cwd-relative name starts, as a
-  // directory FD is for a name relative to it.
-  const bool FromWorkingDirectory = Relative && !Original.empty() &&
-                                    DirectoryFD == AtCurrentDirectory &&
-                                    Options->WorkingDirectory.has_value();
-  if (FromWorkingDirectory)
-    Start = *Options->WorkingDirectory;
-  if (FromDirectory) {
-    auto I = Descriptors.find(DirectoryFD);
-    if (I == Descriptors.end())
-      return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
-    const auto *D = std::get_if<OpenDirectory>(I->second.get());
-    if (!D)
-      return std::optional<uint64_t>(uint64_t(0) - NotDirectory);
-    Start = D->Path;
-  }
-  auto Path = FromDirectory || FromWorkingDirectory ? std::nullopt
-                                                    : parsePath(Original);
-  const bool Walked = !Path;
-  if (Walked) {
-    if (!llvm::StringRef(Original).starts_with('/') &&
-        DirectoryFD == AtCurrentDirectory && !FromWorkingDirectory)
-      return unsupported(Result, FilePathForm);
-    llvm::SmallVector<llvm::StringRef> Components;
-    llvm::StringRef(Original).split(Components, '/', -1, false);
-    if (llvm::any_of(Components, [](llvm::StringRef Part) {
-          return Part.size() > FileNameLimit;
-        }))
-      return unsupported(Result, FilePathForm);
-    // Resolve each visited directory before interpreting its next component.
-    // Lexical cancellation would hide missing files, ENOTDIR and denied search.
-    // A directory FD starts at that object, without revisiting its ancestors.
-    std::string Current = Start;
-    for (llvm::StringRef Part : Components) {
-      Current = procPath(Current);
-      switch (lookupPath(Current, true)) {
-      case PathKind::Directory:
-        break;
-      case PathKind::Missing:
-        return std::optional<uint64_t>(uint64_t(0) - NoEntry);
-      case PathKind::File:
-      case PathKind::Device:
-      case PathKind::ProcFile:
-      case PathKind::NotDirectory:
-        return std::optional<uint64_t>(uint64_t(0) - NotDirectory);
-      case PathKind::SymbolicLink:
-      case PathKind::LinkTraversal:
-        return unsupported(Result, FileLinkTraversal);
-      case PathKind::UnmodeledProc:
-        return unsupported(Result, "proc entry has no modeled semantics");
-      }
-      if (const auto *M = directoryMetadata(Current);
-          M && !(metadataPermissions(*M) & 1))
-        return std::optional<uint64_t>(uint64_t(0) - AccessDenied);
-      if (Part == ".")
-        continue;
-      if (Part == "..") {
-        const size_t Slash = Current.rfind('/');
-        Current.resize(Slash ? Slash : 1);
-        continue;
-      }
-      if (Current != "/")
-        Current.push_back('/');
-      Current.append(Part.data(), Part.size());
-    }
-    Path = ParsedPath{std::move(Current),
-                      llvm::StringRef(Original).ends_with('/') ||
-                          (!Components.empty() && (Components.back() == "." ||
-                                                   Components.back() == ".."))};
-  }
-
+  auto [Path, Error] =
+      walkPath(std::get<std::string>(*Imported), DirectoryFD, Result);
+  if (!Path)
+    return Error;
   Path->Name = procPath(Path->Name);
   if ((Flags & OpenNonBlock) && (!Options->Devices.contains(Path->Name) ||
                                  !Options->Devices.at(Path->Name).Binder))
@@ -327,7 +340,7 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
                            "file creation with a trailing slash is unmodeled");
       if (Flags & Direct)
         return unsupported(Result, FileDirectIO);
-      return createFile(Path->Name, Flags, Mode, FD, !Walked, Result);
+      return createFile(Path->Name, Flags, Mode, FD, Result);
     }
     return std::optional<uint64_t>(uint64_t(0) - NoEntry);
   case PathKind::NotDirectory:
@@ -398,17 +411,8 @@ LinuxFiles::open(uint64_t Address, uint32_t Flags, uint32_t Mode,
       return unsupported(Result,
                          "memory-file write requires an explicit reservation");
     auto &Object = mutableFile(*Identity);
-    if (Flags & OpenTruncate) {
-      if (!touchWrite(Object, Result))
-        return std::optional<uint64_t>();
-      Object.Bytes.clear();
-      Object.Changed = true;
-      Object.AllocatedPages.clear();
-      if (Object.Metadata) {
-        Object.Metadata->Size = 0;
-        Object.Metadata->Blocks = 0;
-      }
-    }
+    if ((Flags & OpenTruncate) && !resizeFile(Object, 0, Result))
+      return std::optional<uint64_t>();
   }
   llvm::ArrayRef<uint8_t> Bytes;
   const LinuxFileMetadata *Metadata = nullptr;

@@ -73,7 +73,7 @@ void decodeFrameOpcodes(llvm::ArrayRef<uint8_t> Opcodes, ExceptionFunction &F) {
 
 } // namespace
 
-void parseARMEHABIExceptions(BinaryImage &Img) {
+void parseARMEHABIExceptions(BinaryImage &Img, ExceptionAddressRange Index) {
   // `.ARM.exidx` is a processor-specific section type with a processor-
   // specific meaning.  Reading one out of an image built for another machine
   // would decode its words against the wrong pointer size.
@@ -88,7 +88,7 @@ void parseARMEHABIExceptions(BinaryImage &Img) {
     return;
   // --- Collect the index -------------------------------------------------
   size_t Unreadable = 0;
-  std::vector<IndexEntry> Entries = readIndexEntries(Img, Unreadable);
+  std::vector<IndexEntry> Entries = readIndexEntries(Img, Index, Unreadable);
   if (Entries.empty())
     return;
 
@@ -140,6 +140,8 @@ void parseARMEHABIExceptions(BinaryImage &Img) {
 
   for (size_t I = 0; I < Entries.size(); ++I) {
     const IndexEntry &Entry = Entries[I];
+    if (Entry.EndsIndex)
+      continue;
     ExceptionFunction F;
     F.Kind = RuntimeFunctionKind::Primary;
     F.UnwindInfoVA = Entry.EntryVA;

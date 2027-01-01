@@ -20,15 +20,18 @@
 #include "WindowFrame.h"
 
 #include <QAbstractItemDelegate>
+#include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QComboBox>
 #include <QCryptographicHash>
 #include <QDateTimeEdit>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QFontInfo>
 #include <QFontMetricsF>
 #include <QFormLayout>
@@ -40,6 +43,7 @@
 #include <QItemSelectionModel>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
@@ -48,13 +52,17 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSet>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QSplitter>
 #include <QStyleOptionViewItem>
 #include <QTabWidget>
 #include <QTableView>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -216,6 +224,542 @@ private slots:
     View->resize(View->size() + QSize(32, 24));
     View->reject();
     QTRY_COMPARE(Closed.size(), 1);
+  }
+
+  void dockedGraphKeepsItsSelectionAndLocalKeys() {
+    QWidget Host;
+    auto *Layout = new QVBoxLayout(&Host);
+    Layout->setContentsMargins(0, 0, 0, 0);
+    auto *Area = new QScrollArea(&Host);
+    Area->setWidgetResizable(true);
+    Layout->addWidget(Area);
+    auto *Other = new QLineEdit(&Host);
+    Layout->addWidget(Other);
+    int HostKeys = 0;
+    for (const auto &Sequence :
+         {QKeySequence(QKeySequence::Find), QKeySequence(QKeySequence::Save),
+          QKeySequence("Ctrl+="), QKeySequence("Ctrl+-"),
+          QKeySequence("Ctrl+0")}) {
+      auto *Action = new QAction(&Host);
+      Action->setShortcut(Sequence);
+      Host.addAction(Action);
+      connect(Action, &QAction::triggered, &Host, [&] { ++HostKeys; });
+    }
+    const auto Geometry = QSettings().value("lineage/geometry");
+    auto *View =
+        new LineageDialog(TEST_LINEAGE_WORKER, Area, ToolPlacement::Dock);
+    Area->setWidget(View);
+    QVERIFY(!View->isWindow() && !View->isSizeGripEnabled());
+    QVERIFY(!View->testAttribute(Qt::WA_DeleteOnClose));
+    // A dropped report can reach the page before the worker's hello.
+    QSignalSpy Failures(&View->session(), &LineageSession::failed);
+    View->addComparisons({Reports.first().toString()});
+    View->openGraph(Directory.filePath("do-not-replace.ndlineage"));
+    Host.resize(1040, 720);
+    Host.show();
+    Host.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&Host));
+    auto &Session = View->session();
+    auto *Versions = View->findChild<LineagePageView *>("lineageVersions");
+    auto *Functions = View->findChild<LineagePageView *>("lineageFunctions");
+    auto *Search = View->findChild<QLineEdit *>("lineageSearch");
+    auto *Tabs = View->findChild<QTabWidget *>("lineageTabs");
+    auto *Graph = View->findChild<LineageGraph *>("lineageGraph");
+    auto *Split = View->findChild<QSplitter *>("lineagePanes");
+    QVERIFY(Versions && Functions && Search && Tabs && Graph && Split);
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && Versions->rows().size() == 2 &&
+                                 Functions->rows().size() == 1,
+                             Timeout);
+    QCOMPARE(Failures.size(), 0);
+    auto *Pair = View->findChild<QWidget *>("lineagePair");
+    auto *Primary = View->findChild<QTableWidget *>("lineagePrimarySnapshot");
+    auto *Secondary =
+        View->findChild<QTableWidget *>("lineageSecondarySnapshot");
+    auto *Changes = View->findChild<QLabel *>("lineagePairChanges");
+    QVERIFY(Pair && Primary && Secondary && Changes);
+    QCOMPARE(Tabs->currentWidget(), Pair);
+    QVERIFY(Primary->isVisible() && Secondary->isVisible());
+    QVERIFY(!Versions->isVisible());
+    QVERIFY(!Changes->text().isEmpty());
+    QVERIFY(
+        Changes->accessibleName().contains("Bytes, Constants, Entry block"));
+    QVERIFY(Changes->accessibleName().contains("Method: Symbol name"));
+    auto *Overview = View->findChild<QLabel *>("lineageSummary");
+    QVERIFY(Overview && Overview->text().contains("Source reports: 1"));
+    for (auto *Side : {Primary, Secondary}) {
+      QVERIFY(Side->item(0, 1) && Side->item(1, 1));
+      QCOMPARE(Side->item(0, 1)->text(), QStringLiteral("start"));
+      QCOMPARE(Side->item(1, 1)->text(), QStringLiteral("0x1000"));
+    }
+    Tabs->setCurrentWidget(Functions->parentWidget());
+    QTRY_VERIFY(Functions->isVisible());
+    View->addComparisons({Reports.at(1).toString()});
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && Versions->rows().size() == 3,
+                             Timeout);
+    QVERIFY(Functions->isVisible());
+    Versions->table()->selectRow(1);
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy(), Timeout);
+    const auto Selection = Versions->selected();
+    const auto Revision = Session.revision();
+    const auto Captures = qEnvironmentVariable("NEVERD_LINEAGE_SCREENSHOTS");
+    const auto Original = Theme::instance().choice();
+    const auto Restore =
+        qScopeGuard([&] { Theme::instance().setChoice(Original); });
+    const auto Capture = [&](const QString &Page) {
+      if (Captures.isEmpty())
+        return;
+      QVERIFY(QDir().mkpath(Captures));
+      for (auto Choice :
+           {Theme::Choice::Light, Theme::Choice::Dark,
+            Theme::Choice::HighContrastDark, Theme::Choice::HighContrastLight,
+            Theme::Choice::System}) {
+        Theme::instance().setChoice(Choice);
+        QTest::qWait(60);
+        QVERIFY(Area->grab().save(Captures + "/dock-" + Page + '-' +
+                                  Theme::choiceName(Choice) + ".png"));
+      }
+      Theme::instance().setChoice(Original);
+    };
+    QTRY_COMPARE(Split->orientation(), Qt::Horizontal);
+    QTRY_COMPARE(Area->horizontalScrollBar()->maximum(), 0);
+    QTRY_COMPARE(Area->verticalScrollBar()->maximum(), 0);
+    Capture("wide");
+    Host.resize(500, 960);
+    QTRY_COMPARE(Split->orientation(), Qt::Vertical);
+    QTRY_COMPARE(Area->horizontalScrollBar()->maximum(), 0);
+    QTRY_VERIFY(Versions->table()->viewport()->height() >=
+                Versions->table()->rowHeight(1));
+    Host.setLayoutDirection(Qt::RightToLeft);
+    Capture("narrow-rtl");
+    Host.resize(1040, 720);
+    QTRY_COMPARE(Split->orientation(), Qt::Horizontal);
+    Host.setLayoutDirection(Qt::LeftToRight);
+    QCOMPARE(Versions->selected(), Selection);
+    auto *Sources = View->findChild<LineagePageView *>("lineageSources");
+    QVERIFY(Sources);
+    Tabs->setCurrentWidget(Pair);
+    auto *Picker = View->findChild<QComboBox *>("lineagePairReport");
+    auto *Sides = View->findChild<QSplitter *>("lineagePairSides");
+    QVERIFY(Picker && Sides);
+    QTRY_COMPARE(Picker->count(), 2);
+    // A second pick can overtake the first pair's pending snapshot reads.
+    Picker->setCurrentIndex(1);
+    Picker->setCurrentIndex(0);
+    Picker->setCurrentIndex(1);
+    QCOMPARE(Picker->currentData().toString(),
+             Sources->selected()["id"].toString());
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && !Changes->text().isEmpty(),
+                             Timeout);
+    Host.resize(1370, 720);
+    QTRY_COMPARE(Sides->orientation(), Qt::Horizontal);
+    QTRY_VERIFY(qAbs(Primary->width() - Secondary->width()) <= 1);
+    QTRY_COMPARE(Area->verticalScrollBar()->maximum(), 0);
+    QVERIFY(Primary->accessibleName().contains(
+        Sources->selected()["primary_label"].toString()));
+    QVERIFY(Secondary->accessibleName().contains(
+        Sources->selected()["secondary_label"].toString()));
+    Primary->setCurrentCell(2, 1);
+    QCOMPARE(Secondary->currentRow(), 2);
+    Capture("pair");
+    auto *Filter = View->findChild<QToolButton *>("lineagePairDifferences");
+    QVERIFY(Filter && Filter->isVisible() && Filter->isEnabled());
+    const auto Size = Filter->iconSize();
+    const auto FilterGlyph = [&] {
+      const auto State = Filter->isChecked() ? QIcon::On : QIcon::Off;
+      return Filter->icon().pixmap(Size, QIcon::Normal, State).toImage();
+    };
+    const auto Idle = toolIcon("filter").pixmap(Size).toImage();
+    QCOMPARE(FilterGlyph(), Idle);
+    const auto Bounds = Filter->geometry();
+    Filter->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(Filter, Qt::Key_Space);
+    QVERIFY(Filter->isChecked());
+    QCOMPARE(FilterGlyph(), icon("filter").pixmap(Size).toImage());
+    int Hidden = 0;
+    for (int Row = 0; Row < Primary->rowCount(); ++Row) {
+      const bool Equal = Primary->item(Row, 1)->data(Qt::UserRole) ==
+                         Secondary->item(Row, 1)->data(Qt::UserRole);
+      QCOMPARE(Primary->isRowHidden(Row), Equal);
+      QCOMPARE(Secondary->isRowHidden(Row), Equal);
+      QCOMPARE(Primary->item(Row, 0)->text().contains("≠"), !Equal);
+      Hidden += Equal;
+    }
+    QVERIFY(Hidden > 0 && Hidden < Primary->rowCount());
+    QCOMPARE(Primary->currentRow(), Secondary->currentRow());
+    QVERIFY(!Primary->isRowHidden(Primary->currentRow()));
+    Capture("differences");
+    QCOMPARE(Filter->geometry(), Bounds);
+    Filter->click();
+    QCOMPARE(FilterGlyph(), Idle);
+    for (auto *Table : {Primary, Secondary})
+      for (int Row = 0; Row < Table->rowCount(); ++Row)
+        QVERIFY(!Table->isRowHidden(Row));
+    Primary->setCurrentCell(2, 1);
+    Host.resize(940, 488);
+    QTRY_COMPARE(Area->horizontalScrollBar()->maximum(), 0);
+    QTRY_COMPARE(Area->verticalScrollBar()->maximum(), 0);
+    QTRY_COMPARE(Sides->orientation(), Qt::Horizontal);
+    QTRY_VERIFY(Primary->viewport()->height() >= Primary->rowHeight(0) * 3);
+    QTRY_VERIFY(Primary->verticalScrollBar()->maximum() > 0);
+    QVERIFY(!Primary->wordWrap() && !Secondary->wordWrap());
+    QCOMPARE(Primary->textElideMode(), Qt::ElideMiddle);
+    Capture("pair-compact");
+    Host.setLayoutDirection(Qt::RightToLeft);
+    // Mirror controls, not the ordering of the two saved inputs.
+    QTRY_VERIFY(Primary->mapTo(View, QPoint()).x() <
+                Secondary->mapTo(View, QPoint()).x());
+    QCOMPARE(Picker->layoutDirection(), Qt::RightToLeft);
+    Primary->verticalScrollBar()->setValue(1);
+    QTRY_COMPARE(Secondary->verticalScrollBar()->value(), 1);
+    Primary->verticalScrollBar()->setValue(0);
+    Host.resize(500, 960);
+    QTRY_COMPARE(Sides->orientation(), Qt::Vertical);
+    QTRY_COMPARE(Area->horizontalScrollBar()->maximum(), 0);
+    QCOMPARE(Primary->currentRow(), 2);
+    Capture("pair-rtl");
+    Host.setLayoutDirection(Qt::LeftToRight);
+    Host.resize(1040, 720);
+    Tabs->setCurrentWidget(View->findChild<QWidget *>("lineageGraphPage"));
+    Graph->setFocus();
+    QTRY_VERIFY(Graph->hasFocus());
+    Capture("sources");
+    Graph->fit();
+    const auto Initial = Graph->transform().m11();
+    QTest::keyClick(Graph, Qt::Key_Equal, Qt::ControlModifier);
+    QVERIFY(Graph->transform().m11() > Initial);
+    QTest::keyClick(Graph, Qt::Key_Minus, Qt::ControlModifier);
+    QVERIFY(qFuzzyCompare(Graph->transform().m11(), Initial));
+    QTest::keyClick(Graph, Qt::Key_Plus,
+                    Qt::ControlModifier | Qt::ShiftModifier);
+    QVERIFY(Graph->transform().m11() > Initial);
+    QTest::keyClick(Graph, Qt::Key_0, Qt::ControlModifier);
+    QVERIFY(qFuzzyCompare(Graph->transform().m11(), Initial));
+    QTest::keyClick(Graph, Qt::Key_F, Qt::ControlModifier);
+    QTRY_VERIFY(Search->hasFocus());
+    bool SavePicker = false;
+    QTimer::singleShot(0, &Host, [&] {
+      auto *Picker =
+          qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+      QVERIFY(Picker);
+      SavePicker = Picker->parentWidget() == View;
+      static_cast<QDialog *>(Picker)->reject();
+    });
+    QTest::keyClick(Search, Qt::Key_S, Qt::ControlModifier);
+    QVERIFY(SavePicker);
+    Search->setText("0x1000");
+    QTest::keyClick(Search, Qt::Key_Escape);
+    QVERIFY(View->isVisible());
+    QCOMPARE(HostKeys, 0);
+    Host.activateWindow();
+    Other->setFocus();
+    QTRY_VERIFY(Other->hasFocus());
+    QTest::keyClick(Other, Qt::Key_S, Qt::ControlModifier);
+    QCOMPARE(HostKeys, 1);
+    // The tab close is not an exit or a request to discard this graph.
+    QVERIFY(View->close());
+    QVERIFY(!View->isVisible());
+    View->show();
+    QTRY_VERIFY(View->isVisible());
+    QCOMPARE(Session.revision(), Revision);
+    QCOMPARE(Versions->selected(), Selection);
+    QCOMPARE(QSettings().value("lineage/geometry"), Geometry);
+  }
+
+  void dockedPairFollowsTheSelectedSourceAcrossPages() {
+    QWidget Host;
+    auto *Layout = new QVBoxLayout(&Host);
+    auto *View =
+        new LineageDialog(TEST_LINEAGE_WORKER, &Host, ToolPlacement::Dock);
+    Layout->addWidget(View);
+    Host.resize(1100, 720);
+    Host.show();
+    Host.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&Host));
+    auto &Session = View->session();
+    auto *Versions = View->findChild<LineagePageView *>("lineageVersions");
+    auto *Sources = View->findChild<LineagePageView *>("lineageSources");
+    auto *Tabs = View->findChild<QTabWidget *>("lineageTabs");
+    auto *Pair = View->findChild<QWidget *>("lineagePair");
+    auto *Picker = View->findChild<QComboBox *>("lineagePairReport");
+    auto *Primary = View->findChild<QTableWidget *>("lineagePrimarySnapshot");
+    auto *Secondary =
+        View->findChild<QTableWidget *>("lineageSecondarySnapshot");
+    auto *Changes = View->findChild<QLabel *>("lineagePairChanges");
+    auto *Inspect = View->findChild<QToolButton *>("lineagePairEvidence");
+    QVERIFY(Versions && Sources && Tabs && Pair && Picker && Primary &&
+            Secondary && Changes && Inspect);
+    // Neither endpoint nor the selected report has to be on page one.
+    for (auto *Page : {Versions, Sources})
+      Page->findChild<QSpinBox *>("lineagePageRows")->setValue(1);
+    QTRY_VERIFY_WITH_TIMEOUT(Session.ready(), Timeout);
+    Session.load({{"reports", Reports}});
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && !Changes->text().isEmpty(),
+                             Timeout);
+    const auto First = Sources->selected();
+    Tabs->setCurrentWidget(View->findChild<QWidget *>("lineageGraphPage"));
+    auto *Next = Sources->findChild<QToolButton *>("lineageNextPage");
+    QVERIFY(Next && Next->isEnabled());
+    Next->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && Sources->offset() == 1,
+                             Timeout);
+    const auto Row = Sources->selected();
+    QVERIFY(Row["id"] != First["id"]);
+    QTest::keyClick(Sources->table(), Qt::Key_Return);
+    QTRY_COMPARE(Tabs->currentWidget(), Pair);
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && !Changes->text().isEmpty(),
+                             Timeout);
+    QCOMPARE(Picker->currentData().toString(), Row["id"].toString());
+    QVERIFY(
+        Primary->accessibleName().contains(Row["primary_label"].toString()));
+    QVERIFY(Secondary->accessibleName().contains(
+        Row["secondary_label"].toString()));
+    const auto Verify = [&](QTableWidget *Table, const QString &Side) {
+      QVERIFY(Table->item(0, 1));
+      QCOMPARE(Table->item(0, 1)->text(), QStringLiteral("start"));
+      const auto ID = Row[Side + "_version"].toString();
+      const auto Items = Table->findItems(ID, Qt::MatchExactly);
+      QVERIFY(!Items.isEmpty());
+      QCOMPARE(Items.first()->toolTip(), ID);
+      Table->setFocus();
+      Table->setCurrentItem(Items.first());
+      QTRY_VERIFY(Table->hasFocus());
+      QTest::keySequence(Table, QKeySequence::Copy);
+      QTRY_COMPARE(QApplication::clipboard()->text(), ID);
+    };
+    Verify(Primary, "primary");
+    Verify(Secondary, "secondary");
+    Inspect->click();
+    auto *Evidence = View->findChild<QWidget *>("lineageSourceEvidence");
+    QVERIFY(Evidence && !Evidence->isWindow() && Evidence->isVisible());
+    QVERIFY(
+        Tabs->tabToolTip(Tabs->currentIndex()).contains(Row["id"].toString()));
+    QVERIFY(!View->findChild<QDialog *>("lineageSourceEvidence"));
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy(), Timeout);
+    auto *Close = View->findChild<QToolButton *>("lineageDetailClose");
+    QTRY_VERIFY(Close && Close->isVisible());
+    Close->click();
+    QTRY_COMPARE(Tabs->currentWidget(), Pair);
+    QTRY_VERIFY(Picker->hasFocus());
+    QTRY_VERIFY(!View->findChild<QWidget *>("lineageSourceEvidence"));
+    QCOMPARE(Picker->currentData().toString(), Row["id"].toString());
+    Inspect->click();
+    QTRY_VERIFY_WITH_TIMEOUT(
+        !Session.busy() && View->findChild<QWidget *>("lineageSourceEvidence"),
+        Timeout);
+    Tabs->setCurrentWidget(Pair);
+    Session.load({{"append", true},
+                  {"version_updates",
+                   QJsonArray{QJsonObject{{"id", Row["primary_version"]},
+                                          {"label", "Renamed"},
+                                          {"branch", "stable"}}}}});
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() &&
+                                 Primary->accessibleName().contains("Renamed"),
+                             Timeout);
+    QCOMPARE(Picker->currentData().toString(), Row["id"].toString());
+    QVERIFY(!Primary->findItems("stable", Qt::MatchExactly).isEmpty());
+    QVERIFY(!View->findChild<QWidget *>("lineageSourceEvidence"));
+    auto *Trace = View->findChild<QToolButton *>("lineageSecondaryTrace");
+    QVERIFY(Trace && Trace->isEnabled());
+    Trace->click();
+    auto *Nodes = View->findChild<LineagePageView *>("lineageTraceNodes");
+    QVERIFY(Nodes);
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && Nodes->isVisible() &&
+                                 !Nodes->rows().isEmpty(),
+                             Timeout);
+    QCOMPARE(Nodes->rows().first().toObject()["version"].toString(),
+             Row["secondary_version"].toString());
+  }
+
+  void dockedGraphAsksBeforeLosingWork() {
+    QWidget Host;
+    LineageDialog View(TEST_LINEAGE_WORKER, &Host, ToolPlacement::Dock);
+    Host.show();
+    Host.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&Host));
+    auto &Session = View.session();
+    QSignalSpy Retry(&View, &LineageDialog::workbenchCloseReady);
+    QSignalSpy Failures(&Session, &LineageSession::failed);
+    View.addComparisons({Reports.first().toString()});
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && !Session.revision().isEmpty(),
+                             Timeout);
+    const auto Revision = Session.revision();
+    const auto Path = Directory.filePath("dock-save.ndlineage");
+    bool Prompt = false, Picker = false;
+    const auto Choose = [&](QMessageBox::StandardButton Choice,
+                            bool Obstruct = false) {
+      Prompt = Picker = false;
+      QTimer::singleShot(0, &Host, [&, Choice, Obstruct] {
+        auto *Box =
+            qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        QVERIFY(Box);
+        Prompt = Box->parentWidget() == &Host;
+        if (Choice == QMessageBox::Save)
+          QTimer::singleShot(0, &Host, [&, Obstruct] {
+            auto *File =
+                qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+            QVERIFY(File);
+            Picker = File->parentWidget() == &Host;
+            File->selectFile(Path);
+            if (auto *Name = File->findChild<QLineEdit *>("fileNameEdit"))
+              Name->setText(Path);
+            static_cast<QDialog *>(File)->accept();
+            // The destination becomes unavailable after the file picker.
+            if (Obstruct)
+              QVERIFY(QDir().mkdir(Path));
+          });
+        Box->button(Choice)->click();
+      });
+    };
+    View.hide();
+    Choose(QMessageBox::Cancel);
+    QVERIFY(!View.requestWorkbenchClose(&Host));
+    QVERIFY(Prompt && !Picker);
+    QCOMPARE(Retry.size(), 0);
+    Choose(QMessageBox::Save, true);
+    QVERIFY(!View.requestWorkbenchClose(&Host));
+    QVERIFY(Prompt && Picker);
+    QTRY_VERIFY_WITH_TIMEOUT(Failures.size() == 1 && !Session.busy(), Timeout);
+    QVERIFY(QDir().rmdir(Path));
+    QCOMPARE(Retry.size(), 0);
+    QCOMPARE(Session.revision(), Revision);
+    Choose(QMessageBox::Save);
+    QVERIFY(!View.requestWorkbenchClose(&Host));
+    QVERIFY(Prompt && Picker);
+    // Another close during the same save must not cancel it.
+    QVERIFY(!View.requestWorkbenchClose(&Host));
+    QTRY_COMPARE_WITH_TIMEOUT(Retry.size(), 1, Timeout);
+    QVERIFY(QFile::exists(Path));
+    QVERIFY(View.requestWorkbenchClose(&Host));
+    QCOMPARE(Failures.size(), 1);
+    View.addComparisons({Reports.at(1).toString()});
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && Session.revision() != Revision,
+                             Timeout);
+    Choose(QMessageBox::Cancel);
+    View.openGraph(Path);
+    QVERIFY(Session.revision() != Revision);
+    Choose(QMessageBox::Discard);
+    View.openGraph(Path);
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && Session.revision() == Revision,
+                             Timeout);
+    QVERIFY(View.requestWorkbenchClose(&Host));
+    QCOMPARE(Retry.size(), 1);
+  }
+
+  void dockedGraphWaitsForWritesBeforeClosing() {
+    QWidget Host;
+    LineageDialog View(TEST_LINEAGE_WORKER, &Host, ToolPlacement::Dock);
+    auto &Session = View.session();
+    QSignalSpy Retry(&View, &LineageDialog::workbenchCloseReady);
+    QSignalSpy Failures(&Session, &LineageSession::failed);
+    auto *Sources = View.findChild<LineagePageView *>("lineageSources");
+    auto *Versions = View.findChild<LineagePageView *>("lineageVersions");
+    QVERIFY(Sources && Versions);
+    View.addComparisons({Reports.first().toString()});
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() &&
+                                 !Sources->selected().isEmpty() &&
+                                 !Versions->selected().isEmpty(),
+                             Timeout);
+    // Quit used to cancel ordinary Save and Export, unlike Save on quit.
+    const auto Graph = Directory.filePath("quit-pending.ndlineage");
+    Session.save(Graph);
+    QVERIFY(Session.busy() && !View.requestWorkbenchClose(&Host));
+    QVERIFY(!Session.cancelRequested());
+    QTRY_COMPARE_WITH_TIMEOUT(Retry.size(), 1, Timeout);
+    QVERIFY(QFile::exists(Graph));
+    const auto ID = Versions->selected().value("id");
+    Session.load(
+        {{"append", true},
+         {"version_updates",
+          QJsonArray{QJsonObject{
+              {"id", ID}, {"label", "Renamed"}, {"branch", "stable"}}}}});
+    QVERIFY(Session.busy() && !View.requestWorkbenchClose(&Host));
+    QVERIFY(!Session.cancelRequested());
+    QTRY_COMPARE_WITH_TIMEOUT(Retry.size(), 2, Timeout);
+    QCOMPARE(Versions->selected().value("label").toString(), "Renamed");
+    const auto Export = Directory.filePath("quit-export.nddiff");
+    Session.save(Export, Sources->selected().value("id").toString());
+    QVERIFY(Session.busy() && !View.requestWorkbenchClose(&Host));
+    QVERIFY(!Session.cancelRequested());
+    QTRY_COMPARE_WITH_TIMEOUT(Retry.size(), 3, Timeout);
+    QCOMPARE(read(Export), read(Reports.first().toString()));
+    // Exporting one source does not save the renamed graph.
+    QTimer::singleShot(0, &Host, [] {
+      auto *Box =
+          qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+      QVERIFY(Box);
+      Box->button(QMessageBox::Cancel)->click();
+    });
+    QVERIFY(!View.requestWorkbenchClose(&Host));
+
+    const auto Failed = Directory.filePath("blocked-write.ndlineage");
+    QVERIFY(QDir().mkdir(Failed));
+    Session.save(Failed);
+    QVERIFY(Session.busy() && !View.requestWorkbenchClose(&Host));
+    QVERIFY(!Session.cancelRequested());
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && Failures.size() == 1, Timeout);
+    QCOMPARE(Retry.size(), 3);
+    // A user pressing Stop while quit waits vetoes the queued close even
+    // if the worker already published the requested file.
+    Session.save(Directory.filePath("stop-write.ndlineage"));
+    QVERIFY(Session.busy() && !View.requestWorkbenchClose(&Host));
+    auto *Cancel = View.findChild<QPushButton *>("lineageCancel");
+    QVERIFY(Cancel && Cancel->isEnabled());
+    Cancel->click();
+    QVERIFY(Session.cancelRequested());
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy(), Timeout);
+    QCoreApplication::processEvents();
+    QCOMPARE(Retry.size(), 3);
+  }
+
+  void busyReplacementDoesNotMarkReleaseEditsSaved() {
+    QWidget Host;
+    LineageDialog View(TEST_LINEAGE_WORKER, &Host, ToolPlacement::Dock);
+    auto &Session = View.session();
+    auto *Versions = View.findChild<LineagePageView *>("lineageVersions");
+    QVERIFY(Versions);
+    View.addComparisons({Reports.first().toString()});
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && !Versions->selected().isEmpty(),
+                             Timeout);
+    const auto Revision = Session.revision();
+    // Simulate a debounced page read firing in the question's nested
+    // event loop. The replacement cannot start while that read is pending.
+    bool QueryStarted = false;
+    QTimer::singleShot(0, &Host, [&] {
+      auto *Box =
+          qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+      QVERIFY(Box);
+      Versions->refresh();
+      QueryStarted = Session.busy();
+      Box->button(QMessageBox::Discard)->click();
+    });
+    View.openGraph(Directory.filePath("never-opened.ndlineage"));
+    QVERIFY(QueryStarted);
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy(), Timeout);
+    QCOMPARE(Session.revision(), Revision);
+    QJsonObject Release{{"id", "r"},
+                        {"label", "First"},
+                        {"branch", "main"},
+                        {"version", Versions->selected().value("id")},
+                        {"published_at", QJsonValue(QJsonValue::Null)},
+                        {"parents", QJsonArray{}}};
+    Session.editReleases({{"upsert", QJsonArray{Release}}}, {}, "r");
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && Session.revision() != Revision,
+                             Timeout);
+    // A successful edit is not a successful open of the refused path.
+    QTimer::singleShot(0, &Host, [] {
+      auto *Box =
+          qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+      QVERIFY(Box);
+      Box->button(QMessageBox::Cancel)->click();
+    });
+    QVERIFY(!View.requestWorkbenchClose(&Host));
+
+    QSignalSpy Retry(&View, &LineageDialog::workbenchCloseReady);
+    Release["label"] = "Updated";
+    Session.editReleases({{"upsert", QJsonArray{Release}}}, {}, "r");
+    QVERIFY(Session.busy() && !View.requestWorkbenchClose(&Host));
+    QVERIFY(!Session.cancelRequested());
+    QTRY_COMPARE_WITH_TIMEOUT(Retry.size(), 1, Timeout);
   }
 
   void panesStandApartAndReturnStaysInTheWindow() {
@@ -792,7 +1336,7 @@ private slots:
         const auto Size = Button->iconSize();
         return !Button->icon().isNull() &&
                Button->icon().pixmap(Size).toImage() ==
-                   icon(Name).pixmap(Size).toImage();
+                   toolIcon(Name).pixmap(Size).toImage();
       };
       return Glyph(Previous, Rtl ? "forward" : "back") &&
              Glyph(Next, Rtl ? "back" : "forward");
@@ -1148,10 +1692,19 @@ private slots:
     QCOMPARE(Errors.size(), 1);
   }
 
+  void cancellationRetainsCollectionAndCanRetry_data() {
+    QTest::addColumn<bool>("dock");
+    QTest::newRow("window") << false;
+    QTest::newRow("dock") << true;
+  }
   void cancellationRetainsCollectionAndCanRetry() {
-    LineageDialog View(TEST_LINEAGE_WORKER);
+    QFETCH(bool, dock);
+    QWidget Host;
+    LineageDialog View(TEST_LINEAGE_WORKER, dock ? &Host : nullptr,
+                       dock ? ToolPlacement::Dock : ToolPlacement::Window);
     View.setAttribute(Qt::WA_DeleteOnClose, false);
     auto &Session = View.session();
+    QSignalSpy Retry(&View, &LineageDialog::workbenchCloseReady);
     View.show();
     QTRY_VERIFY_WITH_TIMEOUT(Session.ready(), Timeout);
     Session.load({{"reports", Reports}});
@@ -1166,7 +1719,10 @@ private slots:
         &Session, &LineageSession::progress, this, [&](const QJsonObject &P) {
           if (!Cancelled && P["phase"] == QJsonValue("lineage:read")) {
             Cancelled = true;
-            Session.cancel();
+            if (dock)
+              QVERIFY(!View.requestWorkbenchClose(&Host));
+            else
+              Session.cancel();
           }
         });
     Session.load({{"reports", QJsonArray{Large}}});
@@ -1175,6 +1731,7 @@ private slots:
     QVERIFY(!Session.cancelRequested());
     QCOMPARE(Session.revision(), Revision);
     QVERIFY(Session.message().contains("stopped"));
+    QTRY_COMPARE(Retry.size(), dock ? 1 : 0);
     Session.load({{"reports", Reports}});
     QTRY_VERIFY_WITH_TIMEOUT(!Session.busy(), Timeout);
     QCOMPARE(Session.revision(), Revision);

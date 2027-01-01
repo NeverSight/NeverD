@@ -49,6 +49,7 @@ public:
   QToolBar *buildFocusToolbar(QWidget *parent) const;
   QMenu *menu(const QString &id) const { return menus_.value(id); }
 
+  void setDocumentNavigation(bool document);
   void retranslate();
 
 private:

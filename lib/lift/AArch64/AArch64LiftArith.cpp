@@ -69,10 +69,13 @@ bool liftArith(AArch64Lifter &L, AArch64Lifter::LiftState &S,
     // *pre-add* operands.  Without the snapshot, SSA resolves the flag's read
     // of `A` to the post-add result, so CF/VF (and any `cs/hs/hi/...` consumer)
     // are wrong.
-    NdVar FlagA = S.makeTemp(A.Size);
-    S.emit(NdOp::COPY, FlagA, {A});
-    NdVar FlagB = S.makeTemp(B.Size);
-    S.emit(NdOp::COPY, FlagB, {B});
+    NdVar FlagA, FlagB;
+    if (Insn->id == AARCH64_INS_ADDS) {
+      FlagA = S.makeTemp(A.Size);
+      S.emit(NdOp::COPY, FlagA, {A});
+      FlagB = S.makeTemp(B.Size);
+      S.emit(NdOp::COPY, FlagB, {B});
+    }
     {
       auto Vas = ARM64.operands[0].vas;
       unsigned LaneSz = 0;
@@ -173,10 +176,13 @@ bool liftArith(AArch64Lifter &L, AArch64Lifter::LiftState &S,
     // Otherwise SSA folds the borrow's read of `A` to the subtraction result,
     // making `cs/hs/hi/ls/...` consumers (e.g. unsigned-saturation idioms)
     // wrong.
-    NdVar FlagA = S.makeTemp(A.Size);
-    S.emit(NdOp::COPY, FlagA, {A});
-    NdVar FlagB = S.makeTemp(B.Size);
-    S.emit(NdOp::COPY, FlagB, {B});
+    NdVar FlagA, FlagB;
+    if (Insn->id == AARCH64_INS_SUBS) {
+      FlagA = S.makeTemp(A.Size);
+      S.emit(NdOp::COPY, FlagA, {A});
+      FlagB = S.makeTemp(B.Size);
+      S.emit(NdOp::COPY, FlagB, {B});
+    }
     {
       auto Vas = ARM64.operands[0].vas;
       unsigned LaneSz = 0;

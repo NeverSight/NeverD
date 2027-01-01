@@ -34,7 +34,11 @@ LinuxFiles::descriptorStatus(uint32_t FD, ProcessResult &Result) const {
     return DescriptorStatus{0, std::nullopt, true};
   if (const auto *Device = std::get_if<OpenDevice>(I->second.get()))
     return DescriptorStatus{(*Device)->Options->AccessMode, std::nullopt};
-  if (std::holds_alternative<OpenSocket>(*I->second))
+  if (const auto *P = std::get_if<OpenPipe>(I->second.get()))
+    return DescriptorStatus{P->Flags & 3, uint32_t(Layout.PageSize)};
+  if (std::holds_alternative<OpenSocket>(*I->second) ||
+      std::holds_alternative<TimerCounter>(*I->second) ||
+      std::holds_alternative<EventCounter>(*I->second))
     return DescriptorStatus{2, std::nullopt};
   if (const auto *S = std::get_if<Stream>(I->second.get()))
     return DescriptorStatus{*S == Stream::Input ? 0u : 1u, std::nullopt};
@@ -47,7 +51,8 @@ std::optional<uint64_t> LinuxFiles::outputError(uint32_t FD) const {
   if (I == Descriptors.end())
     return uint64_t(0) - BadDescriptor;
   if (std::holds_alternative<ProcessDescriptor>(*I->second) ||
-      std::holds_alternative<std::shared_ptr<EpollState>>(*I->second))
+      std::holds_alternative<TimerCounter>(*I->second) ||
+      std::holds_alternative<OpenEpoll>(*I->second))
     return uint64_t(0) - InvalidArgument;
   const auto *S = std::get_if<Stream>(I->second.get());
   if (S && (*S == Stream::Output || *S == Stream::Error))
@@ -63,7 +68,8 @@ uint32_t LinuxFiles::outputTarget(uint32_t FD) const {
 
 llvm::Expected<std::optional<uint64_t>>
 LinuxFiles::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
-                   ProcessResult &Result, ThreadContext *Thread) {
+                   ProcessResult &Result, ThreadContext *Thread,
+                   const std::optional<LinuxKernelOptions> &Kernel) {
   if (!Options)
     return unsupported(Result, FileInputsMissing);
   const auto &[A0, A1, A2, A3, A4, A5] = Event.Arguments;
@@ -78,6 +84,8 @@ LinuxFiles::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
     return access(AtCurrentDirectory, A0, A1, Result);
   case ServiceKind::FaccessAt:
     return access(A0, A1, A2, Result);
+  case ServiceKind::FaccessAt2:
+    return access(A0, A1, A2, Result, A3);
   case ServiceKind::Open:
     return open(A0, A1, A2, Result);
   case ServiceKind::OpenAt:
@@ -90,20 +98,40 @@ LinuxFiles::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
     return renameFile(AtCurrentDirectory, A0, AtCurrentDirectory, A1, Result);
   case ServiceKind::RenameAt:
     return renameFile(A0, A1, A2, A3, Result);
+  case ServiceKind::Truncate:
+  case ServiceKind::Ftruncate:
+    return truncateFile(Kind, A0, A1, Result);
   case ServiceKind::Close:
     return close(A0, Result);
+  case ServiceKind::CloseRange:
+    return closeRange(A0, A1, A2, Result);
+  case ServiceKind::Pipe:
+  case ServiceKind::Pipe2:
+    return openPipe(A0, Kind == ServiceKind::Pipe ? 0 : A1, Result);
+  case ServiceKind::TimerFDCreate:
+  case ServiceKind::TimerFDSetTime:
+  case ServiceKind::TimerFDGetTime:
+    return timerFD(Kind, Event, Result);
+  case ServiceKind::EventFD:
+  case ServiceKind::EventFD2:
+    return std::optional<uint64_t>(
+        openEventFD(A0, Kind == ServiceKind::EventFD2 ? A1 : 0));
   case ServiceKind::Dup:
   case ServiceKind::Dup2:
   case ServiceKind::Dup3:
     return duplicate(Kind, A0, A1, A2, Result);
   case ServiceKind::Read:
-    return readDescriptor(A0, A1, A2, Result, Thread);
+  case ServiceKind::ReadV:
+    return readDescriptor(Kind, A0, A1, A2, Kernel, Result, Thread);
   case ServiceKind::Getdents64:
     return directoryEntries(A0, A1, A2, Result);
   case ServiceKind::Ioctl:
     return tracedIoctl(Event, Result);
   case ServiceKind::PRead:
-    return readAt(A0, A1, A2, A3, Result);
+  case ServiceKind::PWrite:
+  case ServiceKind::PReadV:
+  case ServiceKind::PWriteV:
+    return positionedIO(Kind, Event, Kernel, Result);
   case ServiceKind::Readlink:
     return readLink(AtCurrentDirectory, A0, A1, A2, Result);
   case ServiceKind::ReadlinkAt:
@@ -111,9 +139,15 @@ LinuxFiles::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
   case ServiceKind::Lseek:
     return seekDescriptor(A0, A1, A2, Result);
   case ServiceKind::Fstat:
-    return statusDescriptor(A0, A1, Result);
+    return statusDescriptor(A0, {A1}, Result);
   case ServiceKind::FstatAt:
-    return statusAt(A0, A1, A2, A3, Result);
+    return statusAt(A0, A1, {A2}, A3, Result, Kernel);
+  case ServiceKind::Stat:
+  case ServiceKind::Lstat:
+    return statusAt(AtCurrentDirectory, A0, {A1},
+                    Kind == ServiceKind::Lstat ? AtSymlinkNoFollow : 0, Result);
+  case ServiceKind::Statx:
+    return statusAt(A0, A1, {A4, uint32_t(A3)}, A2, Result, Kernel);
   case ServiceKind::StatFS:
     return fileSystemStatus(A0, Result);
   case ServiceKind::FstatFS:

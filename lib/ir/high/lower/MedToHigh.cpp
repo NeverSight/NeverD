@@ -21,7 +21,9 @@
 #include "../../../loader/Swift/SwiftErrorSourceProjection.h"
 #include "../../med/MedMemoryGuard.h"
 #include "../pass/HighDCEDetail.h"
+#include "../pass/HighRuntimeEntries.h"
 #include "../pass/HighSemanticSimplifier.h"
+#include "../structure/HighSourceRegions.h"
 #include "../structure/X86/WindowsStartupExit.h"
 #include "../structure/X86/X86RegistrationDisplay.h"
 #include "../structure/X86/X86RegistrationRegions.h"
@@ -46,6 +48,7 @@
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/MedStackAlignment.h"
+#include "neverd/ir/med/ReadUnknownArgument.h"
 #include "neverd/ir/med/X86/I386PicAddress.h"
 #include "neverd/ir/med/X86/Win64CallStackInput.h"
 #include "neverd/ir/med/X86/WindowsStartup.h"
@@ -54,6 +57,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/X64UnwindFrame.h"
 #include "neverd/loader/LanguageRuntime.h"
+#include "neverd/loader/SourceUnwind.h"
 #include "neverd/support/Diagnostic.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -470,7 +474,7 @@ TypeRef MedToHighConverter::sourceCallResultType(const MedOp &Op) const {
 ExprPtr MedToHighConverter::medvarToExpr(const MedVar &V) {
   if (V.Kind == MedVar::Unspecified) {
     auto E = HighExpr::makeUndef(V.Size);
-    if (Win64CallStackInput::from(V))
+    if (Win64CallStackInput::from(V) || ReadUnknownArgument::is(V))
       E->Var = V;
     return E;
   }
@@ -875,8 +879,17 @@ ExprPtr MedToHighConverter::memoryAddressExpr(const MedVar &V,
       return HighExpr::makeConst(*Address, V.Size,
                                  ConstantAddressProvenance::DataAddress);
   ExprPtr Address;
-  if (InlineDefinition && V.Id >= 0)
-    Address = inlineableDefinition(varKey(V));
+  if (InlineDefinition && V.Id >= 0) {
+    const auto Key = varKey(V);
+    Address = inlineableDefinition(Key);
+    // A shared address choice already has an assignment. Expanding it here
+    // would make its other use look single-use and duplicate the selection.
+    if (Address && Address->Kind == ExprKind::BinOp &&
+        Address->Op == NdOp::SELECT)
+      if (const auto It = UseCount.find(Key);
+          It != UseCount.end() && It->second > 1)
+        Address.reset();
+  }
   if (!Address)
     Address = medvarToExpr(V);
 
@@ -1022,7 +1035,7 @@ ExprPtr MedToHighConverter::sourceScalarValue(const MedVar &Value,
   return HighExpr::makeBitCast(Bits, Type);
 }
 
-ExprPtr MedToHighConverter::forceInlineExpr(const ExprPtr &E) {
+ExprPtr MedToHighConverter::forceInlineExpr(const ExprPtr &E, InlineUse Use) {
   struct DepthGuard {
     int &D;
     int &N;
@@ -1049,20 +1062,40 @@ ExprPtr MedToHighConverter::forceInlineExpr(const ExprPtr &E) {
     auto Key = varKey(E->Var);
     if (auto Definition = inlineableDefinition(Key))
       if (Definition.get() != E.get())
-        return forceInlineExpr(Definition);
+        return forceInlineExpr(Definition, Use);
   }
-  auto Result = std::make_shared<HighExpr>(*E);
-  for (size_t I = 0; I < Result->Operands.size(); ++I)
-    Result->Operands[I] = forceInlineExpr(Result->Operands[I]);
-  if (Result->IndirectTarget)
-    Result->IndirectTarget = forceInlineExpr(Result->IndirectTarget);
-  if (ExpressionCloneObserver)
+  // A frame query reads the same substitutions in the same order, including
+  // the depth and node bounds. Only a changed child needs a new parent.
+  // These temporary expressions never appear in the emitted function.
+  ExprPtr Result;
+  if (Use == InlineUse::Output)
+    Result = std::make_shared<HighExpr>(*E);
+  const auto Expand = [&](const ExprPtr &Child) {
+    auto Value = forceInlineExpr(Child, Use);
+    if (!Result && Value != Child)
+      Result = std::make_shared<HighExpr>(*E);
+    return Value;
+  };
+  for (size_t I = 0; I < E->Operands.size(); ++I) {
+    auto Value = Expand(E->Operands[I]);
+    if (Result)
+      Result->Operands[I] = std::move(Value);
+  }
+  if (E->IndirectTarget) {
+    auto Target = Expand(E->IndirectTarget);
+    if (Result)
+      Result->IndirectTarget = std::move(Target);
+  }
+  if (!Result)
+    return E;
+  if (Use == InlineUse::Output && ExpressionCloneObserver)
     ExpressionCloneObserver(E, Result);
   return Result;
 }
 
 bool MedToHighConverter::memoryReadReachesCallTarget(const MedVar &Value,
-                                                     bool ImportedSlot) {
+                                                     bool ImportedSlot,
+                                                     const MedBlock *Incoming) {
   const MedBlock *Block = CallTargetUse.Block;
   if (!Block || CallTargetUse.CallIdx > Block->Ops.size())
     return false;
@@ -1085,6 +1118,14 @@ bool MedToHighConverter::memoryReadReachesCallTarget(const MedVar &Value,
     }
     if (ReadBlock)
       break;
+    if (Depth == 0 && Incoming) {
+      if (!ImportedSlot || Block->isRuntimeEntry() ||
+          !llvm::is_contained(Block->Preds, Incoming->Id))
+        return false;
+      Block = Incoming;
+      Before = Block->Ops.size();
+      continue;
+    }
     // A single normal predecessor preserves the original observation's
     // path. Joins, exceptional entries and cycles need a separate must-proof.
     if (!CurMed || Block->Preds.size() != 1 || !Block->ExceptionalPreds.empty())
@@ -1768,6 +1809,13 @@ std::set<va_t> MedToHighConverter::dispatcherEntries() const {
   return Entries;
 }
 
+std::set<va_t>
+MedToHighConverter::enteredAddresses(const HighFunc &Func) const {
+  std::set<va_t> Entered = dispatcherEntries();
+  Entered.merge(gotoTargets(Func.Body));
+  return Entered;
+}
+
 void MedToHighConverter::anchorDispatcherEntries(HighFunc &Func) const {
   if (!CurMed)
     return;
@@ -1986,17 +2034,51 @@ void MedToHighConverter::reduceLateGotos(HighFunc &Func,
                                          llvm::function_ref<void()> RunDCE) {
   if (Func.Body.size() > limits::kMaxLateGotoReductionStmts)
     return;
+  // No late rewrite can start without a branch, a jump or a nested list.
+  if (llvm::all_of(Func.Body, [](const HighStmt &S) {
+        return S.Kind == StmtKind::Assign || S.Kind == StmtKind::ExprStmt ||
+               S.Kind == StmtKind::Store || S.Kind == StmtKind::Call ||
+               S.Kind == StmtKind::Return;
+      }))
+    return;
   // The join-default sink models Win64 register joins (structureIfElse).
   const bool LateJoinSink = !CurMed || CurMed->CC == CallingConv::Win64;
   // The dispatcher enters a landing pad without a jump, so one jump to a pad
   // is not its only way in.  Moving the pad's code to that jump would leave
   // its address with no code.
   const std::set<va_t> DispatcherEntries = dispatcherEntries();
-  bool Dirty = hoistTryExitJumps(Func.Body);
+  // Most functions need only a few of the late rewrites. Look for their
+  // prerequisites together before building each pass's label and use maps.
+  // A rewrite can introduce another kind of statement. Once one succeeds,
+  // run the rest of that round unconditionally and inspect the new body at
+  // the start of the next round.
+  const auto Inspect = [&] {
+    struct Kinds {
+      bool Jump = false;
+      bool Loop = false;
+      bool Switch = false;
+      bool Block = false;
+      bool Try = false;
+    } Has;
+    walkStmts(std::as_const(Func.Body), [&](const HighStmt &S) {
+      Has.Jump |= S.Kind == StmtKind::Goto;
+      Has.Loop |= S.Kind == StmtKind::While || S.Kind == StmtKind::DoWhile ||
+                  S.Kind == StmtKind::For;
+      Has.Switch |= S.Kind == StmtKind::Switch;
+      Has.Block |= S.Kind == StmtKind::Block;
+      Has.Try |= S.Kind == StmtKind::SEHTry || S.Kind == StmtKind::CxxTry ||
+                 S.Kind == StmtKind::ItaniumTry;
+    });
+    return Has;
+  };
+  auto Has = Inspect();
+  bool Dirty = Has.Try && hoistTryExitJumps(Func.Body, DispatcherEntries);
   // Cases that only jump to the same tail become one case first; copying
   // the tail into each of them would multiply it.
-  Dirty |= groupSwitchCases(Func.Body);
-  Dirty |= duplicateSmallReturnTails(Func.Body, /*PrintedSize=*/false,
+  Dirty |=
+      (Dirty || Has.Switch) && groupSwitchCases(Func.Body, DispatcherEntries);
+  Dirty |= (Dirty || Has.Jump) &&
+           duplicateSmallReturnTails(Func.Body, /*PrintedSize=*/false,
                                      DispatcherEntries);
   // Region splices nest whole multi-block regions, so they run only after
   // the local rewrites have settled.  The late rewrites can leave new jumps
@@ -2010,20 +2092,26 @@ void MedToHighConverter::reduceLateGotos(HighFunc &Func,
     if (Phase != 0 && Dirty) {
       RunDCE();
       Dirty = false;
+      Has = Inspect();
     }
     if (Phase >= 2) {
-      bool Rewritten;
+      bool Rewritten = false;
       if (Phase == 3)
-        Rewritten = loopifyBackwardGotos(Func.Body);
+        Rewritten = Has.Jump && loopifyBackwardGotos(Func.Body);
       else if (Phase == 5) {
         // A switch first takes the exit most of its jumps go to as what
         // follows it, so those jumps become its breaks.
-        Rewritten = busiestExitFollowsTheSwitch(Func.Body);
-        Rewritten |= breakToTheLoopFollow(Func.Body);
-      } else
+        if (Has.Switch)
+          Rewritten = busiestExitFollowsTheSwitch(Func.Body, DispatcherEntries);
+        // An arm jumping past the rest of a list can form an else even
+        // without a containing loop or switch.
+        if (Has.Jump || Has.Switch || Has.Loop)
+          Rewritten |= breakToTheLoopFollow(Func.Body, DispatcherEntries);
+      } else if (Has.Jump) {
         Rewritten = duplicateSmallReturnTails(Func.Body, /*PrintedSize=*/false,
-                                              DispatcherEntries) |
-                    duplicateSmallJumpTails(Func.Body, DispatcherEntries);
+                                              DispatcherEntries);
+        Rewritten |= duplicateSmallJumpTails(Func.Body, DispatcherEntries);
+      }
       // The last phase always runs its rounds: the dead-code cleanup above
       // can leave a jump that now just falls through.
       if (!Rewritten && Phase != 5)
@@ -2034,20 +2122,31 @@ void MedToHighConverter::reduceLateGotos(HighFunc &Func,
          Round < ::neverd::limits::ir::
                      kMedToHighMedToHighConverterReduceLateGotosRoundLimit;
          ++Round) {
-      const bool Grouped =
-          groupSwitchCases(Func.Body) | dropJumpsToTheNextStatement(Func.Body) |
-          hoistTryExitJumps(Func.Body) |
-          (Phase != 0 && rotateLoopsToTheirEntry(Func.Body)) |
-          (Phase != 0 && hoistLoopExitTests(Func.Body)) |
-          (Phase != 0 && moveLoopTailsToTheirBreak(Func.Body)) |
-          (Phase != 0 && moveSwitchTailsToTheirExit(Func.Body)) |
-          (Phase != 0 && absorbSwitchRangeGuards(Func.Body)) |
-          (Phase != 0 && unwrapLoopsThatNeverRepeat(Func.Body)) |
-          (Phase != 0 && LateJoinSink && sinkJoinDefaultsLate(Func)) |
-          (Phase != 0 && hoistLoopEntryLabels(Func.Body)) |
-          (Phase != 0 && flattenBlocks(Func.Body, DispatcherEntries)) |
-          (Phase != 0 && loopifyTrailingArmBodies(Func.Body)) |
-          (Phase != 0 && hoistSharedArmTails(Func.Body));
+      if (Dirty)
+        Has = Inspect();
+      bool Grouped = false;
+      const auto Apply = [&](bool Possible, auto Rewrite) {
+        if (Grouped || Possible)
+          Grouped |= Rewrite(Func.Body, DispatcherEntries);
+      };
+      Apply(Has.Switch, groupSwitchCases);
+      Apply(Has.Jump, dropJumpsToTheNextStatement);
+      Apply(Has.Try, hoistTryExitJumps);
+      if (Phase != 0) {
+        Apply(Has.Loop, rotateLoopsToTheirEntry);
+        Apply(Has.Loop, hoistLoopExitTests);
+        Apply(Has.Loop, moveLoopTailsToTheirBreak);
+        Apply(Has.Switch, moveSwitchTailsToTheirExit);
+        Apply(Has.Switch, absorbSwitchRangeGuards);
+        Apply(Has.Loop, unwrapLoopsThatNeverRepeat);
+        if (LateJoinSink)
+          Grouped |= sinkJoinDefaultsLate(Func, DispatcherEntries);
+        if (Grouped || Has.Loop)
+          Grouped |= hoistLoopEntryLabels(Func.Body);
+        Apply(Has.Block, flattenBlocks);
+        Apply(Has.Jump, loopifyTrailingArmBodies);
+        Apply(Has.Jump, hoistSharedArmTails);
+      }
       if (!reduceSingleUseGotos(Func.Body, /*SpliceRegions=*/Phase != 0,
                                 DispatcherEntries) &&
           !Grouped)
@@ -2214,6 +2313,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   Func.ImageBytes = Med.ImageBytes;
   Func.FrameSize = Med.FrameSize;
   Func.FrameHeadroom = Med.FrameHeadroom;
+  Func.ObjectRegions = Med.ObjectRegions;
   Func.PrivateFrameBias = privateFrameBias(
       Med, TheArch, Image ? Image->abiFormat() : BinaryFormat::Unknown);
   // The incoming stack argument homes seeded below, written in place or read
@@ -2261,6 +2361,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   Func.EntryKind = Med.EntryKind;
   Func.ExceptionMetadata = Med.ExceptionMetadata;
   Func.AnalysisOnly = Med.AnalysisOnly;
+  Func.ArmCxxLocalBytes = Med.ArmCxxLocalBytes;
   Func.HasUnresolvedSEHFrame = Med.HasUnresolvedSEHFrame;
   Func.SEHTerminationFrameBytes = Med.SEHTerminationFrameBytes;
   Func.SEHHomedArguments = Med.SEHHomedArguments;
@@ -2272,11 +2373,12 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   // Any function of an x64 PE can be a catch funclet another's tables name,
   // with no C++ tables of its own (an FH4 catch funclet's unwind record names
   // no handler).
-  // On ARM64 only a named FH3 catch has a projected X0 result.
+  // Only a certified ARM FH3 catch has a projected R0 or X0 result.
   if (Image && Image->isCOFF() &&
       (TheArch == Arch::X64 ||
-       (TheArch == Arch::AArch64 && Med.ExceptionMetadata &&
-        Med.ExceptionMetadata->Cxx &&
+       ((TheArch == Arch::AArch64 ||
+         (TheArch == Arch::ARM && Med.ArmCxxLocalBytes)) &&
+        Med.ExceptionMetadata && Med.ExceptionMetadata->Cxx &&
         Med.ExceptionMetadata->Cxx->IsCatchFunclet)))
     Func.CxxCatchReturns = catchFuncletReturns(Med);
   if (Image)
@@ -2606,7 +2708,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
     Trace.high(Func, "structured");
     inferTypes(Func);
     eraseKeepingBranchEntries(
-        Func.Body, gotoTargets(Func.Body), [](const HighStmt &S) {
+        Func.Body, enteredAddresses(Func), [](const HighStmt &S) {
           return S.Kind == StmtKind::Assign && S.Dst && S.Val &&
                  S.Dst->Kind == ExprKind::Var && S.Val->Kind == ExprKind::Var &&
                  S.Dst->Var == S.Val->Var;
@@ -2621,7 +2723,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
     simplifyAllExprs(Func.Body);
     eliminateUnusedValues(Func);
     if (SymbolicSimplification) {
-      Semantics.simplify(Func.Body, SemanticThreadLimit);
+      Semantics.simplify(Func.Body, SemanticThreadLimit, runtimeEntries(Func));
       zeroUndemandedUnknownBytes(Func, TargetArch);
       simplifyAllExprs(Func.Body);
       eliminateUnusedValues(Func);
@@ -2659,7 +2761,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   auto TPost = std::chrono::steady_clock::now();
 
   eraseKeepingBranchEntries(
-      Func.Body, gotoTargets(Func.Body), [](const HighStmt &S) {
+      Func.Body, enteredAddresses(Func), [](const HighStmt &S) {
         return S.Kind == StmtKind::Assign && S.Dst && S.Val &&
                S.Dst->Kind == ExprKind::Var && S.Val->Kind == ExprKind::Var &&
                S.Dst->Var == S.Val->Var;
@@ -2679,7 +2781,9 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   auto TEh = std::chrono::steady_clock::now();
   RunDCE();
   auto TDead = std::chrono::steady_clock::now();
-  invertSkipGotos(Func);
+  // The exception dispatcher enters some addresses without a jump.
+  const std::set<va_t> DispatcherEntries = dispatcherEntries();
+  invertSkipGotos(Func, DispatcherEntries);
   Trace.high(Func, "after-dce");
   auto TInvert = std::chrono::steady_clock::now();
   foldStructuredContinuations(Func, &Med);
@@ -2688,18 +2792,17 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   reduceLateGotos(Func, RunDCE);
   // The last skip-goto inversion runs here rather than in the C emitter, so
   // that the flow check below sees the body that is printed.
-  invertSkipGotos(Func);
-  elseArmsForFallthroughJumps(Func);
-  loopsForArmsJumpingBack(Func.Body);
-  loopsForNestedJumpsBack(Func.Body);
-  loopJumpsAsBreakAndContinue(Func.Body);
+  invertSkipGotos(Func, DispatcherEntries);
+  elseArmsForFallthroughJumps(Func, DispatcherEntries);
+  loopsForArmsJumpingBack(Func.Body, DispatcherEntries);
+  loopsForNestedJumpsBack(Func.Body, DispatcherEntries);
+  loopJumpsAsBreakAndContinue(Func.Body, DispatcherEntries);
   // Jumps to a return tail that structuring left become copies of it when
   // the tail prints short; earlier, such a jump may still become a break.
-  duplicateSmallReturnTails(Func.Body, /*PrintedSize=*/true,
-                            dispatcherEntries());
-  foldTempsInReturnTails(Func.Body);
+  duplicateSmallReturnTails(Func.Body, /*PrintedSize=*/true, DispatcherEntries);
+  foldTempsInReturnTails(Func.Body, DispatcherEntries);
   foldDuplicateTerminalContinuations(Func, CurMed);
-  mergeJumpsIntoNextIfArms(Func);
+  mergeJumpsIntoNextIfArms(Func, DispatcherEntries);
   // Names merge last: every earlier pass may still move statements as if
   // each local had the definitions it had in SSA.
   coalesceHighPhiCopies(Func);
@@ -2721,6 +2824,33 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   finishRegistrationDisplay(Func, Med, TheArch);
   if (Startup.Exit)
     restoreWindowsStartupExit(Func, Startup);
+  // Structure the remaining explicit edges only after copy coalescing and
+  // naming. The final flow oracle must see precisely the new control scopes.
+  if (!Startup.Exit && DispatcherEntries.empty()) {
+    // A late return or endless retry can cut the last falling edge.
+    // Reuse the entry-aware cleanup: a jump into the following statements
+    // still keeps its destination, including nested labels.
+    auto CutsFallthrough = [&](const HighStmt &S) {
+      return isEndlessLoop(S) ||
+             (S.Kind == StmtKind::Return && &S != &Func.Body.back());
+    };
+    if (!Func.StructuredExceptionRegions &&
+        !Func.UnstructuredExceptionRegions && !Func.HasUnresolvedSEHFrame &&
+        Func.CxxContinuationTargets.empty() &&
+        (!Func.ExceptionMetadata ||
+         isPlainSourceUnwind(*Func.ExceptionMetadata)) &&
+        llvm::any_of(Func.Body, CutsFallthrough) &&
+        !gotoTargets(Func.Body).empty())
+      removeUnreachableCode(Func.Body);
+    recoverHighSourceRegions(Func, MovingBranchObserver);
+  } else if (!Startup.Exit && Func.ExceptionMetadata &&
+             Func.ExceptionMetadata->Itanium &&
+             Func.ExceptionMetadata->Itanium->IsCallSiteAddressForm &&
+             Func.ExceptionMetadata->Itanium->ParseStatus ==
+                 ExceptionParseStatus::Complete) {
+    shareLandingPadCopies(Func);
+    recoverHighSourceRegions(Func, MovingBranchObserver, DispatcherEntries);
+  }
   Trace.high(Func, "after-exceptions");
   auto TEnd = std::chrono::steady_clock::now();
 

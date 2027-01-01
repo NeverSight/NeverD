@@ -96,6 +96,13 @@ inline constexpr auto kWindowsCRTPrototypes = std::to_array<LibCPrototype>({
     windowsCRTPrototype("_setjmp3", "int", {"int *", "int", "..."}),
     // The i386 SEH-aware longjmp entry takes the same jump buffer.
     windowsCRTPrototype("_longjmpex", "void", {"int *", "int"}),
+    // The callbacks saved by _setjmp3 each receive one jump-buffer pointer.
+    // The VCRuntime throw entry takes the exception object and its ThrowInfo.
+    // Each pops its arguments on i386.
+    windowsAPIPrototype("_seh_longjmp_unwind", "void", {"void *"}),
+    windowsAPIPrototype("_seh_longjmp_unwind4", "void", {"void *"}),
+    windowsAPIPrototype("__CxxLongjmpUnwind", "void", {"void *"}),
+    windowsAPIPrototype("_CxxThrowException", "void", {"void *", "void *"}),
     // msvcrt.dll start-up and exit.
     windowsCRTPrototype("__getmainargs", "int",
                         {"int *", "char ***", "char ***", "int", "void *"}),

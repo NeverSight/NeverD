@@ -7,8 +7,9 @@
 /// Mutable contents are inode state; cursors and append/access flags belong to
 /// shared open descriptions. Captured stat observations are invalidated by IO.
 #include "LinuxFiles.h"
+#include "LinuxIOVectors.h"
+#include "LinuxKernelAvailability.h"
 #include "LinuxTime.h"
-#include "LinuxWriteBuffers.h"
 
 #include <algorithm>
 #include <cassert>
@@ -36,7 +37,8 @@ LinuxFiles::MutableFile &LinuxFiles::mutableFile(const std::string &Path) {
     F.Bytes = Options->Files.at(Path);
     if (Options->TrackWriteMetadata.contains(Path)) {
       F.Metadata = Options->Metadata.at(Path);
-      for (uint64_t Page = 0; Page * 4096 < F.Bytes.size(); ++Page)
+      for (uint64_t Page = 0; Page * MemoryFilePageSize < F.Bytes.size();
+           ++Page)
         F.AllocatedPages.insert(Page);
     }
   }
@@ -68,18 +70,115 @@ bool LinuxFiles::touchWrite(MutableFile &File, ProcessResult &Result) {
   File.Metadata->ChangeTime = *Now;
   return true;
 }
+
+// File length belongs to the inode. Leave every open description's cursor
+// unchanged, even if it now points past EOF. Growth creates a sparse hole.
+bool LinuxFiles::resizeFile(MutableFile &File, uint64_t Length,
+                            ProcessResult &Result) {
+  if (!touchWrite(File, Result))
+    return false;
+  File.Bytes.resize(Length, 0);
+  File.Changed = true;
+  if (File.Metadata) {
+    auto &Pages = File.AllocatedPages;
+    Pages.erase(Pages.lower_bound((Length + MemoryFilePageSize - 1) /
+                                  MemoryFilePageSize),
+                Pages.end());
+    File.Metadata->Size = Length;
+    File.Metadata->Blocks = Pages.size() * MemoryFileBlocksPerPage;
+  }
+  return true;
+}
+
+llvm::Expected<std::optional<uint64_t>>
+LinuxFiles::truncateFile(ServiceKind Kind, uint64_t Target, uint64_t Length,
+                         ProcessResult &Result) {
+  using Reply = std::optional<uint64_t>;
+  if (Length > MaxSignedIOSize)
+    return Reply(uint64_t(0) - InvalidArgument);
+
+  const std::string *Identity = nullptr;
+  if (Kind == ServiceKind::Ftruncate) {
+    auto I = Descriptors.find(uint32_t(Target));
+    if (I == Descriptors.end())
+      return Reply(uint64_t(0) - BadDescriptor);
+    if (const auto *S = std::get_if<Stream>(I->second.get())) {
+      if (*S == Stream::Input || streamMetadata(*S))
+        return Reply(uint64_t(0) - InvalidArgument);
+      return unsupported(Result, "ftruncate requires a modeled file type");
+    }
+    const auto *F = std::get_if<OpenFile>(I->second.get());
+    if (!F || !(F->Flags & 3))
+      return Reply(uint64_t(0) - InvalidArgument);
+    Identity = &F->Path;
+  } else {
+    auto Imported = readPath(Target);
+    if (!Imported)
+      return Imported.takeError();
+    if (const auto *Error = std::get_if<uint32_t>(&*Imported))
+      return Reply(uint64_t(0) - *Error);
+    auto [Path, Error] =
+        walkPath(std::get<std::string>(*Imported), AtCurrentDirectory, Result);
+    if (!Path)
+      return Error;
+    Path->Name = procPath(Path->Name);
+    switch (lookupPath(Path->Name, Path->RequiresDirectory)) {
+    case PathKind::Missing:
+      return Reply(uint64_t(0) - NoEntry);
+    case PathKind::NotDirectory:
+      return Reply(uint64_t(0) - NotDirectory);
+    case PathKind::Directory:
+      return Reply(uint64_t(0) - IsDirectory);
+    case PathKind::Device:
+      return Reply(uint64_t(0) - InvalidArgument);
+    case PathKind::SymbolicLink:
+    case PathKind::LinkTraversal:
+      return unsupported(Result, FileLinkTraversal);
+    case PathKind::ProcFile:
+    case PathKind::UnmodeledProc:
+      return unsupported(Result, "proc truncation is unmodeled");
+    case PathKind::File:
+      break;
+    }
+    Identity = fileIdentity(Path->Name);
+    assert(Identity && "resolved regular file lost its identity");
+    if (CreatedFileLimits.contains(*Identity) &&
+        !(metadataPermissions(*fileMetadata(*Identity)) & 2))
+      return Reply(uint64_t(0) - AccessDenied);
+  }
+
+  const auto Limit = fileWriteLimit(*Identity);
+  if (!Limit)
+    return unsupported(Result,
+                       "memory-file write requires an explicit reservation");
+  if (Length > *Limit)
+    return unsupported(Result,
+                       "memory-file truncation exceeds explicit reservation");
+  if (!resizeFile(mutableFile(*Identity), Length, Result))
+    return Reply();
+  return Reply(0);
+}
+
 void LinuxFiles::allocateWrittenPages(MutableFile &File, uint64_t Begin,
                                       uint64_t Size) {
   if (!File.Metadata || !Size)
     return;
-  for (uint64_t Page = Begin / 4096; Page <= (Begin + Size - 1) / 4096; ++Page)
+  for (uint64_t Page = Begin / MemoryFilePageSize;
+       Page <= (Begin + Size - 1) / MemoryFilePageSize; ++Page)
     File.AllocatedPages.insert(Page);
   File.Metadata->Size = File.Bytes.size();
-  File.Metadata->Blocks = File.AllocatedPages.size() * 8;
+  File.Metadata->Blocks = File.AllocatedPages.size() * MemoryFileBlocksPerPage;
 }
-bool LinuxFiles::isRegularFile(uint32_t FD) const {
+bool LinuxFiles::handlesWrite(uint32_t FD) const {
   auto I = Descriptors.find(FD);
-  return I != Descriptors.end() && std::holds_alternative<OpenFile>(*I->second);
+  if (I == Descriptors.end())
+    return false;
+  const auto &D = *I->second;
+  return std::holds_alternative<OpenFile>(D) ||
+         std::holds_alternative<OpenDevice>(D) ||
+         std::holds_alternative<OpenSocket>(D) ||
+         std::holds_alternative<OpenPipe>(D) ||
+         std::holds_alternative<EventCounter>(D);
 }
 llvm::ArrayRef<uint8_t> LinuxFiles::fileBytes(const OpenFile &File) const {
   auto I = MutableFiles.find(File.Path);
@@ -89,6 +188,7 @@ llvm::ArrayRef<uint8_t> LinuxFiles::fileBytes(const OpenFile &File) const {
 llvm::Expected<std::optional<uint64_t>> LinuxFiles::writeDescriptor(
     ServiceKind Kind, const ProcessServiceEvent &Event,
     const std::optional<LinuxKernelOptions> &Kernel, ProcessResult &Result,
+    ThreadContext *Thread,
     std::optional<llvm::ArrayRef<llvm::StringRef>> Materialized) {
   using Reply = std::optional<uint64_t>;
   if (!Options)
@@ -99,22 +199,41 @@ llvm::Expected<std::optional<uint64_t>> LinuxFiles::writeDescriptor(
   if (I == Descriptors.end())
     return Reply(uint64_t(0) - BadDescriptor);
   if (auto *Socket = std::get_if<OpenSocket>(I->second.get())) {
-    if (Kind != ServiceKind::Write)
-      return unsupported(Result, "vectored TCP writes are unmodeled");
+    if (Materialized)
+      return unsupported(Result, "model-owned socket writes are unmodeled");
+    if (Kind == ServiceKind::WriteV) {
+      GuestBuffers Input;
+      auto Total =
+          importGuestBuffers(CPU, Address, Size, Layout, Kernel, Input);
+      if (!Total)
+        return Total.takeError();
+      if (*Total <= 0)
+        return Reply(*Total);
+      return transferSocket(*Socket, true, Input, Result);
+    }
     if (!Layout.containsUserRange(Address, Size))
       return Reply(uint64_t(0) - BadAddress);
-    return transferSocket(*Socket, true, Address,
-                          std::min(Size, Layout.maxReadWriteCount()), Result);
+    return transferSocket(*Socket, true,
+                          {Address, std::min(Size, Layout.maxReadWriteCount())},
+                          Result);
   }
   auto *F = std::get_if<OpenFile>(I->second.get());
-  if (!F)
+  const auto *Pipe = std::get_if<OpenPipe>(I->second.get());
+  if (!F && !Pipe && !std::holds_alternative<EventCounter>(*I->second))
     return unsupported(Result, DeviceOperation);
+  const bool ReadOnly = (F && !(F->Flags & 3)) || (Pipe && Pipe->reader());
+  const auto *Rules = Kernel && Kernel->GKI ? gkiRules(*Kernel->GKI) : nullptr;
+  if (ReadOnly &&
+      (Kind == ServiceKind::Write || (Rules && Rules->IOVectorModeFirst)))
+    return Reply(uint64_t(0) - BadDescriptor);
   if (Kind == ServiceKind::Write) {
-    if (!(F->Flags & 3))
-      return Reply(uint64_t(0) - BadDescriptor);
     if (Address > Layout.UserLimit || Size > Layout.UserLimit - Address)
       return Reply(uint64_t(0) - BadAddress);
     const WriteBuffer Buffer{Address, Size};
+    if (Pipe)
+      return writePipe(I->second, Buffer, Result, Thread);
+    if (!F)
+      return writeEventFD(I->second, Buffer, Kernel, Result, Thread);
     return writeFile(*F, Buffer, Result);
   }
   assert(Kind == ServiceKind::WriteV);
@@ -129,10 +248,15 @@ llvm::Expected<std::optional<uint64_t>> LinuxFiles::writeDescriptor(
     if (*Total < 0)
       return Reply(*Total);
   }
-  // Unlike scalar write, writev imports the complete vector before testing
-  // FMODE_WRITE. Invalid descriptors were rejected before the import above.
-  if (!(F->Flags & 3))
+  if (ReadOnly)
     return Reply(uint64_t(0) - BadDescriptor);
+  if (Pipe)
+    return writePipe(I->second, Buffers, Result, Thread);
+  if (!F) {
+    if (llvm::all_of(Buffers, [](const auto &B) { return !B.Size; }))
+      return Reply(0);
+    return writeEventFD(I->second, Buffers, Kernel, Result, Thread);
+  }
   return writeFile(*F, Buffers, Result);
 }
 

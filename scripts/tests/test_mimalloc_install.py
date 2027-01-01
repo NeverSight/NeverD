@@ -15,11 +15,16 @@ def main():
     parser.add_argument("--plugin", required=True)
     parser.add_argument("--enabled", choices=("ON", "OFF"), required=True)
     args = parser.parse_args()
+    check_install(args, [])
+    check_install(args, ["--component", "NeverDDesktop"])
+
+
+def check_install(args, extra):
     with tempfile.TemporaryDirectory(prefix="neverd-allocator-install-") as temp:
         prefix = pathlib.Path(temp)
         subprocess.run(
             ["cmake", "--install", args.build_dir, "--config", args.config,
-             "--prefix", str(prefix)], check=True, timeout=60,
+             "--prefix", str(prefix), *extra], check=True, timeout=60,
         )
         runtime = prefix / "bin"
         if args.enabled == "ON":

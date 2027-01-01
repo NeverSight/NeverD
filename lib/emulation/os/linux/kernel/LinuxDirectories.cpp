@@ -32,8 +32,16 @@ std::optional<std::string> LinuxFiles::descriptorPath(uint32_t FD) const {
   auto I = Descriptors.find(FD);
   if (I == Descriptors.end())
     return std::nullopt;
-  if (const auto *F = std::get_if<OpenFile>(I->second.get()))
-    return fileName(F->Path);
+  if (const auto *F = std::get_if<OpenFile>(I->second.get())) {
+    if (auto Name = fileName(F->Path))
+      return Name;
+    // Linux d_path() appends this suffix even when the original name
+    // already ended in it. The display string is not a lookup key.
+    auto Object = MutableFiles.find(F->Path);
+    if (Object != MutableFiles.end() && !Object->second.UnlinkedPath.empty())
+      return Object->second.UnlinkedPath + " (deleted)";
+    return std::nullopt;
+  }
   if (const auto *P = std::get_if<OpenProcFile>(I->second.get()))
     return P->Path;
   if (const auto *D = std::get_if<OpenDirectory>(I->second.get()))
@@ -44,6 +52,10 @@ std::optional<std::string> LinuxFiles::descriptorPath(uint32_t FD) const {
         return Path;
   if (std::holds_alternative<ProcessDescriptor>(*I->second))
     return "anon_inode:[pidfd]";
+  if (std::holds_alternative<EventCounter>(*I->second))
+    return "anon_inode:[eventfd]";
+  if (std::holds_alternative<TimerCounter>(*I->second))
+    return "anon_inode:[timerfd]";
   // Captured stdout/stderr do not establish a tty, pipe inode or pathname.
   return std::nullopt;
 }

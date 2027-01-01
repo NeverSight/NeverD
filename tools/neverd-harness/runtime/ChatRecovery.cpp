@@ -48,6 +48,21 @@ void HarnessLoop::scheduleRetry(const ModelTurn &turn) {
     return;
   const bool summary = Usage.Compacting;
   auto &attempt = summary ? SummaryRetries : TransientRetries;
+  QJsonObject event{
+      {"kind", summary ? "context_summary_retry" : "model_retry"}};
+  if (summary)
+    event["offset"] = CompactOffset;
+  else
+    event["error"] = turn.Error;
+  if (turn.UnsupportedProtocol || !turn.AlternateChatField.isEmpty()) {
+    // The gateway rejected a parameter name, not service capacity.
+    if (turn.UnsupportedProtocol)
+      event["protocol"] = Profile.protocolName();
+    else
+      event["outputField"] = turn.AlternateChatField;
+    waitForRetry(event, 0, ++attempt, 0);
+    return;
+  }
   // Only our exponential backoff is capped, not the provider's minimum.
   const int backoff =
       std::min<qint64>(model_limits::kTransientRetryMaxDelayMs,
@@ -67,12 +82,6 @@ void HarnessLoop::scheduleRetry(const ModelTurn &turn) {
           : tr("No answer from the model service. Retrying (%1 of %2)")
                 .arg(attempt)
                 .arg(limit);
-  QJsonObject event{
-      {"kind", summary ? "context_summary_retry" : "model_retry"}};
-  if (summary)
-    event["offset"] = CompactOffset;
-  else
-    event["error"] = turn.Error;
   if (turn.Interrupted == ModelTurn::Interruption::Resources) {
     event["providerStop"] = turn.ProviderStop;
     event["mayBeBilled"] = true;

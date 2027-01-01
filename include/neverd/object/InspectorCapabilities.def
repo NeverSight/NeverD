@@ -66,6 +66,12 @@ NEVERD_OBJECT_PROFILE("native", "firmware", "extracted-members", "selected",
 NEVERD_OBJECT_PROFILE("native", "firmware", "outer-container", "selected",
                       "container", false, false, false, false,
                       "No common outer writer or container reader")
+NEVERD_OBJECT_PROFILE("native", "linux-boot", "kernel-payload",
+                      "i386,x86_64,aarch64", "image", false, false, false,
+                      false, "Kernel payload loaded by neverd decompile")
+NEVERD_OBJECT_PROFILE("native", "linux-module", "compressed-elf",
+                      "i386,x86_64,aarch64", "object", false, false, false,
+                      false, "Compressed module loaded by neverd decompile")
 NEVERD_OBJECT_PROFILE("native", "ne", "windows,os2", "x86-16", "image", false,
                       false, false, false,
                       "Structure and 16-bit code listed by neverd ne")
@@ -85,6 +91,10 @@ NEVERD_OBJECT_PROFILE("native", "rpx", "rpx,rpl", "powerpc",
                       "executable,shared", true, true, false, false,
                       "Sections as they expand, imports, exports, symbols "
                       "and relocations; loaded by neverd decompile")
+NEVERD_OBJECT_PROFILE("native", "vita", "self,elf", "arm", "executable,image",
+                      true, true, false, false,
+                      "Module record, segments as they expand, imports, "
+                      "exports and relocations; loaded by neverd decompile")
 NEVERD_OBJECT_PROFILE("native", "psx-disc", "iso9660,raw-mode1,raw-mode2",
                       "mipsel", "container", true, true, false, false,
                       "Files of the volume's tree; the boot file loaded by "
@@ -93,22 +103,22 @@ NEVERD_OBJECT_PROFILE("native", "xbox-disc", "xdvdfs", "i386", "container",
                       true, true, false, false,
                       "Files of the volume's tree; default.xbe loaded by "
                       "neverd decompile")
-NEVERD_OBJECT_PROFILE("native", "img4", "img4,im4p,im4m,im4r", "",
-                      "container", true, true, false, false,
+NEVERD_OBJECT_PROFILE("native", "img4", "img4,im4p,im4m,im4r", "", "container",
+                      true, true, false, false,
                       "Payload, keybags, manifest and restore info; the "
                       "payload decoded or as kept, a Mach-O one loaded")
 NEVERD_OBJECT_PROFILE("native", "iso9660", "iso9660,raw-mode1,raw-mode2", "",
                       "container", true, true, false, false,
                       "Files of the primary volume's tree")
-NEVERD_OBJECT_PROFILE("native", "param-sfo", "psf", "", "metadata", true,
-                      false, false, false,
+NEVERD_OBJECT_PROFILE("native", "param-sfo", "psf", "", "metadata", true, false,
+                      false, false,
                       "Typed values of a PlayStation title's PARAM.SFO")
-NEVERD_OBJECT_PROFILE("native", "ps-pkg", "ps3,psp-vita", "", "container",
-                      true, true, false, false,
+NEVERD_OBJECT_PROFILE("native", "ps-pkg", "ps3,psp-vita", "", "container", true,
+                      true, false, false,
                       "Header and metadata; a debug package's entries and "
                       "files, whose key stream needs no key")
-NEVERD_OBJECT_PROFILE("native", "orbis-pkg", "ps4", "", "container", true,
-                      true, false, false,
+NEVERD_OBJECT_PROFILE("native", "orbis-pkg", "ps4", "", "container", true, true,
+                      false, false,
                       "Header, entries and PARAM.SFO; entries stored in the "
                       "clear extracted")
 NEVERD_OBJECT_PROFILE("native", "ps-tim", "4bpp,8bpp,16bpp,24bpp,mixed", "",
@@ -116,11 +126,11 @@ NEVERD_OBJECT_PROFILE("native", "ps-tim", "4bpp,8bpp,16bpp,24bpp,mixed", "",
                       "Pixels and palettes; each palette's picture as PNG")
 NEVERD_OBJECT_PROFILE("native", "ps-vag", "vagp", "", "sound", true, true,
                       false, false, "SPU ADPCM blocks; the sound as WAV")
-NEVERD_OBJECT_PROFILE("native", "xa-audio", "bodies-2336,raw-2352", "",
-                      "sound", true, true, false, false,
+NEVERD_OBJECT_PROFILE("native", "xa-audio", "bodies-2336,raw-2352", "", "sound",
+                      true, true, false, false,
                       "Audio channels of CD-ROM XA sectors, each as WAV")
-NEVERD_OBJECT_PROFILE("native", "media-scan", "tim,vag", "", "scan", true,
-                      true, false, false,
+NEVERD_OBJECT_PROFILE("native", "media-scan", "tim,vag", "", "scan", true, true,
+                      false, false,
                       "TIM pictures and VAG sounds within any file, each as "
                       "PNG or WAV")
 NEVERD_OBJECT_PROFILE("sbf", "elf", "v0", "sbf", "program", true, false, true,

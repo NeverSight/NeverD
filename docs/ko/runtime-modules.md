@@ -6,7 +6,7 @@
 
 > 이 페이지는 [영문 가이드](../runtime-modules.md)를 요약한 것입니다. 전체 계약, 한도, 모든 연산은 영문 가이드에 있습니다.
 
-`NeverDModules`는 호출자가 제공한 바이너리 파일과 디버그 파일의, 형식에 독립적인 카탈로그를 관리하며, 시스템 파일과 직접 빌드한 모듈이 같은 인터페이스를 사용합니다. 준비는 즉시 또는 지연으로 이루어지고, 디버그 ID는 엄격하게 검증되며, 게스트 매핑은 트랜잭션으로 처리되고, 리소스는 검증된 CPU 정지 지점에서 복구할 수 있습니다. C SDK, Python 바인딩, JSON Lines CLI는 같은 영속적 원시 버퍼 실행 소유자를 노출합니다. 등록된 환경은 `buffer`뿐이며 다른 종류는 명시적으로 실패하고, Windows 드라이버와 Ring3 어댑터는 별도의 소비자입니다.
+`NeverDModules`는 호출자가 제공한 바이너리 파일과 디버그 파일의, 형식에 독립적인 카탈로그를 관리하며, 시스템 파일과 직접 빌드한 모듈이 같은 인터페이스를 사용합니다. 준비는 즉시 또는 지연으로 이루어지고, 디버그 ID는 엄격하게 검증되며, 게스트 매핑은 트랜잭션으로 처리되고, 리소스는 검증된 CPU 정지 지점에서 복구할 수 있습니다. C SDK, Python 바인딩, JSON Lines CLI는 `buffer` 및 `linux-kernel`을 지원하는 영속 실행 컨텍스트를 공유합니다. Windows 드라이버와 Ring3 어댑터는 별개입니다.
 
 ## 입력 선언과 준비
 
@@ -69,13 +69,15 @@ CLI는 이 함수들만 호출합니다. `inspect`는 입력을 준비하지 않
 
 `BackendHooks::ResourcePause`는 선택적이고 순수한 허용 정책이며 파일 IO, 모듈 해석, CPU 실행을 해서는 안 됩니다. 이후에 오는 타입이 있는 `ExecutionExitKind::ResourcePause`만이 최종 백엔드 검증을 게시하며, `ResourcePause`는 결함, 접근, 실제 `ResumePC`, 재시작 종류, 필요한 전체 권한 마스크를 기록합니다. 소프트웨어 Unicorn x64 어댑터는 명령어 페치 경계, 스칼라 정수 MOV/MOVZX/MOVSX/MOVSXD 로드, 정확한 `REP MOVSB` 반복을 허용하고, 그 밖의 형태는 기존 동작을 유지합니다. 일시 정지가 보류 중인 동안에는 CPU 변경과 스냅샷이 거부되며, `ExecutionSession::acknowledgeResourcePause()`는 필수 연속 PC를 유지하고 다음 실행은 반드시 그것을 사용해야 합니다. `ExecutionEnvironment::prepareExecution`은 어댑터 메타데이터를 마무리하고, `ExecutionEnvironment::prepareCPUEntry`는 CPU에 진입하기 전마다 커밋된 RAM의 OS 투영을 새로 고치며, `SessionModelHooks`는 `Stop`, `Emulate`, `Defer`로 독립된 OS 허용 경계를 더합니다.
 
+ARM64에서 Unicorn은 정렬된 주소에서 명령어 인출을 재개할 수 있습니다. LDR 또는 LDUR 계열에서 자연 정렬된 정수 한 개를 읽고 베이스 레지스터를 갱신하지 않는 명령어는 다시 시도할 수 있습니다.
+
 ## 일시 정지를 가로지르는 시간 정책
 
 `ExecutionBudget::create()`는 절대 기한 정책을 유지하고, `createWithTimePolicy(..., ExecutionTimePolicy::ActiveWork)`는 `enterWork()` 범위를 통해 누적 활동 작업 시간을 계산하므로 정지된 구간은 시간을 소모하지 않습니다. 명령어와 이벤트 크레딧은 유지되며 다시 채워지지 않습니다. 이것은 임의의 호스트 콜백에 대한 엄격한 실제 시간 한도가 아닙니다.
 
 ## 영속 실행 C API
 
-[`NeverDCAPIExecution.h`](../../include/neverd/sdk/NeverDCAPIExecution.h)는 분석 세션과 독립된 실행 익스포트 15개를 제공합니다. 크기가 정확한 `neverd_execution_options_v1`은 `struct_size`, 유효한 `module_set` 핸들, 필수 `configuration_json`을 담고, 호출자가 그 핸들을 파괴한 뒤에도 실행은 소스 상태를 유지합니다. 구성에는 명시적인 `environment`와 선택적인 `run` 제어 및 `bindings`가 있습니다. `buffer` 종류는 OS 로더 없이 호출자가 제공한 명령어 바이트와 데이터 바이트를 받으며, 다른 종류는 대체하지 않고 미지원으로 실패합니다.
+[`NeverDCAPIExecution.h`](../../include/neverd/sdk/NeverDCAPIExecution.h)는 분석 세션과 독립된 실행 익스포트 15개를 제공합니다. 크기가 정확한 `neverd_execution_options_v1`은 `struct_size`, 유효한 `module_set` 핸들, 필수 `configuration_json`을 담고, 호출자가 그 핸들을 파괴한 뒤에도 실행은 소스 상태를 유지합니다. 구성에는 명시적인 `environment`와 선택적인 `run` 제어 및 `bindings`가 있습니다. `buffer` 종류는 OS 로더 없이 호출자가 제공한 명령어 바이트와 데이터 바이트를 받습니다. [`linux-kernel`](../linux-kernel.md) 환경에서는 커널 함수와 모듈을 실행할 수 있습니다. 알 수 없는 종류를 지정하면 오류가 발생합니다.
 
 ```json
 {
@@ -169,7 +171,9 @@ C++ [`ExecutionRunJSON`](../../include/neverd/emulation/ExecutionRunJSON.h) 코�
 }
 ```
 
-시간 정책은 `active_work` 또는 `absolute_deadline`이며, 디코딩해도 예산은 생성되거나 초기화되지 않습니다. `executionSupplyFromJSON`은 `token`과 `bindings`만 받으며, 토큰은 `owner`, `version`, `sequence`로 이루어집니다. `guestInvocationFromJSON`에는 명시적 진입점과 스칼라 ABI(`win64`, `sysv_amd64`, `aapcs64`)가 필요합니다. 비어 있는 `instance_id`는 절대 게스트 주소를 선택하고, 비어 있지 않으면 `entry`가 RVA가 되며, 버퍼 포인터는 `buffer`와 선택적 `offset`을 씁니다. 모든 입력은 최대 2 MiB이고, 알 수 없거나 중복된 필드, 소수, uint64 오버플로는 명시적으로 실패하며, 부호 없는 필드는 JSON 정수 또는 십진/`0x` 문자열을 받습니다. 인코더는 `schema_version: 1`을 반환하고 모든 uint64 값을 16진 문자열로 씁니다.
+시간 정책은 `active_work` 또는 `absolute_deadline`이며, 디코딩해도 예산은 생성되거나 초기화되지 않습니다. `executionSupplyFromJSON`은 `token`과 `bindings`만 받으며, 토큰은 `owner`, `version`, `sequence`로 이루어집니다. `guestInvocationFromJSON`에는 명시적 진입점과 스칼라 ABI(`win64`, `linux_kernel_i386`, `sysv_amd64`, `aapcs64`)가 필요합니다. 비어 있는 `instance_id`는 절대 게스트 주소를 선택하고, 비어 있지 않으면 `entry`가 RVA가 되며, 버퍼 포인터는 `buffer`와 선택적 `offset`을 씁니다. 모든 입력은 최대 2 MiB이고, 알 수 없거나 중복된 필드, 소수, uint64 오버플로는 명시적으로 실패하며, 부호 없는 필드는 JSON 정수 또는 십진/`0x` 문자열을 받습니다. 인코더는 `schema_version: 1`을 반환하고 모든 uint64 값을 16진 문자열로 씁니다.
+
+i386 커널에서는 게스트 주소와 인수 슬롯이 각각 32비트입니다. 64비트 정수를 전달하려면 `{"u64":"0x1234567800000001"}`을 사용합니다. 호출 객체에 `"return_u64":true`를 지정하면 반환값의 두 워드를 하나로 합칩니다. 두 워드를 함께 스택에 놓기 위해 건너뛴 레지스터도 64워드 제한에 포함됩니다.
 
 ## 영속 워크로드와 환경
 

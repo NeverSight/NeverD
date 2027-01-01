@@ -1,5 +1,6 @@
 #include "EngineClient.h"
 
+#include "ProcessorRegistry.h"
 #include "ResourceLimits.h"
 
 #include <QJsonDocument>
@@ -11,6 +12,10 @@ void WorkerTransport::start(const QString &program, quint64 epoch) {
   stop();
   epoch_ = epoch;
   process_ = new QProcess(this);
+  auto environment = QProcessEnvironment::systemEnvironment();
+  environment.insert(QStringLiteral("NEVERD_PROCESSOR_REGISTRY"),
+                     neverd::gui::processorRegistryFile());
+  process_->setProcessEnvironment(environment);
   process_->setProcessChannelMode(QProcess::SeparateChannels);
   connect(process_, &QProcess::readyReadStandardOutput, this,
           &WorkerTransport::receive);

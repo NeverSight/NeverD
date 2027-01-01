@@ -175,6 +175,10 @@ inline bool parseHexAddress(const std::string &Text, neverd_va_t &Addr) {
   return !Ref.getAsInteger(16, Addr);
 }
 
+/// A named function or a verified kernel text export selected explicitly.
+std::optional<neverd_va_t> namedFunctionEntry(neverd_session_t Sess,
+                                              const std::string &Text);
+
 /// The address \p Text names, as `disasm --func` reads a function: a listed
 /// function name or export alias, then an import by its name or C name, then
 /// a hexadecimal address.  An import names the first stub that forwards to
@@ -184,9 +188,8 @@ inline bool resolveAddressOrName(neverd_session_t Sess, const std::string &Text,
                                  neverd_va_t &Addr) {
   if (llvm::StringRef(Text).starts_with_insensitive("0x"))
     return parseHexAddress(Text, Addr);
-  if (const int Index = neverd_func_find_by_name(Sess, Text.c_str());
-      Index >= 0) {
-    Addr = neverd_func_entry(Sess, Index);
+  if (const auto Entry = namedFunctionEntry(Sess, Text)) {
+    Addr = *Entry;
     return true;
   }
   if (const char *Json = neverd_imports_json(Sess)) {
@@ -276,6 +279,7 @@ extern llvm::cl::SubCommand ImportsCmd;
 extern llvm::cl::SubCommand ExportsCmd;
 extern llvm::cl::SubCommand SegmentsCmd;
 extern llvm::cl::SubCommand PluginsCmd;
+extern llvm::cl::SubCommand ArchitectureCmd;
 extern llvm::cl::SubCommand ExportCmd;
 extern llvm::cl::SubCommand BookmarksCmd;
 extern llvm::cl::SubCommand AnnotateCmd;
@@ -293,6 +297,8 @@ extern llvm::cl::opt<unsigned> LuaPrototype;
 extern llvm::cl::SubCommand WasmCmd, CILCmd, BytecodeCmd, BytecodeObserveCmd;
 extern llvm::cl::SubCommand SigmakerCmd, BenchCmd;
 extern llvm::cl::opt<bool> WasmInventory;
+extern llvm::cl::opt<bool> WasmInferFields;
+extern llvm::cl::opt<std::string> WasmInspect;
 extern llvm::cl::list<std::string> WasmFunctions;
 extern llvm::cl::list<std::string> CILReferences;
 extern llvm::cl::opt<std::string> BytecodeProfilePath, BytecodeFunctionsPath,
@@ -334,6 +340,8 @@ int runScriptRecovery();
 extern llvm::cl::SubCommand IdentifyCmd;
 extern llvm::cl::SubCommand NECmd;
 extern llvm::cl::opt<bool> NECode;
+extern llvm::cl::opt<bool> NEWordC;
+extern llvm::cl::opt<unsigned> NEOrdinal;
 extern llvm::cl::SubCommand OperandsCmd;
 extern llvm::cl::SubCommand SearchCmd;
 extern llvm::cl::SubCommand SectionsCmd;
@@ -344,6 +352,10 @@ extern llvm::cl::opt<std::string> AnalysisSectionRemove;
 extern llvm::cl::SubCommand SymbolsCmd;
 extern llvm::cl::SubCommand RelocsCmd;
 extern llvm::cl::SubCommand HeadersCmd;
+extern llvm::cl::opt<bool> HeaderKernelConfig;
+extern llvm::cl::opt<bool> HeaderKernelExports;
+extern llvm::cl::opt<bool> HeaderModuleInfo;
+extern llvm::cl::opt<bool> HeaderModuleImports;
 extern llvm::cl::SubCommand ObjdumpCmd, ObjeditCmd;
 extern llvm::cl::SubCommand DebugCmd;
 extern llvm::cl::opt<std::string> DebugConnect, DebugBinary, DebugLoadBias,
@@ -386,7 +398,6 @@ extern llvm::cl::opt<std::string> UpdateChannel;
 extern llvm::cl::opt<bool> UpdateYes;
 extern llvm::cl::opt<bool> UpdateApply;
 int runUpdate(bool CheckOnly);
-void maybeShowUpdatedSkill();
 extern llvm::cl::list<std::string> WebArguments;
 int runWeb();
 int runWebRewrite();
@@ -504,11 +515,14 @@ extern llvm::cl::opt<bool> DumpHigh;
 // Decompile.
 extern llvm::cl::opt<bool> LlvmRoute;
 extern llvm::cl::opt<std::string> SupportDir;
+extern llvm::cl::opt<bool> InlineAssembly;
+extern llvm::cl::opt<std::string> AssemblySyntax;
 extern llvm::cl::opt<std::string> X64Continuation;
 extern llvm::cl::opt<std::string> X64XbeginObservation;
 extern llvm::cl::opt<std::string> X86LegacySource;
 extern llvm::cl::opt<std::string> ContinuationReport;
 extern llvm::cl::opt<bool> SourceSymbolic;
+extern llvm::cl::opt<bool> StackLayout;
 extern llvm::cl::opt<bool> StackFrameInfo;
 extern llvm::cl::opt<std::string> StackFrameFile;
 extern llvm::cl::opt<bool> SourceLLVMControlFlow;
@@ -538,6 +552,7 @@ extern llvm::cl::list<std::string> TypeNames;
 extern llvm::cl::opt<bool> TypesAll;
 extern llvm::cl::opt<bool> TypesAlone;
 extern llvm::cl::opt<bool> TypesLayout;
+extern llvm::cl::opt<std::string> TypesBTFBase;
 extern llvm::cl::opt<std::string> TypesFilter;
 extern llvm::cl::opt<std::string> TypesLanguage;
 extern llvm::cl::opt<std::string> TypesSpelling;
@@ -625,6 +640,18 @@ extern ConcolicStringList ConcolicSolverWatchVisits;
 extern ConcolicStringList ConcolicSolverGates;
 
 // Plugins.
+extern llvm::cl::opt<std::string> ArchitectureFile;
+extern llvm::cl::opt<std::string> ArchitecturePlugin;
+extern llvm::cl::opt<std::string> ArchitectureName;
+extern llvm::cl::opt<std::string> ArchitectureView;
+extern llvm::cl::opt<bool> ArchitectureList;
+extern llvm::cl::opt<bool> ArchitectureOptimize;
+// uint64_t aliases unsigned long on LP64, whose LLVM parser is final.
+// Use the extensible 64-bit specialization for decimal and hex addresses.
+using AddressOption = llvm::cl::opt<unsigned long long, false,
+                                    NumericInputParser<unsigned long long>>;
+extern AddressOption ArchitectureOffset;
+extern AddressOption ArchitectureEntry;
 extern llvm::cl::opt<bool> PluginList;
 extern llvm::cl::opt<std::string> PluginRun;
 extern llvm::cl::opt<std::string> PluginBinary;
@@ -741,7 +768,8 @@ extern llvm::cl::opt<std::string> LoadPlatform;
 extern llvm::cl::opt<std::string> LoadBase;
 extern llvm::cl::opt<std::string> LoadOffset;
 extern llvm::cl::opt<std::string> LoadSize;
-extern llvm::cl::opt<std::string> LoadEntry;
+extern llvm::cl::list<std::string> LoadEntries;
+extern llvm::cl::opt<bool> LoadVectors;
 extern UnsignedNumericOption OperandIndex;
 extern llvm::cl::opt<std::string> OperandBase;
 extern llvm::cl::opt<bool> OperandNegate;
@@ -903,6 +931,7 @@ extern llvm::cl::opt<std::string> UnpackOptions;
 
 // NeverDCmdInfo.cpp — metadata summaries.
 int runInfo(neverd_session_t Sess);
+bool headersExtractPayload();
 int runHeaders(neverd_session_t Sess);
 int runObjdump();
 /// The debug command: operations on a GDB remote stub.
@@ -1022,7 +1051,10 @@ int runUnpack();
 // NeverDCmdPipeline.cpp — engine-driven operations.
 bool configureAnalysisSession(neverd_session_t Sess);
 int runPlugins(const char *Argv0);
+int runArchitecture();
 int runLift(neverd_session_t Sess);
+/// Ordinary C text is both a reading view and a possible compiler input.
+bool decompileCToStdout();
 int runDecompile(neverd_session_t Sess);
 int runFastDecompile(neverd_session_t Sess, const char *OwnedSource);
 std::optional<uint64_t> resolveDecompileEntry(neverd_session_t Sess,

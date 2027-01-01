@@ -359,6 +359,30 @@ va_t functionEntry(const BinaryImage &Img, va_t FrameBegin,
 
 } // namespace
 
+std::vector<std::pair<va_t, va_t>>
+frameTablesAmongCode(const BinaryImage &Img) {
+  if (!Img.ELFMetadata)
+    return {};
+  const auto Header = llvm::find_if(
+      Img.ELFMetadata->ProgramHeaders, [](const ELFProgramHeader &P) {
+        return P.Type == llvm::ELF::PT_GNU_EH_FRAME;
+      });
+  if (Header == Img.ELFMetadata->ProgramHeaders.end())
+    return {};
+  std::vector<std::pair<va_t, va_t>> Tables;
+  const auto Add = [&](va_t Start, uint64_t Size) {
+    if (Size && Size <= InvalidVA - Start && Img.isCodeAddress(Start))
+      Tables.emplace_back(Start, Start + Size);
+  };
+  Add(Header->VirtualAddress, Header->FileSize);
+  // The two stand together, and reading the second takes time.
+  if (Tables.empty())
+    return {};
+  if (FrameSection Frames; findFrameTableFromProgramHeaders(Img, Frames))
+    Add(Frames.VA, Frames.Size);
+  return Tables;
+}
+
 void recordFrameExtents(BinaryImage &Img) {
   FrameSection Sec;
   if (Img.IsRelocatable || !findFrameSection(Img, Sec) || Sec.Size == 0)

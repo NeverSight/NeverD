@@ -443,6 +443,43 @@ TEST(FastAArch64, TwoThunksThroughOneSlotDoNotDeclareImportArguments) {
   EXPECT_NE(Whole.find((**Page).Text), std::string::npos);
 }
 
+TEST(FastAArch64, ExactCalleeViewPreservesTheBudgetBoundaryAcrossReads) {
+  // The branch, add and return each count for discovery, the first
+  // summary and the final read. All three must leave a positive balance.
+  constexpr size_t Budget = fast::limits::kMaxViewInstructions;
+  constexpr size_t Last = (Budget - 1) / 3;
+  for (const size_t Total : {Last, Last + 1, Budget}) {
+    SCOPED_TRACE(Total);
+    auto Image = fixtureImage();
+    auto Listed = fixtureFunctions();
+    const va_t Top = 0x405000;
+    std::vector<uint8_t> Code = {0x01, 0x00, 0x00, 0x14}; // b .+4
+    Listed.emplace_back(Top, "enter_leaf");
+    Listed.emplace_back(Top + Code.size(), "long_leaf");
+    for (size_t I = 3; I < Total; ++I)
+      Code.insert(Code.end(), {0x1f, 0x20, 0x03, 0xd5}); // nop
+    Code.insert(Code.end(), {0x00, 0x04, 0x00, 0x11});   // add w0, w0, #1
+    Code.insert(Code.end(), {0xc0, 0x03, 0x5f, 0xd6});   // ret
+    fasttest::mapBytes(Image, ".long", Top,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       Code.data(), Code.data() + Code.size());
+    Image.Entry = Top;
+    const fast::FastViewReader Reader(Image, Listed);
+    auto Before = Reader.read(AddOne);
+    ASSERT_TRUE(bool(Before)) << llvm::toString(Before.takeError());
+    ASSERT_TRUE(Before->has_value());
+    auto Large = Reader.read(Top);
+    ASSERT_TRUE(bool(Large)) << llvm::toString(Large.takeError());
+    EXPECT_EQ(Large->has_value(), Total == Last);
+    auto After = Reader.read(AddOne);
+    ASSERT_TRUE(bool(After)) << llvm::toString(After.takeError());
+    ASSERT_TRUE(After->has_value());
+    EXPECT_EQ((**After).Text, (**Before).Text);
+    EXPECT_EQ((**After).Lines, (**Before).Lines);
+    EXPECT_EQ((**After).Instructions, (**Before).Instructions);
+  }
+}
+
 TEST(FastAArch64, DeepTailChainYieldsToWholeProgramAnalysis) {
   auto Image = fixtureImage();
   auto Listed = fixtureFunctions();
@@ -487,6 +524,135 @@ std::vector<uint8_t> stackWordCode() {
     for (unsigned K = 0; K < 4; ++K)
       Code.push_back(static_cast<uint8_t>(Word >> (8 * K)));
   return Code;
+}
+
+TEST(FastAArch64, SparseResultSwitchKeepsThePredecessorComparison) {
+  // The first csel still sees the EQ bit from the block that tested LS.
+  // W1=3,17,31 gives 2,1,3; every other value gives 9.
+  auto Render = [](uint32_t LastCompare, bool Store, bool Inverse = false) {
+    std::vector<uint32_t> Words = {
+        0x7100443f, // cmp w1,#17
+        0x540000e9, // b.ls left
+        0x71007c3f, // cmp w1,#31
+        0x54000060, // b.eq right
+        0x52800120, // mov w0,#9
+        0xd65f03c0, // ret
+        0x52800060, // right: mov w0,#3
+        0xd65f03c0, // ret
+        0x52800028, // left: mov w8,#1
+        0x52800129, // mov w9,#9
+        0x1a890109, // csel w9,w8,w9,eq
+        LastCompare,
+        0x52800048, // mov w8,#2
+        0x1a890100, // csel w0,w8,w9,eq
+        0xd65f03c0, // ret
+    };
+    if (Inverse)
+      Words[10] = 0x1a881129; // csel w9,w9,w8,ne
+    if (Store)
+      Words.insert(Words.begin(), 0xb9000001); // str w1,[x0]
+    std::vector<uint8_t> Bytes;
+    for (uint32_t W : Words)
+      for (unsigned I = 0; I < 4; ++I)
+        Bytes.push_back(static_cast<uint8_t>(W >> (8 * I)));
+    BinaryImage Image;
+    Image.Arch = Arch::AArch64;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::ELF;
+    Image.Entry = 0x401000;
+    fasttest::mapBytes(Image, ".text", Image.Entry,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       Bytes.data(), Bytes.data() + Bytes.size());
+    return fasttest::decompile(Image, {{Image.Entry, "test"}});
+  };
+  const auto Code = Render(0x71000c3f, false); // cmp w1,#3
+  SCOPED_TRACE(Code);
+  EXPECT_EQ(Render(0x71000c3f, false, true), Code);
+  EXPECT_NE(Code.find("uint32_t test("), std::string::npos);
+  EXPECT_NE(Code.find("switch ((uint32_t)x1)"), std::string::npos);
+  EXPECT_EQ(llvm::StringRef(Code).count("case "), 3u);
+  EXPECT_NE(Code.find("case 3: return 2;"), std::string::npos);
+  EXPECT_NE(Code.find("case 0x11: return 1;"), std::string::npos);
+  EXPECT_NE(Code.find("case 0x1f: return 3;"), std::string::npos);
+  EXPECT_NE(Code.find("default: return 9;"), std::string::npos);
+  for (const auto &Other : {Render(0x71000c1f, false), // cmp w0,#3
+                            Render(0x71000c3f, true)}) {
+    EXPECT_EQ(Other.find("switch ("), std::string::npos);
+    EXPECT_NE(Other.find("if ("), std::string::npos);
+  }
+}
+
+TEST(FastAArch64, SharedReturnProjectsOnlyUnchangedConstants) {
+  // if (x0) x8 = 1; else if (x1) x8 = 0; else x8 = 1ULL << 32;
+  // mov w0, w8; ret. A direct return of the last literal would be wrong.
+  constexpr uint8_t Data[] = {
+      0x60, 0x00, 0x00, 0xb4, 0x28, 0x00, 0x80, 0xd2, 0x05, 0x00, 0x00, 0x14,
+      0x61, 0x00, 0x00, 0xb4, 0x08, 0x00, 0x80, 0xd2, 0x02, 0x00, 0x00, 0x14,
+      0x28, 0x00, 0xc0, 0xd2, 0xe0, 0x03, 0x08, 0x2a, 0xc0, 0x03, 0x5f, 0xd6,
+  };
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Data), std::end(Data));
+  const auto Code = fasttest::decompile(Image, {{Image.Entry, "test"}});
+  SCOPED_TRACE(Code);
+  EXPECT_EQ(llvm::StringRef(Code).count("return 1;"), 1u);
+  EXPECT_EQ(llvm::StringRef(Code).count("return 0;"), 1u);
+  EXPECT_NE(Code.find("x8 = 0x100000000;"), std::string::npos);
+  EXPECT_NE(Code.find("return (uint32_t)x8;"), std::string::npos);
+}
+
+TEST(FastAArch64, CrossedDecisionsKeepTheRegisterAndTheBranchLines) {
+  // cbz x0, left; mov w0, #7; cbz x1, plus; b minus
+  // left: mov w0, #9; cbnz x2, plus; b minus
+  // plus: add x0, x0, #1; b done
+  // minus: sub x0, x0, #1
+  // done: add x0, x0, #3; ret
+  constexpr uint8_t Cross[] = {
+      0x80, 0x00, 0x00, 0xb4, 0xe0, 0x00, 0x80, 0x52, 0xa1, 0x00, 0x00, 0xb4,
+      0x06, 0x00, 0x00, 0x14, 0x20, 0x01, 0x80, 0x52, 0x42, 0x00, 0x00, 0xb5,
+      0x03, 0x00, 0x00, 0x14, 0x00, 0x04, 0x00, 0x91, 0x02, 0x00, 0x00, 0x14,
+      0x00, 0x04, 0x00, 0xd1, 0x00, 0x0c, 0x00, 0x91, 0xc0, 0x03, 0x5f, 0xd6,
+  };
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Cross), std::end(Cross));
+  fast::FastDecompileOutput Out;
+  const std::vector<std::pair<va_t, std::string>> Entries{
+      {Image.Entry, "cross"}};
+  auto Error = fast::fastDecompileFunctions(Image, Entries, Out);
+  ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+  ASSERT_EQ(Out.Functions.size(), 1u);
+  const auto &F = Out.Functions.front();
+  SCOPED_TRACE(F.Text);
+  ASSERT_TRUE(F.LeftOut.empty());
+  EXPECT_EQ(F.Text.find("goto "), std::string::npos);
+  EXPECT_EQ(F.Text.find("L_"), std::string::npos);
+  for (const char *S :
+       {"x0 = 7;", "x0 = 9;", "x0 = x0 + 1;", "x0 = x0 - 1;", "return x0 + 3;"})
+    EXPECT_EQ(llvm::StringRef(F.Text).count(S), 1u) << S;
+  EXPECT_EQ(F.Instructions.size(), sizeof(Cross) / 4);
+  for (va_t Address : {0x401000u, 0x401008u, 0x401014u})
+    EXPECT_EQ(
+        std::count_if(F.Lines.begin(), F.Lines.end(),
+                      [&](const auto &Pair) { return Pair.second == Address; }),
+        1)
+        << Address;
+  auto Page = fast::fastDecompileViewFunction(Image, Entries, Image.Entry);
+  ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
+  ASSERT_TRUE(*Page);
+  EXPECT_EQ((**Page).Text, F.Text);
+  EXPECT_EQ((**Page).Lines, F.Lines);
 }
 
 // AAPCS64, and Windows on AArch64, pass the arguments past the registers

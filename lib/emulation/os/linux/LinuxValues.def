@@ -7,6 +7,10 @@
 NEVERD_LINUX_VALUE(StackTop, 0x00007fffffff0000ULL)
 NEVERD_LINUX_VALUE(PointerSize64, 8)
 NEVERD_LINUX_VALUE(MinimumAddress, 0x10000)
+NEVERD_LINUX_VALUE(AuxPageSize, 6)
+NEVERD_LINUX_VALUE(AuxClockTicks, 17)
+NEVERD_LINUX_VALUE(AuxRseqFeatureSize, 27)
+NEVERD_LINUX_VALUE(AuxRseqAlign, 28)
 NEVERD_LINUX_VALUE(StaticPIEBias, 0x40000000)
 NEVERD_LINUX_VALUE(DynamicEntryLimit, 4096)
 NEVERD_LINUX_VALUE(UserLimitX64, 0x0000800000000000ULL)
@@ -15,6 +19,7 @@ NEVERD_LINUX_VALUE(ProcessID, 1000)
 NEVERD_LINUX_VALUE(ThreadID, 1000)
 NEVERD_LINUX_VALUE(UserID, 1000)
 NEVERD_LINUX_VALUE(GroupID, 1000)
+NEVERD_LINUX_VALUE(SupplementaryGroupLimit, 65536)
 NEVERD_LINUX_VALUE(ClockTicks, 100)
 NEVERD_LINUX_VALUE(RandomSize, 16)
 NEVERD_LINUX_VALUE(StandardOutput, 1)
@@ -31,8 +36,27 @@ NEVERD_LINUX_VALUE(PriorityNiceMagnitude, 20)
 NEVERD_LINUX_VALUE(PriorityNiceMaximum, 19)
 NEVERD_LINUX_VALUE(PriorityLimitMaximum, 40)
 NEVERD_LINUX_VALUE(PriorityTaskLimit, 4096)
+NEVERD_LINUX_VALUE(SchedNormal, 0)
+NEVERD_LINUX_VALUE(SchedFIFO, 1)
+NEVERD_LINUX_VALUE(SchedRR, 2)
+NEVERD_LINUX_VALUE(SchedBatch, 3)
+NEVERD_LINUX_VALUE(SchedIdle, 5)
+NEVERD_LINUX_VALUE(SchedDeadline, 6)
+NEVERD_LINUX_VALUE(SchedExt, 7)
+NEVERD_LINUX_VALUE(SchedRTMinimum, 1)
+NEVERD_LINUX_VALUE(SchedRTMaximum, 99)
+NEVERD_LINUX_VALUE(SchedResetOnFork, 0x40000000)
+NEVERD_LINUX_VALUE(SchedFlagResetOnFork, 1)
+NEVERD_LINUX_VALUE(SchedDeadlineFlags, 6)
+NEVERD_LINUX_VALUE(SchedUtilLimit, 1024)
+NEVERD_LINUX_VALUE(SchedAttrVersion0, 48)
+NEVERD_LINUX_VALUE(SchedAttrVersion1, 56)
 NEVERD_LINUX_VALUE(KernelTaskLimit, 4096)
+NEVERD_LINUX_VALUE(KernelCPULimit, 8192)
 NEVERD_LINUX_VALUE(PidFDThread, 0x80)
+NEVERD_LINUX_VALUE(PidFDSignalThread, 1)
+NEVERD_LINUX_VALUE(PidFDSignalThreadGroup, 2)
+NEVERD_LINUX_VALUE(PidFDSignalProcessGroup, 4)
 NEVERD_LINUX_VALUE(CPUClockShift, 3)
 NEVERD_LINUX_VALUE(CPUClockKindMask, 3)
 NEVERD_LINUX_VALUE(CPUClockThread, 4)
@@ -49,6 +73,7 @@ NEVERD_LINUX_VALUE(BadDescriptor, 9)
 NEVERD_LINUX_VALUE(NotSocket, 88)
 NEVERD_LINUX_VALUE(BadAddress, 14)
 NEVERD_LINUX_VALUE(InterruptedCall, 4)
+NEVERD_LINUX_VALUE(TimedOut, 110)
 NEVERD_LINUX_VALUE(PermissionDenied, 1)
 NEVERD_LINUX_VALUE(InvalidArgument, 22)
 NEVERD_LINUX_VALUE(OperationNotSupported, 95)
@@ -64,22 +89,27 @@ NEVERD_LINUX_VALUE(IsDirectory, 21)
 NEVERD_LINUX_VALUE(TooManyFiles, 24)
 NEVERD_LINUX_VALUE(ValueOverflow, 75)
 NEVERD_LINUX_VALUE(IllegalSeek, 29)
+NEVERD_LINUX_VALUE(BrokenPipe, 32)
 NEVERD_LINUX_VALUE(NameTooLong, 36)
 NEVERD_LINUX_VALUE(RangeError, 34)
 NEVERD_LINUX_VALUE(XAttrNameLimit, 256)
+NEVERD_LINUX_VALUE(XAttrValueLimit, 65536)
+NEVERD_LINUX_VALUE(XAttrListLimit, 65536)
 NEVERD_LINUX_VALUE(FileDescriptorLimit, 4096)
 NEVERD_LINUX_VALUE(FileCountLimit, 256)
 NEVERD_LINUX_VALUE(TmpfsDirectoryEntryBytes, 20)
 NEVERD_LINUX_VALUE(DeviceIoctlLimit, 1024)
 NEVERD_LINUX_VALUE(DeviceMappingLimit, 16)
 NEVERD_LINUX_VALUE(DeviceMappingPageSize, 4096)
-// Explicit residency observations currently select the 4 KiB LP64 contract.
-NEVERD_LINUX_VALUE(ResidencyPageSize, 4096)
 NEVERD_LINUX_VALUE(DeviceMemoryLimit, 16)
 NEVERD_LINUX_VALUE(FileByteLimit,
-                  ::neverd::limits::emulation::kMaxLinuxFileBytes)
+                   ::neverd::limits::emulation::kMaxLinuxFileBytes)
 NEVERD_LINUX_VALUE(ProcBlockSize, 1024)
 NEVERD_LINUX_VALUE(FilePathLimit, 4096)
+// Allocation granularity of the tracked memory-file provider, independent
+// of the process virtual memory page size. st_blocks counts 512-byte units.
+NEVERD_LINUX_VALUE(MemoryFilePageSize, 4096)
+NEVERD_LINUX_VALUE(MemoryFileBlocksPerPage, MemoryFilePageSize / 512)
 NEVERD_LINUX_VALUE(FileNameLimit, 255)
 NEVERD_LINUX_VALUE(FileRegularMode, 0100000)
 NEVERD_LINUX_VALUE(FilePermissionMask, 07777)
@@ -107,7 +137,9 @@ NEVERD_LINUX_VALUE(OpenDirectARM64, 0200000)
 NEVERD_LINUX_VALUE(SeekSet, 0)
 NEVERD_LINUX_VALUE(SeekCurrent, 1)
 NEVERD_LINUX_VALUE(SeekEnd, 2)
+NEVERD_LINUX_VALUE(SeekData, 3)
 NEVERD_LINUX_VALUE(SeekHole, 4)
+NEVERD_LINUX_VALUE(NoDeviceOrAddress, 6)
 NEVERD_LINUX_VALUE(MmapBase, 0x100000000ULL)
 NEVERD_LINUX_VALUE(MapPrivate, 0x02)
 NEVERD_LINUX_VALUE(MapShared, 0x01)
@@ -118,11 +150,12 @@ NEVERD_LINUX_VALUE(MapDenyWrite, 0x800)
 NEVERD_LINUX_VALUE(MapNoReserve, 0x4000)
 NEVERD_LINUX_VALUE(NoDevice, 19)
 NEVERD_LINUX_VALUE(PtraceTraceMe, 0)
-// futex(2): the commands a process's only task answers or refuses, the
-// operation flags, a bitset matching every waiter, and the word and timeout
-// sizes.
+// include/uapi/linux/futex.h and LP64 struct futex_waitv.
 NEVERD_LINUX_VALUE(FutexWait, 0)
 NEVERD_LINUX_VALUE(FutexWake, 1)
+NEVERD_LINUX_VALUE(FutexRequeue, 3)
+NEVERD_LINUX_VALUE(FutexCompareRequeue, 4)
+NEVERD_LINUX_VALUE(FutexWakeOp, 5)
 NEVERD_LINUX_VALUE(FutexLockPI, 6)
 NEVERD_LINUX_VALUE(FutexWaitBitset, 9)
 NEVERD_LINUX_VALUE(FutexWakeBitset, 10)
@@ -133,6 +166,10 @@ NEVERD_LINUX_VALUE(FutexClockRealtime, 256)
 NEVERD_LINUX_VALUE(FutexBitsetAny, 0xffffffff)
 NEVERD_LINUX_VALUE(FutexWordBytes, 4)
 NEVERD_LINUX_VALUE(FutexTimeoutBytes, 16)
+NEVERD_LINUX_VALUE(Futex32, 2)
+NEVERD_LINUX_VALUE(FutexPlacement, 12)
+NEVERD_LINUX_VALUE(FutexVectorBytes, 24)
+NEVERD_LINUX_VALUE(FutexVectorMax, 128)
 // setitimer's timers, clock_nanosleep's TIMER_ABSTIME, and struct itimerval:
 // an interval timeval, then a value timeval, of two 64-bit fields each.
 NEVERD_LINUX_VALUE(IntervalTimerReal, 0)
@@ -149,12 +186,16 @@ NEVERD_LINUX_VALUE(ProtExecute, 0x04)
 NEVERD_LINUX_VALUE(AdviceDontNeed, 4)
 NEVERD_LINUX_VALUE(AdviceMergeable, 12)
 NEVERD_LINUX_VALUE(AdviceUnmergeable, 13)
+NEVERD_LINUX_VALUE(PRSetName, 15)
+NEVERD_LINUX_VALUE(PRGetName, 16)
+NEVERD_LINUX_VALUE(TaskCommLength, 16)
 NEVERD_LINUX_VALUE(PRSetVMA, 0x53564d41)
 NEVERD_LINUX_VALUE(PRSetVMAAnonName, 0)
 NEVERD_LINUX_VALUE(ExitMask, 0xff)
 NEVERD_LINUX_VALUE(SignalCount, 64)
 NEVERD_LINUX_VALUE(SignalAbort, 6)
 NEVERD_LINUX_VALUE(SignalKill, 9)
+NEVERD_LINUX_VALUE(SignalPipe, 13)
 NEVERD_LINUX_VALUE(SignalStop, 19)
 NEVERD_LINUX_VALUE(SignalActionSize, 32)
 NEVERD_LINUX_VALUE(SignalMaskSize, 8)
@@ -171,9 +212,8 @@ NEVERD_LINUX_VALUE(RandomBlockingPool, 0x2)
 NEVERD_LINUX_VALUE(RandomInsecure, 0x4)
 // One block of the deterministic getrandom stream: SHA-256 output.
 NEVERD_LINUX_VALUE(RandomBlockSize, 32)
-// PIPE_DEF_BUFFERS pages, and the block size pipefs reports.
-NEVERD_LINUX_VALUE(PipeCapacity, 65536)
-NEVERD_LINUX_VALUE(PipeBlockSize, 4096)
+// PIPE_DEF_BUFFERS. Each slot holds one guest kernel page.
+NEVERD_LINUX_VALUE(PipeSlots, 16)
 NEVERD_LINUX_VALUE(FileFIFOMode, 0010000)
 NEVERD_LINUX_VALUE(NotTerminal, 25)
 // TCGETS, TIOCGPGRP and TIOCGWINSZ, shared by x64 and asm-generic ARM64.
@@ -186,8 +226,12 @@ NEVERD_LINUX_X64_SERVICE(Poll, 7, 3)
 NEVERD_LINUX_X64_SERVICE(EpollCreate, 213, 1)
 NEVERD_LINUX_X64_SERVICE(EpollWait, 232, 4)
 NEVERD_LINUX_X64_SERVICE(Dup2, 33, 2)
+NEVERD_LINUX_X64_SERVICE(Pipe, 22, 1)
+NEVERD_LINUX_X64_SERVICE(EventFD, 284, 1)
 NEVERD_LINUX_X64_SERVICE(Open, 2, 3)
 NEVERD_LINUX_X64_SERVICE(Access, 21, 2)
+NEVERD_LINUX_X64_SERVICE(Stat, 4, 2)
+NEVERD_LINUX_X64_SERVICE(Lstat, 6, 2)
 NEVERD_LINUX_X64_SERVICE(Mkdir, 83, 2)
 NEVERD_LINUX_X64_SERVICE(Readlink, 89, 3)
 NEVERD_LINUX_X64_SERVICE(ArchPrctl, 158, 2)
@@ -217,7 +261,7 @@ NEVERD_LINUX_THREAD_POINTER(GetGS, 0x1004, X64GSBase, false)
 NEVERD_LINUX_AUX(PHDR, 3, Layout.ProgramHeaderAddress)
 NEVERD_LINUX_AUX(PHENT, 4, Image.ELFMetadata->ProgramHeaderEntrySize)
 NEVERD_LINUX_AUX(PHNUM, 5, Image.ELFMetadata->ProgramHeaders.size())
-NEVERD_LINUX_AUX(PAGESZ, 6, Layout.Memory.PageSize)
+NEVERD_LINUX_AUX(PAGESZ, AuxPageSize, Layout.Memory.PageSize)
 NEVERD_LINUX_AUX(BASE, 7, InterpreterBase)
 NEVERD_LINUX_AUX(FLAGS, 8, 0)
 NEVERD_LINUX_AUX(ENTRY, 9, Image.Entry + Layout.LoadBias)
@@ -226,7 +270,7 @@ NEVERD_LINUX_AUX(EUID, 12, UserID)
 NEVERD_LINUX_AUX(GID, 13, GroupID)
 NEVERD_LINUX_AUX(EGID, 14, GroupID)
 NEVERD_LINUX_AUX(HWCAP, 16, hardwareCapabilities(Layout.Architecture))
-NEVERD_LINUX_AUX(CLKTCK, 17, ClockTicks)
+NEVERD_LINUX_AUX(CLKTCK, AuxClockTicks, ClockTicks)
 NEVERD_LINUX_AUX(SECURE, 23, 0)
 NEVERD_LINUX_AUX(RANDOM, 25, RandomAddress)
 NEVERD_LINUX_AUX(HWCAP2, 26, 0)
@@ -249,6 +293,8 @@ NEVERD_LINUX_SERVICE(SignalMask, 14, 135, 4)
 NEVERD_LINUX_SERVICE(SignalPending, 127, 136, 2)
 NEVERD_LINUX_SERVICE(SignalReturn, 15, 139, 0)
 NEVERD_LINUX_SERVICE(Kill, 62, 129, 2)
+NEVERD_LINUX_SERVICE(PidFDSendSignal, 424, 424, 4)
+NEVERD_LINUX_SERVICE(PidFDGetFD, 438, 438, 3)
 NEVERD_LINUX_SERVICE(Mincore, 27, 232, 3)
 // Linux UAPI: x86-64 and asm-generic numbers, followed by fixed arity.
 NEVERD_LINUX_SERVICE(OpenAt, 257, 56, 4)
@@ -263,6 +309,8 @@ NEVERD_LINUX_SERVICE(Ioctl, 16, 29, 3)
 NEVERD_LINUX_SERVICE(Close, 3, 57, 1)
 NEVERD_LINUX_SERVICE(Dup, 32, 23, 1)
 NEVERD_LINUX_SERVICE(Dup3, 292, 24, 3)
+NEVERD_LINUX_SERVICE(Fcntl, 72, 25, 3)
+NEVERD_LINUX_SERVICE(Pipe2, 293, 59, 2)
 NEVERD_LINUX_SERVICE(Lseek, 8, 62, 3)
 NEVERD_LINUX_SERVICE(Fstat, 5, 80, 2)
 NEVERD_LINUX_SERVICE(FstatAt, 262, 79, 4)
@@ -275,8 +323,13 @@ NEVERD_LINUX_SERVICE(Write, 1, 64, 3)
 NEVERD_LINUX_SERVICE(WriteV, 20, 66, 3)
 NEVERD_LINUX_SERVICE(GetTimeOfDay, 96, 169, 2)
 NEVERD_LINUX_SERVICE(ClockGetTime, 228, 113, 2)
+NEVERD_LINUX_SERVICE(ClockGetRes, 229, 114, 2)
 NEVERD_LINUX_SERVICE(Nanosleep, 35, 101, 2)
 NEVERD_LINUX_SERVICE(PPoll, 271, 73, 5)
+NEVERD_LINUX_SERVICE(EventFD2, 290, 19, 2)
+NEVERD_LINUX_SERVICE(TimerFDCreate, 283, 85, 2)
+NEVERD_LINUX_SERVICE(TimerFDSetTime, 286, 86, 4)
+NEVERD_LINUX_SERVICE(TimerFDGetTime, 287, 87, 2)
 NEVERD_LINUX_SERVICE(EpollCreate1, 291, 20, 1)
 NEVERD_LINUX_SERVICE(EpollCtl, 233, 21, 4)
 NEVERD_LINUX_SERVICE(EpollPwait, 281, 22, 6)
@@ -286,6 +339,7 @@ NEVERD_LINUX_SERVICE(ExitGroup, 231, 94, 1)
 NEVERD_LINUX_SERVICE(GetPriority, 140, 141, 2)
 NEVERD_LINUX_SERVICE(SetPriority, 141, 140, 3)
 NEVERD_LINUX_SERVICE(GetPID, 39, 172, 0)
+NEVERD_LINUX_SERVICE(GetPPID, 110, 173, 0)
 NEVERD_LINUX_SERVICE(GetTID, 186, 178, 0)
 NEVERD_LINUX_SERVICE(GetUID, 102, 174, 0)
 NEVERD_LINUX_SERVICE(GetEUID, 107, 175, 0)
@@ -299,11 +353,24 @@ NEVERD_LINUX_SERVICE(Brk, 12, 214, 1)
 NEVERD_LINUX_SERVICE(Prctl, 157, 167, 5)
 NEVERD_LINUX_SERVICE(SetTidAddress, 218, 96, 1)
 NEVERD_LINUX_SERVICE(SetRobustList, 273, 99, 2)
+NEVERD_LINUX_SERVICE(GetRobustList, 274, 100, 3)
+NEVERD_LINUX_SERVICE(GetResourceLimit, 97, 163, 2)
 NEVERD_LINUX_SERVICE(ResourceLimit, 302, 261, 4)
 NEVERD_LINUX_SERVICE(GetRandom, 318, 278, 3)
 NEVERD_LINUX_SERVICE(Ptrace, 101, 117, 4)
 NEVERD_LINUX_SERVICE(Futex, 202, 98, 6)
 NEVERD_LINUX_SERVICE(Uname, 63, 160, 1)
+NEVERD_LINUX_SERVICE(Sysinfo, 99, 179, 1)
+NEVERD_LINUX_SERVICE(GetCPU, 309, 168, 3)
+NEVERD_LINUX_SERVICE(SchedSetAffinity, 203, 122, 3)
+NEVERD_LINUX_SERVICE(SchedGetAffinity, 204, 123, 3)
+NEVERD_LINUX_SERVICE(SchedGetPriorityMax, 146, 125, 1)
+NEVERD_LINUX_SERVICE(SchedGetPriorityMin, 147, 126, 1)
+NEVERD_LINUX_SERVICE(SchedYield, 24, 124, 0)
+NEVERD_LINUX_SERVICE(FutexWaitV, 449, 449, 5)
+NEVERD_LINUX_SERVICE(FutexWake, 454, 454, 4)
+NEVERD_LINUX_SERVICE(FutexWait, 455, 455, 6)
+NEVERD_LINUX_SERVICE(FutexRequeue, 456, 456, 4)
 #endif
 #ifdef NEVERD_LINUX_ABI
 NEVERD_LINUX_ABI(X64, X64Syscall, X64AX, X64AX, X64SP, X64PC, X64DI, X64SI,
@@ -342,11 +409,71 @@ NEVERD_LINUX_DIAGNOSTIC(ResidencyPartialCopy,
                         "partial Linux residency vector copy is unmodeled")
 NEVERD_LINUX_DIAGNOSTIC(KernelOptions,
                         "invalid Linux kernel availability input")
+NEVERD_LINUX_DIAGNOSTIC(KernelCPUInput,
+                        "invalid Linux CPU placement, counts or affinity")
+NEVERD_LINUX_DIAGNOSTIC(KernelSysinfoInput,
+                        "invalid Linux sysinfo accounting or memory unit")
+NEVERD_LINUX_DIAGNOSTIC(KernelUsageInput, "invalid Linux resource usage sample")
+NEVERD_LINUX_DIAGNOSTIC(KernelSchedulingInput,
+                        "invalid Linux scheduling observation")
+NEVERD_LINUX_DIAGNOSTIC(
+    UsageObservation,
+    "getrusage requires a matching linux_kernel.resource_usage sample")
+NEVERD_LINUX_DIAGNOSTIC(
+    TimesObservation,
+    "times requires linux_kernel.resource_usage.elapsed_ticks")
+NEVERD_LINUX_DIAGNOSTIC(
+    TimesCounters, "times output requires both self and children CPU counters")
+NEVERD_LINUX_DIAGNOSTIC(
+    SchedulingObservation,
+    "scheduling query requires a live task with linux_kernel.scheduling data")
+NEVERD_LINUX_DIAGNOSTIC(
+    SchedulingInterval,
+    "sched_rr_get_interval requires the task's observed rr_interval_ns")
+NEVERD_LINUX_DIAGNOSTIC(SchedulingAttributes,
+                        "sched_getattr requires the task's observed attributes")
+NEVERD_LINUX_DIAGNOSTIC(
+    SchedulingNice,
+    "sched_getattr requires the task's linux_priority nice value")
+NEVERD_LINUX_DIAGNOSTIC(CPUObservation,
+                        "Linux CPU queries require linux_kernel.cpu")
+NEVERD_LINUX_DIAGNOSTIC(SysinfoObservation,
+                        "Linux sysinfo requires linux_kernel.sysinfo")
+NEVERD_LINUX_DIAGNOSTIC(SchedExtObservation,
+                        "SCHED_EXT priority queries require linux_kernel.gki")
+NEVERD_LINUX_DIAGNOSTIC(GroupsObservation,
+                        "getgroups requires linux_files.dynamic_proc.groups")
+NEVERD_LINUX_DIAGNOSTIC(
+    ProcessGroupObservation,
+    "getpgid/getpgrp requires linux_files.dynamic_proc.process_group_id")
+NEVERD_LINUX_DIAGNOSTIC(SessionObservation,
+                        "getsid requires linux_files.dynamic_proc.session_id")
+NEVERD_LINUX_DIAGNOSTIC(ParentObservation,
+                        "getppid requires linux_files.dynamic_proc.parent_pid")
+NEVERD_LINUX_DIAGNOSTIC(
+    TaskNameObservation,
+    "PR_GET_NAME requires linux_files.dynamic_proc.name or a prior PR_SET_NAME")
+NEVERD_LINUX_DIAGNOSTIC(AffinityTarget, "foreign task affinity is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(
+    KernelRseqInput, "invalid Linux rseq ABI, CPU placement or concurrency IDs")
+NEVERD_LINUX_DIAGNOSTIC(RseqActive,
+                        "an active Linux rseq critical section is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(
+    RseqDelivery,
+    "a fault delivering Linux rseq state on return to userspace is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(
+    AffinityObservation,
+    "sched_setaffinity requires linux_kernel.cpu.allowed_cpus")
+NEVERD_LINUX_DIAGNOSTIC(AffinityDeadline,
+                        "SCHED_DEADLINE affinity admission is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(
+    SystemMixedAccess,
+    "a partly writable Linux system query buffer is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(KernelPageSize,
+                        "linux_kernel.page_size must be 4096 on x86-64 or "
+                        "4096, 16384 or 65536 on arm64")
 NEVERD_LINUX_DIAGNOSTIC(PidFDTargetMissing,
                         "pidfd_open target process is not modeled")
-NEVERD_LINUX_DIAGNOSTIC(
-    PidFDThreadLifetime,
-    "pidfd_open guest-thread descriptor lifetime is unmodeled")
 NEVERD_LINUX_DIAGNOSTIC(PriorityOptions, "invalid Linux priority input")
 NEVERD_LINUX_DIAGNOSTIC(
     PriorityInputsMissing,
@@ -414,6 +541,10 @@ NEVERD_LINUX_DIAGNOSTIC(
 NEVERD_LINUX_DIAGNOSTIC(
     XAttrObservation,
     "extended attributes for this catalogue object are unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(XAttrInvalid,
+                        "invalid Linux memory-file extended attributes")
+NEVERD_LINUX_DIAGNOSTIC(XAttrPartialOutput,
+                        "partial extended attribute output is unmodeled")
 NEVERD_LINUX_DIAGNOSTIC(FileDirectIO,
                         "direct I/O for this catalogue file is unmodeled")
 NEVERD_LINUX_DIAGNOSTIC(FilePathForm, "unsupported Linux memory-file path form")
@@ -438,14 +569,17 @@ NEVERD_LINUX_DIAGNOSTIC(FileInputPartialOutput,
                         "partial Linux standard input output fault is "
                         "unmodeled")
 NEVERD_LINUX_DIAGNOSTIC(PtraceRequest, "Linux ptrace request {0} is unmodeled")
-NEVERD_LINUX_DIAGNOSTIC(FutexTasks, "Linux futex among several tasks is unmodeled")
-NEVERD_LINUX_DIAGNOSTIC(FutexCommand,
-                        "Linux futex command {0} acts on other tasks, which "
-                        "are unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(
+    FutexTasks, "shared Linux futex keys among several tasks are unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(FutexCommand, "Linux futex command {0} is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(FutexPlacementUnsupported,
+                        "Linux futex NUMA placement is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(
+    FutexVectorWidth, "wide Linux futex_waitv values require a kernel profile")
 NEVERD_LINUX_DIAGNOSTIC(FutexSleep, "a Linux futex wait would sleep with no "
                                     "other task to wake it")
-NEVERD_LINUX_DIAGNOSTIC(FutexTimedSleep,
-                        "a timed Linux futex wait is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(
+    FutexTimedSleep, "a timed Linux futex wait requires idle clock advancement")
 NEVERD_LINUX_DIAGNOSTIC(UnameIdentity, "Linux uname requires a declared "
                                        "linux_kernel.uname identity")
 NEVERD_LINUX_DIAGNOSTIC(UnameMixedAccess,
@@ -468,14 +602,14 @@ NEVERD_LINUX_DIAGNOSTIC(InterpreterImage,
                         "the program's architecture")
 NEVERD_LINUX_DIAGNOSTIC(StreamOptions,
                         "linux_files stream metadata must describe a pipe")
-NEVERD_LINUX_DIAGNOSTIC(StreamIoctl,
-                        "Linux standard stream ioctl is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(StreamIoctl, "Linux standard stream ioctl is unmodeled")
 NEVERD_LINUX_DIAGNOSTIC(ResourceLimitWrite,
                         "setting a Linux resource limit is unmodeled")
 NEVERD_LINUX_DIAGNOSTIC(ResourceLimitValue,
                         "Linux resource limit {0} has no modeled value")
-NEVERD_LINUX_DIAGNOSTIC(ResourceLimitPartialOutput,
-                        "partial Linux resource-limit output fault is unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(
+    ResourceLimitPartialOutput,
+    "partial Linux resource-limit output fault is unmodeled")
 NEVERD_LINUX_DIAGNOSTIC(RandomSource,
                         "getrandom has no deterministic model entropy source")
 NEVERD_LINUX_DIAGNOSTIC(RobustListExit,
@@ -502,7 +636,8 @@ NEVERD_LINUX_DIAGNOSTIC(
     FileSystemStatusMissing,
     "Linux filesystem status requires explicit observations")
 NEVERD_LINUX_DIAGNOSTIC(
-    FileSeekMode, "Linux memory-file SEEK_DATA and SEEK_HOLE are unmodeled")
+    FileSeekMode,
+    "Linux memory-file SEEK_DATA and SEEK_HOLE require tracked allocation")
 NEVERD_LINUX_DIAGNOSTIC(AndroidOptions,
                         "Android options require the Android native profile")
 NEVERD_LINUX_DIAGNOSTIC(
@@ -556,12 +691,18 @@ NEVERD_LINUX_DIAGNOSTIC(TimePartialOutput,
 NEVERD_LINUX_DIAGNOSTIC(
     TimeClockOption, "linux_time requires distinct supported Linux clock IDs")
 NEVERD_LINUX_DIAGNOSTIC(TimeCPUObservation,
-                        "Linux process CPU clocks require consistent task "
+                        "Linux CPU clocks require consistent task "
                         "observations and nonnegative seconds")
 NEVERD_LINUX_DIAGNOSTIC(TimeCPUTargetMissing,
                         "CPU clock target process is not modeled")
-NEVERD_LINUX_DIAGNOSTIC(TimeThreadCPUClock,
-                        "encoded per-thread CPU clocks are unmodeled")
+NEVERD_LINUX_DIAGNOSTIC(
+    TimeHRTimerResolution,
+    "clock_getres requires linux_time.hrtimer_resolution_ns")
+NEVERD_LINUX_DIAGNOSTIC(TimeTickHz, "clock_getres requires linux_time.tick_hz")
+NEVERD_LINUX_DIAGNOSTIC(TimeAlarmRTC,
+                        "alarm clocks require an observed RTC state")
+NEVERD_LINUX_DIAGNOSTIC(TimeResolutionOption,
+                        "invalid linux_time clock resolution or RTC state")
 NEVERD_LINUX_DIAGNOSTIC(PollLimitMissing,
                         "ppoll requires an explicit guest descriptor limit")
 NEVERD_LINUX_DIAGNOSTIC(PollSignalMaskUnsupported,
@@ -579,9 +720,8 @@ NEVERD_LINUX_DIAGNOSTIC(TimeDynamicClock,
 NEVERD_LINUX_DIAGNOSTIC(TimezoneMissing,
                         "Linux timezone has no explicit linux_time input")
 NEVERD_LINUX_DIAGNOSTIC(
-    TimeAdvanceClock,
-    "virtual time advancement supports realtime, monotonic, "
-    "monotonic raw, boottime and fixed process CPU clocks only")
+    TimeAdvanceClock, "virtual time advancement supports realtime, monotonic, "
+                      "monotonic raw, boottime and fixed CPU clocks only")
 NEVERD_LINUX_DIAGNOSTIC(
     TimeAdvanceOverflow,
     "Linux virtual clock advancement exceeds its modeled range")
@@ -631,4 +771,31 @@ NEVERD_LINUX_X64_SERVICE(Alarm, 37, 1)
 NEVERD_LINUX_SERVICE(ClockNanosleep, 230, 115, 4)
 NEVERD_LINUX_SERVICE(GetIntervalTimer, 36, 102, 2)
 NEVERD_LINUX_SERVICE(SetIntervalTimer, 38, 103, 3)
+NEVERD_LINUX_SERVICE(ReadV, 19, 65, 3)
+NEVERD_LINUX_SERVICE(PWrite, 18, 68, 4)
+NEVERD_LINUX_SERVICE(PReadV, 295, 69, 5)
+NEVERD_LINUX_SERVICE(PWriteV, 296, 70, 5)
+NEVERD_LINUX_SERVICE(PReadV2, 327, 286, 6)
+NEVERD_LINUX_SERVICE(PWriteV2, 328, 287, 6)
+NEVERD_LINUX_SERVICE(GetRusage, 98, 165, 2)
+NEVERD_LINUX_SERVICE(Times, 100, 153, 1)
+NEVERD_LINUX_SERVICE(SchedGetScheduler, 145, 120, 1)
+NEVERD_LINUX_SERVICE(SchedGetParam, 143, 121, 2)
+NEVERD_LINUX_SERVICE(SchedGetAttr, 315, 275, 4)
+NEVERD_LINUX_SERVICE(SchedRRGetInterval, 148, 127, 2)
+NEVERD_LINUX_SERVICE(ListXAttr, 194, 11, 3)
+NEVERD_LINUX_SERVICE(LListXAttr, 195, 12, 3)
+NEVERD_LINUX_SERVICE(FListXAttr, 196, 13, 3)
+NEVERD_LINUX_SERVICE(GetResUID, 118, 148, 3)
+NEVERD_LINUX_SERVICE(GetResGID, 120, 150, 3)
+NEVERD_LINUX_SERVICE(GetGroups, 115, 158, 2)
+NEVERD_LINUX_SERVICE(GetPGID, 121, 155, 1)
+NEVERD_LINUX_SERVICE(GetSID, 124, 156, 1)
+#endif
+#ifdef NEVERD_LINUX_X64_SERVICE
+NEVERD_LINUX_X64_SERVICE(GetPgrp, 111, 0)
+#endif
+#ifdef NEVERD_LINUX_SERVICE
+NEVERD_LINUX_SERVICE(Truncate, 76, 45, 2)
+NEVERD_LINUX_SERVICE(Ftruncate, 77, 46, 2)
 #endif

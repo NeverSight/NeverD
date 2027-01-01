@@ -139,7 +139,7 @@ BionicResult Bionic::ThreadAttributes::init() {
   const Field Fields[] = {{FlagsOffset, 4, 0},
                           {StackBaseOffset, 8, 0},
                           {StackSizeOffset, 8, DefaultStackSize},
-                          {GuardSizeOffset, 8, PageSize},
+                          {GuardSizeOffset, 8, Model.Layout.PageSize},
                           {PolicyOffset, 4, NormalPolicy},
                           {PriorityOffset, 4, 0}};
   for (const auto &F : Fields)
@@ -207,7 +207,8 @@ BionicResult Bionic::ThreadAttributes::setStackSize() {
 }
 
 BionicResult Bionic::ThreadAttributes::setStack() {
-  if (A[2] < MinimumStackSize || A[2] % PageSize || A[1] % PageSize)
+  if (A[2] < MinimumStackSize || A[2] % Model.Layout.PageSize ||
+      A[1] % Model.Layout.PageSize)
     return value(linux_model::InvalidArgument);
   if (auto E = fieldAccess(StackBaseOffset, 16, Write))
     return std::move(E);

@@ -16,6 +16,13 @@
 #include <cstddef>
 #include <cstdint>
 
+// Pipeline limits are also consumed by tools that build without LLVM.
+// Keep only the numeric part of the private-frame table here.
+namespace neverd::frame_access {
+#define LLVM_FRAME_VALUE(Name, Value) inline constexpr unsigned Name = Value;
+#include "neverd/analysis/LLVMPrivateFrameAccesses.def"
+} // namespace neverd::frame_access
+
 namespace neverd::analysis {
 
 // include/neverd/analysis/BytecodeDecoder.h

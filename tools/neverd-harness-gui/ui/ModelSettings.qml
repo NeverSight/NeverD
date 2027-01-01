@@ -8,10 +8,12 @@ SheetDialog {
     required property var backend
     property var protocols: ["responses", "messages", "chat-completions"]
     readonly property var tokenFields: ["auto", "max_completion_tokens", "max_tokens"]
-    readonly property string selectedProtocol: protocols[protocol.currentIndex]
+    readonly property var protocolNames: ["OpenAI Responses", "Anthropic Messages", "OpenAI Chat Completions"]
+    readonly property bool byModel: !useSubscription && protocol.currentIndex === protocols.length
+    readonly property string selectedProtocol: protocols[byModel ? fallback.currentIndex : protocol.currentIndex] || "responses"
     // Hidden fields keep their saved values. In particular, a partially
     // edited Messages version must not block a switch to Responses.
-    readonly property string apiVersion: selectedProtocol === "messages"
+    readonly property string apiVersion: byModel || selectedProtocol === "messages"
                                          ? version.text : (baseline.anthropicVersion || "")
     property var capabilities: ({})
     property string selectedEffort: ""
@@ -20,6 +22,9 @@ SheetDialog {
         capabilities = caps || {}
     }
     property var baseline: ({})
+    readonly property bool useSubscription: !!baseline.subscription
+    readonly property string requestKey: useSubscription ? "" : secret.text
+    readonly property bool clearKey: !useSubscription && removeKey.checked
     property int lookupId: 0
     property int listId: 0
     property bool fetchingModels: false
@@ -51,18 +56,19 @@ SheetDialog {
         text: qsTr("Model and analysis settings")
     }
     function values() {
-        return {protocol: selectedProtocol, url: endpoint.text.trim(), model: modelName.text.trim(),
+        return Object.assign(serverSettings(), {model: modelName.text.trim(),
+            imageInput: ["auto", "enabled", "disabled"][imageMode.currentIndex] || "auto",
             contextTokens: Number(contextSize.text), followModelContext: followLimit.checked,
             outputTokens: Number(outputSize.text), useModelDefaults: usingDefaults,
             timeoutSeconds: Number(timeout.text), maxAgents: Number(agents.text),
-            maxDepth: Number(depth.text), anthropicVersion: apiVersion,
-            completionTokenField: selectedProtocol === "chat-completions"
+            maxDepth: Number(depth.text),
+            completionTokenField: byModel || selectedProtocol === "chat-completions"
                                   ? tokenFields[tokenField.currentIndex] : (baseline.completionTokenField || "auto"),
-            capabilities: capabilities, reasoningEffort: efforts[effort.currentIndex] || ""}
+            capabilities: capabilities, reasoningEffort: efforts[effort.currentIndex] || ""})
     }
     function serverSettings() {
-        return {protocol: selectedProtocol, url: endpoint.text.trim(),
-                anthropicVersion: apiVersion}
+        return {protocol: selectedProtocol, autoProtocol: byModel, url: endpoint.text.trim(),
+                anthropicVersion: apiVersion, subscription: baseline.subscription || "", subscriptionDraft: connection.draft}
     }
     function invalidateModels() {
         ++listId
@@ -83,7 +89,7 @@ SheetDialog {
         invalidateModels()
         fetchingModels = true
         picker.show()
-        backend.requestModelList(listId, serverSettings(), secret.text, removeKey.checked)
+        backend.requestModelList(listId, serverSettings(), requestKey, clearKey)
     }
     function chooseModel() {
         if (picker.models.length) picker.show()
@@ -133,7 +139,7 @@ SheetDialog {
         checkingLimit = true
         const settings = serverSettings()
         settings.model = modelName.text.trim()
-        backend.requestModelContext(++lookupId, settings, secret.text, removeKey.checked)
+        backend.requestModelContext(++lookupId, settings, requestKey, clearKey)
     }
     Timer {
         id: lookupDelay
@@ -143,10 +149,16 @@ SheetDialog {
     // The CLI's saved settings; empty while the CLI is unavailable, when
     // every field starts blank instead of failing.
     function load() {
-        baseline = backend.modelSettings || ({})
+        mcp.text = backend.mcpPath || ""
+        loadProfile(backend.modelSettings || ({}))
+        connection.load()
+    }
+    function loadProfile(profile) {
+        baseline = profile
         limitsHelp.checked = false
         const text = value => value === undefined || value === null ? "" : String(value)
-        protocol.currentIndex = Math.max(0, protocols.indexOf(baseline.protocol))
+        fallback.currentIndex = Math.max(0, protocols.indexOf(baseline.protocol))
+        protocol.currentIndex = baseline.autoProtocol ? protocols.length : fallback.currentIndex
         endpoint.text = text(baseline.url); modelName.text = text(baseline.model)
         contextSize.text = text(baseline.contextTokens); outputSize.text = text(baseline.outputTokens)
         manualLimit = baseline.followModelContext && !baseline.useModelDefaults ? "" : contextSize.text
@@ -154,11 +166,12 @@ SheetDialog {
         agents.text = text(baseline.maxAgents); depth.text = text(baseline.maxDepth)
         version.text = text(baseline.anthropicVersion)
         tokenField.currentIndex = Math.max(0, tokenFields.indexOf(baseline.completionTokenField))
+        imageMode.currentIndex = Math.max(0, ["auto", "enabled", "disabled"].indexOf(baseline.imageInput))
         capabilities = baseline.capabilities || {}
         usingDefaults = !!baseline.useModelDefaults && defaults.known
         serverWindow = usingDefaults ? baseline.contextTokens : 0
         selectedEffort = baseline.reasoningEffort || ""
-        mcp.text = text(backend.mcpPath); secret.clear(); removeKey.checked = false; reveal.checked = false
+        secret.clear(); removeKey.checked = false; reveal.checked = false
         followLimit.checked = !!baseline.followModelContext || !modelName.text
         checkLimit()
     }
@@ -183,6 +196,7 @@ SheetDialog {
         // The next /effort must focus and reveal the row again, even if
         // this dialog was dismissed with focus still on the same control.
         form.focus = false
+        connection.reset()
         serverChanged()
         secret.clear()
         backend.cancelConnectionTest()
@@ -230,7 +244,19 @@ SheetDialog {
             id: fields
             width: form.availableWidth
             spacing: Theme.spaceSmall
+            SubscriptionConnection {
+                id: connection
+                Layout.fillWidth: true
+                backend: dialog.backend
+                onApproved: profile => {
+                    dialog.backend.cancelConnectionTest()
+                    dialog.serverChanged()
+                    dialog.loadProfile(profile)
+                    form.scrollToStart()
+                }
+            }
             GridLayout {
+                visible: !dialog.useSubscription
                 Layout.fillWidth: true
                 // Keep the protocol picker legible when the window narrows.
                 columns: form.availableWidth >= Math.max(520, Theme.baseMetrics.height * 24) ? 2 : 1
@@ -245,9 +271,13 @@ SheetDialog {
                         id: protocol
                         objectName: "modelProtocol"
                         Accessible.name: protocolLabel.text
-                        model: ["OpenAI Responses", "Anthropic Messages", "OpenAI Chat Completions"]
+                        model: dialog.protocolNames.concat([qsTr("Automatic (by model)")])
                         Layout.fillWidth: true
-                        onActivated: { dialog.serverChanged(); dialog.checkLimit() }
+                        onActivated: {
+                            if (!dialog.byModel) fallback.currentIndex = currentIndex
+                            dialog.invalidateLimit()
+                            dialog.checkLimit()
+                        }
                     }
                 }
                 ColumnLayout {
@@ -257,6 +287,7 @@ SheetDialog {
                     FormLabel { id: urlLabel; text: qsTr("API URL") }
                     Field {
                         id: endpoint; Layout.fillWidth: true
+                        objectName: "modelApiUrl"
                         Accessible.name: urlLabel.text
                         onTextEdited: {
                             // A key typed for the previous address needs an explicit new choice.
@@ -264,14 +295,30 @@ SheetDialog {
                             dialog.serverChanged()
                         }
                         onEditingFinished: dialog.checkLimit()
-                        placeholderText: protocol.currentIndex === 1 ? "https://api.anthropic.com/v1" : "https://api.openai.com/v1"
+                        placeholderText: dialog.selectedProtocol === "messages" ? "https://api.anthropic.com/v1" : "https://api.openai.com/v1"
                     }
                 }
             }
-            Label { textFormat: Text.PlainText; text: qsTr("Enter an API base URL or a full endpoint URL. Self-hosted services can use HTTP."); color: Theme.secondary; wrapMode: Text.Wrap; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
-            FormLabel { id: keyLabel; text: qsTr("API key"); Layout.topMargin: Theme.spaceSmall }
+            RowLayout {
+                visible: dialog.byModel
+                Layout.fillWidth: true
+                spacing: Theme.spaceMedium
+                FormLabel { id: fallbackLabel; text: qsTr("Fallback protocol") }
+                ChoiceField {
+                    id: fallback
+                    objectName: "modelFallbackProtocol"
+                    Accessible.name: fallbackLabel.text
+                    model: dialog.protocolNames
+                    Layout.fillWidth: true
+                    onActivated: { dialog.invalidateLimit(); dialog.checkLimit() }
+                }
+            }
+            Label { visible: !dialog.useSubscription; textFormat: Text.PlainText; text: qsTr("Enter an API base URL or a full endpoint URL. Self-hosted services can use HTTP."); color: Theme.secondary; wrapMode: Text.Wrap; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
+            FormLabel { id: keyLabel; visible: !dialog.useSubscription; text: qsTr("API key"); Layout.topMargin: Theme.spaceSmall }
             Field {
                 id: secret
+                objectName: "modelApiKey"
+                visible: !dialog.useSubscription
                 readonly property string instructions: dialog.hasSavedKey
                     ? qsTr("Saved · Leave empty to keep the current key")
                     : qsTr("Enter an API key, or leave empty for a local service without authentication")
@@ -286,7 +333,7 @@ SheetDialog {
                 inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
             }
             Label {
-                visible: secret.separateHint
+                visible: !dialog.useSubscription && secret.separateHint
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
                 text: secret.instructions
@@ -295,6 +342,7 @@ SheetDialog {
                 font.pointSize: Theme.smallPointSize
             }
             GridLayout {
+                visible: !dialog.useSubscription
                 Layout.fillWidth: true
                 columns: removeKey.visible && reveal.implicitWidth + columnSpacing + removeKey.implicitWidth > form.availableWidth ? 1 : 2
                 columnSpacing: Theme.spaceMedium
@@ -383,6 +431,18 @@ SheetDialog {
                 color: Theme.error
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.spaceMedium
+                FormLabel { id: imageModeLabel; text: qsTr("Image input") }
+                ChoiceField {
+                    id: imageMode
+                    objectName: "imageInputMode"
+                    Accessible.name: imageModeLabel.text
+                    Layout.fillWidth: true
+                    model: [qsTr("Auto (model capabilities)"), qsTr("Enabled"), qsTr("Disabled")]
+                }
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -562,7 +622,7 @@ SheetDialog {
                 }
                 FormLabel {
                     id: versionLabel
-                    visible: dialog.selectedProtocol === "messages"
+                    visible: dialog.byModel || (!dialog.useSubscription && dialog.selectedProtocol === "messages")
                     Layout.columnSpan: 2
                     text: qsTr("Anthropic API version")
                 }
@@ -570,7 +630,7 @@ SheetDialog {
                     id: version
                     objectName: "modelApiVersion"
                     Accessible.name: versionLabel.text
-                    visible: dialog.selectedProtocol === "messages"
+                    visible: versionLabel.visible
                     Layout.columnSpan: 2
                     Layout.fillWidth: true
                     onTextEdited: dialog.serverChanged()
@@ -578,7 +638,7 @@ SheetDialog {
                 }
                 FormLabel {
                     id: tokenFieldLabel
-                    visible: dialog.selectedProtocol === "chat-completions"
+                    visible: dialog.byModel || (!dialog.useSubscription && dialog.selectedProtocol === "chat-completions")
                     Layout.columnSpan: 2
                     text: qsTr("Chat output field")
                 }
@@ -586,7 +646,7 @@ SheetDialog {
                     id: tokenField
                     objectName: "modelChatOutputField"
                     Accessible.name: tokenFieldLabel.text
-                    visible: dialog.selectedProtocol === "chat-completions"
+                    visible: tokenFieldLabel.visible
                     Layout.columnSpan: 2
                     model: [qsTr("Automatic")].concat(dialog.tokenFields.slice(1))
                     Layout.fillWidth: true
@@ -598,14 +658,14 @@ SheetDialog {
                 text: qsTr("The main conversation works directly. It can start optional subtasks when useful. Set concurrency to 1 or subtask depth to 0 to disable them. Ordinary questions have no cumulative token limit. Goals keep their configured budgets.")
                 color: Theme.secondary; wrapMode: Text.Wrap; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true
             }
-            Label { textFormat: Text.PlainText; text: backend.connectionStatus; visible: text.length > 0; color: Theme.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
-            Label { textFormat: Text.PlainText; text: backend.credentialStatus; visible: text.length > 0; color: Theme.secondary; wrapMode: Text.Wrap; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
+            Label { textFormat: Text.PlainText; text: dialog.backend.connectionStatus; visible: text.length > 0; color: Theme.text; wrapMode: Text.Wrap; Layout.fillWidth: true }
+            Label { textFormat: Text.PlainText; text: dialog.backend.credentialStatus; visible: text.length > 0; color: Theme.secondary; wrapMode: Text.Wrap; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
             ActionButton {
                 text: qsTr("Reload key from system keychain")
-                visible: dialog.hasSavedKey
-                enabled: !backend.credentialBusy
+                visible: dialog.hasSavedKey && !connection.staged
+                enabled: !dialog.backend.credentialBusy
                 Layout.maximumWidth: form.availableWidth
-                onClicked: backend.reloadCredential()
+                onClicked: dialog.backend.reloadCredential()
             }
             Label { textFormat: Text.PlainText; text: qsTr("After saving, new tasks use the new settings; running tasks keep their original settings."); color: Theme.secondary; wrapMode: Text.Wrap; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
         }
@@ -615,11 +675,13 @@ SheetDialog {
         readonly property real buttonWidth: Math.max(cancelButton.implicitWidth, saveButton.implicitWidth)
         spacing: Theme.spaceSmall
         ActionButton {
+            objectName: "testModelConnection"
             Layout.leftMargin: Theme.dialogPadding; Layout.bottomMargin: Theme.dialogPadding - 4
-            quiet: !backend.testingConnection
-            text: backend.testingConnection ? qsTr("Stop test") : qsTr("Test connection")
-            enabled: backend.testingConnection || dialog.validTokenPair
-            onClicked: backend.testingConnection ? backend.cancelConnectionTest() : backend.testConnection(dialog.values(), secret.text, removeKey.checked)
+            quiet: !dialog.backend.testingConnection
+            text: dialog.backend.testingConnection ? qsTr("Stop test") : qsTr("Test connection")
+            enabled: dialog.backend.testingConnection || dialog.validTokenPair
+            onClicked: dialog.backend.testingConnection ? dialog.backend.cancelConnectionTest()
+                        : dialog.backend.testConnection(dialog.values(), dialog.requestKey, dialog.clearKey)
         }
         Item { Layout.fillWidth: true }
         ActionButton {
@@ -641,8 +703,8 @@ SheetDialog {
             Layout.bottomMargin: Theme.dialogPadding - 4
             text: qsTr("Save")
             primary: true
-            enabled: !backend.credentialBusy && dialog.contextReady && dialog.validTokenPair
-            onClicked: backend.updateModelSettings(dialog.values(), secret.text, removeKey.checked, mcp.text)
+            enabled: !dialog.backend.credentialBusy && dialog.contextReady && dialog.validTokenPair
+            onClicked: dialog.backend.updateModelSettings(dialog.values(), dialog.requestKey, dialog.clearKey, mcp.text)
         }
     }
 }

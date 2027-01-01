@@ -12,8 +12,10 @@
 //===----------------------------------------------------------------------===//
 
 #include "HighDCEDetail.h"
+#include "HighRuntimeEntries.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/high/HighExprVisits.h"
 #include "neverd/ir/high/MedToHigh.h"
 
 #include <functional>
@@ -34,7 +36,7 @@ static void renameVars(std::vector<HighStmt> &Stmts,
   HighExprSet Seen;
   std::function<void(const ExprPtr &)> CollectVars;
   CollectVars = [&](const ExprPtr &E) {
-    if (!E || !Seen.insert(E.get()).second)
+    if (!firstVisitThroughOwner(E, Seen))
       return;
     if (E->Kind == ExprKind::Var && E->Var.Kind == MedVar::Reg &&
         E->Var.SSAVer > 0) {
@@ -60,7 +62,7 @@ static void renameVars(std::vector<HighStmt> &Stmts,
     HighExprSet RenameSeen;
     std::function<void(ExprPtr &)> DoRename;
     DoRename = [&](ExprPtr &E) {
-      if (!E || !RenameSeen.insert(E.get()).second)
+      if (!firstVisitThroughOwner(E, RenameSeen))
         return;
       if (E->Kind == ExprKind::Var && E->Var.Kind == MedVar::Reg &&
           E->Var.SSAVer > 0) {
@@ -92,7 +94,7 @@ void renameVars(HighFunc &Func) {
 
 static void collectRefExprLocal(const ExprPtr &E, VarKeySet &Refs,
                                 HighExprSet &Seen) {
-  if (!E || !Seen.insert(E.get()).second)
+  if (!firstVisitThroughOwner(E, Seen))
     return;
   if (E->Kind == ExprKind::Var)
     Refs.insert(VK(E->Var));
@@ -173,8 +175,8 @@ static bool eliminateDeadAssignsLocal(std::vector<HighStmt> &Stmts,
 }
 
 static void postRenameCleanupImpl(std::vector<HighStmt> &Stmts,
-                                  const MedVar *SourceCapture) {
-  const std::set<va_t> Entered = enteredAddresses(Stmts);
+                                  const MedVar *SourceCapture,
+                                  const std::set<va_t> &Entered) {
   std::function<void(std::vector<HighStmt> &)> RemoveSelfAssigns;
   RemoveSelfAssigns = [&](std::vector<HighStmt> &Body) {
     eraseKeepingBranchEntries(Body, Entered, [](const HighStmt &S) {
@@ -255,12 +257,15 @@ static void postRenameCleanupImpl(std::vector<HighStmt> &Stmts,
 }
 
 void postRenameCleanup(std::vector<HighStmt> &Stmts) {
-  postRenameCleanupImpl(Stmts, nullptr);
+  postRenameCleanupImpl(Stmts, nullptr, enteredAddresses(Stmts));
 }
 
 void postRenameCleanup(HighFunc &Func) {
+  std::set<va_t> Entered = enteredAddresses(Func.Body);
+  Entered.merge(runtimeEntries(Func));
   postRenameCleanupImpl(
-      Func.Body, Func.SwiftErrorEntry ? &Func.SwiftErrorEntry->Input : nullptr);
+      Func.Body, Func.SwiftErrorEntry ? &Func.SwiftErrorEntry->Input : nullptr,
+      Entered);
 }
 
 } // namespace neverd

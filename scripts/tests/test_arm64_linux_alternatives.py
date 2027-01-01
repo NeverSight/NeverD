@@ -85,7 +85,7 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
                version="5.10.0", contexts=False, recovery=False,
                modern_kallsyms=False, indexed_kallsyms=False, bad_sequence=False,
                extra_symbols=(), symbol_prefixes=(), layout="relative", text_only=False,
-               boot_entry=None):
+               boot_entry=None, total_symbols=None):
     """Write a flat Image with embedded kallsyms and linked alt_instr records."""
     table_offset = (RECOVERY_TABLE_OFFSET if recovery else
                     CONTEXT_TABLE_OFFSET if contexts else TABLE_OFFSET)
@@ -322,6 +322,9 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
             symbols.append((target, "Tprimary_entry"))
             struct.pack_into("<I", data, 4, branch(4, target))
         data.extend(bytes(start + 0x1200 - len(data)))
+    if total_symbols is not None:
+        assert total_symbols >= len(symbols)
+        symbols.extend((start, f"tgroup{i}") for i in range(total_symbols - len(symbols)))
     symbols.sort(key=lambda item: item[0])
 
     packed = layout == "pc-relative"
@@ -368,6 +371,10 @@ def make_image(start, *, magic=True, overlap=False, bad_index=False, percpu=Fals
         for token, prefix in prefix_tokens.items():
             if encoded.startswith(prefix):
                 encoded = bytes([token]) + encoded[len(prefix):]
+                break
+            # A type-only token can precede the first compressed word.
+            if encoded.startswith(prefix, 1):
+                encoded = encoded[:1] + bytes([token]) + encoded[1 + len(prefix):]
                 break
         length = len(encoded)
         if (modern_kallsyms or indexed_kallsyms or packed) and length >= 128:
@@ -910,6 +917,30 @@ def check_raw_kernel_platform(neverd, folder):
     assert "Platform: darwin" in info(bad_index=True)
 
 
+def check_patchable_entries(neverd, folder):
+    # No call sites. A symbol and two ftrace NOPs precede each prologue.
+    # In the first function the argument copy also precedes PACIASP.
+    path = folder / "patchable.Image"
+    at, base = 0x400, 0x530000
+    labels = [(at, "tpatchable_add"), (at + 32, "Tpatchable_next")]
+    data = bytearray(make_image(0x1000, extra_symbols=labels))
+    struct.pack_into("<7I", data, at, NOP, NOP, 0xAA0003E2, PACIASP,
+                     0x91001C40, AUTIASP, RET)  # mov x2,x0; add x0,x2,#7
+    struct.pack_into("<6I", data, at + 32, NOP, NOP, PACIASP,
+                     0xD2800240, AUTIASP, RET)
+    path.write_bytes(data)
+    opts = [str(path), "--loader=binary", "--processor=aarch64", f"--load-base={base:#x}"]
+    entry = base + at
+    funcs = json.loads(subprocess.check_output([neverd, "funcs", "--json", *opts]))
+    starts = {int(f["addr"], 16) for f in funcs}
+    assert {x for x in starts if entry <= x < entry + 56} == {entry, entry + 32}
+    for route in (["decompile"], ["decompile", "--llvm"],
+                  ["decompile", "--llvm", "--llvm-opt=O0"], ["fast-decompile"]):
+        source = subprocess.check_output([neverd, *route, *opts, f"--func={entry:#x}"],
+                                         text=True)
+        assert re.search(r"\breturn\b[^;]*\+ 7\b", source), (route, source)
+
+
 def check_kernel_signature_entries(neverd, folder):
     # This leaf is not called and has no entry marker. A text label alone
     # does not make it a function, and the PAT must prove every byte and
@@ -992,6 +1023,24 @@ def check_kallsyms_layouts(neverd, folder):
     path, output = folder / "layout.Image", folder / "layout.c"
     opts = [str(path), "--loader=binary", "--processor=aarch64"]
     start = 0x1000
+    # Several aligned offsets look like the start of the index. The
+    # real one can end at EOF, but all 256 offsets must be present.
+    data = make_image(start)
+    struct.pack_into("<64I", data, 0x640, *([0x10000] * 64))
+    for tail in (0, 1, 124, 127, 128):
+        path.write_bytes(data + bytes(tail))
+        assert "kallsyms" in subprocess.check_output([neverd, "info", *opts], text=True)
+    for missing in (1, 4, 512):
+        path.write_bytes(data[:-missing])
+        assert "kallsyms" not in subprocess.check_output([neverd, "info", *opts], text=True)
+
+    # A full group occupies exactly 768 sequence bytes. Padding the
+    # preceding or following partial group must preserve its marker count.
+    for count in (255, 256, 257, 511, 512, 513):
+        data = make_image(start, indexed_kallsyms=True, total_symbols=count)
+        path.write_bytes(data)
+        assert "kallsyms" in subprocess.check_output([neverd, "info", *opts], text=True), count
+
     aliases = [(start, f"talias{i}") for i in range(270)]
     # _text and _stext are distinct. The latter can be the first symbol in
     # a text-only build. Equal addresses have different PC-relative words.
@@ -2248,8 +2297,8 @@ def check_kernel_calls(neverd, folder, start, base, *, elf=False):
     data = make_image(start, contexts=True, version="6.1.93-android14-11-fixture",
                       indexed_kallsyms=True,
                       extra_symbols=[(at, "T" + name) for at, name, _ in symbols],
-                      symbol_prefixes=("Thrtimer_", "Trcu_note_context_", "Tfortify_",
-                                       "Tcheck_and_switch_", "Tfinish_task_"))
+                      symbol_prefixes=("hrtimer_cancel", "Trcu_note_context_", "Tfortify_",
+                                       "check_and_switch_", "Tfinish_task_"))
     for at, _, ops in symbols:
         struct.pack_into("<" + "I" * len(ops), data, at, *ops)
     struct.pack_into("<I", data, failure + len(terminal) * 4, 0xFFFFFFFF)
@@ -3003,6 +3052,7 @@ def main():
     if args.group in (None, "Kallsyms"):
         with tempfile.TemporaryDirectory() as directory:
             check_raw_kernel_platform(args.neverd, Path(directory))
+            check_patchable_entries(args.neverd, Path(directory))
             check_kernel_signature_entries(args.neverd, Path(directory))
             check_kallsyms_layouts(args.neverd, Path(directory))
             check_legacy_bss(args.neverd, Path(directory))

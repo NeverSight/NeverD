@@ -244,6 +244,9 @@ neverd_execution_create_v1(const neverd_execution_options_v1 *Options,
           if (Input->EnvironmentKind == "buffer")
             return e::createBufferExecution(std::move(*Input),
                                             Sources->state().Sources);
+          if (Input->EnvironmentKind == "linux-kernel")
+            return e::createLinuxKernelExecution(std::move(*Input),
+                                                 Sources->state().Sources);
           return failure("unsupported execution environment: " +
                          Input->EnvironmentKind);
         }();

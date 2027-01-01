@@ -26,6 +26,7 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QCryptographicHash>
+#include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFontInfo>
@@ -38,14 +39,18 @@
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalSpy>
+#include <QTabWidget>
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
 #include <QToolButton>
+#include <QVBoxLayout>
+#include <kddockwidgets/qtwidgets/views/DockWidget.h>
 
 using namespace neverd::gui::web;
 
@@ -599,7 +604,537 @@ private slots:
     }
     QVERIFY(Dialog->close());
   }
+  void droppedEvidenceAndJournalsOnlyPreview() {
+    if (!WebAvailable)
+      QSKIP("Offline backend omitted");
+    QTemporaryDir Directory;
+    const auto Path = Directory.filePath("package.json");
+    const auto Saved = Directory.filePath("example.ndreview");
+    QVERIFY(write(Path, R"({"name":"example","version":"1.0.0"})"));
+    QString Error;
+    QVERIFY(ReviewJournal::save(
+        Saved, ReviewJournal::create(summary(), decisions()), Error));
+    QWidget Owner;
+    QVBoxLayout Contents(&Owner);
+    PackageReviewDialog Page(QString::fromLocal8Bit(TEST_WEB_WORKER), &Owner,
+                             neverd::gui::ToolPlacement::Dock);
+    Contents.addWidget(&Page);
+    auto *Session = Page.findChild<PackageSession *>();
+    auto *Commit = Page.findChild<QPushButton *>("packageCommit");
+    auto *Assess = Page.findChild<QPushButton *>("packageAssess");
+    auto *Restore = Page.findChild<QPushButton *>("packageRestore");
+    auto *Status = Page.findChild<QLabel *>("packageJournalStatus");
+    QVERIFY(Session && Commit && Assess && Restore && Status);
+    // The first drop creates the page before its private worker is ready.
+    // A newer drop wins. Neither one may implicitly capture any bytes.
+    QSignalSpy Preview(Session, &PackageSession::previewReady);
+    Page.capturePath(Directory.filePath("superseded.json"));
+    Page.capturePath(Path);
+    Owner.show();
+    QTRY_VERIFY_WITH_TIMEOUT(!Session->busy(), TimeoutMs);
+    QCOMPARE(Preview.size(), 1);
+    QVERIFY(!Session->preview().isEmpty() && Session->artifacts().isEmpty());
+    QVERIFY(Commit->isEnabled() && !Assess->isEnabled());
+    Commit->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!Session->busy(), TimeoutMs);
+    QVERIFY(Assess->isEnabled() && Session->assessment().isEmpty());
+    Assess->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!Session->busy(), TimeoutMs);
+    QVERIFY2(!Session->findings().isEmpty(), qPrintable(Session->error()));
+    const auto Before = Session->journal();
+    QVERIFY(!Restore->isEnabled());
+    QSignalSpy Changes(Session, &PackageSession::changed);
+    Page.openJournal(Saved);
+    QVERIFY(Status->text().contains("2 assertions") && Restore->isEnabled());
+    QCOMPARE(Changes.count(), 0);
+    QCOMPARE(Session->journal(), Before);
+    // A refused replacement must not leave the previous journal armed.
+    QVERIFY(write(Saved, "{}"));
+    Page.openJournal(Saved);
+    QVERIFY(Status->text().contains("invalid_review_journal"));
+    QVERIFY(!Restore->isEnabled());
+    QCOMPARE(Changes.count(), 0);
+    QCOMPARE(Session->journal(), Before);
+    if (QGuiApplication::platformName() == "offscreen") {
+      bool Offered = false;
+      QTimer Watch;
+      connect(&Watch, &QTimer::timeout, &Page, [&] {
+        if (auto *Chooser = qobject_cast<QFileDialog *>(
+                QApplication::activeModalWidget())) {
+          Offered = Chooser->acceptMode() == QFileDialog::AcceptSave;
+          Chooser->reject();
+        }
+      });
+      Watch.start(10);
+      auto *Filter = Page.findChild<QLineEdit *>("packageFindingFilter");
+      QVERIFY(Filter);
+      Filter->setFocus();
+      QTRY_VERIFY(Filter->hasFocus());
+      QTest::keySequence(Filter, QKeySequence::Save);
+      QVERIFY(Offered);
+      QCOMPARE(Session->journal(), Before);
+    }
+    QVERIFY(Page.requestWorkbenchClose(&Owner));
+    QVERIFY(Session->ready());
+  }
+
+  void reviewUsesTheDocumentWidth() {
+    if (!WebAvailable)
+      QSKIP("Offline backend omitted");
+    QTemporaryDir Directory;
+    const auto Manifest = Directory.filePath("package.json");
+    QVERIFY(write(Manifest, R"({"name":"paper","version":"1.0.0"})"));
+    QWidget Window;
+    QVBoxLayout Layout(&Window);
+    Layout.setContentsMargins(0, 0, 0, 0);
+    PackageReviewDialog Page(QString::fromLocal8Bit(TEST_WEB_WORKER), &Window,
+                             neverd::gui::ToolPlacement::Dock);
+    Layout.addWidget(&Page);
+    Window.resize(1270, 610);
+    Window.show();
+    auto *Session = Page.findChild<PackageSession *>();
+    auto *Capture = Page.findChild<QPushButton *>("packageCommit");
+    auto *Assess = Page.findChild<QPushButton *>("packageAssess");
+    auto *Container = Page.findChild<QComboBox *>("packageContainer");
+    auto *Table = Page.findChild<QTableView *>("packageFindings");
+    auto *Search = Page.findChild<QLineEdit *>("packageFindingFilter");
+    auto *Raw = Page.findChild<QPlainTextEdit *>("packageFindingDetails");
+    auto *Body = Page.findChild<QScrollArea *>();
+    QVERIFY(Session && Capture && Assess && Container && Table && Search &&
+            Raw && Body);
+    Page.capturePath(Manifest);
+    QTRY_VERIFY_WITH_TIMEOUT(Capture->isEnabled(), TimeoutMs);
+    Capture->click();
+    QTRY_VERIFY_WITH_TIMEOUT(Assess->isEnabled(), TimeoutMs);
+    QVERIFY(Container->isVisible());
+    QVERIFY(Assess->property("mainAction").toBool());
+    auto *Hint = Page.findChild<QLabel *>("packageEmptyFindings");
+    QVERIFY(Hint && Hint->isVisible() && !Hint->text().isEmpty());
+    Assess->click();
+    QTRY_VERIFY_WITH_TIMEOUT(Table->model()->rowCount() > 1, TimeoutMs);
+    QTRY_VERIFY(!Container->isVisible());
+    QVERIFY(!Hint->isVisible());
+    auto *Choose = Page.findChild<QPushButton *>("packagePreview");
+    QVERIFY(Choose && Choose->isFlat() && !Choose->icon().isNull());
+    // The area, not just "Coverage / Not selected", distinguishes these
+    // rows. Find them by the displayed name and by the original token.
+    QVERIFY(!Table->isColumnHidden(2));
+    Search->setText("original_integrity");
+    QTRY_COMPARE(Table->model()->rowCount(), 1);
+    const auto Binding = Table->model()->index(0, 2);
+    QCOMPARE(Binding.data(Qt::ToolTipRole).toString(), "original_integrity");
+    const auto Label = Binding.data().toString();
+    QVERIFY(!Label.isEmpty() && !Label.contains('_'));
+    Search->setText(Label);
+    QCOMPARE(Table->model()->rowCount(), 1);
+    Search->clear();
+    QTRY_VERIFY(Table->model()->rowCount() > 1);
+    Table->setCurrentIndex(Table->model()->index(0, 0));
+    auto *Options = Page.findChild<QToolButton *>("packageInputs");
+    auto *Reading = Page.findChild<QTabWidget *>("packageReading");
+    auto *Summary = Page.findChild<QTableView *>("packageFindingSummary");
+    QVERIFY(Options && Reading && Summary);
+    QVERIFY(Options->isVisible() && Summary->isVisible());
+    QTRY_COMPARE(Body->verticalScrollBar()->maximum(), 0);
+    const auto Left = [Table, Reading, &Page] {
+      return Table->mapTo(&Page, QPoint()).x() + Table->width() <=
+             Reading->mapTo(&Page, QPoint()).x();
+    };
+    QTRY_VERIFY(Left());
+    // Both the selected finding and the disposition should fit in the
+    // default left pane, including after the vertical scrollbar appears.
+    Window.resize(940, 610);
+    QTRY_VERIFY(Left());
+    QTRY_COMPARE(Table->horizontalScrollBar()->maximum(), 0);
+    QCOMPARE(Table->model()
+                 ->headerData(4, Qt::Horizontal, Qt::DisplayRole)
+                 .toString(),
+             QStringLiteral("Disposition"));
+    for (auto Role : {Qt::ToolTipRole, Qt::AccessibleTextRole})
+      QCOMPARE(Table->model()->headerData(4, Qt::Horizontal, Role).toString(),
+               QStringLiteral("Analyst disposition"));
+    const int ManualWidth = Table->columnWidth(2) + 16;
+    Table->setColumnWidth(2, ManualWidth);
+    Window.resize(1270, 610);
+    QTRY_COMPARE(Table->horizontalScrollBar()->maximum(), 0);
+    QCOMPARE(Table->columnWidth(2), ManualWidth);
+    auto *Choice = Page.findChild<QComboBox *>("packageArtifact");
+    auto *Format = Page.findChild<QComboBox *>("packageManifestFormat");
+    QVERIFY(Choice && Format);
+    QVERIFY(!Choice->currentText().contains("opaque"));
+    QCOMPARE(Choice->currentData().toString(), artifact(*Session, 0));
+    QCOMPARE(Format->currentText(), QStringLiteral("package.json"));
+    QCOMPARE(Format->currentData().toString(), QStringLiteral("package-json"));
+    const auto Journal = Session->journal();
+    const auto Index = Table->model()->index(1, 0);
+    Table->setCurrentIndex(Index);
+    const auto Id = Index.siblingAtColumn(6).data();
+    QVERIFY(!Id.toString().isEmpty());
+    QCOMPARE(Summary->model()->index(6, 1).data(), Id);
+    Reading->setCurrentWidget(Raw);
+    QVERIFY(Raw->isVisible() && Raw->toPlainText().contains(Id.toString()));
+    Options->click();
+    QTRY_VERIFY(Container->isVisible());
+    Options->click();
+    QTRY_VERIFY(!Container->isVisible());
+    QCOMPARE(Table->currentIndex(), Index);
+    QCOMPARE(Reading->currentWidget(), Raw);
+    Window.setLayoutDirection(Qt::RightToLeft);
+    QTRY_VERIFY(Reading->mapTo(&Page, QPoint()).x() + Reading->width() <=
+                Table->mapTo(&Page, QPoint()).x());
+    Window.resize(400, 530);
+    QTRY_VERIFY(Table->mapTo(&Page, QPoint()).y() + Table->height() <=
+                Reading->mapTo(&Page, QPoint()).y());
+    QTRY_COMPARE(Body->horizontalScrollBar()->maximum(), 0);
+    Search->setText("no finding has this id");
+    QTRY_COMPARE(Table->model()->rowCount(), 0);
+    QVERIFY(Hint->isVisible());
+    QVERIFY(Raw->toPlainText().isEmpty());
+    QCOMPARE(Summary->model()->rowCount(), 0);
+    QCOMPARE(Session->journal(), Journal);
+  }
+
+  void recordKeepsTheSelectedFindingAfterSorting() {
+    if (!WebAvailable)
+      QSKIP("Offline backend omitted");
+    QTemporaryDir Directory;
+    QVERIFY(write(Directory.filePath("a.package.json"),
+                  R"({"name":"example","version":"1.0.0"})"));
+    QVERIFY(write(Directory.filePath("b.package.json"),
+                  R"({"name":"example","version":"2.0.0"})"));
+    QWidget Owner;
+    PackageReviewDialog Page(QString::fromLocal8Bit(TEST_WEB_WORKER), &Owner,
+                             neverd::gui::ToolPlacement::Dock);
+    auto *Session = Page.findChild<PackageSession *>();
+    auto *Table = Page.findChild<QTableView *>("packageFindings");
+    auto *Details = Page.findChild<QPlainTextEdit *>("packageFindingDetails");
+    auto *Filter = Page.findChild<QLineEdit *>("packageFindingFilter");
+    auto *Choice = Page.findChild<QComboBox *>("packageDisposition");
+    auto *Record = Page.findChild<QPushButton *>("packageRecord");
+    QVERIFY(Session && Table && Details && Filter && Choice && Record);
+    Page.capturePath(Directory.path());
+    QTRY_VERIFY_WITH_TIMEOUT(!Session->busy(), TimeoutMs);
+    Session->commitPreview();
+    QTRY_VERIFY_WITH_TIMEOUT(!Session->busy(), TimeoutMs);
+    QCOMPARE(Session->artifacts().size(), 3);
+    Session->assess(artifact(*Session, 1), "package-json");
+    QTRY_VERIFY_WITH_TIMEOUT(!Session->busy(), TimeoutMs);
+    const auto First = Session->assessment().value("package_assessment_id");
+    // The only "needs_review" row will sort below every "unreviewed" row.
+    QVERIFY(Table->model()->rowCount() > 2);
+    Table->sortByColumn(4, Qt::DescendingOrder);
+    Table->setCurrentIndex(Table->model()->index(1, 0));
+    const auto ID = Table->currentIndex().siblingAtColumn(6).data().toString();
+    QVERIFY(!ID.isEmpty() && Record->isEnabled());
+    Choice->setCurrentIndex(Choice->findData(QStringLiteral("needs_review")));
+    Record->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!Session->busy(), TimeoutMs);
+    QCOMPARE(Table->currentIndex().row(), Table->model()->rowCount() - 1);
+    QCOMPARE(Table->currentIndex().siblingAtColumn(6).data().toString(), ID);
+    QVERIFY(Details->toPlainText().contains(ID));
+    Session->assess(artifact(*Session, 2), "package-json");
+    QTRY_VERIFY_WITH_TIMEOUT(!Session->busy(), TimeoutMs);
+    QVERIFY(!Session->assessment().isEmpty() &&
+            Session->assessment().value("package_assessment_id") != First);
+    QCOMPARE(Table->currentIndex().row(), 0);
+
+    // If the updated row no longer matches, don't select another finding.
+    Filter->setText("unreviewed");
+    QVERIFY(Record->isEnabled());
+    Record->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!Session->busy(), TimeoutMs);
+    QVERIFY(Table->model()->rowCount() && !Table->currentIndex().isValid());
+    QVERIFY(Details->toPlainText().isEmpty() && !Record->isEnabled());
+  }
+
+  void failedWorkerStartWaitsForAnotherExplicitPreview() {
+    QTemporaryDir Directory;
+    QVERIFY(Directory.isValid());
+    QWidget Owner;
+    PackageReviewDialog Page(Directory.filePath("missing-worker"), &Owner,
+                             neverd::gui::ToolPlacement::Dock);
+    auto *Preview = Page.findChild<QPushButton *>("packagePreview");
+    QPointer<PackageSession> Old = Page.findChild<PackageSession *>();
+    QVERIFY(Old && Preview);
+    const auto Path = Directory.filePath("package.json");
+    QVERIFY(write(Path, "{}"));
+    Page.capturePath(Path);
+    QTRY_VERIFY_WITH_TIMEOUT(!Old || !Old->busy(), TimeoutMs);
+    QVERIFY(Old && !Old->ready() && Preview->isEnabled());
+    Page.hide();
+    Page.show();
+    Page.capturePath({});
+    QVERIFY(Old);
+    Page.capturePath(Path);
+    QVERIFY(Old.isNull());
+    QPointer<PackageSession> Retry = Page.findChild<PackageSession *>();
+    QVERIFY(Retry);
+    QTRY_VERIFY_WITH_TIMEOUT(!Retry || !Retry->busy(), TimeoutMs);
+    QVERIFY(Retry && !Retry->ready() && Preview->isEnabled());
+  }
+
+  void stoppedTabKeepsItsJournalUntilANewCapture() {
+    if (!WebAvailable)
+      QSKIP("Offline backend omitted");
+    QTemporaryDir Directory;
+    const auto Path = Directory.filePath("package.json");
+    const auto Saved = Directory.filePath("retained.ndreview");
+    QVERIFY(write(Path, R"({"name":"example","version":"1.0.0"})"));
+    QWidget Owner;
+    QVBoxLayout Contents(&Owner);
+    PackageReviewDialog Page(QString::fromLocal8Bit(TEST_WEB_WORKER), &Owner,
+                             neverd::gui::ToolPlacement::Dock);
+    Contents.addWidget(&Page);
+    Owner.show();
+    QPointer<PackageSession> Old = Page.findChild<PackageSession *>();
+    auto *Preview = Page.findChild<QPushButton *>("packagePreview");
+    auto *Commit = Page.findChild<QPushButton *>("packageCommit");
+    auto *Assess = Page.findChild<QPushButton *>("packageAssess");
+    auto *Stop = Page.findChild<QPushButton *>("packageStop");
+    auto *Save = Page.findChild<QPushButton *>("packageSave");
+    auto *Filter = Page.findChild<QLineEdit *>("packageFindingFilter");
+    auto *Model = Page.findChild<FindingModel *>();
+    QVERIFY(Old && Preview && Commit && Assess && Stop && Save && Filter &&
+            Model);
+    Page.capturePath(Path);
+    QTRY_VERIFY_WITH_TIMEOUT(!Old->busy(), TimeoutMs);
+    Commit->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!Old->busy(), TimeoutMs);
+    Assess->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!Old->busy(), TimeoutMs);
+    QVERIFY(!Old->findings().isEmpty());
+    Old->review(Old->findings()[0].toObject()["finding_id"].toString(),
+                QStringLiteral("needs_review"));
+    QTRY_VERIFY_WITH_TIMEOUT(!Old->busy(), TimeoutMs);
+    const auto Before = Old->journal();
+    QCOMPARE(Before["decisions"].toArray().size(), 1);
+    Filter->setText("manifest");
+    Stop->click();
+    Page.hide();
+    Page.show();
+    Page.capturePath({});
+    Page.openJournal(Directory.filePath("missing.ndreview"));
+    QVERIFY(Old && !Old->ready() && Preview->isEnabled() && Save->isEnabled());
+    QCOMPARE(Old->journal(), Before);
+
+    // A fresh worker owns no previous evidence. Even a failed preview
+    // must leave the displayed report and its save/close guard intact.
+    Page.capturePath(Directory.filePath("missing.json"));
+    auto *Fresh = Page.findChild<PackageSession *>();
+    QVERIFY(Old.isNull() && Fresh);
+    QTRY_VERIFY_WITH_TIMEOUT(!Fresh->busy(), TimeoutMs);
+    QVERIFY(Fresh->ready() && !Fresh->error().isEmpty());
+    QVERIFY(!Commit->isEnabled() && !Assess->isEnabled());
+    QVERIFY(Save->isEnabled() && Model->rowCount() > 0);
+    QCOMPARE(Filter->text(), "manifest");
+    Page.capturePath(Path);
+    QTRY_VERIFY_WITH_TIMEOUT(!Fresh->busy(), TimeoutMs);
+    QVERIFY(Commit->isEnabled() && !Assess->isEnabled());
+    QVERIFY(Fresh->artifacts().isEmpty() && Fresh->assessment().isEmpty());
+    bool Asked = false;
+    QTimer::singleShot(0, &Page, [&] {
+      if (auto *Box =
+              qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+        Asked = true;
+        Box->button(QMessageBox::Cancel)->click();
+      }
+    });
+    Commit->click();
+    QVERIFY(Asked && !Fresh->busy() && Fresh->artifacts().isEmpty());
+    QVERIFY(Save->isEnabled() && Model->rowCount() > 0);
+    if (QGuiApplication::platformName() != "offscreen")
+      return;
+    QTimer Select;
+    connect(&Select, &QTimer::timeout, &Page, [&] {
+      if (auto *File =
+              qobject_cast<QFileDialog *>(QApplication::activeModalWidget())) {
+        File->selectFile(Saved);
+        if (auto *Name = File->findChild<QLineEdit *>("fileNameEdit"))
+          Name->setText(Saved);
+        static_cast<QDialog *>(File)->accept();
+      }
+    });
+    Select.start(10);
+    Save->click();
+    Select.stop();
+    QString Error;
+    const auto SavedJournal = ReviewJournal::load(Saved, Error);
+    QVERIFY2(SavedJournal.has_value(), qPrintable(Error));
+    QCOMPARE(*SavedJournal, Before);
+    QVERIFY(Page.requestWorkbenchClose(&Owner));
+    Commit->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!Fresh->busy(), TimeoutMs);
+    QVERIFY(!Fresh->artifacts().isEmpty() && Fresh->assessment().isEmpty());
+    QVERIFY(Assess->isEnabled() && !Save->isEnabled());
+    QCOMPARE(Model->rowCount(), 0);
+  }
+
+  void embeddedReviewKeepsItsOwnKeysAndOneScrollArea() {
+    using Theme = neverd::gui::Theme;
+    auto &Palette = Theme::instance();
+    const auto Prior = Palette.choice();
+    const auto Reset = qScopeGuard([&] {
+      Palette.setChoice(Prior);
+      Palette.apply();
+    });
+    QWidget Window;
+    auto *Layout = new QVBoxLayout(&Window);
+    Layout->setContentsMargins(0, 0, 0, 0);
+    auto *Outside = new QLineEdit(&Window);
+    Layout->addWidget(Outside);
+    auto *Host = new QScrollArea(&Window);
+    Host->setWidgetResizable(true);
+    Layout->addWidget(Host, 1);
+    auto *Page =
+        new PackageReviewDialog(QString::fromLocal8Bit(TEST_WEB_WORKER), Host,
+                                neverd::gui::ToolPlacement::Dock);
+    Host->setWidget(Page);
+    QVERIFY(!Page->isWindow() && !Page->testAttribute(Qt::WA_DeleteOnClose));
+    auto *Body = Page->findChild<QScrollArea *>();
+    auto *Container = Page->findChild<QComboBox *>("packageContainer");
+    auto *Registry = Page->findChild<QGroupBox *>("packageRegistry");
+    auto *Filter = Page->findChild<QLineEdit *>("packageFindingFilter");
+    auto *Table = Page->findChild<QTableView *>("packageFindings");
+    auto *Save = Page->findChild<QPushButton *>("packageSave");
+    auto *Stop = Page->findChild<QPushButton *>("packageStop");
+    QVERIFY(Body && Container && Registry && Filter && Table && Save && Stop);
+    QAction GlobalFind(&Window), GlobalSave(&Window);
+    GlobalFind.setShortcut(QKeySequence::Find);
+    GlobalSave.setShortcut(QKeySequence::Save);
+    Window.addAction(&GlobalFind);
+    Window.addAction(&GlobalSave);
+    QSignalSpy Finds(&GlobalFind, &QAction::triggered);
+    QSignalSpy Saves(&GlobalSave, &QAction::triggered);
+    Window.resize(360, 540);
+    Window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&Window));
+    auto *Session = Page->findChild<PackageSession *>();
+    auto *Intro = Page->findChild<QLabel *>("packageIntro");
+    auto *Choose = Page->findChild<QPushButton *>("packagePreview");
+    auto *Commit = Page->findChild<QPushButton *>("packageCommit");
+    auto *Manifest = Page->findChild<QComboBox *>("packageManifestFormat");
+    QVERIFY(Session && Intro && Choose && Commit && Manifest);
+    QTRY_VERIFY_WITH_TIMEOUT(!Session->busy(), TimeoutMs);
+    QVERIFY(Intro->isVisible() && !Container->isVisible());
+    QVERIFY(!Commit->isVisible() && !Filter->isVisible());
+    if (!WebAvailable) {
+      QVERIFY(!Session->ready());
+      return;
+    }
+    QTemporaryDir Directory;
+    const auto Archive = Directory.filePath("local.TAR");
+    const auto Tar = neverd::web::test::finishTar(neverd::web::test::tarMember(
+        "package/package.json", R"({"name":"local","version":"1.0.0"})"));
+    QVERIFY(write(Archive, QByteArray::fromStdString(Tar)));
+    Page->capturePath(Archive);
+    QTRY_VERIFY_WITH_TIMEOUT(!Session->busy(), TimeoutMs);
+    QVERIFY(Intro->isVisible() && Intro->text().contains("local.TAR"));
+    QVERIFY(Commit->isVisible() && Commit->property("mainAction").toBool());
+    auto *Note = Page->findChild<QLabel *>("packagePreviewNote");
+    QVERIFY(Note && Note->isVisible() && Note->text().contains("bytes"));
+    // Keep the confirm button under the preview, not at the opposite
+    // end of a tall page. Reuse it for subsequent captures.
+    QTRY_VERIFY(Commit->mapTo(Page, QPoint()).y() >
+                Note->mapTo(Page, Note->rect().bottomLeft()).y());
+    QCOMPARE(Commit->parentWidget(), Intro->parentWidget());
+    // Constraining the region alone is insufficient: a vertically
+    // stretching label can leave a screenful of space on either side
+    // of the single line that is actually painted.
+    Window.resize(1280, 900);
+    QTRY_COMPARE(Body->verticalScrollBar()->maximum(), 0);
+    QTRY_VERIFY(Note->height() <= Note->fontMetrics().lineSpacing() * 2);
+    const int BandHeight = Commit->geometry().bottom() - Intro->y() + 1;
+    QVERIFY(BandHeight < Intro->fontMetrics().lineSpacing() * 7);
+    QVERIFY(Intro->y() > Intro->parentWidget()->height() / 4);
+    QVERIFY(Commit->geometry().bottom() <
+            Intro->parentWidget()->height() * 3 / 4);
+    Window.resize(360, 540);
+    QTRY_VERIFY(Note->height() >= Note->heightForWidth(Note->width()));
+    QVERIFY(Choose->isFlat() && !Choose->icon().isNull());
+    QVERIFY(!Container->isVisible() && Session->artifacts().isEmpty());
+    Commit->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!Session->busy(), TimeoutMs);
+    QVERIFY(Container->isVisible() && Filter->isVisible());
+    QCOMPARE(Container->currentData().toString(), QStringLiteral("tar"));
+    QVERIFY(!Intro->isVisible() && !Commit->isVisible());
+    QVERIFY(Choose->isFlat() && !Choose->icon().isNull());
+    auto *Inspect = Page->findChild<QPushButton *>("packageExtract");
+    QVERIFY(Inspect && Inspect->property("mainAction").toBool());
+    QVERIFY(Session->members().isEmpty() && Session->assessment().isEmpty());
+    Registry->setChecked(true);
+    const auto Captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!Captures.isEmpty())
+      QVERIFY(QDir().mkpath(Captures));
+    for (const auto Choice :
+         {Theme::Choice::Dark, Theme::Choice::Light,
+          Theme::Choice::HighContrastDark, Theme::Choice::HighContrastLight,
+          Theme::Choice::System}) {
+      Palette.setChoice(Choice);
+      Palette.apply();
+      for (auto Direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+        Window.setLayoutDirection(Direction);
+        QCoreApplication::processEvents();
+        QCOMPARE(Window.size(), QSize(360, 540));
+        QCOMPARE(Host->horizontalScrollBar()->maximum(), 0);
+        QCOMPARE(Host->verticalScrollBar()->maximum(), 0);
+        QCOMPARE(Body->horizontalScrollBar()->maximum(), 0);
+        QVERIFY(Body->verticalScrollBar()->maximum() > 0);
+        QVERIFY(Container->height() >= Container->sizeHint().height());
+        for (auto *Button : {Save, Stop})
+          QVERIFY(Page->rect().contains(
+              QRect(Button->mapTo(Page, QPoint()), Button->size())));
+        if (!Captures.isEmpty()) {
+          const QString Tag = Direction == Qt::RightToLeft ? "-rtl" : "";
+          QVERIFY(Page->grab().save(QDir(Captures).filePath(
+              "package-tab-" + Theme::choiceName(Choice) + Tag + ".png")));
+        }
+      }
+    }
+    Table->setFocus();
+    QTRY_VERIFY(Table->hasFocus());
+    Filter->setText("manifest");
+    Body->verticalScrollBar()->setValue(0);
+    QTest::keySequence(Table, QKeySequence::Find);
+    QTRY_VERIFY(Filter->hasFocus() && !Filter->visibleRegion().isEmpty());
+    QCOMPARE(Filter->selectedText(), "manifest");
+    QVERIFY(!Save->isEnabled());
+    QTest::keySequence(Filter, QKeySequence::Save);
+    QCOMPARE(Finds.count(), 0);
+    QCOMPARE(Saves.count(), 0);
+    Outside->setFocus();
+    QTRY_VERIFY(Outside->hasFocus());
+    QTest::keySequence(Outside, QKeySequence::Find);
+    QTest::keySequence(Outside, QKeySequence::Save);
+    QCOMPARE(Finds.count(), 1);
+    QCOMPARE(Saves.count(), 1);
+    const auto Lock = Directory.filePath("package-lock.json");
+    QVERIFY(write(Lock, R"({"lockfileVersion":3,"packages":{}})"));
+    Body->verticalScrollBar()->setValue(Body->verticalScrollBar()->maximum());
+    Page->capturePath(Lock);
+    QTRY_VERIFY_WITH_TIMEOUT(!Session->busy(), TimeoutMs);
+    QTRY_VERIFY(Note && !Note->visibleRegion().isEmpty());
+    QVERIFY(Note->text().contains("package-lock.json"));
+    QVERIFY(!Commit->visibleRegion().isEmpty());
+    // The new defaults apply to the new evidence only.
+    QCOMPARE(Container->currentData().toString(), QStringLiteral("tar"));
+    QCOMPARE(Manifest->currentData().toString(),
+             QStringLiteral("package-json"));
+    Commit->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!Session->busy(), TimeoutMs);
+    QCOMPARE(Container->currentData().toString(), QStringLiteral("root"));
+    QCOMPARE(Manifest->currentData().toString(), QStringLiteral("npm-lock"));
+    QVERIFY(Note->isHidden());
+    QVERIFY(Session->assessment().isEmpty());
+  }
+
+  void unsavedAssertionsSurviveEscapeAndWorkerStop_data() {
+    QTest::addColumn<bool>("Docked");
+    QTest::newRow("standalone") << false;
+    QTest::newRow("workbench") << true;
+  }
+
   void unsavedAssertionsSurviveEscapeAndWorkerStop() {
+    QFETCH(bool, Docked);
     if (!WebAvailable)
       QSKIP("Offline backend omitted");
     QTemporaryDir Directory;
@@ -610,13 +1145,21 @@ private slots:
     GuiSessionBroker Broker;
     neverd::gui::MainWindow Parent(Native, MCP, Broker);
     Parent.setLayoutPath(Directory.filePath(QStringLiteral("layout.json")));
+    Parent.resize(1280, 840);
+    Parent.initializeLayout();
     Parent.show();
-    Parent.actions()
-        .action(neverd::gui::ActionId::FilePackageReview)
-        ->trigger();
+    auto *Open =
+        Parent.actions().action(neverd::gui::ActionId::FilePackageReview);
+    if (Docked)
+      Open->trigger();
     QPointer<PackageReviewDialog> Dialog =
-        Parent.findChild<PackageReviewDialog *>();
+        Docked ? Parent.findChild<PackageReviewDialog *>()
+               : new PackageReviewDialog(Native.workerPath(), &Parent);
     QVERIFY(Dialog);
+    QCOMPARE(Dialog->isWindow(), !Docked);
+    if (!Docked)
+      Dialog->show();
+    QTRY_VERIFY(Dialog->isVisible());
     auto *Session = Dialog->findChild<PackageSession *>();
     QTRY_VERIFY_WITH_TIMEOUT(Session->ready(), TimeoutMs);
     Session->previewCapture(Directory.path());
@@ -626,51 +1169,130 @@ private slots:
     Session->assess(artifact(*Session, 1), QStringLiteral("package-json"));
     QTRY_VERIFY_WITH_TIMEOUT(!Session->busy(), TimeoutMs);
     QVERIFY(!Session->findings().isEmpty());
-    Session->review(Session->findings()[0].toObject()["finding_id"].toString(),
-                    QStringLiteral("needs_review"));
+    QSignalSpy Finished(Dialog, &QDialog::finished);
+    QWidget *QuestionOwner = nullptr;
+    const auto Answer = [&](QMessageBox::StandardButton Choice) {
+      QuestionOwner = nullptr;
+      QTimer::singleShot(0, &Parent, [Choice, &QuestionOwner] {
+        auto *Box =
+            qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        if (Box) {
+          QuestionOwner = Box->parentWidget();
+          Box->button(Choice)->click();
+        }
+      });
+    };
+    auto *Record = Dialog->findChild<QPushButton *>("packageRecord");
+    auto *Disposition = Dialog->findChild<QComboBox *>("packageDisposition");
+    QVERIFY(Record && Record->isEnabled() && Disposition);
+    Disposition->setCurrentIndex(1);
+    Record->click();
+    if (Docked) {
+      // The first user assertion is still in flight. Its old head has a
+      // decision count of zero, but quitting already needs confirmation.
+      QVERIFY(Session->busy());
+      Answer(QMessageBox::Cancel);
+      QVERIFY(!Dialog->requestWorkbenchClose(&Parent));
+      QCOMPARE(QuestionOwner, &Parent);
+    }
     QTRY_VERIFY_WITH_TIMEOUT(!Session->busy(), TimeoutMs);
     const auto Before = Session->journal();
     QCOMPARE(Before["decisions"].toArray().size(), 1);
-    Dialog->show();
-    QSignalSpy Finished(Dialog, &QDialog::finished);
-    const auto Answer = [](QMessageBox::StandardButton Choice) {
-      QTimer::singleShot(0, [Choice] {
-        for (auto *Widget : QApplication::topLevelWidgets())
-          if (auto *Box = qobject_cast<QMessageBox *>(Widget))
-            Box->button(Choice)->click();
-      });
-    };
-    Answer(QMessageBox::Cancel);
-    QTest::keyClick(Dialog, Qt::Key_Escape);
-    QVERIFY(Dialog && Dialog->isVisible());
-    QCOMPARE(Finished.count(), 0);
-    QCOMPARE(Session->journal(), Before);
-    Answer(QMessageBox::Cancel);
-    QVERIFY(!Dialog->close());
-    QCOMPARE(Session->journal(), Before);
-    Answer(QMessageBox::Cancel);
-    QVERIFY(!Parent.close());
-    QVERIFY(Parent.isVisible());
-    QCOMPARE(Session->journal(), Before);
+    if (Docked) {
+      // Another tab can still veto the workbench close after our consent.
+      Answer(QMessageBox::Discard);
+      QVERIFY(Dialog->requestWorkbenchClose(&Parent));
+      QCOMPARE(QuestionOwner, &Parent);
+      QVERIFY(Session->ready() && Dialog->isVisible());
+      QCOMPARE(Session->journal(), Before);
+      // A background tab and a closed tab still own the same unsaved
+      // assertions. Neither confirming nor cancelling quit finishes it.
+      using Dock = KDDockWidgets::QtWidgets::DockWidget;
+      Dock *Review = nullptr, *Listing = nullptr;
+      for (auto *Pane : Parent.findChildren<Dock *>()) {
+        if (Pane->isAncestorOf(Dialog))
+          Review = Pane;
+        if (Pane->uniqueName() == "disassembly-a")
+          Listing = Pane;
+      }
+      QVERIFY(Review && Listing);
+      auto *Filter = Dialog->findChild<QLineEdit *>("packageFindingFilter");
+      auto *Table = Dialog->findChild<QTableView *>("packageFindings");
+      QVERIFY(Filter && Table);
+      // Offscreen platforms need the host explicitly reactivated after
+      // closing the two modal questions above.
+      Parent.activateWindow();
+      QVERIFY(QTest::qWaitForWindowActive(&Parent));
+      Table->setFocus();
+      QTRY_VERIFY(Table->hasFocus());
+      QTest::keySequence(Table, QKeySequence::Find);
+      QTRY_VERIFY(Filter->hasFocus());
+      Filter->setText("manifest");
+      Listing->setAsCurrentTab();
+      QTRY_VERIFY(Listing->widget()->isVisible() && !Dialog->isVisible());
+      for (bool Hidden : {false, true}) {
+        if (Hidden)
+          Review->toggleAction()->trigger();
+        QTRY_COMPARE(Review->isOpen(), !Hidden);
+        Answer(QMessageBox::Cancel);
+        QVERIFY(!Parent.close());
+        QCOMPARE(QuestionOwner, &Parent);
+        QVERIFY(Parent.isVisible() && Listing->widget()->isVisible());
+        QVERIFY(Dialog && !Dialog->isVisible() && Session->ready());
+        QCOMPARE(Review->isOpen(), !Hidden);
+        QCOMPARE(Session->journal(), Before);
+      }
+      Open->trigger();
+      QTRY_VERIFY(Dialog && Dialog->isVisible());
+      QCOMPARE(Filter->text(), "manifest");
+      QCOMPARE(Finished.count(), 0);
+      QCOMPARE(Session->journal(), Before);
+      // Leave the tab open on the final quit. KDDockWidgets forwards
+      // close to the guest too; the dialog must not veto the host.
+      QVERIFY(Review->isOpen());
+    } else {
+      Answer(QMessageBox::Cancel);
+      QTest::keyClick(Dialog, Qt::Key_Escape);
+      QVERIFY(Dialog && Dialog->isVisible());
+      QCOMPARE(Finished.count(), 0);
+      QCOMPARE(Session->journal(), Before);
+      Answer(QMessageBox::Cancel);
+      QVERIFY(!Dialog->close());
+      QCOMPARE(Session->journal(), Before);
+    }
     Session->cancel();
     QVERIFY(!Session->ready());
     QVERIFY(Dialog->findChild<QPushButton *>(QStringLiteral("packageSave"))
                 ->isEnabled());
     QCOMPARE(Session->journal(), Before);
     Answer(QMessageBox::Discard);
-    Dialog->reject();
-    QCOMPARE(Finished.count(), 1);
-    QTRY_VERIFY(Dialog.isNull());
+    if (!Docked) {
+      Dialog->reject();
+      QCOMPARE(Finished.count(), 1);
+      QTRY_VERIFY(Dialog.isNull());
+    }
     QVERIFY(Parent.close());
+    if (Docked) {
+      QCOMPARE(QuestionOwner, &Parent);
+      QCOMPARE(Finished.count(), 0);
+      QVERIFY(!Parent.isVisible());
+    }
   }
   void omittedBackendHasNoImplicitFallback() {
     if (WebAvailable)
       QSKIP("This case qualifies the backend-omission build");
-    PackageSession Session(QString::fromLocal8Bit(TEST_WEB_WORKER));
-    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy(), TimeoutMs);
-    QVERIFY(!Session.ready());
-    QVERIFY(!Session.canRestore());
-    QCOMPARE(Session.error(), QStringLiteral("capability_unavailable"));
+    QWidget Owner;
+    PackageReviewDialog Page(QString::fromLocal8Bit(TEST_WEB_WORKER), &Owner,
+                             neverd::gui::ToolPlacement::Dock);
+    QPointer<PackageSession> Session = Page.findChild<PackageSession *>();
+    auto *Preview = Page.findChild<QPushButton *>("packagePreview");
+    QVERIFY(Session && Preview);
+    QTRY_VERIFY_WITH_TIMEOUT(!Session->busy(), TimeoutMs);
+    QVERIFY(!Session->ready() && !Session->canRestore());
+    QCOMPARE(Session->error(), QStringLiteral("capability_unavailable"));
+    QVERIFY(!Preview->isEnabled());
+    Page.capturePath("package.json");
+    QVERIFY(Session && !Session->busy());
   }
 };
 

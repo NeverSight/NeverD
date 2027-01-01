@@ -15,6 +15,7 @@
 #include "MedLLVMRegistrationSEHProof.h"
 #include "MedLLVMRegistrationSEHRegisters.h"
 #include "MedLLVMRegistrationSEHState.h"
+#include "WindowsRegistrationFramePrivate.h"
 
 #include "neverd/Limits.h"
 #include "neverd/backend/ExceptionRewriteContract.h"
@@ -244,6 +245,7 @@ bool MedLLVMEmitter::emitNativeX86RegistrationSEH(
   std::vector<Region> Regions;
   std::vector<X86RegistrationCallbackRequest> Requests;
   std::vector<std::vector<X86RegistrationRootSeed>> Seeds;
+  size_t SeedWork = 0;
   std::map<std::pair<va_t, bool>, size_t> CallbackIndices;
   Regions.reserve(Chain.Scopes.size());
   Requests.reserve(Chain.Scopes.size());
@@ -319,15 +321,8 @@ bool MedLLVMEmitter::emitNativeX86RegistrationSEH(
         auto Slot = VarAllocs.find({Op.Output.Id, Op.Output.SSAVer});
         if (Slot == VarAllocs.end())
           return false;
-        llvm::StoreInst *Definition = nullptr;
-        for (llvm::User *User : Slot->second->users())
-          if (auto *Store = llvm::dyn_cast<llvm::StoreInst>(User);
-              Store && Store->getPointerOperand() == Slot->second &&
-              Store->getParent() == Request.Entry) {
-            if (Definition)
-              return false;
-            Definition = Store;
-          }
+        auto *Definition = x86_registration::rootStore(
+            *Slot->second, *Request.Entry, SeedWork);
         if (!Definition)
           return false;
         Seeds.back().push_back(

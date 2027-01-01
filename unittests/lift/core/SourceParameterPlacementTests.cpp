@@ -101,6 +101,31 @@ constexpr BinaryFormat ELF = BinaryFormat::ELF;
 constexpr Arch ARM32 = Arch::ARM;
 constexpr BinaryFormat COFF = BinaryFormat::COFF;
 
+TEST(SourceParameterPlacement, M68KUsesTheLowBytesOfEachStackWord) {
+  auto Pointer = NdType::makePtr();
+  Pointer->Size = 4;
+  auto Placement = placeSourceParameters(
+      Arch::M68K, ELF, intType(4),
+      {intType(1), intType(2), intType(4), intType(8), Pointer});
+  ASSERT_TRUE(Placement);
+  ASSERT_EQ(Placement->Parameters.size(), 5u);
+  for (const auto &Pieces : Placement->Parameters)
+    ASSERT_EQ(Pieces.size(), 1u);
+  // Both m68k-linux-gnu-gcc -m68000 and clang --target=m68k-linux-gnu
+  // load these first three scalars from 7(SP), 10(SP) and 12(SP).
+  expectStack(Placement->Parameters[0][0], 7, 1);
+  expectStack(Placement->Parameters[1][0], 10, 2);
+  expectStack(Placement->Parameters[2][0], 12, 4);
+  expectStack(Placement->Parameters[3][0], 16, 8);
+  expectStack(Placement->Parameters[4][0], 24, 4);
+  EXPECT_FALSE(placeSourceParameters(Arch::M68K, COFF, intType(4), {Pointer}));
+  EXPECT_FALSE(placeSourceParameters(Arch::M68K, ELF, floatType(4), {Pointer}));
+  EXPECT_FALSE(
+      placeSourceParameters(Arch::M68K, ELF, intType(4), {Pointer}, true));
+  Pointer->Size = 8;
+  EXPECT_FALSE(placeSourceParameters(Arch::M68K, ELF, Pointer, {}));
+}
+
 TEST(SourceParameterPlacement, AAPCSPairsADoublewordAtAnEvenRegister) {
   // f(int a, long long b, int c): b skips r1 for r2:r3, its low word first
   // (C.3, C.4), and c, with no core register left, takes the first stack

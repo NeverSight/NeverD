@@ -75,9 +75,15 @@ inline std::set<std::string> aarch64SVEVectorLocalNames(
   using namespace aarch64_sve;
   std::map<std::string, std::set<std::string>> Copies;
   std::set<std::string> Seeds, Producers, Defined, Invalid;
+  HighExprSet Seen;
+  bool HasVectorUse = false;
   std::function<void(const HighExpr &)> Collect = [&](const HighExpr &E) {
+    if (!Seen.insert(&E).second)
+      return;
+    HasVectorUse |= isSVEVectorName(E);
     if (const auto Op = vectorOperation(E.IntrinsicId);
         E.Kind == ExprKind::Call && Op) {
+      HasVectorUse = true;
       if (TheArch != Arch::AArch64 || !aarch64VectorHighShapeIsValid(E))
         throw std::invalid_argument(kMalformedVector);
       for (unsigned I = 0; I != Op->OperandCount; ++I) {
@@ -113,6 +119,8 @@ inline std::set<std::string> aarch64SVEVectorLocalNames(
     }
   });
 
+  if (!HasVectorUse)
+    return {};
   std::set<std::string> Names;
   for (const auto &Seed : Seeds) {
     if (Names.count(Seed))
@@ -134,6 +142,7 @@ inline std::set<std::string> aarch64SVEVectorLocalNames(
       throw std::invalid_argument(kUnsupportedVectorTransport);
   }
 
+  Seen.clear();
   // Reject scalable ABI escape, arithmetic on the fixed backing integer,
   // partial slices, and memory copies. These are not whole Z assignments.
   std::function<void(const HighExpr &, bool)> Check = [&](const HighExpr &E,
@@ -142,6 +151,10 @@ inline std::set<std::string> aarch64SVEVectorLocalNames(
          isSVEVectorProducer(E)) &&
         !Allowed)
       throw std::invalid_argument(kUnsupportedVectorTransport);
+    // Permission belongs to this use. Only the child edges of a shared
+    // expression are independent of where the expression is used.
+    if (!Seen.insert(&E).second)
+      return;
     const auto Op = E.Kind == ExprKind::Call ? vectorOperation(E.IntrinsicId)
                                              : std::nullopt;
     for (size_t I = 0; I != E.Operands.size(); ++I)

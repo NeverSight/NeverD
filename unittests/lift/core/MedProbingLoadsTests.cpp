@@ -4,9 +4,11 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "MedBodyBuilder.h"
 #include "gtest/gtest.h"
 
 #include "neverd/Common.h"
+#include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/MedIR.h"
@@ -17,8 +19,12 @@
 #include "neverd/loader/ExceptionWindowsEH.h"
 #include "neverd/loader/LanguageEHGo.h"
 
+#include "llvm/ADT/STLExtras.h"
+
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -26,142 +32,8 @@
 namespace {
 
 using namespace neverd;
-
-constexpr va_t Entry = 0x140001000;
-constexpr va_t Constants = 0x140002000;
-constexpr va_t Variables = 0x140003000;
-
-MedVar reg(int Id, uint64_t RegOff, int Version) {
-  MedVar V;
-  V.Kind = MedVar::Reg;
-  V.TheArch = Arch::X64;
-  V.Id = Id;
-  V.SSAVer = Version;
-  V.Size = 8;
-  V.RegOff = RegOff;
-  return V;
-}
-
-enum : int { kSP = 1, kFP, kFirst, kSecond, kOther, kResult };
-
-const MedVar StackPointer = reg(kSP, reg::RSP, 0);
-const MedVar FramePointer = reg(kFP, reg::RBP, 0);
-/// The first two arguments of a Win64 function.
-const MedVar First =
-    reg(kFirst, getTargetRegInfo(Arch::X64).Win64ParamRegs[0], 0);
-const MedVar Second =
-    reg(kSecond, getTargetRegInfo(Arch::X64).Win64ParamRegs[1], 0);
-
-MedVar number(uint64_t Value) { return MedVar::makeConst(Value, 8); }
-
-MedVar none() {
-  MedVar V;
-  V.Id = -1;
-  return V;
-}
-
-/// A function under construction. Each operation is an instruction of its own
-/// unless SameInstruction is set.
-struct Body {
-  MedFunc Func;
-  size_t At = 0;
-  int Values = 100;
-  va_t Address = Entry;
-  bool SameInstruction = false;
-
-  Body() {
-    Func.Entry = Entry;
-    Func.CC = CallingConv::Win64;
-    Func.ReturnsNoValue = true;
-    block({});
-  }
-
-  /// Start a block that \p Preds go on to.
-  int block(std::initializer_list<int> Preds) {
-    MedBlock Block;
-    Block.Id = static_cast<int>(Func.Blocks.size());
-    Block.StartAddr = Address;
-    Block.Preds = Preds;
-    for (int Pred : Preds)
-      Func.Blocks[Pred].Succs.push_back(Block.Id);
-    Func.Blocks.push_back(std::move(Block));
-    At = Func.Blocks.size() - 1;
-    return static_cast<int>(At);
-  }
-
-  MedVar value(uint16_t Size = 8) {
-    MedVar V;
-    V.Kind = MedVar::Temp;
-    V.TheArch = Arch::X64;
-    V.Id = Values++;
-    V.SSAVer = 1;
-    V.Size = Size;
-    return V;
-  }
-
-  MedVar add(NdOp Opcode, MedVar Output, std::initializer_list<MedVar> Inputs) {
-    MedOp Op;
-    Op.Opcode = Opcode;
-    Op.Output = Output;
-    Op.Addr = SameInstruction ? Address - 4 : Address;
-    if (!SameInstruction)
-      Address += 4;
-    for (const MedVar &Input : Inputs)
-      Op.addInput(Input);
-    Func.Blocks[At].Ops.push_back(std::move(Op));
-    return Output;
-  }
-
-  MedVar load(const MedVar &From, uint16_t Size = 8) {
-    return add(NdOp::LOAD, value(Size), {From});
-  }
-  void store(const MedVar &To, const MedVar &Value) {
-    add(NdOp::STORE, none(), {To, Value});
-  }
-  MedVar plus(const MedVar &Base, const MedVar &Offset) {
-    return add(NdOp::INT_ADD, value(), {Base, Offset});
-  }
-  MedVar call(const std::string &Name) {
-    const MedVar Result = reg(kResult, x86reg::RAX, Values++);
-    add(NdOp::CALL, Result, {number(0x140009000)});
-    MedCallInfo Call;
-    Call.BlockId = static_cast<int>(At);
-    Call.OpIdx = static_cast<int>(Func.Blocks[At].Ops.size()) - 1;
-    Call.TargetAddr = 0x140009000;
-    Call.TargetName = Name;
-    Func.CallInfos.push_back(std::move(Call));
-    return Result;
-  }
-  MedVar join(std::initializer_list<std::pair<int, MedVar>> Incoming) {
-    PhiNode Phi;
-    Phi.Output = value();
-    Phi.Args = Incoming;
-    Func.Blocks[At].Phis.push_back(Phi);
-    return Phi.Output;
-  }
-};
-
-Segment segment(va_t VA, SegmentFlags Flags) {
-  Segment Result;
-  Result.VA = VA;
-  Result.Size = Result.FileSz = 0x1000;
-  Result.Data.assign(0x1000, 0);
-  Result.Flags = Flags;
-  return Result;
-}
-
-BinaryImage image(BinaryFormat Format = BinaryFormat::COFF) {
-  BinaryImage Image;
-  Image.Arch = Arch::X64;
-  Image.Format = Format;
-  Image.Bits = Bitness::Bits64;
-  Image.Segments.push_back(
-      segment(Entry, SegmentFlags::Readable | SegmentFlags::Executable));
-  Image.Segments.push_back(segment(Constants, SegmentFlags::Readable));
-  Image.Segments.push_back(
-      segment(Variables, SegmentFlags::Readable | SegmentFlags::Writable));
-  return Image;
-}
+using namespace med_body;
+using med_body::reg;
 
 /// The accesses of \p Funcs' first function that C keeps for their own sake,
 /// as offsets from its entry.
@@ -249,21 +121,30 @@ TEST(MedProbingLoads, WhatAReturnLeavesInTheResultRegisterIsRead) {
     V.Size = Size;
     return V;
   };
+  enum class Way { Left, Replaced, OfAVoidFunction };
   for (bool OtherBlock : {false, true})
-    for (bool Replaced : {false, true}) {
+    for (Way W : {Way::Left, Way::Replaced, Way::OfAVoidFunction}) {
       Body B;
-      B.Func.ReturnsNoValue = false;
+      B.Func.ReturnsNoValue = W == Way::OfAVoidFunction;
       // `ldr w0, [x8]` also clears the upper half.
       const MedVar Word = B.add(NdOp::LOAD, Result(1, 4), {First});
       B.add(NdOp::INT_ZEXT, Result(1, 8), {Word});
-      if (Replaced)
+      if (W == Way::Replaced)
         B.add(NdOp::COPY, Result(2, 8), {number(1)});
       if (OtherBlock) {
         B.block({0});
         B.block({1});
       }
-      EXPECT_EQ(kept(B, Image), Replaced ? Places{0} : Places{});
+      EXPECT_EQ(kept(B, Image), W == Way::Left ? Places{} : Places{0});
     }
+  // The address it returns to is no value of the program.
+  Body Leaves;
+  Leaves.Func.ReturnsNoValue = false;
+  MedVar Target = Leaves.value();
+  Target.TheArch = Arch::AArch64;
+  Leaves.add(NdOp::LOAD, Target, {First});
+  Leaves.add(NdOp::RETURN, none(), {Target});
+  EXPECT_EQ(kept({Leaves.Func}, Image), Places{0});
   // One way to the return leaves something else there.
   Body B;
   B.Func.ReturnsNoValue = false;
@@ -623,6 +504,671 @@ TEST(MedProbingLoads, WhatRestsInTheOwnFrameIsUnread) {
       B.store(number(Variables), B.load(Slot));
     EXPECT_EQ(kept(B), ReadBack ? Places{} : Places{Load});
   }
+}
+
+/// Ends the block with a branch that the word at \p Address decides.
+void branchOn(Body &B, const MedVar &Address) {
+  const MedVar Zero =
+      B.add(NdOp::INT_EQUAL, B.value(1), {B.load(Address), number(0)});
+  B.add(NdOp::COND_BR, none(), {number(0), Zero});
+}
+
+/// One way of a choice.
+using Way = std::function<void(Body &)>;
+
+/// Whether anything depends on `*p` in `if (*p) One else Other`.
+bool decides(const Way &One, const Way &Other) {
+  Body B;
+  branchOn(B, First);
+  const int Then = B.block({0});
+  One(B);
+  const int Else = B.block({0});
+  Other(B);
+  B.block({Then, Else});
+  return !llvm::is_contained(kept(B), 0);
+}
+
+TEST(MedProbingLoads, AChoiceOfEqualWaysReadsNothing) {
+  const auto Nothing = [](Body &) {};
+  const auto Stores = [](MedVar Value, va_t To = Variables) -> Way {
+    return [=](Body &B) { B.store(number(To), Value); };
+  };
+  EXPECT_FALSE(decides(Nothing, Nothing));
+  EXPECT_TRUE(decides(Stores(number(1)), Nothing));
+  EXPECT_FALSE(decides(Stores(number(1)), Stores(number(1))));
+  EXPECT_TRUE(decides(Stores(number(1)), Stores(number(2))));
+  EXPECT_TRUE(decides(Stores(number(1)), Stores(MedVar::makeConst(1, 4))));
+  EXPECT_TRUE(decides(Stores(number(1)), Stores(number(1), Variables + 8)));
+  EXPECT_TRUE(decides(Stores(First), Stores(Second)));
+
+  // The same is what comes of the same operations.
+  const auto Computes = [](NdOp Op, MedVar V, MedVar W) -> Way {
+    return [=](Body &B) {
+      B.store(number(Variables), B.add(Op, B.value(), {V, W}));
+    };
+  };
+  const Way Sum = Computes(NdOp::INT_ADD, Second, number(1));
+  EXPECT_FALSE(decides(Sum, Sum));
+  EXPECT_TRUE(decides(Sum, Computes(NdOp::INT_ADD, Second, number(2))));
+  EXPECT_TRUE(decides(Sum, Computes(NdOp::INT_SUB, Second, number(1))));
+  EXPECT_TRUE(decides(Computes(NdOp::INT_SUB, First, Second),
+                      Computes(NdOp::INT_SUB, Second, First)));
+
+  // Without optimization one of the ways may keep a value nobody reads, and
+  // jumps where the other goes on.
+  const auto Copies = [&](Body &B) {
+    B.add(NdOp::COPY, B.value(), {Second});
+    Sum(B);
+    B.add(NdOp::BRANCH, none(), {number(0)});
+  };
+  EXPECT_FALSE(decides(Copies, Sum));
+  const auto Jumps = [](Body &B) { B.add(NdOp::BRANCH, none(), {number(0)}); };
+  EXPECT_FALSE(decides(Jumps, [](Body &) {}));
+
+  // Two accesses in another segment or order are others.
+  const auto Marked = [](auto Mark) -> Way {
+    return [=](Body &B) {
+      B.store(number(Variables), number(1));
+      Mark(B.Func.Blocks[B.At].Ops.back());
+    };
+  };
+  const Way Segment = Marked(
+      [](MedOp &Op) { Op.MemoryAddressSpace = NdMemoryAddressSpace::X86GS; });
+  const Way Ordered =
+      Marked([](MedOp &Op) { Op.MemoryOrdering = NdMemoryOrdering::Release; });
+  EXPECT_FALSE(decides(Segment, Segment));
+  EXPECT_TRUE(decides(Segment, Stores(number(1))));
+  EXPECT_FALSE(decides(Ordered, Ordered));
+  EXPECT_TRUE(decides(Ordered, Stores(number(1))));
+
+  // What a store between them leaves is not what was there before.
+  const auto Moves = [](bool After) -> Way {
+    return [=](Body &B) {
+      MedVar V;
+      if (!After)
+        V = B.load(Second);
+      B.store(Second, number(5));
+      if (After)
+        V = B.load(Second);
+      B.store(number(Variables), V);
+    };
+  };
+  EXPECT_FALSE(decides(Moves(true), Moves(true)));
+  EXPECT_FALSE(decides(Moves(false), Moves(false)));
+  EXPECT_TRUE(decides(Moves(true), Moves(false)));
+
+  // What a call passes stands beside it.
+  const auto Calls = [](const char *Name, MedVar Argument,
+                        bool Result = false) -> Way {
+    return [=](Body &B) {
+      const MedVar Value = B.call(Name);
+      B.Func.CallInfos.back().Args = {Argument};
+      if (Result)
+        B.store(number(Variables), Value);
+    };
+  };
+  EXPECT_FALSE(decides(Calls("work", Second), Calls("work", Second)));
+  EXPECT_TRUE(decides(Calls("work", Second), Calls("rest", Second)));
+  EXPECT_TRUE(decides(Calls("work", number(1)), Calls("work", number(2))));
+  EXPECT_FALSE(
+      decides(Calls("work", Second, true), Calls("work", Second, true)));
+  EXPECT_TRUE(decides(Calls("work", Second, true), Calls("work", Second)));
+
+  // The second call may give another result than the first.
+  const auto Keeps = [](bool Again) -> Way {
+    return [=](Body &B) {
+      const MedVar One = B.call("next"), Two = B.call("next");
+      B.store(number(Variables), Again ? Two : One);
+    };
+  };
+  EXPECT_FALSE(decides(Keeps(true), Keeps(true)));
+  EXPECT_TRUE(decides(Keeps(true), Keeps(false)));
+}
+
+TEST(MedProbingLoads, WaysThatRaiseToDifferentPlacesDiffer) {
+  for (const bool Raises : {false, true}) {
+    Body B;
+    branchOn(B, First);
+    const int Then = B.block({0});
+    B.call("work");
+    const int Else = B.block({0});
+    B.call("work");
+    B.block({Then, Else});
+    B.add(NdOp::RETURN, none(), {});
+    for (const int From : {Then, Else}) {
+      const int Pad = B.block({});
+      B.store(number(Variables + From), number(1));
+      B.add(NdOp::RETURN, none(), {});
+      if (Raises)
+        B.Func.Blocks[From].ExceptionalSuccs.emplace_back().BlockId = Pad;
+    }
+    EXPECT_EQ(kept({B.Func}, image()), Raises ? Places{} : Places{0});
+  }
+}
+
+TEST(MedProbingLoads, WhatAReturnLeavesTellsTwoOfThemApart) {
+  // `return *p ? One : Other;` with a return for each. An x64 return names its
+  // result, an ARM64 return and a floating one do not.
+  enum class Result { None, Named, Floating, InRegister };
+  for (Result R :
+       {Result::None, Result::Named, Result::Floating, Result::InRegister})
+    for (const bool Ahead : {false, true})
+      for (const uint64_t Last : {1, 2}) {
+        BinaryImage Image = image();
+        if (R == Result::InRegister)
+          Image.Arch = Arch::AArch64;
+        const TargetRegInfo &TRI = getTargetRegInfo(Image.Arch);
+        Body B;
+        B.Func.ReturnsNoValue = R == Result::None;
+        branchOn(B, First);
+        const auto Returns = [&](uint64_t Value, int Version) {
+          B.block({0});
+          MedVar V =
+              reg(kResult,
+                  R == Result::Floating ? TRI.FPReturnReg : TRI.IntReturnReg,
+                  Version);
+          V.TheArch = Image.Arch;
+          B.add(NdOp::COPY, V, {number(Value)});
+          // The result may be there before the block that returns begins.
+          if (Ahead)
+            B.block({static_cast<int>(B.At)});
+          if (R == Result::Named || R == Result::None)
+            B.add(NdOp::RETURN, none(), {V});
+          else
+            B.add(NdOp::RETURN, none(), {Second});
+        };
+        Returns(1, 1);
+        Returns(Last, 2);
+        // Where another block sets it, nothing compares what it sets.
+        const bool Told =
+            R != Result::None && (Last == 2 || (Ahead && R != Result::Named));
+        EXPECT_EQ(kept({B.Func}, Image), Told ? Places{} : Places{0})
+            << static_cast<int>(R) << Ahead << Last;
+      }
+}
+
+TEST(MedProbingLoads, WhatStandsInTheRegisterBeforeIsTheSame) {
+  // `x = 5; if (*p) return x; return x;`
+  BinaryImage Image = image();
+  Image.Arch = Arch::AArch64;
+  Body B;
+  B.Func.ReturnsNoValue = false;
+  MedVar V = reg(kResult, getTargetRegInfo(Arch::AArch64).IntReturnReg, 1);
+  V.TheArch = Arch::AArch64;
+  B.add(NdOp::COPY, V, {number(5)});
+  const uint64_t Look = B.Address - Entry;
+  branchOn(B, First);
+  for (int I = 0; I < 2; ++I) {
+    B.block({0});
+    B.add(NdOp::RETURN, none(), {Second});
+  }
+  EXPECT_EQ(kept({B.Func}, Image), Places{Look});
+}
+
+TEST(MedProbingLoads, WhatChoosesAValueIsRead) {
+  // `x = *p ? One : Other;`
+  using Value = std::function<MedVar(Body &)>;
+  const auto Chooses = [](const Value &One, const Value &Other,
+                          bool Stored = true) {
+    Body B;
+    branchOn(B, First);
+    const int Then = B.block({0});
+    const MedVar V = One(B);
+    const int Else = B.block({0});
+    const MedVar W = Other(B);
+    B.block({Then, Else});
+    const MedVar Joined = B.join({{Then, V}, {Else, W}});
+    if (Stored)
+      B.store(number(Variables), Joined);
+    return !llvm::is_contained(kept(B), 0);
+  };
+  const auto Is = [](MedVar V) -> Value { return [=](Body &) { return V; }; };
+  const auto Plus = [](uint64_t Offset) -> Value {
+    return [=](Body &B) { return B.plus(Second, number(Offset)); };
+  };
+  const Value Copy = [](Body &B) {
+    return B.add(NdOp::COPY, B.value(), {Second});
+  };
+  EXPECT_TRUE(Chooses(Is(First), Is(Second)));
+  EXPECT_FALSE(Chooses(Is(First), Is(Second), /*Stored=*/false));
+  EXPECT_FALSE(Chooses(Is(Second), Is(Second)));
+  EXPECT_FALSE(Chooses(Is(Second), Copy));
+  EXPECT_TRUE(Chooses(Is(number(1)), Is(number(2))));
+  EXPECT_FALSE(Chooses(Is(number(1)), Is(number(1))));
+  EXPECT_FALSE(Chooses(Plus(8), Plus(8)));
+  EXPECT_TRUE(Chooses(Plus(8), Plus(16)));
+  EXPECT_TRUE(Chooses(Plus(8), Copy));
+
+  // Ways that do the same may still bring different values.
+  const auto Calls = [](uint64_t Result) -> Value {
+    return [=](Body &B) {
+      B.call("work");
+      return number(Result);
+    };
+  };
+  EXPECT_FALSE(Chooses(Calls(1), Calls(1)));
+  EXPECT_TRUE(Chooses(Calls(1), Calls(2)));
+  EXPECT_FALSE(Chooses(Calls(1), Calls(2), /*Stored=*/false));
+
+  // One way need not have a block of its own, and a choice may lie in another.
+  for (const bool Inner : {false, true})
+    for (const uint64_t Last : {1, 2}) {
+      Body B;
+      branchOn(B, First);
+      const int Then = B.block({0});
+      const uint64_t Again = B.Address - Entry;
+      int Way = Then;
+      if (Inner) {
+        branchOn(B, Second);
+        Way = B.block({Then});
+      }
+      MedVar Joined;
+      if (Inner) {
+        B.block({0, Then, Way});
+        Joined =
+            B.join({{0, number(1)}, {Then, number(1)}, {Way, number(Last)}});
+      } else {
+        B.block({0, Then});
+        Joined = B.join({{0, number(1)}, {Then, number(Last)}});
+      }
+      B.store(number(Variables), Joined);
+      // The outer one decides whether the inner one looks.
+      EXPECT_EQ(kept(B), Last == 2 ? Places{}
+                         : Inner   ? Places{Again}
+                                   : Places{0});
+    }
+}
+
+TEST(MedProbingLoads, AChoiceAmongChoicesIsRead) {
+  // `if (*p) { if (One) A; else B; } else { if (Other) A; else B; }`
+  Body B;
+  branchOn(B, First);
+  const int Then = B.block({0});
+  B.add(NdOp::COND_BR, none(), {number(0), Second});
+  const int Else = B.block({0});
+  B.add(NdOp::COND_BR, none(),
+        {number(0), B.add(NdOp::INT_EQUAL, B.value(1), {Second, number(3)})});
+  const int One = B.block({Then, Else});
+  B.store(number(Variables), number(1));
+  const int Other = B.block({Then, Else});
+  B.store(number(Variables), number(2));
+  B.block({One, Other});
+  EXPECT_EQ(kept(B), Places{});
+}
+
+TEST(MedProbingLoads, AWayMayLeadThroughCodeBehindIt) {
+  // The way to the store passes an empty block that stands after it.
+  Body B;
+  branchOn(B, First);
+  const int Stores = B.block({});
+  B.store(number(Variables), number(1));
+  B.block({0, Stores});
+  B.add(NdOp::RETURN, none(), {});
+  const int Passes = B.block({0});
+  B.Func.Blocks[Passes].Succs.push_back(Stores);
+  B.Func.Blocks[Stores].Preds.push_back(Passes);
+  EXPECT_EQ(kept({B.Func}, image()), Places{});
+}
+
+TEST(MedProbingLoads, WhatAJoinBringsIsRead) {
+  // A handler starts with the value an instruction it guards left.
+  for (const bool Exceptional : {false, true}) {
+    Body B;
+    const MedVar V = B.load(First);
+    B.add(NdOp::COND_BR, none(), {number(0), Second});
+    const int Then = B.block({0});
+    B.block({0, Then});
+    const MedVar Joined =
+        B.join({{0, Exceptional ? number(1) : V}, {Then, number(2)}});
+    if (Exceptional)
+      B.Func.Blocks[B.At].Phis.back().ExceptionalEntry = V;
+    B.store(number(Variables), Joined);
+    EXPECT_EQ(kept(B), Places{}) << Exceptional;
+  }
+}
+
+TEST(MedProbingLoads, WhereAReadLooksIsRead) {
+  // `q = *p ? a : b; g = 1; (void)*q;`
+  Body B;
+  branchOn(B, First);
+  const int Then = B.block({0});
+  B.block({0, Then});
+  const MedVar Pointer = B.join({{0, Second}, {Then, number(Entry - 0x10)}});
+  B.store(number(Variables), number(1));
+  const uint64_t Look = B.Address - Entry;
+  B.load(Pointer);
+  EXPECT_EQ(kept(B), Places{Look});
+}
+
+TEST(MedProbingLoads, ADeepNestIsSettledAtOnce) {
+  // `if (*p) if (*q) if (*r) ... store;` with more levels than there are
+  // rounds.
+  Body B;
+  std::vector<int> Levels;
+  for (size_t I = 0; I < limits::ir::kMaxLiveValueRounds + 10; ++I) {
+    branchOn(B, B.plus(First, number(8 * I)));
+    Levels.push_back(static_cast<int>(B.At));
+    B.block({static_cast<int>(B.At)});
+  }
+  B.store(number(Variables), number(1));
+  Levels.push_back(static_cast<int>(B.At));
+  B.block({});
+  for (const int Level : Levels) {
+    B.Func.Blocks[Level].Succs.push_back(static_cast<int>(B.At));
+    B.Func.Blocks[B.At].Preds.push_back(Level);
+  }
+  EXPECT_EQ(kept(B), Places{});
+}
+
+/// Leads the block back to \p To.
+void goesBack(Body &B, int To) {
+  B.Func.Blocks[To].Preds.push_back(static_cast<int>(B.At));
+  B.Func.Blocks[B.At].Succs.push_back(To);
+}
+
+TEST(MedProbingLoads, ALoopWithoutAnEffectReadsNothing) {
+  // `while (*p) Turn;`
+  const auto Ends = [](const Way &Turn) {
+    Body B;
+    const int Head = B.block({0});
+    branchOn(B, First);
+    B.block({Head});
+    Turn(B);
+    goesBack(B, Head);
+    B.block({Head});
+    return !llvm::is_contained(kept(B), 0);
+  };
+  EXPECT_TRUE(Ends([](Body &B) { B.store(number(Variables), number(1)); }));
+  // A compiler takes such a loop for finite, and leaves it out.
+  EXPECT_FALSE(Ends([](Body &) {}));
+  EXPECT_FALSE(Ends([](Body &B) { B.plus(Second, number(1)); }));
+
+  // `do if (*p) One; else Other; while (Rest);`
+  for (const uint64_t Last : {1, 2}) {
+    Body B;
+    const int Head = B.block({0});
+    branchOn(B, First);
+    const int Then = B.block({Head});
+    B.store(number(Variables), number(1));
+    const int Else = B.block({Head});
+    B.store(number(Variables), number(Last));
+    B.block({Then, Else});
+    B.add(NdOp::COND_BR, none(), {number(0), Second});
+    goesBack(B, Head);
+    B.block({static_cast<int>(B.At)});
+    EXPECT_EQ(kept(B), Last == 1 ? Places{0} : Places{});
+  }
+}
+
+TEST(MedProbingLoads, ASwitchReadsNothingWhereItsCasesAreEqual) {
+  // Without its table nothing says where a jump leads.
+  enum class Table { None, Other, Analysis, Known };
+  for (Table T : {Table::None, Table::Other, Table::Analysis, Table::Known})
+    for (const uint64_t Last : {1, 2}) {
+      Body B;
+      const MedVar Target = B.load(First);
+      JumpTable Jump;
+      Jump.InsnAddr = B.Address + (T == Table::Other ? 4 : 0);
+      Jump.AnalysisOnly = T == Table::Analysis;
+      if (T != Table::None)
+        B.Func.JumpTables.push_back(Jump);
+      B.add(NdOp::INDIR_BR, none(), {Target});
+      const int One = B.block({0});
+      B.store(number(Variables), number(1));
+      const int Other = B.block({0});
+      B.store(number(Variables), number(Last));
+      B.block({One, Other});
+      EXPECT_EQ(kept(B), T == Table::Known && Last == 1 ? Places{0} : Places{});
+    }
+}
+
+TEST(MedProbingLoads, ABranchOutOfTheFunctionIsAChoice) {
+  // `if (*p) return other();` has one way that stays.
+  for (const bool Leaves : {false, true}) {
+    Body B;
+    const MedVar Zero =
+        B.add(NdOp::INT_EQUAL, B.value(1), {B.load(First), number(0)});
+    B.add(NdOp::COND_BR, none(),
+          {number(Leaves ? Entry + 0x800 : B.Address + 4), Zero});
+    B.block({0});
+    EXPECT_EQ(kept(B), Leaves ? Places{} : Places{0});
+  }
+}
+
+TEST(MedProbingLoads, AChoiceWhetherToLookIsOne) {
+  // `if (*q) (void)*p;` where only a pointer may be bad.
+  for (const bool Pointer : {false, true}) {
+    Body B;
+    branchOn(B, Second);
+    const int Then = B.block({0});
+    const uint64_t Look = B.Address - Entry;
+    B.load(Pointer ? First : number(Constants));
+    B.block({0, Then});
+    EXPECT_EQ(kept(B), Pointer ? Places{Look} : Places{0});
+  }
+}
+
+TEST(MedProbingLoads, AnOperationThatIgnoresItsInputReadsNothing) {
+  const auto Reads = [](NdOp Op, std::optional<MedVar> Other, bool Ahead) {
+    Body B;
+    const MedVar V = B.load(First);
+    const MedVar W = Other.value_or(V);
+    const MedVar Result =
+        Ahead ? B.add(Op, B.value(), {W, V}) : B.add(Op, B.value(), {V, W});
+    B.store(number(Variables), Result);
+    return kept(B).empty();
+  };
+  for (const bool Ahead : {false, true}) {
+    EXPECT_FALSE(Reads(NdOp::INT_MULT, number(0), Ahead));
+    EXPECT_FALSE(Reads(NdOp::INT_AND, number(0), Ahead));
+    EXPECT_FALSE(Reads(NdOp::INT_SUB, std::nullopt, Ahead));
+    EXPECT_FALSE(Reads(NdOp::INT_XOR, std::nullopt, Ahead));
+    EXPECT_TRUE(Reads(NdOp::INT_MULT, number(2), Ahead));
+    EXPECT_TRUE(Reads(NdOp::INT_ADD, number(0), Ahead));
+    EXPECT_TRUE(Reads(NdOp::INT_AND, std::nullopt, Ahead));
+    EXPECT_TRUE(Reads(NdOp::INT_SUB, Second, Ahead));
+    EXPECT_TRUE(Reads(NdOp::INT_XOR, number(0), Ahead));
+  }
+}
+
+TEST(MedProbingLoads, AVariableNobodyReadsTakesItsValuesAlong) {
+  // `do sum += *p; while (more);`
+  for (const bool ReadBack : {false, true}) {
+    Body B;
+    B.Func.FrameSize = 0x40;
+    const MedVar Sum = B.plus(StackPointer, number(uint64_t(-0x10)));
+    B.store(Sum, number(0));
+    const int Loop = B.block({0});
+    const uint64_t Look = B.Address - Entry;
+    const MedVar Value = B.load(First);
+    B.store(Sum, B.plus(B.load(Sum), Value));
+    B.add(NdOp::COND_BR, none(), {number(0), Second});
+    goesBack(B, Loop);
+    B.block({Loop});
+    if (ReadBack)
+      B.store(number(Variables), B.load(Sum));
+    EXPECT_EQ(kept(B), ReadBack ? Places{} : Places{Look});
+  }
+}
+
+TEST(MedProbingLoads, AVariableSetEitherWayChoosesWhatItGives) {
+  // `if (*p) Local = 1; else Local = Last; g = Local;`
+  for (const bool ReadBack : {false, true})
+    for (const uint64_t Last : {1, 2}) {
+      Body B;
+      B.Func.FrameSize = 0x40;
+      const MedVar Local = B.plus(StackPointer, number(uint64_t(-0x10)));
+      const uint64_t Look = B.Address - Entry;
+      branchOn(B, First);
+      const int Then = B.block({0});
+      B.store(Local, number(1));
+      const int Else = B.block({0});
+      B.store(Local, number(Last));
+      B.block({Then, Else});
+      const MedVar V = B.load(Local);
+      if (ReadBack)
+        B.store(number(Variables), V);
+      EXPECT_EQ(kept(B), ReadBack && Last == 2 ? Places{} : Places{Look});
+    }
+}
+
+TEST(MedProbingLoads, ARoutineReadsTheVariableItIsHanded) {
+  for (const bool Handed : {false, true}) {
+    Body B;
+    B.Func.FrameSize = 0x40;
+    const MedVar Local = B.plus(StackPointer, number(uint64_t(-0x10)));
+    const uint64_t Look = B.Address - Entry;
+    B.store(Local, B.load(First));
+    B.call("work");
+    B.Func.CallInfos.back().Args = {Handed ? Local : Second};
+    EXPECT_EQ(kept(B), Handed ? Places{} : Places{Look});
+  }
+}
+
+TEST(MedProbingLoads, ACallKeepsTheLowPartOfAVectorRegister) {
+  // A Win64 callee gives XMM6 back, but not the upper half of YMM6.
+  for (const uint16_t Preserved : {0, 16}) {
+    Body B;
+    const MedVar V = B.load(First, 32);
+    B.call("work");
+    MedCallClobber &Clobber = B.Func.CallClobbers.emplace_back();
+    Clobber.Value = B.value(32);
+    Clobber.PreservedInput = V;
+    Clobber.PreservedPrefixSize = Preserved;
+    EXPECT_EQ(kept(B), Preserved ? Places{} : Places{0});
+  }
+}
+
+TEST(MedProbingLoads, ALeafKeepsItsVariablesInItsArgumentsWords) {
+  // The four words above the return address are the function's own.
+  for (const int64_t Slot : {8, 0x20, 0x28})
+    for (const bool ReadBack : {false, true}) {
+      Body B;
+      const MedVar Local = B.plus(StackPointer, number(uint64_t(Slot)));
+      const uint64_t Look = B.Address - Entry;
+      B.store(Local, B.load(First));
+      if (ReadBack)
+        B.store(number(Variables), B.load(Local));
+      EXPECT_EQ(kept(B), ReadBack || Slot == 0x28 ? Places{} : Places{Look})
+          << Slot;
+    }
+}
+
+/// Gives \p Parent a `__finally` that \p Callback runs with the address
+/// 0x40 bytes below the parent's entry stack pointer.
+void cleansUpWith(Body &Parent, Body &Callback, BinaryImage &Image) {
+  Callback.Func.Entry = Entry + 0x800;
+  SEHScopeRecord Scope;
+  Scope.GuardedRange = {Entry, Entry + 0x100};
+  Scope.Kind = SEHScopeKind::Finally;
+  Scope.FilterOrFinallyVA = Callback.Func.Entry;
+  ExceptionFunction &EH = Parent.Func.ExceptionMetadata.emplace();
+  EH.CodeRange = Scope.GuardedRange;
+  EH.Personality = ExceptionPersonality::CSpecificHandler;
+  EH.SEH.emplace().Scopes = {Scope};
+  Image.ExceptionMetadata.Functions.push_back(EH);
+  Parent.Func.SEHTerminationFrameBytes[Callback.Func.Entry] = 0x40;
+}
+
+TEST(MedProbingLoads, OnlyAHandlerReadsTheFrameBesides) {
+  // Every x64 function that moves the stack pointer has unwind data.
+  enum class Handler {
+    None,
+    Guard,
+    Unknown,
+    Table,
+    Reads,
+    Cxx,
+    Tables,
+    Itanium
+  };
+  for (Handler H :
+       {Handler::None, Handler::Guard, Handler::Unknown, Handler::Table,
+        Handler::Reads, Handler::Cxx, Handler::Tables, Handler::Itanium}) {
+    BinaryImage Image = image();
+    Body B;
+    B.Func.FrameSize = 0x40;
+    const MedVar Local = B.plus(StackPointer, number(uint64_t(-0x10)));
+    const uint64_t Look = B.Address - Entry;
+    B.store(Local, B.load(First));
+    B.add(NdOp::RETURN, none(), {});
+    ExceptionFunction &EH = B.Func.ExceptionMetadata.emplace();
+    EH.CodeRange = {Entry, Entry + 0x100};
+    if (H == Handler::Guard)
+      EH.Personality = ExceptionPersonality::GSHandlerCheck;
+    if (H == Handler::Unknown)
+      EH.Personality = ExceptionPersonality::Unknown;
+    if (H == Handler::Cxx)
+      EH.Personality = ExceptionPersonality::CxxFrameHandler3;
+    if (H == Handler::Cxx || H == Handler::Tables)
+      EH.Cxx.emplace();
+    if (H == Handler::Itanium) {
+      EH.Personality = ExceptionPersonality::GxxPersonalitySEH0;
+      EH.Itanium.emplace();
+    }
+    Body Finally;
+    if (H == Handler::Table || H == Handler::Reads) {
+      Finally.store(number(Variables),
+                    Finally.load(Finally.plus(
+                        Second, number(H == Handler::Reads ? 0x30 : 0x20))));
+      Finally.add(NdOp::RETURN, none(), {});
+      cleansUpWith(B, Finally, Image);
+    }
+    EXPECT_EQ(kept({B.Func, Finally.Func}, Image),
+              H == Handler::Unknown || H == Handler::Reads ||
+                      H == Handler::Cxx || H == Handler::Tables
+                  ? Places{}
+                  : Places{Look})
+        << static_cast<int>(H);
+  }
+}
+
+TEST(MedProbingLoads, AHandlerMayKeepTheAddressOfTheFrame) {
+  // Without optimization it stores its arguments in the words for them.
+  enum class Keeps { InItsFrame, ForItself, ForOthers };
+  for (Keeps K : {Keeps::InItsFrame, Keeps::ForItself, Keeps::ForOthers}) {
+    BinaryImage Image = image();
+    Body B, Finally;
+    B.Func.FrameSize = 0x40;
+    const MedVar Local = B.plus(StackPointer, number(uint64_t(-0x10)));
+    const uint64_t Look = B.Address - Entry;
+    B.store(Local, B.load(First));
+    B.add(NdOp::RETURN, none(), {});
+    const MedVar Word = Finally.plus(StackPointer, number(0x10));
+    Finally.store(K == Keeps::ForOthers ? number(Variables) : Word, Second);
+    if (K == Keeps::ForItself)
+      Finally.store(number(Variables), Finally.load(Finally.plus(
+                                           Finally.load(Word), number(0x30))));
+    Finally.add(NdOp::RETURN, none(), {});
+    cleansUpWith(B, Finally, Image);
+    EXPECT_EQ(kept({B.Func, Finally.Func}, Image),
+              K == Keeps::InItsFrame ? Places{Look} : Places{})
+        << static_cast<int>(K);
+  }
+}
+
+TEST(MedProbingLoads, ALongChainOfChoicesEndsSomewhere) {
+  // Each choice only decides the one behind it, so that one round finds one.
+  constexpr int Extra = 10;
+  const auto Marked = [](int Choices) {
+    Body B;
+    MedVar State = Second;
+    int Before = 0;
+    for (int I = 0; I < Choices; ++I) {
+      const MedVar Value = B.load(B.plus(First, number(uint64_t(8 * I))));
+      B.add(NdOp::COND_BR, none(),
+            {number(0), B.add(NdOp::INT_EQUAL, B.value(1), {State, Value})});
+      const int Then = B.block({Before});
+      const int After = B.block({Before, Then});
+      State = B.join({{Before, number(1)}, {Then, number(2)}});
+      Before = After;
+    }
+    B.store(number(Variables), State);
+    return kept(B).size();
+  };
+  EXPECT_EQ(Marked(Extra), 0u);
+  EXPECT_EQ(Marked(int(limits::ir::kMaxLiveValueRounds) + Extra),
+            size_t{Extra});
 }
 
 TEST(MedProbingLoads, AWriteOfWhatIsThereIsATouch) {

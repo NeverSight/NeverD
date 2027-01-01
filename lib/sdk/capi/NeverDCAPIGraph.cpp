@@ -10,6 +10,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "JSONText.h"
+#include "ProcessorImage.h"
 #include "SessionImpl.h"
 
 #include "neverd/evm/bytecode/EVMBytecode.h"
@@ -90,8 +91,18 @@ bool isTakenSuccessor(const LowFunc &F, const LowBlock &B, size_t Index) {
   return Index == 0;
 }
 
-void emitNativeBlockDisassembly(llvm::json::OStream &J, Session &S,
-                                const LowBlock &B) {
+int64_t emitBlockDisassembly(llvm::json::OStream &J, Session &S,
+                             const LowBlock &B) {
+  if (S.Processor) {
+    const auto &Rows = S.Processor->Instructions;
+    int64_t Count = 0;
+    for (auto It = Rows.lower_bound(B.StartAddr);
+         It != Rows.end() && It->first < B.EndAddr; ++It) {
+      J.value(vaHex(It->first) + ": " + It->second.Text);
+      ++Count;
+    }
+    return Count;
+  }
   va_t Cur = B.StartAddr;
   while (Cur < B.EndAddr) {
     const Segment *Seg = S.Img.getSegmentFor(Cur);
@@ -116,6 +127,7 @@ void emitNativeBlockDisassembly(llvm::json::OStream &J, Session &S,
             (DI.Raw ? DI.Raw->op_str : ""));
     Cur += Sz;
   }
+  return static_cast<int64_t>(B.Ops.size());
 }
 
 std::optional<va_t> guardedCTRSkip(const LowBlock &Block) {
@@ -480,14 +492,12 @@ const char *neverd_cfg_json(neverd_session_t Sess, neverd_va_t FuncEntry) {
           continue;
         va_t End = B.EndAddr;
         int64_t Count = 0;
-        for (int Id = B.Id; Id >= 0; Id = Drawn.Next[Id]) {
-          End = F->Blocks[Id].EndAddr;
-          Count += static_cast<int64_t>(F->Blocks[Id].Ops.size());
-        }
         J.object([&] {
           J.attributeArray("disasm", [&] {
-            for (int Id = B.Id; Id >= 0; Id = Drawn.Next[Id])
-              emitNativeBlockDisassembly(J, *S, F->Blocks[Id]);
+            for (int Id = B.Id; Id >= 0; Id = Drawn.Next[Id]) {
+              End = F->Blocks[Id].EndAddr;
+              Count += emitBlockDisassembly(J, *S, F->Blocks[Id]);
+            }
           });
           J.attribute("end", vaHex(End));
           J.attribute("id", B.Id);

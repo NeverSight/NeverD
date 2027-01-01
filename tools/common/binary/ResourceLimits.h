@@ -19,6 +19,17 @@
 #include <cstdint>
 
 namespace neverd::limits::binary_tools {
+/// Keep the queried functions hot, not a workbench replica's image-wide
+/// read-ahead budget in every file engine.
+inline constexpr std::size_t kFileAnalysisCacheBytes = 64u << 20;
+/// Parsed views include the source prelude and navigation metadata. A
+/// smaller window can evict an entire batch before its second pass.
+inline constexpr std::size_t kFileNamedViewBytes = 128u << 20;
+/// Leave room for the loaded image and live work. Divide one eighth of
+/// visible cgroup headroom across three analysis caches and the view cache.
+inline constexpr std::size_t kFileCacheMemoryShare = 8;
+inline constexpr std::size_t kFileAnalysisCacheCount = 3;
+
 // Interactive analysis shares a serial worker with navigation. Restrict the
 // SDK's work budgets here; callers can lower them, never request exhaustive
 // searches. Text limits count Unicode code points, not encoded JSON bytes.
@@ -128,6 +139,15 @@ inline constexpr std::size_t kToolsWasmLeftOutMaxItems = 32;
 /// a row shows itself.
 inline constexpr int kToolsCatalogListWasmModuleLimitDefault = 100;
 inline constexpr std::size_t kToolsWasmInlineDataBytes = 64;
+/// A short document index or a screenful of source. As for the other
+/// listing tools the caller may request up to the shared page limit.
+inline constexpr int kDocumentRows = 100;
+inline constexpr int kDocumentLines = 200;
+/// Aim to keep a complete JSON table in one desktop text preview.
+inline constexpr std::size_t kDocumentTableBytes = 256 * 1024;
+/// Keep the full literal plus this many Unicode characters on either side.
+/// A single minified line must not fill a results page.
+inline constexpr std::size_t kDocumentMatchContext = 48;
 /// Lines of a Python input's code one read_python_code page shows, and rows
 /// of one list_python_code page.
 inline constexpr int kToolsCatalogReadPythonCodeLimitDefault = 400;

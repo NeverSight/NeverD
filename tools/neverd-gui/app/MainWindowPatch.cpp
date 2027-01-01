@@ -9,7 +9,6 @@
 //===----------------------------------------------------------------------===//
 #include "../ResourceLimits.h"
 #include "CodeView.h"
-#include "ComparisonDialog.h"
 #include "DiagnosticText.h"
 #include "DisassemblyView.h"
 #include "GraphView.h"
@@ -477,15 +476,7 @@ void MainWindow::rewriteFunction() {
   connect(dialog, &RewriteFunctionDialog::openProduced, this,
           [this](const QString &path) { openNow(path, {}); });
   connect(dialog, &RewriteFunctionDialog::compareProduced, this,
-          [this](const QString &path) {
-            if (!comparison_)
-              comparison_ = new ComparisonDialog(session_.workerPath(),
-                                                 session_.filePath(), this);
-            comparison_->session().start({{"path", session_.filePath()}},
-                                         {{"path", path}}, {});
-            comparison_->show();
-            comparison_->raise();
-          });
+          &MainWindow::compareProduced);
   dialog->show();
 }
 } // namespace neverd::gui

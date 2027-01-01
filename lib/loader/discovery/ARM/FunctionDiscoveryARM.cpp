@@ -17,6 +17,8 @@
 #include "neverd/libc/LibCStartup.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/ARM/ARMModeCLIStrings.h"
+#include "neverd/loader/ARM/IndexedDispatch.h"
+#include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/loader/Limits.h"
@@ -31,6 +33,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/bit.h"
 #include "llvm/BinaryFormat/ELF.h"
@@ -440,11 +443,10 @@ void recordARMCodePointerMode(BinaryImage &Img, uint64_t Pointer,
     return;
   const auto Contradiction = [&](llvm::StringRef What) {
     if (Use == ARMCodePointerUse::Called)
-      Img.addLoadDiagnostic("elf.arm_code_pointer_mode",
-                            "the " + std::string(Thumb ? "Thumb" : "ARM") +
-                                " code pointer the runtime calls at 0x" +
-                                llvm::utohexstr(Address) + " contradicts " +
-                                What.str());
+      Img.addLoadDiagnostic(
+          "elf.arm_code_pointer_mode",
+          "the " + std::string(Thumb ? "Thumb" : "ARM") + " code called at 0x" +
+              llvm::utohexstr(Address) + " contradicts " + What.str());
   };
   // `blx` to an ARM address with bit 1 set is unpredictable.
   if ((Address & (Width - 1)) != 0)
@@ -736,6 +738,10 @@ struct InlineDispatch {
   enum class Step {
     Idle,
     Compare,
+    ByteCompare,
+    IndexGuard,
+    ByteLoad,
+    ByteAdd,
     Guard,
     Reload,
     Address,
@@ -743,12 +749,91 @@ struct InlineDispatch {
     Add,
     Exchange
   };
+  enum class Slots { Relative, Addresses, Branches, Bytes };
+  Slots Kind = Slots::Relative;
   Step Expected = Step::Idle;
   InstructionMode Mode = InstructionMode::Default;
   va_t Next = InvalidVA;
   va_t Begin = 0, Default = 0, Table = 0;
   unsigned Index = 0, Base = 0, Count = 0;
+  va_t Pointer = InvalidVA;
   int32_t SpillOffset = 0;
+
+  static bool wordScale(const cs_arm_op &Operand) {
+    return Operand.shift.type == ARM_SFT_LSL &&
+           Operand.shift.value == llvm::Log2_32(sizeof(uint32_t));
+  }
+
+  // An ARM-state byte table counts instructions from the PC of the
+  // final ADD. Its base comes either from ADR or a PC-relative literal.
+  // Consume the base directly before CMP or directly after BHI.
+  bool byteBase(const cs_insn &Insn, const InstructionFacts &F) {
+    const auto &Arm = Insn.detail->arm;
+    const auto &Dst = Arm.operands[0];
+    if (Insn.detail->writeback || Arm.update_flags || Dst.reg == ARM_REG_PC ||
+        Dst.reg == ARM_REG_SP)
+      return false;
+    Pointer = InvalidVA;
+    if (F.has(InstructionFacts::LoadsWord) &&
+        F.has(InstructionFacts::ReadsLiteral)) {
+      Pointer = Insn.address + static_cast<va_t>(F.LiteralOffset);
+      Table = F.LoadedWord;
+    } else if ((Insn.id == ARM_INS_ADD || Insn.id == ARM_INS_SUB) &&
+               Arm.op_count == 3 && Arm.operands[1].type == ARM_OP_REG &&
+               Arm.operands[1].reg == ARM_REG_PC &&
+               Arm.operands[2].type == ARM_OP_IMM) {
+      const auto Offset = static_cast<uint32_t>(Arm.operands[2].imm);
+      const auto PC = static_cast<uint32_t>(Insn.address + branch::ArmPCOffset);
+      Table = Insn.id == ARM_INS_ADD ? PC + Offset : PC - Offset;
+    } else {
+      return false;
+    }
+    Base = Dst.reg;
+    return true;
+  }
+
+  bool byteLoad(const cs_insn &Insn) {
+    const auto &Arm = Insn.detail->arm;
+    const auto &Dst = Arm.operands[0];
+    const auto &Src = Arm.operands[1];
+    if (Insn.id != ARM_INS_LDRB || Insn.detail->writeback ||
+        Arm.op_count != 2 || Dst.reg == ARM_REG_PC || Dst.reg == ARM_REG_SP ||
+        Base == ARM_REG_INVALID || Base == Index || Index == ARM_REG_PC ||
+        Index == ARM_REG_SP || Src.type != ARM_OP_MEM || Src.mem.base != Base ||
+        Src.mem.index != Index || Src.subtracted || Src.mem.scale < 0 ||
+        Src.mem.disp || Src.shift.type != ARM_SFT_INVALID)
+      return false;
+    Index = Dst.reg;
+    Expected = Step::ByteAdd;
+    return true;
+  }
+
+  // A32 reads PC two words ahead. The word after the transfer is the
+  // default branch. On LS the value just compared selects a word at PC.
+  bool indexedPC(const cs_insn &Insn) {
+    const auto &Arm = Insn.detail->arm;
+    if (Arm.cc != ARMCC_LS || Arm.update_flags || Insn.detail->writeback ||
+        Arm.op_count < 2 || Arm.operands[0].type != ARM_OP_REG ||
+        Arm.operands[0].reg != ARM_REG_PC || Index == ARM_REG_PC ||
+        Index == ARM_REG_SP)
+      return false;
+    const auto &Src = Arm.operands[1];
+    if (Insn.id == ARM_INS_LDR && Arm.op_count == 2 && Src.type == ARM_OP_MEM &&
+        Src.mem.base == ARM_REG_PC && Src.mem.index == Index &&
+        !Src.subtracted && Src.mem.scale >= 0 && !Src.mem.disp &&
+        wordScale(Src)) {
+      Kind = Slots::Addresses;
+    } else if (Insn.id == ARM_INS_ADD && Arm.op_count == 3 &&
+               Src.type == ARM_OP_REG && Src.reg == ARM_REG_PC &&
+               Arm.operands[2].type == ARM_OP_REG &&
+               Arm.operands[2].reg == Index && wordScale(Arm.operands[2])) {
+      Kind = Slots::Branches;
+    } else {
+      return false;
+    }
+    Table = Insn.address + branch::ArmPCOffset;
+    return true;
+  }
 
   bool observe(const cs_insn &Insn, const InstructionFacts &F,
                InstructionMode State) {
@@ -759,17 +844,50 @@ struct InlineDispatch {
     const auto Previous = At == Next && Mode == State ? Expected : Step::Idle;
     Expected = Step::Idle;
     Next = At + Insn.size;
-    if (Previous == Step::Guard) {
+    if (Previous == Step::Guard || Previous == Step::IndexGuard) {
+      if (State == InstructionMode::ARM && indexedPC(Insn)) {
+        // A preceding literal may form a byte table base, but an indexed
+        // PC transfer needs only the comparison and its own PC.
+        Begin = At - arm::kInsnSize;
+        return true;
+      }
       if (Insn.id == ARM_INS_B && Arm.cc == ARMCC_HI && F.Target != InvalidVA &&
           F.Target > Next) {
         Default = F.Target;
-        Expected = Mode == InstructionMode::ARM ? Step::Reload : Step::Address;
+        if (Previous == Step::IndexGuard)
+          Expected = Step::ByteLoad;
+        else
+          Expected =
+              Mode == InstructionMode::ARM ? Step::Reload : Step::Address;
       }
       return false;
     }
     if (F.has(InstructionFacts::Conditional) || !Arm.op_count ||
         Dst.type != ARM_OP_REG)
       return false;
+    if (Previous == Step::ByteAdd) {
+      Kind = Slots::Bytes;
+      const auto &Offset = Arm.operands[2];
+      return Insn.id == ARM_INS_ADD && Arm.op_count == 3 && !Arm.update_flags &&
+             Dst.reg == ARM_REG_PC && Src.type == ARM_OP_REG &&
+             Src.reg == ARM_REG_PC && Offset.type == ARM_OP_REG &&
+             Offset.reg == Index && wordScale(Offset);
+    }
+    if (Previous == Step::ByteLoad && byteLoad(Insn))
+      return false;
+    if (State == InstructionMode::ARM &&
+        (Previous == Step::Idle || Previous == Step::ByteCompare ||
+         (Previous == Step::ByteLoad && Base == ARM_REG_INVALID)) &&
+        byteBase(Insn, F)) {
+      Mode = State;
+      if (Previous == Step::ByteLoad) {
+        Expected = Step::ByteLoad;
+      } else {
+        Begin = At;
+        Expected = Step::ByteCompare;
+      }
+      return false;
+    }
     if (Previous == Step::Exchange)
       return Insn.id == ARM_INS_BX && Arm.op_count == 1 && Dst.reg == Base &&
              Next == Table;
@@ -813,17 +931,20 @@ struct InlineDispatch {
       }
       return false;
     }
-    if (Insn.id == ARM_INS_CMP && Src.type == ARM_OP_IMM &&
-        (State == InstructionMode::Thumb ||
-         (Previous == Step::Compare && Dst.reg == Index)) &&
-        Src.imm >= static_cast<int>(limits::kMinJumpTableEntries - 1) &&
-        Src.imm < static_cast<int>(limits::kMaxJumpTableEntries)) {
+    if (const auto Guard = armIndexGuard(Insn)) {
+      const bool Spilled = Previous == Step::Compare && Dst.reg == Index;
       Mode = State;
-      if (Mode == InstructionMode::Thumb)
-        Begin = At;
+      Kind = Slots::Relative;
+      if (Previous != Step::ByteCompare) {
+        Base = ARM_REG_INVALID;
+        Pointer = InvalidVA;
+        if (!Spilled)
+          Begin = At;
+      }
       Index = Dst.reg;
-      Count = static_cast<unsigned>(Src.imm) + 1;
-      Expected = Step::Guard;
+      Count = Guard->Count;
+      Expected = State == InstructionMode::ARM && !Spilled ? Step::IndexGuard
+                                                           : Step::Guard;
     } else if (Previous == Step::Address && Insn.id == ARM_INS_ADR &&
                Src.type == ARM_OP_IMM && Dst.reg != Index) {
       Base = Dst.reg;
@@ -833,8 +954,7 @@ struct InlineDispatch {
                !Insn.detail->writeback && Dst.reg == Index &&
                Src.type == ARM_OP_MEM && Src.mem.base == Base &&
                Src.mem.index == Index && !Src.subtracted &&
-               Src.mem.scale >= 0 && !Src.mem.disp &&
-               Src.shift.type == ARM_SFT_LSL && Src.shift.value == 2) {
+               Src.mem.scale >= 0 && !Src.mem.disp && wordScale(Src)) {
       Expected = Step::Add;
     } else if (Previous == Step::Add && Insn.id == ARM_INS_ADD &&
                Dst.reg == Base && Src.type == ARM_OP_REG && Src.reg == Index &&
@@ -1134,7 +1254,132 @@ struct ThumbFrame {
   }
 };
 
+// A relocation that starts before the first byte can change it.
+bool fixedDispatchBytes(const BinaryImage &Img, va_t Begin, va_t End,
+                        const RelocationProvenanceIndex *Relocations) {
+  constexpr auto Overhang = sizeof(uint32_t) - 1;
+  const auto First = Begin < Overhang ? 0 : Begin - Overhang;
+  const auto *Segment = Img.getSegmentFor(Begin);
+  if (Begin >= End || End - 1 > UINT32_MAX || !Segment ||
+      !Segment->isReadable() ||
+      !rangeInBounds(Begin - Segment->VA, End - Begin, Segment->FileSz) ||
+      Img.bytesBeforeELFHeaders(*Segment, Begin, End - Begin) != End - Begin)
+    return false;
+  for (const auto &Other : Img.Segments)
+    if (&Other != Segment && Other.Size && Other.VA < End &&
+        (Other.VA >= Begin || Begin - Other.VA < Other.Size))
+      return false;
+  return Img.readOnlyAfterRelocations(Begin, End - Begin) &&
+         !hasRelocationProvenanceIn(Img, First, End, Relocations) &&
+         !overlapsRuntimeCallablePointerSlot(Img, Begin, End - Begin,
+                                             Relocations);
+}
+
+// The guard and the default must still describe the same immutable
+// table. An ADD enters instructions at the indexed slots, an LDR reads
+// data there. Validate the whole batch before retaining either evidence.
+bool indexedCases(const BinaryImage &Img, const InlineDispatch &D,
+                  std::vector<ModeAt> &Cases,
+                  const RelocationProvenanceIndex *Relocations,
+                  llvm::function_ref<bool(va_t)> Literal) {
+  const va_t End = D.Table + D.Count * sizeof(uint32_t);
+  const auto Bytes = End - D.Begin;
+  const auto *Sec = Img.getSectionFor(D.Begin);
+  const auto *Seg = Img.getSegmentFor(D.Begin);
+  if (!Seg || Img.getSectionFor(End - 1) != Sec ||
+      !fixedDispatchBytes(Img, D.Begin, End, Relocations))
+    return false;
+  // Absolute targets without fixups require a fixed load address.
+  // Branch instructions move with the table.
+  if (D.Kind == InlineDispatch::Slots::Addresses) {
+    if (!Img.numbersAreAddresses())
+      return false;
+    const auto Entry = Img.ARMCodeModeEntries.lower_bound(D.Table);
+    if (Entry != Img.ARMCodeModeEntries.end() && Entry->first < End)
+      return false;
+  }
+  const auto *Data = Img.readVA(D.Begin, Bytes);
+  if (!Data)
+    return false;
+  auto ValidTarget = [&](va_t Address) {
+    return (Address < D.Begin || Address >= End) &&
+           armExchangeTarget(Img, Address, D.Mode) &&
+           Img.getSegmentFor(Address) == Seg &&
+           Img.getSectionFor(Address) == Sec &&
+           Img.isCodeRange(Address, arm::kInsnSize) &&
+           Img.readVA(Address, arm::kInsnSize) && !Literal(Address);
+  };
+  auto Jump = [&](va_t Slot) {
+    if (Img.instructionModeAt(Slot, D.Mode) != D.Mode ||
+        !Img.isCodeRange(Slot, arm::kInsnSize) || Literal(Slot))
+      return false;
+    const auto B =
+        decodeDirectBranch(Arch::ARM, D.Mode, Data + (Slot - D.Begin),
+                           arm::kInsnSize, Slot, {.Jumps = true});
+    const auto Target = B ? B->target() : std::nullopt;
+    return Target && ValidTarget(*Target);
+  };
+  if (!Jump(D.Table - arm::kInsnSize))
+    return false;
+  for (va_t At = D.Table; At < End; At += sizeof(uint32_t)) {
+    va_t Target = At;
+    if (D.Kind == InlineDispatch::Slots::Branches) {
+      if (!Jump(At))
+        return false;
+    } else {
+      Target = readLE<uint32_t>(Data + (At - D.Begin));
+      if (!ValidTarget(Target))
+        return false;
+    }
+    Cases.emplace_back(Target, D.Mode);
+  }
+  return true;
+}
+
 } // namespace
+
+std::optional<ARMIndexGuard> armIndexGuard(const cs_insn &Compare) {
+  if (!Compare.detail || Compare.id != ARM_INS_CMP)
+    return std::nullopt;
+  const auto &Arm = Compare.detail->arm;
+  if (Arm.cc < ARMCC_AL || Arm.op_count != 2 ||
+      Arm.operands[0].type != ARM_OP_REG || Arm.operands[1].type != ARM_OP_IMM)
+    return std::nullopt;
+  const auto Limit = Arm.operands[1].imm;
+  if (Limit < static_cast<int>(limits::kMinJumpTableEntries - 1) ||
+      Limit >= static_cast<int>(limits::kMaxJumpTableEntries))
+    return std::nullopt;
+  return ARMIndexGuard{Compare.address,
+                       static_cast<unsigned>(Arm.operands[0].reg),
+                       static_cast<unsigned>(Limit) + 1};
+}
+
+std::vector<va_t> armIndexedTargets(const BinaryImage &Img,
+                                    const ARMIndexGuard &Guard,
+                                    const cs_insn &Transfer) {
+  if (Img.Arch != Arch::ARM || !Img.isELF() || Img.IsRelocatable ||
+      !Transfer.detail || Transfer.size != arm::kInsnSize ||
+      Guard.Address > UINT32_MAX || Guard.Address % arm::kInsnSize ||
+      Transfer.address != Guard.Address + arm::kInsnSize ||
+      Guard.Count < limits::kMinJumpTableEntries ||
+      Guard.Count > limits::kMaxJumpTableEntries)
+    return {};
+  InlineDispatch D;
+  D.Begin = Guard.Address;
+  D.Mode = InstructionMode::ARM;
+  D.Index = Guard.Register;
+  D.Count = Guard.Count;
+  if (!D.indexedPC(Transfer))
+    return {};
+  std::vector<ModeAt> Slots;
+  if (!indexedCases(Img, D, Slots, Img.ARMRelocations.get(),
+                    [](va_t) { return false; }))
+    return {};
+  std::vector<va_t> Targets;
+  for (auto [Address, Mode] : Slots)
+    Targets.push_back(Address);
+  return Targets;
+}
 
 struct ARMModeDiscovery::State {
   BinaryImage &Img;
@@ -1143,6 +1388,8 @@ struct ARMModeDiscovery::State {
   EntryStartup Startup;
   InlineDispatch Dispatch;
   llvm::DenseMap<va_t, InlineDispatch> Dispatches;
+  // The first instruction after an inline table, when a slot selects it.
+  llvm::DenseSet<va_t> CasesAfterTables;
   bool FollowedDispatch = false;
   bool FollowTables = true;
   // A PC-relative load proves that what it reads is data: the literal pool a
@@ -1187,6 +1434,20 @@ struct ARMModeDiscovery::State {
   // The first conflict of a pass, which fails only if the pass found no
   // literal it did not start with.
   std::optional<std::string> Conflict;
+  // The code that each path of a pass decoded, and for each conflict the
+  // path that met it and the address it was met at. They are kept where a
+  // conflict may cost only the entries it rests on.
+  struct Path {
+    va_t Begin, End;
+    InstructionMode Mode;
+  };
+  struct Dispute {
+    ModeAt Path;
+    va_t At;
+  };
+  bool KeepsPaths = false;
+  std::vector<Path> Paths;
+  std::vector<Dispute> Disputes;
   bool FoundLiterals = false;
   // The branch each target was first reached from, for the diagnostics.
   std::map<ModeAt, va_t> Origins;
@@ -1220,6 +1481,65 @@ struct ARMModeDiscovery::State {
            (It == Origins.end()
                 ? std::string(", an entry")
                 : ", the target of the branch at " + hexAddress(It->second));
+  }
+
+  /// A path from \p Start, in \p Mode, contradicts what is at \p At.
+  void disagree(va_t Start, InstructionMode Mode, va_t At,
+                llvm::function_ref<std::string()> Why) {
+    if (!Conflict)
+      Conflict = std::string(Format) + ": " + Why();
+    if (KeepsPaths)
+      Disputes.push_back({{Start, Mode}, At});
+  }
+
+  /// Those of \p Named, sorted entries, that a conflict of the last pass
+  /// rests on: the path that met one goes back to them, or what it met does.
+  std::vector<va_t> disputedAmong(llvm::ArrayRef<va_t> Named) {
+    llvm::sort(Paths,
+               [](const Path &A, const Path &B) { return A.Begin < B.Begin; });
+    const auto PathWith = [&](va_t At) -> const Path * {
+      const auto After = llvm::partition_point(
+          Paths, [&](const Path &P) { return P.Begin <= At; });
+      return After != Paths.begin() && At < std::prev(After)->End
+                 ? &*std::prev(After)
+                 : nullptr;
+    };
+    std::vector<va_t> Found;
+    // Each path was reached from one that was decoded before it.
+    const auto NoteEntryOf = [&](ModeAt Start) {
+      while (true) {
+        if (const auto Entry = Img.ARMCodeModeEntries.find(Start.first);
+            Entry != Img.ARMCodeModeEntries.end() &&
+            Entry->second == Start.second) {
+          if (llvm::binary_search(Named, Start.first))
+            Found.push_back(Start.first);
+          return;
+        }
+        const auto Branch = Origins.find(Start);
+        const Path *From =
+            Branch != Origins.end() ? PathWith(Branch->second) : nullptr;
+        if (!From)
+          return;
+        Start = {From->Begin, From->Mode};
+      }
+    };
+    for (const Dispute &D : Disputes) {
+      NoteEntryOf(D.Path);
+      if (const auto Entry = Img.ARMCodeModeEntries.find(D.At);
+          Entry != Img.ARMCodeModeEntries.end())
+        NoteEntryOf(*Entry);
+      else if (const Path *Other = PathWith(D.At))
+        NoteEntryOf({Other->Begin, Other->Mode});
+    }
+    llvm::sort(Found);
+    Found.erase(llvm::unique(Found), Found.end());
+    return Found;
+  }
+
+  /// Forget what paths from an entry that is none have proved.
+  void forget() {
+    Literals = {};
+    InferredNoReturn.clear();
   }
 
   llvm::Error open() {
@@ -1330,6 +1650,23 @@ struct ARMModeDiscovery::State {
   bool matchesThumbFrame(const ExceptionFunction &Fn, ThumbFrame Frame);
   llvm::Error followThumbFrames();
 
+  // The padding scan runs between the two phases of mode discovery.
+  // A final zero in a table or its alignment followed by a push can
+  // make a case that saves LR around a call look like a new routine.
+  // Use only the final paths. Preserve calls and independent entries.
+  llvm::Error finish() {
+    if (llvm::Error E = followThumbFrames())
+      return E;
+    if (!CasesAfterTables.empty())
+      llvm::erase_if(Img.Symbols, [&](const Symbol &Sym) {
+        return Sym.IsFunc && Sym.IsBoundaryGuess && !Sym.Size &&
+               CasesAfterTables.contains(Sym.Addr) &&
+               !Entries.count({Sym.Addr, InstructionMode::ARM}) &&
+               !Img.ARMCodeModeEntries.count(Sym.Addr);
+      });
+    return llvm::Error::success();
+  }
+
   /// Whether the words at \p Address read as the first instructions of an
   /// ARM routine: each decodes, in the section the first is in, up to one
   /// that does not go on to the next or to the bound. The procedure call
@@ -1369,34 +1706,110 @@ struct ARMModeDiscovery::State {
     if (!Relocations)
       Relocations.emplace(Img);
     return !hasRelocationProvenanceIn(Img, Source, Source + Size,
-                                      &*Relocations);
+                                      &*Relocations) &&
+           !overlapsRuntimeCallablePointerSlot(Img, Source, Size,
+                                               &*Relocations);
   }
 
-  void followDispatch(const InlineDispatch &D, va_t Branch,
-                      std::deque<ModeAt> &Pending) {
-    const size_t Size = D.Count * sizeof(uint32_t);
+  bool modeIndexedCases(const InlineDispatch &D, std::vector<ModeAt> &Cases) {
+    if (!Relocations)
+      Relocations.emplace(Img);
+    return indexedCases(Img, D, Cases, &*Relocations, [&](va_t At) {
+      return Literals.overlaps(At, At + arm::kInsnSize);
+    });
+  }
+
+  // The bytes are unsigned instruction counts, not addresses. The
+  // guarded ADD reads PC two words ahead even when the bytes are in
+  // a different segment. Reject the entire table on one invalid case.
+  bool byteCases(const InlineDispatch &D, std::vector<ModeAt> &Cases) {
+    if (!Relocations)
+      Relocations.emplace(Img);
+    const auto *Seg = Img.getSegmentFor(D.Begin);
+    const auto *Sec = Img.getSectionFor(D.Begin);
+    const va_t End = D.Table + D.Count;
+    if (!Seg || (D.Table < D.Next && D.Begin < End) ||
+        (D.Pointer != InvalidVA &&
+         (!Img.numbersAreAddresses() ||
+          (D.Pointer < D.Next && D.Begin < D.Pointer + sizeof(uint32_t)) ||
+          (D.Pointer < End && D.Table < D.Pointer + sizeof(uint32_t)))) ||
+        !fixedDispatchBytes(Img, D.Begin, D.Next, &*Relocations) ||
+        !fixedDispatchBytes(Img, D.Table, End, &*Relocations) ||
+        (D.Pointer != InvalidVA &&
+         !fixedDispatchBytes(Img, D.Pointer, D.Pointer + sizeof(uint32_t),
+                             &*Relocations)))
+      return false;
+    const auto Entry = Img.ARMCodeModeEntries.lower_bound(D.Table);
+    if (Entry != Img.ARMCodeModeEntries.end() && Entry->first < End)
+      return false;
+    const auto *Data = Img.readVA(D.Table, D.Count);
+    if (!Data)
+      return false;
+    auto Valid = [&](va_t Target) {
+      return armExchangeTarget(Img, Target, D.Mode) &&
+             (Target + arm::kInsnSize <= D.Table || Target >= End) &&
+             (Target < D.Begin || Target >= D.Next) &&
+             Img.getSegmentFor(Target) == Seg &&
+             Img.getSectionFor(Target) == Sec &&
+             Img.isCodeRange(Target, arm::kInsnSize) &&
+             Img.readVA(Target, arm::kInsnSize) &&
+             !Literals.overlaps(Target, Target + arm::kInsnSize);
+    };
+    if (!Valid(D.Default))
+      return false;
+    const va_t PC = D.Next - arm::kInsnSize + branch::ArmPCOffset;
+    for (unsigned I = 0; I < D.Count; ++I) {
+      const va_t Target = PC + Data[I] * arm::kInsnSize;
+      if (!Valid(Target))
+        return false;
+      Cases.emplace_back(Target, D.Mode);
+    }
+    return true;
+  }
+
+  bool relativeCases(const InlineDispatch &D, size_t Size,
+                     std::vector<ModeAt> &Cases) {
     const auto *Sec = Img.getSectionFor(D.Begin);
     if (!Sec || !Sec->isExecutable() || !Sec->contains(D.Default) ||
         D.Table + Size >= D.Default || !fixedBytes(D.Table, Size))
-      return;
+      return false;
     const auto *Data = Img.readVA(D.Table, Size);
     if (!Data)
-      return;
+      return false;
     // Every slot must select same-mode code between the table and the default.
     // A single contrary word withdraws the whole batch.
-    std::vector<ModeAt> Cases;
-    Cases.reserve(D.Count);
     for (size_t I = 0; I < Size; I += sizeof(uint32_t)) {
       const auto Target =
           armExchangeTarget(Img, D.Table + readLE<uint32_t>(Data + I), D.Mode);
       if (!Target || *Target < D.Table + Size || *Target >= D.Default)
-        return;
+        return false;
       Cases.emplace_back(*Target, D.Mode);
     }
-    FoundLiterals |= Literals.insert(D.Table, D.Table + Size);
-    for (const auto &Case : Cases)
+    return true;
+  }
+
+  void followDispatch(const InlineDispatch &D, va_t Branch,
+                      std::deque<ModeAt> &Pending) {
+    const bool Bytes = D.Kind == InlineDispatch::Slots::Bytes;
+    const size_t Size = Bytes ? D.Count : D.Count * sizeof(uint32_t);
+    std::vector<ModeAt> Cases;
+    Cases.reserve(D.Count);
+    const bool Valid = Bytes ? byteCases(D, Cases)
+                       : D.Kind == InlineDispatch::Slots::Relative
+                           ? relativeCases(D, Size, Cases)
+                           : modeIndexedCases(D, Cases);
+    if (!Valid)
+      return;
+    if (D.Kind != InlineDispatch::Slots::Branches)
+      FoundLiterals |= Literals.insert(D.Table, D.Table + Size);
+    const va_t After = llvm::alignTo(D.Table + Size, arm::kInsnSize);
+    for (const auto &Case : Cases) {
+      if ((Bytes || D.Kind == InlineDispatch::Slots::Addresses) &&
+          Case.first == After)
+        CasesAfterTables.insert(After);
       if (Origins.try_emplace(Case, Branch).second)
         Pending.push_back(Case);
+    }
     FollowedDispatch = true;
   }
 
@@ -1445,8 +1858,11 @@ struct ARMModeDiscovery::State {
       LiteralTransferCandidates.clear();
       TakenAddresses.clear();
       Entries.clear();
+      CasesAfterTables.clear();
       Origins.clear();
       Conflict.reset();
+      Paths.clear();
+      Disputes.clear();
       FoundLiterals = false;
       std::deque<ModeAt> Pending;
       for (const auto &[Address, Mode] : Img.ARMCodeModeEntries)
@@ -1607,9 +2023,11 @@ InstructionFacts ARMModeDiscovery::State::decodeFacts(va_t Cur,
   }
   const bool Continuing =
       Dispatch.Expected != InlineDispatch::Step::Idle && Cur == Dispatch.Next;
-  const bool Starting = Mode == InstructionMode::Thumb
-                            ? Insn->id == ARM_INS_CMP
-                            : Insn->id == ARM_INS_STR;
+  const bool Starting =
+      Insn->id == ARM_INS_CMP ||
+      (Mode == InstructionMode::ARM &&
+       (Insn->id == ARM_INS_STR || Insn->id == ARM_INS_ADD ||
+        Insn->id == ARM_INS_SUB || F.has(InstructionFacts::LoadsWord)));
   if ((Starting || Continuing) && FollowTables && Img.isELF() &&
       !Img.IsRelocatable && Dispatch.observe(*Insn, F, Mode))
     Dispatches.try_emplace(Cur, Dispatch);
@@ -1795,6 +2213,7 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
     const auto [Start, Mode] = Pending.front();
     Pending.pop_front();
     va_t Cur = Start;
+    va_t End = Start;
     // The system call number, while this path has set it.
     std::optional<uint32_t> R7;
     // The words PC-relative loads on this path gave registers, by gprIndex.
@@ -1815,31 +2234,31 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
       const uint64_t Align = Mode == InstructionMode::Thumb ? 2 : 4;
       if ((Cur & (Align - 1)) != 0 ||
           Img.instructionModeAt(Cur, Mode) != Mode) {
-        if (!Conflict)
-          Conflict = std::string(Format) +
-                     ": conflicting or misaligned reachable ARM/Thumb mode "
-                     "at " +
-                     hexAddress(Cur) + ", reached as " + modeName(Mode) +
-                     " from " + from(Start, Mode);
+        disagree(Start, Mode, Cur, [&] {
+          return "conflicting or misaligned reachable ARM/Thumb mode at " +
+                 hexAddress(Cur) + ", reached as " + modeName(Mode) + " from " +
+                 from(Start, Mode);
+        });
         break;
       }
       if (const uint8_t Here = Halfwords.decoded(Cur);
           Here & HalfwordMap::Start) {
-        if (decodedMode(Here) != Mode && !Conflict)
-          Conflict = std::string(Format) +
-                     ": conflicting reachable ARM/Thumb instructions at " +
-                     hexAddress(Cur) + ", reached as " + modeName(Mode) +
-                     " from " + from(Start, Mode);
+        if (decodedMode(Here) != Mode)
+          disagree(Start, Mode, Cur, [&] {
+            return "conflicting reachable ARM/Thumb instructions at " +
+                   hexAddress(Cur) + ", reached as " + modeName(Mode) +
+                   " from " + from(Start, Mode);
+          });
         break;
       }
       if (const uint8_t Before = Cur >= 2 ? Halfwords.decoded(Cur - 2) : 0;
           (Before & HalfwordMap::Start) && decodedEnd(Cur - 2, Before) > Cur) {
-        if (!Conflict)
-          Conflict = std::string(Format) + ": " + modeName(Mode) +
-                     " code reached at " + hexAddress(Cur) + " from " +
-                     from(Start, Mode) +
-                     " enters the middle of the instruction at " +
-                     hexAddress(Cur - 2);
+        disagree(Start, Mode, Cur - 2, [&] {
+          return std::string(modeName(Mode)) + " code reached at " +
+                 hexAddress(Cur) + " from " + from(Start, Mode) +
+                 " enters the middle of the instruction at " +
+                 hexAddress(Cur - 2);
+        });
         break;
       }
 
@@ -1848,11 +2267,11 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
           Literals.overlaps(Cur, Cur + F.Size))
         break;
       if (F.Size > 2 && (Halfwords.decoded(Cur + 2) & HalfwordMap::Start)) {
-        if (!Conflict)
-          Conflict = std::string(Format) + ": the " + modeName(Mode) +
-                     " instruction at " + hexAddress(Cur) + ", reached from " +
-                     from(Start, Mode) + ", overlaps the instruction at " +
-                     hexAddress(Cur + 2);
+        disagree(Start, Mode, Cur + 2, [&] {
+          return std::string("the ") + modeName(Mode) + " instruction at " +
+                 hexAddress(Cur) + ", reached from " + from(Start, Mode) +
+                 ", overlaps the instruction at " + hexAddress(Cur + 2);
+        });
         break;
       }
       if (DecodedCount == kMaxDiscoveredInstructions)
@@ -1867,6 +2286,7 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
       if (F.Size > 2)
         Bits |= HalfwordMap::Wide;
       ++DecodedCount;
+      End = Cur + F.Size;
       // `_Unwind_SetIP` keeps the Thumb bit of the PC it replaces, so a
       // landing pad runs in the mode of the code its call site guards.
       if (Pads)
@@ -2019,6 +2439,8 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
         break;
       Cur += F.Size;
     }
+    if (KeepsPaths && End != Start)
+      Paths.push_back({Start, End, Mode});
   }
   return llvm::Error::success();
 }
@@ -2082,11 +2504,12 @@ ARMModeDiscovery::ARMModeDiscovery(BinaryImage &Image) : Img(Image) {}
 
 ARMModeDiscovery::~ARMModeDiscovery() = default;
 
-llvm::Error ARMModeDiscovery::discover(const std::set<va_t> &FunctionStarts) {
+llvm::Error ARMModeDiscovery::discover(const std::set<va_t> &FunctionStarts,
+                                       llvm::ArrayRef<va_t> Pointed) {
   // An indexed start or a class vtable establishes that the stored word
   // is a function pointer. Odd pointers were read with the symbols. An
   // earlier exact entry keeps its mode.
-  std::vector<va_t> PointedStarts;
+  std::vector<va_t> PointedStarts(Pointed.begin(), Pointed.end());
   if (Img.Arch == Arch::ARM && !Img.IsRelocatable && !FunctionStarts.empty()) {
     const auto Types = relocatedClassTypes(Img);
     for (const BaseRelocation &Slot : Img.BaseRelocations) {
@@ -2158,7 +2581,28 @@ llvm::Error ARMModeDiscovery::discover(const std::set<va_t> &FunctionStarts) {
         Entry->second == InstructionMode::ARM)
       PointedStarts.push_back(Address);
   }
-  if (llvm::Error E = S->run(FunctionStarts)) {
+  // An address with bit 0 set can be one of an odd byte of data, which reads
+  // as code that disagrees with the rest. That costs the entries of its kind
+  // on either side of the conflict.
+  std::vector<va_t> Named(Pointed.begin(), Pointed.end());
+  llvm::sort(Named);
+  S->KeepsPaths = !Named.empty();
+  llvm::Error Failure = S->run(FunctionStarts);
+  for (unsigned Withdrawals = 0;
+       Failure &&
+       Withdrawals != limits::loader::kFunctionDiscoveryARMMaxWithdrawals;
+       ++Withdrawals) {
+    const std::vector<va_t> Disputed = S->disputedAmong(Named);
+    if (Disputed.empty())
+      break;
+    for (const va_t Start : Disputed)
+      Img.ARMCodeModeEntries.erase(Start);
+    llvm::consumeError(std::move(Failure));
+    S->forget();
+    Failure = S->run(FunctionStarts);
+  }
+  S->KeepsPaths = false;
+  if (llvm::Error E = std::move(Failure)) {
     if (PointedStarts.empty() && !S->FollowedDispatch &&
         llvm::none_of(S->TakenAddresses, [](const CodeKey &Key) {
           return Key.second == InstructionMode::ARM;
@@ -2225,7 +2669,7 @@ llvm::Error ARMModeDiscovery::followLandingPads() {
         GuardedModes(Site, [&](va_t, InstructionMode) { Guarded = true; });
         return Guarded && !Covered(Site.Pad);
       }))
-    return D.followThumbFrames();
+    return D.finish();
   // `_Unwind_SetIP` keeps the Thumb bit of the PC it replaces, so a landing
   // pad runs in the mode of the code its call site guards.  The pads of the
   // call sites the passes decoded start paths of their own, which add to what
@@ -2257,7 +2701,7 @@ llvm::Error ARMModeDiscovery::followLandingPads() {
     if (llvm::Error E = D.run())
       return E;
   D.publish();
-  return D.followThumbFrames();
+  return D.finish();
 }
 
 llvm::Error discoverARMReachableModes(BinaryImage &Img) {

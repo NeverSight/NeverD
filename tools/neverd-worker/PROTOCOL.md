@@ -33,6 +33,52 @@ metadata's `readers`, the tools that read such a file instead, which the
 decline names.
 Normal worker framing, request IDs and cancellation apply.
 
+### Read-only document sessions
+
+For an identified local document with an available reader, `analysis_tools_open`
+and `project_metadata` include `document` (`lua`, `java`, `python`, `wasm`, `cil`
+or `web`) and `readers`, not a native `load_error`. A recognized managed PE
+uses the method reader rather than the native CLR startup stub. A standalone
+file can also retain its Python and Wasm readers. An attached native image
+does not grant document or local-file access.
+
+- `list_script_code` lists `part: "functions"` by default. For archives,
+  `part: "components"` lists members. Pass a numeric `component` from that
+  listing to choose one for subsequent queries. Pages contain `columns`,
+  `rows` and `total` (default 100 rows). An optional `filter` matches a
+  literal substring of the displayed name, ignoring case. Paging applies
+  to the filtered list; IDs do not change. A wide table can return fewer
+  rows than requested to fit a 256 KiB preview. A single row stays intact.
+- On the same tool, use `part: "matches"` with `view: "source"` or
+  `"instructions"` and a nonempty single-line `filter` (up to 256 Unicode
+  characters). Each matching row appears once as `[id, name, offset, text]`.
+  The excerpt keeps the original spelling around the first match. Web
+  searches the whole source once (function 0), not its overlapping sections.
+  Pass the row's `id` as `function`, its `offset`, the same `view` and any
+  resolved `component` to `read_script_code`. The list's `next_offset`
+  advances through hits, not lines of code.
+- `read_script_code` selects a numeric `function` from the listing, defaulting
+  to the document root. For Web source, `original_line` identifies the
+  first returned row in the original file (one-based); `offset` still
+  addresses a zero-based row of the selected section.
+  `view` is `source` or `instructions`; omitting it
+  prefers source when present. A requested view that does not exist fails.
+  The first line is a JSON header with the resolved IDs, view, paging and
+  `total_lines`; text follows on the remaining lines. Use `format: "json"`
+  for a single object with `text` (default 200 lines).
+- `offset` counts rows from zero, not bytes or addresses. Follow `next_offset`
+  until `complete`. IDs need not be consecutive. Pages are local to one
+  input digest and revision. Neither operation accepts a path. A nonempty
+  verified code page can locate its first row; listings cannot.
+
+The workbench uses the worker's direct `lua_recover`, `jvm_recover`,
+`python_recover`, `document_wasm`, `document_cil` and `document_web` operations
+with a local `path`. Check the advertised operations first. The two VM
+documents use `neverd_vm_document_json_v1`. Web documents use a local UTF-8
+source (at most 1 MiB and 65,536 lines); without optional parser ranges the
+whole file remains available. Opening a document does not execute it, load
+linked assets or mutate a native project.
+
 The optional bounded analysis tools in the session catalog follow the
 serving engine, not the client. The worker checks the linked entry points
 and, for guest tools, the compiled emulation features. A shared workbench
@@ -155,6 +201,11 @@ that the SDK discovery result has been consumed; it does not promise that the
 derived listing or reference index has been rebuilt. The executor admits
 requests for up to its existing 150 ms idle grace at that transition, waking
 as soon as one arrives, before continuing derived background work.
+With background analysis enabled, loading a PDB for analysis, a MAP or a
+DWARF file starts a new discovery cycle. This also applies to selections
+replayed during `open`. The client can wait for discovery without first
+requesting a function list. Display-only PDB aliases do not trigger discovery.
+
 `open.write_behind:true` lets the reply to an edit that names data or a
 function, defines data, edits a function, declares a type, edits source
 (`code_edit`, a local's name among them) or formats an operand go before its write:
@@ -176,6 +227,16 @@ Stepped SDK discovery is opt-in through `open.step_discovery:true`; it defaults
 to false so older clients do not acquire an extra image snapshot. Only clients
 that coordinate large-image replica startup with `discovery_complete` should
 enable it. SDKs without the optional polling export retain synchronous discovery.
+
+When the worker advertises `initial_analysis_snapshot`, a writable client
+using stepped discovery can request `open.initial_analysis_snapshot:true`.
+If the response includes that snapshot, the client may restore one analysis
+replica immediately. The owner then discovers functions on its own image
+without copying it, yielding to queued foreground requests and shutdown.
+If the SDK lacks cancellable discovery, writes are pending or the snapshot
+does not fit, the field is absent and the discovery gate still applies.
+The snapshot is valid only for the returned project and revision.
+
 Heartbeat is liveness, not percent progress. `cancel` takes
 `{request_id:"target"}`. A queued target returns `cancelled` and the cancel reply
 has `{accepted:true,stopped:true,state:"stopped",requires_restart:false}`.
@@ -567,8 +628,11 @@ keeps the PDB at. The GUI asks before an `open` and passes the answer as `pdb`:
 a `{path,mode:"verified"}` selection, or `{mode:"none"}`, which opens the PE
 without the PDB it names and is saved with the project like a selection. With a
 `pdb` value the open searches for no PDB itself, so the selection is the only
-one that loads. `pdb_reference` is listed in `capabilities` when the engine has
-it.
+one that loads. On interactive opens the strict loader can read a verified
+PDB together with the image. The browse cache can supply the displayed name
+count for the same image digest and PDB stamp. It never supplies evidence of
+identity or substitutes for loading symbols and types. `pdb_reference` is
+listed in `capabilities` when the engine has it.
 
 `local_types {filter?,origin?,language?,offset?,limit?,sort?,descending?,locate?,diagnostics_offset?}`, `local_type {name,spelling?}`
 and `local_types_source {language?,spelling?,offsets?,hexOffsets?,asserts?,
@@ -764,13 +828,19 @@ guessed identities/storage bindings, while independent valid descriptors remain
 available. Complete legacy WORD-packed relocation blocks are retained with a
 diagnostic; fixed-image authentication still requires its stricter evidence.
 
+For an ELF executable or shared object with a damaged section directory,
+the loader can map the image from independently checked program headers.
+In that case, `open` and `metadata` report `elf.section_table_invalid`.
+The `binary_layout` operation lists the segments but no sections. An ELF
+file that simply omits the section table does not trigger this diagnostic.
+
 | Operation | Payload and result |
 |---|---|
 | `identify` | Available before opening a file. `{path}`. Lists the ways the engine can load the file without loading it, from `neverd_identify_json`: `{rows:[{loader,text,processor,bits,endian,loadable,by_name?,reason?,archive_member?,hybrid_view?}]}` in the load dialog's order (rows a loader asks to lead, the others, then `Binary file`); `reason` says why a row cannot be loaded, and `by_name` marks a row only the file's name suggests, which loads only when chosen. A static library's rows name the member each reads as `archive_member`, the key `open` takes: its name, or its id where another member shares the name. A Mach-O file set, as a kernel collection is, has a row for each image, which names it by its id as `archive_member`. A hybrid PE image, ARM64EC or ARM64X, has a second row for its x64 view, the code an x64 process runs, which names it as `hybrid_view` (`x64`), the key `open` takes. For a file no header describes, the binary file row also carries what its bytes show: `guesses:[{isa,name,processor,share}]` (the likeliest instruction sets, `processor` empty for one NeverD cannot decode), `code_share` (the windows that look like code), `status` (`settled` when the bytes name one set, `width_unclear` when its family's instructions do not tell its 32-bit set from its 64-bit one, `unclear`, or `no_code`), `code_unit` and `code_offset` (the bytes the code's instructions align to, and where in the file they start modulo that), `wide_share` for a family of two widths (the share of its instructions only the 64-bit set has), `detected` (the processor an `open` without one reads the file as; empty unless `settled` names one NeverD decodes), `evidence`, and `fingerprint:{name,processor,entry,base}` when the file starts with a structure such as a Cortex-M vector table. A path that names no regular file is `invalid_request`. Capability present only with an engine that identifies files. |
 | `open` | `{path:string,read_only:false,debug_info:true,analysis:true,warm:false,loader?,processor?,base?,offset?,size?,entry?,platform?,arm_function_modes?,archive_member?,hybrid_view?}`. Loads a regular file into a new Session, keeping the old Session on failure; returns metadata plus `warnings:[]`. `debug_info:false` loads the image alone, ignoring the PDB, DWARF or linker map beside it; `analysis:false` turns off idle-time analysis (function discovery and the reference index; a cross-reference request still builds the index). `warm:true` adds a last step to that idle-time analysis: preparing each function's analysis for its first decompile (see Workbench names and background work). `loader` chooses how a file that names no format itself is read: `"evm"` as EVM bytecode, or `"binary"` as code of `processor` (`x86`, `x86_64`, `arm`, `thumb`, `aarch64`; absent or `auto` reads it from the bytes, and fails naming what they look like when they name no processor NeverD decodes clearly, or the file offset to read from when the code starts mid-word) mapped at `base`, from file `offset` on for `size` bytes (0 for the rest), starting at `entry` (the base when absent); the numbers are hexadecimal strings. `platform` names the platform whose conventions a binary file's code follows -- `sysv`, `windows` or `darwin` -- and `auto`, the default, has the engine read it from the code. The engine keeps a chosen loader, with the detected platform, in the project folder's `load.json`, which later opens without `loader` read, unless the session is read-only. A native AArch32 image accepts an optional `arm_function_modes` map such as `{"0x0":"arm","0x18":"thumb"}` for unmarked function entries. The loader validates it, and a writable open saves the selection. An empty map clears the selection. `archive_member` reads that member of a static library by its name or id (a string) or its position (a number), as its row in `identify` names it; a library of one object reads it without one. A writable open saves the member, and the analysis sessions read the same one. `hybrid_view` (`x64`) reads a hybrid PE image's x64 view, as its row in `identify` names it, and is refused for any other file; a writable open saves the view, and the analysis sessions read the same one. Metadata carries how the file was read as `load_options`, the engine's load options JSON: for a binary file its `processor` with `processor_source` (`detected` or `user`) and `processor_evidence`, its placement, and `platform` with `platform_source` and `platform_evidence`. Without the engine's load options API, `loader` is `unsupported`. Project ID changes and revision increases on success. |
 | `metadata` | Returns `path,architecture,format,bitness,file_size` (decimal string), `sha256` (the input's, in lowercase hexadecimal, empty when it cannot be read), `base_address,entry_address,function_count,segment_count,section_count,import_count,export_count,symbol_count,language,analyzed,analysis_state,read_only,dirty`. `function_count` is null before EVM/SBF analysis where a quick list is unavailable. `language` is `neverd_headers_json`'s: `{runtime,version?,secondary:[],evidence:[],pseudocode:[]}`, the runtime that built the image (`c`, `c++-itanium`, `c++-msvc`, `rust`, `go`, `objective-c`, `swift`, `delphi`, `ada`, `d` or `unknown`) and the languages its pseudocode reads in (`c`, and `rust` or `go` for an image with that language's code). |
 | `functions` | Standard page in address order, filtered by display name, engine name, the name demangled or hex address and optionally sorted by `{sort:field,descending}`. Items carry `{name,address,size,library,thunk,exported}` under the workbench display name (see Listing below) plus `engine_name` when that differs, and may add `display_name,linkage_name,name_origin,display_origin,linkage_origin,recognition_state,library_annotations` from the shared session identity. A function the workbench names, such as a PLT entry `__ZN10QByteArrayC1EPKcx`, shows its name demangled (`neverd_demangle`) as `display_name`. The order is cached per filter, sort and listing generation. An address-ordered page, including `from` and `seek_address` of an entry, is still returned when the catalog has more than one million functions; a filter or a sort other than address is refused with `budget_exceeded` and "The function index exceeds one million entries". Optional `from` is an exclusive address cursor for adjacent-function navigation, requires address order, and combines with `descending`; offsets and totals are relative to the portion after that cursor. The cache key includes direction. |
-| `resolve` | `{query:"0x..."}` or exact symbol name. Returns `{address,function_address:hex|null,name,comment,import}`. Optional display/linkage/evidence fields share the function-list identity. For an interior VA, containing function discovery uses engine sizes. An unmapped numeric VA remains an exact navigation address. An import's name, as its symbol or as C calls it (`c_name` from the engine), resolves to its thunk where it has one and otherwise to its slot; `import` says whether the address is an import's slot or thunk. |
+| `resolve` | `{query:"0x..."}` or exact symbol name. With `address_only:true`, return just `{address}` without recovering the containing function. By default returns `{address,function_address:hex|null,name,comment,import}`. Optional display/linkage/evidence fields share the function-list identity. For an interior VA, containing function discovery uses engine sizes. An unmapped numeric VA remains an exact navigation address. An import's name, as its symbol or as C calls it (`c_name` from the engine), resolves to its thunk where it has one and otherwise to its slot; `import` says whether the address is an import's slot or thunk. |
 | `unwind_frame` | `{address:"0x..."}` only. Requires a loaded image and an engine exporting `neverd_unwind_frame_json`; advertised when that optional export exists. Returns the complete public C ABI frame object or `null` when no frame contains the exact requested address. It does not resolve the address to a function entry, subtract a return-address bias or change revision. AArch64 frames may add `return_address:{query_pc,dwarf_state_at_pc,compact_recipe}`. `dwarf_state_at_pc` describes the exact PC; `compact_recipe` describes the completed prologue and never establishes the state at that PC. For a Darwin FDE without an explicit signing column or a supported compact-only frame, the engine may also return `instruction_state_at_pc`. It uses bounded control-flow and stack-save analysis and leaves the DWARF result unchanged. Source `null`, all typed statuses, diagnostics and a present `signing_pc:"0x0"` are preserved. An older engine may return a legacy frame without `return_address`. All address fields use the protocol's lowercase hexadecimal spelling. The listing's function-entry `__unwind` markers remain boundary annotations, not state queries. |
 | `disasm` | `{address,limit:128}`; limit 1–512 instructions. Returns `{items,address,next_address:hex|null,complete}`. Rows `{address,size,bytes,mnemonic,operands,comment}` may include backend decode status. `next_address` is computed from the last decoded instruction's size, with overflow checks. A full page's successor is a continuation candidate; an empty following page means decoding ended. A window that reaches an address whose ARM or Thumb mode the engine does not know returns the instructions before it, with `next_address` at that address, `complete:false` and `stopped:"no instruction mode at 0x..."`; a window that starts there fails with the engine's reason. |
 | `bytes` | `{address,size:256,text_encoding?}`; size 1–65536. Returns `{address,encoding:"hex",data,bytes_read,requested_size,mapping_status,next_address}`. Status is `mapped`, `partial`, or `unmapped_or_unmaterialized`; reading stops at the first unmapped byte. The legacy C ABI cannot distinguish BSS from unmapped bytes. Initial v1 carries bounded hex data in JSON, not separate binary attachments. With `text_encoding` (a `string_encodings` name) the reply adds `cells`, one per byte read, from the engine's `neverd_decode_text_json`: a character's text at its first byte, `""` at its later bytes, and `null` where no character is shown. The bytes decode from the first one, so a character cut by the range's ends shows as `null`. An unknown name is `unsupported_encoding`; an engine without the decoder returns `unsupported`. |
@@ -779,11 +849,11 @@ diagnostic; fixed-image authentication still requires its stricter evidence.
 | `prepare_call_summaries` | No parameters. Solves the call-register summaries of every function of an x86-64 image once (`neverd_prepare_call_summaries_json`), as a full-image analysis solves them, and returns `{available,ready}`. Later decompiles of the session read them instead of solving the callees each function reaches within fixed depth and lift bounds, so a function's text can change; the worker drops the decompiled text and views it kept. Neither revision nor history changes. |
 | `open` (optional signatures) | `signature_directory:string` requests the same selection as `signatures_load` with `mode:"auto"` before preparing views. Returns `signature_matches` (byte matches) on success. An unavailable or invalid tree adds a warning, not an open failure. Snapshots replay only the stamped input. |
 | `signatures_load` | `{path,mode:"file"}` loads one `.pat` or library feature `.json`; `mode:"auto"` selects from a signature tree including `features/rules`. Returns `{loaded:true,byte_matches}` and advances the analysis revision. `byte_matches` counts candidates, not renamed functions; library classification requires the SDK's admitted `auto_name`. Invalid packs preserve the previous evidence and revision. Available on read-only images; it does not write annotations or the binary. |
-| `decompile` | `{address,representation:"c",offset:0,limit:512}`; representation `c/llvmc/low/med/high/llvm/source/cpp/rust/go/fast`, line limit 1–2048. `fast` is the fast decompile route's text: no analysis of the function precedes it, the default reads all listed functions for cross-function summaries. With `function_only:true` it reads only the requested body using the same image-wide entry boundaries and names, its rows anchor each line that starts a statement to the instruction it was made from and then list the other instructions placed on that line for navigation (each on the line of the first statement at or after it in address order), `left_out` gives the reason where the route leaves the function out, and a program the route does not read answers `mapping_status:"unsupported_architecture"` with a `reason`. An optional `whole_document_limit` (0–2048, default 0) lets a first read return an entire cached document when both its line count and text size fit. Longer documents and reads at nonzero offsets use the ordinary page limit. Triggers analysis when needed. Optional boolean `refresh:true` on the first page explicitly discards this function's prepared analysis and retained source variants; later pages reuse the replacement. It requires `neverd_forget_function_analysis`; older SDKs report unsupported. Ordinary navigation, including a document evicted to temporary storage, does not recompile it. A known native chunk selects its recovered owner before analysis; `address` in the result is that entry. Explicit entries retain their identity, and unowned addresses retain the ordinary entry request. Returns `{address,representation,text,offset,total_lines,next_offset,complete,mapping_status,provenance_complete,rows,project_id,revision}`. Native Low/Med/High/LLVM/C/LLVMC use the optional bounded C ABI page API when present; other views retain one legacy function representation up to 32 MiB. C pages may also carry `byte_offset,function_identity,library_regions,prelude,recognition_budget_exhausted`. `cpp`, `rust` and `go` spell the HighC page in that language, for an image whose `language.pseudocode` lists it (otherwise `unavailable` with the engine's reason), and `source` in the function's own (C++, Rust, Go or C); they come only from the page API and add `dialect` (`c/cpp/rust/go`, what the page reads in), `unread` (why a declaration is shown as C) and `source_names` (`{begin_byte,end_byte,identifier,symbol,address?}` for each source name on the page, such as `core::fmt::write`, which splitting the text into identifiers would not find whole). A wire code page is capped at 2 MiB. A span's occurrences are published on the line that contains its first byte. A page that would exceed the 32 MiB adapter keeps the text and one address per row and omits `source_variables`, `library_regions`, `source_calls` and `identifier_symbols`. The worker omits those arrays, then extra row addresses, when the framed response would exceed 8 MiB. See source mapping below. |
+| `decompile` | `{address,representation:"c",offset:0,limit:512}`; representation `c/llvmc/low/med/high/llvm/source/cpp/rust/go/fast/asm/asm-att/asm-c/asm-c-att`, line limit 1–2048. `asm` reads the native function as inline assembly in its own language (a comment block in Go); `asm-c` always renders C. The `-att` variants select AT&T syntax on x86 except in Go. The read-only page reports `dialect`, `partial:true` for an incomplete listing, and one address per instruction or failure byte; the wrapper carries no addresses. Source edits and source options do not apply. `fast` is the fast decompile route's text: no analysis of the function precedes it, the default reads all listed functions for cross-function summaries. With `function_only:true` it reads only the requested body using the same image-wide entry boundaries and names, its rows anchor each line that starts a statement to the instruction it was made from and then list the other instructions placed on that line for navigation (each on the line of the first statement at or after it in address order), `left_out` gives the reason where the route leaves the function out, and a program the route does not read answers `mapping_status:"unsupported_architecture"` with a `reason`. An optional `whole_document_limit` (0–2048, default 0) lets a first read return an entire cached document when both its line count and text size fit. Longer documents and reads at nonzero offsets use the ordinary page limit. Triggers analysis when needed. Optional boolean `refresh:true` on the first page explicitly discards this function's prepared analysis and retained source variants; later pages reuse the replacement. It requires `neverd_forget_function_analysis`; older SDKs report unsupported. Ordinary navigation, including a document evicted to temporary storage, does not recompile it. A known native chunk selects its recovered owner before analysis; `address` in the result is that entry. Explicit entries retain their identity, and unowned addresses retain the ordinary entry request. Returns `{address,representation,text,offset,total_lines,next_offset,complete,mapping_status,provenance_complete,rows,project_id,revision}`. Native Low/Med/High/LLVM/C/LLVMC use the optional bounded C ABI page API when present; other views retain one legacy function representation up to 32 MiB. C pages may also carry `byte_offset,function_identity,library_regions,prelude,recognition_budget_exhausted`. `cpp`, `rust` and `go` spell the HighC page in that language, for an image whose `language.pseudocode` lists it (otherwise `unavailable` with the engine's reason), and `source` in the function's own (C++, Rust, Go or C); they come only from the page API and add `dialect` (`c/cpp/rust/go`, what the page reads in), `unread` (why a declaration is shown as C) and `source_names` (`{begin_byte,end_byte,identifier,symbol,address?}` for each source name on the page, such as `core::fmt::write`, which splitting the text into identifiers would not find whole). A wire code page is capped at 2 MiB. A span's occurrences are published on the line that contains its first byte. A page that would exceed the 32 MiB adapter keeps the text and one address per row and omits `source_variables`, `library_regions`, `source_calls` and `identifier_symbols`. The worker omits those arrays, then extra row addresses, when the framed response would exceed 8 MiB. See source mapping below. |
 | `cfg` | `{address}`. Uses the same function-owner selection as `decompile`. Triggers analysis, returns `{name?,entry?,nodes,edges,complete:true}`. Nodes have `{id:string,start,end,insn_count,disasm:[string],address:start,label:start,lines:disasm}`; edges `{from:string,to:string|null,type}`. More than 500 nodes or 2000 edges returns `budget_exceeded`, with no partial graph. |
 | `cfg_summary` | `{address,metrics?}`. Uses the same function-owner selection as `decompile`; layout keys and returned `address` use that entry. Builds one immutable graph snapshot on the executor; returns counts, bounds and an opaque `layout_revision`, without node/edge arrays. Up to 20000 nodes / 100000 edges. Optional `metrics:{char_width,line_height,padding,...}` size each node to its formatted listing rows; the layered layout routes edges around nodes. See viewport contract below. |
 | `cfg_viewport` | `{address,layout_revision,x,y,width,height,scale:1,node_offset:0,edge_offset:0}`. Queries the current snapshot's spatial indexes; returns at most 256 nodes and 512 edges. No engine call or relayout per pan. A missing/mismatched snapshot returns `stale_layout`. |
-| `xrefs` | `{address,direction:"to",offset,limit:128}`, limit 1–512. Direct references from each instruction's own lift, without whole-program analysis: rows `{address,from,to,kind,type,text,function,function_address?}` where `kind` is call/jump/cjump/read/write/offset and `type` its classic letter (p/j/r/w/o). "to" reads the parallel reference index, finishing it first when the background build has not; "from" decodes the one instruction. Engines without `neverd_code_refs_json` return `unsupported`. `{source:"ir"}` selects the previous IR-constant references instead: it triggers analysis, preserves engine `from/to,func,block/opcode` and adds `{address,function,kind:"IR constant reference"}`; EVM/SBF return `unsupported` there. |
+| `xrefs` | `{address,direction:"to",offset,limit:128}`, limit 1–512. Direct references from each instruction's own lift, without whole-program analysis: rows `{address,from,to,kind,type,text,function,function_address?}` where `kind` is call/jump/cjump/read/write/offset and `type` its classic letter (p/j/r/w/o). "to" reads the parallel reference index, finishing it first when the background build has not; "from" normally decodes the owner to read one instruction. `{source:"index"}` looks up the exact address in either direction without recovering a new CFG. An embedded relocation can be found by its printable string start, but only its real target counts in outgoing pages. Engines without `neverd_code_refs_json` return `unsupported`. `{source:"ir"}` selects the previous IR-constant references instead: it triggers analysis, preserves engine `from/to,func,block/opcode` and adds `{address,function,kind:"IR constant reference"}`; EVM/SBF return `unsupported` there. |
 | `call_paths` | `{waypoints:[...],exclude?,max_depth?,shortest_only?,data_refs?,max_paths?,max_listed?}`: the engine's `neverd_call_paths_json` over the graph that functions' direct references make, without analysis. A waypoint or exclusion is a `0x` address, or a name: one the listing shows, such as a synthesized `main`, resolves to its address first, and the engine resolves its own function and import names. Returns the engine's `{segments,unconnected,nodes,max_depth,data_refs}` with addresses as the protocol spells them and functions under the names the workbench shows. A malformed request or unknown waypoint is `invalid_request`; an engine without the query, `unsupported`. Listed in `capabilities` when the engine has it. |
 | `call_tree` | `{root,direction:"callees"|"callers",max_depth?,max_listed?,data_refs?,exclude?,expand_library?}`: `neverd_call_tree_json` on the same graph, `root` resolved as a waypoint is. Returns `{root,direction,max_depth,nodes,edges,depth_limited,complete,bottom_up?}`, named as `call_paths` names them. |
 | `classes` | `{offset,limit:128,filter?}`, limit 1–512. The C++ classes the image's run-time type information describes, from the engine's `neverd_cxx_classes_json`, read from the loaded image without symbols: it triggers analysis, whose code references end a virtual table where another object starts. Rows `{address,name,mangled_name,abi,typeinfo,bases,vtables}`, `address` the typeinfo's, `abi` `itanium` or `microsoft`, `bases` `[{name,typeinfo?,offset,virtual,public}]` and `vtables` `[{address,offset,slots:[{function?,name?,symbol?}]}]`. The filter matches the class name. Engines without the query return `unsupported`. Returns `{items,total,offset,next_offset,complete}`. |
@@ -819,6 +889,38 @@ diagnostic; fixed-image authentication still requires its stricter evidence.
 | `contribution_register` | `{path}`. Validates a local manifest completely before adding or replacing its namespace; returns the new contributions listing. Registration never executes a query or loads scripts/QML. |
 | `contribution_unregister` | `{namespace}`. Removes that namespace and returns the new listing. The built-in `neverd` namespace is reserved. |
 | `contribution_execute` | `{id,address?:hex}`. Executes that registered, whitelisted read-only query, replacing its exact `${address}` token with the supplied address or image entry. Returns `{contribution_id,operation,result}`. Arbitrary query/payload overrides are not supported. |
+
+### Registered processor images
+
+With a Python-enabled engine, `identify` can add `loader:"plugin"` rows.
+Loadable rows include `plugin`, `processor` (an ISA ID), `description`,
+`lift` and `manual`. A positive file probe sets `manual:false`. Disabled or
+broken registrations do not prevent native loading. The worker advertises the
+installed entry point in `hello.bundled_processors.Zenella` without importing
+it. The official plugin is enabled even without a registry. Its path is fixed
+relative to the loaded engine, never taken from an RPC, project or search path.
+
+The desktop supplies an absolute `NEVERD_PROCESSOR_REGISTRY` path. For example,
+`{"version":1,"plugins":[{"bundled":"Zenella","enabled":false},{"path":"/trusted/custom.py","enabled":true}]}`
+disables Zenella and enables one explicitly trusted processor. Omit the
+bundled override to restore the default. Registering a third-party script
+requires confirmation in the manager; Python runs with the user's privileges,
+including on `identify`. Project files cannot grant trust.
+
+Use `open` with `path`, `loader:"plugin"`, `plugin:"Zenella"` and
+`processor:"amd_zen2_ucode"`. Optional `offset` names the first byte of the
+container; `entry` is a logical PC. Both are hex strings. The processor
+determines placement; `base`, `size` and `platform` do not apply. A saved
+selection is reused without accepting executable paths from a project or
+request. With no selection, a single content match can open automatically
+unless a native loader recognized the contents.
+
+The normal metadata has `format:"Plugin"` and the selected `architecture`.
+Use `functions`, `listing`, `disasm`, `cfg`, the CFG viewport and `decompile`
+(`low`, `source`, `c` or `llvmc`) at logical addresses. Reachable operations
+must pass shared decoder validation before graph or source publication.
+`lift:false` permits linear disassembly only. Replicas resolve the same
+plugin and ISA IDs against their own trusted registration.
 
 ## Object Inspector
 
@@ -1095,9 +1197,16 @@ widths, debug types, symbol names and the first function page through
 means these shared indexes are ready, not that all functions were decompiled.
 The restore option is execution policy and does not participate in later snapshot
 identity checks. Restoration suppresses the open option until all owner edits
-and chosen debug inputs have been applied. The GUI requests it while opening
-large files with automatic analysis enabled and for large-image replicas, and queues their
-initial preparation after discovery, without waiting for the first F5.
+and chosen debug inputs have been applied. On large files with automatic
+analysis enabled, the GUI publishes the browsing session before the replica
+finishes. It can start that replica from an initial analysis snapshot or
+queue it behind discovery. An early F5 shares the same replica. A verified
+PDB in the snapshot suppresses automatic companion
+search. The replica reuses the owner's displayed name count, checks the file
+stamp and uses the SDK's strict PDB loader for its own identity check.
+When there is no selected opening function, the idle replica can prepare
+the shared listing after discovery. It leaves the choice of the first
+function to decompile to the foreground request.
 
 A client that warms views while idle can also request `defer_view_preparation:true`
 when the worker advertises that capability. For a completed render store, restore
@@ -1228,6 +1337,15 @@ sends it to a replica while the user makes an edit that replica will render, so 
 after the edit finds the function's analysis and its callees' ready; a `decompile` would
 answer from what is kept and prepare nothing.
 
+On a worker advertising `fast_preview`, a `decompile` request for `fast` with
+`fast_preview:true` tries only the current native body under an instruction
+limit. The reply marks the page `function_only:true`. A preview keeps SDK names
+without loading the listing for display aliases. Its call facts may differ
+from those of the program. It cannot be combined with `function_only` or
+`bounded_fast`. An unavailable preview is an error and never starts analysis
+of the program. A separate read with `bounded_fast:true` requests only an exact
+page and reports `needs_full_fast_analysis` when the page requires a whole read.
+
 `prepare_fast_view {}` reads the whole program's fast pseudocode into what the engine
 keeps for the `fast` representation of `decompile`, and replies `{prepared:true}`, at once
 where that is read already; an engine without fast pseudocode, or a program the route does
@@ -1297,7 +1415,10 @@ answer the listing takes as the edit's revision is said.  Elsewhere the listing 
 those lines itself behind the reply, so that the pseudocode's page waits for none of
 them; either way they come ahead of the lines around them, which it reads behind the
 edit.  `metadata.named_view_renders` counts the
-documents the engine rendered a function for, rather than built from pages kept.  `metadata.view_store_name_reads` counts
+documents the engine rendered a function for, rather than built from pages kept.
+`metadata.declared_render_hits` reads the same counter as
+`background.render_ahead.declared_hits` in request order, without waiting for a
+heartbeat.  `metadata.view_store_name_reads` counts
 the times an owner's views read which store they are kept under, which an edit that
 keeps the stores for what it changed says as it takes it.  A declaration of types nothing
 has read moves what the stores are kept under by its declarations alone: the names the
@@ -1858,7 +1979,10 @@ replaced runtime invalidates the local cache without hashing a large DLL on
 every Windows open. Input bytes always use their full SHA-256.
 They store function catalog, metadata, recovered instruction pages and stack
 frame query results. Initial function-table, navigation-overview and bounded
-viewport documents can be reused before reconstructing the live listing. These
+viewport documents can be reused before reconstructing the live listing.
+With stepped discovery and a catalog larger than one maximum function page,
+the initial address-ordered request caches only its first window and total.
+Size and category filters use the row-filtering path. These
 initial documents are produced from the untouched loader catalog, require the
 same function inventory and exact query parameters, and do not carry an old
 index's generation/progress into the new session. Later queries and discovery

@@ -14,6 +14,7 @@
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringRef.h"
@@ -24,7 +25,9 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -234,6 +237,111 @@ ExprPtr frameSlot(unsigned Offset, Arch Architecture = Arch::X64) {
                              HighExpr::makeConst(Offset, SP.Size));
 }
 
+class HighCFrameSlotWrites : public testing::Test {
+protected:
+  std::string Text;
+  llvm::raw_string_ostream OS{Text};
+  HighFunc Func;
+  HighCWriter Writer{OS, CEmitterOptions{}, nullptr};
+  TypeRef Word = NdType::makeInt(8);
+  HighStmt Store;
+
+  void SetUp() override {
+    Func.FrameSize = 32;
+    Writer.CurrentFunc = &Func;
+    Writer.FrameSlots[-16].Name = "saved";
+    Writer.FrameSlots[-16].Type = Word;
+    Store.Kind = StmtKind::Store;
+    Store.StoreAddr = frameSlot(16);
+    Store.StoreVal = HighExpr::makeConst(1, 8);
+    ASSERT_TRUE(Writer.namedFrameSlot(*Store.StoreAddr));
+  }
+
+  bool Hidden() {
+    Writer.Analysis.DeadStmts.clear();
+    Writer.hideUnusedFrameSlotWrites(Func);
+    return Writer.Analysis.DeadStmts.count(&Func.Body.front()) != 0;
+  }
+};
+
+TEST_F(HighCFrameSlotWrites, UnreadFrameSlotKeepsObservableInputs) {
+  const auto Read = HighExpr::makeLoad(makeParam(0, 8, Word), Word);
+  Store.StoreVal =
+      HighExpr::makeBinop(NdOp::INT_ADD, Read, HighExpr::makeConst(1, 8));
+  Func.Body = {Store};
+  EXPECT_TRUE(Hidden());
+  Read->SourceObservedLoad = true;
+  EXPECT_FALSE(Hidden());
+  Read->SourceObservedLoad = false;
+  Read->MemoryAddressSpace = NdMemoryAddressSpace::X86GS;
+  EXPECT_FALSE(Hidden());
+  Read->MemoryAddressSpace = NdMemoryAddressSpace::Default;
+  Read->MemoryOrdering = NdMemoryOrdering::Acquire;
+  EXPECT_FALSE(Hidden());
+  Read->MemoryOrdering = NdMemoryOrdering::None;
+  EXPECT_TRUE(Hidden());
+  Func.Body.front().MemoryOrdering = NdMemoryOrdering::Release;
+  EXPECT_FALSE(Hidden());
+
+  HighStmt Assign;
+  Assign.Kind = StmtKind::Assign;
+  Assign.Dst = HighExpr::makeLoad(Store.StoreAddr, Word);
+  Assign.Val = Store.StoreVal;
+  Func.Body = {Assign};
+  EXPECT_TRUE(Hidden());
+  Assign.Dst->MemoryOrdering = NdMemoryOrdering::Release;
+  EXPECT_FALSE(Hidden());
+  Assign.Dst->MemoryOrdering = NdMemoryOrdering::None;
+  Assign.Dst->MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+  EXPECT_FALSE(Hidden());
+}
+
+TEST_F(HighCFrameSlotWrites, SharedFrameAddressCanAlsoEscapeAsAValue) {
+  const auto Indexed = HighExpr::makeBinop(NdOp::INT_ADD, Store.StoreAddr,
+                                           makeParam(0, 8, Word));
+  ASSERT_FALSE(Writer.namedFrameSlot(*Indexed));
+  HighStmt Read;
+  Read.Kind = StmtKind::Assign;
+  Read.Dst = makeParam(1, 8, Word);
+  Read.Val = HighExpr::makeLoad(Indexed, Word);
+  Func.Body = {Store, Read};
+  EXPECT_TRUE(Hidden());
+
+  // The same expression occurs first within an address, then as an
+  // indirect target. The back edge must not hide the second use.
+  auto Call = HighExpr::makeCall("indirect", InvalidVA, {});
+  Call->IsIndirectCall = true;
+  Call->IndirectTarget = Store.StoreAddr;
+  Call->Operands.push_back(Call);
+  const auto ClearCycle =
+      llvm::make_scope_exit([&] { Call->Operands.pop_back(); });
+  HighStmt Return;
+  Return.Kind = StmtKind::Return;
+  Return.RetVal = Call;
+  Func.Body.push_back(Return);
+  EXPECT_FALSE(Hidden());
+}
+
+TEST_F(HighCFrameSlotWrites, SharedLoadAlsoReadsTheCatchParentFrame) {
+  Func.Params = {{"x", Word}, {"y", Word}};
+  // The parent owns its second parameter. In the attached catch body
+  // the same parameter is the parent's establisher frame instead.
+  const auto Offset = HighExpr::makeBinop(NdOp::INT_ADD, makeParam(1, 8, Word),
+                                          HighExpr::makeConst(16, 8));
+  HighStmt Read;
+  Read.Kind = StmtKind::Return;
+  Read.RetVal = HighExpr::makeLoad(Offset, Word);
+  HighStmt Try;
+  Try.Kind = StmtKind::CxxTry;
+  Try.Body = {Read};
+  Func.Body = {Store, Try};
+  EXPECT_TRUE(Hidden());
+  Func.Body.back().EHClauses.emplace_back();
+  Func.Body.back().EHClauseBodies.push_back({Read});
+  EXPECT_FALSE(Hidden());
+  EXPECT_FALSE(Writer.InEHClauseBody);
+}
+
 std::optional<llvm::StringRef> functionBody(llvm::StringRef Output,
                                             llvm::StringRef Name) {
   size_t NamePos = Output.find(Name.str() + "(");
@@ -389,6 +497,262 @@ HighStmt ret(ExprPtr Value) {
   Result.Kind = StmtKind::Return;
   Result.RetVal = std::move(Value);
   return Result;
+}
+
+TEST(HighCStoreForwarding, SharedLoadKeepsEachStatementAndFilterUse) {
+  const auto Word = NdType::makeInt(8, false);
+  MedVar Address;
+  Address.Kind = MedVar::Temp;
+  Address.Id = 7;
+  Address.Size = 8;
+  Address.TheArch = Arch::X64;
+  HighStmt Setup;
+  Setup.Kind = StmtKind::Assign;
+  Setup.Dst = HighExpr::makeVar(Address, Word);
+  Setup.Val = frameSlot(8);
+  auto Load = HighExpr::makeLoad(frameSlot(16), Word);
+
+  // In straight-line code the store dies and the return keeps its read.
+  // Ordered memory or a protected region keeps the store too.
+  HighStmt Region;
+  Region.Kind = StmtKind::SEHTry;
+  Region.Body.push_back(ret(Load));
+  Region.EHClauses.emplace_back();
+  Region.EHClauses.front().FilterValue = Load;
+  Region.EHClauseBodies.push_back({ret(HighExpr::makeConst(0, 8))});
+  HighFunc Func;
+  Func.FrameSize = 16;
+  HighCAnalysisState State;
+  enum class Mode { Plain, Ordered, Protected };
+  for (Mode M : {Mode::Plain, Mode::Ordered, Mode::Protected, Mode::Plain}) {
+    SCOPED_TRACE(static_cast<unsigned>(M));
+    const bool Private = M == Mode::Plain;
+    Func.Body = {Setup, store(Setup.Dst, Load),
+                 M == Mode::Protected ? Region : ret(Load)};
+    Load->MemoryOrdering =
+        M == Mode::Ordered ? NdMemoryOrdering::Acquire : NdMemoryOrdering::None;
+    std::vector<const HighExpr *> Visits;
+    analyzeDeadStores(
+        State, Func, [](const MedVar &V) { return "v" + std::to_string(V.Id); },
+        [&](const HighExpr &Expr) {
+          Visits.push_back(&Expr);
+          return std::string("slot");
+        });
+    EXPECT_EQ(State.CanElideFrameStores, Private);
+    EXPECT_EQ(State.DeadStmts.count(&Func.Body[0]), Private);
+    EXPECT_EQ(State.DeadStmts.count(&Func.Body[1]), Private);
+    EXPECT_EQ(State.DeadVars.count("v7"), Private);
+    EXPECT_EQ(State.AddressKeys.size(), 2u);
+    const std::vector<const HighExpr *> Expected(M == Mode::Protected ? 3
+                                                 : Private            ? 1
+                                                                      : 2,
+                                                 Load->Operands.front().get());
+    EXPECT_EQ(Visits, Expected);
+  }
+}
+
+TEST(HighCStoreForwarding, LiveReadsIncludeFiltersAndSecondaryResults) {
+  const auto Word = NdType::makeInt(4, false);
+  const auto Local = [&](int Id) {
+    MedVar V;
+    V.Kind = MedVar::Temp;
+    V.Id = Id;
+    V.Size = 4;
+    return HighExpr::makeVar(V, Word);
+  };
+  const auto Assign = [&](int Id, ExprPtr Value) {
+    HighStmt S;
+    S.Kind = StmtKind::Assign;
+    S.Dst = Local(Id);
+    S.Val = std::move(Value);
+    return S;
+  };
+
+  auto Query = HighExpr::makeCall(
+      "__cpuid", 0, {HighExpr::makeConst(7, 4), HighExpr::makeConst(0, 4)});
+  Query->IntrinsicId = Intrinsic::Cpuid;
+  Query->Type = Word;
+  for (int Id : {20, 21, 22, 23})
+    Query->IntrinsicOutputs.push_back(Local(Id)->Var);
+  HighStmt Region;
+  Region.Kind = StmtKind::SEHTry;
+  Region.Body.push_back(ret(HighExpr::makeConst(0, 4)));
+  Region.EHClauses.emplace_back();
+  Region.EHClauses.front().FilterValue = Local(21);
+  Region.EHClauseBodies.push_back({ret(HighExpr::makeConst(1, 4))});
+
+  HighFunc Func;
+  Func.Params = {{"arg0", Word}};
+  Func.Body = {
+      Assign(1, makeParam(0, 4, Word)),
+      Assign(2, HighExpr::makeBinop(NdOp::INT_ADD, Local(1), Local(1))),
+      Assign(3, HighExpr::makeBinop(NdOp::INT_XOR, Local(2), Local(1))),
+      Assign(20, Query), Region};
+  HighCAnalysisState State;
+  for (bool Keep : {false, true, false}) {
+    SCOPED_TRACE(Keep);
+    // The two reads in the second assignment disappear together. A
+    // surviving return keeps the whole chain, including its first use.
+    Func.Body.back().Body.front().RetVal =
+        Keep ? Local(3) : HighExpr::makeConst(0, 4);
+    analyzeDeadStores(
+        State, Func,
+        [](const MedVar &V) {
+          return V.Kind == MedVar::Param ? std::string("arg0")
+                                         : "v" + std::to_string(V.Id);
+        },
+        [](const HighExpr &) { return std::string(); });
+    EXPECT_EQ(State.DeadStmts.size(), Keep ? 0u : 3u);
+    for (unsigned I = 0; I < 3; ++I)
+      EXPECT_EQ(State.DeadStmts.count(&Func.Body[I]), !Keep);
+    EXPECT_FALSE(State.DeadStmts.count(&Func.Body[3]));
+    std::set<std::string> Dead{"v20", "v22", "v23"};
+    if (!Keep)
+      Dead.insert({"v1", "v2", "v3"});
+    EXPECT_EQ(State.DeadVars, Dead);
+  }
+}
+
+TEST(HighCStoreForwarding, AssignmentReadsItsAddressAndStoresThroughIt) {
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc Func;
+  Func.Name = "publish";
+  Func.ReturnType = Word;
+  Func.Params = {{"arg0", Word}};
+  const auto Pointer = HighExpr::makeLoad(makeParam(0, 8, Word), Word);
+  Pointer->MemoryOrdering = NdMemoryOrdering::Acquire;
+  HighStmt Write;
+  Write.Kind = StmtKind::Assign;
+  Write.Dst = HighExpr::makeLoad(Pointer, Word);
+  Write.Dst->MemoryOrdering = NdMemoryOrdering::Release;
+  Write.Val = HighExpr::makeConst(7, 8);
+  Func.Body = {Write, ret(HighExpr::makeConst(9, 8))};
+  const std::string Body = emitBody(Func);
+  EXPECT_NE(Body.find("neverd_mem_load_acquire_u64("), std::string::npos)
+      << Body;
+  EXPECT_NE(Body.find("neverd_mem_store_release_u64("), std::string::npos)
+      << Body;
+#if GTEST_HAS_DEATH_TEST
+  Func.Body = {ret(Write.Dst)};
+  EXPECT_DEATH(emitBody(Func), "release ordering is invalid on a load");
+#endif
+}
+
+TEST(HighCStoreForwarding, SharedDestinationIsReadOnlyInValuePosition) {
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc Func;
+  Func.Name = "update";
+  Func.ReturnType = Word;
+  Func.Params = {{"arg0", Word}};
+  HighStmt Write;
+  Write.Kind = StmtKind::Assign;
+  Write.Dst = HighExpr::makeLoad(makeParam(0, 8, Word), Word);
+  Write.Dst->MemoryOrdering = NdMemoryOrdering::Relaxed;
+  Write.Val = HighExpr::makeConst(7, 8);
+  Func.Body = {Write, ret(HighExpr::makeConst(9, 8))};
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  HighCWriter Writer(OS, CEmitterOptions{}, nullptr);
+  Writer.collectMemoryTypes({Func});
+  EXPECT_EQ(Writer.AtomicStoreTypes.size(), 1U);
+  EXPECT_TRUE(Writer.AtomicLoadTypes.empty());
+  Func.Body.front().Val = Write.Dst;
+  Writer.collectMemoryTypes({Func});
+  EXPECT_EQ(Writer.AtomicStoreTypes.size(), 1U);
+  EXPECT_EQ(Writer.AtomicLoadTypes.size(), 1U);
+}
+
+TEST(HighCStoreForwarding, FrameHomeCleanupKeepsAtomicAssignments) {
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc Func;
+  Func.Name = "publish_frame";
+  Func.FrameSize = 32;
+  Func.ReturnType = Word;
+  Func.Params = {{"arg0", Word}};
+  HighStmt Write;
+  Write.Kind = StmtKind::Assign;
+  Write.Dst = HighExpr::makeLoad(frameSlot(16), Word);
+  Write.Dst->MemoryOrdering = NdMemoryOrdering::Release;
+  for (const auto &Value : {HighExpr::makeConst(0, 8), makeParam(0, 8, Word)}) {
+    Write.Val = Value;
+    Func.Body = {Write, ret(HighExpr::makeConst(9, 8))};
+    const std::string Body = emitBody(Func);
+    EXPECT_NE(Body.find("neverd_mem_store_release_u64("), std::string::npos)
+        << Body;
+  }
+}
+
+TEST(HighCStoreForwarding, ObservedFrameReadSurvivesAnUnusedHome) {
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc Func;
+  Func.Name = "sample_frame";
+  Func.FrameSize = 32;
+  Func.ReturnType = Word;
+  const auto Read = HighExpr::makeLoad(frameSlot(8), Word);
+  Func.Body = {store(frameSlot(16), Read), ret(HighExpr::makeConst(9, 8))};
+  HighCAnalysisState State;
+  const auto Analyze = [&] {
+    analyzeDeadStores(
+        State, Func, [](const MedVar &) { return std::string("sp"); },
+        [](const HighExpr &Addr) { return Addr.str(); });
+  };
+  Analyze();
+  EXPECT_TRUE(State.CanElideFrameStores);
+  EXPECT_TRUE(State.DeadStmts.count(&Func.Body.front()));
+  Read->SourceObservedLoad = true;
+  Analyze();
+  EXPECT_FALSE(State.CanElideFrameStores);
+  EXPECT_FALSE(State.DeadStmts.count(&Func.Body.front()));
+  const std::string Body = emitBody(Func);
+  EXPECT_NE(Body.find("volatile"), std::string::npos) << Body;
+}
+
+TEST(HighCStoreForwarding, SegmentedFrameOffsetsHaveAnAddressBase) {
+  const auto Word = NdType::makeInt(8, false);
+  std::vector<HighFunc> Funcs;
+  for (bool Assign : {false, true}) {
+    HighFunc Func;
+    Func.Name = Assign ? "assign_fs" : "store_fs";
+    Func.FrameSize = 32;
+    Func.ReturnType = Word;
+    HighStmt Write;
+    if (Assign) {
+      Write.Kind = StmtKind::Assign;
+      Write.Dst = HighExpr::makeLoad(frameSlot(16), Word);
+      Write.Dst->MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+      Write.Val = HighExpr::makeConst(0, 8);
+    } else {
+      Write = store(frameSlot(16), HighExpr::makeConst(0, 8));
+      Write.MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+    }
+    Func.Body = {Write, ret(HighExpr::makeConst(9, 8))};
+    Funcs.push_back(Func);
+  }
+  HighFunc Read;
+  Read.Name = "read_gs";
+  Read.FrameSize = 32;
+  Read.ReturnType = Word;
+  auto Load = HighExpr::makeLoad(frameSlot(8), Word);
+  Load->MemoryAddressSpace = NdMemoryAddressSpace::X86GS;
+  Read.Body = {ret(Load)};
+  Funcs.push_back(Read);
+
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  std::string Output;
+  llvm::raw_string_ostream OS(Output);
+  ASSERT_TRUE(HighCEmitter().emit(Funcs, OS, Options));
+  OS.flush();
+  for (const auto &Func : Funcs) {
+    const auto Body = functionBody(Output, Func.Name);
+    ASSERT_TRUE(Body) << Output;
+    EXPECT_TRUE(Body->contains(Func.Name == "read_gs"
+                                   ? "neverd_mem_load_gs_u64("
+                                   : "neverd_mem_store_fs_u64("))
+        << Body->str();
+  }
+  source_call_execution_test::checkPosixSyntax(Output);
 }
 
 TEST(HighCStoreForwarding, BitwiseOperandsParenthesizeComparisons) {
@@ -633,6 +997,91 @@ TEST(MedToHighMemoryAddress, NarrowsOnlyProvenZeroExtendedPointerCarriers) {
         EXPECT_EQ(MemoryAddresses, 2u);
       }
     }
+  }
+}
+
+TEST(HighCStoreForwarding, LivenessVisitsUsesOnlyForLiveCandidates) {
+  MedVar Input;
+  Input.Kind = MedVar::Param;
+  Input.Size = 4;
+  auto Value = HighExpr::makeVar(Input, NdType::makeInt(4));
+  HighFunc Function;
+  HighStmt Block;
+  Block.Kind = StmtKind::Block;
+  HighStmt Assign;
+  Assign.Kind = StmtKind::Assign;
+  MedVar Local;
+  Local.Kind = MedVar::Temp;
+  Local.Id = 7;
+  Local.Size = 4;
+  Assign.Dst = HighExpr::makeVar(Local, Value->Type);
+  Assign.Val = Value;
+  Block.Body.push_back(Assign);
+  Function.Body.push_back(std::move(Block));
+  Function.Body.push_back(ret(Value));
+  HighStmt &Definition = Function.Body.front().Body.front();
+  unsigned Visits = 0;
+  const auto VarFn = [&](const MedVar &Var) {
+    ++Visits;
+    return "t" + std::to_string(Var.Id);
+  };
+  const auto AllArgs = [](const HighExpr &Call) {
+    return Call.Operands.size();
+  };
+  HighCAnalysisState State;
+  State.DeadStmts.insert(&Definition);
+  analyzeUnusedAssigns(State, Function, VarFn, AllArgs);
+  analyzeUnusedCallResults(State, Function, VarFn, AllArgs);
+  EXPECT_EQ(Visits, 0u);
+
+  State.RecordVariableUses = true;
+  analyzeUnusedAssigns(State, Function, VarFn, AllArgs);
+  EXPECT_GT(Visits, 0u);
+  Visits = 0;
+  analyzeUnusedCallResults(State, Function, VarFn, AllArgs);
+  EXPECT_GT(Visits, 0u);
+  Visits = 0;
+  State.RecordVariableUses = false;
+  State.DeadStmts.clear();
+  analyzeUnusedCallResults(State, Function, VarFn, AllArgs);
+  EXPECT_EQ(Visits, 0u);
+  analyzeUnusedAssigns(State, Function, VarFn, AllArgs);
+  EXPECT_TRUE(State.DeadStmts.count(&Definition));
+
+  State.DeadStmts.clear();
+  Definition.Val = HighExpr::makeCall("produce_value", 0x2000, {Value});
+  Definition.Val->Type = Value->Type;
+  analyzeUnusedCallResults(State, Function, VarFn, AllArgs);
+  EXPECT_TRUE(State.OmittedCallResults.count(&Definition));
+}
+
+TEST(HighCStoreForwarding, CleanupReturnDoesNotKeepNestedCallResult) {
+  MedVar Result;
+  Result.Kind = MedVar::Temp;
+  Result.Size = 4;
+  auto Type = NdType::makeInt(4);
+  HighStmt Assign;
+  Assign.Kind = StmtKind::Assign;
+  Assign.Dst = HighExpr::makeVar(Result, Type);
+  Assign.Val = HighExpr::makeCall("release_value", 0x2000, {});
+  Assign.Val->Type = Type;
+  HighFunc Function;
+  HighStmt &Block = Function.Body.emplace_back();
+  Block.Kind = StmtKind::Block;
+  HighStmt &Region = Block.Body.emplace_back();
+  Region.Kind = StmtKind::CxxTry;
+  auto &Clause = Region.EHClauses.emplace_back();
+  auto &Body = Region.EHClauseBodies.emplace_back();
+  Body.push_back(Assign);
+  Body.push_back(ret(Assign.Dst));
+
+  const auto VarFn = [](const MedVar &) { return std::string("result"); };
+  for (auto Kind : {HighEHClauseKind::CxxCatch, HighEHClauseKind::CxxCleanup}) {
+    Clause.Kind = Kind;
+    HighCAnalysisState State;
+    analyzeUnusedCallResults(State, Function, VarFn);
+    EXPECT_EQ(State.OmittedCallResults.count(&Body.front()),
+              Kind == HighEHClauseKind::CxxCleanup ? 1u : 0u);
   }
 }
 
@@ -1418,6 +1867,42 @@ TEST(HighCStoreForwarding, UnusedByteOfACallStillExecutesTheCall) {
   ASSERT_TRUE(Caller.has_value()) << Together;
   EXPECT_EQ(Caller->count("observe("), 1u) << Caller->str();
   EXPECT_FALSE(Caller->contains("__builtin_trap")) << Caller->str();
+}
+
+TEST(HighCStoreForwarding, SharedLandingPadInputsHaveOneDeclarationEach) {
+  HighFunc Func;
+  Func.Name = "shared_landing_pad";
+  Func.ReturnType = NdType::makeInt(4, false);
+  MedVar Exception;
+  Exception.Kind = MedVar::EHException;
+  Exception.Id = -1;
+  Exception.Size = 4;
+  MedVar Selector = Exception;
+  Selector.Kind = MedVar::EHSelector;
+  Selector.Id = -2;
+  auto Value = HighExpr::makeBinop(
+      NdOp::INT_XOR, HighExpr::makeVar(Exception, Func.ReturnType),
+      HighExpr::makeVar(Selector, Func.ReturnType));
+  // Only declarations are needed. Printing the arithmetic would repeat
+  // each input once per path through the shared expression.
+  for (unsigned I = 0; I < 18; ++I)
+    Value = HighExpr::makeBinop(NdOp::INT_MULT, Value, Value);
+  Func.Body.push_back(ret(Value));
+  std::string Output;
+  llvm::raw_string_ostream OS(Output);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X86;
+  Options.Format = BinaryFormat::ELF;
+  HighCWriter Writer(OS, Options, nullptr);
+  Writer.CurrentFunc = &Func;
+  Writer.emitLocalDecls(Func, {});
+  OS.flush();
+  for (const auto &Input : {Exception, Selector}) {
+    const auto Name = Writer.varName(Input);
+    ASSERT_FALSE(Name.empty());
+    EXPECT_EQ(llvm::StringRef(Output).count(Name), 1u) << Output;
+    EXPECT_TRUE(Writer.DeclaredCNames.count(Name));
+  }
 }
 
 TEST(HighCStoreForwarding, ALandingPadStoresTheExceptionTheUnwinderHandsIt) {

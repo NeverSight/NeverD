@@ -46,10 +46,19 @@ inline constexpr char WasmModuleOperation[] = "wasm_module";
 inline constexpr char PythonCodeOperation[] = "python_code";
 inline constexpr char PythonListOperation[] = "python_code_list";
 
-/// Only the file backend reads Python code objects and WebAssembly modules.
+/// Object-scoped document readers are offered only after the worker has
+/// verified the file or the workbench has explicitly bound a document.
+inline constexpr char ScriptCodeOperation[] = "script_code";
+inline constexpr char ScriptListOperation[] = "script_list";
+inline constexpr bool isDocumentOperation(std::string_view operation) {
+  return operation == ScriptCodeOperation || operation == ScriptListOperation;
+}
+
+/// These are never implicit capabilities of a native image or an attachment.
 inline constexpr bool isFileOnlyOperation(std::string_view Operation) {
-  return Operation == WasmSourceOperation || Operation == WasmModuleOperation ||
-         Operation == PythonCodeOperation || Operation == PythonListOperation;
+  return isDocumentOperation(Operation) || Operation == WasmSourceOperation ||
+         Operation == WasmModuleOperation || Operation == PythonCodeOperation ||
+         Operation == PythonListOperation;
 }
 
 struct Tool {
@@ -81,6 +90,10 @@ const AnalysisQuery *findAnalysisQuery(std::string_view Operation);
 /// Schemas shared by the catalog and the Harness's direct actions.
 Json address();
 Json sourceOptionsSchema();
+Json decompilationRepresentationSchema();
+
+/// A reading view keeps its own route and spelling, even with a C dialect.
+bool isReadingView(const Json &Payload);
 
 /// Input tool catalog. Discovery is filtered by the active backend.
 const std::vector<Tool> &projectTools();

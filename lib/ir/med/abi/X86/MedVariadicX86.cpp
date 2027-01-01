@@ -20,6 +20,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Endian.h"
 
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -304,7 +305,11 @@ std::optional<X64VaStartGeometry> x64VaStartGeometry(VariadicScan &S,
                                                      int64_t OverflowBase) {
   // The entry-SP address each pointer-wide store writes at each place; a
   // place written two different ones has none.
-  std::map<int64_t, std::optional<int64_t>> Pointers;
+  struct Pointer {
+    std::optional<int64_t> Address;
+    bool InitializesOverflow = false;
+  };
+  std::map<int64_t, Pointer> Pointers;
   for (const MedBlock &Block : S.Func.Blocks)
     for (const MedOp &Op : Block.Ops) {
       if (Op.Opcode != NdOp::STORE || Op.NumInputs < 2 ||
@@ -317,22 +322,36 @@ std::optional<X64VaStartGeometry> x64VaStartGeometry(VariadicScan &S,
       if (storedConstant(S, Value) || Value.Size != S.TRI.PointerSize)
         continue;
       const auto Address = entrySpDelta(S, Value, 0);
-      auto [It, Inserted] = Pointers.emplace(*At, Address);
-      if (!Inserted && It->second != Address)
-        It->second.reset();
+      auto [It, Inserted] = Pointers.try_emplace(*At, Pointer{Address});
+      if (!Inserted && It->second.Address != Address)
+        It->second.Address.reset();
+      It->second.InitializesOverflow |= Address == OverflowBase;
     }
   const std::set<int64_t> Candidates = x64VaStartWordStores(S, VaStartWord);
   std::optional<X64VaStartGeometry> Found;
   for (int64_t VaList : Candidates) {
+    if (VaList > std::numeric_limits<int64_t>::max() - 16)
+      continue;
     const auto Overflow = Pointers.find(VaList + 8);
     const auto SaveArea = Pointers.find(VaList + 16);
-    if (Overflow == Pointers.end() || !Overflow->second ||
-        *Overflow->second != OverflowBase || SaveArea == Pointers.end() ||
-        !SaveArea->second)
+    if (Overflow == Pointers.end() || SaveArea == Pointers.end() ||
+        !SaveArea->second.Address)
+      continue;
+    const int64_t Save = *SaveArea->second.Address;
+    // A va_arg walk may advance overflow_arg_area after va_start. Only a
+    // single candidate with the original initializer and a stable, separate
+    // register area still identifies the register saves in that case.
+    constexpr int64_t ListBytes = 2 * sizeof(uint32_t) + 2 * sizeof(uint64_t);
+    if (Candidates.size() == 1 && !Overflow->second.Address &&
+        Overflow->second.InitializesOverflow && VaList <= -ListBytes &&
+        Save >= VaList + ListBytes &&
+        Save <= -static_cast<int64_t>(limits::kX64VaFpOffsetMax))
+      return X64VaStartGeometry{std::nullopt, Save};
+    if (Overflow->second.Address != OverflowBase)
       continue;
     if (Found)
       return std::nullopt;
-    Found = X64VaStartGeometry{VaList, *SaveArea->second};
+    Found = X64VaStartGeometry{VaList, Save};
   }
   return Found;
 }
@@ -518,6 +537,15 @@ bool hasI386VariadicPrologue(VariadicScan &S, const BinaryImage *Image) {
 }
 
 } // namespace med_variadic_detail
+
+bool med_calling_conv_detail::windowsPrintForwarder(const BinaryImage &Image,
+                                                    va_t Entry) {
+  if (!Entry || Image.IsRelocatable)
+    return false;
+  if (Image.Arch == Arch::X86)
+    return med_variadic_detail::win32PrintForwarder(Image, Entry);
+  return win64PrintForwarder(Image, Entry);
+}
 
 // A System V caller sets AL to the number of vector registers it passes a
 // variadic function, which saves them to its register save area only when AL

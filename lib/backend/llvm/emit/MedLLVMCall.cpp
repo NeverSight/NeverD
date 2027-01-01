@@ -1004,19 +1004,20 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
   std::optional<FunctionSym> VariadicHeader;
   if (Op.CalleeVariadicFrom >= 0 && Img && CI) {
     const std::string Name = importCalleeName(*Img, CI->TargetAddr);
-    if (!Name.empty()) {
-      auto Header = Dbg ? Dbg->resolvePrototype(Name) : std::nullopt;
-      if (!Header)
-        Header = libc::runtimeVariadicPrototype(Name, TargetArch, TargetFormat);
-      if (Header &&
-          libc::variadicCallArguments(*Header, TargetArch, TargetFormat) &&
-          Header->Params.size() == static_cast<size_t>(Op.CalleeVariadicFrom) &&
-          CI->VarArgFixedCount == Op.CalleeVariadicFrom &&
-          Args.size() >= Header->Params.size()) {
-        VariadicHeader = std::move(*Header);
-        IndirectImportName = Name;
-        PreserveHeaderTarget = Target && !KnownTarget;
-      }
+    std::optional<FunctionSym> Header;
+    if (Dbg)
+      Header = Name.empty() ? Dbg->resolveCallSite(Op.Addr)
+                            : Dbg->resolvePrototype(Name);
+    if (!Header && !Name.empty())
+      Header = libc::runtimeVariadicPrototype(Name, TargetArch, TargetFormat);
+    if (Header &&
+        libc::variadicCallArguments(*Header, TargetArch, TargetFormat) &&
+        Header->Params.size() == static_cast<size_t>(Op.CalleeVariadicFrom) &&
+        CI->VarArgFixedCount == Op.CalleeVariadicFrom &&
+        Args.size() >= Header->Params.size()) {
+      VariadicHeader = std::move(*Header);
+      IndirectImportName = Name;
+      PreserveHeaderTarget = !Name.empty() && Target && !KnownTarget;
     }
     if (!VariadicHeader) {
       syncError() << "med_llvm_emitter: variadic header call lost its checked "
@@ -1551,7 +1552,13 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
   if (Op.Opcode == NdOp::CALL && CI && Args.size() >= 3) {
     std::string LibNameStr = resolveCalleeName();
     llvm::StringRef LibName = stripLeadingUnderscores(LibNameStr);
-    if (libc::isMemSetName(LibName)) {
+    // A planned Microsoft C++ invoke must keep a call with an exact
+    // source address. This includes calls before the first try if the
+    // language handler must check a cookie while unwinding.
+    const auto Plan = CurMedFunc ? SourceMsvcPlans.find(CurMedFunc->Entry)
+                                 : SourceMsvcPlans.end();
+    if (libc::isMemSetName(LibName) &&
+        (Plan == SourceMsvcPlans.end() || !Plan->second.Calls.count(Op.Addr))) {
       llvm::Value *Dest = Args[0];
       if (Dest->getType()->isIntegerTy()) {
         llvm::Value *Sym =
@@ -2486,6 +2493,9 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     // and shift every slot the callee reads off its va_list, so
     // `dsum(n, 1.5, 2.5, ...)` would read 1.5, 0, 2.5, 0, ...).
     const bool IsVariadicCall = CI && CI->VarArgFixedCount >= 0;
+    const bool PositionalScalars =
+        CI && CI->Args.size() == Args.size() &&
+        hasPositionalScalarProjection(*CI, TargetArch, TargetFormat);
     std::vector<llvm::Type *> ParamTys;
     for (size_t AI = 0; AI < Args.size(); ++AI) {
       bool IsFP = CI && AI < CI->Args.size() &&
@@ -2497,8 +2507,11 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
                     CI->Args[AI] == Op.Inputs[AI + 1]));
       bool IsVariadicTail =
           IsVariadicCall && AI >= static_cast<size_t>(CI->VarArgFixedCount);
-      if (CI &&
-          recoveredVariadicVectorArgument(*CI, AI, TargetArch, TargetFormat)) {
+      if (PositionalScalars && CI->ArgReadBytes[AI]) {
+        ParamTys.push_back(floatingCallElementType(*Ctx, CI->ArgReadBytes[AI]));
+        ++FPSeen;
+      } else if (CI && recoveredVariadicVectorArgument(*CI, AI, TargetArch,
+                                                       TargetFormat)) {
         ParamTys.push_back(Vec2);
         ++FPSeen;
       } else if (IsFP) {
@@ -2610,6 +2623,9 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
                                              std::to_string(*Prefix)));
     if (CI && CI->IndirectResultArgument && TargetArch == Arch::AArch64)
       Call->addFnAttr(llvm::Attribute::get(*Ctx, kAArch64IndirectResultCall));
+    if (Op.IntegerCallSignature || Op.ScalarCallSignature ||
+        Op.CalleeVariadicFrom >= 0)
+      Call->addFnAttr(llvm::Attribute::get(*Ctx, LLVMStatedArguments));
   }
 
   // Itanium call-site ranges are tight around individual calls rather than

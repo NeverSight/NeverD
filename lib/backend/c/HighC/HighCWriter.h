@@ -15,7 +15,9 @@
 #define NEVERD_LIB_BACKEND_C_HIGHC_HIGHCWRITER_H
 
 #include "../../AArch64OriginalMemory.h"
+#include "../CFrameRecord.h"
 #include "../CIdentifier.h"
+#include "../COFFSEHHolds.h"
 #include "../COFFSEHTransfer.h"
 #include "../CSourceRecorder.h"
 #include "../CValueAvailability.h"
@@ -24,16 +26,20 @@
 #include "../FloatConversion.h"
 #include "../MIPS/CRecordEntry.h"
 #include "../StdcallImportPops.h"
+#include "../UnalignedMemory.h"
 #include "../X86/Win32Cxx.h"
 #include "../X86/Win32SSE2Math.h"
 #include "HighCValueNames.h"
 
+#include "neverd/Limits.h"
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/pass/HighC/HighCPasses.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/c/render/HighC/HighCIntrinsicRender.h"
 #include "neverd/debug/DebugContext.h"
+#include "neverd/ir/FloatingCallArguments.h"
+#include "neverd/ir/FrameRegion.h"
 #include "neverd/ir/GoRuntimeEntries.h"
 #include "neverd/ir/high/HighPointerTypeInference.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
@@ -49,6 +55,7 @@
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
+#include "llvm/ADT/StringSet.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -231,10 +238,12 @@ public:
   /// stat is a function beside its struct stat.  A routine a header the
   /// unit includes declares (calleeHeaders) leaves its records to the
   /// header, whose names for them the unit does not know: bionic's
-  /// pthread_mutex_t is a typedef of an unnamed record.
+  /// pthread_mutex_t is a typedef of an unnamed record.  \p Scalars takes the
+  /// names of the scalar types that the unit's declarations spell.
   void writeSourceRecordDeclarations(const std::vector<HighFunc> &Funcs,
                                      const std::set<std::string> &CallTargets,
-                                     llvm::ArrayRef<TypeRef> FramePointers);
+                                     llvm::ArrayRef<TypeRef> FramePointers,
+                                     std::set<std::string> &Scalars);
   /// The records the unit declares a typedef of their own name for, which
   /// it can spell by that name alone.
   std::set<std::string> RecordTypedefs;
@@ -291,8 +300,12 @@ public:
   TypeRef keptDefinitionResult(const HighExpr &Call,
                                const FunctionSym &Callee) const;
   void prepareFunctionReturns(std::vector<HighFunc> &Funcs) const;
-  void prepareFunctionIdentifiers(const std::vector<HighFunc> &Funcs);
-  void prepareExternalFunctionIdentifiers(const std::vector<HighFunc> &Funcs);
+  void prepareFunctionIdentifiers(
+      const std::vector<HighFunc> &Funcs,
+      llvm::SmallVectorImpl<const HighExpr *> &ExternalCalls);
+  void prepareExternalFunctionIdentifiers(
+      const std::vector<HighFunc> &Funcs,
+      llvm::ArrayRef<const HighExpr *> ExternalCalls);
   std::string functionIdentifier(const HighFunc &Func) const;
   std::string functionIdentifier(llvm::StringRef SourceName) const;
   /// The name \p Identifier has without the number that tells the overloads
@@ -300,6 +313,10 @@ public:
   llvm::StringRef msvcMemberStem(llvm::StringRef Identifier) const;
   /// The Microsoft special member \p Identifier names, or null.
   const MsvcCallee *msvcMember(llvm::StringRef Identifier) const;
+  /// Keep msvcMember from taking \p Identifier, made from \p Symbol, for a
+  /// member that \p Symbol is not.
+  void noteFunctionSymbol(llvm::StringRef Identifier,
+                          llvm::StringRef Symbol) const;
   /// Also return the pointer types of memory slots the preamble must name.
   std::vector<TypeRef> collectMemoryTypes(const std::vector<HighFunc> &Funcs);
   std::optional<c_float::Conversion>
@@ -339,6 +356,12 @@ public:
   /// the distance to it, as an integer.
   std::optional<std::string> anchoredOwnerAddress(const HighExpr &Const) const;
   bool isImageDataAddress(va_t Addr) const;
+  /// Whether the constant \p Const is a number that names no object of the
+  /// image, whatever lies at that place: the code says so, or nothing says
+  /// that it is an address where the image relocates every one it holds
+  /// (relocatesItsAddresses). What a load or a store accesses is an address by
+  /// its use, which addrStr() spells.
+  bool isPlainNumber(const HighExpr &Const) const;
   void noteImageObject(va_t Addr, const TypeRef &Ty, bool Written,
                        bool MemoryAccess = false);
   /// Notes an object the code reaches only by its address so far.
@@ -357,10 +380,14 @@ public:
   /// number (no symbol sizes the target, so C declares no object for it).
   std::string relocatedTargetNote(va_t Slot) const;
   std::string memoryTypeName(const TypeRef &Ty) const;
-  void writeIncludes(const std::vector<HighFunc> &Funcs,
-                     llvm::ArrayRef<TypeRef> FramePointers);
+  /// The type an ordinary access to \p Ty names through a pointer.
+  std::string accessTypeName(const TypeRef &Ty) const;
+  /// Collect the unit's call dependencies once, including without headers.
+  std::set<std::string> writeIncludes(const std::vector<HighFunc> &Funcs,
+                                      llvm::ArrayRef<TypeRef> FramePointers);
   void writeMemoryHelpers();
-  void writeX87ContextHelpers(const std::vector<HighFunc> &Funcs);
+  void collectX87ContextHelper(const HighExpr &E);
+  void writeX87ContextHelpers();
   std::string renderX87ContextCall(const HighExpr &E);
   void writeX64SyscallHelper();
   void writeX64WindowsSyscallHelper();
@@ -376,13 +403,16 @@ public:
   /// Whether \p E reads the frame pointer an unwind action is entered with.
   bool isX86UnwindActionFrameEntry(const HighExpr &E) const;
   static bool preservesRegistrationMemory(const HighFunc &Func);
-  /// Whether the FS memory \p Func reads and writes is the x86 SEH
-  /// registration chain its exception metadata implies (FS:[0]), which the
-  /// C leaves out.  A function another platform's tables describe, as an
-  /// ELF function's DWARF FDE does, has none: its FS is the thread's, as
-  /// the stack protector's canary at FS:0x28 is
-  /// (exceptionEncodingIsOutsideWindows).
+  /// Whether the C leaves out how \p Func links its x86 SEH registration into
+  /// the list at FS:[0], which its exception metadata implies.  A function
+  /// another platform's tables describe, as an ELF function's DWARF FDE does,
+  /// has none (exceptionEncodingIsOutsideWindows).
   static bool hidesRegistrationMemory(const HighFunc &Func);
+  /// Finds the statements used only to maintain the registration of \p Func.
+  void collectRegistrationStatements(const HighFunc &Func);
+  /// Whether \p Stmt only links the function's registration into the list at
+  /// FS:[0] or takes it out again, so that the C leaves it out.
+  bool isRegistrationMaintenance(const HighStmt &Stmt) const;
   /// Use the same segmented-read spelling for declarations and expressions.
   bool useMsvcSegmentedRead(const TypeRef &Ty) const;
   bool isEmbeddedRegistrationCallback(const HighStmt &Stmt, size_t I) const;
@@ -426,12 +456,14 @@ public:
                                  llvm::StringRef Val,
                                  NdMemoryOrdering MemoryOrdering,
                                  NdMemoryAddressSpace MemoryAddressSpace) const;
-  std::string
-  atomicCompareExchangeExpr(const TypeRef &Ty, llvm::StringRef Addr,
-                            llvm::StringRef Expected, llvm::StringRef Desired,
-                            NdMemoryOrdering MemoryOrdering,
-                            NdMemoryAddressSpace MemoryAddressSpace) const;
-  void writeForwardDecls(const std::vector<HighFunc> &Funcs);
+  std::string atomicCompareExchangeExpr(const TypeRef &Ty, llvm::StringRef Addr,
+                                        llvm::StringRef Expected,
+                                        llvm::StringRef Desired,
+                                        NdMemoryOrdering MemoryOrdering,
+                                        NdMemoryAddressSpace MemoryAddressSpace,
+                                        bool SuccessOnly) const;
+  void writeForwardDecls(const std::vector<HighFunc> &Funcs,
+                         std::set<std::string> CallTargets);
   void collectCallTargets(const std::vector<HighStmt> &Stmts,
                           std::set<std::string> &Targets);
   void collectCallTargetsExpr(const HighExpr &Expr,
@@ -442,6 +474,7 @@ public:
   void writeFunction(const HighFunc &Func);
   void writeAnalysisOnlyFunction(const HighFunc &Func);
   void writeFunctionProjection(const HighFunc &Func);
+  void renderFunctionProjection(const HighFunc &Func);
   /// What C shows \p Func returning: nothing, or the type its declaration
   /// gives, else its recovered return type.
   struct PrintedReturn {
@@ -457,8 +490,28 @@ public:
   void writeRegistrationAnnotation(const HighFunc &Func, int Indent = 0);
   void emitLocalDecls(const HighFunc &Func,
                       const std::set<std::string> &ParamNames);
+  /// Finds the names that hold one address of the frame wherever they are read
+  /// (FrameAliases), and those that hold several (AmbiguousFrameAliases).
+  void collectFrameAliases(const HighFunc &Func);
   void collectNamedFrameSlots(const HighFunc &Func);
   void invalidateJoinPhiFrameAliases(const HighFunc &Func);
+  /// The statements that assign each variable, by its name.
+  std::map<std::string, std::vector<const HighStmt *>>
+  definitionsByName(const HighFunc &Func) const;
+  /// The variables \p Func reads, by name, each with the type of the accesses
+  /// it is the address of. None where it is read otherwise as well, or for
+  /// accesses of two sizes.
+  std::map<std::string, TypeRef> accessedTypes(const HighFunc &Func) const;
+  /// Each variable \p Stmt reads, also for an address it stores to.
+  void forEachNameRead(const HighStmt &Stmt,
+                       llvm::function_ref<void(std::string)> Fn) const;
+  /// The variables that the statements for which \p Prints holds read, and
+  /// those that the \p Definitions of such variables read: a definition that
+  /// prints nothing itself may print where its variable is read.
+  std::set<std::string> namesRead(
+      const HighFunc &Func,
+      const std::map<std::string, std::vector<const HighStmt *>> &Definitions,
+      llvm::function_ref<bool(const HighStmt &)> Prints) const;
   /// How many parameters \p Func's definition prints: its HighIR ones
   /// (emittedParamIndices), then the declared ones its code never reads
   /// (unreadDeclaredParams).
@@ -475,11 +528,16 @@ public:
   std::vector<size_t> unreadDeclaredParams(const HighFunc &Func) const;
 
   //--- Statement rendering (HighCStmtWriter.cpp) ---
-  void writeStmt(const HighStmt &Stmt, int Indent);
+  void writeStmt(const HighStmt &Stmt, int Indent, va_t Next = 0);
+  /// Print the parts of \p E that do something, whose value nothing uses.
+  void writeActingParts(const HighExpr &E, int Indent);
   void writeMappedStmt(const HighStmt &Stmt, llvm::function_ref<void()> Write);
-  void writeStmtImpl(const HighStmt &Stmt, int Indent);
+  void writeObserved(const HighStmt &Stmt, llvm::function_ref<void()> Write);
+  void writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next);
   /// One `__try` statement with its `__except` or `__finally`.
-  void writeSEHTry(const HighStmt &Stmt, int Indent);
+  void writeSEHTry(const HighStmt &Stmt, int Indent,
+                   const HighStmt *Success = nullptr);
+  bool tryWriteSEHReturn(size_t &Index, int Indent);
   void writeCxxThrowExpr(const HighStmt &Stmt, const HighExpr &ThrowCall);
   bool cxxThrowUsesRuntimeCall(const HighExpr &ThrowCall) const;
   TypeRef cxxScalarThrowType(const HighExpr &ThrowCall) const;
@@ -489,8 +547,9 @@ public:
   /// defines, else one of CEmitterOptions::KnownCallees.
   const HighFunc *calleeFormAt(va_t Entry) const;
   std::optional<int64_t> sehFilterFrameOffset(const HighEHClause &Clause) const;
-  /// Whether the text of \p Func hands its frame to a filter's function.
-  bool sehFilterReadsFrame(const HighFunc &Func) const;
+  /// An out-of-line filter or termination handler reads the original layout.
+  bool sehCallbackReadsFrame(const HighStmt &Stmt) const;
+  bool sehCallbackReadsFrame(const HighFunc &Func) const;
   /// Whether the filter of \p Clause, a function of the unit, takes more than
   /// its call can pass: the frame of a function whose storage does not stand
   /// for it.
@@ -676,7 +735,7 @@ public:
   void writeItaniumPads(const HighFunc &Func);
   void writeBridgeThunks(const HighFunc &Func);
   /// \p Stmt's call through neverd_eh_invoke, when it is one of them.
-  bool writeItaniumInvoke(const HighStmt &Stmt, int Indent);
+  bool writeItaniumInvoke(const HighStmt &Stmt, int Indent, va_t Next);
   /// The call \p S makes as its value, read through an integer view or not.
   const HighExpr *itaniumStatementCall(const HighStmt &S) const;
   /// Whether \p E is a compiler builtin that names a part of the function's
@@ -695,6 +754,24 @@ public:
     bool Cleanup = false;
     std::vector<ItaniumClause> Clauses;
   };
+  // One set of bridge outputs for calls with the same failure edge.
+  struct ItaniumLanding {
+    // No status variable when success returns before the pad.
+    std::string Status, Object, Selector;
+  };
+  void writeItaniumLandingValues(int Indent, llvm::StringRef Object,
+                                 llvm::StringRef Selector);
+  // The normal path ends just before a pad, or a break already
+  // reaches it. Print the original statements, not copies of them.
+  struct ItaniumExit {
+    const std::vector<HighStmt> &Statements;
+    size_t Begin, End;
+    // A successful call can skip a terminal cleanup. An unsuccessful
+    // call can leave a whole group of calls for their common cleanup.
+    enum BreakEdge : uint8_t { Neither, OnFailure, OnSuccess } Leave;
+    bool Printed = false;
+    const ItaniumLanding *Shared = nullptr;
+  };
   struct ItaniumInvoke {
     std::string Thunk;
     std::string Pad;
@@ -710,6 +787,9 @@ public:
     std::vector<Operand> Operands;
     /// The type of the call's value its statement assigns, if it assigns it.
     TypeRef Result;
+    ItaniumExit *NormalExit = nullptr;
+    /// The surrounding braces already close this call's argument record.
+    bool EndsBlock = false;
   };
   std::map<const HighStmt *, ItaniumInvoke> ItaniumInvokes;
   std::vector<ItaniumPad> ItaniumPads;
@@ -726,17 +806,34 @@ public:
   std::optional<MedVar> ItaniumException, ItaniumSelector;
   /// What a thunk's call reads in place of its operands, by variable id.
   std::map<int, std::string> SubstitutedVarNames;
+  /// Names for unique, materialized record views, scoped to this function.
+  std::map<int, std::string> RecordViewNames;
   /// Catch continuations no try falls into: their labels say the runtime
   /// resumes there, since nothing in the C jumps there either.
   std::set<va_t> CatchContinuationLabels;
+  /// Prints the statements from \p First up to \p End, where they stand: what
+  /// the writer knows of a statement it knows by its address, so no caller
+  /// prints a copy of one.
   void writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
-                  size_t End = static_cast<size_t>(-1));
+                  size_t End = static_cast<size_t>(-1), size_t First = 0);
+  void collectItaniumLoopExits(size_t Index,
+                               llvm::SmallVectorImpl<ItaniumInvoke *> &Calls);
+  bool tryWriteItaniumRetry(size_t &Index, int Indent);
+  bool tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
+                           size_t &NextGroup);
+  bool tryWriteItaniumRun(const std::vector<HighStmt> &Body, size_t &Index,
+                          size_t End, int Indent);
+  void writeItaniumRun(llvm::ArrayRef<ItaniumInvoke *> Run, int Indent,
+                       va_t Target, bool Returns,
+                       llvm::function_ref<void()> Write);
   bool tryWriteCursorForLoop(const std::vector<HighStmt> &Stmts, size_t I,
                              size_t End, int Indent, size_t &Last);
   /// \p FreshEntry starts from no proved flag. A handler did not run the
   /// assignments of the protected body.
   void writeStmtsIsolated(const std::vector<HighStmt> &Stmts, int Indent,
-                          bool FreshEntry = false);
+                          bool FreshEntry = false,
+                          size_t End = static_cast<size_t>(-1));
+  void writeBracedBody(const std::vector<HighStmt> &Stmts, int Indent);
   void writeTryBody(const std::vector<HighStmt> &Stmts, int Indent,
                     bool FreshEntry = false);
   /// Handler bodies printed outside writeStmtsIsolated. Facts from the
@@ -804,6 +901,13 @@ public:
   /// wrap. Segmented offsets disable image backing projection to stay numeric.
   std::string addrStr(const HighExpr &Expr, int ParentPrec = 0,
                       bool ProjectImageBacking = true);
+  /// The address of an actual memory access, as distinct from a value
+  /// passed to another function or used in pointer arithmetic.
+  std::string
+  memoryAddress(const HighExpr &Expr,
+                NdMemoryAddressSpace Space = NdMemoryAddressSpace::Default);
+  std::string addressText(const HighExpr &Expr, int ParentPrec,
+                          bool ProjectImageBacking, bool Dereferenced);
   /// Whether the object the unit defines at \p Addr holds more than the
   /// string \p Literal its first bytes spell, which is then no string: a
   /// vector constant whose first lane is 9 is no L"\t".  A sized object
@@ -857,6 +961,9 @@ public:
   /// importSlotIdentifier's answers, by call address: the image does not
   /// change while a unit is written.
   mutable std::unordered_map<va_t, std::string> ImportSlotIdentifierAt;
+  /// An i386 slot is a variable. Its stdcall pointer type does not decorate
+  /// the variable's name, so its declaration needs the actual link symbol.
+  mutable std::unordered_map<std::string, std::string> StdcallSlotSymbols;
   /// The physical dispatch bridge (x64DispatchFrame) at the entry of a
   /// function the unit writes, read once: a definition asks three times, and
   /// a bridge names two functions of the image.
@@ -931,6 +1038,8 @@ public:
       ComparisonTexts;
   llvm::DenseMap<const SwitchCase *, std::string> CaseTexts;
   const std::string *comparisonConstant(const HighExpr &E) const;
+  /// Only the format operand of the verified local UCRT forwarder.
+  std::optional<std::string> localPrintFormat(const HighExpr &Call) const;
   c_detail::WindowsPrintfCall printfArguments(const HighExpr &Call,
                                               llvm::StringRef Name,
                                               size_t Printed) const;
@@ -963,6 +1072,13 @@ public:
   /// closure captures by reference (`&x`) and an unnamed result (`~r0`), its
   /// canonical C spelling.
   static std::string debugVariableCName(llvm::StringRef Name);
+  /// The local the debug information of \p Function puts at \p Disp, counted
+  /// from the stack pointer at its entry.
+  std::optional<VariableSym> debugLocalAt(const HighFunc &Function,
+                                          int64_t Disp) const;
+  /// What C calls that local in \p Function: its own name, followed by `_`
+  /// where the function gives that to something else. Empty where there is
+  /// none.
   std::string debugNameForDisplacement(const HighFunc &Function,
                                        int64_t Disp) const;
   TypeRef debugTypeForDisplacement(const HighFunc &Function,
@@ -994,6 +1110,14 @@ public:
   /// first, so another signature cannot type them by position.
   bool positionalDebugSignature(const FunctionSym &FS,
                                 const HighExpr *Call = nullptr) const;
+  /// The types of the scalar signature a direct \p Call is bound to as a
+  /// whole.  They declare a callee that nothing else does: C passes a float to
+  /// a function declared without parameters as a double.
+  std::optional<FloatingCallTypes> boundCallTypes(const HighExpr &Call) const;
+  /// Whether \p Bound declares the callee \p Identifier names.  A special
+  /// member's synthetic prototype does unless the member takes a float.
+  bool boundCallDeclares(llvm::StringRef Identifier,
+                         const std::optional<FloatingCallTypes> &Bound) const;
   /// The portable declaration the unit declares \p FS by under
   /// \p Identifier (debugExternPrototype), whose parameters' spellings a
   /// call's arguments convert to, or empty.
@@ -1011,11 +1135,10 @@ public:
   struct TypedIndexAccess {
     std::string Base;
     std::string Index;
+    /// What of the element the access reaches, as C selects it: `.Count`.
     std::string Member;
     TypeRef ElemType;
-    std::string text() const {
-      return Base + "[" + Index + "]" + (Member.empty() ? "" : "." + Member);
-    }
+    std::string text() const { return Base + "[" + Index + "]" + Member; }
   };
   std::optional<TypedIndexAccess>
   typedIndexAccess(const HighExpr &Addr, uint16_t AccessSize = 0,
@@ -1040,21 +1163,34 @@ public:
   /// width is there.
   std::optional<std::string> floatAlternative(const HighExpr &Addr,
                                               const NdType &Float) const;
+  std::optional<std::string> recordChoiceText(const HighExpr &Choice,
+                                              const TypeRef &Pointer);
+  std::optional<std::string> renderMemberAccess(const HighExpr &Addr,
+                                                uint16_t AccessSize,
+                                                NdAccessClass Class,
+                                                bool Store = false);
   /// The member at \p Addr an access of \p AccessSize bytes reads or
   /// writes; of a union's alternatives of that width, the one its \p Class
-  /// holds (NdType::scalarOfClassAt).
+  /// holds (NdType::scalarOfClassAt). Only a real read or write supplies
+  /// RenderChoice. Type queries must not render an inline condition.
   std::optional<std::string>
   typedMemberAccess(const HighExpr &Addr, uint16_t AccessSize = 0,
                     bool EnterNestedAtZero = true,
-                    NdAccessClass Class = NdAccessClass::Unknown) const;
+                    NdAccessClass Class = NdAccessClass::Unknown,
+                    llvm::function_ref<std::string(const HighExpr &,
+                                                   const HighPointerLocation &)>
+                        RenderChoice = nullptr,
+                    bool Store = false) const;
   std::optional<std::string> recordMemberAccess(const HighExpr &Base,
-                                                llvm::StringRef Path) const;
+                                                llvm::StringRef Path,
+                                                bool Store) const;
   /// An ordinary read/modify/write which sets or clears one whole bitfield.
   std::optional<std::string> bitFieldUpdate(const HighExpr &Address,
                                             const HighExpr &Value) const;
   std::optional<std::string> bitFieldAccess(const HighExpr &Address,
                                             unsigned Bytes, unsigned First,
-                                            unsigned Count) const;
+                                            unsigned Count,
+                                            bool Store = false) const;
   std::optional<std::string> bitFieldRead(const HighExpr &Value);
   void collectBitFieldStatements(const HighFunc &Function);
   std::map<const HighStmt *, std::string> BitFieldStatements;
@@ -1067,7 +1203,7 @@ public:
                           NdAccessClass Class = NdAccessClass::Unknown) const;
   /// The function type of the typed member an indirect call's \p Callee
   /// loads its target from (indirectCalleeStr prints it as the member), or
-  /// null.
+  /// null, also where the call's arguments are not its parameters in turn.
   TypeRef typedSlotFunction(const HighExpr &Callee) const;
   /// Whether \p Addr is a member of a record the unit defines from the
   /// program's local types (RecordDefinitions).
@@ -1175,6 +1311,8 @@ public:
   };
   std::map<const HighExpr *, VirtualCallee> VirtualCallees;
   TypeRef fixedCalleeFunctionType(const FunctionSym &Callee) const;
+  /// The same of a variadic one too, whose ellipsis it keeps.
+  TypeRef scalarCalleeFunctionType(const FunctionSym &Callee) const;
   std::string authenticatedCalleeStr(const HighExpr &E,
                                      llvm::StringRef FunctionPointerType);
   /// The Go interface method a call through \p SlotAddr calls, as
@@ -1236,8 +1374,9 @@ public:
   const HighExpr *strictLessComparison(const HighExpr &E) const;
   /// The signed nonpositive comparison expressed as equality or sign.
   ExprPtr nonPositiveComparison(const HighExpr &E) const;
-  /// exprStr last printed the variable \p E as a name declared wider than its
-  /// value, so that reading only the value takes a cast.
+  /// exprStr last printed \p E as text of a wider C type than its value has,
+  /// so that reading only the value takes a cast: a name declared wider, a
+  /// load of a frame slot's low bytes, or arithmetic with such an operand.
   bool printsWiderThanItsValue(const HighExpr &E) const;
   /// The width a comparison of \p Value with the constant \p Zero tests: the
   /// narrower of the two, since a variable can be typed wider than its test and
@@ -1273,6 +1412,9 @@ public:
   std::string conventionPrefix(const HighFunc &Func,
                                const std::optional<FunctionSym> &DebugFn) const;
   std::optional<FunctionSym> debugCallee(const HighExpr &E) const;
+  /// How what \p E calls through a pointer is declared, where the debug
+  /// information states it of the call and the call is bound to it; else null.
+  const FunctionSym *statedCallSite(const HighExpr &E) const;
   /// The native debug declaration of \p Function, resolved once per
   /// output: the statement tests ask for the current function's on every
   /// line, and resolving it reads names, declarations and prototypes.
@@ -1379,6 +1521,9 @@ public:
   /// How many arguments the plain declaration of the external function \p E
   /// calls gives it (writeForwardDecls), when its arity is known.
   std::optional<size_t> plainDeclarationArity(const HighExpr &E) const;
+  /// The text at one incoming address of a choice. The address still
+  /// names the original storage, even when it holds a short string.
+  std::string selectedAddressNote(const HighExpr &Value) const;
   /// A comment showing the string the call argument \p Arg points to, as an
   /// address or as a pointer the image holds; empty when it points to none
   /// or prints as a literal already.  With \p Count, the string is that many
@@ -1410,13 +1555,13 @@ public:
   /// after the call: its deferred availability flag clears, or a declared
   /// destination takes an unknown value.
   void writeVoidCallDestination(const HighStmt &Stmt, int Indent);
-  /// Record whether \p Flag was just printed as the constant 1.
-  void noteDeferredFlag(const std::string &Flag, llvm::StringRef Available);
-  /// Drop proved flags this region assigns, so a later path cannot keep a 1
-  /// that this region may have cleared.
+  /// A join cannot rely on the old value of a flag written in an arm.
   void forgetProvedFlagsWrittenIn(const std::vector<HighStmt> &Stmts);
+  /// The same for the single statement \p Stmt, not for those it holds.
+  void forgetProvedFlagsWrittenBy(const HighStmt &Stmt);
   void collectCtorSourceNames(const HighFunc &Func);
   bool isUnknownCallOperand(const HighExpr *Op) const;
+  const HighExpr *wholeTransferInput(const HighExpr *Op) const;
   bool isDeferredUnknownInput(const HighExpr *Op) const;
   const HighExpr *deferredLowPart(const HighExpr &Value,
                                   bool RequireIntegerPayload = true) const;
@@ -1464,10 +1609,49 @@ public:
   /// null.
   const HighExpr *floatBitsValue(const HighExpr &Bits,
                                  const TypeRef &Float) const;
-  /// The \p Float literal whose bits \p Bits are (floatBitsSource): a
-  /// constant, or one read from constant data; else nullopt.
+  /// The text of that value, or nullopt.
+  std::optional<std::string>
+  floatBitsText(const HighExpr &Bits, const TypeRef &Float, int ParentPrec = 0);
+  /// The floating type of 4 or 8 bytes the definition declares the parameter
+  /// \p E names with, or null where \p E is no name of such a parameter.
+  TypeRef namedFloatParameter(const HighExpr &E) const;
+  /// What \p E reads of the register such a parameter arrives in, as a value
+  /// of type \p To and of \p E's width, where that is not the parameter's: its
+  /// low bytes, or its bytes with zeros above, which no caller sets.  Null
+  /// otherwise.
+  std::optional<std::string> floatParameterBits(const HighExpr &E,
+                                                const TypeRef &To) const;
+  /// The bits of the \p Float that \p Bits are (floatBitsSource): a constant,
+  /// or one read from constant data; else nullopt.
+  std::optional<uint64_t> floatConstantBits(const HighExpr &Bits,
+                                            const TypeRef &Float) const;
+  /// The \p Float literal whose bits \p Bits are (floatConstantBits).
   std::optional<std::string> floatConstantBitsText(const HighExpr &Bits,
                                                    const TypeRef &Float) const;
+  /// The number whose bits the constant \p Value moves into \p Object, a
+  /// floating object as wide.
+  std::optional<std::string> storedNumber(const HighExpr &Value,
+                                          const TypeRef &Object) const;
+  /// The double a constant of single precision is widened to, where the
+  /// literal says it as well: `(double)2.5f` is `2.5`.
+  std::optional<std::string>
+  widenedConstantText(const HighExpr &Widening) const;
+  /// How many bytes a character of \p Text has, where it starts with a string
+  /// literal; 0 for any other text.
+  unsigned stringLiteralUnit(llvm::StringRef Text) const;
+  /// The pointer type \p Text, the argument \p E, has in C: a name's, a
+  /// loaded member's (`f->file`), as the value or the definition it is
+  /// forwarded from, or a member's it is the address of (`&o->m`). Null where
+  /// nothing says it; \p Unspelled is set for the address of a member whose
+  /// type C cannot spell.
+  TypeRef argumentPointerType(const HighExpr &E, llvm::StringRef Text,
+                              bool &Unspelled) const;
+  /// \p Text, the argument \p E, for a parameter that a header declares a
+  /// pointer to the record of \p Expected: an array of them is passed as
+  /// itself, a record that begins with one by that member, and a pointer to
+  /// anything else as `void *`.
+  std::string headerRecordArgument(const HighExpr &E, std::string Text,
+                                   const TypeRef &Expected) const;
   /// \p Arg passed to a parameter of floating type \p Expected, when its
   /// integer bits carry the value.
   std::optional<std::string> floatArgumentText(const HighExpr &Arg,
@@ -1557,18 +1741,18 @@ public:
   certifiedFrameStorageDisplacement(const HighExpr &E) const;
   /// Whether the ABI or the projected frame layout proves the alignment
   /// precondition \p Call without observing a C object's address.
-  bool frameStorageAlignmentHolds(const HighExpr &Call);
+  bool frameStorageAlignmentHolds(const HighExpr &Call) const;
   /// Whether the alignment precondition \p Call tests a fixed address of a
   /// linked image that is aligned there, and so wherever the image is loaded.
   bool imageAddressAlignmentHolds(const HighExpr &Call) const;
-  /// The va_start forwarder \p Func is, as C prints it (`T f(named, ...)`):
-  /// none where a source or debug signature declares its parameters.
+  /// Whether the proven va_start forwarder can use a native C va_list in
+  /// both its definition and its callers.
   const HighFunc::VaStartForwarder *
   vaStartForwarder(const HighFunc &Func) const;
+  mutable std::map<const HighFunc *, bool> VaStartForwarders;
   /// Whether a call of \p Func, a va_start forwarder, passes an operand
   /// that holds one of va_start's areas (HighFunc::VaStartForwarder::Junk).
   bool vaStartJunkPassed(const HighFunc &Func) const;
-  mutable std::map<const HighFunc *, bool> VaStartJunkPassedCache;
   /// CurrentFunc's, where it is one.
   const HighFunc::VaStartForwarder *currentVaStart() const {
     return CurrentFunc ? vaStartForwarder(*CurrentFunc) : nullptr;
@@ -1580,6 +1764,8 @@ public:
   /// The parameter `va_start` names: CurrentFunc's last named one, as its
   /// header spells it.
   std::string VaStartLastNamed;
+  /// Identifier of the native va_list in this definition.
+  std::string VaListName;
   /// The operands a call \p E of the va_start forwarder \p Callee passes:
   /// its named parameters, then the integer, vector and stack arguments.
   /// \p Printed, for the call CurrentFunc prints, takes each kind up to the
@@ -1643,6 +1829,10 @@ public:
   /// \p ParentPrec.  Conversions that keep the bytes \p To holds are left
   /// out, and so is the cast when the text already has that type.
   std::string integerView(const HighExpr &E, const TypeRef &To, int ParentPrec);
+  /// \p E, whose low byte is a boolean, as a value C's conversion to a
+  /// boolean reads as that one.  The conversion asks whether the whole value
+  /// is zero, and a register holds what an earlier value left above the byte.
+  std::string booleanText(const HighExpr &E, int ParentPrec = 0);
   /// \p E as the value assigned or returned to the integer type \p To, without
   /// the conversions that C's implicit conversion performs; nullopt when the
   /// text could not be shown to be an integer.
@@ -1663,6 +1853,17 @@ public:
   std::string truthOperandStr(const HighExpr &E);
   std::string condStrImpl(const HighExpr &E);
   std::string invertCondStrImpl(const HighExpr &E);
+  /// \p E, a choice between a condition and a constant one, as the condition
+  /// it is, or as that one's inverse: `a && b == c` for `a ? b == c : 0`. C
+  /// evaluates the second operand only where the choice takes it either way.
+  /// \p Tested says that only whether \p E is zero matters. None for any other
+  /// expression.
+  std::optional<std::string> logicalChoiceStr(const HighExpr &E, bool Inverted,
+                                              bool Tested, int ParentPrec = 0);
+  /// What is known to be set inside the arm of the choice \p E that its
+  /// condition takes, or with \p Taken false inside the other.
+  std::optional<c_availability::Predicate> availabilityInArm(const HighExpr &E,
+                                                             bool Taken) const;
   /// The logical inverse of \p Test as the rendering of \p Node. A value is 0
   /// or 1 and keeps its grouping; only the node a condition is currently
   /// testing may read `!(x == 0)` as plain `x`.
@@ -1672,9 +1873,12 @@ public:
   /// prefers `if (b > a) else-arm else then-arm`.
   std::optional<std::string> preferGreaterIfElseCond(const HighExpr &E);
   std::string copyForwardName(const std::string &Name) const;
-  /// Whether \p E reads \p Name, itself or through the values already
-  /// forwarded into it.  A forward that does stands for itself: printing it
-  /// in place never ends.
+  /// Whether \p E reads a variable whose name is \p Wanted, itself or through
+  /// the values already forwarded into it.
+  bool anyNameRead(const HighExpr &E,
+                   llvm::function_ref<bool(const std::string &)> Wanted) const;
+  /// Whether \p E reads \p Name.  A forward that does stands for itself:
+  /// printing it in place never ends.
   bool readsThroughForwards(const HighExpr &E, const std::string &Name) const;
   std::optional<std::string>
   forwardedStoreValue(const HighExpr &Addr, const std::string &Printed) const;
@@ -1689,7 +1893,17 @@ public:
   /// it declares or calls, or to a type it declares a typedef of: a local of
   /// the name would hide it from the function's code.
   bool namesFileScope(llvm::StringRef Name) const;
+  /// The names the code of \p Function has at file scope: those of the
+  /// routines it calls and of the image's objects it refers to.
+  const llvm::StringSet<> &fileScopeNames(const HighFunc &Function) const;
+  /// The function of the last answer.
+  mutable const HighFunc *FileScopeNamesOf = nullptr;
+  mutable va_t FileScopeNamesEntry = 0;
+  mutable llvm::StringSet<> FileScopeNames;
   bool isAddressTakenSlot(llvm::StringRef Name) const;
+  /// Whether the slot \p Name may change where no statement writes it: through
+  /// its address, or in a filter.
+  bool slotChangesUnseen(llvm::StringRef Name) const;
   bool hidesAddressTakenParamHome(llvm::StringRef Slot,
                                   const HighExpr &Val) const;
   /// `item = result` / `item = v24` is register-home reuse, not a C
@@ -1705,6 +1919,18 @@ public:
   const HighExpr *parentFrameStoredValue(const HighStmt &Stmt) const;
   std::optional<std::string> copyForwardSource(const HighExpr &E) const;
   bool isHiddenCopyForwardAssign(const HighStmt &Stmt) const;
+  /// An unobserved write to a named local, with no other effects.
+  struct UnreadFrameWrite {
+    const HighStmt &Stmt;
+    const HighExpr &Address;
+    const HighExpr &Value;
+    const std::string &Name;
+    int64_t Offset;
+  };
+  void visitUnreadFrameWrites(
+      const HighFunc &Func,
+      llvm::function_ref<bool(const std::string &)> Observed,
+      llvm::function_ref<void(const UnreadFrameWrite &)> Visit);
   void hideUnusedFrameSlotWrites(const HighFunc &Func);
   void hideX86CallPushSetup(const HighFunc &Func);
   /// What a context save of x86-64 stores of the machine: a general register
@@ -1722,7 +1948,6 @@ public:
   /// The read of the x86-64 register \p V names as the machine holds it, in
   /// either assembly dialect; empty for any other view.
   static std::string x64MachineRegisterText(const MedVar &V);
-  void hideX86SehRegistration(const HighFunc &Func);
   void hideIncrementOnlyLoads(const HighFunc &Func);
   void hideBitClearSlotCopies(const HighFunc &Func);
   void hideCleanupSlotCopyIntoCall(const HighFunc &Func);
@@ -1783,10 +2008,13 @@ public:
   std::optional<std::string> cxxCatchFieldAccess(const HighExpr &Addr) const;
   void collectValueForward(const HighFunc &Func,
                            std::vector<ExprPtr> &CaptureConversions);
-  /// MSVC ctor returns `this`. Print the call as a statement and reuse
-  /// the this operand at later uses instead of a leftover dest temp.
-  void aliasCtorReturnThis(const HighFunc &Func);
   void collectUnusedCallStoreAlias(const HighFunc &Func);
+  /// The pairs of the numbered \p Locals of which \p Func sets one while it
+  /// may still read the other, the smaller number first; nothing where its
+  /// control flow is not known.
+  std::optional<std::set<std::pair<unsigned, unsigned>>>
+  overwrittenInUse(const HighFunc &Func,
+                   const llvm::StringMap<unsigned> &Locals) const;
   void collectCallResultNames(const HighFunc &Func);
   /// \p PrintedFrom receives the expression whose exprStr text is returned.
   std::string printedForwardedVar(const std::string &Name, int ParentPrec,
@@ -1822,12 +2050,24 @@ public:
   /// Variables printed as forwarded integer arithmetic of no known C type:
   /// their own types do not decide how the text reads.
   std::unordered_set<const HighExpr *> UntypedArithmeticTexts;
+  /// Addresses printed as the `uintptr_t` of a 32-bit target: unsigned
+  /// whatever their own types say, and as wide as the host's pointers.
+  std::unordered_set<const HighExpr *> AddressNumberTexts;
   /// See signedCarrierResult: the carrier text and its precedence.
   std::unordered_map<const HighExpr *, std::pair<std::string, int>>
       UnsignedCarrierTexts;
   /// Loads printed as a conversion of a wider member (widerMemberRead): the
   /// member's text, for a consumer that converts it otherwise.
   std::unordered_map<const HighExpr *, std::string> WiderMemberTexts;
+  /// Calls printed as their declared integer result widened to the register
+  /// that carries it: the call alone and its result type, for a consumer of
+  /// the result's own bytes.
+  std::unordered_map<const HighExpr *, std::pair<std::string, TypeRef>>
+      DeclaredResultTexts;
+  /// The entry of DeclaredResultTexts that \p E prints, itself or through the
+  /// variables a call is printed for, or null.
+  const std::pair<std::string, TypeRef> *
+  declaredResultText(const HighExpr &E) const;
   CEmitterOptions Opts;
   std::optional<va_t> sourceBodyOrigin(const HighFunc &Function) const {
     if (!Opts.SourceBodyOrigins || Function.Entry)
@@ -1928,6 +2168,9 @@ public:
   /// The identifiers that number a function among others of its name, and
   /// that name (msvcMemberStem).
   std::map<std::string, std::string, std::less<>> NumberedStems;
+  /// The identifiers of functions that are not the Microsoft member they look
+  /// like (noteFunctionSymbol).
+  mutable llvm::StringSet<> OrdinaryFunctions;
   /// The identifiers functionIdentifier() spelled for functions no map
   /// names, and the symbols they stand for (recordSourceNames()).
   mutable std::map<std::string, std::string> ReferencedFunctionSymbols;
@@ -1937,6 +2180,14 @@ public:
   mutable llvm::StringMap<std::string> ReferenceIdentifiers;
   /// resolvedFunction()'s answers.
   mutable std::map<va_t, std::optional<FunctionSym>> ResolvedFunctions;
+  /// What the debug information states of a call through a pointer, and the
+  /// scalars that places where one of them is floating.
+  struct StatedCallSite {
+    std::optional<FunctionSym> Callee;
+    std::optional<FloatingCallArguments> Floating;
+  };
+  /// statedCallSite()'s answers, by the address of the call.
+  mutable std::map<va_t, StatedCallSite> StatedCallSites;
   std::set<va_t> GotoTargets;
   /// How many gotos target each address in the current function.
   std::map<va_t, unsigned> GotoTargetUses;
@@ -2013,6 +2264,8 @@ public:
   bool declareNestedFinallies(const HighStmt &Try, const FinallyPlan &Plan,
                               int Indent);
   std::set<const HighExpr *> RegistrationCaptures;
+  /// The statements collectRegistrationStatements found.
+  std::set<const HighStmt *> RegistrationStatements;
   bool isRegistrationCapture(const HighExpr &Call, bool EH4) const;
   /// The variable that keeps whether the try whose body prints ended normally,
   /// or empty.
@@ -2026,8 +2279,26 @@ public:
   bool hasWin32HandlerContinuation(const HighFunc &Func) const;
   void planFinallyTransfer(const HighStmt &Stmt);
   /// What \p Func, printed as C, asks of its compiler for a fault that enters
-  /// an `__except` (COFFSEHFaults.h).
-  c_stub::FaultCare careOverFaults(const HighFunc &Func) const;
+  /// an `__except` (COFFSEHFaults.h). Sets HeldHandlers.
+  c_stub::FaultCare careOverFaults(const HighFunc &Func);
+  /// The handlers whose `__try`s begin with a hold (COFFSEHHolds.h), and
+  /// those of them that a printed one did.
+  std::set<va_t> HeldHandlers;
+  std::set<va_t> PrintedHolds;
+  /// Whether the definition being written has a `__try` that its finished
+  /// text tells more of, and what it is finished by.
+  bool FinishesText = false;
+  std::optional<c_stub::HeldDefinition> Held;
+  /// Those of COFFSEHHolds.h that the definitions written since this was last
+  /// cleared say.
+  c_stub::SEHHoldNames HoldNames;
+  /// The names \p Func calls routines by.
+  llvm::StringSet<> calledRoutines(const HighFunc &Func) const;
+  /// Whether \p Func, printed as \p Tokens, computes with general registers
+  /// alone (X86/X64GeneralRegisters.h). It calls the \p Routines.
+  bool fitsGeneralRegisters(const HighFunc &Func,
+                            llvm::ArrayRef<csyntax::Token> Tokens,
+                            const llvm::StringSet<> &Routines) const;
   /// Labels already printed in the current function; C allows each once.
   std::set<va_t> EmittedLabels;
   bool HasCIntrinsics = false;
@@ -2148,9 +2419,9 @@ public:
       AtomicStoreTypes;
   bool HasSegmentedMemory = false;
   bool WritesMISA = false;
-  /// An ordinary load or store has a type with an aligned(1), may_alias
-  /// alias, so the aliases are declared when UseUnalignedPointers is set.
-  bool NeedsUnalignedTypes = false;
+  /// The scalars ordinary loads and stores access, which are declared when
+  /// UseUnalignedPointers is set.
+  c_memory::AccessedScalars AccessedScalars;
   /// The aliases were declared; an access spelled through one needs that.
   bool UnalignedTypesWritten = false;
   bool Has256BitInteger = false;
@@ -2181,6 +2452,8 @@ public:
   mutable std::vector<DebugParamBinding> ParamBindings;
   mutable std::vector<TypeRef> EmittedParamTypes;
   mutable std::vector<std::string> ParamDebugNames;
+  /// The debug type of what each parameter holds whole (boundParamType).
+  mutable std::vector<TypeRef> BoundParamTypes;
   /// Whether an original or debug parameter can supply a record declaration.
   /// Completion fills record fields, so unnamed/incomplete records count too.
   mutable bool HasRecordParamTypes = false;
@@ -2190,6 +2463,10 @@ public:
   /// One of the cached function's recovered parameters is its MSVC hidden
   /// result pointer, found where it arrives (bindIndirectReturnByLocation).
   mutable bool IndirectReturnPlaced = false;
+  static bool hasDebugParamConvention(const FunctionSym &Function) {
+    return Function.PlatformConvention ||
+           Function.CallConv == DebugCallConv::GoRegisterABI;
+  }
   /// Fills the cache for \p Func.
   void bindParams(const HighFunc &Func) const;
   /// Binds \p Func's parameters where each arrives under \p FS with its
@@ -2225,6 +2502,8 @@ public:
     uint64_t BorrowedBytes = 0;
     bool AddressTaken = false;
     bool UsedAsMemory = false;
+    /// An `__except` expression writes it, whenever the body it guards raises.
+    bool FilterWrites = false;
     /// A run-time choice (`(p & m) | (&slot & ~m)`, `csel` between slots)
     /// picks this slot's address for accesses of the slot's width: it stays a
     /// named local whose address the choice takes, and its writes are kept.
@@ -2278,10 +2557,49 @@ public:
     /// The scalar type, or null for a byte array.
     TypeRef Type;
     uint64_t Size = 0;
+    /// A local of its own rather than a member: the function hands on no
+    /// address of the frame region it lies in (splitFrameStorage).
+    bool Alone = false;
   };
   std::map<int64_t, FrameRecordMember> FrameRecordMembers;
-  /// Entry displacement of the first byte of the emitted record.
+  /// The bytes of the frame's objects that no member holds and something uses
+  /// all the same, by entry displacement: those an access of the function
+  /// covers, and those an address it hands on leads to.
+  FrameByteSet FrameReadBytes, FrameReachedBytes;
+  /// Entry displacement of the first byte of the emitted record, where the
+  /// record holds the whole frame.
   int64_t FrameRecordStart = 0;
+  /// The storage where it leaves out the bytes that hold no object. Without a
+  /// value it holds the whole frame as the original laid it out.
+  std::optional<FrameStorage> CompactStorage;
+  /// The place of the byte at \p Disp in the storage, or of the first past a
+  /// run that ends there. Storage that leaves bytes out may hold neither.
+  std::optional<uint64_t> frameStorageOffset(int64_t Disp) const;
+  /// Keep in the storage only the runs of \p Regions the function hands on an
+  /// address of, those with one of the \p Alignments the storage keeps their
+  /// place against, and make the members of the others locals of their own.
+  void splitFrameStorage(llvm::ArrayRef<FrameRegion> Regions,
+                         llvm::ArrayRef<uint64_t> Alignments,
+                         uint64_t FrameBaseOffset, bool NamesBase);
+  /// Whether every byte \p Func goes to from a frame address through its
+  /// variables lies in the one of \p Runs the address points into. The
+  /// frame's regions hold that for each address that has several places.
+  /// Where the function showed that one has a single place, the address says
+  /// so itself: one that a variable still carries here is none the storage can
+  /// be divided under. Nor is one that moves by what nothing here follows,
+  /// unless the regions are \p Indexed: one of them then holds all it reaches.
+  /// \p Prints says whether a statement's text appears.
+  bool frameAddressesKeepTheirRuns(
+      const HighFunc &Func, llvm::ArrayRef<FrameRegion> Runs, bool Indexed,
+      llvm::function_ref<bool(const HighStmt &)> Prints) const;
+  /// Writes the record of the storage's members in \p Pieces, \p Size bytes.
+  /// Up to the closing brace, and aligned to \p Alignment bytes.
+  void writeFrameRecord(llvm::StringRef Tag, llvm::ArrayRef<FramePiece> Pieces,
+                        uint64_t Size, uint64_t Alignment);
+  /// Declares the storage that leaves bytes out, and returns the declaration
+  /// of its base for a body that names it.
+  std::string writeSplitFrameStorage(const HighFunc &Func,
+                                     const std::string &FrameBaseInit);
   /// The member at \p Addr that holds a record's pointer an out-parameter
   /// stores (collectFrameRecordMembers), read whole or at its address.
   const FrameRecordMember *statedFrameRecordMember(const HighExpr &Addr,
@@ -2291,8 +2609,11 @@ public:
   TypeRef outParameterRecordPointer(const HighExpr &Call, size_t Index) const;
   /// What each slot was named before frame storage replaced it.
   std::map<int64_t, std::string> FrameSlotNamesBeforeStorage;
+  /// The members of the storage, which leaves out every byte outside
+  /// \p Regions where each access and address the function forms lies in one.
   void collectFrameRecordMembers(const HighFunc &Func, int64_t FrameBaseOffset,
-                                 uint64_t StorageSize);
+                                 uint64_t StorageSize,
+                                 const FrameRegions &Regions);
   /// A type a member holds or a view reads: a float, a double, or an integer
   /// of a C scalar's width.
   bool frameRecordScalar(const TypeRef &T) const;
@@ -2411,10 +2732,10 @@ public:
   mutable std::optional<
       std::unordered_map<va_t, llvm::SmallVector<CallIdentifierAnswer, 1>>>
       CallIdentifiers;
-  /// Multi-use MSVC ctor dests print as the this operand (`&var`), not `v21`.
-  std::map<std::string, const HighExpr *> CtorThisForward;
-  /// Assigned call results that stay as temps take a Get* stem (`FontColor`).
-  std::map<std::string, std::string> CallResultNames;
+  /// Printed aliases for captured call results and selected record pointers.
+  std::map<std::string, std::string> ProjectedResultNames;
+  /// The declaration stays at its original assignment and source location.
+  const HighStmt *PointerInitializer = nullptr;
   std::map<std::string, TypeRef> CallResultTypes;
   struct CxxThrowPrint {
     std::string Type;
@@ -2459,10 +2780,9 @@ public:
   std::map<std::string, unsigned> DeferredPartialWidths;
   std::string deferredReadTest(const std::string &Name,
                                unsigned Bytes = 0) const;
-  /// Flags of DeferredUnknownFlags printed as the constant 1 on the path
-  /// being written. The observation prints the value. A join, a loop-carried
-  /// write, and a handler entry drop the fact.
-  std::set<std::string> DeferredFlagsProvedOne;
+  /// Constant availability on this path: true for a complete payload,
+  /// false for none. A partial write, join or new entry loses the fact.
+  std::map<std::string, bool> DeferredFlagConstants;
   bool ReadingDeferredPayload = false;
   /// FS/GS operands are offsets, not addresses in the flat image. Only the
   /// arithmetic producing the offset inherits this context.
@@ -2470,6 +2790,9 @@ public:
   /// Only writeStmt establishes an observation point. Expressions moved by
   /// a statement-list rewrite must not borrow an enclosing statement's facts.
   const HighStmt *EmittingStmt = nullptr;
+  /// Only the first keyword shares the preceding "else" line. Keep the
+  /// ordinary statement observer and arm-local dataflow for the child.
+  const HighStmt *ElseIf = nullptr;
   struct DeferredAssignment {
     c_availability::FlagWrite Availability;
     std::string Source;
@@ -2516,9 +2839,14 @@ public:
   bool InEHClauseBody = false;
   bool InSEHFinally = false;
   bool IndirectFrameRecord = false;
-  std::string frameMemberName(const std::string &Member) const {
+  /// Whether the function prints a `__finally` on 32-bit x86. A frame that is
+  /// not split is then aligned by hand (win32AlignedStorage).
+  bool Win32Cleanup = false;
+  std::string frameMemberName(const FrameRecordMember &Member) const {
+    if (Member.Alone)
+      return Member.Name;
     return kFrameStorageName.str() + (IndirectFrameRecord ? "->" : ".") +
-           Member;
+           Member.Name;
   }
   bool FrameStorageActive = false;
   /// C++ destructor unwind funclets `ret` to the personality, not the parent.
@@ -2544,9 +2872,15 @@ public:
     bool CallSlot = false;
     /// The code uses its address as a value, not only to access it there.
     bool AddressTaken = false;
+    /// The code tells a string by its address: every use names the object,
+    /// which a literal of the same text is not.
+    bool Compared = false;
     bool UsesOriginalAddress = false;
     /// The image relocates pointer slots inside it: each holds an address.
     bool HoldsPointers = false;
+    /// The code can walk from this address in either direction in a larger
+    /// object. Even the last text in the object must retain its offset.
+    bool NeedsEnclosingStorage = false;
     /// A string referenced by its address alone: declared as its array, with
     /// \ref ArrayBytes elements' bytes, initialized by the string.
     std::optional<ImageCString> String;
@@ -2557,6 +2891,16 @@ public:
     /// The code indexes the object (`table[i]`): its whole extent, as the
     /// image's symbol sizes it, is declared, as bytes.
     uint64_t IndexedBytes = 0;
+    /// The unit defines the object whole, of the type the debug information
+    /// declares it with (\ref Type): an access prints as the member or the
+    /// element it reaches (declaredPartAt), any other through its bytes.
+    bool Declared = false;
+    /// Of a declared object, each address the code reaches in it with the
+    /// bytes it reaches from there.
+    std::map<va_t, uint64_t> Reached;
+    /// A view initializes only the parts of a long declared object it
+    /// reaches, each by an address that is a constant.
+    bool PartsOnly = false;
     /// The widest atomic access (an ordered load or store, or a
     /// read-modify-write) at its address: C keeps it as aligned as the image.
     uint16_t AtomicBytes = 0;
@@ -2564,6 +2908,17 @@ public:
     /// vector move faults on a misaligned address): C keeps it as aligned
     /// as the image.
     uint16_t AlignedBytes = 0;
+    /// The widest access through an address the code moves over the object,
+    /// or the alignment such an access requires; zero where none is moved.
+    uint16_t WalkedBytes = 0;
+    /// The alignment C gives the object. Bytes an address moves over keep
+    /// their address's residue of the strictest one, whatever reads them.
+    uint16_t alignment() const {
+      return WalkedBytes && !Declared
+                 ? std::max<uint16_t>(AlignedBytes,
+                                      limits::kMaxEmbeddedDataAlignment)
+                 : AlignedBytes;
+    }
     /// The C library header that declares the object, as <stdio.h> does
     /// stdin, whose copy the image holds (LibCDataObjects.def): the unit
     /// includes it and declares no object of its own, and the object has the
@@ -2576,6 +2931,162 @@ public:
     bool HeaderBytes = false;
   };
   std::map<va_t, ImageObject> ImageObjects;
+  /// The address of each object that has a type by the name C gives it, once
+  /// all have one.
+  std::optional<llvm::StringMap<va_t>> ImageObjectsByName;
+  /// Whether the unit defines an object as the debug information declares it
+  /// (ImageObject::Declared).
+  bool HasDeclaredObjects = false;
+  /// Whether the unit defines the image's objects as the debug information
+  /// declares them.
+  bool definesDeclaredObjects() const;
+  /// Makes one object, of its declared type, of all the unit reaches in each
+  /// data object whose type the debug information states, where C can define
+  /// it so: the declaration names every byte that is not zero, and gives
+  /// every access the alignment it needs.  Returns whether it changed an
+  /// object.  \p Declined keeps the objects it leaves as they are, \p Copied
+  /// those the dynamic loader initializes, and \p Guards the alignment the
+  /// code tests an address for.
+  bool adoptDeclaredObjects(std::set<va_t> &Declined,
+                            const std::map<va_t, std::string> &Copied,
+                            const std::map<va_t, uint16_t> &Guards);
+  /// What the unit asks of the bytes of one object.
+  struct DeclaredObjectUse {
+    std::map<va_t, uint64_t> Reached;
+    /// The strictest alignment an access or a guard in it needs.
+    uint64_t Alignment = 1;
+    bool Written = false;
+    bool AddressTaken = false;
+    bool HoldsPointers = false;
+    /// An address that varies, or that the code hands on, reaches all of it.
+    bool Whole = false;
+    /// The widest access through an address that moves over it
+    /// (ImageObject::WalkedBytes).
+    uint16_t WalkedBytes = 0;
+  };
+  /// The use of the object from \p Begin to \p End, or none where a part of
+  /// it is another object of its own.
+  std::optional<DeclaredObjectUse>
+  declaredObjectUse(va_t Begin, va_t End,
+                    const std::map<va_t, uint16_t> &Guards) const;
+  bool canDefineDeclared(va_t Begin, const TypeRef &Type,
+                         const DeclaredObjectUse &Use);
+  bool definesPartsOnly(va_t Begin, const TypeRef &Type,
+                        const DeclaredObjectUse &Use) const;
+  bool takeDeclaredObject(va_t Begin, va_t End, const TypeRef &Type,
+                          const DeclaredObjectUse &Use);
+  /// Makes the declared object \p Obj the bytes it is.
+  static void dropDeclaredObject(ImageObject &Obj);
+  /// The type of the object the debug information declares at \p Address
+  /// with \p Bytes bytes, where the unit can define one of that type; asks
+  /// for the records the unit lacks for it (wantRecord).
+  TypeRef definableObjectType(va_t Address, uint64_t Bytes);
+  /// The object of a declared type that holds \p Address, or null.
+  const std::pair<const va_t, ImageObject> *
+  declaredObjectAt(va_t Address) const;
+  /// Whether the unit notes an object at \p Address, or a part of a declared
+  /// one, which a constant of no known provenance is then the address of.
+  bool notesImageObject(va_t Address) const;
+  /// A part of a declared object, the object itself, a member or an element,
+  /// as C names it, and its type.
+  struct DeclaredPart {
+    std::string Text;
+    TypeRef Type;
+    /// How far into the part an address lies.
+    uint64_t Offset = 0;
+  };
+  /// The object that holds \p Address, or of an array the element, which is
+  /// no array itself.
+  std::optional<DeclaredPart> declaredElementAt(va_t Address) const;
+  /// The part at \p Address an access of \p AccessSize bytes and \p Class
+  /// reads or writes, as typedMemberAccess chooses a record's member.
+  /// Without a size the outermost part that begins there and is no array,
+  /// or with \p EnterNestedAtZero the innermost.
+  std::optional<DeclaredPart>
+  declaredPartAt(va_t Address, uint16_t AccessSize, bool EnterNestedAtZero,
+                 NdAccessClass Class = NdAccessClass::Unknown) const;
+  /// The part of \p Part that declaredPartAt chooses, \p Part being an
+  /// object or an element that is no array.
+  std::optional<DeclaredPart> declaredPartIn(DeclaredPart Part,
+                                             uint16_t AccessSize,
+                                             bool EnterNestedAtZero,
+                                             NdAccessClass Class) const;
+  /// An address as the sum it is: its constants, with the one that is a
+  /// declared object's address, and each term that varies, times a stride.
+  struct DeclaredObjectSum {
+    va_t Constant = 0;
+    std::vector<std::pair<const HighExpr *, uint64_t>> Indexes;
+  };
+  std::optional<DeclaredObjectSum>
+  declaredObjectSum(const HighExpr &Addr) const;
+  /// The part of a declared object that an address which varies reaches: the
+  /// subscripts that vary, and what C writes after the last of them.
+  struct DeclaredElement {
+    struct Subscript {
+      /// What C writes before it.
+      std::string Before;
+      const HighExpr *Index = nullptr;
+      /// The element the constant part of the address lies in.
+      uint64_t First = 0;
+    };
+    std::vector<Subscript> Subscripts;
+    std::string After;
+    TypeRef Type;
+  };
+  /// The element or the member of one that an access of \p AccessSize bytes
+  /// and \p Class reaches in a declared object by an address that varies:
+  /// each term indexes the array whose elements lie its stride apart.
+  /// Without a size the outermost part that begins there and is no array.
+  std::optional<DeclaredElement> declaredElement(const HighExpr &Addr,
+                                                 uint16_t AccessSize,
+                                                 NdAccessClass Class) const;
+  /// declaredElement as C spells it.
+  std::optional<TypedIndexAccess> declaredIndexAccess(const HighExpr &Addr,
+                                                      uint16_t AccessSize,
+                                                      NdAccessClass Class);
+  /// declaredPartAddress for an address that varies.
+  std::optional<DeclaredPart>
+  declaredElementAddress(const HighExpr &Addr, const TypeRef &Pointee = {});
+  /// The address of \p Part, or of the part that begins with it and has the
+  /// type \p Pointee, and the pointer C makes of it.
+  DeclaredPart partAddress(DeclaredPart Part, const TypeRef &Pointee) const;
+  /// The place a plain store assigns, a record's member or an element of a
+  /// declared object, as C names it, and its type.
+  struct AssignedPlace {
+    std::string Text;
+    TypeRef Type;
+    /// The unit's own definitions declare it with that type.
+    bool Defined = false;
+  };
+  std::optional<AssignedPlace>
+  assignedPlace(const HighExpr &Addr, uint16_t AccessSize, NdAccessClass Class);
+  /// \p Index, a pointer-wide integer, plus \p First as a C subscript.
+  std::string subscriptText(const HighExpr &Index, uint64_t First);
+  /// The address in a declared object that \p Addr states, as a constant or
+  /// as a local that carries one.  With \p AsValue none where the constant
+  /// may be a number instead, which only an access proves an address.
+  std::optional<va_t> declaredObjectAddress(const HighExpr &Addr,
+                                            bool AsValue) const;
+  /// The address of the part that begins at \p Address and the pointer C
+  /// makes of it: `&Held.Room[0]`, an `int *`, for an array of integers.
+  /// Of several that begin there the one of the type \p Pointee, where one
+  /// has it.
+  std::optional<DeclaredPart>
+  declaredPartAddress(va_t Address, const TypeRef &Pointee = nullptr) const;
+  /// The address \p Part (declaredPartAddress) as an operand: an array is its
+  /// first element's address.
+  static std::string declaredObjectText(const DeclaredPart &Part);
+  /// The initializer of the declared object \p Obj at \p Address as the
+  /// image holds it, empty where every byte is zero; none where C cannot
+  /// spell a byte.  \p Slots names what its relocated slots point to;
+  /// without them they hold the image's numbers.
+  std::optional<std::string>
+  declaredInitializer(va_t Address, const ImageObject &Obj, bool Slots);
+  /// Whether a relocated slot of the declared object \p Obj at \p Address
+  /// names another object or a function of the unit.
+  bool declaredObjectHoldsNames(va_t Address, const ImageObject &Obj) const;
+  /// Writes the definition of the declared object \p Obj at \p Address.
+  void writeDeclaredObject(va_t Address, const ImageObject &Obj);
   /// Functions keeping an image address as a value that no storage can back,
   /// with the first such address. Each refuses when it renders.
   std::map<const HighFunc *, va_t> UnbackedEscapes;
@@ -2642,6 +3153,27 @@ public:
   /// table a compiler emits under an assembler-local label), cut at the data
   /// symbols around \p Addr, which begin objects even when unsized.
   std::optional<std::pair<va_t, uint64_t>> indexedObjectAt(va_t Addr) const;
+  /// The stretch of image data around \p Addr between the symbols that bound
+  /// it, as indexedObjectAt() takes it, whatever its length.
+  struct DataStretch {
+    va_t Begin = InvalidVA;
+    va_t End = InvalidVA;
+    /// A symbol begins it, or the image says where it starts and ends.
+    bool Stated = false;
+  };
+  std::optional<DataStretch> dataStretchAt(va_t Addr) const;
+  /// Whether this unit names the image's own storage at \p Stretch, whose
+  /// extent nothing states, instead of defining it (kMaxImageViewStretchLen).
+  bool keepsImageStorage(const DataStretch &Stretch) const;
+  /// Has what the unit reads and writes beside a pointer to such storage be
+  /// the image's too: the pointer may reach it.
+  void keepReachedImageStorage();
+  /// An instruction of the unit keeps its machine form, whose memory operand
+  /// names an object the unit defines: it keeps no storage of the image.
+  bool DefinesImageStretches = false;
+  /// Whether the stretches asked for hold more than a view defines, by their
+  /// bounds.
+  mutable std::map<std::pair<va_t, va_t>, bool> LongStretches;
   /// The relocated slots holding a code address no function begins at, as
   /// the labels a computed jump's table holds, in address order. C names no
   /// such address, so no object a whole program's unit defines past
@@ -2787,10 +3319,24 @@ public:
     /// The bytes are the image's own PE headers, the linker's `__ImageBase`
     /// (addImageBaseBacking): the unit declares them and defines none.
     bool External = false;
+    /// The bytes are an object's the unit defines as the debug information
+    /// declares it (ImageObject::Declared), reached through its address.
+    bool Declared = false;
     /// A view addresses the group's bytes in the linked image.
     bool UsesOriginalAddress = false;
   };
+  /// In the order of their addresses.
   std::vector<ImageBacking> ImageBackings;
+  /// Whether two of them hold one byte, which is the first one's: a linked
+  /// object's declaration can reach into the unit's own bytes.
+  bool ImageBackingsOverlap = false;
+  /// The backing that holds the byte at \p Address, or null.
+  const ImageBacking *imageBackingAt(va_t Address) const;
+  /// The address \p Address of an object the unit defines, as the part of a
+  /// declared one that begins there or a byte of its backing.
+  std::optional<std::string> imageStorageAddress(va_t Address) const;
+  /// The C object that holds the bytes of \p Backing.
+  std::string backingObject(const ImageBacking &Backing) const;
   /// The walk found the unit printing an address in the image's own PE
   /// headers (BinaryImage::imageBaseOffset), and the identifier it declares
   /// `__ImageBase` by, empty while it reaches none.
@@ -2806,7 +3352,8 @@ public:
   /// and those whose identity the C++ ABI compares) by their symbols, as it
   /// does an object's undefined data symbols: by their base, those reached.
   std::set<va_t> ReachedLinkedObjects;
-  mutable std::optional<std::map<va_t, LinkedDataObject>> LinkedObjects;
+  /// The image's linked objects where the emission's caller keeps none.
+  mutable std::optional<std::map<va_t, LinkedDataObject>> OwnLinkedObjects;
   /// The linked object (above) that holds \p Addr, by its base, and the
   /// offset of \p Addr into it; none in a whole program's unit, which
   /// defines them.
@@ -2843,6 +3390,7 @@ public:
   /// asks of one address again and again; each answer reads the image's
   /// symbols and relocations.
   std::optional<std::string> stringLiteral(va_t Addr) const;
+  mutable CDataSymbolSizes SymbolSizes;
   mutable std::unordered_map<va_t, std::optional<std::string>> StringLiterals;
   /// The string literalInterior() finds an address inside: where it starts,
   /// its literal, and its array's bytes, the terminator included.

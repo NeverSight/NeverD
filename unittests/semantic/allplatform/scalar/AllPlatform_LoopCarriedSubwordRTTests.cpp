@@ -5,8 +5,8 @@
 //===----------------------------------------------------------------------===//
 //
 // High-yield roundtrip probes for *loop-carried sub-register values*, the case
-// NeverD's own MedIR passes (fixupSubRegisters, buildSsa phi placement,
-// mergeLoopCarriedPartialReads, propagate) must model exactly.  clang -O2 keeps
+// NeverD's own MedIR passes (fixupSubRegisters, buildSsa phi placement, the
+// carry of partial writes, propagate) must model exactly.  clang -O2 keeps
 // a byte/halfword accumulator in a sub-register (AL / W-byte / r0:b) across the
 // back-edge while wider reads of the same register observe the narrow value
 // zero/sign-extended; a phi must merge the narrow carry, and a wide read must
@@ -37,7 +37,7 @@ static std::vector<RoundTripTC> makeLcSwTC(const char *prefix, const char *T) {
   return {
     // Unsigned-char accumulator carried across the back-edge, read widened to
     // 32 bits every iteration.  The byte phi + zero-extended wide read is the
-    // canonical mergeLoopCarriedPartialReads shape.
+    // shape mergePartialWritesCrossBlockX86 carries.
     {p+"_ucbyte",
      t+" "+p+"_ucbyte("+t+" a){\n"
      "  unsigned char c=(unsigned char)a; unsigned h=0;\n"
@@ -144,4 +144,5 @@ static const std::vector<RoundTripTC> kARM = makeLcSwTC("armlcsw", "int");
 INSTANTIATE_TEST_SUITE_P(LcSw, X64LcSwRT, ::testing::ValuesIn(kX64), rtTCName);
 INSTANTIATE_TEST_SUITE_P(LcSw, X86LcSwRT, ::testing::ValuesIn(kX86), rtTCName);
 INSTANTIATE_TEST_SUITE_P(LcSw, A64LcSwRT, ::testing::ValuesIn(kA64), rtTCName);
-INSTANTIATE_TEST_SUITE_P(LcSw, ARM32LcSwRT, ::testing::ValuesIn(kARM), rtTCName);
+INSTANTIATE_TEST_SUITE_P(LcSw, ARM32LcSwRT, ::testing::ValuesIn(kARM),
+                         rtTCName);

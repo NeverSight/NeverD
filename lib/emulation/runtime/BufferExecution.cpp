@@ -59,6 +59,10 @@ llvm::Expected<BufferInput> decode(llvm::StringRef JSON) {
       return N.takeError();
     *Field = *N;
   }
+  const bool I386 = R.CPU.Architecture == GuestArchitecture::X86;
+  if (I386 && (R.Entry > UINT32_MAX || R.StopPC > UINT32_MAX ||
+               R.StackPointer > UINT32_MAX))
+    return invalid("x86 buffer addresses must fit in 32 bits");
   const auto *A = O->getArray("regions");
   if (!A || A->empty() ||
       A->size() > ::neverd::limits::emulation::kBufferExecutionDecodeASizeLimit)
@@ -77,7 +81,8 @@ llvm::Expected<BufferInput> decode(llvm::StringRef JSON) {
     if (!Size)
       return Size.takeError();
     if (!*Size || *Size % 4096 || *Address % 4096 ||
-        *Size > UINT64_MAX - *Address || *Size > R.MemoryLimit - Total)
+        *Size > UINT64_MAX - *Address || *Size > R.MemoryLimit - Total ||
+        (I386 && *Address + *Size > (uint64_t{1} << 32)))
       return invalid("invalid or excessive page-aligned buffer region");
     Total += *Size;
     auto Permissions = B->getString("permissions");
@@ -129,6 +134,8 @@ llvm::Expected<BufferInput> decode(llvm::StringRef JSON) {
     const auto InStack = [&](uint64_t PC) {
       return PC >= Plan.StackBase && PC - Plan.StackBase < Plan.StackSize;
     };
+    if (I386 && Plan.ReturnPC > UINT32_MAX)
+      return invalid("x86 buffer return_pc must fit in 32 bits");
     if (Region == R.Regions.end() || InStack(R.Entry) || InStack(R.StopPC) ||
         InStack(R.StackPointer) || InStack(Plan.ReturnPC))
       return invalid(
@@ -162,9 +169,9 @@ public:
       return E;
     Transaction->reset();
     Input.Regions.clear();
-    if (auto E = S.cpu().architecture() == GuestArchitecture::X64
-                     ? S.cpu().setReg(X64Register::SP, Input.StackPointer)
-                     : S.cpu().setReg(AArch64Register::SP, Input.StackPointer))
+    if (auto E =
+            S.cpu().writeRegister(stackPointerRegister(S.cpu().architecture()),
+                                  {Input.StackPointer, 0}))
       return E;
     auto Stop = S.cpu().addressSpace()->canAccess(Input.StopPC, 1, Execute);
     if (!Stop)
@@ -192,15 +199,14 @@ public:
   }
   llvm::Error afterCPUExit(ExecutionSession &S,
                            const SessionExit &Exit) override {
-    auto Next = S.cpu().architecture() == GuestArchitecture::X64
-                    ? S.cpu().reg(X64Register::PC)
-                    : S.cpu().reg(AArch64Register::PC);
+    auto Next =
+        S.cpu().readRegister(programCounterRegister(S.cpu().architecture()));
     if (!Next)
       return Next.takeError();
     if (CallPC) {
-      *CallPC = *Next;
+      *CallPC = (*Next)[0];
     } else {
-      PC = *Next;
+      PC = (*Next)[0];
       if (Exit.Kind == SessionExitKind::ModelBoundary && PC == Input.StopPC)
         ReachedStop = true;
     }
@@ -210,7 +216,9 @@ public:
   llvm::Expected<ModuleMappingPlan>
   buildModule(const ModuleBinding &B, const modules::ModuleImage &M) override {
     const auto &I = M.image();
-    const auto Arch = Input.CPU.Architecture == GuestArchitecture::X64
+    const auto Arch = Input.CPU.Architecture == GuestArchitecture::X86
+                          ? neverd::Arch::X86
+                      : Input.CPU.Architecture == GuestArchitecture::X64
                           ? neverd::Arch::X64
                           : neverd::Arch::AArch64;
     if (I.Arch != Arch || I.IsRelocatable || !I.LoadsAtLinkAddress ||

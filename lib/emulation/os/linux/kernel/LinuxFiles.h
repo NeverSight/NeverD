@@ -17,7 +17,10 @@
 namespace neverd::emulation::linux_model {
 class LinuxMemory;
 class LinuxClock;
+class LinuxSignals;
+class LinuxTaskState;
 struct WriteBuffer;
+struct GuestBuffers;
 bool isCanonicalFilePath(llvm::StringRef Path);
 bool isDeclaredDirectory(const LinuxFileOptions &Options, llvm::StringRef Path);
 llvm::Error validateFileOptions(const LinuxFileOptions &Options);
@@ -28,17 +31,22 @@ class LinuxFiles {
 public:
   LinuxFiles(ExecutionBackend &CPU, const MemoryLayout &Layout,
              const std::optional<LinuxFileOptions> &Options,
-             LinuxMemory *Memory = nullptr, LinuxClock *Clock = nullptr)
-      : CPU(CPU), Layout(Layout), Options(Options), Memory(Memory),
-        Clock(Clock) {}
+             const LinuxTaskState &TaskState, LinuxMemory *Memory = nullptr,
+             LinuxClock *Clock = nullptr, LinuxSignals *Signals = nullptr)
+      : CPU(CPU), Layout(Layout), Options(Options), TaskState(TaskState),
+        Memory(Memory), Clock(Clock), Signals(Signals) {}
 
-  void setTaskProvider(std::function<std::vector<ProcTask>()> Provider) {
+  void setTaskProvider(std::function<std::vector<ProcTask>()> Provider,
+                       LocalTaskLookup Lookup) {
     TaskProvider = std::move(Provider);
+    LookupTask = std::move(Lookup);
   }
   void setCurrentTask(uint32_t ID) { CurrentTask = ID; }
+  LocalTaskState localTask(uint32_t PID) const;
   llvm::Expected<std::optional<uint64_t>>
   handle(ServiceKind Kind, const ProcessServiceEvent &Event,
-         ProcessResult &Result, ThreadContext *Thread = nullptr);
+         ProcessResult &Result, ThreadContext *Thread = nullptr,
+         const std::optional<LinuxKernelOptions> &Kernel = std::nullopt);
   llvm::Expected<std::optional<uint64_t>>
   extendedAttribute(ServiceKind Kind, const ProcessServiceEvent &Event,
                     const std::optional<LinuxKernelOptions> &Kernel,
@@ -46,6 +54,7 @@ public:
   llvm::Expected<std::optional<uint64_t>> writeDescriptor(
       ServiceKind Kind, const ProcessServiceEvent &Event,
       const std::optional<LinuxKernelOptions> &Kernel, ProcessResult &Result,
+      ThreadContext *Thread,
       std::optional<llvm::ArrayRef<llvm::StringRef>> Buffers = std::nullopt);
   struct DescriptorStatus {
     uint32_t AccessMode;
@@ -66,12 +75,12 @@ public:
   std::optional<BinderBufferView> binderBuffer(const LinuxDeviceState &Device,
                                                uint64_t Address,
                                                uint64_t Size) const;
-  bool isSocket(uint32_t FD) const;
+  bool handlesWrite(uint32_t FD) const;
+  bool hasDescriptor(uint32_t FD) const { return Descriptors.contains(FD); }
   llvm::Expected<std::optional<uint64_t>>
   network(ServiceKind Kind, const ProcessServiceEvent &Event,
           const std::optional<LinuxNetworkOptions> &Network,
           ProcessResult &Result, ThreadContext *Thread = nullptr);
-  bool isRegularFile(uint32_t FD) const;
   /// The bytes a private mapping of FD copies, and the errno do_mmap returns
   /// after placement: EACCES for a file not open for reading, ENODEV for a
   /// description without an mmap operation. EBADF without the descriptor;
@@ -89,10 +98,18 @@ public:
   /// The borrowed catalogue identity outlives every mapping in this process.
   std::variant<std::shared_ptr<LinuxDeviceState>, uint64_t>
   mappingDevice(uint32_t FD) const;
+  std::optional<uint64_t> fcntl(uint32_t FD, uint32_t Command,
+                                uint32_t Argument,
+                                const std::optional<LinuxKernelOptions> &Kernel,
+                                ProcessResult &Result);
   std::optional<uint64_t>
   openProcessDescriptor(uint32_t PID, uint32_t Flags,
-                        const LinuxKernelOptions &Kernel, ProcessResult &Result,
-                        bool DynamicThreads = false);
+                        const LinuxKernelOptions &Kernel,
+                        ProcessResult &Result);
+  std::optional<uint64_t>
+  processDescriptorCall(ServiceKind Kind, const ProcessServiceEvent &Event,
+                        const LinuxKernelOptions &Kernel,
+                        ProcessResult &Result);
   llvm::Expected<std::optional<uint64_t>> poll(ServiceKind Kind,
                                                const ProcessServiceEvent &Event,
                                                ProcessResult &Result,
@@ -136,6 +153,8 @@ private:
     bool Changed = false;
     std::optional<LinuxFileMetadata> Metadata;
     std::set<uint64_t> AllocatedPages;
+    // Last linked pathname, used solely for /proc/<pid>/fd display.
+    std::string UnlinkedPath;
   };
   struct OpenProcFile {
     std::string Path;
@@ -153,6 +172,30 @@ private:
   };
   struct ProcessDescriptor {
     uint32_t PID, Flags;
+  };
+  struct PipeQueue;
+  struct OpenPipe {
+    std::shared_ptr<PipeQueue> Queue;
+    uint32_t Flags;
+    bool reader() const { return !(Flags & 1); }
+  };
+  struct EventCounter {
+    uint64_t Count;
+    uint32_t Flags;
+    bool readable() const { return Count != 0; }
+    bool canAdd(uint64_t Value) const { return Value < UINT64_MAX - Count; }
+  };
+  struct TimerCounter {
+    int32_t ClockID;
+    uint32_t Flags;
+    uint64_t Interval = 0;
+    // Nanoseconds from the workload epoch. An absolute timer may first
+    // expire before the epoch. A disarmed timer can still retain its interval.
+    std::optional<int64_t> Deadline = std::nullopt;
+    struct Snapshot {
+      uint64_t Ticks, Remaining;
+    };
+    Snapshot observe(uint64_t Now) const;
   };
   struct OpenSocket {
     uint32_t Family, Flags;
@@ -186,7 +229,13 @@ private:
   class ReceiveWait;
   class PollWait;
   class EpollWait;
+  class CounterWait;
+  class PipeWait;
   struct EpollState;
+  struct OpenEpoll {
+    std::shared_ptr<EpollState> State;
+    uint32_t Flags = 0;
+  };
   size_t NextConnection = 0;
   uint32_t TCPConnectFailuresConsumed = 0;
   size_t NextDatagramConnection = 0;
@@ -198,32 +247,73 @@ private:
   connectSocket(OpenSocket *Socket, uint64_t Address, uint32_t Size,
                 const LinuxNetworkOptions &Network, ProcessResult &Result);
   llvm::Expected<std::optional<uint64_t>>
-  transferSocket(OpenSocket &Socket, bool Send, uint64_t Address, uint64_t Size,
+  transferSocket(OpenSocket &Socket, bool Send, const GuestBuffers &Buffers,
                  ProcessResult &Result, uint32_t Flags = 0);
   llvm::Expected<std::optional<uint64_t>>
-  transferDatagram(OpenSocket &Socket, bool Send, uint64_t Address,
-                   uint64_t Size, ProcessResult &Result, uint32_t Flags = 0,
+  transferDatagram(OpenSocket &Socket, bool Send, const GuestBuffers &Buffers,
+                   ProcessResult &Result, uint32_t Flags = 0,
                    uint64_t PeerAddress = 0, uint64_t PeerLength = 0);
   using OpenDevice = std::shared_ptr<LinuxDeviceState>;
-  using Descriptor = std::variant<Stream, OpenFile, ProcessDescriptor,
-                                  OpenDevice, OpenDirectory, OpenProcFile,
-                                  OpenSocket, std::shared_ptr<EpollState>>;
+  using Descriptor =
+      std::variant<Stream, OpenFile, ProcessDescriptor, OpenDevice,
+                   OpenDirectory, OpenProcFile, OpenSocket, OpenEpoll,
+                   EventCounter, TimerCounter, OpenPipe>;
+  uint32_t directFlag() const {
+    return CPU.architecture() == GuestArchitecture::X64 ? OpenDirectX64
+                                                        : OpenDirectARM64;
+  }
+  llvm::Expected<std::optional<uint64_t>>
+  openPipe(uint64_t Address, uint32_t Flags, ProcessResult &Result);
+  llvm::Expected<std::optional<uint64_t>>
+  pipeStore(uint64_t Address, llvm::ArrayRef<uint8_t> Bytes,
+            ProcessResult &Result);
+  llvm::Expected<std::optional<uint64_t>>
+  readPipe(std::shared_ptr<Descriptor> Owner, GuestBuffers Output,
+           ProcessResult &Result, ThreadContext *Thread);
+  llvm::Expected<std::optional<uint64_t>>
+  writePipe(std::shared_ptr<Descriptor> Owner,
+            llvm::ArrayRef<WriteBuffer> Buffers, ProcessResult &Result,
+            ThreadContext *Thread);
+  Readiness pipeReadiness(const OpenPipe &End, uint32_t Events) const;
+  llvm::Expected<std::optional<uint64_t>> pipeIoctl(const OpenPipe &End,
+                                                    uint32_t Request,
+                                                    uint64_t Argument,
+                                                    ProcessResult &Result);
+  uint32_t inodeStatusFlags(uint32_t Flags) const;
+  llvm::Expected<std::optional<uint64_t>>
+  timerFD(ServiceKind Kind, const ProcessServiceEvent &Event,
+          ProcessResult &Result);
+  uint64_t openEventFD(uint32_t Initial, uint32_t Flags);
+  llvm::Expected<std::optional<uint64_t>>
+  readCounter(std::shared_ptr<Descriptor> Owner, GuestBuffers Output,
+              bool TimerIter, ProcessResult &Result, ThreadContext *Thread);
+  llvm::Expected<std::optional<uint64_t>>
+  writeEventFD(std::shared_ptr<Descriptor> Owner,
+               llvm::ArrayRef<WriteBuffer> Buffers,
+               const std::optional<LinuxKernelOptions> &Kernel,
+               ProcessResult &Result, ThreadContext *Thread);
   Readiness descriptorReadiness(const Descriptor &Description,
                                 uint32_t Events) const;
   llvm::Expected<std::optional<uint64_t>>
   awaitDescriptors(std::unique_ptr<KernelWait> Pending, ProcessResult &Result,
                    ThreadContext *Thread);
   llvm::Expected<std::optional<uint64_t>>
-  receiveSocket(std::shared_ptr<Descriptor> Owner, uint64_t Address,
-                uint64_t Size, ProcessResult &Result, ThreadContext *Thread,
+  scheduleDescriptorWait(std::unique_ptr<KernelWait> Pending,
+                         ProcessResult &Result, ThreadContext *Thread,
+                         const char *MissingSchedule);
+  llvm::Expected<std::optional<uint64_t>>
+  receiveSocket(std::shared_ptr<Descriptor> Owner, GuestBuffers Output,
+                ProcessResult &Result, ThreadContext *Thread,
                 uint32_t Flags = 0, uint64_t PeerAddress = 0,
                 uint64_t PeerLength = 0);
 
   ExecutionBackend &CPU;
   const MemoryLayout &Layout;
   const std::optional<LinuxFileOptions> &Options;
+  const LinuxTaskState &TaskState;
   LinuxMemory *Memory;
   LinuxClock *Clock;
+  LinuxSignals *Signals;
   // Descriptor numbers refer to shared open descriptions. dup preserves the
   // cursor, device transaction position and context ownership; another open
   // creates a distinct description. VMAs also retain a device's lifetime.
@@ -233,6 +323,7 @@ private:
       {2, std::make_shared<Descriptor>(Stream::Error)}};
   std::set<uint32_t> CloseOnExec;
   std::function<std::vector<ProcTask>()> TaskProvider;
+  LocalTaskLookup LookupTask;
   uint32_t CurrentTask = ThreadID;
   uint64_t IoctlTraceBytes = 0;
   // A pipe's bytes are consumed once for every description that reads it.
@@ -257,8 +348,7 @@ private:
   std::map<std::string, LinuxFileMetadata> DirectoryMetadata;
   std::vector<std::string> CreatedDirectories;
   const LinuxFileMetadata *directoryMetadata(const std::string &Path) const;
-  static uint32_t metadataPermissions(const LinuxFileMetadata &Metadata);
-  bool canSearchPath(const std::string &Path) const;
+  uint32_t metadataPermissions(const LinuxFileMetadata &Metadata) const;
   std::map<std::string, uint64_t> Inodes;
   std::set<uint64_t> UsedInodes;
   uint64_t NextInode = 1;
@@ -279,8 +369,7 @@ private:
   std::optional<std::vector<ProcEntry>>
   procEntries(const std::string &Path) const;
   llvm::Expected<std::optional<uint64_t>> readProc(OpenProcFile &File,
-                                                   uint64_t Address,
-                                                   uint64_t Size,
+                                                   const GuestBuffers &Output,
                                                    ProcessResult &Result);
   llvm::Expected<std::optional<uint64_t>> seekProc(OpenProcFile &File,
                                                    uint64_t Offset,
@@ -296,6 +385,11 @@ private:
   bool tracksFileMetadata(const std::string &Identity) const;
   const LinuxFileMetadata *fileMetadata(const std::string &Path) const;
   bool touchWrite(MutableFile &File, ProcessResult &Result);
+  bool resizeFile(MutableFile &File, uint64_t Length, ProcessResult &Result);
+  llvm::Expected<std::optional<uint64_t>> truncateFile(ServiceKind Kind,
+                                                       uint64_t Target,
+                                                       uint64_t Length,
+                                                       ProcessResult &Result);
   void allocateWrittenPages(MutableFile &File, uint64_t Begin, uint64_t Size);
   llvm::ArrayRef<uint8_t> fileBytes(const OpenFile &File) const;
   std::optional<std::string> descriptorPath(uint32_t FD) const;
@@ -310,32 +404,38 @@ private:
 
   static std::optional<uint64_t> unsupported(ProcessResult &Result,
                                              const char *Reason);
-  uint32_t nextDescriptor() const;
+  uint32_t nextDescriptor(uint32_t Minimum = 0) const;
   llvm::Expected<Pathname> readPath(uint64_t Address, bool AllowEmpty = false);
-  llvm::Expected<std::optional<uint64_t>> attributeNameError(uint64_t Address);
+  llvm::Expected<std::optional<uint64_t>> readAttributeName(uint64_t Address,
+                                                            std::string &Name);
+  // A lookup either produces a path, returns a Linux errno or records
+  // an unsupported form in the process report (neither field is set).
+  struct PathWalk {
+    std::optional<ParsedPath> Path;
+    std::optional<uint64_t> Error;
+  };
+  PathWalk walkPath(llvm::StringRef Name, uint32_t DirectoryFD,
+                    ProcessResult &Result) const;
   static std::optional<ParsedPath> parsePath(llvm::StringRef Path);
-  /// Name as Linux resolves it from Directory: an absolute name alone, and a
-  /// relative one under the declared working directory when Directory is
-  /// AT_FDCWD. Relative names elsewhere, and without a working directory,
-  /// have none.
-  std::optional<ParsedPath> resolvePath(llvm::StringRef Name,
-                                        uint32_t Directory) const;
+  // File name changes may reorder directory entries. An open description
+  // is safe at offset zero, including after a rewind through a duplicate.
+  bool hasDirectoryCursor(llvm::StringRef Parent) const;
   PathKind lookupPath(const std::string &Path,
                       bool RequiresDirectory = false) const;
   llvm::Expected<std::optional<uint64_t>>
   readLink(uint32_t Directory, uint64_t Path, uint64_t Address, uint32_t Size,
            ProcessResult &Result);
-  llvm::Expected<std::optional<uint64_t>> access(uint32_t DirectoryFD,
-                                                 uint64_t Address,
-                                                 uint32_t Mode,
-                                                 ProcessResult &Result);
+  llvm::Expected<std::optional<uint64_t>>
+  access(uint32_t DirectoryFD, uint64_t Address, uint32_t Mode,
+         ProcessResult &Result, uint32_t Flags = 0);
   llvm::Expected<std::optional<uint64_t>> makeDirectory(uint32_t DirectoryFD,
                                                         uint64_t Address,
                                                         uint32_t Mode,
                                                         ProcessResult &Result);
-  llvm::Expected<std::optional<uint64_t>>
-  createFile(const std::string &Path, uint32_t Flags, uint32_t Mode,
-             uint32_t FD, bool SearchAncestors, ProcessResult &Result);
+  llvm::Expected<std::optional<uint64_t>> createFile(const std::string &Path,
+                                                     uint32_t Flags,
+                                                     uint32_t Mode, uint32_t FD,
+                                                     ProcessResult &Result);
   llvm::Expected<std::optional<uint64_t>>
   open(uint64_t Address, uint32_t Flags, uint32_t Mode, ProcessResult &Result,
        uint32_t Directory = AtCurrentDirectory);
@@ -350,24 +450,29 @@ private:
                                                      uint32_t NewDirectoryFD,
                                                      uint64_t NewAddress,
                                                      ProcessResult &Result);
-  llvm::Expected<uint64_t> read(OpenFile &File, uint64_t Address,
-                                uint64_t Size);
-  /// pread64: a read at Offset that leaves the description's cursor alone.
-  llvm::Expected<std::optional<uint64_t>> readAt(uint32_t FD, uint64_t Address,
-                                                 uint64_t Size, uint64_t Offset,
-                                                 ProcessResult &Result);
-  /// Reads the declared standard input pipe, then end of file.
+  llvm::Expected<uint64_t> read(OpenFile &File, const GuestBuffers &Output);
+  /// Transfer at an explicit LP64 offset without advancing the shared cursor.
   llvm::Expected<std::optional<uint64_t>>
-  readInput(uint64_t Address, uint64_t Size, ProcessResult &Result);
+  positionedIO(ServiceKind Kind, const ProcessServiceEvent &Event,
+               const std::optional<LinuxKernelOptions> &Kernel,
+               ProcessResult &Result);
+  /// Reads the declared standard input pipe, then end of file.
+  llvm::Expected<std::optional<uint64_t>> readInput(const GuestBuffers &Output,
+                                                    ProcessResult &Result);
   /// The declared pipe observation for a standard stream, if any.
   const LinuxFileMetadata *streamMetadata(Stream S) const;
   uint64_t seek(OpenFile &File, uint64_t Offset, uint32_t Whence);
   llvm::Expected<std::optional<uint64_t>> close(uint32_t FD,
                                                 ProcessResult &Result);
+  std::optional<uint64_t> closeRange(uint32_t First, uint32_t Last,
+                                     uint32_t Flags, ProcessResult &Result);
   std::optional<uint64_t> duplicate(ServiceKind Kind, uint32_t Old,
                                     uint32_t New, uint32_t Flags,
                                     ProcessResult &Result);
-  bool canRelease(const std::shared_ptr<Descriptor> &Description) const;
+  bool canRelease(const std::shared_ptr<Descriptor> &Description,
+                  long References = 1) const;
+  llvm::Expected<unsigned> readWaitTimespec(uint64_t Address,
+                                            LinuxTimespec &Duration);
   llvm::Expected<std::optional<uint64_t>> binderIoctl(LinuxDeviceState &Device,
                                                       uint32_t Request,
                                                       uint64_t Argument,
@@ -419,20 +524,26 @@ private:
                                                       uint64_t Argument,
                                                       ProcessResult &Result);
   llvm::Expected<std::optional<uint64_t>>
-  readDescriptor(uint32_t FD, uint64_t Address, uint64_t Size,
+  readDescriptor(ServiceKind Kind, uint32_t FD, uint64_t Address, uint64_t Size,
+                 const std::optional<LinuxKernelOptions> &Kernel,
                  ProcessResult &Result, ThreadContext *Thread);
   llvm::Expected<std::optional<uint64_t>> seekDescriptor(uint32_t FD,
                                                          uint64_t Offset,
                                                          uint32_t Whence,
                                                          ProcessResult &Result);
+  struct StatusOutput {
+    uint64_t Address;
+    std::optional<uint32_t> StatxMask = {};
+  };
   llvm::Expected<std::optional<uint64_t>>
-  status(const LinuxFileMetadata &Metadata, uint64_t Address,
+  status(const LinuxFileMetadata &Metadata, StatusOutput Output,
          ProcessResult &Result);
   llvm::Expected<std::optional<uint64_t>>
-  statusDescriptor(uint32_t FD, uint64_t Address, ProcessResult &Result);
+  statusDescriptor(uint32_t FD, StatusOutput Output, ProcessResult &Result);
   llvm::Expected<std::optional<uint64_t>>
-  statusAt(uint32_t Directory, uint64_t Path, uint64_t Address, uint32_t Flags,
-           ProcessResult &Result);
+  statusAt(uint32_t Directory, uint64_t Path, StatusOutput Output,
+           uint32_t Flags, ProcessResult &Result,
+           const std::optional<LinuxKernelOptions> &Kernel = {});
   llvm::Expected<std::optional<uint64_t>>
   fileSystemStatus(uint64_t Path, ProcessResult &Result);
   std::optional<uint64_t> fileSystemStatusDescriptor(uint32_t FD,

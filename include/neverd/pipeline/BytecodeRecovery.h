@@ -15,8 +15,27 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace neverd {
+
+struct CSourceMap;
+
+/// Optional session output. These are the original bytecode blocks, not the
+/// synthetic state-ABI blocks used only during emission. No native instruction
+/// boundary or host ISA is inferred. Read only after successful recovery.
+struct BytecodePresentation {
+  std::vector<LowFunc> Functions;
+  CSourceMap *SourceMap = nullptr;
+};
+
+/// Reachable bytecode blocks, before state-ABI scaffolding is introduced.
+struct BytecodeBlockInfo {
+  va_t Function;
+  va_t Start;
+  va_t End;
+  std::vector<va_t> Successors;
+};
 
 struct BytecodeRecoveryResult {
   uint64_t Functions = 0;
@@ -31,6 +50,8 @@ struct BytecodeRecoveryResult {
   uint64_t ReconstructedCalls = 0;
   uint64_t GuardedContractCalls = 0;
   uint64_t UnresolvedContractCalls = 0;
+  bool Pseudocode = false;
+  std::vector<BytecodeBlockInfo> CFG;
 };
 
 /// Recover externally specified bytecode using JSON request schema version 1.
@@ -45,6 +66,7 @@ recoverBytecode(llvm::ArrayRef<uint8_t> Code, llvm::StringRef RequestJSON);
 /// supplied callback selects instructions; all CFG/state/C rules remain shared.
 llvm::Expected<BytecodeRecoveryResult>
 recoverBytecode(llvm::ArrayRef<uint8_t> Code, llvm::StringRef RequestJSON,
-                analysis::BytecodeDecodeCallback Decode);
+                analysis::BytecodeDecodeCallback Decode,
+                BytecodePresentation *Presentation = nullptr);
 } // namespace neverd
 #endif

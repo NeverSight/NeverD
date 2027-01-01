@@ -6,6 +6,8 @@
 
 #include "PathDirectory.h"
 
+#include "platform/AppPaths.h"
+
 #include <QDir>
 #include <QFileInfo>
 #include <QFutureWatcher>
@@ -115,6 +117,24 @@ QVariantList PathDirectory::places() const {
 
 QString PathDirectory::initial(const QUrl &url) const {
   return url.isLocalFile() ? url.toLocalFile() : QDir::homePath();
+}
+
+bool PathDirectory::canDropFiles(const QList<QUrl> &urls) const {
+  // Check the entire offer before importing any file. In particular, do not
+  // stat a network path or resolve a relative URL against the current folder.
+  for (const auto &url : urls) {
+    if (!url.isLocalFile() || !url.authority().isEmpty() || url.hasQuery() ||
+        url.hasFragment())
+      return false;
+    const auto path = url.toLocalFile();
+    if (path.contains(QChar::Null) || isRemotePath(path) ||
+        !QDir::isAbsolutePath(path))
+      return false;
+    const QFileInfo file(path);
+    if (!file.isNativePath() || !file.isFile() || !file.isReadable())
+      return false;
+  }
+  return !urls.isEmpty();
 }
 
 QString PathDirectory::resolve(const QString &path) const {

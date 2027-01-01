@@ -6,7 +6,7 @@
 
 > La guida descrive l’ispezione e la modifica controllata. Consulta la [guida in inglese](../object-inspector.md) per la matrice completa, le specifiche di riferimento e i dati delle misurazioni.
 
-L’ispettore oggetti legge la struttura memorizzata di un artefatto locale prima dell’analisi del programma. La CLI, l’API C versione 1 e l’ambiente Qt condividono interrogazioni, identificatori di campo, coordinate, diagnostica e piani di modifica. (`neverd_object_inspector_json_v1`)
+L’ispettore oggetti legge la struttura memorizzata di un artefatto locale prima dell’analisi del programma. La CLI, l’API C versione 1 e l’ambiente Qt condividono interrogazioni, identificatori di campo, coordinate, diagnostica e regole di convalida. (`neverd_object_inspector_json_v1`)
 
 ## Ispezionare un artefatto
 
@@ -23,7 +23,23 @@ neverd objdump --capabilities
 
 Il riepilogo elenca le tabelle disponibili. Usa `--section` o `--segment` per limitare la struttura, `--range=KIND:START:SIZE` per cercare intervalli di memorizzazione o di destinazione e `--bytes=START:SIZE` per leggere un intervallo fisico limitato. In JSON le coordinate sono stringhe esadecimali a precisione intera.
 
-Seleziona **File → Ispeziona file oggetto…** o **Visualizza → Apri sottoviste → Ispettore oggetti**. Filtra le tabelle, inserisci un filtro per i campi e premi Invio, oppure fai clic sull’intestazione di una colonna per ordinare. A parità di nome, senza distinzione tra maiuscole e minuscole, o di valore numerico, le righe seguono l’ordine lessicografico crescente degli identificatori di campo anche quando l’ordinamento principale è decrescente. **Byte del campo (hex)** mostra la codifica del campo e **Byte di destinazione (hex)** i dati referenziati. La vista **Disassemblato** richiede una posizione di istruzione associata in modo univoco all’input aperto nell’ambiente.
+Seleziona **Visualizza → Strumenti di revisione → Ispettore oggetti**. Quando ripristini la disposizione, l’ispettore mostra il programma principale o lo script aperto nell’ambiente di lavoro. La vista si aggiorna quando cambi file e si svuota alla chiusura del progetto. Finché il progetto è aperto non puoi scegliere un altro file o un’altra cartella per il solo ispettore. Quando riapri la scheda nascosta, ritrovi la tabella e i filtri. Il ripristino della disposizione non apre automaticamente i file recenti.
+
+Se non ci sono progetti aperti, trascina sulla scheda un singolo file oggetto o una cartella. Puoi anche scegliere **Ispeziona file oggetto…** o **Ispeziona cartella di artefatti…** dalla palette dei comandi. La scheda non contiene pulsanti per scegliere file o cartelle.
+
+Filtra le tabelle, inserisci un filtro per i campi e premi Invio, oppure fai clic sull’intestazione di una colonna per ordinare. A parità di nome, senza distinzione tra maiuscole e minuscole, o di valore numerico, le righe seguono l’ordine lessicografico crescente degli identificatori di campo anche quando l’ordinamento principale è decrescente. **Byte del campo (hex)** mostra la codifica del campo e **Byte di destinazione (hex)** i dati referenziati. La vista **Disassemblato** richiede una posizione di istruzione associata in modo univoco all’input aperto nell’ambiente.
+
+Per le cartelle normali la scheda elenca solo il livello corrente. Filtra per nome e fai doppio clic o premi Invio per aprire una voce. **Torna alla cartella** ripristina l’elenco filtrato. I pacchetti di applicazioni (`.app`) si aprono ancora come un unico artefatto.
+
+**Trova campo modificabile** controlla la pagina corrente e la prima di ogni tabella visibile. Altri campi possono trovarsi nelle pagine successive.
+
+Fai clic con il pulsante destro sulla riga desiderata e scegli **Modifica valore** per intervenire direttamente nella tabella. Puoi anche fare doppio clic sulla riga o selezionarla e premere F2 o Invio. Per i testi a lunghezza fissa mantieni lo stesso numero di caratteri ASCII stampabili. Con **Modifica in esadecimale**, due cifre rappresentano un byte e il numero totale di byte deve restare invariato. Premi Invio per confermare o Esc per annullare. Puoi annullare e ripetere le modifiche o scegliere **Ripristina valore originale** dal menu contestuale.
+
+Ogni voce di 8 byte della directory dei dati PE contiene due valori di 4 byte: la RVA (un offset nel file per la tabella dei certificati) e la dimensione in byte. Ad esempio, `00 50 00 00 b0 01 00 00` indica la RVA `0x5000` e una dimensione di `0x1b0` (432 byte). Fai doppio clic sull’indirizzo o sulla dimensione per modificare solo quel valore. Per modificare l’intera voce, fai clic con il pulsante destro su una riga modificabile e scegli **Modifica tutti gli 8 byte**. Fino all’apertura della copia, gli intervalli di destinazione si riferiscono al file originale.
+
+Nei dettagli del campo, `−` indica i byte originali e `+` quelli modificati. Puoi selezionare ciascun valore senza il segno. **Salva con nome…** salva una copia verificata in un nuovo file senza sovrascrivere l’originale. Anche se la scheda è nascosta, all’uscita compare un avviso se ci sono modifiche non salvate.
+
+Puoi filtrare l’albero per nome visualizzato, nome inglese o ID della tabella. Nei file Mach-O, «Librerie dinamiche», `Dynamic Libraries` e `dylibs` portano alla stessa tabella.
 
 Quando applichi un filtro ai campi, l’ispettore cancella le righe e i dettagli precedenti. Se applichi un altro filtro durante la ricerca, vedrai solo i risultati dell’ultimo filtro. Il riquadro dei dettagli mostra il primo campo corrispondente e rimane vuoto se non ci sono corrispondenze.
 
@@ -37,7 +53,7 @@ Quando applichi un filtro ai campi, l’ispettore cancella le righe e i dettagli
 
 Un intervallo ELF azzerato ha una posizione virtuale. La codifica della voce della directory dei certificati PE e i dati del certificato hanno intervalli fisici distinti. Un membro compresso ha un intervallo di memorizzazione fisico e i suoi campi possono avere offset decodificati. Lo stesso offset in due slice Mach-O corrisponde a posizioni fisiche diverse.
 
-## Piani di modifica ed esportazione
+## Piani di modifica ed esportazione da riga di comando
 
 ```sh
 neverd objedit sample.o --new-plan > changes.json
@@ -48,7 +64,11 @@ neverd objdump library.a --member=0 --extract -o member.o --json
 
 Un piano versione 1 associa l’hash SHA-256 dell’originale, il profilo e, se presenti, la slice, il contratto EVM e l’hard fork. Un’operazione con larghezza invariata contiene `field` e le stringhe esadecimali `old_bytes` e `new_bytes`. `mapped_bytes` specifica `va` e usa i controlli di associazione e rilocazione dell’overlay di byte esistente.
 
-Prepara un campo ammesso in Qt e usa Annulla o Ripristina per cambiare le operazioni preparate. Dopo aver importato un piano, aggiorna l’anteprima prima di esportare in un nuovo percorso. L’esportatore rilegge l’output temporaneo e conserva il file originale. `changes` elenca le differenze precise, anche un checksum PE diverso da zero ricalcolato. Un piano vuoto che preserva i byte copia anche riempimento e dati in coda.
+La CLI e il processo di lavoro usano ancora il protocollo dei piani di modifica. Nell’ambiente di lavoro modifichi direttamente i campi, senza una fase di preparazione né comandi per importare, esportare o visualizzare in anteprima i piani. L’esportatore rilegge l’output temporaneo e conserva il file originale. `changes` elenca le differenze precise, anche un checksum PE diverso da zero ricalcolato. Un piano vuoto che preserva i byte copia anche riempimento e dati in coda.
+
+Nei file PE non firmati che consentono la modifica, `MajorImageVersion` e `MinorImageVersion` dell’intestazione facoltativa accettano numeri interi da 0 a 65535. Nelle risorse di versione supportate puoi modificare i campi fissi `FileVersion` e `ProductVersion` nel formato `a.b.c.d`. Per ogni componente vale lo stesso intervallo. I campi di testo con lo stesso nome restano invariati.
+
+I campi con `copy_edit` si modificano a larghezza costante. Inserisci i numeri in decimale o con il prefisso 0x. Si mantiene l’ordine dei byte. Per un PE con tabella dei certificati occorre confermare ogni salvataggio perché la firma della copia potrebbe non essere più valida. L’originale e i dati del certificato non cambiano. **Confronta con originale** apre le coppie supportate.
 
 Le modifiche native strutturate riguardano metadati PE e Mach-O non firmati e qualificati, sezioni di metadati COFF rimovibili dal linker e note ELF non allocate. Per una nota SBF v0 l’esportazione confronta l’immagine VM precedente, l’ingresso, le funzioni e le rilocazioni. Le annotazioni locali EVM ammesse conservano il bytecode di creazione e di esecuzione e lo stato dell’impegno crittografico.
 
@@ -56,7 +76,7 @@ Un GGUF autonomo sceglie esplicitamente `gguf_reconstruction` con `keep`, `remov
 
 ## Supporto e limiti
 
-`neverd objdump --capabilities` indica ispezione, estrazione, anteprima e scrittura per famiglia di input, contenitore, profilo, architettura e tipo di file. Il profilo determina la portata delle modifiche strutturate. Gli artefatti nativi firmati, i GGUF divisi e SBF v1–v4 sono di sola lettura per queste modifiche.
+`neverd objdump --capabilities` indica ispezione, estrazione, anteprima e scrittura per famiglia di input, contenitore, profilo, architettura e tipo di file. Il profilo determina la portata delle modifiche strutturate. I GGUF divisi e SBF v1–v4 sono di sola lettura per queste modifiche.
 
 L’input raw richiede una mappatura esplicita. Seleziona un membro incorporato univoco di un archivio. Gli archivi thin elencano i riferimenti esterni. È possibile esaminare un DEX di un APK e un Mach-O da una `.app` o da un IPA ammesso. I pacchetti Web richiedono il profilo esatto del produttore e una nuova directory per gli export qualificati. Le tabelle di unwinding e debug, l’export autonomo dalla cache dyld, i contenitori esterni di firmware e il riassetto delle sezioni native hanno voci distinte.
 

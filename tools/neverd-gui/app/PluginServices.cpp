@@ -24,6 +24,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QUuid>
 #include <algorithm>
 
 namespace neverd::gui {
@@ -41,6 +42,13 @@ std::filesystem::path manifestPath(const QString &Path) {
   return std::filesystem::u8path(Utf8.constBegin(), Utf8.constEnd());
 }
 } // namespace
+
+void PluginServices::setBundledZenella(const QString &Path) {
+  if (BundledZenella == Path)
+    return;
+  BundledZenella = Path;
+  emit pluginsChanged();
+}
 
 PluginServices::PluginServices(Session &Session)
     : Project(Session), Jobs(QDir(QStandardPaths::writableLocation(
@@ -294,7 +302,32 @@ void PluginServices::setSelectionProvider(
   refreshContext();
 }
 
-QJsonObject PluginServices::currentContext() const {
+void PluginServices::setDocumentProvider(
+    std::function<QJsonObject()> Provider) {
+  if (!Provider && !Document)
+    return;
+  Document = std::move(Provider);
+  DocumentId =
+      Document ? QUuid::createUuid().toString(QUuid::WithoutBraces) : QString();
+  refreshContext();
+}
+
+QJsonObject PluginServices::currentContext(const QString &Viewer) const {
+  if (Document && !Project.loaded()) {
+    QJsonObject Context;
+    if (Viewer == QLatin1String(HarnessPluginId)) {
+      const auto State = Jobs.catalog().snapshot(HarnessPluginId);
+      if (State && State->Bundled)
+        Context = Document();
+    }
+    const bool available = !Context.isEmpty();
+    Context.insert("loaded", available);
+    Context.insert("epoch", QString::number(Project.epoch()));
+    Context.insert("project_id", DocumentId);
+    if (available)
+      Context.insert("revision", QStringLiteral("1")); // immutable snapshot
+    return Context;
+  }
   auto Context = Selection ? Selection() : Project.selection();
   Context.insert("loaded", Project.loaded());
   Context.insert("epoch", QString::number(Project.epoch()));

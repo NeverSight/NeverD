@@ -15,6 +15,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/ir/low/GoCallContract.h"
+#include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/Support/MathExtras.h"
@@ -124,6 +125,205 @@ void transferStackOffsets(const StackFrameModel &M, const LowOp &Op,
   Forget(Op.Output);
   if (Value)
     S[{Op.Output.Space, Op.Output.Offset, Op.Output.Size}] = *Value;
+}
+
+namespace {
+
+/// Use the same bound at each direct call. A recursive edge is harmless
+/// only when a new invocation's arguments fit entirely below the current
+/// return address. Every body, including recursive callees, must prove the
+/// same property and return with its entry ESP.
+bool withinStackArguments(const BinaryImage &Image, const LowFunc &F,
+                          int64_t Bytes, size_t &Work,
+                          std::vector<va_t> &Callees) {
+  constexpr int64_t Word = sizeof(uint32_t);
+  if (F.Blocks.empty() || F.Blocks.size() > Work || F.CalleePopBytes ||
+      !F.FunctionTemporaries.empty() || !F.hasCompleteLiftCoverage() ||
+      F.ExceptionMetadata || F.RegistrationStates ||
+      F.Blocks.front().StartAddr != F.Entry ||
+      Image.functionHasBytePatch(F.Entry))
+    return false;
+  StackFrameModel Model(Image, F.Entry);
+  Model.CallsKeepStackPointer = true;
+  // Only ESP and instruction-local temporaries may carry a stack address.
+  // Any other load must have an absolute address, never an inherited
+  // register that might point back into the caller's frame.
+  constexpr uint64_t Absolute = 1;
+  bool Returns = false;
+  std::vector<std::optional<int64_t>> Tops(F.Blocks.size());
+  std::vector<int> Pending{0};
+  Tops[0] = 0;
+  while (!Pending.empty()) {
+    const int Id = Pending.back();
+    Pending.pop_back();
+    const LowBlock &Block = F.Blocks[Id];
+    if (Block.Id != Id || Block.Ops.empty() ||
+        !Block.ExceptionalSuccs.empty() || !Block.ExceptionalPreds.empty() ||
+        (Block.Succs.empty() != (Block.Ops.back().Opcode == NdOp::RETURN)))
+      return false;
+    int64_t SP = *Tops[Id];
+    StackOffsetState State;
+    va_t Instruction = InvalidVA;
+    for (const LowOp &Op : Block.Ops) {
+      if (!Work-- || Op.Addr == InvalidVA ||
+          Op.NumInputs > std::size(Op.Inputs) ||
+          Op.MemoryOrdering != NdMemoryOrdering::None ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+        return false;
+      if (Instruction != Op.Addr) {
+        State = {{Model.StackPointer, {0, SP, SP}}};
+        Instruction = Op.Addr;
+      }
+      const bool Load = Op.Opcode == NdOp::LOAD;
+      const bool Store = Op.Opcode == NdOp::STORE;
+      if (Load || Store) {
+        const auto Mem = lowMemoryOperands(Op);
+        if (!Mem.Complete || !Mem.AccessSize || Op.NumInputs != (Load ? 1 : 2))
+          return false;
+        const auto &V = *Mem.Address;
+        const auto It = State.find({V.Space, V.Offset, V.Size});
+        if (It == State.end()) {
+          if (Load && !V.isConst())
+            return false;
+        } else if (!It->second.Base) {
+          const auto Offset = It->second.Lo;
+          if (It->second.Hi != Offset || Offset < SP ||
+              (Offset > -int64_t(Mem.AccessSize) &&
+               (Offset < Word || Offset > Word + Bytes - Mem.AccessSize)))
+            return false;
+        }
+      } else if (Op.Opcode == NdOp::CALL) {
+        if (Op.NumInputs != 1 || !Op.Inputs[0].isConst() || SP > -Bytes)
+          return false;
+        Callees.push_back(Op.Inputs[0].Offset);
+      } else if (Op.Opcode == NdOp::RETURN) {
+        if (SP || &Op != &Block.Ops.back())
+          return false;
+        Returns = true;
+      } else if (opcodeMayRaise(Op.Opcode) || Op.Opcode == NdOp::INDIR_BR) {
+        return false;
+      }
+      const StackOffsetKey Out{Op.Output.Space, Op.Output.Offset,
+                               Op.Output.Size};
+      for (unsigned I = Load || Store; I < Op.NumInputs; ++I) {
+        const auto &V = Op.Inputs[I];
+        const auto It = State.find({V.Space, V.Offset, V.Size});
+        if (It != State.end() && !It->second.Base && !Op.Output.isTemp() &&
+            Out != Model.StackPointer &&
+            !(Op.Output.isReg() && Model.TRI->isFlag(Out.Offset, Out.Size)))
+          return false;
+      }
+      transferStackOffsets(Model, Op, State);
+      if (Op.Output.isReg() && Op.Output.Offset == Model.StackPointer.Offset) {
+        auto It = State.find(Model.StackPointer);
+        if (It == State.end() || It->second.Base ||
+            It->second.Lo != It->second.Hi || It->second.Lo > 0 ||
+            It->second.Lo < -limits::kMaxFrameSize)
+          return false;
+        SP = It->second.Lo;
+      }
+      if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+          Op.Inputs[0].isConst() && Op.Inputs[0].Size == Word &&
+          Op.Output.isTemp() && Op.Output.Size == Word)
+        State[Out] = {Absolute, 0, 0};
+    }
+    for (int Next : Block.Succs) {
+      if (!Work-- || Next < 0 || static_cast<size_t>(Next) >= Tops.size())
+        return false;
+      if (!Tops[Next]) {
+        Tops[Next] = SP;
+        Pending.push_back(Next);
+      } else if (*Tops[Next] != SP) {
+        return false;
+      }
+    }
+  }
+  return Returns && llvm::all_of(Tops, [](auto V) { return V.has_value(); });
+}
+
+} // namespace
+
+bool usesOnlyStackArguments(const BinaryImage &Image,
+                            const std::map<va_t, const LowFunc *> &Bodies,
+                            va_t Target, int64_t ArgumentBytes) {
+  if (Image.Arch != Arch::X86 || ArgumentBytes < int64_t(sizeof(uint32_t)) ||
+      ArgumentBytes > limits::kMaxFrameSize || ArgumentBytes % sizeof(uint32_t))
+    return false;
+  size_t Work = limits::kMaxCallSetupStackProofWork;
+  std::vector<va_t> Pending{Target};
+  std::set<va_t> Seen;
+  while (!Pending.empty()) {
+    const auto At = Pending.back();
+    Pending.pop_back();
+    if (!Seen.insert(At).second)
+      continue;
+    const auto It = Bodies.find(At);
+    if (It == Bodies.end() || !It->second || It->second->Entry != At ||
+        !withinStackArguments(Image, *It->second, ArgumentBytes, Work, Pending))
+      return false;
+  }
+  return true;
+}
+
+bool initializesFirstStackPointee(const BinaryImage &Image, const LowFunc &F,
+                                  int64_t ArgumentBytes) {
+  constexpr int64_t Word = sizeof(uint32_t);
+  if (Image.Arch != Arch::X86 || ArgumentBytes < Word ||
+      ArgumentBytes > limits::kMaxFrameSize || ArgumentBytes % Word ||
+      F.Blocks.empty() || !F.hasCompleteLiftCoverage() || F.ExceptionMetadata ||
+      F.RegistrationStates || Image.functionHasBytePatch(F.Entry))
+    return false;
+  const LowBlock &Entry = F.Blocks.front();
+  if (Entry.StartAddr != F.Entry || !Entry.Preds.empty() ||
+      !Entry.ExceptionalPreds.empty() || !Entry.ExceptionalSuccs.empty())
+    return false;
+
+  // Keep the address loaded from [entry ESP + 4] on its own base. Every
+  // other load must stay inside the argument area. A read through *any*
+  // other pointer, even a second parameter, could observe the old word.
+  constexpr uint64_t Pointee = 1;
+  const StackFrameModel Model(Image, F.Entry);
+  StackOffsetState State{{Model.StackPointer, {}}};
+  va_t Instruction = InvalidVA;
+  size_t Remaining = limits::kMaxCallSetupStackProofWork;
+  for (const LowOp &Op : Entry.Ops) {
+    if (!Remaining-- || Op.MemoryOrdering != NdMemoryOrdering::None ||
+        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        (Op.Output.isReg() && Op.Output.Offset == Model.StackPointer.Offset))
+      return false;
+    if (Instruction != Op.Addr) {
+      std::erase_if(State, [](const auto &Item) {
+        return Item.first.Space == VnodeSpace::TEMP;
+      });
+      Instruction = Op.Addr;
+    }
+    bool First = false;
+    if (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) {
+      if (Op.NumInputs != (Op.Opcode == NdOp::LOAD ? 1 : 2))
+        return false;
+      const auto Mem = lowMemoryOperands(Op);
+      if (!Mem.Complete || !Mem.AccessSize)
+        return false;
+      const NdVar &V = *Mem.Address;
+      const auto It = State.find({V.Space, V.Offset, V.Size});
+      if (It == State.end() || It->second.Lo != It->second.Hi)
+        return false;
+      const auto [Base, Offset, End] = It->second;
+      if (Op.Opcode == NdOp::STORE)
+        return Base == Pointee && !Offset && Mem.AccessSize == Word;
+      if (Base || Offset < Word || End > Word + ArgumentBytes - Mem.AccessSize)
+        return false;
+      First = Offset == Word && Mem.AccessSize == Word;
+    } else if (opcodeMayRaise(Op.Opcode) || Op.Opcode == NdOp::BRANCH ||
+               Op.Opcode == NdOp::COND_BR || Op.Opcode == NdOp::RETURN) {
+      return false;
+    }
+    transferStackOffsets(Model, Op, State);
+    if (First)
+      State[{Op.Output.Space, Op.Output.Offset, Op.Output.Size}] = {Pointee, 0,
+                                                                    0};
+  }
+  return false;
 }
 
 bool mayWriteOwnReturnSlot(const StackFrameModel &M, const LowOp &Op,

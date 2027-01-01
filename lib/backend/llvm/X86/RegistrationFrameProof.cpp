@@ -19,6 +19,7 @@
 #include "neverd/backend/llvm/RegistrationFrameTaint.h"
 #include "neverd/backend/llvm/RegistrationImageProof.h"
 #include "neverd/backend/llvm/WindowsEHMetadata.h"
+#include "neverd/backend/llvm/X86/LLVMX86DivRem.h"
 #include "neverd/backend/llvm/X86/X86RegistrationLayout.h"
 #include "neverd/backend/llvm/X86/X86RegistrationSEHJump.h"
 #include "neverd/ir/RegistrationCall.h"
@@ -1090,8 +1091,20 @@ llvm::Error validateFramePrivacy(
               default:
                 break;
               }
-              if (Call->mayReadOrWriteMemory())
+              // Native integer division can raise #DE. The intrinsic's
+              // effects preserve the fault, not an access to frame memory.
+              // Still prove every operand below, including the dividend.
+              if (auto Divide = x86DivRemNativeOperation(*Call)) {
+                if (!llvm::isa<llvm::CallInst>(Call) ||
+                    Callee->getIntrinsicID() ==
+                        llvm::Intrinsic::not_intrinsic ||
+                    Call->hasOperandBundles() ||
+                    Call->getCallingConv() != llvm::CallingConv::C ||
+                    !hasX86DivRemNativeContract(*Call, Arch::X86, *Divide))
+                  return Reject("invalid hardware divide operation");
+              } else if (Call->mayReadOrWriteMemory()) {
                 return Reject();
+              }
             }
             if (Callee && llvm::is_contained(Callbacks, Callee)) {
               const auto *Abnormal = Call->arg_size() == 2

@@ -58,15 +58,6 @@ struct FrameProofKeyHash {
     return llvm::hash_value(K);
   }
 };
-// {(Id<<32)|SSAVer, Kind} key for the per-function frame-derived memo, matching
-// the DefIndex/PhiIndex scheme (lossless for 32-bit Id/SSAVer; the small Kind
-// enum never collides with DenseMap's int sentinels).
-std::pair<int64_t, int> frameKey(const MedVar &V) {
-  return {static_cast<int64_t>(
-              (static_cast<uint64_t>(static_cast<uint32_t>(V.Id)) << 32) |
-              static_cast<uint32_t>(V.SSAVer)),
-          static_cast<int>(V.Kind)};
-}
 } // namespace
 
 // Recursive worker backed by a visited set, so each distinct (Kind,Id,SSAVer)
@@ -83,7 +74,7 @@ std::pair<int64_t, int> frameKey(const MedVar &V) {
 // lookupDef/lookupPhi index instead of rescanning every op in the function,
 // which made this the dominant cost of emit() on large functions.
 bool MedLLVMEmitter::frameDerivedRec(
-    const MedVar &V, llvm::DenseSet<std::pair<int64_t, int>> &Visited) const {
+    const MedVar &V, llvm::DenseSet<SSAValueKey> &Visited) const {
   if (V.isConst() || !CurMedFunc)
     return false;
 
@@ -95,7 +86,7 @@ bool MedLLVMEmitter::frameDerivedRec(
 
   // Examine each SSA value once; revisits of a shared node or a back-edge
   // collapse here instead of fanning out into an exponential re-expansion.
-  if (!Visited.insert(frameKey(V)).second)
+  if (!Visited.insert(ssaValueKey(V)).second)
     return false;
 
   const MedOp *Def = lookupDef(V);
@@ -140,23 +131,23 @@ bool MedLLVMEmitter::varIsFrameDerived(const MedVar &V, int /*Depth*/) const {
     FrameDerivedCacheFor = CurMedFunc;
     FrameDerivedCache.clear();
   }
-  auto Key = frameKey(V);
+  auto Key = ssaValueKey(V);
   auto It = FrameDerivedCache.find(Key);
   if (It != FrameDerivedCache.end())
     return It->second;
 
-  llvm::DenseSet<std::pair<int64_t, int>> Visited;
+  llvm::DenseSet<SSAValueKey> Visited;
   bool Result = frameDerivedRec(V, Visited);
   FrameDerivedCache[Key] = Result;
   return Result;
 }
 
 bool MedLLVMEmitter::frameAddressRec(
-    const MedVar &V, llvm::DenseSet<std::pair<int64_t, int>> &Visited) const {
+    const MedVar &V, llvm::DenseSet<SSAValueKey> &Visited) const {
   if (V.isConst() || !CurMedFunc)
     return false;
 
-  const auto Key = frameKey(V);
+  const auto Key = ssaValueKey(V);
   const uint64_t Generation = FrameReloadCacheGeneration;
   if (FrameAddressCacheFor == CurMedFunc &&
       FeasibleEdgeState != FeasibleEdgeCacheState::Building)
@@ -195,7 +186,7 @@ bool MedLLVMEmitter::frameAddressRec(
       return foundRoot();
   }
 
-  if (!Visited.insert(frameKey(V)).second)
+  if (!Visited.insert(ssaValueKey(V)).second)
     return false;
 
   if (Phi)
@@ -239,12 +230,12 @@ bool MedLLVMEmitter::varMayBeFrameAddress(const MedVar &V) const {
     FrameAddressCacheFor = CurMedFunc;
     FrameAddressCache.clear();
   }
-  auto Key = frameKey(V);
+  auto Key = ssaValueKey(V);
   if (auto It = FrameAddressCache.find(Key); It != FrameAddressCache.end())
     return It->second;
 
   const uint64_t Generation = FrameReloadCacheGeneration;
-  llvm::DenseSet<std::pair<int64_t, int>> Visited;
+  llvm::DenseSet<SSAValueKey> Visited;
   const bool Result = frameAddressRec(V, Visited);
   if (FrameAddressCacheFor == CurMedFunc &&
       Generation == FrameReloadCacheGeneration &&
@@ -363,12 +354,12 @@ bool MedLLVMEmitter::mayCloseFrameRecurrence(const MedVar &Dependency,
     // connected component. Include every opcode and PHI arm: this structural
     // index can rule out a cycle, never prove its affine meaning or
     // feasibility.
-    llvm::DenseMap<std::pair<int64_t, int>, size_t> Nodes;
+    llvm::DenseMap<SSAValueKey, size_t> Nodes;
     std::vector<std::vector<size_t>> Edges, ReverseEdges;
     auto node = [&](const MedVar &Value) -> std::optional<size_t> {
       if (Value.isConst())
         return std::nullopt;
-      auto [It, Inserted] = Nodes.try_emplace(frameKey(Value), Nodes.size());
+      auto [It, Inserted] = Nodes.try_emplace(ssaValueKey(Value), Nodes.size());
       if (Inserted) {
         Edges.emplace_back();
         ReverseEdges.emplace_back();
@@ -457,8 +448,8 @@ bool MedLLVMEmitter::mayCloseFrameRecurrence(const MedVar &Dependency,
       FrameDependencyComponents.try_emplace(Key, Components[Index]);
     FrameDependencyIndexFor = CurMedFunc;
   }
-  const auto From = FrameDependencyComponents.find(frameKey(Dependency));
-  const auto To = FrameDependencyComponents.find(frameKey(Anchor));
+  const auto From = FrameDependencyComponents.find(ssaValueKey(Dependency));
+  const auto To = FrameDependencyComponents.find(ssaValueKey(Anchor));
   return From == FrameDependencyComponents.end() ||
          To == FrameDependencyComponents.end() || From->second == To->second;
 }
@@ -870,7 +861,7 @@ MedLLVMEmitter::resolveFrameSlotQuery(
     }
     if (ReuseClosedDependencies && Generation == FrameReloadCacheGeneration &&
         FrameDependencyIndexFor == CurMedFunc) {
-      if (auto It = FrameDependencyComponents.find(frameKey(Cur));
+      if (auto It = FrameDependencyComponents.find(ssaValueKey(Cur));
           It != FrameDependencyComponents.end())
         Frame.Component = It->second;
       if (Frame.Component && ActiveComponents[*Frame.Component] == 0 &&

@@ -28,8 +28,10 @@
 #include "neverd/ir/low/CallRegisterBody.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <array>
+#include <compare>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -47,6 +49,7 @@ class StackProbeIndex;
 } // namespace libc
 
 struct BinaryImage;
+struct IntegerArgumentLayout;
 
 /// A straight-line Win64 wrapper's integer register transfers at its only
 /// call. This does not say which registers the callee consumes, or change
@@ -69,6 +72,10 @@ struct Win64ArgumentTransfer {
 /// registers XMM0 through XMM7.
 using GPRFamilyMask = uint32_t;
 
+/// Bit I names the word of the incoming stack arguments I words from the
+/// first, and the last bit that word and all after it (stackArgumentWords).
+using StackWordMask = uint64_t;
+
 /// The family of XMM0, the first of the eight vector argument registers.
 constexpr unsigned kX64VectorFamilyBase = 16;
 constexpr unsigned kX64VectorArgumentFamilies = 8;
@@ -82,6 +89,12 @@ constexpr uint8_t kX64VectorFamilyBytes = 16;
 /// may still return a value there.
 constexpr GPRFamilyMask kFPReturnWriteBit = GPRFamilyMask(1)
                                             << kX64VectorFamilyBase;
+
+/// In a may-write mask beside kFPReturnWriteBit, behind the families: the
+/// routine may return a number there.  One that copies memory through the
+/// register, or writes it on some ways only, returns none (NumberResult).
+constexpr GPRFamilyMask kNumberResultBit = kFPReturnWriteBit
+                                           << kX64VectorArgumentFamilies;
 
 /// The mask of the first \p Count vector argument families.
 constexpr GPRFamilyMask vectorArgumentFamilies(unsigned Count) {
@@ -130,21 +143,24 @@ struct AddressedSlotRead {
   bool operator==(const AddressedSlotRead &) const = default;
 };
 
-/// A push of an argument register into this function's own frame that no
-/// code of the function loads back and that no frame address the function
-/// lets out can reach: GCC's alignment `push %r8`.  It reads the register
-/// only where a call made while the slot lies at or above the call's stack
-/// pointer may read the slot as a stack argument; a push no call can read
-/// passes on nothing a caller set.
+/// A push of an argument register into a private slot, e.g. for alignment.
+/// If the body has no use for its value, only calls that can see the slot
+/// or a register reloaded from it can require the incoming argument.
 struct StackSlotArgumentRead {
   uint8_t Family = 0;
   uint8_t Width = 0;
-  /// Each such call: the routine whose stack-argument count
-  /// (CallRegisterSummaries::EntryStackArgs) bounds what it reads, keyed as
-  /// that count is (a callee's entry, an import's stub or slot, or the
-  /// routine a function-pointer variable starts at), or InvalidVA where no
-  /// count does; and the positional argument the slot would be to it.
-  std::vector<std::pair<va_t, int>> Observers;
+  struct Observer {
+    /// Keyed as CallRegisterSummaries::EntryStackArgs, or InvalidVA if
+    /// nothing bounds the call's reads.
+    va_t Callee;
+    /// The slot's positional index at the call, unless Restored is set.
+    int Position;
+    /// A direct tail call receives the value in this register family.
+    std::optional<uint8_t> Restored = std::nullopt;
+
+    auto operator<=>(const Observer &) const = default;
+  };
+  std::vector<Observer> Observers;
   /// A spill to the register's own home slot instead (x64HomeSpills): the
   /// routines this function hands an address of the caller's argument area,
   /// any of which may read what is left of the register there.  The pipeline
@@ -169,6 +185,14 @@ struct RegisterStep {
   /// Low bytes of a family this step writes without redefining the rest (1
   /// for DL, 2 for DX). A later read no wider than that is satisfied here.
   GPRReadWidths LowWrites{};
+  /// An x64 transfer or update whose low byte depends only on a byte
+  /// already written on every path. Reads still records the
+  /// instruction's full source access for physical observation proofs.
+  struct ByteTransfer {
+    uint8_t Source;
+    uint8_t Output;
+  };
+  std::optional<ByteTransfer> LocalByte;
   /// A direct call or branch into another function's entry.
   va_t Callee = InvalidVA;
   /// \p Callee is entered by a tail call (a branch into its entry or a
@@ -194,9 +218,18 @@ struct RegisterStep {
   /// that state's stack, and reads no register as this function was entered
   /// with it.
   bool ResumesContext = false;
-  /// A copy of a whole vector register into another (destination, source
-  /// family): the source is read as wide as the destination is live.
-  std::optional<std::pair<uint8_t, uint8_t>> VectorCopy;
+  /// A copy of a vector register into another: the source is read as wide as
+  /// the output is live.  A scalar operation that takes the rest of its result
+  /// from another register (`vaddsd xmm2, xmm1, xmm0` keeps the upper half of
+  /// XMM1) copies all but the low bytes, which it computes: it reads nothing
+  /// of that register where only those are live.
+  struct RegisterCopy {
+    uint8_t Output = 0;
+    uint8_t Source = 0;
+    /// The low bytes of the output the step computes, 0 where it copies them.
+    uint8_t Computed = 0;
+  };
+  std::optional<RegisterCopy> VectorCopy;
   /// An indirect or import call that returns.
   bool UnknownCall = false;
   /// A bitwise operation on a whole vector register: the family written and
@@ -245,10 +278,21 @@ struct RegisterBlock {
   std::vector<size_t> Succs;
 };
 
+/// What the floating-point return register holds where a body returns.
+struct NumberResult {
+  /// No way leaves a whole vector there that it loaded from memory.
+  bool Possible = false;
+  /// Some way leaves what the function was entered with.
+  bool Entered = false;
+  /// The direct callees whose result some way hands on.
+  std::set<va_t> From;
+};
+
 /// Direct call targets of \p F (including rewritten tail calls), and whether
 /// \p F has an effect this summary cannot describe.
 struct LocalRegisterEffect {
   GPRFamilyMask Writes = 0;
+  NumberResult Number;
   /// Integer argument families read only after a full write on every feasible
   /// path in a bounded scalar leaf. This refines ABI liveness, while the
   /// original steps retain their physical register reads and writes.
@@ -260,6 +304,9 @@ struct LocalRegisterEffect {
   /// No original-body proof unless localRegisterEffect establishes one.
   /// Opaque operations, contract-only calls and exceptional entries forbid it.
   bool BodyUnknown = true;
+  /// Destinations for which liveness must also track implicit observations
+  /// on return and at calls (RegisterStep::LocalByte).
+  GPRFamilyMask ByteTransferTargets = 0;
   GPRExitConstants ExitConstants;
   /// Complete, bounded straight-line scalar/CPUID body with an ordinary RET.
   /// Source call recovery may expand it after checking the caller's physical
@@ -306,17 +353,21 @@ struct LocalRegisterEffect {
   /// state (RegisterStep::ResumesContext): what it writes is unknown, what
   /// it reads at its entry is not.
   bool OnlyResumesContext = false;
-  /// The function only passes the integer arguments it is entered with on to
-  /// a routine one of them names: it writes no argument register of its
-  /// convention, and its one call is an indirect tail jump, or an indirect
-  /// call it returns from at once, whose target comes from an argument
+  /// The function passes the integer arguments it is entered with on to
+  /// a routine one of them names. It writes no argument register before the
+  /// indirect tail jump or call. Its target comes from an argument
   /// register or a stack argument through loads, constant offsets and copies
   /// (sqlite's `sqlite3OsRead`, `mov rax,[rdi]; jmp [rax+0x10]`; a Win64
   /// thunk's `sub rsp,38h; mov rax,[rsp+60h]; call rax; add rsp,38h; ret`).
+  /// The return sequence may adjust the x64 integer result by a constant.
+  /// On Win64 it may also store EAX or RAX directly to writable image data.
+  /// An add or subtract can use a same-width word read from image data.
+  /// A test of that result can skip an update before the common return.
+  /// A Win64 direct call may take the full result in RCX before the return.
   /// What that routine reads its callers show (forwarderEntryReads).
   bool ForwardsArguments = false;
   /// As ForwardsArguments, where the one call is a direct call the function
-  /// returns from at once and the result register holds a pointer from an
+  /// returns from and the result register holds a pointer from an
   /// argument by then.  The function forwards where that callee dispatches
   /// to the routine the register names, as a Control Flow Guard dispatcher
   /// does, which the solve knows and this body does not.
@@ -337,6 +388,9 @@ struct LocalRegisterEffect {
   /// UnknownStackReads too, where StackArgs also counts a slot some address
   /// of a range may reach.
   int ExactStackArgs = 0;
+  /// The words of the incoming stack arguments the body may read.
+  /// Meaningful only without UnknownStackReads.
+  StackWordMask StackWordsRead = 0;
   /// The body may read incoming stack arguments that this summary cannot
   /// bound: the stack pointer is lost, a pointer into the incoming arguments
   /// escapes, or control leaves for code no summary describes.
@@ -345,11 +399,10 @@ struct LocalRegisterEffect {
   /// the stub or slot they are reached through; they read this function's
   /// incoming stack arguments as their own.
   std::set<va_t> StackTailCallees;
-  /// A Win64 variadic function (`f(fmt, ...)`): the register position of its
-  /// first variadic argument, else -1.  Its prologue spills that register and
-  /// every later argument register to their home slots and hands a pointer to
-  /// the first of those slots on as the va_list.  Those spills are not
-  /// argument reads: a caller passes exactly the variadic arguments it sets.
+  /// First integer register saved for variadic arguments, else -1. Win64
+  /// hands a pointer to the first home slot on as the va_list. System V
+  /// saves the registers in a separate area and tests AL before saving the
+  /// vectors. The spills alone do not say how many arguments a call passes.
   int VariadicFrom = -1;
   /// A System V variadic function whose prologue tests AL and, where it is
   /// not zero, saves the vector argument registers to its register save
@@ -397,7 +450,7 @@ void joinPlainSteps(LocalRegisterEffect &Effect);
 
 struct CallRegisterSummaries {
   /// Families a call may change, for functions whose whole call tree is
-  /// known.
+  /// known, and whether it may return a number (kNumberResultBit).
   std::map<va_t, GPRFamilyMask> MayWrite;
   /// GPR writes over complete original bodies and their complete callees.
   /// No ABI-only preservation, vector, stack-pointer or save/restore proof.
@@ -416,6 +469,8 @@ struct CallRegisterSummaries {
   /// Unlike argument inference, this proof treats opaque calls as reading every
   /// register and
   /// never uses a nested call's may-write mask as a definite overwrite.
+  /// provesUnread() reads a mask: the bit of a vector family covers the first
+  /// four bytes, and one after all families the next four.
   std::map<va_t, GPRFamilyMask> Unread;
   /// Positional arguments implied by the incoming stack slots a function
   /// reads, including through tail calls (0 when none), for functions whose
@@ -426,6 +481,35 @@ struct CallRegisterSummaries {
   /// variadic arguments they set, and its definition takes the registers it
   /// spills.
   std::map<va_t, int> VariadicFrom;
+};
+
+/// Whether \p Unread, a mask of CallRegisterSummaries::Unread, covers the first
+/// \p Bytes of \p Family's register: any of a general register, and of a
+/// vector one those of a float or a double.
+constexpr bool provesUnread(GPRFamilyMask Unread, unsigned Family,
+                            unsigned Bytes) {
+  GPRFamilyMask Needed = GPRFamilyMask(1) << Family;
+  if (Family >= kX64VectorFamilyBase) {
+    if (Bytes > sizeof(double))
+      return false;
+    if (Bytes > sizeof(float))
+      Needed |= Needed << kX64VectorArgumentFamilies;
+  }
+  return (Unread & Needed) == Needed;
+}
+
+/// What debug information or the user states of the registers a call of a
+/// function uses: the bytes each parameter takes of its register and the
+/// result of the ones it comes back in.
+struct StatedCallRegisters {
+  GPRReadWidths Parameters{};
+  GPRReadWidths Results{};
+  /// How many arguments the function takes before the variable ones
+  /// (LocalRegisterEffect::VariadicFrom, which this decides over), else -1.
+  int VariadicFrom = -1;
+  /// The registers that hold a variable argument where a caller passes one,
+  /// which none of the function's reads asks for.
+  GPRFamilyMask Variable = 0;
 };
 
 /// Solve may-write and entry-read GPR sets over \p Funcs (entry -> local
@@ -484,35 +568,76 @@ std::set<va_t> argumentForwarders(const LocalRegisterEffectRefs &Funcs,
 /// argument has a position, so a stack argument lies behind every register:
 /// a caller that reads one of its own (LocalRegisterEffect::ExactStackArgs)
 /// holds each register it was entered with as a parameter, and a forwarder
-/// that reads one takes them all.  A forwarder no call of \p Funcs reaches
-/// is left out.
+/// that reads one takes them all. On Win64 a fixed, full-word parameter in
+/// the caller's declaration also witnesses its incoming value. No such
+/// evidence survives a clobber. A forwarder no call of \p Funcs reaches is
+/// left out.
 std::map<va_t, GPRReadWidths> forwarderEntryReads(
     const LocalRegisterEffectRefs &Funcs, Arch TheArch,
     llvm::ArrayRef<uint64_t> ArgumentRegisters, GPRFamilyMask VolatileFamilies,
-    const std::set<va_t> &DispatchThunks = {}, bool PositionalSlots = false);
+    const std::set<va_t> &DispatchThunks = {}, bool PositionalSlots = false,
+    const std::map<va_t, GPRReadWidths> &FixedEntryReads = {},
+    const std::map<va_t, StatedCallRegisters> &Stated = {});
 
-/// Prove unobserved incoming GPR families from the same register-flow bodies.
-/// Opaque effects, partial writes and exhausted work retain the input. Argument
-/// counts and pointer-variable initializer hints cannot establish this fact.
-std::map<va_t, GPRFamilyMask>
-proveUnreadCallRegisters(const LocalRegisterEffectRefs &Funcs);
+/// Prove unobserved incoming register families from the same register-flow
+/// bodies (CallRegisterSummaries::Unread). Opaque effects, partial writes and
+/// exhausted work retain the input. Argument counts and pointer-variable
+/// initializer hints cannot establish this fact. What reaches the return of a
+/// function of \p Stated in a register its result is not in is unobserved.
+std::map<va_t, GPRFamilyMask> proveUnreadCallRegisters(
+    const LocalRegisterEffectRefs &Funcs,
+    const std::map<va_t, StatedCallRegisters> &Stated = {});
 
-/// Direct calls whose i386 high result in EDX is completely overwritten
-/// on every path before a read, return or further call.
-std::set<va_t> i386UnreadHighResultSites(const LowFunc &F);
+/// The stack arguments, as \p Layout places them, that hold a byte from
+/// \p First to \p Last.  Both are offsets from the stack pointer the function
+/// is entered with.
+StackWordMask stackArgumentWords(const IntegerArgumentLayout &Layout,
+                                 int64_t First, int64_t Last);
+
+/// The stack arguments that neither the function at \p Entry nor code it
+/// leaves for with its caller's arguments reads; none where \p Funcs cannot
+/// say.  \p HandlerReads gives those the exception handlers of a function may
+/// read.
+StackWordMask
+unreadStackWords(const LocalRegisterEffectRefs &Funcs, va_t Entry,
+                 llvm::function_ref<StackWordMask(va_t)> HandlerReads);
+
+/// Calls of \p F that hand back no pair a loop could carry in the two result
+/// registers of \p A. A carried pair goes on to a further call and is used in
+/// the end. Results nobody reads are common, and one that is handed on or
+/// returned without a move is not to be told from them by itself. So it is no
+/// pair where every path completely overwrites the low word before any read;
+/// where every path overwrites one of the two before a return can hand both
+/// on; or where every path does so before a further call can take both. Any
+/// read of the high word speaks against the last two. \p TakesHigh tells
+/// whether a call takes the high word as an argument, if that is known.
+std::set<va_t> unreadPairResultSites(
+    Arch A, const LowFunc &F,
+    llvm::function_ref<std::optional<bool>(const LowOp &)> TakesHigh = nullptr);
+
+/// The functions that \p F calls directly with the high word of a pair result
+/// as its own caller left it: some path from the entry reaches the call without
+/// a write of that register or another call.
+std::set<va_t> callsHandedHighWord(Arch A, const LowFunc &F);
 
 /// Incoming x0-x7 never observed by a complete AAPCS64 void function.
 /// The caller must establish the void result independently of this proof.
 GPRFamilyMask unreadAArch64VoidArguments(const BinaryImage &Image,
                                          const LowFunc &Body);
 
-/// As above, over effects \p Funcs points at.
+/// As above, over effects \p Funcs points at.  \p Stated holds what is stated
+/// of functions with a body, each of which takes its parameters whatever that
+/// body reads.  Their calls pass them by the same statement, but a compiler
+/// that saw the body leaves out the setup of one it never reads
+/// (CallRegisterSummaries::Unread): a caller that sets no such argument is not
+/// taken to read a parameter of its own for it.
 CallRegisterSummaries solveCallRegisterEffects(
     const LocalRegisterEffectRefs &Funcs, GPRFamilyMask VolatileFamilies,
     GPRFamilyMask ArgumentFamilies, const std::set<va_t> &DispatchThunks = {},
     const std::map<va_t, GPRReadWidths> &FixedEntryReads = {},
     const std::map<va_t, int> &FixedEntryStackArgs = {},
-    const std::set<va_t> &VariadicImports = {});
+    const std::set<va_t> &VariadicImports = {},
+    const std::map<va_t, StatedCallRegisters> &Stated = {});
 
 } // namespace neverd
 

@@ -3,9 +3,9 @@
 
 The C writer passes a machine integer to a header-declared function's
 parameter through a cast when the parameter is an object pointer, which C
-does not convert to implicitly.  This script takes the functions NeverD
-declares through their headers (the registry in lib/libc/LibCNames.cpp) and
-asks clang's JSON AST of those headers which parameters are object pointers.
+does not convert to implicitly. This script takes the functions registered
+in include/neverd/libc/LibCHeaders.def and asks clang's JSON AST of their
+headers which parameters are object pointers.
 Function pointers and va_list are not: their own rules handle them.
 """
 from __future__ import annotations
@@ -13,14 +13,12 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parent.parent
-REGISTRY = ROOT / "lib" / "libc" / "LibCNames.cpp"
-HEADERS = ROOT / "include" / "neverd" / "libc"
+from libc_header_registry import HEADERS, header_groups, require_declarations
+
 OUTPUT = HEADERS / "LibCObjectPointerParams.inc"
 DEFAULT_TARGET = "x86_64-linux-gnu"
 # The glibc declarations, with their GNU and POSIX extensions visible.
@@ -30,30 +28,6 @@ MAX_AST_BYTES = 512 * 1024 * 1024
 TIMEOUT_SECONDS = 600
 TRAILING_QUALIFIERS = ("restrict", "__restrict", "__restrict__", "const",
                        "volatile")
-
-
-def registry_pairs():
-    """The (function list, header) constant names the registry registers."""
-    text = REGISTRY.read_text()
-    return re.findall(
-        r"registerFunctions\(All, ToHeader, (k\w+Functions), (k\w+Header)\);",
-        text)
-
-
-def header_constants():
-    """Every kXHeader name and kXFunctions list the libc headers define."""
-    headers, functions = {}, {}
-    for path in sorted(HEADERS.rglob("*.h")):
-        text = path.read_text()
-        for name, value in re.findall(
-                r'inline constexpr std::string_view (k\w+Header) = "([^"]+)";',
-                text):
-            headers[name] = value
-        for name, body in re.findall(
-                r"inline constexpr std::array (k\w+Functions) = \{(.*?)\};",
-                text, re.S):
-            functions[name] = re.findall(r'"([^"]+)"', body)
-    return headers, functions
 
 
 def compiles(clang, target, header, scratch):
@@ -147,18 +121,15 @@ def main():
     parser.add_argument("--output", type=Path, default=OUTPUT)
     args = parser.parse_args()
 
-    header_names, function_lists = header_constants()
-    groups = []
-    for functions, header in registry_pairs():
-        if functions not in function_lists or header not in header_names:
-            sys.exit(f"cannot read {functions} or {header}")
-        groups.append((header_names[header], function_lists[functions]))
+    groups = header_groups()
 
     with tempfile.TemporaryDirectory() as directory:
         scratch = Path(directory)
         available = [h for h, _ in groups
                      if compiles(args.clang, args.target, h, scratch)]
         found = declarations(args.clang, args.target, available, scratch)
+    require_declarations((name for _, names in groups for name in names),
+                         found)
 
     lines = [
         "// Parameters through which standard C and POSIX functions take an",

@@ -4,6 +4,7 @@
 #include "ProjectDatabase.h"
 #include "Theme.h"
 
+#include <QColor>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -17,6 +18,7 @@
 #include <QStandardPaths>
 #include <QSvgRenderer>
 #include <memory>
+#include <utility>
 
 namespace neverd::gui {
 namespace {
@@ -48,10 +50,26 @@ IconRoles toneRoles(const QString &name) {
 }
 
 /// The color a bundled icon is drawn in under the current theme.
-QColor iconColor(const QString &role) {
+QColor iconColor(const QString &role, IconUse ink) {
   const Theme &theme = Theme::instance();
-  const QColor tone = theme.chrome(role);
-  return tone.isValid() ? tone : theme.chrome(QStringLiteral("IconForeground"));
+  if (ink == IconUse::Quiet)
+    return theme.chrome(QStringLiteral("IconInline"));
+  if (ink == IconUse::Mode)
+    return theme.chrome(QStringLiteral("IconMode"));
+  const auto tone = theme.chrome(
+      ink == IconUse::Jump ? QStringLiteral("IconNavigation") : role);
+  if (!tone.isValid())
+    return theme.chrome(QStringLiteral("IconForeground"));
+  if (ink != IconUse::Jump && ink != IconUse::Family)
+    return tone;
+  // Use the value of the quiet tools, not their blue cast. Pulling all
+  // channels towards one gray keeps the destination's hue. Never fade
+  // a thin stroke to quiet it: opacity is how we mark unavailable tools.
+  const int gray = qGray(theme.chrome(QStringLiteral("IconInline")).rgb());
+  const auto tint = [gray](int channel) {
+    return gray + qRound((channel - gray) * 0.6);
+  };
+  return QColor(tint(tone.red()), tint(tone.green()), tint(tone.blue()));
 }
 
 /// The bundled icon at \p path with its `currentColor` painted in \p color.
@@ -70,19 +88,20 @@ class SvgIconEngine final : public QIconEngine {
 public:
   SvgIconEngine(QString name, std::shared_ptr<QSvgRenderer> renderer)
       : name_(std::move(name)), renderer_(std::move(renderer)) {}
-  SvgIconEngine(QString name, QString resourcePath, QString role)
+  SvgIconEngine(QString name, QString resourcePath, QString role, IconUse use)
       : name_(std::move(name)), resourcePath_(std::move(resourcePath)),
-        role_(std::move(role)) {}
+        role_(std::move(role)), use_(use) {}
 
   void paint(QPainter *painter, const QRect &rect, QIcon::Mode mode,
-             QIcon::State) override {
+             QIcon::State state) override {
     // A row's icon keeps its group's color on selection. Read the theme at
     // paint time so existing icons follow a switch. Plugin art stays as is.
     std::shared_ptr<QSvgRenderer> renderer = renderer_;
     if (!renderer) {
-      auto &themed = themed_[int(Theme::instance().mode())];
+      const auto ink = inkFor(state);
+      auto &themed = themed_[{Theme::instance().mode(), ink}];
       if (!themed)
-        themed = themedRenderer(resourcePath_, iconColor(role_));
+        themed = themedRenderer(resourcePath_, iconColor(role_, ink));
       renderer = themed;
     }
     painter->save();
@@ -103,12 +122,13 @@ public:
     // A closed file location combo requests a text-only (zero-size) icon.
     if (device.isEmpty())
       return {};
-    const QString key = QStringLiteral("neverd-icon:%1:%2x%3:%4:%5")
+    const QString key = QStringLiteral("neverd-icon:%1:%2x%3:%4:%5:%6")
                             .arg(name_)
                             .arg(device.width())
                             .arg(device.height())
                             .arg(int(mode))
-                            .arg(int(Theme::instance().mode()));
+                            .arg(int(Theme::instance().mode()))
+                            .arg(int(inkFor(state)));
     QPixmap result;
     if (!QPixmapCache::find(key, &result)) {
       result = QPixmap(device);
@@ -129,12 +149,24 @@ public:
   QString key() const override { return QStringLiteral("neverd-svg"); }
 
 private:
+  IconUse inkFor(QIcon::State state) const {
+    if (use_ == IconUse::Mode)
+      return state == QIcon::On ? IconUse::Command : IconUse::Mode;
+    // Hover changes the face, not the symbol. Only a latched tool takes
+    // back its command color, sharing the command's rendered pixmap.
+    if (use_ != IconUse::Command && use_ != IconUse::Row &&
+        (state == QIcon::On || Theme::instance().highContrast()))
+      return IconUse::Command;
+    return use_;
+  }
+
   QString name_;
   QString resourcePath_;
   QString role_;
+  IconUse use_ = IconUse::Command;
   std::shared_ptr<QSvgRenderer> renderer_;
-  /// One renderer per theme, made when first painted.
-  QHash<int, std::shared_ptr<QSvgRenderer>> themed_;
+  /// One renderer per theme and ink, made when first painted.
+  QHash<std::pair<Theme::Mode, IconUse>, std::shared_ptr<QSvgRenderer>> themed_;
 };
 } // namespace
 
@@ -195,13 +227,11 @@ QAbstractFileIconProvider *fileIcons() {
   return &provider;
 }
 
-namespace {
-/// Keep both the QIcon and the pixmap cached by its engine distinct for a
-/// command and a repeated row, even when they share an SVG.
-QIcon bundledIcon(const QString &name, bool row) {
-  static QHash<QString, QIcon> commands, rows;
-  auto &cache = row ? rows : commands;
-  if (auto it = cache.constFind(name); it != cache.cend())
+QIcon icon(const QString &name, IconUse use) {
+  // A toolbar, inline tool, menu and list can share an SVG, not a QIcon.
+  static QHash<std::pair<QString, IconUse>, QIcon> cache;
+  const auto key = std::pair{name, use};
+  if (auto it = cache.constFind(key); it != cache.cend())
     return *it;
   QIcon result;
   const QString path = IconPrefix + name + QStringLiteral(".svg");
@@ -211,18 +241,17 @@ QIcon bundledIcon(const QString &name, bool row) {
   // boundary.
   if (QFile::exists(path)) {
     const auto roles = toneRoles(name);
-    result = QIcon(new SvgIconEngine(row ? QStringLiteral("row:") + name : name,
-                                     path, row ? roles.row : roles.command));
+    result = QIcon(new SvgIconEngine(
+        name, path, use == IconUse::Row ? roles.row : roles.command, use));
     // Partial names typed in an icon field aren't reusable resources.
-    cache.insert(name, result);
+    cache.insert(key, result);
   }
   return result;
 }
-} // namespace
 
-QIcon icon(const QString &name) { return bundledIcon(name, false); }
+QIcon rowIcon(const QString &name) { return icon(name, IconUse::Row); }
 
-QIcon rowIcon(const QString &name) { return bundledIcon(name, true); }
+QIcon toolIcon(const QString &name) { return icon(name, IconUse::Quiet); }
 
 QIcon fileIconForName(const QFileInfo &file) {
   const QString suffix = file.suffix().toLower();

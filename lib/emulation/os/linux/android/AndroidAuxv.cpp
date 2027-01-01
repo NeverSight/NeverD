@@ -3,6 +3,7 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+#include "../kernel/LinuxKernelAvailability.h"
 #include "AndroidInternal.h"
 
 #include "neverd/emulation/Limits.h"
@@ -27,6 +28,13 @@ llvm::Error validateAuxiliaryVector(const AndroidNativeOptions &Options) {
 BionicResult Bionic::queryAuxiliaryVector(const NativeCallEvent &Call) {
   const auto &Entries = Options.Android->AuxiliaryVector;
   if (!Entries) {
+    if (Call.Arguments[0] == linux_model::AuxPageSize && Options.LinuxKernel &&
+        Options.LinuxKernel->PageSize)
+      return value(Layout.PageSize);
+    if (Options.LinuxKernel)
+      if (auto V = linux_model::rseqAuxValue(*Options.LinuxKernel,
+                                             Call.Arguments[0]))
+        return value(*V);
     Result.Stop = ProcessStopReason::UnsupportedService;
     Result.Diagnostic = diagnostic::AuxiliaryVectorUnspecified;
     return std::optional<BionicValue>();

@@ -57,7 +57,8 @@ struct IntegerCallArguments {
 
 /// Complete scalar integer/pointer operands, in registers or on the stack.
 /// Locations are in source order; widths exclude ABI slot padding.
-/// This argument contract makes no additional claim about result registers.
+/// A pointer returned outside the ordinary integer register needs its own
+/// carrier. No result register is inferred from an argument's type.
 struct FixedIntegerCallArguments {
   struct Parameter {
     SourceABICarrierKind Kind = SourceABICarrierKind::None;
@@ -67,6 +68,7 @@ struct FixedIntegerCallArguments {
     bool operator==(const Parameter &) const = default;
   };
   std::vector<Parameter> Parameters;
+  std::optional<uint64_t> PointerResultRegister = std::nullopt;
   bool operator==(const FixedIntegerCallArguments &) const = default;
 };
 

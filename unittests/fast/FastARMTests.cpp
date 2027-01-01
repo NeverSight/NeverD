@@ -147,6 +147,123 @@ BinaryImage armWordsImage(llvm::ArrayRef<uint32_t> Words,
   return Image;
 }
 
+// AAPCS has the caller widen an argument narrower than a register, so a
+// function that keeps one or passes it on reads the register whole. All its
+// callers together say how wide the argument is: where each gives it a number
+// of a byte, and one cuts a value to that or two read one, it is a byte.
+TEST(FastARM, AParameterIsAsWideAsEveryCallerMakesIt) {
+  BinaryImage Image = armWordsImage({
+      0xe2800001, // 0x401000 tick: add r0, r0, #1
+      0xe12fff1e, //   bx lr
+      0xe92d4010, // 0x401008 send: push {r4, lr}
+      0xe5820000, //   str r0, [r2]
+      0xe5821004, //   str r1, [r2, #0x4]
+      0xe3a00005, //   mov r0, #5
+      0xebfffff8, //   bl tick
+      0xe8bd8010, //   pop {r4, pc}
+      0xe92d4010, // 0x401020 reads_one: push {r4, lr}
+      0xe6ff1071, //   uxth r1, r1
+      0xe5d00000, //   ldrb r0, [r0]
+      0xebfffff5, //   bl send
+      0xe8bd8010, //   pop {r4, pc}
+      0xe92d4010, // 0x401034 cuts_one: push {r4, lr}
+      0xe20100ff, //   and r0, r1, #255
+      0xe3a01c03, //   mov r1, #768
+      0xebfffff0, //   bl send
+      0xe8bd8010, //   pop {r4, pc}
+      0xe92d4010, // 0x401048 relay: push {r4, lr}
+      0xe3a01005, //   mov r1, #5
+      0xebffffec, //   bl send
+      0xe2800001, //   add r0, r0, #1
+      0xe8bd8010, //   pop {r4, pc}
+      0xe92d4010, // 0x40105c calls_relay: push {r4, lr}
+      0xe6ef0070, //   uxtb r0, r0
+      0xebfffff7, //   bl relay
+      0xe8bd8010, //   pop {r4, pc}
+      0xe92d4010, // 0x40106c mixes: push {r4, lr}
+      0xe5810000, //   str r0, [r1]
+      0xebffffe1, //   bl tick
+      0xe8bd8010, //   pop {r4, pc}
+      0xe92d4010, // 0x40107c mixes_byte: push {r4, lr}
+      0xe6ef0070, //   uxtb r0, r0
+      0xebfffff8, //   bl mixes
+      0xe8bd8010, //   pop {r4, pc}
+      0xe92d4010, // 0x40108c mixes_word: push {r4, lr}
+      0xe5900000, //   ldr r0, [r0]
+      0xebfffff4, //   bl mixes
+      0xe8bd8010, //   pop {r4, pc}
+      0xe5810000, // 0x40109c keeps: str r0, [r1]
+      0xe12fff1e, //   bx lr
+      0xe92d4010, // 0x4010a4 keeps_byte: push {r4, lr}
+      0xe6ef0070, //   uxtb r0, r0
+      0xebfffffa, //   bl keeps
+      0xe8bd8010, //   pop {r4, pc}
+      0xe92d4010, // 0x4010b4 reads_byte: push {r4, lr}
+      0xe5d00000, //   ldrb r0, [r0]
+      0xeb000000, //   bl counts
+      0xe8bd8010, //   pop {r4, pc}
+      0xe92d4010, // 0x4010c4 counts: push {r4, lr}
+      0xe5810000, //   str r0, [r1]
+      0xe3a00000, //   mov r0, #0
+      0xebffffca, //   bl tick
+      0xe8bd8010, //   pop {r4, pc}
+      0xe92d4010, // 0x4010d8 entry: push {r4, lr}
+      0xe5810000, //   str r0, [r1]
+      0xe3a00000, //   mov r0, #0
+      0xebffffc5, //   bl tick
+      0xe8bd8010, //   pop {r4, pc}
+      0xe92d4010, // 0x4010ec calls_entry: push {r4, lr}
+      0xe6ef0070, //   uxtb r0, r0
+      0xebfffff7, //   bl entry
+      0xe8bd8010, //   pop {r4, pc}
+  });
+  Image.Entry = 0x4010d8;
+  const std::vector<std::pair<va_t, std::string>> Functions = {
+      {0x401000, "tick"},        {0x401008, "send"},
+      {0x401020, "reads_one"},   {0x401034, "cuts_one"},
+      {0x401048, "relay"},       {0x40105c, "calls_relay"},
+      {0x40106c, "mixes"},       {0x40107c, "mixes_byte"},
+      {0x40108c, "mixes_word"},  {0x40109c, "keeps"},
+      {0x4010a4, "keeps_byte"},  {0x4010b4, "reads_byte"},
+      {0x4010c4, "counts"},      {0x4010d8, "entry"},
+      {0x4010ec, "calls_entry"},
+  };
+  const std::string Text = fasttest::decompile(Image, Functions);
+  for (const char *Heading : {
+           // One caller cuts the first argument to a byte, others read one
+           // or were given one; the second fits in two bytes in every call.
+           "send(uint8_t r0, uint16_t r1, uint32_t r2)",
+           // Its caller cuts what it gives.
+           "relay(uint8_t r0, ",
+           // One caller gives it a whole word.
+           "mixes(uint32_t r0, uint32_t r1)",
+           // One that calls nothing is told by its own code.
+           "keeps(uint32_t r0, uint32_t r1)",
+           // A byte a single caller reads may become any number.
+           "counts(uint32_t r0, uint32_t r1)",
+           // What callers the image does not show give is not known.
+           "entry(uint32_t r0, uint32_t r1)",
+       })
+    EXPECT_NE(Text.find(std::string(" ") + Heading), std::string::npos)
+        << Heading << '\n'
+        << Text;
+  // The text reads the narrower parameter as the whole number.
+  EXPECT_NE(functionText(Text, "send").find("*(uint32_t *)r2 = r0;"),
+            std::string::npos)
+      << Text;
+  // One whose address is held somewhere may be called from there with
+  // anything.
+  static constexpr uint8_t Table[] = {0x08, 0x10, 0x40, 0x00};
+  fasttest::mapBytes(Image, ".data", 0x403000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Table), std::end(Table));
+  const std::string Held = fasttest::decompile(Image, Functions);
+  EXPECT_NE(Held.find(" send(uint32_t r0, uint32_t r1, uint32_t r2)"),
+            std::string::npos)
+      << Held;
+  EXPECT_NE(Held.find(" relay(uint8_t r0, "), std::string::npos) << Held;
+}
+
 // Both ways an ARM function sets up r11 leave it at the word right below
 // the stack pointer the function starts with, whether or not that word is
 // the link register's, and its operands count from there.
@@ -526,12 +643,12 @@ TEST(FastARM, ReadsThumbInstructionsUnderOneCondition) {
 // condition fails.
 TEST(FastARM, ReadsAReturnUnderACondition) {
   const std::string Function = functionText(decompile(), "last");
-  // The store and the return are under the test; where it fails the
-  // function goes on to return 9.
+  // The store and the return, of what the function was passed, are under
+  // the test; where it fails the function goes on to return 9.
   EXPECT_NE(Function.find("if (r0 != 0) {\n        return 9;"),
             std::string::npos)
       << Function;
-  EXPECT_NE(Function.find("*(uint32_t *)r2 = r1;\n    return;"),
+  EXPECT_NE(Function.find("*(uint32_t *)r2 = r1;\n    return r0;"),
             std::string::npos)
       << Function;
   EXPECT_EQ(Function.find("z = "), std::string::npos) << Function;
@@ -1284,6 +1401,228 @@ TEST(FastARM, AJumpEveryThumbOperationSharesGoesByTheAddress) {
   for (const char *Part : {"uint32_t runs(uint8_t *r0)\n", "& 0xfffffffe) {\n",
                            "case 0x401010:", "case 0x401020:", "return r1;"})
     EXPECT_NE(Runs.find(Part), std::string::npos) << Part << "\n" << All;
+}
+
+// Jumps whose cases the image says nothing of, neither by its mapping symbols
+// nor by one mode for all of it: the jump says how each of them is read.
+// Thumb code, at 0x401000:
+//
+//   bytes:    cmp r0, #3; bhi 9f; tbb [pc, r0]; four distances;
+//             four cases: movs r0, #10/#20/#30/#40; bx lr;
+//             9: movs r0, #0; bx lr
+//   halves:   the same with tbh; movs r0, #11/#21/#31/#41; 9: movs r0, #1
+//   words:    cmp r0, #3; bhi 9f; adr r2, table;
+//             ldr.w r3, [r2, r0, lsl #2]; add r3, r2; bx r3;
+//             table: four distances from it, each with the Thumb bit;
+//             movs r0, #12/#22/#32/#42; 9: movs r0, #2
+//   enters:   bx pc; nop; ARM code: add r0, r0, r1, lsl #2; bx lr
+//
+// and ARM code:
+//
+//   branches: cmp r0, #5; addls pc, pc, r0, lsl #2; b 9f;
+//             b 2f; b 9f; b 3f; b 9f; b 2f; b leaf;
+//             2: mov r0, #13; bx lr; 3: mov r0, #23; bx lr;
+//             9: mov r0, #3; bx lr
+//   leaf:     add r0, r0, r1; bx lr
+//   unrolled: cmp r2, #3; addls pc, pc, r2, lsl #2; b 9f;
+//             eor r0, r0, r1; add r0, r0, r1; eor r0, r0, r1; 9: bx lr
+constexpr uint8_t JumpCode[] = {
+    0x03, 0x28, 0x0b, 0xd8, 0xdf, 0xe8, 0x00, 0xf0, 0x02, 0x04, 0x06, 0x08,
+    0x0a, 0x20, 0x70, 0x47, 0x14, 0x20, 0x70, 0x47, 0x1e, 0x20, 0x70, 0x47,
+    0x28, 0x20, 0x70, 0x47, 0x00, 0x20, 0x70, 0x47, 0x03, 0x28, 0x0d, 0xd8,
+    0xdf, 0xe8, 0x10, 0xf0, 0x04, 0x00, 0x06, 0x00, 0x08, 0x00, 0x0a, 0x00,
+    0x0b, 0x20, 0x70, 0x47, 0x15, 0x20, 0x70, 0x47, 0x1f, 0x20, 0x70, 0x47,
+    0x29, 0x20, 0x70, 0x47, 0x01, 0x20, 0x70, 0x47, 0x03, 0x28, 0x15, 0xd8,
+    0x02, 0xa2, 0x52, 0xf8, 0x20, 0x30, 0x13, 0x44, 0x18, 0x47, 0x00, 0xbf,
+    0x11, 0x00, 0x00, 0x00, 0x15, 0x00, 0x00, 0x00, 0x19, 0x00, 0x00, 0x00,
+    0x1d, 0x00, 0x00, 0x00, 0x0c, 0x20, 0x70, 0x47, 0x16, 0x20, 0x70, 0x47,
+    0x20, 0x20, 0x70, 0x47, 0x2a, 0x20, 0x70, 0x47, 0x02, 0x20, 0x70, 0x47,
+    0x78, 0x47, 0x00, 0xbf, 0x01, 0x01, 0x80, 0xe0, 0x1e, 0xff, 0x2f, 0xe1,
+    0x05, 0x00, 0x50, 0xe3, 0x00, 0xf1, 0x8f, 0x90, 0x09, 0x00, 0x00, 0xea,
+    0x04, 0x00, 0x00, 0xea, 0x07, 0x00, 0x00, 0xea, 0x04, 0x00, 0x00, 0xea,
+    0x05, 0x00, 0x00, 0xea, 0x00, 0x00, 0x00, 0xea, 0x05, 0x00, 0x00, 0xea,
+    0x0d, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1, 0x17, 0x00, 0xa0, 0xe3,
+    0x1e, 0xff, 0x2f, 0xe1, 0x03, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1,
+    0x01, 0x00, 0x80, 0xe0, 0x1e, 0xff, 0x2f, 0xe1, 0x03, 0x00, 0x52, 0xe3,
+    0x02, 0xf1, 0x8f, 0x90, 0x02, 0x00, 0x00, 0xea, 0x01, 0x00, 0x20, 0xe0,
+    0x01, 0x00, 0x80, 0xe0, 0x01, 0x00, 0x20, 0xe0, 0x1e, 0xff, 0x2f, 0xe1,
+};
+
+std::string decompileJumps() {
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::MixedARMThumb;
+  Image.ARMModeRequiresLocalEvidence = true;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(JumpCode), std::end(JumpCode));
+  for (va_t Entry : {0x401000, 0x401020, 0x401044, 0x401078})
+    Image.ARMCodeModeEntries[Entry] = InstructionMode::Thumb;
+  for (va_t Entry : {0x401084, 0x4010c0, 0x4010c8})
+    Image.ARMCodeModeEntries[Entry] = InstructionMode::ARM;
+  return fasttest::decompile(Image, {{0x401000, "bytes"},
+                                     {0x401020, "halves"},
+                                     {0x401044, "words"},
+                                     {0x401078, "enters"},
+                                     {0x401084, "branches"},
+                                     {0x4010c0, "leaf"},
+                                     {0x4010c8, "unrolled"}});
+}
+
+TEST(FastARM, AnIndexAddedToALiteralTableIsAnInteger) {
+  // ldr r2, pool / cmp r0, #2 / bhi other / ldrb r3, [r2, r0]
+  // add pc, pc, r3, lsl #2. The bytes select a call, add or xor.
+  // The address loaded into r2 before the branch belongs to the image.
+  static constexpr uint8_t Text[] = {
+      0x3c, 0x20, 0x9f, 0xe5, 0x02, 0x00, 0x50, 0xe3, 0x09, 0x00, 0x00, 0x8a,
+      0x00, 0x30, 0xd2, 0xe7, 0x03, 0xf1, 0x8f, 0xe0, 0x00, 0x03, 0x05, 0x00,
+      0x10, 0x40, 0x2d, 0xe9, 0x06, 0x00, 0x00, 0xeb, 0x10, 0x80, 0xbd, 0xe8,
+      0xc1, 0x00, 0x80, 0xe2, 0x1e, 0xff, 0x2f, 0xe1, 0x83, 0x00, 0x20, 0xe2,
+      0x1e, 0xff, 0x2f, 0xe1, 0x49, 0x00, 0x20, 0xe2, 0x1e, 0xff, 0x2f, 0xe1,
+      0x7b, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1, 0x00, 0x14, 0x02, 0x00};
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::ARM;
+  Image.LoadsAtLinkAddress = true;
+  Image.Entry = 0x213ec;
+  // A file-backed header covers address zero. Small image addresses can
+  // also be record offsets, so the selector itself has to decide.
+  static constexpr uint8_t Header[] = {0x7f, 0x45, 0x4c, 0x46};
+  fasttest::mapBytes(Image, "header", 0, SegmentFlags::Readable,
+                     std::begin(Header), std::end(Header));
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Text), std::end(Text));
+  const std::string All =
+      fasttest::decompile(Image, {{Image.Entry, "choose"}, {0x21428, "leaf"}});
+  const std::string Choose = functionText(All, "choose");
+  for (const char *Part : {"uint32_t choose(uint32_t r0)", "switch (r0) {",
+                           "case 2:", "return leaf();"})
+    EXPECT_NE(Choose.find(Part), std::string::npos) << Part << "\n" << All;
+}
+
+TEST(FastARM, ACaseIsReadInTheInstructionSetTheJumpGoesOnIn) {
+  const std::string All = decompileJumps();
+  for (const auto &[Name, Returned] :
+       {std::pair<const char *, std::vector<const char *>>{
+            "bytes", {"0xa", "0x14", "0x1e", "0x28", "0"}},
+        {"halves", {"0xb", "0x15", "0x1f", "0x29", "1"}},
+        {"words", {"0xc", "0x16", "0x20", "0x2a", "2"}}}) {
+    const std::string Function = functionText(All, Name);
+    EXPECT_NE(Function.find("switch (r0) {"), std::string::npos) << All;
+    for (size_t Case = 0; Case != Returned.size(); ++Case) {
+      std::string Wanted = std::string("return ") + Returned[Case] + ";\n";
+      if (Case != 4)
+        Wanted = "case " + std::to_string(Case) + ":\n        " + Wanted;
+      EXPECT_NE(Function.find(Wanted), std::string::npos) << Wanted << All;
+    }
+  }
+  EXPECT_NE(functionText(All, "enters").find("return r0 + (r1 << 2);"),
+            std::string::npos)
+      << All;
+}
+
+// The branches a jump goes into are the machine's way to each case and no
+// part of it: values that lead to one place are one case, and one that leaves
+// for another function does so from there.
+TEST(FastARM, AJumpIntoARunOfBranchesHasTheCasesTheyLeadTo) {
+  const std::string Function = functionText(decompileJumps(), "branches");
+  for (const char *Part :
+       {"    if (r0 <= 5) {\n        switch (r0) {\n",
+        "        case 0:\n        case 4:\n            return 0xd;\n",
+        "        case 1:\n        case 3:\n            break;\n",
+        "        case 2:\n            return 0x17;\n",
+        "        case 5:\n            return leaf(r0, r1); // jumps there\n",
+        "\n    }\n    return 3;\n"})
+    EXPECT_NE(Function.find(Part), std::string::npos) << Part << Function;
+  EXPECT_EQ(Function.find("goto"), std::string::npos) << Function;
+}
+
+// Code that does a part of the work at each place a jump may go into goes on
+// from one place to the next.
+TEST(FastARM, AJumpIntoUnrolledCodeRunsTheRestOfIt) {
+  const std::string Function = functionText(decompileJumps(), "unrolled");
+  EXPECT_NE(Function.find("switch (r2) {"), std::string::npos) << Function;
+  for (const char *Part : {"case 0:", "case 1:", "case 2:"})
+    EXPECT_NE(Function.find(Part), std::string::npos) << Part << Function;
+  EXPECT_EQ(Function.find("case 3:\n        r0"), std::string::npos)
+      << Function;
+}
+
+// The tables of ARM code, at 0x401000, whose distances count words where they
+// are narrower than one, as an instruction is a word long:
+//
+//   bytes:    ldr r3, =0x402000; cmp r0, #3; bhi 9f; ldrb r0, [r3, r0];
+//             add pc, pc, r0, lsl #2; nop; four cases: mov r0, #14/#24/#34/#44;
+//             bx lr; 9: mov r0, #4; bx lr
+//   halves:   the same by add r0, r0, r0; ldrh r0, [r3, r0] and 0x402004;
+//             mov r0, #15/#25/#35/#45; 9: mov r0, #5
+//   chosen:   cmp r0, #3; mvnhi r0, #0; bxhi lr; add r2, pc, #4;
+//             ldr r0, [r2, r0, lsl #2]; add pc, r2, r0; four distances from
+//             the table; mov r0, #16/#26/#36/#46
+constexpr uint8_t WordTableCode[] = {
+    0x38, 0x30, 0x9f, 0xe5, 0x03, 0x00, 0x50, 0xe3, 0x0a, 0x00, 0x00, 0x8a,
+    0x00, 0x00, 0xd3, 0xe7, 0x00, 0xf1, 0x8f, 0xe0, 0x00, 0xf0, 0x20, 0xe3,
+    0x0e, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1, 0x18, 0x00, 0xa0, 0xe3,
+    0x1e, 0xff, 0x2f, 0xe1, 0x22, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1,
+    0x2c, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1, 0x04, 0x00, 0xa0, 0xe3,
+    0x1e, 0xff, 0x2f, 0xe1, 0x00, 0x20, 0x40, 0x00, 0x3c, 0x30, 0x9f, 0xe5,
+    0x03, 0x00, 0x50, 0xe3, 0x0b, 0x00, 0x00, 0x8a, 0x00, 0x00, 0x80, 0xe0,
+    0xb0, 0x00, 0x93, 0xe1, 0x00, 0xf1, 0x8f, 0xe0, 0x00, 0xf0, 0x20, 0xe3,
+    0x0f, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1, 0x19, 0x00, 0xa0, 0xe3,
+    0x1e, 0xff, 0x2f, 0xe1, 0x23, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1,
+    0x2d, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1, 0x05, 0x00, 0xa0, 0xe3,
+    0x1e, 0xff, 0x2f, 0xe1, 0x04, 0x20, 0x40, 0x00, 0x03, 0x00, 0x50, 0xe3,
+    0x00, 0x00, 0xe0, 0x83, 0x1e, 0xff, 0x2f, 0x81, 0x04, 0x20, 0x8f, 0xe2,
+    0x00, 0x01, 0x92, 0xe7, 0x00, 0xf0, 0x82, 0xe0, 0x10, 0x00, 0x00, 0x00,
+    0x18, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x28, 0x00, 0x00, 0x00,
+    0x10, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1, 0x1a, 0x00, 0xa0, 0xe3,
+    0x1e, 0xff, 0x2f, 0xe1, 0x24, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1,
+    0x2e, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1,
+};
+constexpr uint8_t WordTables[] = {0, 2, 4, 6, 0, 0, 2, 0, 4, 0, 6, 0};
+
+// In \p chosen the register of the index holds another value where the
+// function returns before the jump: it is the index where the jump runs.
+TEST(FastARM, TablesOfARMCodeCountWords) {
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::ARM;
+  Image.LoadsAtLinkAddress = true;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(WordTableCode), std::end(WordTableCode));
+  fasttest::mapBytes(Image, ".rodata", 0x402000, SegmentFlags::Readable,
+                     std::begin(WordTables), std::end(WordTables));
+  const std::string All = fasttest::decompile(
+      Image, {{0x401000, "bytes"}, {0x401044, "halves"}, {0x40108c, "chosen"}});
+  for (const auto &[Name, Returned] :
+       {std::pair<const char *, std::vector<const char *>>{
+            "bytes", {"0xe", "0x18", "0x22", "0x2c", "4"}},
+        {"halves", {"0xf", "0x19", "0x23", "0x2d", "5"}},
+        {"chosen", {"0x10", "0x1a", "0x24", "0x2e", "r0"}}}) {
+    const std::string Function = functionText(All, Name);
+    const size_t Switch = Function.find("switch (r0) {\n");
+    ASSERT_NE(Switch, std::string::npos) << All;
+    const std::string Indent(Switch - (Function.rfind('\n', Switch) + 1), ' ');
+    for (size_t Case = 0; Case != Returned.size(); ++Case) {
+      std::string Wanted = std::string("return ") + Returned[Case] + ";\n";
+      if (Case != 4)
+        Wanted = Indent + "case " + std::to_string(Case) + ":\n" + Indent +
+                 "    " + Wanted;
+      EXPECT_NE(Function.find(Wanted), std::string::npos) << Wanted << All;
+    }
+  }
 }
 
 } // namespace

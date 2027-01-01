@@ -524,6 +524,36 @@ TEST(LLVMImportVeneerBoundary,
   EXPECT_TRUE(Imported->isDeclaration());
 }
 
+TEST(LLVMImportVeneerBoundary, OnlyAnotherImportSlotOrAVeneerRenamesTheBody) {
+  // A hybrid auxiliary slot denotes another slot. An ordinary slot at the
+  // same address needs independent evidence of a veneer.
+  for (bool Auxiliary : {false, true})
+    for (bool Veneer : {false, true}) {
+      SCOPED_TRACE(Auxiliary);
+      SCOPED_TRACE(Veneer);
+      BinaryImage Image = makeCodePointerImage();
+      Image.CodePtrRelocSlots.clear();
+      addImport(Image, "procedure", Auxiliary ? IATVA : LocalVA);
+      if (Auxiliary)
+        Image.HybridAuxiliaryImportSlots.emplace_back(LocalVA, IATVA);
+      if (Veneer)
+        ASSERT_TRUE(Image.recordImportStub(LocalVA, 0));
+
+      llvm::LLVMContext Context;
+      auto Module = MedLLVMEmitter().emit(
+          {makeLocalFunction("procedure")}, Context, "import-entry-name",
+          Arch::X64, {}, &Image, BinaryFormat::COFF);
+      ASSERT_NE(Module, nullptr);
+      expectValidModule(*Module);
+      std::string Name = "procedure";
+      if (Auxiliary || Veneer)
+        Name += "_" + llvm::utohexstr(LocalVA);
+      const llvm::Function *Body = Module->getFunction(Name);
+      ASSERT_NE(Body, nullptr);
+      EXPECT_FALSE(Body->isDeclaration());
+    }
+}
+
 TEST(LLVMImportVeneerBoundary, ACallNamingAnImportReachesTheLocalFunction) {
   // MinGW's own atexit calls _crt_atexit; msvcrt.dll's atexit is another
   // function.  A call to the local one names it by its symbol, which spells

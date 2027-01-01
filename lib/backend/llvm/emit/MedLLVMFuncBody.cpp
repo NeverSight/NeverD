@@ -24,6 +24,7 @@
 #include "neverd/ArchSupport.h"
 #include "neverd/Common.h"
 #include "neverd/Limits.h"
+#include "neverd/analysis/LLVMPrivateFrameRegions.h"
 #include "neverd/backend/LLVMAnalysisDispatch.h"
 #include "neverd/backend/LLVMControlFlowFailure.h"
 #include "neverd/backend/LLVMSourceUnknownValue.h"
@@ -667,6 +668,8 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
           llvm::ArrayType::get(llvm::Type::getInt8Ty(*Ctx), StorageSize);
       FrameAlloca = FrameB.CreateAlloca(FrameTy, nullptr, "frame");
       FrameAlloca->setAlignment(llvm::Align(FrameAlignment));
+      if (Func.ObjectRegions)
+        setFrameRegions(*FrameAlloca, *Func.ObjectRegions);
       auto *FrameEnd = FrameB.CreateInBoundsGEP(
           llvm::Type::getInt8Ty(*Ctx), FrameAlloca,
           llvm::ConstantInt::get(llvm::Type::getInt64Ty(*Ctx), FrameBaseOffset),
@@ -1315,6 +1318,11 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
         emitOp(Op, Builder, Blk.Id, static_cast<int>(OI));
         break;
       }
+      if (Op.Opcode == NdOp::INTRINSIC && TargetArch == Arch::X86 &&
+          TargetFormat == BinaryFormat::COFF && Func.RegistrationStates &&
+          !AnalysisRecoveryForSource &&
+          emitX86RegistrationDivision(Blk, OI, Builder))
+        continue;
       if (Op.Opcode == NdOp::LOAD && TargetArch == Arch::X86 &&
           Op.MemoryAddressSpace != NdMemoryAddressSpace::Default &&
           TargetFormat == BinaryFormat::ELF && !Func.SkippedSSA &&
@@ -1388,16 +1396,17 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
         // An x86 RET's jump to a computed word (X86ReturnSlot.h) may reach
         // the caller again: the path returns after it, so LLVM keeps the
         // caller's continuation, and LLVMC prints nothing after the jump.
-        const auto ReturnTransfer = [&] {
+        const auto EndsWith = [&](Intrinsic Id) {
+          if (Blk.Ops.empty())
+            return false;
           const MedOp &Last = Blk.Ops.back();
-          return Last.NumInputs >= 1 && Last.Inputs[0].isConst() &&
-                 Last.Inputs[0].ConstVal ==
-                     static_cast<uint64_t>(Intrinsic::X86ReturnTransfer);
+          return Last.Opcode == NdOp::INTRINSIC && Last.NumInputs >= 1 &&
+                 Last.Inputs[0].isConst() &&
+                 Last.Inputs[0].ConstVal == static_cast<uint64_t>(Id);
         };
         if (Func.DoesNotReturn)
           Builder.CreateUnreachable();
-        else if (!Blk.Ops.empty() && Blk.Ops.back().Opcode == NdOp::INTRINSIC &&
-                 ReturnTransfer()) {
+        else if (EndsWith(Intrinsic::X86ReturnTransfer)) {
           // What reaches a caller after the jump, if anything does, is no
           // value it could know: an unrecovered one, which its code cannot
           // fold.
@@ -1408,7 +1417,17 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
             EmitDefaultRet();
         } else if (RunsOff)
           EmitLeftImage(Builder, RunsOffSite(), Blk.EndAddr);
-        else if (!Blk.Ops.empty() && Blk.Ops.back().Opcode == NdOp::INTRINSIC)
+        else if ((EndsWith(Intrinsic::Int3) || EndsWith(Intrinsic::Int1)) &&
+                 !Blk.Ops.back().DoesNotReturn &&
+                 Blk.Ops.back().NumInputs == 1 && Blk.EndAddr != InvalidVA &&
+                 Blk.EndAddr > Blk.Ops.back().Addr) {
+          // The CFG stopped at the function boundary. Keep the actual
+          // continuation: a long or prefixed INT 3 takes more than one byte.
+          llvm_control_flow_failure::create(
+              Builder, llvm_control_flow_failure::Reason::ResumeOutside,
+              Blk.Ops.back().Addr, Blk.EndAddr);
+          Builder.CreateUnreachable();
+        } else if (!Blk.Ops.empty() && Blk.Ops.back().Opcode == NdOp::INTRINSIC)
           EmitLeftImage(Builder);
         else
           EmitDefaultRet();
@@ -1491,7 +1510,14 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
 
     // Group: (PredId, TargetBlockId) → list of (PhiOutput, PhiArg)
     using EdgeKey = std::pair<int, int>;
-    std::map<EdgeKey, std::vector<std::pair<MedVar, MedVar>>> EdgePhis;
+    struct EdgeCopy {
+      const MedVar &Dst, &Src;
+      llvm::AllocaInst *Original;
+      llvm::AllocaInst *ReturnSlot;
+      llvm::Constant *Address;
+      llvm::Value *Pending = nullptr;
+    };
+    std::map<EdgeKey, std::vector<EdgeCopy>> EdgePhis;
     // A guarded block that falls through into the block its scope resumes at
     // (MinGW's startup code) reaches that block both ways; its ordinary edge
     // keeps the copies.
@@ -1512,13 +1538,17 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
       for (auto &Phi : Blk.Phis) {
         if (AArch64ReturnProtectionPhis.contains(&Phi))
           continue;
+        const auto Returned = planReturnedDataPhi(Blk, Phi);
         for (auto &[PredId, Var] : Phi.Args) {
           // A throwing call never reaches its ordinary block terminator.
           // These copies are emitted immediately before the call when it is
           // converted to an invoke by emitNativeItaniumEH().
           if (IsOnlyExceptionalEdge(PredId, Blk.Id))
             continue;
-          EdgePhis[{PredId, Blk.Id}].emplace_back(Phi.Output, Var);
+          const auto Static = Returned.Addresses.find(PredId);
+          EdgePhis[{PredId, Blk.Id}].push_back(
+              {Phi.Output, Var, Returned.Original, Returned.Slot,
+               Static == Returned.Addresses.end() ? nullptr : Static->second});
         }
       }
     }
@@ -1568,9 +1598,9 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
           continue;
         llvm::IRBuilder<> InsBuilder(InsTerm);
 
-        std::vector<std::pair<MedVar, llvm::Value *>> Pending;
-        Pending.reserve(Copies.size());
-        for (auto &[Dst, Src] : Copies) {
+        for (auto &Copy : Copies) {
+          const auto &Dst = Copy.Dst;
+          const auto &Src = Copy.Src;
           llvm::Value *Val = nullptr;
           if (!Src.isConst()) {
             auto SrcKey = std::make_pair(Src.Id, Src.SSAVer);
@@ -1599,11 +1629,21 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
             Val = getPhiIncomingValue(Src, Dst.Size, InsBuilder);
           if (FatalCodePointerResolution || FatalDataPointerResolution)
             return nullptr;
-          Pending.emplace_back(Dst, Val);
+          Copy.Pending = Val;
         }
 
-        for (auto &[Dst, Val] : Pending)
-          setVar(Dst, Val, InsBuilder);
+        for (const auto &Copy : Copies) {
+          setVar(Copy.Dst, Copy.Pending, InsBuilder);
+          if (!Copy.ReturnSlot)
+            continue;
+          // setVar has already converted the runtime value to the exact
+          // destination width. Only the static edge needs different bits.
+          llvm::Value *Value = Copy.Address;
+          if (!Value)
+            Value = InsBuilder.CreateLoad(Copy.Original->getAllocatedType(),
+                                          Copy.Original);
+          InsBuilder.CreateStore(Value, Copy.ReturnSlot);
+        }
       }
     }
   }

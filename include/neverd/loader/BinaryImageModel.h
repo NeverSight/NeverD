@@ -61,7 +61,9 @@
 namespace neverd {
 
 class ExecutableCodeOwnerIndex;
+class RelocationProvenanceIndex;
 struct AArch64LinuxKernelMetadata;
+struct LinuxKernelContainer;
 struct X86LinuxPatchSites;
 namespace macho_loader {
 class DyldSharedCache;
@@ -317,11 +319,15 @@ struct BinaryImage {
   /// entry. ELF sets this because its symbols and mapping intervals are local
   /// proofs even when all proven entries happen to use the same mode.
   bool ARMModeRequiresLocalEvidence = false;
+  /// An AArch32 image of a system whose routines take floating arguments in
+  /// the VFP registers (AAPCS-VFP), where no ELF header says so.
+  bool ARMFloatsInVFPRegisters = false;
   /// Entry, function-symbol, and validated instruction-relocation evidence
   /// identifies one exact instruction address. It does not authorize decoding
   /// the rest of a function in that mode when mapping symbols are absent.
   std::map<va_t, InstructionMode> ARMCodeModeEntries;
-  /// Sorted, disjoint section-relative ELF mapping intervals, including $d.
+  /// Sorted, disjoint section-relative ELF mapping intervals, including $d,
+  /// and what the records of a PlayStation Vita module say is data or a stub.
   std::vector<ARMCodeRegion> ARMCodeRegions;
   /// A hybrid PE image's CHPE code map, sorted and disjoint: the machine
   /// each range of its code is for. Read as AArch64, as its native view is,
@@ -551,10 +557,17 @@ struct BinaryImage {
   std::vector<BaseRelocation> BaseRelocations;
   /// Program-header and ABI facts retained by the ordinary ELF loader.
   std::optional<ELFImageMetadata> ELFMetadata;
+  /// Raw, file offsets and segments describe the decoded kernel or module.
+  /// InputFileSHA256 still identifies the original container.
+  std::shared_ptr<const LinuxKernelContainer> LinuxContainer;
   /// Validated arm64 Linux alternative branches and kernel routine contracts.
   std::shared_ptr<const AArch64LinuxKernelMetadata> AArch64LinuxKernel;
   /// Linked x86 Linux warning and static-branch records in address order.
   std::shared_ptr<const X86LinuxPatchSites> X86LinuxSites;
+  /// Where relocations write in a linked ARM image, once it is loaded
+  /// (indexARMRelocations): its code reads its constants out of literal pools,
+  /// and every such read asks. An image put together by hand has none.
+  std::shared_ptr<const RelocationProvenanceIndex> ARMRelocations;
   /// Present only for Solana SBF ELF inputs.  The dedicated loader owns ELF
   /// parsing; the frontend consumes this typed record and never reparses Raw.
   std::optional<sbf::Metadata> SBF;
@@ -623,7 +636,8 @@ struct BinaryImage {
   /// unrelocated numeric immediate; target-VA coincidence supplies no role.
   std::optional<std::set<va_t>> ObjectRelocationWriteBytes;
   /// Relocation fields in the executable code of an ELF ET_REL object or of a
-  /// Wii U module that the loader left as the file has them, by mapped field
+  /// module of the Wii U or the PlayStation Vita that the loader left as the
+  /// file has them, by mapped field
   /// VA, with the relocation type: a type it does not model (a thread-local
   /// access, a MOVW group), or a conditional branch whose field cannot reach
   /// its target.  An instruction over such a field does not read as it will
@@ -665,8 +679,10 @@ struct BinaryImage {
   /// indexed CALL. The loader records storage; callable-entry verification
   /// still owns admission of each target.
   std::set<uint64_t> CallDispatchRelocSlots;
-  /// Exact jump-table slots and the instructions that dispatch through them.
-  /// A table's storage section does not identify its owning function.
+  /// Exact jump-table slots and the instructions that dispatch through them,
+  /// where relocations show them. A table's storage
+  /// section does not identify its owning function, and what a slot holds is
+  /// a place in one, not a function of its own.
   std::map<uint64_t, std::set<uint64_t>> JumpDispatchTableSources;
   /// Virtual addresses of relocation slots that hold an absolute pointer into
   /// mapped non-code data (R_386_32 / R_ARM_ABS32 / R_X86_64_64 /
@@ -843,8 +859,9 @@ struct BinaryImage {
   std::set<va_t> ContinuationCodeStarts;
   /// Starts of the data objects that debug information places in executable
   /// sections where the image's own code metadata gives no code: a kernel's
-  /// tables and UNICODE_STRINGs in PAGE and INIT.  An exact address of one is
-  /// data, though its section holds code (recordDataInCode).
+  /// tables and UNICODE_STRINGs in PAGE and INIT; and those of the variables
+  /// that a PlayStation Vita module exports from among its code.  An exact
+  /// address of one is data, though its section holds code (recordDataInCode).
   std::set<va_t> DataInCode;
   /// When nonempty, PE language-table decode and x64 unwind materialization
   /// are limited to these entries and the catch/unwind funclets they name.
@@ -1149,18 +1166,35 @@ struct BinaryImage {
     return false;
   }
 
+  /// Prefix of a mapped range up to the first ELF file or program header
+  /// byte. Program headers can follow ordinary data in the same segment.
+  uint64_t bytesBeforeELFHeaders(const Segment &Seg, va_t Addr,
+                                 uint64_t Size) const {
+    if (!ELFMetadata || Addr < Seg.VA || Addr - Seg.VA >= Seg.FileSz)
+      return Size;
+    const uint64_t Delta = Addr - Seg.VA;
+    if (Delta > UINT64_MAX - Seg.FileOff)
+      return 0;
+    const uint64_t Offset = Seg.FileOff + Delta;
+    if (Offset < ELFMetadata->HeaderSize)
+      return 0;
+    const auto &ELF = *ELFMetadata;
+    if (!ELF.ProgramHeaderEntrySize || ELF.ProgramHeaders.empty())
+      return Size;
+    if (Offset >= ELF.ProgramHeaderFileOffset)
+      return (Offset - ELF.ProgramHeaderFileOffset) /
+                         ELF.ProgramHeaderEntrySize <
+                     ELF.ProgramHeaders.size()
+                 ? 0
+                 : Size;
+    const uint64_t Until = ELF.ProgramHeaderFileOffset - Offset;
+    return Until < Seg.FileSz - Delta ? std::min(Size, Until) : Size;
+  }
+
   /// True when \p Addr in \p Seg holds the ELF file header or program
   /// header table, which a load segment maps but no object data occupies.
   bool isELFHeaderByte(const Segment &Seg, va_t Addr) const {
-    if (!ELFMetadata || Addr < Seg.VA || Addr - Seg.VA >= Seg.FileSz)
-      return false;
-    const uint64_t Offset = Seg.FileOff + (Addr - Seg.VA);
-    if (Offset < ELFMetadata->HeaderSize)
-      return true;
-    const uint64_t TableSize = uint64_t(ELFMetadata->ProgramHeaderEntrySize) *
-                               ELFMetadata->ProgramHeaders.size();
-    return Offset >= ELFMetadata->ProgramHeaderFileOffset &&
-           Offset - ELFMetadata->ProgramHeaderFileOffset < TableSize;
+    return !bytesBeforeELFHeaders(Seg, Addr, 1);
   }
 
   /// True when \p Addr is backed by format-native object data, rather than
@@ -1171,11 +1205,12 @@ struct BinaryImage {
   bool hasObjectDataProvenance(va_t Addr) const {
     const Segment *Seg = getSegmentFor(Addr);
     if (!Seg || Seg->Data.empty() || Addr < Seg->VA ||
-        Addr - Seg->VA >= Seg->Data.size() || !Seg->isReadable())
+        Addr - Seg->VA >= Seg->Data.size() || !Seg->isReadable() ||
+        isELFHeaderByte(*Seg, Addr))
       return false;
 
     if (Sections.empty())
-      return !Seg->isExecutable() && !isELFHeaderByte(*Seg, Addr);
+      return !Seg->isExecutable();
     if (const Section *Sec = getSectionFor(Addr))
       return Sec->isReadable() &&
              (isMachO() ? !isCodeAddress(Addr) : !Sec->isExecutable());
@@ -1552,49 +1587,14 @@ struct BinaryImage {
     return Seg && Seg->isReadable() && !isCodeAddress(Addr);
   }
 
-  /// Read a fixed scalar from an immutable AArch32 literal island. With
-  /// sections, mapping symbols must prove its complete extent. A sectionless
-  /// linked ELF retains immutable executable bytes but loses those symbols;
-  /// reading those bytes does not classify them as code or as a literal pool.
+  /// Read a fixed scalar from an immutable AArch32 literal island. Where
+  /// mapping symbols describe the place, they must prove its complete extent.
+  /// A linked image that was stripped, or never had them, retains its
+  /// immutable executable bytes; reading those bytes does not classify them as
+  /// code or as a literal pool.
   /// Relocations remain memory reads because the loader can change their value.
   std::optional<uint64_t> readImmutableARMLiteral(va_t Addr,
-                                                  uint16_t Size) const {
-    if (Arch != neverd::Arch::ARM ||
-        (Size != 1 && Size != 2 && Size != 4 && Size != 8))
-      return std::nullopt;
-    const ARMCodeRegion *Region = armMappingRegionAt(Addr);
-    const Segment *Seg = getSegmentFor(Addr);
-    const bool SectionlessELF = isELF() && !IsRelocatable && Sections.empty();
-    if ((Region ? Region->Kind != ARMCodeRegionKind::Data ||
-                      Size > Region->End - Addr
-                : !SectionlessELF) ||
-        !Seg || !Seg->isReadable() || !Seg->isExecutable() || Seg->isWritable())
-      return std::nullopt;
-    const uint8_t *Bytes = readVA(Addr, Size);
-    if (!Bytes || Addr > InvalidVA - (Size - 1))
-      return std::nullopt;
-    if (isELF() && IsRelocatable && ObjectRelocationWriteBytes) {
-      // An object's certified write footprint names every byte a relocation
-      // writes, so a scalar outside it keeps its bytes even beside a fixup.
-      if (!isUnrelocatedObjectField(Addr, Size))
-        return std::nullopt;
-    } else {
-      // A fixup can begin before this access and overlap it. Conservatively
-      // exclude every possible eight-byte slot touching the scalar.
-      const va_t First = Addr >= 7 ? Addr - 7 : 0;
-      const va_t Last = Addr + Size - 1;
-      for (va_t Byte = First;; ++Byte) {
-        if (hasRelocationProvenanceAt(Byte))
-          return std::nullopt;
-        if (Byte == Last)
-          break;
-      }
-    }
-    uint64_t Value = 0;
-    for (uint16_t I = 0; I < Size; ++I)
-      Value |= static_cast<uint64_t>(Bytes[I]) << (8 * I);
-    return Value;
-  }
+                                                  uint16_t Size) const;
 
   const Section *getSectionByName(llvm::StringRef Name) const {
     for (const auto &Sec : Sections)
@@ -1634,6 +1634,13 @@ struct BinaryImage {
       Ranges.push_back(Seg.VA + Seg.Size);
     }
     return Ranges;
+  }
+
+  /// Whether a number the code computes is the address it stands for, because
+  /// no loader moves the image. Where a load reads is then what its base comes
+  /// to, whatever instructions made that number.
+  bool numbersAreAddresses() const {
+    return LoadsAtLinkAddress && !IsRelocatable;
   }
 
   // --- Format queries ---
@@ -2066,10 +2073,11 @@ struct BinaryImage {
   /// veneer registered for it.  IAT identity retains precedence for existing
   /// data-slot callers; use findImportStubAt when executable identity matters.
   const Import *findImportAt(va_t Addr) const {
-    const va_t Slot = hybridImportSlot(Addr);
-    for (const auto &Imp : Imports)
-      if (Imp.IATAddr == Slot)
-        return &Imp;
+    // An import that has no slot states zero.
+    if (const va_t Slot = hybridImportSlot(Addr))
+      for (const auto &Imp : Imports)
+        if (Imp.IATAddr == Slot)
+          return &Imp;
     return findImportStubAt(Addr);
   }
 
@@ -2225,7 +2233,7 @@ struct BinaryImage {
     // Compatibility for format loaders that historically put a code stub in
     // IATAddr (Mach-O). PE/ELF loaders register callable thunks explicitly;
     // their IAT/GOT slots remain data even inside a coarse executable map.
-    if (!isMachO())
+    if (!isMachO() || !Addr)
       return false;
     for (const auto &Imp : Imports)
       if (Imp.IATAddr == Addr)
@@ -2282,14 +2290,19 @@ struct BinaryImage {
     return true;
   }
 
-  /// A mode-tagged Thumb address and its instruction VA have the same owner.
+  /// A mode-tagged address and its instruction VA have the same owner.
   bool isFunctionContinuationAt(va_t Addr) const {
     const va_t Normalized = normalizeCodeAddress(Addr, Arch, Mode);
-    return ContinuationCodeStarts.count(Addr) ||
-           ContinuationCodeStarts.count(Normalized) ||
-           (normalizeCodeAddress(Normalized | 1, Arch, Mode) == Normalized &&
-            ContinuationCodeStarts.count(Normalized | 1)) ||
-           ExceptionMetadata.isFunctionContinuationAt(Normalized);
+    if (!ContinuationCodeStarts.empty()) {
+      if (ContinuationCodeStarts.count(Normalized))
+        return true;
+      const va_t Tagged = Normalized | 1;
+      if (Tagged != Normalized &&
+          normalizeCodeAddress(Tagged, Arch, Mode) == Normalized &&
+          ContinuationCodeStarts.count(Tagged))
+        return true;
+    }
+    return ExceptionMetadata.isFunctionContinuationAt(Normalized);
   }
 
   /// True when p Addr is an authenticated callable entry, rather than merely

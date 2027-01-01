@@ -44,6 +44,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <tuple>
@@ -1005,12 +1006,18 @@ void MedLLVMEmitter::invalidateFrameReloadSourceCache() const {
   FrameReloadOccurrenceIndexState = FrameReloadCacheState::Empty;
   FrameReloadOccurrenceIndex.clear();
   AmbiguousFrameReloadOccurrences.clear();
+  FrameDomainSites.reset();
   FrameReloadSourceState = FrameReloadCacheState::Empty;
   FrameReloadBuildSawReentrantQuery = false;
   FrameReloadSourceCache.clear();
   FrameReloadAnalysisBuilt = false;
   FrameReloadIndex = {};
   ++FrameReloadSourceGeneration;
+}
+
+static bool isMemoryWrite(NdOp Opcode) {
+  return Opcode == NdOp::STORE || Opcode == NdOp::ATOMIC_XCHG ||
+         Opcode == NdOp::ATOMIC_ADD || Opcode == NdOp::ATOMIC_CMPXCHG;
 }
 
 bool MedLLVMEmitter::ensureFrameReloadOccurrenceIndex() const {
@@ -1029,11 +1036,15 @@ bool MedLLVMEmitter::ensureFrameReloadOccurrenceIndex() const {
   ++FrameReloadSourceWork.IndexBuilds;
   decltype(FrameReloadOccurrenceIndex) NextIndex;
   decltype(AmbiguousFrameReloadOccurrences) NextAmbiguous;
+  auto Sites = std::make_shared<FrameDomainLocations>();
   for (size_t BlockIndex = 0; BlockIndex < CurMedFunc->Blocks.size();
        ++BlockIndex) {
     const MedBlock &Block = CurMedFunc->Blocks[BlockIndex];
     for (size_t OpIndex = 0; OpIndex < Block.Ops.size(); ++OpIndex) {
-      auto Key = frameReloadOccurrenceKey(Block.Ops[OpIndex]);
+      const auto &Op = Block.Ops[OpIndex];
+      if (isMemoryWrite(Op.Opcode) || Op.Opcode == NdOp::INTRINSIC)
+        Sites->push_back({BlockIndex, OpIndex});
+      auto Key = frameReloadOccurrenceKey(Op);
       if (!Key || NextAmbiguous.count(*Key) != 0)
         continue;
       auto [It, Inserted] = NextIndex.emplace(
@@ -1049,6 +1060,7 @@ bool MedLLVMEmitter::ensureFrameReloadOccurrenceIndex() const {
   // emission, so these numeric locators remain stable until the owner changes.
   FrameReloadOccurrenceIndex = std::move(NextIndex);
   AmbiguousFrameReloadOccurrences = std::move(NextAmbiguous);
+  FrameDomainSites = std::move(Sites);
   FrameReloadOccurrenceIndexState = FrameReloadCacheState::Ready;
   return true;
 }
@@ -1062,10 +1074,6 @@ void MedLLVMEmitter::ensureFrameReloadAnalysis() const {
   for (const MedBlock &Block : Func.Blocks)
     if (!BlocksById.emplace(Block.Id, &Block).second)
       return;
-  auto isMemoryWrite = [](NdOp Opcode) {
-    return Opcode == NdOp::STORE || Opcode == NdOp::ATOMIC_XCHG ||
-           Opcode == NdOp::ATOMIC_ADD || Opcode == NdOp::ATOMIC_CMPXCHG;
-  };
   std::map<int, std::set<int>> DeclaredPreds;
   for (const MedBlock &Block : Func.Blocks) {
     auto [It, Inserted] =
@@ -1879,9 +1887,71 @@ std::optional<uint64_t> MedLLVMEmitter::traceValueVA(const MedVar &V,
   return Eval(V);
 }
 
+// An unoptimized selection may first spill each arm to a common slot
+// and then copy the selected word to a separate return slot. Bind the
+// actual STORE to the final LOAD, leaving all other stores as local uses.
+MedLLVMEmitter::FrameReturnCopy MedLLVMEmitter::findFrameReturnCopy() const {
+  if (!CurMedFunc || CurMedFunc->SkippedSSA || CurMedFunc->FrameSize <= 0 ||
+      FeasibleEdgeState != FeasibleEdgeCacheState::Ready)
+    return {};
+  const auto Width = getTargetRegInfo(TargetArch).PointerSize;
+  const MedOp *Return = nullptr;
+  for (const auto &Block : CurMedFunc->Blocks)
+    for (const auto &Op : Block.Ops)
+      if (Op.Opcode == NdOp::RETURN) {
+        if (Return || Op.NumInputs != 1)
+          return {};
+        Return = &Op;
+      }
+  auto reload = [&](const MedVar &V) -> const MedOp * {
+    const auto *Op = Width && V.Size == Width ? lookupDef(V) : nullptr;
+    if (!Op || Op->Opcode != NdOp::LOAD || Op->NumInputs != 1 ||
+        Op->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Op->MemoryOrdering != NdMemoryOrdering::None ||
+        addressProvenanceVarKey(Op->Output) != addressProvenanceVarKey(V))
+      return nullptr;
+    // An incoming argument or a caller's home space can be observed
+    // after this function returns even without another local read.
+    const auto Slot =
+        canonicalFrameSlotKey(Op->Inputs[0], /*RequireEntryStackPointer=*/true);
+    if (!Slot || Slot->second < -CurMedFunc->FrameSize ||
+        Slot->second > -static_cast<int64_t>(Width))
+      return nullptr;
+    return Op;
+  };
+  const auto *Last = Return ? reload(Return->Inputs[0]) : nullptr;
+  std::vector<MedVar> Sources;
+  if (!Last || !collectFrameReloadSources(*Last, Sources) ||
+      Sources.size() != 1)
+    return {};
+  const auto *First = reload(Sources.front());
+  if (!First || First == Last ||
+      !frameSlotHasProvenReads(First->Inputs[0], Width, First) ||
+      !frameSlotHasProvenReads(Last->Inputs[0], Width, Last))
+    return {};
+  const auto Dest = canonicalFrameSlotKey(Last->Inputs[0]);
+  const MedOp *Store = nullptr;
+  for (const auto &Block : CurMedFunc->Blocks)
+    for (const auto &Op : Block.Ops)
+      if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
+          addressProvenanceVarKey(Op.Inputs[1]) ==
+              addressProvenanceVarKey(First->Output) &&
+          canonicalFrameSlotKey(Op.Inputs[0]) == Dest) {
+        if (Store || Op.MemoryOrdering != NdMemoryOrdering::None ||
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+          return {};
+        Store = &Op;
+      }
+  return {Store, Last};
+}
+
 bool MedLLVMEmitter::frameSlotReloadUsedLocally(const MedVar &StoreAddr) const {
   if (!CurMedFunc)
     return false;
+  // Proving the transfer below can publish the feasible edges and
+  // invalidate the load index. Complete that publication first.
+  if (FeasibleEdgeState != FeasibleEdgeCacheState::Building)
+    ensureFeasibleEdgeCache();
   auto keyOf = [&](const MedVar &V) {
     if (auto Canonical = canonicalFrameSlotKey(V))
       return Canonical;
@@ -1912,11 +1982,11 @@ bool MedLLVMEmitter::frameSlotReloadUsedLocally(const MedVar &StoreAddr) const {
   };
   std::map<UseKey, std::vector<UseKey>> ForwardedFrom;
   std::set<UseKey> UsedLocally;
-  std::vector<UseKey> Work;
-  auto markLocal = [&](const UseKey &Key) {
-    if (UsedLocally.insert(Key).second)
-      Work.push_back(Key);
-  };
+  std::set<UseKey> OtherUses;
+  const auto Transfer = findFrameReturnCopy();
+  if (Transfer.Store)
+    ForwardedFrom[useKey(Transfer.Reload->Output)].push_back(
+        useKey(Transfer.Store->Inputs[1]));
   // A reload is local exactly when a forwarding path reaches a non-forwarding
   // consumer other than RETURN. Solve that reachability once backwards from
   // all local consumers, instead of scanning every operation for each slot.
@@ -1927,24 +1997,50 @@ bool MedLLVMEmitter::frameSlotReloadUsedLocally(const MedVar &StoreAddr) const {
           continue;
         if (Op.Opcode == NdOp::SUBBYTES &&
             !(Op.NumInputs >= 2 && Op.Inputs[1].isConst() &&
-              Op.Inputs[1].ConstVal == 0))
+              Op.Inputs[1].ConstVal == 0)) {
+          if (Transfer.Store)
+            OtherUses.insert(useKey(Op.Inputs[0]));
           continue;
+        }
         ForwardedFrom[useKey(Op.Output)].push_back(useKey(Op.Inputs[0]));
         continue;
       }
       if (Op.Opcode == NdOp::RETURN)
         continue;
       for (uint8_t I = 0; I < Op.NumInputs; ++I)
-        if (!Op.Inputs[I].isConst())
-          markLocal(useKey(Op.Inputs[I]));
+        if (!Op.Inputs[I].isConst() && (&Op != Transfer.Store || I != 1))
+          UsedLocally.insert(useKey(Op.Inputs[I]));
     }
-  while (!Work.empty()) {
-    const UseKey Key = Work.back();
-    Work.pop_back();
-    if (auto It = ForwardedFrom.find(Key); It != ForwardedFrom.end())
-      for (const UseKey &Input : It->second)
-        markLocal(Input);
+  auto propagate = [&](std::set<UseKey> &Uses) {
+    std::vector<UseKey> Work(Uses.begin(), Uses.end());
+    while (!Work.empty()) {
+      const UseKey Key = Work.back();
+      Work.pop_back();
+      if (auto It = ForwardedFrom.find(Key); It != ForwardedFrom.end())
+        for (const UseKey &Input : It->second)
+          if (Uses.insert(Input).second)
+            Work.push_back(Input);
+    }
+  };
+  if (Transfer.Store) {
+    // A PHI input or call argument need not occur in an operation's
+    // inputs. Its use disqualifies this transfer without changing the
+    // escape classification of an unrelated slot.
+    for (const auto &Call : CurMedFunc->CallInfos)
+      for (const auto &Arg : Call.Args)
+        if (!Arg.isConst())
+          OtherUses.insert(useKey(Arg));
+    for (const auto &Block : CurMedFunc->Blocks)
+      for (const auto &Phi : Block.Phis)
+        for (const auto &[Pred, Value] : Phi.Args)
+          if (!Value.isConst())
+            OtherUses.insert(useKey(Value));
+    propagate(OtherUses);
+    const auto Source = useKey(Transfer.Store->Inputs[1]);
+    if (OtherUses.count(Source))
+      UsedLocally.insert(Source);
   }
+  propagate(UsedLocally);
   for (const auto &[Slot, Values] : *LoadedSlotValues) {
     const bool Local = llvm::any_of(Values, [&](const MedVar &Value) {
       return !Value.isConst() && UsedLocally.count(useKey(Value)) != 0;

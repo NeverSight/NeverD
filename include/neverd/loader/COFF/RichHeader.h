@@ -107,6 +107,15 @@ RichToolInfo describeRichEntry(uint16_t ProdId, uint16_t Build);
 /// or when no record names a release.
 std::vector<unsigned> richToolsetYears(const RichHeader &Header);
 
+/// Whether Microsoft's compilers or its assembler made code of the image.
+/// False when the header's checksum does not match.
+bool hasMicrosoftCode(const RichHeader &Header);
+
+/// Whether Microsoft's compilers and assembler made all the code of the image:
+/// the linker counts every object that names no tool, as another compiler's
+/// does not. False when the header's checksum does not match.
+bool madeByMicrosoftTools(const RichHeader &Header);
+
 } // namespace neverd
 
 #endif // NEVERD_LOADER_COFF_RICHHEADER_H

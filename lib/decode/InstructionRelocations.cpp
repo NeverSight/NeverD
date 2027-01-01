@@ -24,7 +24,13 @@ InstructionRelocationCursor::InstructionRelocationCursor(
     const BinaryImage &Image)
     : Img(Image),
       Data{Img.DataAddressRelocOperands, Img.DataAddressRelocOperands.begin()},
-      Code{Img.CodeAddressRelocOperands, Img.CodeAddressRelocOperands.begin()} {
+      Code{Img.CodeAddressRelocOperands, Img.CodeAddressRelocOperands.begin()},
+      HoldsHalves((Img.Arch == Arch::PPC32 || Img.Arch == Arch::PPC32LE ||
+                   Img.Arch == Arch::ARM) &&
+                  !Img.InstructionPageAddressFragments.empty()) {}
+
+bool InstructionRelocationCursor::hasAnyAddressField() const {
+  return !Data.All.empty() || !Code.All.empty() || HoldsHalves;
 }
 
 auto InstructionRelocationCursor::Cursor::seek(va_t At)
@@ -47,7 +53,8 @@ bool InstructionRelocationCursor::hasAddressField(va_t At, unsigned Size) {
     const auto It = C.seek(At);
     return It != C.All.end() && It->first - At < Size;
   };
-  return Contains(Code) || Contains(Data);
+  return Contains(Code) || Contains(Data) ||
+         (HoldsHalves && Img.InstructionPageAddressFragments.count(At));
 }
 
 InstructionRelocations
@@ -112,6 +119,16 @@ InstructionRelocationCursor::read(const DecodedInsn &DI) {
     break;
   case Arch::ARM:
     instruction_relocations_detail::addARMFields(Img, DI, Result);
+    break;
+  case Arch::M68K:
+    // Even a field whose target no longer has an owner precludes an
+    // unrelocated absolute push.
+    if (!hasAnyAddressField() || !hasAddressField(Cur, DI.Size))
+      instruction_relocations_detail::addM68KFields(Img, DI, Result);
+    break;
+  case Arch::PPC32:
+  case Arch::PPC32LE:
+    instruction_relocations_detail::addPowerPCFields(Img, DI, Result);
     break;
   default:
     break;

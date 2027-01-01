@@ -12,7 +12,7 @@
 
 #include "../../../safety/StackSlotFlow.h"
 #include "../../AArch64OriginalMemory.h"
-#include "../ARM/MedLLVMARMCodePointer.h"
+#include "../../RelocatedCodePointer.h"
 #include "../data/MedLLVMFailureSnapshot.h"
 
 #include "neverd/Common.h"
@@ -22,19 +22,23 @@
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/MIPS/MIPSInstructionModeSource.h"
 #include "neverd/backend/MIPS/MIPSSourceCompiler.h"
+#include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/llvm/LLVMName.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/FuncDetector.h"
+#include "neverd/ir/low/X86/AnalysisDispatch.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
+#include "neverd/ir/med/MedAnalysisDispatch.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/DataSectionRun.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
-#include "neverd/loader/ELF/PPC64FunctionDescriptor.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
 #include "neverd/loader/MachO/FunctionBody.h"
+#include "neverd/loader/PointerRelocation.h"
 #include "neverd/loader/RelocationProvenance.h"
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -43,17 +47,18 @@
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/iterator_range.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Function.h"
 #include "llvm/Support/MathExtras.h"
-#include "llvm/Support/WithColor.h"
 
 #include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <tuple>
@@ -296,11 +301,24 @@ llvm::Constant *MedLLVMEmitter::resolveLiftedFunctionInterior(va_t Address) {
   return llvm::ConstantExpr::getGetElementPtr(I8Ty, Function, Offset);
 }
 
+struct MedLLVMEmitter::ImageFunctionState {
+  std::optional<RelocatedFunctionEntryVerifier> Proofs;
+  struct Pending {
+    llvm::Function *Address;
+    std::string Name;
+  };
+  std::map<va_t, Pending> AddressOnly;
+};
+
 llvm::Function *
 MedLLVMEmitter::materializeImageFunctionDeclaration(va_t Entry,
                                                     llvm::StringRef Name) {
   if (!Mod || !Ctx)
     return nullptr;
+  if (ImageFunctions)
+    if (auto It = ImageFunctions->AddressOnly.find(Entry);
+        It != ImageFunctions->AddressOnly.end())
+      return It->second.Address;
   if (llvm::Function *Existing = resolveLiftedFunctionEntry(Entry))
     return Existing;
   std::string Emitted;
@@ -328,9 +346,21 @@ MedLLVMEmitter::materializeImageFunctionDeclaration(va_t Entry,
       Variadic = It->second.Minimum != It->second.Maximum;
     }
   }
+  // An x86 code address proves identity, not a zero-argument prototype.
+  // Leave the name free for the normal call lowering, including its source,
+  // floating-point and variadic rules. A masked caller may never run here.
+  const bool DeferName = (TargetArch == Arch::X64 || TargetArch == Arch::X86) &&
+                         UnitDirectCalls && UnitDirectCalls->contains(Entry);
   auto *FT = llvm::FunctionType::get(Word, Parameters, Variadic);
   auto *Function = llvm::Function::Create(
-      FT, llvm::GlobalValue::ExternalLinkage, Emitted, Mod);
+      FT, llvm::GlobalValue::ExternalLinkage,
+      DeferName ? llvm::StringRef() : llvm::StringRef(Emitted), Mod);
+  if (DeferName) {
+    if (!ImageFunctions)
+      ImageFunctions = std::make_shared<ImageFunctionState>();
+    ImageFunctions->AddressOnly.emplace(
+        Entry, ImageFunctionState::Pending{Function, std::move(Emitted)});
+  }
   Function->addFnAttr(llvm::Attribute::NullPointerIsValid);
   if (mips::imagePreservesDSPControl(Img))
     mips::applyDSPSourceAttributes(*Function);
@@ -340,6 +370,38 @@ MedLLVMEmitter::materializeImageFunctionDeclaration(va_t Entry,
     if (const auto Mode = Img->instructionModeAt(Entry))
       mips::applyInstructionModeLLVMAttributes(*Function, *Mode);
   return Function;
+}
+
+bool MedLLVMEmitter::finalizeImageFunctionDeclarations() {
+  if (!ImageFunctions)
+    return true;
+  // Replacing a function can invalidate cached constant expressions. Finish
+  // all bodies before redirecting the table and any interior addresses.
+  for (auto &[Entry, Pending] : ImageFunctions->AddressOnly) {
+    auto *Named = Mod->getNamedValue(Pending.Name);
+    if (!Named) {
+      Pending.Address->setName(Pending.Name);
+      continue;
+    }
+    auto *Callee = llvm::dyn_cast<llvm::Function>(Named);
+    if (!Callee) {
+      syncError() << "med_llvm_emitter: image function name belongs to data\n";
+      return false;
+    }
+    auto Original = rewrite_source::getOriginalVA(*Callee);
+    if (!Original) {
+      syncError() << llvm::toString(Original.takeError()) << '\n';
+      return false;
+    }
+    if (*Original != Entry) {
+      syncError() << "med_llvm_emitter: conflicting image function identity\n";
+      return false;
+    }
+    Pending.Address->replaceAllUsesWith(Callee);
+    Pending.Address->eraseFromParent();
+  }
+  ImageFunctions->AddressOnly.clear();
+  return true;
 }
 
 /// The image function symbol starting at \p Address, and the one ending
@@ -430,6 +492,28 @@ va_t imageFunctionEntryContaining(const BinaryImage &Img, va_t Address) {
         (Best == InvalidVA || Start > Best))
       Best = Start;
   return Best;
+}
+
+/// The entry nearest before \p Address, where nothing says how far that
+/// function goes, or InvalidVA.
+va_t openFunctionEntryBefore(const BinaryImage &Img, va_t Address) {
+  const Symbol *Nearest = nullptr;
+  va_t Best = InvalidVA;
+  for (const Symbol &Sym : Img.Symbols) {
+    if (!Sym.IsFunc || !Img.isFunctionEntryCandidateAt(Sym.Addr))
+      continue;
+    const va_t Entry = normalizeCodeAddress(Sym.Addr, Img.Arch, Img.Mode);
+    if (Entry >= Address || (Nearest && Entry < Best))
+      continue;
+    // Of two names for an entry, one that states a size decides.
+    if (!Nearest || Entry > Best || Sym.Size > Nearest->Size)
+      Nearest = &Sym;
+    Best = Entry;
+  }
+  return Nearest && Nearest->Size == 0 &&
+                 Img.getSegmentFor(Best) == Img.getSegmentFor(Address)
+             ? Best
+             : InvalidVA;
 }
 
 /// Whether \p Address ends the code of its image's text section: it lies in
@@ -548,10 +632,11 @@ llvm::GlobalVariable *codeEndSymbol(llvm::Module &Mod, BinaryFormat Format,
 bool MedLLVMEmitter::verifyRelocatedImageFunctionEntry(va_t Address) {
   if (!Img)
     return false;
-  if (!RelocatedEntryProofs)
-    RelocatedEntryProofs =
-        std::make_shared<RelocatedFunctionEntryVerifier>(*Img);
-  return RelocatedEntryProofs->accepts(Address);
+  if (!ImageFunctions)
+    ImageFunctions = std::make_shared<ImageFunctionState>();
+  if (!ImageFunctions->Proofs)
+    ImageFunctions->Proofs.emplace(*Img);
+  return ImageFunctions->Proofs->accepts(Address);
 }
 
 llvm::Function *MedLLVMEmitter::resolveImageFunctionEntry(va_t Address) {
@@ -565,7 +650,8 @@ llvm::Function *MedLLVMEmitter::resolveImageFunctionEntry(va_t Address) {
   if (!Img->isFunctionEntryCandidateAt(Address))
     return nullptr;
   if (const Symbol *Exact = imageFunctionSymbolsAt(Address).first)
-    return materializeImageFunctionDeclaration(Address, Exact->Name);
+    return materializeImageFunctionDeclaration(
+        Address, Img->functionListName(Exact->Addr, Exact->Name));
   return (isImageFunctionEntry(*Img, Address) ||
           verifyRelocatedImageFunctionEntry(Address))
              ? materializeImageFunctionDeclaration(Address, {})
@@ -593,8 +679,8 @@ llvm::Constant *MedLLVMEmitter::resolveImageFunctionAddress(va_t Address) {
     return resolveDeclaredFunctionInterior(Address);
   }
   const va_t Entry = normalizeCodeAddress(Use->Addr, Img->Arch, Img->Mode);
-  llvm::Function *Function =
-      materializeImageFunctionDeclaration(Entry, Use->Name);
+  llvm::Function *Function = materializeImageFunctionDeclaration(
+      Entry, Img->functionListName(Use->Addr, Use->Name));
   if (!Function)
     return nullptr;
   if (Exact)
@@ -611,14 +697,19 @@ llvm::Constant *MedLLVMEmitter::resolveDeclaredFunctionInterior(va_t Address) {
   // offset: only the function jumps there, and lifted, it gives its blocks
   // their own identities.  A function lifted here whose block did not
   // resolve stays unresolved; one the unit leaves out is only declared.
-  const va_t Owner = imageFunctionEntryContaining(*Img, Address);
+  va_t Owner = imageFunctionEntryContaining(*Img, Address);
+  // A stripped image may state no extents.  A function that is only declared
+  // stays where it is, so the label is as far behind it as in the image, even
+  // if the code there belongs to another one.
+  if (Owner == InvalidVA)
+    Owner = openFunctionEntryBefore(*Img, Address);
   if (Owner == InvalidVA ||
       (resolveLiftedFunctionEntry(Owner) && !LeftOutEntries.count(Owner)))
     return nullptr;
   const Symbol *Named = imageFunctionSymbolsAt(Owner).first;
   llvm::Function *Function = materializeImageFunctionDeclaration(
-      Owner,
-      Named ? Named->Name : (kAutoFuncPrefix + llvm::utohexstr(Owner)).str());
+      Owner, Named ? Img->functionListName(Named->Addr, Named->Name)
+                   : (kAutoFuncPrefix + llvm::utohexstr(Owner)).str());
   if (!Function)
     return nullptr;
   return llvm::ConstantExpr::getGetElementPtr(
@@ -675,6 +766,24 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
         Region->second - Seg->VA <= Seg->Data.size() &&
         Region->second - Region->first <= limits::kMaxSingleGlobalEmbedLen) {
       InCodeRun = *Region;
+      LinkedDataRegion = true;
+    }
+  }
+  // The sections beside the code that hold no instructions are such an
+  // interval too, mirrored whole as a data segment with pointers is. Without
+  // a pointer in them embedExecDataRun copies them.
+  if (!InCodeRun && InCodeObjectAddr && Seg && Seg->isExecutable() &&
+      Seg->isReadable() && !Seg->isWritable() &&
+      Seg->Data.size() > limits::kMaxSingleGlobalEmbedLen) {
+    const auto [Begin, End] = dataSectionRunAt(*Img, *InCodeObjectAddr);
+    const auto Holds = [&, First = Begin,
+                        Last = End](const std::set<uint64_t> &Slots) {
+      const auto It = Slots.lower_bound(First);
+      return It != Slots.end() && *It < Last;
+    };
+    if (Begin < End && Begin >= Seg->VA && End - Seg->VA <= Seg->Data.size() &&
+        (Holds(Img->CodePtrRelocSlots) || Holds(Img->DataPtrRelocSlots))) {
+      InCodeRun = {Begin, End};
       LinkedDataRegion = true;
     }
   }
@@ -863,66 +972,67 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
     CodeEnd,
   };
   struct PtrSlot {
-    uint64_t VA;
     PtrSlotKind Kind;
     std::string ImportName;
     int64_t ImportAddend = 0;
     uint64_t TargetOwnerVA = InvalidVA;
+    bool RuntimeFallback = false;
   };
   std::map<uint64_t, PtrSlot> SlotsByVA;
   const auto StorageContract = pointerRunStorageContract(RunStart, RunEnd);
   auto slotInRun = [&](uint64_t S) {
     return S >= RunStart && S <= RunEnd && PtrSz <= RunEnd - S;
   };
-  for (uint64_t S : Img->CodePtrRelocSlots)
-    if (slotInRun(S))
-      SlotsByVA.emplace(S, PtrSlot{S,
-                                   currentJumpTableSuppressesRelocationSlot(S)
-                                       ? PtrSlotKind::SuppressedCode
-                                       : PtrSlotKind::Code,
-                                   {}});
-  for (uint64_t S : Img->DataPtrRelocSlots)
-    if (slotInRun(S)) {
-      uint64_t OwnerVA = InvalidVA;
-      if (auto It = Img->DataPtrRelocTargetOwners.find(S);
-          It != Img->DataPtrRelocTargetOwners.end())
-        OwnerVA = It->second;
-      // A slot the relocations make both a code and a data pointer has no
-      // one role for its word.
-      if (!SlotsByVA.emplace(S, PtrSlot{S, PtrSlotKind::Data, {}, 0, OwnerVA})
-               .second) {
-        if (!FatalCodePointerResolution && !FatalDataPointerResolution)
-          llvm::WithColor::error()
-              << "med_llvm_emitter: pointer storage at 0x" << llvm::utohexstr(S)
-              << " is both a code and a data relocation; refusing pointer "
-                 "mirror\n";
-        FatalCodePointerResolution = true;
-        return nullptr;
-      }
-    }
-  for (uint64_t S : ConflictingImportStorageSlots)
-    if (slotInRun(S)) {
+  // Relocations and imports are ordered by storage address. The last
+  // eligible slot must have room for the whole pointer.
+  auto runSlots = [&](const auto &Slots) {
+    const auto Begin = Slots.lower_bound(RunStart);
+    const auto End =
+        slotInRun(RunStart) ? Slots.upper_bound(RunEnd - PtrSz) : Begin;
+    return llvm::make_range(Begin, End);
+  };
+  for (uint64_t S : runSlots(Img->CodePtrRelocSlots)) {
+    const auto Kind = currentJumpTableSuppressesRelocationSlot(S)
+                          ? PtrSlotKind::SuppressedCode
+                          : PtrSlotKind::Code;
+    SlotsByVA.emplace_hint(SlotsByVA.end(), S, PtrSlot{Kind, {}});
+  }
+  for (uint64_t S : runSlots(Img->DataPtrRelocSlots)) {
+    uint64_t OwnerVA = InvalidVA;
+    if (auto It = Img->DataPtrRelocTargetOwners.find(S);
+        It != Img->DataPtrRelocTargetOwners.end())
+      OwnerVA = It->second;
+    // A slot the relocations make both a code and a data pointer has no
+    // one role for its word.
+    if (!SlotsByVA.emplace(S, PtrSlot{PtrSlotKind::Data, {}, 0, OwnerVA})
+             .second) {
       if (!FatalCodePointerResolution && !FatalDataPointerResolution)
-        llvm::WithColor::error()
-            << "med_llvm_emitter: imported pointer storage at 0x"
-            << llvm::utohexstr(S)
-            << " has conflicting exact identities; refusing pointer mirror\n";
+        syncError()
+            << "med_llvm_emitter: pointer storage at 0x" << llvm::utohexstr(S)
+            << " is both a code and a data relocation; refusing pointer "
+               "mirror\n";
       FatalCodePointerResolution = true;
       return nullptr;
     }
-  for (const auto &[S, Binding] : EffectiveImportStorageSlots)
-    if (slotInRun(S))
-      SlotsByVA[S] =
-          PtrSlot{S, PtrSlotKind::Import, Binding.Name, Binding.Addend};
+  }
+  for (uint64_t S : runSlots(ConflictingImportStorageSlots)) {
+    if (!FatalCodePointerResolution && !FatalDataPointerResolution)
+      syncError()
+          << "med_llvm_emitter: imported pointer storage at 0x"
+          << llvm::utohexstr(S)
+          << " has conflicting exact identities; refusing pointer mirror\n";
+    FatalCodePointerResolution = true;
+    return nullptr;
+  }
+  for (const auto &[S, Binding] : runSlots(EffectiveImportStorageSlots))
+    SlotsByVA[S] = PtrSlot{PtrSlotKind::Import, Binding.Name, Binding.Addend};
   // A pointer variable the loader starts at an external function starts at
   // that function here too: the file's bytes there hold no address.
-  for (const auto &[S, Name] : ExternalFunctionPointerSlots) {
-    if (!slotInRun(S))
-      continue;
-    if (!SlotsByVA.try_emplace(S, PtrSlot{S, PtrSlotKind::Import, Name, 0})
+  for (const auto &[S, Name] : runSlots(ExternalFunctionPointerSlots)) {
+    if (!SlotsByVA.try_emplace(S, PtrSlot{PtrSlotKind::Import, Name, 0})
              .second) {
       if (!FatalCodePointerResolution && !FatalDataPointerResolution)
-        llvm::WithColor::error()
+        syncError()
             << "med_llvm_emitter: pointer storage at 0x" << llvm::utohexstr(S)
             << " starts at external function " << Name
             << " and has another relocation role; refusing pointer mirror\n";
@@ -948,7 +1058,7 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
         Existing->second.Kind == PtrSlotKind::SuppressedCode;
     if (StaticKinds > 1 || IsData || IsSuppressedCode) {
       if (!FatalCodePointerResolution && !FatalDataPointerResolution)
-        llvm::WithColor::error()
+        syncError()
             << "med_llvm_emitter: runtime-callable pointer slot at 0x"
             << llvm::utohexstr(S)
             << " conflicts with its static pointer role; refusing ambiguous "
@@ -959,49 +1069,77 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
     // Runtime ownership is orthogonal to a static callable fallback.  Preserve
     // an existing Code/Import kind so its target is still authenticated below;
     // a runtime-only null slot gets an addressable pointer-width field.
-    SlotsByVA.try_emplace(S, PtrSlot{S, PtrSlotKind::RuntimeCallable, {}});
+    auto Slot =
+        SlotsByVA.try_emplace(S, PtrSlot{PtrSlotKind::RuntimeCallable, {}})
+            .first;
+    Slot->second.RuntimeFallback = IsCode;
   }
   if (SlotsByVA.empty() && !LinkedDataRegion)
     return nullptr;
-  std::vector<PtrSlot> Slots;
-  Slots.reserve(SlotsByVA.size());
-  for (auto &[VA, Slot] : SlotsByVA) {
-    (void)VA;
-    Slots.push_back(std::move(Slot));
-  }
-
   if (auto It = CodePtrTableGlobals.find(RunStart);
       It != CodePtrTableGlobals.end()) {
     VerifiedCodePtrRuns.insert({RunStart, RunEnd});
     return It->second;
   }
 
-  // Mirror the segment/run as a packed struct: each pointer slot becomes a
-  // `ptrtoint @target` field (a relocatable reference that survives relinking),
-  // and the bytes between slots stay verbatim.  Any access — a compact pointer
-  // table, a strided struct-of-pointers vtable, or a scalar data field beside a
-  // pointer — then resolves by GEPing into this mirror at its byte offset.
-  // Verbatim bytes come from a combined run buffer so a contiguous neighbour
-  // (the `.rodata` chain tail above) is preserved at its run-relative offset.
-  std::vector<uint8_t> RunBuf(static_cast<size_t>(RunEnd - RunStart), 0);
-  if (InCodeRun) {
-    std::memcpy(RunBuf.data(),
-                Seg->Data.data() + static_cast<size_t>(RunStart - Seg->VA),
-                static_cast<size_t>(RunEnd - RunStart));
-  } else if (RunStart == Seg->VA && RunEnd == Seg->VA + Seg->Data.size()) {
-    std::memcpy(RunBuf.data(), Seg->Data.data(), Seg->Data.size());
+  const std::string GlobalName =
+      (kNdCodePtrPrefix + llvm::utohexstr(RunStart)).str();
+  auto declareMirror = [&](llvm::Type *Type, bool IsConstant) {
+    auto *GV = new llvm::GlobalVariable(*Mod, Type, IsConstant,
+                                        llvm::GlobalValue::ExternalLinkage,
+                                        /*Initializer=*/nullptr, GlobalName);
+    GV->setAlignment(llvm::Align(16));
+    GV->setDSOLocal(true);
+    CodePtrTableGlobals[RunStart] = GV;
+    VerifiedCodePtrRuns.insert({RunStart, RunEnd});
+    rebindDirectDataBytes(GV, RunStart, RunEnd);
+    return GV;
+  };
+  const bool SegWritable =
+      Seg->isWritable() && !Seg->isExecutable() && !isReadOnlyAfterReloc(Seg);
+
+  // A run in one segment can borrow its bytes throughout emission. Adjacent
+  // segments share one buffer so their relative offsets stay intact.
+  const size_t Size = static_cast<size_t>(RunEnd - RunStart);
+  std::vector<uint8_t> RunBuf;
+  const uint8_t *Data;
+  if (InCodeRun || (RunStart == Seg->VA && Size == Seg->Data.size())) {
+    Data = Seg->Data.data() + static_cast<size_t>(RunStart - Seg->VA);
   } else {
+    RunBuf.resize(Size);
     for (const auto &S : Img->Segments)
       if (isReadOnlyAfterReloc(&S) && S.VA >= RunStart &&
           S.VA + S.Data.size() <= RunEnd)
         std::memcpy(RunBuf.data() + static_cast<size_t>(S.VA - RunStart),
                     S.Data.data(), S.Data.size());
+    Data = RunBuf.data();
   }
-  const uint8_t *Data = RunBuf.data();
-  size_t Size = RunBuf.size();
+  auto slotTarget = [&](size_t Off) {
+    return readPtr(Data + Off, PtrSz == 8, archLittleEndian(Img->Arch));
+  };
 
-  // Drop overlapping slots and verify every CODE-pointer slot resolves up
-  // front. A code pointer that cannot map to a recompiled function or owned
+  // A single-function IR view declares the linked data run without its
+  // initializer. If a data slot needs any other owner than the one its
+  // target lies in, keep the ordinary resolution of the whole run.
+  const auto mappedData = [&](const auto &Cell) {
+    const auto &[VA, Slot] = Cell;
+    if (Slot.Kind != PtrSlotKind::Data)
+      return true;
+    const uint64_t Raw = slotTarget(VA - RunStart);
+    if (Raw == 0 && Slot.TargetOwnerVA == InvalidVA)
+      return true;
+    const auto Target = classifyPointerRelocationAddress(*Img, Raw);
+    return Target.Readable && !Target.Executable && Target.HasOwnerRange &&
+           (Slot.TargetOwnerVA == InvalidVA ||
+            Slot.TargetOwnerVA == Target.OwnerBegin);
+  };
+  const bool DeclareOnly =
+      DeclarePointerMirrorsForInspection && !Img->IsRelocatable &&
+      !Seg->isExecutable() && !StorageContract.OriginalCodeTargets &&
+      (StorageContract.OriginalStorage || llvm::all_of(SlotsByVA, mappedData));
+
+  // Drop overlapping slots and verify each code pointer the initializer
+  // needs. A code pointer that cannot map to a recompiled function or owned
   // block aborts the entire emission; resolving them before the global exists
   // keeps that failure clean and prevents a stale-address fallback.
   // Data-pointer targets are
@@ -1021,9 +1159,11 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
     uint64_t TargetOwnerVA;
   };
   std::vector<KeptSlot> Kept;
+  if (!DeclareOnly)
+    Kept.reserve(SlotsByVA.size());
   size_t Cur = 0;
-  for (const auto &Slot : Slots) {
-    size_t Off = static_cast<size_t>(Slot.VA - RunStart);
+  for (auto &[SlotAddr, Slot] : SlotsByVA) {
+    const size_t Off = static_cast<size_t>(SlotAddr - RunStart);
     if (Off < Cur && LinkedDataRegion) {
       syncError() << "med_llvm_emitter: linked data region at 0x"
                   << llvm::utohexstr(RunStart)
@@ -1033,20 +1173,27 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
     }
     if (Off < Cur)
       continue; // overlapping/duplicate slot — skip
-    uint64_t TargetVA =
-        readPtr(Data + Off, PtrSz == 8, archLittleEndian(Img->Arch));
+    Cur = Off + PtrSz;
+    if (DeclareOnly && Slot.Kind != PtrSlotKind::Code)
+      continue;
+    uint64_t TargetVA = slotTarget(Off);
     PtrSlotKind Kind = Slot.Kind;
-    std::string ImportName = Slot.ImportName;
+    std::string ImportName = std::move(Slot.ImportName);
     if (Kind == PtrSlotKind::Code) {
-      TargetVA = nativePPC64DescriptorEntry(*Img, TargetVA).value_or(TargetVA);
-      const auto Target = mips::serializedCodeTarget(*Img, TargetVA);
+      const auto Target = relocatedCodePointerEntry(*Img, TargetVA);
       if (!Target) {
-        syncError() << "med_llvm_emitter: MIPS code pointer tag conflicts with "
-                       "its destination mode\n";
+        syncError() << "med_llvm_emitter: " << codePointerTagConflict(*Img)
+                    << '\n';
         FatalCodePointerResolution = true;
         return nullptr;
       }
       TargetVA = *Target;
+      // A mapped code byte needs no callable identity to declare the
+      // storage holding its address. A runtime slot still needs its
+      // static fallback authenticated, even if a loader may replace it.
+      if (DeclareOnly && !Slot.RuntimeFallback &&
+          Img->isCodeAddress(TargetVA) && Img->readVA(TargetVA, 1))
+        continue;
       // PE base relocations also cover loader-authenticated IAT veneers.  The
       // veneer is deliberately absent from MedIR, so giving it an accidental
       // containing-block identity makes success depend on linker layout.
@@ -1072,9 +1219,9 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
           // static fallback when runtime storage can later replace the
           // pointer.
           if (!FatalCodePointerResolution)
-            llvm::WithColor::error()
+            syncError()
                 << "med_llvm_emitter: relocation-proven code pointer at 0x"
-                << llvm::utohexstr(Slot.VA) << " targets unresolved address 0x"
+                << llvm::utohexstr(SlotAddr) << " targets unresolved address 0x"
                 << llvm::utohexstr(TargetVA)
                 << "; refusing stale-address fallback\n";
           FatalCodePointerResolution = true;
@@ -1082,13 +1229,16 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
         }
       }
     }
-    Kept.push_back({Off, TargetVA, Kind, std::move(ImportName),
-                    Slot.ImportAddend, Slot.TargetOwnerVA});
-    Cur = Off + PtrSz;
+    if (!DeclareOnly)
+      Kept.push_back({Off, TargetVA, Kind, std::move(ImportName),
+                      Slot.ImportAddend, Slot.TargetOwnerVA});
   }
 
-  auto *PtrIntTy = llvm::IntegerType::get(*Ctx, PtrSz * 8);
   auto *I8Ty = llvm::Type::getInt8Ty(*Ctx);
+  if (DeclareOnly)
+    return declareMirror(llvm::ArrayType::get(I8Ty, Size),
+                         !StorageContract.OriginalStorage && !SegWritable);
+  auto *PtrIntTy = llvm::IntegerType::get(*Ctx, PtrSz * 8);
 
   // Layout pass: a byte run between slots + one pointer-int field per kept
   // slot.
@@ -1104,8 +1254,6 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
     FieldTys.push_back(llvm::ArrayType::get(I8Ty, Size - Cursor));
 
   auto *StructTy = llvm::StructType::get(*Ctx, FieldTys, /*isPacked=*/true);
-  const std::string GlobalName =
-      (kNdCodePtrPrefix + llvm::utohexstr(RunStart)).str();
 
   // A runtime-owned slot can be populated or replaced after the image is
   // mapped.  Defining a private mirror from its on-disk bytes would freeze a
@@ -1118,24 +1266,13 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
   // fields name dispatcher-only labels with an implicit frame ABI, rather than
   // ordinary address-taken LLVM blocks. Native lowering emits a fresh table
   // for its own callbacks; source inspection still sees the original storage.
-  if (StorageContract.OriginalStorage) {
-    auto *GV = new llvm::GlobalVariable(*Mod, StructTy, /*isConstant=*/false,
-                                        llvm::GlobalValue::ExternalLinkage,
-                                        /*Initializer=*/nullptr, GlobalName);
-    GV->setAlignment(llvm::Align(16));
-    GV->setDSOLocal(true);
-    CodePtrTableGlobals[RunStart] = GV;
-    VerifiedCodePtrRuns.insert({RunStart, RunEnd});
-    rebindDirectDataBytes(GV, RunStart, RunEnd);
-    return GV;
-  }
+  if (StorageContract.OriginalStorage)
+    return declareMirror(StructTy, /*IsConstant=*/false);
 
   // A plain writable .data segment holding a function-pointer global (mutable,
   // reassigned at runtime) must be a writable global so stores into a slot are
   // legal; read-only-after-relocation and rodata pointer tables stay constant
   // — their slots are never stored to.
-  bool SegWritable =
-      Seg->isWritable() && !Seg->isExecutable() && !isReadOnlyAfterReloc(Seg);
   auto *GV = new llvm::GlobalVariable(
       *Mod, StructTy, /*isConstant=*/!SegWritable, dataLinkage(),
       llvm::ConstantAggregateZero::get(StructTy), GlobalName);
@@ -1165,7 +1302,8 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
       // same exact symbol/addend identity as an immutable direct GOT load.
       FieldVal = resolveDataSymbolAddress(Binding->second);
     } else if (K.Kind == PtrSlotKind::Code &&
-               ModuleValueDispatchLabels.count(K.TargetVA)) {
+               ModuleValueDispatchLabels.count(
+                   normalizeCodeAddress(K.TargetVA, Img->Arch, Img->Mode))) {
       // A label a value dispatch reaches: the slot keeps the address the
       // label had in the image, which is the number that dispatch compares.
       FieldVal = llvm::ConstantInt::get(PtrIntTy, K.TargetVA);
@@ -1204,7 +1342,7 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
         // the rebuilt object; reject the entire module just as an unresolved
         // code-pointer relocation does.  A literal null remains valid above.
         if (!FatalCodePointerResolution && !FatalDataPointerResolution)
-          llvm::WithColor::error()
+          syncError()
               << "med_llvm_emitter: relocation-proven data pointer at 0x"
               << llvm::utohexstr(RunStart + K.Off)
               << " targets unmaterializable address 0x"
@@ -1249,10 +1387,9 @@ MedLLVMEmitter::importedSymbolIdentity(llvm::StringRef ImportName) {
   }
   if (CollidesWithLiftedSymbol) {
     if (!FatalCodePointerResolution)
-      llvm::WithColor::error()
-          << "med_llvm_emitter: import " << Name
-          << " collides with a lifted symbol; refusing ambiguous "
-             "code-pointer identity\n";
+      syncError() << "med_llvm_emitter: import " << Name
+                  << " collides with a lifted symbol; refusing ambiguous "
+                     "code-pointer identity\n";
     FatalCodePointerResolution = true;
     return nullptr;
   }
@@ -1270,10 +1407,9 @@ MedLLVMEmitter::importedSymbolIdentity(llvm::StringRef ImportName) {
       !ExternalFunction->isDSOLocal();
   if (Symbol && !IsTrackedPlaceholder && !IsCompatibleExternalFunction) {
     if (!FatalCodePointerResolution)
-      llvm::WithColor::error()
-          << "med_llvm_emitter: import " << Name
-          << " collides with a non-import symbol; refusing ambiguous "
-             "code-pointer identity\n";
+      syncError() << "med_llvm_emitter: import " << Name
+                  << " collides with a non-import symbol; refusing ambiguous "
+                     "code-pointer identity\n";
     FatalCodePointerResolution = true;
     return nullptr;
   }
@@ -1562,13 +1698,23 @@ MedLLVMEmitter::jumpTableForLoad(const MedOp &Load,
     // never needs its slots suppressed.
     const bool AmongCode =
         JT.HasBaseAddr && Img->DataInCode.count(JT.BaseAddr) != 0;
+    // Analysis never suppresses a relocation. A PE32 source switch can
+    // still consume its own immutable read once the exact branch, index
+    // and every use agree. A target comparison needs the original load.
+    const bool DisplayIndex =
+        RequireTerminalExclusive && AnalysisRecoveryForSource &&
+        TargetArch == Arch::X86 && TargetFormat == BinaryFormat::COFF &&
+        CurMedFunc->AnalysisOnly && CurMedFunc->CompleteLiftCoverage &&
+        !CurMedFunc->SkippedSSA && JT.AnalysisOnly &&
+        !usesOriginalImageStorage() && hasIndexedX86Dispatch(JT) &&
+        !CurMedFunc->UnsafeIndirectBranchAddresses.count(JT.InsnAddr);
     const bool CompactIndex =
         RequireTerminalExclusive && JT.TwoLevelIndex &&
         (Load.Output.Size == 1 || Load.Output.Size == 2) &&
         Load.Output.Size < JT.EntrySize;
     if ((!CompactIndex && JT.EntrySize != Load.Output.Size) ||
         JT.Targets.empty() || JT.MutatedUnsafe ||
-        (JT.SuppressibleRelocationSlots.empty() && !AmongCode))
+        (JT.SuppressibleRelocationSlots.empty() && !AmongCode && !DisplayIndex))
       continue;
 
     // The resolver authenticated a concrete Low LOAD occurrence.  Addr alone
@@ -1911,7 +2057,9 @@ MedLLVMEmitter::jumpTableForLoad(const MedOp &Load,
             continue;
 
           if (Op.Opcode == NdOp::INDIR_BR && Op.Addr == JT.InsnAddr) {
-            if (Item.MayReachTerminal && !CompactIndex) {
+            if (Item.MayReachTerminal && !CompactIndex &&
+                (!DisplayIndex ||
+                 directSwitchSelector(*CurMedFunc, JT, Block.Id))) {
               ReachesTerminalBranch = true;
               continue;
             }
@@ -3383,6 +3531,29 @@ MedLLVMEmitter::tryResolveCodeIdentityOperand(const MedVar &V,
   return tryResolveCodeAddressValue(V, /*RequireCodeRole=*/false, Builder);
 }
 
+MedVar MedLLVMEmitter::phiEdgeIdentity(MedVar V, uint16_t OutputSize) {
+  // An x64 LEA supplies a complete address without classifying it as
+  // code or data. A source selection can include one callback but leave
+  // another out. Each predecessor must supply its own relocated entry.
+  if (!V.isConst() || V.Provenance != ConstantAddressProvenance::Address ||
+      TargetArch != Arch::X64 || !PreserveUnknownSourceValues || !Img ||
+      V.Size != Img->getPointerSize() || OutputSize != V.Size ||
+      usesOriginalImageStorage() || EmittedFuncNames.count(V.ConstVal) ||
+      ConflictingLiftedCodeBlocks.count(V.ConstVal) ||
+      LiftedCodeBlocks.count(V.ConstVal) || !Img->isCodeAddress(V.ConstVal) ||
+      currentJumpTableOwnsStorageAddress(V.ConstVal) ||
+      isSlotTableInCode(V.ConstVal) ||
+      !Img->hasAuthenticatedFunctionEntryAt(V.ConstVal))
+    return V;
+  // A declaration for an omitted image entry has no translated body.
+  // A selected function with the same spelling already has its own VA.
+  if (auto *Entry = resolveImageFunctionEntry(V.ConstVal);
+      Entry && Entry->isDeclaration() &&
+      !Entry->getMetadata(rewrite_source::FunctionAttachment))
+    V.Provenance = ConstantAddressProvenance::CodeAddress;
+  return V;
+}
+
 llvm::Value *MedLLVMEmitter::tryResolveCodeAddressValue(
     const MedVar &V, bool RequireCodeRole, llvm::IRBuilder<> &Builder) {
   if (!Img || !CurMedFunc)
@@ -3796,7 +3967,8 @@ llvm::Value *MedLLVMEmitter::tryResolveCodeAddressValue(
           }
           continue;
         }
-        CodeProofResult Arm = proveCodeValue(Arg, IncludeLayoutCodeOwners);
+        CodeProofResult Arm = proveCodeValue(
+            phiEdgeIdentity(Arg, Phi->Output.Size), IncludeLayoutCodeOwners);
         Combined = mergeProof(std::move(Combined), Arm.Proof);
         Complete &= Arm.Complete;
         SawArm = true;
@@ -4114,7 +4286,7 @@ llvm::Value *MedLLVMEmitter::tryResolveCodeAddressValue(
           Recurrent = true;
           break;
         }
-        Arms.push_back(Arg);
+        Arms.push_back(phiEdgeIdentity(Arg, Phi->Output.Size));
       }
     } else if (const MedOp *Def = lookupDef(Merged)) {
       MedVar Condition, TrueValue, FalseValue;
@@ -4233,7 +4405,7 @@ llvm::Value *MedLLVMEmitter::tryResolveCodeAddressValue(
   return nullptr;
 }
 
-bool MedLLVMEmitter::isProgramFilledCallSlot(va_t SlotVA) const {
+bool MedLLVMEmitter::isProgramFilledPointerSlot(va_t SlotVA) const {
   const uint16_t PointerSize = Img ? Img->getPointerSize() : 0;
   if (!Img || PointerSize == 0 || SlotVA > InvalidVA - PointerSize)
     return false;
@@ -4362,7 +4534,7 @@ MedLLVMEmitter::tryResolveIndirectCallTarget(const MedVar &V,
     const uint16_t PointerSize = Img->getPointerSize();
     if (Segment && Segment->isWritable() && !Segment->isExecutable() &&
         PointerSize != 0 && (V.Size == 0 || V.Size == PointerSize) &&
-        isProgramFilledCallSlot(SlotVA)) {
+        isProgramFilledPointerSlot(SlotVA)) {
       // The cell is data at its own address, rebuilt as every store to it is,
       // including in a zero-filled tail.
       const MedVar Cell = MedVar::makeConst(
@@ -4423,10 +4595,11 @@ MedLLVMEmitter::tryResolveIndirectCallTarget(const MedVar &V,
         FatalCodePointerResolution = true;
         return nullptr;
       }
-      // A code-bearing mixed run may still have adjacent unknown/data slots.
-      // Preserve only an unadjusted value loaded through an architectural
-      // register address; getVar retains its relocation-safe runtime value.
-      if (SlotRoles.SawCode && SlotRoles.ValueAdjustment == 0 &&
+      // A walk bounded only by storage may include adjacent data. When
+      // the index itself bounds the walk, every selected slot must support
+      // a call, even if a register holds the address.
+      if (SlotRoles.MayUseStorageBounds && SlotRoles.SawCode &&
+          !SlotRoles.SawConflict && SlotRoles.ValueAdjustment == 0 &&
           SlotRoles.Load && SlotRoles.Load->NumInputs >= 1 &&
           SlotRoles.Load->Inputs[0].Kind == MedVar::Reg)
         if (llvm::Value *Target = getVar(V, Builder))
@@ -4488,6 +4661,43 @@ MedLLVMEmitter::tryResolveIndirectCallTarget(const MedVar &V,
           !SlotRoles.SawRuntimeCallable &&
           IsWritableNullField(*SlotRoles.Slots.begin()))
         return getVar(V, Builder);
+      // An index that nothing here bounds selects any word of the storage
+      // with its table's residue, the neighbours of the table included.  Where
+      // the loader alone sets that storage and names the image's objects only
+      // by relocations, each rebuilt word is what the original's was: the
+      // rebuilt identity of what a relocation named, or a number that is the
+      // address of nothing in the image.  A jump table's words are rebuilt
+      // empty (their switch reads none of them), so they show no function.
+      const auto IsFixedByTheLoader = [&]() {
+        if (!SlotRoles.MayUseStorageBounds || !SlotRoles.Complete ||
+            SlotRoles.SawConflict || SlotRoles.ValueAdjustment != 0 ||
+            !SlotRoles.Load || SlotRoles.Load->Output.Size != Width ||
+            !imageNamesObjectsOnlyByProvenance())
+          return false;
+        const auto IsRebuilt = [&](uint64_t Slot) {
+          return Img->CodePtrRelocSlots.count(Slot) ||
+                 Img->DataPtrRelocSlots.count(Slot) ||
+                 EffectiveImportStorageSlots.count(Slot) ||
+                 ExternalFunctionPointerSlots.count(Slot) ||
+                 Img->hasRuntimeCallablePointerSlotAt(Slot) ||
+                 !hasRelocationProvenanceIn(
+                     *Img, Slot - std::min<uint64_t>(Slot, Width - 1),
+                     Slot + Width);
+        };
+        return llvm::all_of(SlotRoles.Slots,
+                            [&](uint64_t Slot) {
+                              return Img->readOnlyAfterRelocations(Slot,
+                                                                   Width) &&
+                                     IsRebuilt(Slot);
+                            }) &&
+               llvm::any_of(SlotRoles.Slots, [&](uint64_t Slot) {
+                 return Img->CodePtrRelocSlots.count(Slot) &&
+                        !currentJumpTableSuppressesRelocationSlot(Slot);
+               });
+      };
+      if (IsFixedByTheLoader())
+        if (llvm::Value *Target = getVar(V, Builder))
+          return Target;
 
       // arm64 nVHE's __hyp_pa(fn) adds a live scalar displacement to a
       // function address. The displacement shares a segment with relocated

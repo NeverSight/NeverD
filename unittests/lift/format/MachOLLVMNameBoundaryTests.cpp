@@ -12,6 +12,9 @@
 #include "llvm/IR/Verifier.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <utility>
+#include <vector>
+
 namespace {
 
 using namespace neverd;
@@ -154,6 +157,54 @@ TEST(MachOLLVMNameBoundary, CanonicalizesProvenFunctionAndImportObjectNames) {
   ASSERT_NE(Semantic, nullptr);
   EXPECT_FALSE(Semantic->isDeclaration());
   EXPECT_EQ(Module->getFunction("semantic_name"), nullptr);
+}
+
+TEST(MachOLLVMNameBoundary, MatchesAddressAndNameAcrossAliasesAndDeclarations) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::MachO;
+  Image.Bits = Bitness::Bits64;
+  const auto AddName = [&](va_t Entry, llvm::StringRef Name) {
+    auto Alias = Symbol::makeFunc(Entry, 16);
+    Alias.Name = Name.str();
+    Image.Symbols.push_back(std::move(Alias));
+  };
+  AddName(MainVA, "_unrelated");
+  AddName(MainVA, "_worker");
+  AddName(MainVA, "_worker");
+  AddName(MainVA, "_debug");
+  AddName(SemanticVA, "_worker");
+  AddName(FreeVA, "_different");
+  Export Alias;
+  Alias.Name = "__outside";
+  Alias.Addr = UnrelatedImportVA;
+  Image.Exports.push_back(Alias);
+
+  MedFunc Declaration;
+  Declaration.Entry = UnrelatedImportVA;
+  Declaration.Name = "__outside";
+  Declaration.ReturnType = NdType::makeVoid();
+  const std::vector<MedFunc> Functions{
+      makeVoidCaller("_worker", MainVA, {}),
+      makeVoidCaller("_worker", SemanticVA, {}),
+      makeVoidCaller("_debug", FreeVA, {})};
+  const std::vector<char> Mask{1, 0, 1};
+  llvm::LLVMContext Context;
+  MedLLVMEmitter Emitter;
+  Emitter.setPreserveUnknownSourceValues(true);
+  Emitter.setSourceCalleeDeclarations(Declaration);
+  auto Module = Emitter.emit(Functions, Context, "aliases", Image.Arch, {},
+                             &Image, Image.Format, true, &Mask);
+  ASSERT_TRUE(Module);
+  expectValidModule(*Module);
+  ASSERT_NE(Module->getFunction("worker"), nullptr);
+  EXPECT_FALSE(Module->getFunction("worker")->isDeclaration());
+  ASSERT_NE(Module->getFunction("worker_100001100"), nullptr);
+  EXPECT_TRUE(Module->getFunction("worker_100001100")->isDeclaration());
+  EXPECT_NE(Module->getFunction("_debug"), nullptr);
+  EXPECT_EQ(Module->getFunction("debug"), nullptr);
+  ASSERT_NE(Module->getFunction("_outside"), nullptr);
+  EXPECT_TRUE(Module->getFunction("_outside")->isDeclaration());
 }
 
 TEST(MachOLLVMNameBoundary, LeavesNonMachOObjectNamesUnchanged) {

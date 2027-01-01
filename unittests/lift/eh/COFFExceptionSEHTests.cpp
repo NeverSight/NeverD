@@ -113,6 +113,61 @@ TEST(SEHRecordTries, ACatchAllRepeatedOverItsRangeIsOneTry) {
                    {0, 0x1010, 0x1020}}));
 }
 
+TEST(ExceptionInfoIndex, ContinuationsRespectTheFirstRangeAndPrimaryEntries) {
+  ExceptionInfo Info;
+  const auto Add = [&](va_t Begin, va_t End, RuntimeFunctionKind Kind,
+                       va_t Entry = 0) {
+    ExceptionFunction F;
+    F.CodeRange = {Begin, End};
+    F.Kind = Kind;
+    F.FunctionEntry = Entry;
+    Info.Functions.push_back(F);
+  };
+  using Kind = RuntimeFunctionKind;
+  Add(0x2200, 0x2220, Kind::Chained);
+  Add(0x2100, 0x2110, Kind::Primary, 0x20f0);
+  Add(0x2000, 0x2020, Kind::Fragment);
+  Add(0x2000, 0x2010, Kind::Chained);
+  Info.Functions.back().ParseStatus = ExceptionParseStatus::Malformed;
+  Add(0x2300, 0x2310, Kind::Chained);
+  Add(0x2300, 0x2320, Kind::Primary);
+  Add(0x2400, 0x2400, Kind::Fragment);
+  Add(0x2500, 0x2508, Kind::Fragment);
+  Info.Functions.back().ParseStatus = ExceptionParseStatus::Partial;
+  Info.rebuildIndex();
+  EXPECT_FALSE(Info.isFunctionContinuationAt(0x2000));
+  EXPECT_FALSE(Info.isFunctionContinuationAt(0x20f0));
+  EXPECT_TRUE(Info.isFunctionContinuationAt(0x2100));
+  EXPECT_TRUE(Info.isFunctionContinuationAt(0x2200));
+  EXPECT_FALSE(Info.isFunctionContinuationAt(0x2201));
+  EXPECT_FALSE(Info.isFunctionContinuationAt(0x2300));
+  EXPECT_FALSE(Info.isFunctionContinuationAt(0x2400));
+  EXPECT_TRUE(Info.isFunctionContinuationAt(0x2500));
+  // Language data can be resolved after the ranges have been indexed.
+  Info.Functions.back().ParseStatus = ExceptionParseStatus::Malformed;
+  EXPECT_FALSE(Info.isFunctionContinuationAt(0x2500));
+  Info.Functions.back().ParseStatus = ExceptionParseStatus::Complete;
+  EXPECT_TRUE(Info.isFunctionContinuationAt(0x2500));
+  // The range order is unchanged. The index must still pick up a change
+  // to a record's role, entry or parse status.
+  Info.Functions[0].Kind = Kind::Primary;
+  Info.Functions[1].FunctionEntry = 0;
+  Info.Functions[3].ParseStatus = ExceptionParseStatus::Complete;
+  Info.rebuildIndex();
+  EXPECT_TRUE(Info.isFunctionContinuationAt(0x2000));
+  EXPECT_FALSE(Info.isFunctionContinuationAt(0x2100));
+  EXPECT_FALSE(Info.isFunctionContinuationAt(0x2200));
+  ExceptionInfo Manual;
+  Manual.Functions = Info.Functions;
+  Manual.FunctionIndex = Info.FunctionIndex;
+  Manual.PrimaryFunctionEntries = Info.PrimaryFunctionEntries;
+  EXPECT_TRUE(Manual.isFunctionContinuationAt(0x2000));
+  EXPECT_FALSE(Manual.isFunctionContinuationAt(0x2300));
+  Info.Functions.clear();
+  Info.rebuildIndex();
+  EXPECT_FALSE(Info.isFunctionContinuationAt(0x2000));
+}
+
 TEST(ExceptionInfoIndex, RebuildKeepsAnIndexInOrderAndPlacesChangedRanges) {
   ExceptionInfo Info;
   const auto Add = [&](va_t Begin, va_t End) {
@@ -260,6 +315,56 @@ TEST(COFFExceptionParser, ReconstructsCSpecificScopeTable) {
   EXPECT_EQ(Decoded.SEH->Scopes[0].Kind, SEHScopeKind::CatchAll);
   EXPECT_EQ(Decoded.SEH->Scopes[0].GuardedRange.Begin, Img.Base + 0x1000);
   EXPECT_EQ(Decoded.SEH->Scopes[0].HandlerVA, Img.Base + 0x1080);
+}
+
+TEST(COFFExceptionParser, AnEmptyFinallyNamesCodeWithoutAddingAnActiveRange) {
+  auto Img = makeX64ExceptionImage();
+  addPersonalityImport(Img, Img.Base + 0x1100, "__C_specific_handler");
+  uint8_t *X = Img.Segments[1].Data.data();
+  writeLE<uint32_t>(X, 3);
+  auto Row = [&](unsigned I, uint32_t Begin, uint32_t End, uint32_t Handler,
+                 uint32_t Jump) {
+    auto *P = X + 4 + 16 * I;
+    writeLE<uint32_t>(P, Begin);
+    writeLE<uint32_t>(P + 4, End);
+    writeLE<uint32_t>(P + 8, Handler);
+    writeLE<uint32_t>(P + 12, Jump);
+  };
+  Row(0, 0x1010, 0x1020, 0x1140, 0);
+  Row(1, 0x1020, 0x1020, 0x1150, 0);
+  Row(2, 0x1030, 0x1030, 0x1160, 0x1040);
+  ExceptionFunction F;
+  F.CodeRange = {Img.Base + 0x1000, Img.Base + 0x1080};
+  F.Encoding = ExceptionEncoding::X64UnwindV1;
+  F.PersonalityVA = Img.Base + 0x1100;
+  F.HandlerDataVA = Img.Base + 0x3000;
+  Img.ExceptionMetadata.Functions.push_back(std::move(F));
+  coff_loader::resolveExceptionHandlers(Img);
+  const auto &Parent = Img.ExceptionMetadata.Functions.front();
+  ASSERT_EQ(Parent.ParseStatus, ExceptionParseStatus::Complete);
+  ASSERT_TRUE(Parent.SEH);
+  ASSERT_EQ(Parent.SEH->Scopes.size(), 1u);
+  EXPECT_EQ(Parent.SEH->Scopes.front().FilterOrFinallyVA, Img.Base + 0x1140);
+  const auto Names = [&](va_t RVA) {
+    return coff_loader::isEmptySEHFinally(Img, Parent, Img.Base + RVA);
+  };
+  EXPECT_FALSE(Names(0x1140));
+  EXPECT_TRUE(Names(0x1150));
+  EXPECT_FALSE(Names(0x1160));
+  Img.BytePatchRanges.emplace_back(Parent.HandlerDataVA, 4);
+  EXPECT_FALSE(Names(0x1150));
+  Img.BytePatchRanges.clear();
+  // A different active scope with the same count is a different table.
+  Row(0, 0x1010, 0x1020, 0x1180, 0);
+  EXPECT_FALSE(Names(0x1150));
+  Row(0, 0x1010, 0x1020, 0x1140, 0);
+  // A collapsed scope from another function or a malformed neighboring
+  // record cannot establish the owner of this callback.
+  Row(1, 0x1080, 0x1080, 0x1150, 0);
+  EXPECT_FALSE(Names(0x1150));
+  Row(1, 0x1020, 0x1020, 0x1150, 0);
+  Row(2, 0x1030, 0x1030, 0, 0);
+  EXPECT_FALSE(Names(0x1150));
 }
 
 TEST(COFFExceptionParser, MarksFunctionPartialForEmptySEHScope) {

@@ -5,8 +5,8 @@
  *===----------------------------------------------------------------------===*
  *
  * neverd_eh_msvc_frame_handler is the language handler of
- * neverd_eh_msvc_enter's frame on Windows x64 and ARM64. In the search it
- * asks the translated function's try blocks about a C++ exception as
+ * neverd_eh_msvc_enter's frame on Windows x64, ARM64 and Thumb. In the search
+ * it asks the translated function's try blocks about a C++ exception as
  * __CxxFrameHandler3 asks the original's (TypeMatch), and when a catch takes
  * it, builds the catch object as __BuildCatchObject does, then hands the
  * exception to __CxxFrameHandler3 with the trampoline's own FuncInfo: one try
@@ -30,19 +30,22 @@ typedef struct neverd_exception_record {
   struct neverd_exception_record *ExceptionRecord;
   void *ExceptionAddress;
   neverd_dword NumberParameters;
-  uint64_t ExceptionInformation[15];
+  uintptr_t ExceptionInformation[15];
 } neverd_exception_record;
 typedef struct {
   neverd_dword BeginAddress, EndAddress, UnwindData;
 } neverd_runtime_function;
 typedef struct {
-  uint64_t ControlPc, ImageBase;
+  uintptr_t ControlPc, ImageBase;
   neverd_runtime_function *FunctionEntry;
-  uint64_t EstablisherFrame, TargetIp;
+  uintptr_t EstablisherFrame, TargetIp;
   void *ContextRecord, *LanguageHandler, *HandlerData, *HistoryTable;
   neverd_dword ScopeIndex, Fill0;
-#if defined(_M_ARM64) || defined(__aarch64__)
+#if defined(_M_ARM64) || defined(__aarch64__) || defined(_M_ARM)
   void *NonVolatileRegisters;
+#endif
+#if defined(_M_ARM)
+  neverd_dword VirtualVfpHead;
 #endif
 } neverd_dispatcher_context;
 
@@ -61,7 +64,7 @@ int *__processing_throw(void);
 extern const neverd_dword neverd_eh_msvc_funcinfo;
 void neverd_eh_msvc_caught(void);
 
-/* The throw records of ehdata.h, image-relative on x64. */
+/* All three targets use image-relative throw records from ehdata.h. */
 typedef struct {
   int mdisp, pdisp, vdisp;
 } neverd_pmd;
@@ -90,7 +93,7 @@ typedef struct {
 enum { CTIsSimpleType = 1, CTByReferenceOnly = 2, CTHasVirtualBase = 4 };
 enum { TIIsConst = 1, TIIsVolatile = 2, TIIsUnaligned = 4 };
 
-/* The trampoline's frame (neverd_eh_msvc_x86_64.S). */
+/* Byte offsets shared by the three invoke trampolines. */
 enum {
   SlotFunction = 32,
   SlotState = 40,
@@ -133,7 +136,8 @@ int neverd_eh_msvc_invoke(void (*thunk)(void *), void *context,
                               continuation, 0);
 }
 
-#if defined(_M_X64) || defined(__x86_64__)
+#if defined(_M_X64) || defined(__x86_64__) || defined(_M_ARM64) ||             \
+    defined(__aarch64__) || defined(_M_ARM)
 int neverd_eh_msvc_invoke_gs(void (*thunk)(void *), void *context,
                              const neverd_eh_msvc_function *function,
                              intptr_t state, intptr_t floor, void *frame,
@@ -159,9 +163,22 @@ static void checkGuard(void *Frame) {
     return;
   const char *base = parentOf(Frame);
   const uintptr_t word = readGuardWord(base + guard->slot_offset);
+#if defined(_M_ARM64) || defined(__aarch64__)
+  /* The ARM64 push helper reserves two words. It stores
+     SP minus the image cookie in the second one. The dispatcher supplies
+     the parent's incoming SP and a signed offset to the stored word. */
+  const uintptr_t decoded =
+      (uintptr_t)(base + guard->slot_offset) - sizeof(uintptr_t) - word;
+  if (decoded != readGuardWord(guard->cookie))
+#elif defined(_M_ARM)
+  /* The single Thumb word holds the slot address minus the cookie. */
+  const uintptr_t decoded = (uintptr_t)(base + guard->slot_offset) - word;
+  if (decoded != readGuardWord(guard->cookie))
+#else
   const uintptr_t decoded = word ^ (uintptr_t)(base + guard->frame_offset);
   /* The x64 CRT also rejects a cookie with nonzero upper 16 bits. */
   if (decoded != readGuardWord(guard->cookie) || (decoded >> 48))
+#endif
     __fastfail(2); /* FAST_FAIL_STACK_COOKIE_CHECK_FAILURE */
 }
 #endif
@@ -203,7 +220,8 @@ static int unwindActionFilter(unsigned long Code) {
 static void runUnwindAction(const neverd_eh_msvc_unwind *Action, char *Frame) {
   __try {
     if (Action->kind == NEVERD_EH_MSVC_FUNCLET)
-      ((void (*)(uintptr_t, uintptr_t))Action->action)(0, (uintptr_t)Frame);
+      ((void (*)(uintptr_t, uintptr_t))Action->action)(
+          0, (uintptr_t)Frame + (uintptr_t)Action->object);
     else if (Action->kind == NEVERD_EH_MSVC_DESTROY)
       ((void (*)(void *))Action->action)(Frame + Action->object);
     else if (Action->kind == NEVERD_EH_MSVC_DESTROY_POINTER)
@@ -225,7 +243,7 @@ static void unwindStates(const neverd_eh_msvc_function *Function, char *Frame,
 }
 
 static int isCxxException(neverd_exception_record *Record) {
-  const uint64_t Magic = Record->ExceptionInformation[0];
+  const uintptr_t Magic = Record->ExceptionInformation[0];
   return Record->ExceptionCode == 0xE06D7363 && Record->NumberParameters >= 4 &&
          (Magic == 0x19930520 || Magic == 0x19930521 || Magic == 0x19930522) &&
          Record->ExceptionInformation[2];
@@ -307,6 +325,8 @@ static intptr_t stateOf(void *Frame) {
 /* The fields of a _JUMP_BUFFER (setjmp.h) that say where a jump goes on. */
 #if defined(_M_ARM64) || defined(__aarch64__)
 enum { JumpAddress = 0x68, JumpStack = 0x70 };
+#elif defined(_M_ARM)
+enum { JumpAddress = 0x28, JumpStack = 0x24 };
 #else
 enum { JumpAddress = 0x50, JumpStack = 0x10 };
 #endif
@@ -333,14 +353,15 @@ static intptr_t leftState(const neverd_eh_msvc_function *Function, void *Frame,
 int neverd_eh_msvc_frame_handler(neverd_exception_record *Record, void *Frame,
                                  void *Context,
                                  neverd_dispatcher_context *Dispatch) {
-#if defined(_M_X64) || defined(__x86_64__)
-  checkGuard(Frame);
-#endif
   void *NativeFrame = Frame;
-#if defined(_M_ARM64) || defined(__aarch64__)
-  /* The dispatcher supplies the incoming SP. Private slots start at the
-     saved FP of neverd_eh_msvc_enter, one fixed bridge frame below it. */
+#if defined(_M_ARM64) || defined(__aarch64__) || defined(_M_ARM)
+  /* The ARM dispatchers supply incoming SP. Private slots are relative
+     to the bottom of neverd_eh_msvc_enter's fixed bridge frame. */
   Frame = (char *)Frame - 128;
+#endif
+#if defined(_M_X64) || defined(__x86_64__) || defined(_M_ARM64) ||             \
+    defined(__aarch64__) || defined(_M_ARM)
+  checkGuard(Frame);
 #endif
   const neverd_eh_msvc_function *Function = functionOf(Frame);
   if (Record->ExceptionFlags & (NeverdUnwinding | NeverdExitUnwind)) {
@@ -467,7 +488,7 @@ void *neverd_eh_msvc_throw_info(neverd_eh_msvc_throw *Info) {
 
 /* The catch funclet of the trampoline's FuncInfo: runs the translated catch
    block the handler chose, and resumes past the trampoline's call. */
-uint64_t neverd_eh_msvc_catch(uint64_t Unused, uint64_t Frame) {
+uintptr_t neverd_eh_msvc_catch(uintptr_t Unused, uintptr_t Frame) {
   (void)Unused;
   const neverd_eh_msvc_try *Try =
       &functionOf((void *)Frame)->tries[NEVERD_SLOT(Frame, SlotTry)];
@@ -492,5 +513,5 @@ uint64_t neverd_eh_msvc_catch(uint64_t Unused, uint64_t Frame) {
   NEVERD_SLOT(Frame, SlotActiveTry) = Outer;
   NEVERD_SLOT(Frame, SlotState) = PreviousState;
   *(uintptr_t *)NEVERD_SLOT(Frame, SlotContinuation) = Continuation;
-  return (uint64_t)&neverd_eh_msvc_caught;
+  return (uintptr_t)&neverd_eh_msvc_caught;
 }

@@ -110,6 +110,17 @@ TextArea {
     property string conversationKey: ""
     readonly property bool stashed: transcript?.owner?.stashedCursor >= 0
     readonly property bool occupied: length > 0 || !!transcript?.owner?.draftContext?.length
+    readonly property bool hasImages: !!transcript?.owner?.draftContext?.some(ref => ref.kind === "image")
+    readonly property bool imageBlocked: hasImages && (transcript?.sideContext
+        ? transcript.backend?.sideSessionModel : transcript?.backend?.sessionModel)?.supportsImages === false
+    Component.onCompleted: {
+        if (typeof imageInput !== "undefined" && transcript)
+            imageInput.watch(commandAnchor, transcript.sideContext)
+    }
+    function pasteImage() {
+        return !readOnly && !!transcript && typeof imageInput !== "undefined"
+               && imageInput.paste(transcript.sideContext)
+    }
     readonly property string draftAction: !stashed ? qsTr("Stash draft")
                                           : occupied ? qsTr("Swap drafts") : qsTr("Restore draft")
     readonly property string draftHint: draftAction + (Qt.platform.os === "osx" ? " · ⌘S" : " · Ctrl+S")
@@ -131,21 +142,17 @@ TextArea {
     property var posting: null
     readonly property bool sending: posting !== null
     readOnly: sending
-    function postInput() {
+    function postInput(steer = steerOnEnter) {
         if (!canSubmit) return
-        const owner = transcript.owner
-        // An empty queue starts a new turn even after Stop. Only an
-        // actual backlog (or a busy turn) routes text to the queue.
-        if (!canSteer && (chatRunning || owner.pendingInputs.length)) {
-            queueRequested()
-            return
-        }
-        const run = canSteer ? runId : ""
+        const run = steer && canSteer ? runId : ""
+        // The CLI owns dispatch. A queued draft belongs in the queue,
+        // never in the live transcript, even while waiting for its receipt.
+        const queued = !run && (chatRunning || transcript.owner.pendingInputs.length)
         const ticket = transcript.backend.postInput(targetObjectId, run, transcript.sideContext)
         if (!ticket) return
         posting = {ticket, text, cursor: cursorPosition,
                    anchor: cursorPosition === selectionStart ? selectionEnd : selectionStart}
-        transcript.stage(ticket, posting.text.trim(), run)
+        if (!queued) transcript.stage(ticket, posting.text.trim(), run, transcript.owner?.draftContext || [])
         text = ""
     }
     function finishPosting(accepted = true) {
@@ -168,11 +175,13 @@ TextArea {
             if (ticket === composer.posting?.ticket) composer.finishPosting(accepted)
         }
     }
+    readonly property bool hasPrompt: !localCommand && (text.trim().length > 0 || hasImages)
     readonly property bool canSubmit: enabled && !sending && !inputMethodComposing && !history.visible && !replyPicker.visible
-                                      && !localCommand && text.trim().length > 0
+                                      && hasPrompt && !imageBlocked
     property string targetObjectId: ""
-    readonly property bool canSteer: chatRunning && !!contextUsage.run?.canSteer
+    readonly property bool canSteer: !hasImages && chatRunning && !!contextUsage.run?.canSteer
                                      && contextUsage.run.objectId === targetObjectId
+    readonly property bool steerOnEnter: canSteer && appearance.preferences.followUp === "steer"
     textFormat: TextEdit.PlainText
     CommandMenu { id: commandMenu; editor: composer }
     onTextEdited: commandMenu.edited()
@@ -231,7 +240,6 @@ TextArea {
         }
     }
     signal submitRequested()
-    signal queueRequested()
     signal exportRequested(string fileName)
     signal renameRequested(string suggestion)
     signal compactRequested()
@@ -328,7 +336,6 @@ TextArea {
                     visible: !!composer.contextUsage.beforeTurnId && !composer.intent
                     text: qsTranslate("ChatTranscript", "Branch before last compaction")
                     glyph: "graph"
-                    glyphColor: Theme.resultInk
                     onClicked: {
                         compactDialog.close()
                         composer.branchBeforeRequested()
@@ -435,8 +442,8 @@ TextArea {
         if (commandMenu.local) commandMenu.dismiss()
     }
 
-    // Leave a steady mark in the padding beside an empty prompt. Once there
-    // is text, Qt positions the delegate and the desktop sets its blink rate.
+    // Only the position changes for an empty draft. Keep the same desktop
+    // blink cadence beside the placeholder and in typed text.
     cursorDelegate: Rectangle {
         id: caret
         objectName: "composerCaret"
@@ -451,7 +458,7 @@ TextArea {
         Timer {
             id: flash
             interval: Math.max(0, Qt.styleHints.cursorFlashTime / 2)
-            running: caret.visible && !caret.empty && interval > 0
+            running: caret.visible && interval > 0
             repeat: true
             onTriggered: caret.opacity = 1 - caret.opacity
             onRunningChanged: caret.opacity = 1
@@ -465,13 +472,20 @@ TextArea {
     }
 
     Keys.onPressed: event => {
+        if (event.matches(StandardKey.Paste) && pasteImage()) {
+            event.accepted = true
+            return
+        }
         if (event.key !== Qt.Key_Escape || inputMethodComposing) escapePair.stop()
         if (inputMethodComposing) return
-        if (chatRunning && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-                && (event.modifiers & ~Qt.KeypadModifier) === (Qt.ControlModifier | Qt.ShiftModifier)) {
-            event.accepted = true
-            if (!event.isAutoRepeat && canSubmit) queueRequested()
-            return
+        if (chatRunning && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+            const modifiers = event.modifiers & ~Qt.KeypadModifier
+            const steer = modifiers === Qt.AltModifier
+            if (steer || modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
+                event.accepted = true
+                if (!event.isAutoRepeat && (!steer || canSteer)) postInput(steer)
+                return
+            }
         }
         if (commands.length && event.key === Qt.Key_P && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
             event.accepted = true
@@ -486,6 +500,11 @@ TextArea {
         if (transcript && event.key === Qt.Key_C && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
             event.accepted = true
             if (!event.isAutoRepeat) copyReply("", true)
+            return
+        }
+        if (transcript?.canOpenMap && event.key === Qt.Key_L && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
+            event.accepted = true
+            if (!event.isAutoRepeat) transcript.openMap()
             return
         }
         if (transcript?.longReply && event.key === Qt.Key_J && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {

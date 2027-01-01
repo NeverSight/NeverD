@@ -1,12 +1,12 @@
 #pragma once
 
 #include "Address.h"
+#include "CopyFeedback.h"
 
-#include <QStringList>
 #include <QWidget>
 #include <functional>
+#include <optional>
 
-class QLineEdit;
 class QMenu;
 class QPlainTextEdit;
 class QToolButton;
@@ -40,10 +40,8 @@ signals:
   void navigateRequested(neverd::gui::Address address);
   void commandRequested(const QString &command, const QString &argument);
 
-protected:
-  bool eventFilter(QObject *object, QEvent *event) override;
-
 private:
+  class CommandLine;
   void execute(const QString &line);
   void evaluate(const QString &text,
                 std::function<void(std::optional<Address>, QString)> done);
@@ -52,10 +50,9 @@ private:
   void recolor();
   Session &session_;
   QPlainTextEdit *log_;
-  QLineEdit *command_;
+  CommandLine *command_;
   QToolButton *language_;
-  QStringList history_;
-  int historyIndex_ = 0;
+  CopyFeedback copied_;
   /// The theme whose colors the log's lines show (Theme::Mode), if any.
   int coloredMode_ = -1;
   std::function<std::optional<Address>()> location_;

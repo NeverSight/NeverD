@@ -9,6 +9,7 @@
 
 #include "neverd/ArchSupport.h"
 #include "neverd/backend/c/CEmitterOptions.h"
+#include "neverd/ir/TargetRegInfo.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -24,13 +25,37 @@ namespace neverd::c_memory {
 
 using ScalarPointerSpelling = CEmitterOptions::ScalarPointerSpelling;
 
-inline void applyMIPSVectorAlignment(CEmitterOptions &Opts,
-                                     const BinaryImage *Image) {
+/// An unmapped literal zero used as a machine address. A C null constant
+/// lets compilers discard the access or even replace the stored value.
+/// Read one volatile array element for the address. GCC can still fold a
+/// scalar compound literal when a copy stages its address in a temporary.
+/// The target's access width, ordering and value stay unchanged.
+inline constexpr llvm::StringLiteral ZeroAddress =
+    "(*(volatile uintptr_t[]){0})";
+
+/// Whether the C of \p A and \p Format moves eight bytes as a pair of
+/// registers, and takes a pointer to them for a multiple of eight.
+inline bool movesAlignedPairs(Arch A, BinaryFormat Format) {
+  // The i386 System V ABI and Apple's 32-bit ARM align them to four.
+  if (A == Arch::X86)
+    return Format == BinaryFormat::COFF;
+  if (A == Arch::ARM && Format == BinaryFormat::MachO)
+    return false;
+  return getTargetRegInfo(A).integerReturnWordBytes() == 4;
+}
+
+/// Spells scalar accesses so that they promise no alignment the target's
+/// compilers would act on.
+inline void applyTargetAlignment(CEmitterOptions &Opts,
+                                 const BinaryImage *Image) {
   // MSA LD/ST allow any byte address even when scalar LH/LW/LD would fault.
   // A standalone MIPS unit has no image profile ruling those accesses out.
   const auto Target = Image ? Image->Arch : Opts.TheArch;
   if (isMIPS(Target) && (!Image || (Image->MIPS && Image->MIPS->HasMSA)))
     Opts.ScalarPointers = ScalarPointerSpelling::AliasTypes;
+  else if (Opts.ScalarPointers == ScalarPointerSpelling::StandardTypes &&
+           movesAlignedPairs(Target, Image ? Image->Format : Opts.Format))
+    Opts.ScalarPointers = ScalarPointerSpelling::PairAliasTypes;
 }
 
 /// A scalar type an access can name directly (`*(uint64_t *)p`), and the
@@ -68,6 +93,23 @@ inline constexpr Scalar Scalars[] = {
 /// instructions, also a volatile one.
 inline constexpr bool assumesAlignment(uint64_t Bytes) { return Bytes >= 16; }
 
+/// MC68020 CAS.W and CAS.L can operate even at an odd address.
+inline bool byteAlignedCompareExchange(Arch Target, unsigned Bytes) {
+  return Target == Arch::M68K &&
+         (Bytes == sizeof(uint16_t) || Bytes == sizeof(uint32_t));
+}
+
+/// Give the builtin a pointer to a type aligned to one byte. Keep the local
+/// typedef inside typeof so it cannot shadow a name in Address.
+inline std::string byteAlignedAtomicPointer(llvm::StringRef Type,
+                                            llvm::StringRef Address,
+                                            bool Volatile = false) {
+  return "(__typeof__(({ typedef " + Type.str() +
+         " neverd_atomic_value __attribute__((aligned(1), may_alias)); (" +
+         (Volatile ? "volatile " : "") +
+         "neverd_atomic_value *)0; })))(uintptr_t)(" + Address.str() + ")";
+}
+
 /// The object of \p Type at \p Address, a pointer operand's text, as one
 /// access with \p Qualifiers that claims no alignment.
 inline std::string packedObject(llvm::StringRef Type,
@@ -78,18 +120,42 @@ inline std::string packedObject(llvm::StringRef Type,
       .str();
 }
 
+/// Whether an access to \p S names its alias in \p Spelling.
+inline constexpr bool namesAlias(const Scalar &S,
+                                 ScalarPointerSpelling Spelling) {
+  return Spelling == ScalarPointerSpelling::AliasTypes ||
+         (Spelling == ScalarPointerSpelling::PairAliasTypes && S.Bytes == 8);
+}
+
 /// The type an access to \p Type names in \p Spelling, or empty if such an
 /// access is a byte copy instead.
 inline std::string alias(llvm::StringRef Type, ScalarPointerSpelling Spelling) {
   for (const auto &S : Scalars) {
     if (Type != S.Type)
       continue;
-    if (Spelling == ScalarPointerSpelling::AliasTypes)
+    if (namesAlias(S, Spelling))
       return S.Alias;
     return assumesAlignment(S.Bytes) ? std::string() : S.Type;
   }
   return {};
 }
+
+/// The scalars that a unit's accesses name, which writeTypes declares.
+class AccessedScalars {
+public:
+  /// Notes an access to \p Type in \p Spelling.
+  void note(llvm::StringRef Type, ScalarPointerSpelling Spelling) {
+    const std::string Name = alias(Type, Spelling);
+    Any |= !Name.empty();
+    Aliases |= !Name.empty() && Name != Type;
+  }
+  bool any() const { return Any; }
+  bool aliases() const { return Aliases; }
+
+private:
+  bool Any = false;
+  bool Aliases = false;
+};
 
 /// \p Type's short name in helper names, or empty if it is no scalar here.
 inline std::string suffix(llvm::StringRef Type) {
@@ -113,14 +179,29 @@ inline bool integerAccess(llvm::StringRef Text) {
   });
 }
 
-/// What accesses in \p Spelling need before the code that uses them: the
-/// alias types, or a note of what the standard types assume.
+/// What the accesses to \p Accessed in \p Spelling need before the code that
+/// uses them: the alias types, and a note of what the standard types assume.
 template <typename Stream>
-inline void writeTypes(Stream &OS, ScalarPointerSpelling Spelling) {
-  if (Spelling == ScalarPointerSpelling::StandardTypes) {
+inline void writeTypes(Stream &OS, ScalarPointerSpelling Spelling,
+                       const AccessedScalars &Accessed) {
+  if (Spelling != ScalarPointerSpelling::AliasTypes) {
     OS << "/* Scalars are read and written through plain pointer casts at any "
           "address:\n   build for a target with unaligned access, with "
           "-fno-strict-aliasing. */\n\n";
+    if (!Accessed.aliases())
+      return;
+    OS << "/* Eight bytes that need not be aligned: this target moves them in "
+          "halves. */\n"
+          "#if defined(__clang__) || defined(__GNUC__)\n"
+          "#define NEVERD_ANY_ADDRESS __attribute__((aligned(1), may_alias))\n"
+          "#else\n"
+          "#define NEVERD_ANY_ADDRESS\n"
+          "#endif\n";
+    for (const auto &S : Scalars)
+      if (namesAlias(S, Spelling))
+        OS << "typedef " << S.Type << " " << S.Alias
+           << " NEVERD_ANY_ADDRESS;\n";
+    OS << "#undef NEVERD_ANY_ADDRESS\n\n";
     return;
   }
   OS << "#ifndef NEVERD_UNALIGNED_SCALARS\n"

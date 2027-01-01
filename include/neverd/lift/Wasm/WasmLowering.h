@@ -8,8 +8,10 @@
 /// backends read, on AArch64 as the carrier machine, as external bytecode is
 /// lowered (BytecodeRecovery). The function's signature is an explicit source
 /// ABI of AAPCS64: integers in x0-x7 and floats in v0-v7 in order, the rest
-/// on the stack, one result in x0 or v0. Its locals and the values of its
-/// operand stack live in frame slots below the entry stack pointer, a slot
+/// on the stack, a scalar result in x0 or v0, or a v128 result in x0:x1
+/// as one unsigned 128-bit integer, x0 low. Each v128 parameter uses four
+/// i32 words in little-endian order in this internal ABI. Locals and operand
+/// stack values live in frame slots below the entry stack pointer, a slot
 /// for each local and for each stack height and type, so MedIR makes them
 /// variables. Linear memory is memory 0 at address 0: a WebAssembly address
 /// is the pointer the source wrote, and the image maps the data segments
@@ -29,6 +31,7 @@
 #include "llvm/Support/Error.h"
 
 #include <cstdint>
+#include <set>
 
 namespace neverd::wasm {
 
@@ -78,13 +81,59 @@ struct WasmLayout {
   /// The C library routines the lowering calls for the instructions that are
   /// theirs, at HelperBase plus 16 times their order here: memory.copy is
   /// memmove, overlapping regions included, and memory.fill memset.
-  enum class Helper : uint8_t { MemoryCopy, MemoryFill };
+  /// Exception helpers describe the two exits of a protected call on the
+  /// analysis carrier. They are not functions or imports in the module.
+  enum class Helper : uint8_t {
+    MemoryCopy,
+    MemoryFill,
+    TakeException,
+    Matches,
+    PayloadI32,
+    PayloadI64,
+    PayloadF32,
+    PayloadF64,
+    Resume,
+    NewException,
+    SetPayloadBits,
+    Publish
+  };
+  static constexpr Helper ExceptionHelpers[] = {
+      Helper::TakeException, Helper::Matches,      Helper::PayloadI32,
+      Helper::PayloadI64,    Helper::PayloadF32,   Helper::PayloadF64,
+      Helper::Resume,        Helper::NewException, Helper::SetPayloadBits,
+      Helper::Publish};
   static constexpr va_t HelperBase = (va_t(1) << 47) + (va_t(1) << 43);
   static va_t helperAddress(Helper H) {
     return HelperBase + 16 * va_t(static_cast<uint8_t>(H));
   }
   static const char *helperName(Helper H) {
-    return H == Helper::MemoryCopy ? "memmove" : "memset";
+    switch (H) {
+    case Helper::MemoryCopy:
+      return "memmove";
+    case Helper::MemoryFill:
+      return "memset";
+    case Helper::TakeException:
+      return "__nd_wasm_take_exception";
+    case Helper::Matches:
+      return "__nd_wasm_matches";
+    case Helper::PayloadI32:
+      return "__nd_wasm_payload_i32";
+    case Helper::PayloadI64:
+      return "__nd_wasm_payload_i64";
+    case Helper::PayloadF32:
+      return "__nd_wasm_payload_f32";
+    case Helper::PayloadF64:
+      return "__nd_wasm_payload_f64";
+    case Helper::Resume:
+      return "__nd_wasm_resume";
+    case Helper::NewException:
+      return "__nd_wasm_new_exception";
+    case Helper::SetPayloadBits:
+      return "__nd_wasm_set_payload_bits";
+    case Helper::Publish:
+      return "__nd_wasm_publish";
+    }
+    llvm_unreachable("unknown WASM helper");
   }
   static va_t tableAddress(uint32_t Table) {
     return TableBase + TableStride * va_t(Table);
@@ -98,16 +147,23 @@ struct WasmLayout {
 };
 
 /// The source ABI of a function of type \p Type on the carrier, or an error
-/// for a type it cannot carry (several results, a SIMD or reference value).
+/// for a type it cannot carry (several results, a SIMD result or a reference).
 llvm::Expected<SourceFunctionTypeHint>
 carrierSignature(const FunctionType &Type);
+
+/// Selected functions reached from a protected call return an exceptional
+/// token to their caller. Indirect calls use the original type identities.
+struct ExceptionFlow {
+  std::set<uint32_t> Relays;
+  std::set<uint32_t> RelayTypes;
+};
 
 /// The LowIR of the function \p Code holds. Fails clearly for an instruction
 /// the lowering does not read yet (memory.grow). Each call_indirect is an
 /// INDIR_CALL at its instruction's address, whose source signature is its
 /// type's carrierSignature.
-llvm::Expected<LowFunc> lowerFunction(const Module &M,
-                                      const FunctionCode &Code);
+llvm::Expected<LowFunc> lowerFunction(const Module &M, const FunctionCode &Code,
+                                      const ExceptionFlow &Flow = {});
 
 } // namespace neverd::wasm
 

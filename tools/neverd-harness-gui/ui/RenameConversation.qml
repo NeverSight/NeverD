@@ -52,7 +52,7 @@ SheetDialog {
             spacing: Theme.spaceSmall
             Icon {
                 name: dialog.sideChatId ? "comment" : "folder"
-                color: dialog.sideChatId ? Theme.chatRowInk : Theme.folderInk
+                color: dialog.sideChatId ? Theme.navigationInk : Theme.folderInk
             }
             Label {
                 Layout.fillWidth: true

@@ -124,8 +124,10 @@ bool InternalNoReturnIndex::neverReturns(va_t Target, unsigned Depth) const {
       });
       Builder.setMachineOutlinedRoutines(Img, MachineOutlinedEntries);
     }
-    // The AArch64 proof consumes the graph and discards its display name.
-    const std::string Name = Img.Arch == Arch::AArch64
+    // These proofs consume only the graph. The calls within it still use
+    // NoReturnTargets and the image's explicit overrides. Looking up the
+    // discarded display name would scan the symbols for each new target.
+    const std::string Name = Img.Arch == Arch::AArch64 || Img.Arch == Arch::X64
                                  ? std::string()
                                  : Img.getFunctionNameAt(Target);
     Proved = Builder.buildNoReturnProof(Img, Dec, Target, Name);
@@ -317,7 +319,7 @@ bool InternalNoReturnIndex::entryFlowNeverResumes(va_t Target) const {
     }
     if (Callee != InvalidVA && callNeverReturns(Img, Callee, NoReturnTargets))
       continue;
-    if (Dec.isWindowsARMFastFail(Img, Insn))
+    if (Dec.isFatalARMTrap(Img, Insn))
       continue;
     bool Ends = false, Branches = false;
     for (const LowOp &Op : Ops) {
@@ -364,7 +366,7 @@ InternalNoReturnIndex::screenedInstructions(va_t Target) const {
             Found.push_back({Insn.Addr, Dec.directCallTarget(Insn),
                              Dec.returnsToCaller(Insn), Ends,
                              Ends && (!Dec.isResumableTrap(Insn) ||
-                                      Dec.isWindowsARMFastFail(Img, Insn)),
+                                      Dec.isFatalARMTrap(Img, Insn)),
                              Dec.isAlignmentNop(Insn)});
             return true;
           }))

@@ -42,6 +42,8 @@ struct BinaryImage;
 
 namespace pdb_loader_detail {
 
+struct FrameLocal;
+
 /// A CodeView symbol plus the exact byte offset where its validated record
 /// begins.  The record borrows its bytes from the owning PDB stream.
 struct IndexedSymbolRecord {
@@ -213,6 +215,7 @@ public:
                    const BinaryImage &Image, const LoadProgress &Progress = {});
 
   std::optional<FunctionSym> resolveFunction(va_t Addr) const override;
+  std::optional<FunctionSym> resolveCallee(va_t Entry) const override;
   std::optional<std::string> functionName(va_t Addr) const override;
   std::optional<VariableSym> resolveVariable(va_t FuncAddr,
                                              int64_t Offset) const override;
@@ -221,6 +224,8 @@ public:
       llvm::function_ref<void(llvm::StringRef)> Visit) const override;
   std::optional<VariableSym>
   resolveStackPointerVariable(va_t FuncAddr, int64_t Offset) const override;
+  std::optional<VariableSym>
+  resolveFrameVariable(va_t Entry, int64_t Offset) const override;
   void completeType(const TypeRef &Ty) const override;
   std::optional<TypeSym> resolveType(uint64_t TypeId) const override;
   std::optional<SourceLoc> sourceLocation(va_t Addr) const override;
@@ -232,6 +237,8 @@ public:
   std::pair<std::optional<va_t>, std::optional<va_t>>
   dataSymbolsAround(va_t Addr) const override;
   std::optional<va_t> precedingDataSymbol(va_t Addr) const override;
+  std::optional<std::pair<va_t, uint64_t>>
+  sizedObjectBefore(va_t Addr) const override;
   bool hasInfo() const override;
   bool hasAuthenticatedFunctionSignatures() const override;
   bool hasAuthenticatedReturnDeclarations() const override;
@@ -245,10 +252,14 @@ public:
   std::optional<AuthenticatedRecordParameter>
   resolveAuthenticatedRecordReturn(va_t Addr) const override;
 
-  /// The signatures the PDB states of its procedures, all read at once and
-  /// not kept: empty for one that is no evidence for analysis, and for a PDB
-  /// 2.00 file, whose functions resolveFunction() describes whole.
-  ProcedureSignatures procedureSignatures() const;
+  /// The signatures the PDB states of its procedures and of the calls in
+  /// them, all read when first asked for: empty for one that is no evidence
+  /// for analysis, and for a PDB 2.00 file, whose functions resolveFunction()
+  /// describes whole.
+  const ProcedureSignatures &procedureSignatures() const;
+  /// Of those, what the ones at \p Entry say of a call, on x64.
+  std::optional<FunctionSym> resolveCallSignature(va_t Entry) const override;
+  std::optional<FunctionSym> resolveCallSite(va_t Call) const override;
 
   /// Runs \p Use on the open PDB with its type streams to itself, for a
   /// reader that walks them whole, such as the local type import.  An error
@@ -271,10 +282,16 @@ private:
   loadImpl(const std::filesystem::path &PdbPath, const BinaryImage &Image,
            const LoadProgress &Progress, LoadPolicy Policy);
   void commitFunctions(std::vector<FunctionSym> Functions, bool Authenticated);
-  void commitDebugFacts(std::vector<FunctionSym> Functions,
-                        std::map<va_t, std::map<int64_t, VariableSym>> Locals,
-                        bool Authenticated, bool Signatures, bool Extents);
+  void commitDebugFacts(
+      std::vector<FunctionSym> Functions,
+      std::map<va_t, std::map<int64_t, VariableSym>> Locals,
+      std::map<va_t, std::vector<pdb_loader_detail::FrameLocal>> Frames,
+      bool Authenticated, bool Signatures, bool Extents);
   void ensureLocalsForAddress(va_t Addr) const;
+  /// Leaves \p Function, code that several functions share under the name and
+  /// type of one of them, the parameters all of them take: the code reads no
+  /// other, and a call passes what the function it was written for takes.
+  void keepSharedParameters(FunctionSym &Function) const;
   friend llvm::Expected<std::unique_ptr<PDBDebugContext>>
   loadPdb20DebugContext(const std::filesystem::path &PdbPath,
                         const BinaryImage &Image);

@@ -1313,10 +1313,18 @@ chain chain_local, __aeabi_ui2d
           << Body;
       if (Name == "chain_ok") {
         EXPECT_NE(Body.find("__aeabi_i2d(7)"), std::string::npos) << Body;
-        const std::string_view High = LLVM ? ".field_1" : ">> 32";
-        const auto First = Body.find(High);
-        ASSERT_NE(First, std::string::npos) << Body;
-        EXPECT_NE(Body.find(High, First + High.size()), std::string::npos)
+        // The conversion hands on both words. Of the sum only the high one is
+        // returned: a member of the pair, or a shift where nothing reads the
+        // low word.
+        const auto Reads = [&](std::string_view High) {
+          size_t Count = 0;
+          for (size_t At = Body.find(High); At != std::string::npos;
+               At = Body.find(High, At + High.size()))
+            ++Count;
+          return Count;
+        };
+        EXPECT_EQ(LLVM ? Reads(".field_1") + Reads(">> 0x20") : Reads(">> 32"),
+                  2u)
             << Body;
       }
     }
@@ -1325,7 +1333,8 @@ chain chain_local, __aeabi_ui2d
 
 // A successful check leaves its flag in r0 and returns the converted
 // double in d0. Only consume passes it straight through to cos. Another
-// caller overwrites d0 and the disputed function has an integer reader.
+// caller overwrites d0, and the disputed and the contested function have an
+// integer reader that returns what it makes of r0, which no return names.
 TEST_F(ELFARM32ModeTest, ARMDoubleThroughCheckedPLTCalls) {
   if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
     GTEST_SKIP() << "ARM cross assembler or linker unavailable";
@@ -1379,6 +1388,7 @@ begin \name
 wrap through
 wrap overwritten
 wrap disputed
+wrap contested
 .macro use name, callee, replace=0
 begin \name
   push {r4, lr}
@@ -1396,12 +1406,19 @@ begin \name
 use consume, through
 use independent, overwritten, 1
 use ambiguous, disputed
+use unsettled, contested
 begin conflict
   push {r4, lr}
   bl disputed
   adds r0, #1
   pop {r4, pc}
 .size conflict, .-conflict
+begin increment
+  push {r4, lr}
+  bl contested
+  add.w r0, r0, #1
+  pop {r4, pc}
+.size increment, .-increment
 )");
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
   ASSERT_TRUE(Image->ELFMetadata);
@@ -1417,6 +1434,7 @@ begin conflict
     EXPECT_NE(C.out.find("double through("), std::string::npos) << C.out;
     EXPECT_EQ(C.out.find("double overwritten("), std::string::npos) << C.out;
     EXPECT_EQ(C.out.find("double disputed("), std::string::npos) << C.out;
+    EXPECT_EQ(C.out.find("double contested("), std::string::npos) << C.out;
     const auto Caller = neverd::test::cDefinitionAt(C.out, "store_if_nonnull");
     ASSERT_NE(Caller, std::string::npos) << C.out;
     const auto StoreBody =
@@ -3518,6 +3536,182 @@ unguarded:
   EXPECT_TRUE(Broken.ValueDispatches.empty());
 }
 
+// `goto *table[i]` names its labels by their addresses alone: in Thumb code
+// `mov pc` keeps the state, and `bx` gets the bit from an instruction.
+TEST_F(ELFARM32ModeTest, TheCasesOfAnInterpreterRunInItsState) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  const std::string Source = R"(
+.syntax unified
+.text
+.macro routine name
+.p2align 2
+.globl \name
+.type \name,%function
+\name:
+  ldr r3, .L\name\()_table
+.L\name\()_pc:
+  add r3, pc, r3
+.endm
+.macro next jump
+  ldrb r2, [r0], #1
+  ldr r2, [r3, r2, lsl #2]
+  \jump
+.endm
+.macro cases name, bias, jump
+  next "\jump"
+.L\name\()_add:
+  adds r1, r1, #1
+  next "\jump"
+.L\name\()_double:
+  lsls r1, r1, #1
+  next "\jump"
+.L\name\()_stop:
+  mov r0, r1
+  bx lr
+.p2align 2
+.L\name\()_table:
+  .word \name\()_labels-(.L\name\()_pc+\bias)
+.size \name, .-\name
+.pushsection .data.rel.ro,"aw",%progbits
+\name\()_labels:
+  .word .L\name\()_add
+  .word .L\name\()_double
+  .word .L\name\()_stop
+.popsection
+.endm
+.thumb
+routine keeps
+cases keeps, 4, "mov pc, r2"
+routine exchanges
+cases exchanges, 4, "orr r2, r2, #1; bx r2"
+.arm
+routine arms
+cases arms, 8, "bx r2"
+)";
+  struct Routine {
+    std::string Name;
+    InstructionMode Mode;
+    /// What the jump adds to the address of a label.
+    va_t Bit;
+  };
+  const Routine Routines[] = {{"keeps", InstructionMode::Thumb, 0},
+                              {"exchanges", InstructionMode::Thumb, 1},
+                              {"arms", InstructionMode::ARM, 0}};
+  for (const bool StripSections : {false, true}) {
+    SCOPED_TRACE(StripSections ? "without sections" : "with sections");
+    auto Image =
+        loadStrippedSharedAssembly("interpreter", Source, StripSections);
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    const std::vector<va_t> Slots(Image->CodePtrRelocSlots.begin(),
+                                  Image->CodePtrRelocSlots.end());
+    ASSERT_EQ(Slots.size(), 9u);
+    std::vector<std::string> Texts;
+    for (const bool LLVM : {false, true}) {
+      std::vector<std::string> Arguments = {"decompile", "--language=c"};
+      if (LLVM)
+        Arguments.push_back("--llvm");
+      const auto Output = tmpFile(LLVM ? "llvm.c" : "high.c");
+      Arguments.insert(Arguments.end(), {tmpFile("interpreter.so").string(),
+                                         "-o", Output.string()});
+      const auto Result = exec(ndBin(), Arguments);
+      ASSERT_TRUE(Result.ok()) << Result.err;
+      std::ifstream Input(Output);
+      Texts.emplace_back(std::istreambuf_iterator<char>(Input),
+                         std::istreambuf_iterator<char>());
+      // One for each jump, and none is taken for a call.
+      EXPECT_EQ(llvm::StringRef(Texts.back()).count("switch ("), 9u)
+          << Texts.back();
+    }
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(*Image));
+    for (size_t R = 0; R != std::size(Routines); ++R) {
+      const Routine &Tested = Routines[R];
+      SCOPED_TRACE(Tested.Name);
+      const Symbol *Named = Image->findSymbol(Tested.Name);
+      ASSERT_NE(Named, nullptr);
+      const LowFunc Low =
+          CFGBuilder().build(*Image, Dec, clearThumbBit(Named->Addr));
+      std::vector<va_t> Labels;
+      std::vector<int64_t> Values;
+      for (size_t Slot = 3 * R; Slot != 3 * R + 3; ++Slot) {
+        const uint8_t *Word = Image->readVA(Slots[Slot], sizeof(uint32_t));
+        ASSERT_NE(Word, nullptr);
+        Labels.push_back(readLE<uint32_t>(Word));
+        Values.push_back(static_cast<int64_t>(Labels.back() | Tested.Bit));
+        EXPECT_EQ(Labels.back() % 2, 0u);
+        EXPECT_EQ(llvm::StringRef(Texts[0]).count(
+                      "case 0x" + llvm::utohexstr(Values.back()) + ":"),
+                  3u);
+        EXPECT_EQ(llvm::StringRef(Texts[1]).count(
+                      "case " + llvm::utostr(Values.back()) + "ULL:"),
+                  3u);
+      }
+      EXPECT_EQ(Low.ValueDispatches.size(), 3u);
+      for (const JumpTable &Dispatch : Low.ValueDispatches) {
+        EXPECT_EQ(Dispatch.Targets, Labels);
+        EXPECT_EQ(Dispatch.CaseLabels, Values);
+      }
+      for (const LowBlock &Block : Low.Blocks) {
+        for (const LowInstructionBoundary &Boundary :
+             Block.InstructionBoundaries)
+          EXPECT_EQ(Boundary.Mode, Tested.Mode);
+        for (const LowOp &Op : Block.Ops)
+          EXPECT_NE(Op.Opcode, NdOp::INDIR_CALL);
+      }
+    }
+  }
+}
+
+// The table of a routine's callees may name ARM code right behind Thumb code.
+// Read as Thumb code it would be the routine's own.
+TEST_F(ELFARM32ModeTest, AnEvenPointerBehindThumbCodeMayNameARMCode) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("callees", R"(
+.syntax unified
+.text
+.thumb
+.p2align 2
+.globl asks
+.type asks,%function
+.thumb_func
+asks:
+  ldr r3, .Ltable
+.Lpc:
+  add r3, pc
+  ldr.w r3, [r3, r0, lsl #2]
+  bx r3
+.p2align 2
+.Ltable:
+  .word callees-(.Lpc+4)
+.arm
+first:
+  mov r0, #1
+  bx lr
+second:
+  mov r0, #2
+  bx lr
+.section .data.rel.ro,"aw",%progbits
+.p2align 2
+callees:
+  .word first
+  .word second
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  const Symbol *Asks = Image->findSymbol("asks");
+  ASSERT_NE(Asks, nullptr);
+  const va_t Entry = clearThumbBit(Asks->Addr);
+  ASSERT_EQ(Image->CodePtrRelocSlots.size(), 2u);
+  // Nobody lists the two as functions here.
+  const LowFunc Low = CFGBuilder().build(*Image, Dec, Entry);
+  EXPECT_TRUE(Low.ValueDispatches.empty());
+  for (const LowBlock &Block : Low.Blocks)
+    EXPECT_LT(Block.StartAddr, Entry + 16);
+}
+
 TEST_F(ELFARM32ModeTest, ASharedUnwindRecipeCanCoverADirectThumbCallee) {
   if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
     GTEST_SKIP() << "ARM cross assembler or linker unavailable";
@@ -3774,6 +3968,22 @@ _start:
                                           /*WithStart=*/true);
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
   ASSERT_TRUE(Image->ARMMicrocontrollerProfile);
+  // The processor attributes have a section type of their own. Losing the
+  // section-name directory must not turn a Thumb-only part into an ARM CPU.
+  auto Damaged = Image->Raw;
+  llvm::object::ELF32LE::Ehdr Header;
+  std::memcpy(&Header, Damaged.data(), sizeof(Header));
+  Header.e_shstrndx = Header.e_shnum;
+  std::memcpy(Damaged.data(), &Header, sizeof(Header));
+  auto Recovered = loadBinaryBuffer(
+      llvm::MemoryBufferRef(llvm::toStringRef(Damaged), "arm"));
+  ASSERT_TRUE(bool(Recovered)) << llvm::toString(Recovered.takeError());
+  EXPECT_TRUE(Recovered->Sections.empty());
+  EXPECT_TRUE(Recovered->ARMMicrocontrollerProfile);
+  EXPECT_EQ(Recovered->ARMRequiredMode, InstructionMode::Thumb);
+  ASSERT_EQ(Recovered->LoadDiagnostics.size(), 1u);
+  EXPECT_EQ(Recovered->LoadDiagnostics.front().Code,
+            "elf.section_table_invalid");
   const va_t Start = clearThumbBit(Image->Entry);
   Decoder Dec;
   ASSERT_TRUE(Dec.init(*Image));
@@ -4416,6 +4626,290 @@ arm32_add:
             std::string::npos);
 }
 
+TEST_F(ELFARM32ModeTest, AFunctionSymbolOnDataLeavesTheFileReadable) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "ARM mode fixture requires cross-target clang";
+  // A stub that was written as words: the assembler calls them data. The
+  // Thumb bit of the second is no evidence against that either.
+  auto Image = loadAssembly(R"(
+.syntax unified
+.text
+.thumb
+.globl first
+.type first,%function
+.thumb_func
+first:
+  adds r0, r0, #1
+  bx lr
+.size first, .-first
+.p2align 2
+.globl stub
+.type stub,%function
+stub:
+  .word 0xe3e00000, 0xe12fff1e
+.size stub, .-stub
+.globl thumb_stub
+.type thumb_stub,%function
+.thumb_func
+thumb_stub:
+  .word 0x47702000
+.size thumb_stub, .-thumb_stub
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  EXPECT_EQ(Image->instructionModeAt(0), InstructionMode::Thumb);
+  EXPECT_EQ(Image->ARMCodeModeEntries.size(), 1u);
+  EXPECT_FALSE(Image->instructionModeAt(4));
+  EXPECT_FALSE(Image->instructionModeAt(12));
+  ASSERT_EQ(Image->LoadDiagnostics.size(), 1u);
+  EXPECT_EQ(Image->LoadDiagnostics.front().Code, "elf.arm_function_on_data");
+  EXPECT_NE(Image->LoadDiagnostics.front().Message.find("data: 2, the first"),
+            std::string::npos)
+      << Image->LoadDiagnostics.front().Message;
+}
+
+TEST_F(ELFARM32ModeTest, AnUnwindIndexNamesTheFunctionsOfAFileWithoutSections) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "ARM unwind fixture requires cross-target clang";
+  if (!exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM ELF linker is unavailable";
+  // Nothing calls the second function or holds its address, and the words
+  // behind it are none.
+  auto Image = loadStrippedLinkedAssembly("indexed", R"(
+.syntax unified
+.text
+.arm
+.globl _start
+.type _start,%function
+_start:
+  .fnstart
+  mov r0, #1
+  bx lr
+  .cantunwind
+  .fnend
+.size _start, .-_start
+.type alone,%function
+alone:
+  .fnstart
+  .save {r4, lr}
+  push {r4, lr}
+  mov r4, r0
+  pop {r4, pc}
+  .fnend
+.size alone, .-alone
+.word 0xffffffff
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  EXPECT_TRUE(Image->Sections.empty());
+  const auto Functions = Image->getFunctionSymbols();
+  ASSERT_EQ(Functions.size(), 2u);
+  EXPECT_EQ(Functions[0]->Addr, Image->Entry);
+  EXPECT_EQ(Functions[1]->Addr, Image->Entry + 8);
+}
+
+TEST_F(ELFARM32ModeTest, IndexedPCTransfersRetainTheDefaultAndSharedCases) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "ARM mode fixture requires cross-target clang";
+  if (!exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM ELF linker is unavailable";
+
+  // The first case is the only path to the nested call. Two indices
+  // reach the same addition, which still consumes the original index.
+  for (bool Branches : {false, true}) {
+    const std::string Name = Branches ? "branches" : "addresses";
+    SCOPED_TRACE(Name);
+    const std::string Source =
+        std::string(".set branches, ") + (Branches ? "1" : "0") + R"(
+.syntax unified
+.text
+.arm
+.globl _start
+.type _start,%function
+_start:
+  cmp r0, #2
+.if branches
+  addls pc, pc, r0, lsl #2
+.else
+  ldrls pc, [pc, r0, lsl #2]
+.endif
+  b .Ldefault
+.if branches
+  b .Lfirst
+  b .Lother
+  b .Lother
+.else
+  .word .Lfirst, .Lother, .Lother
+.endif
+.Lfirst:
+  push {r4, lr}
+  bl .Lhidden
+  pop {r4, pc}
+.Lother:
+  add r0, r0, #20
+  bx lr
+.Ldefault:
+  mov r0, #3
+  bx lr
+.size _start,.-_start
+.type .Lhidden,%function
+.Lhidden:
+  mov r0, #42
+  bx lr
+.size .Lhidden,.-.Lhidden
+)";
+    auto Image = loadStrippedLinkedAssembly(Name, Source);
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    ASSERT_TRUE(Image->Sections.empty());
+    const auto Entry = "sub_" + llvm::utohexstr(Image->Entry);
+    const auto Binary = tmpFile(Name + "-stripped.elf");
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
+      std::vector<std::string> Args{"decompile", Binary.string()};
+      if (LLVM)
+        Args.push_back("--llvm");
+      const auto C = exec(ndBin(), Args);
+      ASSERT_TRUE(C.ok()) << C.err;
+      ASSERT_EQ(C.out.find("__builtin_trap"), std::string::npos) << C.out;
+      const auto Output = tmpFile(Name + (LLVM ? "-llvm.c" : "-high.c"));
+      {
+        std::ofstream File(Output);
+        File << C.out << "\nint main(void) {\n  return " << Entry
+             << "(0) != 42 || " << Entry << "(1) != 21 || " << Entry
+             << "(2) != 22 || " << Entry << "(3) != 3 || " << Entry
+             << "(-1) != 3;\n}\n";
+      }
+      const auto Executable = tmpExecutable(Name + (LLVM ? "-llvm" : "-high"));
+      const auto Compiled =
+          exec(NEVERD_TEST_CLANG,
+               {"-std=c11", "-Werror=implicit-function-declaration", "-O0",
+                Output.string(), "-o", Executable.string()});
+      ASSERT_TRUE(Compiled.ok()) << Compiled.err << "\n" << C.out;
+      const auto Ran = exec(Executable.string(), {});
+      EXPECT_TRUE(Ran.ok()) << Ran.err << "\n" << C.out;
+    }
+  }
+}
+
+TEST_F(ELFARM32ModeTest, CompactPCAnchorMayLieInsideTheByteTable) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "ARM byte table requires cross-target clang";
+  if (!exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM ELF linker is unavailable";
+
+  // The ADD reads PC at the second word of data. Slot zero must add
+  // at least one instruction to reach code. A literal can provide the
+  // same base as ADR, including when there are no section headers.
+  for (bool Literal : {false, true}) {
+    for (bool IntoData : {false, true}) {
+      const std::string Name = std::string(Literal ? "pool" : "adr") +
+                               (IntoData ? "_invalid" : "_valid");
+      SCOPED_TRACE(Name);
+      const auto Source = std::string(".set literal, ") +
+                          (Literal ? "1" : "0") + "\n.set first, " +
+                          (IntoData ? "0" : "1") + R"(
+.syntax unified
+.text
+.arm
+.globl _start
+.type _start,%function
+_start:
+.if literal
+  ldr r2, .Lptr
+.endif
+  cmp r0, #5
+  bhi .Ldefault
+.if !literal
+  adr r2, .Ltable
+.endif
+  ldrb r1, [r2, r0]
+  add pc, pc, r1, lsl #2
+.Ltable:
+  .byte first, 4, 4, 4, 1, 4
+  .balign 4, 0
+.Lfirst:
+  push {r4, lr}
+  bl .Lhidden
+  pop {r4, pc}
+.Lother:
+  add r0, r0, #20
+  bx lr
+.Ldefault:
+  mov r0, #3
+  bx lr
+.size _start,.-_start
+.Lhidden:
+  mov r0, #42
+  bx lr
+.if literal
+.Lptr:
+  .word .Ltable
+.endif
+)";
+      auto Stripped = loadStrippedLinkedAssembly(Name, Source);
+      ASSERT_TRUE(static_cast<bool>(Stripped))
+          << llvm::toString(Stripped.takeError());
+      auto Linked = ELFLoader().load(tmpFile(Name + "-linked.elf"));
+      ASSERT_TRUE(static_cast<bool>(Linked))
+          << llvm::toString(Linked.takeError());
+      for (const auto *Image : {&*Linked, &*Stripped}) {
+        SCOPED_TRACE(Image->Sections.empty() ? "segments" : "sections");
+        Decoder Dec;
+        ASSERT_TRUE(Dec.init(*Image));
+        auto F = CFGBuilder().build(*Image, Dec, Image->Entry);
+        if (IntoData) {
+          EXPECT_TRUE(F.JumpTables.empty());
+          EXPECT_TRUE(F.ValueDispatches.empty());
+          continue;
+        }
+        EXPECT_EQ(F.JumpTables.size(), 1u);
+        if (F.JumpTables.empty())
+          continue;
+        const auto &Table = F.JumpTables.front();
+        EXPECT_TRUE(Table.IndexDomainAuthenticated);
+        EXPECT_EQ(Table.EntrySize, 1u);
+        ASSERT_EQ(Table.Targets.size(), 6u);
+        EXPECT_EQ(Table.Targets.front(), Image->Entry + 28);
+        EXPECT_EQ(Table.Targets.back(), Image->Entry + 40);
+      }
+      if (IntoData)
+        continue;
+      const auto Entry = "sub_" + llvm::utohexstr(Stripped->Entry);
+      const auto Fast =
+          exec(ndBin(),
+               {"fast-decompile", tmpFile(Name + "-stripped.elf").string()});
+      ASSERT_TRUE(Fast.ok()) << Fast.err;
+      EXPECT_EQ(Fast.out.find("is left out"), std::string::npos) << Fast.out;
+      EXPECT_NE(Fast.out.find(Entry + "("), std::string::npos) << Fast.out;
+      EXPECT_NE(Fast.out.find("switch ("), std::string::npos) << Fast.out;
+      for (bool LLVM : {false, true}) {
+        SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
+        std::vector<std::string> Args{"decompile",
+                                      tmpFile(Name + "-stripped.elf").string()};
+        if (LLVM)
+          Args.push_back("--llvm");
+        const auto C = exec(ndBin(), Args);
+        ASSERT_TRUE(C.ok()) << C.err;
+        EXPECT_EQ(C.out.find("__builtin_trap"), std::string::npos) << C.out;
+        const auto File = tmpFile(Name + (LLVM ? "-llvm.c" : "-high.c"));
+        {
+          std::ofstream Output(File);
+          Output << C.out << "\nint main(void) { return " << Entry
+                 << "(0) != 42 || " << Entry << "(4) != 42 || " << Entry
+                 << "(1) != 21 || " << Entry << "(5) != 25 || " << Entry
+                 << "(6) != 3 || " << Entry << "(-1) != 3; }\n";
+        }
+        const auto Binary = tmpExecutable(Name + (LLVM ? "-llvm" : "-high"));
+        const auto Built = exec(NEVERD_TEST_CLANG,
+                                {"-std=c11", "-Werror=int-conversion",
+                                 "-Werror=implicit-function-declaration", "-O0",
+                                 File.string(), "-o", Binary.string()});
+        EXPECT_TRUE(Built.ok()) << Built.err << C.out;
+        if (Built.ok() && C.out.find("__builtin_trap") == std::string::npos)
+          EXPECT_TRUE(exec(Binary.string(), {}).ok()) << C.out;
+      }
+    }
+  }
+}
+
 TEST_F(ELFARM32ModeTest, DecompilesCallsAcrossARMAndThumbRegions) {
   if (!hasCrossTargetClang())
     GTEST_SKIP() << "ARM interworking fixture requires cross-target clang";
@@ -4515,6 +5009,285 @@ thumb_call_arm:
     ASSERT_TRUE(Compiled.ok()) << Compiled.err << "\n" << Source;
     const auto Ran = exec(Executable.string(), {});
     EXPECT_TRUE(Ran.ok()) << Ran.err;
+  }
+}
+
+TEST_F(ELFARM32ModeTest, AnAddressMovedInTwoHalvesNamesWhatStandsThere) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "ARM address halves require cross-target clang";
+  auto Image = loadAssembly(R"(
+.syntax unified
+.text
+.macro routine name
+.p2align 2
+.globl \name
+.type \name,%function
+\name:
+.endm
+.macro routines state
+routine \state\()_greet
+  push {r4, lr}
+  movw r0, #:lower16:.Lgreeting
+  movt r0, #:upper16:.Lgreeting
+  bl say
+  adds r0, r0, #1
+  pop {r4, pc}
+routine \state\()_count
+  movw r2, #:lower16:calls
+  movw r1, #:lower16:total
+  movt r2, #:upper16:calls
+  movt r1, #:upper16:total
+  ldr r3, [r2]
+  adds r3, r3, #1
+  str r3, [r2]
+  ldr r1, [r1]
+  adds r0, r0, r1
+  bx lr
+routine \state\()_each
+  push {r4, lr}
+  mov r1, r0
+  movw r0, #:lower16:thumb_count
+  movt r0, #:upper16:thumb_count
+  bl apply
+  adds r0, r0, #1
+  pop {r4, pc}
+routine \state\()_number
+  movw r0, #0x5678
+  movt r0, #0x1234
+  bx lr
+.endm
+.arm
+routines arm
+.thumb
+routines thumb
+.section .rodata.str1.1,"aMS",%progbits,1
+.Lgreeting:
+  .asciz "hello there"
+.bss
+.p2align 2
+.globl calls
+calls:
+  .skip 4
+.globl total
+total:
+  .skip 4
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  const auto Object = tmpFile("mode.o").string();
+  const auto textOf = [&](std::vector<std::string> Arguments,
+                          const std::string &Name) {
+    const auto Output = tmpFile(Name);
+    Arguments.insert(Arguments.end(), {Object, "-o", Output.string()});
+    const auto Result = exec(ndBin(), Arguments);
+    EXPECT_TRUE(Result.ok()) << Result.err;
+    std::ifstream Input(Output);
+    return std::string(std::istreambuf_iterator<char>(Input), {});
+  };
+  struct Route {
+    std::string Name;
+    std::vector<std::string> Arguments;
+    llvm::StringRef Greets;
+    llvm::StringRef Applies;
+  };
+  for (const Route &R :
+       std::vector<Route>{{"high.c",
+                           {"decompile", "--language=c"},
+                           "say(\"hello there\")",
+                           "apply(thumb_count, "},
+                          {"llvm.c",
+                           {"decompile", "--language=c", "--llvm"},
+                           "say((uint32_t)(void*)Lgreeting)",
+                           "apply((uint32_t)(void*)thumb_count, "},
+                          {"fast.txt",
+                           {"fast-decompile"},
+                           "say(\"hello there\")",
+                           "apply(&thumb_count, "}}) {
+    SCOPED_TRACE(R.Name);
+    const std::string Written = textOf(R.Arguments, R.Name);
+    const llvm::StringRef Text = Written;
+    // Once in ARM and once in Thumb code.
+    EXPECT_EQ(Text.count(R.Greets), 2u) << Written;
+    EXPECT_EQ(Text.count(R.Applies), 2u) << Written;
+    EXPECT_EQ(Text.count("return 0x12345678;"), 2u) << Written;
+  }
+}
+
+// The words an object file's code keeps for itself: a relocation makes one the
+// address of a string, a variable or a function, and one is a number.
+TEST_F(ELFARM32ModeTest, ARelocatedLiteralNamesWhatStandsThere) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "ARM literal words require cross-target clang";
+  auto Image = loadAssembly(R"(
+.syntax unified
+.text
+.macro routine name
+.p2align 2
+.globl \name
+.type \name,%function
+\name:
+.endm
+.macro routines state
+routine \state\()_greet
+  push {r4, lr}
+  ldr r0, 1f
+  bl say
+  adds r0, r0, #1
+  pop {r4, pc}
+.p2align 2
+1: .word .Lgreeting
+routine \state\()_count
+  ldr r2, 1f
+  ldr r1, 1f+4
+  ldr r3, [r2]
+  adds r3, r3, #1
+  str r3, [r2]
+  ldr r1, [r1]
+  adds r0, r0, r1
+  bx lr
+.p2align 2
+1: .word calls
+  .word total
+routine \state\()_each
+  push {r4, lr}
+  mov r1, r0
+  ldr r0, 1f
+  bl apply
+  adds r0, r0, #1
+  pop {r4, pc}
+.p2align 2
+1: .word thumb_count
+routine \state\()_number
+  ldr r0, 1f
+  bx lr
+.p2align 2
+1: .word 0x12345678
+.endm
+.arm
+routines arm
+.thumb
+routines thumb
+.section .rodata.str1.1,"aMS",%progbits,1
+.Lgreeting:
+  .asciz "hello there"
+.bss
+.p2align 2
+.globl calls
+calls:
+  .skip 4
+.globl total
+total:
+  .skip 4
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  const auto Object = tmpFile("mode.o").string();
+  struct Route {
+    std::string Name;
+    std::vector<std::string> Arguments;
+    llvm::StringRef Greets;
+    llvm::StringRef Applies;
+  };
+  for (const Route &R :
+       std::vector<Route>{{"high.c",
+                           {"decompile", "--language=c"},
+                           "say(\"hello there\")",
+                           "apply(thumb_count, "},
+                          {"llvm.c",
+                           {"decompile", "--language=c", "--llvm"},
+                           "say((uint32_t)(void*)unk_",
+                           "apply((uint32_t)(void*)thumb_count, "},
+                          {"fast.txt",
+                           {"fast-decompile"},
+                           "say(\"hello there\")",
+                           "apply(&thumb_count, "}}) {
+    SCOPED_TRACE(R.Name);
+    const auto Output = tmpFile(R.Name);
+    std::vector<std::string> Arguments = R.Arguments;
+    Arguments.insert(Arguments.end(), {Object, "-o", Output.string()});
+    const auto Result = exec(ndBin(), Arguments);
+    ASSERT_TRUE(Result.ok()) << Result.err;
+    std::ifstream Input(Output);
+    const std::string Written(std::istreambuf_iterator<char>(Input), {});
+    const llvm::StringRef Text = Written;
+    // Once in ARM and once in Thumb code.
+    EXPECT_EQ(Text.count(R.Greets), 2u) << Written;
+    EXPECT_EQ(Text.count(R.Applies), 2u) << Written;
+    EXPECT_EQ(Text.count("return 0x12345678;"), 2u) << Written;
+  }
+}
+
+// A linked file without symbols says nowhere which bytes among its code are
+// data. What the code loads from there is what the file holds, as nothing
+// relocates it: a number, or the distance to a string. A number may be as
+// small as the addresses of an image linked at zero, and is none.
+TEST_F(ELFARM32ModeTest, AStrippedFileKeepsItsLiteralsAmongTheCode) {
+  if (!hasCrossTargetClang() || !exec("ld.lld", {"--version"}).ok())
+    GTEST_SKIP() << "ARM cross assembler or linker unavailable";
+  auto Image = loadStrippedSharedAssembly("literals", R"(
+.syntax unified
+.text
+.macro routine name
+.p2align 2
+.globl \name
+.type \name,%function
+\name:
+.endm
+.macro routines state, ahead
+routine \state\()_greet
+  push {r4, lr}
+  ldr r0, 1f
+2: add r0, pc, r0
+  bl say
+  adds r0, r0, #1
+  pop {r4, pc}
+.p2align 2
+1: .word .Lgreeting-(2b+\ahead)
+routine \state\()_number
+  ldr r0, 1f
+  bx lr
+.p2align 2
+1: .word 0x12345678
+routine \state\()_field
+  ldr r2, 1f
+  ldr r0, [r0, r2]
+  bx lr
+.p2align 2
+1: .word 0x124
+.endm
+.arm
+routines arm, 8
+.thumb
+routines thumb, 4
+.section .rodata.str1.1,"aMS",%progbits,1
+.Lgreeting:
+  .asciz "hello there"
+)");
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  ASSERT_TRUE(Image->isPotentiallyRelocatableAddress(0x124));
+  const auto Library = tmpFile("literals.so").string();
+  struct Route {
+    std::string Name;
+    std::vector<std::string> Arguments;
+    llvm::StringRef Reads;
+  };
+  for (const Route &R :
+       std::vector<Route>{{"high.c",
+                           {"decompile", "--language=c"},
+                           "return *(int32_t *)(arg0 + 0x124);"},
+                          {"fast.txt",
+                           {"fast-decompile"},
+                           "return *(uint32_t *)(r0 + 0x124);"}}) {
+    SCOPED_TRACE(R.Name);
+    const auto Output = tmpFile(R.Name);
+    std::vector<std::string> All = R.Arguments;
+    All.insert(All.end(), {Library, "-o", Output.string()});
+    const auto Result = exec(ndBin(), All);
+    ASSERT_TRUE(Result.ok()) << Result.err;
+    std::ifstream Input(Output);
+    const std::string Written(std::istreambuf_iterator<char>(Input), {});
+    const llvm::StringRef Text = Written;
+    EXPECT_EQ(Text.count("say(\"hello there\")"), 2u) << Written;
+    EXPECT_EQ(Text.count("return 0x12345678;"), 2u) << Written;
+    EXPECT_EQ(Text.count(R.Reads), 2u) << Written;
   }
 }
 

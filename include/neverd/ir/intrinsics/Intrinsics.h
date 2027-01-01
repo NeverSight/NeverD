@@ -647,6 +647,25 @@ enum class Intrinsic : uint16_t {
   // i386 getuser.S: one EAX pointer; EAX status, EDX low, ECX high.
   X86LinuxGetUser64 = 18155,
 
+  // PowerPC's unconditional trap, `tw 31,rA,rB`. Control does not come back.
+  PPCTrap = 18156,
+
+#define NEVERD_M68K_INTEGER_TRAP(Name, Value, ...) Name = Value,
+#include "neverd/ir/intrinsics/M68K/IntegerTrap.def"
+
+  // The instruction word identifies ILLEGAL, a line emulator or TRAP #n.
+  M68KInstructionException = 18160,
+
+  // One locked byte read-modify-write. Returns the byte before setting bit 7.
+  M68KTestAndSet = 18162,
+
+  // Access a byte only if a variable-length 68020 field reaches it.
+  M68KLoadFieldByte = 18164,
+  M68KStoreFieldByte = 18165,
+
+#define NEVERD_SPU_EFFECT(Id, Value, ...) Id = Value,
+#include "neverd/ir/intrinsics/SPU/Effects.def"
+
   _Count = 21000
 };
 

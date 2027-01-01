@@ -160,11 +160,21 @@ ModuleBindings::lookupSymbol(llvm::StringRef ID, llvm::StringRef Name) const {
   auto Symbol = I->Source->lookupSymbol(Name);
   if (!Symbol)
     return Symbol.takeError();
+  const auto Size = *Symbol ? std::max(uint64_t(1), (**Symbol).Size) : 1;
+  if (I->RuntimeData) {
+    auto Address = I->RuntimeData->resolveSymbol(Name, *Symbol);
+    if (!Address)
+      return Address.takeError();
+    if (*Address) {
+      if (!contains(I->Base, I->Size, **Address, Size))
+        return failure("translated symbol is outside the bound image extent");
+      return *Address;
+    }
+  }
   if (!*Symbol)
     return std::optional<uint64_t>();
   const auto OriginalBase = I->Source->image().Base;
-  if (!contains(OriginalBase, I->Size, (**Symbol).Address,
-                std::max(uint64_t(1), (**Symbol).Size)))
+  if (!contains(OriginalBase, I->Size, (**Symbol).Address, Size))
     return failure("module symbol is outside the bound image extent");
   return std::optional(I->Base + ((**Symbol).Address - OriginalBase));
 }

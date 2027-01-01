@@ -11,8 +11,10 @@
 #include "ExpertBatch.h"
 
 #include "Config.h"
+#include "ProjectWork.h"
 #include "ResearchRuntime.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
@@ -123,7 +125,7 @@ bool ResearchRuntime::startBatch(const Project &project,
                                  const ModelProfile &profile,
                                  const QString &key,
                                  const QJsonObject &settings, QString &error,
-                                 SeriesChannel *channel) {
+                                 SeriesChannel *channel, ProjectWork *work) {
   if (ActiveBatch) {
     error = "A batch is already running in this conversation.";
     return false;
@@ -142,7 +144,8 @@ bool ResearchRuntime::startBatch(const Project &project,
       return false;
     }
   }
-  auto *batch = new ExpertBatch(*this, std::move(plan), project, profile, key);
+  auto *batch =
+      new ExpertBatch(*this, std::move(plan), project, profile, key, work);
   if (!batch->start(settings, error, channel)) {
     delete batch;
     return false;
@@ -152,8 +155,8 @@ bool ResearchRuntime::startBatch(const Project &project,
 
 ExpertBatch::ExpertBatch(ResearchRuntime &runtime, BatchPlan plan,
                          const Project &project, const ModelProfile &profile,
-                         QString key)
-    : QObject(&runtime), Owner(runtime), Plan(std::move(plan)),
+                         QString key, ProjectWork *work)
+    : QObject(&runtime), Owner(runtime), Work(work), Plan(std::move(plan)),
       ProjectValue(project), Profile(profile), Key(std::move(key)),
       Revision(Plan.revision()) {
   connect(&Owner, &ResearchRuntime::expertFinished, this, &ExpertBatch::settled,
@@ -278,8 +281,33 @@ bool ExpertBatch::prepare(QString &error, const QJsonObject &published) {
     if (!data.Error.isEmpty())
       return stop("blocked", data.Error);
     BaseHash = ChainHash = data.Hash;
-    if (!Step)
+    if (!Step) {
       Inputs = data.Inputs;
+      // Manifest equality alone misses changed inputs or a replaced toolchain.
+      // Claim on the owner thread after hashing but before the first converter.
+      if (Work) {
+        const auto existing =
+            Work->reserveBatch(Owner.SessionId, Id,
+                               {{"revision", Revision},
+                                {"toolchain", BaseHash},
+                                {"inputs", QJsonArray::fromStringList(Inputs)},
+                                {"model", Profile.toJson()},
+                                {"attempts", Limits.Attempts},
+                                {"timeoutMs", Limits.TimeoutMs},
+                                {"tokenBudget", Limits.TokenBudget},
+                                {"repairReserve", RepairReserve},
+                                {"pause", PauseBeforeRepair}});
+        if (!existing.isEmpty()) {
+          Owner.LastBatch["shared_batch"] = existing;
+          return stop(
+              "blocked",
+              QCoreApplication::translate(
+                  "CoordinationDialog",
+                  "Batch already running in %1. Check chat coordination.")
+                  .arg(existing["peer"].toString()));
+        }
+      }
+    }
     if (!Plan.Batches.isEmpty())
       Owner.LastBatch["base_sha256"] = BaseHash;
     for (qsizetype i = 0; i < Items.size(); ++i)
@@ -867,6 +895,9 @@ void ExpertBatch::finish(const QString &state, const QString &message,
     // receipt may signal completion to the CLI or desktop.
     return advance(release);
   }
+  if (Work)
+    Work->finishBatch(Owner.SessionId, SeriesId.isEmpty() ? Id : SeriesId,
+                      summary["status"].toString());
   Owner.BatchNames.clear();
   Owner.ActiveBatch = nullptr;
   emit Owner.batchFinished(report());

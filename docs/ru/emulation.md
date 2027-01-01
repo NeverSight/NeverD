@@ -1,6 +1,6 @@
 **Языки**: [English](../emulation.md) | [简体中文](../zh-CN/emulation.md) | [繁體中文](../zh-TW/emulation.md) | [日本語](../ja/emulation.md) | [한국어](../ko/emulation.md) | [Français](../fr/emulation.md) | [Deutsch](../de/emulation.md) | [Español](../es/emulation.md) | [Italiano](../it/emulation.md) | [Русский](emulation.md) | [العربية](../ar/emulation.md)
 
-<!-- i18n-source: a3e64122b77a690dd856d02f5b2af53973d3bf1affd973bea5f9735aa9dd6722 -->
+<!-- i18n-source: 9ad26eb22a0bdae6bc4837bf4ffde27e7692deac5ba2bd9e4cf019e5e473ff0f -->
 
 [← К оглавлению документации](README.md)
 
@@ -15,6 +15,8 @@
 Для поддерживаемых нативных контрактов `auto` выбирает KVM на Linux, WHP на Windows или [HVF на macOS](macos-hvf.md), если ISA гостя и хоста совпадают. При разных ISA используется Unicorn; `software-cpu-v1` и исходный API V1 сохраняют программное выполнение. Явно выбранный недоступный бэкенд завершает работу ошибкой без подмены. Нативный путь проверяет допустимость инструкций, адреса и эффекты до входа. Виртуализация хоста не определяет гостевую ОС: [профили Darwin](darwin-emulation.md) отдельно моделируют macOS, iOS и iOS Simulator. HVF требует разрешения `com.apple.security.hypervisor`.
 
 `driver-strict` / `checked-x64-v1` охватывает ограниченное выполнение x64; загрузка драйверов Windows остаётся только x64. `checked-aarch64-v1` и `checked-user-aarch64-v1` включают ограниченные ARM64 FP32/FP64, SIMD фиксированной ширины и полное состояние FPCR/FPSR/векторов. Нативная приёмка ARM64 HVF записана в руководстве Mac; проверка задач ARM64 KVM/WHP и полная приёмка Intel HVF ещё не завершены. Поддержка CPU не означает совместимость с любыми драйверами или приложениями.
+
+Для отдельных вызовов [ядра Linux и Android](../linux-kernel.md) на x86-64 и arm64 действуют проверяемые контракты режима супервизора. Адаптер связывает указанные модули в оперативной памяти гостя и заносит результаты вызовов в отчёт о выполнении. Для [нативных библиотек Android](../android-native-emulation.md) на этих архитектурах предусмотрены отдельные профили пользовательского режима. Адаптер ядра i386 использует плоское 32-битное адресное пространство Unicorn для вызова функций со скалярными аргументами и выполнения модулей ELF32.
 
 <!-- i18n-section: windows-processes -->
 

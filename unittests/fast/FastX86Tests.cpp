@@ -607,6 +607,71 @@ TEST(FastX86, TakesNoRegisterBelowTheOnesItPassesOn) {
   EXPECT_EQ(Stats.Rewritten, 0u) << Text;
 }
 
+TEST(FastX86, LinuxBitCountKeepsCallerWordsAcrossBothCalls) {
+  // A size-less entry with the helper's register use. The caller saves ECX,
+  // calls on EAX and EDX in turn and adds the two counts.
+  const uint8_t Bytes[] = {0x52, 0x89, 0xc2, 0xd1, 0xea, 0x29, 0xd0,
+                           0x5a, 0xc3, 0x51, 0xe8, 0xf1, 0xff, 0xff,
+                           0xff, 0x89, 0xc1, 0x89, 0xd0, 0xe8, 0xe8,
+                           0xff, 0xff, 0xff, 0x01, 0xc8, 0x59, 0xc3};
+  BinaryImage I;
+  I.Arch = Arch::X86;
+  I.Bits = Bitness::Bits32;
+  I.Format = BinaryFormat::ELF;
+  I.Base = Text;
+  I.Entry = Text + 9;
+  I.ELFMetadata.emplace();
+  fasttest::mapBytes(I, ".text", Text,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  for (const char *Name : {".init.text", "__ex_table", "__ksymtab"})
+    I.Sections.emplace_back().Name = Name;
+  I.addSymbol("__sw_hweight32", Text, 0, true);
+  I.addSymbol("join_counts", I.Entry, sizeof(Bytes) - 9, true);
+  const std::vector<std::pair<va_t, std::string>> Functions = {
+      {Text, "__sw_hweight32"}, {I.Entry, "join_counts"}};
+  const auto Whole = fasttest::decompile(I, Functions);
+  EXPECT_NE(Whole.find("uint32_t __sw_hweight32(uint32_t eax)"),
+            std::string::npos)
+      << Whole;
+  const auto Caller = functionText(Whole, "join_counts");
+  EXPECT_NE(Caller.find("join_counts(uint32_t eax, uint32_t edx)"),
+            std::string::npos)
+      << Caller;
+  EXPECT_NE(Caller.find("__sw_hweight32(eax)"), std::string::npos) << Caller;
+  EXPECT_NE(Caller.find("__sw_hweight32(edx)"), std::string::npos) << Caller;
+  EXPECT_EQ(Caller.find("__left_by_call"), std::string::npos) << Caller;
+
+  const auto Single = [&] {
+    fast::FastDecompileOutput Output;
+    llvm::cantFail(fast::fastDecompileFunction(I, Functions, I.Entry, Output));
+    return Output.Functions.front().Text;
+  };
+  const auto Expected = Single();
+  EXPECT_NE(Expected.find("__sw_hweight32(edx)"), std::string::npos);
+  {
+    const fast::FastViewReader Reader(I, Functions);
+    for (unsigned Read = 0; Read < 2; ++Read) {
+      fast::FastDecompileOutput Output;
+      llvm::cantFail(Reader.readLocal(I.Entry, Output));
+      ASSERT_EQ(Output.Functions.size(), 1u);
+      EXPECT_EQ(Output.Functions.front().Text, Expected);
+    }
+  }
+  // A false extent, a different input, an intervening memory access and a
+  // changed restore must all withhold the register guarantee.
+  I.Symbols[0].Size = 7;
+  EXPECT_EQ(Single().find("__sw_hweight32(edx)"), std::string::npos);
+  I.Symbols[0].Size = 0;
+  for (auto [At, Byte] : {std::pair{2, 0xca}, {4, 0x28}, {7, 0x59}}) {
+    I.Segments[0].Data[At] = Byte;
+    EXPECT_EQ(Single().find("__sw_hweight32(edx)"), std::string::npos) << At;
+    I.Segments[0].Data[At] = Bytes[At];
+  }
+  I.ELFMetadata.reset();
+  EXPECT_EQ(Single().find("__sw_hweight32(edx)"), std::string::npos);
+}
+
 // What a block left in a register is passed only to a function known to
 // read it: a call through a pointer lists none.
 TEST(FastX86, PassesNoRegisterToAFunctionNothingIsKnownOf) {

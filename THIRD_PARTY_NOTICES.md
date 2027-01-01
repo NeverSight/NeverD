@@ -1,5 +1,14 @@
 # Third-Party Notices
 
+## NeverD Collab
+
+The optional Rust service adapts parts of Hugging Face and contributors'
+[msgboard](https://github.com/huggingface/msgboard/tree/5180cfec173cfc3224d4461b9f18e0fe63bf0295)
+under the [Apache License 2.0](tools/neverd-collab/MSGBOARD-LICENSE).
+It uses a different schema, account provisioning, HTTP API and snapshot
+storage. See the [port notice](tools/neverd-collab/NOTICE). No Python
+runtime, upstream browser assets or fonts are included.
+
 ## Harness terminal interface
 
 The terminal client builds the [NeverSight fork](https://github.com/NeverSight/FTXUI)
@@ -108,6 +117,20 @@ SHA-256 `d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d`.
 The unchanged [MIT notice](LICENSES/nlohmann-json/LICENSE.MIT) is staged
 beside both executables and installed under `share/neverd/licenses`.
 No external JSON executable or language runtime is invoked.
+
+## GNU C Library
+
+On Linux x86-64 the program `neverd` contains the parts it uses of the
+[GNU C Library](https://www.gnu.org/software/libc/) of the system it is built
+on, Copyright (C) the Free Software Foundation, Inc. and others, under the
+GNU Lesser General Public License, version 2.1 or later. The build writes a
+notice with the library's version and where its source is
+([template](LICENSES/glibc/SOURCE.md.in)) and stages it beside the program and
+in installed licenses, together with the [license](LICENSES/glibc/COPYING.LIB)
+and the [notices of parts with other owners](LICENSES/glibc/LICENSES). Who
+distributes such a program provides that source as the license asks.
+`neverd-cli`, `libneverd` and the other programs load the system's library,
+and so does `neverd` built with `-DNEVERD_STATIC_ENTRY=OFF`.
 
 ## mimalloc
 
@@ -307,7 +330,7 @@ parameter attributes assigned to `swift_willThrow` by
 and description of each @comp.id record from richprint's
 [`comp_id.txt`](https://github.com/dishather/richprint/blob/d09bd12c40f7109a8512b2c65bd1de5ad58ab844/comp_id.txt)
 at revision `d09bd12c40f7109a8512b2c65bd1de5ad58ab844`.
-The table was updated on 2026-10-19 by
+The table was updated on 2026-12-27 by
 `scripts/generate_rich_comp_ids.py`'s deterministic record mapping.
 
 `lib/loader/COFF/RichHeader.cpp` decodes the Rich header as
@@ -504,6 +527,16 @@ only what NeverD reads from the headers and renders again: data structure
 layouts, the values of enumerations and function declarations. Generated
 on 2026-10-17.
 
+## PlayStation Vita library names
+
+`lib/loader/Vita/VitaNames.inc` holds the names that the NID database of
+vita-headers (https://github.com/vitasdk/vita-headers) gives the libraries,
+functions and variables of the PlayStation Vita's system by their numbers, as
+`scripts/generate_vita_names.py` reads them at commit
+9bd9a56e151a12ed6b4040590317e351e7d1fcf9. vita-headers is Copyright 2017
+vitasdk, under the MIT license, which is preserved in
+[LICENSES/vita-headers.txt](LICENSES/vita-headers.txt).
+
 ## Android type libraries
 
 `lib/types/headers/AndroidX64.h`, `AndroidX86.h`, `AndroidARM64.h` and
@@ -588,8 +621,10 @@ See [the profile and pinned sources](docs/web-bun-profile.md) and
 Enabled web builds ship the reference notice beside the binaries, in the SDK
 and under `share/neverd/licenses/bun`, including parser-disabled builds.
 Serialized-source decoding prefers the existing LLVM Support native Zstd
-backend. If LLVM omits Zstd, the optional exact 1.5.7 static SDK supplies the
-in-process decoder under the preserved [BSD license](LICENSES/zstd/LICENSE).
+backend, which takes the build system's Zstandard as an archive where there is
+one (`cmake/NeverDZstd.cmake`). If LLVM omits Zstd, the optional exact 1.5.7
+static SDK supplies the in-process decoder. Either is under the preserved
+[BSD license](LICENSES/zstd/LICENSE).
 The [dependency notice](LICENSES/zstd/README.md) is staged beside the binaries,
 in the SDK and under `share/neverd/licenses/zstd`. Both paths share NeverD's
 independent C++ envelope/budget preflight against the

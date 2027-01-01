@@ -11,7 +11,9 @@
 #include "../Config.h"
 #include "ActionRegistry.h"
 #include "AddressSpace.h"
+#include "AnalysisPlugins.h"
 #include "ChooserView.h"
+#include "CodeTextTestAccess.h"
 #include "CodeView.h"
 #include "CommandInput.h"
 #include "ComparisonDialog.h"
@@ -47,6 +49,7 @@
 #include "Session.h"
 #include "SetTypeDialog.h"
 #include "SettingsKeys.h"
+#include "ShortcutHint.h"
 #include "SoftwareUpdateDialog.h"
 #include "Theme.h"
 #include "TitleBar.h"
@@ -60,17 +63,20 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QEnterEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QFontDialog>
 #include <QFontInfo>
+#include <QFormLayout>
 #include <QGlyphRun>
 #include <QGraphicsItem>
 #include <QGraphicsView>
@@ -86,6 +92,7 @@
 #include <QJsonObject>
 #include <QKeySequence>
 #include <QLabel>
+#include <QLibraryInfo>
 #include <QLineEdit>
 #include <QListView>
 #include <QListWidget>
@@ -119,6 +126,7 @@
 #include <QTextCursor>
 #include <QTextLayout>
 #include <QTimer>
+#include <QToolBar>
 #include <QToolButton>
 #include <QToolTip>
 #include <QTranslator>
@@ -190,6 +198,15 @@ void addControlThemes() {
   QTest::newRow("light") << int(Theme::Mode::Light);
   QTest::newRow("hc-dark") << int(Theme::Mode::HighContrastDark);
   QTest::newRow("hc-light") << int(Theme::Mode::HighContrastLight);
+}
+
+void addThemeChoices() {
+  QTest::addColumn<int>("choice");
+  QTest::newRow("dark") << int(Theme::Choice::Dark);
+  QTest::newRow("light") << int(Theme::Choice::Light);
+  QTest::newRow("hc-dark") << int(Theme::Choice::HighContrastDark);
+  QTest::newRow("hc-light") << int(Theme::Choice::HighContrastLight);
+  QTest::newRow("system") << int(Theme::Choice::System);
 }
 
 /// A dock only as wide as the function name, before its icon and scroll bar.
@@ -440,6 +457,92 @@ private slots:
         (theme.highContrast() ? 7.0 : 4.5));
   }
 
+  void titleBarDistinguishesHoverFromAnOpenCommand_data() { addThemeChoices(); }
+
+  void titleBarDistinguishesHoverFromAnOpenCommand() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    theme.apply();
+    const auto field = theme.chrome("CommandCenter");
+    const auto hover = theme.chrome("CommandCenterHover");
+    const auto held = theme.chrome("TitleBarPressed");
+    const auto key = theme.chrome("KeyHint");
+    const qreal minimum = theme.highContrast() ? 7.0 : 4.5;
+    QVERIFY(contrast(theme.chrome("TitleBarText"), over(key, field)) >=
+            minimum);
+    for (const auto &surface : {hover, held})
+      QVERIFY(contrast(theme.chrome("MenuSelectionText"), over(key, surface)) >=
+              minimum);
+    QVERIFY(contrast(theme.chrome("QuietFocus"), hover) >= 3.0);
+    QVERIFY(contrast(theme.chrome("CommandCenterHint"), field) >= 4.5);
+    QVERIFY(contrast(theme.chrome("TitleBarText"), hover) >= 4.5);
+    QVERIFY(contrast(theme.chrome("MenuSelectionText"), held) >= 4.5);
+    for (const auto &surface : {hover, held})
+      QVERIFY(contrast(theme.chrome("IconNavigation"), surface) >= 3.0);
+    if (theme.highContrast()) {
+      QVERIFY(contrast(theme.chrome("CommandCenterHoverBorder"), held) >= 3.0);
+    } else {
+      QVERIFY(contrast(held, field) > contrast(hover, field));
+      QVERIFY(contrast(theme.chrome("RowIconNavigation"),
+                       theme.chrome("ListSelection")) >= 3.0);
+    }
+
+    // The filename and binding stay put when the field reacts. Even on
+    // high contrast paper the lens distinguishes a hover from idle.
+    QWidget window;
+    TitleBar title(window, new QMenuBar);
+    QAction command;
+    command.setShortcut(QKeySequence("Ctrl+Shift+P"));
+    title.setCommandCenterAction(&command);
+    title.setCommandCenterText(QStringLiteral("Canvas & Studio.bin"), {});
+    window.resize(1240, 90);
+    title.resize(window.width(), title.sizeHint().height());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *center = title.findChild<QAbstractButton *>("commandCenter");
+    QVERIFY(center && center->isVisible());
+    window.setAttribute(Qt::WA_KeyboardFocusChange, false);
+    center->setAttribute(Qt::WA_UnderMouse, false);
+    const auto rest = center->grab().toImage();
+    center->setAttribute(Qt::WA_UnderMouse);
+    const auto pointing = center->grab().toImage();
+    center->setDown(true);
+    const auto opened = center->grab().toImage();
+    center->setDown(false);
+    QCOMPARE(pointing.size(), rest.size());
+    QCOMPARE(opened.size(), rest.size());
+    QVERIFY(pointing != rest);
+    QVERIFY(opened != pointing);
+    QCOMPARE(center->grab().toImage(), pointing);
+    if (const auto folder = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+        !folder.isEmpty()) {
+      const auto stem = folder + "/center-" + QTest::currentDataTag();
+      QVERIFY(rest.save(stem + ".png"));
+      QVERIFY(pointing.save(stem + "-hover.png"));
+      QVERIFY(opened.save(stem + "-open.png"));
+    }
+
+    // A popup deactivates its window on some desktops. The open menu
+    // should still identify itself against the dimmed titles beside it.
+    QMenuBar bar;
+    bar.setNativeMenuBar(false);
+    auto *menu = bar.addMenu(QStringLiteral("&File"));
+    menu->addAction(QStringLiteral("Open"));
+    bar.resize(280, bar.sizeHint().height());
+    bar.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&bar));
+    const auto item = bar.actionGeometry(menu->menuAction());
+    QTest::mouseClick(&bar, Qt::LeftButton, {}, item.center());
+    QTRY_VERIFY(menu->isVisible());
+    const auto image = bar.grab().toImage();
+    menu->close();
+    const QPoint inset(item.left() + 4, item.center().y());
+    QCOMPARE(image.pixelColor(inset * image.devicePixelRatio()), held);
+  }
+
   void closeButtonKeepsTheGlyphClearWithoutAHotFill() {
     auto &theme = Theme::instance();
     const auto previous = theme.choice();
@@ -666,6 +769,73 @@ private slots:
       QVERIFY2(contrast(theme.chrome("QuickStartSecondaryText"), face) >= 4.5,
                role);
     }
+  }
+
+  void quickStartKeepsReturnDistinctFromHover_data() { addThemeChoices(); }
+
+  void quickStartKeepsReturnDistinctFromHover() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard(
+        [&theme, previous = theme.choice()] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    bool picked = false;
+    QuickStartDialog dialog([&](QWidget *) {
+      picked = true;
+      return QString();
+    });
+    dialog.show();
+    QCoreApplication::processEvents();
+    const auto actions = dialog.findChildren<QPushButton *>("quickStartAction");
+    QCOMPARE(actions.size(), 3);
+    auto *start = actions[0];
+    auto *go = actions[1];
+    QVERIFY(start->isDefault() && !go->isDefault() && !actions[2]->isEnabled());
+    const QPoint center = go->rect().center();
+    QEnterEvent enter(center, go->mapTo(&dialog, center),
+                      go->mapToGlobal(center));
+    QCoreApplication::sendEvent(go, &enter);
+    const auto pixel = [](QPushButton *button, int inset) {
+      // Composite the translucent row over the actual side pane.
+      const QImage image =
+          button->parentWidget()->grab(button->geometry()).toImage();
+      const int x = static_cast<int>(inset * image.devicePixelRatio());
+      return image.pixelColor(button->isRightToLeft() ? image.width() - 1 - x
+                                                      : x,
+                              image.height() / 2);
+    };
+    const auto side = theme.chrome("QuickStartSide");
+    const auto hover = over(theme.chrome("QuickStartActionHover"), side);
+    QTRY_VERIFY(withinTolerance(pixel(go, 10), hover, 1));
+    if (theme.highContrast())
+      QCOMPARE(pixel(go, 0), theme.chrome("ButtonHoverBorder"));
+    else
+      QCOMPARE(pixel(go, 0), pixel(go, 10));
+    // In high contrast the two fills coincide. The default mark must
+    // stay with the Return target in either reading direction.
+    const auto mark = theme.chrome("QuietFocus");
+    constexpr int inset =
+        ::neverd::limits::gui_config::kQuickStartDialogActionPadding / 2;
+    for (const auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      dialog.setLayoutDirection(direction);
+      QCOMPARE(pixel(start, inset), mark);
+      QVERIFY(contrast(mark, pixel(start, 10)) >= 3.0);
+      QVERIFY(pixel(go, inset) != mark);
+      QVERIFY(pixel(actions[2], inset) != mark);
+    }
+    dialog.setLayoutDirection(Qt::LeftToRight);
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!captures.isEmpty()) {
+      QVERIFY(QDir().mkpath(captures));
+      QVERIFY(dialog.grab().save(captures + "/quick-start-" +
+                                 QTest::currentDataTag() + ".png"));
+    }
+    go->setDown(true);
+    QVERIFY(withinTolerance(pixel(go, 10),
+                            over(theme.chrome("QuickStartPressed"), side), 1));
+    go->setDown(false);
+    QTest::keyClick(&dialog, Qt::Key_Return);
+    QVERIFY(picked);
   }
 
   void dialogTitlesUseSpareSpaceForTheCommand_data() { addControlThemes(); }
@@ -1033,6 +1203,252 @@ private slots:
         continue;
       QVERIFY(!action->icon().pixmap(16, 16).isNull());
       QVERIFY(action->isIconVisibleInMenu());
+    }
+  }
+
+  void workbenchMenuHierarchy_data() { addThemeChoices(); }
+  void workbenchMenuHierarchy() {
+    QFETCH(int, choice);
+    // Use the same optional workbench catalog as the compact chat captures.
+    QTranslator workbench;
+    const auto translation = qEnvironmentVariable("NEVERD_REVIEW_TRANSLATION");
+    if (!translation.isEmpty()) {
+      QVERIFY(workbench.load(translation));
+      QVERIFY(qApp->installTranslator(&workbench));
+    }
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard([&theme, previous = theme.choice()] {
+      theme.setChoice(previous);
+      theme.apply();
+    });
+    theme.setChoice(Theme::Choice(choice));
+    theme.apply();
+    Session session(QStringLiteral("unused-worker"));
+    ActionRegistry registry;
+    QMenuBar bar;
+    bar.setNativeMenuBar(false);
+    registry.buildMenus(&bar, [](QMenu *, const QString &) {});
+    // Follow a symbol from the edit command to its view or dialog heading.
+    const auto glyph = [&](ActionId id) { return registry.action(id)->icon(); };
+    QCOMPARE(glyph(ActionId::EditDefineString).cacheKey(),
+             glyph(ActionId::ViewStrings).cacheKey());
+    QCOMPARE(glyph(ActionId::EditMakeAlignment).cacheKey(),
+             icon("jump_segment").cacheKey());
+    QCOMPARE(glyph(ActionId::EditOperandEnum).cacheKey(),
+             icon("type_enum").cacheKey());
+    // Opposite operations must remain distinct even without color.
+    const auto mask = [&](ActionId id) {
+      return glyph(id).pixmap(16, 16).toImage().convertToFormat(
+          QImage::Format_Alpha8);
+    };
+    QVERIFY(mask(ActionId::EditSplitVariable) !=
+            mask(ActionId::EditUnsplitVariable));
+    QVERIFY(mask(ActionId::EditMapVariable) !=
+            mask(ActionId::EditUnmapVariable));
+    QVERIFY(mask(ActionId::EditCallType) != mask(ActionId::EditResetCallTypes));
+    QVERIFY(mask(ActionId::EditStackFrame) != mask(ActionId::EditStackPointer));
+    // The Plugins menu is built by its owner, outside Menus.def.
+    AnalysisPlugins plugins(session, registry);
+    bar.insertMenu(registry.menu("Help")->menuAction(), plugins.menu());
+    QList<QMenu *> menus;
+    for (auto *action : bar.actions())
+      menus.append(action->menu());
+    QCOMPARE(menus.size(), 9);
+    menus << registry.menu("OpenSubviews") << registry.menu("Analysis");
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!captures.isEmpty())
+      QVERIFY(QDir().mkpath(captures));
+    for (auto *menu : menus) {
+      QVERIFY(menu);
+      QList<QAction *> commands;
+      for (auto *action : menu->actions()) {
+        if (action->isSeparator() || !action->isVisible())
+          continue;
+        QVERIFY2(action->isIconVisibleInMenu() && !action->icon().isNull(),
+                 qPrintable(action->text()));
+        if (!action->menu() && action->isEnabled())
+          commands.append(action);
+      }
+      QVERIFY2(commands.size() >= 2, qPrintable(menu->title()));
+      menu->popup(QPoint(16, 16));
+      QTRY_VERIFY(menu->isVisible());
+      menu->setActiveAction(nullptr);
+      const auto idle = menu->grab().toImage();
+      const auto row = menu->actionGeometry(commands[1]);
+      QVERIFY(row.isValid());
+      menu->setActiveAction(commands[0]);
+      QTest::keyClick(menu, Qt::Key_Down);
+      QCOMPARE(menu->activeAction(), commands[1]);
+      commands[0]->setEnabled(false);
+      const auto active = menu->grab().toImage();
+      QCOMPARE(menu->actionGeometry(commands[1]), row);
+      const auto dpr = idle.devicePixelRatio();
+      const QRect selected(row.topLeft() * dpr, row.size() * dpr);
+      QVERIFY2(idle.copy(selected) != active.copy(selected),
+               qPrintable(commands[1]->text()));
+      if (!captures.isEmpty()) {
+        const auto file = captures + "/menubar-" + QTest::currentDataTag() +
+                          "-" + menu->objectName();
+        QVERIFY(idle.save(file + ".png"));
+        QVERIFY(active.save(file + "-active.png"));
+      }
+      QTest::keyClick(menu, Qt::Key_Escape);
+      QTRY_VERIFY(!menu->isVisible());
+      commands[0]->setEnabled(true);
+    }
+  }
+
+  void copyLogSelectionKeepsTheDraft() {
+    Session session(QStringLiteral("unused-worker"));
+    OutputWindow output(session);
+    auto *line = output.findChild<QLineEdit *>("outputCommand");
+    auto *log = output.findChild<QPlainTextEdit *>("outputLog");
+    auto *copy = output.findChild<QToolButton *>("outputCopyButton");
+    auto *clear = output.findChild<QToolButton *>("outputClearButton");
+    QVERIFY(line && log && copy && clear);
+    output.resize(600, 170);
+    output.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&output));
+    const auto draft = QStringLiteral("24 + 36");
+    line->setText(draft);
+    output.append("one");
+    output.append("two");
+    output.append("three");
+    QVERIFY(!copy->isEnabled());
+    auto selection = log->textCursor();
+    selection.setPosition(7);
+    selection.setPosition(0, QTextCursor::KeepAnchor);
+    log->setTextCursor(selection);
+    QVERIFY(copy->isEnabled());
+    line->setFocus();
+    const auto idle = copy->icon().cacheKey();
+    QTest::mouseClick(copy, Qt::LeftButton);
+    QCOMPARE(output.focusWidget(), line);
+    QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("one\ntwo"));
+    QCOMPARE(copy->icon().cacheKey(), icon("copied").cacheKey());
+    log->selectAll();
+    QCOMPARE(copy->icon().cacheKey(), idle);
+    copy->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(copy, Qt::Key_Return);
+    QCOMPARE(QGuiApplication::clipboard()->text(), log->toPlainText());
+    clear->click();
+    QVERIFY(!copy->isEnabled());
+    QCOMPARE(copy->icon().cacheKey(), idle);
+    QCOMPARE(line->text(), draft);
+  }
+
+  void outputHistoryIsOnlyAPreview_data() { addThemeChoices(); }
+  void outputHistoryIsOnlyAPreview() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto key = QStringLiteral("output/history");
+    const auto saved = QSettings().value(key);
+    const auto restore = qScopeGuard([&, previous = theme.choice()] {
+      theme.setChoice(previous);
+      if (saved.isValid())
+        QSettings().setValue(key, saved);
+      else
+        QSettings().remove(key);
+    });
+    theme.setChoice(Theme::Choice(choice));
+    theme.apply();
+    QSettings().remove(key);
+    Session session(QStringLiteral("unused-worker"));
+    OutputWindow output(session);
+    auto *line = output.findChild<QLineEdit *>("outputCommand");
+    auto *log = output.findChild<QPlainTextEdit *>("outputLog");
+    auto *help = output.findChild<QToolButton *>("outputHelp");
+    auto *clear = output.findChild<QToolButton *>("outputClearButton");
+    QVERIFY(line && log && help && clear);
+    output.resize(640, 150);
+    output.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&output));
+    line->setFocus();
+    const auto draft = QStringLiteral("24 + 36");
+    line->setText(draft);
+    QTest::keyClick(line, Qt::Key_Up);
+    QCOMPARE(line->text(), draft);
+    // Pick up commands submitted elsewhere after the pane opened.
+    const QStringList history{"help", "32 * 8", "128 + 14"};
+    QSettings().setValue(key, history);
+    for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      output.setLayoutDirection(direction);
+      QTest::keyClick(line, Qt::Key_Down);
+      QCOMPARE(line->text(), draft);
+      QTest::keyClick(line, Qt::Key_Up, Qt::ShiftModifier);
+      QCOMPARE(line->text(), draft);
+      line->setSelection(7, -2);
+      const auto size = line->size();
+      QTest::keyClick(line, Qt::Key_Up);
+      QCOMPARE(line->text(), history.back());
+      QTest::keyClick(line, Qt::Key_Up);
+      QCOMPARE(line->text(), history.at(1));
+      const auto margins = line->textMargins();
+      QCOMPARE(margins.left() > 0, direction == Qt::RightToLeft);
+      QCOMPARE(margins.right() > 0, direction == Qt::LeftToRight);
+      QCOMPARE(line->size(), size);
+      QVERIFY(log->document()->isEmpty());
+      QTest::keyClick(line, Qt::Key_Down);
+      QTest::keyClick(line, Qt::Key_Down);
+      QCOMPARE(line->text(), draft);
+      QCOMPARE(line->selectedText(), QStringLiteral("36"));
+      QCOMPARE(line->cursorPosition(), 5);
+      QVERIFY(line->textMargins().isNull());
+
+      line->setCursorPosition(2);
+      QTest::keyClick(line, Qt::Key_Up);
+      QTest::mouseClick(help, Qt::LeftButton);
+      QVERIFY(!log->document()->isEmpty());
+      QTest::mouseClick(clear, Qt::LeftButton);
+      QCOMPARE(output.focusWidget(), line);
+      QCOMPARE(line->text(), history.back());
+      QTest::keyClick(line, Qt::Key_Escape);
+      QCOMPARE(line->text(), draft);
+      QCOMPARE(line->cursorPosition(), 2);
+      QVERIFY(!line->hasSelectedText());
+      QCOMPARE(QSettings().value(key).toStringList(), history);
+    }
+    QTest::keyClick(line, Qt::Key_Up);
+    output.resize(180, 150);
+    QTRY_COMPARE(help->toolButtonStyle(), Qt::ToolButtonIconOnly);
+    QTRY_VERIFY(line->width() > help->width() * 2);
+    QVERIFY(!help->accessibleName().isEmpty());
+    QTRY_VERIFY(line->textMargins().isNull());
+    QCOMPARE(line->text(), history.back());
+    QCOMPARE(line->toolTip(), QStringLiteral("3/3"));
+    QCOMPARE(line->accessibleDescription(), line->toolTip());
+    output.resize(640, 150);
+    QTRY_COMPARE(help->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
+    QTRY_VERIFY(!line->textMargins().isNull());
+    QTest::keyClick(line, Qt::Key_Up);
+    QVERIFY(line->toolTip().isEmpty());
+    QCOMPARE(line->accessibleDescription(), QStringLiteral("2/3"));
+    QTest::keyClick(line, Qt::Key_Up);
+    QCOMPARE(line->text(), history.front());
+    QTest::keyClick(line, Qt::Key_Return);
+    QVERIFY(line->text().isEmpty() && line->textMargins().isNull());
+    QVERIFY(line->accessibleDescription().isEmpty());
+    QVERIFY(log->toPlainText().startsWith("> help"));
+    QCOMPARE(QSettings().value(key).toStringList().back(), history.front());
+
+    output.setLayoutDirection(Qt::LeftToRight);
+    QTRY_VERIFY(help->x() < line->x() && line->x() < clear->x());
+    QTest::keyClick(line, Qt::Key_Up);
+    auto inLog = log->textCursor();
+    inLog.movePosition(QTextCursor::Start);
+    inLog.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+    log->setTextCursor(inLog);
+    auto *copy = output.findChild<QToolButton *>("outputCopyButton");
+    QVERIFY(copy && copy->isEnabled());
+    QTest::mouseClick(copy, Qt::LeftButton);
+    QCOMPARE(line->text(), history.front());
+    QCOMPARE(line->accessibleDescription(), QStringLiteral("3/3"));
+    QCOMPARE(QGuiApplication::clipboard()->text(), inLog.selectedText());
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!captures.isEmpty()) {
+      QVERIFY(QDir().mkpath(captures));
+      QVERIFY(output.grab().save(captures + "/output-history-" +
+                                 QTest::currentDataTag() + ".png"));
     }
   }
 
@@ -1410,9 +1826,8 @@ private slots:
             std::max(x < split ? label : shortcut, columns[x]);
       return std::pair(label, shortcut);
     };
-    // Visual Studio Code dims a keybinding to 70% until its item is
-    // highlighted; a style sheet rule for menu items would paint it with
-    // the label's pen again.
+    // The resting shortcut is secondary but still legible. A style sheet
+    // rule for menu items would paint it with the label's pen again.
     const auto [label, shortcut] =
         contrasts(quiet, Theme::instance().chrome("Menu"));
     QVERIFY2(
@@ -1549,6 +1964,80 @@ private slots:
     }
   }
 
+  void jumpHistoryKeepsTheExpressionEditable_data() { addThemeChoices(); }
+
+  void jumpHistoryKeepsTheExpressionEditable() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard([&theme, previous = theme.choice()] {
+      QSettings().remove("jump/history");
+      theme.setChoice(previous);
+    });
+    theme.setChoice(Theme::Choice(choice));
+    theme.apply();
+    QStringList history;
+    for (int i = 1; i <= 20; ++i)
+      history << QStringLiteral("module::document::selection_controller::"
+                                "restore_selection_at_cursor+0x%1")
+                     .arg(16 * i, 2, 16);
+    QSettings().setValue("jump/history", history);
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    JumpDialog dialog(session, space, std::nullopt);
+    auto *list = dialog.findChild<QListWidget *>("jumpMatches");
+    auto *input = dialog.findChild<QLineEdit *>("jumpInput");
+    auto *status = dialog.findChild<QLabel *>("jumpStatus");
+    QVERIFY(list && input && status);
+    dialog.resize(760, 340);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QCOMPARE(list->count(), history.size());
+    QCOMPARE(dialog.focusWidget(), input);
+
+    // Compare the same row and state. Only the offset at the far end
+    // changes, and the full expression cannot fit beside the clock.
+    auto *first = list->item(0);
+    const auto row = list->visualItemRect(first);
+    QVERIFY(QFontMetrics(first->font()).horizontalAdvance(first->text()) >
+            row.width());
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!captures.isEmpty()) {
+      QVERIFY(QDir().mkpath(captures));
+      QVERIFY(dialog.grab().save(captures + "/jump-history-" +
+                                 QTest::currentDataTag() + ".png"));
+    }
+    const auto before = list->viewport()->grab(row).toImage();
+    first->setText(history[1]);
+    QVERIFY(list->viewport()->grab(row).toImage() != before);
+    first->setText(history[0]);
+
+    // Tab can park a current row without selecting it. The first Down
+    // still previews the first history entry, not the next one.
+    list->setFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(list->hasFocus());
+    input->setFocus(Qt::BacktabFocusReason);
+    QTest::keyClick(input, Qt::Key_Down);
+    QCOMPARE(list->selectedItems().value(0), first);
+    QTest::keyClick(input, Qt::Key_Up);
+    QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      row.center());
+    QCOMPARE(list->currentRow(), 0);
+    QCOMPARE(dialog.focusWidget(), input);
+    QTest::keyClick(input, Qt::Key_Down, Qt::ShiftModifier);
+    QCOMPARE(list->currentRow(), 0);
+    QTest::keyClick(input, Qt::Key_PageDown);
+    const int page = list->currentRow();
+    QVERIFY(page > 1);
+    QCOMPARE(status->text(), QStringLiteral("%1 / 20").arg(page + 1));
+    QTest::keyClick(input, Qt::Key_PageUp);
+    QVERIFY(list->currentRow() < page);
+    QCOMPARE(dialog.focusWidget(), input);
+    QTest::keyClicks(dialog.focusWidget(), "main");
+    QCOMPARE(input->text(), "main");
+    QCOMPARE(list->count(), 0);
+    QVERIFY(status->text().isEmpty());
+  }
+
   void clearJumpHistoryFromTheList() {
     const auto cleanup = qScopeGuard([] {
       QSettings().remove("jump/history");
@@ -1606,6 +2095,142 @@ private slots:
     QCOMPARE(QSettings().value(settings::RecentFiles).toStringList(), files);
     JumpDialog reopened(session, space, std::nullopt);
     QCOMPARE(reopened.findChild<QListWidget *>("jumpMatches")->count(), 0);
+  }
+
+  void loadFileKeepsItsChoicesAndFeedbackTogether_data() { addThemeChoices(); }
+
+  void loadFileKeepsItsChoicesAndFeedbackTogether() {
+    QFETCH(int, choice);
+    QTranslator translation, qt;
+    const auto catalog = qEnvironmentVariable("NEVERD_REVIEW_TRANSLATION");
+    if (!catalog.isEmpty()) {
+      QVERIFY(translation.load(catalog));
+      QVERIFY(QCoreApplication::installTranslator(&translation));
+      // Use the same localized standard buttons as the desktop, if installed.
+      if (qt.load(QLocale(translation.language()), QStringLiteral("qtbase"),
+                  QStringLiteral("_"),
+                  QLibraryInfo::path(QLibraryInfo::TranslationsPath)))
+        QVERIFY(QCoreApplication::installTranslator(&qt));
+    }
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    theme.apply();
+    const QJsonArray rows{QJsonObject{{"loader", "macho"},
+                                      {"processor", "arm"},
+                                      {"text", "Mach-O file (EXECUTE). ARM"},
+                                      {"loadable", true}},
+                          QJsonObject{{"loader", "binary"},
+                                      {"text", "Binary file"},
+                                      {"loadable", true},
+                                      {"detected", "arm"},
+                                      {"guesses", QJsonArray()},
+                                      {"evidence", "ARM Little-endian"}}};
+    LoadFileDialog dialog("/demo/Release/Canvas.bin", rows);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *list = dialog.findChild<QListWidget *>("loaders");
+    auto *modes = dialog.findChild<QLineEdit *>("armFunctionModes");
+    auto *analysis = dialog.findChild<QCheckBox *>("analysis");
+    auto *note = dialog.findChild<QLabel *>("note");
+    auto *ok = dialog.findChild<QPushButton *>("ok");
+    QVERIFY(list && modes && analysis && note && ok);
+    const auto folder = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    const auto capture = [&](const QString &state) {
+      if (!folder.isEmpty()) {
+        QDir().mkpath(folder);
+        QVERIFY(dialog.grab().save(folder + '/' + QTest::currentDataTag() +
+                                   "-load-" + state + ".png"));
+      }
+    };
+    dialog.resize(1, dialog.height());
+    QCoreApplication::processEvents();
+    capture("header");
+    auto *processor = dialog.findChild<QLabel *>("loadProcessor");
+    QVERIFY(processor && processor->isVisible());
+    auto *form = dialog.findChild<QFormLayout *>();
+    QVERIFY(form);
+    const auto *caption = form->labelForField(modes);
+    QVERIFY(caption);
+    QVERIFY(!caption->geometry().intersects(modes->geometry()));
+    if (caption->geometry().bottom() >= modes->y()) {
+      const auto leading = [&](const QWidget *widget) {
+        return dialog.isRightToLeft() ? widget->geometry().right()
+                                      : widget->x();
+      };
+      QCOMPARE(leading(processor), leading(modes));
+    } else {
+      QVERIFY(modes->width() >=
+              modes->fontMetrics().horizontalAdvance(modes->placeholderText()));
+    }
+    QVERIFY(list->property("readPanel").toBool());
+    modes->setFocus();
+    modes->setText("0x200:arm, 0x200:thumb");
+    QTRY_VERIFY(note->isVisible() && !ok->isEnabled());
+    QCoreApplication::processEvents();
+    capture("invalid");
+    const bool besideField =
+        modes->geometry().bottom() < note->y() &&
+        note->geometry().bottom() < analysis->parentWidget()->y();
+    QCOMPARE(dialog.focusWidget(), modes);
+    list->setFocus();
+    QTest::keyClick(list, Qt::Key_Down);
+    QTRY_VERIFY(!modes->isVisible() && ok->isEnabled());
+    QCoreApplication::processEvents();
+    capture("binary");
+    auto *tree = dialog.findChild<QTreeWidget *>("processors");
+    QVERIFY(tree && tree->isVisible() && tree->property("readPanel").toBool());
+    QVERIFY(besideField);
+    QVERIFY(note->isVisible());
+    QVERIFY(note->geometry().bottom() < analysis->parentWidget()->y());
+    QTest::keyClick(list, Qt::Key_Up);
+    QTRY_VERIFY(modes->isVisible() && !ok->isEnabled());
+    QCOMPARE(modes->text(), QStringLiteral("0x200:arm, 0x200:thumb"));
+    QCOMPARE(caption->palette().color(QPalette::WindowText),
+             theme.chrome("IconError"));
+    QCOMPARE(note->palette().color(QPalette::WindowText),
+             theme.chrome("SecondaryText"));
+
+    // Keep both formats visible even if the reading size changes after open.
+    auto large = list->font();
+    large.setPixelSize(list->fontMetrics().height() + 4);
+    list->setFont(large);
+    list->doItemsLayout();
+    QTRY_VERIFY(
+        list->viewport()->rect().contains(list->visualItemRect(list->item(1))));
+
+    modes->clear();
+    QTRY_VERIFY(!note->isVisible() && ok->isEnabled());
+    QCoreApplication::processEvents();
+    capture("large");
+  }
+
+  void loadListKeepsFiveCompleteRows() {
+    QJsonArray members;
+    for (int i = 0; i < 6; ++i)
+      members.append(QJsonObject{{"loader", "macho"},
+                                 {"processor", "arm"},
+                                 {"text", QStringLiteral("Canvas%1.o").arg(i)},
+                                 {"loadable", true},
+                                 {"archive_member", i}});
+    LoadFileDialog dialog("/demo/Release/libCanvas.a", members);
+    auto *list = dialog.findChild<QListWidget *>("loaders");
+    QVERIFY(list && list->count() == 6);
+    // Model a taller fallback font in one member, not necessarily the first.
+    auto tall = list->font();
+    tall.setPixelSize(2 * list->fontMetrics().height());
+    list->item(2)->setFont(tall);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QVERIFY(list->sizeHintForRow(2) > list->sizeHintForRow(0));
+    const auto room = list->viewport()->rect();
+    QVERIFY(list->visualItemRect(list->item(0)).top() >= room.top());
+    QVERIFY(list->visualItemRect(list->item(4)).bottom() <= room.bottom());
+    QVERIFY(list->visualItemRect(list->item(5)).top() > room.bottom());
+    QTest::keyClick(list, Qt::Key_End);
+    QTRY_COMPARE(list->currentRow(), 5);
+    QTRY_VERIFY(list->visualItemRect(list->item(5)).bottom() <= room.bottom());
   }
 
   void loadModeFeedbackLeavesOptionsReadable() {
@@ -2877,6 +3502,10 @@ private slots:
     const auto previous = theme.choice();
     const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
     theme.setMode(Theme::Mode(mode));
+    // A row icon is not a filter hit, even at high contrast.
+    for (auto role : {"RowIconList", "RowIconSearch", "RowIconNavigation"})
+      QVERIFY(!withinTolerance(theme.chrome(role), theme.chrome("FilterMatch"),
+                               12));
     Session session(QStringLiteral("unused-worker"));
     AddressSpace space;
     const QString full =
@@ -2993,6 +3622,33 @@ private slots:
       return image;
     };
     QCOMPARE(capImage(Qt::RightToLeft), capImage(Qt::LeftToRight));
+
+    // A literal comma and a multi-stroke chord are two alternatives,
+    // regardless of punctuation in their native labels.
+    const auto labels = shortcutLabels(
+        {QKeySequence(Qt::CTRL | Qt::Key_Comma),
+         QKeySequence(Qt::CTRL | Qt::Key_K, Qt::CTRL | Qt::Key_U)});
+    QCOMPARE(labels.size(), 2);
+    const QSize group = keyHintsSize(list.fontMetrics(), labels);
+    const auto first = keyHintSize(list.fontMetrics(), labels.first());
+    const auto last = keyHintSize(list.fontMetrics(), labels.last());
+    QVERIFY(group.width() > first.width() + last.width());
+    const auto groupImage = [&](Qt::LayoutDirection direction) {
+      QImage image(group, QImage::Format_ARGB32_Premultiplied);
+      image.fill(Qt::transparent);
+      QPainter painter(&image);
+      painter.setFont(list.font());
+      paintKeyHints(painter, image.rect(), labels, direction, Qt::gray);
+      painter.end();
+      return image;
+    };
+    const auto ltr = groupImage(Qt::LeftToRight);
+    const auto rtl = groupImage(Qt::RightToLeft);
+    QCOMPARE(ltr.copy(QRect(QPoint(), first)),
+             rtl.copy(QRect(QPoint(group.width() - first.width(), 0), first)));
+    QCOMPARE(ltr.copy(QRect(QPoint(group.width() - last.width(), 0), last)),
+             rtl.copy(QRect(QPoint(), last)));
+    QCOMPARE(ltr.pixelColor(first.width(), group.height() / 2).alpha(), 0);
 
     const auto match = theme.chrome("FilterMatch");
     for (const auto &surface : {paper, theme.chrome("Base")})
@@ -3278,6 +3934,36 @@ private slots:
       const auto search = theme.chrome("IconSearch");
       const auto view = theme.chrome("IconView");
       QVERIFY(file != view && view != search && file != search);
+      // A supporting command is less colorful, not half-disabled.
+      const auto supporting = theme.chrome("IconInline");
+      QVERIFY(supporting.hsvSaturationF() < view.hsvSaturationF());
+      for (const auto *surface : {"ToolBar", "ToolBarHover", "Window"})
+        QVERIFY2(contrast(supporting, theme.chrome(surface)) >= 4.5, surface);
+      // Measure a whole stroke of each rendered family. List-row ink
+      // alone is too faint on a pressed button in the dark toolbar.
+      for (const auto &[name, use] : {std::pair{"jump_function", IconUse::Jump},
+                                      {"search_bytes", IconUse::Family},
+                                      {"graph", IconUse::Family},
+                                      {"hex", IconUse::Family},
+                                      {"exports", IconUse::Family},
+                                      {"imports", IconUse::Family}}) {
+        const auto image = icon(name, use).pixmap(64, 64).toImage();
+        QColor ink;
+        for (int y = 0; y < image.height() && !ink.isValid(); ++y)
+          for (int x = 0; x < image.width(); ++x)
+            if (image.pixelColor(x, y).alpha() == 255) {
+              ink = image.pixelColor(x, y);
+              break;
+            }
+        QVERIFY2(ink.isValid(), name);
+        QVERIFY2(contrast(ink, theme.chrome("ToolBar")) >=
+                     (theme.dark() ? 5.8 : 4.0),
+                 name);
+        for (const auto *surface : {"ToolBarHover", "ToolButtonChecked"})
+          QVERIFY2(contrast(ink, theme.chrome(surface)) >=
+                       (theme.dark() ? 4.2 : 3.1),
+                   name);
+      }
       // Most commands start disabled. Keep thin strokes on the empty
       // toolbar recognizable, without matching the available actions.
       const auto disabled =
@@ -4406,6 +5092,79 @@ private slots:
     }
   }
 
+  void columnFeedbackFollowsOnlyClickableHeadings_data() { addThemeChoices(); }
+
+  void columnFeedbackFollowsOnlyClickableHeadings() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard(
+        [&theme, previous = theme.choice()] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    theme.apply();
+    QStandardItemModel model;
+    model.setHorizontalHeaderLabels({"Function", "Start", "Size"});
+    for (auto surface : {"HeaderBackground", "HeaderHover", "HeaderPressed"})
+      for (auto ink : {"HeaderText", "HeaderSortedText"})
+        QVERIFY(contrast(theme.chrome(ink), theme.chrome(surface)) >=
+                (theme.highContrast() ? 7.0 : 4.5));
+    for (const auto &name : {"area", "perimeter", "tiles"}) {
+      model.appendRow(
+          {new QStandardItem(rowIcon("functions"), name),
+           new QStandardItem(QString::number(1000 + model.rowCount())),
+           new QStandardItem(QString::number(24 + model.rowCount()))});
+    }
+    QTreeView view;
+    view.setRootIsDecorated(false);
+    view.setModel(&model);
+    view.resize(410, 132);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    auto *header = view.header();
+    auto *face = header->viewport();
+    header->resizeSection(0, 164);
+    header->setSortIndicatorShown(true);
+    header->setSortIndicator(0, Qt::AscendingOrder);
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    for (const auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      view.setLayoutDirection(direction);
+      const auto middle = [&](int column) {
+        return QPoint(header->sectionViewportPosition(column) +
+                          header->sectionSize(column) / 2,
+                      face->height() / 2);
+      };
+      const auto section = [&] {
+        return face
+            ->grab(QRect(header->sectionViewportPosition(1), 0,
+                         header->sectionSize(1), face->height()))
+            .toImage();
+      };
+      header->setSectionsClickable(false);
+      QTest::mouseMove(face, middle(0));
+      const auto fixed = section();
+      QTest::mouseMove(face, middle(1));
+      QCOMPARE(section(), fixed);
+      header->setSectionsClickable(true);
+      QTest::mouseMove(face, middle(0));
+      const auto idle = section();
+      QTest::mouseMove(face, middle(1));
+      const auto hover = section();
+      QVERIFY(hover != idle);
+      QCOMPARE(header->sortIndicatorSection(), 0);
+      if (!captures.isEmpty() && direction == Qt::LeftToRight)
+        QVERIFY(view.grab().save(captures + "/headings-" +
+                                 QTest::currentDataTag() + ".png"));
+      QTest::mousePress(face, Qt::LeftButton, {}, middle(1));
+      const auto pressed = section();
+      QTest::mouseRelease(face, Qt::LeftButton, {}, middle(1));
+      QVERIFY(pressed != hover);
+      QCOMPARE(header->sortIndicatorSection(), 1);
+      QTest::mouseMove(face, middle(2));
+      QVERIFY(section() != idle);
+      header->setSortIndicator(0, Qt::AscendingOrder);
+      QCOMPARE(section(), idle);
+    }
+  }
+
   void columnHeadingsStartWithTheirColumnsAndKeepTheirWeight() {
     // Qt centers a table's headings over cells that start at the left and
     // draws them bold while a cell of their column is selected, where a
@@ -4517,6 +5276,15 @@ private slots:
     while (inside(x) && !inked(x))
       x += step;
     QVERIFY2(inside(x), "no chevron drawn");
+    // Even when the next column is hovered, the chevron belongs
+    // unambiguously to the sorted column on either side of the table.
+    const int inset =
+        mirrored ? x - qRound(start * scale)
+                 : qRound((start + header->sectionSize(1)) * scale) - 1 - x;
+    QVERIFY2(
+        inset >= qRound(4 * scale),
+        qPrintable(
+            QStringLiteral("%1 pixels between chevron and edge").arg(inset)));
     // The chevron's own columns, and a title's that touches them.
     while (inside(x) && inked(x))
       x += step;
@@ -5532,16 +6300,31 @@ private slots:
     QCOMPARE(jumps.at(1), jumps.at(2));
   }
 
+  void navigationHoverPreviewsWithoutMovingTheCursor_data() {
+    addThemeChoices();
+  }
+
   void navigationHoverPreviewsWithoutMovingTheCursor() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard(
+        [&theme, previous = theme.choice()] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
     Session session(QStringLiteral("unused-worker"));
     AddressSpace space;
     space.reset({QJsonObject{
         {"start", "0x1000"}, {"end", "0x2000"}, {"name", ".text"}}});
-    NavigationBand band(session, space);
+    // Cocoa can constrain a top-level window to the scaled screen. Grab
+    // the wide child so the legend has room for the address on every host.
+    QWidget host;
+    NavigationBand band(session, space, &host);
     band.setCurrent(0x1100);
     band.resize(1500, band.sizeHint().height());
-    band.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&band));
+    host.resize(band.sizeHint());
+    host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&host));
+    QCOMPARE(band.width(), 1500);
     QSignalSpy jumps(&band, &NavigationBand::navigateRequested);
     for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
       band.setLayoutDirection(direction);
@@ -5560,6 +6343,53 @@ private slots:
       const QRect current(0, 0, w / 5, y);
       QCOMPARE(preview.copy(current), before.copy(current));
       QCOMPARE(jumps.size(), 0);
+      if (!captures.isEmpty()) {
+        const auto prefix = captures + "/nav-" + QTest::currentDataTag() +
+                            (direction == Qt::LeftToRight ? "-ltr" : "-rtl");
+        QVERIFY(before.save(prefix + ".png"));
+        QVERIFY(preview.save(prefix + "-hover.png"));
+      }
+
+      // A scrub keeps its preview even in the gutters. Only pressing or
+      // dragging navigates; an idle move never jumps.
+      const auto ratio = preview.devicePixelRatio();
+      const auto tick = [&](QPointF p) {
+        return QPoint(qRound((p.x() - 1) * ratio), qRound(20 * ratio));
+      };
+      const auto ink = Theme::instance().chrome("Text");
+      QCOMPARE(preview.pixelColor(tick(at)), ink);
+      QMouseEvent press(QEvent::MouseButtonPress, at, band.mapToGlobal(at),
+                        Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+      QApplication::sendEvent(&band, &press);
+      QCOMPARE(jumps.size(), 1);
+      QCOMPARE(band.grab().toImage(), preview);
+      const QPointF to(at.x() + 100, 23);
+      QMouseEvent drag(QEvent::MouseMove, to, band.mapToGlobal(to),
+                       Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+      QApplication::sendEvent(&band, &drag);
+      const auto scrub = band.grab().toImage();
+      QCOMPARE(scrub.pixelColor(tick(to)), ink);
+      QCOMPARE(scrub.pixelColor(tick(at)), before.pixelColor(tick(at)));
+      QVERIFY(scrub.copy(readout) != preview.copy(readout));
+      QMouseEvent release(QEvent::MouseButtonRelease, to, band.mapToGlobal(to),
+                          Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+      QApplication::sendEvent(&band, &release);
+      QCOMPARE(jumps.size(), 2);
+      QVERIFY(jumps.at(0) != jumps.at(1));
+      jumps.clear();
+
+      // Drop an overlong prefix, not the digits; compare with the same
+      // location in a nameless region in both reading directions.
+      const auto region = [&](const QString &name) {
+        space.reset({QJsonObject{
+            {"start", "0x1000"}, {"end", "0x2000"}, {"name", name}}});
+        return band.grab().toImage().copy(readout);
+      };
+      const auto longName = region(QString(400, 'x'));
+      QVERIFY(longName != before.copy(readout));
+      QCOMPARE(longName, region(QString()));
+      QCOMPARE(scrub.copy(readout), region(QStringLiteral(".text")));
+
       QEvent leave(QEvent::Leave);
       QApplication::sendEvent(&band, &leave);
       QCOMPARE(band.grab().toImage(), before);
@@ -5580,6 +6410,87 @@ private slots:
       QVERIFY(contrast(theme.color(ColorRole::CodeFoldMarker), fold) >= 4.5);
       QVERIFY(contrast(fold, page) <
               contrast(theme.color(ColorRole::CodeLinkedLine), page));
+    }
+  }
+
+  void codeModesFollowDockWidth_data() { addThemeChoices(); }
+
+  void codeModesFollowDockWidth() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard(
+        [&theme, previous = theme.choice()] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    theme.apply();
+    Session session(QStringLiteral("unused-worker"));
+    CodeView view(session, CodeView::pseudocodeRepresentation());
+    CodeTextTestAccess::showSourcePage(
+        *view.text(),
+        {{"text", "int area(int x, int y) { return x * y; }"},
+         {"byte_offset", 0},
+         {"library_regions",
+          QJsonArray{QJsonObject{
+              {"id", "area-op"},
+              {"display_name", "product"},
+              {"foldable", true},
+              {"mapping_status", "mapped"},
+              {"spans", QJsonArray{QJsonObject{{"begin_byte", 32},
+                                               {"end_byte", 37}}}}}}},
+         {"dialect", "c"}});
+    auto *selector = view.findChild<QComboBox *>();
+    auto *fast = view.findChild<QToolButton *>("codeFastMode");
+    auto *assembly = view.findChild<QToolButton *>("codeAssemblyMode");
+    auto *stack = view.findChild<QToolButton *>("codeStackLayout");
+    auto *optimize = view.findChild<QToolButton *>("sourceOptimization");
+    auto *lock = view.findChild<QToolButton *>("codeLock");
+    auto *fold = view.findChild<QToolButton *>("codeFoldLibrary");
+    QVERIFY(selector && fast && assembly && stack && fold && optimize && lock);
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    auto *row = selector->parentWidget();
+    view.resize(900, 280);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    lock->setChecked(true);
+    const auto version = view.text()->documentVersion();
+    for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      view.setLayoutDirection(direction);
+      for (int width : {240, 300, 900}) {
+        view.resize(width, view.height());
+        const bool compact = width != 900;
+        const auto style =
+            compact ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon;
+        QTRY_COMPARE(assembly->toolButtonStyle(), style);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+        if (width == 240)
+          QTRY_VERIFY(assembly->y() > selector->geometry().bottom());
+        if (width == 900)
+          QTRY_VERIFY(assembly->y() <= selector->geometry().bottom());
+        QTRY_VERIFY(row->rect().contains(lock->geometry()));
+        QCOMPARE(row->grab().toImage().pixelColor(0, 0),
+                 theme.chrome("HeaderBackground"));
+        QList<QRect> occupied{selector->geometry()};
+        for (auto *mode : {fast, assembly, stack, fold, optimize, lock}) {
+          QVERIFY(mode->isVisible());
+          if (mode != lock) {
+            QCOMPARE(mode->toolButtonStyle(), style);
+            QVERIFY(!mode->text().isEmpty());
+          }
+          QVERIFY(!mode->toolTip().isEmpty());
+          QVERIFY(row->rect().contains(mode->geometry()));
+          for (const auto &previous : std::as_const(occupied))
+            QVERIFY(!previous.intersects(mode->geometry()));
+          occupied.append(mode->geometry());
+        }
+        QVERIFY(view.locked());
+        QCOMPARE(view.text()->documentVersion(), version);
+        if (!captures.isEmpty() && direction == Qt::LeftToRight) {
+          const auto name = width == 240 ? "/code-stacked-"
+                            : compact    ? "/code-narrow-"
+                                         : "/code-wide-";
+          QVERIFY(row->grab().save(captures + name + QTest::currentDataTag() +
+                                   ".png"));
+        }
+      }
     }
   }
 
@@ -5623,6 +6534,98 @@ private slots:
       selector->setFocus(Qt::MouseFocusReason);
       QTRY_VERIFY(selector->hasFocus());
       QCOMPARE(color(0).alpha(), 0);
+    }
+  }
+
+  void narrowBarsOfferMoreInsteadOfForward_data() { addThemeChoices(); }
+  void narrowBarsOfferMoreInsteadOfForward() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard(
+        [&theme, previous = theme.choice()] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    theme.apply();
+    QWidget window;
+    auto *layout = new QVBoxLayout(&window);
+    auto *menus = new QMenuBar;
+    menus->setNativeMenuBar(false);
+    layout->addWidget(menus);
+    auto *tools = new QToolBar;
+    layout->addWidget(tools);
+    for (int i = 1; i <= 12; ++i) {
+      const auto title = QStringLiteral("View %1").arg(i);
+      menus->addMenu(title)->addAction(title);
+      tools->addAction(icon("open"), title);
+    }
+    // Do not let the menu bar's size hint widen the entire test window.
+    menus->setFixedWidth(220);
+    tools->setFixedWidth(220);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    const auto more = icon("overflow").pixmap(16, 16).toImage();
+    QVERIFY(!more.isNull());
+    for (auto *strip :
+         {static_cast<QWidget *>(menus), static_cast<QWidget *>(tools)}) {
+      auto *button = strip->findChild<QToolButton *>(
+          strip == menus ? "qt_menubar_ext_button" : "qt_toolbar_ext_button");
+      QVERIFY(button);
+      QTRY_VERIFY(button->isVisible());
+      QVERIFY(button->width() >= 16);
+      QCOMPARE(button->icon().pixmap(16, 16).toImage(), more);
+    }
+    const auto path = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!path.isEmpty())
+      QVERIFY(window.grab().save(path + "/overflow-" + QTest::currentDataTag() +
+                                 ".png"));
+  }
+
+  void tabHoverKeepsSelectionOnItsOwnEdge_data() { addThemeChoices(); }
+  void tabHoverKeepsSelectionOnItsOwnEdge() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard(
+        [&theme, previous = theme.choice()] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    QTabBar bar;
+    bar.ensurePolished();
+    const auto face = [&](QStyle::State state) {
+      QStyleOptionTab tab;
+      tab.initFrom(&bar);
+      tab.rect = QRect(0, 0, 140, 32);
+      tab.state = state;
+      QImage image(tab.rect.size(), QImage::Format_RGB32);
+      image.fill(theme.chrome("TabBar"));
+      QPainter painter(&image);
+      bar.style()->drawControl(QStyle::CE_TabBarTabShape, &tab, &painter, &bar);
+      painter.end();
+      return image;
+    };
+    const auto idle = face(QStyle::State_Enabled);
+    const auto over = face(QStyle::State_Enabled | QStyle::State_MouseOver);
+    const auto current = QStyle::State_Enabled | QStyle::State_Selected;
+    QCOMPARE(face(QStyle::State_MouseOver), idle);
+    QCOMPARE(face(current | QStyle::State_MouseOver), face(current));
+    if (theme.highContrast()) {
+      QCOMPARE(over.pixelColor(70, 0), idle.pixelColor(70, 0));
+      QCOMPARE(over.pixelColor(70, 31), theme.chrome("TabSeparator"));
+      QCOMPARE(face(current).pixelColor(70, 0),
+               theme.chrome("TabActiveBorder"));
+    } else {
+      const auto wash = over.pixelColor(70, 16);
+      QCOMPARE(wash, theme.chrome("TabHover"));
+      QVERIFY(contrast(wash, idle.pixelColor(70, 16)) >= 1.06);
+      QVERIFY(contrast(theme.chrome("TabHoverText"), wash) >= 4.5);
+    }
+    QCOMPARE(theme.chrome("MenuBarSelection"), theme.chrome("ToolBarHover"));
+    // The tab strip, heading and page read as three related planes.
+    // A flat high contrast theme uses its existing lines instead.
+    if (!theme.highContrast()) {
+      const auto page = theme.chrome("TabActive");
+      const auto heading = theme.chrome("HeaderBackground");
+      const auto strip = theme.chrome("TabBar");
+      QVERIFY(contrast(heading, page) > 1.0);
+      QVERIFY(contrast(heading, page) < contrast(strip, page));
+      QCOMPARE(strip, theme.chrome("TabSeparator"));
     }
   }
 
@@ -5695,12 +6698,31 @@ private slots:
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     const auto bars = window.findChildren<QTabBar *>();
     QCOMPARE(bars.size(), 2);
+    QHash<QTabBar *, QImage> previous;
+    // A grab of the tab alone misses the unused part of a dock's strip.
+    const auto desktop = window.grab().toImage();
+    for (auto *bar : bars) {
+      const auto *stack = bar->parentWidget();
+      const QPoint edge(stack->width() - 8, bar->geometry().center().y());
+      const QPoint point =
+          stack->mapTo(&window, QStyle::visualPos(stack->layoutDirection(),
+                                                  stack->rect(), edge));
+      QCOMPARE(desktop.pixelColor(point * desktop.devicePixelRatio()),
+               theme.chrome("TabBar"));
+    }
     for (auto *dock : {&right, &left}) {
       dock->widget()->setFocus(Qt::MouseFocusReason);
       QTRY_VERIFY(dock->widget()->hasFocus());
       qreal focused = 1, other = 1;
       for (auto *bar : bars) {
         const QImage image = bar->grab(bar->tabRect(0)).toImage();
+        // In high contrast both selected tabs have identical ink and
+        // paper. The title itself must still tell us which pane is active.
+        if (previous.contains(bar)) {
+          QCOMPARE(image.size(), previous[bar].size());
+          QVERIFY(image != previous[bar]);
+        }
+        previous.insert(bar, image);
         const auto fill = theme.chrome("TabActive");
         auto &strength = bar->tabText(0) == dock->title() ? focused : other;
         QRect ink;

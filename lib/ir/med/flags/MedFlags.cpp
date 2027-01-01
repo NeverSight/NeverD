@@ -18,6 +18,8 @@
 ///   1. COND_BR -- simplify branch conditions
 ///   2. SETCC  -- simplify INT_ZEXT from flag expressions
 ///   3. SELECT -- simplify SELECT condition operands
+/// Then one over the function, for the conditions whose flags another block
+/// sets (MedFlagConditions.cpp).
 ///
 //===----------------------------------------------------------------------===//
 
@@ -47,6 +49,13 @@ namespace neverd {
 // Sub-pattern classification (shared with per-target compound resolvers)
 //===----------------------------------------------------------------------===//
 
+// Parameters and temporaries can share a numeric id. An operation
+// without a result also has the default id and version of zero.
+static bool definesValue(const MedOp &Op, const MedVar &V) {
+  return Op.Output.Size && Op.Output.Size == V.Size && !V.isConst() &&
+         Op.Output == V;
+}
+
 // Only SF == OF (N == V) represents signed >=. In particular, a normalized
 // read of one flag (flag != 0) is not a signed comparison. REP status packs
 // contain one such read per flag, each of which may have a different value.
@@ -66,7 +75,7 @@ SubPatInfo classifySubPat(const std::vector<MedOp> &Ops, const MedVar &Var,
     return {FlagSubPat::DirectFlag, Var.RegOff};
 
   for (int M = SearchStart; M >= 0; --M) {
-    if (Ops[M].Output.Id != Var.Id || Ops[M].Output.SSAVer != Var.SSAVer)
+    if (!definesValue(Ops[M], Var))
       continue;
     const auto &Def = Ops[M];
     if (Def.Opcode == NdOp::BOOL_NOT && Def.Inputs[0].Kind == MedVar::Flag)
@@ -156,7 +165,7 @@ CondCode resolveCondFromChain(const std::vector<MedOp> &Ops,
 
   for (int J = SearchStart; J >= 0; --J) {
     const auto &Def = Ops[J];
-    if (Def.Output.Id != CondVar.Id || Def.Output.SSAVer != CondVar.SSAVer)
+    if (!definesValue(Def, CondVar))
       continue;
 
     // Single-flag patterns (architecture-generic via TRI)
@@ -270,7 +279,7 @@ void markFlagChainDead(std::vector<MedOp> &Ops, int Start,
         Prev.Dead = true;
       continue;
     }
-    if (Prev.Output.Id == CondVar.Id && Prev.Output.SSAVer == CondVar.SSAVer) {
+    if (definesValue(Prev, CondVar)) {
       Prev.Dead = true;
       continue;
     }
@@ -338,7 +347,7 @@ bool condIsLoneSignFlag(const std::vector<MedOp> &Ops, const MedVar &CondVar,
     return CondVar.RegOff == TRI.FlagNF;
   for (int J = SearchStart; J >= 0; --J) {
     const auto &Def = Ops[J];
-    if (Def.Output.Id != CondVar.Id || Def.Output.SSAVer != CondVar.SSAVer)
+    if (!definesValue(Def, CondVar))
       continue;
     if ((Def.Opcode == NdOp::COPY || Def.Opcode == NdOp::BOOL_NOT) &&
         Def.NumInputs >= 1 && Def.Inputs[0].Kind == MedVar::Flag)
@@ -365,8 +374,7 @@ CmpSource findCmpSource(const std::vector<MedOp> &Ops, int SearchEnd,
       const auto &ResultVar = Op.Inputs[0];
       for (int J = I - 1; J >= 0; --J) {
         const auto &Prev = Ops[J];
-        if (Prev.Output.Id != ResultVar.Id ||
-            Prev.Output.SSAVer != ResultVar.SSAVer || Prev.NumInputs < 1)
+        if (!definesValue(Prev, ResultVar) || Prev.NumInputs < 1)
           continue;
         Result.Result = ResultVar;
         Result.SourceOpIndex = J;
@@ -449,8 +457,7 @@ bool flagDefTracesToFP(const std::vector<MedOp> &Ops, int DefIdx) {
     Work.pop_back();
     for (int J = DefIdx - 1; J >= 0; --J) {
       const auto &P = Ops[J];
-      if (P.Output.Kind != MedVar::Temp || P.Output.Id != V.Id ||
-          P.Output.SSAVer != V.SSAVer)
+      if (!definesValue(P, V))
         continue;
       if (isFloatCompareOpcode(P.Opcode))
         return true;
@@ -538,6 +545,24 @@ bool condFlagsComeFromCmp(const std::vector<MedOp> &Ops, int ConsumerIdx,
       --J;
     if (J < 0 || Ops[J].Addr != CmpAddr)
       return false;
+    if (TRI.TheArch == Arch::M68K) {
+      // SUBX and NEGX subtract twice at the same instruction address.
+      // Their carry and overflow combine both steps, and their zero flag
+      // also depends on the preceding word. Only fold direct definitions.
+      const auto &Def = Ops[J];
+      if (Def.NumInputs != 2)
+        return false;
+      if (Off == TRI.FlagCF || Off == TRI.FlagVF) {
+        const auto Borrow = Off == TRI.FlagCF ? NdOp::INT_LESS : NdOp::INT_SBOR;
+        if (!Cmp.FromSub || Def.Opcode != Borrow || Def.Inputs[0] != Cmp.A ||
+            Def.Inputs[1] != Cmp.B)
+          return false;
+      } else if (Def.Opcode !=
+                     (Off == TRI.FlagZF ? NdOp::INT_EQUAL : NdOp::INT_SLESS) ||
+                 Def.Inputs[0] != Cmp.Result || !Def.Inputs[1].isConst() ||
+                 Def.Inputs[1].ConstVal != 0)
+        return false;
+    }
     // The instruction itself can restore a flag after computing it: a shift
     // by a zero count keeps the old flags, through a SELECT that folds to a
     // COPY when the count is constant.
@@ -1041,10 +1066,12 @@ void LowToMedConverter::eliminateFlags(MedFunc &Func) {
           for (int K = J - 1; K >= 0; --K) {
             auto &PP = Blk.Ops[K];
             if ((PP.Opcode == NdOp::INT_SUB || PP.Opcode == NdOp::INT_AND) &&
-                PP.Output.Id == ResVar.Id &&
-                PP.Output.SSAVer == ResVar.SSAVer && PP.NumInputs >= 2) {
+                definesValue(PP, ResVar) && PP.NumInputs >= 2) {
               SelCmp.A = PP.Inputs[0];
               SelCmp.B = PP.Inputs[1];
+              SelCmp.FlagOpIndex = J;
+              SelCmp.SourceOpIndex = K;
+              SelCmp.Result = PP.Output;
               SelAndResult = PP.Output;
               SelIsTst = (PP.Opcode == NdOp::INT_AND);
               SelCmp.Valid = true;
@@ -1069,6 +1096,13 @@ void LowToMedConverter::eliminateFlags(MedFunc &Func) {
                                TRI))
         continue;
       if (condReadsConditionalFlag(Blk.Ops, static_cast<int>(I) - 1, CC, TRI))
+        continue;
+
+      // A later instruction may update just the flag used by this
+      // selection. Dead zero and sign results can leave an older
+      // comparison as the last visible subtraction.
+      if (!condFlagsComeFromCmp(Blk.Ops, static_cast<int>(I) - 1, CC, SelCmp,
+                                TRI))
         continue;
 
       MedVar CmpA, CmpB;
@@ -1099,6 +1133,7 @@ void LowToMedConverter::eliminateFlags(MedFunc &Func) {
   // Earlier blocks must still expose their original reads to the first fold.
   for (auto &Blk : Func.Blocks)
     std::erase_if(Blk.Ops, [](const MedOp &Op) { return Op.Dead; });
+  foldFlagConditions(Func);
   readSelectedArms(Func);
 }
 

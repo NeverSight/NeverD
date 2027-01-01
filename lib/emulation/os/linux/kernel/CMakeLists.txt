@@ -11,15 +11,18 @@ add_neverd_component_library(NeverDEmulationLinuxKernel
   LinuxSignalFrame.cpp
   LinuxFileMappings.cpp
   LinuxFutex.cpp
+  LinuxFutexABI.cpp
   LinuxUname.cpp
+  LinuxSystemQuery.cpp
   LinuxPriority.cpp
   LinuxRandom.cpp
   LinuxResourceLimits.cpp
   LinuxTaskState.cpp
+  LinuxRseq.cpp
   LinuxKernelAvailability.cpp
   LinuxUserMemory.cpp
   LinuxOutput.cpp
-  LinuxWriteBuffers.cpp
+  LinuxIOVectors.cpp
   LinuxServiceABI.cpp
   LinuxThreadPointer.cpp
   LinuxMemory.cpp
@@ -49,6 +52,10 @@ add_neverd_component_library(NeverDEmulationLinuxKernel
   LinuxPIDFD.cpp
   LinuxPoll.cpp
   LinuxEpoll.cpp
+  LinuxEventFD.cpp
+  LinuxPipe.cpp
+  LinuxFcntl.cpp
+  LinuxTimerFD.cpp
   LinuxSelect.cpp
   LinuxSocketReadiness.cpp
   LinuxSocketReceive.cpp

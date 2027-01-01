@@ -13,6 +13,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -438,6 +439,59 @@ TEST(MedStackDelta, InvalidationRetiresAnswersWithTheirDefinitions) {
   EXPECT_EQ(stackPtrDelta(F, TRI, Last, 0, &Defs), std::nullopt);
 }
 
+TEST(MedStackDelta, ArgumentJoinsFollowWidthAndDefinitionChanges) {
+  MedFunc F;
+  F.Blocks.resize(3);
+  for (int I = 0; I < 3; ++I)
+    F.Blocks[I].Id = I;
+  auto &Join = F.Blocks.back();
+  Join.Preds = {0, 1};
+  MedStackDeltaCache Cache(F, getTargetRegInfo(Arch::X64));
+  const auto Set = [&](const MedVar &V) {
+    return setOnEveryWay(F, V, ValuesLeftByCalls(F), Cache.definitions());
+  };
+  MedVar Whole = rsp(1);
+  Whole.RegOff = x86reg::RDI;
+  EXPECT_TRUE(Set(Whole));
+
+  // A new join invalidates even a negative lookup. Its missing arm
+  // concerns just the whole register.
+  PhiNode Phi;
+  Phi.Output = Whole;
+  Phi.Args = {{0, MedVar::makeConst(5, 8)},
+              {1, MedVar::makeUnspecified(8, Arch::X64)}};
+  Join.Phis.push_back(Phi);
+  Cache.invalidate();
+  EXPECT_FALSE(Set(Whole));
+  MedVar Narrow = Whole;
+  Narrow.Size = 4;
+  EXPECT_TRUE(Set(Narrow));
+
+  // The general SSA lookup becomes ambiguous across widths. Each
+  // argument still follows the join that defines its own width.
+  Phi.Output = Narrow;
+  Phi.Args = {{0, MedVar::makeConst(1, 4)}, {1, MedVar::makeConst(2, 4)}};
+  Join.Phis.push_back(Phi);
+  Cache.invalidate();
+  EXPECT_TRUE(Set(Narrow));
+  EXPECT_FALSE(Set(Whole));
+
+  // An exceptional entry also reaches the call. A temporary's identity
+  // is independent of the register field in its storage.
+  Phi.Output = Whole;
+  Phi.Output.Kind = MedVar::Temp;
+  Phi.Output.Id = 2;
+  Phi.Output.RegOff = 0;
+  Phi.Args = {{0, MedVar::makeConst(5, 8)}, {1, MedVar::makeConst(7, 8)}};
+  Phi.ExceptionalEntry = MedVar::makeUnspecified(8, Arch::X64);
+  Join.Phis.push_back(Phi);
+  Cache.invalidate();
+  MedVar Temp = Phi.Output;
+  Temp.RegOff = x86reg::RDI;
+  EXPECT_FALSE(Set(Temp));
+  EXPECT_FALSE(Set(Whole));
+}
+
 TEST(MedStackDelta, SharedAnswersKeepTheirStackPointerReference) {
   MedFunc F;
   const MedVar Last = joinChain(F, 3, {16, 16});
@@ -513,6 +567,50 @@ TEST(MedStackDelta, EntryProofRetainsOccurrenceAndFormatIdentity) {
         EXPECT_EQ(Cache.retainedAnswers(), 1u);
       }
     }
+  }
+}
+
+TEST(MedStackDelta, CallbackStackIsNotACopyOfTheIncomingStack) {
+  const auto &TRI = getTargetRegInfo(Arch::X86);
+  MedFunc F;
+  F.Entry = 0x1000;
+  auto SP = rsp(0);
+  SP.TheArch = Arch::X86;
+  SP.RegOff = TRI.StackPointer;
+  SP.Size = 4;
+  MedBlock Runtime;
+  Runtime.Id = 0;
+  Runtime.StartAddr = F.Entry;
+  MedOp Frame;
+  Frame.Opcode = NdOp::COPY;
+  Frame.Output = SP;
+  Frame.Output.SSAVer = 1;
+  Frame.addInput(SP);
+  Frame.RegistrationRoot = MedOp::RegistrationRootKind::CallbackStackPointer;
+  ASSERT_TRUE(hasValidRegistrationRootShape(Frame));
+  Runtime.Ops.push_back(Frame);
+  F.Blocks.push_back(std::move(Runtime));
+
+  // All three queries use the same definition identity. A private callback
+  // stack does not inherit ESP. A restored stack has a COFF-only offset.
+  auto &Root = F.Blocks.front().Ops.front();
+  MedDefSiteIndex Defs(F);
+  ASSERT_FALSE(
+      stackPtrDelta(F, TRI, Root.Output, 0, &Defs, BinaryFormat::COFF));
+  Root.RegistrationRoot = MedOp::RegistrationRootKind::RestoredStackPointer;
+  Root.RegistrationStackOffset = -16;
+  Defs.invalidate();
+  ASSERT_TRUE(hasValidRegistrationRootShape(Root));
+  for (bool Reversed : {false, true}) {
+    const auto First = Reversed ? BinaryFormat::COFF : BinaryFormat::ELF;
+    const auto Last = Reversed ? BinaryFormat::ELF : BinaryFormat::COFF;
+    for (auto Format : {First, Last}) {
+      const std::optional<int64_t> Expected = Format == BinaryFormat::COFF
+                                                  ? std::optional<int64_t>(-20)
+                                                  : std::nullopt;
+      EXPECT_EQ(stackPtrDelta(F, TRI, Root.Output, 0, &Defs, Format), Expected);
+    }
+    Defs.invalidate();
   }
 }
 

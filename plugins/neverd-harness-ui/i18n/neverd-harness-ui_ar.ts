@@ -43,6 +43,18 @@
         <translation>استخدام كمسودة</translation>
     </message>
     <message>
+        <source>Send from here</source>
+        <translation>إرسال من هنا</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>الإجابة السابقة</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>الإجابة التالية</translation>
+    </message>
+    <message>
         <source>Quote in reply</source>
         <translation>اقتباس في الرد</translation>
     </message>
@@ -145,6 +157,22 @@
     <message>
         <source>%1 · %2 ms</source>
         <translation>%1 · %2 مللي ثانية</translation>
+    </message>
+    <message>
+        <source>Ask separately</source>
+        <translation>اسأل بشكل منفصل</translation>
+    </message>
+    <message>
+        <source>Follow-ups</source>
+        <translation>أسئلة المتابعة</translation>
+    </message>
+    <message>
+        <source>Follow-ups: %1</source>
+        <translation>أسئلة المتابعة: %1</translation>
+    </message>
+    <message>
+        <source>Resume follow-up draft</source>
+        <translation>متابعة مسودة السؤال</translation>
     </message>
 </context>
 <context>
@@ -338,6 +366,10 @@
         <translation>اسحب للنقل · انقر نقرًا مزدوجًا لإعادتها إلى مكانها</translation>
     </message>
     <message>
+        <source>Ask about this code…</source>
+        <translation>اسأل عن هذه الشيفرة…</translation>
+    </message>
+    <message>
         <source>Ask about this function…</source>
         <translation>اسأل عن هذه الدالة…</translation>
     </message>
@@ -378,8 +410,8 @@
         <translation>لا يزال %1 يفتح المحادثة. لإظهار الزر مرة أخرى، اختر الإضافات ← NeverD Harness ← إظهار زر «اسأل الوكيل».</translation>
     </message>
     <message>
-        <source>Open a binary to ask about its analysis.</source>
-        <translation>افتح ملفًا ثنائيًا لتسأل عن تحليله.</translation>
+        <source>Open a file to ask about its analysis.</source>
+        <translation>افتح ملفًا لتسأل عن تحليله.</translation>
     </message>
     <message>
         <source>Current function · %1</source>
@@ -404,6 +436,10 @@
     <message>
         <source>Stop the current response</source>
         <translation>إيقاف الاستجابة الحالية</translation>
+    </message>
+    <message>
+        <source>Available when this chat is idle</source>
+        <translation>متاح عندما تكون هذه المحادثة غير مشغولة</translation>
     </message>
     <message>
         <source>Loading saved conversation…</source>
@@ -444,6 +480,18 @@
     <message>
         <source>NeverD Harness reads this analysis through the workbench and answers with evidence you can open. It proposes changes; it never makes them on its own.</source>
         <translation>يقرأ NeverD Harness هذا التحليل عبر مساحة العمل ويجيب بأدلة يمكنك فتحها. يقترح التغييرات ولا يُجريها من تلقاء نفسه أبدًا.</translation>
+    </message>
+    <message>
+        <source>Explain this code in context</source>
+        <translation>اشرح هذه الشيفرة في سياقها</translation>
+    </message>
+    <message>
+        <source>What inputs and outputs can you verify?</source>
+        <translation>ما المدخلات والمخرجات التي يمكنك التحقق منها؟</translation>
+    </message>
+    <message>
+        <source>Show the relevant lines and explain the control flow</source>
+        <translation>اعرض الأسطر ذات الصلة واشرح تدفق التحكم</translation>
     </message>
     <message>
         <source>Explain what this function does</source>
@@ -498,8 +546,8 @@
         <translation>بدء محادثة من رسالة…</translation>
     </message>
     <message>
-        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
-        <translation>اضغط على %1 للسؤال عن هذه الدالة. يمكنك سحب الزر أو شريط العنوان لتحريكه. من «المزيد» (⋯) يمكنك فتح المحادثة في نافذة مستقلة أو إعادة ضبط موضعها.</translation>
+        <source>Press %1 to ask about this code. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>اضغط على %1 للسؤال عن هذا الرمز البرمجي. يمكنك سحب الزر أو شريط العنوان لتحريكه. من «المزيد» (⋯) يمكنك فتح المحادثة في نافذة مستقلة أو إعادة ضبط موضعها.</translation>
     </message>
     <message>
         <source>Reset chat position</source>
@@ -635,6 +683,14 @@
         <source>Swap drafts</source>
         <translation>تبديل المسودتين</translation>
     </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>إلغاء الطلب</translation>
+    </message>
+    <message>
+        <source>Ask for a second opinion</source>
+        <translation>طلب رأي ثانٍ</translation>
+    </message>
 </context>
 <context>
     <name>ChatFindBar</name>
@@ -720,6 +776,18 @@
     <message>
         <source>Back to reading</source>
         <translation>العودة إلى القراءة</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>نسخ</translation>
+    </message>
+    <message>
+        <source>Related chats</source>
+        <translation>محادثات ذات صلة</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>لا توجد محادثات أخرى تتشارك هذه المراجع</translation>
     </message>
 </context>
 <context>
@@ -827,6 +895,10 @@
         <source>Search prompts in this chat</source>
         <translation>البحث في أسئلتي في هذه المحادثة</translation>
     </message>
+    <message>
+        <source>No previous prompts</source>
+        <translation>لا توجد أسئلة سابقة</translation>
+    </message>
 </context>
 <context>
     <name>ShortcutGuide</name>
@@ -892,6 +964,10 @@
 </context>
 <context>
     <name>WorkspaceSettings</name>
+    <message>
+        <source>Enter while a task is running</source>
+        <translation>مفتاح Enter أثناء تنفيذ مهمة</translation>
+    </message>
     <message>
         <source>Cancel</source>
         <translation>إلغاء</translation>
@@ -1003,6 +1079,10 @@
     <message>
         <source>Default</source>
         <translation>افتراضي</translation>
+    </message>
+    <message>
+        <source>Model name</source>
+        <translation>اسم النموذج</translation>
     </message>
 </context>
 <context>
@@ -1185,6 +1265,299 @@
     <message>
         <source>No text was saved for this evidence.</source>
         <translation>لم يُحفظ أي نص لهذا الدليل.</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>المكوّنات</translation>
+    </message>
+    <message>
+        <source>Copy preview</source>
+        <translation>نسخ المعاينة</translation>
+    </message>
+    <message>
+        <source>Copy selection</source>
+        <translation>نسخ التحديد</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>الدوال</translation>
+    </message>
+    <message>
+        <source>Instruction matches</source>
+        <translation>نتائج البحث في التعليمات</translation>
+    </message>
+    <message>
+        <source>Source matches</source>
+        <translation>نتائج البحث في الشيفرة المصدرية</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>صف تعليمات الآلة الافتراضية %1</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>إغلاق البحث</translation>
+    </message>
+    <message>
+        <source>Find in preview</source>
+        <translation>البحث في المعاينة</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add images…</source>
+        <translation>إضافة صور…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>الصور (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>يمكن إرفاق %1 صور كحد أقصى في كل رسالة.</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>إرفاق مجددًا</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>ملاءمة</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>إزالة الصورة</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>غير متاح</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>عرض الصورة</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>اختر صور PNG أو JPEG أو WebP أو GIF أو BMP محلية.</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>لقطة شاشة</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>تعذّرت قراءة الصورة أو أنها كبيرة جدًا.</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>تعذّر ترميز الصورة.</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>صورة غير مدعومة أو متحركة أو كبيرة جدًا: %1</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>المستشار</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>سؤال لمرة واحدة</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>استشارة واحدة</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>سيُرسل هذا النص فقط. لن تتغير محادثتك.</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>آخر رد</translation>
+    </message>
+</context>
+<context>
+    <name>GoalEditor</name>
+    <message>
+        <source>Persistent goal</source>
+        <translation>الهدف المستمر</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>بدء هدف جديد</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>إغلاق</translation>
+    </message>
+    <message>
+        <source>Pause goal</source>
+        <translation>إيقاف الهدف مؤقتًا</translation>
+    </message>
+    <message>
+        <source>Save and resume</source>
+        <translation>حفظ واستئناف</translation>
+    </message>
+    <message>
+        <source>Start goal</source>
+        <translation>بدء الهدف</translation>
+    </message>
+    <message>
+        <source>Describe the expected outcome and when it is complete…</source>
+        <translation>صِف النتيجة المتوقعة ومتى تُعدّ مكتملة…</translation>
+    </message>
+    <message>
+        <source>Total token budget</source>
+        <translation>إجمالي ميزانية الرموز المميزة</translation>
+    </message>
+    <message>
+        <source>Maximum rounds</source>
+        <translation>الحد الأقصى للجولات</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>بلا حد</translation>
+    </message>
+    <message>
+        <source>Usage so far: %1 tokens · Rounds: %2</source>
+        <translation>الاستهلاك حتى الآن: %1 رمز · الجولات: %2</translation>
+    </message>
+    <message>
+        <source>Current progress</source>
+        <translation>التقدم الحالي</translation>
+    </message>
+    <message>
+        <source>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</source>
+        <translation>اترك الميزانية فارغة لعدم تقييد إجمالي الرموز. قد تشمل الجولة عدة طلبات. تظل حدود مزوّد الخدمة ورسومه سارية.</translation>
+    </message>
+    <message>
+        <source>The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server&apos;s metering is authoritative. Resuming a goal keeps the budget already used.</source>
+        <translation>تشمل الميزانية الإدخال والإخراج والمهام الفرعية وضغط السياق. يحجز كل طلب تقديرًا أولًا، والمرجع هو قياس الخادم. يحتفظ استئناف الهدف بالميزانية المستخدمة سابقًا.</translation>
+    </message>
+</context>
+<context>
+    <name>GoalStrip</name>
+    <message>
+        <source>Resume</source>
+        <translation>استئناف</translation>
+    </message>
+    <message>
+        <source>In progress</source>
+        <translation>قيد التنفيذ</translation>
+    </message>
+    <message>
+        <source>Completed</source>
+        <translation>اكتمل</translation>
+    </message>
+    <message>
+        <source>Goal</source>
+        <translation>الهدف</translation>
+    </message>
+    <message>
+        <source>Paused</source>
+        <translation>متوقف مؤقتًا</translation>
+    </message>
+    <message>
+        <source>Needs attention</source>
+        <translation>يحتاج إلى انتباه</translation>
+    </message>
+</context>
+<context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Back</source>
+        <translation>رجوع</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>بلغت الحد الأقصى للمراجعات. ابدأ هدفًا جديدًا للمتابعة.</translation>
+    </message>
+    <message>
+        <source>Contacting the model.</source>
+        <translation>جارٍ الاتصال بالنموذج.</translation>
+    </message>
+    <message>
+        <source>The goal, token budget or round limit is invalid.</source>
+        <translation>الهدف أو ميزانية الرموز المميزة أو حد الجولات غير صالح.</translation>
+    </message>
+    <message>
+        <source>The goal has reached its budget or round limit. Adjust the goal settings first.</source>
+        <translation>بلغ الهدف حد ميزانيته أو جولاته. عدّل إعدادات الهدف أولًا.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatPassage</name>
+    <message>
+        <source>Ask about this passage…</source>
+        <translation>اسأل عن هذا المقطع…</translation>
+    </message>
+    <message>
+        <source>Close (Esc)</source>
+        <translation>إغلاق (Esc)</translation>
+    </message>
+    <message>
+        <source>Only this quote and your follow-ups are sent. The main chat stays separate.</source>
+        <translation>يُرسل الاقتباس والمتابعة فقط. تبقى المحادثة الرئيسية منفصلة.</translation>
+    </message>
+    <message>
+        <source>Original unavailable · Saved quote</source>
+        <translation>الأصل غير متاح · الاقتباس المحفوظ</translation>
+    </message>
+    <message>
+        <source>Quote latest answer in main chat</source>
+        <translation>اقتباس آخر إجابة في المحادثة الرئيسية</translation>
+    </message>
+    <message>
+        <source>Send follow-up</source>
+        <translation>إرسال سؤال المتابعة</translation>
+    </message>
+    <message>
+        <source>Stop follow-up</source>
+        <translation>إيقاف المتابعة</translation>
+    </message>
+    <message>
+        <source>Working…</source>
+        <translation>جارٍ إعداد الإجابة…</translation>
+    </message>
+    <message>
+        <source>Use this selection</source>
+        <translation>استخدام هذا التحديد</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatQuotes</name>
+    <message>
+        <source>Next quote</source>
+        <translation>الاقتباس التالي</translation>
+    </message>
+    <message>
+        <source>Previous quote</source>
+        <translation>الاقتباس السابق</translation>
+    </message>
+    <message>
+        <source>Remove quote</source>
+        <translation>إزالة الاقتباس</translation>
+    </message>
+    <message>
+        <source>Show original passage</source>
+        <translation>عرض المقطع الأصلي</translation>
     </message>
 </context>
 </TS>

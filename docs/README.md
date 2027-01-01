@@ -44,6 +44,7 @@ and `roadmap.md`. Shared images remain in `assets/`.
 | [CPU execution and guest workloads](emulation.md) | Backend selection, guest environments, native validation and current limits |
 | [CPU execution](cpu-execution.md) | Validated configuration, capability queries, backend availability and typed CPU outcomes, independent of guest OS |
 | [Bitvector proof backends](solver.md) | Optional Z3 proofs, fail-closed synthesis, independent solver tests and query export |
+| [Linux and Android kernel images and modules](linux-kernel.md) | Boot wrappers, stripped symbols, kernel providers, module linking and bounded x86-64/arm64 calls |
 | [Guest process emulation](process-emulation.md) | Explicit Linux ELF64 process profile, startup stack, system calls, bounded output, CLI/C/Python and current limits |
 | [macOS/iOS process environments](darwin-emulation.md) | Mach-O startup, explicit device/simulator platforms, Darwin BSD services and page rules |
 | [macOS HVF](macos-hvf.md) | Host-native hardware execution, entitlements, packaging and validation |
@@ -57,6 +58,7 @@ and `roadmap.md`. Shared images remain in `assets/`.
 | [Java artifact recovery](jvm-recovery.md) | JVM class versions, JAR selection, typed IR and method-level Java recovery |
 | [Python artifact recovery](python-recovery.md) | CPython version matrix, PyInstaller components, native routing and source qualification |
 | [Python plugins](python-plugins.md) | Typed authoring SDK, embedded host, lifecycle, loading, safety, tests, and publishing |
+| [Architecture plugins](architecture-plugins.md) | Open a file with bundled Zenella or register Tiny8 for disassembly, control flow and F5 pseudocode |
 | [Mobile overview](mobile.md) | Android and iOS support, input/output formats, quick start, and links to platform guides |
 | [Android Java recovery](android.md) | Supports APK (including multidex), DEX, and smali → Java; CLI options, JSON reports, verification, and recovery limits |
 | [iOS source recovery](ios.md) | Supports IPA/.app/Mach-O → native C and supported Objective-C/Swift sources; artifact selection, JSON coverage reports, verification, and recovery limits |

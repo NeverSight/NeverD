@@ -11,6 +11,7 @@
 #define NEVERD_TOOLS_HARNESS_APP_HARNESSCONTROLLER_H
 
 #include "SideChat.h"
+#include "models/SubscriptionAuth.h"
 #include "project/ConversationInput.h"
 #include "project/EvidenceStore.h"
 #include "project/GoalState.h"
@@ -33,6 +34,9 @@
 #include <vector>
 
 namespace neverd::harness {
+class ProjectWork;
+struct ReplyRevision;
+class Collaboration;
 struct WorkbenchConversation;
 class ModelMetadataLookup;
 class GatewayProbe;
@@ -42,14 +46,19 @@ class HarnessController final : public QObject {
   Q_OBJECT
 
 public:
-  explicit HarnessController(QString directory, QObject *parent = nullptr);
+  explicit HarnessController(QString directory, QObject *parent = nullptr,
+                             QNetworkAccessManager *loginNetwork = nullptr);
   bool initialize(QString &error);
+  // The terminal login command must not open projects or load their keys.
+  bool initializeModelOnly(QString &error);
   // Managing the workbench's own sessions doesn't require a model or
   // authorization to access the live analysis.
   bool openWorkbenchChats(const WorkbenchConversation &conversation,
                           QString &error);
-  QJsonObject workbenchChats(const WorkbenchConversation *preview,
-                             bool archived, QString &error) const;
+  enum class ChatScope { Current, Archived, Related };
+  QJsonObject chatList(const WorkbenchConversation *preview, ChatScope scope,
+                       QString &error) const;
+  QVariantList relatedChats();
   QJsonObject workbenchUsage(const WorkbenchConversation *preview,
                              const QString &id, QString &error) const;
   QJsonObject workbenchEvidence(const WorkbenchConversation *preview,
@@ -62,6 +71,10 @@ public:
                                      const QJsonObject &before,
                                      const QJsonObject &layers, QString &error);
   QJsonObject workbenchDraft(const WorkbenchConversation *preview) const;
+  QJsonObject workbenchGoal(const WorkbenchConversation *preview,
+                            QString &error) const;
+  void addWorkbenchGoalStatus(QJsonObject &state) const;
+  QJsonObject workbenchAdvisor(QString &server, QString &error) const;
   bool storeWorkbenchDraft(const QString &text, int cursor);
   bool activateWorkbenchChat(QString &error);
   bool copyWorkbenchChat(qsizetype row, bool rewind);
@@ -80,7 +93,9 @@ public:
   bool reloadWorkbenchModel(QString &error);
   bool setWorkbenchEffort(const QString &level, QString &error);
   bool submitWorkbenchInput(const QString &text, const QString &selection,
-                            const QString &title, const QString &mode);
+                            const QString &title, const QString &mode,
+                            const QJsonArray &uploads = {},
+                            const QJsonArray &quotes = {});
   bool flush(QString &error);
   ShutdownStatus prepareShutdown();
   bool prepareClose();
@@ -114,6 +129,12 @@ public:
   bool lightTheme() const { return LightTheme; }
   QString toolAccess() const;
   bool updateToolAccess(const QString &mode);
+  bool previewPeerReport(const QString &projectId, const QString &sessionId,
+                         const QString &peer, const QString &report);
+  bool collaboration(const QString &projectId, const QString &sessionId,
+                     const QVariantMap &request);
+  bool updateCoordination(const QString &projectId, const QString &sessionId,
+                          const QString &mode, const QString &topic);
   bool updateAdditionalInstructions(const QString &text);
   bool autoAddAnalysisObjects() const { return AutoAddAnalysisObjects; }
   QVariantList analysisObjectApprovals() const;
@@ -130,6 +151,13 @@ public:
   bool credentialBusy() const { return CredentialJobs != 0; }
   QString credentialStatus() const;
   void reloadCredential();
+  QVariantMap subscriptionLogin() const;
+  QVariantMap savedSubscriptions() const;
+  QVariantMap savedApiSettings() const;
+  void beginSubscriptionLogin(const QString &provider);
+  void openSubscriptionLogin();
+  void cancelSubscriptionLogin();
+  bool signOutSubscription(const QString &provider);
   bool running() const;
   QVariantList progress() const;
   QVariantList expertTeam() const;
@@ -192,6 +220,7 @@ public:
   void selectObject(const QString &id);
   void addObject(const QString &path);
   bool resolveAnalysisObjectApproval(const QString &id, bool allow);
+  bool rememberAnalysisObjectApproval(const QString &id, bool allow);
   void relocateObject(const QString &projectId, const QString &objectId,
                       const QString &path);
   /// Reads the function modes NeverD loads the object with.
@@ -209,6 +238,11 @@ public:
   void showProjectFolder();
   bool updateSettings(bool sharing, bool lightTheme, const QString &guiPath);
   QVariantMap manageTools(const QStringList &args);
+  bool updateProjectWorkspaceSettings(bool sharing, bool lightTheme,
+                                      const QString &guiPath,
+                                      bool autoAddObjects,
+                                      const QString &projectId,
+                                      const QString &mode);
   bool updateWorkspaceSettings(bool sharing, bool lightTheme,
                                const QString &guiPath, bool autoAddObjects);
   void enableInteractiveObjectApprovals() { InteractiveObjectApprovals = true; }
@@ -235,6 +269,8 @@ public:
                                bool automatic, bool effort);
   void askAdvisor(const QString &requestId, const QString &server,
                   const QString &model, const QString &text);
+  QVariantMap workbenchPassage(const WorkbenchConversation &preview,
+                               const QVariantMap &request) const;
   void cancelAdvisor(const QString &requestId);
   void testConnection(const QVariantMap &settings, const QString &key,
                       bool clearKey);
@@ -252,6 +288,9 @@ public:
   bool setContextProtection(bool side, const QVariantMap &selection);
   QVariantMap usageReport(bool side, const QVariantMap &tariff);
   bool manageCompaction(bool side, const QString &runId, const QString &action);
+  bool regenerateAnswer(const QString &answerId, bool side);
+  bool editAndResend(const QString &questionId, const QString &text, bool side);
+  bool selectReplyVersion(const QString &answerId, int index, bool side);
   bool editMessage(const QString &id, const QString &text, bool side);
   void setHeadlessOutputSchema(std::shared_ptr<const AnswerSchema> schema) {
     HeadlessOutputSchema = std::move(schema);
@@ -275,10 +314,15 @@ public:
                              bool side = false);
   void attachSelection(const QString &text, const QString &title,
                        bool side = false);
+  void attachAnchoredPassage(const QVariantMap &anchor, const QString &title,
+                             bool side);
+  QVariantMap passageThread(const QVariantMap &request);
   void attachPassage(const QString &text, const QString &title, bool side,
                      const QString &messageId, int start);
   void attachEvidence(const QString &id, bool side = false);
   void attachPreview(bool side = false);
+  bool attachImage(const QString &projectId, const QString &sessionId,
+                   bool side, const QString &title, const QString &png);
   void removeContext(int index, bool side = false);
   void createSideChatFromSelection(const QString &text);
   void cancelRun();
@@ -312,11 +356,13 @@ signals:
   void analysisObjectApprovalsChanged();
   void memoryChanged();
   void credentialChanged();
+  void subscriptionLoginChanged();
   void modelSettingsSaved();
   void gatewayTested(int requestId, const QJsonObject &result);
   void backupEncryptionFinished(int requestId, const QJsonObject &result);
   void modelContextResolved(int requestId, int tokens, const QString &error,
                             const QJsonObject &capabilities = {});
+  void passageUpdated(const QVariantMap &thread);
   void advisorResolved(const QString &requestId, const QString &answer,
                        const QString &error);
   void modelListResolved(int requestId, const QJsonArray &models,
@@ -412,6 +458,10 @@ private:
                           ObjectImportHost host, const QString &id,
                           const QString &digest);
   void queueObjectApproval(ObjectImport request);
+  bool decideObjectApproval(const QString &id, bool allow, bool remember);
+  QString projectObjectApprovalMode(const Project &project) const;
+  QString effectiveObjectApproval(const Project &project) const;
+  void setObjectApproval(const Project &project, const QString &mode);
   void fingerprintObject(const QString &path,
                          std::function<void(FingerprintResult)> ready);
   void importRequestedObject(ObjectImport request);
@@ -431,10 +481,14 @@ private:
   void leaveActiveProject();
   bool saveSettings(QString &error);
   bool readModelKey(QString &key, QString &error) const;
-  bool keyMayTravel(const ModelProfile &candidate, const QString &key,
-                    bool clearKey, QString &error) const;
+  bool keyMayTravel(const ModelProfile &source, const ModelProfile &candidate,
+                    const QString &key, QString &error) const;
+  std::optional<ModelProfile> formProfile(const QVariantMap &settings,
+                                          const QString &key, bool clearKey,
+                                          QString &error,
+                                          bool requireModel) const;
   bool commitModelSettings(const ModelProfile &profile, const QString &mcpPath,
-                           const QString &newKey);
+                           const QString &newKey, bool signOut = false);
   std::optional<ModelProfile> connectionProfile(const QVariantMap &settings,
                                                 QString &key, bool clearKey,
                                                 QString &error,
@@ -443,10 +497,11 @@ private:
   void refreshModelContext();
   void startModelContext(int requestId, const ModelProfile &profile,
                          const QString &key);
-  void removeCredential(const QString &id);
+  void removeCredential(const ModelProfile &profile, bool revoke = true);
   bool writeCatalog(QString &error);
   void readMemoryViews();
-  void queueMemory(const QString &projectId, const QJsonObject &source);
+  void queueMemory(const QString &projectId, const QJsonObject &source,
+                   const QJsonObject &reads);
   void scheduleMemory();
   void drainMemory();
   void foregroundStarted();
@@ -471,8 +526,14 @@ private:
   bool startCompaction(bool side, const QJsonObject &selection);
   bool beginRequest(const SessionKey &session, const QString &prompt,
                     const QString &objectId, bool goalRound,
-                    const QJsonObject &input = {});
-  bool commitConversation(const SessionKey &session, const QJsonObject &value);
+                    const QJsonObject &input = {},
+                    const ReplyRevision *revision = nullptr);
+  bool commitConversation(const SessionKey &session, const QJsonObject &value,
+                          bool revised = false);
+  bool startSideRequest(const QString &mode, const ReplyRevision *revision);
+  bool changeReply(const QString &id, bool side,
+                   const std::optional<QString> &edit,
+                   const std::optional<int> &selection);
   bool submitCapturedInput(const ConversationInput &input, const QString &mode);
   bool dispatchQueuedInput(const SessionKey &session);
   bool setQueuePaused(const SessionKey &session, bool paused);
@@ -521,6 +582,7 @@ private:
   bool LightTheme = false;
   ToolAccess Access = ToolAccess::Full;
   bool AutoAddAnalysisObjects = false;
+  QJsonObject ProjectObjectApprovals;
   bool InteractiveObjectApprovals = false;
   bool AutomaticTitles = false;
   QList<ObjectImport> ObjectApprovals;
@@ -538,6 +600,11 @@ private:
   // Only Profile owns the connection. Session settings are local choices,
   // never imported from an analysis project or saved into its transcript.
   ModelProfile Profile;
+  SubscriptionLogin Login;
+  std::optional<ModelProfile> BeforeSubscription;
+  // Only inactive subscriptions. Profile owns the active connection.
+  QHash<QString, ModelProfile> SavedSubscriptions;
+  std::optional<QJsonObject> ModelOnly;
   QHash<SessionKey, QJsonObject> SessionModels;
   QString modelChoicePath(const QString &directory, const SessionKey &session,
                           bool workbench) const;
@@ -553,6 +620,16 @@ private:
   int CredentialJobs = 0;
   QString CachedCredentialId, CachedKey, CredentialError;
   QString McpPath, ConnectionStatus;
+  // A follow-up owns no workspace tools, editor or main-run cancellation.
+  struct PassageRun {
+    SessionKey Session;
+    QString Key;
+    QJsonObject State;
+    ModelClient *Client = nullptr;
+  };
+  QHash<QString, PassageRun> PassageRuns;
+  void cancelPassage(const QString &id);
+  void finishPassage(const QString &id, const ModelTurn &turn);
   QPointer<ModelClient> AdvisorClient;
   QString AdvisorId;
   QPointer<ModelClient> TestClient;
@@ -568,6 +645,9 @@ private:
   QDeadlineTimer StartupContextExpiry;
   int StartupContextTokens = 0;
   QJsonObject StartupCapabilities;
+  QHash<QString, ProjectWork *> WorkBoards;
+  QHash<QString, Collaboration *> Channels;
+  ProjectWork *sharedWork(const SessionKey &session) const;
   QHash<SessionKey, ResearchRuntime *> Runtimes;
   std::shared_ptr<const AnswerSchema> HeadlessOutputSchema;
   bool UseAnalysisRole = true;

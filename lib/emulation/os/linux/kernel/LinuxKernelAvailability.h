@@ -8,12 +8,33 @@
 #include "LinuxKernel.h"
 namespace neverd::emulation::linux_model {
 enum class IOVectorImportKind { CopyAll, SingleBuffer };
-std::optional<uint32_t> gkiPidFDFlags(AndroidGKIKernel Kernel);
-std::optional<uint32_t> gkiPidFDNonLeaderError(AndroidGKIKernel Kernel);
-std::optional<IOVectorImportKind> gkiIOVectorImport(AndroidGKIKernel Kernel);
+enum class FutexABI { Classic, WaitV, Futex2, Futex2Placement };
+enum class StatusNullPath { Fault, EmptyFD, EmptyFDWithNoFollow };
+struct GKIRules {
+  uint32_t PidFDFlags;
+  IOVectorImportKind IOVectorImport;
+  uint32_t PidFDNonLeaderError;
+  LinuxXAttrQueryImport XAttrQueryImport;
+  bool EventFDExactWrite;
+  bool DupFDQuery;
+  // A zero value means this release predates pidfd signal scopes.
+  int32_t PidFDSelfGroup;
+  FutexABI Futex;
+  bool IOVectorModeFirst;
+  bool TimerFDReadIter;
+  bool EpollPwait2;
+  StatusNullPath NullStatus;
+  bool SchedExt;
+  bool ExtendedRseq;
+};
+const GKIRules *gkiRules(AndroidGKIKernel Kernel);
+std::optional<uint32_t> rseqAuxValue(const LinuxKernelOptions &Kernel,
+                                     uint64_t Type);
+std::optional<bool> eventFDExactWrite(const LinuxKernelOptions &Options);
 std::optional<LinuxXAttrQueryImport>
 xattrQueryImport(const LinuxKernelOptions &Options);
 llvm::Error validateKernelOptions(const LinuxKernelOptions &Options);
+llvm::Error validateKernelPageInputs(const ProcessOptions &Options);
 llvm::Error validateKernelTaskInputs(const ProcessOptions &Options);
 bool unavailableKernelService(ServiceKind Kind,
                               const std::optional<LinuxKernelOptions> &Options);

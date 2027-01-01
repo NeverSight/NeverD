@@ -80,9 +80,30 @@ def run(executable, compiler=None):
            "struct QA_CONTEXT { unsigned int State; unsigned int Length; unsigned int Flags; };"})
         native = {rep: source(owner, rep)["text"] for rep in ("low", "med", "llvm")}
         edits = {}
-        for representation, name in (("c", "v4_0"), ("llvmc", "call0")):
+        for representation in ("c", "llvmc"):
             before = source(owner, representation)
+            assignments = [line.partition("=")[0].strip()
+                       for line in before["text"].splitlines() if " = sub_40008D(" in line]
+            assert len(assignments) == 1, before["text"]
+            # The HighC value number depends on the IR definitions preceding
+            # the call. Bind the editable token that receives its result,
+            # not a particular pass's temporary number or the saved rbx.
+            text = before["text"].encode()
+            results = [item for item in before["code_names"]
+                       if item["kind"] == "local" and
+                       text.startswith(b" = sub_40008D(", item["end_byte"])]
+            assert len(results) == 1, before
+            result = results[0]
+            name = result["original"]
+            assert assignments == [name], before
+            if representation == "llvmc":
+                assert name == "call0", before
             request = selected(before, name)
+            assert request["variable_id"] == result["variable_id"], before
+            variable, = (v for v in before["source_variables"]
+                         if v["id"] == request["variable_id"])
+            assert variable["bytes"] == 8 and not variable["parameter"]
+            assert not variable["ambiguous"] and variable["name"] == name
             edits[representation] = request
             for text in ("uint32_t", "double", "struct MISSING_TYPE *"):
                 refused = owner.call("source_type", {**request, "type": text})

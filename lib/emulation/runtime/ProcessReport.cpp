@@ -5,6 +5,7 @@
 //===----------------------------------------------------------------------===//
 #include "neverd/emulation/ProcessReport.h"
 
+#include "../os/linux/kernel/LinuxKernelAvailability.h"
 #include "ProcessAndroidJSON.h"
 #include "ProcessDarwinFilesJSON.h"
 #include "ProcessDarwinJSON.h"
@@ -21,6 +22,7 @@
 
 #include "neverd/emulation/ProcessReportFields.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/raw_ostream.h"
@@ -57,6 +59,11 @@ llvm::json::Value faultJSON(const std::optional<BackendFault> &Fault) {
 } // namespace
 
 llvm::Expected<ProcessOptions> processOptionsFromJSON(llvm::StringRef Text) {
+  return processOptionsFromJSON(Text, ProcessProfile::AndroidNativeAArch64);
+}
+
+llvm::Expected<ProcessOptions> processOptionsFromJSON(llvm::StringRef Text,
+                                                      ProcessProfile Profile) {
   if (Text.size() > field::JSONLimit)
     return invalid(field::TooLarge);
   auto Value = llvm::json::parse(Text);
@@ -147,7 +154,10 @@ llvm::Expected<ProcessOptions> processOptionsFromJSON(llvm::StringRef Text) {
       continue;
     }
     if (Name == field::Android) {
-      auto Native = androidOptionsFromJSON(V);
+      auto Native =
+          androidOptionsFromJSON(V, Profile == ProcessProfile::AndroidNativeX64
+                                        ? GuestArchitecture::X64
+                                        : GuestArchitecture::AArch64);
       if (!Native)
         return Native.takeError();
       Options.Android = std::move(*Native);
@@ -218,29 +228,54 @@ llvm::Expected<ProcessOptions> processOptionsFromJSON(llvm::StringRef Text) {
       EncodedPayloadBytes += Bytes.size() * 2;
     if (Options.LinuxFiles->StandardInput)
       EncodedPayloadBytes += Options.LinuxFiles->StandardInput->size() * 2;
+    // The Linux file budget also covers attribute names and values. A
+    // list can fill 64 KiB on its own. Count only actual name bytes, never
+    // the guest's NUL separators or JSON quoting and escape overhead.
+    for (const auto &[Path, Attrs] : Options.LinuxFiles->ExtendedAttributes) {
+      for (const auto &[Name, Reply] : Attrs.Queries) {
+        EncodedPayloadBytes += Name.size();
+        if (const auto *Bytes = std::get_if<std::vector<uint8_t>>(&Reply))
+          EncodedPayloadBytes += Bytes->size() * 2;
+      }
+      if (const auto *Names =
+              std::get_if<std::vector<std::string>>(&Attrs.List))
+        for (const auto &Name : *Names)
+          EncodedPayloadBytes += Name.size();
+    }
   }
   if (EncodedPayloadBytes > Text.size() ||
       Text.size() - EncodedPayloadBytes > field::JSONMetadataLimit)
     return invalid(field::TooLarge);
+  if (auto E = linux_model::validateKernelPageInputs(Options))
+    return std::move(E);
   return Options;
 }
 
 void writeHexArray(llvm::json::OStream &J, llvm::StringRef Key,
                    llvm::ArrayRef<uint64_t> Values) {
-  J.attributeArray(Key, [&] {
-    for (uint64_t Value : Values)
-      J.value(bits(Value));
+  // Only bits(uint64_t) contributes text here. Its hexadecimal digits need
+  // no escaping; keep arbitrary strings on the regular JSON writer.
+  J.attributeBegin(Key);
+  J.rawValue([&](llvm::raw_ostream &OS) {
+    OS << '[';
+    llvm::interleave(
+        Values, OS, [&](uint64_t Value) { OS << '"' << bits(Value) << '"'; },
+        ",");
+    OS << ']';
   });
+  J.attributeEnd();
 }
 
 void writeNativeCalls(llvm::json::OStream &J, const ProcessResult &Result) {
-  const bool Android = Result.Profile == ProcessProfile::AndroidNativeAArch64;
+  const bool Android = isAndroidNativeProfile(Result.Profile);
   J.attributeArray(field::NativeCalls, [&] {
     for (const auto &Event : Result.NativeCalls) {
       J.object([&] {
         llvm::ArrayRef<uint64_t> Args(Event.Arguments);
         writeHexArray(J, field::Arguments,
-                      Android ? Args : Args.take_front(Event.ArgumentCount));
+                      Result.Profile == ProcessProfile::AndroidNativeAArch64
+                          ? Args
+                          : Args.take_front(Event.ArgumentCount));
         if (Result.Profile == ProcessProfile::WindowsPE64 &&
             Event.DirectServiceNumber)
           J.attribute(field::DirectServiceNumber,
@@ -306,14 +341,12 @@ void writeServices(llvm::json::OStream &J, const ProcessResult &Result) {
     }
   });
 }
-} // namespace
 
-void writeProcessResultJSON(llvm::raw_ostream &OS,
-                            const ProcessResult &Result) {
+void writeReport(llvm::raw_ostream &OS, const ProcessResult &Result) {
   llvm::json::OStream J(OS);
   // Keep the lexical key order of the original llvm::json::Object reports.
   J.object([&] {
-    const bool Android = Result.Profile == ProcessProfile::AndroidNativeAArch64;
+    const bool Android = isAndroidNativeProfile(Result.Profile);
     const bool Windows = Result.Profile == ProcessProfile::WindowsPE64;
     if (Android)
       J.attributeObject(field::Android,
@@ -364,11 +397,23 @@ void writeProcessResultJSON(llvm::raw_ostream &OS,
       });
   });
 }
+} // namespace
+
+void writeProcessResultJSON(llvm::raw_ostream &OS,
+                            const ProcessResult &Result) {
+  // LLVM quotes JSON one byte at a time. The Windows console decodes each
+  // unbuffered write as UTF-8. Give displays complete text, but keep files
+  // and pipes streaming.
+  if (OS.is_displayed())
+    OS << processResultJSON(Result);
+  else
+    writeReport(OS, Result);
+}
 
 std::string processResultJSON(const ProcessResult &Result) {
   std::string Text;
   llvm::raw_string_ostream OS(Text);
-  writeProcessResultJSON(OS, Result);
+  writeReport(OS, Result);
   return Text;
 }
 } // namespace neverd::emulation

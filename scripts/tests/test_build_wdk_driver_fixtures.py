@@ -412,8 +412,8 @@ class WDKDriverFixtureTests(unittest.TestCase):
         definitions = (fixtures.ROOT / "scripts/EmulationDocumentation.def")
         tokens = i18n.emulation_document_tokens(definitions.read_text(encoding="utf-8"))
         self.assertIn(formula, tokens["NativeDriverCI"])
-        guides = [fixtures.ROOT / "docs/testing.md"]
-        guides.extend((fixtures.ROOT / "docs").glob("*/testing.md"))
+        guides = [fixtures.ROOT / "docs/testing-details.md"]
+        guides.extend((fixtures.ROOT / "docs").glob("*/testing-details.md"))
         for guide in guides:
             with self.subTest(guide=guide):
                 paragraph = next(

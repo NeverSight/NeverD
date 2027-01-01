@@ -15,6 +15,7 @@
 #ifndef NEVERD_LOADER_FUNCTIONDISCOVERY_H
 #define NEVERD_LOADER_FUNCTIONDISCOVERY_H
 
+#include "neverd/loader/ARM/LiteralPool.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/support/LoadProgress.h"
 #include "neverd/support/ProloguePatterns.h"
@@ -101,7 +102,8 @@ std::optional<va_t> armExchangeTarget(const BinaryImage &Img, va_t Pointer,
 enum class ARMCodePointerUse : uint8_t {
   /// The runtime calls through it, as `blx` does: an ELF DT_INIT or DT_FINI
   /// value, an init, fini or preinit array entry, or an IRELATIVE resolver.
-  /// Bit 0 set is Thumb code, clear is ARM code.
+  /// Or a call of the image that a relocation completes leads there, whose
+  /// encoding says the same. Bit 0 set is Thumb code, clear is ARM code.
   Called,
   /// A relocated or GOT slot, which may hold a data address.  Bit 0 set is
   /// still a Thumb code address, in a section the image marks executable;
@@ -161,7 +163,10 @@ public:
   /// \p FunctionStarts, the starts the exception index names, is an entry
   /// too, as ARM code; if what such entries reach contradicts the decode,
   /// they are withdrawn and the decode is the one the other entries give.
-  llvm::Error discover(const std::set<va_t> &FunctionStarts = {});
+  /// \p Pointed are exact entries that nothing but an address names: one that
+  /// other code contradicts is withdrawn, and the others stay.
+  llvm::Error discover(const std::set<va_t> &FunctionStarts = {},
+                       llvm::ArrayRef<va_t> Pointed = {});
 
   /// After the exception tables are read, follow the landing pads of the call
   /// sites decoding reached, in the mode of that code: the unwinder resumes a
@@ -221,6 +226,7 @@ void recordRelocatedLiteralTargets(BinaryImage &Img);
 inline void runPostLoadDiscovery(BinaryImage &Img,
                                  [[maybe_unused]] llvm::StringRef DebugTag,
                                  const LoadProgress &Progress = {}) {
+  indexARMRelocations(Img);
   Progress.report("load-discovery", 0, 1, "relocated literals");
   recordRelocatedLiteralTargets(Img);
   // Format-stated entries come before every heuristic scan.

@@ -58,7 +58,10 @@ def kill_worker(pid):
     # QProcess distinguishes abnormal NT status codes from a normal exit.
     import _winapi
 
-    handle = _winapi.OpenProcess(_winapi.PROCESS_TERMINATE, False, pid)
+    # Python's private binding exposes OpenProcess but not this access mask
+    # on all supported interpreters. Request only the right the test uses.
+    PROCESS_TERMINATE = 0x0001
+    handle = _winapi.OpenProcess(PROCESS_TERMINATE, False, pid)
     try:
         _winapi.TerminateProcess(handle, 0xC0000001)
     finally:

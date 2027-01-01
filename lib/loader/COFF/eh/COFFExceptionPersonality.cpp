@@ -9,8 +9,10 @@
 #include "neverd/Common.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/LanguageRuntime.h"
+#include "neverd/object/COFFThumbMove.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
+#include "neverd/support/ISAEncoding.h"
 
 #include "llvm/ADT/StringRef.h"
 
@@ -137,25 +139,15 @@ std::optional<va_t> decodeAArch64Veneer(const BinaryImage &Img, va_t Current,
 /// ldr.w pc, [ip]`, which a focused load's discovery has not recorded.
 std::optional<va_t> decodeARMImportThunkSlot(const BinaryImage &Img,
                                              va_t Current) {
-  const uint8_t *Code = Img.readVA(Current & ~va_t(1), 12);
+  const uint8_t *Code =
+      Img.readVA(Current & ~va_t(1), arm::kThumbImportThunkLen);
   if (!Code)
     return std::nullopt;
-  const uint16_t MovWHi = readLE<uint16_t>(Code);
-  const uint16_t MovWLo = readLE<uint16_t>(Code + 2);
-  const uint16_t MovTHi = readLE<uint16_t>(Code + 4);
-  const uint16_t MovTLo = readLE<uint16_t>(Code + 6);
-  if ((MovWHi & 0xfbf0u) != 0xf240u || (MovWLo & 0x8f00u) != 0x0c00u ||
-      (MovTHi & 0xfbf0u) != 0xf2c0u || (MovTLo & 0x8f00u) != 0x0c00u ||
-      readLE<uint16_t>(Code + 8) != 0xf8dcu ||
-      readLE<uint16_t>(Code + 10) != 0xf000u)
+  const auto Move = COFFThumbMove::read(Code);
+  if (!Move || Move->Register != 12 ||
+      readLE<uint32_t>(Code + COFFThumbMove::Size) != arm::kThumbLdrPCFromIP)
     return std::nullopt;
-  auto Imm16 = [](uint16_t Hi, uint16_t Lo) {
-    return static_cast<uint32_t>(((Hi & 0x000fu) << 12) |
-                                 ((Hi & 0x0400u) << 1) | ((Lo & 0x7000u) >> 4) |
-                                 (Lo & 0x00ffu));
-  };
-  return static_cast<va_t>(Imm16(MovWHi, MovWLo)) |
-         (static_cast<va_t>(Imm16(MovTHi, MovTLo)) << 16);
+  return Move->Value;
 }
 
 std::optional<va_t> decodeARMBranchVeneer(const BinaryImage &Img,

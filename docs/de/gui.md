@@ -41,9 +41,36 @@ Der Build benötigt C++20, CMake 3.24+, Qt 6.12+ (Core, Gui, Widgets, Network, S
 
 ## Dateien öffnen
 
-Öffnen Sie eine Binärdatei oder ein Projekt mit **Datei → Öffnen** oder ziehen Sie eine Datei auf den Schnellstart, die Arbeitsumgebung oder eine schwebende Ansicht; Verzeichnisse und Web-URLs werden nicht geöffnet, und die Quelldatei bleibt an Ort und Stelle. **Datei → Neue Instanz** startet eine weitere Arbeitsumgebung mit eigenem Worker. Eine Datei, die eine andere Arbeitsumgebung geöffnet hat, wird nicht doppelt geöffnet, weil ihre Schreibsperre sie auf eine Arbeitsumgebung beschränkt. Ist ein Programm geöffnet, starten **Datei → Öffnen**, eine zuletzt verwendete Datei und eine abgelegte Datei wie standardmäßig in IDA eine eigene Arbeitsumgebung und lassen diese und ihre ungespeicherten Änderungen unberührt; **Weitere Dateien in einer neuen Instanz öffnen** unter **Optionen → Allgemein** schaltet das ab.
+Öffnen Sie eine Binärdatei oder ein Projekt mit **Datei → Öffnen** oder ziehen Sie eine Datei auf den Schnellstart, die Arbeitsumgebung oder eine schwebende Ansicht. Dabei bleibt die Quelldatei an ihrem Platz. Web-URLs werden nicht geöffnet. **Datei → Neue Instanz** startet eine weitere Arbeitsumgebung mit eigenem Worker. Eine Datei, die eine andere Arbeitsumgebung geöffnet hat, wird nicht doppelt geöffnet, weil ihre Schreibsperre sie auf eine Arbeitsumgebung beschränkt. Öffnen Sie ein weiteres Programm über **Datei → Öffnen**, die zuletzt verwendeten Dateien oder per Drag-and-drop, startet wie in IDA standardmäßig eine eigene Arbeitsumgebung. Die aktuelle Arbeitsumgebung und ungespeicherte Änderungen bleiben erhalten; **Weitere Dateien in einer neuen Instanz öffnen** unter **Optionen → Allgemein** schaltet das ab.
+
+Die Werkzeuge unter **Ansicht → Prüfwerkzeuge** finden Sie auch im gleichnamigen Menü im **Schnellstart**. Sie öffnen sich als andockbare Tabs statt in eigenen Fenstern. Das aktuelle Programm bleibt geöffnet. Schließen blendet den Tab nur aus. Über dasselbe Menü kehren Sie zurück. Sie können lokale Dateien oder Ordner auch direkt auf den Schnellstart oder die Arbeitsumgebung ziehen:
+
+- **Objektinspektor**: Wenn kein Projekt geöffnet ist, ziehen Sie eine einzelne `.o`-, `.obj`-, `.a`- oder `.lib`-Datei oder einen Artefaktordner hierher. Um eine Objektdatei als Programm zu laden, verwenden Sie **Datei → Öffnen**.
+- **Offline-Paketprüfung**: Für `package.json`, `package-lock.json`, `npm-shrinkwrap.json` und TAR-, TGZ- oder ZIP-Archive erscheint nur eine Vorschau. Es wird nichts automatisch gespeichert. Eine `.ndreview`-Datei zeigt die gespeicherte Prüfung an. Erst wenn Sie die Wiederherstellung bestätigen, werden die Einträge übernommen.
+- **Binärdateien vergleichen**: Ziehen Sie zwei verschiedene Dateien gleichzeitig hierher, etwa zwei `.o`-Dateien. Die erste wird als primäre, die zweite als sekundäre Eingabe eingetragen. Prüfen Sie die Reihenfolge und starten Sie den Vergleich mit **Vergleichen**.
+- **Versionsvergleichsgraph**: Legen Sie einen oder mehrere `.nddiff`-Berichte oder einen einzelnen `.ndlineage`-Graphen ab. Um nur einen Vergleich wiederherzustellen, wählen Sie im Tab **Binärvergleich** zuerst die beiden ursprünglichen Eingaben aus. Ziehen Sie eine `.nddiff`-Datei auf diesen Tab und wählen Sie **Vergleich erneut öffnen**.
+
+**Seiten tauschen** vertauscht Pfade, Formate und Basisadressen gemeinsam. In beiden Listen springen **F8** und **Shift+F8** zyklisch zur nächsten bzw. vorigen Änderung im Funktionspaar. **Nur Unterschiede** vergleicht vollständige Werte und blendet gleiche Felder beidseitig aus.
+
+**Zu Versionsgraph hinzufügen** öffnet den gespeicherten Vergleich, ohne Entwürfe zu übermitteln.
+
+In der Offline-Paketprüfung der Workbench erscheinen die Auswahlelemente für Belege nach dem Erfassen der Vorschau. Der Dateiname gibt das Container- oder Manifestformat vor. Prüfen Sie die Vorauswahl, bevor Sie ein Archiv untersuchen oder ein Manifest auswerten. Die Vorschau eines anderen Pakets allein ändert den aktuellen Bericht nicht.
+
+Wählen Sie nach dem Binärvergleich ein Funktionspaar. Die beiden Befehlslisten scrollen gemeinsam. Bei gespeicherten Berichten zeigt **Snapshots vergleichen** beide Seiten des ausgewählten Berichts. Wählen Sie bei einer Paketprüfung einen Befund aus, um **Details** oder JSON zu lesen. **Eingaben** blendet die Einstellungen wieder ein.
+
+Die Prüfdetails öffnen sich im selben Vergleichsreiter. Mit **Zurück** oder Esc kehren Sie jeweils eine Seite zurück. Ihr Entwurf bleibt erhalten und wird nicht eingereicht.
 
 Ziehen Sie eine Datei für [Lua](lua-recovery.md), [Java](jvm-recovery.md) oder [Python](python-recovery.md) in den Schnellstart oder die Arbeitsumgebung. Bei JAR- und Python-Paketen wählen Sie den Eintrag über dem Listing. Wählen Sie links eine Funktion. **Bytecode** zeigt die ursprünglichen VM-Befehle, **Pseudocode** den rekonstruierten Quelltext. Liegt eine Zeilenzuordnung vor, folgt die jeweils andere Ansicht der Auswahl. Quelldateien werden unverändert angezeigt, ohne Bytecode zu erzeugen. Beim Schließen des Dokuments wird die bisherige Anordnung wiederhergestellt.
+
+WebAssembly-Module und .NET-CLI-Assemblys lassen sich direkt ins Hauptfenster ziehen. Wählen Sie links die Funktion oder Methode aus. Die Mitte zeigt die ursprünglichen Anweisungen, rechts steht rekonstruiertes C (kein C#) oder die Diagnose. Native DLLs werden weiterhin als native Abbilder geöffnet.
+
+Bei lokalen UTF-8-Webdateien (`.js`, `.mjs`, `.cjs`, `.html`, `.htm`, `.css`, `.jsx`, `.tsx`) steht das Original in der Mitte und der gewählte Abschnitt rechts. Der Offline-Leser kann JavaScript-Funktionen der obersten Ebene und eingebettete HTML-Skripte abgrenzen. Ohne verlässliches Ergebnis bleibt der ganze Text lesbar. Es werden weder Seiten ausgeführt noch Skripte abgerufen. Entfernen Sie im Chat die Markierung, um die Auswahl wegzulassen. Ein Klick auf die Belegnummer zeigt die Vorschau. Erst das Öffnen in der Werkbank springt zur Zeile. Der Entwurf bleibt erhalten.
+
+Bei einem Syntaxfehler in einem klassischen `.js`-Skript versucht der Leser die ES-Modulsyntax. Rechts erscheint zuerst der erste verfügbare Abschnitt mit den ursprünglichen Zeilennummern. Ein Klick auf den Dateinamen zeigt die ganze Datei.
+
+Mit `G` springen Sie in beiden Ansichten zu einer Zahl am linken Rand. Für Quelltext gilt die angezeigte Zeilennummer, bei Webausschnitten also die Zeile der Originaldatei. Bei VM-Befehlen muss der dezimale PC einen Befehl der aktuellen Funktion bezeichnen. Mit `Ctrl+P` filtern Sie Funktionen, mit den Pfeiltasten blättern Sie durch die Treffer und mit der Eingabetaste öffnen Sie die Auswahl. Mit `Ctrl+F` filtern Sie in der Funktionsliste Namen oder durchsuchen im Codefenster den dort angezeigten Text. Zurück und Vorwärts stellen beide Cursorpositionen auch beim Wechsel zwischen Einträgen derselben JAR-Datei oder desselben Python-Pakets wieder her. Lässt sich der Zieleintrag nicht mehr prüfen, bleiben Ansicht und Verlauf unverändert.
+
+Bei einem Codeverweis gelangt nur der betreffende Tab oder das schwebende Fenster in den Vordergrund. Stehen nur Quelltext oder nur Befehle zur Verfügung, verwendet der Chat der Werkbank die Position in dieser Ansicht.
 
 Im **Schnellstart** steht das Format im Dateisymbol. Außer bei Projekten erkennt NeverD das Format am Dateikopf. Ist es unbekannt, erscheint `BIN`. Im Menü **Datei** und im Dateiauswahldialog richtet sich das Symbol nur nach der Dateiendung.
 
@@ -58,6 +85,8 @@ Eine PE-Aufnahme ohne abschließende TLS- oder Zertifikatsdaten wird geladen, wo
 Unter Windows verwendet die Oberfläche mindestens 13 logische Pixel, Noto Sans SemiBold für lateinische Schrift und JetBrains Mono NL Bold für Code. Mit `neverd-gui --default-code-font` testen Sie die mitgelieferte Codeschrift für eine Sitzung. Die gespeicherte Auswahl bleibt erhalten.
 
 Ein Doppelklick auf einen Funktionsnamen in einer Codeansicht folgt ihm im selben Fenster. Zurück und Vor bleiben im aktiven Codefenster und kehren dorthin zurück, wo es zuvor stand: Jeder Sprung fügt dem Verlauf einen Verlaufspunkt hinzu, Klicks und Tasten nach einem Sprung fügen keinen hinzu, und der Pfeil neben der Symbolleistenschaltfläche listet die erreichbaren Verlaufspunkte auf. Ein Doppelklick auf ein goto-Label springt zu dem Block, den es benennt, und Zurück führt zum goto zurück.
+
+Doppelklicken Sie im Pseudocode auf den Namen einer integrierten NeverD-Hilfsfunktion wie `neverd_x86_write_mxcsr`. Die Ansicht klappt die Deklarationen auf und springt im selben Bereich zur Definition. Mit **Esc** kehren Sie genau zur Aufrufstelle zurück. Die Scrollposition wird wiederhergestellt, und zuvor eingeklappte Deklarationen werden wieder eingeklappt. Wählen Sie in der Symbolleiste **Zur nächsten Position springen** oder drücken Sie **Ctrl+Enter**, um die Definition erneut aufzurufen.
 
 ## Layout
 
@@ -82,13 +111,23 @@ Die Pluginaufgaben öffnen sich als Tab in derselben Gruppe. Die Suchergebnisse 
 
 ## Ansichten
 
-Den [Objektinspektor](object-inspector.md) über **Datei → Objektdatei untersuchen…** oder **Ansicht → Unteransichten öffnen** aufrufen. Datei-, Mitglieds- und virtuelle Bereiche sind vor der Analyse verfügbar. Das Menü für Bearbeitungspläne bietet Vorschau und Export.
+Der [Objektinspektor](object-inspector.md) zeigt das in der Workbench geöffnete Hauptprogramm oder Skript an. Beim Wiederherstellen des Layouts erscheint die aktuelle Datei. Ein Dateiwechsel aktualisiert die Ansicht, das Schließen des Projekts leert sie. Datei-, Mitglieds- und virtuelle Adressbereiche sind schon vor der Analyse sichtbar.
+
+Ohne geöffnetes Projekt können Sie eine einzelne Objektdatei oder einen Ordner auf den Tab ziehen. In der **Befehlspalette** stehen dafür auch **Objektdatei untersuchen…** und **Artefaktordner untersuchen…** zur Verfügung. Der Tab selbst hat keine Schaltflächen zur Datei- oder Ordnerauswahl.
+
+Klicken Sie mit der rechten Maustaste auf die gewünschte Zeile und wählen Sie **Wert bearbeiten**. Alternativ doppelklicken Sie auf die Zeile oder markieren sie und drücken F2 oder die Eingabetaste. Mit der Eingabetaste bestätigen Sie die Eingabe, mit Esc brechen Sie sie ab. **Speichern unter…** schreibt eine geprüfte Kopie in eine neue Datei, ohne das Original zu verändern.
 
 **Disassemblierung** ist das gesamte Image als ein nach Adressen geordnetes Listing im klassischen Format: Segmentköpfe, Funktionsköpfe mit ihren Attributen und Stackvariablen, `proc`/`endp`, `loc_`-Labels, Datenelemente, Ausrichtung und Querverweiskommentare sowie die klassische Schreibweise der Anweisungen (`retn`, `[rbp+var_30]`). Die Pfeilrinne zeichnet Verzweigungen, ein Klick auf einen Bezeichner hebt jedes Vorkommen hervor, und **Suchen → Hervorhebung sperren** hält bis zu acht Wörter hervorgehoben, jedes in einer eigenen Farbe. Drücken Sie **Shift+V** auf einer Anweisung, um den Anweisungsinspektor zu öffnen: Er erklärt, was die Anweisung tut, und zeigt bei einer nativen Anweisung ihre Bytes, ihre geordneten LowIR-Operationen und die daraus hervorgehenden MedIR-Operationen (siehe den [Leitfaden zur Anweisungsnavigation](../gui-instruction-navigation.md#inspect-one-instruction)). Die **Graphansicht** (Space) ordnet die aktuelle Funktion in Ebenen an, mit grünen und roten bedingten Kanten und einer Graphübersicht.
 
 Beim Öffnen einer Datei läuft zunächst nur die Disassemblierung. **F5** öffnet ein eigenständiges Pseudocode-Fenster für die aktuelle Funktion, und **Tab** wechselt zum zuletzt verwendeten Codefenster; in einem Quelltextfenster baut F5 die Analyse dieser Funktion neu auf. Die Cursor folgen einander wie in Hex-Rays: Eine Bewegung in einer der Ansichten wählt die zugeordneten Zeilen in der anderen aus, ohne den Verlauf zu erweitern, und **Mit Disassemblierung synchronisieren** im Menü des Codefensters schaltet das ab. Beim Wechsel von Registerkarten läuft eine begonnene Dekompilierung im Hintergrund zu Ende, und **Ausstehende Anfragen abbrechen** stoppt die Arbeit ausdrücklich.
 
+In der normalen F5-Ansicht zeigen HighC und LLVM C die lokalen Variablen direkt an. Die erzeugte Speicherstruktur und nicht referenzierte Füllbytes bleiben verborgen. Bei gemeinsam genutztem Speicher können lokale Zeiger auf Elemente desselben Arrays verweisen. Ist die Zuordnung unklar, bleibt die Struktur erhalten. **Stacklayout** zeigt das ursprüngliche Layout in allen Fenstern der Sitzung, ohne die Analyse zu wiederholen. Beim Kopieren des gesamten Textes und beim Export bleibt das ursprüngliche Layout erhalten.
+
+Benachbarte Werte können als `p[0]` und `p[1]` erscheinen. Ein vorangestellter Skalar wird nur dann separat angezeigt, wenn weder die aufrufende noch die aufgerufene Funktion über das Array darauf zugreifen kann. Die Arraylänge umfasst den gesamten verbleibenden Speicher, nicht nur die bei einem Aufruf geschriebenen Bytes. Wenn die natürliche Ausrichtung des Arrays für beide Funktionen ausreicht, lässt F5 `_Alignas` weg.
+
 Pseudocode erscheint in der Sprache, in der die Funktion geschrieben wurde, C++, Rust oder Go, wenn ihr Symbol darauf hinweist, sonst C, und **C** im Fenstermenü zeigt jede Funktion als C. `neverd decompile --language=rust`, `go` oder `source` gibt dieselben Ansichten in der CLI aus. Der Schalter **Schnell** zeigt den Text der schnellen Dekompilierroute zum raschen Lesen; er ist ungenauer, und Ctrl+F5 schreibt weiterhin die vollständige Dekompilierung. Zahlen erscheinen hexadezimal, außer dezimal ist ihre natürliche Lesart; ein Rechtsklick auf eine Zahl bietet ihre Zahlensysteme an, und **H** wechselt zwischen hexadezimal und dezimal. Klammerblöcke lassen sich mit dem Pfeil neben der Zeilennummer oder mit Ctrl+Shift+[ und Ctrl+Shift+] einklappen, und beim Kopieren ist der verborgene Code immer enthalten.
+
+Aktivieren Sie im **F5**-Fenster neben **Schnell** die Option **Nur Assembler**. Die Funktionssignatur bleibt sichtbar, der Rumpf zeigt eine rekonstruierte Anweisung pro Zeile. C und C++ verwenden einen Inline-Assemblerblock, Rust verwendet `core::arch::asm!` und Go einen Kommentarblock. Wählen Sie eine Anweisung aus, um zu ihrer Adresse in der Disassemblierung zu springen. Warnungen weisen auf Lücken hin. Die Einstellung gilt nur für dieses Fenster und ändert den exportierten Quelltext nicht. Schalten Sie sie aus, um zur vorherigen Ansicht zurückzukehren.
 
 Das native HighC überspringt die optionale symbolische Ausdrucksvereinfachung standardmäßig; das Menü **Optimierung** des Quelltextfensters aktiviert sie, und **Symbolische Vereinfachung für alle Funktionen** macht sie zum Standard. C über LLVM verwendet standardmäßig Kontrollflussrekonstruktion und O2 und bietet außerdem O0, O1, O3 und eine benutzerdefinierte Passauswahl. Die CLI-Entsprechungen sind `--llvm-opt=O2`, `--llvm-control-flow=true` und `--symbolic-simplify`. Die Ansicht **LLVM IR** zeigt das angehobene IR mit zu SSA hochgestuften temporären Slots als eigenständiges Modul, das für sich les- und assemblierbar ist, und `neverd export --format ir --func` schreibt dasselbe Modul.
 
@@ -132,6 +171,13 @@ Die Titelleiste zeigt zunächst „Befehlspalette“, nach dem Öffnen einer Dat
 ## Neue Datei laden
 
 Eine Binärdatei ohne Projekt zeigt zuerst **Neue Datei laden**, wie IDA. Die Liste nennt jede Art, wie die Engine die Datei lesen kann, etwa `ELF64 for x86-64 (Shared object) [elf]` und `Portable executable for AMD64 (PE) [pe]`, mit `Binary file` zuletzt. Eine Zeile, die NeverD nicht laden kann, ist ausgegraut, mit dem Grund im Tooltip, und die erste ladbare Zeile ist ausgewählt. **Binary file** liest jede Datei als Code eines einzelnen Prozessors, wie Firmware und Speicherabbilder es brauchen: NeverD liest den Prozessor aus den Bytes mit statistischen Modellen von 28 Befehlssätzen, sagt, was die Bytes gezeigt haben, und überlässt Ihnen die Wahl, wenn sie nichts klären. **Imagebasis**, **Datei-Offset**, **Ladegröße** und **Einsprungpunkt** sind hexadezimal, und **Plattform**, standardmäßig **Aus dem Code erkennen**, wählt die Aufrufkonventionen und C-Typgrößen. Die Wahl wird in `load.json` gespeichert; die CLI übernimmt sie als `--loader binary --processor aarch64 --load-base 0x80000` (plus `--load-offset`, `--load-size`, `--load-entry` und `--platform`), und `neverd identify <input>` listet dieselben Zeilen auf. **Datei → Datei laden → Eingabedatei neu laden** liest die Eingabe über einen frischen Worker erneut und behält die gespeicherten Annotationen.
+
+Wählen Sie unter **Plugins → Pluginmanager… → Prozessor registrieren…** ein vertrauenswürdiges
+[Architektur-Plugin](architecture-plugins.md) in Python. Das Skript kann bereits bei der Dateierkennung
+im Analyseprozess mit Ihren Rechten laufen. Ohne Erkennung wählen Sie den Prozessor manuell.
+Der Einstieg ist ein logischer PC, kein Dateioffset. In der Disassemblierung zeigt die **Leertaste**
+den Graphen und **F5** den Pseudocode. Beides entfällt bei reinen Disassemblern.
+Das Projekt merkt sich die Auswahl, installiert aber kein Skript.
 
 Debuginformationen werden vor dem Laden der Datei angeboten, nur für eine neu geöffnete Eingabe, und das Projekt behält jede Antwort:
 

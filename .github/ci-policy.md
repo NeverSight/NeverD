@@ -15,6 +15,11 @@ macOS jobs. Workflow cancellation does not limit the jobs inside a matrix.
 - The mobile host matrix runs one job at a time; the desktop GUI and Python SDK
   matrices run at most two jobs at a time. Every existing matrix entry remains
   enabled. Source changes still exercise the full mobile regression matrix.
+- The default [Desktop GUI](workflows/gui.yml) matrix uses a test engine
+  but builds the workbench updater against real LLVM libraries. It builds
+  `LLVMSupport` and `LLVMTargetParser` from the pinned submodule and sets
+  `LLVM_DIR` to that build tree. This does not replace [real-engine
+  handoff](#harness-handoff) qualification.
 - EVM Upstream Audit checks for upstream drift on manual dispatch.
 - Lift, source-patch, allocator, and standalone Web resource/Windows
   qualifications also keep the newest run per PR or branch. The manual Swift

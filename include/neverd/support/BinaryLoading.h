@@ -49,6 +49,10 @@ struct LoaderChoice {
   /// for its x64 code; empty for its ARM64 and ARM64EC code. Any other file
   /// is refused with one.
   std::string HybridView;
+  /// A session-registered processor, never a path or import name. Raw.Offset
+  /// and Raw.Entry are the only optional overrides for a processor mapping.
+  std::string ProcessorPlugin;
+  std::string Processor;
 };
 
 /// Load-time work-set for a single-function CLI/C-API request.  Empty keeps
@@ -63,6 +67,9 @@ struct BinaryLoadOptions {
   /// Declining it for an object file, whose relocations name its symbols,
   /// fails the load.
   bool ReadStaticSymbols = true;
+  /// Compute the digest of the file (BinaryImage::InputFileSHA256). A caller
+  /// that names no file by its contents may decline it: it reads every byte.
+  bool DigestInput = true;
   /// Borrowed only during loadBinary/loadBinaryBuffer. No callback is retained
   /// by the returned image. Cancellation returns operation_canceled.
   LoadProgress Progress;

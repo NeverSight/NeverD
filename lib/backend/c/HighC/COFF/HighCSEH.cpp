@@ -46,61 +46,74 @@ bool isSEHHandlerEntryBody(const HighEHClause &Clause,
   });
 }
 
+/// Whether \p S prints as a `__try` with an `__except`. A region that is not
+/// reducible prints none (writeSEHTry).
+bool printsExcept(const HighStmt &S) {
+  return S.Kind == StmtKind::SEHTry && S.EHIsReducible &&
+         S.EHClauses.size() == 1 && S.EHClauseBodies.size() == 1 &&
+         S.EHClauses.front().Kind == HighEHClauseKind::SEHExcept;
+}
+
 } // namespace
 
-c_stub::FaultCare HighCWriter::careOverFaults(const HighFunc &Func) const {
+c_stub::FaultCare HighCWriter::careOverFaults(const HighFunc &Func) {
   using c_stub::FaultCare;
   using Names = llvm::SparseBitVector<>;
+  HeldHandlers.clear();
   // A `__finally`'s statements and a filter are functions of their own in C.
   const auto RunsApart = [](const HighStmt &S, size_t Clause) {
     return S.Kind == StmtKind::SEHTry &&
            S.EHClauses[Clause].Kind == HighEHClauseKind::SEHFinally;
   };
-  const std::function<bool(const HighExpr &)> Calls = [&](const HighExpr &E) {
-    if (E.Kind == ExprKind::Call && E.IntrinsicId == Intrinsic::None &&
-        (E.IsIndirectCall || !c_stub::isCompilerKnownRoutine(E.CallTarget)))
-      return true;
-    bool Found = false;
-    E.forEachChildExpr(
-        [&](const ExprPtr &Child) { Found = Found || Calls(*Child); });
-    return Found;
+  // A call the compiler keeps is a way to the handler of its own. One made
+  // through an import's slot prints the routine's name as well.
+  const auto Kept = [&](const HighExpr &Call) {
+    return Call.IntrinsicId == Intrinsic::None &&
+           !c_stub::isCompilerKnownRoutine(callIdentifier(Call));
   };
-  // Whether \p List enters an `__except` around it by a call or a
-  // `__finally`, and whether it can fault at all.
-  bool Faults = false;
-  const std::function<bool(const std::vector<HighStmt> &)> CallsOut =
+  const auto Quiet = [&](const HighExpr &Address, uint64_t, bool) {
+    return frameDisplacement(Address).has_value();
+  };
+  // Whether an instruction of \p S itself may fault. A value that prints at
+  // its uses is computed there.
+  const auto Faults = [&](const HighStmt &S) {
+    bool AtUses = false;
+    if (S.Kind == StmtKind::Assign && S.Dst &&
+        (S.Dst->Kind == ExprKind::Var || S.Dst->Kind == ExprKind::Phi)) {
+      const std::string Name = varName(S.Dst->Var);
+      AtUses = ValueForward.count(Name) || FieldForward.count(Name);
+    }
+    return (AtUses || !stmtHiddenFromC(S)) && highStmtMayFault(S, Quiet, Kept);
+  };
+  const std::function<bool(const std::vector<HighStmt> &)> FaultsIn =
       [&](const std::vector<HighStmt> &List) {
         return llvm::any_of(List, [&](const HighStmt &S) {
-          if (stmtHiddenFromC(S))
-            return false;
-          bool Found = false;
-          forEachExpr(S, [&](const ExprPtr &E) { Found = Found || Calls(*E); });
-          Faults |= highStmtMayFault(S);
-          Found = Found || CallsOut(S.Body) || CallsOut(S.ElseBody) ||
-                  CallsOut(S.DefaultBody) ||
-                  llvm::any_of(S.Cases, [&](const SwitchCase &C) {
-                    return CallsOut(C.Body);
-                  });
-          for (size_t I = 0; I < S.EHClauseBodies.size() && !Found; ++I)
-            Found = RunsApart(S, I) ? !S.EHClauseBodies[I].empty()
-                                    : CallsOut(S.EHClauseBodies[I]);
-          return Found;
+          if (Faults(S) || FaultsIn(S.Body) || FaultsIn(S.ElseBody) ||
+              FaultsIn(S.DefaultBody) ||
+              llvm::any_of(S.Cases, [&](const SwitchCase &C) {
+                return FaultsIn(C.Body);
+              }))
+            return true;
+          for (size_t I = 0; I < S.EHClauseBodies.size(); ++I)
+            if (!RunsApart(S, I) && FaultsIn(S.EHClauseBodies[I]))
+              return true;
+          return false;
         });
       };
   std::vector<const HighStmt *> Tries;
   walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (S.Kind != StmtKind::SEHTry || !S.EHIsReducible ||
-        S.EHClauses.size() != S.EHClauseBodies.size() ||
-        llvm::none_of(S.EHClauses, [](const HighEHClause &Clause) {
-          return Clause.Kind == HighEHClauseKind::SEHExcept;
-        }))
-      return;
-    Faults = false;
-    if (!CallsOut(S.Body) && Faults)
+    if (printsExcept(S) && FaultsIn(S.Body))
       Tries.push_back(&S);
   });
   if (Tries.empty())
     return FaultCare::None;
+  // Without a call that may enter a handler Clang restores none of the
+  // registers that a function called on x86 has to keep.
+  if (Opts.TheArch == Arch::X86) {
+    for (const HighStmt *Try : Tries)
+      HeldHandlers.insert(Try->EHClauses.front().HandlerVA);
+    return FaultCare::Held;
+  }
 
   llvm::StringMap<unsigned> Numbers;
   const auto Number = [&](llvm::StringRef Name) {
@@ -147,34 +160,31 @@ c_stub::FaultCare HighCWriter::careOverFaults(const HighFunc &Func) const {
   });
   if (!Flow.Complete)
     return FaultCare::InMemory;
-  std::vector<Names> Needs(Flow.Nodes.size());
-  std::vector<std::vector<size_t>> Before(Flow.Nodes.size());
+  // The variable that the handler of \p Try sets first.
+  const auto CodeName = [&](const HighStmt &Try) -> std::optional<unsigned> {
+    const auto Code =
+        SEHExceptionCodeNames.find(Try.EHClauses.front().HandlerVA);
+    if (Code == SEHExceptionCodeNames.end())
+      return std::nullopt;
+    return Number(Code->second);
+  };
+  std::vector<HighFlowGraph::Raise> Raises;
+  std::vector<Names> Reads(Flow.Nodes.size());
   std::vector<std::optional<unsigned>> Defines(Flow.Nodes.size());
-  std::vector<size_t> Work;
   for (size_t N = 0; N < Flow.Nodes.size(); ++N) {
-    for (const size_t Next : Flow.Nodes[N].Successors)
-      Before[Next].push_back(N);
     const HighStmt *S = Flow.Nodes[N].Statement;
     if (!S || stmtHiddenFromC(*S))
       continue;
-    forEachRhsExpr(*S, [&](const ExprPtr &E) { Read(*E, Needs[N]); });
+    forEachRhsExpr(*S, [&](const ExprPtr &E) { Read(*E, Reads[N]); });
     if (S->Dst && S->Dst->Kind != ExprKind::Var &&
         S->Dst->Kind != ExprKind::Phi)
-      Read(*S->Dst, Needs[N]);
+      Read(*S->Dst, Reads[N]);
     Defines[N] = Written(*S);
-    Work.push_back(N);
+    if (printsExcept(*S))
+      Flow.addRaises(*S, 0, CodeName(*S), Raises);
   }
-  while (!Work.empty()) {
-    const size_t N = Work.back();
-    Work.pop_back();
-    for (const size_t P : Before[N]) {
-      Names Kept = Needs[N];
-      if (Defines[P])
-        Kept.reset(*Defines[P]);
-      if ((Needs[P] |= Kept))
-        Work.push_back(P);
-    }
-  }
+  const std::vector<Names> Needs =
+      Flow.liveBefore(std::move(Reads), Defines, Raises);
 
   // Clang keeps in memory what a function apart shares with this one, and
   // what the `__try` itself touches.
@@ -197,34 +207,23 @@ c_stub::FaultCare HighCWriter::careOverFaults(const HighFunc &Func) const {
         Touch(S.EHClauseBodies[I], Shared);
     }
   });
-  // Where the code of clause \p I of \p Try begins.
-  const auto EntryOf = [&](const HighStmt &Try, size_t I) {
-    const std::vector<HighStmt> &Handler = Try.EHClauseBodies[I];
-    if (!Handler.empty()) {
-      const size_t Entry = Flow.NodeOf.at(&Handler.front());
-      // The label of a do-while enters its body.
-      return Handler.front().Kind == StmtKind::DoWhile
-                 ? Flow.Nodes[Entry].Successors.front()
-                 : Entry;
-    }
-    const auto Label = Flow.LabelAt.find(Try.EHClauses[I].HandlerVA);
-    return Label != Flow.LabelAt.end() ? Label->second
-                                       : Flow.ListNext.at(&Handler);
+  llvm::erase_if(Tries, [&](const HighStmt *Try) {
+    Names InMemory = Shared;
+    Touch(Try->Body, InMemory);
+    if (const auto Code = CodeName(*Try))
+      InMemory.set(*Code);
+    Names Lost = Needs[Flow.handlerEntry(*Try, 0)];
+    Lost.intersectWithComplement(InMemory);
+    if (Lost.empty())
+      return false;
+    HeldHandlers.insert(Try->EHClauses.front().HandlerVA);
+    return true;
+  });
+  const auto Care = [&] {
+    return HeldHandlers.empty() ? FaultCare::NoInline : FaultCare::Held;
   };
-  if (llvm::any_of(Tries, [&](const HighStmt *Try) {
-        Names InMemory = Shared;
-        Touch(Try->Body, InMemory);
-        for (size_t I = 0; I < Try->EHClauses.size(); ++I) {
-          if (Try->EHClauses[I].Kind != HighEHClauseKind::SEHExcept)
-            continue;
-          Names Lost = Needs[EntryOf(*Try, I)];
-          Lost.intersectWithComplement(InMemory);
-          if (!Lost.empty())
-            return true;
-        }
-        return false;
-      }))
-    return FaultCare::InMemory;
+  if (Tries.empty())
+    return Care();
 
   using c_stub::ConstantComputations;
   using Constant = ConstantComputations::Kind;
@@ -309,23 +308,16 @@ c_stub::FaultCare HighCWriter::careOverFaults(const HighFunc &Func) const {
     if (S->Kind == StmtKind::SEHTry &&
         S->EHClauses.size() == S->EHClauseBodies.size())
       for (size_t I = 0; I < S->EHClauses.size(); ++I) {
-        const size_t Entry = EntryOf(*S, I) + 1;
+        const size_t Entry = Flow.handlerEntry(*S, I) + 1;
         walkStmts(S->Body, [&](const HighStmt &Guarded) {
           Constants.go(Flow.NodeOf.at(&Guarded) + 1, Entry);
         });
       }
   }
-  return llvm::any_of(Tries,
-                      [&](const HighStmt *Try) {
-                        for (size_t I = 0; I < Try->EHClauses.size(); ++I)
-                          if (Try->EHClauses[I].Kind ==
-                                  HighEHClauseKind::SEHExcept &&
-                              Constants.spanFault(EntryOf(*Try, I) + 1))
-                            return true;
-                        return false;
-                      })
-             ? FaultCare::InMemory
-             : FaultCare::NoInline;
+  for (const HighStmt *Try : Tries)
+    if (Constants.spanFault(Flow.handlerEntry(*Try, 0) + 1))
+      HeldHandlers.insert(Try->EHClauses.front().HandlerVA);
+  return Care();
 }
 
 std::string HighCWriter::sehTestLabel(unsigned Number) {
@@ -522,6 +514,10 @@ std::string HighCWriter::sehFilterName(const HighEHClause &Clause) {
   if (Clause.Kind != HighEHClauseKind::SEHExcept || !Clause.FilterOrActionVA ||
       Clause.FilterValue)
     return {};
+  // The runtime runs an x86 filter in the frame of its function, whose code it
+  // is part of: one that made no expression is no function to call.
+  if (Opts.TheArch == Arch::X86 && !calleeFormAt(Clause.FilterOrActionVA))
+    return {};
   // Declarations and filter expressions must use the same definition/image/
   // debug identity. A named filter is a callee even though no Call expression
   // appears in the protected body.
@@ -571,10 +567,19 @@ HighCWriter::sehFilterFrameOffset(const HighEHClause &Clause) const {
       Filter.Params[1].RegOff != Regs[1])
     return std::nullopt;
 
-  // Windows ARM passes entry SP. On ARM64 the parent must have a
-  // consistent frame pointer across all protected ranges of this filter.
-  if (Opts.TheArch == Arch::ARM)
+  // Windows ARM passes the entry SP of the function whose scope table names
+  // the filter, which a clean-up's own function had before the clean-up moved
+  // here. On ARM64 the parent must have a consistent frame pointer across all
+  // protected ranges of this filter.
+  if (Opts.TheArch == Arch::ARM) {
+    const auto &EH = CurrentFunc->ExceptionMetadata;
+    if (!EH || !EH->SEH ||
+        llvm::none_of(EH->SEH->Scopes, [&](const SEHScopeRecord &Scope) {
+          return Scope.FilterOrFinallyVA == Clause.FilterOrActionVA;
+        }))
+      return std::nullopt;
     return 0;
+  }
   const auto &FrameType = Filter.Params[1].Type;
   // A Win64 leaf can use its caller's home slots without adjusting RSP.
   // Require the same per-filter proof, including an explicit zero offset.
@@ -606,12 +611,20 @@ HighCWriter::sehFilterFrameOffset(const HighEHClause &Clause) const {
   return std::nullopt;
 }
 
-bool HighCWriter::sehFilterReadsFrame(const HighFunc &Func) const {
+bool HighCWriter::sehCallbackReadsFrame(const HighStmt &Stmt) const {
+  if (Opts.TheArch == Arch::X64 && CurrentFunc && Stmt.Kind == StmtKind::Call &&
+      Stmt.CallExpr && Stmt.CallExpr->Operands.size() == 2 &&
+      CurrentFunc->SEHTerminationFrameBytes.count(Stmt.CallExpr->CallAddr))
+    return true;
+  return llvm::any_of(Stmt.EHClauses, [&](const HighEHClause &Clause) {
+    return sehFilterFrameOffset(Clause).has_value();
+  });
+}
+
+bool HighCWriter::sehCallbackReadsFrame(const HighFunc &Func) const {
   bool Reads = false;
   walkStmts(Func.Body, [&](const HighStmt &Stmt) {
-    Reads |= llvm::any_of(Stmt.EHClauses, [&](const HighEHClause &Clause) {
-      return sehFilterFrameOffset(Clause).has_value();
-    });
+    Reads |= sehCallbackReadsFrame(Stmt);
   });
   return Reads;
 }
@@ -633,6 +646,11 @@ bool HighCWriter::sehFilterLacksFrame(const HighEHClause &Clause) const {
 
 std::string HighCWriter::sehFilterCallText(const HighEHClause &Clause) {
   const std::string Name = sehFilterName(Clause);
+  if (Name.empty())
+    return "(__builtin_trap(), 0 " +
+           failClosedComment("exception filter has no form in C",
+                             Clause.FilterOrActionVA) +
+           ")";
   const HighFunc *Form = calleeFormAt(Clause.FilterOrActionVA);
   if (!Form)
     return Name + "(GetExceptionInformation())";

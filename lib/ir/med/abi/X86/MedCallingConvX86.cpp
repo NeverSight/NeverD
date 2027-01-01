@@ -10,6 +10,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "StackArgumentReach.h"
+
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
@@ -17,6 +19,7 @@
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedStackAlignment.h"
+#include "neverd/ir/med/X86/X86LinuxFormat.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 
@@ -32,6 +35,7 @@
 #include <optional>
 #include <set>
 #include <tuple>
+#include <utility>
 
 namespace neverd {
 
@@ -72,12 +76,14 @@ void med_calling_conv_detail::detectCdeclStackParams(MedFunc &Func,
   };
   llvm::DenseMap<SSAKey, const MedOp *> DefIndex;
   llvm::DenseMap<SSAKey, const PhiNode *> PhiIndex;
+  std::optional<EntryStackOffsetProof> Places;
   bool Indexed = false;
   auto indexDefinitions = [&] {
     if (Indexed)
       return;
     DefIndex.clear();
     PhiIndex.clear();
+    Places.emplace(Func, TargetArch, Format, Func.EntryKind);
     for (const auto &Blk : Func.Blocks) {
       for (const auto &Op : Blk.Ops)
         DefIndex.try_emplace(keyOf(Op.Output), &Op);
@@ -150,8 +156,12 @@ void med_calling_conv_detail::detectCdeclStackParams(MedFunc &Func,
       // through the esp PHI.  The stack pointer is loop-invariant, so any PHI
       // argument yields the same entry-relative offset — resolve it instead of
       // mistaking the frame-adjusted esp for the entry esp (which would read an
-      // outgoing-arg spill as a bogus incoming parameter).
+      // outgoing-arg spill as a bogus incoming parameter).  Any other join has
+      // to agree: a pointer that walks an argument list starts at one place
+      // too.
       if (const PhiNode *Phi = findPhi(V)) {
+        if (V.Kind != MedVar::Reg || V.RegOff != SpOff)
+          return Places->offset(V);
         if (!VisitedPhi.insert({V.Id, V.SSAVer, V.RegOff}).second)
           return std::nullopt;
         for (const auto &[Pred, AV] : Phi->Args)
@@ -313,6 +323,41 @@ void med_calling_conv_detail::detectCdeclStackParams(MedFunc &Func,
         MaxIdx = std::max(MaxIdx, Call.CalleeStackArgs - 1);
       }
   }
+
+  // Past a word it reaches by address, the function's own code does not say
+  // how many it takes.  `ret N` does, where the ABI lets it pop nothing but
+  // its arguments; elsewhere its callers do, as for a variadic function.
+  std::set<int64_t> MutableArgOffsets;
+  std::optional<int64_t> AddressedFrom;
+  if (!BoundStackWords && !Func.IsVariadic) {
+    indexDefinitions();
+    const auto wordIndex = [](int64_t Word) {
+      return static_cast<int>(Word / sizeof(uint32_t)) - 1;
+    };
+    auto Reach = stackArgumentReach(Func, *Places, traceRoot);
+    AddressedFrom = Reach.addressedFrom();
+    MutableArgOffsets = std::move(Reach.Selected);
+    if (Reach.LastSelectedRead)
+      MaxIdx = std::max(MaxIdx, wordIndex(*Reach.LastSelectedRead));
+    if (const auto Open = Reach.openFrom()) {
+      // A cdecl logger can hand the first unnamed word's address to
+      // a list consumer. Taking that address reads no extra parameter.
+      // Leave the proof of the consumer and cursor to recoverI386LinuxVaList.
+      const auto *Log = x86LinuxLogger(Image, Func.Entry);
+      const bool ListStart = Log && !Log->Scan && Log->FixedCount &&
+                             BaseIdx == 0 && Log->FixedCount == MaxIdx + 1 &&
+                             wordIndex(*Open) == MaxIdx + 1 && !Reach.Walked &&
+                             Reach.Released.size() == 1;
+      if (!ListStart)
+        MaxIdx = std::max(MaxIdx, wordIndex(*Open));
+      if (Format == BinaryFormat::COFF && Func.CalleePopBytes > 0) {
+        MaxIdx = std::max(MaxIdx, Func.CalleePopBytes / 4 - 1);
+      } else {
+        Func.IsVariadic = true;
+        Func.VariadicOverflowBase = 4 + 4 * int64_t(MaxIdx + 1);
+      }
+    }
+  }
   if (MaxIdx < 0)
     return;
   Func.CC = CallingConv::CDECL;
@@ -338,7 +383,12 @@ void med_calling_conv_detail::detectCdeclStackParams(MedFunc &Func,
   // the argument under cdecl and is writable.  Read-only, non-escaping slots
   // keep the COPY rewrite.
   ReadOnlyOffsets.emplace();
-  std::set<int64_t> MutableArgOffsets;
+  // Whoever has the address of one word reaches the words above it too: a
+  // structure passed by value fills several.
+  if (AddressedFrom)
+    for (int64_t Off = *AddressedFrom; Off < 4 + 4 * int64_t(MaxIdx + 1);
+         Off += 4)
+      MutableArgOffsets.insert(Off);
   for (const auto &Blk : Func.Blocks)
     for (const auto &Op : Blk.Ops) {
       // The stack address can thread through these value-preserving operations
@@ -810,18 +860,24 @@ static bool liveInOnlyFeedsScratchImpl(const MedFunc &Func,
   if (Seeds.empty())
     return false; // no identifiable live-in value: keep existing behavior
 
-  // The BSR/BSF zero-source preserve `SELECT(src==0, old_dst, computed)` reads
-  // the register only as `old_dst` (input 1); `computed` is `(bits-1) -
-  // LZCOUNT`. Matching that shape (not an arbitrary cmov) keeps a genuine
-  // `cond?reg:y` parameter use out of the scratch bucket.
-  auto isBsrBsfPreserve = [&](const MedOp &Op, int TaintedIdx) {
-    if (Op.Opcode != NdOp::SELECT || Op.NumInputs != 3 || TaintedIdx != 1)
+  // A scan preserves its own old destination on a zero input. A
+  // following CMOV can choose a different, live argument on that same
+  // condition. After select folding the two expressions have the same
+  // shape, but only the scan's own selection belongs to the instruction
+  // that counted leading zeros and subtracted from the top bit index.
+  auto isBsrBsfPreserve = [&](const MedOp &Op) {
+    if (Op.Opcode != NdOp::SELECT || Op.NumInputs != 3)
+      return false;
+    const MedVar &Old = Op.Inputs[1];
+    if (Old.Kind == MedVar::Reg && Op.Output.Kind == MedVar::Reg &&
+        Old.RegOff != Op.Output.RegOff)
       return false;
     const MedOp *Comp = findDef(Op.Inputs[2]);
-    if (!Comp || Comp->Opcode != NdOp::INT_SUB || Comp->NumInputs < 2)
+    if (!Comp || Comp->Opcode != NdOp::INT_SUB || Comp->NumInputs != 2 ||
+        Comp->Addr != Op.Addr)
       return false;
     const MedOp *Lz = findDef(Comp->Inputs[1]);
-    return Lz && Lz->Opcode == NdOp::LZCOUNT;
+    return Lz && Lz->Opcode == NdOp::LZCOUNT && Lz->Addr == Op.Addr;
   };
 
   // Track the exact incoming bits that survive each lane view/splice.  Clang
@@ -952,7 +1008,7 @@ static bool liveInOnlyFeedsScratchImpl(const MedFunc &Func,
 
     // BSR/BSF's old-destination operand is architecturally undefined when
     // selected.  It must not make a scratch destination into an argument.
-    if (isBsrBsfPreserve(Op, 1)) {
+    if (isBsrBsfPreserve(Op)) {
       bool OnlyPreservedDestination = InputMasks[1] != 0;
       for (uint8_t I = 0; I < Op.NumInputs; ++I)
         if (I != 1)
@@ -1291,557 +1347,6 @@ bool liveInReachesLiveUse(const MedFunc &Func, uint64_t RegOff) {
           return true;
     }
   return false;
-}
-
-namespace {
-
-/// Where the values of a function that come from the stack pointer point, from
-/// the stack pointer it was entered with.
-class StackValues {
-public:
-  explicit StackValues(const MedFunc &Func) : Func(Func) {
-    const uint64_t SP = getTargetRegInfo(Arch::X86).StackPointer;
-    for (const MedOp &Op : Func.Blocks.front().Ops) {
-      if (Op.Opcode != NdOp::COPY)
-        break;
-      if (isEntryLiveInCopy(Op, SP)) {
-        Offsets[valueKey(Op.Output)] = 0;
-        Offsets[valueKey(Op.Inputs[0])] = 0;
-      }
-    }
-    // Blocks come in an order that defines before most uses; a join of the same
-    // distance takes a second look.
-    for (unsigned Pass = 0; Pass < 2; ++Pass)
-      for (const MedBlock &Block : Func.Blocks) {
-        for (const PhiNode &Phi : Block.Phis) {
-          std::optional<int64_t> Agreed;
-          bool Same = true;
-          for (const auto &[Pred, Arg] : Phi.Args) {
-            (void)Pred;
-            const auto At = find(Arg);
-            Same &= At && (!Agreed || *Agreed == *At);
-            if (At)
-              Agreed = At;
-          }
-          if (Same && Agreed)
-            Offsets[valueKey(Phi.Output)] = *Agreed;
-        }
-        for (const MedOp &Op : Block.Ops)
-          note(Op);
-      }
-  }
-
-  std::optional<int64_t> find(const MedVar &V) const {
-    if (V.isConst())
-      return std::nullopt;
-    const auto It = Offsets.find(valueKey(V));
-    return It == Offsets.end() ? std::nullopt
-                               : std::optional<int64_t>(It->second);
-  }
-
-  /// Whether a pointer the function lets go of can reach the word at \p Slot:
-  /// one no higher than it, since nothing indexes a frame downward.
-  bool mayEscapeTo(int64_t Slot) const {
-    const auto Reaches = [&](const MedVar &V) {
-      const auto At = find(V);
-      return At && *At <= Slot + int64_t(sizeof(uint32_t)) - 1;
-    };
-    for (const MedBlock &Block : Func.Blocks) {
-      for (const PhiNode &Phi : Block.Phis)
-        if (!find(Phi.Output))
-          for (const auto &[Pred, Arg] : Phi.Args) {
-            (void)Pred;
-            if (Reaches(Arg))
-              return true;
-          }
-      for (const MedOp &Op : Block.Ops) {
-        if (carries(Op) || Op.Opcode == NdOp::LOAD)
-          continue;
-        for (unsigned I = 0; I < Op.NumInputs; ++I)
-          if (!(Op.Opcode == NdOp::STORE && I == 0) && Reaches(Op.Inputs[I]))
-            return true;
-      }
-    }
-    return false;
-  }
-
-private:
-  const MedFunc &Func;
-  llvm::DenseMap<ValueKey, int64_t> Offsets;
-
-  /// Whether \p Op only moves a stack address along, with its output known.
-  static bool carries(const MedOp &Op) {
-    switch (Op.Opcode) {
-    case NdOp::COPY:
-    case NdOp::INT_ZEXT:
-      return true;
-    case NdOp::INT_ADD:
-    case NdOp::INT_SUB:
-      return Op.NumInputs == 2 && Op.Inputs[1].isConst();
-    default:
-      return false;
-    }
-  }
-
-  void note(const MedOp &Op) {
-    if (!carries(Op) || !Op.NumInputs)
-      return;
-    const auto Base = find(Op.Inputs[0]);
-    if (!Base)
-      return;
-    int64_t Offset = *Base;
-    if (Op.Opcode == NdOp::INT_ADD)
-      Offset += llvm::SignExtend64<32>(Op.Inputs[1].ConstVal);
-    else if (Op.Opcode == NdOp::INT_SUB)
-      Offset -= llvm::SignExtend64<32>(Op.Inputs[1].ConstVal);
-    Offsets[valueKey(Op.Output)] = Offset;
-  }
-};
-
-/// A caller can pass the address of a local after initializing it. When
-/// the first push reserves that local, a later escape cannot observe the
-/// entry word. Require a straight-line prefix with no previous publication,
-/// reads, calls, registration frame or non-stack memory access.
-bool overwrittenBeforeExposure(const MedFunc &Func, const StackValues &Stack,
-                               int64_t Slot, size_t Push) {
-  constexpr int64_t Word = sizeof(uint32_t);
-  const MedBlock &Entry = Func.Blocks.front();
-  const auto &Ops = Entry.Ops;
-  if (Func.SkippedSSA || Func.AnalystStackFrame || Func.RegistrationStates ||
-      Func.ExceptionMetadata || Func.EntryKind != StackEntryKind::Call ||
-      !Entry.Preds.empty() || !Entry.Phis.empty() || Slot != -Word || !Push ||
-      Ops[Push].Addr != Func.Entry || Ops[Push].Inputs[1].Size != Word ||
-      Ops[Push].MemoryOrdering != NdMemoryOrdering::None ||
-      Ops[Push].MemoryAddressSpace != NdMemoryAddressSpace::Default)
-    return false;
-  const MedOp &Alloc = Ops[Push - 1];
-  if (Alloc.Dead || Alloc.Opcode != NdOp::INT_SUB || Alloc.NumInputs != 2 ||
-      Alloc.Output.Size != Word || Alloc.Inputs[0].Size != Word ||
-      Alloc.Addr != Func.Entry || Alloc.Output != Ops[Push].Inputs[0] ||
-      !Alloc.Inputs[1].isConst() || Alloc.Inputs[1].ConstVal != Word ||
-      Stack.find(Alloc.Inputs[0]) != 0)
-    return false;
-  for (size_t I = 0; I + 1 < Push; ++I)
-    if (Ops[I].Opcode != NdOp::COPY)
-      return false;
-  for (size_t I = Push + 1; I < Ops.size(); ++I) {
-    const MedOp &Op = Ops[I];
-    switch (Op.Opcode) {
-    case NdOp::COPY:
-    case NdOp::INT_ZEXT:
-    case NdOp::SUBBYTES:
-    case NdOp::INT_ADD:
-    case NdOp::INT_SUB:
-      // Do not treat a narrowed alias as the original stack address.
-      if (!Op.NumInputs || Op.Inputs[0].Size < Word || Op.Output.Size < Word)
-        return false;
-      continue;
-    case NdOp::STORE: {
-      if (Op.Dead || Op.NumInputs != 2 ||
-          Op.MemoryOrdering != NdMemoryOrdering::None ||
-          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
-          Op.Inputs[0].Size < Word || !Op.Inputs[1].isConst() ||
-          Op.Inputs[1].Size != Word)
-        return false;
-      const auto At = Stack.find(Op.Inputs[0]);
-      if (!At || *At > Slot || *At % Word)
-        return false;
-      if (*At == Slot)
-        return true;
-      break;
-    }
-    default:
-      return false;
-    }
-  }
-  return false;
-}
-
-/// A framed i386 function can push a scratch register to make room for
-/// a local and then initialize it with an import's return value. Only
-/// cross a fixed, callee-cleaned call with a complete set of constant
-/// stack arguments below the local. Match the SSA loads as well as the
-/// declared locations, so no argument can contain a pointer to this slot.
-bool overwrittenByImportResult(const MedFunc &Func, const BinaryImage &Image,
-                               const StackValues &Stack, int64_t Slot,
-                               size_t Push) {
-  constexpr int64_t Word = sizeof(uint32_t);
-  const MedBlock &Entry = Func.Blocks.front();
-  const auto &Ops = Entry.Ops;
-  if (Slot != -2 * Word || Func.SkippedSSA || !Func.CompleteLiftCoverage ||
-      Func.AnalystStackFrame || Func.RegistrationStates ||
-      Func.ExceptionMetadata || Func.EntryKind != StackEntryKind::Call ||
-      !Entry.Preds.empty() || !Entry.ExceptionalPreds.empty() ||
-      !Entry.Phis.empty() || !Entry.ExceptionalSuccs.empty() ||
-      Image.Arch != Arch::X86 || Image.abiFormat() != BinaryFormat::COFF ||
-      Image.IsRelocatable || Image.functionHasBytePatch(Func.Entry))
-    return false;
-  auto Plain = [](const MedOp &Op) {
-    return !Op.Dead && Op.MemoryOrdering == NdMemoryOrdering::None &&
-           Op.MemoryAddressSpace == NdMemoryAddressSpace::Default;
-  };
-  if (!Plain(Ops[Push]) || Ops[Push].Inputs[0].Size != Word ||
-      Ops[Push].Inputs[1].Size != Word)
-    return false;
-  size_t I = Push + 1;
-  int64_t Bottom = Slot;
-  while (I + 1 < Ops.size() && Ops[I].Opcode == NdOp::INT_SUB) {
-    const MedOp &Alloc = Ops[I++];
-    const MedOp &Store = Ops[I++];
-    if (Alloc.Dead || Alloc.NumInputs != 2 || Alloc.Inputs[0].Size != Word ||
-        Alloc.Output.Kind != MedVar::Reg ||
-        Alloc.Output.RegOff != x86reg::RSP || Alloc.Output.Size != Word ||
-        !Alloc.Inputs[1].isConst() || Alloc.Inputs[1].ConstVal != Word ||
-        Stack.find(Alloc.Inputs[0]) != Bottom ||
-        Stack.find(Alloc.Output) != Bottom - Word ||
-        Store.Opcode != NdOp::STORE || !Plain(Store) || Store.NumInputs != 2 ||
-        Store.Inputs[0].Size != Word || Store.Inputs[0] != Alloc.Output ||
-        !Store.Inputs[1].isConst() || Store.Inputs[1].Size != Word)
-      return false;
-    Bottom -= Word;
-  }
-  const size_t Count = static_cast<size_t>((Slot - Bottom) / Word);
-  if (!Count || Ops.size() - I < 2 * Count + 2)
-    return false;
-  const MedOp &Call = Ops[I + 2 * Count];
-  if (Call.Dead || Call.Opcode != NdOp::INDIR_CALL || Call.DoesNotReturn ||
-      !Call.IntegerCallSignature || Call.CalleeVariadicFrom >= 0 ||
-      Call.CalleeRegisterArgs != 0 || Call.CalleeVectorArgs != 0 ||
-      Call.NumInputs != Count + 1 || !Call.Inputs[0].isConst() ||
-      Call.Inputs[0].Size != Word || Call.CalleeStackArgs != int(Count) ||
-      Call.IntegerCallSignature->Parameters.size() != Count ||
-      Call.Output.Kind != MedVar::Reg || Call.Output.RegOff != x86reg::RAX ||
-      Call.Output.Size != Word)
-    return false;
-  const Import *Target = Image.findImportAt(Call.Inputs[0].ConstVal);
-  if (!Target || Target->IATAddr != Call.Inputs[0].ConstVal)
-    return false;
-  for (size_t J = 0; J != Count; ++J) {
-    // Signature offsets include the return address pushed by CALL.
-    const auto &Arg = Call.IntegerCallSignature->Parameters[J];
-    const MedOp &Address = Ops[I++];
-    const MedOp &Read = Ops[I++];
-    if (Arg.Kind != SourceABICarrierKind::Stack || Arg.Bytes != Word ||
-        Arg.StackOffset != int64_t(J + 1) * Word ||
-        Address.Opcode != NdOp::INT_ADD || Address.Dead ||
-        Address.NumInputs != 2 || Address.Addr != Call.Addr ||
-        Address.Output.Size != Word || Address.Inputs[0].Size != Word ||
-        Stack.find(Address.Output) != Bottom + Arg.StackOffset - Word ||
-        Read.Opcode != NdOp::LOAD || Read.NumInputs != 1 || !Plain(Read) ||
-        Read.Inputs[0].Size != Word || Read.Inputs[0] != Address.Output ||
-        Read.Output.Size != Word || Call.Inputs[J + 1].Size != Word ||
-        Read.Output != Call.Inputs[J + 1] || Read.Addr != Call.Addr)
-      return false;
-  }
-  ++I;
-  const MedOp &Pop = Ops[I++];
-  if (Pop.Dead || Pop.Opcode != NdOp::INT_ADD || Pop.Addr != Call.Addr ||
-      Pop.NumInputs != 2 || Pop.Inputs[0].Size != Word ||
-      Pop.Output.Kind != MedVar::Reg || Pop.Output.RegOff != x86reg::RSP ||
-      Pop.Output.Size != Word || !Pop.Inputs[1].isConst() ||
-      Pop.Inputs[1].ConstVal != Count * Word ||
-      Stack.find(Pop.Inputs[0]) != Bottom || Stack.find(Pop.Output) != Slot)
-    return false;
-  for (; I < Ops.size(); ++I) {
-    const MedOp &Op = Ops[I];
-    if (Op.Opcode == NdOp::STORE)
-      return Plain(Op) && Op.NumInputs == 2 && Op.Inputs[0].Size >= Word &&
-             Op.Inputs[1].Size == Word && Op.Inputs[1] == Call.Output &&
-             Stack.find(Op.Inputs[0]) == Slot;
-    if (!Op.NumInputs || Op.Inputs[0].Size < Word ||
-        (Op.Opcode != NdOp::COPY && Op.Opcode != NdOp::INT_ADD &&
-         Op.Opcode != NdOp::INT_ZEXT) ||
-        Op.Dead || !Stack.find(Op.Output) || Op.Output.Size < Word)
-      return false;
-  }
-  return false;
-}
-
-/// Whether the word at \p Slot, written just before \p After in the entry
-/// block, is written again before anything reads it on every path.  A call
-/// could read it as its stack argument.
-bool wordIsWrittenBeforeRead(const MedFunc &Func, const StackValues &Stack,
-                             int64_t Slot, size_t After) {
-  const auto Overlaps = [&](const MedVar &Address, uint16_t Size) {
-    const auto At = Stack.find(Address);
-    return At && *At < Slot + int64_t(sizeof(uint32_t)) && Slot < *At + Size;
-  };
-  llvm::SmallVector<std::pair<int, size_t>, 8> Work{{0, After}};
-  llvm::DenseSet<int> Seen;
-  while (!Work.empty()) {
-    const auto [Id, From] = Work.pop_back_val();
-    if (Id < 0 || size_t(Id) >= Func.Blocks.size())
-      return false;
-    const MedBlock &Block = Func.Blocks[Id];
-    bool Ended = false;
-    for (size_t I = From; I < Block.Ops.size() && !Ended; ++I) {
-      const MedOp &Op = Block.Ops[I];
-      switch (Op.Opcode) {
-      case NdOp::CALL:
-      case NdOp::INDIR_CALL:
-        return false;
-      case NdOp::LOAD:
-        if (Op.NumInputs && Overlaps(Op.Inputs[0], Op.Output.Size))
-          return false;
-        break;
-      case NdOp::STORE:
-        if (Op.NumInputs < 2)
-          break;
-        if (Stack.find(Op.Inputs[0]) == Slot &&
-            Op.Inputs[1].Size == sizeof(uint32_t))
-          Ended = true;
-        else if (Overlaps(Op.Inputs[0], Op.Inputs[1].Size))
-          return false;
-        break;
-      default:
-        break;
-      }
-    }
-    if (Ended)
-      continue;
-    for (int Succ : Block.Succs)
-      if (Seen.insert(Succ).second)
-        Work.push_back({Succ, 0});
-  }
-  return true;
-}
-
-/// Whether anything but \p Copy reads the value \p LiveIn.
-bool isReadElsewhere(const MedFunc &Func, const MedVar &LiveIn,
-                     const MedOp &Copy) {
-  const auto Same = [&](const MedVar &V) {
-    return !V.isConst() && valueKey(V) == valueKey(LiveIn);
-  };
-  for (const MedBlock &Block : Func.Blocks) {
-    for (const PhiNode &Phi : Block.Phis)
-      for (const auto &[Pred, Arg] : Phi.Args) {
-        (void)Pred;
-        if (Same(Arg))
-          return true;
-      }
-    for (const MedOp &Op : Block.Ops) {
-      if (&Op == &Copy)
-        continue;
-      for (unsigned I = 0; I < Op.NumInputs; ++I)
-        if (Same(Op.Inputs[I]))
-          return true;
-    }
-  }
-  return false;
-}
-
-/// The direct MSVC C++ frame reserves its SavedESP cell with PUSH ECX.
-/// The source continuation analysis has proved the stack the runtime
-/// resumes on. Check the two straight-line installation orders separately:
-/// neither exposes the reserved value to a call, an active try, or a read.
-/// This is a display proof only. Keep the physical frame untouched.
-bool dropCxxStackReservation(MedFunc &Func, const BinaryImage &Image) {
-  if (!Func.AnalysisOnly || Func.SkippedSSA || Func.AnalystStackFrame ||
-      Func.EntryKind != StackEntryKind::Call || !Func.RegistrationStates ||
-      Func.RegistrationStates->AnalysisCxxContinuations.empty() ||
-      !Func.ExceptionMetadata || Image.Arch != Arch::X86 ||
-      Image.abiFormat() != BinaryFormat::COFF)
-    return false;
-  const auto &EH = *Func.ExceptionMetadata;
-  if (EH.Encoding != ExceptionEncoding::X86CxxFuncInfo ||
-      EH.ParseStatus != ExceptionParseStatus::Complete || !EH.Cxx ||
-      !EH.Cxx->hasValidStateGraph() || !EH.Registration ||
-      EH.CodeRange.Begin != Func.Entry || Func.Entry > UINT32_MAX ||
-      (EH.Personality != ExceptionPersonality::CxxFrameHandler3 &&
-       EH.Personality != ExceptionPersonality::CxxFrameHandlerX86) ||
-      EH.Registration->cxxRuntimeFrameOffset() != 0 ||
-      EH.Registration->RealignedFrame)
-    return false;
-  const auto &Chain = *EH.Registration;
-  auto &Entry = Func.Blocks.front();
-  if (Entry.StartAddr != Func.Entry || !Entry.Preds.empty() ||
-      !Entry.ExceptionalPreds.empty() || !Entry.Phis.empty() ||
-      Entry.Succs.size() != 1 ||
-      size_t(Entry.Succs.front()) >= Func.Blocks.size())
-    return false;
-  auto &Body = Func.Blocks[Entry.Succs.front()];
-  if (Body.Preds.size() != 1 || Body.Preds.front() != Entry.Id ||
-      !Body.ExceptionalPreds.empty() || !Body.Phis.empty() ||
-      Body.StartAddr != Entry.EndAddr)
-    return false;
-
-  va_t At = Func.Entry;
-  auto Take = [&](std::initializer_list<uint8_t> Expected) {
-    const auto *Bytes = Image.readVA(At, Expected.size());
-    if (!Bytes || !std::equal(Expected.begin(), Expected.end(), Bytes))
-      return false;
-    At += Expected.size();
-    return true;
-  };
-  // PUSH EBP; MOV EBP,ESP; PUSH -1; PUSH handler; PUSH FS:[0] via EAX.
-  if (!Take({0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68}))
-    return false;
-  const auto *Handler = Image.readVA(At, sizeof(uint32_t));
-  if (!Handler || llvm::support::endian::read32le(Handler) != Chain.HandlerVA)
-    return false;
-  At += sizeof(uint32_t);
-  if (!Take({0x64, 0xa1, 0, 0, 0, 0, 0x50}))
-    return false;
-  const bool InstallFirst = Chain.ChainInstallVA == At;
-  if (InstallFirst &&
-      (!Take({0x64, 0x89, 0x25, 0, 0, 0, 0}) || Body.StartAddr != At))
-    return false;
-  const va_t Push = At;
-  if (!Take({0x51, 0x83, 0xec}))
-    return false;
-  const auto *Allocation = Image.readVA(At++, 1);
-  if (!Allocation || int8_t(*Allocation) < int(sizeof(uint32_t)))
-    return false;
-  // Some GS frames place an extra copy of the cookie in a local
-  // before saving EBX, ESI and EDI. All three registers follow the
-  // allocation immediately in the other two layouts.
-  const bool SavedFirst = Take({0x53, 0x56, 0x57});
-  if (!InstallFirst) {
-    // The one load between the reservation and its overwrite must
-    // address the image, never the pending stack cell.
-    if (!Take({0xa1}))
-      return false;
-    const auto *Cookie = Image.readVA(At, sizeof(uint32_t));
-    if (!Cookie || !Image.readVA(llvm::support::endian::read32le(Cookie),
-                                 sizeof(uint32_t)))
-      return false;
-    At += sizeof(uint32_t);
-    if (!Take({0x33, 0xc5}) || (!SavedFirst && !Take({0x89, 0x45, 0xec})))
-      return false;
-  }
-  if (!SavedFirst && (InstallFirst || !Take({0x53, 0x56, 0x57})))
-    return false;
-  if (!InstallFirst &&
-      (!Take({0x50, 0x8d, 0x45, 0xf4}) || Chain.ChainInstallVA != At ||
-       !Take({0x64, 0xa3, 0, 0, 0, 0}) || Body.StartAddr != At))
-    return false;
-  const va_t Save = At;
-  if (!Take({0x89, 0x65, 0xf0}) || At > Body.EndAddr || At > EH.CodeRange.End)
-    return false;
-  constexpr int32_t Word = sizeof(uint32_t);
-  const int32_t Slot = *Chain.RegistrationOffset - Word;
-  const int32_t Saved = Slot - *Allocation - (InstallFirst ? 3 : 4) * Word;
-  // Nested catch returns restore their own stack. Require an independent
-  // parent continuation and agreement on every such return.
-  bool Parent = false;
-  for (const auto &C : Func.RegistrationStates->AnalysisCxxContinuations) {
-    if (C.SavedCallbackVA)
-      continue;
-    if (C.SavedStackOffset != Saved)
-      return false;
-    Parent = true;
-  }
-  if (!Parent)
-    return false;
-  // The two stores must still agree in SSA. Coordinates in StackValues
-  // include the word that saved EBP before establishing the frame.
-  StackValues Stack(Func);
-  auto &Ops = (InstallFirst ? Body : Entry).Ops;
-  auto It = llvm::find_if(Ops, [&](const auto &Op) {
-    return Op.Addr == Push && Op.Opcode == NdOp::STORE;
-  });
-  auto Store = llvm::find_if(Body.Ops, [&](const auto &Op) {
-    return Op.Addr == Save && Op.Opcode == NdOp::STORE;
-  });
-  const auto AtSlot = [&](const MedOp &Op) {
-    return !Op.Dead && Op.NumInputs == 2 && Op.Inputs[1].Size == Word &&
-           Op.MemoryOrdering == NdMemoryOrdering::None &&
-           Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-           Stack.find(Op.Inputs[0]) == Slot - Word;
-  };
-  if (It == Ops.end() || Store == Body.Ops.end() || !AtSlot(*It) ||
-      !AtSlot(*Store) || It->Inputs[1].Kind != MedVar::Reg ||
-      It->Inputs[0].Kind != MedVar::Reg ||
-      It->Inputs[0].RegOff != x86reg::RSP ||
-      It->Inputs[1].RegOff != x86reg::RCX || It->Inputs[1].SSAVer != 0 ||
-      Store->Inputs[1].Kind != MedVar::Reg ||
-      Store->Inputs[1].RegOff != x86reg::RSP ||
-      Stack.find(Store->Inputs[1]) != Saved - Word)
-    return false;
-  Ops.erase(It);
-  return true;
-}
-
-} // namespace
-
-void dropReservingPushes(MedFunc &Func, const BinaryImage *Image) {
-  if (Func.Blocks.empty())
-    return;
-  MedBlock &Entry = Func.Blocks.front();
-  const TargetRegInfo &TRI = getTargetRegInfo(Arch::X86);
-  // What the registers a call need not preserve came in with.
-  llvm::SmallDenseMap<ValueKey, uint64_t, 8> Incoming;
-  for (const MedOp &Op : Entry.Ops) {
-    if (Op.Opcode != NdOp::COPY)
-      break;
-    for (const uint64_t Register : {x86reg::RAX, x86reg::RCX, x86reg::RDX})
-      if (isEntryLiveInCopy(Op, Register)) {
-        Incoming[valueKey(Op.Output)] = Register;
-        Incoming[valueKey(Op.Inputs[0])] = Register;
-      }
-  }
-  const auto IncomingRegister =
-      [&](const MedVar &V) -> std::optional<uint64_t> {
-    if (V.Kind != MedVar::Reg)
-      return std::nullopt;
-    if (const auto It = Incoming.find(valueKey(V)); It != Incoming.end())
-      return It->second;
-    // Written nowhere before this: `push eax` is all that reads it.
-    if (V.SSAVer == 0 &&
-        llvm::is_contained(
-            std::array<uint64_t, 3>{x86reg::RAX, x86reg::RCX, x86reg::RDX},
-            V.RegOff))
-      return V.RegOff;
-    return std::nullopt;
-  };
-  std::optional<StackValues> Stack;
-  llvm::SmallVector<size_t, 2> Dropped;
-  llvm::SmallVector<uint64_t, 2> Registers;
-  if (Image && dropCxxStackReservation(Func, *Image))
-    Registers.push_back(x86reg::RCX);
-  for (size_t I = 0; I < Entry.Ops.size(); ++I) {
-    const MedOp &Op = Entry.Ops[I];
-    // An authenticated returning entry probe precedes the prologue.
-    // Only walk past it when looking for a reservation, never when
-    // proving that the reserved bytes are unobserved after the push.
-    if ((Op.Addr == Func.Entry && Op.Opcode == NdOp::CALL &&
-         Op.PreservesCallerSaved && !Op.Output.Size) ||
-        Op.Opcode == NdOp::COPY ||
-        (Op.Opcode == NdOp::INT_SUB && Op.Output.Kind == MedVar::Reg &&
-         Op.Output.RegOff == TRI.StackPointer))
-      continue;
-    if (Op.Opcode != NdOp::STORE || Op.NumInputs < 2 ||
-        Op.Inputs[0].Kind != MedVar::Reg ||
-        Op.Inputs[0].RegOff != TRI.StackPointer)
-      break;
-    const auto Register = IncomingRegister(Op.Inputs[1]);
-    if (!Register)
-      continue;
-    if (!Stack)
-      Stack.emplace(Func);
-    const auto Slot = Stack->find(Op.Inputs[0]);
-    if (!Slot ||
-        (Stack->mayEscapeTo(*Slot) &&
-         !overwrittenBeforeExposure(Func, *Stack, *Slot, I)) ||
-        (!wordIsWrittenBeforeRead(Func, *Stack, *Slot, I + 1) &&
-         (!Image ||
-          !overwrittenByImportResult(Func, *Image, *Stack, *Slot, I))))
-      continue;
-    Dropped.push_back(I);
-    Registers.push_back(*Register);
-  }
-  for (size_t K = Dropped.size(); K-- > 0;)
-    Entry.Ops.erase(Entry.Ops.begin() + static_cast<ptrdiff_t>(Dropped[K]));
-  // The register is no parameter when nothing else reads what it came in with.
-  for (const uint64_t Register : Registers) {
-    const auto Copy = llvm::find_if(Entry.Ops, [&](const MedOp &Op) {
-      return isEntryLiveInCopy(Op, Register);
-    });
-    if (Copy == Entry.Ops.end() || isReadElsewhere(Func, Copy->Output, *Copy) ||
-        isReadElsewhere(Func, Copy->Inputs[0], *Copy))
-      continue;
-    Entry.Ops.erase(Copy);
-  }
 }
 
 std::vector<uint64_t> additionalI386ParameterRegisters(const MedFunc &Func,

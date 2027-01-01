@@ -16,6 +16,7 @@
 #include "neverd/Limits.h"
 #include "neverd/backend/DataSymbolMetadata.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
+#include "neverd/backend/c/CSourceMap.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/backend/llvm/LLVMCallContract.h"
@@ -629,7 +630,7 @@ TEST(CDisplayFrameRecord, ProjectedReadsUseCurrentSlotsAndFirstNameOwner) {
   Slots[-16].Name = Name;
   Slots[-16].Type = NdType::makeInt(4, false);
   Writer.setFrameStorageSlots(Slots);
-  Writer.collectFrameRecordMembers(F, 64, 64);
+  Writer.collectFrameRecordMembers(F, 64, 64, std::nullopt);
   ASSERT_EQ(Writer.FrameRecordMembers.size(), 1u);
   ASSERT_TRUE(Writer.FrameRecordMembers.count(-32));
   EXPECT_EQ(Writer.FrameRecordMembers.at(-32).Size, 8u);
@@ -639,13 +640,13 @@ TEST(CDisplayFrameRecord, ProjectedReadsUseCurrentSlotsAndFirstNameOwner) {
   Slots[-8].Name = Name;
   Slots[-8].Type = NdType::makeInt(4, false);
   Writer.setFrameStorageSlots(Slots);
-  Writer.collectFrameRecordMembers(F, 64, 64);
+  Writer.collectFrameRecordMembers(F, 64, 64, std::nullopt);
   ASSERT_EQ(Writer.FrameRecordMembers.size(), 1u);
   ASSERT_TRUE(Writer.FrameRecordMembers.count(-8));
   EXPECT_EQ(Writer.FrameRecordMembers.at(-8).Size, 4u);
 
   Writer.ProjectFrameAliasesIntoStorage = false;
-  Writer.collectFrameRecordMembers(F, 64, 64);
+  Writer.collectFrameRecordMembers(F, 64, 64, std::nullopt);
   EXPECT_TRUE(Writer.FrameRecordMembers.empty());
 }
 
@@ -684,8 +685,8 @@ TEST(CDisplayFrameRecord, MemoryOnlyDebugPointersDeclareTheirPointees) {
   class DebugSlot : public NullDebugContext {
   public:
     std::optional<VariableSym>
-    resolveStackPointerVariable(va_t Entry, int64_t Offset) const override {
-      if (Entry != 0x1000 || Offset != 48)
+    resolveFrameVariable(va_t Entry, int64_t Offset) const override {
+      if (Entry != 0x1000 || Offset != -16)
         return std::nullopt;
       VariableSym V;
       V.Name = "saved";
@@ -1019,6 +1020,67 @@ TEST(CDisplayFrameRecord, AHeaderBufferIsNotBoundedByItsFirstMember) {
           Check + Text + "\nint main(void) { return format_buffer(9) != " +
               (Named ? "8" : "104") + "; }\n",
           {Opt, "-fno-strict-aliasing"});
+  }
+}
+
+TEST(CDisplayFrameRecord, OnlyAnIntrinsicCanMarkAnOrdinaryZeroStatement) {
+  CSourceMap Map;
+  enum Shape { Zero, Nonzero, Volatile, Dynamic, External };
+  for (const auto S : {Zero, Nonzero, Volatile, Dynamic, External}) {
+    SCOPED_TRACE(S);
+    llvm::LLVMContext Context;
+    llvm::Module M("zero-statement", Context);
+    M.setDataLayout("e-p:64:64");
+    llvm::IRBuilder<> B(Context);
+    auto *F = llvm::Function::Create(
+        llvm::FunctionType::get(B.getInt32Ty(), {B.getInt64Ty()}, false),
+        llvm::GlobalValue::ExternalLinkage, "clear_pair", M);
+    rewrite_source::setOriginalVA(*F, 0x2000);
+    B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", F));
+    auto *Frame = B.CreateAlloca(llvm::ArrayType::get(B.getInt8Ty(), 72),
+                                 nullptr, "frame");
+    auto *End = B.CreateGEP(B.getInt8Ty(), Frame, B.getInt64(72), "frame_end");
+    B.CreatePtrToInt(End, B.getInt64Ty(), "rsp_init");
+    auto *First = B.CreateGEP(B.getInt8Ty(), Frame, B.getInt64(32));
+    auto *Next = B.CreateGEP(B.getInt8Ty(), Frame, B.getInt64(40));
+    if (S == External) {
+      auto Set = M.getOrInsertFunction("memset", B.getPtrTy(), B.getPtrTy(),
+                                       B.getInt32Ty(), B.getInt64Ty());
+      B.CreateCall(Set, {First, B.getInt32(0), B.getInt64(16)});
+    } else {
+      llvm::Value *Length = B.getInt64(16);
+      if (S == Dynamic)
+        Length = F->getArg(0);
+      B.CreateMemSet(First, B.getInt8(S == Nonzero), Length,
+                     llvm::MaybeAlign(8), S == Volatile);
+    }
+    auto Observe = M.getOrInsertFunction("observe", B.getInt32Ty(),
+                                         B.getPtrTy(), B.getPtrTy());
+    B.CreateRet(B.CreateCall(Observe, {First, Next}));
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::COFF;
+    std::string Ordinary, Mapped;
+    llvm::raw_string_ostream Out(Ordinary), Recorded(Mapped);
+    ASSERT_TRUE(LLVMCEmitter().emit(M, Out, Options, nullptr, nullptr, F));
+    Options.SourceMap = &Map;
+    ASSERT_TRUE(LLVMCEmitter().emit(M, Recorded, Options, nullptr, nullptr, F));
+    ASSERT_EQ(Mapped, Ordinary);
+    if (S != Zero) {
+      EXPECT_TRUE(Map.FrameZeros.empty()) << Ordinary;
+      continue;
+    }
+    ASSERT_EQ(Map.FrameZeros.size(), 1u) << Mapped;
+    const auto &Fill = Map.FrameZeros.front();
+    EXPECT_EQ(Fill.Function, 0x2000u);
+    EXPECT_EQ(Fill.Bytes, 16u);
+    EXPECT_LE(Fill.Offset + Fill.Bytes, Fill.RecordBytes);
+    ASSERT_LT(Fill.Span.Begin, Fill.Span.End);
+    ASSERT_LE(Fill.Span.End, Mapped.size());
+    auto Statement =
+        Mapped.substr(Fill.Span.Begin, Fill.Span.End - Fill.Span.Begin);
+    EXPECT_TRUE(Statement.starts_with("memset(") && Statement.ends_with(");"))
+        << Statement;
   }
 }
 

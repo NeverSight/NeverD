@@ -559,6 +559,30 @@ std::set<std::string> localVectorNames(const HighFunc &F) {
   });
 }
 
+TEST(AArch64SVEVector, SharedConsumerVisitsItsInputsOnceButChecksEveryUse) {
+  auto F = localVectorFunction();
+  const auto Consumer = F.Body.back().RetVal;
+  unsigned Lookups = 0;
+  const auto NameOf = [&](const MedVar &V) {
+    ++Lookups;
+    return llvm::formatv(kValueNameFormat, V.Id).str();
+  };
+  const auto Names = aarch64SVEVectorLocalNames(F, Arch::AArch64, NameOf);
+  const auto DirectLookups = Lookups;
+  Lookups = 0;
+  F.Body.back().RetVal = HighExpr::makeBinop(NdOp::INT_ADD, Consumer, Consumer);
+  EXPECT_EQ(aarch64SVEVectorLocalNames(F, Arch::AArch64, NameOf), Names);
+  EXPECT_EQ(Lookups, DirectLookups);
+
+  // The very same Z input is valid at LASTB and invalid as a return.
+  F.Body.back().RetVal = Consumer->Operands[1];
+  HighStmt Use;
+  Use.Kind = StmtKind::ExprStmt;
+  Use.Val = Consumer;
+  F.Body.insert(F.Body.end() - 1, std::move(Use));
+  EXPECT_THROW(localVectorNames(F), std::invalid_argument);
+}
+
 TEST(AArch64SVEVector, LocalClosureRequiresProvenDefinitionsAndWholeTransport) {
   const auto Valid = localVectorFunction();
   const auto Names = localVectorNames(Valid);

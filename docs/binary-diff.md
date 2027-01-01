@@ -1,10 +1,44 @@
 # Structural binary comparison
 
 `neverd diff --structural` compares decoded native functions, basic blocks and
-instructions. The desktop exposes the same operation under **File → Compare
-binaries…**. Both use the shared comparison C API; the GUI runs it in a separate
-worker and does not replace the open project. The original name-based `diff`
-command remains available without `--structural`.
+instructions. **View → Review tools → Compare binaries** opens the same
+operation in the **Binary comparison** tab. Both use the shared comparison C
+API; the GUI runs it in a separate worker and does not replace the open project.
+The original name-based `diff` command remains available without `--structural`.
+
+Drop two distinct binaries or object files together on Quick Start or the
+workbench. The first fills **Primary**, the second **Secondary**. You can also
+drop a file directly on either field. **Swap sides** moves each path and its
+load settings together. Check the order, then choose **Compare**.
+Save the result before dropping a new pair. Closing
+the tab keeps the result in memory. If you changed a pairing or recorded
+an assessment, the workbench asks before discarding unsaved edits on exit.
+
+In the workbench, **Inputs** folds away after a successful comparison.
+Select a function pair to read its instructions side by side. The two
+listings share a row selection and vertical scroll position. A gap on one
+side is not an instruction. On changed instructions, the panes highlight
+the text between the common prefix and suffix. Copying the instruction
+from either side includes the entire line, even when the column is narrow.
+With either listing focused, press **F8** or **Shift+F8** to move to the next
+or previous difference in the function pair, including across page boundaries.
+**Pairing** groups changes to the match itself;
+**Review** opens the related checks. Expand **Inputs** to check or replace
+the paths without losing your place in the report.
+
+Review details open in the same workbench tab. **Back** or Esc returns
+one page at a time. For example, if you trace a change, go back once to
+the change and again to the matched instructions. Returning keeps a draft
+in memory; it does not add an assessment to the report. Append the
+assessment before saving if you want it in the saved comparison.
+
+After saving, **Add to version graph** opens the version tab and adds that
+report without reanalyzing the inputs. Save again after making changes.
+
+To reopen a saved comparison, drop its `.nddiff` file on **Binary comparison**,
+supply both original inputs and their settings, then choose **Reopen comparison**.
+Dropping the report on Quick Start instead opens the
+[version graph](binary-diff-lineage.md) without the binaries.
 
 When the input SHA-256 and analysis snapshot match, the desktop reports
 identical binary contents, even for a renamed copy. Confidence describes a
@@ -367,9 +401,12 @@ The usual inventory's short `candidates` array remains a preview; it does not
 limit this query's total. These are the engine's retained hypotheses, not all
 possible correspondences or accepted matches.
 
-In the desktop, select a function and choose **Pair with…**. The resizable
-picker pages all retained ambiguity candidates and can switch to **All
-functions** for manual pairing. Search accepts names and hexadecimal addresses,
+In the workbench, select a function and choose **Pairing → Pair with…**.
+The candidate list opens in the same tab. **Back** returns to the selected
+pair; opening the list again reads candidates for the current revision.
+Use **Find** to focus the search field. You can page through all retained
+ambiguity candidates or switch to **All functions** for manual pairing.
+Search accepts names and hexadecimal addresses,
 including zero. In the search field, use Up, Down, Page Up or Page Down
 to browse without moving the text cursor. Return runs a pending search
 without confirming a pair. Known matching reasons use the interface
@@ -425,7 +462,7 @@ and reopened.
 Pairing, undo and redo all invalidate correspondence-dependent inventories,
 instruction details, source alignment and change observations before inspection.
 With a current engine, pairing, confirmation, unpairing, undo and redo can be
-cancelled from the comparison window. Cancellation keeps the last committed
+cancelled from the comparison tab. Cancellation keeps the last committed
 result, selection and both history branches; retrying is safe. A cancelled new
 edit does not discard redo. Progress includes remeasurement of affected callers.
 Copies and publication are indivisible checkpoints, so stopping is cooperative.

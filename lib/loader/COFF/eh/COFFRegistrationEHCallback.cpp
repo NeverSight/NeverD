@@ -83,6 +83,7 @@ bool disprovesCallbackBoundary(const BinaryImage &Img, va_t Entry,
   while (!Pending.empty()) {
     auto [Address, CrossedControl] = Pending.back();
     Pending.pop_back();
+    bool SkipsBreakpoint = false;
     while (Address < Boundary) {
       if (Work >= limits::kMaxRegistrationEHStateWork)
         return false;
@@ -103,6 +104,19 @@ bool disprovesCallbackBoundary(const BinaryImage &Img, va_t Entry,
       Decoded.emplace(Begin, Address);
       const bool Call = cs_insn_group(Handle, Instruction, CS_GRP_CALL);
       const bool Jump = cs_insn_group(Handle, Instruction, CS_GRP_JUMP);
+      // MSVC and clang-cl branch around __debugbreak, sometimes with a
+      // state store on the way to it. Prove the fallthrough actually runs
+      // that single-byte int3, rather than relying on a trailing 0xcc.
+      if (SkipsBreakpoint) {
+        if (Instruction->id == X86_INS_INT3 && Instruction->size == 1 &&
+            Address == Boundary) {
+          SkipsBreakpoint = false;
+          Disproved = true;
+          break;
+        }
+        if (Call || Jump)
+          return false;
+      }
       const auto &X86 = Instruction->detail->x86;
       const bool DirectControl = (Call || Jump) && X86.op_count == 1 &&
                                  X86.operands[0].type == X86_OP_IMM;
@@ -111,8 +125,13 @@ bool disprovesCallbackBoundary(const BinaryImage &Img, va_t Entry,
           const va_t Target = uint32_t(X86.operands[0].imm);
           // Conflicting instruction entries cannot authenticate a range, even
           // if another path decodes this guessed entry as an operand byte.
-          if (Target == Boundary)
-            return false;
+          // A conditional target alone is not a proof of ownership.
+          if (Target == Boundary) {
+            if (Call || Instruction->id == X86_INS_JMP ||
+                Instruction->id == X86_INS_LJMP)
+              return false;
+            SkipsBreakpoint = true;
+          }
           if (Jump && Entry <= Target && Target < Boundary)
             Pending.push_back({Target, true});
         } else if (Jump && X86.op_count == 1 &&
@@ -190,6 +209,8 @@ bool disprovesCallbackBoundary(const BinaryImage &Img, va_t Entry,
           (Instruction->id == X86_INS_JMP || Instruction->id == X86_INS_LJMP))
         break;
     }
+    if (SkipsBreakpoint)
+      return false;
   }
   return Disproved;
 }

@@ -4,14 +4,17 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../../loader/WasmModuleWriter.h"
 #include "gtest/gtest.h"
 
+#include "neverd/sdk/Limits.h"
 #include "neverd/sdk/NeverDCAPI.h"
 #include "neverd/support/FilePath.h"
 
 #include "llvm/ADT/SmallString.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/FileUtilities.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -174,6 +177,751 @@ TEST(NeverDSemanticCAPI, ConstraintResultsKeepWidthsAndIncompleteness) {
     EXPECT_TRUE(Invalid.getInteger("offset"));
     EXPECT_EQ(Invalid.get("status"), nullptr);
   }
+}
+
+llvm::json::Object vmDocument(const std::string &Path, const char *Format,
+                              neverd_cancel_probe_fn Stop = nullptr,
+                              void *Context = nullptr) {
+  const char *JSON =
+      neverd_vm_document_json_v1(Path.c_str(), Format, Stop, Context);
+  auto Report = parseObject(JSON);
+  neverd_free_string(JSON);
+  return Report;
+}
+
+// The carrier initializes the frame at the same address as the first
+// instruction. It cannot prove a line for that row. An actual surviving
+// computation or return can identify its own line, local to this definition.
+void checkVMArithmeticLines(llvm::StringRef Source,
+                            const llvm::json::Array &Code, char Operator) {
+  EXPECT_FALSE(Code.front().getAsObject()->get("source_line"));
+  EXPECT_FALSE(Code.front().getAsObject()->get("source_spans"));
+  bool Found = false;
+  for (size_t I : {2u, 3u}) {
+    const auto &Row = *Code[I].getAsObject();
+    const auto Line = Row.getInteger("source_line");
+    if (!Line)
+      continue;
+    ASSERT_GT(*Line, 0);
+    auto Tail = Source;
+    for (int64_t L = 1; L < *Line; ++L)
+      Tail = Tail.split('\n').second;
+    const auto Text = Tail.split('\n').first;
+    EXPECT_TRUE(I == 2 ? Text.contains(Operator) : Text.contains("return"))
+        << Text.str();
+    Found = true;
+  }
+  EXPECT_TRUE(Found) << Source.str();
+}
+
+TEST(NeverDSemanticCAPI, VMDocumentWasmUsesModuleIndicesAndDefinitions) {
+  // Import env.f as function 0. Only add and sub have bodies in this file.
+  using namespace wasm_test;
+  auto Module =
+      header() + section(1, vec({Bytes{FuncType, 2, I32, I32, 1, I32}})) +
+      section(2, vec({name("env") + name("f") + Bytes{0, 0}})) +
+      section(3, vec({Bytes{0}, Bytes{0}})) +
+      section(7, vec({name("add") + Bytes{0, 1}, name("sub") + Bytes{0, 2}})) +
+      section(10, vec({body({}, {0x20, 0, 0x20, 1, 0x6a, End}),
+                       body({}, {0x20, 0, 0x20, 1, 0x6b, End})}));
+  llvm::SmallString<128> Path;
+  ASSERT_FALSE(llvm::sys::fs::createTemporaryFile("module", "wasm", Path));
+  llvm::FileRemover Remove(Path);
+  const std::string Input(Path);
+  const auto Read = [&] {
+    std::error_code Error;
+    llvm::raw_fd_ostream Out(Path, Error, llvm::sys::fs::OF_None);
+    EXPECT_FALSE(Error) << Error.message();
+    Out.write(reinterpret_cast<const char *>(Module.data()), Module.size());
+    Out.close();
+    return vmDocument(Input, "wasm");
+  };
+  const auto Report = Read();
+  EXPECT_EQ(Report.getString("schema"), "language-recovery-v1");
+  EXPECT_EQ(Report.getString("language"), "WebAssembly");
+  EXPECT_EQ(Report.getString("status"), "reconstructed_source");
+  EXPECT_EQ(Report.getString("input_sha256"),
+            "7da76f5c74102167b5c95ce1d95033d74c33de1b33a14c8c114b9da80b62af0a");
+  EXPECT_EQ(Report.getInteger("root"), 1);
+  const auto *Functions = Report.getArray("functions");
+  ASSERT_TRUE(Functions && Functions->size() == 2);
+  for (unsigned K = 0; K < 2; ++K) {
+    const auto *F = (*Functions)[K].getAsObject();
+    ASSERT_NE(F, nullptr);
+    EXPECT_EQ(F->getInteger("id"), K + 1);
+    EXPECT_EQ(F->getString("name"), K ? "sub" : "add");
+    EXPECT_FALSE(F->get("component"));
+    EXPECT_FALSE(F->get("entry"));
+    const auto Source = F->getString("source").value_or("");
+    EXPECT_TRUE(Source.contains(K ? "int32_t sub(" : "int32_t add("))
+        << Source.str();
+    EXPECT_FALSE(Source.contains(K ? "int32_t add(" : "int32_t sub("));
+    EXPECT_FALSE(Source.contains("#include"));
+    EXPECT_FALSE(Source.contains("neverd.entry:"));
+    const auto *Code = F->getArray("instructions");
+    ASSERT_TRUE(Code && Code->size() == 4);
+    // No implicit outer block. PCs are relative to the first instruction.
+    const auto &First = *Code->front().getAsObject();
+    EXPECT_EQ(First.getString("opcode"), "local.get");
+    EXPECT_EQ(First.getInteger("local"), 0);
+    EXPECT_EQ(First.getInteger("offset"), 53 + K * 8);
+    EXPECT_EQ(First.getInteger("pc"), 0);
+    const auto &Op = *(*Code)[2].getAsObject();
+    EXPECT_EQ(Op.getString("opcode"), K ? "i32.sub" : "i32.add");
+    EXPECT_EQ(Op.getInteger("pc"), 4);
+    EXPECT_EQ(Op.getInteger("offset"), 57 + K * 8);
+    checkVMArithmeticLines(Source, *Code, K ? '-' : '+');
+  }
+
+  // The first definition now contains an unread opcode. The second retains
+  // its identity, its own source and the initial selection.
+  Module[57] = 0xff;
+  const auto Partial = Read();
+  EXPECT_EQ(Partial.getString("status"), "partial_reconstruction");
+  EXPECT_EQ(Partial.getInteger("root"), 2);
+  Functions = Partial.getArray("functions");
+  ASSERT_TRUE(Functions && Functions->size() == 2);
+  const auto &Refused = *Functions->front().getAsObject();
+  EXPECT_FALSE(Refused.get("source"));
+  EXPECT_EQ(Refused.getBoolean("decode_complete"), false);
+  EXPECT_FALSE(Refused.getArray("diagnostics")->empty());
+  EXPECT_EQ(Functions->back().getAsObject()->getString("name"), "sub");
+  const auto Malformed = vmDocument(Input, "cil");
+  EXPECT_EQ(Malformed.getString("status"), "malformed");
+  EXPECT_TRUE(Malformed.getArray("functions")->empty());
+  EXPECT_FALSE(Malformed.getArray("diagnostics")->empty());
+  const auto Invalid = vmDocument(Input, nullptr);
+  EXPECT_EQ(Invalid.getString("status"), "invalid_request");
+  EXPECT_FALSE(Invalid.get("language"));
+  EXPECT_FALSE(Invalid.get("profile"));
+  EXPECT_FALSE(Invalid.get("evidence"));
+
+  // The implicit outer block does not shift the reported catch PCs.
+  Module = header() +
+           section(1, vec({{FuncType, 0, 1, I32}, {FuncType, 1, I32, 0}})) +
+           section(3, vec({{0}})) + section(13, vec({{0, 1}})) +
+           section(10, vec({body({}, {0x06, I32, 0x41, 5, 0x08, 0, 0x07, 0, End,
+                                      End})}));
+  const auto Caught = Read();
+  ASSERT_EQ(Caught.getString("status"), "reconstructed_source");
+  const auto *CaughtFunctions = Caught.getArray("functions");
+  ASSERT_TRUE(CaughtFunctions && CaughtFunctions->size() == 1);
+  const auto *Protected =
+      CaughtFunctions->front().getAsObject()->getArray("instructions");
+  ASSERT_TRUE(Protected && Protected->size() == 6);
+  EXPECT_EQ(Protected->front().getAsObject()->getString("argument"),
+            "(result i32)");
+  EXPECT_EQ((*Protected)[2].getAsObject()->getString("opcode"), "throw");
+  EXPECT_EQ((*Protected)[3].getAsObject()->getInteger("operand"), 0);
+  EXPECT_EQ((*Protected)[3].getAsObject()->getInteger("pc"), 6);
+
+  // A try opens a label, a delegate closes only its own try, and a catch
+  // changes the arm without pushing a label.
+  Module =
+      header() + section(1, vec({{FuncType, 0, 0}})) + section(3, vec({{0}})) +
+      section(10,
+              vec({body({}, {0x02, 0x40, 0x06, 0x40, 0x06, 0x40, 0x18, 0, 0x41,
+                             0, 0x0e, 1, 0, 1, 0x19, End, End, End})}));
+  const auto Delegated = Read();
+  const auto *DefsWithTry = Delegated.getArray("functions");
+  ASSERT_TRUE(DefsWithTry && DefsWithTry->size() == 1);
+  const auto *OpsWithTry =
+      DefsWithTry->front().getAsObject()->getArray("instructions");
+  ASSERT_TRUE(OpsWithTry && OpsWithTry->size() == 10);
+  EXPECT_EQ((*OpsWithTry)[5].getAsObject()->getString("argument"), "0 1");
+
+  // A table contains label depths, not byte offsets or block indices.
+  Module =
+      header() + section(1, vec({Bytes{FuncType, 1, I32, 1, I32}})) +
+      section(3, vec({Bytes{0}})) +
+      section(10,
+              vec({body({}, {0x02, 0x40, 0x02, 0x40, 0x20, 0x00, 0x0e, 0x02,
+                             0x00, 0x01, 0x01, End, End, 0x41, 0x00, End})}));
+  const auto Branches = Read();
+  const auto *Defs = Branches.getArray("functions");
+  ASSERT_TRUE(Defs && Defs->size() == 1);
+  const auto *Ops = Defs->front().getAsObject()->getArray("instructions");
+  ASSERT_TRUE(Ops && Ops->size() == 8);
+  EXPECT_EQ((*Ops)[3].getAsObject()->getString("argument"), "0 1 1");
+
+  // Keep both halves of the constant and the validated lane in the document.
+  Module = header() + section(1, vec({{FuncType, 0, 1, I32}})) +
+           section(3, vec({Bytes{0}})) +
+           section(10, vec({body({}, {0xfd, 0x0c, 0,    1,    2,  3,  4,  5,
+                                      6,    7,    8,    9,    10, 11, 12, 13,
+                                      14,   15,   0xfd, 0x1b, 3,  End})}));
+  const auto Vector = Read();
+  const auto *VectorFunctions = Vector.getArray("functions");
+  ASSERT_TRUE(VectorFunctions && VectorFunctions->size() == 1);
+  const auto *VectorOps =
+      VectorFunctions->front().getAsObject()->getArray("instructions");
+  ASSERT_TRUE(VectorOps && VectorOps->size() == 3);
+  EXPECT_EQ(VectorOps->front().getAsObject()->getString("argument"),
+            "0x0f0e0d0c0b0a09080706050403020100");
+  EXPECT_EQ((*VectorOps)[1].getAsObject()->getInteger("operand"), 3);
+  EXPECT_EQ((*VectorOps)[1].getAsObject()->getInteger("pc"), 18);
+
+  // These two exports would have the same C identifier. Only the document
+  // carries their original names; the third, unnamed function keeps its label.
+  const auto Zero = body({}, {0x41, 0, End});
+  Module =
+      header() + section(1, vec({Bytes{FuncType, 0, 1, I32}})) +
+      section(3, vec({Bytes{0}, Bytes{0}, Bytes{0}})) +
+      section(7, vec({name("a-b") + Bytes{0, 0}, name("a_b") + Bytes{0, 1}})) +
+      section(10, vec({Zero, Zero, Zero}));
+  const auto Named = Read();
+  const auto *Labels = Named.getArray("functions");
+  ASSERT_TRUE(Labels && Labels->size() == 3);
+  const auto &First = *Labels->front().getAsObject();
+  const auto &Second = *(*Labels)[1].getAsObject();
+  EXPECT_EQ(First.getInteger("id"), 0);
+  EXPECT_EQ(First.getString("name"), "a-b");
+  EXPECT_TRUE(First.getString("source").value_or("").contains("int32_t a_b("));
+  EXPECT_EQ(Second.getInteger("id"), 1);
+  EXPECT_EQ(Second.getString("name"), "a_b");
+  EXPECT_TRUE(
+      Second.getString("source").value_or("").contains("int32_t a_b_func1("));
+  EXPECT_EQ(Labels->back().getAsObject()->getString("name"), "func2");
+  const char *JSON = neverd_wasm_recover_json_v1(
+      Input.c_str(), R"({"functions":["a_b"]})", nullptr, nullptr);
+  const auto Legacy = parseObject(JSON);
+  neverd_free_string(JSON);
+  ASSERT_EQ(Legacy.getBoolean("ok"), true);
+  const auto *Names = Legacy.getArray("functions");
+  ASSERT_TRUE(Names && Names->size() == 3);
+  EXPECT_EQ(Names->front().getAsObject()->getString("name"), "a_b");
+  EXPECT_EQ((*Names)[1].getAsObject()->getString("name"), "a_b_func1");
+  EXPECT_EQ((*Names)[1].getAsObject()->getBoolean("selected"), false);
+
+  // A narrow atomic has its own immediate and access width.
+  Module = header() + section(1, vec({{FuncType, 1, I32, 1, I32}})) +
+           section(3, vec({Bytes{0}})) + section(5, vec({{3, 1, 1}})) +
+           section(10, vec({body({}, {0x20, 0, 0xFE, 0x13, 1, 12, End})}));
+  const auto Atomic = Read();
+  const auto *AtomicFunctions = Atomic.getArray("functions");
+  ASSERT_TRUE(AtomicFunctions && AtomicFunctions->size() == 1);
+  const auto *AtomicOps =
+      AtomicFunctions->front().getAsObject()->getArray("instructions");
+  ASSERT_TRUE(AtomicOps && AtomicOps->size() == 3);
+  const auto &Access = *(*AtomicOps)[1].getAsObject();
+  EXPECT_EQ(Access.getString("opcode"), "i32.atomic.load16_u");
+  EXPECT_EQ(Access.getString("argument"), "offset=12 align=2");
+  EXPECT_EQ(Access.getString("memory_order"), "seq_cst");
+  EXPECT_EQ(Access.getInteger("access_bytes"), 2);
+
+  // A complete, tiny on-disk module can still exceed the unpaged listing.
+  // The reader must not hand an oversized body to lowering or publish a
+  // prefix of it as a successful document.
+  Bytes Code(neverd::sdk::kMaxVMDocumentInstructions, 0x01); // nop
+  Code.push_back(End);
+  Module = header() + section(1, vec({Bytes{FuncType, 0, 0}})) +
+           section(3, vec({Bytes{0}})) + section(10, vec({body({}, Code)}));
+  const auto Large = Read();
+  EXPECT_EQ(Large.getString("status"), "budget_exceeded");
+  EXPECT_TRUE(Large.getString("input_sha256"));
+  ASSERT_NE(Large.getArray("functions"), nullptr);
+  EXPECT_TRUE(Large.getArray("functions")->empty());
+  EXPECT_FALSE(Large.getInteger("root"));
+}
+
+TEST(NeverDSemanticCAPI, WasmInspectionSeparatesImportsSlotsAndRuntimeCalls) {
+  using namespace wasm_test;
+  const auto Module =
+      header() + section(1, vec({{FuncType, 1, I32, 1, I32}})) +
+      section(2, vec({name("env") + name("tableBase") + Bytes{3, I32, 0},
+                      name("env") + name("external") + Bytes{0, 0}})) +
+      section(3, vec({{0}})) + section(4, vec({{0x70, 0, 6}})) +
+      section(7, vec({name("choose") + Bytes{0, 1}})) +
+      section(9, vec({Bytes{0, 0x23, 0, End} + vec({{1}, {0}})})) +
+      section(10,
+              vec({body({}, {0x20, 0, 0x10, 0, 0x20, 0, 0x11, 0, 0, End})}));
+  llvm::SmallString<128> Path;
+  ASSERT_FALSE(llvm::sys::fs::createTemporaryFile("inspect", "wasm", Path));
+  llvm::FileRemover Remove(Path);
+  std::error_code Error;
+  llvm::raw_fd_ostream Out(Path, Error, llvm::sys::fs::OF_None);
+  ASSERT_FALSE(Error);
+  Out.write(reinterpret_cast<const char *>(Module.data()), Module.size());
+  Out.close();
+  const auto query = [&](const std::string &Options) {
+    const auto *Raw = neverd_wasm_recover_json_v1(Path.c_str(), Options.c_str(),
+                                                  nullptr, nullptr);
+    auto Report = parseObject(Raw);
+    neverd_free_string(Raw);
+    return Report;
+  };
+  const auto Info = query(R"({"inspect":{"part":"summary"}})");
+  ASSERT_EQ(Info.getBoolean("ok"), true);
+  EXPECT_EQ(Info.getInteger("imported_functions"), 1);
+  EXPECT_EQ(Info.getInteger("defined_functions"), 1);
+  const auto Calls =
+      query(R"({"inspect":{"part":"calls","function_index":1,"limit":1}})");
+  ASSERT_EQ(Calls.getInteger("total"), 2);
+  EXPECT_EQ(Calls.getInteger("next_offset"), 1);
+  const auto &Direct = *Calls.getArray("items")->front().getAsObject();
+  EXPECT_EQ(Direct.getInteger("callee_index"), 0);
+  EXPECT_EQ(Direct.getBoolean("imported"), true);
+  const auto Page =
+      query(R"({"inspect":{"part":"calls","function_index":1,"offset":1}})");
+  ASSERT_EQ(Page.getBoolean("complete"), true);
+  const auto &Indirect = *Page.getArray("items")->front().getAsObject();
+  EXPECT_EQ(Indirect.getString("resolution"), "runtime");
+  EXPECT_FALSE(Indirect.get("callee_index"));
+  EXPECT_EQ(Indirect.getInteger("table"), 0);
+  const auto Callers =
+      query(R"({"inspect":{"part":"callers","function_index":0}})");
+  ASSERT_EQ(Callers.getInteger("total"), 1);
+  EXPECT_EQ(Callers.getInteger("indirect_sites"), 1);
+  const auto &Edge = *Callers.getArray("items")->front().getAsObject();
+  EXPECT_EQ(Edge.getInteger("caller_index"), 1);
+  EXPECT_EQ(Edge.getInteger("offset"), Direct.getInteger("offset"));
+  const auto Flow = query(R"({"inspect":{"part":"flow","function_index":1}})");
+  ASSERT_EQ(Flow.getBoolean("ok"), true);
+  EXPECT_EQ(Flow.getInteger("indirect_sites"), 1);
+  EXPECT_EQ(Flow.getInteger("import_sites"), 1);
+  EXPECT_EQ(Flow.getBoolean("analysis_complete"), false);
+  const auto PathToImport = query(
+      R"({"inspect":{"part":"path","function_index":1,"target_index":0}})");
+  ASSERT_EQ(PathToImport.getBoolean("found"), true);
+  ASSERT_EQ(PathToImport.getInteger("total"), 1);
+  EXPECT_EQ(
+      PathToImport.getArray("items")->front().getAsObject()->getInteger("pc"),
+      Direct.getInteger("pc"));
+  auto Slot = query(R"({"inspect":{"part":"slot","slot":3,"table_base":3}})");
+  EXPECT_EQ(Slot.getString("resolution"), "initial");
+  EXPECT_EQ(Slot.getInteger("function_index"), 1);
+  Slot = query(R"({"inspect":{"part":"slot","slot":4,"table_base":3}})");
+  EXPECT_EQ(Slot.getBoolean("imported"), true);
+  EXPECT_EQ(Slot.getString("name"), "external");
+  for (const auto *Invalid :
+       {R"({"inspect":{"part":"slot","slot":3}})",
+        R"({"inspect":{"part":"flow","function_index":0}})",
+        R"({"inspect":{"part":"path","function_index":1}})",
+        R"({"inspect":{"part":"path","function_index":1,"target_index":2}})",
+        R"({"inspect":{"part":"callers","function_index":1,"max_depth":2}})",
+        R"({"inspect":{"part":"fields","function_index":1,"max_depth":0}})",
+        R"({"inspect":{"part":"slot","slot":2,"table_base":3}})",
+        R"({"inspect":{"part":"instructions","function_index":0}})",
+        R"({"inspect":{"part":"calls","function_index":2}})",
+        R"({"inspect":{"part":"calls","function_index":1,"limit":0}})",
+        R"({"inspect":{"part":"tables","ignored":2}})",
+        R"({"inspect":{"part":"types"},"source":false})"})
+    EXPECT_EQ(query(Invalid).getBoolean("ok"), false) << Invalid;
+}
+
+TEST(NeverDSemanticCAPI, WasmPathsAndFieldOriginsRespectCallSites) {
+  using namespace wasm_test;
+  const auto Module =
+      header() +
+      section(1, vec({{FuncType, 1, I32, 1, I32},
+                      {FuncType, 2, I32, I32, 1, I32}})) +
+      section(3, vec({{0}, {0}, {1}, {0}, {0}, {0}, {1}, {0}, {0}, {0}})) +
+      section(5, vec({{0, 1}})) +
+      section(
+          10,
+          vec({// 0 reads a nested address. 1 forwards it. 2 calls 1
+               // on two different bases.
+               body({}, {0x20, 0, 0x28, 2, 8, End}),
+               body({}, {0x20, 0, 0x10, 0, End}),
+               body({}, {0x20, 0, 0x10, 1, 0x41, 42, 0x36, 2, 16, 0x20, 1, 0x10,
+                         1, 0x28, 2, 16, End}),
+               // 3 cannot call 0, even inside a new block after return.
+               body({}, {0x20, 0, 0x0f, 0x02, 0x40, 0x20, 0, 0x10, 0, 0x1a, End,
+                         0x00, End}),
+               body({}, {0x20, 0, 0x10, 4, End}), body({}, {0xff, End}),
+               // Distinct bases at a join never identify a single parameter.
+               body({}, {0x20, 0, 0x04, 0x40, 0x20, 1, 0x21, 0, End, 0x20, 0,
+                         0x28, 2, 4, End}),
+               // A later local.tee cannot clobber the input before the load.
+               body({}, {0x20, 0, 0x04, 0x40, 0x01, End, 0x20, 0, 0x28, 2, 8,
+                         0x22, 0, 0x41, 7, 0x71, End}),
+               // Repeated calls can share the same large frame summary.
+               body({unsignedLEB(49000) + Bytes{I32}}, {0x20, 0, End}),
+               body({}, {0x20, 0,    0x10, 8,    0x10, 8, 0x10, 8,
+                         0x10, 8,    0x10, 8,    0x10, 8, 0x10, 8,
+                         0x1a, 0x20, 0,    0x28, 2,    8, End})}));
+  llvm::SmallString<128> Path;
+  ASSERT_FALSE(llvm::sys::fs::createTemporaryFile("flow", "wasm", Path));
+  llvm::FileRemover Remove(Path);
+  std::error_code Error;
+  llvm::raw_fd_ostream Out(Path, Error, llvm::sys::fs::OF_None);
+  ASSERT_FALSE(Error);
+  Out.write(reinterpret_cast<const char *>(Module.data()), Module.size());
+  Out.close();
+  const auto query = [&](std::string Fields) {
+    auto Options = "{\"inspect\":{" + Fields + "}}";
+    auto *Raw = neverd_wasm_recover_json_v1(Path.c_str(), Options.c_str(),
+                                            nullptr, nullptr);
+    auto Report = parseObject(Raw);
+    neverd_free_string(Raw);
+    return Report;
+  };
+  auto Callers = query(R"("part":"callers","function_index":0)");
+  ASSERT_EQ(Callers.getInteger("total"), 1);
+  EXPECT_EQ(Callers.getBoolean("analysis_complete"), false);
+  EXPECT_EQ(Callers.getInteger("skipped_bodies"), 1);
+  EXPECT_EQ(Callers.getInteger("first_skipped_index"), 5);
+  auto Route = query(R"("part":"path","function_index":2,"target_index":0)");
+  ASSERT_EQ(Route.getInteger("total"), 2);
+  EXPECT_EQ(Route.getBoolean("found"), true);
+  EXPECT_EQ(Route.getBoolean("analysis_complete"), true);
+  EXPECT_EQ(Route.getArray("items")->front().getAsObject()->getInteger("pc"),
+            2);
+  EXPECT_EQ(
+      Route.getArray("items")->back().getAsObject()->getInteger("callee_index"),
+      0);
+  auto Short = query(
+      R"("part":"path","function_index":2,"target_index":0,"max_depth":1)");
+  EXPECT_EQ(Short.getBoolean("found"), false);
+  EXPECT_EQ(Short.getBoolean("analysis_complete"), false);
+  EXPECT_EQ(query(R"("part":"path","function_index":4,"target_index":0)")
+                .getBoolean("found"),
+            false);
+  auto Fields = query(R"("part":"fields","function_index":2,"max_depth":2)");
+  ASSERT_EQ(Fields.getInteger("total"), 4);
+  auto &Items = *Fields.getArray("items");
+  for (unsigned N : {0u, 1u}) {
+    auto &Inner = *Items[2 * N].getAsObject();
+    auto &Outer = *Items[2 * N + 1].getAsObject();
+    EXPECT_EQ(Inner.getInteger("displacement"), 8);
+    EXPECT_EQ(Outer.getInteger("displacement"), 16);
+    EXPECT_EQ(Outer.getString("access"), N ? "read" : "write");
+    auto &Address = *Outer.getObject("address");
+    EXPECT_EQ(Address.getInteger("parameter"), N);
+    ASSERT_NE(Address.getArray("steps"), nullptr);
+    auto &Step = *Address.getArray("steps")->back().getAsObject();
+    EXPECT_EQ(Step.getInteger("offset"), Inner.getInteger("offset"));
+    EXPECT_EQ(Step.getString("opcode"), "i32.load");
+  }
+  auto Merge = query(R"("part":"fields","function_index":6)");
+  ASSERT_EQ(Merge.getInteger("total"), 1);
+  EXPECT_EQ(Merge.getArray("items")
+                ->front()
+                .getAsObject()
+                ->getObject("address")
+                ->getString("kind"),
+            "unknown");
+  EXPECT_EQ(Merge.getInteger("unresolved_address_roots"), 1);
+  auto Mask = query(R"("part":"flow","function_index":7)");
+  ASSERT_EQ(Mask.getInteger("unresolved_address_roots"), 0);
+  auto *Origin =
+      Mask.getArray("items")->back().getAsObject()->getObject("origin");
+  ASSERT_NE(Origin, nullptr);
+  EXPECT_EQ(Origin->getInteger("parameter"), 0);
+  auto *Steps = Origin->getArray("steps");
+  ASSERT_NE(Steps, nullptr);
+  ASSERT_EQ(Steps->size(), 2u);
+  EXPECT_EQ(Steps->back().getAsObject()->getString("opcode"), "i32.and");
+  EXPECT_EQ(Steps->back().getAsObject()->getInteger("operand_bits"), 7);
+  auto Bounded = query(R"("part":"fields","function_index":9)");
+  ASSERT_EQ(Bounded.getInteger("total"), 1);
+  EXPECT_EQ(Bounded.getBoolean("work_limited"), false);
+  EXPECT_EQ(Bounded.getBoolean("complete"), true);
+  EXPECT_EQ(Bounded.getBoolean("analysis_complete"), true);
+  EXPECT_EQ(Bounded.getInteger("summary_hits"), 6);
+  EXPECT_EQ(Bounded.getInteger("summaries_built"), 2);
+  auto Uncached =
+      query(R"("part":"fields","function_index":9,"reuse_summaries":false)");
+  EXPECT_EQ(Uncached.getBoolean("work_limited"), true);
+  EXPECT_EQ(Uncached.getBoolean("analysis_complete"), false);
+  EXPECT_EQ(Uncached.getInteger("total"), 1);
+  EXPECT_EQ(Uncached.getInteger("summary_hits"), 0);
+  EXPECT_EQ(Fields.getInteger("summary_hits"), 2);
+  auto Fresh = query(
+      R"("part":"fields","function_index":2,"max_depth":2,"reuse_summaries":false)");
+  ASSERT_NE(Fresh.getArray("items"), nullptr);
+  EXPECT_EQ(*Fresh.getArray("items"), Items);
+  EXPECT_EQ(Bounded.getInteger("unresolved_address_roots"), 0);
+  auto Recursive = query(R"("part":"flow","function_index":4)");
+  EXPECT_EQ(Recursive.getInteger("recursive_sites"), 1);
+  EXPECT_EQ(query(R"("part":"fields","function_index":5)").getBoolean("ok"),
+            false);
+}
+
+TEST(NeverDSemanticCAPI, WasmJoinsRequireAgreementIncludingLoopBackedges) {
+  using namespace wasm_test;
+  const Bytes Load{0x28, 2, 8, End};
+  const auto Module =
+      header() + section(1, vec({{FuncType, 2, I32, I32, 1, I32}})) +
+      section(3, vec({{0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}})) +
+      section(5, vec({{0, 1}})) +
+      section(
+          10,
+          vec({// The result depends on the actual arguments at each call site.
+               body({}, {0x20, 1, 0x04, I32, 0x20, 0, 0x05, 0x20, 1, End, End}),
+               body({}, Bytes{0x20, 0, 0x20, 0, 0x10, 0, 0x28, 2, 8, 0x1a, 0x20,
+                              0, 0x20, 1, 0x10, 0} +
+                            Load),
+               // An assignment from the same parameter in both arms.
+               body({{1, I32}}, Bytes{0x20, 1, 0x04, 0x40, 0x20, 0, 0x21, 2,
+                                      0x05, 0x20, 0, 0x21, 2, End, 0x20, 2} +
+                                    Load),
+               // A loop restores its initial address on every backedge.
+               body({{1, I32}}, {0x20, 0, 0x21, 2,    0x03, 0x40, 0x20, 2,
+                                 0x28, 2, 8,    0x1a, 0x20, 0,    0x21, 2,
+                                 0x20, 1, 0x0d, 0,    End,  0x20, 2,    End}),
+               // Another loop can replace the base.
+               body({}, {0x03, 0x40, 0x20, 0, 0x28, 2, 8,   0x1a, 0x20, 1,
+                         0x21, 0,    0x20, 1, 0x0d, 0, End, 0x20, 0,    End}),
+               // Same address on a taken br_if and the fallthrough.
+               body({}, Bytes{0x02, I32, 0x20, 0, 0x20, 1, 0x0d, 0, 0x1a, 0x20,
+                              0, End} +
+                            Load),
+               // The result of a fresh load is never an earlier mutable read.
+               body({}, Bytes{0x20, 1, 0x04, I32, 0x20, 0, 0x28, 2, 8, 0x05,
+                              0x20, 0, 0x28, 2, 8, End} +
+                            Load),
+               // Unreachable assignments after a jump are not predecessors.
+               body({},
+                    Bytes{0x02, 0x40, 0x0c, 0, 0x20, 1, 0x21, 0, End, 0x20, 0} +
+                        Load),
+               // Dynamic base + (index << 2), then a separate displacement.
+               body({}, Bytes{0x20, 0, 0x20, 1, 0x41, 2, 0x74, 0x6a} + Load),
+               // 16 + (index & 31) * 4 cannot wrap.
+               body({}, Bytes{0x41, 16, 0x20, 1, 0x41, 31, 0x71, 0x41, 4, 0x6c,
+                              0x6a} +
+                            Load)}));
+  llvm::SmallString<128> Path;
+  ASSERT_FALSE(llvm::sys::fs::createTemporaryFile("joins", "wasm", Path));
+  llvm::FileRemover Remove(Path);
+  std::error_code Error;
+  llvm::raw_fd_ostream Out(Path, Error, llvm::sys::fs::OF_None);
+  ASSERT_FALSE(Error);
+  Out.write(reinterpret_cast<const char *>(Module.data()), Module.size());
+  Out.close();
+  for (int F = 1; F <= 9; ++F) {
+    SCOPED_TRACE(F);
+    const auto Options = R"({"inspect":{"part":"fields","function_index":)" +
+                         std::to_string(F) + "}}";
+    auto *Raw = neverd_wasm_recover_json_v1(Path.c_str(), Options.c_str(),
+                                            nullptr, nullptr);
+    auto Report = parseObject(Raw);
+    neverd_free_string(Raw);
+    ASSERT_EQ(Report.getBoolean("ok"), true);
+    auto *Rows = Report.getArray("items");
+    ASSERT_NE(Rows, nullptr);
+    ASSERT_EQ(Rows->size(), F == 1 ? 2u : F == 6 ? 3u : 1u);
+    if (F >= 8) {
+      const auto *Item = Rows->front().getAsObject();
+      const auto *Index = Item->getObject("indexed");
+      ASSERT_NE(Index, nullptr);
+      EXPECT_EQ(Item->getInteger("displacement"), 8);
+      EXPECT_EQ(Index->getInteger("stride"), 4);
+      EXPECT_EQ(Index->getBoolean("may_wrap"), F == 8);
+      EXPECT_EQ(Index->getObject("index")->getInteger("parameter"), 1);
+      if (F == 8)
+        EXPECT_EQ(Index->getObject("base")->getInteger("parameter"), 0);
+      else
+        EXPECT_EQ(Index->getObject("base")->getInteger("bits"), 16);
+      continue;
+    }
+    const auto &First = *Rows->front().getAsObject()->getObject("address");
+    if (F == 4)
+      EXPECT_EQ(First.getString("kind"), "unknown");
+    else
+      EXPECT_EQ(First.getInteger("parameter"), 0);
+    EXPECT_EQ(Report.getInteger("unresolved_address_roots"),
+              F == 1 || F == 4 || F == 6 ? 1 : 0);
+  }
+}
+
+TEST(NeverDSemanticCAPI, WasmRangesAreScopedToEdgesAndActivations) {
+  using namespace wasm_test;
+  // leaf(i) reads at 1024 + i * 4. Its caller guards just the first
+  // invocation. Both calls use the same summary and the same argument.
+  const auto Module =
+      header() +
+      section(1, vec({{FuncType, 1, I32, 1, I32},
+                      {FuncType, 2, I32, I32, 1, I32}})) +
+      section(3, vec({{0}, {0}, {0}, {0}, {0}, {0}, {1}, {0}, {0}})) +
+      section(4, vec({{0x70, 0, 4}})) + section(5, vec({{0, 1}})) +
+      section(9, vec({{0, 0x41, 1, End, 3, 0, 1, 6}})) +
+      section(
+          10,
+          vec({body({}, {0x20, 0, 0x41, 2, 0x74, 0x41, 0x80, 8, 0x6a, 0x28, 2,
+                         0, End}),
+               body({}, {0x20, 0, 0x41, 32, 0x49, 0x04, 0x40, 0x20, 0, 0x10, 0,
+                         0x1a, End, 0x20, 0, 0x10, 0, End}),
+               // A signed less-than alone still permits negative inputs.
+               body({}, {0x20, 0, 0x41, 32, 0x48, 0x04, I32, 0x20, 0, 0x10, 0,
+                         0x05, 0x41, 0, End, End}),
+               // Increment to a sentinel. A larger step might skip the
+               // sentinel.
+               body({}, {0x41, 0,    0x21, 0,    0x03, 0x40, 0x20, 0,    0x10,
+                         0,    0x1a, 0x20, 0,    0x41, 1,    0x6a, 0x22, 0,
+                         0x41, 32,   0x47, 0x0d, 0,    End,  0x20, 0,    End}),
+               body({}, {0x41, 0,    0x21, 0,    0x03, 0x40, 0x20, 0,    0x10,
+                         0,    0x1a, 0x20, 0,    0x41, 2,    0x6a, 0x22, 0,
+                         0x41, 31,   0x47, 0x0d, 0,    End,  0x20, 0,    End}),
+               // A dynamic table index in [0,3], with one null and one
+               // mismatched slot.
+               body({}, {0x20, 0, 0x20, 0, 0x41, 3, 0x71, 0x11, 0, 0, End}),
+               // A write to the tested local invalidates the earlier bound.
+               body({}, {0x20, 0, 0x41, 32, 0x49, 0x04, I32, 0x20, 1,  0x21, 0,
+                         0x20, 0, 0x10, 0,  0x05, 0x41, 0,   End,  End}),
+               // Carry old - 1 only when old is nonzero.
+               body({{1, I32}},
+                    {0x41, 11,   0x21, 0,    0x03, 0x40, 0x20, 0,    0x10, 0,
+                     0x1a, 0x20, 0,    0x22, 1,    0x41, 1,    0x6b, 0x21, 0,
+                     0x20, 1,    0x0d, 0,    End,  0x20, 0,    End}),
+               body({}, {0x20, 0, 0x41, 1, 0x11, 0, 0, End})}));
+  llvm::SmallString<128> Path;
+  ASSERT_FALSE(llvm::sys::fs::createTemporaryFile("ranges", "wasm", Path));
+  llvm::FileRemover Remove(Path);
+  std::error_code Error;
+  llvm::raw_fd_ostream Out(Path, Error, llvm::sys::fs::OF_None);
+  ASSERT_FALSE(Error);
+  Out.write(reinterpret_cast<const char *>(Module.data()), Module.size());
+  Out.close();
+  for (int F = 1; F <= 8; ++F) {
+    SCOPED_TRACE(F);
+    const bool Table = F == 5 || F == 8;
+    const std::string Query =
+        std::string(R"({"inspect":{"part":")") + (Table ? "flow" : "fields") +
+        R"(","function_index":)" + std::to_string(F) + "}}";
+    const auto *Raw = neverd_wasm_recover_json_v1(Path.c_str(), Query.c_str(),
+                                                  nullptr, nullptr);
+    auto Report = parseObject(Raw);
+    neverd_free_string(Raw);
+    ASSERT_EQ(Report.getBoolean("ok"), true);
+    auto *Rows = Report.getArray("items");
+    ASSERT_NE(Rows, nullptr);
+    ASSERT_FALSE(Rows->empty());
+    const auto *First = Rows->front().getAsObject();
+    if (Table) {
+      EXPECT_EQ(First->getString("resolution"), "runtime");
+      EXPECT_FALSE(First->get("callee_index"));
+      const auto *Targets = First->getArray("initial_candidates");
+      ASSERT_NE(Targets, nullptr);
+      ASSERT_EQ(Targets->size(), F == 5 ? 2u : 1u);
+      EXPECT_EQ(Targets->front().getAsObject()->getInteger("function_index"),
+                0);
+      EXPECT_EQ(Report.getBoolean("analysis_complete"), false);
+      if (F == 5) {
+        const auto *Issues = First->getArray("initial_issues");
+        ASSERT_NE(Issues, nullptr);
+        ASSERT_EQ(Issues->size(), 2u);
+        EXPECT_EQ(Issues->back().getAsObject()->getString("reason"),
+                  "type_mismatch");
+      }
+      continue;
+    }
+    auto *Index = First->getObject("indexed");
+    ASSERT_NE(Index, nullptr);
+    const bool Guarded = F == 1 || F == 3 || F == 7;
+    EXPECT_EQ(Index->getBoolean("may_wrap"), !Guarded);
+    EXPECT_EQ(Index->getInteger("index_max"),
+              Guarded ? (F == 7 ? 11u : 31u) : UINT32_MAX);
+    if (F == 1) {
+      EXPECT_EQ(Report.getInteger("summary_hits"), 1);
+      ASSERT_EQ(Rows->size(), 2u);
+      EXPECT_EQ(Rows->back().getAsObject()->getObject("indexed")->getBoolean(
+                    "may_wrap"),
+                true);
+    }
+  }
+}
+
+TEST(NeverDSemanticCAPI, VMDocumentCILUsesTokensAndNeverLoadsNeighbors) {
+  const auto Directory =
+      neverd::pathFromUTF8(__FILE__).parent_path() / "../../Inputs/cil";
+  const auto Input = neverd::pathToUTF8(Directory / "Methods.dll");
+  const auto Report = vmDocument(Input, "cil");
+  EXPECT_EQ(Report.getString("language"), "CIL");
+  const auto *Functions = Report.getArray("functions");
+  ASSERT_NE(Functions, nullptr);
+  bool FoundAdd = false, FoundDeclaration = false;
+  uint32_t Token = 0x06000000;
+  for (const auto &Value : *Functions) {
+    const auto &F = *Value.getAsObject();
+    EXPECT_EQ(F.getInteger("id"), ++Token);
+    if (F.getBoolean("has_body") == false) {
+      FoundDeclaration = true;
+      EXPECT_EQ(F.getString("status"), "metadata_only");
+      EXPECT_FALSE(F.get("source"));
+      EXPECT_TRUE(F.getArray("instructions")->empty());
+    }
+    if (F.getString("name") != "L::Add")
+      continue;
+    FoundAdd = true;
+    const auto Source = F.getString("source").value_or("");
+    EXPECT_TRUE(Source.contains("int32_t L__Add("));
+    EXPECT_FALSE(Source.contains("L__AddChecked"));
+    EXPECT_FALSE(Source.contains("neverd.entry:"));
+    const auto *Code = F.getArray("instructions");
+    ASSERT_TRUE(Code && Code->size() == 4);
+    const auto &Op = *(*Code)[2].getAsObject();
+    EXPECT_EQ(Op.getString("opcode"), "add");
+    EXPECT_EQ(Op.getInteger("pc"), 2);
+    EXPECT_EQ(Op.getInteger("offset"), 682);
+    checkVMArithmeticLines(Source, *Code, '+');
+  }
+  EXPECT_TRUE(FoundAdd && FoundDeclaration);
+
+  // A prefix and its operand belong to the next instruction. The PC and
+  // file offset still identify the prefix, not the following opcode byte.
+  const auto CheckPrefix = [&](llvm::StringRef Name, int64_t PC, int64_t Offset,
+                               llvm::StringRef Opcode,
+                               llvm::StringRef Argument) {
+    SCOPED_TRACE(Name.str());
+    for (const auto &Value : *Functions) {
+      const auto &F = *Value.getAsObject();
+      if (F.getString("name") != Name)
+        continue;
+      const auto *Code = F.getArray("instructions");
+      ASSERT_TRUE(Code && Code->size() >= 2);
+      const auto &Row = *(*Code)[Code->size() - 2].getAsObject();
+      EXPECT_EQ(Row.getInteger("pc"), PC);
+      EXPECT_EQ(Row.getInteger("offset"), Offset);
+      EXPECT_EQ(Row.getString("opcode"), Opcode);
+      EXPECT_EQ(Row.getString("argument"), Argument);
+      return;
+    }
+    FAIL() << "missing method";
+  };
+  CheckPrefix("L::Ready", 0, 1286, "volatile. ldsfld", "0x0400000e");
+  CheckPrefix("L::SetReady", 1, 1296, "volatile. stsfld", "0x0400000e");
+  CheckPrefix("L::ModeHash", 5, 2177, "constrained. 0x02000002 callvirt",
+              "0x0a00000a");
+
+  // Facade.dll and Core.dll exist beside Uses.dll but no directories were
+  // supplied. An unresolved signature does not erase its decoded body.
+  const auto Uses =
+      vmDocument(neverd::pathToUTF8(Directory / "references/Uses.dll"), "cil");
+  Functions = Uses.getArray("functions");
+  ASSERT_NE(Functions, nullptr);
+  bool FoundUp = false;
+  for (const auto &Value : *Functions) {
+    const auto &F = *Value.getAsObject();
+    if (F.getString("name") != "U::Up")
+      continue;
+    FoundUp = true;
+    EXPECT_FALSE(F.get("source"));
+    EXPECT_EQ(F.getBoolean("decode_complete"), true);
+    EXPECT_FALSE(F.getArray("instructions")->empty());
+    for (const auto &I : *F.getArray("instructions"))
+      EXPECT_FALSE(I.getAsObject()->get("source_line"));
+    EXPECT_TRUE(F.getArray("diagnostics")
+                    ->front()
+                    .getAsObject()
+                    ->getString("message")
+                    .value_or("")
+                    .contains("another assembly's value type"));
+  }
+  EXPECT_TRUE(FoundUp);
+
+  int Probes = 0;
+  const auto Stopped = vmDocument(
+      Input, "cil",
+      [](void *Data) -> int { return ++*static_cast<int *>(Data) == 6; },
+      &Probes);
+  EXPECT_EQ(Stopped.getString("status"), "cancelled");
+  EXPECT_TRUE(Stopped.getArray("functions")->empty());
+  EXPECT_EQ(Stopped.getString("input_sha256"),
+            Report.getString("input_sha256"));
+  EXPECT_EQ(
+      vmDocument(neverd::pathToUTF8(Directory), "cil").getString("status"),
+      "io_error");
 }
 
 TEST(NeverDSemanticCAPI, CILRecoveryReportsMissingAndResolvedReferences) {

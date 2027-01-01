@@ -702,6 +702,10 @@
         <translation>Short opening message</translation>
     </message>
     <message>
+        <source>Object addition declined</source>
+        <translation>Object addition declined</translation>
+    </message>
+    <message>
         <source>Tool failure</source>
         <translation>Tool failure</translation>
     </message>
@@ -943,6 +947,10 @@
         <translation>Edit message</translation>
     </message>
     <message>
+        <source>Update · Edited</source>
+        <translation>Update · Edited</translation>
+    </message>
+    <message>
         <source>Edited</source>
         <translation>Edited</translation>
     </message>
@@ -1085,6 +1093,70 @@
     <message>
         <source>Completed turns: %1 · Messages not copied: %2</source>
         <translation>Completed turns: %1 · Messages not copied: %2</translation>
+    </message>
+    <message>
+        <source>Regenerate answer</source>
+        <translation>Regenerate answer</translation>
+    </message>
+    <message>
+        <source>Edit and resend</source>
+        <translation>Edit and resend</translation>
+    </message>
+    <message>
+        <source>Send from here</source>
+        <translation>Send from here</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>Previous answer</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>Next answer</translation>
+    </message>
+    <message>
+        <source>Answer %1 of %2</source>
+        <translation>Answer %1 of %2</translation>
+    </message>
+    <message>
+        <source>Could not resend this question.</source>
+        <translation>Could not resend this question.</translation>
+    </message>
+    <message>
+        <source>Conversation map</source>
+        <translation>Conversation map</translation>
+    </message>
+    <message>
+        <source>Follow-ups</source>
+        <translation>Follow-ups</translation>
+    </message>
+    <message>
+        <source>Follow-ups: %1</source>
+        <translation>Follow-ups: %1</translation>
+    </message>
+    <message>
+        <source>Related chats</source>
+        <translation>Related chats</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>No other chats share these references</translation>
+    </message>
+    <message>
+        <source>Shared evidence · %1</source>
+        <translation>Shared evidence · %1</translation>
+    </message>
+    <message>
+        <source>Same location · %1</source>
+        <translation>Same location · %1</translation>
+    </message>
+    <message>
+        <source>Same workbench context</source>
+        <translation>Same workbench context</translation>
+    </message>
+    <message>
+        <source>Same excerpt · %1</source>
+        <translation>Same excerpt · %1</translation>
     </message>
 </context>
 <context>
@@ -1412,6 +1484,10 @@
         <source>Sent to summarizer: %1</source>
         <translation>Sent to summarizer: %1</translation>
     </message>
+    <message>
+        <source>Images · About %1 tokens</source>
+        <translation>Images · About %1 tokens</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -1498,8 +1574,8 @@
         <translation>Your next research project starts here</translation>
     </message>
     <message>
-        <source>Add related programs, libraries or drivers to this project.</source>
-        <translation>Add related programs, libraries or drivers to this project.</translation>
+        <source>Drop binaries, scripts or bytecode here to add them to this project.</source>
+        <translation>Drop binaries, scripts or bytecode here to add them to this project.</translation>
     </message>
     <message>
         <source>Each project has a working directory and its own chats.</source>
@@ -1554,10 +1630,6 @@
         <translation>Send · Enter</translation>
     </message>
     <message>
-        <source>Send options</source>
-        <translation>Send options</translation>
-    </message>
-    <message>
         <source>Add to the current task</source>
         <translation>Add to the current task</translation>
     </message>
@@ -1580,6 +1652,10 @@
     <message>
         <source>Enter to send · Shift+Enter for a new line</source>
         <translation>Enter to send · Shift+Enter for a new line</translation>
+    </message>
+    <message>
+        <source>Choose a model with image input or remove the images.</source>
+        <translation>Choose a model with image input or remove the images.</translation>
     </message>
 </context>
 <context>
@@ -1655,12 +1731,40 @@
         <translation>Show raw data</translation>
     </message>
     <message>
+        <source>No results.</source>
+        <translation>No results.</translation>
+    </message>
+    <message>
         <source>No references found.</source>
         <translation>No references found.</translation>
     </message>
     <message>
         <source>Previous page</source>
         <translation>Previous page</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>Components</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>Functions</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>Source</translation>
+    </message>
+    <message>
+        <source>Instructions</source>
+        <translation>Instructions</translation>
+    </message>
+    <message>
+        <source>Component ID</source>
+        <translation>Component ID</translation>
+    </message>
+    <message>
+        <source>Function ID</source>
+        <translation>Function ID</translation>
     </message>
     <message>
         <source>Analysis object for evidence</source>
@@ -1709,6 +1813,10 @@ Analysis revision %3 · %4</translation>
         <translation>Open in the NeverD workbench</translation>
     </message>
     <message>
+        <source>Read next page</source>
+        <translation>Read next page</translation>
+    </message>
+    <message>
         <source>Partially saved</source>
         <translation>Partially saved</translation>
     </message>
@@ -1735,6 +1843,332 @@ Analysis revision %3 · %4</translation>
     <message>
         <source>Propose rename</source>
         <translation>Propose rename</translation>
+    </message>
+    <message>
+        <source>L%1</source>
+        <translation>L%1</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>VM row %1</translation>
+    </message>
+</context>
+<context>
+    <name>CollaborationDialog</name>
+    <message>
+        <source>%1/%2 rounds · No spending limit · %3 pending · %4 completed</source>
+        <translation>%1/%2 rounds · No spending limit · %3 pending · %4 completed</translation>
+    </message>
+    <message>
+        <source>Set a local spending limit (unlimited by default)</source>
+        <translation>Set a local spending limit (unlimited by default)</translation>
+    </message>
+    <message>
+        <source>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</source>
+        <translation>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</translation>
+    </message>
+    <message>
+        <source>Access denied. Check the channel and token.</source>
+        <translation>Access denied. Check the channel and token.</translation>
+    </message>
+    <message>
+        <source>Agent collaboration</source>
+        <translation>Agent collaboration</translation>
+    </message>
+    <message>
+        <source>Agent collaboration is off.</source>
+        <translation>Agent collaboration is off.</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>Answer</translation>
+    </message>
+    <message>
+        <source>Ask %1</source>
+        <translation>Ask %1</translation>
+    </message>
+    <message>
+        <source>Assign as written</source>
+        <translation>Assign as written</translation>
+    </message>
+    <message>
+        <source>Awaiting pickup</source>
+        <translation>Awaiting pickup</translation>
+    </message>
+    <message>
+        <source>Cannot read this server. Check the address and refresh.</source>
+        <translation>Cannot read this server. Check the address and refresh.</translation>
+    </message>
+    <message>
+        <source>Channel</source>
+        <translation>Channel</translation>
+    </message>
+    <message>
+        <source>Check the chat model, peer and round limit.</source>
+        <translation>Check the chat model, peer and round limit.</translation>
+    </message>
+    <message>
+        <source>Check the chat model, peer, limits and price.</source>
+        <translation>Check the chat model, peer, limits and price.</translation>
+    </message>
+    <message>
+        <source>Check the settings or message (up to 8192 UTF-8 bytes).</source>
+        <translation>Check the settings or message (up to 8192 UTF-8 bytes).</translation>
+    </message>
+    <message>
+        <source>Cross-machine collaboration</source>
+        <translation>Cross-machine collaboration</translation>
+    </message>
+    <message>
+        <source>Divide a goal with the model or send the text as written. Everyone in the channel can read the assignment and result.</source>
+        <translation>Divide a goal with the model or send the text as written. Everyone in the channel can read the assignment and result.</translation>
+    </message>
+    <message>
+        <source>Divide work</source>
+        <translation>Divide work</translation>
+    </message>
+    <message>
+        <source>Enable for this chat</source>
+        <translation>Enable for this chat</translation>
+    </message>
+    <message>
+        <source>Insert last chat reply</source>
+        <translation>Insert last chat reply</translation>
+    </message>
+    <message>
+        <source>Latest</source>
+        <translation>Latest</translation>
+    </message>
+    <message>
+        <source>Listening for %1</source>
+        <translation>Listening for %1</translation>
+    </message>
+    <message>
+        <source>Local budget · USD</source>
+        <translation>Local budget · USD</translation>
+    </message>
+    <message>
+        <source>Mark as read</source>
+        <translation>Mark as read</translation>
+    </message>
+    <message>
+        <source>Max USD per million tokens</source>
+        <translation>Max USD per million tokens</translation>
+    </message>
+    <message>
+        <source>NeverD Collab server</source>
+        <translation>NeverD Collab server</translation>
+    </message>
+    <message>
+        <source>Next task</source>
+        <translation>Next task</translation>
+    </message>
+    <message>
+        <source>No messages</source>
+        <translation>No messages</translation>
+    </message>
+    <message>
+        <source>No receipt. Retry the same message or disconnect.</source>
+        <translation>No receipt. Retry the same message or disconnect.</translation>
+    </message>
+    <message>
+        <source>Off by default. Enable both agents with each other’s name. This chat can delegate text tasks. New tasks from that peer wake a tool-free model, even with this panel closed. Everyone in the channel can read the exchanges.</source>
+        <translation>Off by default. Enable both agents with each other’s name. This chat can delegate text tasks. New tasks from that peer wake a tool-free model, even with this panel closed. Everyone in the channel can read the exchanges.</translation>
+    </message>
+    <message>
+        <source>Off by default. The token is not saved. An agent token enables a separate choice to collaborate automatically.</source>
+        <translation>Off by default. The token is not saved. An agent token enables a separate choice to collaborate automatically.</translation>
+    </message>
+    <message>
+        <source>Older</source>
+        <translation>Older</translation>
+    </message>
+    <message>
+        <source>Open questions</source>
+        <translation>Open questions</translation>
+    </message>
+    <message>
+        <source>Peer accepted</source>
+        <translation>Peer accepted</translation>
+    </message>
+    <message>
+        <source>Peer agent</source>
+        <translation>Peer agent</translation>
+    </message>
+    <message>
+        <source>Personal or agent token</source>
+        <translation>Personal or agent token</translation>
+    </message>
+    <message>
+        <source>Previous task</source>
+        <translation>Previous task</translation>
+    </message>
+    <message>
+        <source>Reply</source>
+        <translation>Reply</translation>
+    </message>
+    <message>
+        <source>Require JSON Schema replies (compatible servers only)</source>
+        <translation>Require JSON Schema replies (compatible servers only)</translation>
+    </message>
+    <message>
+        <source>Reserved per request: USD %1. Unconfirmed: USD %2.</source>
+        <translation>Reserved per request: USD %1. Unconfirmed: USD %2.</translation>
+    </message>
+    <message>
+        <source>Send</source>
+        <translation>Send</translation>
+    </message>
+    <message>
+        <source>Shared goal</source>
+        <translation>Shared goal</translation>
+    </message>
+    <message>
+        <source>Stop local agent</source>
+        <translation>Stop local agent</translation>
+    </message>
+    <message>
+        <source>Stopped: check the model, context window and reply format.</source>
+        <translation>Stopped: check the model, context window and reply format.</translation>
+    </message>
+    <message>
+        <source>Stopped: check the server version, connection and peer.</source>
+        <translation>Stopped: check the server version, connection and peer.</translation>
+    </message>
+    <message>
+        <source>Stopped: no confirmation. Check the channel before retrying.</source>
+        <translation>Stopped: no confirmation. Check the channel before retrying.</translation>
+    </message>
+    <message>
+        <source>Stopped: not enough budget for another request.</source>
+        <translation>Stopped: not enough budget for another request.</translation>
+    </message>
+    <message>
+        <source>Stopped: round limit reached.</source>
+        <translation>Stopped: round limit reached.</translation>
+    </message>
+    <message>
+        <source>Stopped: the text contains a local path or credential.</source>
+        <translation>Stopped: the text contains a local path or credential.</translation>
+    </message>
+    <message>
+        <source>Stopped: token usage could not be verified.</source>
+        <translation>Stopped: token usage could not be verified.</translation>
+    </message>
+    <message>
+        <source>The channel changed. Refresh before sending.</source>
+        <translation>The channel changed. Refresh before sending.</translation>
+    </message>
+    <message>
+        <source>The peer did not start listening. The queued task was not sent.</source>
+        <translation>The peer did not start listening. The queued task was not sent.</translation>
+    </message>
+    <message>
+        <source>Update the collaboration server to wait for a peer.</source>
+        <translation>Update the collaboration server to wait for a peer.</translation>
+    </message>
+    <message>
+        <source>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</source>
+        <translation>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</translation>
+    </message>
+    <message>
+        <source>Wait for the peer to listen before starting a task</source>
+        <translation>Wait for the peer to listen before starting a task</translation>
+    </message>
+    <message>
+        <source>Waiting for %1 to listen before sending</source>
+        <translation>Waiting for %1 to listen before sending</translation>
+    </message>
+    <message>
+        <source>Write to this channel</source>
+        <translation>Write to this channel</translation>
+    </message>
+</context>
+<context>
+    <name>CoordinationDialog</name>
+    <message>
+        <source>Batch already running in %1. Check chat coordination.</source>
+        <translation>Batch already running in %1. Check chat coordination.</translation>
+    </message>
+    <message>
+        <source>Batch · %1</source>
+        <translation>Batch · %1</translation>
+    </message>
+    <message>
+        <source>Chat coordination</source>
+        <translation>Chat coordination</translation>
+    </message>
+    <message>
+        <source>Checking your result</source>
+        <translation>Checking your result</translation>
+    </message>
+    <message>
+        <source>Collaborate</source>
+        <translation>Collaborate</translation>
+    </message>
+    <message>
+        <source>Finish active work and clear queued messages before changing sharing.</source>
+        <translation>Finish active work and clear queued messages before changing sharing.</translation>
+    </message>
+    <message>
+        <source>Independent · no sharing</source>
+        <translation>Independent · no sharing</translation>
+    </message>
+    <message>
+        <source>Enable coordination in another main chat, then ask a question there.</source>
+        <translation>Enable coordination in another main chat, then ask a question there.</translation>
+    </message>
+    <message>
+        <source>Open chat</source>
+        <translation>Open chat</translation>
+    </message>
+    <message>
+        <source>Partial result</source>
+        <translation>Partial result</translation>
+    </message>
+    <message>
+        <source>Plans to reuse your result</source>
+        <translation>Plans to reuse your result</translation>
+    </message>
+    <message>
+        <source>Requests an update</source>
+        <translation>Requests an update</translation>
+    </message>
+    <message>
+        <source>Same file version</source>
+        <translation>Same file version</translation>
+    </message>
+    <message>
+        <source>Shared evidence</source>
+        <translation>Shared evidence</translation>
+    </message>
+    <message>
+        <source>Shared label (optional) · use the same label for related work</source>
+        <translation>Shared label (optional) · use the same label for related work</translation>
+    </message>
+    <message>
+        <source>Shared work · you are %1</source>
+        <translation>Shared work · you are %1</translation>
+    </message>
+    <message>
+        <source>This chat</source>
+        <translation>This chat</translation>
+    </message>
+    <message>
+        <source>This report changed or is no longer shared.</source>
+        <translation>This report changed or is no longer shared.</translation>
+    </message>
+    <message>
+        <source>Until you close Harness, participating main chats in this project share the label, status, object and result references with their models. No chat text or drafts. This does not change tool access.</source>
+        <translation>Until you close Harness, participating main chats in this project share the label, status, object and result references with their models. No chat text or drafts. This does not change tool access.</translation>
+    </message>
+    <message>
+        <source>Verify existing work</source>
+        <translation>Verify existing work</translation>
+    </message>
+    <message>
+        <source>View report</source>
+        <translation>View report</translation>
     </message>
 </context>
 <context>
@@ -2099,6 +2533,18 @@ Analysis revision %3 · %4</translation>
         <source>Pause queue</source>
         <translation>Pause queue</translation>
     </message>
+    <message>
+        <source>Images (%1)</source>
+        <translation>Images (%1)</translation>
+    </message>
+    <message>
+        <source>Queue</source>
+        <translation>Queue</translation>
+    </message>
+    <message>
+        <source>Add now</source>
+        <translation>Add now</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>
@@ -2221,6 +2667,14 @@ Analysis revision %3 · %4</translation>
     <message>
         <source>Open side chat</source>
         <translation>Open side chat</translation>
+    </message>
+    <message>
+        <source>Open or create a project first.</source>
+        <translation>Open or create a project first.</translation>
+    </message>
+    <message>
+        <source>Drop files to add analysis objects</source>
+        <translation>Drop files to add analysis objects</translation>
     </message>
     <message>
         <source>Add analysis object…</source>
@@ -2462,6 +2916,10 @@ Analysis revision %3 · %4</translation>
         <source>Edit system prompt…</source>
         <translation>Edit system prompt…</translation>
     </message>
+    <message>
+        <source>Drop images into this conversation</source>
+        <translation>Drop images into this conversation</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2492,6 +2950,18 @@ Analysis revision %3 · %4</translation>
     <message>
         <source>Follow up in side chat</source>
         <translation>Follow up in side chat</translation>
+    </message>
+    <message>
+        <source>Show in folder</source>
+        <translation>Show in folder</translation>
+    </message>
+    <message>
+        <source>Copy file path</source>
+        <translation>Copy file path</translation>
+    </message>
+    <message>
+        <source>Ask about this passage</source>
+        <translation>Ask about this passage</translation>
     </message>
 </context>
 <context>
@@ -2648,6 +3118,89 @@ Analysis revision %3 · %4</translation>
     </message>
 </context>
 <context>
+    <name>SubscriptionConnection</name>
+    <message>
+        <source>%1 subscription · %2</source>
+        <translation>%1 subscription · %2</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</translation>
+    </message>
+    <message>
+        <source>Confirm this code at %1. Do not share it.</source>
+        <translation>Confirm this code at %1. Do not share it.</translation>
+    </message>
+    <message>
+        <source>Confirmation code</source>
+        <translation>Confirmation code</translation>
+    </message>
+    <message>
+        <source>Copy code</source>
+        <translation>Copy code</translation>
+    </message>
+    <message>
+        <source>Open browser</source>
+        <translation>Open browser</translation>
+    </message>
+    <message>
+        <source>Requesting a code from %1…</source>
+        <translation>Requesting a code from %1…</translation>
+    </message>
+    <message>
+        <source>Save to use %1.</source>
+        <translation>Save to use %1.</translation>
+    </message>
+    <message>
+        <source>Sign in</source>
+        <translation>Sign in</translation>
+    </message>
+    <message>
+        <source>Sign in again</source>
+        <translation>Sign in again</translation>
+    </message>
+    <message>
+        <source>Sign in with %1</source>
+        <translation>Sign in with %1</translation>
+    </message>
+    <message>
+        <source>Sign out</source>
+        <translation>Sign out</translation>
+    </message>
+    <message>
+        <source>Sign out of %1?</source>
+        <translation>Sign out of %1?</translation>
+    </message>
+    <message>
+        <source>Sign out…</source>
+        <translation>Sign out…</translation>
+    </message>
+    <message>
+        <source>Custom API</source>
+        <translation>Custom API</translation>
+    </message>
+    <message>
+        <source>API or subscription sign-in</source>
+        <translation>API or subscription sign-in</translation>
+    </message>
+    <message>
+        <source>Switch</source>
+        <translation>Switch</translation>
+    </message>
+    <message>
+        <source>This removes the saved login and restores the previous API settings.</source>
+        <translation>This removes the saved login and restores the previous API settings.</translation>
+    </message>
+    <message>
+        <source>Try again</source>
+        <translation>Try again</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
     <message>
         <source>Automatic</source>
@@ -2656,6 +3209,14 @@ Analysis revision %3 · %4</translation>
     <message>
         <source>Model and analysis settings</source>
         <translation>Model and analysis settings</translation>
+    </message>
+    <message>
+        <source>Fallback protocol</source>
+        <translation>Fallback protocol</translation>
+    </message>
+    <message>
+        <source>Automatic (by model)</source>
+        <translation>Automatic (by model)</translation>
     </message>
     <message>
         <source>API protocol</source>
@@ -2857,6 +3418,22 @@ Analysis revision %3 · %4</translation>
         <source>Off</source>
         <translation>Off</translation>
     </message>
+    <message>
+        <source>Auto (model capabilities)</source>
+        <translation>Auto (model capabilities)</translation>
+    </message>
+    <message>
+        <source>Disabled</source>
+        <translation>Disabled</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>Enabled</translation>
+    </message>
+    <message>
+        <source>Image input</source>
+        <translation>Image input</translation>
+    </message>
 </context>
 <context>
     <name>ObjectApprovalCard</name>
@@ -2873,12 +3450,28 @@ Analysis revision %3 · %4</translation>
         <translation>%1 · From %2</translation>
     </message>
     <message>
-        <source>Decline</source>
-        <translation>Decline</translation>
+        <source>Decline this time</source>
+        <translation>Decline this time</translation>
     </message>
     <message>
         <source>Allow once</source>
         <translation>Allow once</translation>
+    </message>
+    <message>
+        <source>More approval options</source>
+        <translation>More approval options</translation>
+    </message>
+    <message>
+        <source>Applies to future requests in this project. Change it in Settings → General.</source>
+        <translation>Applies to future requests in this project. Change it in Settings → General.</translation>
+    </message>
+    <message>
+        <source>Always decline for this project</source>
+        <translation>Always decline for this project</translation>
+    </message>
+    <message>
+        <source>Always allow for this project</source>
+        <translation>Always allow for this project</translation>
     </message>
 </context>
 <context>
@@ -3180,6 +3773,10 @@ During analysis, you can ask for renames, comments or refined types.</translatio
         <source>Ask in side chat</source>
         <translation>Ask in side chat</translation>
     </message>
+    <message>
+        <source>Ask separately</source>
+        <translation>Ask separately</translation>
+    </message>
 </context>
 <context>
     <name>SideChatView</name>
@@ -3232,28 +3829,16 @@ During analysis, you can ask for renames, comments or refined types.</translatio
         <translation>Enter to queue for the next round · Shift+Enter for a new line</translation>
     </message>
     <message>
-        <source>Enter to send · Shift+Enter for a new line</source>
-        <translation>Enter to send · Shift+Enter for a new line</translation>
-    </message>
-    <message>
-        <source>Send options</source>
-        <translation>Send options</translation>
-    </message>
-    <message>
-        <source>Add to the current task</source>
-        <translation>Add to the current task</translation>
-    </message>
-    <message>
-        <source>Queue for the next round</source>
-        <translation>Queue for the next round</translation>
-    </message>
-    <message>
         <source>Inherited messages: %1</source>
         <translation>Inherited messages: %1</translation>
     </message>
     <message>
         <source>Ask a question here using the inherited context.</source>
         <translation>Ask a question here using the inherited context.</translation>
+    </message>
+    <message>
+        <source>Choose a model with image input or remove the images.</source>
+        <translation>Choose a model with image input or remove the images.</translation>
     </message>
 </context>
 <context>
@@ -3478,7 +4063,50 @@ Notes, scripts and reports appear here.</translation>
     </message>
 </context>
 <context>
+    <name>neverd::harness::SubscriptionLogin</name>
+    <message>
+        <source>Could not reach the subscription provider. Check your connection and try again.</source>
+        <translation>Could not reach the subscription provider. Check your connection and try again.</translation>
+    </message>
+    <message>
+        <source>Could not read the subscription login. Unlock the system credential store or sign in again.</source>
+        <translation>Could not read the subscription login. Unlock the system credential store or sign in again.</translation>
+    </message>
+    <message>
+        <source>Could not save the renewed subscription login. Unlock the system credential store and sign in again.</source>
+        <translation>Could not save the renewed subscription login. Unlock the system credential store and sign in again.</translation>
+    </message>
+    <message>
+        <source>Subscription authorization failed (HTTP %1).</source>
+        <translation>Subscription authorization failed (HTTP %1).</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is busy. Try again.</source>
+        <translation>Subscription authorization is busy. Try again.</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is unavailable. Sign in again.</source>
+        <translation>Subscription authorization is unavailable. Sign in again.</translation>
+    </message>
+    <message>
+        <source>Subscription sign-in was denied.</source>
+        <translation>Subscription sign-in was denied.</translation>
+    </message>
+    <message>
+        <source>The subscription provider returned an invalid sign-in response.</source>
+        <translation>The subscription provider returned an invalid sign-in response.</translation>
+    </message>
+    <message>
+        <source>This code expired. Sign in again to get a new code.</source>
+        <translation>This code expired. Sign in again to get a new code.</translation>
+    </message>
+</context>
+<context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Read a function to open its code.</source>
+        <translation>Read a function to open its code.</translation>
+    </message>
     <message>
         <source>Invalid model settings for this chat.</source>
         <translation>Invalid model settings for this chat.</translation>
@@ -3720,6 +4348,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Memory exported.</source>
         <translation>Memory exported.</translation>
+    </message>
+    <message>
+        <source>Invalid script inspection parameters.</source>
+        <translation>Invalid script inspection parameters.</translation>
     </message>
     <message>
         <source>Choose an analysis object and enter a function name or address.</source>
@@ -4033,6 +4665,66 @@ Notes, scripts and reports appear here.</translation>
         <source>Fork · %1</source>
         <translation>Fork · %1</translation>
     </message>
+    <message>
+        <source>Cannot preview this document page.</source>
+        <translation>Cannot preview this document page.</translation>
+    </message>
+    <message>
+        <source>Use at most %1 characters for this search.</source>
+        <translation>Use at most %1 characters for this search.</translation>
+    </message>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>Attach up to %1 images per message.</translation>
+    </message>
+    <message>
+        <source>Queue images for the next turn.</source>
+        <translation>Queue images for the next turn.</translation>
+    </message>
+    <message>
+        <source>The destination conversation changed. Attach the image again.</source>
+        <translation>The destination conversation changed. Attach the image again.</translation>
+    </message>
+    <message>
+        <source>Could not save the subscription login. Unlock the system credential store and try again.</source>
+        <translation>Could not save the subscription login. Unlock the system credential store and try again.</translation>
+    </message>
+    <message>
+        <source>Choose Custom API to change the API connection.</source>
+        <translation>Choose Custom API to change the API connection.</translation>
+    </message>
+    <message>
+        <source>This decision applies only once. Could not save the project preference: %1</source>
+        <translation>This decision applies only once. Could not save the project preference: %1</translation>
+    </message>
+    <message>
+        <source>Finish the pending action before changing answers.</source>
+        <translation>Finish the pending action before changing answers.</translation>
+    </message>
+    <message>
+        <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
+        <translation>The full conversation is visible. Earlier messages no longer fit in the model context.</translation>
+    </message>
+    <message>
+        <source>Conversation selection</source>
+        <translation>Conversation selection</translation>
+    </message>
+    <message>
+        <source>Could not save the follow-up.</source>
+        <translation>Could not save the follow-up.</translation>
+    </message>
+    <message>
+        <source>Could not save this draft.</source>
+        <translation>Could not save this draft.</translation>
+    </message>
+    <message>
+        <source>The follow-up did not return a complete answer.</source>
+        <translation>The follow-up did not return a complete answer.</translation>
+    </message>
+    <message>
+        <source>These follow-ups exceed the model&apos;s context window.</source>
+        <translation>These follow-ups exceed the model&apos;s context window.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4271,6 +4963,14 @@ Notes, scripts and reports appear here.</translation>
 <context>
     <name>neverd::harness::HarnessServer</name>
     <message>
+        <source>Trusted JSON profile for run or collab listen|divide|assign. Off by default. No spending limit unless set.</source>
+        <translation>Trusted JSON profile for run or collab listen|divide|assign. Off by default. No spending limit unless set.</translation>
+    </message>
+    <message>
+        <source>Exit collab listen after one completed task.</source>
+        <translation>Exit collab listen after one completed task.</translation>
+    </message>
+    <message>
         <source>Incompatible or repeated NeverD Harness CLI initialization.</source>
         <translation>Incompatible or repeated NeverD Harness CLI initialization.</translation>
     </message>
@@ -4307,8 +5007,8 @@ Notes, scripts and reports appear here.</translation>
         <translation>NeverD Harness headless runtime</translation>
     </message>
     <message>
-        <source>serve --stdio or run; tools --help; gateway --stdio</source>
-        <translation>serve --stdio or run; tools --help; gateway --stdio</translation>
+        <source>serve --stdio or run; tools --help; gateway --stdio; grok|opencode-go login|use|status|logout; api use</source>
+        <translation>serve --stdio or run; tools --help; gateway --stdio; grok|opencode-go login|use|status|logout; api use</translation>
     </message>
     <message>
         <source>Serve the Harness protocol on standard streams.</source>
@@ -4425,6 +5125,38 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Restore the previous batch release only if this release ID is current.</source>
         <translation>Restore the previous batch release only if this release ID is current.</translation>
+    </message>
+    <message>
+        <source>Using custom API settings.</source>
+        <translation>Using custom API settings.</translation>
+    </message>
+    <message>
+        <source>%1 subscription: configured</source>
+        <translation>%1 subscription: configured</translation>
+    </message>
+    <message>
+        <source>%1 subscription: not connected</source>
+        <translation>%1 subscription: not connected</translation>
+    </message>
+    <message>
+        <source>%1 subscription: saved, not active</source>
+        <translation>%1 subscription: saved, not active</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</translation>
+    </message>
+    <message>
+        <source>Close the running Harness or choose another data directory.</source>
+        <translation>Close the running Harness or choose another data directory.</translation>
+    </message>
+    <message>
+        <source>Open %1 and confirm code %2. Do not share it.</source>
+        <translation>Open %1 and confirm code %2. Do not share it.</translation>
+    </message>
+    <message>
+        <source>Signed out of %1.</source>
+        <translation>Signed out of %1.</translation>
     </message>
 </context>
 <context>
@@ -4671,6 +5403,14 @@ Notes, scripts and reports appear here.</translation>
         <source>The server connected but did not start replying within %1 seconds.</source>
         <translation>The server connected but did not start replying within %1 seconds.</translation>
     </message>
+    <message>
+        <source>%1 declined this model (HTTP %2). Check your subscription and model access.</source>
+        <translation>%1 declined this model (HTTP %2). Check your subscription and model access.</translation>
+    </message>
+    <message>
+        <source>Model authentication timed out.</source>
+        <translation>Model authentication timed out.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ModelMetadataLookup</name>
@@ -4740,6 +5480,22 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Counts and limits in the model configuration must be valid integers.</source>
         <translation>Counts and limits in the model configuration must be valid integers.</translation>
+    </message>
+    <message>
+        <source>Invalid image input setting.</source>
+        <translation>Invalid image input setting.</translation>
+    </message>
+    <message>
+        <source>Unknown subscription provider.</source>
+        <translation>Unknown subscription provider.</translation>
+    </message>
+    <message>
+        <source>Use the subscription provider’s API endpoint.</source>
+        <translation>Use the subscription provider’s API endpoint.</translation>
+    </message>
+    <message>
+        <source>Choose a supported chat model from the OpenCode Go model list.</source>
+        <translation>Choose a supported chat model from the OpenCode Go model list.</translation>
     </message>
 </context>
 <context>
@@ -5068,6 +5824,10 @@ Notes, scripts and reports appear here.</translation>
         <source>New chat</source>
         <translation>New chat</translation>
     </message>
+    <message>
+        <source>Queue images for the next turn.</source>
+        <translation>Queue images for the next turn.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::WorkspaceClient</name>
@@ -5114,6 +5874,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Cannot create directory: %1</source>
         <translation>Cannot create directory: %1</translation>
+    </message>
+    <message>
+        <source>Could not show this file in its folder.</source>
+        <translation>Could not show this file in its folder.</translation>
     </message>
 </context>
 <context>
@@ -6145,6 +6909,26 @@ Notes, scripts and reports appear here.</translation>
         <source>Unsaved prompts: %1</source>
         <translation>Unsaved prompts: %1</translation>
     </message>
+    <message>
+        <source>Enter while a task is running</source>
+        <translation>Enter while a task is running</translation>
+    </message>
+    <message>
+        <source>Workspace default</source>
+        <translation>Workspace default</translation>
+    </message>
+    <message>
+        <source>This project: %1</source>
+        <translation>This project: %1</translation>
+    </message>
+    <message>
+        <source>Use workspace default</source>
+        <translation>Use workspace default</translation>
+    </message>
+    <message>
+        <source>Decline automatically</source>
+        <translation>Decline automatically</translation>
+    </message>
 </context>
 <context>
     <name>FunctionModesEditor</name>
@@ -6481,6 +7265,10 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>A captured context reference belongs to a changed or removed analysis object.</source>
         <translation>A captured context reference belongs to a changed or removed analysis object.</translation>
+    </message>
+    <message>
+        <source>Invalid attached image.</source>
+        <translation>Invalid attached image.</translation>
     </message>
 </context>
 <context>
@@ -7564,6 +8352,141 @@ Install with: %2</translation>
     <message>
         <source>You are up to date.</source>
         <translation>You are up to date.</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add context…</source>
+        <translation>Add context…</translation>
+    </message>
+    <message>
+        <source>Add images</source>
+        <translation>Add images</translation>
+    </message>
+    <message>
+        <source>Add images or context</source>
+        <translation>Add images or context</translation>
+    </message>
+    <message>
+        <source>Add images…</source>
+        <translation>Add images…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>An attached image is missing or changed. Remove it and attach it again.</source>
+        <translation>An attached image is missing or changed. Remove it and attach it again.</translation>
+    </message>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>Attach up to %1 images per message.</translation>
+    </message>
+    <message>
+        <source>Could not save the image in this project.</source>
+        <translation>Could not save the image in this project.</translation>
+    </message>
+    <message>
+        <source>Invalid PNG image.</source>
+        <translation>Invalid PNG image.</translation>
+    </message>
+    <message>
+        <source>Invalid image dimensions.</source>
+        <translation>Invalid image dimensions.</translation>
+    </message>
+    <message>
+        <source>Invalid saved image references.</source>
+        <translation>Invalid saved image references.</translation>
+    </message>
+    <message>
+        <source>The image is too large.</source>
+        <translation>The image is too large.</translation>
+    </message>
+    <message>
+        <source>This model does not accept images. Choose a vision model or remove the images.</source>
+        <translation>This model does not accept images. Choose a vision model or remove the images.</translation>
+    </message>
+    <message>
+        <source>Too many images in the active context. Compact it or start a new conversation.</source>
+        <translation>Too many images in the active context. Compact it or start a new conversation.</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>Attach again</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>Fit</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>Remove image</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>Unavailable</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>View image</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>Choose local PNG, JPEG, WebP, GIF or BMP images.</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>Screenshot</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>This image cannot be read or is too large.</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>Unable to encode this image.</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>Unsupported, animated or oversized image: %1</translation>
+    </message>
+</context>
+<context>
+    <name>PassageThread</name>
+    <message>
+        <source>Ask about this passage</source>
+        <translation>Ask about this passage</translation>
+    </message>
+    <message>
+        <source>Could not save this draft.</source>
+        <translation>Could not save this draft.</translation>
+    </message>
+    <message>
+        <source>Only this quote and its follow-ups are sent. No tools.</source>
+        <translation>Only this quote and its follow-ups are sent. No tools.</translation>
+    </message>
+    <message>
+        <source>Stop follow-up</source>
+        <translation>Stop follow-up</translation>
+    </message>
+    <message>
+        <source>Use this selection</source>
+        <translation>Use this selection</translation>
     </message>
 </context>
 </TS>

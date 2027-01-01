@@ -39,8 +39,6 @@ void resolveCopyChains(VarKeyMap<ExprPtr> &Map);
 void eliminateGotoToLoop(std::vector<HighStmt> &Stmts);
 void rewriteRhsVars(std::vector<HighStmt> &Stmts,
                     const VarKeyMap<ExprPtr> &Map);
-void countExprVarUses(const ExprPtr &E, VarKeyMap<int> &Uses,
-                      HighExprSet &Seen);
 /// Reads and effects belong to their original statement. Without an ordering
 /// proof, expression propagation cannot move or duplicate them at a use.
 bool containsNonMovableEffect(const ExprPtr &E);
@@ -108,6 +106,9 @@ void zeroUndemandedUnknownBytes(HighFunc &Func, Arch Architecture);
 /// Whether evaluating an unused integer value can be discarded without a
 /// memory access, call, or trap. This never supplies values for unknown bits.
 bool discardableIntegerValue(const ExprPtr &Root, size_t &Budget);
+/// Whether the expanded operand tree fits the comparison budget and its
+/// values can be repeated or discarded without changing any observation.
+bool canCompareIntegerTree(const ExprPtr &Root, size_t Budget);
 /// Reuse the same discardability proof across an expression-cleanup pass.
 /// Classified nodes stay alive; rewrites may discard effects but must not
 /// introduce an effect into a value already proved discardable.

@@ -59,6 +59,26 @@ Le regole sono state verificate nelle otto versioni immutabili di `fs/select.c`:
 
 Le notifiche di uscita e recupero variano per versione e restano fuori dal sottoinsieme di attività vive fisse. Attese bloccanti, maschere temporanee, segnali e wrapper Bionic `ppoll` con nome richiedono contratti propri.
 
+## Lettura ed elenco degli attributi estesi
+
+`linux_kernel.gki` o `linux_kernel.xattr_query_import` stabilisce l’ordine dei controlli per `getxattr`, `lgetxattr` e `fgetxattr`. `listxattr`, `llistxattr` e `flistxattr` non lo richiedono. Su x86-64 e arm64 sono disponibili le chiamate dirette, `syscall` e le sei funzioni Bionic omonime.
+
+Aggiungere `extended_attributes` a un file normale in `linux_files.files`. Ogni voce di `queries` contiene `bytes_hex` o un `errno` positivo (1–4095). `list` restituisce i nomi visibili nell’ordine indicato, ciascuno terminato da NUL. Per un errore di elenco usare invece `list_errno`. Nell’esempio `user.kind` restituisce tre byte e l’elenco 22. La lettura di `user.hidden` si arresta per assenza di un risultato.
+
+```json
+{
+  "linux_kernel":{"xattr_query_import":"target-before-name"},
+  "linux_files":{"files":[{"path":"/fixture/attrs","bytes_hex":"616263",
+    "extended_attributes":{
+      "queries":[{"name":"user.kind","bytes_hex":"4100ff"},
+                 {"name":"user.empty","bytes_hex":""},
+                 {"name":"user.missing","errno":61}],
+      "list":["user.kind","user.hidden"]}}]}
+}
+```
+
+La dimensione zero restituisce la lunghezza necessaria. Se manca spazio si ottiene `ERANGE` senza alterare il buffer. Una lista o un valore vuoto restituisce zero. La ridenominazione conserva le osservazioni e la lettura conserva la posizione nel file. Restano esclusi gli altri oggetti, i collegamenti simbolici da seguire, `getxattrat` e le modifiche.
+
 ## Sottoinsieme degli orologi CPU di processo
 
 Con GKI esplicito, `clock_gettime` accetta ID negativi codificati di processo PROF, VIRT e SCHED, interpretando i 32 bit bassi con segno. PID e tipo identificano un campione esplicito in `linux_time`. Il processo corrente è implicito; gli altri devono essere dichiarati leader di gruppo vivi nel catalogo chiuso prima di fornire un campione.
@@ -67,7 +87,7 @@ Con GKI esplicito, `clock_gettime` accetta ID negativi codificati di processo PR
 {"linux_kernel":{"gki":"android17-6.18","tasks":[{"id":2000,"group_leader":true}]},"linux_time":{"advance_on_idle":true,"clocks":[{"id":1,"seconds":10,"nanoseconds":0},{"id":2,"seconds":3,"nanoseconds":4},{"id":-16006,"seconds":7,"nanoseconds":9}]}}
 ```
 
-`-16006` è SCHED del PID 2000. PROF e VIRT sono indipendenti. Gli ID SCHED correnti 2, -6 (PID zero) e -8006 (PID 1000) condividono un campione; gli alias PROF sono -8/-8008 e VIRT -7/-8007. Alias duplicati vengono rifiutati anche a valori uguali. I secondi CPU sono non negativi e i nanosecondi normalizzati. L’avanzamento inattivo modifica solo gli orologi di parete 0, 1 e 7; i campioni CPU restano fissi. L’esecuzione non deduce consumo CPU.
+`-16006` è SCHED del PID 2000. PROF e VIRT sono indipendenti. Gli ID SCHED correnti 2, -6 (PID zero) e -8006 (PID 1000) condividono un campione; gli alias PROF sono -8/-8008 e VIRT -7/-8007. Alias duplicati vengono rifiutati anche a valori uguali. I secondi CPU sono non negativi e i nanosecondi normalizzati. L’avanzamento inattivo modifica solo gli orologi di parete 0, 1, 4 e 7; i campioni CPU restano fissi. L’esecuzione non deduce consumo CPU.
 
 Il TID della stessa attività corrente identifica anche il suo gruppo, inclusi i thread Android cooperativi senza catalogo esterno. Un PID esterno assente dal catalogo chiuso o vivo ma non leader restituisce `EINVAL` prima dell’accesso alla destinazione. Catalogo omesso o campione mancante per un gruppo noto: arresto non supportato prima della copia. Tipi invalidi restituiscono `EINVAL`; campioni validi possono produrre `EFAULT` nella copia utente. I trap mantengono errori negativi; solo Bionic aggiorna errno e restituisce -1.
 
@@ -86,7 +106,7 @@ Le regole seguono `pid_for_clock`, `posix_cpu_clock_get`, il dispatcher e le def
 
 `init/Kconfig` delle versioni fissate abilita i timer POSIX per impostazione predefinita; i defconfig GKI non li disabilitano. Vedere [6.18 init/Kconfig](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/init/Kconfig).
 
-La distinzione FD e il routing CPU seguono anche il [dispatcher 6.18](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/time/posix-timers.c) e le [definizizioni degli ID](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/linux/posix-timers_types.h) fissati. Gli orologi FD e CPU codificati per thread restano non supportati. Il catalogo è un’osservazione guest fissa; autorizzazioni, namespace, vita del processo e contabilità CPU richiedono contratti propri.
+La distinzione FD e il routing CPU seguono anche il [dispatcher 6.18](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/kernel/time/posix-timers.c) e le [definizizioni degli ID](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/linux/posix-timers_types.h) fissati. Gli orologi FD restano esclusi. Gli orologi CPU codificati per thread seguono la durata dei thread locali. L’ID 3 indica il thread chiamante. Il catalogo è un’osservazione guest fissa; autorizzazioni, namespace, vita del processo e contabilità CPU richiedono contratti propri.
 
 ## Verifica e copertura futura
 

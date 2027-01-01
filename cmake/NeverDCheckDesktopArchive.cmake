@@ -17,7 +17,33 @@ foreach(document "${skill}/SKILL.md" ${references})
     message(FATAL_ERROR "Desktop archive has a different version of bin/${document}")
   endif()
 endforeach()
-foreach(entry "bin/neverd${suffix}" "bin/neverd-gui${suffix}" "share/neverd/dependency-audit.txt"
+if(CPACK_NEVERD_PYTHON_RESOURCES)
+  set(root "${CPACK_NEVERD_PYTHON_RESOURCES}")
+  set(plugin "${root}/plugins/architectures/zenella")
+  set(required "${plugin}/zenella.py" "${plugin}/architecture_demo.py" "${plugin}/LICENSE"
+    "${plugin}/NOTICE" "${plugin}/decoder/zenella_core.py" "${plugin}/decoder/prezen_core.py"
+    "${plugin}/decoder/__init__.py" "${plugin}/decoder/opcodes.py" "${plugin}/decoder/reports.py"
+    "${plugin}/decoder/cpuid_descriptions.json" "${root}/sdk/python/neverd_plugin/__init__.py"
+    "${root}/sdk/python/neverd_plugin/architecture.py" "share/neverd/licenses/CPython/LICENSE.txt")
+  if(CPACK_NEVERD_SYSTEM STREQUAL "Windows")
+    string(REPLACE "." "" version "${CPACK_NEVERD_PYTHON_VERSION}")
+    list(APPEND required "bin/python${version}.dll" "bin/python${version}._pth"
+      "bin/python${version}.zip" "bin/_ctypes.pyd")
+  else()
+    list(APPEND required "${root}/python/lib/python${CPACK_NEVERD_PYTHON_VERSION}/encodings/__init__.py")
+  endif()
+  foreach(entry IN LISTS required)
+    if(NOT EXISTS "${CPACK_TEMPORARY_DIRECTORY}/${entry}")
+      message(FATAL_ERROR "Desktop archive is missing ${entry}")
+    endif()
+  endforeach()
+endif()
+set(cli "bin/neverd${suffix}")
+if(CPACK_NEVERD_SYSTEM STREQUAL "Linux")
+  # The program that `neverd` becomes for most commands.
+  list(APPEND cli "bin/neverd-cli")
+endif()
+foreach(entry ${cli} "bin/neverd-gui${suffix}" "share/neverd/dependency-audit.txt"
               "bin/signature/features/rules" "bin/signature/pe" "bin/signature/elf" "bin/signature/macho"
               "bin/signature/linux-kernel/arm/64" "bin/signature/linux-kernel/x86/64"
               "bin/signature/linux-kernel/x86/32")

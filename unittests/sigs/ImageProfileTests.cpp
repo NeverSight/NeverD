@@ -16,6 +16,8 @@
 #include "neverd/loader/COFF/COFFLoader.h"
 #include "neverd/loader/ELF/ELFLoader.h"
 #include "neverd/loader/ImageProfile.h"
+#include "neverd/loader/Limits.h"
+#include "neverd/loader/LinuxBoot.h"
 #include "neverd/loader/MachO/MachOLoader.h"
 #include "neverd/sigs/SignatureDB.h"
 
@@ -228,8 +230,59 @@ TEST(ImageProfile, LinuxModuleNeedsDescriptorAndTerminatedVersion) {
                                                       "ubuntu-libc6.pat",
                                                       "ubuntu-libgcc-12.pat"}),
             (Files{"ubuntu-libgcc-12.pat"}));
-  Image.Sections.back().Data.resize(limits::kMaxImageProfileMetadataBytes + 1);
+  auto &Data = Image.Sections.back().Data;
+  std::string Aliases;
+  while (Aliases.size() <= limits::kMaxImageProfileMetadataBytes)
+    Aliases.append("alias=usb:v1234p5678*").push_back(0);
+  Data.insert(Data.begin(), Aliases.begin(), Aliases.end());
+  EXPECT_EQ(identifyImageProfile(Image).Domain, ImageDomain::Kernel);
+  auto Module = linuxModuleInfo(Image);
+  ASSERT_TRUE(Module);
+  EXPECT_EQ(Module->AliasCount,
+            Aliases.size() / sizeof("alias=usb:v1234p5678*"));
+  EXPECT_EQ(Module->VersionMagic, "6.12.0 SMP");
+  EXPECT_FALSE(Module->Dependencies);
+  Data.pop_back();
   EXPECT_EQ(identifyImageProfile(Image).Domain, ImageDomain::Unknown);
+  Data.assign(limits::kMaxImageProfileMetadataBytes, 'A');
+  Data.push_back(0);
+  Data.insert(Data.end(), Version.begin(), Version.end());
+  Data.push_back(0);
+  EXPECT_EQ(identifyImageProfile(Image).Domain, ImageDomain::Unknown);
+  Data.assign(Version.begin(), Version.end());
+  Data.resize(limits::loader::kMaxLinuxModuleInfoBytes + 1);
+  EXPECT_EQ(identifyImageProfile(Image).Domain, ImageDomain::Unknown);
+  constexpr char Records[] =
+      "vermagic=6.1\0name=driver\0depends=\0description=left=right\0"
+      "firmware=one\0firmware=two\0srcversion=A1";
+  Data.assign(Records, Records + sizeof(Records));
+  Module = linuxModuleInfo(Image);
+  ASSERT_TRUE(Module);
+  EXPECT_EQ(Module->Name, "driver");
+  ASSERT_TRUE(Module->Dependencies);
+  EXPECT_TRUE(Module->Dependencies->empty());
+  EXPECT_EQ(Module->Description, "left=right");
+  EXPECT_EQ(Module->FirmwareCount, 2u);
+  EXPECT_EQ(Module->SourceVersion, "A1");
+  Image.Sections.back().FileOff = 91;
+  auto Rows = linuxModuleRecords(Image);
+  ASSERT_TRUE(bool(Rows)) << llvm::toString(Rows.takeError());
+  ASSERT_EQ(Rows->size(), 7u);
+  uint64_t Offset = 91;
+  for (const auto &Row : *Rows) {
+    EXPECT_EQ(Row.FileOffset, Offset);
+    EXPECT_EQ(Row.Text, llvm::StringRef(Records + (Offset - 91)));
+    Offset += Row.Text.size() + 1;
+  }
+  // A detailed query can reach its row bound before the byte limit.
+  // Normal classification does not materialize a record list.
+  for (size_t I = 0; I < limits::loader::kMaxLinuxModuleInfoRecords; ++I)
+    Data.insert(Data.end(), {'x', '=', 0});
+  EXPECT_TRUE(linuxModuleInfo(Image));
+  auto Excess = linuxModuleRecords(Image);
+  ASSERT_FALSE(bool(Excess));
+  EXPECT_NE(llvm::toString(Excess.takeError()).find("record count"),
+            std::string::npos);
 }
 
 TEST(SignatureSelection, MachOBuildPlatformAndKextTypeAreIndependent) {

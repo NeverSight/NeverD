@@ -8,6 +8,7 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/low/FuncDetector.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -16,6 +17,7 @@
 #include "llvm/BinaryFormat/MachO.h"
 
 #include <algorithm>
+#include <memory>
 #include <set>
 #include <string>
 #include <utility>
@@ -144,6 +146,53 @@ TEST(AArch64FunctionDiscovery,
   EXPECT_FALSE(Found());
   Put(32, 0x52800000);
   Put(36, 0xD65F03C0);
+  Img.ExceptionMetadata.Functions.front().CodeRange.End = Target + 8;
+  Img.ExceptionMetadata.rebuildIndex();
+  EXPECT_FALSE(Found());
+  // The address of the writable slot may be kept separately from both
+  // the page register and the register holding its current contents.
+  Put(8, 0xB0000009);  // adrp x9, 0x2000
+  Put(12, 0x91000136); // add x22, x9, #0
+  Put(16, 0xF94002C8); // ldr x8, [x22]
+  Put(20, 0xD63F0100); // blr x8
+  Img.ExceptionMetadata.Functions.front().CodeRange.End = Entry + 24;
+  Img.ExceptionMetadata.rebuildIndex();
+  EXPECT_FALSE(Found());
+  Img.Sections.back().Flags = SegmentFlags::Writable;
+  EXPECT_FALSE(Found());
+  Img.Sections.back().Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  EXPECT_TRUE(Found());
+  Img.Sections.back().Size -= 1;
+  EXPECT_FALSE(Found());
+  Img.Sections.back().Size += 1;
+  auto RejectWord = [&](size_t Offset, uint32_t Word, uint32_t Original) {
+    SCOPED_TRACE(Word);
+    Put(Offset, Word);
+    EXPECT_FALSE(Found());
+    Put(Offset, Original);
+  };
+  RejectWord(8, 0xB0000000, 0xB0000009);  // page in x0
+  RejectWord(8, 0xB000001F, 0xB0000009);  // page discarded
+  RejectWord(12, 0x91000120, 0x91000136); // slot in x0
+  RejectWord(12, 0x9100013F, 0x91000136); // slot in sp
+  RejectWord(12, 0x91000130, 0x91000136); // writes x16, load uses x22
+  RejectWord(12, 0x91000116, 0x91000136); // another page register
+  RejectWord(12, 0x91002136, 0x91000136); // slot past .data
+  RejectWord(12, 0x11000136, 0x91000136); // add w22, w9, #0
+  RejectWord(16, 0xF94002C0, 0xF94002C8); // overwrites callback
+  RejectWord(16, 0xF94002DF, 0xF94002C8); // discards load
+  RejectWord(16, 0xF94006C8, 0xF94002C8); // nonzero displacement
+  RejectWord(20, 0xD63F0120, 0xD63F0100); // calls a different register
+  Img.BytePatchRanges.emplace_back(Entry + 12, 4);
+  EXPECT_FALSE(Found());
+  Img.BytePatchRanges.clear();
+  Img.DataInCode.insert(Entry + 20);
+  EXPECT_FALSE(Found());
+  Img.DataInCode.clear();
+  EXPECT_TRUE(Found());
+  Img.ExceptionMetadata.Functions.front().CodeRange.End = Entry + 20;
+  Img.ExceptionMetadata.rebuildIndex();
+  EXPECT_FALSE(Found());
   Img.ExceptionMetadata.Functions.front().CodeRange.End = Target + 8;
   Img.ExceptionMetadata.rebuildIndex();
   EXPECT_FALSE(Found());
@@ -308,13 +357,19 @@ uint32_t bl(va_t From, va_t To) {
 }
 
 /// The entries detection finds in AArch64 code a raw image loads at zero.
-std::set<va_t> rawEntries(const std::vector<uint32_t> &Words, va_t Entry = 0) {
+std::set<va_t> rawEntries(const std::vector<uint32_t> &Words, va_t Entry = 0,
+                          std::vector<va_t> KernelText = {}) {
   BinaryImage Img;
   Img.Arch = Arch::AArch64;
   Img.Bits = Bitness::Bits64;
   Img.Format = BinaryFormat::Raw;
   Img.Base = 0;
   Img.Entry = Entry;
+  if (!KernelText.empty()) {
+    auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+    Kernel->EmbeddedTextStarts = std::move(KernelText);
+    Img.AArch64LinuxKernel = std::move(Kernel);
+  }
   Segment Text;
   Text.VA = 0;
   Text.Size = 4 * Words.size();
@@ -329,6 +384,87 @@ std::set<va_t> rawEntries(const std::vector<uint32_t> &Words, va_t Entry = 0) {
   for (const auto &Function : FuncDetector().detect(Img, Dec))
     Entries.insert(Function.first);
   return Entries;
+}
+
+TEST(AArch64FunctionDiscovery, KernelEntryOwnsItsPrefixBeforePaciasp) {
+  // A patchable entry and an argument copy before the return address save.
+  // The RET belongs to the preceding function, not to that prefix.
+  std::vector<uint32_t> Words = {kRet,     kNop,      kNop,     kMovX0One,
+                                 kPaciasp, kAddX0One, kAutiasp, kRet,
+                                 kPaciasp, kAutiasp,  kRet};
+  constexpr va_t Entry = 4, Save = 16, Next = 32;
+  // Start the scan at the preceding RET so nothing calls the prefix.
+  const auto Found = rawEntries(Words, 0, {Entry, Next});
+  EXPECT_TRUE(Found.contains(Entry));
+  EXPECT_FALSE(Found.contains(Save));
+  EXPECT_TRUE(Found.contains(Next));
+
+  // An unindexed image has no such bound. A separately labelled marker,
+  // a marker after a real terminator, and an actual BL remain independent.
+  EXPECT_TRUE(rawEntries(Words, Entry).contains(Save));
+  EXPECT_TRUE(rawEntries(Words, Entry, {Entry, Save, Next}).contains(Save));
+  EXPECT_TRUE(rawEntries(Words, Entry, {Entry}).contains(Next));
+  Words.push_back(bl(Words.size() * 4, Save));
+  Words.push_back(kRet);
+  EXPECT_TRUE(rawEntries(Words, Entry, {Entry, Next}).contains(Save));
+}
+
+TEST(AArch64FunctionDiscovery, KernelMarkerFollowsAFallthroughTest) {
+  // cbz x0, 20. The test owns the prologue on the nonzero path even
+  // without ftrace. The terminal RET also starts a gap in the index.
+  const std::vector<uint32_t> Words = {
+      kRet,      0xB4000080, kPaciasp, kAddX0One, kAutiasp,
+      kRet,      kPaciasp,   kAutiasp, kRet,      kFramePush,
+      kFramePop, kRet,       kPaciasp, kAutiasp,  kRet};
+  const auto Found = rawEntries(Words, 0, {4, 48});
+  EXPECT_TRUE(Found.contains(4));
+  EXPECT_FALSE(Found.contains(8));
+  EXPECT_TRUE(Found.contains(24));
+  EXPECT_TRUE(Found.contains(36));
+  EXPECT_TRUE(Found.contains(48));
+}
+
+TEST(AArch64FunctionDiscovery, KernelPrefixAfterANonReturningCall) {
+  // The caller ends at a trap helper. One alignment NOP precedes a
+  // patchable entry with an early exit before its PACIASP.
+  std::vector<uint32_t> Words = {
+      kFramePush, bl(4, 40), kNop, kNop, kNop,      0xB4000060 /* cbz x0, 32 */,
+      kPaciasp,   kAutiasp,  kRet, 0,    0xD4200020 /* brk #1 */};
+  const auto Entries = rawEntries(Words, 0, {12, 40});
+  EXPECT_TRUE(Entries.contains(12));
+  EXPECT_FALSE(Entries.contains(24));
+  Words.back() = kRet;
+  const auto Returning = rawEntries(Words, 0, {12, 40});
+  EXPECT_FALSE(Returning.contains(12));
+  EXPECT_FALSE(Returning.contains(24));
+}
+
+TEST(AArch64FunctionDiscovery, UnindexedFrameRequiresAnAdjacentReturn) {
+  // A region missing from the index can contain complete adjacent functions.
+  // A gap, padding or a fallthrough alone cannot prove an entry.
+  std::vector<uint32_t> Words = {kNop, kRet,     kFramePush, kFramePop,
+                                 kRet, kPaciasp, kAutiasp,   kRet};
+  const auto Found = [&] { return rawEntries(Words, 0, {0, 20}).contains(8); };
+  for (uint32_t Return : {kRet, 0xd65f0bffu, 0xd65f0fffu}) {
+    Words[1] = Return; // ret, retaa, retab
+    EXPECT_TRUE(Found());
+  }
+  for (uint32_t Other : {0u, kNop, kMovX0One, 0xd4200000u, 0x14000001u}) {
+    Words[1] = Other; // UDF, nop, setup, brk, branch to the save
+    EXPECT_FALSE(Found());
+  }
+  Words[1] = kRet;
+  Words[0] = 0xb4000040; // cbz x0,8 keeps the save in its caller
+  EXPECT_FALSE(Found());
+}
+
+TEST(AArch64FunctionDiscovery, KernelInteriorFrameNeedsIndependentEvidence) {
+  std::vector<uint32_t> Words = {kRet, 0, kFramePush, kMovX0One, kRet};
+  EXPECT_FALSE(rawEntries(Words, 0, {0, 12}).contains(8));
+  EXPECT_TRUE(rawEntries(Words, 0, {0, 8, 12}).contains(8));
+  Words.push_back(bl(20, 8));
+  Words.push_back(kRet);
+  EXPECT_TRUE(rawEntries(Words, 0, {0, 12}).contains(8));
 }
 
 TEST(AArch64FunctionDiscovery, SplitRangesMustEachContainTheWholeCall) {
@@ -500,6 +636,103 @@ TEST(AArch64FunctionDiscovery, PaddingEndsAtAWholeZeroWord) {
     };
     EXPECT_FALSE(Guessed(AfterConstantVA));
     EXPECT_EQ(Guessed(AfterZeroVA), !Constants);
+  }
+}
+
+TEST(AArch64FunctionDiscovery, KernelDataPointersKeepRelocationEvidence) {
+  for (auto Format : {BinaryFormat::Raw, BinaryFormat::COFF}) {
+    SCOPED_TRACE(static_cast<unsigned>(Format));
+    BinaryImage Img;
+    Img.Arch = Arch::AArch64;
+    Img.Bits = Bitness::Bits64;
+    Img.Format = Format;
+    auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+    Kernel->EmbeddedTextStarts = {0x1000, 0x1008, 0x1010, 0x1030};
+    Img.AArch64LinuxKernel = Kernel;
+    Segment Text;
+    Text.VA = 0x1000;
+    Text.Size = 0x38;
+    Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    Text.Data.resize(Text.Size);
+    for (size_t I = 0; I < Text.Size; I += 8) {
+      writeLE<uint32_t>(Text.Data.data() + I, kFramePush);
+      writeLE<uint32_t>(Text.Data.data() + I + 4, kRet);
+    }
+    Img.Segments.push_back(std::move(Text));
+    Img.Symbols.push_back(Symbol::makeFunc(0x1000, 16));
+
+    // A raw slot needs a text label. A later relocation can confirm an
+    // earlier guess, but cannot claim the interior of the sized function.
+    const std::vector<va_t> Pointers{0x1018, 0x1008, 0x1010, 0x1020,
+                                     0x1010, 0x1028, 0x1030, 0x1030};
+    Segment Data;
+    Data.VA = 0x2000;
+    Data.Size = Pointers.size() * 8;
+    Data.Flags = SegmentFlags::Readable;
+    Data.Data.resize(Data.Size);
+    for (size_t I = 0; I < Pointers.size(); ++I)
+      writeLE<uint64_t>(Data.Data.data() + I * 8, Pointers[I]);
+    Img.Segments.push_back(std::move(Data));
+    Img.CodePtrRelocSlots = {0x2008, 0x2018, 0x2020, 0x2028};
+    Img.JumpDispatchTableSources[0x2028].insert(0x1004);
+
+    scanDataFuncPointers(Img);
+    ASSERT_EQ(Img.Symbols.size(), 4u);
+    EXPECT_EQ(Img.Symbols[1].Addr, 0x1010u);
+    EXPECT_FALSE(Img.Symbols[1].IsBoundaryGuess);
+    EXPECT_EQ(Img.Symbols[2].Addr, 0x1020u);
+    EXPECT_FALSE(Img.Symbols[2].IsBoundaryGuess);
+    EXPECT_EQ(Img.Symbols[3].Addr, 0x1030u);
+    EXPECT_TRUE(Img.Symbols[3].IsBoundaryGuess);
+  }
+}
+
+TEST(AArch64FunctionDiscovery, KernelPaddingStillRequiresAFreeCodeBoundary) {
+  for (auto Format : {BinaryFormat::Raw, BinaryFormat::COFF}) {
+    SCOPED_TRACE(static_cast<unsigned>(Format));
+    BinaryImage Img;
+    Img.Arch = Arch::AArch64;
+    Img.Bits = Bitness::Bits64;
+    Img.Format = Format;
+    auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+    Kernel->EmbeddedTextStarts = {0xffc,  0x1008, 0x1010, 0x1011, 0x1020,
+                                  0x1028, 0x1030, 0x2010, 0x3000};
+    Img.AArch64LinuxKernel = Kernel;
+    Segment Text;
+    Text.VA = 0x1001;
+    Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    Text.Size = 0x1033 - Text.VA;
+    Text.Data.resize(Text.Size);
+    // The first marker follows leading padding. The one at 0x1018 has
+    // no kallsyms entry. The last indexed word is truncated.
+    for (va_t Addr : {0x1008, 0x1010, 0x1018, 0x1020, 0x1028})
+      writeLE<uint32_t>(Text.Data.data() + (Addr - Text.VA), kFramePush);
+    Img.Segments.push_back(std::move(Text));
+    Img.KnownCodeRanges.emplace_back(0x101c, 0x1024);
+    Img.Symbols.push_back(Symbol::makeFunc(0x1028));
+
+    Segment Data;
+    Data.VA = 0x2000;
+    Data.Size = 0x1000;
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    Data.Data.resize(Data.Size);
+    for (size_t I = 0; I < Data.Size; I += 4)
+      writeLE<uint32_t>(Data.Data.data() + I, I == 12 ? 0 : 0x123);
+    writeLE<uint32_t>(Data.Data.data() + 16, kFramePush);
+    Img.Segments.push_back(std::move(Data));
+
+    LoadProgress Progress;
+    size_t Checks = 0;
+    Progress.StopUser = &Checks;
+    Progress.Stop = [](void *User) -> int {
+      return ++*static_cast<size_t *>(User) == 5;
+    };
+    EXPECT_THROW(scanPaddingBoundaries(Img, Progress), LoadCancelled);
+    EXPECT_EQ(Checks, 5u);
+    scanPaddingBoundaries(Img);
+    ASSERT_EQ(Img.Symbols.size(), 2u);
+    EXPECT_EQ(Img.Symbols.back().Addr, 0x1010u);
+    EXPECT_TRUE(Img.Symbols.back().IsBoundaryGuess);
   }
 }
 

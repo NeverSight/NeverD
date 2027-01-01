@@ -24,6 +24,7 @@
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/ProloguePatterns.h"
 
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/raw_ostream.h"
@@ -286,7 +287,8 @@ TEST(ResumableTrapBoundary, ATrapEndingABranchLeavesTheFunction) {
   const size_t LLVMBreak = LLVMSource.find("__debugbreak();", Definition);
   ASSERT_NE(LLVMBreak, std::string::npos) << LLVMSource;
   const size_t LLVMStop = LLVMSource.find_first_not_of(" \n", LLVMBreak + 15);
-  EXPECT_EQ(LLVMSource.compare(LLVMStop, 17, "__builtin_trap();"), 0)
+  ASSERT_NE(LLVMStop, std::string::npos) << LLVMSource;
+  EXPECT_EQ(LLVMSource.compare(LLVMStop, Expected.size(), Expected), 0)
       << LLVMSource;
 }
 
@@ -440,7 +442,7 @@ std::vector<TrapCase> siblingTraps() {
   Cases.push_back({"thumb udf",
                    Arch::ARM,
                    InstructionMode::Thumb,
-                   {0xfe, 0xde},
+                   {0xfd, 0xde},
                    {42, 0x20, 0x70, 0x47},
                    true});
   Cases.push_back({"thumb udf division alias",
@@ -464,7 +466,7 @@ std::vector<TrapCase> siblingTraps() {
   Cases.push_back({"arm udf",
                    Arch::ARM,
                    InstructionMode::ARM,
-                   {0xfe, 0xde, 0xff, 0xe7},
+                   {0xff, 0xde, 0xff, 0xe7},
                    {42, 0, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1},
                    true});
   Cases.push_back({"arm hlt",
@@ -1194,6 +1196,58 @@ TEST(ResumableTrapBoundary, ConditionalARMPathCanSkipTrap) {
   EXPECT_TRUE(SawReturn);
 }
 
+TEST(ResumableTrapBoundary, ACompilersTrapStandsInFrontOfItsConstants) {
+  // `if (!x) __builtin_trap(); return Constant;` from GCC and from LLVM. The
+  // word behind the trap is the constant, which would read as code.
+  struct Example {
+    InstructionMode Mode;
+    std::vector<uint8_t> Code;
+    va_t Constant;
+  };
+  for (const Example &E :
+       {// cbz r0, Entry + 6; ldr r0, [pc, #4]; bx lr; udf #255
+        Example{InstructionMode::Thumb,
+                {0x08, 0xb1, 0x01, 0x48, 0x70, 0x47, 0xff, 0xde},
+                Entry + 8},
+        Example{InstructionMode::Thumb,
+                {0x08, 0xb1, 0x01, 0x48, 0x70, 0x47, 0xfe, 0xde},
+                Entry + 8},
+        // cmp r0, #0; ldrne r0, [pc, #4]; bxne lr; udf #0
+        Example{InstructionMode::ARM,
+                {0x00, 0x00, 0x50, 0xe3, 0x04, 0x00, 0x9f, 0x15, 0x1e, 0xff,
+                 0x2f, 0x11, 0xf0, 0x00, 0xf0, 0xe7},
+                Entry + 16},
+        // udf #0xfdee
+        Example{InstructionMode::ARM,
+                {0x00, 0x00, 0x50, 0xe3, 0x04, 0x00, 0x9f, 0x15, 0x1e, 0xff,
+                 0x2f, 0x11, 0xfe, 0xde, 0xff, 0xe7},
+                Entry + 16}}) {
+    SCOPED_TRACE(testing::PrintToString(E.Code));
+    auto Image = image(Arch::ARM, BinaryFormat::ELF);
+    Image.Mode = E.Mode;
+    auto &Text = Image.Segments.front();
+    Text.Data = E.Code;
+    // mov r0, #1 in ARM state; movs r1, r0; b in Thumb state.
+    Text.Data.insert(Text.Data.end(), {0x01, 0x00, 0xa0, 0xe3});
+    Text.Size = Text.Data.size();
+    const auto Function = build(Image);
+    EXPECT_TRUE(Function.hasCompleteLiftCoverage());
+    EXPECT_FALSE(lowFunctionNeverReturns(Function, Arch::ARM));
+    bool SawTrap = false;
+    for (const auto &Block : Function.Blocks) {
+      EXPECT_LE(Block.EndAddr, E.Constant);
+      for (const auto &Boundary : Block.InstructionBoundaries)
+        if (Boundary.Control == LowInstructionControl::Terminator) {
+          SawTrap = true;
+          EXPECT_TRUE(Block.Succs.empty());
+          EXPECT_TRUE(hasLowInstructionControlFlag(
+              Boundary.ControlFlags, LowInstructionControlFlag::NoReturn));
+        }
+    }
+    EXPECT_TRUE(SawTrap);
+  }
+}
+
 TEST(ResumableTrapBoundary, ThumbContinuationPeekDoesNotConsumeITState) {
   auto Image = image(Arch::ARM);
   Image.Mode = InstructionMode::Thumb;
@@ -1473,16 +1527,7 @@ TEST(ResumableTrapBoundary, ResumableTrapsDoNotDefineReturnRegisters) {
   }
 }
 
-TEST(ResumableTrapBoundary, LLVMKeepsDistinctFatalBreakImmediates) {
-  auto Image = image(Arch::AArch64, BinaryFormat::ELF);
-  Image.Bits = Bitness::Bits64;
-  auto &Text = Image.Segments.front();
-  Text.Data = {0x40, 0x00, 0x00, 0x34,  // cbz w0, +8
-               0x80, 0x46, 0x22, 0xd4,  // brk #0x1234
-               0xa0, 0x79, 0x35, 0xd4}; // brk #0xabcd
-  Text.Size = Text.Data.size();
-  addSymbol(Image, Entry, Text.Size, "two_breaks");
-
+void emitTrapOwner(const BinaryImage &Image, std::string &Source) {
   llvm::LLVMContext Context;
   PipelineOptions Options;
   Options.EmitDumpOutput = false;
@@ -1493,13 +1538,48 @@ TEST(ResumableTrapBoundary, LLVMKeepsDistinctFatalBreakImmediates) {
   ASSERT_TRUE(Result.Success) << Result.Error;
   ASSERT_TRUE(Result.LlvmModule);
   ASSERT_FALSE(llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
-  std::string Source;
   llvm::raw_string_ostream Out(Source);
   CEmitterOptions COptions;
   COptions.TheArch = Image.Arch;
   COptions.Format = Image.Format;
   ASSERT_TRUE(
       LLVMCEmitter().emit(*Result.LlvmModule, Out, COptions, nullptr, &Image));
+}
+
+TEST(ResumableTrapBoundary, LLVMReportsTheDecodedX86ResumeAddress) {
+  for (const auto &Case : siblingTraps()) {
+    if (Case.Architecture != Arch::X86 && Case.Architecture != Arch::X64)
+      continue;
+    SCOPED_TRACE(::testing::Message()
+                 << Case.Name << "/" << int(Case.Architecture));
+    auto Image = trapImage(Case);
+    addSymbol(Image, Entry, Case.Trap.size(), "trap_owner");
+    addSymbol(Image, Entry + Case.Trap.size(), Case.Continuation.size(),
+              "following_function");
+    std::string Source;
+    ASSERT_NO_FATAL_FAILURE(emitTrapOwner(Image, Source));
+    if (Case.Resumable) {
+      const auto Expected = "__builtin_trap(); /* 0x1000 resumes at 0x" +
+                            llvm::utohexstr(Entry + Case.Trap.size()) +
+                            ", outside this function */";
+      EXPECT_NE(Source.find(Expected), std::string::npos) << Source;
+    } else
+      EXPECT_EQ(Source.find("resumes at"), std::string::npos) << Source;
+  }
+}
+
+TEST(ResumableTrapBoundary, LLVMKeepsDistinctFatalBreakImmediates) {
+  auto Image = image(Arch::AArch64, BinaryFormat::ELF);
+  Image.Bits = Bitness::Bits64;
+  auto &Text = Image.Segments.front();
+  Text.Data = {0x40, 0x00, 0x00, 0x34,  // cbz w0, +8
+               0x80, 0x46, 0x22, 0xd4,  // brk #0x1234
+               0xa0, 0x79, 0x35, 0xd4}; // brk #0xabcd
+  Text.Size = Text.Data.size();
+  addSymbol(Image, Entry, Text.Size, "two_breaks");
+
+  std::string Source;
+  ASSERT_NO_FATAL_FAILURE(emitTrapOwner(Image, Source));
   EXPECT_NE(Source.find("brk #0x1234"), std::string::npos) << Source;
   EXPECT_NE(Source.find("brk #0xABCD"), std::string::npos) << Source;
 }

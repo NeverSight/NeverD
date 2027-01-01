@@ -43,6 +43,18 @@
         <translation>下書きに使う</translation>
     </message>
     <message>
+        <source>Send from here</source>
+        <translation>ここから送信</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>前の回答</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>次の回答</translation>
+    </message>
+    <message>
         <source>Quote in reply</source>
         <translation>返信に引用</translation>
     </message>
@@ -145,6 +157,22 @@
     <message>
         <source>%1 · %2 ms</source>
         <translation>%1 · %2 ミリ秒</translation>
+    </message>
+    <message>
+        <source>Ask separately</source>
+        <translation>別に質問</translation>
+    </message>
+    <message>
+        <source>Follow-ups</source>
+        <translation>追加の質問</translation>
+    </message>
+    <message>
+        <source>Follow-ups: %1</source>
+        <translation>追加の質問：%1</translation>
+    </message>
+    <message>
+        <source>Resume follow-up draft</source>
+        <translation>追加の質問の下書きに戻る</translation>
     </message>
 </context>
 <context>
@@ -338,6 +366,10 @@
         <translation>ドラッグで移動 · ダブルクリックで元の位置に戻す</translation>
     </message>
     <message>
+        <source>Ask about this code…</source>
+        <translation>このコードについて質問…</translation>
+    </message>
+    <message>
         <source>Ask about this function…</source>
         <translation>この関数について質問…</translation>
     </message>
@@ -378,8 +410,8 @@
         <translation>%1 で引き続き会話を開けます。ボタンを再表示するには、「プラグイン → NeverD Harness → 『エージェントに質問』ボタンを表示」を選択してください。</translation>
     </message>
     <message>
-        <source>Open a binary to ask about its analysis.</source>
-        <translation>バイナリを開くと、その解析について質問できます。</translation>
+        <source>Open a file to ask about its analysis.</source>
+        <translation>ファイルを開くと、その解析について質問できます。</translation>
     </message>
     <message>
         <source>Current function · %1</source>
@@ -404,6 +436,10 @@
     <message>
         <source>Stop the current response</source>
         <translation>現在の応答を停止</translation>
+    </message>
+    <message>
+        <source>Available when this chat is idle</source>
+        <translation>このチャットが待機中のときに利用できます</translation>
     </message>
     <message>
         <source>Loading saved conversation…</source>
@@ -444,6 +480,18 @@
     <message>
         <source>NeverD Harness reads this analysis through the workbench and answers with evidence you can open. It proposes changes; it never makes them on its own.</source>
         <translation>NeverD Harness はワークベンチを通じてこの解析を読み取り、開いて確認できる証拠を添えて回答します。変更は提案するだけで、自ら変更することはありません。</translation>
+    </message>
+    <message>
+        <source>Explain this code in context</source>
+        <translation>前後の文脈を踏まえてこのコードを説明してください</translation>
+    </message>
+    <message>
+        <source>What inputs and outputs can you verify?</source>
+        <translation>どの入力と出力を確認できますか？</translation>
+    </message>
+    <message>
+        <source>Show the relevant lines and explain the control flow</source>
+        <translation>該当する行を示し、制御フローを説明してください</translation>
     </message>
     <message>
         <source>Explain what this function does</source>
@@ -498,8 +546,8 @@
         <translation>メッセージから新しいチャット…</translation>
     </message>
     <message>
-        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
-        <translation>%1 でこの関数について質問できます。ボタンとタイトルバーはドラッグで移動できます。「⋯」からチャットを別ウィンドウで開いたり、位置をリセットしたりできます。</translation>
+        <source>Press %1 to ask about this code. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>%1 でこのコードについて質問できます。ボタンとタイトルバーはドラッグで移動できます。「⋯」からチャットを別ウィンドウで開いたり、位置をリセットしたりできます。</translation>
     </message>
     <message>
         <source>Reset chat position</source>
@@ -635,6 +683,14 @@
         <source>Swap drafts</source>
         <translation>下書きを入れ替え</translation>
     </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>予約を取り消す</translation>
+    </message>
+    <message>
+        <source>Ask for a second opinion</source>
+        <translation>別の意見を求める</translation>
+    </message>
 </context>
 <context>
     <name>ChatFindBar</name>
@@ -720,6 +776,18 @@
     <message>
         <source>Back to reading</source>
         <translation>元の位置に戻る</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>コピー</translation>
+    </message>
+    <message>
+        <source>Related chats</source>
+        <translation>関連するチャット</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>同じ参照を含む他のチャットはありません</translation>
     </message>
 </context>
 <context>
@@ -827,6 +895,10 @@
         <source>Search prompts in this chat</source>
         <translation>このチャットでの質問を検索</translation>
     </message>
+    <message>
+        <source>No previous prompts</source>
+        <translation>まだ質問がありません</translation>
+    </message>
 </context>
 <context>
     <name>ShortcutGuide</name>
@@ -892,6 +964,10 @@
 </context>
 <context>
     <name>WorkspaceSettings</name>
+    <message>
+        <source>Enter while a task is running</source>
+        <translation>タスク実行中に Enter を押したとき</translation>
+    </message>
     <message>
         <source>Cancel</source>
         <translation>キャンセル</translation>
@@ -1003,6 +1079,10 @@
     <message>
         <source>Default</source>
         <translation>既定</translation>
+    </message>
+    <message>
+        <source>Model name</source>
+        <translation>モデル名</translation>
     </message>
 </context>
 <context>
@@ -1185,6 +1265,299 @@
     <message>
         <source>No text was saved for this evidence.</source>
         <translation>この証拠には保存されたテキストがありません。</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>コンポーネント</translation>
+    </message>
+    <message>
+        <source>Copy preview</source>
+        <translation>プレビューをコピー</translation>
+    </message>
+    <message>
+        <source>Copy selection</source>
+        <translation>選択範囲をコピー</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>関数</translation>
+    </message>
+    <message>
+        <source>Instruction matches</source>
+        <translation>命令の検索結果</translation>
+    </message>
+    <message>
+        <source>Source matches</source>
+        <translation>ソースの検索結果</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>VM 命令の %1 行目</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>検索を閉じる</translation>
+    </message>
+    <message>
+        <source>Find in preview</source>
+        <translation>プレビュー内を検索</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add images…</source>
+        <translation>画像を追加…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>画像 (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>メッセージごとに最大 %1 枚の画像を添付できます。</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>再添付</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>全体表示</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>画像を削除</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>利用不可</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>画像を表示</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>ローカルの PNG、JPEG、WebP、GIF、BMP 画像を選んでください。</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>スクリーンショット</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>画像を読み取れないか、大きすぎます。</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>画像をエンコードできません。</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>未対応の形式、アニメーション、または画像サイズ超過：%1</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>アドバイザー</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>今回の質問</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>今回だけ相談</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>このテキストのみを送信します。会話は変更されません。</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>直近の回答</translation>
+    </message>
+</context>
+<context>
+    <name>GoalEditor</name>
+    <message>
+        <source>Persistent goal</source>
+        <translation>継続目標</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>新しい目標を開始</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>閉じる</translation>
+    </message>
+    <message>
+        <source>Pause goal</source>
+        <translation>目標を一時停止</translation>
+    </message>
+    <message>
+        <source>Save and resume</source>
+        <translation>保存して再開</translation>
+    </message>
+    <message>
+        <source>Start goal</source>
+        <translation>目標を開始</translation>
+    </message>
+    <message>
+        <source>Describe the expected outcome and when it is complete…</source>
+        <translation>期待する成果と完了条件を入力…</translation>
+    </message>
+    <message>
+        <source>Total token budget</source>
+        <translation>トークンの総予算</translation>
+    </message>
+    <message>
+        <source>Maximum rounds</source>
+        <translation>最大ラウンド数</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>無制限</translation>
+    </message>
+    <message>
+        <source>Usage so far: %1 tokens · Rounds: %2</source>
+        <translation>累計使用量：%1 トークン · ラウンド数：%2</translation>
+    </message>
+    <message>
+        <source>Current progress</source>
+        <translation>現在の進捗</translation>
+    </message>
+    <message>
+        <source>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</source>
+        <translation>予算を空欄にすると累計トークン数は無制限です。1 ラウンドで複数のリクエストが発生する場合があります。プロバイダーの制限と料金は引き続き適用されます。</translation>
+    </message>
+    <message>
+        <source>The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server&apos;s metering is authoritative. Resuming a goal keeps the budget already used.</source>
+        <translation>予算には入力、出力、サブタスク、コンテキストの圧縮が含まれます。各リクエストではまず推定量を確保し、実際の使用量はサーバーの計測に従います。目標を再開しても、使用済みの予算は引き継がれます。</translation>
+    </message>
+</context>
+<context>
+    <name>GoalStrip</name>
+    <message>
+        <source>Resume</source>
+        <translation>再開</translation>
+    </message>
+    <message>
+        <source>In progress</source>
+        <translation>進行中</translation>
+    </message>
+    <message>
+        <source>Completed</source>
+        <translation>完了</translation>
+    </message>
+    <message>
+        <source>Goal</source>
+        <translation>目標</translation>
+    </message>
+    <message>
+        <source>Paused</source>
+        <translation>一時停止中</translation>
+    </message>
+    <message>
+        <source>Needs attention</source>
+        <translation>要対応</translation>
+    </message>
+</context>
+<context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Back</source>
+        <translation>戻る</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>検証回数の上限に達しました。続けるには新しい目標を開始してください。</translation>
+    </message>
+    <message>
+        <source>Contacting the model.</source>
+        <translation>モデルに接続しています。</translation>
+    </message>
+    <message>
+        <source>The goal, token budget or round limit is invalid.</source>
+        <translation>目標、トークン予算、またはラウンド上限が無効です。</translation>
+    </message>
+    <message>
+        <source>The goal has reached its budget or round limit. Adjust the goal settings first.</source>
+        <translation>目標が予算またはラウンド上限に達しました。先に目標の設定を調整してください。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatPassage</name>
+    <message>
+        <source>Ask about this passage…</source>
+        <translation>この箇所について質問…</translation>
+    </message>
+    <message>
+        <source>Close (Esc)</source>
+        <translation>閉じる (Esc)</translation>
+    </message>
+    <message>
+        <source>Only this quote and your follow-ups are sent. The main chat stays separate.</source>
+        <translation>引用と追加のやりとりだけを送信します。元の会話とは独立しています。</translation>
+    </message>
+    <message>
+        <source>Original unavailable · Saved quote</source>
+        <translation>原文なし · 保存した引用</translation>
+    </message>
+    <message>
+        <source>Quote latest answer in main chat</source>
+        <translation>直近の回答を元の会話に引用</translation>
+    </message>
+    <message>
+        <source>Send follow-up</source>
+        <translation>追加の質問を送信</translation>
+    </message>
+    <message>
+        <source>Stop follow-up</source>
+        <translation>追加の質問を停止</translation>
+    </message>
+    <message>
+        <source>Working…</source>
+        <translation>回答中…</translation>
+    </message>
+    <message>
+        <source>Use this selection</source>
+        <translation>この選択範囲を使う</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatQuotes</name>
+    <message>
+        <source>Next quote</source>
+        <translation>次の引用</translation>
+    </message>
+    <message>
+        <source>Previous quote</source>
+        <translation>前の引用</translation>
+    </message>
+    <message>
+        <source>Remove quote</source>
+        <translation>引用を削除</translation>
+    </message>
+    <message>
+        <source>Show original passage</source>
+        <translation>原文を表示</translation>
     </message>
 </context>
 </TS>

@@ -67,7 +67,10 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
+#include "neverd/ir/low/MIPS/MIPSControlTarget.h"
+#include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/MachO/EmbeddedRead.h"
+#include "neverd/loader/RelocationProvenance.h"
 #include "neverd/symbolic/SymDispatch.h"
 
 #include "llvm/Support/Debug.h"
@@ -114,7 +117,7 @@ bool jumpTableTargetLoadUsesDefaultAddressSpace(llvm::ArrayRef<LowOp> Ops,
 }
 
 //===----------------------------------------------------------------------===//
-// ARM-family target detectors (tryARMTableBranch, tryAArch64CompactTable) live
+// ARM-family target detectors (tryARMTableBranch, tryCompactTable) live
 // in JumpTableResolverARM.cpp.  They are the only architecture-gated table
 // recognizers; every other strategy -- the guard/bounds analysis in
 // JumpTableResolverGuards.cpp, source/stack/shape detectors in their dedicated
@@ -2015,16 +2018,16 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
   if (Recovered && !HasOccurrenceMetadata(Info))
     Recovered = RejectIncompleteCandidate();
 
-  // Strategy 1b: AArch64 compact byte/halfword table (separate entry base and
-  // code anchor, scaled entries) — must precede the generic relative resolver,
-  // which would otherwise latch onto the entry base as the (wrong) target base.
-  bool RecoveredAArch64Compact = false;
+  // Strategy 1b: compact byte/halfword table of AArch64 and ARM code (separate
+  // entry base and code anchor, scaled entries) — must precede the generic
+  // relative resolver, which would otherwise latch onto the entry base as the
+  // (wrong) target base.
+  bool RecoveredCompact = false;
   bool CompactOwnerCapacity = false;
   uint32_t CompactRecordSlots = 0;
   if (!Recovered) {
-    Recovered =
-        tryAArch64CompactTable(Img, Rec, Info, &CandidateEvidenceBudget);
-    RecoveredAArch64Compact = Recovered;
+    Recovered = tryCompactTable(Img, Rec, Info, &CandidateEvidenceBudget);
+    RecoveredCompact = Recovered;
   }
   // Compact byte/halfword tables have no per-entry relocations, so the generic
   // relocation-run inventory below cannot establish their readable storage
@@ -2033,7 +2036,7 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
   // mask, or modulo fixed point.  This lets a loop-carried compact selector
   // decode already-authorized targets and monotonically discover the rest
   // without treating adjacent data as a feasible runtime coordinate.
-  if (RecoveredAArch64Compact && Info.HasBaseAddr && Info.EntrySize != 0 &&
+  if (RecoveredCompact && Info.HasBaseAddr && Info.EntrySize != 0 &&
       Info.PhysicalCapacity == 0) {
     if (!consumeCandidateProducts(
             {{Img.Segments.size(), 8}, {Img.Sections.size(), 16}, {1, 20}}))
@@ -2259,7 +2262,8 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
     for (const auto &[Reg, Bytes] : Candidates) {
       symbolic::SymContext SymCtx;
       std::optional<symbolic::DispatchShape> Candidate =
-          symbolic::analyzeDispatch(SymCtx, Rec.Ops, Reg, Bytes);
+          symbolic::analyzeDispatch(SymCtx, Rec.Ops, Reg, Bytes,
+                                    Img.getPointerSize());
       if (!Candidate || Candidate->EntryStride == 0 ||
           Candidate->EntryScale > std::numeric_limits<uint32_t>::max())
         continue;
@@ -2298,10 +2302,15 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
           continue;
         const NdVar &LoadAddress = Load.Inputs[Load.NumInputs >= 2 ? 1 : 0];
         int AddIdx = reachingDefIdx(Rec.Ops, I - 1, LoadAddress);
-        for (int Guard = 0;
-             AddIdx >= 0 && Rec.Ops[AddIdx].Opcode == NdOp::COPY &&
-             Rec.Ops[AddIdx].NumInputs >= 1 &&
-             Guard < limits::kMaxQuasiCopyDepth;
+        // The address itself, or one of a 32-bit machine widened for the load.
+        const auto HandsAddressOn = [&](const LowOp &Op) {
+          return Op.NumInputs >= 1 &&
+                 (Op.Opcode == NdOp::COPY ||
+                  (Op.Opcode == NdOp::INT_ZEXT &&
+                   Op.Inputs[0].Size == Img.getPointerSize()));
+        };
+        for (int Guard = 0; AddIdx >= 0 && HandsAddressOn(Rec.Ops[AddIdx]) &&
+                            Guard < limits::kMaxQuasiCopyDepth;
              ++Guard)
           AddIdx =
               reachingDefIdx(Rec.Ops, AddIdx - 1, Rec.Ops[AddIdx].Inputs[0]);
@@ -2420,12 +2429,21 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
   }
   CandidateEvidenceShapeClaimed = true;
 
-  if (Img.Arch == Arch::ARM &&
-      (Rec.Mode == InstructionMode::Thumb ||
-       Rec.Mode == InstructionMode::ARM) &&
-      Rec.TargetMode == LowInstructionTargetMode::FromTargetBit0 &&
-      Info.IsRelative && Info.EntrySize == sizeof(uint32_t))
-    Info.RelativeExchangeMode = Rec.Mode;
+  // An entry that is an address, and a sum that BX or A32 ALUWritePC takes,
+  // selects the state in bit 0.  A Thumb `mov pc, rN` ignores that bit.
+  if (Img.Arch == Arch::ARM && (Rec.Mode == InstructionMode::Thumb ||
+                                Rec.Mode == InstructionMode::ARM)) {
+    const bool Absolute = !Info.IsRelative && !Info.HasTargetBase;
+    if (Rec.TargetMode == LowInstructionTargetMode::FromTargetBit0) {
+      if (Absolute || Rec.Mode == InstructionMode::ARM ||
+          Info.EntrySize == sizeof(uint32_t))
+        Info.ExchangeMode = Rec.Mode;
+    } else if (Absolute && Rec.Mode == InstructionMode::Thumb &&
+               Rec.TargetMode == LowInstructionTargetMode::Preserve) {
+      Info.ExchangeMode = Rec.Mode;
+      Info.KeepsState = true;
+    }
+  }
 
   const size_t AnchorOccurrences =
       RelocatedInstructionAddressOccurrences.size();
@@ -2584,54 +2602,13 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
   // conservative envelope.  The opaque identity classifier needs one.
   auto PrepayPhysicalTargetInventory = [&](size_t ExpectedTargets,
                                            size_t ValidationPasses) {
-    const size_t KnownEntryLookup =
-        orderedLookupWork(knownFunctionEntryCount());
-    const size_t RuntimeEntryLookup =
-        orderedLookupWork(Img.RuntimeFunctionAddrs.size());
-    const size_t VerifiedEntryLookup =
-        orderedLookupWork(Img.VerifiedFunctionEntries.size());
-    const size_t ImportStubLookup =
-        orderedLookupWork(Img.ImportStubIndices.size());
-    const size_t InsnLookup = orderedLookupWork(Insns.size());
-    const auto FragmentWork =
-        explicitFunctionFragmentLookupWork(Img, ExecutableCodeOwners);
-    if (!FragmentWork) {
+    const auto TargetWork = targetCheckWork(Img);
+    if (!TargetWork) {
       consumeCandidateEvidence(std::numeric_limits<size_t>::max());
       return false;
     }
     return consumeCandidateFactorProduct(
-               {ExpectedTargets, ValidationPasses, 16}) &&
-           consumeCandidateFactorProduct({ExpectedTargets, ValidationPasses,
-                                          orderedLookupWork(Img.Symbols.size()),
-                                          4}) &&
-           consumeCandidateFactorProduct(
-               {ExpectedTargets, ValidationPasses, Img.Segments.size(), 16}) &&
-           consumeCandidateFactorProduct(
-               {ExpectedTargets, ValidationPasses, Img.Sections.size(), 8}) &&
-           consumeCandidateFactorProduct(
-               {ExpectedTargets, ValidationPasses, *FragmentWork}) &&
-           consumeCandidateFactorProduct({ExpectedTargets, ValidationPasses,
-                                          Img.ImportStubRanges.size(), 3}) &&
-           consumeCandidateFactorProduct(
-               {ExpectedTargets, ValidationPasses, Img.Imports.size(), 2}) &&
-           consumeCandidateFactorProduct({ExpectedTargets, ValidationPasses,
-                                          Img.KnownCodeRanges.size(), 2}) &&
-           consumeCandidateFactorProduct({ExpectedTargets, ValidationPasses,
-                                          Img.Imports.size(),
-                                          Img.Segments.size(), 4}) &&
-           consumeCandidateFactorProduct({ExpectedTargets, ValidationPasses,
-                                          Img.Imports.size(),
-                                          Img.Sections.size(), 4}) &&
-           consumeCandidateFactorProduct(
-               {ExpectedTargets, ValidationPasses, RuntimeEntryLookup, 2}) &&
-           consumeCandidateFactorProduct(
-               {ExpectedTargets, ValidationPasses, VerifiedEntryLookup, 2}) &&
-           consumeCandidateFactorProduct(
-               {ExpectedTargets, ValidationPasses, ImportStubLookup, 2}) &&
-           consumeCandidateFactorProduct(
-               {ExpectedTargets, ValidationPasses, InsnLookup}) &&
-           consumeCandidateFactorProduct(
-               {ExpectedTargets, ValidationPasses, KnownEntryLookup, 2});
+        {ExpectedTargets, ValidationPasses, *TargetWork});
   };
 
   // An incomplete module-arbitration fallback may preserve an unresolved
@@ -2778,7 +2755,8 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
         return std::nullopt;
       const size_t Offset = static_cast<size_t>(Target - Segment->VA);
       if (!rangeInBounds(Offset, Align, Segment->Data.size()) ||
-          !Img.hasExecutableCodeOwnerRange(Target, Align))
+          !hasExecutableCodeOwnerRange(Img, Target, Align,
+                                       ExecutableCodeOwners))
         return std::nullopt;
       const bool InAuthoritativeBody =
           AuthoritativeCurrentFuncRange &&
@@ -3886,6 +3864,22 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
     Info.IndexDomainAuthenticated = true;
     observeGroupProof("post-domain");
   }
+  auto relocationFree = [&](va_t First, va_t End) -> bool {
+    if (!consumeCandidateFactorProduct({Img.ImportStorageSlots.size() +
+                                            Img.ImportPtrSlots.size() +
+                                            Img.DyldBindSlots.size() + 1,
+                                        Img.Segments.size() + 1, 12}) ||
+        !consumeCandidateProducts(
+            {{Info.MaxEntries, 1},
+             {orderedLookupWork(Img.CodePtrRelocSlots.size()), 1},
+             {orderedLookupWork(Img.DataPtrRelocSlots.size()), 1},
+             {orderedLookupWork(Img.RelDataPtrRelocSlots.size()), 1},
+             {orderedLookupWork(Img.RelCodeRelocSlots.size()), 1},
+             {Img.BaseRelocations.size(), 2},
+             {Img.Relocations.size(), 2}}))
+      return false;
+    return !hasRelocationProvenanceIn(Img, First, End);
+  };
   // Linked x64 PE RVA switches have no per-entry relocation run: the exact
   // unsigned range guard is their only slot-domain certificate.  Keep this
   // encoding separate from generic compact relative tables, reject mixed
@@ -3900,40 +3894,11 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
         Info.MaxEntries < limits::kMinJumpTableEntries ||
         Info.MaxEntries > limits::kMaxJumpTableEntries)
       return {};
-    if (!consumeCandidateFactorProduct({Info.MaxEntries, 25}) ||
-        !consumeCandidateFactorProduct(
-            {Info.MaxEntries, Img.Segments.size(), 12}) ||
-        !consumeCandidateFactorProduct(
-            {Info.MaxEntries,
-             orderedLookupWork(Img.CodePtrRelocSlots.size())}) ||
-        !consumeCandidateFactorProduct(
-            {Info.MaxEntries,
-             orderedLookupWork(Img.DataPtrRelocSlots.size())}) ||
-        !consumeCandidateFactorProduct(
-            {Info.MaxEntries,
-             orderedLookupWork(Img.RelDataPtrRelocSlots.size())}) ||
-        !consumeCandidateFactorProduct(
-            {Info.MaxEntries,
-             orderedLookupWork(Img.RelCodeRelocSlots.size())}) ||
-        !consumeCandidateFactorProduct(
-            {Info.MaxEntries,
-             orderedLookupWork(Img.ImportStorageSlots.size())}) ||
-        !consumeCandidateFactorProduct(
-            {Info.MaxEntries, orderedLookupWork(Img.ImportPtrSlots.size())}) ||
-        !consumeCandidateFactorProduct(
-            {Info.MaxEntries, orderedLookupWork(Img.DyldBindSlots.size())}) ||
-        !consumeCandidateFactorProduct(
-            {Info.MaxEntries, Img.BaseRelocations.size()}) ||
-        !consumeCandidateFactorProduct(
-            {Info.MaxEntries, Img.Relocations.size()}))
+    const uint64_t TableBytes = uint64_t{Info.MaxEntries} * Info.EntrySize;
+    if (TableBytes > InvalidVA - Info.BaseAddr)
       return {};
-    for (uint32_t Slot = 0; Slot < Info.MaxEntries; ++Slot) {
-      if (Slot > (InvalidVA - Info.BaseAddr) / Info.EntrySize)
-        return {};
-      const va_t SlotVA = Info.BaseAddr + uint64_t{Slot} * Info.EntrySize;
-      if (Img.hasRelocationProvenanceAt(SlotVA))
-        return {};
-    }
+    if (!relocationFree(Info.BaseAddr, Info.BaseAddr + TableBytes))
+      return {};
   }
 
   // Record a PIC relative relocation run as physical capacity.  It proves that
@@ -4193,6 +4158,11 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
     CandidateValidatedPhysicalTableIdentity = true;
     return true;
   };
+  const bool MIPSOffsets =
+      mips::hasClassicProcedureMode(Img) && Img.MIPS->PICGP &&
+      Info.HasBaseAddr && Info.HasTargetBase && Info.IsRelative &&
+      Info.IsSigned && Info.EntrySize == Img.getPointerSize() &&
+      Info.TargetBase == mipsRegisterCodeAddress(Img.Arch, *Img.MIPS->PICGP);
   // Absolute code-pointer relocations likewise authenticate storage capacity,
   // never a selector domain.  An unguarded `switch(x & mask)` is accepted only
   // when the exact mask occurrence proves its feasible runtime coordinates;
@@ -5226,6 +5196,36 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
     return {};
   }
 
+  // For linked words without relocation evidence, require every slot in the
+  // proved domain to be immutable and free of overlapping loader writes.
+  const bool MIPSAbsolute =
+      isMIPS64(Img.Arch) && !Info.IsRelative && !Info.RelocAbsolute &&
+      Info.HasBaseAddr && Info.EntrySize == Img.getPointerSize() &&
+      Info.AuthenticatedDisplacedAddress.RuntimeBaseUse.Value.Size != 0;
+  if (MIPSAbsolute && !Img.numbersAreAddresses())
+    return {};
+  if (MIPSOffsets || MIPSAbsolute) {
+    if (Info.MaxEntries > limits::kMaxJumpTableEntries || !Info.EntrySize ||
+        Info.BaseAddr % Info.EntrySize || Info.EntryScale != 1 ||
+        PhysicalEntryStride != Info.EntrySize ||
+        !Info.RuntimeSlotIndices.empty())
+      return {};
+    const uint64_t Bytes = uint64_t{Info.MaxEntries} * Info.EntrySize;
+    const uint64_t First =
+        Info.BaseAddr - std::min<uint64_t>(Info.BaseAddr, Info.EntrySize - 1);
+    if (Bytes > InvalidVA - Info.BaseAddr ||
+        (Info.EntrySize == sizeof(uint32_t) &&
+         Info.BaseAddr + Bytes > (uint64_t{1} << 32)) ||
+        !consumeCandidateProducts(
+            {{Img.Segments.size(), 4},
+             {Img.BytePatchRanges.size(), 4},
+             {Img.ELFMetadata ? Img.ELFMetadata->ProgramHeaders.size() : 0,
+              12}}) ||
+        !Img.readOnlyAfterRelocations(Info.BaseAddr, Bytes) ||
+        Img.hasBytePatchIn(Info.BaseAddr, Bytes) ||
+        !relocationFree(First, Info.BaseAddr + Bytes))
+      return {};
+  }
   // Capacity constrains an authenticated domain; it never supplies one.  A
   // domain that exceeds known storage cannot be repaired by taking min(),
   // because that would silently drop feasible selector values.

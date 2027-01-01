@@ -133,7 +133,7 @@ FocusScope {
             id: copyLocation
             objectName: "copySourceLocation"
             glyph: copied.running ? "check" : "copy"
-            glyphColor: copied.running ? Theme.resultInk : Theme.secondary
+            glyphColor: copied.running ? Theme.resultInk : commandInk
             hint: copied.running ? qsTranslate("ChatTranscript", "Copied")
                                  : qsTr("Copy file location") + " · " + copyKey.nativeText + "\n" + preview.location
             focusPolicy: Qt.TabFocus
@@ -147,7 +147,6 @@ FocusScope {
             objectName: "attachSourceSelection"
             visible: preview.hasSelection
             glyph: "quote"
-            glyphColor: Theme.resultInk
             hint: qsTranslate("MarkdownView", "Attach as reference")
             text: metrics.advanceWidth(hint) + lineButton.implicitWidth + 2 * Theme.rowHeight
                   + Theme.iconSize + 3 * Theme.spaceMedium < bar.width ? hint : ""

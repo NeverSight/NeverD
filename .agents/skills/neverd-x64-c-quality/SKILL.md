@@ -38,6 +38,160 @@ Yardstick (not a private guest binary):
 Do not start a full-image decompile. Do not spawn a second IDA analysis.
 Do not commit guest product or game strings.
 
+## Stack layout
+
+This rule applies to every target, not just x64. Normal F5 (HighC and LLVM C)
+shows the typed locals and their uses, not the generated `stack_storage` or
+`frame0` wrapper and unused `gap*` padding. **Stack layout** restores the
+original declaration and qualifications for inspection. It is a session
+display choice, not Fast mode, a source option or a new analysis.
+
+Ordinary `neverd decompile` C text (stdout and `-o`, including `--llvm`)
+uses the same `tools/common/reading/StackLayout.cpp` plan. `--stack-layout`
+restores just the stack spelling; `--exact` also expands x87. Never apply a
+single-function proof across a unit. JSON text and rows, manual stack
+policies, exports, Fast and the engine's C remain unprojected. Test the
+actual command, not only the pages the SDK returns.
+
+- Respect the engine's object boundaries. `settleFrameRegions`, HighC's
+  `splitFrameStorage` and LLVM C's `SplitPrivateFramePass` decide what is
+  separate. In `CFrameRecordMembers` a byte run named by its place (e.g.
+  `var_m30[24]`) is **not** padding even if no statement names it directly.
+  Never drop its bytes or infer a larger source variable from its neighbour.
+  The compiler can add implicit padding; don't infer adjacency by counting
+  lines in a declaration.
+- For independent address-taken locals require the current function's
+  `frame_views.objects` from `sourceFrameObjects`, not a familiar field
+  pattern. Match every start, extent, type and use. In a straight-line
+  Win64 name construction, verify the actual import module, slots, argument
+  definitions and all stack uses. An output handle can be a `void *`,
+  a descriptor an `_UNICODE_STRING` and its retained buffer a `wchar_t`
+  array. A named byte tail may be **incorporated**, never discarded, when
+  this evidence covers it and nothing observes it independently.
+- A formatter count bounds writes, not the allocation or a subsequent
+  NUL scan. Check the immutable UTF-16 format and the promoted operand.
+  `_snwprintf` can fill its count without terminating. When the result
+  is not proved strictly shorter, preserve the following contiguous wide
+  storage and use an interior pointer (`wide_view`), or keep the record.
+  Do not assume two memory loads agree or import one caller's range.
+- Prove zero expansion independently of separation. Require both a run
+  of ordinary zero stores before optimization (`sourceFrameZeroRuns`)
+  and a matching nonvolatile constant LLVM fill in this exact C render
+  (`frame_views.zeros`). Expand only a standalone statement covering
+  multiple contiguous whole unsigned fields. Never match a call by text,
+  erase padding, cross a nested member, or change an unbraced conditional.
+  Keep the record if needed. Map all resulting lines back to the same
+  source row; the layout toggle and full copy restore the original call.
+- Optimize the reading view for meaning, not byte-for-byte reproduction.
+  Keep it valid C. Never invent syntax such as `frame { ... }`.
+  A fixed-width access wholly inside a proven scalar may use the member's
+  address plus the residual byte offset. Prove both ends from the emitted
+  declarations, not from `var_mNN` names or the nearest field.
+- Treat `&record.member` and array decay as possible exposure of **other
+  bytes**, not just the named member. A copy starting at an eight-byte
+  field can cover the next 24 bytes. Where the only use is a type-erased
+  address, an aligned byte buffer can show the proven 32-byte backing
+  extent if the tail is an unreferenced `gap`, not a named object.
+  Keep the original alignment, including within a larger record. Never
+  infer size from a call, variable name or guessed argument type.
+- An unused gap just before a fixed-width integer can be implicit if the
+  object's own explicit alignment on the member produces its **exact**
+  offset. Check the whole prefix first. Moving `_Alignas` / `alignas` can
+  round up the type's tail: keep the original layout for any whole-record
+  or type use, including `sizeof`. Never replace a named reachable run.
+- Where an address can reach neighbouring fields, **one array with local
+  views is still one object**, not a set of independent variables. Use the
+  shared `StackViews` rule for both writers. Prove the
+  complete extent including internal gaps and named byte runs, the explicit
+  alignment, and every access before removing the record. Keep the first
+  integer's element type, use constant pointers at exact element indices,
+  and pass the pointer value, **not the address of the pointer**. A contained
+  byte offset becomes a subscript only at the matching width and signedness.
+  Never turn a signed view of a single unsigned element into another array.
+  Keep a named byte run's own pointer if its start is a proven element
+  boundary and its only use is its explicitly erased address. One lone
+  address does not justify erasing an otherwise unreferenced named member.
+  Do not move a load out of a condition. The array bounds describe storage,
+  not a recovered source type or the write count of a particular callee.
+- **Indexing and separating storage are different decisions.** Prefer
+  `p[0]` and `p[1]` over another alias when only `p` is addressed and
+  every access has the array's element type. Fold a corresponding signed
+  read into an unsigned element only under an immediate conversion to
+  that unsigned type. Keep real signed comparisons and distinct addresses.
+  Without a separation proof, `p` still points into the **whole** array.
+- Split a leading scalar from an aligned array only when the shared
+  `sourceFrameSuffix` query proves direct scalar accesses and accounts
+  for every derived address, including dynamic reads and **both** sides
+  of the call. A parameter count, a gap, an unsigned-looking expression
+  or the lack of `&scalar` is not that proof. Consume the optional
+  `frame_suffix` on the same complete source page; match total size, scalar
+  width, boundary and alignment against the declarations. Keep all bytes
+  from the boundary through the original end. Never infer an array bound
+  from a write count or change the underlying frame, ABI or IR. Missing
+  evidence, a possible backward access, capture or observable address
+  difference must leave shared storage. Test those failures and check
+  that a subscript still navigates to its original member and instruction.
+- **Prove alignment separately from separation.** A record's original
+  alignment is not the requirement of a detached array. Use the optional
+  `frame_suffix.alignment` only after matching the entire split proof.
+  Omit `_Alignas` / `alignas` when the element's natural alignment suffices;
+  otherwise show the proved minimum. Missing or invalid alignment evidence
+  keeps the original qualifier. Never strip one that places a member, protects
+  an escaping pointer or belongs to a global or an analyst's declaration.
+  For a bare byte array, check every use: direct element reads and writes
+  need no extra alignment, but `&buffer[i]` and array decay expose addresses.
+- Keeping the **whole** object needs a different proof. `frame_alignment`
+  must match its byte extent and cover every direct access, fixed borrow and
+  outgoing argument slot. It permits no split. A byte offset passed as
+  an address still pins the layout. Only ignore a narrow register merge
+  or an upper slice when `MedByteDemand` proves it unobserved; reject
+  anything read or handed back. Join only adjacent plain declarations
+  in a retained record; never reorder fields, lose a dimension or let a
+  pointer star change owners. A trusted void byte copy
+  contributes bounds, not a word width. Re-spell an entire address-only byte
+  array as unsigned words only with uniform `element_bytes`, exact capacity
+  and immediate pointer erasure at every use. Never change the stride of an
+  indexed or observed array. A missing body, capture, unknown call contract,
+  overrun or misaligned displacement keeps the original guarantee.
+- Account for the accesses in **both generated C functions**, not just the
+  machine's tolerance of unaligned loads. Check widths, displacements and
+  strides. A cast to a wider pointer can promise more alignment even with
+  `-fno-strict-aliasing`. The checked indexed borrower uses the writers'
+  exact-width byte copies; never narrow a transaction or move a guarded read.
+  Verify the borrower independently of view order. Ordered, observed, special
+  or unproven accesses are not candidates for that substitution. Exercise
+  `SourceFrameSuffix.*`, `SourceFrameAlignment.*`, `NeverDWorkerStackFrame`,
+  `NeverDWorkerCLIStackFrame` and `NeverDGuiLibraryView`.
+- If these proofs fail, retain the C `struct`, alignment, `frame.member`
+  accesses and offsets. Examples include a typed pointer escape, arithmetic
+  before pointer erasure, mixed-width value uses, indexing a named tail,
+  user names, or a jump bypassing pointer initialization. For an unresolved base
+  use, keep the original fields and all their bytes. Necessary padding may
+  share the previous declaration's line; it must still be valid C, not a
+  comment or an approximation. Never shrink a record under a live offset.
+- Compile the complete projected unit, with includes and normal folds
+  expanded, as well as the original C for both backends. Full copy restores
+  the source and therefore cannot test the projected spelling. A successful
+  compile does not by itself prove layout or alias equivalence. Compare
+  compiler layouts, alignment, array capacity, byte ranges behind passed
+  addresses and the widths and offsets of loads/stores. Exercise writes
+  through one view and reads through another on a synthetic fixture.
+- Keep the shared edits in original UTF-8 byte coordinates. The workbench
+  adapts these once in `tools/neverd-gui/LibraryCodeView.cpp` and
+  `app/CodeView.cpp`. Work in original coordinates for mappings, names, edits,
+  search and copying. Preserve the addressed bytes. Do not strip
+  names by substring or rewrite strings, comments, user locals or other
+  records. Leave ambiguous layouts intact.
+- Never remove storage, change offsets or narrow an object in HighC, LLVMC,
+  IR or stack recovery to make F5 shorter. Escaped addresses, aliasing,
+  partial writes and live bytes still require proof on both routes. Inspect
+  the full layout and exported C when judging a semantic fix. Machine codegen
+  consumes LLVM IR, not the workbench text. The source replacement editor
+  starts with the engine's original C, not the reading projection.
+- Check `LibraryCodeViewTests` and `stackLayoutSwitchKeepsBothSourcesAndCursor`
+  plus a real function with a frame and one without. Verify navigation, full
+  copy/export and an off/on/off round trip. See the [GUI tests](../../../docs/testing.md).
+
 ## Settled C policy
 
 Put the decision in one emitter helper and keep HighC/LLVMC consistent.
@@ -86,7 +240,10 @@ Put the decision in one emitter helper and keep HighC/LLVMC consistent.
 - Compact unused HighC params only when unused count ≥ 4 (do not drop
   `identity(values, 0)`).
 - x86 `call dword ptr [IAT]` is an import, not `call eax`.
-- Integer wrapping casts stay; `HighCIntegerWidths` needs them.
+- Integer wrapping casts stay on values; `HighCIntegerWidths` needs them.
+  An ordinary call left as an `ExprStmt` after dropping its dead destination
+  is a statement, not a read of the return register. Use `callStatementText`;
+  `HighCResultNames.OnlyAReadWidensTheCallResult` checks both cases.
 
 ## How to change it
 

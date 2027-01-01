@@ -54,9 +54,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Check out the Harness interpreter and terminal sources
+      - name: Check out the pinned LLVM, Harness interpreter and terminal sources
         shell: bash
-        run: git submodule update --init --depth 1 third_party/monty third_party/FTXUI
+        run: git submodule update --init --depth 1 third_party/llvm-project third_party/monty third_party/FTXUI
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'
@@ -121,8 +121,17 @@ jobs:
             export PATH="$msvc:$PATH"
           fi
           qt_root="$RUNNER_TEMP/Qt/6.12.0/${{ matrix.qt_dir }}"
+          # The fixture replaces the engine, not the workbench updater's
+          # LLVM dependencies. Use the fork's build tree, not a host SDK.
+          cmake -S third_party/llvm-project/llvm -B build-gui-llvm -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD=Native \
+            -DLLVM_ENABLE_RTTI=ON -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
+            -DLLVM_INCLUDE_TOOLS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF \
+            -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF
+          python scripts/build.py build-gui-llvm --parallel 3 --target LLVMSupport LLVMTargetParser
           cmake -S tools/neverd-gui -B build-gui -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_DIR="$GITHUB_WORKSPACE/build-gui-llvm/lib/cmake/llvm" \
             -DCMAKE_PREFIX_PATH="$qt_root" \
             -DNEVERD_ENGINE_LIBRARY="$GITHUB_WORKSPACE/build-fixture/bin/${{ matrix.library }}" \
             -DNEVERD_ENGINE_IMPLIB="$GITHUB_WORKSPACE/build-fixture/bin/neverd_fixture.lib" \
@@ -357,6 +366,20 @@ jobs:
             exit "$ctest_status"
           fi
           ctest --test-dir build-gui --output-on-failure
+      - name: Check consecutive Windows native UI runs
+        if: ${{ success() && runner.os == 'Windows' }}
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -eo pipefail
+          # The full run was the first pass. Never retry a failure or
+          # overwrite its QtTest report when CTest gets no console output.
+          for round in 2 3; do
+            mv build-gui/NativeUi-qtest.txt "build-gui/ci-diagnostics/native-ui-$((round-1)).txt"
+            ctest --test-dir build-gui --no-tests=error --output-on-failure -R '^NeverDGuiNativeUi$'
+            grep -E 'PASS +: NativeUiTests::cleanupTestCase\(\)' build-gui/NativeUi-qtest.txt
+          done
       - name: Retain desktop GUI contract diagnostics
         id: gui_diagnostics
         if: ${{ always() && runner.os != 'Linux' }}
@@ -375,6 +398,9 @@ jobs:
           limit = 4 * 1024 * 1024
           files = {
               "units.txt": "ci-diagnostics/units.txt",
+              "update.txt": "ci-diagnostics/update.txt",
+              "signature-download.txt": "ci-diagnostics/signature-download.txt",
+              "native-ui.txt": "NativeUi-qtest.txt",
               "controller.txt": "ci-diagnostics/controller.txt",
               "controller.xml": "ci-diagnostics/controller.xml",
               "harness-appearance.txt": "HarnessAppearance-qtest.txt",
@@ -390,6 +416,10 @@ jobs:
               "LastTest.log": "Testing/Temporary/LastTest.log",
               "LastTestsFailed.log": "Testing/Temporary/LastTestsFailed.log",
           }
+          for n in (1, 2):
+              report = f"ci-diagnostics/native-ui-{n}.txt"
+              if (build / report).exists():
+                  files[f"native-ui-{n}.txt"] = report
           records = []
           for name, relative in files.items():
               source = build / relative
@@ -545,17 +575,18 @@ jobs:
     name: Harness handoff (${{ matrix.runner }})
     if: ${{ inputs.handoff_only && (!inputs.handoff_head || inputs.handoff_head == github.sha) }}
     runs-on: ${{ matrix.runner }}
-    # A cold MSVC build reaches the SDK after two hours. Keep the
-    # individual CTest timeouts independent of this build allowance.
-    timeout-minutes: ${{ matrix.host == 'windows' && 210 || 120 }}
+    # Cold LLVM and SDK builds have exceeded three hours on Ubuntu.
+    # Keep the individual CTest timeouts independent of the build allowance.
+    timeout-minutes: ${{ matrix.host == 'linux' && 240 || matrix.host == 'windows' && 210 || 180 }}
     strategy:
       max-parallel: 2
       fail-fast: false
       matrix:
         include:
-          - {runner: ubuntu-24.04, host: linux, arch: linux_gcc_64, qt_dir: gcc_64, cc: clang-18, cxx: clang++-18}
-          - {runner: windows-2025, host: windows, arch: win64_msvc2022_64, qt_dir: msvc2022_64, cc: cl, cxx: cl}
+          # Request macOS early. The third job can wait hours for a slot.
           - {runner: macos-15, host: mac, arch: clang_64, qt_dir: macos, cc: clang, cxx: clang++}
+          - {runner: windows-2025, host: windows, arch: win64_msvc2022_64, qt_dir: msvc2022_64, cc: cl, cxx: cl}
+          - {runner: ubuntu-24.04, host: linux, arch: linux_gcc_64, qt_dir: gcc_64, cc: clang-18, cxx: clang++-18}
     env:
       SCCACHE_GHA_ENABLED: 'true'
     defaults:
@@ -611,7 +642,8 @@ jobs:
             -DNEVERD_ENABLE_PYTHON_PLUGINS=OFF -DBUILD_TESTING=ON \
             -DNEVERD_BUILD_GUI=ON -DNEVERD_BUILD_HARNESS=ON -DNEVERD_WORKER_REAL_ENGINE_TESTS=ON
           python scripts/build.py build-handoff --parallel 4 --target \
-            NeverDHarnessHandoffTests NeverDHarnessChangeReviewTests neverd-gui neverd-harness-gui
+            NeverDHarnessHandoffTests NeverDHarnessChangeReviewTests neverd-gui neverd-harness-gui \
+            neverd-gui-native-ui-tests neverd-mcp-tests neverd-mcp-process-tests
       - name: Verify real handoff, review history and gateway isolation (no skips)
         run: |
           set -eo pipefail
@@ -619,17 +651,31 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then suffix=.exe; fi
           export NEVERD_HARNESS_ND_WORKER="$GITHUB_WORKSPACE/build-handoff/bin/neverd-worker$suffix"
           export NEVERD_HARNESS_FIXTURE="$GITHUB_WORKSPACE/codec.dll"
+          # The process harness uses posix_spawn. AnalysisQueries checks the
+          # no-image solver through both providers on every platform.
+          desktop=(NeverDGuiNativeUi NeverDMCP NeverDMCPSharedFile NeverDMCPAnalysisQueries)
+          desktop+=(NeverDWorkerKeptReads NeverDWorkerDeclaredRender
+                    NeverDWorkerSourceVariableTypes NeverDWorkerNativeMapping)
+          if [ "$RUNNER_OS" != Windows ]; then desktop+=(NeverDMCPProcess); fi
+          selection=$(IFS='|'; echo "${desktop[*]}")
           # On Windows CTest can report success without forwarding QtTest
-          # output. Read the two logs from those same invocations, not a retry.
+          # output. Read the logs from those same invocations, not a retry.
           status=0
           ctest --test-dir build-handoff -C Release --no-tests=error --output-on-failure \
-            -R '^NeverDHarness[.](Handoff|HandoffStudy|ChangeReview|gateway_protocol)$' | tee handoff.log || status=$?
-          cat build-handoff/{Handoff,ChangeReview}-qtest.txt | tee -a handoff.log
+            -R "^(NeverDHarness[.](Handoff|HandoffStudy|ChangeReview|gateway_protocol)|$selection)$" | tee handoff.log || status=$?
+          cat build-handoff/{Handoff,ChangeReview,NativeUi}-qtest.txt | tee -a handoff.log
           if [ "$status" -ne 0 ]; then exit "$status"; fi
           # Check the named tests, not CTest's version-dependent summary.
           for suite in Handoff HandoffStudy ChangeReview gateway_protocol; do
             grep -E "Test +#[0-9]+: NeverDHarness[.]$suite +[. ]*Passed" handoff.log
           done
+          for suite in "${desktop[@]}"; do
+            grep -E "Test +#[0-9]+: $suite +[. ]*Passed" handoff.log
+          done
+          for route in attached-worker external-mcp; do
+            grep -E "PASS +: NativeUiTests::harnessChatUsesTheLiveWorkbenchAndReopensAfterHiding\($route\)" handoff.log
+          done
+          grep -E 'PASS +: NativeUiTests::cleanupTestCase\(\)' handoff.log
           grep -E 'PASS +: HandoffTests::evidenceRouting\(\)' handoff.log
           grep -E 'PASS +: HandoffTests::roundTrip\(\)' handoff.log
           grep -E 'PASS +: ChangeReviewTests::unavailableWriterNeverReceivesTheRequest\(\)' handoff.log
@@ -637,5 +683,10 @@ jobs:
           if grep -E 'SKIP +:|\*\*\*Skipped|Not Run' handoff.log; then exit 1; fi
       - name: Verify Harness terminal workspace
         run: |
+          set -eo pipefail
           ctest --test-dir build-handoff -C Release --no-tests=error --output-on-failure \
-            -R '^NeverDHarness[.]Terminal'
+            -R '^NeverDHarness[.]Terminal' | tee terminal.log
+          # These sessions require real object identity and instruction evidence.
+          for suite in Session Inspection Mouse History EvidencePages; do
+            grep -E "Test +#[0-9]+: NeverDHarness[.]Terminal$suite +[. ]*Passed" terminal.log
+          done

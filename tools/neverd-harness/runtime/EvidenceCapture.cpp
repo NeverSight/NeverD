@@ -27,14 +27,19 @@ EvidenceCapture *EvidenceCapture::captureAndSave(
   if (!location.isEmpty() && engine->native() &&
       !location["revision"].toString().isEmpty() &&
       location["revision"] == evidence["revision"]) {
-    evidence["location"] = location;
-    evidence["address"] = location["address"];
-    evidence["analysisProject"] = QFileInfo(object.Path).canonicalFilePath();
+    if (location.contains("document") && tool == "read_script_code") {
+      evidence["documentLocation"] = location;
+    } else {
+      evidence["location"] = location;
+      evidence["address"] = location["address"];
+      evidence["analysisProject"] = QFileInfo(object.Path).canonicalFilePath();
+    }
   }
   if (engine->attachedWorker() && !attached["revision"].toString().isEmpty() &&
       attached["revision"] == evidence["revision"]) {
     evidence["attachedLocation"] = attached;
-    evidence["address"] = attached["address"];
+    if (!attached.contains("document"))
+      evidence["address"] = attached["address"];
   }
   evidence["analysisSession"] = engine->identity();
   if (engine->attached())

@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+from socketserver import TCPServer
 import subprocess
 import sys
 import tempfile
@@ -34,8 +35,23 @@ from prepare_source_dialect_corpus import native_elf
 from terminal_screen import TerminalScreen
 
 F4, F5, F10 = b"\x1bOS", b"\x1b[15~", b"\x1b[21~"
+# ConPTY confirms bracketed paste. The private POSIX PTY leaves the mode
+# query unanswered until a test explicitly opts in.
+DEFAULT_SEND_HINT = "Enter Send" if os.name == "nt" else "F5 Send"
 CTRL_L = b"\x0c"
 SAMPLE_INSTRUCTION = re.compile(r"\bmov\s+eax,\s*(?:0x0*7|7)\b", re.IGNORECASE)
+
+
+class LoopbackServer(ThreadingHTTPServer):
+    """Keep the test servers on a numeric address, independent of reverse DNS."""
+
+    def __init__(self, handler):
+        super().__init__(("127.0.0.1", 0), handler)
+
+    def server_bind(self):
+        # HTTPServer normally looks up a name. All our clients use the bound IP.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
 
 
 class PosixPty:
@@ -83,7 +99,8 @@ class Terminal:
         self.transport.resize(columns, rows)
         self.screen.resize(columns, rows)
 
-    def expect(self, *texts):
+    def expect(self, *texts, absent=()):
+        """Wait for all required text and removals in the same visible frame."""
         deadline = time.monotonic() + 25
         while time.monotonic() < deadline:
             data = self.transport.read(max(0, deadline - time.monotonic()))
@@ -93,10 +110,13 @@ class Terminal:
             if self.screen.synchronized:
                 continue
             screen = self.screen.text()
-            if all(text.search(screen) if isinstance(text, re.Pattern) else text in screen
-                   for text in texts):
+            if (all(text.search(screen) if isinstance(text, re.Pattern) else text in screen
+                    for text in texts) and all(text not in screen for text in absent)):
                 return screen
-        raise AssertionError(f"Expected {texts!r} in the terminal. Last screen:\n{self.screen.text()}")
+        missing = f" without {absent!r}" if absent else ""
+        raise AssertionError(
+            f"Expected {texts!r}{missing} in the terminal. Last screen:\n{self.screen.text()}"
+        )
 
     def submit(self, text, *, chat=True):
         if os.name == "nt":
@@ -211,12 +231,14 @@ def prepare(cli, server, root):
 
 
 def exercise(tui, cli, root, server):
+    print("Loopback model ready. Checking non-interactive launch.", flush=True)
     noninteractive = subprocess.run(
         [tui, "--language", "en", "--data-dir", root / "noninteractive"], stdin=subprocess.DEVNULL,
         capture_output=True, timeout=10,
     )
     assert noninteractive.returncode == 2 and b"interactive terminal" in noninteractive.stderr
     assert not (root / "noninteractive").exists()
+    print("Preparing a saved conversation and worker evidence.", flush=True)
     server.plan, server.requests, server.times = [stream("COPPER noted.")], [], []
     session_id, evidence_id = prepare(cli, server, root)
     # The picker must locate the structured attachment even when the model
@@ -244,7 +266,7 @@ def exercise(tui, cli, root, server):
         if os.name != "nt":
             assert view.paste_query, "The TUI did not query bracketed-paste support"
             view.write(b"\x1b[?2004;1$y")
-            view.expect("Enter Send/Queue")
+            view.expect("Enter Send")
         view.submit(question)
         view.expect(reply, "READY")
         resumed_messages = server.requests[1]["messages"]
@@ -331,14 +353,22 @@ def exercise(tui, cli, root, server):
             reopened.write(F4)
             reopened.expect("按 ID 打开证据", "[1]")
             reopened.write(b"\r")
-            reopened.expect(SAMPLE_INSTRUCTION, "sample.elf")
+            reopened.expect(SAMPLE_INSTRUCTION, "sample.elf", evidence_id)
+            # The label uses wide cells. Keep it with its number even when
+            # the evidence ID below it has to wrap across two rows.
+            reopened.resize(32)
+            reopened.expect(SAMPLE_INSTRUCTION, "sample.elf", "修订版 1", absent=(evidence_id,))
+            reopened.resize(68)
+            reopened.expect(SAMPLE_INSTRUCTION, "修订版 1", evidence_id)
+            print("The revision label stayed intact at 32 columns and the same evidence ID returned at 68.",
+                  flush=True)
             reopened.write(b"\x1b")
             if os.name == "nt":
                 reopened.expect("Ctrl-P")
                 reopened.write(b"Saved\x0eline two.")
             else:
                 # This POSIX PTY withheld DECRQM. Return must edit the draft.
-                reopened.expect("F5 发送/排队")
+                reopened.expect("F5 发送")
                 reopened.write(b"Saved\rline two.")
             reopened.expect("line two.")
             reopened.quit()
@@ -350,16 +380,41 @@ def exercise(tui, cli, root, server):
     finally:
         workspace.close()
 
+    # A new profile has no model settings. Reading an existing session and
+    # attaching its evidence must still work without submitting the draft.
+    other = root / "unconfigured"
+    other.mkdir()
+    with terminal(tui, other, project=root / "book") as reopened:
+        reopened.expect("COPPER confirmed.", "line two.", "F9", "API URL")
+        reopened.write(F4)
+        reopened.expect("Open evidence by ID")
+        reopened.write(b"\r")
+        reopened.expect(SAMPLE_INSTRUCTION)
+        reopened.write(b"a")
+        reopened.expect("1 attached", "line two.", "F9")
+        reopened.write(F5)
+        reopened.expect("Model provider", "Draft kept")
+        reopened.write(b"\x1b")
+        reopened.expect("1 attached", "line two.", "F9", "API URL")
+        reopened.quit()
+    workspace = Workspace(cli, server, other)
+    try:
+        workspace.open()
+        assert workspace.state["activeProject"]["sessionId"] == session_id
+        assert workspace.state["draft"] == "Saved\nline two."
+        assert [row["evidenceId"] for row in workspace.state["draftContext"]] == [evidence_id]
+        assert len(server.requests) == 4
+    finally:
+        workspace.close()
+    print("Unconfigured profile reopened evidence and kept the unsent draft at provider setup.", flush=True)
+
 
 def run_fixture(exercise_scenario, description):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("tui", type=lambda p: Path(p).resolve())
     parser.add_argument("cli", type=lambda p: Path(p).resolve())
     args = parser.parse_args()
-    with (
-        tempfile.TemporaryDirectory() as temp,
-        ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server,
-    ):
+    with tempfile.TemporaryDirectory() as temp, LoopbackServer(Handler) as server:
         root = Path(temp)
         home = root / "user"
         home.mkdir()
@@ -386,4 +441,5 @@ def run_fixture(exercise_scenario, description):
 
 
 if __name__ == "__main__":
+    print("Starting the loopback model.", flush=True)
     run_fixture(exercise, __doc__)

@@ -28,21 +28,52 @@ unsigned ResultShape::bytes(unsigned Read, unsigned From) const {
   return Open && !Number ? 0 : Usual;
 }
 
-IndexLists IndexLists::inverted(size_t Count) const {
-  IndexLists By;
-  By.Ends.assign(Count + 1, 0);
-  for (const size_t Index : All)
-    if (Index != None)
-      ++By.Ends[Index + 1];
-  for (size_t I = 0; I < Count; ++I)
-    By.Ends[I + 1] += By.Ends[I];
-  By.All.resize(By.Ends[Count]);
-  std::vector<size_t> Next(By.Ends.begin(), By.Ends.end() - 1);
-  for (size_t Item = 0; Item + 1 < Ends.size(); ++Item)
-    for (const size_t Index : (*this)[Item])
-      if (Index != None)
-        By.All[Next[Index]++] = Item;
-  return By;
+std::vector<uint8_t> observedPairResults(const IndexLists &From,
+                                         size_t Observed) {
+  // One missing half rules out every function that hands the result back.
+  // Propagate that fact backwards once, including around cycles.
+  std::vector<uint8_t> Missing(From.size());
+  std::vector<size_t> Work;
+  const auto Reject = [&](size_t I) {
+    if (!Missing[I]) {
+      Missing[I] = 1;
+      Work.push_back(I);
+    }
+  };
+  for (size_t I = 0; I < From.size(); ++I)
+    for (size_t Source : From[I])
+      if (Source == IndexLists::None) {
+        Reject(I);
+        break;
+      }
+  if (!Work.empty()) {
+    const IndexLists Users = From.inverted(From.size());
+    while (!Work.empty()) {
+      const size_t I = Work.back();
+      Work.pop_back();
+      for (size_t User : Users[I])
+        Reject(User);
+    }
+  }
+
+  // Only surviving callers can observe their sources. If one exit of a
+  // wrapper ruled it out, another exit cannot establish a pair on its own.
+  std::vector<uint8_t> Pair(From.size());
+  const auto Show = [&](size_t I) {
+    if (!Missing[I] && !Pair[I]) {
+      Pair[I] = 1;
+      Work.push_back(I);
+    }
+  };
+  for (size_t I = 0; I < Observed; ++I)
+    Show(I);
+  while (!Work.empty()) {
+    const size_t I = Work.back();
+    Work.pop_back();
+    for (size_t Source : From[I])
+      Show(Source);
+  }
+  return Pair;
 }
 
 std::vector<uint8_t> settledResultBytes(llvm::ArrayRef<ResultShape> Shapes,

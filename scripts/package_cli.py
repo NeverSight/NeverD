@@ -38,6 +38,8 @@ HARNESS_NAMES = {"neverd-harness", "neverd-harness.exe", "ndh", "ndh.exe", "ndh.
 CLI_NAMES = {
     "neverd",
     "neverd.exe",
+    # The whole command line, which the light entry neverd becomes on Linux.
+    "neverd-cli",
     "neverd-mcp",
     "neverd-mcp.exe",
     "neverd-worker",
@@ -666,6 +668,7 @@ def prune_unreachable_linux_libraries(dest_bin: Path, search: list[Path]) -> Non
     """
     roots = [path for path in dest_bin.iterdir()
              if path.is_file() and not path.is_symlink() and is_cli_executable(path)]
+    roots.extend(dest_bin.glob("python/lib/python3.*/lib-dynload/*.so"))
     reachable = {Path(os.path.abspath(path)) for path in collect_runtime(roots, search)}
     reachable_names = {path.name for path in reachable}
     resolved_reachable: set[Path] | None = None
@@ -701,11 +704,15 @@ def copy_python_runtime(destination_bin: Path, libraries: list[Path]) -> None:
         if framework and framework.is_dir():
             dest = destination_bin / framework.name
             if not dest.exists():
+                # The CLI embeds CPython. Tcl/Tk and tkinter are unused, and
+                # the python.org Tcl framework cannot be ad-hoc signed because
+                # it carries unsigned scripts beside the Mach-O image.
                 shutil.copytree(
                     framework, dest, symlinks=True,
                     ignore=shutil.ignore_patterns(
                         "test", "tests", "idlelib", "tkinter", "turtledemo",
-                        "__pycache__", "*.pyc"))
+                        "__pycache__", "*.pyc", "Tcl.framework", "Tk.framework",
+                        "_tkinter*"))
             continue
         if library.suffix in {".dylib", ".so"} or "python" in library.name.lower():
             target = destination_bin / library.name
@@ -713,14 +720,58 @@ def copy_python_runtime(destination_bin: Path, libraries: list[Path]) -> None:
                 shutil.copy2(library, target)
 
 
-def copy_sdk(prefix: Path, payload: Path) -> None:
-    for relative in (Path("bin") / "sdk", Path("sdk"), Path("share") / "neverd" / "sdk"):
-        source = prefix / relative
-        if source.is_dir():
-            target = payload / "bin" / "sdk" if relative.name == "sdk" else payload / relative
-            if not target.exists():
-                shutil.copytree(source, target, symlinks=True)
-            return
+def macos_architectures(path: Path) -> list[str]:
+    lipo = shutil.which("lipo")
+    if not lipo:
+        return []
+    result = subprocess.run([lipo, "-archs", str(path)], capture_output=True, text=True)
+    if result.returncode:
+        return []
+    return result.stdout.split()
+
+
+def thin_macos_python_runtime(framework: Path, arch: str) -> None:
+    """Keep only the CLI target slice and drop images that cannot run on it."""
+    if not framework.is_dir():
+        return
+    lipo = shutil.which("lipo")
+    if not lipo:
+        raise SystemExit("lipo is required to thin the macOS Python runtime")
+    for path in sorted(framework.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        archs = macos_architectures(path)
+        if not archs:
+            continue
+        if arch not in archs:
+            path.unlink()
+            continue
+        if archs == [arch]:
+            continue
+        temporary = path.with_name(path.name + ".thin")
+        subprocess.run([lipo, "-thin", arch, str(path), "-output", str(temporary)],
+                       check=True, capture_output=True)
+        temporary.replace(path)
+    for path in sorted(framework.rglob("*"), reverse=True):
+        if path.is_symlink() and not path.exists():
+            path.unlink()
+
+
+def copy_python_support(prefix: Path, payload: Path) -> None:
+    """Relocate the SDK and its sibling official processor with the CLI engine."""
+    for root in (bin_dir(prefix), prefix / "lib", prefix / "lib64",
+                 prefix / "NeverD.app/Contents/Resources", prefix, prefix / "share/neverd"):
+        if not (root / "sdk").is_dir():
+            continue
+        destination = payload / "bin"
+        if not (destination / "sdk").exists():
+            shutil.copytree(root / "sdk", destination / "sdk", symlinks=True)
+        # Never ship the rest of a user's plugin directory with the CLI.
+        plugin = Path("plugins/architectures/zenella")
+        if (root / plugin / "zenella.py").is_file():
+            shutil.copytree(root / plugin, destination / plugin,
+                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        return
 
 
 def bundled_loader_path(binary: Path, dep: str, payload_bin: Path) -> str | None:
@@ -789,16 +840,33 @@ def sign_macos(path: Path) -> None:
 def rewrite_linux(binary: Path) -> None:
     if not is_elf(binary) or not shutil.which("patchelf"):
         return
-    subprocess.run(["patchelf", "--set-rpath", "$ORIGIN", str(binary)],
-                   check=False, capture_output=True)
+    # What names the system's libraries alone, as the light entry does, needs
+    # no search path. Adding one gives its start a segment more, and a static
+    # program, which names no library, no longer runs with it.
+    needed = run_text(["patchelf", "--print-needed", str(binary)]).split()
+    if all(is_system_library(name) for name in needed):
+        return
+    # Preserve the desktop engine's private interpreter lookup order.
+    private = binary.name == "libneverd.so" and (binary.parent / "python/lib").is_dir()
+    priority = ["--force-rpath"] if private else []
+    subprocess.run(["patchelf", *priority, "--set-rpath", "$ORIGIN", str(binary)],
+                   check=private, capture_output=True)
 
 
 def verify_standalone(payload: Path, platform_id: str) -> None:
     binary = payload / "bin" / ("neverd.exe" if platform_id.startswith("windows-") else "neverd")
-    if not binary.is_file():
-        raise SystemExit(f"packaged CLI is missing {binary}")
+    programs = [binary]
+    if platform_id.startswith("linux-"):
+        # The program that neverd becomes for most commands.
+        programs.append(payload / "bin" / "neverd-cli")
+    for program in programs:
+        if not program.is_file():
+            raise SystemExit(f"packaged CLI is missing {program}")
     if (payload / "signature").exists() or (payload / "bin" / "signature").exists():
         raise SystemExit("CLI package must not include signature/")
+    for path in payload.rglob("*"):
+        if path.name in {"Tcl.framework", "Tk.framework"} or path.name.startswith("_tkinter"):
+            raise SystemExit(f"CLI package must not include unused Python GUI runtime {path}")
     banned_names = HARNESS_NAMES | {"neverd-gui", "neverd-gui.exe",
                                     "neverd-harness-gui", "neverd-harness-gui.exe",
                                     "NeverD.app"}
@@ -841,7 +909,7 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str,
     source_bin = bin_dir(prefix)
     dest_bin = payload / "bin"
     dest_bin.mkdir(parents=True)
-    search = [source_bin, prefix, prefix / "lib"]
+    search = [source_bin, prefix, prefix / "lib", prefix / "lib64"]
     if (prefix / "NeverD.app" / "Contents" / "Frameworks").is_dir():
         search.append(prefix / "NeverD.app" / "Contents" / "Frameworks")
         search.append(prefix / "NeverD.app" / "Contents" / "MacOS")
@@ -851,7 +919,7 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str,
                 or is_gui_name(entry.name) or is_qt_name(entry.name)):
             continue
         if entry.is_dir():
-            if entry.name in {"sdk", "licenses"}:
+            if entry.name == "licenses":
                 shutil.copytree(entry, dest_bin / entry.name, symlinks=True)
             continue
         if is_cli_executable(entry) or entry.suffix.lower() in {".dylib", ".so", ".dll"}:
@@ -874,7 +942,29 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str,
                 if pe_machine(path) != windows_machine:
                     path.unlink()
 
+    # A desktop install contains more than the linked CPython DLL/shared
+    # object. Keep the matching stdlib and audit its native extensions too.
+    license = Path("share/neverd/licenses/CPython/LICENSE.txt")
+    extensions = []
+    if (prefix / license).is_file():
+        (payload / license.parent).mkdir(parents=True, exist_ok=True)
+        shutil.copy2(prefix / license, payload / license)
+        if windows_machine is not None:
+            for config in source_bin.glob("python3*._pth"):
+                if not config.with_suffix(".dll").is_file():
+                    continue
+                for entry in (config, config.with_suffix(".zip"), *source_bin.glob("*.pyd")):
+                    shutil.copy2(entry, dest_bin)
+        elif platform_id.startswith("linux-"):
+            for folder in ("lib", "lib64"):
+                home = prefix / folder / "python"
+                if (home / "lib").is_dir():
+                    shutil.copytree(home, dest_bin / "python")
+                    extensions = list(dest_bin.glob("python/lib/python3.*/lib-dynload/*.so"))
+                    break
+
     staged = [path for path in dest_bin.iterdir() if path.is_file() and not path.is_symlink()]
+    staged.extend(extensions)
     if windows_machine is not None:
         runtime = collect_runtime(staged, search, msvc_runtime_dirs=msvc_runtime_dirs,
                                   windows_machine=windows_machine, discover_msvc=True)
@@ -902,7 +992,10 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str,
         marker.lower() in str(path).lower() for marker in PYTHON_MARKERS)]
     if python_libs:
         copy_python_runtime(dest_bin, python_libs)
-        copy_sdk(prefix, payload)
+        if platform_id == "macos-arm64":
+            thin_macos_python_runtime(dest_bin / "Python.framework", "arm64")
+    if python_libs or (source_bin / "sdk").is_dir() or (prefix / license).is_file():
+        copy_python_support(prefix, payload)
 
     licenses = prefix / "bin" / "licenses"
     if licenses.is_dir() and not (dest_bin / "licenses").exists():
@@ -921,7 +1014,9 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str,
     for path in macho_files:
         if platform_id.startswith("macos-"):
             rewrite_macos(path, dest_bin)
-        elif platform_id.startswith("linux-"):
+        elif platform_id.startswith("linux-") and path.parent == dest_bin:
+            # The nested CPython extensions keep the same relative rpath
+            # back to the engine directory as in the audited desktop tree.
             rewrite_linux(path)
         if path.suffix == "" or path.suffix.lower() == ".exe":
             path.chmod(path.stat().st_mode | stat.S_IEXEC)

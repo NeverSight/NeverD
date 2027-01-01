@@ -22,9 +22,11 @@
 #include <QCursor>
 #include <QEnterEvent>
 #include <QFocusEvent>
+#include <QFontMetrics>
 #include <QGraphicsOpacityEffect>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QHelpEvent>
 #include <QHoverEvent>
 #include <QLabel>
 #include <QMainWindow>
@@ -34,8 +36,10 @@
 #include <QPointer>
 #include <QStyle>
 #include <QStyleOptionTab>
+#include <QTextDocument>
 #include <QTimer>
 #include <QToolButton>
+#include <QToolTip>
 #include <QWindow>
 #include <kddockwidgets/Config.h>
 #include <kddockwidgets/KDDockWidgets.h>
@@ -53,6 +57,7 @@
 #include <kddockwidgets/qtwidgets/views/FloatingWindow.h>
 #include <kddockwidgets/qtwidgets/views/Group.h>
 #include <kddockwidgets/qtwidgets/views/Separator.h>
+#include <kddockwidgets/qtwidgets/views/Stack.h>
 #include <kddockwidgets/qtwidgets/views/TabBar.h>
 #include <kddockwidgets/qtwidgets/views/TitleBar.h>
 
@@ -136,6 +141,22 @@ public:
 
 protected:
   void paintEvent(QPaintEvent *) override {}
+};
+
+/// The tab bar stops at its last tab. Paint the rest of the row on the
+/// dock stack, leaving its empty drag area and the page below untouched.
+class DockStack final : public KDDockWidgets::QtWidgets::Stack {
+public:
+  using Stack::Stack;
+
+protected:
+  void paintEvent(QPaintEvent *event) override {
+    Stack::paintEvent(event);
+    const auto *bar = tabBar();
+    if (bar->isVisible())
+      QPainter(this).fillRect(0, bar->y(), width(), bar->height(),
+                              Theme::instance().chrome("TabBar"));
+  }
 };
 
 /// Hover reveals a short grip on the hairline. Dragging shows it immediately.
@@ -236,11 +257,28 @@ public:
     // our Fusion metrics and shrinking the close glyph. Inherit the workbench
     // style; its animation hint keeps the library's tab-removal workaround.
     setStyle(nullptr);
+    // Keep the letter or number that distinguishes sibling views.
+    setElideMode(Qt::ElideMiddle);
     connect(this, &QTabBar::currentChanged, this,
             [this] { updateCloseButtons(); });
   }
 
 protected:
+  QSize minimumTabSizeHint(int index) const override {
+    // Let a lone title use the whole pane, however narrow. In a stack,
+    // scroll before the row collapses to a series of single letters.
+    if (count() == 1)
+      return TabBar::minimumTabSizeHint(index);
+    QSize size = tabSizeHint(index);
+    const auto metrics = fontMetrics();
+    const int text = metrics.size(Qt::TextShowMnemonic, tabText(index)).width();
+    const int keep =
+        metrics.averageCharWidth() *
+        ::neverd::limits::gui_config::kDockingTabTitleMinimumCharacters;
+    size.rwidth() -= qMax(0, text - keep);
+    return size;
+  }
+
   void initStyleOption(QStyleOptionTab *option, int index) const override {
     TabBar::initStyleOption(option, index);
     // A dock tab is active with its pane, not with the whole main window.
@@ -269,6 +307,20 @@ protected:
   }
 
   bool event(QEvent *event) override {
+    if (event->type() == QEvent::ToolTip) {
+      const auto *help = static_cast<QHelpEvent *>(event);
+      const int index = tabAt(help->pos());
+      if (index >= 0 && tabToolTip(index).isEmpty()) {
+        QStyleOptionTab option;
+        initStyleOption(&option, index);
+        const QString title = tabText(index);
+        if (option.text != title) {
+          QToolTip::showText(help->globalPos(), Qt::convertFromPlainText(title),
+                             this, tabRect(index));
+          return true;
+        }
+      }
+    }
     const bool handled = TabBar::event(event);
     switch (event->type()) {
     case QEvent::HoverEnter:
@@ -564,7 +616,8 @@ private:
     if (!lock_)
       return;
     const bool locked = lock_->isChecked();
-    lock_->setIcon(neverd::gui::icon(locked ? "lock" : "lock_open"));
+    lock_->setIcon(locked ? neverd::gui::icon("lock")
+                          : neverd::gui::toolIcon("lock_open"));
     const auto text =
         locked
             ? QCoreApplication::translate("Docking", "Unlock floating window")
@@ -650,6 +703,13 @@ public:
   createSeparator(KDDockWidgets::Core::Separator *controller,
                   KDDockWidgets::Core::View *parent) const override {
     return new DockSeparator(controller, parent);
+  }
+
+  KDDockWidgets::Core::View *
+  createStack(KDDockWidgets::Core::Stack *controller,
+              KDDockWidgets::Core::View *parent) const override {
+    return new DockStack(controller,
+                         KDDockWidgets::QtCommon::View_qt::asQWidget(parent));
   }
 
   KDDockWidgets::Core::View *

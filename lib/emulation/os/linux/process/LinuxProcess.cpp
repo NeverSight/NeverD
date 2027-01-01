@@ -37,7 +37,7 @@ interpreterImage(const ProcessLayout &Program, const ProcessOptions &Options) {
       llvm::toStringRef(File->second), Program.Interpreter));
   if (!Image)
     return Image.takeError();
-  auto Layout = processLayout(*Image);
+  auto Layout = processLayout(*Image, Program.Memory.PageSize);
   if (!Layout)
     return Layout.takeError();
   if (Layout->Architecture != Program.Architecture ||
@@ -66,7 +66,7 @@ llvm::Expected<ProcessResult> runProcess(const std::filesystem::path &Path,
   auto Image = Loader.load(Path);
   if (!Image)
     return Image.takeError();
-  auto Layout = processLayout(*Image);
+  auto Layout = processLayout(*Image, processPageSize(Options));
   if (!Layout)
     return Layout.takeError();
   const auto Contract = Layout->Architecture == GuestArchitecture::X64

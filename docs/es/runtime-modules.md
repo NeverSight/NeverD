@@ -6,7 +6,7 @@
 
 > Esta página resume la [guía en inglés](../runtime-modules.md); los contratos completos, los límites y todas las operaciones permanecen allí.
 
-`NeverDModules` gestiona un catálogo, independiente del formato, de archivos binarios y de depuración aportados por el llamante, y los archivos del sistema y los módulos construidos de forma privada usan la misma interfaz. La preparación es inmediata o diferida, la identidad de depuración se verifica de forma estricta, los mapeos del invitado son transaccionales y los recursos pueden repararse en paradas de CPU validadas. El SDK de C, el binding de Python y la CLI JSON Lines exponen el mismo propietario de ejecución persistente sobre búfer sin procesar. Su único entorno registrado es `buffer`; los demás tipos fallan de forma explícita, y los adaptadores de controladores de Windows y de Ring3 son consumidores independientes.
+`NeverDModules` gestiona un catálogo, independiente del formato, de archivos binarios y de depuración aportados por el llamante, y los archivos del sistema y los módulos construidos de forma privada usan la misma interfaz. La preparación es inmediata o diferida, la identidad de depuración se verifica de forma estricta, los mapeos del invitado son transaccionales y los recursos pueden repararse en paradas de CPU validadas. El SDK de C, la interfaz de Python y la CLI JSON Lines comparten un contexto de ejecución persistente para `buffer` y `linux-kernel`. Los adaptadores de controladores de Windows y de Ring3 se mantienen separados.
 
 ## Declarar y preparar las entradas
 
@@ -69,13 +69,15 @@ La preparación lee bytes de origen acotados y conserva copias privadas de solo 
 
 `BackendHooks::ResourcePause` es una política de admisión opcional y pura que no debe hacer E/S de archivo, resolver módulos ni ejecutar CPU. Solo un `ExecutionExitKind::ResourcePause` tipado, que llega después, publica la validación final del backend, y `ResourcePause` registra el fallo, el acceso, el `ResumePC` real, la clase de reinicio y la máscara completa de permisos requeridos. El adaptador de software Unicorn x64 admite los límites de obtención de instrucciones, las cargas enteras escalares MOV/MOVZX/MOVSX/MOVSXD y las iteraciones exactas de `REP MOVSB`, y las demás formas conservan su comportamiento actual. Mientras una pausa está pendiente, se rechazan las modificaciones de CPU y las instantáneas, y `ExecutionSession::acknowledgeResourcePause()` conserva un PC de continuación obligatorio que la siguiente ejecución debe usar. `ExecutionEnvironment::prepareExecution` completa los metadatos del adaptador, `ExecutionEnvironment::prepareCPUEntry` actualiza las proyecciones de SO de la RAM confirmada antes de cada entrada en la CPU, y `SessionModelHooks` añade un límite de admisión de SO independiente con `Stop`, `Emulate` y `Defer`.
 
+En ARM64, Unicorn puede reanudar la lectura de instrucciones en una dirección alineada o reintentar una carga de un único entero con alineación natural mediante LDR o LDUR y sus variantes, sin actualizar el registro base.
+
 ## Política de tiempo a través de las pausas
 
 `ExecutionBudget::create()` conserva la política de plazo absoluto, y `createWithTimePolicy(..., ExecutionTimePolicy::ActiveWork)` cuenta el trabajo activo acumulado mediante ámbitos `enterWork()`, de modo que los intervalos detenidos no cuestan nada. Los créditos de instrucciones y eventos persisten y nunca se reponen. No es un límite estricto de tiempo de reloj para callbacks arbitrarios del host.
 
 ## API C de ejecución persistente
 
-[`NeverDCAPIExecution.h`](../../include/neverd/sdk/NeverDCAPIExecution.h) ofrece 15 exportaciones de ejecución independientes de las sesiones de análisis. La estructura `neverd_execution_options_v1`, de tamaño exacto, contiene `struct_size`, un identificador `module_set` válido y el `configuration_json` obligatorio, y una ejecución conserva su estado de origen después de que el llamante destruya ese identificador. La configuración tiene un `environment` explícito y controles `run` y `bindings` opcionales. El tipo `buffer` acepta bytes de instrucciones y de datos aportados por el llamante sin cargador de SO, y cualquier otro tipo falla como no admitido en lugar de recurrir a una alternativa.
+[`NeverDCAPIExecution.h`](../../include/neverd/sdk/NeverDCAPIExecution.h) ofrece 15 exportaciones de ejecución independientes de las sesiones de análisis. La estructura `neverd_execution_options_v1`, de tamaño exacto, contiene `struct_size`, un identificador `module_set` válido y el `configuration_json` obligatorio, y una ejecución conserva su estado de origen después de que el llamante destruya ese identificador. La configuración tiene un `environment` explícito y controles `run` y `bindings` opcionales. El tipo `buffer` acepta bytes de instrucciones y de datos aportados por el llamante sin cargador de SO. Con [`linux-kernel`](../linux-kernel.md) se pueden ejecutar funciones del núcleo y módulos. Los tipos desconocidos producen un error.
 
 ```json
 {
@@ -169,7 +171,9 @@ El códec C++ [`ExecutionRunJSON`](../../include/neverd/emulation/ExecutionRunJS
 }
 ```
 
-La política de tiempo es `active_work` o `absolute_deadline`, y decodificarla ni crea ni reinicia un presupuesto. `executionSupplyFromJSON` acepta exactamente `token` y `bindings`, y el token se compone de `owner`, `version` y `sequence`. `guestInvocationFromJSON` exige una entrada explícita y una ABI escalar, que es `win64`, `sysv_amd64` o `aapcs64`: un `instance_id` vacío selecciona una dirección absoluta del invitado, un valor no vacío convierte `entry` en una RVA, y los punteros a búfer usan `buffer` con un `offset` opcional. Todas las entradas miden como máximo 2 MiB; los campos desconocidos o duplicados, los números fraccionarios y el desbordamiento de uint64 fallan de forma explícita, y los campos sin signo aceptan enteros JSON o cadenas decimales/`0x`. Los codificadores devuelven `schema_version: 1` y escriben cada valor uint64 como cadena hexadecimal.
+La política de tiempo es `active_work` o `absolute_deadline`, y decodificarla ni crea ni reinicia un presupuesto. `executionSupplyFromJSON` acepta exactamente `token` y `bindings`, y el token se compone de `owner`, `version` y `sequence`. `guestInvocationFromJSON` exige una entrada explícita y una ABI escalar, que es `win64`, `linux_kernel_i386`, `sysv_amd64` o `aapcs64`: un `instance_id` vacío selecciona una dirección absoluta del invitado, un valor no vacío convierte `entry` en una RVA, y los punteros a búfer usan `buffer` con un `offset` opcional. Todas las entradas miden como máximo 2 MiB; los campos desconocidos o duplicados, los números fraccionarios y el desbordamiento de uint64 fallan de forma explícita, y los campos sin signo aceptan enteros JSON o cadenas decimales/`0x`. Los codificadores devuelven `schema_version: 1` y escriben cada valor uint64 como cadena hexadecimal.
+
+En el núcleo i386, cada dirección del invitado y cada posición de argumento ocupa 32 bits. Usa `{"u64":"0x1234567800000001"}` para pasar un entero de 64 bits y `"return_u64":true` en el objeto de llamada para combinar las dos palabras del resultado. El límite de 64 palabras incluye los registros que se omiten para colocar el par completo en la pila.
 
 ## Carga de trabajo persistente y entorno
 

@@ -102,6 +102,9 @@
           "neverd_lift_dump",
           "neverd_lift_module",
           "neverd_lift_to_obj",
+          "neverd_linux_config_json",
+          "neverd_linux_modinfo_json",
+          "neverd_linux_module_imports_json",
           "neverd_load_options_save",
           "neverd_local_type_json",
           "neverd_local_type_member_json",
@@ -226,6 +229,7 @@
           "neverd_session_restrict_function",
           "neverd_session_section_count",
           "neverd_session_segment_count",
+          "neverd_session_set_analysis_cache_limit",
           "neverd_session_set_arm_function_mode",
           "neverd_session_set_debug_info_enabled",
           "neverd_session_set_dwarf_path",
@@ -420,7 +424,7 @@
       },
       {
         "owner": "emulation",
-        "reason": "Caller-owned module sets and persistent raw-buffer execution are qualified separately in docs/runtime-modules.md and its tests; these declarations do not claim process emulation",
+        "reason": "Caller-owned module sets, raw-buffer execution and Linux kernel execution have separate coverage in docs/runtime-modules.md, docs/linux-kernel.md and their tests.",
         "names": [
           "neverd_execution_command_json",
           "neverd_execution_create_v1",
@@ -698,6 +702,7 @@
           "neverd decompile",
           "neverd decompile --archive-member",
           "neverd decompile --arm-function-mode",
+          "neverd decompile --asm-syntax",
           "neverd decompile --auto",
           "neverd decompile --callees",
           "neverd decompile --check-all",
@@ -710,6 +715,7 @@
           "neverd decompile --hello",
           "neverd decompile --hybrid-view",
           "neverd decompile --ida-database",
+          "neverd decompile --inline-asm",
           "neverd decompile --json",
           "neverd decompile --language",
           "neverd decompile --llvm",
@@ -748,6 +754,7 @@
           "neverd decompile --sig-file",
           "neverd decompile --stack-frame",
           "neverd decompile --stack-frame-info",
+          "neverd decompile --stack-layout",
           "neverd decompile --symbol-path",
           "neverd decompile --symbolic-simplify",
           "neverd decompile --v",
@@ -878,6 +885,10 @@
           "neverd fast-decompile --archive-member",
           "neverd fast-decompile --hybrid-view",
           "neverd fast-decompile --macho-slice",
+          "neverd fast-decompile --no-debug",
+          "neverd fast-decompile --no-dwarf",
+          "neverd fast-decompile --no-pdb",
+          "neverd fast-decompile --no-symtab",
           "neverd funcs",
           "neverd funcs --archive-member",
           "neverd funcs --arm-function-mode",
@@ -953,6 +964,7 @@
           "neverd headers --hybrid-view",
           "neverd headers --ida-database",
           "neverd headers --json",
+          "neverd headers --kernel-config",
           "neverd headers --load-base",
           "neverd headers --load-entry",
           "neverd headers --load-offset",
@@ -961,6 +973,8 @@
           "neverd headers --macho-slice",
           "neverd headers --map",
           "neverd headers --map-unchecked",
+          "neverd headers --modinfo",
+          "neverd headers --module-imports",
           "neverd headers --no-debug",
           "neverd headers --no-dwarf",
           "neverd headers --no-map",
@@ -1670,6 +1684,7 @@
           "neverd types --match",
           "neverd types --member",
           "neverd types --merge-prototypes",
+          "neverd types --no-debug",
           "neverd types --no-offsets",
           "neverd types --o",
           "neverd types --origin",
@@ -1742,7 +1757,7 @@
       },
       {
         "owner": "emulation",
-        "reason": "Caller-owned module sets and persistent raw-buffer execution are qualified separately in docs/runtime-modules.md and its tests; these declarations do not claim process emulation",
+        "reason": "Caller-owned module sets, raw-buffer execution and Linux kernel execution have separate coverage in docs/runtime-modules.md, docs/linux-kernel.md and their tests.",
         "names": [
           "neverd execution",
           "neverd execution --modules",
@@ -1893,6 +1908,9 @@
           "neverd_ir_view_ex_json",
           "neverd_items_json",
           "neverd_items_range_json",
+          "neverd_linux_config_json",
+          "neverd_linux_modinfo_json",
+          "neverd_linux_module_imports_json",
           "neverd_local_type_json",
           "neverd_local_type_member_json",
           "neverd_local_types_fit_json",
@@ -2057,7 +2075,7 @@
       },
       {
         "owner": "emulation",
-        "reason": "Caller-owned module sets and persistent raw-buffer execution are qualified separately in docs/runtime-modules.md and its tests; these declarations do not claim process emulation",
+        "reason": "Caller-owned module sets, raw-buffer execution and Linux kernel execution have separate coverage in docs/runtime-modules.md, docs/linux-kernel.md and their tests.",
         "names": [
           "neverd_execution_command_json",
           "neverd_execution_declare_binding_json",
@@ -2164,6 +2182,7 @@
           "Session.function_at",
           "Session.function_by_name",
           "Session.function_count",
+          "Session.function_disasm",
           "Session.functions",
           "Session.headers",
           "Session.hex_dump",
@@ -2173,9 +2192,13 @@
           "Session.ir",
           "Session.is_64bit",
           "Session.last_error",
+          "Session.linux_config",
+          "Session.linux_modinfo",
+          "Session.linux_module_imports",
           "Session.load",
           "Session.load_annotations",
           "Session.loaded",
+          "Session.open",
           "Session.patch_from_c",
           "Session.patch_from_ir",
           "Session.patch_result",
@@ -2227,6 +2250,14 @@
           "Lineage.report",
           "Lineage.status",
           "Lineage.summary"
+        ]
+      },
+      {
+        "owner": "emulation",
+        "reason": "Persistent execution spans multiple guest environments. The Python wrapper has separate coverage in docs/runtime-modules.md, pluginsdk/python/tests/test_execution.py and scripts/tests/test_execution_cli.py.",
+        "names": [
+          "Execution.close",
+          "Execution.command"
         ]
       }
     ]
@@ -2738,13 +2769,37 @@
             "linux",
             "windows"
           ]
+        },
+        {
+          "runner": "python-unittest",
+          "target": "NeverDPythonSDKUnitTests",
+          "source": "pluginsdk/python/tests/test_api.py",
+          "filter": "SessionTests.test_function_pages_keep_native_json_and_report_errors",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "python-unittest",
+          "target": "NeverDPythonSDKUnitTests",
+          "source": "pluginsdk/python/tests/test_api.py",
+          "filter": "SessionTests.test_function_pages_reject_invalid_abi_arguments_before_dispatch",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
         }
       ],
       "public_surfaces": {
         "c": [
           "neverd_ir_view_json"
         ],
-        "python": [],
+        "python": [
+          "Session.ir_view"
+        ],
         "cli": [],
         "json": [
           "neverd_ir_view_json"
@@ -8629,12 +8684,18 @@
       ],
       "docs": [
         "docs/process-emulation.md",
+        "docs/android-native-emulation.md",
+        "docs/android-gki-kernels.md",
         "docs/architecture.md",
         "docs/testing.md"
       ],
       "limitations": [
         "Explicit linux-elf64-v1 executes freestanding little-endian x64/AArch64 ET_EXEC and self-relocating static ET_DYN images at CPL3/EL0 with real segment mapping, argc/argv/envp/auxv startup and bounded system-call continuations. A PT_INTERP program enters through its interpreter, which must be a linux_files catalogue file: an ET_DYN image of the same architecture without its own PT_INTERP, mapped at a deterministic aligned base given as AT_BASE. The interpreter loads dependencies from the catalogue; the model never reads a host path or supplies a dynamic linker. Dependency tags without an interpreter, page-overlapping loads and unsupported CPU instructions fail clearly. Static PIE uses one aligned deterministic load bias and original file bytes; guest startup owns relocation and initialization.",
+        "LP64 pread64, pwrite64, preadv and pwritev operate on declared memory files. Zero-flag preadv2 and pwritev2 can also use the shared cursor. Android API 28 includes the four positioned calls and their 64-bit aliases.",
+        "Read-only getrlimit and prlimit64 queries report guest stack and descriptor limits. Scheduler priority ranges use the selected GKI rules for SCHED_EXT. sched_yield lets a runnable guest thread take its turn. Optional fixed CPU and sysinfo observations supply LP64 getcpu, sched_getaffinity and sysinfo, Android processor and page queries and their sysconf selectors. All local guest threads share the sample. No host placement, live resource updates or foreign masks are inferred.",
         "write, exit, exit_group, getpid, gettid, bounded mmap/mprotect/munmap/brk and x64 arch_prctl FS/GS operations are modeled. Output descriptors are virtual byte sinks with readable-prefix writes, not Linux pipe atomicity or real file objects. No host system calls or environment are forwarded; AT_RANDOM is deterministically derived from the input SHA-256. set_tid_address, set_robust_list, prlimit64 for the fixed stack and the declared descriptor ceiling, and getrandom over a reproducible SHA-256 stream derived from the input identity are modeled; rseq can be declared absent. With linux_files, stdin_hex declares a pipe on descriptor 0 that reaches end of file after its bytes, and stream_metadata declares pipefs status for the standard streams, which then answer terminal queries with ENOTTY; undeclared input and status stop. A cwd-relative name starts at a declared linux_files.working_directory: open and openat walk it as from a directory FD, other path services join it to a name without '..', and without one cwd-relative names stop. uname copies a declared linux_kernel.uname identity, completed with the system name Linux and the guest's machine, and stops without one. futex is answered while the caller is the process's only task: a wake finds no waiter, and a wait fails its checks or stops where nothing could wake it. clock_nanosleep sleeps relatively on realtime, monotonic, boottime and TAI under linux_time.advance_on_idle, and stops on absolute sleeps and CPU-time or alarm clocks. alarm, getitimer and setitimer share one ITIMER_REAL that counts elapsed virtual time; time that would reach an armed deadline stops, since SIGALRM delivery is unmodeled, and ITIMER_VIRTUAL and ITIMER_PROF stop. pread64 is modeled, and ptrace(PTRACE_TRACEME) succeeds once and then returns EPERM, as for a program not started under a debugger; a traced task's later signal stop, which waits for an unmodeled tracer, stops instead. Guest CPUID reads the checked user processor, named for the vendor whose branch model the instance measured; x64 AT_HWCAP matches its leaf 1.",
+        "Event counters, timer descriptors, guest pipes and duplicate descriptors share state with poll, select and epoll. LP64 readv and writev retain imported vectors across waits and share offline TCP and UDP transfers. Selected GKI rules control vector import and descriptor mode order, timerfd reads, eventfd write length and F_DUPFD_QUERY. pidfd_send_signal and pidfd_getfd support local tasks with modeled state. No host descriptor or signal is used.",
+        "The android-aarch64-api28-v1 and android-x86_64-api28-v1 profiles execute matching native ELF libraries with Bionic calls, cooperative private futex waits, requeue, wake operations and shared Linux services. Selected GKI releases can admit futex_waitv and separate futex2 calls. x86-64 supports native calls only. JNI, Java and DEX requests require the arm64 profile.",
         "Sessions own CPU hooks and exactly-once service/fault consumption; cooperative instruction quanta share an absolute deadline and instruction/event budget without resetting credit. This does not implement parallel SMP or a hard native cancellation bound.",
         "For matching native-capable contracts, auto prefers KVM on Linux, WHP on Windows and HVF on macOS with the native host ISA. Cross-ISA execution uses Unicorn, and so does a host that cannot provide its hypervisor, with the reason in backend_selection_reason; an explicitly named backend never falls back. Runtime capability and availability remain distinct from workload compatibility. macOS ARM64 has native workload evidence; macOS Intel and native Windows/Linux ARM64 still require separate hardware validation.",
         "CLI, C ABI and Python return lossless byte output and typed guest termination independently of a loaded analysis image. neverd_elf_dependencies_json reports an ELF file's architecture, PT_INTERP path and DT_NEEDED names without loading or running it, so a caller can supply those files through linux_files. Linux signals, threads and file systems beyond the declared catalogue remain implementation work. Windows uses the separate windows-pe64-v1 profile.",
@@ -8970,6 +9031,94 @@
             "linux",
             "windows"
           ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxProcessTests",
+          "source": "unittests/emulation/LinuxPIDFDTests.cpp",
+          "filter": "*/LinuxPIDFDProcess.EventFDSharedCounterAndFaultOrder/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxProcessTests",
+          "source": "unittests/emulation/LinuxPIDFDTests.cpp",
+          "filter": "*/LinuxPIDFDProcess.TimerFDUsesElapsedTimeAndAnExplicitAbsoluteEpoch/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxProcessTests",
+          "source": "unittests/emulation/LinuxPIDFDTests.cpp",
+          "filter": "*/LinuxPIDFDProcess.PipePagesPacketsAndDescriptorRollback/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxProcessTests",
+          "source": "unittests/emulation/LinuxPIDFDTests.cpp",
+          "filter": "*/LinuxPIDFDProcess.LocalDescriptorTransfersAndVersionedSignalScopes/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxProcessTests",
+          "source": "unittests/emulation/LinuxPIDFDTests.cpp",
+          "filter": "*/LinuxPIDFDProcess.DescriptorAndSharedFlagsWithReleaseSpecificQuery/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDAndroidNativeTests",
+          "source": "unittests/emulation/AndroidPollTests.cpp",
+          "filter": "*/AndroidPoll.EventFDCoheresAcrossBionicSyscallsAndReadiness/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDAndroidNativeTests",
+          "source": "unittests/emulation/AndroidPollTests.cpp",
+          "filter": "*/AndroidPoll.PrivateFutexMatchesAddressAndBitsetAndWakesOnlyOnce/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDProcessPublicTests",
+          "source": "unittests/emulation/ProcessPublicTests.cpp",
+          "filter": "ProcessPublic.AndroidX64SyscallUsesItsStackSlotThroughSDKAndCLI",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
         }
       ],
       "public_surfaces": {
@@ -8992,6 +9141,766 @@
           "neverd_emulate_process_json",
           "neverd_elf_dependencies_json"
         ]
+      }
+    },
+    {
+      "id": "analysis.linux-kernel-exports",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "sdk",
+      "targets": [
+        "x86",
+        "x86_64",
+        "aarch64"
+      ],
+      "docs": [
+        "docs/linux-kernel.md"
+      ],
+      "limitations": [
+        "The explicit query requires consistent link-time kernel export records. It includes data and may contain offsets into per-CPU storage. Export names alone cannot establish callable functions. Symbol versions are returned only when the parallel tables are present.",
+        "An optional per_cpu template requires linked BTF offsets and an ELF section or agreeing exports in a flat image. Only exported variables with known extents receive byte ranges."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDNativeBufferTests",
+          "source": "unittests/loader/LinuxKernelExportTests.cpp",
+          "filter": "LinuxKernelExports.RelativeFieldsAbsoluteI386AndPhysicalEntry",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDTypesTests",
+          "source": "unittests/types/BTFTypeImportTests.cpp",
+          "filter": "BTFTypeImport.LinkedVariablesUseTheirDataSectionOffsets",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDTypesTests",
+          "source": "unittests/types/BTFTypeImportTests.cpp",
+          "filter": "BTFTypeImport.InvalidDataSectionsCannotDescribeStorage",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNativeBufferTests",
+          "source": "unittests/loader/LinuxKernelExportTests.cpp",
+          "filter": "LinuxKernelExports.FlatArm64UsesExactBoundariesAndParallelVersions",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [
+          "neverd_linux_kernel_exports_json"
+        ],
+        "python": [
+          "Session.linux_kernel_exports"
+        ],
+        "cli": [
+          "neverd headers --kernel-exports"
+        ],
+        "json": [
+          "neverd_linux_kernel_exports_json"
+        ]
+      }
+    },
+    {
+      "id": "analysis.linux-split-btf",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "sdk",
+      "targets": [
+        "x86_64",
+        "aarch64"
+      ],
+      "docs": [
+        "docs/linux-kernel.md",
+        "docs/architecture.md"
+      ],
+      "limitations": [
+        "The caller supplies one Linux module and the exact kernel used to build its BTF. Matching the architecture, release and available export versions cannot identify every incompatible build.",
+        "Only conventional split string and type tables are supported. Distilled .BTF.base sections require relocation and are rejected. A new image load clears the pairing."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDTypesTests",
+          "source": "unittests/types/BTFTypeImportTests.cpp",
+          "filter": "BTFTypeImport.SplitTypesUseBothStringTablesAndOneIDSpace",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDTypesTests",
+          "source": "unittests/types/BTFTypeImportTests.cpp",
+          "filter": "BTFTypeImport.InvalidSplitCannotRepairOrPublishTheBase",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [
+          "neverd_local_types_load_split_btf"
+        ],
+        "python": [
+          "Session.load_split_btf",
+          "Session.local_type"
+        ],
+        "cli": [
+          "neverd types --btf-base"
+        ],
+        "json": []
+      }
+    },
+    {
+      "id": "emulation.linux-kernel",
+      "kind": "execution",
+      "status": "experimental",
+      "owner": "emulation",
+      "targets": [
+        "x86",
+        "x86_64",
+        "aarch64"
+      ],
+      "docs": [
+        "docs/linux-kernel.md",
+        "docs/runtime-modules.md",
+        "docs/testing.md"
+      ],
+      "limitations": [
+        "The linux-kernel environment invokes selected routines from linked i386, x86-64 or arm64 kernels and relocatable ELF modules in bounded guest memory. The i386 profile requires Unicorn and supports fixed 32-bit regparm(3) calls and a subset of byte and string helpers. Hardware boot, device initialization and loading code into the host kernel are outside this model.",
+        "Applications choose the kernel and module catalogue. Explicit provider order and .modinfo dependency resolution both check available version records and supported relocations. Module signature authentication and kernel admission policy are outside the model. Unsupported helper calls stop with diagnostics.",
+        "Standalone wait queues support one caller with an explicit four-byte qspinlock. Priority operations and the __wake_up return type need gki or waitqueue_abi. A non-empty wake stops before callbacks or scheduling.",
+        "Ordered bus, filesystem, transport and CPU hotplug registrations check object or callback identities. Resource lifetimes are observable without probing hardware, executing workers or invoking hotplug callbacks. Empty XArray and ID allocator cleanup require a verified layout and mark shift.",
+        "Standalone completions accept a four-byte qspinlock and an LP64 counter layout. A signal requires an empty wait list. Blocking paths stop without scheduling or advancing time.",
+        "Standalone packet cursors require explicit LP64 sk_buff offsets. Packet queues require an unlocked four-byte qspinlock at offset 20 and one caller. These helpers cannot transfer fragment data or send packets.",
+        "Standalone byte and string helpers use guest RAM and kernel character classes. String duplication requires a guest heap. Reads, writes and comparisons consume a shared service budget.",
+        "Standalone module function declarations supply call gates for known pointers. Opaque external objects have distinct unmapped addresses. Neither declaration supplies code or data, replaces a provider or satisfies an unmodeled call.",
+        "Typed Open Firmware nodes supply fixed and variable integer arrays from big-endian cells. Inline pointer dereferences require guest memory. These observations do not enumerate live devices.",
+        "Imported data pages are private and read-only unless individually marked writable. Named per-CPU slices share the declared writable GS or TPIDR_EL1 block. A caller-supplied byte stream can feed random helpers without reading host entropy.",
+        "Protocol registrations check the supplied objects and selectors. Legacy 6LoWPAN initialization runs a one-byte ID callback on the guest CPU. Packet delivery, network traffic and socket operations are outside the model.",
+        "Each character device range must fit within one major. Character devices and TTY drivers share the number space. Created classes use a guest heap and opaque identities. No host device or sysfs entry is created.",
+        "Explicitly empty PCI searches, ACPI bus types and a single notifier per imported bus support module startup and teardown. The environment does not enumerate devices or deliver bus events.",
+        "TTY allocation and USB serial registration require explicit LP64 layouts, guest objects and registration order. The model does not open ports or perform transfers.",
+        "Explicit delay records advance supplied clocks and guest jiffies for matching standalone module calls. No host sleep, interruptible wait or scheduler is involved.",
+        "Uncontended non-RT mutex helpers use a single explicit owner and the initialized guest owner word. Waiting, handoff, debug locks and signals are outside the model.",
+        "An arm64 environment can supply task bytes, an initial TPIDR_EL1 displacement and private X18 shadow stacks. Their layout and the behavior of version-specific module helpers require explicit input. There is no kernel task scheduler.",
+        "Execution uses the shared persistent execution interface. Its transport and module inventory are qualified separately in docs/runtime-modules.md."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDNativeBufferTests",
+          "source": "unittests/loader/LinuxBootTests.cpp",
+          "filter": "LinuxBoot.AndroidVersionsUseOnlyTheirDeclaredKernel",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDNativeBufferTests",
+          "source": "unittests/loader/LinuxKernelExportTests.cpp",
+          "filter": "LinuxKernelExports.FlatArm64UsesExactBoundariesAndParallelVersions",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.InitializationInvocationAndCleanupShareOneInstance/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.ModuleUsesOnlyTheDeclaredKernelsVersionedExports/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.ExplicitDependenciesResolveAfterRelocation/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxArmTaskExecution.TaskPersistsAcrossSeparateShadowStacks/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.IntegerHelpersRetainWidthAndErrnoPrecedence/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.LinkedImageUsesLinkAddressesAndExplicitEntry/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.PrintkRetainsTextLevelAndStackArguments/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.ArenaAlignmentZeroFillReuseAndLifetime/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDExecutionCAPITests",
+          "source": "unittests/ExecutionCAPITests.cpp",
+          "filter": "ExecutionCAPI.LinkedLinuxKernelExecutesAtHighX86Addresses",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DeclaredImportsShareExactGuestAddresses/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.ImportedDataUsesReadOnlyGuestPages/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.SeqFileAppendsGuestBytesAndMarksOverflow/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DynamicDebugPreservesSiteAndDeviceIdentities/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.UncontendedMutexUsesGuestOwnerWord/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DeviceTreeSharesRawCellsAcrossTypedHelpers/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DelaysAdvanceObservedClocksAndReadOnlyTicks/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationTracksMultiInstanceCPUStates/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationSerialDriverLifetime/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationSerialDriverRejectsInvalidUse/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationSerialInitialSpeeds/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationUSBSerialArray/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationUSBSerialCore/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationUSBSerialOwnership/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationUSBSerialDetach/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.ImportedDataWritesArePrivateAndOptIn/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationBindsBusNotifierToFunction/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationValidatesBusNotifierBeforeRun/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationTracksACPIBusType/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverPolicyRequiresExplicitEmptyPCIInventory/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverPolicySharesExplicitRandomBytesAcrossHelpers/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverPolicyRejectsInvalidBootstrapInput/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.PerCPUImportsShareDeclaredBytes/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.RejectsInvalidPerCPUImportRanges/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationCharacterNumbersAndRollback/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationCharacterIdentityAndRange/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationCreatesAndDestroysClass/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationClassOwnershipFailures/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationRejectsInvalidCharacterLayouts/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationExecutesLegacyHeaderSetup/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationResumesInsideGuestCallback/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationCallbackDuringInvocation/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationIncompleteCallbackStaysPending/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationChecksProtocolSelectors/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationRejectsInvalidProtocolLayouts/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationOnlyDestroysEmptyIDRs/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationTracksTransportsAndFilesystem/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationDistinguishesUSBDeviceDriver/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationMatchesSASHandlesOnRelease/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverRegistrationOnlyCleansEmptyXArrays/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.DriverPolicyOnlyAnswersExplicitRescheduleCheck/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLinuxKernelExecutionTests",
+          "source": "unittests/emulation/LinuxKernelExecutionTests.cpp",
+          "filter": "*/LinuxKernelExecution.SMBusChecksFramesShortReadsAndAdapterErrors/*",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
+        "json": []
       }
     },
     {
@@ -15358,6 +16267,112 @@
       }
     },
     {
+      "id": "analysis.processor-plugins",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "sdk",
+      "targets": [
+        "user-defined instruction sets and processor images"
+      ],
+      "docs": [
+        "docs/architecture-plugins.md",
+        "docs/python-plugins.md",
+        "docs/gui.md"
+      ],
+      "limitations": [
+        "Requires a Python-enabled host. The bundled Zenella processor is enabled by default; third-party scripts require explicit trust and may run during file identification. Saved projects select an installed processor by name and ISA; they cannot supply a script path.",
+        "The plugin defines mapping, instruction boundaries and semantics. Only processors with checked LowIR operations support reachable graphs and pseudocode. Unknown semantics stop recovery rather than inventing a result.",
+        "The state ABI does not imply a native calling convention, native fast decompilation or assembly patching. The Zenella example is a read-only subset tested with synthetic inputs, not a hardware conformance claim."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDPythonPluginTests",
+          "source": "unittests/plugin/PythonPluginTests.cpp",
+          "filter": "PythonPluginTest.ArchitectureQueriesUseOneInitializedProcessor",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDPythonPluginTests",
+          "source": "unittests/plugin/PythonPluginTests.cpp",
+          "filter": "PythonPluginTest.ProcessorImageIsTransactionalAndSessionScoped",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDPythonPluginTests",
+          "source": "unittests/plugin/PythonPluginTests.cpp",
+          "filter": "PythonPluginTest.ArchitectureQueryRejectsInvalidBuffersAndRequests",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDBytecodeCAPITests",
+          "source": "unittests/devirtualization/BytecodeCAPITests.cpp",
+          "filter": "BytecodeCAPI.PseudocodeNamesExactStateViewsAndReportsOriginalBlocks",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDBytecodeCAPITests",
+          "source": "unittests/devirtualization/BytecodeCAPITests.cpp",
+          "filter": "BytecodeCAPI.RejectsInvalidDisplayNamesBeforeDecoding",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [
+          "neverd_plugins_architecture_json_v1"
+        ],
+        "python": [
+          "Architecture.register_bytes",
+          "ArchitectureImage.end",
+          "ArchitecturePlugin.analyze",
+          "ArchitecturePlugin.load",
+          "ArchitecturePlugin.load_configured",
+          "ArchitecturePlugin.probe",
+          "Operation.as_dict",
+          "Register.view"
+        ],
+        "cli": [
+          "neverd arch",
+          "neverd arch --arch",
+          "neverd arch --entry",
+          "neverd arch --json",
+          "neverd arch --list",
+          "neverd arch --o",
+          "neverd arch --offset",
+          "neverd arch --optimize",
+          "neverd arch --plugin",
+          "neverd arch --view"
+        ],
+        "json": [
+          "neverd_plugins_architecture_json_v1"
+        ]
+      }
+    },
+    {
       "id": "analysis.wasm-source-recovery",
       "kind": "analysis",
       "status": "experimental",
@@ -15571,21 +16586,36 @@
             "linux",
             "windows"
           ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDSemanticCAPITests",
+          "source": "unittests/lift/sdk/SemanticCAPITests.cpp",
+          "filter": "NeverDSemanticCAPI.VMDocumentWasmUsesModuleIndicesAndDefinitions",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
         }
       ],
       "public_surfaces": {
         "c": [
+          "neverd_vm_document_json_v1",
           "neverd_wasm_recover_json_v1"
         ],
         "python": [],
         "cli": [
           "neverd wasm",
           "neverd wasm --function",
+          "neverd wasm --infer-fields",
+          "neverd wasm --inspect",
           "neverd wasm --inventory",
           "neverd wasm --json",
           "neverd wasm --o"
         ],
         "json": [
+          "neverd_vm_document_json_v1",
           "neverd_wasm_recover_json_v1"
         ]
       }
@@ -15597,13 +16627,15 @@
       "owner": "loader",
       "targets": [
         "Segmented (NE) executables, libraries, drivers and fonts of 16-bit Windows, and OS/2 1.x programs: header, segments, relocations and their chains, entry points and names, imported modules, and a Windows module's resource directory",
-        "The 16-bit x86 code of an NE module's code segments, decoded from its entry point, the entries it exports and the transfers their code makes, with the relocations each instruction holds, checked against the format's relocation rule"
+        "The 16-bit x86 code of an NE module's code segments, decoded from its entry point, the entries it exports and the transfers their code makes, with the relocations each instruction holds, checked against the format's relocation rule",
+        "Portable C for the 16-bit AX result of an integer routine selected by CS:IP or exported ordinal, including direct calls within the same segment"
       ],
       "docs": [
         "docs/ne.md"
       ],
       "limitations": [
-        "NeverD lists 16-bit x86 code but does not lift it: a load of an NE module fails and says so, and identify lists it as a row NeverD cannot load.",
+        "The native image loader rejects NE. Use the ne subcommand for the module listing or a single routine.",
+        "AX recovery assumes a valid stack without wraparound and ordinary near or far returns. It rejects unresolved transfers, unsupported segment accesses and reads of undefined values. It does not model the other registers or flags as outputs.",
         "The code listing does not follow indirect jumps or calls. An entry the module does not export and the target of any other internal relocation may name data, and are listed only as candidates.",
         "The decoder names CWD and CBW in 16-bit code after their 32-bit forms, CDQ and CWDE.",
         "A part the format does not allow (a segment's bytes past the file's end, a relocation's unknown kind or target, a chain that leaves its segment or repeats) is listed with its problem, not refused: whoever uses the part refuses it.",
@@ -15692,7 +16724,7 @@
           "runner": "gtest",
           "target": "NeverDNEModuleTests",
           "source": "unittests/loader/NEModuleTests.cpp",
-          "filter": "NEModule.IdentifyAndALoadSayNeverDDoesNotLiftItsCode",
+          "filter": "NEModule.IdentifyAndLoadDirectUsersToSegmentedRecovery",
           "platforms": [
             "darwin",
             "linux",
@@ -15830,6 +16862,50 @@
             "linux",
             "windows"
           ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLiftTests",
+          "source": "unittests/lift/x86/X86NEWordTests.cpp",
+          "filter": "X86NEWord.NearAndFarFramesNameTheRightWords",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLiftTests",
+          "source": "unittests/lift/x86/X86NEWordTests.cpp",
+          "filter": "X86NEWord.NearCallsBindEachReturnToItsCallerAndPrivateArguments",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLiftTests",
+          "source": "unittests/lift/x86/X86NEWordTests.cpp",
+          "filter": "X86NEWord.SelectorRestoresNeedTheOriginalWordOnEveryPath",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDLiftTests",
+          "source": "unittests/lift/x86/X86NEWordTests.cpp",
+          "filter": "X86NEWord.EveryPathNeedsAnOrdinaryFrameAndDefinedValues",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
         }
       ],
       "public_surfaces": {
@@ -15838,7 +16914,171 @@
         "cli": [
           "neverd ne",
           "neverd ne --json",
-          "neverd ne --code"
+          "neverd ne --code",
+          "neverd ne --c",
+          "neverd ne --ordinal"
+        ],
+        "json": []
+      }
+    },
+    {
+      "id": "analysis.m68k-integer",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "lift",
+      "targets": [
+        "Big-endian ELF32 objects and static executables, flat images with optional system vectors and linear Mega Drive cartridges",
+        "Integer instructions and selected System V calls on the 68000, with explicit 68010 and 68020 processor choices for flat images"
+      ],
+      "docs": [
+        "docs/architecture.md",
+        "docs/testing.md"
+      ],
+      "limitations": [
+        "The vector table uses guest addresses and requires an aligned reset handler in mapped program bytes. Raw images need an explicit platform for System V argument recovery.",
+        "Cartridge mapping covers linear images up to 4 MiB. It does not emulate hardware or bank switching.",
+        "The integer profile excludes floating-point units, dynamic linking and native rewriting. Unsupported instruction forms stop lifting."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/m68k/M68KImageTests.cpp",
+          "filter": "M68KRaw.ExplicitCoreSelectsItsSystemExceptionSlots",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/m68k/M68KImageTests.cpp",
+          "filter": "M68KRaw.ExplicitVectorsUseGuestAddressesAndOnlyAssignedSlots",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/m68k/M68KImageTests.cpp",
+          "filter": "M68KRaw.InvalidVectorsAndExplicitEntriesNeverFallBackToCode",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/m68k/M68KImageTests.cpp",
+          "filter": "M68KCartridge.MapsOnlyTheProgramAsExecutable",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/m68k/M68KImageTests.cpp",
+          "filter": "M68KCartridge.RecognizedInvalidMappingsAreNotBootable",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/m68k/M68KImageTests.cpp",
+          "filter": "M68KObject.DirectTransfersUseTheExtensionPC",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/m68k/M68KImageTests.cpp",
+          "filter": "M68KObject.RejectsAmbiguousOrUnsupportedFixupsBeforeLoading",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/m68k/M68KImageTests.cpp",
+          "filter": "M68KObject.StackArgumentsAndCalleeSavesSurviveTheCallLoop",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/m68k/M68KImageTests.cpp",
+          "filter": "M68KObject.ExtendedSubtractionKeepsBothBorrowsAndTheStickyZero",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [
+          "neverd annotate --load-vectors",
+          "neverd bookmarks --load-vectors",
+          "neverd callgraph --load-vectors",
+          "neverd calltree --load-vectors",
+          "neverd cfg --load-vectors",
+          "neverd dashboard --load-vectors",
+          "neverd decompile --load-vectors",
+          "neverd disasm --load-vectors",
+          "neverd entrypoints --load-vectors",
+          "neverd export --load-vectors",
+          "neverd exports --load-vectors",
+          "neverd fast-decompile --load-vectors",
+          "neverd funcs --load-vectors",
+          "neverd function-edits --load-vectors",
+          "neverd headers --load-vectors",
+          "neverd hex --load-vectors",
+          "neverd imports --load-vectors",
+          "neverd info --load-vectors",
+          "neverd items --load-vectors",
+          "neverd lift --load-vectors",
+          "neverd operands --load-vectors",
+          "neverd patch --load-vectors",
+          "neverd paths --load-vectors",
+          "neverd relocs --load-vectors",
+          "neverd rename --load-vectors",
+          "neverd scan --load-vectors",
+          "neverd search --load-vectors",
+          "neverd sections --load-vectors",
+          "neverd segments --load-vectors",
+          "neverd sigs --load-vectors",
+          "neverd strings --load-vectors",
+          "neverd switches --load-vectors",
+          "neverd sym-explore --load-vectors",
+          "neverd symbols --load-vectors",
+          "neverd xrefs --load-vectors"
         ],
         "json": []
       }
@@ -15960,7 +17200,7 @@
         "docs/architecture.md"
       ],
       "limitations": [
-        "MIPS I code is lifted with the marks of its place in the processor's timing, which model its hazards: the fast route writes them, and the default route refuses such code rather than lower them.",
+        "A MIPS I load delivers its register one instruction late: a function that uses one sooner on some way through it is left out, with the address of the instruction.",
         "The BIOS routines a program reaches through the dispatchers at 0xA0, 0xB0 and 0xC0 are not named, and the GTE's coprocessor-2 instructions are not lifted.",
         "An executable whose program the file does not hold, whose entry lies outside the program or whose zero-filled region lies over it does not load and says why."
       ],
@@ -16035,7 +17275,7 @@
       "owner": "loader",
       "targets": [
         "Wii U programs and libraries (RPX, RPL): each section expanded at its address with the module's relocations applied, the entry, the symbols and the exports, and the functions and variables of other modules as imports of the library their section names, also through the linker's stubs and the jumps the console writes for branches out of reach",
-        "The module's big-endian 32-bit PowerPC code under the System V conventions",
+        "The module's big-endian 32-bit PowerPC code under the System V conventions, with its scalar floating point",
         "In the object inspector, the header and file information, the sections and whether their bytes have the checksums the file states, imports, exports, symbols and relocations, and each section's expanded bytes"
       ],
       "docs": [
@@ -16044,7 +17284,7 @@
         "docs/object-inspector.md"
       ],
       "limitations": [
-        "Floating-point and paired-single instructions, system calls and moves to and from the special registers of the system are refused by name; the function that holds one is left out.",
+        "Paired-single instructions, system calls and moves to and from the special registers of the system are refused by name; the function that holds one is left out.",
         "Thread-local variables are not named, nor addresses that code forms from the small-data registers r13 and r2. A relocation only the system can apply leaves its word, and the function that holds it is left out.",
         "A module whose records do not fit the file, that takes more than 1 GiB, whose sections overlap or whose program's entry is no code does not load and says why; a section whose bytes differ from the file's checksum loads with a diagnostic."
       ],
@@ -16274,6 +17514,365 @@
           "target": "NeverDObjectInspectorTests",
           "source": "unittests/object/ObjectInspectorTests.cpp",
           "filter": "ObjectInspector.AWiiUModuleGivesItsTablesAndItsExpandedSections",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
+        "json": []
+      }
+    },
+    {
+      "id": "analysis.vita-module",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "loader",
+      "targets": [
+        "PlayStation Vita programs and libraries that are not encrypted, as a signed file (SELF) whose segments are plain or zlib streams or as the ELF file in it: the segments at their addresses with the module's relocations applied, where the module starts and stops, what it exports, and the functions and variables of other modules as imports of their library under the names that the public headers have",
+        "The module's 32-bit ARM and Thumb code, with its routines from the unwind index, the exports and the relocations, under AAPCS32 with floating arguments in the VFP registers",
+        "In the object inspector, the headers, the signature and the module's own record, the segments and how the file stores them, imports, exports and relocations, each segment's expanded bytes, and the headers and segments of an encrypted module"
+      ],
+      "docs": [
+        "docs/architecture.md",
+        "docs/object-inspector.md"
+      ],
+      "limitations": [
+        "An encrypted module, code for the console's security processor, a library of stubs and a module of the first development tools do not load, and the message says why. A package (VPK or PKG) is not opened for its program.",
+        "The packed relocation formats 1 to 9 are tested only against modules that the tests encode themselves: the public tools write format 0.",
+        "A function or a variable without a published name, or with two, is called by its library and number. Imported thread-local variables are not placed, and a function that uses one is left out.",
+        "Rewriting a module is limited to byte patches of segments the file stores plain, and refuses bytes that the system writes as it loads the module."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.ReadsWhatTheModuleSays",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.KnowsAModuleByItsHeaderAlone",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.ReadsEveryVersionOfTheRecords",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.ReadsWhereItUsesAnImport",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.ReadsEveryFormOfRelocations",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.StoresWhatEachKindOfRelocationAsksFor",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.ARelocationItCannotApplyLeavesTheWord",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.MovesAModuleThatStatesNoAddresses",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.ReadsASignedFileAsWhatItHolds",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.RefusesAStreamThatIsNotTheSizeItStates",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.TakesNoMoreMemoryThanTheConsoleHas",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.SaysWhyItCannotReadOne",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.RefusesWhatDoesNotFitTogether",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaModule.ReadsOrRefusesWhateverBytesItGets",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaNames.FindsASymbolByItsLibraryAndNumber",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaLoader.NamesWhatTheModuleImportsAndExports",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaLoader.PlacesTheVariablesTheModuleImports",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaLoader.AWordForAnImportHasItsAddress",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaLoader.APointerToAnOddByteIsNoFunction",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaLoader.RelocationsNameTheRoutinesOfAModule",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaLoader.OneMisleadingAddressCostsNoRoutine",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaLoader.ARelocationItCannotApplyCostsOnlyItsFunction",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaLoader.TheFastRouteNamesTheImports",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaLoader.TheFastRouteReadsARelocatedJumpTable",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/VitaModuleTests.cpp",
+          "filter": "VitaLoader.IdentifyNamesAModuleAndALoadPicksTheLoader",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/VitaModulePipelineTests.cpp",
+          "filter": "VitaPipeline.CallsWhatTheModuleImports",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/VitaModulePipelineTests.cpp",
+          "filter": "VitaPipeline.DeclaresTheImportsInLLVM",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDObjectInspectorTests",
+          "source": "unittests/object/ObjectInspectorTests.cpp",
+          "filter": "ObjectInspector.AVitaModuleGivesItsTablesAndItsSegments",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDObjectInspectorTests",
+          "source": "unittests/object/ObjectInspectorTests.cpp",
+          "filter": "ObjectInspector.ReportsWhateverAVitaModuleHolds",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDBytePatchTests",
+          "source": "unittests/patch/BytePatchTests.cpp",
+          "filter": "BytePatch.RefusesWhatTheSystemWritesInAVitaModule",
           "platforms": [
             "darwin",
             "linux",
@@ -17453,11 +19052,23 @@
             "linux",
             "windows"
           ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDSemanticCAPITests",
+          "source": "unittests/lift/sdk/SemanticCAPITests.cpp",
+          "filter": "NeverDSemanticCAPI.VMDocumentCILUsesTokensAndNeverLoadsNeighbors",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
         }
       ],
       "public_surfaces": {
         "c": [
-          "neverd_cil_recover_json_v1"
+          "neverd_cil_recover_json_v1",
+          "neverd_vm_document_json_v1"
         ],
         "python": [],
         "cli": [
@@ -17467,7 +19078,8 @@
           "neverd cil --reference"
         ],
         "json": [
-          "neverd_cil_recover_json_v1"
+          "neverd_cil_recover_json_v1",
+          "neverd_vm_document_json_v1"
         ]
       }
     },
@@ -27440,6 +29052,7 @@
         "Linked ELF, PE and Mach-O images for x86, x86-64, ARM, Thumb and AArch64",
         "Raw x86 and ARM code with a loader-selected platform",
         "Relocatable native objects with mapped sections and loader relocation evidence",
+        "Linked M68K ELF images and raw M68K code with an explicit System V calling convention",
         "Linked MIPS ELF images in either byte order, including n32 and classic MIPS III o32 with wide registers",
         "Linked 32-bit and 64-bit PowerPC ELF images in either byte order",
         "Linked 32-bit and 64-bit RISC-V ELF images",
@@ -28135,6 +29748,314 @@
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastARMTests.cpp",
           "filter": "FastARM.ReadsARMAndThumbInEachLinkedImageFormat",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ReturnsAnIntegerAndReadsStackWordsAboveTheReturnAddress",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ALoadedAddressStillNeedsTheWordAlignmentCheck",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ByteAndWordReadsNameTheirBigEndianArgument",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.APartialReplacementKeepsTheRestOfTheResult",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ABoundsCheckReadsTheResultWithoutReplacingIt",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.AByteWithoutAnEarlierDefinitionDoesNotReadTheEntryD0",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.CallsUseTheStackBeforeTheSavedPC",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.AHighByteAtTheSlotBaseIsNotALowByteParameter",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.OddStackAccessKeepsTheCheckOnTheOriginalCore",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.RawCodeHasNoImplicitSystemVArgumentLayout",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.TruncatedExtensionIsNotLiftedAsACompleteInstruction",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.UnsignedProductsAndHighBitMasksUseUnsignedArithmetic",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.AWordMovedToTheHighHalfSurvivesReplacingTheLowHalf",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ReturningEitherComparedValueKeepsTheResult",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ComparedInputCanBeReturnedBesideATailCall",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.AComparedWordAloneDoesNotForceATailResult",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.PushedAbsoluteWordsCanBeNumbersOrMappedAddresses",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.LocalTailCallUsesTheIncomingWordsTheCallerReplaced",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.LocalCallsKeepOnlyTheWordsReleasedByTheCaller",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ACallerMayReleaseWordsAfterIndependentWork",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.SharedCleanupSeparatesEachCallsPushes",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.AReadOfASeparatelyAllocatedLocalIsNotAnArgument",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.CallsCanShareAReleaseInTheirOnlySuccessor",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ADeclaredCalleeCanReceiveUnmodifiedTailWords",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.StatedBytesRespectTheActualStackAccess",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ReloadingTheLowPartOfALocalKeepsItOutOfTheCall",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.ATailPromotionKeepsUntouchedEarlierArguments",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastM68KTests.cpp",
+          "filter": "FastM68K.LocalCallsNeedCompleteStoresAndAnExplicitRelease",
           "platforms": [
             "darwin",
             "linux",
@@ -29608,15 +31529,24 @@
         "riscv",
         "powerpc",
         "evm",
-        "sbf"
+        "sbf",
+        "jvm",
+        "dex",
+        "python",
+        "lua",
+        "luajit",
+        "luau",
+        "luastack",
+        "wasm",
+        "cil"
       ],
       "docs": [
         "docs/instruction-reference.md"
       ],
       "limitations": [
         "The reference answers from an architecture and a mnemonic; it reads no operand of the listing, so it explains what an instruction does, never whether a given instance is taken, aliased or faulting. It calls no model and executes no input code.",
-        "EVM and Solana SBF have entries for every opcode in the engine's tables. The decoder vocabulary sweep found entries for every printed AArch64, MIPS, RISC-V and PowerPC name, and four gaps across x86-64 and ARM. Every decoded instruction in the separate real-code samples resolves. The coverage tables record one-time measurements for the decoder and samples described in the guide. Some extension mnemonics outside that decoder vocabulary still need entries.",
-        "Worked examples show the machine state a run reached in Unicorn (x86-64, AArch64, ARM, MIPS, RISC-V, PowerPC), in a native Rosetta 2 oracle on macOS (VEX, EVEX and instructions Unicorn rejects) or in the reference evaluators in scripts/isa_help.py (EVM, SBF). An example no emulator here can run (most of the PowerPC vector and RISC-V extension examples) is worked out by hand, shows no recorded state and says so. Some entries have no example: system and virtualization instructions, the 32-bit-only x86 decimal-adjust instructions, SHA-NI and GFNI, AArch64 SM3, SM4 and most of SVE, and the EVM opcodes that need a chain state. AArch64 pointer-authentication examples are sign-and-authenticate round trips because the emulator has no keys. An architecturally undefined flag is listed as undefined rather than shown with a value, and no claim covers CPU-model-specific behavior.",
+        "EVM, Solana SBF and the bytecode families have entries for every opcode in the engine's tables or, for WebAssembly and CIL, in the reference inventory. The decoder vocabulary sweep found entries for every printed AArch64, MIPS, RISC-V and PowerPC name, and four gaps across x86-64 and ARM. Every decoded instruction in the separate real-code samples resolves. The coverage tables record one-time measurements for the decoder and samples described in the guide. Some extension mnemonics outside that decoder vocabulary still need entries.",
+        "Worked examples show the machine state a run reached in Unicorn (x86-64, AArch64, ARM, MIPS, RISC-V, PowerPC), in a native Rosetta 2 oracle on macOS (VEX, EVEX and instructions Unicorn rejects) or in the reference evaluators in scripts/isa_help.py and scripts/isa_help_bytecode.py (EVM, SBF and the bytecode families). An example no emulator here can run (most of the PowerPC vector and RISC-V extension examples) is worked out by hand, shows no recorded state and says so. Some entries have no example: system and virtualization instructions, the 32-bit-only x86 decimal-adjust instructions, SHA-NI and GFNI, AArch64 SM3, SM4 and most of SVE, the EVM opcodes that need a chain state, and bytecode instructions whose example would need a runtime, a heap or a floating-point model. AArch64 pointer-authentication examples are sign-and-authenticate round trips because the emulator has no keys. An architecturally undefined flag is listed as undefined rather than shown with a value, and no claim covers CPU-model-specific behavior.",
         "Translations are written into the data ahead of time; the validator checks structure, scripts, preserved literals and English prose left in a shared result expression, not translation quality, so wording may need review by native speakers. A text without a translation is returned in English and the reply sets fallback."
       ],
       "tests": [

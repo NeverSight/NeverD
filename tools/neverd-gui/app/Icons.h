@@ -8,16 +8,26 @@ class QFileInfo;
 
 namespace neverd::gui {
 
+/// Dense toolbars keep landmarks at command strength. Family tools use
+/// their destination's hue; directed jumps share navigation blue. Quiet
+/// utilities stay neutral. Checked tools and high contrast use command ink.
+/// Mode switches share one muted tone, including in high contrast, until on.
+enum class IconUse { Command, Row, Quiet, Jump, Family, Mode };
+
 /// Workbench icon \p name (resources/icons/<name>.svg), rendered from SVG at
 /// every requested size and device pixel ratio without relying on an
 /// icon-engine plugin.  A glyph that is drawn in `currentColor`, as most are,
 /// takes the color of its group (IconSet.def) under the current theme.
 /// Unknown names yield a null icon.
-QIcon icon(const QString &name);
+QIcon icon(const QString &name, IconUse use = IconUse::Command);
 
 /// A repeated list glyph. It shares the command's SVG but can have its own
 /// tone. Use icon() for exceptional rows such as a library function or thunk.
 QIcon rowIcon(const QString &name);
+
+/// A supporting command in a dense strip. Use quiet ink at rest, keeping the
+/// command's own color when checked and throughout high contrast themes.
+QIcon toolIcon(const QString &name);
 
 /// A hint from the suffix alone. Do not probe a recent path or read a file
 /// merely to build a menu or fill a folder.

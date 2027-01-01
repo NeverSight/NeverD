@@ -702,6 +702,10 @@
         <translation>رسالة افتتاحية قصيرة</translation>
     </message>
     <message>
+        <source>Object addition declined</source>
+        <translation>رُفضت إضافة الكائن</translation>
+    </message>
+    <message>
         <source>Tool failure</source>
         <translation>فشل استدعاء الأداة</translation>
     </message>
@@ -943,6 +947,10 @@
         <translation>تعديل الرسالة</translation>
     </message>
     <message>
+        <source>Update · Edited</source>
+        <translation>إضافة · معدّلة</translation>
+    </message>
+    <message>
         <source>Edited</source>
         <translation>تم التعديل</translation>
     </message>
@@ -1085,6 +1093,70 @@
     <message>
         <source>Completed turns: %1 · Messages not copied: %2</source>
         <translation>الجولات المكتملة: %1 · الرسائل التي لم تُنسخ: %2</translation>
+    </message>
+    <message>
+        <source>Regenerate answer</source>
+        <translation>إعادة إنشاء الإجابة</translation>
+    </message>
+    <message>
+        <source>Edit and resend</source>
+        <translation>تعديل وإعادة إرسال</translation>
+    </message>
+    <message>
+        <source>Send from here</source>
+        <translation>إرسال من هنا</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>الإجابة السابقة</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>الإجابة التالية</translation>
+    </message>
+    <message>
+        <source>Answer %1 of %2</source>
+        <translation>الإجابة %1 من %2</translation>
+    </message>
+    <message>
+        <source>Could not resend this question.</source>
+        <translation>تعذّرت إعادة إرسال هذا السؤال.</translation>
+    </message>
+    <message>
+        <source>Conversation map</source>
+        <translation>خريطة المحادثة</translation>
+    </message>
+    <message>
+        <source>Follow-ups</source>
+        <translation>أسئلة المتابعة</translation>
+    </message>
+    <message>
+        <source>Follow-ups: %1</source>
+        <translation>أسئلة المتابعة: %1</translation>
+    </message>
+    <message>
+        <source>Related chats</source>
+        <translation>محادثات ذات صلة</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>لا توجد محادثات أخرى تتشارك هذه المراجع</translation>
+    </message>
+    <message>
+        <source>Shared evidence · %1</source>
+        <translation>دليل مشترك · %1</translation>
+    </message>
+    <message>
+        <source>Same location · %1</source>
+        <translation>الموقع نفسه · %1</translation>
+    </message>
+    <message>
+        <source>Same workbench context</source>
+        <translation>سياق مساحة العمل نفسه</translation>
+    </message>
+    <message>
+        <source>Same excerpt · %1</source>
+        <translation>المقتطف نفسه · %1</translation>
     </message>
 </context>
 <context>
@@ -1412,6 +1484,10 @@
         <source>Sent to summarizer: %1</source>
         <translation>أُرسل للتلخيص: %1</translation>
     </message>
+    <message>
+        <source>Images · About %1 tokens</source>
+        <translation>الصور · نحو %1 رمز</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>
@@ -1498,8 +1574,8 @@
         <translation>مشروع بحثك التالي يبدأ هنا</translation>
     </message>
     <message>
-        <source>Add related programs, libraries or drivers to this project.</source>
-        <translation>أضف البرامج أو المكتبات أو برامج التشغيل ذات الصلة إلى هذا المشروع.</translation>
+        <source>Drop binaries, scripts or bytecode here to add them to this project.</source>
+        <translation>أفلِت الملفات الثنائية أو البرامج النصية أو شيفرة البايت هنا لإضافتها إلى هذا المشروع.</translation>
     </message>
     <message>
         <source>Each project has a working directory and its own chats.</source>
@@ -1554,10 +1630,6 @@
         <translation>إرسال · Enter</translation>
     </message>
     <message>
-        <source>Send options</source>
-        <translation>خيارات الإرسال</translation>
-    </message>
-    <message>
         <source>Add to the current task</source>
         <translation>إضافة إلى المهمة الحالية</translation>
     </message>
@@ -1580,6 +1652,10 @@
     <message>
         <source>Enter to send · Shift+Enter for a new line</source>
         <translation>اضغط Enter للإرسال · Shift+Enter لسطر جديد</translation>
+    </message>
+    <message>
+        <source>Choose a model with image input or remove the images.</source>
+        <translation>اختر نموذجًا يدعم الصور أو أزلها.</translation>
     </message>
 </context>
 <context>
@@ -1655,12 +1731,40 @@
         <translation>عرض البيانات الخام</translation>
     </message>
     <message>
+        <source>No results.</source>
+        <translation>لا توجد نتائج.</translation>
+    </message>
+    <message>
         <source>No references found.</source>
         <translation>لم يُعثر على مراجع.</translation>
     </message>
     <message>
         <source>Previous page</source>
         <translation>الصفحة السابقة</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>المكوّنات</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>الدوال</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>الشيفرة المصدرية</translation>
+    </message>
+    <message>
+        <source>Instructions</source>
+        <translation>التعليمات</translation>
+    </message>
+    <message>
+        <source>Component ID</source>
+        <translation>معرّف المكوّن</translation>
+    </message>
+    <message>
+        <source>Function ID</source>
+        <translation>معرّف الدالة</translation>
     </message>
     <message>
         <source>Analysis object for evidence</source>
@@ -1709,6 +1813,10 @@ Analysis revision %3 · %4</source>
         <translation>فتح في مساحة عمل NeverD</translation>
     </message>
     <message>
+        <source>Read next page</source>
+        <translation>قراءة الصفحة التالية</translation>
+    </message>
+    <message>
         <source>Partially saved</source>
         <translation>حُفظ جزئيًا</translation>
     </message>
@@ -1735,6 +1843,332 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Propose rename</source>
         <translation>اقتراح إعادة تسمية</translation>
+    </message>
+    <message>
+        <source>L%1</source>
+        <translation>السطر %1</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>صف تعليمات الآلة الافتراضية %1</translation>
+    </message>
+</context>
+<context>
+    <name>CollaborationDialog</name>
+    <message>
+        <source>%1/%2 rounds · No spending limit · %3 pending · %4 completed</source>
+        <translation>%1/%2 جولات · دون حد للإنفاق · %3 قيد الانتظار · %4 مكتملة</translation>
+    </message>
+    <message>
+        <source>Set a local spending limit (unlimited by default)</source>
+        <translation>تحديد سقف للإنفاق المحلي (غير محدود افتراضيًا)</translation>
+    </message>
+    <message>
+        <source>%1/%2 rounds · USD %3/%4 · %5 pending · %6 completed</source>
+        <translation>%1/%2 جولات · %3/%4 دولار · %5 قيد الانتظار · اكتمل %6</translation>
+    </message>
+    <message>
+        <source>Access denied. Check the channel and token.</source>
+        <translation>رُفض الوصول. تحقّق من القناة والرمز.</translation>
+    </message>
+    <message>
+        <source>Agent collaboration</source>
+        <translation>تعاون الوكلاء</translation>
+    </message>
+    <message>
+        <source>Agent collaboration is off.</source>
+        <translation>تعاون الوكلاء متوقف.</translation>
+    </message>
+    <message>
+        <source>Answer</source>
+        <translation>إجابة</translation>
+    </message>
+    <message>
+        <source>Ask %1</source>
+        <translation>اسأل %1</translation>
+    </message>
+    <message>
+        <source>Assign as written</source>
+        <translation>تفويض النص كما هو</translation>
+    </message>
+    <message>
+        <source>Awaiting pickup</source>
+        <translation>بانتظار القبول</translation>
+    </message>
+    <message>
+        <source>Cannot read this server. Check the address and refresh.</source>
+        <translation>تعذرت قراءة الخادم. تحقق من العنوان ثم حدّث.</translation>
+    </message>
+    <message>
+        <source>Channel</source>
+        <translation>القناة</translation>
+    </message>
+    <message>
+        <source>Check the chat model, peer and round limit.</source>
+        <translation>تحقق من نموذج المحادثة والوكيل النظير والحد الأقصى للجولات.</translation>
+    </message>
+    <message>
+        <source>Check the chat model, peer, limits and price.</source>
+        <translation>تحقق من نموذج المحادثة والوكيل الآخر والحدود والسعر.</translation>
+    </message>
+    <message>
+        <source>Check the settings or message (up to 8192 UTF-8 bytes).</source>
+        <translation>تحقّق من الإعدادات أو الرسالة (بحد أقصى 8192 بايت بترميز UTF-8).</translation>
+    </message>
+    <message>
+        <source>Cross-machine collaboration</source>
+        <translation>التعاون بين الأجهزة</translation>
+    </message>
+    <message>
+        <source>Divide a goal with the model or send the text as written. Everyone in the channel can read the assignment and result.</source>
+        <translation>دع النموذج يوزّع العمل أو أرسل النص كما هو. يمكن لجميع أعضاء القناة قراءة المهمة والنتيجة.</translation>
+    </message>
+    <message>
+        <source>Divide work</source>
+        <translation>تقسيم العمل</translation>
+    </message>
+    <message>
+        <source>Enable for this chat</source>
+        <translation>تفعيل لهذه المحادثة</translation>
+    </message>
+    <message>
+        <source>Insert last chat reply</source>
+        <translation>إدراج آخر رد في المحادثة</translation>
+    </message>
+    <message>
+        <source>Latest</source>
+        <translation>الأحدث</translation>
+    </message>
+    <message>
+        <source>Listening for %1</source>
+        <translation>بانتظار %1</translation>
+    </message>
+    <message>
+        <source>Local budget · USD</source>
+        <translation>الميزانية المحلية · دولار</translation>
+    </message>
+    <message>
+        <source>Mark as read</source>
+        <translation>وضع علامة مقروء</translation>
+    </message>
+    <message>
+        <source>Max USD per million tokens</source>
+        <translation>أقصى سعر بالدولار لمليون رمز</translation>
+    </message>
+    <message>
+        <source>NeverD Collab server</source>
+        <translation>خادم NeverD Collab</translation>
+    </message>
+    <message>
+        <source>Next task</source>
+        <translation>المهمة التالية</translation>
+    </message>
+    <message>
+        <source>No messages</source>
+        <translation>لا رسائل</translation>
+    </message>
+    <message>
+        <source>No receipt. Retry the same message or disconnect.</source>
+        <translation>لم يصل تأكيد الاستلام. أعد إرسال الرسالة نفسها أو اقطع الاتصال.</translation>
+    </message>
+    <message>
+        <source>Off by default. Enable both agents with each other’s name. This chat can delegate text tasks. New tasks from that peer wake a tool-free model, even with this panel closed. Everyone in the channel can read the exchanges.</source>
+        <translation>معطل افتراضيًا. على كل جهاز، أدخل اسم الوكيل الآخر وفعّل التعاون. يمكن لهذه المحادثة تفويض مهام نصية. تشغّل المهام الجديدة من الطرف الآخر نموذجًا بلا أدوات حتى مع إغلاق اللوحة. يمكن لكل أعضاء القناة قراءة الرسائل.</translation>
+    </message>
+    <message>
+        <source>Off by default. The token is not saved. An agent token enables a separate choice to collaborate automatically.</source>
+        <translation>معطل افتراضيًا. لا يُحفظ رمز الوصول. عند الاتصال برمز وكيل يمكنك تفعيل التعاون التلقائي بشكل منفصل.</translation>
+    </message>
+    <message>
+        <source>Older</source>
+        <translation>الأقدم</translation>
+    </message>
+    <message>
+        <source>Open questions</source>
+        <translation>أسئلة معلّقة</translation>
+    </message>
+    <message>
+        <source>Peer accepted</source>
+        <translation>قبِل الوكيل الآخر المهمة</translation>
+    </message>
+    <message>
+        <source>Peer agent</source>
+        <translation>الوكيل الآخر</translation>
+    </message>
+    <message>
+        <source>Personal or agent token</source>
+        <translation>رمز شخصي أو رمز الوكيل</translation>
+    </message>
+    <message>
+        <source>Previous task</source>
+        <translation>المهمة السابقة</translation>
+    </message>
+    <message>
+        <source>Reply</source>
+        <translation>رد</translation>
+    </message>
+    <message>
+        <source>Require JSON Schema replies (compatible servers only)</source>
+        <translation>طلب ردود وفق JSON Schema (للخوادم المتوافقة فقط)</translation>
+    </message>
+    <message>
+        <source>Reserved per request: USD %1. Unconfirmed: USD %2.</source>
+        <translation>المحجوز لكل طلب: %1 دولار. غير مؤكد: %2 دولار.</translation>
+    </message>
+    <message>
+        <source>Send</source>
+        <translation>إرسال</translation>
+    </message>
+    <message>
+        <source>Shared goal</source>
+        <translation>هدف مشترك</translation>
+    </message>
+    <message>
+        <source>Stop local agent</source>
+        <translation>إيقاف الوكيل المحلي</translation>
+    </message>
+    <message>
+        <source>Stopped: check the model, context window and reply format.</source>
+        <translation>توقف: تحقق من النموذج ونافذة السياق وتنسيق الرد.</translation>
+    </message>
+    <message>
+        <source>Stopped: check the server version, connection and peer.</source>
+        <translation>توقف: تحقق من إصدار الخادم والاتصال والوكيل الآخر.</translation>
+    </message>
+    <message>
+        <source>Stopped: no confirmation. Check the channel before retrying.</source>
+        <translation>توقف: لم يصل تأكيد. راجع القناة قبل إعادة المحاولة.</translation>
+    </message>
+    <message>
+        <source>Stopped: not enough budget for another request.</source>
+        <translation>توقف: الميزانية لا تكفي لطلب آخر.</translation>
+    </message>
+    <message>
+        <source>Stopped: round limit reached.</source>
+        <translation>توقف: بُلِغ حد الجولات.</translation>
+    </message>
+    <message>
+        <source>Stopped: the text contains a local path or credential.</source>
+        <translation>توقف: يحتوي النص على مسار محلي أو بيانات اعتماد.</translation>
+    </message>
+    <message>
+        <source>Stopped: token usage could not be verified.</source>
+        <translation>توقف: تعذر التحقق من استهلاك الرموز.</translation>
+    </message>
+    <message>
+        <source>The channel changed. Refresh before sending.</source>
+        <translation>تغيّرت القناة. حدّث قبل الإرسال.</translation>
+    </message>
+    <message>
+        <source>The peer did not start listening. The queued task was not sent.</source>
+        <translation>لم يبدأ الوكيل الآخر الاستماع. لم تُرسل المهمة المنتظرة.</translation>
+    </message>
+    <message>
+        <source>Update the collaboration server to wait for a peer.</source>
+        <translation>حدّث خادم التعاون لتتمكن من انتظار الوكيل الآخر.</translation>
+    </message>
+    <message>
+        <source>Use the highest input, output or cache price. Only automatic calls here count against this budget. Ordinary chat and the other machine are billed separately.</source>
+        <translation>استخدم أعلى سعر للإدخال أو الإخراج أو التخزين المؤقت. تنطبق الميزانية فقط على الاستدعاءات التلقائية المحلية. تُحسب المحادثة العادية والجهاز الآخر بشكل منفصل.</translation>
+    </message>
+    <message>
+        <source>Wait for the peer to listen before starting a task</source>
+        <translation>انتظار بدء الوكيل الآخر الاستماع قبل بدء المهمة</translation>
+    </message>
+    <message>
+        <source>Waiting for %1 to listen before sending</source>
+        <translation>بانتظار بدء %1 الاستماع قبل الإرسال</translation>
+    </message>
+    <message>
+        <source>Write to this channel</source>
+        <translation>اكتب في هذه القناة</translation>
+    </message>
+</context>
+<context>
+    <name>CoordinationDialog</name>
+    <message>
+        <source>Batch already running in %1. Check chat coordination.</source>
+        <translation>الدُفعة قيد التشغيل بالفعل في %1. راجع تنسيق المحادثات.</translation>
+    </message>
+    <message>
+        <source>Batch · %1</source>
+        <translation>الدُفعة · %1</translation>
+    </message>
+    <message>
+        <source>Chat coordination</source>
+        <translation>تنسيق المحادثات</translation>
+    </message>
+    <message>
+        <source>Checking your result</source>
+        <translation>يتحقق من نتيجتك</translation>
+    </message>
+    <message>
+        <source>Collaborate</source>
+        <translation>التعاون</translation>
+    </message>
+    <message>
+        <source>Finish active work and clear queued messages before changing sharing.</source>
+        <translation>أنهِ العمل الجاري وأفرغ قائمة انتظار الرسائل قبل تغيير المشاركة.</translation>
+    </message>
+    <message>
+        <source>Independent · no sharing</source>
+        <translation>عمل مستقل · بلا مشاركة</translation>
+    </message>
+    <message>
+        <source>Enable coordination in another main chat, then ask a question there.</source>
+        <translation>فعّل التنسيق في محادثة رئيسية أخرى، ثم اطرح سؤالًا فيها.</translation>
+    </message>
+    <message>
+        <source>Open chat</source>
+        <translation>فتح المحادثة</translation>
+    </message>
+    <message>
+        <source>Partial result</source>
+        <translation>نتيجة جزئية</translation>
+    </message>
+    <message>
+        <source>Plans to reuse your result</source>
+        <translation>يعتزم إعادة استخدام نتيجتك</translation>
+    </message>
+    <message>
+        <source>Requests an update</source>
+        <translation>يطلب تحديثًا عن التقدم</translation>
+    </message>
+    <message>
+        <source>Same file version</source>
+        <translation>الإصدار نفسه من الملف</translation>
+    </message>
+    <message>
+        <source>Shared evidence</source>
+        <translation>أدلة مشتركة</translation>
+    </message>
+    <message>
+        <source>Shared label (optional) · use the same label for related work</source>
+        <translation>تسمية مشتركة (اختيارية) · استخدم التسمية نفسها للأعمال المرتبطة</translation>
+    </message>
+    <message>
+        <source>Shared work · you are %1</source>
+        <translation>العمل المشترك · معرّفك %1</translation>
+    </message>
+    <message>
+        <source>This chat</source>
+        <translation>هذه المحادثة</translation>
+    </message>
+    <message>
+        <source>This report changed or is no longer shared.</source>
+        <translation>تغيّر التقرير أو لم يعد مشتركًا.</translation>
+    </message>
+    <message>
+        <source>Until you close Harness, participating main chats in this project share the label, status, object and result references with their models. No chat text or drafts. This does not change tool access.</source>
+        <translation>إلى أن تغلق Harness، تشارك المحادثات الرئيسية المشاركة في هذا المشروع التسمية والحالة والكائن ومراجع النتائج مع نماذجها. لا تشارك نصوص المحادثات أو المسودات، ولا تتغير أذونات الأدوات.</translation>
+    </message>
+    <message>
+        <source>Verify existing work</source>
+        <translation>التحقق من العمل المنجز</translation>
+    </message>
+    <message>
+        <source>View report</source>
+        <translation>عرض التقرير</translation>
     </message>
 </context>
 <context>
@@ -2099,6 +2533,18 @@ Analysis revision %3 · %4</source>
         <source>Pause queue</source>
         <translation>إيقاف قائمة الانتظار مؤقتًا</translation>
     </message>
+    <message>
+        <source>Images (%1)</source>
+        <translation>الصور (%1)</translation>
+    </message>
+    <message>
+        <source>Queue</source>
+        <translation>إلى الطابور</translation>
+    </message>
+    <message>
+        <source>Add now</source>
+        <translation>أضف الآن</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>
@@ -2221,6 +2667,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Open side chat</source>
         <translation>فتح الدردشة الجانبية</translation>
+    </message>
+    <message>
+        <source>Open or create a project first.</source>
+        <translation>افتح مشروعًا أو أنشئ مشروعًا أولًا.</translation>
+    </message>
+    <message>
+        <source>Drop files to add analysis objects</source>
+        <translation>أفلت الملفات لإضافتها كعناصر للتحليل</translation>
     </message>
     <message>
         <source>Add analysis object…</source>
@@ -2462,6 +2916,10 @@ Analysis revision %3 · %4</source>
         <source>Edit system prompt…</source>
         <translation>تحرير تعليمات النظام…</translation>
     </message>
+    <message>
+        <source>Drop images into this conversation</source>
+        <translation>أفلت الصور في المحادثة</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2492,6 +2950,18 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Follow up in side chat</source>
         <translation>المتابعة في دردشة جانبية</translation>
+    </message>
+    <message>
+        <source>Show in folder</source>
+        <translation>إظهار في المجلد</translation>
+    </message>
+    <message>
+        <source>Copy file path</source>
+        <translation>نسخ مسار الملف</translation>
+    </message>
+    <message>
+        <source>Ask about this passage</source>
+        <translation>اسأل عن هذا المقطع</translation>
     </message>
 </context>
 <context>
@@ -2648,6 +3118,89 @@ Analysis revision %3 · %4</source>
     </message>
 </context>
 <context>
+    <name>SubscriptionConnection</name>
+    <message>
+        <source>%1 subscription · %2</source>
+        <translation>اشتراك %1 · %2</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>إلغاء</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>اختر مساحة عمل مشتركة في Go. عند تفعيل «Use balance»، قد تُخصم تكلفة تجاوز الحد من رصيدك.</translation>
+    </message>
+    <message>
+        <source>Confirm this code at %1. Do not share it.</source>
+        <translation>أكّد هذا الرمز على %1. لا تشاركه مع أحد.</translation>
+    </message>
+    <message>
+        <source>Confirmation code</source>
+        <translation>رمز التأكيد</translation>
+    </message>
+    <message>
+        <source>Copy code</source>
+        <translation>نسخ الرمز</translation>
+    </message>
+    <message>
+        <source>Open browser</source>
+        <translation>فتح المتصفح</translation>
+    </message>
+    <message>
+        <source>Requesting a code from %1…</source>
+        <translation>جارٍ طلب رمز من %1…</translation>
+    </message>
+    <message>
+        <source>Save to use %1.</source>
+        <translation>احفظ لاستخدام %1.</translation>
+    </message>
+    <message>
+        <source>Sign in</source>
+        <translation>تسجيل الدخول</translation>
+    </message>
+    <message>
+        <source>Sign in again</source>
+        <translation>تسجيل الدخول مجددًا</translation>
+    </message>
+    <message>
+        <source>Sign in with %1</source>
+        <translation>تسجيل الدخول باستخدام %1</translation>
+    </message>
+    <message>
+        <source>Sign out</source>
+        <translation>تسجيل الخروج</translation>
+    </message>
+    <message>
+        <source>Sign out of %1?</source>
+        <translation>هل تريد تسجيل الخروج من %1؟</translation>
+    </message>
+    <message>
+        <source>Sign out…</source>
+        <translation>تسجيل الخروج…</translation>
+    </message>
+    <message>
+        <source>Custom API</source>
+        <translation>واجهة API مخصصة</translation>
+    </message>
+    <message>
+        <source>API or subscription sign-in</source>
+        <translation>واجهة API أو تسجيل الدخول باشتراك</translation>
+    </message>
+    <message>
+        <source>Switch</source>
+        <translation>تبديل</translation>
+    </message>
+    <message>
+        <source>This removes the saved login and restores the previous API settings.</source>
+        <translation>سيؤدي هذا إلى حذف بيانات تسجيل الدخول المحفوظة واستعادة إعدادات API السابقة.</translation>
+    </message>
+    <message>
+        <source>Try again</source>
+        <translation>إعادة المحاولة</translation>
+    </message>
+</context>
+<context>
     <name>ModelSettings</name>
     <message>
         <source>Automatic</source>
@@ -2656,6 +3209,14 @@ Analysis revision %3 · %4</source>
     <message>
         <source>Model and analysis settings</source>
         <translation>إعدادات النموذج والتحليل</translation>
+    </message>
+    <message>
+        <source>Fallback protocol</source>
+        <translation>البروتوكول الاحتياطي</translation>
+    </message>
+    <message>
+        <source>Automatic (by model)</source>
+        <translation>تلقائي (حسب النموذج)</translation>
     </message>
     <message>
         <source>API protocol</source>
@@ -2857,6 +3418,22 @@ Analysis revision %3 · %4</source>
         <source>Off</source>
         <translation>إيقاف</translation>
     </message>
+    <message>
+        <source>Auto (model capabilities)</source>
+        <translation>تلقائي (حسب قدرات النموذج)</translation>
+    </message>
+    <message>
+        <source>Disabled</source>
+        <translation>معطّل</translation>
+    </message>
+    <message>
+        <source>Enabled</source>
+        <translation>مفعّل</translation>
+    </message>
+    <message>
+        <source>Image input</source>
+        <translation>إدخال الصور</translation>
+    </message>
 </context>
 <context>
     <name>ObjectApprovalCard</name>
@@ -2873,12 +3450,28 @@ Analysis revision %3 · %4</source>
         <translation>%1 · من %2</translation>
     </message>
     <message>
-        <source>Decline</source>
-        <translation>رفض</translation>
+        <source>Decline this time</source>
+        <translation>رفض هذه المرة</translation>
     </message>
     <message>
         <source>Allow once</source>
         <translation>السماح مرة واحدة</translation>
+    </message>
+    <message>
+        <source>More approval options</source>
+        <translation>خيارات موافقة إضافية</translation>
+    </message>
+    <message>
+        <source>Applies to future requests in this project. Change it in Settings → General.</source>
+        <translation>ينطبق على الطلبات اللاحقة في هذا المشروع. يمكنك تغييره من الإعدادات ← عام.</translation>
+    </message>
+    <message>
+        <source>Always decline for this project</source>
+        <translation>الرفض دائمًا في هذا المشروع</translation>
+    </message>
+    <message>
+        <source>Always allow for this project</source>
+        <translation>السماح دائمًا في هذا المشروع</translation>
     </message>
 </context>
 <context>
@@ -3180,6 +3773,10 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <source>Ask in side chat</source>
         <translation>اسأل في محادثة جانبية</translation>
     </message>
+    <message>
+        <source>Ask separately</source>
+        <translation>اسأل بشكل منفصل</translation>
+    </message>
 </context>
 <context>
     <name>SideChatView</name>
@@ -3232,28 +3829,16 @@ During analysis, you can ask for renames, comments or refined types.</source>
         <translation>اضغط Enter للإدراج في قائمة الانتظار للجولة التالية · Shift+Enter لسطر جديد</translation>
     </message>
     <message>
-        <source>Enter to send · Shift+Enter for a new line</source>
-        <translation>اضغط Enter للإرسال · Shift+Enter لسطر جديد</translation>
-    </message>
-    <message>
-        <source>Send options</source>
-        <translation>خيارات الإرسال</translation>
-    </message>
-    <message>
-        <source>Add to the current task</source>
-        <translation>إضافة إلى المهمة الحالية</translation>
-    </message>
-    <message>
-        <source>Queue for the next round</source>
-        <translation>إدراج في قائمة الانتظار للجولة التالية</translation>
-    </message>
-    <message>
         <source>Inherited messages: %1</source>
         <translation>الرسائل الموروثة: %1</translation>
     </message>
     <message>
         <source>Ask a question here using the inherited context.</source>
         <translation>اطرح سؤالك هنا باستخدام السياق الموروث.</translation>
+    </message>
+    <message>
+        <source>Choose a model with image input or remove the images.</source>
+        <translation>اختر نموذجًا يدعم الصور أو أزلها.</translation>
     </message>
 </context>
 <context>
@@ -3478,7 +4063,50 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
+    <name>neverd::harness::SubscriptionLogin</name>
+    <message>
+        <source>Could not reach the subscription provider. Check your connection and try again.</source>
+        <translation>تعذّر الوصول إلى مزوّد الاشتراك. تحقّق من الاتصال وحاول مجددًا.</translation>
+    </message>
+    <message>
+        <source>Could not read the subscription login. Unlock the system credential store or sign in again.</source>
+        <translation>تعذّرت قراءة بيانات دخول الاشتراك. افتح مخزن بيانات اعتماد النظام أو سجّل الدخول مجددًا.</translation>
+    </message>
+    <message>
+        <source>Could not save the renewed subscription login. Unlock the system credential store and sign in again.</source>
+        <translation>تعذّر حفظ بيانات الاشتراك المُجدّدة. افتح مخزن بيانات اعتماد النظام وسجّل الدخول مجددًا.</translation>
+    </message>
+    <message>
+        <source>Subscription authorization failed (HTTP %1).</source>
+        <translation>فشل تفويض الاشتراك (HTTP %1).</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is busy. Try again.</source>
+        <translation>تفويض الاشتراك قيد التنفيذ. حاول مجددًا.</translation>
+    </message>
+    <message>
+        <source>Subscription authorization is unavailable. Sign in again.</source>
+        <translation>تفويض الاشتراك غير متاح. سجّل الدخول مجددًا.</translation>
+    </message>
+    <message>
+        <source>Subscription sign-in was denied.</source>
+        <translation>رُفض تسجيل الدخول بالاشتراك.</translation>
+    </message>
+    <message>
+        <source>The subscription provider returned an invalid sign-in response.</source>
+        <translation>أرسل مزوّد الاشتراك استجابة تسجيل دخول غير صالحة.</translation>
+    </message>
+    <message>
+        <source>This code expired. Sign in again to get a new code.</source>
+        <translation>انتهت صلاحية الرمز. سجّل الدخول مجددًا للحصول على رمز جديد.</translation>
+    </message>
+</context>
+<context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Read a function to open its code.</source>
+        <translation>اقرأ دالة لفتح شيفرتها.</translation>
+    </message>
     <message>
         <source>Invalid model settings for this chat.</source>
         <translation>إعدادات النموذج غير صالحة لهذه المحادثة.</translation>
@@ -3720,6 +4348,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Memory exported.</source>
         <translation>صُدِّرت الذاكرة.</translation>
+    </message>
+    <message>
+        <source>Invalid script inspection parameters.</source>
+        <translation>معلمات فحص البرنامج النصي غير صالحة.</translation>
     </message>
     <message>
         <source>Choose an analysis object and enter a function name or address.</source>
@@ -4033,6 +4665,66 @@ Notes, scripts and reports appear here.</source>
         <source>Fork · %1</source>
         <translation>فرع · %1</translation>
     </message>
+    <message>
+        <source>Cannot preview this document page.</source>
+        <translation>تعذّرت معاينة هذه الصفحة من المستند.</translation>
+    </message>
+    <message>
+        <source>Use at most %1 characters for this search.</source>
+        <translation>استخدم %1 حرفًا على الأكثر في هذا البحث.</translation>
+    </message>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>يمكن إرفاق %1 صور كحد أقصى في كل رسالة.</translation>
+    </message>
+    <message>
+        <source>Queue images for the next turn.</source>
+        <translation>أضف الصور إلى قائمة الانتظار للدور التالي.</translation>
+    </message>
+    <message>
+        <source>The destination conversation changed. Attach the image again.</source>
+        <translation>تغيّرت المحادثة. أرفق الصورة من جديد.</translation>
+    </message>
+    <message>
+        <source>Could not save the subscription login. Unlock the system credential store and try again.</source>
+        <translation>تعذّر حفظ بيانات دخول الاشتراك. افتح مخزن بيانات اعتماد النظام وحاول مجددًا.</translation>
+    </message>
+    <message>
+        <source>Choose Custom API to change the API connection.</source>
+        <translation>اختر «واجهة API مخصصة» لتغيير اتصال API.</translation>
+    </message>
+    <message>
+        <source>This decision applies only once. Could not save the project preference: %1</source>
+        <translation>يسري هذا القرار مرة واحدة فقط. تعذّر حفظ تفضيل المشروع: %1</translation>
+    </message>
+    <message>
+        <source>Finish the pending action before changing answers.</source>
+        <translation>أكمل الإجراء المعلّق قبل تبديل الإجابات.</translation>
+    </message>
+    <message>
+        <source>The full conversation is visible. Earlier messages no longer fit in the model context.</source>
+        <translation>لا تزال المحادثة كاملة ظاهرة. لم تعد هناك مساحة للرسائل الأقدم في سياق النموذج.</translation>
+    </message>
+    <message>
+        <source>Conversation selection</source>
+        <translation>مقتطف من المحادثة</translation>
+    </message>
+    <message>
+        <source>Could not save the follow-up.</source>
+        <translation>تعذّر حفظ المتابعة.</translation>
+    </message>
+    <message>
+        <source>Could not save this draft.</source>
+        <translation>تعذّر حفظ هذه المسودة.</translation>
+    </message>
+    <message>
+        <source>The follow-up did not return a complete answer.</source>
+        <translation>لم تصل إجابة كاملة لسؤال المتابعة.</translation>
+    </message>
+    <message>
+        <source>These follow-ups exceed the model&apos;s context window.</source>
+        <translation>تتجاوز المتابعة حد سياق النموذج.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4271,6 +4963,14 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessServer</name>
     <message>
+        <source>Trusted JSON profile for run or collab listen|divide|assign. Off by default. No spending limit unless set.</source>
+        <translation>ملف JSON موثوق لأمر run أو collab listen|divide|assign. معطّل افتراضيًا. لا حدّ للإنفاق ما لم تحدّده.</translation>
+    </message>
+    <message>
+        <source>Exit collab listen after one completed task.</source>
+        <translation>إنهاء collab listen بعد إكمال مهمة واحدة.</translation>
+    </message>
+    <message>
         <source>Incompatible or repeated NeverD Harness CLI initialization.</source>
         <translation>تهيئة NeverD Harness CLI غير متوافقة أو مكررة.</translation>
     </message>
@@ -4307,8 +5007,8 @@ Notes, scripts and reports appear here.</source>
         <translation>بيئة تشغيل NeverD Harness بلا واجهة رسومية</translation>
     </message>
     <message>
-        <source>serve --stdio or run; tools --help; gateway --stdio</source>
-        <translation>serve --stdio أو run؛ tools --help؛ gateway --stdio</translation>
+        <source>serve --stdio or run; tools --help; gateway --stdio; grok|opencode-go login|use|status|logout; api use</source>
+        <translation>serve --stdio أو run؛ tools --help؛ gateway --stdio؛ grok|opencode-go login|use|status|logout؛ api use</translation>
     </message>
     <message>
         <source>Serve the Harness protocol on standard streams.</source>
@@ -4425,6 +5125,38 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Restore the previous batch release only if this release ID is current.</source>
         <translation>استعادة الإصدار السابق للدفعة فقط إذا كان معرّف الإصدار هذا هو المعرّف الحالي.</translation>
+    </message>
+    <message>
+        <source>Using custom API settings.</source>
+        <translation>تم تفعيل إعدادات API المخصصة.</translation>
+    </message>
+    <message>
+        <source>%1 subscription: configured</source>
+        <translation>اشتراك %1: تم الإعداد</translation>
+    </message>
+    <message>
+        <source>%1 subscription: not connected</source>
+        <translation>اشتراك %1: غير متصل</translation>
+    </message>
+    <message>
+        <source>%1 subscription: saved, not active</source>
+        <translation>اشتراك %1: محفوظ، غير نشط</translation>
+    </message>
+    <message>
+        <source>Choose a workspace with Go. If Use balance is on, excess usage may be charged to your balance.</source>
+        <translation>اختر مساحة عمل مشتركة في Go. عند تفعيل «Use balance»، قد تُخصم تكلفة تجاوز الحد من رصيدك.</translation>
+    </message>
+    <message>
+        <source>Close the running Harness or choose another data directory.</source>
+        <translation>أغلق نسخة Harness قيد التشغيل أو اختر مجلد بيانات آخر.</translation>
+    </message>
+    <message>
+        <source>Open %1 and confirm code %2. Do not share it.</source>
+        <translation>افتح %1 وأكّد الرمز %2. لا تشارك الرمز مع أحد.</translation>
+    </message>
+    <message>
+        <source>Signed out of %1.</source>
+        <translation>تم تسجيل الخروج من %1.</translation>
     </message>
 </context>
 <context>
@@ -4671,6 +5403,14 @@ Notes, scripts and reports appear here.</source>
         <source>The server connected but did not start replying within %1 seconds.</source>
         <translation>تم الاتصال بالخادم لكنه لم يبدأ بالرد خلال %1 ثانية.</translation>
     </message>
+    <message>
+        <source>%1 declined this model (HTTP %2). Check your subscription and model access.</source>
+        <translation>رفضت %1 الوصول إلى هذا النموذج (HTTP %2). تحقّق من اشتراكك وصلاحية الوصول إلى النموذج.</translation>
+    </message>
+    <message>
+        <source>Model authentication timed out.</source>
+        <translation>انتهت مهلة مصادقة النموذج.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ModelMetadataLookup</name>
@@ -4740,6 +5480,22 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Counts and limits in the model configuration must be valid integers.</source>
         <translation>يجب أن تكون الأعداد والحدود في تكوين النموذج أعدادًا صحيحة صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid image input setting.</source>
+        <translation>إعداد إدخال الصور غير صالح.</translation>
+    </message>
+    <message>
+        <source>Unknown subscription provider.</source>
+        <translation>مزوّد اشتراك غير معروف.</translation>
+    </message>
+    <message>
+        <source>Use the subscription provider’s API endpoint.</source>
+        <translation>استخدم نقطة نهاية API الخاصة بمزوّد الاشتراك.</translation>
+    </message>
+    <message>
+        <source>Choose a supported chat model from the OpenCode Go model list.</source>
+        <translation>اختر نموذج محادثة مدعومًا من قائمة نماذج OpenCode Go.</translation>
     </message>
 </context>
 <context>
@@ -5068,6 +5824,10 @@ Notes, scripts and reports appear here.</source>
         <source>New chat</source>
         <translation>دردشة جديدة</translation>
     </message>
+    <message>
+        <source>Queue images for the next turn.</source>
+        <translation>أضف الصور إلى قائمة الانتظار للدور التالي.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::WorkspaceClient</name>
@@ -5114,6 +5874,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Cannot create directory: %1</source>
         <translation>تعذّر إنشاء المجلد: %1</translation>
+    </message>
+    <message>
+        <source>Could not show this file in its folder.</source>
+        <translation>تعذّر إظهار هذا الملف في مجلده.</translation>
     </message>
 </context>
 <context>
@@ -6145,6 +6909,26 @@ Notes, scripts and reports appear here.</source>
         <source>Unsaved prompts: %1</source>
         <translation>توجيهات غير محفوظة: %1</translation>
     </message>
+    <message>
+        <source>Enter while a task is running</source>
+        <translation>مفتاح Enter أثناء تنفيذ مهمة</translation>
+    </message>
+    <message>
+        <source>Workspace default</source>
+        <translation>الإعداد الافتراضي لمساحة العمل</translation>
+    </message>
+    <message>
+        <source>This project: %1</source>
+        <translation>المشروع الحالي: %1</translation>
+    </message>
+    <message>
+        <source>Use workspace default</source>
+        <translation>اتباع إعداد مساحة العمل</translation>
+    </message>
+    <message>
+        <source>Decline automatically</source>
+        <translation>الرفض تلقائيًا</translation>
+    </message>
 </context>
 <context>
     <name>FunctionModesEditor</name>
@@ -6481,6 +7265,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>A captured context reference belongs to a changed or removed analysis object.</source>
         <translation>يشير مرجع سياق ملتقط إلى كائن تحليل تغيّر أو أُزيل.</translation>
+    </message>
+    <message>
+        <source>Invalid attached image.</source>
+        <translation>صورة مرفقة غير صالحة.</translation>
     </message>
 </context>
 <context>
@@ -7564,6 +8352,141 @@ Install with: %2</source>
     <message>
         <source>You are up to date.</source>
         <translation>أنت تستخدم أحدث إصدار.</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add context…</source>
+        <translation>إضافة سياق…</translation>
+    </message>
+    <message>
+        <source>Add images</source>
+        <translation>إضافة صور</translation>
+    </message>
+    <message>
+        <source>Add images or context</source>
+        <translation>إضافة صور أو سياق</translation>
+    </message>
+    <message>
+        <source>Add images…</source>
+        <translation>إضافة صور…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>الصور (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>An attached image is missing or changed. Remove it and attach it again.</source>
+        <translation>صورة مرفقة مفقودة أو تغيّرت. أزلها ثم أرفقها من جديد.</translation>
+    </message>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>يمكن إرفاق %1 صور كحد أقصى في كل رسالة.</translation>
+    </message>
+    <message>
+        <source>Could not save the image in this project.</source>
+        <translation>تعذّر حفظ الصورة في المشروع.</translation>
+    </message>
+    <message>
+        <source>Invalid PNG image.</source>
+        <translation>صورة PNG غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid image dimensions.</source>
+        <translation>أبعاد الصورة غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid saved image references.</source>
+        <translation>مراجع الصور المحفوظة غير صالحة.</translation>
+    </message>
+    <message>
+        <source>The image is too large.</source>
+        <translation>الصورة كبيرة جدًا.</translation>
+    </message>
+    <message>
+        <source>This model does not accept images. Choose a vision model or remove the images.</source>
+        <translation>هذا النموذج لا يدعم الصور. غيّر النموذج أو أزل الصور.</translation>
+    </message>
+    <message>
+        <source>Too many images in the active context. Compact it or start a new conversation.</source>
+        <translation>الصور كثيرة جدًا. اضغط السياق أو ابدأ محادثة جديدة.</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>إرفاق مجددًا</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>إغلاق</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>ملاءمة</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>إزالة الصورة</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>غير متاح</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>عرض الصورة</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>اختر صور PNG أو JPEG أو WebP أو GIF أو BMP محلية.</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>لقطة شاشة</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>تعذّرت قراءة الصورة أو أنها كبيرة جدًا.</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>تعذّر ترميز الصورة.</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>صورة غير مدعومة أو متحركة أو كبيرة جدًا: %1</translation>
+    </message>
+</context>
+<context>
+    <name>PassageThread</name>
+    <message>
+        <source>Ask about this passage</source>
+        <translation>اسأل عن هذا المقطع</translation>
+    </message>
+    <message>
+        <source>Could not save this draft.</source>
+        <translation>تعذّر حفظ هذه المسودة.</translation>
+    </message>
+    <message>
+        <source>Only this quote and its follow-ups are sent. No tools.</source>
+        <translation>يُرسل الاقتباس وأسئلة المتابعة فقط. لا تُستخدم أدوات.</translation>
+    </message>
+    <message>
+        <source>Stop follow-up</source>
+        <translation>إيقاف المتابعة</translation>
+    </message>
+    <message>
+        <source>Use this selection</source>
+        <translation>استخدام هذا التحديد</translation>
     </message>
 </context>
 </TS>

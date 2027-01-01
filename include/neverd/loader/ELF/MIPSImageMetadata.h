@@ -114,6 +114,12 @@ struct MIPSImageMetadata {
     return LittleEndian ? Arch::MIPS32EL : Arch::MIPS32;
   }
 
+  /// Whether code keeps the position-independent calling convention: a callee
+  /// finds its own address in $25, so each call through a register uses it.
+  bool passesCalleeAddress() const {
+    return ELFFlags & (llvm::ELF::EF_MIPS_PIC | llvm::ELF::EF_MIPS_CPIC);
+  }
+
   /// An explicit scalar hard-float ABI with 64-bit FPRs (FR=1).
   bool hasScalarFP64ABI(bool Wide) const { return FPABI == (Wide ? 1 : 6); }
   /// o32 FPXX code that leaves the odd single-precision registers alone

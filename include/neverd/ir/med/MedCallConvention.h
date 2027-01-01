@@ -34,6 +34,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 
 namespace neverd {
@@ -171,9 +172,9 @@ struct CallArgumentConvention {
   /// through that spill (findFrameLocalLeafCallees).
   bool TargetSpillsSurviveLeafCalls = false;
   /// A printf-family call whose format is a constant string passes the
-  /// arguments its conversions name, each class in its own register bank as
-  /// for any other call and, on x86-64, the rest in stack words: the call
-  /// reads exactly those, in the source's order (FormattedCall).
+  /// arguments its conversions name, in source order and in the carriers
+  /// of this convention (FormattedCall). Win64 binds integer and pointer
+  /// values only, using its shared positional slots.
   bool FormattedCallArguments = false;
   /// A call returns one register value at most (a scalar, a larger record
   /// through caller-owned memory): a volatile register read after a call is
@@ -187,6 +188,11 @@ struct CallArgumentConvention {
   /// return and parameters are the call's carriers, with no hidden result.
   /// Null where an indirect call keeps an unprototyped callee.
   bool (*ScalarPrototypeCall)(const NdType &Prototype) = nullptr;
+  /// The caller pushes its stack arguments one by one, so the call that
+  /// computes one of them can stand between two pushes.  What was pushed
+  /// before it outlives it, but for the words it takes itself
+  /// (PushedCallWords).
+  bool ArgumentsPushed = false;
 };
 
 /// The calling convention MedIR records for code of \p A in a \p F image, or
@@ -198,6 +204,17 @@ std::optional<CallingConv> callingConventionOf(Arch A, BinaryFormat F);
 /// has no entry for it.  An entry for that exact format wins over one for
 /// every format of the architecture.
 const CallArgumentConvention *callArgumentConvention(Arch A, BinaryFormat F);
+
+/// A variadic register save area with an independent vector count. Its
+/// entry reads omit spills, so they cannot bound the call's arguments.
+/// A convention with home slots instead keeps its existing fixed prefix.
+inline bool
+hasVariadicRegisterSaveArea(const CallArgumentConvention &Convention,
+                            const std::map<va_t, int> *VariadicFrom,
+                            va_t Entry) {
+  return Convention.VariadicVectorCountRegister && VariadicFrom &&
+         VariadicFrom->count(Entry);
+}
 
 /// Whether the call-graph summary \p Reads of a function lists no parameters
 /// under \p Convention (CallArgumentConvention::SummaryListsNoParameters).
@@ -223,15 +240,15 @@ inline bool isIncomingRegisterParameter(const MedFunc *Func, const MedVar &V) {
 }
 
 /// Whether \p V, stored to the stack, is a prologue's save of a register's
-/// incoming value: a callee-saved register's, or the return address the link
-/// register holds (`push {r11, lr}`, `stp x29, x30`). A recovered parameter
-/// passed on in such a register remains an argument.
-inline bool isIncomingRegisterSave(const TargetRegInfo &TRI, const MedVar &V,
-                                   const MedFunc *Func = nullptr) {
-  return V.Kind == MedVar::Reg && V.SSAVer == 0 &&
-         (TRI.isCalleeSaveReg(V.RegOff) || TRI.isLinkRegister(V.RegOff)) &&
-         !isIncomingRegisterParameter(Func, V);
-}
+/// incoming value: that of a register the convention of a \p Format image
+/// has a callee keep, such as RSI, RDI and XMM6-XMM15 on Windows x64
+/// (`movaps [rsp+20h], xmm6`), or the return address the link register holds
+/// (`push {r11, lr}`, `stp x29, x30`).  A recovered parameter passed on in
+/// such a register remains an argument, and so does a value \p Func puts
+/// there: MedSSA numbers a register's first write zero where no value enters
+/// in it, as in a function that never returns and saves nothing.
+bool isIncomingRegisterSave(const TargetRegInfo &TRI, BinaryFormat Format,
+                            const MedVar &V, const MedFunc *Func = nullptr);
 
 /// The incoming value of a scratch register that carries no argument is
 /// undefined where the convention says so: storing it, as an alignment

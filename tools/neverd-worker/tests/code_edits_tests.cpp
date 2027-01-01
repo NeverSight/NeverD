@@ -533,6 +533,26 @@ void dataNames() {
   check(takesDataName(dataPage(body("int other_x = value;")), nullptr, "",
                       "total"),
         "A data's new name was not taken beside a name that numbers nothing");
+  // Reserving t3 moves t3 and later temporaries even if no token spells t3.
+  // Releasing it must let the emitter give those numbers back.
+  for (const auto *name : {"t3", "v1_0"}) {
+    const auto original = dataPage(body("int t4 = value;"));
+    auto renamed = original;
+    check(!CodeEdits::respell(renamed, dataRenamed(name)) &&
+              renamed == original,
+          "A rename moved HighC value numbers without rebuilding the page");
+    const std::string prelude =
+        std::string("/* neverd.image: 0x2000 */\nint ") + name + ";\n";
+    auto held = page(prelude + "int target(int value) {\n  int t4 = " + name +
+                     ";\n  return t4;\n}\n");
+    held["prelude"]["end_byte"] = prelude.size();
+    auto copy = held;
+    check(!CodeEdits::respell(copy, dataRenamed("total")) && copy == held,
+          "A rename released a HighC value number without a render");
+  }
+  check(takesDataName(engine, nullptr, "", "t03") &&
+            takesDataName(engine, nullptr, "", "v1_suffix"),
+        "A data name outside the value grammar stopped a safe rename");
   check(!takesDataName(dataPage(body("int counter_2 = value;")), nullptr, "",
                        "total"),
         "A data gave up a name another is numbered after");
@@ -548,6 +568,18 @@ void dataNames() {
   check(takesDataName(dataPage(body("int total_a = value;")), nullptr, "",
                       "total"),
         "A name that only begins as the new one was read as numbered after it");
+  {
+    // A table of rows is declared with a size for each of its indexes.
+    const std::string prelude = "/* neverd.image: 0x2000 .. 0x2030 */\n"
+                                "int counter[3][4] = {\n"
+                                "    {1, 2, 3, 4},\n"
+                                "};\n";
+    auto table = page(prelude + "int target(int value) {\n"
+                                "  return counter[value][1];\n}\n");
+    table["prelude"]["end_byte"] = prelude.size();
+    check(takesDataName(table, nullptr, "", "total"),
+          "A table of rows did not take its new name");
+  }
   {
     // The data's own name numbered after one the text spells.
     const std::string prelude = "/* neverd.image: 0x2000 */\nint value_1;\n";

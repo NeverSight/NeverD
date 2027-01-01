@@ -105,6 +105,185 @@ std::optional<MedSlotKey> medAddressSlotKey(const MedVar &V,
   }
 }
 
+/// A direct scalar slot read named exactly once in the resolver's evidence.
+/// Its index is in entries. This alone says nothing about the index bound.
+static bool isAArch64SlotLoad(const JumpTable &Table, const MedOp &Op,
+                              const AArch64AddressMemoryInstruction &Inst) {
+  if (Inst.stackBase() || Inst.isVector() ||
+      (uint64_t(1) << Inst.indexShift()) != Inst.accessBytes() ||
+      Table.MutatedUnsafe || Table.PreScaledIndex || Table.TwoLevelIndex ||
+      Table.TwoTableSelect || !Table.HasDispatchSlotMap ||
+      Table.EntrySize != Inst.accessBytes() ||
+      (Table.EntryStride && Table.EntryStride != Inst.accessBytes()))
+    return false;
+  return std::count(
+             Table.AuthenticatedTableLoads.begin(),
+             Table.AuthenticatedTableLoads.end(),
+             JumpTableOpOccurrence{Op.Addr, Op.OriginSeq, Op.Output.Size}) == 1;
+}
+
+// In a byte table the selector can reach the address addition without
+// a scale. Only the matched load consumes that operand as an index.
+// An unrelated dereference of the same value is still a pointer use.
+MedByteTableIndices::MedByteTableIndices(const MedFunc &Func) {
+  if (Func.SwitchSelectorPlans.empty())
+    return;
+  struct Candidate {
+    va_t Branch;
+    const MedOp *Read = nullptr;
+    const MedVar *Index = nullptr;
+  };
+  std::map<JumpTableOpOccurrence, Candidate> Candidates;
+  for (const auto &Table : Func.JumpTables) {
+    if (Table.AnalysisOnly || !Table.IndexDomainAuthenticated ||
+        Table.MutatedUnsafe || Table.OriginalAddressSelector ||
+        !Table.HasBaseAddr || Table.EntrySize != sizeof(uint8_t) ||
+        Table.EntryStride != Table.EntrySize ||
+        Table.AuthenticatedTableLoads.size() != 1 ||
+        Func.UnsafeIndirectBranchAddresses.count(Table.InsnAddr))
+      continue;
+    const auto &Load = Table.AuthenticatedTableLoads.front();
+    if (Load.Addr == InvalidVA || Load.Addr != Table.TableLoadAddr ||
+        Load.Seq < 0 || Load.Size != Table.EntrySize)
+      continue;
+    auto [It, Added] = Candidates.try_emplace(Load, Candidate{Table.InsnAddr});
+    if (!Added)
+      It->second.Branch = InvalidVA;
+  }
+  if (Candidates.empty())
+    return;
+  for (const auto &Block : Func.Blocks)
+    for (const auto &Op : Block.Ops) {
+      if (Op.Opcode != NdOp::LOAD)
+        continue;
+      auto It = Candidates.find({Op.Addr, Op.OriginSeq, Op.Output.Size});
+      if (It == Candidates.end())
+        continue;
+      auto &Match = It->second;
+      if (Match.Read) {
+        Match.Index = nullptr;
+        continue;
+      }
+      Match.Read = &Op;
+      const auto &Branch = Block.Ops.back();
+      if (Op.Dead || Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          Branch.Dead || Branch.Opcode != NdOp::INDIR_BR ||
+          Match.Branch == InvalidVA || Branch.Addr != Match.Branch)
+        continue;
+      auto Plan = Func.SwitchSelectorPlans.find({Match.Branch, Block.Id});
+      if (Plan != Func.SwitchSelectorPlans.end() &&
+          Plan->second.PlanKind == MedSwitchSelectorPlan::Kind::Direct)
+        Match.Index = &Plan->second.Selector;
+    }
+  for (const auto &[Load, Match] : Candidates) {
+    if (!Match.Index)
+      continue;
+    auto [It, Added] =
+        Indices.try_emplace(Load.Addr, Binding{Match.Read, Match.Index});
+    if (!Added)
+      It->second = {};
+  }
+}
+
+bool MedByteTableIndices::isIndex(const MedOp &Read,
+                                  const MedVar &Input) const {
+  const auto It = Indices.find(Read.Addr);
+  if (It == Indices.end() || It->second.Read != &Read)
+    return false;
+  const auto &Index = *It->second.Index;
+  return Input == Index && Input.Size == Index.Size &&
+         Input.RegOff == Index.RegOff;
+}
+
+bool MedByteTableIndices::isReadResult(va_t Address,
+                                       const MedVar &Output) const {
+  const auto It = Indices.find(Address);
+  if (It == Indices.end() || !It->second.Read || Output.Id < 0)
+    return false;
+  const auto &Value = It->second.Read->Output;
+  return Output == Value && Output.Size == Value.Size &&
+         Output.RegOff == Value.RegOff;
+}
+
+/// The address instruction survives a switch as a separate machine read.
+/// Only a dense run indexed directly in slots gives that read a byte extent
+/// starting at the same constant base. A target count alone is not a bound.
+static uint32_t dispatchReadBytes(const JumpTable &Table, const MedOp &Op) {
+  if (Table.AnalysisOnly || !Table.IndexDomainAuthenticated ||
+      !Table.HasBaseAddr || Table.SlotIndices.empty() ||
+      Table.SlotIndices.size() != Table.Targets.size() ||
+      Table.AuthenticatedTableLoads.size() != 1)
+    return 0;
+  const auto &Base = Op.Inputs[1 + kAddressMemoryBaseOperand];
+  const auto Instruction = *aarch64AddressMemoryInstruction(
+      Op.Inputs[1 + kAddressMemoryWordOperand].ConstVal);
+  if (!Base.isConst() || Base.ConstVal != Table.BaseAddr ||
+      !Instruction.hasRegisterIndex() ||
+      !isAArch64SlotLoad(Table, Op, Instruction) ||
+      Table.EntryStride != Table.EntrySize)
+    return 0;
+  const auto Span = Instruction.controlIndependentSpan(
+      Table.BaseAddr, Table.SlotIndices.size() - 1);
+  if (!Span || Span->Begin != Table.BaseAddr ||
+      Span->Bytes > std::numeric_limits<uint32_t>::max())
+    return 0;
+  for (size_t I = 0; I < Table.SlotIndices.size(); ++I)
+    if (Table.SlotIndices[I] != I)
+      return 0;
+  va_t Next = Table.BaseAddr;
+  for (const auto &Range : Table.StorageRanges) {
+    const auto End = Range.storageEnd();
+    if (!End || Range.BaseAddr != Next || Range.EntrySize != Table.EntrySize ||
+        Range.EntryStride != Table.EntrySize)
+      return 0;
+    Next = *End;
+  }
+  return Next - Table.BaseAddr == Span->Bytes ? uint32_t(Span->Bytes) : 0;
+}
+
+std::map<const MedOp *, uint32_t>
+aarch64DispatchReads(const MedFunc &Med, const BinaryImage *Image) {
+  if (!Image || Image->Arch != Arch::AArch64 || !Image->isCOFF() ||
+      Image->IsRelocatable || Med.JumpTables.empty())
+    return {};
+  // A finally body may be copied into its parent. Carry the bound with the
+  // exact load, only where its own block ends at the certified dispatch.
+  struct Candidate {
+    const JumpTable *Table;
+    const MedOp *Load = nullptr;
+  };
+  std::map<va_t, Candidate> Reads;
+  for (const auto &Table : Med.JumpTables)
+    for (const auto &Load : Table.AuthenticatedTableLoads) {
+      auto [It, Added] = Reads.try_emplace(Load.Addr, Candidate{&Table});
+      if (!Added || Load.Addr == InvalidVA || Load.Seq < 0 ||
+          Med.UnsafeIndirectBranchAddresses.count(Table.InsnAddr))
+        It->second.Table = nullptr;
+    }
+  if (Reads.empty())
+    return {};
+  for (const auto &Block : Med.Blocks)
+    for (const auto &Op : Block.Ops) {
+      if (Op.Dead || Op.Opcode != NdOp::INTRINSIC)
+        continue;
+      const auto It = Reads.find(Op.Addr);
+      if (It == Reads.end() || !aarch64AddressLoadMedShapeIsValid(Op))
+        continue;
+      const auto &Branch = Block.Ops.back();
+      if (It->second.Load || !It->second.Table || Branch.Dead ||
+          Branch.Opcode != NdOp::INDIR_BR ||
+          Branch.Addr != It->second.Table->InsnAddr)
+        It->second.Table = nullptr;
+      It->second.Load = &Op;
+    }
+  std::map<const MedOp *, uint32_t> Sizes;
+  for (const auto &[Addr, Read] : Reads)
+    if (Read.Table && Read.Load)
+      if (const auto Bytes = dispatchReadBytes(*Read.Table, *Read.Load))
+        Sizes.emplace(Read.Load, Bytes);
+  return Sizes;
+}
+
 std::optional<MedVar> findTableSwitchIndex(const MedDispatchContext &C,
                                            const MedBlock &Blk,
                                            const MedVar &Target) {
@@ -139,10 +318,6 @@ std::optional<MedVar> findTableSwitchIndex(const MedDispatchContext &C,
         return std::nullopt;
       const auto Instruction = aarch64AddressMemoryInstruction(
           Op->Inputs[kAddressMemoryWordOperand + 1].ConstVal);
-      if (Instruction->stackBase() || Instruction->isVector() ||
-          (uint64_t(1) << Instruction->indexShift()) !=
-              Instruction->accessBytes())
-        return std::nullopt;
       // The raw index is already the physical slot coordinate. Reuse it only
       // for a resolver-certified read, retaining the original load.
       // Never trace into its base as though that were a complete address.
@@ -151,20 +326,7 @@ std::optional<MedVar> findTableSwitchIndex(const MedDispatchContext &C,
         if (!Blk.Ops.empty() && Blk.Ops.back().Opcode == NdOp::INDIR_BR &&
             JT.InsnAddr != Blk.Ops.back().Addr)
           continue;
-        if (JT.MutatedUnsafe || JT.PreScaledIndex || JT.TwoLevelIndex ||
-            JT.TwoTableSelect || !JT.HasDispatchSlotMap ||
-            JT.EntrySize != Instruction->accessBytes() ||
-            (JT.EntryStride && JT.EntryStride != Instruction->accessBytes()))
-          continue;
-        const auto Matches =
-            std::count_if(JT.AuthenticatedTableLoads.begin(),
-                          JT.AuthenticatedTableLoads.end(),
-                          [&](const JumpTableOpOccurrence &Occurrence) {
-                            return Occurrence.Addr == Op->Addr &&
-                                   Occurrence.Seq == Op->OriginSeq &&
-                                   Occurrence.Size == Op->Output.Size;
-                          });
-        Tables += Matches == 1;
+        Tables += isAArch64SlotLoad(JT, *Op, *Instruction);
       }
       size_t Occurrences = 0;
       for (const auto &Block : C.Func->Blocks)

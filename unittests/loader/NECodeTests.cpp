@@ -10,6 +10,7 @@
 /// relocation rule it checks the listing with.
 //===----------------------------------------------------------------------===//
 
+#include "NECodeFixture.h"
 #include "gtest/gtest.h"
 
 #include "neverd/loader/NE/NECode.h"
@@ -27,167 +28,9 @@
 
 using namespace neverd;
 using namespace neverd::ne;
+using namespace neverd::ne::fixture;
 
 namespace {
-
-using Bytes = std::vector<uint8_t>;
-
-void put16(Bytes &B, size_t At, uint16_t Value) {
-  B[At] = static_cast<uint8_t>(Value);
-  B[At + 1] = static_cast<uint8_t>(Value >> 8);
-}
-
-void put32(Bytes &B, size_t At, uint32_t Value) {
-  put16(B, At, static_cast<uint16_t>(Value));
-  put16(B, At + 2, static_cast<uint16_t>(Value >> 16));
-}
-
-void add16(Bytes &B, uint16_t Value) {
-  B.push_back(static_cast<uint8_t>(Value));
-  B.push_back(static_cast<uint8_t>(Value >> 8));
-}
-
-void addCounted(Bytes &B, llvm::StringRef Text) {
-  B.push_back(static_cast<uint8_t>(Text.size()));
-  B.insert(B.end(), Text.begin(), Text.end());
-}
-
-constexpr unsigned kAlignShift = 4;
-
-/// The relocation records of segment 1, as the format writes them.
-struct Record {
-  uint8_t Source = 0;
-  uint8_t Flags = 0;
-  uint16_t At = 0;
-  uint16_t First = 0;
-  uint16_t Second = 0;
-};
-
-/// A far pointer to KERNEL.@Ordinal at \p At, the location of a far call's
-/// operand, which ends its chain.
-Record importCall(uint16_t At, uint16_t Ordinal) {
-  return {/*Source=*/3, /*Flags=*/1, At, /*Module=*/1, Ordinal};
-}
-
-/// A program for Windows with a code segment 1 and a data segment 2.  The
-/// program starts at 1:Start; its fixed entries in segment 1 take ordinals
-/// from 1 in order.
-struct Program {
-  Bytes Code;
-  std::vector<Record> Relocations;
-  struct Export {
-    uint16_t Offset = 0;
-    bool Exported = true;
-  };
-  std::vector<Export> Entries;
-  uint16_t Start = 0;
-  uint16_t CodeFlags = 0;
-};
-
-Bytes build(const Program &P) {
-  Bytes F(0x40, 0);
-  F[0] = 'M';
-  F[1] = 'Z';
-  const size_t H = 0x40;
-  put32(F, 0x3C, static_cast<uint32_t>(H));
-  F.resize(H + 0x40, 0);
-  const auto Relative = [&] { return static_cast<uint16_t>(F.size() - H); };
-
-  const uint16_t SegmentTable = Relative();
-  const size_t SegmentTableAt = F.size();
-  F.resize(F.size() + 2 * 8, 0);
-
-  const uint16_t ResidentNames = Relative();
-  addCounted(F, "TEST");
-  add16(F, 0);
-  F.push_back(0);
-
-  const uint16_t ModuleTable = Relative();
-  add16(F, 1);
-
-  const uint16_t ImportedNames = Relative();
-  F.push_back(0);
-  addCounted(F, "KERNEL");
-
-  const uint16_t EntryTable = Relative();
-  const size_t EntryTableAt = F.size();
-  for (const Program::Export &E : P.Entries) {
-    F.push_back(1);
-    F.push_back(1);
-    F.push_back(E.Exported ? entry_flags::Exported : 0);
-    add16(F, E.Offset);
-  }
-  F.push_back(0);
-  const uint16_t EntryBytes = static_cast<uint16_t>(F.size() - EntryTableAt);
-
-  const uint32_t NonResident = static_cast<uint32_t>(F.size());
-  addCounted(F, "Test program");
-  add16(F, 0);
-  F.push_back(0);
-  const uint16_t NonResidentBytes =
-      static_cast<uint16_t>(F.size() - NonResident);
-
-  const auto Align = [&] {
-    F.resize((F.size() + (1u << kAlignShift) - 1) &
-                 ~size_t((1u << kAlignShift) - 1),
-             0);
-  };
-  Align();
-  const size_t CodeAt = F.size();
-  F.insert(F.end(), P.Code.begin(), P.Code.end());
-  uint16_t CodeFlags = P.CodeFlags;
-  if (!P.Relocations.empty()) {
-    CodeFlags |= segment_flags::Relocations;
-    add16(F, static_cast<uint16_t>(P.Relocations.size()));
-    for (const Record &R : P.Relocations) {
-      F.push_back(R.Source);
-      F.push_back(R.Flags);
-      add16(F, R.At);
-      add16(F, R.First);
-      add16(F, R.Second);
-    }
-  }
-  Align();
-  const size_t DataAt = F.size();
-  F.resize(F.size() + 0x10, 0x5A);
-
-  const auto SegmentEntry = [&](unsigned Index, size_t Data, uint16_t Length,
-                                uint16_t Flags) {
-    const size_t At = SegmentTableAt + Index * 8;
-    put16(F, At, static_cast<uint16_t>(Data >> kAlignShift));
-    put16(F, At + 2, Length);
-    put16(F, At + 4, Flags);
-    put16(F, At + 6, Length);
-  };
-  SegmentEntry(0, CodeAt, static_cast<uint16_t>(P.Code.size()), CodeFlags);
-  SegmentEntry(1, DataAt, 0x10, segment_flags::Data);
-
-  F[H] = 'N';
-  F[H + 1] = 'E';
-  F[H + 2] = 5;
-  F[H + 3] = 10;
-  put16(F, H + 0x04, EntryTable);
-  put16(F, H + 0x06, EntryBytes);
-  put16(F, H + 0x0C, module_flags::SingleData);
-  put16(F, H + 0x0E, 2);
-  put16(F, H + 0x10, 0x0400);
-  put16(F, H + 0x12, 0x1000);
-  put32(F, H + 0x14, (1u << 16) | P.Start);
-  put32(F, H + 0x18, (2u << 16) | 0);
-  put16(F, H + 0x1C, 2);
-  put16(F, H + 0x1E, 1);
-  put16(F, H + 0x20, NonResidentBytes);
-  put16(F, H + 0x22, SegmentTable);
-  put16(F, H + 0x24, ResidentNames);
-  put16(F, H + 0x26, ResidentNames);
-  put16(F, H + 0x28, ModuleTable);
-  put16(F, H + 0x2A, ImportedNames);
-  put32(F, H + 0x2C, NonResident);
-  put16(F, H + 0x32, kAlignShift);
-  F[H + 0x36] = static_cast<uint8_t>(TargetSystem::Windows);
-  put16(F, H + 0x3E, 0x030A);
-  return F;
-}
 
 struct Listed {
   Module M;
@@ -485,10 +328,38 @@ TEST(NECode, TrapsEndAFlowAndNearTargetsFollowTheOperandSize) {
             (std::vector<std::string>{"0:je", "2:jmp", "5:jmp"}));
   // The operand names the wrapped target the listing follows.
   EXPECT_EQ(at(J.Code, 2)->Operands, "0xffff");
+  EXPECT_EQ(at(J.Code, 0)->NearTarget, 5);
+  EXPECT_EQ(at(J.Code, 2)->NearTarget, 0xFFFF);
+  EXPECT_FALSE(at(J.Code, 5)->NearTarget);
   EXPECT_EQ(failures(J.Code),
             (std::vector<std::string>{
                 "5: goes to 0x1000B, past the segment's 64 KiB",
                 "FFFF: runs past the segment's 11 bytes in the file"}));
+}
+
+TEST(NECode, AccumulatorExtensionsFollowTheOperandSize) {
+  Program P;
+  P.Code = {0x98, 0x99, 0x66, 0x98, 0x66, 0x99, 0x67, 0x98, 0xC3};
+  Bytes File;
+  const Listed L = listing(P, File);
+  EXPECT_EQ(starts(L.Code),
+            (std::vector<std::string>{"0:cbw", "1:cwd", "2:cwde", "4:cdq",
+                                      "6:cbw", "8:ret"}));
+}
+
+TEST(NECode, CountedBranchesFollowBothSuccessors) {
+  for (uint8_t Op : {0xE0, 0xE1, 0xE2, 0xE3}) {
+    SCOPED_TRACE(Op);
+    Program P;
+    P.Code = {Op, 0x02, 0xC3, 0x90, 0xC3};
+    Bytes File;
+    const Listed L = listing(P, File);
+    ASSERT_NE(at(L.Code, 0), nullptr);
+    EXPECT_EQ(at(L.Code, 0)->NearTarget, 4);
+    EXPECT_NE(at(L.Code, 2), nullptr);
+    EXPECT_EQ(at(L.Code, 3), nullptr);
+    EXPECT_NE(at(L.Code, 4), nullptr);
+  }
 }
 
 TEST(NECode, RelocationsCheckTheListing) {
@@ -519,6 +390,34 @@ TEST(NECode, RelocationsCheckTheListing) {
                 "at 0x8"}));
   EXPECT_EQ(at(L.Code, 3)->Fixups.size(), 1u);
   EXPECT_EQ(at(L.Code, 0)->Fixups.size(), 1u);
+}
+
+TEST(NECode, ARelocationStartingOutsideCodeCanStillOverwriteIt) {
+  for (bool Candidate : {false, true}) {
+    Program P;
+    // The first two bytes decode as a one-byte instruction and a return
+    // only when a private entry points at them. A four-byte relocation
+    // from byte zero writes the opcode and part of the immediate at two.
+    P.Code = {0x40, 0xC3, 0xB8, 0x12, 0x34, 0xC3};
+    P.Start = 2;
+    if (Candidate)
+      P.Entries.push_back({0, false});
+    P.Relocations = {{3, 4, 0, 1, 0}};
+    Bytes File;
+    const auto Overlap = listing(P, File);
+    const auto &Code = Overlap.Code.Segments.front();
+    EXPECT_EQ(Code.LocationsListed, 1u);
+    EXPECT_EQ(Code.LocationsUnreached, 0u);
+    EXPECT_EQ(Code.LocationsCandidate, 0u);
+    ASSERT_EQ(Code.Problems.size(), 1u);
+    EXPECT_NE(Code.Problems.front().find("at 0x2"), std::string::npos);
+
+    // The same write ending immediately before code leaves it intact.
+    P.Relocations.front().Source = 5;
+    const auto Adjacent = listing(P, File);
+    EXPECT_TRUE(Adjacent.Code.Segments.front().Problems.empty());
+    EXPECT_EQ(Adjacent.Code.Segments.front().LocationsListed, 0u);
+  }
 }
 
 TEST(NECode, IteratedSegmentsAreNotListed) {

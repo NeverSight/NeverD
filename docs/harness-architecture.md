@@ -11,14 +11,62 @@
 | Entry point | Responsibility | Boundary |
 |---|---|---|
 | `neverd-harness-gui` and `neverd-harness run` | Manage investigations across objects, with goals, conversations, evidence and reviewed proposals. | The [Harness runtime](../tools/neverd-harness/README.md) owns the project. Both use the selected conversation, not a shared live process. |
+| [`neverd-harness-tui`](../tools/neverd-harness-tui/README.md) (`ndh-tui`) | Resume a saved conversation in a terminal, switch answer versions and use `F4` to inspect evidence for the selected turn. | The Harness runtime keeps each answer with its follow-ups. Press `A` to attach a record to the draft and `F5` to send. |
 | `neverd-gui` and `neverd-harness-ui` | Inspect code, graphs, references and types. Ask Harness about the current selection and follow an answer back to an address. | The [plugin](gui-plugins.md) is a client, not the runtime. Its chat is separate. Switching projects cancels the attached request. |
 | `neverd`, `neverd-worker` and `libneverd` | Provide command-line analysis, worker sessions and binary semantics. | Harness normally reads through a worker per object. The workbench plugin reads the active session through a local bridge. The model does not define instruction semantics. |
 
 The [desktop package](../tools/neverd-gui/PACKAGING.md) can omit Harness. Both graphical clients start `neverd-harness serve --stdio` with different session modes. Sharing an executable does not share a conversation, writer lock or authorization.
 
+The terminal and both graphical clients share a Qt image decoder. The
+standalone composers upload normalized PNGs to their workspace drafts.
+The GUI and terminal verify the saved size, dimensions and digest under
+the active project's image root before displaying an attachment. The
+terminal draws the preview in character cells. An explicit clipboard paste
+starts a short-lived Qt GUI process so ordinary sessions work headlessly.
+The workbench keeps local
+drafts in memory and checks the CLI's `imageInputs` capability. On send it
+stages one PNG per frame and commits the ordered batch with the question,
+session and selection. The CLI rejects stale, interrupted or incomplete
+batches. It accepts uploads only for a new turn or a queued follow-up.
+The GUI session binding never carries image bytes.
+
+The runtime stores each PNG by content hash under the owning project.
+Durable queues, messages and native history hold references. The workbench
+receives temporary handles to the displayed images and fetches one PNG at a
+time for thumbnails or preview. The HTTP boundary verifies saved bytes before
+encoding Responses, Messages or Chat Completions image blocks.
+Read [image input and retention](../tools/neverd-harness/README.md)
+for limits and model settings.
+
 In standalone Harness, [Full access](../tools/neverd-harness/README.md#host-access) is the default. The model can fetch URLs and run commands as your OS account without per-call confirmation, including outside the project. Output can reach the model provider. The workbench chat, subtasks and MCP gateway do not inherit these tools.
 
 Each client restores its own chat. The runtime resolves [per-chat model and effort choices](../tools/neverd-harness/README.md#model-configuration-and-execution) at dispatch, including queued turns. Only a model ID and effort can be overridden, and only on the configured provider. Workbench history actions are scoped to the current file binding; clearing requires the exact set the user confirmed.
+
+For custom API connections, optional automatic protocol selection belongs to
+`ModelProfile`. The configured protocol remains the fallback and the effective
+profile carries the concrete wire format. The CLI resolves gateway metadata,
+confirmed choices and model-family preferences for both clients. A catalog
+can constrain the supported formats without supplying a destination URL.
+The resolved protocol and endpoint remain part of history and preview identity.
+
+**Source and VM documents.** Drop a local file onto a project in Harness
+or open it directly in the workbench. Both clients use the same worker
+readers for Lua, Java, Python, Web source, WebAssembly and .NET CIL.
+A project hint selects controls, not file access. Each read stays bound to
+the selected object. A document citation identifies a member, function,
+view and row, never a native address. The receiving workbench verifies
+the binding before navigating. Preview does not change the workbench.
+[Reader tools](../tools/neverd-harness/README.md#tool-discovery).
+
+In the evidence panel, filter member or function names, or find literal
+text in source or instructions. Matching ignores case. Opening a result
+reads the corresponding row in context. Back returns to the saved results.
+Only a verified read can navigate the workbench, not the list of hits.
+In workbench chat, copy a selection or the entire preview without changing
+the draft. Click the magnifying glass or press `Ctrl+F` in the preview to
+search the current page without changing the chat search. Use Enter and
+Shift+Enter to move between matches. Esc closes this search; press it
+again to dismiss the preview.
 
 The workbench can show saved model choices without contacting a provider.
 Opening the model list explicitly asks the runtime to read the saved
@@ -26,6 +74,17 @@ connection and fetch its catalog. The plugin gets IDs, local family labels
 and supported effort choices, not credentials or raw responses. A catalog
 request does not prepare analysis or acquire a project writer. The editor
 stages both choices until the user applies them.
+
+In the standalone workspace, open `/model` and choose Grok or OpenCode Go
+from the [subscription selector](../tools/neverd-harness/README.md#subscription-sign-in).
+The equivalent shell commands are `neverd-harness grok login` and
+`neverd-harness opencode-go login`. The runtime owns device authorization,
+credential storage and token renewal. The workbench plugin receives no
+tokens. **Custom API** remains the default for entering a protocol, URL
+and key. Switch back to it in the same menu or run `neverd-harness api use`
+without signing out of either subscription. A failed subscription request
+never falls back to a saved API key. Signing out of the active subscription
+restores the previous API settings.
 
 The [workbench chat](../tools/neverd-harness/README.md#chat-in-neverd-gui)
 and standalone chat share a Qt text document for Markdown, not a QML
@@ -47,6 +106,31 @@ the new input as a user message. Neither client classifies free text as a
 stop command, and the runtime starts no separate acknowledgement request.
 Automatic effort still recognizes multilingual reasoning cues in each
 message. Those cues select an effort level, never a cancellation.
+
+An accepted update stays with its original turn. Storage keeps the question
+and answer together, followed by the updates; both desktops display the
+updates before the answer. In an idle chat, edit an update by its message
+ID (a temporary edit handle in the workbench), never its displayed position
+or text. An update is not an independent reply or workbench rewind point.
+Saving preserves the draft and the original execution record. Future
+context uses only retained inputs: a live turn groups them by run, while
+restored reply versions can have a separate public record per input.
+
+**Send from here** replaces the suffix at the owning question, keeping the
+original continuation as another answer version in the same chat. Rebuild
+the preceding completed turns from public messages. For a correction, send
+the original question and accepted updates through that correction as
+ordered user messages in one request. Retrying the answer keeps all accepted
+updates. Do not replay tools, restore a later checkpoint, recall project
+memory for this request or consume the current draft. A version switch is
+local and restores that version's continuation without starting a run.
+
+With `replyControls`, the workbench sees `canResend` on eligible inputs and
+one-based `replyVersion` and `replyVersionCount` on versioned replies. Use
+the current chat and temporary edit handle for both operations. Sending
+requires a prepared workbench with the original object; switching requires
+only the local writer lock. Opening an unchanged preview must preserve
+handles, while replacing a prefix invalidates its affected tail.
 
 An ordinary final answer ends a chat turn. Where ongoing
 research requires a checked result, the first response to a live update can
@@ -185,7 +269,53 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 
 **New tasks, 4 rounds (serial reads → column cues).** Over 256 turns: exact answers 106/128 → 115/128; strict passes 101/128 → 108/128; P90 12.311 → 11.209 s; 373,016 → 384,383 tokens across 126 comparable pairs. On shared IDs, strict passes 14/20 → 18/20. The experiment stays off: six paired strict losses and higher token use.
 
+**Step-specific file guidance (off by default).** [`--lean-read-study`](../tools/neverd-harness/README.md#step-specific-guidance-for-read-only-files) shortens the instructions for each read, not the evidence. It keeps discovery available for unknown paths. After the last verified read it reminds the model about filters, separators or the direction of a lookup. A correct answer cannot rescue an invalid citation. Only a proven conflict allows a recheck.
+
+**New tasks, 4 rounds (serial reads → step guidance).** In 256 turns: exact answers 107/128 → 120/128; strict passes 102/128 → 118/128 (21 gains, 5 losses); P90 11500 → 11629 ms; 362300 → 341452 tokens across 128 comparable pairs. Shared IDs: strict passes 16/20 → 17/20, P90 7247 → 7739 ms, 62032 → 60093 tokens. The adoption criteria were not met.
+
+**Reading and answering separately (off by default).** [`--phase-read-study`](../tools/neverd-harness/README.md#independent-reading-and-answer-prompts) keeps a serial-only control and crosses two reading prompts with two answer prompts under identical evidence checks. Only a uniquely resolved lookup gets the new instruction: take the record number and target value in one pass, without reversing the fields. An invalid citation still fails strict grading. Only a proven conflict permits a recheck. If the gateway rejects the pinned endpoint, the read trial fails without switching protocols. Ordinary chats keep automatic fallback.
+
+**Four rounds, 256 turns; serial → combined.** Exact 38/56 → 55/56, strict 35/56 → 51/56, P90 11857 → 13535 ms. One control lacked complete usage; 55 metered pairs used 184932 → 159843 tokens. Shared IDs: strict 12/20 → 17/20, P90 7365 → 6836 ms. With short reads fixed, the new answer prompt reduced draft reasoning from 5676 to 4500 tokens. Three correct replies cited the wrong record. Four strict regressions and higher overall P90 rule out enabling it.
+
+**CSV record numbers and read latency (off by default).** [`--record-read-study`](../tools/neverd-harness/README.md#csv-record-numbers-and-read-latency) tests two changes separately and together. A local index pairs every source key with its original CSV record number, counting the header as 1. It neither singles out a match nor supplies the result column. When the next read is unambiguous, Auto can request `low` for that step alone. The model still requests each file in order. The answer and any recheck keep their usual effort. A wrong record still fails strict grading; only a proven conflict permits a recheck.
+
+**Offline calibration.** Both controls reproduced all 88 requests from the earlier file tasks. Only the effort changed on 28 pending reads. Seven drafts received a full index. In separate tests, all 48 valid references passed and all 384 damaged or unsupported references failed. These are not live-model speed or accuracy measurements.
+
+**New questions, four rounds, 256 turns; serial → combined.** Exact answers 47/56 → 54/56, strict passes 45/56 → 53/56, end-to-end P90 11639 → 11402 ms, tokens across 56 comparable pairs 197633 → 194197. With overlapping IDs, strict passes were 17/20 → 19/20. File P90 rose from 5234 to 6521 ms. Both overall P90s came from untreated text questions. Correct answers citing the wrong record fell from 3 to 0 when only the index was added to the one-pass control.
+
+**Diagnostic only.** Turn 214 had a wrong public answer and an internal citation marker in the response log. We counted it as a failure, kept its cost and time, and never repeated it. Only 255 turns have full grades. The subsequent isolation fix was tested offline only. One strict regression and slower file tasks rule out enabling this by default.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
+
+## Optional cross-machine channels
+
+The standalone desktop, CLI and terminal can explicitly connect one open project to an
+independently deployed [NeverD Collab](../tools/neverd-collab/README.md)
+server. This does not start a server, join local peer coordination or
+change the default entry point. The runtime owns the in-memory token and
+HTTP requests. A disabled project creates no network client. The server
+owns accounts, channel history, thread links and question receipts, not
+investigation state. Ordinary incoming text is shown in a separate plain-text
+inbox, never dispatched as a model or tool action. Workbench attachments
+and restricted access cannot connect.
+
+A second, default-off [agent grant](../tools/neverd-harness/README.md#agent-collaboration-separate-opt-in)
+binds one main chat, one remote agent, one model and a local round limit
+(default 4). There is no spending limit unless explicitly configured.
+It starts at a fresh cursor and verifies the board, channel, sender
+and recipient independently of the manual inbox. The server atomically
+claims new addressed work before a model call. By default the client
+first waits for overlapping, reciprocal peer polls on the same channel.
+This ephemeral server hint is separate from the durable claim and final
+result. Pickup notifications share the peer poll, not the inbox cursor.
+Each handoff must extend an open exchange. Only that thread's contributions
+carry forward. Terminal results never wake an idle chat. A foreground
+`delegate_to_peer` call can wait directly or join via `collect_peer_result`
+in the same run. Results are untrusted advice. The separate automatic
+client has no tools or access to chat history. Usage is recorded in the
+owning session. Only a capped grant reserves the configured token window
+plus capped output before a request and stops on uncertain billing. No
+grant or pending call is restored from disk.
 
 ## Tool sharing is not project sharing
 
@@ -193,7 +323,7 @@ The [Tool Center](harness-tools.md) registers local MCP servers and eligible pro
 
 External clients use `neverd-harness gateway --stdio` without an open window. They share a catalog, not running providers, credentials or conversations. To inspect a specific input or an explicitly shared workbench session, use [NeverD MCP](../tools/neverd-mcp/README.md) with `--file` or `--attach`. Both registration paths default to the name `neverd`. When using both in one client configuration, give the direct connection a distinct name with `--name`.
 
-The evidence inspector uses the selected worker or MCP provider on the next read. A read already in progress keeps its original source. In plugin chat, an address in a question is not a destination. When the bridge advertises `evidencePreview`, `previewEvidence` returns the saved text for a run in the displayed conversation, not the arguments or provider metadata. It neither starts a worker nor changes the desktop inspector. `locateEvidence` reads the record again for an explicit jump. Neither call issues a navigation event; the plugin ignores a late response to a superseded or dismissed preview. Following evidence requires a complete, successful read with a resolved address from the same live worker attachment. The workbench checks the project, session and revision again. Older evidence remains readable. An empty disassembly is not a jump target. A function with no cross-references is still navigable if the worker can confirm its address at the same revision.
+The evidence inspector uses the selected worker or MCP provider on the next read. A read already in progress keeps its original source. In plugin chat, an address in a question is not a destination. When the bridge advertises `evidencePreview`, `previewEvidence` returns the saved text for a run in the displayed conversation, not the arguments or provider metadata. It neither starts a worker nor changes the desktop inspector. `locateEvidence` reads the record again for an explicit jump. Neither call issues a navigation event; the plugin ignores a late response to a superseded or dismissed preview. Following native code evidence requires a complete, successful read with a resolved address from the same live worker attachment. The workbench checks the project, session and revision again. Older evidence remains readable. An empty disassembly is not a jump target. A function with no cross-references is still navigable if the worker can confirm its address at the same revision.
 
 Harness checks that snapshot pages are consecutive and reach the declared end. A gap or an early end leaves only the verified prefix, marked partial. The inspector offers navigation and rename proposals only for a [verified saved location](../tools/neverd-harness/runtime/WorkbenchLink.cpp). The runtime rereads the evidence on use. For an open project, the user approves the change in the matching workbench, which alone performs the edit.
 

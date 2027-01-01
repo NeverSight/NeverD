@@ -108,37 +108,63 @@ foreach(_optimization O0 O2)
     list(APPEND _android_outputs "${_android_syscall_file}")
   endforeach()
 endforeach()
+function(neverd_android_service_fixture _file_source _file_kind _optimization _target)
+  set(_page_flags -z max-page-size=4096)
+  if(_file_source MATCHES "^linux_(pages|system|rseq|task|xattrs|positioned|truncate)[.]c$" AND _target STREQUAL "aarch64")
+    set(_page_flags -z max-page-size=65536 -z common-page-size=65536)
+  endif()
+  set(_service_object "${_android_fixture_dir}/${_file_kind}-${_optimization}.o")
+  set(_service_dependencies "fixtures/${_file_source}")
+  if(_file_source STREQUAL "android_errors_dynamic.c")
+    list(APPEND _service_dependencies fixtures/android_errors.c)
+  elseif(_file_source STREQUAL "android_futex.c")
+    list(APPEND _service_dependencies fixtures/linux_futex.h fixtures/linux_syscall.h)
+  elseif(_file_source MATCHES "^linux_(pages|range|statx|system|rseq|task|xattrs|positioned|truncate)[.]c$")
+    list(APPEND _service_dependencies fixtures/linux_syscall.h)
+  endif()
+  add_custom_command(OUTPUT "${_service_object}"
+    COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" --target=${_target}-linux-android28
+      -std=c11 -ffreestanding -fno-builtin -fPIC -fstack-protector-all
+      -fno-vectorize -fno-slp-vectorize -fno-unwind-tables
+      -fno-asynchronous-unwind-tables "-${_optimization}" -c
+      "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/${_file_source}" -o "${_service_object}"
+    DEPENDS ${_service_dependencies} VERBATIM)
+  foreach(_packing none android relr)
+    set(_service_file "${_android_fixture_dir}/${_file_kind}-${_optimization}-${_packing}.so")
+    add_custom_command(OUTPUT "${_service_file}"
+      COMMAND "${NEVERD_PROCESS_LLD}" -shared ${_page_flags}
+        --build-id=none --hash-style=gnu "--pack-dyn-relocs=${_packing}"
+        "${_service_object}" -o "${_service_file}"
+      DEPENDS "${_service_object}" VERBATIM)
+    list(APPEND _android_outputs "${_service_file}")
+  endforeach()
+  set(_android_outputs "${_android_outputs}" PARENT_SCOPE)
+endfunction()
 foreach(_optimization O0 O2)
   foreach(_file_source android_time.c linux_files.c android_search.c android_copy.c android_length.c
       android_signals.c android_snapshots.c android_allocation.c android_log.c linux_residency.c
       android_sleep.c linux_devices.c android_proc.c android_jni.c android_message_queue.c android_string_getbytes.c android_scan_text.c android_binder.c
       android_semaphore.c android_random.c android_network.c android_auxv.c android_environment.c
       android_errors.c android_errors_dynamic.c
-      android_calendar.c android_dladdr.c android_fdset.c android_readiness.c android_receive.c android_stream_waits.c android_poll.c)
+      android_calendar.c android_dladdr.c android_fdset.c android_readiness.c android_receive.c android_stream_waits.c android_poll.c android_abi.c android_futex.c
+      android_vectors.c android_identity.c linux_pages.c linux_range.c linux_statx.c linux_system.c linux_rseq.c linux_task.c linux_xattrs.c linux_positioned.c linux_truncate.c)
     get_filename_component(_file_kind "${_file_source}" NAME_WE)
     string(REGEX REPLACE "^(android|linux)_" "" _file_kind "${_file_kind}")
-    set(_service_object "${_android_fixture_dir}/${_file_kind}-${_optimization}.o")
-    set(_service_dependencies "fixtures/${_file_source}")
-    if(_file_source STREQUAL "android_errors_dynamic.c")
-      list(APPEND _service_dependencies fixtures/android_errors.c)
-    endif()
-    add_custom_command(OUTPUT "${_service_object}"
-      COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" --target=aarch64-linux-android28
-        -std=c11 -ffreestanding -fno-builtin -fPIC -fstack-protector-all
-        -fno-vectorize -fno-slp-vectorize -fno-unwind-tables
-        -fno-asynchronous-unwind-tables "-${_optimization}" -c
-        "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/${_file_source}" -o "${_service_object}"
-      DEPENDS ${_service_dependencies} VERBATIM)
-    foreach(_packing none android relr)
-      set(_service_file "${_android_fixture_dir}/${_file_kind}-${_optimization}-${_packing}.so")
-      add_custom_command(OUTPUT "${_service_file}"
-        COMMAND "${NEVERD_PROCESS_LLD}" -shared -z max-page-size=4096
-          --build-id=none --hash-style=gnu "--pack-dyn-relocs=${_packing}"
-          "${_service_object}" -o "${_service_file}"
-        DEPENDS "${_service_object}" VERBATIM)
-      list(APPEND _android_outputs "${_service_file}")
-    endforeach()
+    neverd_android_service_fixture("${_file_source}" "${_file_kind}" "${_optimization}" aarch64)
   endforeach()
+  foreach(_kind poll abi futex vectors identity time binder)
+    neverd_android_service_fixture("android_${_kind}.c" "${_kind}-X64" "${_optimization}" x86_64)
+  endforeach()
+  neverd_android_service_fixture("linux_devices.c" "devices-X64" "${_optimization}" x86_64)
+  neverd_android_service_fixture("linux_pages.c" "pages-X64" "${_optimization}" x86_64)
+  neverd_android_service_fixture("linux_range.c" "range-X64" "${_optimization}" x86_64)
+  neverd_android_service_fixture("linux_statx.c" "statx-X64" "${_optimization}" x86_64)
+  neverd_android_service_fixture("linux_system.c" "system-X64" "${_optimization}" x86_64)
+  neverd_android_service_fixture("linux_rseq.c" "rseq-X64" "${_optimization}" x86_64)
+  neverd_android_service_fixture("linux_task.c" "task-X64" "${_optimization}" x86_64)
+  neverd_android_service_fixture("linux_xattrs.c" "xattrs-X64" "${_optimization}" x86_64)
+  neverd_android_service_fixture("linux_positioned.c" "positioned-X64" "${_optimization}" x86_64)
+  neverd_android_service_fixture("linux_truncate.c" "truncate-X64" "${_optimization}" x86_64)
 endforeach()
 foreach(_optimization O0 O2)
   foreach(_string_kind format scan)

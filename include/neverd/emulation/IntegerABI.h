@@ -9,6 +9,7 @@
 #include "neverd/emulation/Registers.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/SmallVector.h"
 
 namespace neverd::emulation {
 class ExecutionBackend;
@@ -22,9 +23,10 @@ enum class IntegerCallingConvention {
 struct IntegerABIInfo {
   GuestArchitecture Architecture;
   llvm::ArrayRef<CPURegister> Arguments;
-  CPURegister StackPointer, Result, Link;
+  CPURegister StackPointer, Result, Link, HighResult;
   uint64_t WordSize, StackAlignment, ShadowSize, RedZoneSize;
 
+  uint64_t wordMax() const { return WordSize == 4 ? UINT32_MAX : UINT64_MAX; }
   uint64_t returnAddressSize() const {
     return Link == CPURegister::Invalid ? WordSize : 0;
   }
@@ -46,13 +48,22 @@ struct IntegerArgumentLocation {
   uint64_t Address = 0;
 };
 
-/// Non-variadic scalar 64-bit calls. Floating-point, aggregates, narrow-value
+/// Non-variadic word-sized calls. Floating-point, aggregates, narrow-value
 /// extension and variadic classification require separate typed ABI policies.
 /// No guest OS, syscall numbering, exception policy or loader is implied.
 class IntegerABI final {
 public:
   static llvm::Expected<IntegerABI> get(IntegerCallingConvention Convention);
   const IntegerABIInfo &info() const { return *Info; }
+
+  /// Expand an explicit u64 into the native word slots for prepareCall().
+  /// Occupied includes any earlier padding. Linux i386 never splits a
+  /// two-word argument between the last argument register and the stack.
+  llvm::SmallVector<uint64_t, 3> u64Words(size_t Occupied,
+                                          uint64_t Value) const;
+
+  /// Read the native return word unless a u64 result was requested.
+  llvm::Expected<uint64_t> readResult(ExecutionBackend &CPU, bool U64) const;
 
   /// StackTop and payload are aligned to StackAlignment. Preserve the red zone
   /// below entry SP as part of the supplied stack; reject overflow/underflow.

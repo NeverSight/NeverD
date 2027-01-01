@@ -10,6 +10,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../AArch64LinuxKallsyms.h"
+#include "MegaDrive.h"
 
 #include "neverd/loader/Raw/CortexM.h"
 #include "neverd/loader/Raw/ISAIdentify.h"
@@ -24,6 +25,15 @@ std::optional<RawFingerprint> readLinuxArm64Image(llvm::ArrayRef<uint8_t> Bytes,
     return std::nullopt;
   // Boot starts at the branch itself. text_offset is not a load address.
   return RawFingerprint{Name, Processor};
+}
+
+std::optional<RawFingerprint> readMegaDriveROM(llvm::ArrayRef<uint8_t> Bytes,
+                                               llvm::StringRef Name,
+                                               llvm::StringRef Processor) {
+  const auto ROM = mega_drive::readHeader(Bytes);
+  if (!ROM || !ROM->Diagnostic.empty())
+    return std::nullopt;
+  return RawFingerprint{Name, Processor, ROM->Entry};
 }
 
 /// An ARMv6-M/ARMv7-M vector table opens the image: it names Thumb, the

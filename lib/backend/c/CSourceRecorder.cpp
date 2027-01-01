@@ -21,6 +21,11 @@
 
 namespace neverd {
 
+/// A delimiter is the start, the salt of its recorder, an event, the event's
+/// kind and the end.
+static constexpr llvm::StringLiteral DelimiterStart = "\x1eND:";
+static constexpr char DelimiterEnd = '\x1f';
+
 CSourceRecorder::CSourceRecorder(CSourceMap &Map, llvm::StringRef Ordinary,
                                  Recording Mode)
     : Map(Map), Mode(Mode) {
@@ -35,6 +40,7 @@ CSourceRecorder::CSourceRecorder(CSourceMap &Map, llvm::StringRef Ordinary,
     throw std::invalid_argument(
         "call expression coverage needs an independent source recording");
   Map.Anchors.clear();
+  Map.FrameZeros.clear();
   if (Mode != Recording::Instructions) {
     Map.Regions.clear();
     Map.Definitions.clear();
@@ -45,7 +51,7 @@ CSourceRecorder::CSourceRecorder(CSourceMap &Map, llvm::StringRef Ordinary,
   if (recordsPositions())
     return;
   for (size_t Salt = 0;; ++Salt) {
-    Prefix = "\x1eND:" + std::to_string(Salt) + ':';
+    Prefix = DelimiterStart.str() + std::to_string(Salt) + ':';
     if (!Ordinary.contains(Prefix))
       break;
   }
@@ -279,6 +285,23 @@ llvm::StringRef CSourceRecorder::plain(llvm::StringRef Text,
   return Storage;
 }
 
+size_t CSourceRecorder::markLength(llvm::StringRef Text) {
+  if (!Text.starts_with(DelimiterStart))
+    return 0;
+  const size_t End = Text.find(DelimiterEnd);
+  return End == llvm::StringRef::npos ? 0 : End + 1;
+}
+
+size_t CSourceRecorder::endMarksLength(llvm::StringRef Text) {
+  size_t Length = 0;
+  while (const size_t Mark = markLength(Text.substr(Length))) {
+    if (Text[Length + Mark - 2] != 'E')
+      break;
+    Length += Mark;
+  }
+  return Length;
+}
+
 std::string CSourceRecorder::definition(std::optional<va_t> Entry) {
   if (Mode == Recording::Instructions)
     return {};
@@ -342,6 +365,18 @@ CSourceRecorder::instruction(const llvm::Instruction &Value) {
                                       I->second.Region, I->second.Coverage));
 }
 
+std::optional<size_t> CSourceRecorder::frameZero(va_t Function,
+                                                 uint64_t RecordBytes,
+                                                 uint64_t Offset,
+                                                 uint64_t Bytes) {
+  if (!recordsInstructions() || recordsPositions())
+    return std::nullopt;
+  const auto Index = event(std::nullopt, {});
+  FrameZeros.emplace(
+      Index, CSourceFrameZero{Function, {}, RecordBytes, Offset, Bytes});
+  return Index;
+}
+
 std::optional<size_t> CSourceRecorder::statement(va_t Function,
                                                  const HighStmt &Stmt) {
   const auto At = HighStores.find({Function, Stmt.sourceAddress()});
@@ -378,7 +413,9 @@ bool CSourceRecorder::finish(llvm::StringRef Annotated,
   std::vector<CSourceRegion> Candidate =
       recordsInstructions() ? std::vector<CSourceRegion>() : Map.Regions;
   std::vector<std::set<sigs::LibraryOccurrence>> Covered(Candidate.size());
-  std::string Clean;
+  // Compare each span as it arrives. The unmatched suffix also gives us
+  // the byte offset without keeping another copy of the whole source.
+  llvm::StringRef Remaining = Ordinary;
   struct Frame {
     size_t Event;
     size_t Begin;
@@ -386,13 +423,14 @@ bool CSourceRecorder::finish(llvm::StringRef Annotated,
   std::vector<Frame> Stack;
   std::vector<CSourceDefinition> Definitions;
   std::vector<CSourceAnchor> Anchors;
+  std::vector<CSourceFrameZero> Zeros;
   while (!Annotated.empty()) {
-    size_t At = Annotated.find(Prefix);
-    if (At == llvm::StringRef::npos) {
-      Clean.append(Annotated.data(), Annotated.size());
+    const size_t At = Annotated.find(Prefix);
+    if (!Remaining.consume_front(Annotated.take_front(At)))
+      return false;
+    if (At == llvm::StringRef::npos)
       break;
-    }
-    Clean.append(Annotated.data(), At);
+    const size_t Offset = Ordinary.size() - Remaining.size();
     Annotated = Annotated.drop_front(At + Prefix.size());
     size_t Stop = Annotated.find('\x1f');
     if (Stop == llvm::StringRef::npos || Stop < 2)
@@ -404,33 +442,38 @@ bool CSourceRecorder::finish(llvm::StringRef Annotated,
     if (Token.back() == 'D') {
       if (Event >= DefinitionEntries.size())
         return false;
-      Definitions.push_back({DefinitionEntries[Event], Clean.size()});
+      Definitions.push_back({DefinitionEntries[Event], Offset});
     } else if (Event >= Events.size()) {
       return false;
     } else if (Token.back() == 'B') {
-      Stack.push_back({Event, Clean.size()});
+      Stack.push_back({Event, Offset});
     } else if (Token.back() == 'E') {
       if (Stack.empty() || Stack.back().Event != Event)
         return false;
       const auto Open = Stack.back();
       Stack.pop_back();
-      if (Open.Begin != Clean.size()) {
+      if (Open.Begin != Offset) {
         const auto &Target = Events[Event];
+        if (!FrameZeros.empty())
+          if (auto It = FrameZeros.find(Event); It != FrameZeros.end()) {
+            auto &Zero = Zeros.emplace_back(It->second);
+            Zero.Span = {Open.Begin, Offset};
+          }
         if (Target.Region) {
-          Candidate[*Target.Region].Spans.push_back({Open.Begin, Clean.size()});
+          Candidate[*Target.Region].Spans.push_back({Open.Begin, Offset});
           Covered[*Target.Region].insert(Target.Coverage.begin(),
                                          Target.Coverage.end());
         }
         if (Target.Function)
           Anchors.push_back(
-              {*Target.Function, {Open.Begin, Clean.size()}, Target.Coverage});
+              {*Target.Function, {Open.Begin, Offset}, Target.Coverage});
       }
     } else {
       return false;
     }
     Annotated = Annotated.drop_front(Stop + 1);
   }
-  if (!Stack.empty() || Clean != Ordinary)
+  if (!Stack.empty() || !Remaining.empty())
     return false;
   for (auto &Region : Candidate) {
     auto &Spans = Region.Spans;
@@ -463,9 +506,10 @@ bool CSourceRecorder::finish(llvm::StringRef Annotated,
   for (auto &Region : Candidate)
     if (!Region.Mapped)
       Region.Spans.clear();
-  if (recordsInstructions())
+  if (recordsInstructions()) {
     Map.Anchors = std::move(Anchors);
-  else
+    Map.FrameZeros = std::move(Zeros);
+  } else
     Map.Regions = std::move(Candidate);
   if (Mode != Recording::Instructions)
     Map.Definitions = std::move(Definitions);
@@ -515,6 +559,18 @@ void CSourceRecorder::appendPositionBuffer(size_t First, uint64_t Size,
   for (size_t I = First; I < PositionAnchors.size(); ++I) {
     PositionAnchors[I].Span.Begin += Offset;
     PositionAnchors[I].Span.End += Offset;
+  }
+}
+
+void CSourceRecorder::insertIntoPositionBuffer(size_t First, uint64_t At,
+                                               uint64_t Size) {
+  for (CSourceAnchor &Anchor :
+       llvm::drop_begin(PositionAnchors, std::min(First, positionBuffer()))) {
+    // What begins behind the new bytes moves, what holds them grows.
+    if (Anchor.Span.Begin >= At)
+      Anchor.Span.Begin += Size;
+    if (Anchor.Span.End > At)
+      Anchor.Span.End += Size;
   }
 }
 

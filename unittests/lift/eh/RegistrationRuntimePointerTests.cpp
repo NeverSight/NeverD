@@ -81,6 +81,7 @@ TEST(RegistrationRuntimePointers, PreserveIndependentTableAddressReferences) {
               (std::map<va_t, va_t>{{F.Config + 0x40, F.Table}}));
     EXPECT_EQ(Roles->RuntimeOnlyPointerTargets.count(F.Table),
               !OrdinaryReference);
+    EXPECT_TRUE(Roles->OutOfLineCallbacks.empty());
     Decoder Decode;
     ASSERT_TRUE(Decode.init(F.Image));
     const auto Entries = FuncDetector().detect(F.Image, Decode);

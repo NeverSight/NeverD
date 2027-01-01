@@ -7,6 +7,7 @@
 /// Connected UDP packet boundaries, aliases and explicit receive outcomes.
 
 #include "LinuxFiles.h"
+#include "LinuxIOVectors.h"
 
 #include "llvm/Support/Endian.h"
 
@@ -14,11 +15,12 @@
 
 namespace neverd::emulation::linux_model {
 llvm::Expected<std::optional<uint64_t>>
-LinuxFiles::transferDatagram(OpenSocket &Socket, bool Send, uint64_t Address,
-                             uint64_t Size, ProcessResult &Result,
+LinuxFiles::transferDatagram(OpenSocket &Socket, bool Send,
+                             const GuestBuffers &Buffers, ProcessResult &Result,
                              uint32_t Flags, uint64_t PeerAddress,
                              uint64_t PeerLength) {
   using Reply = std::optional<uint64_t>;
+  const auto Size = Buffers.Size;
   constexpr uint32_t Peek = 2, Truncate = 0x20, DontWait = 0x40,
                      NoSignal = 0x4000;
   // Receive flag admission belongs to receiveSocket, before suspension.
@@ -54,7 +56,10 @@ LinuxFiles::transferDatagram(OpenSocket &Socket, bool Send, uint64_t Address,
       return false;
     return CPU.canAccess(Pointer, Length, Permissions | UserAccessible);
   };
-  auto Buffer = Accessible(Address, Count, Send ? Read : Write);
+  auto Buffer = Buffers.Vectored
+                    ? Buffers.accessible(CPU, Count, Send ? Read : Write)
+                    : Accessible(Buffers.Ranges.front().Address, Count,
+                                 Send ? Read : Write);
   if (!Buffer)
     return Buffer.takeError();
   if (!*Buffer)
@@ -85,6 +90,9 @@ LinuxFiles::transferDatagram(OpenSocket &Socket, bool Send, uint64_t Address,
           Result, "UDP peer output requires a completely accessible buffer");
     // Linux reads addrlen after publishing the payload. Refuse aliases that
     // would change that control input instead of silently reading it early.
+    // Only scalar recvfrom has an address-length output.
+    assert(!Buffers.Vectored);
+    const auto Address = Buffers.Ranges.front().Address;
     if (Count && Address < PeerLength + 4 && PeerLength < Address + Count)
       return unsupported(Result, "UDP payload aliases its peer output length");
   }
@@ -95,7 +103,7 @@ LinuxFiles::transferDatagram(OpenSocket &Socket, bool Send, uint64_t Address,
   if (Send) {
     std::vector<uint8_t> Actual(Count);
     if (Count)
-      if (auto E = CPU.read(Address, Actual))
+      if (auto E = Buffers.gather(CPU, Actual))
         return std::move(E);
     if (Actual != Bytes)
       return unsupported(Result,
@@ -104,7 +112,7 @@ LinuxFiles::transferDatagram(OpenSocket &Socket, bool Send, uint64_t Address,
     return Reply(Count);
   }
   if (Count)
-    if (auto E = CPU.write(Address, llvm::ArrayRef(Bytes).take_front(Count)))
+    if (auto E = Buffers.scatter(CPU, llvm::ArrayRef(Bytes).take_front(Count)))
       return std::move(E);
   if (PeerAddress) {
     if (PeerCount)

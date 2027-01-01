@@ -190,6 +190,27 @@ TEST_P(AArch64CPU, ChangedCodeInvalidatesCachedInstructions) {
   ASSERT_EQ(llvm::toString(steps(*CPU, 1)), "");
   expectValue(CPU->reg(AArch64Register::X0), 123u);
 }
+TEST_P(AArch64CPU, CountsBitsInEightOrSixteenByteLanes) {
+  ASSERT_EQ(llvm::toString(code(*CPU, VectorCounts)), "");
+  ASSERT_EQ(llvm::toString(CPU->setVector(
+                1, {0xff7f3f1f0f070301ULL, 0xaaaaaaaaaaaaaaaaULL})),
+            "");
+  ASSERT_EQ(llvm::toString(CPU->setVector(31, {UINT64_MAX, UINT64_MAX})), "");
+  ASSERT_EQ(llvm::toString(steps(*CPU, 3)), "");
+  expectValue(CPU->vector(31), (RegisterValue{0x0807060504030201ULL, 0}));
+  expectValue(CPU->vector(1),
+              (RegisterValue{0x0807060504030201ULL, 0x0404040404040404ULL}));
+  expectValue(CPU->vector(2), (RegisterValue{68, 0}));
+}
+TEST_P(AArch64CPU, ScalarCountNeedsAnOptionalExtension) {
+  ASSERT_EQ(llvm::toString(code(*CPU, ScalarCount)), "");
+  ASSERT_EQ(llvm::toString(CPU->setReg(AArch64Register::X0, Value)), "");
+  EXPECT_NE(llvm::toString(CPU->run(Code, Timeout)), "");
+  ASSERT_TRUE(CPU->fault());
+  EXPECT_EQ(CPU->fault()->Kind, BackendFaultKind::InvalidInstruction);
+  expectValue(CPU->reg(AArch64Register::PC), Code);
+  expectValue(CPU->reg(AArch64Register::X0), Value);
+}
 TEST_P(AArch64CPU, UnsupportedSystemInstructionStopsBeforeEffect) {
   ASSERT_EQ(llvm::toString(code(*CPU, System)), "");
   ASSERT_EQ(llvm::toString(CPU->setReg(AArch64Register::X0, Value)), "");

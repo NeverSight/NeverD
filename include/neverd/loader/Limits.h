@@ -35,6 +35,11 @@ namespace neverd::limits::loader {
 // include/neverd/loader/BinaryImageModel.h
 inline constexpr size_t kBinaryImageModelMaxDiagnostics = 64;
 
+// lib/loader/LinkerThunk.cpp
+/// Thunks followed one behind the other: an incremental linker's to a branch
+/// island's is two.
+inline constexpr unsigned kLinkerThunkMaxHops = 4;
+
 // include/neverd/loader/ExceptionUnwindOp.h
 /// Fit the common unwind encodings in one word, with growable storage
 /// for longer or opaque operands.
@@ -47,6 +52,10 @@ inline constexpr size_t kLSDAMaxRecords = 1u << 16;
 inline constexpr uint32_t kLanguageEHGoMaxBitmaps = 1u << 12;
 inline constexpr uint32_t kLanguageEHGoMaxBits = 1u << 16;
 inline constexpr uint32_t kLanguageEHGoMaxTotalBytes = 1u << 20;
+
+// lib/loader/AArch64LinuxKallsyms.cpp
+/// Candidate offsets checked together before reading a token dictionary.
+inline constexpr size_t kKernelTokenIndexBatch = 32;
 
 // lib/loader/COFF/COFFLoaderUtils.cpp
 /// Whole-image instruction/slot visits for indexed pointer-table evidence.
@@ -338,6 +347,36 @@ inline constexpr uint64_t kMaxRPXModuleBytes = uint64_t(1) << 30;
 /// past it is a lie, whatever the stream holds.
 inline constexpr uint64_t kMaxDeflateExpansion = 1032;
 
+// lib/loader/Vita/VitaModule.cpp
+/// What reading a PlayStation Vita module may take: its segments as they
+/// expand, with the records and names read from them; and what its segments
+/// may take in memory together. The console has 512 MiB beside those of its
+/// graphics.
+inline constexpr uint64_t kMaxVitaModuleBytes = uint64_t(512) << 20;
+
+// lib/loader/LinuxBoot.cpp
+/// Bound the kernel alone, before section and segment materialization.
+inline constexpr size_t kMaxLinuxBootKernelBytes = 512u << 20;
+/// Maximum dictionary memory requested by a kernel compression stream.
+inline constexpr size_t kMaxLinuxKernelDecoderBytes = 128u << 20;
+/// Bound temporary storage when reconstructing a stripped kernel's names.
+inline constexpr size_t kMaxLinuxKernelSymbols = 1u << 20;
+inline constexpr size_t kMaxLinuxKernelNameBytes = 64u << 20;
+/// Limit full candidate decodes even for repeated synthetic token tables.
+inline constexpr unsigned kMaxLinuxKernelSymbolCandidates = 16;
+/// Duplicate weak and final build records may coexist in a kernel.
+inline constexpr unsigned kMaxLinuxBuildBanners = 16;
+/// Maximum input and expanded sizes of a built-in IKCONFIG gzip member.
+inline constexpr size_t kMaxLinuxKernelConfigBytes = 2u << 20;
+/// Bound the number of retained names even for an artificial configuration.
+inline constexpr size_t kMaxLinuxKernelConfigKeys = 1u << 16;
+
+// lib/loader/ImageProfile.cpp
+/// A driver may declare thousands of separate, short device aliases.
+inline constexpr size_t kMaxLinuxModuleInfoBytes = 4u << 20;
+/// The detailed .modinfo query also materializes one row per record.
+inline constexpr size_t kMaxLinuxModuleInfoRecords = 1u << 16;
+
 // lib/loader/XBE/XboxDisc.cpp
 /// The largest default.xbe read from an Xbox disc: the console has 64 MiB
 /// of RAM.
@@ -471,6 +510,9 @@ inline constexpr size_t kFunctionDiscoveryARMMaxDiscoveredInstructions =
 /// How many instructions the loader reads in a straight line from the address
 /// a rebased data word names before it follows that word as an ARM routine.
 inline constexpr unsigned kFunctionDiscoveryARMPointedRoutineInstructions = 16;
+/// How often discovery withdraws the entries that only an address names and
+/// that disagree with other code, before it does without all of that kind.
+inline constexpr unsigned kFunctionDiscoveryARMMaxWithdrawals = 8;
 
 // lib/loader/discovery/X86/FunctionDiscoveryX86.cpp
 /// The most bytes of literals and padding the check reads, and the most

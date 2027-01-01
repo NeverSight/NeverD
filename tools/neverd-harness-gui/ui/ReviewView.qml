@@ -158,5 +158,5 @@ ColumnLayout {
             }
         }
     }
-    ActionButton { text: qsTr("Refresh"); glyph: "refresh"; glyphColor: Theme.resultInk; onClicked: view.backend.refreshResearch() }
+    ActionButton { text: qsTr("Refresh"); glyph: "refresh"; onClicked: view.backend.refreshResearch() }
 }

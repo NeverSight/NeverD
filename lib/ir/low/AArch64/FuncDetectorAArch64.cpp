@@ -18,6 +18,7 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/ir/low/InternalNoReturn.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -29,6 +30,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <iterator>
 #include <limits>
 #include <optional>
 
@@ -46,6 +48,22 @@ std::optional<uint32_t> wordAt(const BinaryImage &Img, va_t Addr) {
   if (!Bytes)
     return std::nullopt;
   return readLE<uint32_t>(Bytes);
+}
+
+// An indexed kernel can leave entire regions out of kallsyms. A frame
+// save adjacent to a link-register return has a real boundary even there.
+// A zero (UDF), a trap or a branch need not end the preceding function.
+bool followsLinkReturn(const BinaryImage &Img, va_t Address) {
+  constexpr auto Size = branch::A64InstructionBytes;
+  if (Address < Size ||
+      !Img.hasExecutableCodeOwnerRange(Address - Size, 2 * Size))
+    return false;
+  const uint8_t *Bytes = Img.readVA(Address - Size, 2 * Size);
+  if (!Bytes)
+    return false;
+  const uint32_t Word = readLE<uint32_t>(Bytes);
+  return Word == 0xD65F03C0 ||                     // ret x30
+         Word == 0xD65F0BFF || Word == 0xD65F0FFF; // retaa / retab
 }
 
 } // namespace
@@ -98,6 +116,43 @@ bool aarch64MarkedEntryAfterFunctionEnd(const BinaryImage &Img, va_t Addr,
   return llvm::any_of(Calls, [&](va_t Callee) {
     return NoReturn.mayNeverReturn(Callee) && NoReturn.neverReturns(Callee, 0);
   });
+}
+
+va_t aarch64KernelMarkerStart(const BinaryImage &Img, va_t Addr) {
+  const auto &Kernel = *Img.AArch64LinuxKernel;
+  const auto &Starts = Kernel.EmbeddedTextStarts;
+  const auto It = llvm::lower_bound(Starts, Addr);
+  if (It == Starts.begin() || (It != Starts.end() && *It == Addr) ||
+      Kernel.LinkerAddresses.contains(Addr))
+    return Addr;
+
+  const auto Marker = wordAt(Img, Addr);
+  if (!Marker || *Marker == 0xD503245F) // bti c
+    return Addr;
+  // A lone frame save cannot establish a body before the very next
+  // label. Direct calls and independently labelled entries keep priority.
+  if (It != Starts.end() && *It - Addr == 4 && isAArch64FramePushWord(*Marker))
+    return InvalidVA;
+
+  // The return address save may follow argument setup, an early test
+  // or the two NOPs reserved by ftrace. Use only a text label in this
+  // marker's own fallthrough. Whole regions (EFI stubs and nVHE code)
+  // can be missing from kallsyms, so a gap alone proves nothing.
+  const va_t Start = *std::prev(It);
+  const uint64_t Size = Addr - Start;
+  if (Size % 4 || Size >= 4 * limits::ir::kAArch64EntryFillerWords ||
+      !Img.hasExecutableCodeOwnerRange(Start, Size + 4))
+    return Addr;
+  const uint8_t *Bytes = Img.readVA(Start, Size);
+  if (!Bytes)
+    return Addr;
+  for (uint64_t Off = 0; Off < Size; Off += 4) {
+    const uint32_t Word = readLE<uint32_t>(Bytes + Off);
+    if (isAArch64BlockEndWord(Word) || isAArch64CallWord(Word) ||
+        isFunctionEntryMarkerWordAArch64(Word))
+      return Addr;
+  }
+  return Start;
 }
 
 void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
@@ -162,7 +217,8 @@ void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
     // loader checked. Do not reintroduce a rejected interior prologue.
     // Keep independent BL targets above and BTI/PAC markers here.
     if (Marker &&
-        (!isAArch64FramePushWord(Word) || matchesKernelTextStart(Img, Cur)))
+        (!isAArch64FramePushWord(Word) || matchesKernelTextStart(Img, Cur) ||
+         followsLinkReturn(Img, Cur)))
       Entries.EntryCandidates.push_back(Cur);
   }
 }
@@ -176,10 +232,21 @@ struct CallbackArgument {
   size_t Length;
 };
 
+bool writablePointer(const BinaryImage &Img, va_t Base, uint64_t Offset) {
+  constexpr auto Width = sizeof(uint64_t);
+  if (InvalidVA - Base < Offset + Width - 1)
+    return false;
+  const va_t Slot = Base + Offset;
+  const Section *S = Img.getSectionFor(Slot);
+  return S && !S->isExecutable() && S->isWritable() &&
+         S->contains(Slot + Width - 1) && Img.readVA(Slot, Width);
+}
+
 // A linked Windows ARM64 leaf may have no unwind entry, even when a
 // different function passes its address as a callback. Only inspect the
 // selected callers' unwind ranges. The page base by itself names no code.
-std::optional<CallbackArgument> callbackArgument(const uint8_t *P, va_t PC,
+std::optional<CallbackArgument> callbackArgument(const BinaryImage &Img,
+                                                 const uint8_t *P, va_t PC,
                                                  size_t Left) {
   using namespace aarch64;
   const uint32_t Page = readLE<uint32_t>(P);
@@ -199,15 +266,32 @@ std::optional<CallbackArgument> callbackArgument(const uint8_t *P, va_t PC,
   // Follow only the exact page/load/call chain, never a clobber of X0.
   size_t At = 8;
   unsigned Reg = 0;
+  bool ExactSlot = false;
   if ((Next & kADRP_Mask) == kADRP_Op) {
     Reg = Next & kRdMask;
     if (!Reg || Reg == kRdMask || Left < 20)
       return std::nullopt;
     At += 4;
+    // A caller can keep the address of the pointer slot across calls:
+    // ADRP Xp; ADD Xs, Xp, #offset; LDR Xt, [Xs]; BLR Xt. Neither
+    // address calculation nor the load may overwrite the argument.
+    const auto Slot = readLE<uint32_t>(P + At);
+    if ((Slot & ~(branch::A64AddImm12.mask() | kRdMask)) ==
+        (0x91000000u | (Reg << 5))) {
+      const auto Offset = branch::A64AddImm12.extract(Slot);
+      Reg = Slot & kRdMask;
+      if (!Reg || Reg == kRdMask || Left < 24 || Offset % sizeof(uint64_t) ||
+          Img.hasBytePatchIn(PC, 24) ||
+          !writablePointer(Img, *decodePCRelativeAddress(Next, PC + 8), Offset))
+        return std::nullopt;
+      ExactSlot = true;
+      At += 4;
+    }
   }
   const uint32_t Load = readLE<uint32_t>(P + At);
   if ((Load & 0xFFC00000u) == 0xF9400000u) {
-    if (Left - At < 8 || (Reg && ((Load >> 5) & kRdMask) != Reg))
+    if (Left - At < 8 || (Reg && ((Load >> 5) & kRdMask) != Reg) ||
+        (ExactSlot && branch::A64AddImm12.extract(Load)))
       return std::nullopt;
     Reg = Load & kRdMask;
     if (!Reg || Reg == kRdMask)
@@ -247,14 +331,8 @@ bool isPointerTail(const BinaryImage &Img, va_t Start) {
       readLE<uint32_t>(P + 8) != (0xD61F0000u | (Loaded << 5)))
     return false;
   const va_t Base = *decodePCRelativeAddress(Page, Start);
-  constexpr auto Width = sizeof(uint64_t);
-  const auto Offset = branch::A64AddImm12.extract(Load) * Width;
-  if (InvalidVA - Base < Offset + Width - 1)
-    return false;
-  const va_t Slot = Base + Offset;
-  const Section *S = Img.getSectionFor(Slot);
-  return S && !S->isExecutable() && S->isWritable() &&
-         S->contains(Slot + Width - 1) && Img.readVA(Slot, Width);
+  return writablePointer(Img, Base,
+                         branch::A64AddImm12.extract(Load) * sizeof(uint64_t));
 }
 
 } // namespace
@@ -280,7 +358,7 @@ void FuncDetector::addWindowsArm64Callbacks(
     if (!P || !Img.hasExecutableCodeOwnerRange(Entry, Size))
       continue;
     for (size_t I = 0; Size - I >= 12; I += 4) {
-      const auto Arg = callbackArgument(P + I, Entry + I, Size - I);
+      const auto Arg = callbackArgument(Img, P + I, Entry + I, Size - I);
       if (!Arg || overlapsData(Img, Entry + I, Arg->Length))
         continue;
       const va_t Target = Arg->Target;
@@ -300,9 +378,10 @@ void FuncDetector::addWindowsArm64Callbacks(
     }
   }
   const auto OriginalSize = Functions.size();
+  std::vector<LowOp> ProbeOps;
   for (va_t Target : Targets)
     if (isPointerTail(Img, Target) ||
-        Probe.verifyFunctionDecode(Img, Dec, Target, false, true))
+        Probe.verifyFunctionDecode(Img, Dec, ProbeOps, Target, false, true))
       Functions.emplace_back(Target, Img.getFunctionNameAt(Target));
   if (OriginalSize != Functions.size())
     llvm::stable_sort(Functions, [](const auto &A, const auto &B) {

@@ -223,6 +223,12 @@ add_neverd_unittest(NeverDX64ExceptionTests
 target_include_directories(NeverDX64ExceptionTests PRIVATE
   ${CMAKE_SOURCE_DIR}/lib/emulation)
 
+add_test(NAME NeverDLinuxProcessImageTests
+  COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_SOURCE_DIR}/scripts/tests/test_prepare_linux_process.py")
+set_tests_properties(NeverDLinuxProcessImageTests PROPERTIES
+  LABELS "NeverDLinuxProcessImageTests;Emulation;Linux" TIMEOUT 30)
+
 add_neverd_unittest(NeverDLinuxProcessTests
   LinuxProcessTests.cpp
   LinuxPriorityTests.cpp
@@ -275,6 +281,14 @@ if(TARGET neverd_shared AND TARGET neverd)
   add_dependencies(NeverDUnpackPublicTests neverd)
 endif()
 include(ProcessFixtures.cmake)
+add_neverd_unittest(NeverDLinuxKernelExecutionTests
+  LinuxKernelExecutionTests.cpp
+  TIMEOUT 45
+  NO_PRETTY_VALUES
+  LINK_COMPONENTS EmulationLinuxSupervisor)
+target_include_directories(NeverDLinuxKernelExecutionTests PRIVATE
+  ${CMAKE_SOURCE_DIR}/lib/emulation)
+include(LinuxKernelFixtures.cmake)
 add_neverd_unittest(NeverDDarwinProcessTests
   DarwinProcessTests.cpp
   DarwinImageTests.cpp

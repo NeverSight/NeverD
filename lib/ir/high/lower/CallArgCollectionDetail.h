@@ -264,6 +264,31 @@ inline bool isLandingPadEntryState(const MedOp &Op, const MedBlock &Block) {
 /// (endsCallArgumentSetup), as MedABIPass's barrier has it.
 inline bool endsCallSetup(const MedOp &Op) { return endsCallArgumentSetup(Op); }
 
+/// A returning call whose argument registers no signature or variadic
+/// count describes. Only such calls can share inferred setup evidence.
+inline bool unboundRegisterCall(const MedOp &Call) {
+  return Call.Opcode == NdOp::CALL && !Call.IsTailCall && Call.NumInputs &&
+         Call.Inputs[0].isConst() && Call.CalleeRegisterArgs < 0 &&
+         Call.CalleeStackArgs < 0 && Call.CalleeVectorArgs < 0 &&
+         Call.CalleeVariadicFrom < 0 && Call.VariadicVectorCount < 0 &&
+         !Call.ExactArguments && !Call.SourceCallHint &&
+         !Call.IntegerCallSignature && !Call.ScalarCallSignature;
+}
+
+/// Visit the register writes a call can take from the end of its
+/// predecessor, newest first. Entry markers are not setup instructions.
+template <typename Visit>
+void forEachSetupWrite(const MedBlock &Pred, Visit Fn) {
+  for (int J = static_cast<int>(Pred.Ops.size()) - 1; J >= 0; --J) {
+    const MedOp &Op = Pred.Ops[static_cast<size_t>(J)];
+    if (endsCallSetup(Op))
+      break;
+    if (Op.Output.Kind == MedVar::Reg && Op.Output.Size &&
+        !isNoopRegisterCopy(Op) && !isLandingPadEntryState(Op, Pred))
+      Fn(Op, J);
+  }
+}
+
 void collectSpilledStackArgs(const CallArgScan &Scan,
                              std::vector<ExprPtr> &Found);
 /// Collect the stack arguments of \p Scan's call, its stores searched
@@ -271,6 +296,11 @@ void collectSpilledStackArgs(const CallArgScan &Scan,
 /// then can a stack argument follow, after the setup of each register.
 void collectFullBankStackArgs(const CallArgScan &Scan,
                               std::vector<ExprPtr> &Found);
+/// Whether the caller pushed and reclaimed exactly the recovered stack
+/// list of an indirect Win32 call. Registers records the values the
+/// caller actually set in the convention's integer argument registers.
+bool callerCleansI386Pushes(const CallArgScan &Scan, const MedCallInfo &Info,
+                            llvm::ArrayRef<std::optional<MedVar>> Registers);
 void collectCallArgsX86(const CallArgScan &Scan, std::vector<ExprPtr> &Found,
                         std::vector<ExprPtr> &Args);
 void collectCallArgsARM(const CallArgScan &Scan, std::vector<ExprPtr> &Found,

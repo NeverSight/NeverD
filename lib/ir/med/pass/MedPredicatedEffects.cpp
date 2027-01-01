@@ -83,9 +83,10 @@ void LowToMedConverter::materializePredicatedEffects(MedFunc &Func,
                                                      const LowFunc &Low) {
   const bool PPC = isPowerPC(TargetArch);
   const bool AArch64 = TargetArch == Arch::AArch64;
+  const bool SPU = TargetArch == Arch::SPU;
   // MIPS's likely branches and SPARC's annulled ones guard their slots.
   const bool Delayed = isMIPS(TargetArch) || isSPARC(TargetArch);
-  if ((TargetArch != Arch::ARM && !Delayed && !PPC && !AArch64) ||
+  if ((TargetArch != Arch::ARM && !Delayed && !PPC && !AArch64 && !SPU) ||
       Func.Blocks.empty())
     return;
 
@@ -177,17 +178,30 @@ void LowToMedConverter::materializePredicatedEffects(MedFunc &Func,
         continue;
 
       const auto Slot = GuardedSlots.find(Guard.Addr);
-      // Linux alternatives use a capability read, comparison, and guard.
-      // The read has already been admitted by LowIR boundary validation.
-      if (AArch64 &&
-          (GuardIndex < 2 ||
-           GuardBlock.Ops[GuardIndex - 2].Opcode != NdOp::INTRINSIC ||
-           !GuardBlock.Ops[GuardIndex - 2].NumInputs ||
-           !GuardBlock.Ops[GuardIndex - 2].Inputs[0].isConst() ||
-           static_cast<Intrinsic>(
-               GuardBlock.Ops[GuardIndex - 2].Inputs[0].ConstVal) !=
-               Intrinsic::A64_LinuxAlternativeApplied))
-        continue;
+      if (SPU) {
+        // BISLED sets the link on both paths. Only the callback and
+        // any interrupt update after the event test are conditional.
+        const auto &Last = GuardBlock.Ops.back();
+        if (Last.Addr != Guard.Addr ||
+            (Last.Opcode != NdOp::CALL && Last.Opcode != NdOp::INDIR_CALL))
+          continue;
+      }
+      // An event call or Linux alternative reads state and tests it
+      // immediately before the guard.
+      if (SPU || AArch64) {
+        if (GuardIndex < 2)
+          continue;
+        const auto &Read = GuardBlock.Ops[GuardIndex - 2];
+        const auto Signal = SPU ? Intrinsic::SPUExternalEvent
+                                : Intrinsic::A64_LinuxAlternativeApplied;
+        if (Read.Opcode != NdOp::INTRINSIC || !Read.NumInputs ||
+            !Read.Inputs[0].isConst() ||
+            static_cast<Intrinsic>(Read.Inputs[0].ConstVal) != Signal)
+          continue;
+        if (SPU && Func.SkippedSSA)
+          throw LowToMedConversionError(
+              "SPU event call with guarded effects requires SSA");
+      }
       if ((Delayed && Slot == GuardedSlots.end()) ||
           (PPC && !PPCTransfers.contains(Guard.Addr)))
         continue;

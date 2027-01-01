@@ -1,10 +1,13 @@
 #pragma once
 
+#include <QHash>
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QObject>
 #include <QSet>
 #include <QVariantList>
 #include <QVector>
+#include <optional>
 #include <utility>
 
 // A reversible projection of one loaded source page. UTF-8 byte offsets are
@@ -24,15 +27,18 @@ public:
   explicit LibraryCodeView(QObject *parent = nullptr) : QObject(parent) {}
   void reset(const QString &original, const QVariantList &mappings,
              const QJsonArray &regions, qint64 byteOffset = 0,
-             bool keepFolded = false, bool sourceBlocks = false);
+             bool keepFolded = false, bool sourceBlocks = false,
+             const QJsonObject &frameSuffix = {},
+             const QJsonObject &frameAlignment = {},
+             const QJsonObject &frameViews = {});
   QString text() const { return text_; }
   /// The rows' mappings as the projection shows them: each on the display
   /// line its source line moved to, without the rows a folded block hides.
   /// Read from the projection when first asked for.
   QVariantList mappings() const;
-  /// The display line the mappings of source row \p sourceLine show on; -1
-  /// for a row that is not of the text or that a folded block hides.
-  int mappedLine(int sourceLine) const;
+  /// First visible line for a source row, or -1 for an absent/hidden row.
+  /// An expanded fill has one source row for all its projected statements.
+  int mappedLine(int sourceLine, int *lineCount = nullptr) const;
   /// Holds the projection as it is through several changes to the source
   /// or to what is folded, and builds it once as the last hold lets go.  The
   /// projection, its text, lines and mappings, is not to be read meanwhile.
@@ -63,7 +69,17 @@ public:
   /// The underlying emitter fragment under a substituted instruction.
   QStringView assemblySource(int position) const;
   bool hasAssembly() const { return !assembly_.isEmpty(); }
-  bool hasProjection() const { return hasAssembly() || canFold(); }
+  /// Show original layout or reversible locals and shared storage views.
+  void setStackLayoutVisible(bool visible);
+  bool hasStackLayout() const { return !frame_.edits.isEmpty(); }
+  bool compactStack() const { return !stackLayoutVisible_ && hasStackLayout(); }
+  bool hidesStackRange(int begin, int end) const;
+  bool isStackStorage(QStringView name) const;
+  /// Original rows on which a frame member is used, not merely mentioned.
+  std::optional<QVector<int>> stackUses(const QString &member) const;
+  bool hasProjection() const {
+    return compactStack() || hasAssembly() || canFold();
+  }
   bool isFolded(const QString &id) const { return folded_.contains(id); }
   /// A region \p id can fold.
   bool hasRegion(const QString &id) const;
@@ -77,6 +93,8 @@ public:
   /// Fold or unfold every library operation.
   Q_INVOKABLE void setFolded(bool folded);
   void setRegionFolded(const QString &id, bool folded);
+  /// Replace a local section caption without losing regions or fold state.
+  void setSectionCaption(const QString &id, const QString &caption);
   /// Visible brace-block headers, separate from recognized library operations.
   struct Block {
     QString id;
@@ -87,7 +105,7 @@ public:
   /// The innermost visible or enclosing brace block at a display position.
   QString blockAt(int position) const;
   QSet<QString> foldedBlocks() const;
-  /// Generated layout and complete exception details, expanded on demand.
+  /// Long local lists and complete exception details, expanded on demand.
   QSet<QString> defaultDetailBlocks() const;
   void setFoldedBlocks(const QSet<QString> &ids);
   /// Brace topology, unaffected by renamed identifiers or added comments.
@@ -95,11 +113,14 @@ public:
   int projectedPosition(int originalPosition) const {
     return displayPosition(originalPosition);
   }
+  /// A place kept across a layout change uses an original row and column.
+  int originalColumn(int sourceLine, int shownColumn) const;
+  int projectedColumn(int sourceLine, int originalColumn) const;
   Q_INVOKABLE QString regionAt(int position) const;
   Q_INVOKABLE int sourceLineAt(int position) const;
-  int originalPosition(int position) const {
-    return sourcePosition(position, false);
-  }
+  /// At an elided prefix the end of a selection precedes the prefix,
+  /// whereas the beginning of the next token follows it.
+  int originalPosition(int position, bool end = false) const;
   Q_INVOKABLE QString originalSelection(int begin, int end) const;
   /// Display ranges [begin, end) of folded summaries.
   QVector<QPair<int, int>> foldedRanges() const;
@@ -122,21 +143,45 @@ private:
   struct Segment {
     int begin, end, sourceBegin, sourceEnd;
     QString region;
-    bool block, replacement;
+    bool block, replacement, assembly;
   };
+  struct StackEdit {
+    Span span;
+    QString text;
+    bool row = false;
+  };
+  struct Frame {
+    QString id, storage;
+    bool keepStorage = false;
+    QHash<QString, QVector<int>> uses;
+    QString array;
+    QVector<int> arrayUses;
+    QVector<StackEdit> edits;
+  };
+  Frame frame_;
+  bool stackLayoutVisible_ = false;
+  bool hiddenFrameBlock(const QString &id) const {
+    return compactStack() && !frame_.keepStorage && id == frame_.id;
+  }
+  void readStackLayout(const QByteArray &bytes, const QJsonObject &frameSuffix,
+                       const QJsonObject &frameAlignment,
+                       const QJsonObject &frameViews);
   struct Assembly {
     Span span;
     QString intel, att;
   };
   QVector<Assembly> assembly_;
   bool assemblyATT_ = false;
-  int sourcePosition(int position, bool end) const;
   int displayPosition(int position) const;
   void rebuild();
-  void addSourceBlocks();
+  std::optional<Region> localDeclarations(int begin, int end, int owner) const;
+  void addSourceBlocks(const QByteArray &bytes, const QJsonObject &frameSuffix,
+                       const QJsonObject &frameAlignment,
+                       const QJsonObject &frameViews);
   QString original_, text_;
   QString blockStructure_;
   QVector<int> sourceLines_, displayLines_;
+  QHash<int, int> extraStackLines_;
   QVariantList originalMappings_;
   /// The projected mappings, once someone asked for them.
   mutable QVariantList mappings_;

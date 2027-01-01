@@ -1,6 +1,6 @@
 **語言**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 59967443a6d05b6c43e1c08a5660894e007a272c29aa6e135ee366f11188f5e7 -->
+<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
 
 <div align="center">
 
@@ -46,7 +46,7 @@ NeverD 是一款針對原生程式與智慧合約的分析與反編譯引擎，�
 - **一條管線，多種輸出**：`lift` → LLVM IR · `decompile` → C / Solidity / Rust · `patch` → 重寫後的 PE / ELF / Mach-O（區段跳板或原地覆寫）。
 - **專為 AI 與整合方設計**：CLI、整合方與 AI 代理透過純 C API 共用同一個引擎 **`libneverd`**，錯誤行為確定，並提供結構化的 C、LLVM IR 與 JSON 輸出。它們都不會直接連結 Capstone、LLVM 或內部 C++ 程式碼。
 - **分析工具組**：偵錯資訊、簽章、外掛與選用的混淆轉換。
-- **客體執行**：受限行程、Android 原生程式庫與 x64 Windows 驅動程式執行於 Unicorn（x64/ARM64 軟體執行）之上；在相符的主機上也可使用 KVM（Linux）、WHP（Windows）或 HVF（macOS）。請參閱 [CPU 執行與客體環境](emulation.md)。
+- **客體執行**：受限行程、Android 原生程式庫、[Linux 與 Android 核心函式和模組](../linux-kernel.md)與 x64 Windows 驅動程式執行於 Unicorn（x64/ARM64 軟體執行）之上；在相符的主機上也可使用 KVM（Linux）、WHP（Windows）或 HVF（macOS）。請參閱 [CPU 執行與客體環境](emulation.md)。
 
 <!-- i18n-section: supported-targets -->
 
@@ -58,7 +58,7 @@ NeverD 是一款針對原生程式與智慧合約的分析與反編譯引擎，�
 | **ELF**（Linux / Android） | ✓ | ✓ | ✓ | ✓ |
 | **Mach-O**（macOS / iOS） | ✓ | ✓ | ✓ | ✓ |
 
-表中每一格皆已實作，只是整合深度不同；詳見[架構涵蓋矩陣](architecture.md#support-and-test-depth)。Mach-O i386 使用單一架構（thin）的可重定位物件，因為現代 macOS 已無法連結歷史上的 i386 可執行檔。靜態函式庫（`.a` 或 `.lib`）一次載入一個物件成員，以 `--archive-member` 選擇。
+表中每一格皆已實作，只是整合深度不同；詳見[架構涵蓋矩陣](architecture.md#support-and-test-depth)。Mach-O i386 使用單一架構（thin）的可重定位物件，因為現代 macOS 已無法連結歷史上的 i386 可執行檔。靜態函式庫（`.a` 或 `.lib`）一次載入一個物件成員，以 `--archive-member` 選擇。未加密的 PlayStation Vita 程式與函式庫（SELF 或 ELF）以 ARM32 程式碼載入，其匯入的系統函式使用公開的名稱。
 
 其他目標各有專屬指南：
 
@@ -66,10 +66,12 @@ NeverD 是一款針對原生程式與智慧合約的分析與反編譯引擎，�
 |------|------|------|
 | **MIPS** ELF | 反組譯、CFG 還原，輸出 C 與 LLVM。通過准入檢查的函式可重新編譯為可重定位 ELF，`neverd patch --relink` 可重建固定位址可執行檔、PIE 與共享函式庫。PlayStation 2 的 R5900 檔案（EABI、n32 與 o32）可反編譯其整數核心、Emotion Engine 的乘法以及 128 位元載入與儲存。 | [MIPS](mips.md) |
 | **RISC-V** ELF、UEFI PE、ESP 應用映像 | 實驗性。ELF 支援小端序 RV32（ILP32、ILP32D）與 RV64（LP64、LP64D），支援 M、A、C 擴充，以及部分 Zba、Zbb、Zbs、Zbkb、Zcb、Zicond、Zicntr、Zihpm 與 Zicsr 功能。 已連結的 RV32 與 RV64 EFI 映像使用整數 ABI，支援 M、A、C 與 Zicsr 擴充。 ESP32-C2、ESP32-C3、ESP32-C6 與 ESP32-H2 應用映像以 RV32IMC 或 RV32IMAC 在整數 ABI 下載入。 | [RISC-V 與 PowerPC](riscv-powerpc.md) |
-| **PowerPC** ELF、Wii U 模組 | 實驗性。PPC32 System V 與 PPC64 ELFv1 / ELFv2，大小端序皆支援：純量整數子集、POWER10 前綴指令，以及部分 VMX。Wii U 程式與程式庫（RPX、RPL）以 PPC32 載入。 | [RISC-V 與 PowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF、Wii U 模組 | 實驗性。PPC32 System V 與 PPC64 ELFv1 / ELFv2，大小端序皆支援：純量整數子集、PPC32 純量浮點、POWER10 前綴指令，以及部分 VMX。Wii U 程式與程式庫（RPX、RPL）以 PPC32 載入。 | [RISC-V 與 PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | 實驗性。SPARC32（V8、V8+）與 SPARC64（V9），大端序：整數子集，支援延遲槽、暫存器視窗、PLT 匯入以及 GCC 位置無關程式碼。 | [SPARC](../sparc.md) |
 | **Xtensa** ELF、ESP 應用映像 | 實驗性。視窗 ABI 與 CALL0 ABI 下的小端序 ESP32 與 ESP8266 程式碼，以及 ESP32、ESP32-S2、ESP32-S3 應用映像：支援暫存器視窗、常值池、零額外負擔迴圈、單精度浮點、原子操作以及處理器本身的暫存器。 | [Xtensa](../xtensa.md) |
 | **AVR** ELF | 實驗性。avr-gcc 與 Clang 連結的 avr2 至 avr6 核心 8 位元 AVR 微控制器執行檔：支援暫存器對的 16 位元運算、堆疊框架、旗標、跳過指令與程式記憶體。 | [AVR](../avr.md) |
+| **Motorola 68000** ELF 與純二進位檔 | 實驗性整數指令提升與 C 輸出，適用於大端序目的檔、靜態執行檔與線性映射的 Mega Drive 卡匣。純二進位映像也可選用 68010 或 68020。 | [68000 分析](../architecture-details.md#motorola-68000) |
+| **Cell SPU** ELF | 實驗性支援本機儲存區中的靜態大端序 ELF32 映像。C 輸出涵蓋整數和浮點運算，存取裝置時需要外部輔助函式。 | [Cell SPU](architecture-details.md#cell-spu) |
 | **EVM** | 截至 Fusaka 的全部 150 個已指派操作碼 → LLVM `i256`、C23 `_BitInt(256)` 與 Solidity。 | [EVM](evm.md) |
 | **Solana SBF** | v0–v4 ELF 程式 → LLVM、可攜式 C11 與安全的 Rust。 | [Solana SBF](sbf.md) |
 | **Android / iOS** | 實驗性的 `neverd mobile`：APK、DEX 與 smali → Java；IPA、`.app` 與 Mach-O → C、Objective-C 與 Swift；JSON 報告。 | [概覽](mobile.md)、[Android](android.md)、[iOS](ios.md) |
@@ -214,6 +216,8 @@ cmake --build build --target check-neverd
 
 ## CLI
 
+`neverd --version` 顯示 NeverD 的版本和建置時使用的 LLVM 版本。
+
 使用[物件檢查器](object-inspector.md)，透過 `neverd objdump` 檢視磁碟欄位，或透過 `neverd objedit` 預覽修改並匯出副本。
 
 ```text
@@ -233,6 +237,7 @@ neverd <command> [options] <binary>
 | `decompile` | `.c` / `.sol` / `.rs` | 以 `--language` 選擇輸出 C、EVM 的 Solidity 或 SBF 的 Rust |
 | `decompile --check-all` | 計數 | 預設對每個已載入的函式產生 C；每個函式本體檢查後即丟棄 |
 | `decompile --llvm` | `.c` | 經由 LLVM IR 與最佳化器 |
+| `decompile --stack-layout` | `.c` | C 文字預設顯示精簡的區域變數；使用此選項可展開完整的堆疊配置，亦適用於 `--llvm` |
 | `decompile --devirtualize` | `.c` + 選用 JSON | 實驗性的 x64 直譯器還原；需要 `--func`；詳見[約定與範例](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | 供閱讀的快速虛擬碼；無法重新編譯 |
 | `wasm` | `.c` / JSON | [WebAssembly 二進位模組](../wasm.md) |
@@ -308,6 +313,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `sigs` | 簽章模式（`--auto`） |
 | `rename` / `annotate` / `bookmarks` | 工作階段標註 |
 | `export` | 匯出結果 |
+| `arch` | [使用 Python 處理器外掛查看反組譯、控制流程圖或虛擬碼（Tiny8 與 Zenella 範例）](architecture-plugins.md) |
 | `plugins` | 列出或執行外掛 |
 
 多數分析命令都支援 `--json`。`sigs --auto` 會選用與格式、架構及位元數相符的內建簽章集（見[簽章選擇](signature-selection.md)）。`sigs --fetch` 將簽章庫下載到程式或 `.app` 旁的 `signature/`。只有以憑證簽署的 macOS 發行版才寫入使用者的 Application Support。解析後的大型程式庫會快取在使用者快取目錄下；`NEVERD_SIGNATURE_CACHE` 可指定其他目錄，設為 `off` 則停用快取。

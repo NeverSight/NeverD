@@ -1079,38 +1079,17 @@ bool CFGBuilder::tryTwoTableSelect(const BinaryImage &Img,
       // domain evidence.  The logical selector concatenates the lower and
       // higher runs, regardless of their physical separation.
       const size_t TargetCount = static_cast<size_t>(N) * 2;
-      const size_t KnownEntryLookup =
-          orderedLookupWork(knownFunctionEntryCount());
-      const size_t RuntimeEntryLookup =
-          orderedLookupWork(Img.RuntimeFunctionAddrs.size());
-      const size_t VerifiedEntryLookup =
-          orderedLookupWork(Img.VerifiedFunctionEntries.size());
-      const size_t ImportStubLookup =
-          orderedLookupWork(Img.ImportStubIndices.size());
-      const auto FragmentWork =
-          explicitFunctionFragmentLookupWork(Img, ExecutableCodeOwners);
-      if (!FragmentWork) {
-        *CandidateEvidenceBudget = 0;
-        Complete = false;
-        return false;
-      }
       // readVA, executable-owner/range validation, function-entry exclusion,
       // and explicit fragment ownership all traverse loader inventories.  Pay
       // their worst-case envelope before the first slot read so exhaustion
       // cannot leave a partially decoded target vector.
-      if (!consumeFactorProduct({TargetCount, 16}) ||
-          !consumeFactorProduct({TargetCount, Img.Segments.size(), 19}) ||
-          !consumeFactorProduct({TargetCount, Img.Sections.size(), 12}) ||
-          !consumeFactorProduct(
-              {TargetCount, Img.ImportStubRanges.size(), 3}) ||
-          !consumeFactorProduct({TargetCount, Img.Imports.size(), 2}) ||
-          !consumeFactorProduct({TargetCount, Img.KnownCodeRanges.size(), 2}) ||
-          !consumeFactorProduct({TargetCount, Img.Symbols.size(), 2}) ||
-          !consumeFactorProduct({TargetCount, ImportStubLookup, 2}) ||
-          !consumeFactorProduct({TargetCount, RuntimeEntryLookup, 2}) ||
-          !consumeFactorProduct({TargetCount, VerifiedEntryLookup}) ||
-          !consumeFactorProduct({TargetCount, KnownEntryLookup}) ||
-          !consumeFactorProduct({TargetCount, *FragmentWork}) ||
+      const auto TargetWork = targetCheckWork(Img);
+      if (!TargetWork) {
+        *CandidateEvidenceBudget = 0;
+        Complete = false;
+        return false;
+      }
+      if (!consumeFactorProduct({TargetCount, *TargetWork}) ||
           !consumeProduct(TargetCount, 3) || !consumeWork(2))
         return false;
 
@@ -2844,9 +2823,10 @@ bool CFGBuilder::tryConstBaseAbsoluteTable(
   }
   auto chargeScaledIndexTrace = [&]() {
     // scaledIndexReg can walk one quasi-copy chain, inspect one widening
-    // definition, then walk a second chain to the source register.
+    // definition or the four of a pair of shifts, then walk a second chain to
+    // the source register.
     return consumeProducts(
-        {{Ops.size(), size_t{2} * limits::kMaxQuasiCopyDepth + 1}});
+        {{Ops.size(), size_t{2} * limits::kMaxQuasiCopyDepth + 4}});
   };
   auto chargeRegisterTrace = [&]() {
     return consumeProducts({{Ops.size(), limits::kMaxQuasiCopyDepth}});
@@ -2908,6 +2888,9 @@ bool CFGBuilder::tryConstBaseAbsoluteTable(
       if (O.Opcode == NdOp::INT_LEFT && O.NumInputs >= 2 &&
           O.Inputs[1].isConst() && O.Inputs[1].Offset < 6)
         return 1u << O.Inputs[1].Offset;
+      if (const uint32_t Scale = raisedHalfScale(O).value_or(0);
+          Scale != 0 && Scale < 6 && raisedHalfSource(Ops, D) >= 0)
+        return 1u << Scale;
       if ((O.Opcode == NdOp::COPY || O.Opcode == NdOp::INT_ZEXT ||
            O.Opcode == NdOp::INT_SEXT) &&
           O.NumInputs >= 1) {

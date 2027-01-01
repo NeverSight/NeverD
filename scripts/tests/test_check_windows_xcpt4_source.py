@@ -13,9 +13,13 @@ class XCPT4SourceTests(unittest.TestCase):
                          {"passed": 85, "skipped": skipped})
         with self.assertRaises(ValueError):
             check_runtime({"exit_code": 0, "stdout": output})
+        entered = output.replace("test75...passed", "test75...filter entered...succeeded")
+        self.assertEqual(check_runtime({"exit_code": 0, "stdout": entered}, pe32=True),
+                         {"passed": 85, "skipped": skipped})
         for changed in (output.replace("test58...skipped", "test58...passed"),
                         output.replace("test57...passed", "test57...skipped"),
-                        output.replace("test61...skipped\n", "")):
+                        output.replace("test61...skipped\n", ""),
+                        entered.replace("entered...", "entered...unexpected exception...")):
             with self.subTest(changed=changed), self.assertRaises(ValueError):
                 check_runtime({"exit_code": 0, "stdout": changed}, pe32=True)
 
@@ -46,6 +50,7 @@ class XCPT4SourceTests(unittest.TestCase):
             for diagnostic in (
                     "wine: Unhandled exception 0xc0000091, starting debugger...",
                     "Unhandled exception: floating point overflow in 32-bit code",
+                    "Unexpected exception...succeeded",
                     "Unhandled page fault on read access at address 00000000"):
                 result = {"exit_code": 0, "stdout": output, "stderr": ""}
                 result[stream] += diagnostic + "\n"

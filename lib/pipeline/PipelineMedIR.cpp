@@ -36,22 +36,29 @@
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/LowScalarConstant.h"
+#include "neverd/ir/low/SEHArm64Cookie.h"
 #include "neverd/ir/low/SourceCallOccurrence.h"
+#include "neverd/ir/low/ThumbCxxFrame.h"
+#include "neverd/ir/med/AArch64/ARM64CxxFrame.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MIPS/MIPSReturnTargets.h"
+#include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedBoundCallStackArguments.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallReturnReads.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedDominatedSelects.h"
+#include "neverd/ir/med/MedFrameRegions.h"
 #include "neverd/ir/med/MedProbingLoads.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/ir/med/SPU/Arguments.h"
 #include "neverd/ir/med/X86/WindowsStartup.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
+#include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/ARM64CxxCatch.h"
@@ -60,7 +67,6 @@
 #include "neverd/loader/ELF/ELFIndexedData.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/pipeline/Pipeline.h"
-#include "neverd/support/Diagnostic.h"
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -76,6 +82,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <map>
 #include <memory>
@@ -103,8 +110,8 @@ bool refusalFailsRun(const PipelineOptions &Options) {
 
 // Recover the observed call operands of a closed scalar arithmetic leaf.
 // The complete block must write its ABI result, return through the incoming
-// link, and have no other register, memory or control effects. The arithmetic
-// itself keeps its architectural FP status effects.
+// link, and have no other register, memory or control effects. MIPS keeps the
+// status effects of the arithmetic itself.
 std::optional<FloatingCallArguments> scalarFloatingLeaf(const LowFunc &F,
                                                         Arch A) {
   if (F.Blocks.size() != 1 || !F.hasCompleteLiftCoverage() ||
@@ -139,15 +146,23 @@ std::optional<FloatingCallArguments> scalarFloatingLeaf(const LowFunc &F,
       Result = ResultReg;
       continue;
     }
-    if (Result || Op.Opcode != NdOp::INTRINSIC || Op.NumInputs != 3 ||
-        !Op.Inputs[0].isConst() || Op.Output.Size != 8 || Op.Output == Target ||
+    if (Result || Op.Output.Size != 8 || Op.Output == Target ||
         (!Op.Output.isTemp() && Op.Output != ResultReg))
       return std::nullopt;
-    const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
-    if (MIPS ? Id != Intrinsic::MIPSFPADD_D && Id != Intrinsic::MIPSFPMUL_D
-             : Id != Intrinsic::PPCFAdd && Id != Intrinsic::PPCFMul)
+    // The two operands: of an intrinsic, those behind its number.
+    unsigned First = 0;
+    if (MIPS) {
+      if (Op.Opcode != NdOp::INTRINSIC || Op.NumInputs != 3 ||
+          !Op.Inputs[0].isConst())
+        return std::nullopt;
+      const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+      if (Id != Intrinsic::MIPSFPADD_D && Id != Intrinsic::MIPSFPMUL_D)
+        return std::nullopt;
+      First = 1;
+    } else if (Op.NumInputs != 2 ||
+               (Op.Opcode != NdOp::FLOAT_ADD && Op.Opcode != NdOp::FLOAT_MULT))
       return std::nullopt;
-    for (unsigned I = 1; I <= 2; ++I) {
+    for (unsigned I = First; I < First + 2; ++I) {
       if (Op.Inputs[I] == NdVar::reg(TRI.FPParamRegs[0], 8))
         Arguments |= 1;
       else if (Op.Inputs[I] == NdVar::reg(TRI.FPParamRegs[1], 8))
@@ -1207,6 +1222,30 @@ void collectUnobservedArguments(
   }
 }
 
+/// Finds the bytes of each frame that hold objects, once nothing changes the
+/// bodies and their calls any more.
+void settleObjectRegions(
+    const BinaryImage &Image, PipelineResult &Result,
+    const std::map<va_t, llvm::ArrayRef<LowBlock>> &Originals) {
+  markProbingLoads(Result.MedFuncs, Image);
+  const auto CallbackReads = callbackFrameReads(Result.MedFuncs, Image);
+  std::vector<uint64_t> Weights(Result.MedFuncs.size(), 1);
+  for (size_t I = 0; I < Result.MedFuncs.size(); ++I)
+    for (const auto &Block : Result.MedFuncs[I].Blocks)
+      Weights[I] += Block.Ops.size();
+  parallelForEachWeighted(Weights, [&](auto Claim, size_t N) {
+    for (size_t I; (I = Claim()) < N;) {
+      MedFunc &Func = Result.MedFuncs[I];
+      const auto Original = Originals.find(Func.Entry);
+      Func.ObjectRegions = settleFrameRegions(Func,
+                                              Original == Originals.end()
+                                                  ? llvm::ArrayRef<LowBlock>()
+                                                  : Original->second,
+                                              Image, CallbackReads);
+    }
+  });
+}
+
 } // namespace
 
 void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
@@ -1263,6 +1302,8 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
     }
     markUndefinedScratchStores(Func, Image.Arch, Image.abiFormat(),
                                Result.UnreadHomeSpills.get());
+    if (Image.Arch == Arch::X86 && Image.abiFormat() == BinaryFormat::COFF)
+      markRegistrationFilterSaves(Func);
     markKeptRegisterSpills(Func, Image.Arch, Image.abiFormat(), &Image);
     // Some lockdep builds never consume the historical nested argument
     // in x1, but still consume the return address in x2. Keep its position.
@@ -1328,10 +1369,12 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
   med_calling_conv_detail::settleI386OnexitInputs(Image, Result.MedFuncs);
   if (Image.Arch == Arch::X64 && Image.X86LinuxSites &&
       !Image.X86LinuxSites->Loggers.empty())
-    for (auto &F : Result.MedFuncs)
+    for (auto &F : Result.MedFuncs) {
+      pipeline_detail::projectSelectedLogFormats(Image, F);
       recoverX64LinuxVaList(F, Image);
+    }
   if (!HasCallerBatch) {
-    markProbingLoads(Result.MedFuncs, Image);
+    settleObjectRegions(Image, Result, OriginalBlocks);
     return;
   }
   // What preparation reads of each callee it may follow: kept with the
@@ -1545,13 +1588,14 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
                         Emitted);
     }
   });
-  markProbingLoads(Result.MedFuncs, Image);
+  settleObjectRegions(Image, Result, OriginalBlocks);
 }
 
-void omitRefusedFunctions(PipelineResult &Result,
-                          const std::map<size_t, std::string> &Refused) {
+bool applyMedIRRefusals(PipelineResult &Result,
+                        const std::map<size_t, std::string> &Refused,
+                        bool FailsRun) {
   if (Refused.empty())
-    return;
+    return true;
   std::map<va_t, size_t> Audits;
   for (size_t A = 0; A < Result.FunctionAudits.size(); ++A)
     Audits.try_emplace(Result.FunctionAudits[A].Entry, A);
@@ -1570,7 +1614,13 @@ void omitRefusedFunctions(PipelineResult &Result,
     PipelineFunctionAudit &Audit = Result.FunctionAudits[Found->second];
     Audit.Disposition = PipelineFunctionDisposition::MedIRFailed;
     Audit.HasMedIR = false;
+    Audit.MedIRVerified = false;
     Audit.Diagnostic = Diagnostic;
+  }
+  if (FailsRun) {
+    Result.Error = Refused.begin()->second;
+    Result.Success = false;
+    return false;
   }
   // Later stages read both lists by the same index. Each keeps its order.
   auto Omit = [&](auto &List) {
@@ -1589,6 +1639,7 @@ void omitRefusedFunctions(PipelineResult &Result,
   };
   Omit(Result.LowFuncs);
   Omit(Result.MedFuncs);
+  return true;
 }
 
 namespace {
@@ -1635,76 +1686,145 @@ std::map<va_t, unsigned> settledCalleeIntegerArity(
 }
 
 /// The ARM64 unwinder restores the parent X29 when entering a funclet.
-/// The C bridge passes the parent's incoming SP in its second parameter.
+/// The C bridge passes the parent's incoming SP to catches. A direct
+/// cleanup receives X29, adjusted by the calling parent's state table.
 /// A continuation already has that function's entry register identities.
 struct ARM64SourceFrames {
-  std::map<va_t, std::optional<uint64_t>> Funclets;
+  struct ParentRegisters {
+    uint64_t X29;
+    std::optional<uint64_t> X19;
+
+    bool operator==(const ParentRegisters &) const = default;
+  };
+  std::map<va_t, std::optional<ParentRegisters>> Funclets;
   std::map<va_t, coff_loader::ARM64UnwindFrame> Parents;
 
   std::map<va_t, coff_loader::ARM64NestedCatch> Nested;
 
-  void collect(const BinaryImage &Image, bool OnlyNested) {
+  void collect(const BinaryImage &Image, llvm::ArrayRef<LowFunc> Functions) {
+    // The unwind table describes the parent's X29. The local base in
+    // X19 also includes its out-of-line push and the body allocation.
+    std::map<va_t, uint32_t> Guarded;
+    for (const auto &F : Functions)
+      if (auto Bytes = seh_local_unwind::arm64CxxGuardFrame(Image, F))
+        Guarded.emplace(F.Entry, *Bytes);
     for (const auto &EH : Image.ExceptionMetadata.Functions) {
+      const auto Guard = Guarded.find(EH.CodeRange.Begin);
+      const auto Local = Guard == Guarded.end() ? 0 : Guard->second;
       if (!EH.Cxx || EH.Encoding != ExceptionEncoding::ARM64Unpacked ||
           !coff_loader::msvcSourceCxxPersonality(EH.Personality) ||
           coff_loader::msvcCxxPart(*EH.Cxx, EH.CodeRange.Begin).Role !=
               coff_loader::MsvcCxxRole::Parent ||
-          !coff_loader::msvcCxxBridgeRefusal(Image.Arch, EH, &Image).empty())
+          !coff_loader::msvcCxxBridgeRefusal(Image.Arch, EH, &Image, Local)
+               .empty())
         continue;
       const auto Plan = coff_loader::arm64NestedCatch(Image, EH);
-      if (OnlyNested && !Plan)
-        continue;
       const auto Frame = coff_loader::decodeARM64UnwindFrame(EH);
       if (!Frame || !Frame->FramePointerBytes)
         continue;
-      const uint64_t Bytes = *Frame->FramePointerBytes;
+      ParentRegisters Registers{*Frame->FramePointerBytes, std::nullopt};
+      if (EH.GSCookie)
+        Registers.X19 = Local;
       Parents.emplace(EH.CodeRange.Begin, *Frame);
       if (Plan) {
         Nested.emplace(Plan->Catch, *Plan);
         Nested.emplace(Plan->Parent, *Plan);
       }
       auto Add = [&](va_t Entry) {
-        const auto [It, New] = Funclets.emplace(Entry, Bytes);
-        if (!New && It->second != Bytes)
+        const auto [It, New] = Funclets.emplace(Entry, Registers);
+        if (!New && It->second != Registers)
           It->second.reset();
       };
       for (const auto &Try : EH.Cxx->TryBlocks)
         for (const auto &Catch : Try.Handlers)
           Add(Catch.HandlerVA);
+      // The linker can fold one cleanup used by parents with different
+      // stack sizes. Each table supplies the correct X29 at invocation.
+      // An X19 base still needs the same displacement from X29 in every
+      // parent, and a catch cannot silently change its calling convention.
+      if (Registers.X19)
+        *Registers.X19 -= Registers.X29;
+      Registers.X29 = 0;
       for (const auto &Action : EH.Cxx->UnwindMap)
         if (Action.Kind == CxxUnwindAction::ActionKind::Direct)
           Add(Action.ActionVA);
     }
   }
 
-  std::unique_ptr<LowFunc> project(const LowFunc &Low) const {
+  std::unique_ptr<LowFunc> project(const LowFunc &Low,
+                                   const BinaryImage &Image) const {
     const auto Child = Funclets.find(Low.Entry);
     const auto Parent = Parents.find(Low.Entry);
     if (Low.Blocks.empty() ||
         (Child == Funclets.end() &&
          (Parent == Parents.end() || Low.CxxContinuationEntries.empty())))
       return {};
+    // Cookie expansion verifies the original SP and X19 writes before
+    // restoring the local base, FP and SP in a guarded parent's epilogue.
+    if (Parent != Parents.end() && Child == Funclets.end() &&
+        Low.ExceptionMetadata && Low.ExceptionMetadata->GSCookie)
+      return {};
     const auto &TRI = getTargetRegInfo(Arch::AArch64);
-    const auto Seed = [&](LowBlock &Block, uint64_t Reg, uint64_t Base,
-                          uint64_t Bytes, int Seq) {
-      LowOp Init;
-      Init.Addr = Block.StartAddr;
-      Init.Seq = Seq;
-      Init.Opcode = NdOp::INT_SUB;
-      Init.Output = NdVar::reg(Reg, TRI.PointerSize);
-      Init.addInput(NdVar::reg(Base, TRI.PointerSize));
-      Init.addInput(NdVar::scalar(Bytes, TRI.PointerSize));
-      Block.Ops.insert(Block.Ops.begin(), Init);
-      for (auto &Boundary : Block.InstructionBoundaries)
-        ++Boundary.FirstOp;
-    };
+    const auto Seed = seh_local_unwind::prependArm64FrameRegister;
     auto Result = std::make_unique<LowFunc>(Low);
     const auto Group = Nested.find(Low.Entry);
     if (Child != Funclets.end()) {
       if (!Child->second || Parent != Parents.end())
-        throw std::runtime_error("ambiguous ARM64 C++ parent frame");
+        throw LowToMedConversionError("ambiguous ARM64 C++ parent frame");
       Seed(Result->Blocks.front(), TRI.FramePointer,
-           TRI.integerParamRegs(BinaryFormat::COFF)[1], *Child->second, -1);
+           TRI.integerParamRegs(BinaryFormat::COFF)[1], Child->second->X29, -1);
+      if (Child->second->X19)
+        Seed(Result->Blocks.front(), a64reg::X19,
+             TRI.integerParamRegs(BinaryFormat::COFF)[1], *Child->second->X19,
+             -2);
+      if (Group == Nested.end() && !Low.CxxContinuationEntries.empty()) {
+        // The frame the local catch re-enters is already live. An ordinary
+        // edge keeps the inherited X29. A disconnected branch needs the
+        // same two coordinates as that edge, relative to different inputs.
+        const auto &Resume = Low.CxxContinuationEntries.front();
+        const auto Frame = Low.ExceptionMetadata
+                               ? coff_loader::arm64LocalCatchResume(
+                                     Image, *Low.ExceptionMetadata,
+                                     Resume.SourceEntry, Resume.Target)
+                               : std::nullopt;
+        if (!Frame ||
+            !llvm::all_of(Low.CxxContinuationEntries, [&](const auto &E) {
+              return E.Target == Resume.Target &&
+                     E.SourceEntry == Resume.SourceEntry;
+            }))
+          throw LowToMedConversionError(
+              "unproved ARM64 C++ catch continuation");
+        bool Found = false;
+        for (auto &B : Result->Blocks) {
+          for (const auto &Op : B.Ops) {
+            if (Op.Opcode == NdOp::INTRINSIC || Op.Opcode == NdOp::INDIR_BR)
+              throw LowToMedConversionError(
+                  "unknown ARM64 catch frame effects");
+            if (!Op.Output.isReg() || Op.Seq < 0 ||
+                (Op.Output.Offset != TRI.StackPointer &&
+                 Op.Output.Offset != TRI.FramePointer))
+              continue;
+            if (Op.Addr == Low.Entry && Op.Output.Offset == TRI.StackPointer)
+              continue;
+            if (B.Ops.back().Opcode != NdOp::RETURN ||
+                B.Ops.back().Addr != Op.Addr + 4 || !B.Succs.empty())
+              throw LowToMedConversionError("changed ARM64 catch frame");
+          }
+          if (B.StartAddr != Resume.Target)
+            continue;
+          if (Found)
+            throw LowToMedConversionError("ambiguous ARM64 catch continuation");
+          Found = true;
+          if (B.Preds.empty()) {
+            Seed(B, TRI.StackPointer, TRI.StackPointer, Frame->StackBytes, -1);
+            Seed(B, TRI.FramePointer,
+                 TRI.integerParamRegs(BinaryFormat::COFF)[1],
+                 Child->second->X29, -2);
+          }
+        }
+        if (!Found)
+          throw LowToMedConversionError("missing ARM64 catch continuation");
+      }
       // Recreate the address in the successor, after the void constructor.
       // X29 is nonvolatile. The constructor and its base were both proved
       // to leave the object address in X0. Keep the call and its EH state.
@@ -1717,21 +1837,30 @@ struct ARM64SourceFrames {
       }
       // Project the proven ABI value, not the LR used to transfer control.
       if (Low.CxxContinuationExitAnalysisComplete) {
-        std::map<std::pair<va_t, int>, va_t> Returns;
-        for (const auto &E : Low.CxxContinuationExits)
-          if (auto Target = E.uniqueTarget())
-            Returns.emplace(std::make_pair(E.ReturnAddr, E.ReturnSeq), *Target);
+        std::map<std::pair<va_t, int>, NdVar> Returns;
+        for (const auto &E : Low.CxxContinuationExits) {
+          if (!E.Complete || E.Targets.empty())
+            continue;
+          // A shared RET observes the incoming X0 of the selected path.
+          // Leave the join to SSA, including on a runtime resume.
+          const auto Target = E.uniqueTarget();
+          const auto Value =
+              Target ? NdVar::codeAddress(*Target, TRI.PointerSize)
+                     : NdVar::reg(TRI.IntReturnReg, TRI.PointerSize);
+          Returns.emplace(std::make_pair(E.ReturnAddr, E.ReturnSeq), Value);
+        }
         for (auto &B : Result->Blocks)
           for (auto &Op : B.Ops)
             if (Op.Opcode == NdOp::RETURN && Op.NumInputs == 1)
               if (const auto It = Returns.find({Op.Addr, Op.Seq});
                   It != Returns.end())
-                Op.Inputs[0] = NdVar::codeAddress(It->second, TRI.PointerSize);
+                Op.Inputs[0] = It->second;
       }
     } else {
       std::set<va_t> Entries;
       for (const auto &Entry : Low.CxxContinuationEntries)
         Entries.insert(Entry.Target);
+      std::optional<bool> Shared;
       for (auto &B : Result->Blocks)
         if (Entries.count(B.StartAddr)) {
           if (!B.Preds.empty()) {
@@ -1739,7 +1868,12 @@ struct ARM64SourceFrames {
             if (Group != Nested.end() &&
                 B.StartAddr == Group->second.SharedReturn)
               continue;
-            throw std::runtime_error("shared ARM64 C++ continuation entry");
+            if (!Shared)
+              Shared = sharedARM64CxxFrame(Low, Image).has_value();
+            if (*Shared)
+              continue;
+            throw LowToMedConversionError(
+                "shared ARM64 C++ continuation entry");
           }
           // Both registers are relative to the incoming SP. Prepend the
           // FP definition last so it reads SP before the stack allocation.
@@ -1784,16 +1918,10 @@ bool refuseObservedCallReturnReads(const BinaryImage &Image,
     Func.CallReturnReads.clear();
     if (!Observations[J])
       continue;
-    std::string Error =
-        "source MedIR failed for " + Func.Name + ": " + *Observations[J];
-    if (FailsRun) {
-      Result.Error = std::move(Error);
-      return false;
-    }
-    Refused.emplace(Pending[J], std::move(Error));
+    Refused.emplace(Pending[J], "source MedIR failed for " + Func.Name + ": " +
+                                    *Observations[J]);
   }
-  omitRefusedFunctions(Result, Refused);
-  return true;
+  return applyMedIRRefusals(Result, Refused, FailsRun);
 }
 
 //===----------------------------------------------------------------------===//
@@ -1806,7 +1934,13 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
 
   const size_t Total = Result.LowFuncs.size();
   std::vector<DebugVirtualCallArguments> VirtualArguments(Total);
-  if (Dbg && Opts.usesSourceDeclarations() && !Opts.usesMachineMedIR()) {
+  if (Dbg && Opts.usesSourceDeclarations())
+    parallelForEach(Total, [&](auto Claim, size_t N) {
+      for (size_t I; (I = Claim()) < N;)
+        VirtualArguments[I] =
+            debugCallSiteArguments(Img, Result.LowFuncs[I], *Dbg);
+    });
+  if (Dbg && !Opts.usesMachineMedIR()) {
     std::shared_ptr<const PipelineAnalysisCache::SymbolInventory> Inventory;
     std::optional<ItaniumVTableIndex> OwnTables;
     const auto Tables = [&]() -> const ItaniumVTableIndex & {
@@ -1819,14 +1953,22 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         OwnTables.emplace(Img);
       return *OwnTables;
     };
-    for (size_t I = 0; I < Total; ++I)
-      VirtualArguments[I] =
+    for (size_t I = 0; I < Total; ++I) {
+      DebugVirtualCallArguments Followed =
           debugVirtualCallArguments(Img, Result.LowFuncs[I], *Dbg, Tables);
+      VirtualArguments[I].Integers.merge(Followed.Integers);
+      VirtualArguments[I].Floating.merge(Followed.Floating);
+    }
   }
   ARM64SourceFrames CxxFrames;
+  std::map<va_t, ThumbCxxFrame> ThumbFrames;
+  // Use the same source-mode gate as continuation discovery in LowIR. A
+  // whole-image LLVMC run also needs the parent's registers at those roots.
   if (Opts.usesSourceDeclarations() && Img.Arch == Arch::AArch64 &&
       Img.isCOFF())
-    CxxFrames.collect(Img, Opts.usesMachineMedIR());
+    CxxFrames.collect(Img, Result.LowFuncs);
+  if (Opts.usesSourceDeclarations() && Img.Arch == Arch::ARM && Img.isCOFF())
+    ThumbFrames = thumbCxxFrames(Img, Result.LowFuncs);
   Result.MedFuncs.resize(Total);
   // Each worker owns one element; publish errors in stable function order
   // only after all workers have joined.
@@ -2016,9 +2158,11 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   std::shared_ptr<const PipelineAnalysisCache::SymbolInventory> Inventory;
   std::map<va_t, Intrinsic> OwnRuntimeRoutines;
   const std::map<va_t, Intrinsic> *RuntimeRoutines = &OwnRuntimeRoutines;
+  const ExecutableCodeOwnerIndex *CodeOwners = nullptr;
   if (PipelineAnalysisCache *Shared = sharedAnalysisCache(Img, Opts)) {
     Inventory = PipelineAnalysisCache::SymbolInventory::of(Img, *Shared);
     RuntimeRoutines = &Inventory->runtimeRoutineCalls(Img);
+    CodeOwners = Inventory->existingCodeOwners(*Shared);
   } else {
     OwnRuntimeRoutines = runtimeRoutineCallsOf(Img, Img.Arch);
   }
@@ -2029,10 +2173,12 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   // all vmlinux fixups for each such read dominates conversion. Share one
   // lazy range index across workers and reconversions; the byte reader
   // still validates every overlap, including partial and duplicate records.
-  const ReadOnlyBytesIndex Fixups(Img);
+  std::optional<ReadOnlyBytesIndex> LocalFixups;
+  const ReadOnlyBytesIndex &Fixups =
+      Inventory ? Inventory->Fixups : LocalFixups.emplace(Img);
   const bool SettlesRecords = settlesMixedRecords(Img);
   auto Configure = [&](LowToMedConverter &Local) {
-    Local.setBinaryImage(&Img, &IndexedData);
+    Local.setBinaryImage(&Img, &IndexedData, CodeOwners);
     Local.setX86LinuxCalls(LinuxCalls);
     Local.setRuntimeRoutineCalls(RuntimeRoutines);
     if (!Opts.StaticAllocatorSlots.empty())
@@ -2239,36 +2385,53 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   std::vector<uint8_t> PendingStackProof(Total, 0);
   std::vector<MIPSReturnFrameFacts> MIPSFrames(
       Img.isELF() && !Img.IsRelocatable && !Opts.PatchMode &&
-              (isMIPSN32(Img.Arch) || isMIPSN64(Img.Arch))
+              (isMIPSO32(Img.Arch) || isMIPSN32(Img.Arch) ||
+               isMIPSN64(Img.Arch))
           ? Total
           : 0);
-  std::set<va_t> ConfinedCallees;
-  auto FallbackOne = [&](size_t I) {
+  const auto OriginalMIPSBody = [&](const LowFunc &Body) {
+    return !Body.AnalysisOnly && !Img.functionHasBytePatch(Body.Entry) &&
+           (Img.BytePatchRanges.empty() ||
+            llvm::none_of(Body.Blocks,
+                          [&](const auto &Block) {
+                            return Block.EndAddr <= Block.StartAddr ||
+                                   Img.hasBytePatchIn(Block.StartAddr,
+                                                      Block.EndAddr -
+                                                          Block.StartAddr);
+                          })) &&
+           !Result.CallUserPrototypes.count(Body.Entry) &&
+           !SourceSites.contains(Body.Entry) &&
+           !SourceEntryHints.contains(Body.Entry);
+  };
+  // The evidence must outlive every conversion that borrows the frame facts.
+  MIPSReturnFrameFacts::ResultOrigins CalleeResults;
+  const auto VisitUntypedTargets = [&](const LowFunc &Caller, auto Visit) {
+    for (const auto &Block : Caller.Blocks)
+      for (const auto &Op : Block.Ops)
+        if (Op.Opcode == NdOp::CALL && Op.NumInputs == 1 &&
+            Op.Inputs[0].isConst() &&
+            !SourceCalleeHints.contains(Op.Inputs[0].Offset))
+          Visit(Op.Inputs[0].Offset);
+  };
+  std::map<va_t, CalleeEntryRegisters> CalleeRegisters;
+  if (!MIPSFrames.empty() && (isMIPSN32(Img.Arch) || isMIPSN64(Img.Arch))) {
+    // Complete the read-only table before starting the conversion workers.
+    std::set<va_t> Targets;
+    for (const auto &Caller : Result.LowFuncs)
+      VisitUntypedTargets(Caller, [&](va_t Entry) { Targets.insert(Entry); });
+    CalleeRegisters = mipsEntryRegisterReads(Img, Result, std::move(Targets),
+                                             Dbg, OriginalMIPSBody);
+    if (!CalleeRegisters.empty())
+      for (auto &Facts : MIPSFrames)
+        Facts.CalleeRegisters = &CalleeRegisters;
+  }
+  std::set<va_t> ConfinedCallees, PrivateStackLeaves;
+  // The shape of a LowIR CFG is not a converted body. Publishing empty
+  // blocks here would let a source emitter invent a default return value.
+  auto RefuseConversion = [&](size_t I, const char *Reason) {
     Converted[I] = 0;
     ProjectedFunctions[I].reset();
-    syncWarning() << "pipeline: low->med threw on " << Result.LowFuncs[I].Name
-                  << "\n";
-    const LowFunc &LF = Result.LowFuncs[I];
-    MedFunc Fallback;
-    Fallback.AnalysisOnly = LF.AnalysisOnly;
-    Fallback.Name = LF.Name;
-    Fallback.Entry = LF.Entry;
-    Fallback.OriginalSize = LF.OriginalSize;
-    Fallback.DebugName = LF.DebugName;
-    Fallback.SourceFile = LF.SourceFile;
-    Fallback.SourceLine = LF.SourceLine;
-    Fallback.ExceptionMetadata = LF.ExceptionMetadata;
-    Fallback.JumpTables = LF.JumpTables;
-    for (const auto &LB : LF.Blocks) {
-      MedBlock MB;
-      MB.Id = LB.Id;
-      MB.StartAddr = LB.StartAddr;
-      MB.EndAddr = LB.EndAddr;
-      MB.Succs = LB.Succs;
-      MB.Preds = LB.Preds;
-      Fallback.Blocks.push_back(std::move(MB));
-    }
-    Result.MedFuncs[I] = std::move(Fallback);
+    ConversionErrors[I] = Reason;
   };
   const auto BoundEntries = Opts.usesSourceDeclarations() && Dbg &&
                                     Img.Arch == Arch::AArch64 &&
@@ -2287,6 +2450,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     try {
       Local.setCallSiteIntegerArguments(&VirtualArguments[I].Integers);
       Local.setCallSiteFloatingArguments(&VirtualArguments[I].Floating);
+      Local.setCallSiteVariadicArguments(&VirtualArguments[I].Variadic);
       const auto ResultWords = RecordResults.find(Result.LowFuncs[I].Entry);
       Local.setMIPSRecordResult(ResultWords != RecordResults.end()
                                     ? llvm::ArrayRef(ResultWords->second)
@@ -2300,7 +2464,14 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       auto &Projected = ProjectedFunctions[I];
       Projected.reset();
       if (!CxxFrames.Parents.empty())
-        Projected = CxxFrames.project(Result.LowFuncs[I]);
+        Projected = CxxFrames.project(Result.LowFuncs[I], Img);
+      const auto Thumb = ThumbFrames.find(Result.LowFuncs[I].Entry);
+      // A guarded parent needs its raw SP and helper calls until the
+      // physical prologue and epilogue have been certified together.
+      if (Thumb != ThumbFrames.end() && !Thumb->second.Guarded) {
+        Projected = std::make_unique<LowFunc>(Result.LowFuncs[I]);
+        projectThumbCxxFrame(*Projected, Thumb->second);
+      }
       if (!MIPS16Runtime.empty()) {
         auto &Mapped = ProjectedMIPSSites[I];
         Mapped.clear();
@@ -2318,7 +2489,7 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
             projectSourceStackFrame(Projected ? *Projected : Result.LowFuncs[I],
                                     Img.Arch, Frame->second, Error);
         if (!FrameSource)
-          throw std::runtime_error(Error);
+          throw LowToMedConversionError(Error);
         Projected = std::make_unique<LowFunc>(std::move(*FrameSource));
       }
       // A source view gives each path that shares a formatted call its own:
@@ -2329,21 +2500,17 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       if (const auto Shared =
               Result.SharedFormattedCalls.find(Result.LowFuncs[I].Entry);
           Shared != Result.SharedFormattedCalls.end() && !Projected &&
-          !Opts.usesMachineMedIR() && Sites == SourceSites.end())
+          medStackProjection(Opts) == MedStackProjection::Source &&
+          Sites == SourceSites.end())
         if (auto Apart = pipeline_detail::projectSharedFormattedCalls(
                 Result.LowFuncs[I], Shared->second, OwnCalls)) {
           Projected = std::make_unique<LowFunc>(std::move(*Apart));
           Local.setOwnFormattedCalls(&OwnCalls);
         }
       const auto &Low = Projected ? *Projected : Result.LowFuncs[I];
-      if (!MIPSFrames.empty()) {
-        const bool Original = !Projected && !Low.AnalysisOnly &&
-                              !Img.functionHasBytePatch(Low.Entry) &&
-                              !Result.CallUserPrototypes.count(Low.Entry) &&
-                              Sites == SourceSites.end() &&
-                              !SourceEntryHints.contains(Low.Entry);
-        Local.setMIPSReturnFrameFacts(Original ? &MIPSFrames[I] : nullptr);
-      }
+      if (!MIPSFrames.empty())
+        Local.setMIPSReturnFrameFacts(
+            !Projected && OriginalMIPSBody(Low) ? &MIPSFrames[I] : nullptr);
       const FixedIntegerCallArguments *BoundEntry = nullptr;
       if (const auto KernelEntry = KernelEntryArguments.find(Low.Entry);
           KernelEntry != KernelEntryArguments.end())
@@ -2354,6 +2521,8 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           BoundEntry = &It->second;
       Result.MedFuncs[I] =
           Local.convert(Low, Img.Arch, Img.abiFormat(), BoundEntry);
+      if (Thumb != ThumbFrames.end() && !BoundEntry)
+        Result.MedFuncs[I].ArmCxxLocalBytes = Thumb->second.StackBytes;
       Result.MedFuncs[I].AnalystStackFrame =
           !Opts.usesMachineMedIR() && Frame != Opts.SourceStackFrames.end();
       auto &MF = Result.MedFuncs[I];
@@ -2374,10 +2543,10 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         MF.SourceTypeHint =
             linuxKernelRoutineSignature(AArch64LinuxRoutineABI::VoidFunction);
       Converted[I] = 1;
-    } catch (const LowToMedConversionError &Error) {
-      ConversionErrors[I] = Error.what();
+    } catch (const std::exception &Error) {
+      RefuseConversion(I, Error.what());
     } catch (...) {
-      FallbackOne(I);
+      RefuseConversion(I, "unknown error during LowIR conversion");
     }
   };
   MedCallReturnRanges CallReturns;
@@ -2407,8 +2576,10 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     } catch (const LowToMedConversionError &Error) {
       ConversionErrors[I] = Error.what();
       PendingStackProof[I] = !StackPrepared;
+    } catch (const std::exception &Error) {
+      RefuseConversion(I, Error.what());
     } catch (...) {
-      FallbackOne(I);
+      RefuseConversion(I, "unknown error while preparing MedIR");
     }
     if (!PendingStackProof[I])
       ProjectedFunctions[I].reset();
@@ -2469,16 +2640,88 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   if (!MIPSFrames.empty()) {
     // Join before reading another slot. Only a completed, original body
     // can help its immediate callers. Never chain facts through retries.
-    for (size_t I = 0; I < Total; ++I)
-      if (Converted[I] && !ConversionErrors[I] &&
-          MIPSFrames[I].WritesBelowEntry)
+    llvm::SmallVector<va_t, 1> OmittedTargets;
+    const auto NeedTarget = [&](va_t Target) {
+      if (Target != InvalidVA && !SourceCalleeFunctions.contains(Target) &&
+          !SourceCalleeHints.contains(Target))
+        OmittedTargets.push_back(Target);
+    };
+    for (size_t I = 0; I < Total; ++I) {
+      if (!Converted[I] || ConversionErrors[I]) {
+        if (!Converted[I] && ConversionErrors[I]) {
+          const auto &Facts = MIPSFrames[I];
+          NeedTarget(Facts.NeededResultTarget);
+          // The stack check stops at the first unknown boundary. A retry
+          // must close every call, even if only the caller was selected.
+          if (Facts.NeededStackTarget != InvalidVA)
+            VisitUntypedTargets(Result.LowFuncs[I], NeedTarget);
+        }
+        continue;
+      }
+      if (MIPSFrames[I].UsesOnlyPrivateStack)
+        PrivateStackLeaves.insert(Result.LowFuncs[I].Entry);
+      if (MIPSFrames[I].WritesBelowEntry)
         ConfinedCallees.insert(Result.LowFuncs[I].Entry);
-    if (!ConfinedCallees.empty()) {
+      if (MIPSFrames[I].ReturnedWord !=
+          MIPSReturnFrameFacts::WordOrigin::Unknown)
+        CalleeResults.emplace(Result.LowFuncs[I].Entry,
+                              MIPSFrames[I].ReturnedWord);
+    }
+    // Inspect each omitted direct target once. Do not follow callees of
+    // these bodies or change the selection or its published signatures.
+    if (!OmittedTargets.empty()) {
+      llvm::sort(OmittedTargets);
+      OmittedTargets.erase(llvm::unique(OmittedTargets), OmittedTargets.end());
+      std::optional<MIPSImportBindings> Imports;
+      visitOmittedCallSignatureBodies(
+          Img, Result, OmittedTargets, [&](const LowFunc &Body) {
+            if (Body.Blocks.empty() || !OriginalMIPSBody(Body) ||
+                Body.Blocks.front().StartAddr != Body.Entry ||
+                Body.Blocks.front().EndAddr <= Body.Entry)
+              return;
+            MIPSReturnFrameFacts Facts;
+            LowToMedConverter Callee;
+            Configure(Callee);
+            Callee.setSourceCallHintsEnabled(false);
+            if (!Img.Imports.empty() &&
+                llvm::any_of(Body.Blocks, [](const LowBlock &Block) {
+                  return llvm::any_of(Block.Ops, [](const LowOp &Op) {
+                    return Op.Opcode == NdOp::CALL ||
+                           Op.Opcode == NdOp::INDIR_CALL;
+                  });
+                })) {
+              if (!Imports)
+                Imports = omittedMIPSImports(Img, Result, Dbg);
+              Callee.setCallEntryFloatingArguments(&Imports->Signatures);
+              Callee.setUserPrototypeCallees(&Imports->UserPrototypes);
+            }
+            Callee.setMIPSReturnFrameFacts(&Facts);
+            try {
+              const auto Converted =
+                  Callee.convert(Body, Img.Arch, Img.abiFormat());
+              if (Converted.SkippedSSA)
+                return;
+              if (Facts.UsesOnlyPrivateStack)
+                PrivateStackLeaves.insert(Body.Entry);
+              if (Facts.ReturnedWord !=
+                  MIPSReturnFrameFacts::WordOrigin::Unknown)
+                CalleeResults.emplace(Body.Entry, Facts.ReturnedWord);
+            } catch (const LowToMedConversionError &) {
+              // Keep the caller's original error for an unproved callee.
+            }
+          });
+    }
+    if (!ConfinedCallees.empty() || !CalleeResults.empty() ||
+        !PrivateStackLeaves.empty()) {
       std::vector<size_t> Pending;
       for (size_t I = 0; I < Total; ++I)
         if (!Converted[I] && ConversionErrors[I] &&
-            MIPSFrames[I].NeedsCallees) {
+            ((!ConfinedCallees.empty() && MIPSFrames[I].NeedsCallees) ||
+             PrivateStackLeaves.contains(MIPSFrames[I].NeededStackTarget) ||
+             CalleeResults.contains(MIPSFrames[I].NeededResultTarget))) {
+          MIPSFrames[I].PrivateStackLeaves = &PrivateStackLeaves;
           MIPSFrames[I].ConfinedCallees = &ConfinedCallees;
+          MIPSFrames[I].CalleeResults = &CalleeResults;
           Pending.push_back(I);
         }
       Reconvert(Pending);
@@ -2632,27 +2875,24 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     CompleteStackProofs();
   }
 
-  // A run restricted to requested functions fails with the first one MedIR
-  // refuses, as asking for that function should (refusalFailsRun). Any other
-  // run names each refused function in its audit and converts the others.
+  // The workers have joined. Record every known refusal even when only
+  // the first diagnostic is returned to the caller.
   std::map<size_t, std::string> Refused;
-  for (size_t I = 0; I < Total; ++I) {
-    if (!ConversionErrors[I])
-      continue;
-    std::string Error = "LowIR to MedIR failed for " + Result.LowFuncs[I].Name +
-                        ": " + *ConversionErrors[I];
-    if (refusalFailsRun(Opts)) {
-      Result.Error = std::move(Error);
-      Result.Success = false;
-      Result.MedFuncs.clear();
-      return;
-    }
-    Refused.emplace(I, std::move(Error));
+  for (size_t I = 0; I < Total; ++I)
+    if (ConversionErrors[I])
+      Refused.emplace(I, "LowIR to MedIR failed for " +
+                             Result.LowFuncs[I].Name + ": " +
+                             *ConversionErrors[I]);
+  if (!applyMedIRRefusals(Result, Refused, refusalFailsRun(Opts))) {
+    Result.MedFuncs.clear();
+    return;
   }
-  omitRefusedFunctions(Result, Refused);
 
   if (medStackProjection(Opts) == MedStackProjection::Source)
     med_calling_conv_detail::bindARMSourceHandlerFrames(Img, Result.MedFuncs);
+  if (Img.Arch == Arch::SPU &&
+      medStackProjection(Opts) == MedStackProjection::Source)
+    spu::recoverPackedArguments(Result.MedFuncs);
   recordMedIRVerification(Result, "pipeline-med-final");
 
   [[maybe_unused]] auto Elapsed =

@@ -25,9 +25,9 @@ NEVERD_CACHE_LOAD_TEXT(
     "How to read the input: binary as code of --processor at --load-base, evm "
     "as EVM bytecode, dyld-cache with --cache-image, or auto by its header or "
     "contents. The choice is kept with the input")
-NEVERD_CACHE_LOAD_TEXT(
-    kUnknownLoader,
-    "unknown loader {0}; the loaders are auto, evm, binary and dyld-cache")
+NEVERD_CACHE_LOAD_TEXT(kUnknownLoader,
+                       "unknown loader {0}; the loaders are auto, evm, binary, "
+                       "plugin and dyld-cache")
 NEVERD_CACHE_LOAD_TEXT(kImagesOption, "cache-images")
 NEVERD_CACHE_LOAD_TEXT(
     kImagesHelp,

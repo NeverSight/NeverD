@@ -19,7 +19,9 @@
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
+#include "neverd/loader/CodePointerSources.h"
 #include "neverd/loader/DataSectionRun.h"
+#include "neverd/loader/ELF/MIPSGPAnchor.h"
 #include "neverd/object/SectionNames.h"
 
 #define DEBUG_TYPE "neverd-med-llvm-global-data"
@@ -102,6 +104,24 @@ bool MedLLVMEmitter::isOriginalImagePageBase(uint64_t Page) const {
           Kernel->LinkerAddresses.contains(Page));
 }
 
+// GP itself can lie beyond the mapped span. Use the linked GOT to qualify
+// the image provider's alignment contract, including four-byte n32 slots.
+static bool hasAlignedMIPSGOT(const BinaryImage &Image, uint64_t Begin) {
+  if (!Image.isELF() || !Image.MIPS || !Image.MIPS->PICGP)
+    return false;
+  const unsigned Width = Image.getPointerSize();
+  const uint64_t GP = *Image.MIPS->PICGP;
+  if (!Width || Width != getTargetRegInfo(Image.Arch).PointerSize ||
+      Begin % Width || GP % Width)
+    return false;
+  const auto GOT = mipsPICGPAnchor(Image, GP);
+  if (!GOT || *GOT % Width)
+    return false;
+  const Segment *Mapped = Image.getSegmentFor(*GOT);
+  return Mapped && Mapped->isReadable() &&
+         Mapped->Size - (*GOT - Mapped->VA) >= Width;
+}
+
 std::pair<llvm::GlobalVariable *, uint64_t>
 MedLLVMEmitter::originalImageStorage(uint64_t OwnerVA) {
   if (!OriginalImageStorageForSource || !Img || Img->IsRelocatable)
@@ -148,6 +168,9 @@ MedLLVMEmitter::originalImageStorage(uint64_t OwnerVA) {
         *Mod, Type, false, llvm::GlobalValue::ExternalLinkage, nullptr, Name);
     if (TargetArch == Arch::AArch64 && (Begin & 0xfff) == 0)
       Global->setAlignment(llvm::Align(4096));
+    if (isMIPS(TargetArch) && TargetArch == Img->Arch &&
+        hasAlignedMIPSGOT(*Img, Begin))
+      Global->setAlignment(llvm::Align(Img->getPointerSize()));
     llvm_original_image::mark(*Global);
   }
   return {Global, Begin};
@@ -633,8 +656,7 @@ bool MedLLVMEmitter::hasObjectDataProvenance(uint64_t VA) const {
 }
 
 bool MedLLVMEmitter::imageNamesObjectsOnlyByProvenance() const {
-  return Img && !Img->LoadsAtLinkAddress &&
-         (Img->isELF() || Img->isCOFF() || Img->isMachO());
+  return Img && relocatesItsAddresses(*Img);
 }
 
 bool MedLLVMEmitter::constantNamesNoImageObject(const MedVar &Value) const {

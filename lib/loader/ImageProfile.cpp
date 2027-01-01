@@ -13,8 +13,12 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/RichHeader.h"
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
+#include "neverd/loader/Limits.h"
+#include "neverd/loader/LinuxBoot.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/MachO/DarwinOperatingSystem.h"
 
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/BinaryFormat/COFF.h"
 #include "llvm/BinaryFormat/ELF.h"
@@ -101,39 +105,102 @@ void classifyPE(const BinaryImage &Image, ImageProfile &Profile) {
                           : ImageDomain::Unknown;
 }
 
-bool hasLinuxModuleMetadata(const BinaryImage &Image) {
+std::optional<LinuxModuleInfo> parseLinuxModuleInfo(
+    const BinaryImage &Image,
+    llvm::function_ref<void(uint64_t, llvm::StringRef)> RecordVisitor = {}) {
   if (!Image.ELFMetadata || Image.ELFMetadata->Type != llvm::ELF::ET_REL)
-    return false;
-  bool Descriptor = false, Version = false;
+    return std::nullopt;
+  LinuxModuleInfo Info;
+  bool Descriptor = false, SawName = false, SawDependencies = false;
+  size_t Remaining = limits::loader::kMaxLinuxModuleInfoBytes;
   for (const auto &Section : Image.Sections) {
     if (Section.Name == ".gnu.linkonce.this_module" &&
         Section.Type == llvm::ELF::SHT_PROGBITS && Section.FileSz != 0 &&
         Section.isWritable())
       Descriptor = true;
-    if (Section.Name != ".modinfo" || Section.Type != llvm::ELF::SHT_PROGBITS ||
-        Section.Data.empty() ||
-        Section.Data.size() > limits::kMaxImageProfileMetadataBytes)
+    if (Section.Name != ".modinfo" || Section.Type != llvm::ELF::SHT_PROGBITS)
       continue;
+    // USB and PCI drivers can have more than 64 KiB of aliases before
+    // vermagic. Bound each individual record and the aggregate separately.
+    if (Section.Data.size() > Remaining ||
+        Section.FileOff > UINT64_MAX - Section.Data.size())
+      return std::nullopt;
+    Remaining -= Section.Data.size();
     llvm::StringRef Text(reinterpret_cast<const char *>(Section.Data.data()),
                          Section.Data.size());
     while (!Text.empty()) {
       const size_t End = Text.find('\0');
-      if (End == llvm::StringRef::npos)
-        break;
+      if (End == llvm::StringRef::npos ||
+          End >= limits::kMaxImageProfileMetadataBytes)
+        return std::nullopt;
       llvm::StringRef Record = Text.take_front(End);
-      Version |= Record.consume_front("vermagic=") && !Record.empty();
+      if (RecordVisitor && !Record.empty())
+        RecordVisitor(Section.FileOff + (Section.Data.size() - Text.size()),
+                      Record);
       Text = Text.drop_front(End + 1);
+      const auto [Key, Value] = Record.split('=');
+      if (Value.data() == nullptr)
+        continue;
+      if (Key == "vermagic" && !Info.VersionMagic.data())
+        Info.VersionMagic = Value;
+      else if (Key == "name") {
+        // Both fields are identities used to choose module providers.
+        // Preserve the module classification but omit ambiguous fields.
+        Info.Name = SawName ? llvm::StringRef() : Value;
+        SawName = true;
+      } else if (Key == "depends") {
+        if (SawDependencies)
+          Info.Dependencies.reset();
+        else
+          Info.Dependencies = Value;
+        SawDependencies = true;
+      } else if (Key == "description" && !Info.Description.data())
+        Info.Description = Value;
+      else if (Key == "srcversion" && !Info.SourceVersion.data())
+        Info.SourceVersion = Value;
+      else if (Key == "alias")
+        ++Info.AliasCount;
+      else if (Key == "firmware")
+        ++Info.FirmwareCount;
     }
   }
-  return Descriptor && Version;
+  if (!Descriptor || Info.VersionMagic.empty())
+    return std::nullopt;
+  return Info;
 }
+} // namespace
+
+std::optional<LinuxModuleInfo> linuxModuleInfo(const BinaryImage &Image) {
+  return parseLinuxModuleInfo(Image);
+}
+
+llvm::Expected<std::vector<LinuxModuleRecord>>
+linuxModuleRecords(const BinaryImage &Image) {
+  std::vector<LinuxModuleRecord> Records;
+  const auto Info =
+      parseLinuxModuleInfo(Image, [&](uint64_t Offset, llvm::StringRef Record) {
+        if (Records.size() <= limits::loader::kMaxLinuxModuleInfoRecords)
+          Records.push_back({Offset, Record});
+      });
+  if (!Info)
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        "no valid Linux module metadata in the loaded image");
+  if (Records.size() > limits::loader::kMaxLinuxModuleInfoRecords)
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        "Linux .modinfo record count exceeds the query limit");
+  return Records;
+}
+
+namespace {
 
 void classifyELF(const BinaryImage &Image, ImageProfile &Profile) {
   if (!Image.ELFMetadata)
     return;
   const auto &Metadata = *Image.ELFMetadata;
   const auto Interpreter = elfInterpreterLibC(Metadata.Interpreter);
-  const bool Module = hasLinuxModuleMetadata(Image);
+  const bool Module = linuxModuleInfo(Image).has_value();
   const bool Android =
       Metadata.AndroidApiLevel.has_value() || Interpreter == LinuxLibC::Bionic;
   const auto GNUOS = [&](GNUABISystem System) {
@@ -165,14 +232,18 @@ void classifyELF(const BinaryImage &Image, ImageProfile &Profile) {
   for (const auto &Library : Image.DynInfo.NeededLibs)
     GNU |= Library == "libc.so.6";
   const bool Musl = Interpreter == LinuxLibC::Musl;
+  const bool LinkedKernel =
+      (Image.LinuxContainer && !Image.LinuxContainer->IsModule) ||
+      isLinuxKernelTypeImage(Image);
   const bool Linux = Metadata.OSABI == llvm::ELF::ELFOSABI_GNU ||
                      GNUOS(GNUABISystem::Linux) || Android || GNU || Musl ||
-                     Module;
+                     Module || LinkedKernel;
   Profile.ConflictingEvidence =
       Metadata.ConflictingGNUABISystems || (FreeBSD && Linux) ||
       (Other && (FreeBSD || Linux)) || (Android && (GNU || Musl)) ||
       (GNU && Musl) ||
-      (Module && (!Metadata.Interpreter.empty() || GNU || Musl || Android));
+      ((Module || LinkedKernel) &&
+       (!Metadata.Interpreter.empty() || GNU || Musl || Android));
   Profile.System = Android   ? ImageSystem::Android
                    : FreeBSD ? ImageSystem::FreeBSD
                    : Other   ? ImageSystem::OtherELF
@@ -254,6 +325,30 @@ ImageProfile identifyImageProfile(const BinaryImage &Image) {
     classifyELF(Image, Profile);
   else if (Image.isMachO())
     classifyMachO(Image, Profile);
+  // An arm64 Image may also be an EFI application. The boot protocol or
+  // linked kernel sections identify the execution domain of its payload.
+  if ((Image.LinuxContainer && !Image.LinuxContainer->IsModule) ||
+      isLinuxKernelTypeImage(Image)) {
+    if (Image.isELF() && Profile.System != ImageSystem::Unknown &&
+        Profile.System != ImageSystem::Linux)
+      Profile.ConflictingEvidence = true;
+    Profile.Domain = ImageDomain::Kernel;
+    Profile.System = ImageSystem::Linux;
+    if (Image.LinuxContainer && Image.LinuxContainer->AndroidHeaderVersion) {
+      Profile.System = ImageSystem::Android;
+      evidence(Profile, "android.boot-header");
+    }
+    if (Image.LinuxContainer && Image.LinuxContainer->UnifiedKernelImage)
+      evidence(Profile, "linux.unified-kernel-image");
+    if (Image.LinuxContainer && Image.LinuxContainer->EFIZboot)
+      evidence(Profile, "linux.efi-zboot");
+    if ((Image.LinuxContainer && Image.LinuxContainer->X86Protocol) ||
+        (!Image.isELF() && Image.Arch != Arch::AArch64))
+      evidence(Profile, "linux.x86-boot-protocol");
+    else
+      evidence(Profile, Image.isELF() ? "elf.linux-kernel-sections"
+                                      : "linux.arm64-image");
+  }
   if (Profile.ConflictingEvidence) {
     Profile.System = ImageSystem::Unknown;
     Profile.Domain = ImageDomain::Unknown;

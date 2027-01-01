@@ -60,10 +60,8 @@ void RAMInitializationWatch::committed(uint64_t Physical, uint64_t Size) {
   }
 }
 
-void PhysicalMemory::Impl::recordInitialization(uint64_t Physical,
-                                                uint64_t Size) {
-  if (!Size)
-    return;
+void PhysicalMemory::Impl::notifyInitializationWatches(uint64_t Physical,
+                                                       uint64_t Size) {
   std::erase_if(InitializationWatches, [&](const auto &Weak) {
     auto Watch = Weak.lock();
     if (!Watch)

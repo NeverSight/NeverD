@@ -14,6 +14,23 @@ slice, with version-specific instruction checks described below.
 The selected ELF profile determines register width, byte order, stack layout
 and the LLVM target triple. MIPS64 and AArch64 are different instruction sets.
 
+Linked classic ELF images can retain procedure entries in `.pdr` after
+ordinary symbols are removed. Each descriptor starts with a 32-bit address
+in the target byte order, including on n64. NeverD checks that a complete
+instruction fits in executable file-backed code. Existing names and sized
+function bodies take precedence. A retained entry has no inferred size or
+prototype. An unsupported body still appears in the lift diagnostics.
+Mixed-mode images, the R5900, tables with pending relocations and executable
+mappings above the 32-bit address range require other entry evidence.
+
+In linked pre-R6 classic ELF code, a relocated local GOT cell can supply
+the high part of a call address. A 64 KiB boundary alone says nothing
+about this use. NeverD checks a GP-relative load into `t9`, a nonzero
+signed low adjustment and a linked `bal` to exactly that sum, including
+the delay slot. Such a cell keeps its relocation but does not by itself
+start a function. A separate descriptor, symbol, direct call, another
+pointer cell or an observed call through the unadjusted `t9` still counts.
+
 DWARF 2/3 bit-field layouts use the target byte order when converting offsets
 within a storage unit. A struct inside a union keeps its member declaration
 order in both MIPS byte orders, including fields that span bytes.
@@ -1517,6 +1534,33 @@ remains the default for r19 and r20 inputs.
   stay private across calls. An untyped result passed to another opaque call
   can carry a frame address. Replacing that argument before the call, including
   in its executed delay slot, removes the earlier value from the proof.
+  On o32, n32 and n64, a final store of the result in `v0` or its low
+  bytes to an independently proved external destination cannot expose the
+  frame to an earlier call. The remainder of that block must return without
+  another call, store or external read. The saved link still needs an exact
+  reload from private storage.
+  A store before another call can also qualify when the value comes from a
+  known direct leaf in the same linked ELF image. Its original, unpatched
+  body must complete conversion independently. In a single block without
+  memory access it must define all of `v0` from literals and integer argument
+  registers, including the effects of the return delay slot. The proof
+  follows both operands of integer comparisons and shifts. A conditional
+  move needs the origins of its condition and both candidate values, even
+  if its result is later truncated for a store. The caller must
+  prove every possible argument free of frame pointers. A single-function
+  selection may inspect the omitted leaf's original instructions using the
+  same checks. It requires a complete lift at a known local entry and leaves
+  the selected function list unchanged. This establishes
+  only the stored value's origin. A callee's write boundary remains a
+  separate check, and a retried caller supplies no facts to other callers.
+  On n32 and n64, a direct call with an unknown stack argument count can
+  still leave the caller's saved frame pointer private. The original leaf
+  must have closed control flow. All loads and stores must fit between its
+  current stack pointer and its entry stack pointer, excluding the entry
+  address. Across branches each block needs a single reaching stack pointer
+  definition, and every return must restore the entry value, including any
+  adjustment in the delay slot. This stack bound alone says nothing about
+  the origin of a returned value.
   On n32/n64 a full-GPR comparison can prove that an opaque result equals
   a literal or an independently known non-frame word. Separate comparisons
   can establish the same fact when the low and high 32-bit patterns both
@@ -1678,6 +1722,45 @@ two-byte slots and unproved instruction modes remain excluded.
 Concrete LowIR transport and source parameter inference have separate validation
 boundaries; this source proof does not initialize absent machine registers.
 
+Classic MIPS II and later compare full GPRs for the conditional traps
+`TEQ`, `TNE`, `TGE`, `TGEU`, `TLT` and `TLTU`. Their ten-bit code is
+independent of the register comparison. Before Release 6 the immediate
+forms sign-extend the immediate even for unsigned comparisons. The timed
+evaluator delivers the Trap exception through the processor's scheduling
+state. Ordinary LowIR stops on a true or unknown predicate. Generated
+source traps on the true edge and continues on the false edge, including
+when a compiler checks the divisor between `DIV` and `MFLO`.
+The ordinary decoder ends the path when the encoding alone proves the
+comparison true. This includes `TEQ` of a register with itself and
+`TGEIU` against zero. A conditional comparison keeps its continuation.
+The scheduled evaluator retains the original comparison and exception timing.
+
+HighIR can omit a repeated alignment check after an unconditional check
+in the same SSA block. Both addresses must have the same base and the
+same low bits for the required alignment. For example, an aligned word at
+`p` also admits a halfword at `p + 2` but does not admit a word there.
+On MIPS64 the upper bits of a word operand must match its sign. A previous
+check of the same value, an explicit sign extension from a word or a scalar
+constant with those bits proves that condition. Calls and opaque intrinsics
+end the local proofs.
+
+At a join, HighIR checks every incoming value independently. Each must be
+a sign-extended scalar constant or the result of a sign extension in the
+matching predecessor, possibly copied into the destination register. This
+also covers a loop initialized with a word and updated by `ADDIU` on every
+backedge. The first iteration cannot rely on a check in the loop body.
+An incomplete edge list, an exceptional entry or an ambiguous definition
+keeps the check. LowIR and MedIR retain the checks through return recovery.
+
+On classic MIPS32 and MIPS64 before Release 6, `MADD`, `MADDU`, `MSUB`
+and `MSUBU` use HI and LO without requiring DSP. Only the other
+accumulator banks require that extension. The low words of HI and LO
+form a 64-bit accumulator. The instruction adds or subtracts the signed
+or unsigned word product modulo 2^64. MIPS64 checks that both input
+GPRs hold sign-extended words, including for unsigned multiplication,
+and sign-extends each half of the result independently. See the
+[MIPS64 specification, MSUB and MSUBU](https://bitsavers.org/components/mips/MIPS64_Specification_199911.pdf#page=50).
+
 Classic, microMIPS and MIPS16 word `DIV`/`DIVU` capture both operands and define
 HI/LO together. Signed division truncates toward zero; remainder follows the
 dividend's sign. MIN32/-1 produces the truncated word quotient and zero
@@ -1690,13 +1773,20 @@ remainder to HI. In the signed case, MIN64/-1 produces MIN64 and zero.
 Division by zero leaves both results unknown. The 32-bit microMIPS
 encodings of `MFHI` and `MFLO` can read either result on n32 and n64.
 
-Generated source has an explicitly narrower domain: **every retained division
-that executes requires a nonzero divisor**. Its runtime domain check is not a
-MIPS exception. A fully dead division can disappear; checking the divisor after
-a live division does not extend the source domain to zero, even when that path
-never reads HI/LO. C and LLVM use unsigned word magnitudes and wrap signs, so
-MIN32/-1 causes neither signed overflow nor a 64-bit runtime division helper on
-o32. Word division's pure value effect is shared by DCE and leaf stack-return
+Both C routes use `/` and `%` for live halves of a word division when a
+conditional trap on a zero divisor immediately precedes or follows it.
+Only the operand word checks, low-word extractions, projections of HI and
+LO and their sign extensions belong to the division. A check
+of a wide register must also have the word-input proof for that same SSA
+value. The trap precedes the C arithmetic. For MIN32/-1 a divisor of +1
+gives the required quotient and remainder without signed overflow.
+
+Generated source requires a nonzero divisor for every retained division that
+executes. A fully dead division can disappear. An unmatched live division
+keeps its own domain check even if the program checks the divisor later.
+The packed implementation uses unsigned word magnitudes and wraps signs.
+Neither form needs a 64-bit runtime division helper on o32.
+Word division's pure value effect is shared by DCE and leaf stack-return
 proofs; fresh unknown results remain ineligible for common-subexpression reuse.
 Inferred MIPS integer parameters retain their full o32/n64 register carrier.
 Reading only a low byte or halfword does not prove that incoming upper bits
@@ -2364,14 +2454,28 @@ feature evidence are checked before effects. SC captures the original address
 and stored value before overwriting its GPR with 0/1. An unused result cannot
 remove the memory/reservation or system effect. SC ends stack-memory argument
 recovery, so an earlier outgoing stack value cannot survive a conditional write.
-Classic Release 6 reservations and CP0 transfers are described below.
+Classic MIPS32 and MIPS64 Releases 1, 2, 3 and 5 also lift `LL` and `SC`
+with a signed 16-bit offset. MIPS64 additionally lifts `LLD` and `SCD`.
+Addresses use the entire GPR. A word load sign-extends on MIPS64 and a
+word store reads just the low four bytes. The zero register discards a
+result without suppressing the access. Release 6 uses separate encodings
+described below.
+
+The same classic releases admit `MFC0` and `MTC0`. MIPS64 also admits
+`DMFC0` and `DMTC0` with an explicit doubleword view supplied by the board.
+The register number and selector travel together through every transfer.
+High-word transfers still require the Release 6 profile here. Releases 2,
+3 and 5 also admit `DI`, `EI` and `RDHWR` for indices 0–3 and 29–31 with
+selector zero. The first four hardware reads sign-extend a word on MIPS64.
+UserLocal and the implementation-specific observations keep the full GPR.
+Release 1 retains the SSNOP interpretation of the later EHB encoding.
 
 `NdOpEmulator::setMIPSReservationModel` explicitly selects a flat,
 synchronizable ordinary-RAM model with identity virtual/physical addresses,
 Config5.LLB=1 and a supplied power-of-two coherence granule of at least four
 bytes. It assumes no unreported interference or cache eviction. Incoming
 reservation knowledge is unknown until LL or an explicitly reported clear.
-Aligned mapped reads establish or replace the word reservation. SC checks full
+Aligned mapped reads establish or replace the reservation. SC checks full
 mapping and write permission even on a known failure, matches the LL address,
 and clears the reservation after completion. Same-granule committed stores
 invalidate it even after an ABA change; unknown calls, skipped unknown effects
@@ -2418,8 +2522,10 @@ platform. The [MT manual rev1.12, p42](https://docs.alexrp.com/mips/mips32_mt.pd
 resolves the inverted MVP condition in the older e2 pseudocode. The pinned
 Unicorn MT helpers are stubs and are not a semantic oracle for these forms.
 
-CACHE/PREF preserve the five-bit operation/hint, signed nine-bit offset and
-32-bit effective address as effectful LowIR intrinsics. Both may write memory
+CACHE/PREF preserve the five-bit operation or hint and the effective address
+as effectful LowIR intrinsics. MIPS16e2 uses a signed nine-bit offset and a
+32-bit address. Classic Releases 1, 2, 3 and 5 use a signed 16-bit offset and
+the full GPR width. The board receives the issuing ISA revision. Both may write memory
 (PREF PrepareForStore included), so they end outgoing stack-memory setup proofs.
 Dead-code elimination retains both. A bound `MIPSCachePlatform` translates
 the virtual address as a data read and receives the selected cache, exact
@@ -2441,6 +2547,10 @@ blocked/descheduling path is inferred. Classic PAUSE is also refused outside
 this admitted profile, rather than falling through the zero-destination SLL rule.
 
 HighC, LLVM and LLVMC explicitly refuse native lowering of this stateful slice.
+An audited unit lists each refused body with its entry and reason. It can
+still emit the other functions, treating calls to the omitted bodies as
+external. A strict request for one such body fails. Fast pseudocode keeps
+the linked load and conditional store as separate effectful operations.
 An isolated LL/SC asm helper would permit compiler spills or calls inside the
 reservation interval; ordinary loads/stores or compare-exchange are not a
 replacement. A future native-source contract must own the whole reservation or
@@ -2992,11 +3102,26 @@ instruction takes the reserved-instruction exception before writing its GPR.
 Without CP0, an o32 caller can bind `HistoricalO32DoublewordEnabled` for an
 independently observed execution mode.
 
-Each admitted I–III instruction carries ordered begin/retire operations in
-LowIR and MedIR. A branch and its executed delay slot retire separately; a
-branch-likely annulled slot does not age the schedule. Physical register reads
-survive lowering even when their computed result is discarded. Call-site
-argument inference does not introduce physical dependencies.
+On these processors some results are there late: a MIPS I load's register one
+instruction after the load. A compiler fills the gap, and then the code means
+what it means on a later processor, which waits. Whoever reads a whole
+function, the CFG builder and the fast route, takes it that way and checks its
+graph for the rest (`mips::findTimingHazard`): on no way through the function
+may an instruction use a result that is not there yet, by the schedule below.
+A delay slot counts for the ways that run it, and what a call's slot loads
+counts for the first instructions of a callee at a known address. Results are
+taken as delivered where a function starts and where a call comes back, since
+functions hand values over so by convention. C, LLVM IR and the fast text of a
+function that passes say nothing of the timing. A function that fails is left
+out, with the address of the instruction that comes too early.
+
+For an evaluator that follows the processor, a decoder gives each admitted
+I–III instruction ordered begin/retire operations, which stay in LowIR and
+MedIR (`Decoder::setMIPSTimingMarks`). A branch and its executed delay slot
+retire separately; a branch-likely annulled slot does not age the schedule.
+Physical register reads survive lowering even when their computed result is
+discarded. Call-site argument inference does not introduce physical
+dependencies.
 
 Execution requires a caller-bound `MIPSSystemContext::Historical` snapshot.
 The same state can continue across basic blocks, calls and distinct emulator
@@ -3009,10 +3134,10 @@ MTLO after an unread product makes the companion accumulator unavailable.
 Failed attempts do not retire or consume a delay period.
 
 Unbound execution, including lenient constant recovery, refuses these ordered
-operations. HighC and LLVM source reconstruction also refuse to erase the
-scheduling contract. Floating arithmetic additionally requires an executor
-that explicitly declares the historical ISA; the modern pre-R6 FPU does not
-claim R3000/R4000 floating-point exception, NaN or subnormal behavior.
+operations, and HighC and LLVM source refuse to leave them out. Floating
+arithmetic additionally requires an executor that explicitly declares the
+historical ISA; the modern pre-R6 FPU does not claim R3000/R4000
+floating-point exception, NaN or subnormal behavior.
 
 For a raw historical code span, `neverd-mips-bench` accepts `mips1`, `mips2`
 and `mips3`. Append `el` for little-endian bytes. The `capstone` and `decode`
@@ -3671,6 +3796,140 @@ the odd single-precision registers alone as FR=1
 code means the same under either mode, and an instruction that names an
 odd-numbered FPR is then not lifted. The default pipeline does not ask, so
 FPXX establishes no FPR mode for it.
+
+An explicit import declaration takes precedence. For selected GNU ELF
+imports, `gnuScalarPrototype` supplies argument and result widths when
+no declaration was selected. In particular, `strlen` and `strnlen` return
+unsigned `size_t`, while `read` and `write` take a `size_t` count and return
+signed `ssize_t`. These types, `long` and the original `off_t` all have the
+pointer width. The distinction matters on n32, where registers are wider
+than pointers. Comparisons such as `memcmp` still return a signed `int`.
+
+For `fread` and `fwrite`, both input factors and the returned element
+count are unsigned `size_t`. The offset in `fseek` and the result of
+`ftell` are signed `long`. File descriptors, character arguments and
+stream status results use `int` even in n64. A call of `clearerr` or
+`rewind` has no result.
+
+The GNU declaration of `free` takes one pointer and has no result. A
+returning call with a validated void scalar signature clobbers v0. On a
+path around the call the register may still hold its incoming value. A
+join of these paths does not define a result. A write after the join, for
+example `li v0,7` before a return, still supplies the result on both paths.
+
+The GNU declarations of `strcpy`, `strncpy`, `strcat`, `strncat`, `memcpy`,
+`memmove` and `memset` return their destination. The return-link check
+can therefore trace a published pointer through a bound call after it
+proves the destination, the other arguments and the target independent of
+the current frame. A patched import or a user prototype does not establish
+that relation. The call and its actual result remain in the source.
+
+For a copy into the frame the write range still has to leave the saved
+link intact. With or without a declaration, the check follows the writes
+of a0 and a2, including those in the delay slot. For n32 it matches the
+low word of each bound operand to the same full register definition.
+The exemption applies only to the destination of a bounded byte transfer.
+
+The GNU message lookup routines can return catalog storage or the original
+message when no translation is available. The call must be bound to the
+original import. Check every incoming argument, including both messages
+of a plural lookup and the target-width unsigned long count. A message
+in the current frame cannot qualify the result as external storage.
+The C writers retain the original function and argument list even when
+glibc supplies forwarding macros in optimized builds.
+
+For GNU byte searches the result may be an interior pointer into the
+first argument. Its exact offset and a possible null result still come
+from the call. A caller can publish the result only after the frame
+analysis accounts for every input. The character in `strchr`, `strrchr`,
+`strchrnul`, `memchr`, `memrchr` and `rawmemchr` is an `int`. The bounded
+memory searches take a `size_t` count. The two strings in `strstr`,
+`strcasestr` and `strpbrk` are pointers. For `memmem` each pointer has
+its own `size_t` length.
+
+The GNU accessors `__errno_location`, `__ctype_b_loc`,
+`__ctype_tolower_loc` and `__ctype_toupper_loc` return the address of
+library storage for the calling thread. Use the startup table's declaration
+only for a verified import with no arguments and a pointer-sized result.
+The caller may publish that address. A ctype table pointer still requires
+a load from the returned address at run time.
+
+The six integer conversions from `strtol` through `strtoumax` take a
+string, a pointer to the end pointer and an `int` base. The result of
+`strtol` or `strtoul` has the width of `long`. The signed and unsigned
+`long long` and `intmax_t` variants return 64 bits in all three ABIs.
+The offset and result of `lseek64` are both signed 64-bit values.
+
+On o32, `lseek64` takes a file descriptor in a0, an offset in a2/a3 in
+target word order and an origin at sp+16. The a1 slot is padding. The
+result occupies v0/v1. On n32 and n64 the three arguments occupy a0, a1
+and a2, and v0 holds the whole result.
+
+For a typed import loaded through the global pointer, the pipeline proves
+the linked slot address from the entry value of t9 on every incoming path.
+It requires an unmodified caller and slot and preserves the runtime load
+and indirect call. On n64 the entire eight-byte address identifies the
+slot. On n32 and wide o32, a register call can carry a four-byte pointer
+sign-extended by `lw`. The early call analysis checks the original load
+width and retains its location. A zero-extended word or a doubleword load
+does not establish this ELF32 pointer.
+
+A load before a branch or in its executed delay slot can supply a later
+call. Each path to the call must carry the same slot. An annulled slot
+contributes no load on its skipped edge. The target of `jalr` is captured
+before its own delay slot, even when that slot writes a different value
+to t9. On o32 the call can use this evidence before the ABI clobbers GP.
+
+With 32-bit o32 registers the caller can also save its computed GP in a
+private frame word. A reload after a call uses that word only if all paths
+agree on the save. The word must lie above the four argument homes at the
+stack pointer the callee sees, including any adjustment in the delay slot.
+The call must use an unmodified GNU import with its original fixed register
+arguments and must not write through caller pointers. This covers string
+comparisons and scalar queries such as `getpid`. Stores outside the frame
+can invalidate the import itself. An overlapping store to the saved word
+invalidates later reloads without changing a value already in a register.
+
+HighC names the import only when the observation still reaches the call.
+At a PHI it checks the load and the intervening memory effects on each
+incoming edge. A possible intervening write keeps the captured operand
+even when the original slot supplies a signature.
+
+The fast route can name a call through t9 when each immediate predecessor
+leaves it a load of the same import. It checks stores and other effects
+after each load and before the call, including the call's delay slot.
+A store to the stack or to known bytes outside the slot leaves the
+import alone. A store to any byte of the slot, or through an unknown
+pointer, keeps the captured operand. Replacing t9 in the delay slot
+does not redirect the call.
+
+For o32 the first outgoing stack argument and a saved gp can occupy
+the same offset. Once the local callee's argument count is known, the
+fast route rechecks the slot before attributing a result to a later
+call through that gp. A bound GNU `free` leaves no result to forward.
+The check keeps independent writes to v0 and reads by the caller.
+When a delay slot leaves part of an address in v0 on the path around
+the call, the other path must use that same definition. A lone high
+immediate must also match the ELF displacement from the function to gp.
+
+For an untyped direct n32 or n64 call, the original callee can establish
+that an integer argument register is never observed before a full overwrite
+or return. This holds only if every path agrees. A read in a delay slot, a
+store of the register or a call that could forward the value prevents the
+proof. The saved-link check can ignore that register at this call while
+still checking every later use. The argument list can drop a trailing
+clobber at a join only when the corresponding entry register is unread.
+A later argument retains its position. The proof supplies no bound on
+stack arguments and says nothing about floating registers.
+
+For a captured PIC call through an original import slot, the check can
+limit the implicit reads to a fixed prefix of integer registers. This
+requires the original nonvariadic GNU declaration, matching scalar carriers
+and a slot that could not have been replaced before the load. A later read
+can still observe another entry register. It does not establish a required
+argument on a path that already crossed the call. Selecting only the
+caller uses the same checks for the omitted callee and its imports.
+
 For a variadic call, supply the prototype and the promoted types of the
 unnamed arguments at its original call occurrence. O32 passes even named
 floating arguments of a variadic call in the integer argument slots. N32 and
@@ -3690,6 +3949,14 @@ F20–F30 on o32 and n32, or F24–F31 on n64. Unqualified FP profiles, unknown
 call types, aggregate results and general saved-FPR restoration require
 additional evidence. The register assignments follow the
 [SGI n32/n64 calling convention](https://techpubs.jurassic.nl/library/manuals/2000/007-2816-005/sgi_html/ch02.html).
+
+An unframed classic ELF function can also return the integer result of a
+direct jump to another independently identified procedure without a prototype.
+The proof checks the incoming link and stack pointer on every path, including
+delay slots. It keeps loads and their possible faults. An earlier call, store,
+opaque effect, write to either register, or patch in either procedure prevents
+this inference. The final return must use the exact value produced by the
+transfer. A guessed entry or a synthetic fallthrough cannot establish it.
 
 Natural C record transport for o32, n32 and n64 is classified in
 `neverd/ir/MIPS/SourceRecordABI.h`. Each piece records its offset in the object,
@@ -3739,6 +4006,13 @@ anonymous structures and array elements.
 A nonleaf's saved link is accepted only when exact reaching stores preserve
 the original RA and mode, its slot lies outside the callee's complete outgoing
 argument area, and no argument or other store exposes the private frame.
+For a call with a bound scalar signature, an integer or floating-point
+result can supply numerical bytes to a spill once the call target and
+all arguments have independent non-frame origins. This covers only the
+declared result width. Pointer results require a separate proof of origin,
+such as the imported destination and message contracts above. A spill
+must still leave every saved-link byte intact.
+
 An untyped PIC call can observe argument-register writes that reach it,
 including its delay slot and loop backedges. On n32 and n64, a full-register
 equality guard can qualify a forwarded result on that edge. A later call with a
@@ -3779,6 +4053,21 @@ In n32, an eight-byte saved link can survive a declared call beside a four-byte
 pointer spill, including word-sized or doubleword-sized stack adjustments.
 Unknown call-stack state and writes overlapping that link slot still fail
 qualification.
+
+For GNU ELF signal-set routines, a local `sigset_t` can be borrowed for a
+call without exposing the saved link. This requires an original import with
+the matching fixed signature at each returning call, private caller stores,
+and a known outgoing area. An unconditional failure with no successor at
+the end of a separate path cannot reach the saved-link reload. Its target
+still needs a provenance check, and the function gets no write boundary
+that another caller could reuse. Both mask arguments are checked after the
+delay slot. Each frame buffer must start outside the outgoing area, have
+unsigned-long alignment, and end at or below the first byte of the saved
+link. The user-space object occupies 128 bytes on o32, n32 and n64. A
+non-frame output that could replace an import slot is allowed only at the
+last call of a terminal block. In n32 the low word of a proven frame address
+and a direct access to that location share the same C storage.
+
 Function-scoped instruction mode is preserved, including physical microMIPS FP
 assembly. LLVMC copies floating views of integer storage as object bytes;
 ordinary C assignment would change these bit patterns numerically.

@@ -13,6 +13,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/loader/StaticSymbolTable.h"
 #include "neverd/support/BinaryLoading.h"
 
@@ -438,6 +439,53 @@ TEST(StaticSymbolTableTest, MinGWDataAmongCodeIsData) {
     EXPECT_FALSE(Declined.CodePtrRelocSlots.count(Ref->Addr));
     EXPECT_TRUE(Declined.CodePtrRelocSlots.count(Entry));
     EXPECT_FALSE(Declined.CodeAddressRelocOperands.count(Entry));
+  }
+}
+
+TEST(StaticSymbolTableTest, DistinguishesMIPSImagePointersFromSymbolBindings) {
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64, Arch::MIPS64EL,
+                 Arch::MIPS64N32, Arch::MIPS64N32EL}) {
+    SCOPED_TRACE(getArchName(A));
+    BinaryImage Image;
+    Image.Arch = A;
+    Image.Format = BinaryFormat::ELF;
+    const bool Wide = isMIPS64(A) && !isMIPSN32(A);
+    Image.Bits = Wide ? Bitness::Bits64 : Bitness::Bits32;
+    RelocationEntry R;
+    R.Address = 0x402000;
+    R.Type = llvm::ELF::R_MIPS_REL32;
+    if (Wide)
+      R.Type |= llvm::ELF::R_MIPS_64 << 8;
+    R.ELF.emplace();
+    R.ELF->Source = ELFRelocationSource::ProgramDynamicTable;
+    const auto Relative = [&] {
+      return elf_loader::isImageRelativePointer(Image, R);
+    };
+    EXPECT_FALSE(Relative());
+    Image.DataPtrRelocSlots.insert(R.Address);
+    EXPECT_TRUE(Relative());
+    Image.DataPtrRelocSlots.clear();
+    Image.CodePtrRelocSlots.insert(R.Address);
+    EXPECT_TRUE(Relative());
+    R.Type ^= llvm::ELF::R_MIPS_64 << 8;
+    EXPECT_FALSE(Relative());
+    R.Type ^= llvm::ELF::R_MIPS_64 << 8;
+    R.SymbolIndex = 1;
+    EXPECT_FALSE(Relative());
+    R.SymbolIndex = 0;
+    R.HasExplicitAddend = true;
+    EXPECT_FALSE(Relative());
+    R.HasExplicitAddend = false;
+    Image.IsRelocatable = true;
+    EXPECT_FALSE(Relative());
+    Image.IsRelocatable = false;
+    R.ELF->Symbol.emplace();
+    EXPECT_FALSE(Relative());
+    R.ELF->Symbol.reset();
+    R.ELF->Source = ELFRelocationSource::SectionTable;
+    EXPECT_FALSE(Relative());
+    R.ELF.reset();
+    EXPECT_FALSE(Relative());
   }
 }
 

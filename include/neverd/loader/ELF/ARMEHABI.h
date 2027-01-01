@@ -48,13 +48,19 @@ namespace neverd::arm_ehabi {
 /// index and DWARF frame information -- `-fasynchronous-unwind-tables` emits
 /// `.eh_frame` beside `.ARM.exidx` -- and each describes the same frames from
 /// a different direction.
-void parseARMEHABIExceptions(BinaryImage &Img);
+///
+/// \p Index is where the index lies when neither a section nor a program header
+/// says so: a record of the module's own states it.
+void parseARMEHABIExceptions(BinaryImage &Img,
+                             ExceptionAddressRange Index = {});
 
 /// The function starts the image's exception index names, each the start of
 /// a code range an index entry describes.  Only entries whose start keeps
 /// bit 0 clear count: the index states no instruction set, and a start with
-/// bit 0 set would claim one.  Empty for an image without an index.
-std::set<va_t> indexedFunctionStarts(const BinaryImage &Img);
+/// bit 0 set would claim one.  Empty for an image without an index, which
+/// lies at \p Index when the file's own headers do not say where.
+std::set<va_t> indexedFunctionStarts(const BinaryImage &Img,
+                                     ExceptionAddressRange Index = {});
 
 /// Validate a bounded unwind program with the loader's opcode decoder. A
 /// complete program has an implicit finish at its end; an explicit B0 is not

@@ -6,7 +6,7 @@
 
 > 本页是[英文指南](../runtime-modules.md)的精简版；完整契约、上限和全部操作请见英文指南。
 
-`NeverDModules` 维护一份与格式无关的清单，登记调用方提供的二进制与调试文件；系统文件和私有构建的模块使用同一接口。准备可以即时或延迟进行，调试身份严格校验，来宾映射具有事务性，资源可在经过验证的 CPU 停止点修复。C SDK、Python 绑定和 JSON Lines CLI 暴露同一个持久的原始缓冲区执行所有者。它唯一注册的环境是 `buffer`，其他类型会明确失败；Windows 驱动和 Ring3 适配器是独立的使用方。
+`NeverDModules` 维护一份与格式无关的清单，登记调用方提供的二进制与调试文件；系统文件和私有构建的模块使用同一接口。准备可以即时或延迟进行，调试身份严格校验，来宾映射具有事务性，资源可在经过验证的 CPU 停止点修复。C SDK、Python 绑定和 JSON Lines CLI 共用持久执行接口，支持 `buffer` 和 `linux-kernel` 两种环境。Windows 驱动与 Ring3 适配器各自独立。
 
 ## 声明并准备输入
 
@@ -67,7 +67,11 @@ CLI 只调用这些函数：`inspect` 报告声明而不准备输入，`validate
 
 ## 经验证的 CPU 资源停止
 
-`BackendHooks::ResourcePause` 是可选的纯准入策略，不得进行文件 IO、解析模块或执行 CPU。只有随后带类型的 `ExecutionExitKind::ResourcePause` 才会发布最终的后端验证，而 `ResourcePause` 记录故障、访问、实际的 `ResumePC`、重启种类和完整的所需权限掩码。软件 Unicorn x64 适配器准入取指边界、标量整数 MOV/MOVZX/MOVSX/MOVSXD 加载以及精确的 `REP MOVSB` 迭代，其他形态保持现有行为。暂停挂起期间会拒绝 CPU 修改和快照，`ExecutionSession::acknowledgeResourcePause()` 保留一个强制的续行 PC，下一次运行必须使用它。`ExecutionEnvironment::prepareExecution` 完成适配器元数据，`ExecutionEnvironment::prepareCPUEntry` 在每次进入 CPU 之前刷新已提交 RAM 的 OS 投影，`SessionModelHooks` 则通过 `Stop`、`Emulate` 和 `Defer` 增加独立的 OS 准入边界。
+`BackendHooks::ResourcePause` 是可选的纯准入策略，不得进行文件 IO、解析模块或执行 CPU。只有随后带类型的 `ExecutionExitKind::ResourcePause` 才会发布最终的后端验证，而 `ResourcePause` 记录故障、访问、实际的 `ResumePC`、重启种类和完整的所需权限掩码。软件 Unicorn 适配器会在后端返回后核对状态和实际 PC，再报告可恢复的资源请求。
+
+x86 和 x64 支持在取指边界、标量整数 MOV/MOVZX/MOVSX/MOVSXD 加载及单次 `REP MOVSB` 字节迭代处暂停。ARM64 支持在对齐的 PC 取四字节指令，或重试一次自然对齐且不写回基址的 LDR/LDUR 系列整数加载。有符号加载按源数据宽度检查。成对、向量、独占、存储和未对齐读操作不在 ARM64 可重试范围内。受检 ARM64 仍使用架构预检。权限错误、MMIO 或模型失败以及终止故障保留原有处理方式。
+
+暂停挂起期间会拒绝 CPU 修改和快照，`ExecutionSession::acknowledgeResourcePause()` 保留一个强制的续行 PC，下一次运行必须使用它。`ExecutionEnvironment::prepareExecution` 完成适配器元数据，`ExecutionEnvironment::prepareCPUEntry` 在每次进入 CPU 之前刷新已提交 RAM 的 OS 投影，`SessionModelHooks` 则通过 `Stop`、`Emulate` 和 `Defer` 增加独立的 OS 准入边界。
 
 ## 跨暂停的时间策略
 
@@ -75,7 +79,7 @@ CLI 只调用这些函数：`inspect` 报告声明而不准备输入，`validate
 
 ## 持久执行 C API
 
-[`NeverDCAPIExecution.h`](../../include/neverd/sdk/NeverDCAPIExecution.h) 提供 15 个独立于分析会话的执行导出。大小精确的 `neverd_execution_options_v1` 包含 `struct_size`、有效的 `module_set` 句柄和必需的 `configuration_json`，调用方销毁该句柄后，执行仍保有其源状态。配置包含显式的 `environment`，以及可选的 `run` 控制项和 `bindings`。`buffer` 类型接受调用方提供的指令和数据字节，无需 OS 加载器，其他任何类型都会作为不受支持而失败，而不会回退。
+[`NeverDCAPIExecution.h`](../../include/neverd/sdk/NeverDCAPIExecution.h) 提供 15 个独立于分析会话的执行导出。大小精确的 `neverd_execution_options_v1` 包含 `struct_size`、有效的 `module_set` 句柄和必需的 `configuration_json`，调用方销毁该句柄后，执行仍保有其源状态。配置包含显式的 `environment`，以及可选的 `run` 控制项和 `bindings`。`buffer` 类型接受调用方提供的指令和数据字节，无需 OS 加载器。[`linux-kernel`](linux-kernel.md) 环境可运行内核函数和模块。指定未知类型会报错。
 
 ```json
 {
@@ -169,7 +173,7 @@ C++ [`ExecutionRunJSON`](../../include/neverd/emulation/ExecutionRunJSON.h) 编�
 }
 ```
 
-时间策略为 `active_work` 或 `absolute_deadline`，解码它既不创建也不重置预算。`executionSupplyFromJSON` 只接受 `token` 和 `bindings`，令牌由 `owner`、`version` 和 `sequence` 构成。`guestInvocationFromJSON` 需要显式的入口和标量 ABI，即 `win64`、`sysv_amd64` 或 `aapcs64`：空的 `instance_id` 选择绝对来宾地址，非空则使 `entry` 成为 RVA，缓冲区指针使用 `buffer` 和可选的 `offset`。所有输入至多 2 MiB，未知或重复字段、小数和 uint64 溢出会明确失败，无符号字段接受 JSON 整数或十进制/`0x` 字符串。编码器返回 `schema_version: 1`，并把每个 uint64 值写成十六进制字符串。
+时间策略为 `active_work` 或 `absolute_deadline`，解码它既不创建也不重置预算。`executionSupplyFromJSON` 只接受 `token` 和 `bindings`，令牌由 `owner`、`version` 和 `sequence` 构成。`guestInvocationFromJSON` 需要显式的入口和标量 ABI，包括 `win64`、`sysv_amd64`、`aapcs64` 和 [`linux_kernel_i386`](linux-kernel.md#调用-i386-内核函数)。最后一种的来宾地址和参数槽均为 32 位。参数中用 `{"u64":"0x1234567800000001"}` 声明 64 位整数，调用对象中的 `"return_u64":true` 表示合并两个返回字。为避免拆分双字而跳过的寄存器槽也计入 64 个字的上限。空的 `instance_id` 选择绝对来宾地址，非空则使 `entry` 成为 RVA，缓冲区指针使用 `buffer` 和可选的 `offset`。所有输入至多 2 MiB，未知或重复字段、小数和 uint64 溢出会明确失败，无符号字段接受 JSON 整数或十进制/`0x` 字符串。编码器返回 `schema_version: 1`，并把每个 uint64 值写成十六进制字符串。
 
 ## 持久工作负载与环境
 

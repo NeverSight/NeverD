@@ -22,6 +22,7 @@
 #include "../COFFWin32ContextReport.h"
 #include "../COFFWin32RegistrationPrologue.h"
 #include "../COFFWin32StackReport.h"
+#include "../CVariableName.h"
 #include "../HeaderPrototype.h"
 #include "../VariadicImportStub.h"
 #include "../X86/Win32Onexit.h"
@@ -71,16 +72,19 @@
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/FormatVariadic.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Support/SaveAndRestore.h"
 
 #include <algorithm>
 #include <cctype>
+#include <climits>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -237,7 +241,7 @@ X86CIntrinsicFeatures collectX86CIntrinsicFeatures(const HighFunc &Func) {
         Visit(*Operand);
   };
   walkStmts(Func.Body, [&](const HighStmt &Stmt) {
-    forEachExpr(Stmt, [&](const ExprPtr &Expr) {
+    forEachExprAndFilter(Stmt, [&](const ExprPtr &Expr) {
       if (Expr)
         Visit(*Expr);
     });
@@ -267,7 +271,7 @@ std::string armCIntrinsicTargetFeatures(const HighFunc &Func) {
         Visit(*Operand);
   };
   walkStmts(Func.Body, [&](const HighStmt &Stmt) {
-    forEachExpr(Stmt, [&](const ExprPtr &Expr) {
+    forEachExprAndFilter(Stmt, [&](const ExprPtr &Expr) {
       if (Expr)
         Visit(*Expr);
     });
@@ -531,7 +535,7 @@ void HighCWriter::prepareFunctionReturns(std::vector<HighFunc> &Funcs) const {
     // Removing the return observation can make only some definitions of a
     // reused local dead. Reuse the source graph's per-definition proof before
     // unknown-value transport gives those dead PHI inputs availability flags.
-    eliminateHighDeadPhiCopies(Func);
+    eliminateHighDeadResults(Func);
   };
   if (Funcs.size() < limits::kMinParallelCFunctionDefinitions ||
       workerThreadCount() < 2) {
@@ -789,21 +793,23 @@ void HighCWriter::runAnalysisPasses(const HighFunc &Func) {
       EH && EH->Personality == ExceptionPersonality::ExceptHandler4;
   const bool Registration =
       EH4 || (EH && EH->Personality == ExceptionPersonality::ExceptHandler3);
+  HighExprSet Seen;
+  auto Visit = [&](auto &&Self, const HighExpr &E) -> void {
+    if (!Seen.insert(&E).second)
+      return;
+    if (isNamedValueExpr(E) && E.Var.Kind == MedVar::SEHExceptionCode)
+      SEHExceptionCodeNames.emplace(E.Var.ConstVal, varName(E.Var));
+    if (Registration && E.Kind == ExprKind::Call &&
+        isRegistrationCapture(E, EH4))
+      RegistrationCaptures.insert(&E);
+    E.forEachChildExpr([&](const ExprPtr &Child) { Self(Self, *Child); });
+  };
   walkStmts(Func.Body, [&](const HighStmt &Stmt) {
-    std::function<void(const HighExpr &)> Visit = [&](const HighExpr &E) {
-      if ((E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) &&
-          E.Var.Kind == MedVar::SEHExceptionCode)
-        SEHExceptionCodeNames.emplace(E.Var.ConstVal, varName(E.Var));
-      if (Registration && E.Kind == ExprKind::Call &&
-          isRegistrationCapture(E, EH4))
-        RegistrationCaptures.insert(&E);
-      E.forEachChildExpr([&](const ExprPtr &Child) { Visit(*Child); });
-    };
     for (const ExprPtr *E :
          {&Stmt.Cond, &Stmt.Dst, &Stmt.Val, &Stmt.CallExpr, &Stmt.RetVal,
           &Stmt.StoreAddr, &Stmt.StoreVal, &Stmt.SwitchExpr})
       if (*E)
-        Visit(**E);
+        Visit(Visit, **E);
   });
   collectLabelTargets(Func);
 
@@ -1003,10 +1009,10 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
         return std::string();
     if (FrameAliases.count(Name) || IsStorageSlotName(Name) ||
         FieldForward.count(Name) || ValueForward.count(Name) ||
-        CtorThisForward.count(Name) || CatchAliasTemps.count(Name) ||
-        UnknownOnlyNames.count(Name))
+        CatchAliasTemps.count(Name) || UnknownOnlyNames.count(Name))
       return std::string();
-    if (auto It = CallResultNames.find(Name); It != CallResultNames.end())
+    if (auto It = ProjectedResultNames.find(Name);
+        It != ProjectedResultNames.end())
       return It->second;
     return Name;
   };
@@ -1017,17 +1023,44 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
     ParameterTypes.push_back(emittedParamType(Func, I));
   const auto PointerFacts = pointerTypeFacts(
       Func, ParameterTypes, &RecordPointerLocations, &RecordPointerUses);
+  // The first statement dominates its ordinary readers. Keep the initializer
+  // at that statement so its test runs exactly once, after any entry setup.
+  std::string InitialPointer;
+  if (!PointerFacts.empty() && !Func.Body.empty() && GotoTargets.empty() &&
+      !Func.ExceptionMetadata && !GoLowered) {
+    const auto &First = Func.Body.front();
+    if (First.Kind == StmtKind::Assign && !First.IsPhiCopy && First.Dst &&
+        First.Dst->Kind == ExprKind::Var && First.Val &&
+        First.Val->Kind == ExprKind::BinOp && First.Val->Op == NdOp::SELECT &&
+        (First.Dst->Var.Kind == MedVar::Temp ||
+         First.Dst->Var.Kind == MedVar::Reg || First.Dst->Var.RenameTag >= 0) &&
+        PointerFacts.count(highSourceLocalIdentity(First.Dst->Var)) &&
+        !stmtSuppressedAsDead(First) && !stmtHiddenFromC(First) &&
+        !isHiddenCopyForwardAssign(First)) {
+      const auto Name = varName(First.Dst->Var);
+      if (PrintedVarFn(First.Dst->Var) == Name &&
+          !statedVariableTypeNamed(Name) && !AddressTakenNames.count(Name) &&
+          !JoinPhiNames.count(Name))
+        InitialPointer = Name;
+    }
+  }
   // Scalar bit carriers used as floats can be declared as floats. All
   // integer reads still go through reinterpretedBits, including mixed uses.
   // A coalesced name of differing widths must retain its machine carrier.
   std::map<std::string, TypeRef> FloatingViews;
   std::map<std::string, uint16_t> CarrierWidths;
-  llvm::SmallPtrSet<const HighExpr *, 32> SeenFloatingViews;
-  std::function<void(const ExprPtr &)> CollectFloatingViews =
+  std::set<std::string> VisibleAssigned;
+  llvm::SmallPtrSet<const HighExpr *, 32> SeenLocalViews;
+  std::function<void(const ExprPtr &)> CollectLocalViews =
       [&](const ExprPtr &E) {
-        if (!E || !SeenFloatingViews.insert(E.get()).second)
+        if (!E || !SeenLocalViews.insert(E.get()).second)
           return;
-        if (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi) {
+        if (isNamedValueExpr(*E)) {
+          // The unwinder supplies these landing-pad inputs without a C
+          // assignment. The declaration walk also sees hidden statements.
+          if (E->Var.Kind == MedVar::EHException ||
+              E->Var.Kind == MedVar::EHSelector)
+            VisibleAssigned.insert(varName(E->Var));
           const std::string Name = PrintedVarFn(E->Var);
           if (!Name.empty()) {
             const uint16_t Size = E->Type ? E->Type->Size : E->Var.Size;
@@ -1046,16 +1079,38 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
           if (!Name.empty())
             FloatingViews.emplace(Name, E->Type);
         }
-        E->forEachChildExpr(CollectFloatingViews);
+        E->forEachChildExpr(CollectLocalViews);
       };
-  walkStmts(Func.Body,
-            [&](const HighStmt &S) { forEachExpr(S, CollectFloatingViews); });
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    forEachExprAndFilter(S, CollectLocalViews);
+  });
   // Store forwarding has already rendered these integer carriers into text.
   // Changing their declarations to float would turn the cached integer casts
   // into numeric conversions instead of reads of their original bits.
   for (const auto &[Address, Names] : Analysis.StoreFwdDeps)
     for (const std::string &Name : Names)
       FloatingViews.erase(Name);
+  // An enumeration that a call returns types the local of its result
+  // (CallResultTypes), but not one that another assignment gives more bytes
+  // than the enumeration has.
+  std::set<std::string> WiderThanResult;
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    if (S.Kind != StmtKind::Assign || !S.Dst || !S.Val ||
+        !isNamedValueExpr(*S.Dst))
+      return;
+    const std::string Name = printedForwardedVar(varName(S.Dst->Var), 0);
+    const auto Result = CallResultTypes.find(Name);
+    if (Result == CallResultTypes.end() || !Result->second ||
+        !Result->second->IsEnum)
+      return;
+    const uint16_t Bytes = Result->second->Size;
+    const TypeRef Given =
+        S.Val->Kind == ExprKind::Call ? callResultType(*S.Val) : S.Val->Type;
+    if (!Given || (Given->Size > Bytes &&
+                   (S.Val->Kind != ExprKind::Const ||
+                    !llvm::isUIntN(Bytes * CHAR_BIT, S.Val->ConstVal))))
+      WiderThanResult.insert(Name);
+  });
   // A type's C spelling, empty where C has none.
   const auto Spelling = [this](const TypeRef &Type) {
     const TypeRef Display = Type;
@@ -1109,7 +1164,7 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
     DeclareVector(copyForwardName(Name));
     DeclareVector(printedForwardedVar(Name, 0));
   }
-  std::set<std::string> VisibleAssigned;
+  HighExprSet PrintedUses;
   std::function<void(const std::vector<HighStmt> &, bool)> CollectPrinted;
   CollectPrinted = [&](const std::vector<HighStmt> &Stmts, bool InCleanup) {
     for (const HighStmt &S : Stmts) {
@@ -1142,7 +1197,7 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
         const bool SkipCleanupReturn = InCleanup && S.Kind == StmtKind::Return;
         if (!SkipCleanupReturn &&
             !(InferredVoid && S.Kind == StmtKind::Return)) {
-          forEachRhsExpr(S, [&](const ExprPtr &E) {
+          forEachRhsExprAndFilter(S, [&](const ExprPtr &E) {
             if (!E)
               return;
             int64_t Delta = 0;
@@ -1153,7 +1208,7 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
             // slots.  Walking into them would collect the frame-pointer
             // temp (`v2`) that never appears in C.
             std::function<void(const HighExpr &)> Rec = [&](const HighExpr &N) {
-              if (namedFrameSlot(N))
+              if (!PrintedUses.insert(&N).second || namedFrameSlot(N))
                 return;
               if (N.Kind == ExprKind::Load && !N.Operands.empty() &&
                   N.Operands[0] && namedFrameSlot(*N.Operands[0]))
@@ -1246,38 +1301,19 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
     UsedVars.try_emplace(Name, NdType::makeInt(4, false));
     VisibleAssigned.insert(Name);
   }
-  // A landing pad receives the exception object and its selector from the
-  // unwinder, which no C statement models: the names are declared wherever
-  // the pad's code reads them.
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    forEachExpr(S, [&](const ExprPtr &Root) {
-      std::vector<const HighExpr *> Work{Root.get()};
-      while (!Work.empty()) {
-        const HighExpr *E = Work.back();
-        Work.pop_back();
-        if (!E)
-          continue;
-        if ((E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi) &&
-            (E->Var.Kind == MedVar::EHException ||
-             E->Var.Kind == MedVar::EHSelector))
-          VisibleAssigned.insert(varName(E->Var));
-        for (const ExprPtr &Operand : E->Operands)
-          Work.push_back(Operand.get());
-        Work.push_back(E->IndirectTarget.get());
-      }
-    });
-  });
-
   // Every variable the IR mentions, under its own and its forwarded name, is
   // a candidate for a late declaration if the rendered body names it.
   {
     std::map<std::string, TypeRef> AllVars;
     walkStmts(Func.Body, [&](const HighStmt &S) {
-      forEachExpr(S, [&](const ExprPtr &E) {
+      forEachExprAndFilter(S, [&](const ExprPtr &E) {
         if (!E)
           return;
         collectUsedVarsExpr(*E, AllVars, VarFn);
-        collectUsedVarsExpr(*E, AllVars, PrintedVarFn);
+        // Apart from forwarded and projected results, the printed view
+        // only filters names already seen under their original spelling.
+        if (!CopyForward.empty() || !ProjectedResultNames.empty())
+          collectUsedVarsExpr(*E, AllVars, PrintedVarFn);
       });
     });
     for (const auto &[Name, Ty] : AllVars)
@@ -1309,14 +1345,10 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
     DeclaredNames.insert(Name);
     emitIndent(1);
     TypeRef Ty = Local.Type;
-    if (auto *Debug =
-            CurrentFunc ? functionDebugContext(*CurrentFunc) : nullptr) {
-      // A debug type C cannot spell leaves the local its recovered type, as
-      // debugTypeForDisplacement does.
-      if (auto Var = Debug->resolveVariable(CurrentFunc->Entry, Local.StackOff);
-          Var && Var->Type && hasCValueLayout(Var->Type))
-        Ty = Var->Type;
-    }
+    if (CurrentFunc)
+      if (TypeRef DebugTy =
+              debugTypeForDisplacement(*CurrentFunc, Local.StackOff))
+        Ty = std::move(DebugTy);
     auto ExplicitTy = ExplicitDeclarations.find(Name);
     if (ExplicitTy == ExplicitDeclarations.end())
       ExplicitTy = ExplicitDeclarations.find(Local.Name);
@@ -1346,8 +1378,13 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
            Spelling(Argument->second) == Transported))
         Ty = Found->second;
     }
+    // The assignments of a pointer write one (writeStmtImpl), also of a call
+    // that is declared to return the address as a number.
     if (auto It = CallResultTypes.find(Name);
-        It != CallResultTypes.end() && It->second)
+        It != CallResultTypes.end() && It->second &&
+        !WiderThanResult.contains(Name) &&
+        !(Ty && Ty->Kind == NdTypeKind::Ptr &&
+          It->second->Kind == NdTypeKind::Int && It->second->Size == Ty->Size))
       Ty = It->second;
     const auto Argument = ArgumentLocals.find(Name);
     if (Argument != ArgumentLocals.end() && Argument->second.View && Ty &&
@@ -1406,9 +1443,26 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
     if (!VisibleAssigned.count(Name) && !isEmittedParamName(Name) &&
         !JoinPhiNames.count(Name))
       continue;
+    auto ExplicitTy = ExplicitDeclarations.find(Name);
+    if (Name == InitialPointer && TransportedPointers.count(Name) &&
+        Ty == TransportedPointers.at(Name) &&
+        !Ty->Pointee->SourceName.empty() &&
+        ExplicitTy == ExplicitDeclarations.end() &&
+        !Analysis.DeadVars.count(Name)) {
+      std::string Stem = Ty->Pointee->SourceName;
+      Stem.front() = llvm::toLower(Stem.front());
+      const auto Local = MemoryIdentifiers.allocate(Stem);
+      if (!namesFileScope(Local) && !UsedVars.count(Local) &&
+          !DeclaredNames.count(Local) && !DeferredDecls.count(Local)) {
+        ProjectedResultNames[Name] = Local;
+        DeclaredCTypes[Local] = Ty;
+        DeclaredCNames.insert(Local);
+        PointerInitializer = &Func.Body.front();
+        continue;
+      }
+    }
     DeclaredNames.insert(Name);
     emitIndent(1);
-    auto ExplicitTy = ExplicitDeclarations.find(Name);
     EmitDeclaration(Name, Ty, ExplicitTy);
     const HighExpr *Inferred = nullptr;
     if (Printf != PrintfLoads.end() && Ty == Printf->second.View)
@@ -1661,8 +1715,7 @@ void HighCWriter::writeFunction(const HighFunc &Func) {
                << " */\n";
             const auto Decl = "int8_t " + functionIdentifier(Func) +
                               "(void* arg0, int32_t arg1, int32_t arg2)";
-            Init->write(OS, Decl, B.Words.empty() ? B.Name : B.Words, B.Base,
-                        B.Pad);
+            Init->write(OS, Decl, backingObject(B), B.Base, B.Pad);
             return true;
           }
           return false;
@@ -1697,7 +1750,7 @@ void HighCWriter::writeFunction(const HighFunc &Func) {
                 B.Header || B.External || B.UsesOriginalAddress)
               continue;
             const std::string Storage =
-                (B.Words.empty() ? B.Name : B.Words) + "+" +
+                backingObject(B) + "+" +
                 std::to_string(B.Pad + (R->ResetWord - B.Base));
             OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry)
                << " */\n";
@@ -1719,7 +1772,7 @@ void HighCWriter::writeFunction(const HighFunc &Func) {
         const auto *Translate = Get(Frame->Translate);
         const auto *Check = Get(Frame->Check);
         const auto Type = typeToC(Func.ReturnType);
-        if (!Translate || Translate->Params.size() != 2 || !Plain(*Translate) ||
+        if (!Translate || Translate->Params.size() != 1 || !Plain(*Translate) ||
             !Check || Check->Params.size() != 1 || Check->SourceTypeHint ||
             Check->IsVariadic || Check->AnalysisOnly || debugFunction(*Check) ||
             sourceBodyOrigin(*Check) ||
@@ -1733,7 +1786,7 @@ void HighCWriter::writeFunction(const HighFunc &Func) {
               B.External || B.UsesOriginalAddress)
             continue;
           const std::string Storage =
-              (B.Words.empty() ? B.Name : B.Words) + "+" +
+              backingObject(B) + "+" +
               std::to_string(B.Pad + (Frame->Cookie - B.Base));
           OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry) << " */\n";
           Frame->write(OS, functionIdentifier(Func), Type, Storage,
@@ -1956,102 +2009,140 @@ void HighCWriter::indexFrameSlotNames() {
     Index[Slot.Name].push_back(Offset);
 }
 
+void HighCWriter::collectFrameAliases(const HighFunc &Func) {
+  FrameAliases.clear();
+  AmbiguousFrameAliases.clear();
+  // Each assignment to a name, and the assigned names its value reads. A name
+  // is an alias of one place of the frame where every assignment gives it that
+  // place. A loop reads a name before the assignment that says what it holds:
+  // what depends on it waits until that is known.
+  struct Assignment {
+    unsigned Name;
+    const HighExpr *Value;
+    bool InHandler;
+    llvm::SmallVector<unsigned, 2> Reads = {};
+    bool Waits = true;
+  };
+  struct AssignedName {
+    std::string Text;
+    /// The assignments that read it.
+    llvm::SmallVector<unsigned, 2> Readers = {};
+    /// Whether some assignment gives it a value that is no frame address.
+    bool Other = false;
+  };
+  std::vector<Assignment> Assignments;
+  std::vector<AssignedName> Names;
+  llvm::StringMap<unsigned> Numbers;
+  const std::function<void(const std::vector<HighStmt> &, bool)> Collect =
+      [&](const std::vector<HighStmt> &Stmts, bool InHandler) {
+        for (const HighStmt &S : Stmts) {
+          if (!Analysis.DeadStmts.count(&S) && S.Kind == StmtKind::Assign &&
+              S.Dst && S.Val && isNamedValueExpr(*S.Dst) &&
+              S.Dst->Var.Kind != MedVar::Param)
+            if (std::string Name = varName(S.Dst->Var); !Name.empty()) {
+              const auto [It, New] = Numbers.try_emplace(
+                  Name, static_cast<unsigned>(Names.size()));
+              if (New)
+                Names.push_back({std::move(Name)});
+              Assignments.push_back({It->second, S.Val.get(), InHandler});
+            }
+          Collect(S.Body, InHandler);
+          Collect(S.ElseBody, InHandler);
+          for (const SwitchCase &C : S.Cases)
+            Collect(C.Body, InHandler);
+          Collect(S.DefaultBody, InHandler);
+          // A cleanup's registers are its own.
+          for (size_t I = 0; I < S.EHClauseBodies.size(); ++I)
+            if (I >= S.EHClauses.size() ||
+                S.EHClauses[I].Kind != HighEHClauseKind::CxxCleanup)
+              Collect(S.EHClauseBodies[I], true);
+        }
+      };
+  Collect(Func.Body, false);
+  for (unsigned At = 0; At < Assignments.size(); ++At) {
+    const std::function<void(const HighExpr &)> Read = [&](const HighExpr &E) {
+      if (isNamedValueExpr(E))
+        if (const auto It = Numbers.find(varName(E.Var)); It != Numbers.end())
+          if (!llvm::is_contained(Assignments[At].Reads, It->second)) {
+            Assignments[At].Reads.push_back(It->second);
+            Names[It->second].Readers.push_back(At);
+          }
+      E.forEachChildExpr([&](const ExprPtr &Child) {
+        if (Child)
+          Read(*Child);
+      });
+    };
+    Read(*Assignments[At].Value);
+  }
+  const auto IsKnown = [&](const AssignedName &Name) {
+    return Name.Other || FrameAliases.count(Name.Text) ||
+           AmbiguousFrameAliases.count(Name.Text);
+  };
+  // Tells what the assignment makes of its name. Returns whether the name
+  // changed: from an unknown one to an alias, and from that to none.
+  const auto Settle = [&](const Assignment &A) {
+    AssignedName &Name = Names[A.Name];
+    if (Name.Other)
+      return false;
+    const bool ReadsOther =
+        llvm::any_of(A.Reads, [&](unsigned Read) { return Names[Read].Other; });
+    if (!ReadsOther) {
+      if (llvm::any_of(A.Reads,
+                       [&](unsigned Read) { return !IsKnown(Names[Read]); }))
+        return false;
+      const llvm::SaveAndRestore Handler(InEHClauseBody, A.InHandler);
+      if (const auto Disp = frameDisplacement(*A.Value)) {
+        if (AmbiguousFrameAliases.count(Name.Text))
+          return false;
+        const auto [It, New] = FrameAliases.try_emplace(Name.Text, *Disp);
+        if (New || It->second == *Disp)
+          return New;
+        FrameAliases.erase(It);
+        AmbiguousFrameAliases.insert(Name.Text);
+        return true;
+      }
+      if (!constAddress(*A.Value) && typedMemberAccess(*A.Value)) {
+        FrameAliases.erase(Name.Text);
+        return AmbiguousFrameAliases.insert(Name.Text).second;
+      }
+    }
+    Name.Other = true;
+    FrameAliases.erase(Name.Text);
+    return true;
+  };
+  std::vector<unsigned> Work;
+  const auto Wait = [&](unsigned At) {
+    if (!Assignments[At].Waits) {
+      Assignments[At].Waits = true;
+      Work.push_back(At);
+    }
+  };
+  for (unsigned At = Assignments.size(); At-- > 0;)
+    Work.push_back(At);
+  const auto Run = [&] {
+    while (!Work.empty()) {
+      const unsigned At = Work.back();
+      Work.pop_back();
+      Assignments[At].Waits = false;
+      if (Settle(Assignments[At]))
+        llvm::for_each(Names[Assignments[At].Name].Readers, Wait);
+    }
+  };
+  Run();
+  // What only its own assignments say starts nowhere.
+  for (AssignedName &Name : Names)
+    if (!IsKnown(Name)) {
+      Name.Other = true;
+      llvm::for_each(Name.Readers, Wait);
+    }
+  Run();
+}
+
 void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
   FrameSlotOffsetsByName.reset();
   FrameSlots.clear();
   FrameAddressEscapes = false;
-  FrameAliases.clear();
-  AmbiguousFrameAliases.clear();
-  const bool SavedHandler = InEHClauseBody;
-  // Names this walk assigns a value that is no frame address: one derived
-  // from an alias a later assignment proved ambiguous no longer is one.
-  // Nearly every name ends up here, and the walk repeats to a fixed point.
-  llvm::StringSet<> NotFrameAddresses;
-  std::function<bool(const HighExpr &, unsigned)> ReadsNotFrame =
-      [&](const HighExpr &E, unsigned Depth) {
-        if (NotFrameAddresses.empty() ||
-            Depth > limits::kMaxIntegerViewUnwrapDepth * 4)
-          return Depth > limits::kMaxIntegerViewUnwrapDepth * 4;
-        if ((E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) &&
-            NotFrameAddresses.count(varName(E.Var)))
-          return true;
-        bool Reads = false;
-        E.forEachChildExpr([&](const ExprPtr &Child) {
-          Reads = Reads || (Child && ReadsNotFrame(*Child, Depth + 1));
-        });
-        return Reads;
-      };
-  std::function<void(const std::vector<HighStmt> &, bool, bool)> WalkAliases;
-  WalkAliases = [&](const std::vector<HighStmt> &Stmts, bool InHandler,
-                    bool InCleanup) {
-    const bool Saved = InEHClauseBody;
-    InEHClauseBody = InHandler;
-    for (const HighStmt &S : Stmts) {
-      if (!Analysis.DeadStmts.count(&S) && S.Kind == StmtKind::Assign &&
-          S.Dst && S.Val &&
-          (S.Dst->Kind == ExprKind::Var || S.Dst->Kind == ExprKind::Phi) &&
-          S.Dst->Var.Kind != MedVar::Param) {
-        const std::string Name = varName(S.Dst->Var);
-        // A value read from a name assigned a non-frame value anywhere is no
-        // frame address either, though the alias that name had when first
-        // seen still gives it a displacement (`v10 = v9 - 4` with v9 a loop
-        // cursor whose first value is `frame_base - 20`).
-        const bool FromNotFrame =
-            NotFrameAddresses.count(Name) || ReadsNotFrame(*S.Val, 0);
-        if (!Name.empty() && !InCleanup) {
-          if (FromNotFrame) {
-            FrameAliases.erase(Name);
-            NotFrameAddresses.insert(Name);
-          } else if (const auto Disp = frameDisplacement(*S.Val)) {
-            if (AmbiguousFrameAliases.count(Name)) {
-              FrameAliases.erase(Name);
-            } else if (auto It = FrameAliases.find(Name);
-                       It == FrameAliases.end()) {
-              FrameAliases[Name] = *Disp;
-            } else if (It->second != *Disp) {
-              FrameAliases.erase(Name);
-              AmbiguousFrameAliases.insert(Name);
-            }
-          } else if (typedMemberAccess(*S.Val)) {
-            FrameAliases.erase(Name);
-            AmbiguousFrameAliases.insert(Name);
-          } else {
-            FrameAliases.erase(Name);
-            NotFrameAddresses.insert(Name);
-          }
-        }
-      }
-      WalkAliases(S.Body, InHandler, InCleanup);
-      WalkAliases(S.ElseBody, InHandler, InCleanup);
-      for (const auto &C : S.Cases)
-        WalkAliases(C.Body, InHandler, InCleanup);
-      WalkAliases(S.DefaultBody, InHandler, InCleanup);
-      for (size_t I = 0; I < S.EHClauseBodies.size(); ++I) {
-        const bool Cleanup =
-            I < S.EHClauses.size() &&
-            S.EHClauses[I].Kind == HighEHClauseKind::CxxCleanup;
-        WalkAliases(S.EHClauseBodies[I], true, Cleanup);
-      }
-    }
-    InEHClauseBody = Saved;
-  };
-  auto CollectAliases = [&]() {
-    FrameAliases.clear();
-    AmbiguousFrameAliases.clear();
-    NotFrameAddresses.clear();
-    bool Grew = true;
-    unsigned Guard = 0;
-    while (Grew && Guard++ < limits::kMaxFrameAliasFixedPoint) {
-      const auto Before = FrameAliases;
-      const size_t NotBefore = NotFrameAddresses.size();
-      WalkAliases(Func.Body, false, false);
-      for (auto It = FrameAliases.begin(); It != FrameAliases.end();)
-        It = NotFrameAddresses.contains(It->first) ? FrameAliases.erase(It)
-                                                   : std::next(It);
-      Grew = FrameAliases != Before || NotFrameAddresses.size() != NotBefore;
-    }
-  };
-  CollectAliases();
+  collectFrameAliases(Func);
   std::map<int64_t, TypeRef> InferredSlotTypes;
   auto Note = [&](const HighExpr *Addr, const TypeRef &Ty,
                   bool AddressTaken = false, bool IsStore = false,
@@ -2080,11 +2171,9 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
     } else {
       Slot.UsedAsMemory = true;
     }
-    const uint64_t Mag = static_cast<uint64_t>(*Disp < 0 ? -*Disp : *Disp);
-    const std::string Synthetic =
-        (*Disp < 0 ? "var_m" : "var_") + llvm::utohexstr(Mag);
+    const std::string Synthetic = frameSlotName(*Disp);
     const std::string DebugName = debugNameForDisplacement(Func, *Disp);
-    if (!DebugName.empty() && !isReservedParamDisplayName(DebugName))
+    if (!DebugName.empty())
       Slot.Name = DebugName;
     else if (Slot.Name.empty() || isReservedParamDisplayName(Slot.Name))
       Slot.Name = Synthetic;
@@ -2105,6 +2194,7 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
   // run-time choice picks as such an address, with that width.
   uint16_t AccessBytes = 0;
   std::vector<std::pair<int64_t, uint16_t>> ChosenAccesses;
+  const std::map<std::string, TypeRef> Accessed = accessedTypes(Func);
   std::function<void(const HighExpr &, bool, uint64_t)> Visit;
   const auto Walk = [&](const HighExpr &E, bool AsAddress, uint64_t Bytes = 0) {
     Visit(E, AsAddress, Bytes);
@@ -2125,6 +2215,9 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
     if (E.Kind == ExprKind::Store && E.Operands.size() >= 2) {
       Note(E.Operands[0].get(), E.Operands[1] ? E.Operands[1]->Type : nullptr,
            /*AddressTaken=*/false, /*IsStore=*/true);
+      if (const auto Disp =
+              E.Operands[0] ? frameDisplacement(*E.Operands[0]) : std::nullopt)
+        FrameSlots[*Disp].FilterWrites = true;
       if (E.Operands[0])
         WalkAccessAddress(*E.Operands[0],
                           E.Operands[1] ? E.Operands[1]->Type : nullptr);
@@ -2142,7 +2235,8 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
       return;
     }
     if (!AsAddress && frameDisplacement(E)) {
-      Note(&E, Bytes ? nullptr : E.Type, /*AddressTaken=*/true,
+      // The slot an indexed access starts at is not as wide as its address.
+      Note(&E, Bytes || AccessBytes ? nullptr : E.Type, /*AddressTaken=*/true,
            /*IsStore=*/false, Bytes);
       return;
     }
@@ -2173,6 +2267,10 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
     // still need storage and initializers when split into bytes or rebuilt
     // by arithmetic, even though the complete address names no fixed slot.
     const bool ChildIsAddress = AsAddress && frameDisplacement(E);
+    // What a call inside such an address gets is a value of its own.
+    const uint16_t Saved = AccessBytes;
+    if (E.Kind == ExprKind::Call)
+      AccessBytes = 0;
     for (const ExprPtr &Op : E.Operands)
       if (Op)
         Walk(*Op, ChildIsAddress);
@@ -2180,6 +2278,7 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
     // kept in a frame slot is that slot.
     if (E.IndirectTarget)
       Walk(*E.IndirectTarget, false);
+    AccessBytes = Saved;
   };
   // A used return can expose the destination's address. Pass a count
   // only to an immediate argument, never into the expression computing it.
@@ -2234,9 +2333,17 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
         if (S.Dst)
           Walk(*S.Dst, S.Dst->Kind == ExprKind::Load);
         if (S.Val) {
+          // A choice that several accesses share stands in a variable.
+          const bool Chooses = S.Dst && isNamedValueExpr(*S.Dst) &&
+                               S.Val->Kind == ExprKind::BinOp &&
+                               S.Val->Op == NdOp::SELECT;
+          const auto Through =
+              Chooses ? Accessed.find(varName(S.Dst->Var)) : Accessed.end();
           if (S.Val->Kind == ExprKind::Call &&
               (Analysis.OmittedCallResults.count(&S) || knownVoidCall(*S.Val)))
             WalkDiscardedCall(*S.Val);
+          else if (Through != Accessed.end() && Through->second)
+            WalkAccessAddress(*S.Val, Through->second);
           else
             Walk(*S.Val, false);
         }
@@ -2265,45 +2372,14 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
     InEHClauseBody = Saved;
   };
   WalkNotes(Func.Body, false);
-  InEHClauseBody = SavedHandler;
-  // CodeView's frame-relative local offsets subtract S_FRAMEPROC's stack
-  // allocation, while HighIR's displacement also includes saved registers.
-  // The same PDB local can therefore resolve both at its real SP-relative
-  // slot and at a different frame-relative slot. Only the unique SP match
-  // may keep the debug name; the other memory object needs its own identity.
-  std::map<std::string, std::vector<int64_t>> NameDisplacements;
-  for (const auto &[Disp, Slot] : FrameSlots)
-    NameDisplacements[Slot.Name].push_back(Disp);
-  for (const auto &[Name, Disps] : NameDisplacements) {
-    if (Disps.size() < 2)
-      continue;
-    std::optional<int64_t> SPMatch;
-    bool AmbiguousSPMatch = false;
-    if (auto *Debug = functionDebugContext(Func); Debug && Func.FrameSize > 0)
-      for (int64_t Disp : Disps) {
-        const auto Var = Debug->resolveStackPointerVariable(
-            Func.Entry, Disp + static_cast<int64_t>(Func.FrameSize));
-        if (!Var || Var->IsParam || debugVariableCName(Var->Name) != Name)
-          continue;
-        if (SPMatch)
-          AmbiguousSPMatch = true;
-        SPMatch = Disp;
-      }
-    if (AmbiguousSPMatch)
-      SPMatch.reset();
-    for (int64_t Disp : Disps) {
-      if (SPMatch && Disp == *SPMatch)
-        continue;
-      NamedFrameSlot &Slot = FrameSlots[Disp];
-      const uint64_t Mag = static_cast<uint64_t>(Disp < 0 ? -Disp : Disp);
-      Slot.Name = (Disp < 0 ? "var_m" : "var_") + llvm::utohexstr(Mag);
-      if (auto It = InferredSlotTypes.find(Disp); It != InferredSlotTypes.end())
-        Slot.Type = It->second;
-      else
-        Slot.Type = NdType::makeInt(4);
-    }
-  }
-  CollectAliases();
+  // Variables of several scopes can have one name, which one object keeps.
+  // The others go by their places.
+  std::set<std::string> SlotNames;
+  for (auto &[Disp, Slot] : FrameSlots)
+    if (!SlotNames.insert(Slot.Name).second)
+      Slot.Name = frameSlotName(Disp);
+  // The names of the slots tell what more of the values are.
+  collectFrameAliases(Func);
   for (auto &[Disp, Slot] : FrameSlots)
     if (!Slot.Type)
       Slot.Type = NdType::makeInt(4);
@@ -2406,12 +2482,117 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
       Slot.AddressTaken = true;
   // The funclets an invoke runs read the frame at any offset from the
   // establisher frame, a spill this body never reads back included, and so
-  // does an SEH filter that is handed the frame: each slot is the frame's
+  // does an SEH callback that is handed the frame: each slot is the frame's
   // memory, which no copy forwarding stands in for.
-  if ((!MsvcInvokes.empty() && !MsvcCatchFunclet) || sehFilterReadsFrame(Func))
+  if ((!MsvcInvokes.empty() && !MsvcCatchFunclet) ||
+      sehCallbackReadsFrame(Func))
     for (auto &[Disp, Slot] : FrameSlots)
       Slot.AddressTaken = true;
   indexFrameSlotNames();
+}
+
+void HighCWriter::forEachNameRead(
+    const HighStmt &Stmt, llvm::function_ref<void(std::string)> Fn) const {
+  const std::function<void(const HighExpr &)> Visit = [&](const HighExpr &E) {
+    if (E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) {
+      if (std::string Name = varName(E.Var); !Name.empty())
+        Fn(std::move(Name));
+      return;
+    }
+    E.forEachChildExpr([&](const ExprPtr &Child) {
+      if (Child)
+        Visit(*Child);
+    });
+  };
+  // A return of a function printed `void` reads only the call it hands back,
+  // which prints as a statement.
+  if (Analysis.VoidReturns && Stmt.Kind == StmtKind::Return) {
+    if (const HighExpr *Call =
+            Stmt.RetVal ? returnedCall(*Stmt.RetVal) : nullptr)
+      Visit(*Call);
+    return;
+  }
+  if (Stmt.Dst && !isNamedValueExpr(*Stmt.Dst))
+    Visit(*Stmt.Dst);
+  forEachRhsExprAndFilter(Stmt, [&](const ExprPtr &E) {
+    if (E)
+      Visit(*E);
+  });
+}
+
+std::map<std::string, std::vector<const HighStmt *>>
+HighCWriter::definitionsByName(const HighFunc &Func) const {
+  std::map<std::string, std::vector<const HighStmt *>> Definitions;
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    if (S.Kind == StmtKind::Assign && S.Dst && isNamedValueExpr(*S.Dst))
+      Definitions[varName(S.Dst->Var)].push_back(&S);
+  });
+  return Definitions;
+}
+
+std::map<std::string, TypeRef>
+HighCWriter::accessedTypes(const HighFunc &Func) const {
+  std::map<std::string, TypeRef> Types;
+  // Access is the type of what E is the address of, if it is one.
+  const std::function<void(const HighExpr &, const TypeRef &)> Visit =
+      [&](const HighExpr &E, const TypeRef &Access) {
+        if (E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) {
+          const auto [It, First] = Types.try_emplace(varName(E.Var), Access);
+          if (!First &&
+              (!Access || !It->second || It->second->Size != Access->Size))
+            It->second = nullptr;
+          return;
+        }
+        const HighExpr *Address = nullptr;
+        TypeRef Of;
+        if (E.Kind == ExprKind::Load && !E.Operands.empty()) {
+          Address = E.Operands[0].get();
+          Of = E.Type;
+        } else if (E.Kind == ExprKind::Store && E.Operands.size() >= 2 &&
+                   E.Operands[1]) {
+          Address = E.Operands[0].get();
+          Of = E.Operands[1]->Type;
+        }
+        E.forEachChildExpr([&](const ExprPtr &Child) {
+          if (Child)
+            Visit(*Child, Child.get() == Address ? Of : nullptr);
+        });
+      };
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    if (Analysis.DeadStmts.count(&S))
+      return;
+    if (S.Dst && !isNamedValueExpr(*S.Dst))
+      Visit(*S.Dst, nullptr);
+    forEachRhsExprAndFilter(S, [&](const ExprPtr &E) {
+      if (E)
+        Visit(*E, E == S.StoreAddr && S.StoreVal ? S.StoreVal->Type : nullptr);
+    });
+  });
+  return Types;
+}
+
+std::set<std::string> HighCWriter::namesRead(
+    const HighFunc &Func,
+    const std::map<std::string, std::vector<const HighStmt *>> &Definitions,
+    llvm::function_ref<bool(const HighStmt &)> Prints) const {
+  std::set<std::string> Read;
+  std::vector<std::string> Work;
+  const auto Reach = [&](std::string Name) {
+    if (Read.insert(Name).second)
+      Work.push_back(std::move(Name));
+  };
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    if (Prints(S))
+      forEachNameRead(S, Reach);
+  });
+  while (!Work.empty()) {
+    const std::string Name = std::move(Work.back());
+    Work.pop_back();
+    if (const auto It = Definitions.find(Name); It != Definitions.end())
+      for (const HighStmt *Definition : It->second)
+        forEachNameRead(*Definition, Reach);
+  }
+  return Read;
 }
 
 void HighCWriter::invalidateJoinPhiFrameAliases(const HighFunc &Func) {
@@ -2428,14 +2609,12 @@ void HighCWriter::invalidateJoinPhiFrameAliases(const HighFunc &Func) {
         const std::string Name = varName(S.Dst->Var);
         if (!Name.empty()) {
           ++AssignCount[Name];
-          const bool Frame = frameDisplacement(*S.Val).has_value();
-          if (Frame)
-            HasFrame.insert(Name);
           // Any other value the name takes moves it off the slot, not only
           // address arithmetic: a copy of the pointer a loop advances
-          // (`lo = t89`) is neither a member access nor an addition.
-          if (typedMemberAccess(*S.Val) || !Frame)
-            HasOtherAddr.insert(Name);
+          // (`lo = t89`) is neither a member access nor an addition. An
+          // address inside a record of the frame is a place like any other: a
+          // frame pointer goes from there to objects outside the record.
+          (frameDisplacement(*S.Val) ? HasFrame : HasOtherAddr).insert(Name);
         }
       }
       Walk(S.Body);
@@ -2464,66 +2643,22 @@ void HighCWriter::invalidateJoinPhiFrameAliases(const HighFunc &Func) {
   }
   if (AmbiguousFrameAliases.empty())
     return;
-  // Each variable \p S reads, the address of an assigned memory location
-  // included.
-  auto ForEachRead = [&](const HighStmt &S,
-                         const std::function<void(std::string)> &Fn) {
-    std::function<void(const HighExpr &)> Visit = [&](const HighExpr &E) {
-      if (E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) {
-        if (std::string Name = varName(E.Var); !Name.empty())
-          Fn(std::move(Name));
-        return;
-      }
-      E.forEachChildExpr([&](const ExprPtr &Child) {
-        if (Child)
-          Visit(*Child);
-      });
-    };
-    // A return of a function printed `void` reads only the call it hands
-    // back, which prints as a statement.
-    if (Analysis.VoidReturns && S.Kind == StmtKind::Return) {
-      if (const HighExpr *Call = S.RetVal ? returnedCall(*S.RetVal) : nullptr)
-        Visit(*Call);
-      return;
-    }
-    forEachExpr(S, [&](const ExprPtr &E) {
-      if (E && (E != S.Dst ||
-                (E->Kind != ExprKind::Var && E->Kind != ExprKind::Phi)))
-        Visit(*E);
-    });
-  };
-  std::map<std::string, std::vector<const HighStmt *>> Definitions;
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (S.Kind == StmtKind::Assign && S.Dst &&
-        (S.Dst->Kind == ExprKind::Var || S.Dst->Kind == ExprKind::Phi))
-      Definitions[varName(S.Dst->Var)].push_back(&S);
-  });
   // The alias prints by name, so its definitions print again only when a
-  // printed statement reads it.  Reads continue through the definitions of
-  // each name read, since a hidden definition may print where it is
-  // forwarded.  The definitions of a name nothing printed reads stay hidden.
-  std::set<std::string> Read;
-  std::vector<std::string> Work;
-  auto Reach = [&](std::string Name) {
-    if (Read.insert(Name).second)
-      Work.push_back(std::move(Name));
-  };
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (!Analysis.DeadStmts.count(&S))
-      ForEachRead(S, Reach);
-  });
-  while (!Work.empty()) {
-    const std::string Name = std::move(Work.back());
-    Work.pop_back();
-    for (const HighStmt *Def : Definitions[Name])
-      ForEachRead(*Def, Reach);
-  }
+  // printed statement reads it.  The definitions of a name nothing printed
+  // reads stay hidden.
+  std::map<std::string, std::vector<const HighStmt *>> Definitions =
+      definitionsByName(Func);
+  const std::set<std::string> Read =
+      namesRead(Func, Definitions, [&](const HighStmt &S) {
+        return !Analysis.DeadStmts.count(&S);
+      });
   for (auto It = AmbiguousFrameAliases.begin();
        It != AmbiguousFrameAliases.end();)
     It = Read.count(*It) ? std::next(It) : AmbiguousFrameAliases.erase(It);
   // A revived definition prints, so every definition it reads must print as
   // well, though an earlier pass may have dropped it as unused.
   std::set<std::string> Revived;
+  std::vector<std::string> Work;
   auto Revive = [&](std::string Name) {
     if (Revived.insert(Name).second)
       Work.push_back(std::move(Name));
@@ -2538,7 +2673,7 @@ void HighCWriter::invalidateJoinPhiFrameAliases(const HighFunc &Func) {
     for (const HighStmt *Def : Definitions[Name])
       if (Analysis.DeadStmts.erase(Def)) {
         Analysis.DeadVars.erase(Name);
-        ForEachRead(*Def, Revive);
+        forEachNameRead(*Def, Revive);
       }
   }
 }
@@ -3066,6 +3201,18 @@ void HighCWriter::collectFieldLoadForward(const HighFunc &Func) {
     return readsAsDeclared(
         Copy, Var, Type == FieldForwardTypes.end() ? nullptr : Type->second);
   };
+  // A local that several definitions give a value has the type of the last,
+  // but one that loads a record's pointer stays a pointer where another reads
+  // an integer of its size: the walk of a list whose link shares its place
+  // with a number (`union { size_t length; struct node *next; }`) reads that
+  // place as either, and an assignment converts what it takes.
+  const auto NoteType = [&](const std::string &Dest, TypeRef Type) {
+    TypeRef &Known = FieldForwardTypes[Dest];
+    if (AssignCount[Dest] > 1 && spellsRecordPointer(Known) &&
+        Type->Kind == NdTypeKind::Int && Type->Size == Known->Size)
+      return;
+    Known = std::move(Type);
+  };
   walkStmts(Func.Body, [&](const HighStmt &S) {
     if (stmtHiddenFromC(S) && !Analysis.DeadStmts.count(&S)) {
       const HighExpr *HiddenVal = S.Kind == StmtKind::Assign
@@ -3109,7 +3256,7 @@ void HighCWriter::collectFieldLoadForward(const HighFunc &Func) {
           FieldForwardSources[DestName] = S.Val.get();
         }
         if (Ty)
-          FieldForwardTypes[DestName] = std::move(Ty);
+          NoteType(DestName, std::move(Ty));
       } else if (auto Index = typedIndexAccess(*Val->Operands[0], AccessSize,
                                                accessClassOf(Val))) {
         if (ForwardName && readsAsDeclared(*S.Val, *Val, Index->ElemType)) {
@@ -3117,7 +3264,7 @@ void HighCWriter::collectFieldLoadForward(const HighFunc &Func) {
           FieldForwardSources[DestName] = S.Val.get();
         }
         if (Index->ElemType)
-          FieldForwardTypes[DestName] = Index->ElemType;
+          NoteType(DestName, Index->ElemType);
       }
       return;
     }
@@ -3133,8 +3280,8 @@ void HighCWriter::collectFieldLoadForward(const HighFunc &Func) {
         }
       }
       if (auto TypeIt = FieldForwardTypes.find(Src);
-          TypeIt != FieldForwardTypes.end())
-        FieldForwardTypes[DestName] = TypeIt->second;
+          TypeIt != FieldForwardTypes.end() && TypeIt->second)
+        NoteType(DestName, TypeIt->second);
     }
   });
   // A later `v1 = t22` may be the first time FieldForwardTypes reaches the
@@ -3241,7 +3388,7 @@ void HighCWriter::collectFieldLoadForward(const HighFunc &Func) {
         for (const HighStmt &S : Body) {
           if (Analysis.DeadStmts.count(&S) || stmtHiddenFromC(S))
             continue;
-          forEachRhsExpr(S, [&](const ExprPtr &E) {
+          forEachRhsExprAndFilter(S, [&](const ExprPtr &E) {
             if (E)
               Note(*E);
           });
@@ -3492,7 +3639,7 @@ void HighCWriter::collectFieldLoadForward(const HighFunc &Func) {
                 Note(*ArmS.Val, 0);
               continue;
             }
-            forEachRhsExpr(ArmS, [&](const ExprPtr &E) {
+            forEachRhsExprAndFilter(ArmS, [&](const ExprPtr &E) {
               if (E)
                 Note(*E, 0);
             });
@@ -3808,7 +3955,7 @@ void HighCWriter::collectArgumentDomains(const HighFunc &Func,
       Def.Writes.push_back(&S);
     } else if (!stmtSuppressedAsDead(S) &&
                !(S.Kind == StmtKind::Store && stmtHiddenFromC(S))) {
-      forEachRhsExpr(S, [&](const ExprPtr &E) {
+      forEachRhsExprAndFilter(S, [&](const ExprPtr &E) {
         if (S.Kind == StmtKind::Switch && S.SwitchExpr == E)
           Switches.push_back(&S);
         else if (S.Cond == E && E->Kind == ExprKind::BinOp &&
@@ -4047,7 +4194,7 @@ void HighCWriter::collectTypedPointerArgDests(const HighFunc &Func) {
       StatementCalls.insert(S.CallExpr.get());
     else if (S.Val && S.Val->Kind == ExprKind::Call)
       StatementCalls.insert(S.Val.get());
-    forEachRhsExpr(S, [&](const ExprPtr &Root) {
+    forEachRhsExprAndFilter(S, [&](const ExprPtr &Root) {
       llvm::SmallVector<const HighExpr *, 8> Pending{Root.get()};
       while (!Pending.empty()) {
         const auto E = Pending.back();
@@ -4624,8 +4771,9 @@ void HighCWriter::foldSignedJleConds(std::vector<HighStmt> &Stmts) {
   Walk(Stmts);
 }
 
-bool HighCWriter::readsThroughForwards(const HighExpr &E,
-                                       const std::string &Name) const {
+bool HighCWriter::anyNameRead(
+    const HighExpr &E,
+    llvm::function_ref<bool(const std::string &)> Wanted) const {
   std::set<std::string> Followed;
   // Expressions share subexpressions: one explored without finding the name
   // does not read it from anywhere else either.
@@ -4636,7 +4784,7 @@ bool HighCWriter::readsThroughForwards(const HighExpr &E,
     if (Cur.Kind == ExprKind::Var || Cur.Kind == ExprKind::Phi) {
       const std::string Read = varName(Cur.Var);
       const std::string Printed = copyForwardName(Read);
-      if (Read == Name || Printed == Name)
+      if (Wanted(Read) || Wanted(Printed))
         return true;
       const auto Fwd = ValueForward.find(Printed);
       return Fwd != ValueForward.end() && Fwd->second &&
@@ -4648,6 +4796,11 @@ bool HighCWriter::readsThroughForwards(const HighExpr &E,
     return Found;
   };
   return Reads(E);
+}
+
+bool HighCWriter::readsThroughForwards(const HighExpr &E,
+                                       const std::string &Name) const {
+  return anyNameRead(E, [&](const std::string &Read) { return Read == Name; });
 }
 
 void HighCWriter::collectValueForward(
@@ -4955,15 +5108,11 @@ void HighCWriter::collectValueForward(
       const int64_t Off = Stmt->Dst->Var.StackOff;
       // A named source local is part of the useful C projection. Keep its
       // assignment and declaration instead of folding it into the return.
-      if (const auto *Debug = functionDebugContext(Func)) {
-        if (auto Var = Debug->resolveVariable(Func.Entry, Off);
+      if (const auto *Debug = functionDebugContext(Func))
+        if (auto Var = Debug->resolveFrameVariable(Func.Entry, Off);
             Var && !Var->Name.empty())
           continue;
-      }
-      const uint64_t Mag =
-          Off < 0 ? uint64_t{0} - uint64_t(Off) : uint64_t(Off);
-      const std::string Generated =
-          (Off < 0 ? "var_m" : "var_") + llvm::utohexstr(Mag);
+      const std::string Generated = frameSlotName(Off);
       bool SourceNamed = false;
       for (const HighLocal &Local : Func.Locals)
         if (Local.StackOff == Off && !Local.Name.empty() &&
@@ -5095,7 +5244,7 @@ void HighCWriter::collectValueForward(
     const bool Assign = Stmt->Kind == StmtKind::Assign && Stmt->Dst;
     if (Assign)
       Names.DestName = varName(Stmt->Dst->Var);
-    forEachExpr(*Stmt, [&](const ExprPtr &E) {
+    forEachExprAndFilter(*Stmt, [&](const ExprPtr &E) {
       if (E)
         CountReads(*E, Assign && E == Stmt->Dst ? Names.DestReads : Names.Reads,
                    Names.ConditionalReads, false);
@@ -5386,7 +5535,7 @@ void HighCWriter::collectValueForward(
       };
       auto StmtAccessesMemory = [&](const HighStmt &S) {
         bool Hit = false;
-        forEachExpr(S, [&](const ExprPtr &E) {
+        forEachExprAndFilter(S, [&](const ExprPtr &E) {
           Hit = Hit || (E && AccessesMemory(*E, 0));
         });
         return Hit;
@@ -5419,7 +5568,7 @@ void HighCWriter::collectValueForward(
       const bool Escapes =
           ReadsMemory &&
           (!Load || !Slot || !SlotName || FrameAddressEscapes ||
-           isAddressTakenSlot(*SlotName) || Load != C.Stmt->Val.get());
+           slotChangesUnseen(*SlotName) || Load != C.Stmt->Val.get());
       const int64_t Width = Load && Load->Type ? Load->Type->Size : 8;
       auto Overlaps = [&](int64_t Disp, int64_t Size) {
         return Disp < *Slot + Width && *Slot < Disp + Size;
@@ -5463,7 +5612,7 @@ void HighCWriter::collectValueForward(
             return true;
         }
         bool Hit = false;
-        forEachExpr(S, [&](const ExprPtr &E) {
+        forEachExprAndFilter(S, [&](const ExprPtr &E) {
           if (!E)
             return;
           Hit = Hit || (Escapes && ExprWrites(*E, ExprWrites));
@@ -5514,7 +5663,7 @@ void HighCWriter::collectValueForward(
                                     ? US->RetVal.get()
                                     : US->Val.get();
           bool OtherEffect = false;
-          forEachExpr(*US, [&](const ExprPtr &E) {
+          forEachExprAndFilter(*US, [&](const ExprPtr &E) {
             if (!E)
               return;
             if (E.get() == Top && E->Kind == ExprKind::Call) {
@@ -5574,7 +5723,7 @@ void HighCWriter::collectValueForward(
             Changed = Changes(Holder);
           } else {
             Changed = ChangesBefore(Region, Index);
-            forEachExpr(Holder, [&](const ExprPtr &E) {
+            forEachExprAndFilter(Holder, [&](const ExprPtr &E) {
               Changed = Changed || (E && Escapes && ExprWrites(*E, ExprWrites));
             });
           }
@@ -5596,7 +5745,7 @@ void HighCWriter::collectValueForward(
       if (S.Kind == StmtKind::Store)
         return true;
       bool HasCall = S.CallExpr != nullptr;
-      forEachExpr(S, [&](const ExprPtr &E) {
+      forEachExprAndFilter(S, [&](const ExprPtr &E) {
         if (E && E->Kind == ExprKind::Call)
           HasCall = true;
       });
@@ -5714,7 +5863,7 @@ void HighCWriter::collectValueForward(
             Record->displayFieldPathAt(Offset->second, AccessSize));
       };
       bool TypedFieldUse = false;
-      forEachExpr(*UseStmt, [&](const ExprPtr &E) {
+      forEachExprAndFilter(*UseStmt, [&](const ExprPtr &E) {
         if (E && E->Kind == ExprKind::Load && !E->Operands.empty() &&
             E->Operands[0] &&
             IsRecordFieldAddress(*E->Operands[0], E->Type ? E->Type->Size : 0))
@@ -5769,7 +5918,7 @@ void HighCWriter::collectValueForward(
                   Reads.count(varName(S.Dst->Var)))
                 return true;
               bool Writes = false;
-              forEachExpr(S, [&](const ExprPtr &E) {
+              forEachExprAndFilter(S, [&](const ExprPtr &E) {
                 if (E && E->Kind == ExprKind::Call)
                   for (const MedVar &Output : E->IntrinsicOutputs)
                     Writes |= Reads.count(varName(Output)) != 0;
@@ -5829,47 +5978,6 @@ void HighCWriter::collectValueForward(
     // Otherwise the forwarded member would become the assignment's lvalue.
     AmbiguousFrameAliases.erase(C.Name);
   }
-}
-
-void HighCWriter::aliasCtorReturnThis(const HighFunc &Func) {
-  CtorThisForward.clear();
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (Analysis.DeadStmts.count(&S) || stmtHiddenFromC(S))
-      return;
-    if (S.Kind != StmtKind::Assign || !S.Dst || !S.Val)
-      return;
-    if (S.Dst->Kind != ExprKind::Var && S.Dst->Kind != ExprKind::Phi)
-      return;
-    if (S.Val->Kind != ExprKind::Call || S.Val->IntrinsicId != Intrinsic::None)
-      return;
-    const std::string Callee = callIdentifier(*S.Val);
-    const MsvcCallee *Msvc =
-        msvcCallee(Callee, Opts.Format, Opts.ItaniumCxxABI);
-    if (!Msvc || Msvc->Kind != MsvcCalleeKind::Ctor)
-      return;
-    if (S.Val->Operands.empty() || !S.Val->Operands[0])
-      return;
-    const HighExpr *This = S.Val->Operands[0].get();
-    if (isUnknownCallOperand(This))
-      return;
-    const std::string Dest = varName(S.Dst->Var);
-    if (Dest.empty() || ValueForward.count(Dest) || FieldForward.count(Dest) ||
-        CtorThisForward.count(Dest))
-      return;
-    std::function<bool(const HighExpr &)> Mentions = [&](const HighExpr &E) {
-      if ((E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) &&
-          varName(E.Var) == Dest)
-        return true;
-      for (const ExprPtr &Op : E.Operands)
-        if (Op && Mentions(*Op))
-          return true;
-      return false;
-    };
-    if (Mentions(*This))
-      return;
-    CtorThisForward[Dest] = This;
-    Analysis.OmittedCallResults.insert(&S);
-  });
 }
 
 void HighCWriter::collectUnusedCallStoreAlias(const HighFunc &Func) {
@@ -5984,139 +6092,6 @@ void HighCWriter::collectUnusedCallStoreAlias(const HighFunc &Func) {
         }
       };
   Alias(Func.Body);
-}
-
-namespace {
-
-bool isCallResultIdent(llvm::StringRef Name) {
-  if (Name.empty() ||
-      (!std::isalpha(static_cast<unsigned char>(Name.front())) &&
-       Name.front() != '_'))
-    return false;
-  for (char Ch : Name) {
-    if (!std::isalnum(static_cast<unsigned char>(Ch)) && Ch != '_')
-      return false;
-  }
-  return true;
-}
-
-std::string callResultStem(llvm::StringRef Target) {
-  const size_t Sep = Target.rfind('_');
-  llvm::StringRef Stem =
-      Sep == llvm::StringRef::npos ? Target : Target.drop_front(Sep + 1);
-  if (Stem.starts_with("Get") && Stem.size() > 3)
-    Stem = Stem.drop_front(3);
-  else if (Stem.starts_with("get") && Stem.size() > 3)
-    Stem = Stem.drop_front(3);
-  else
-    return {};
-  if (!isCallResultIdent(Stem) || isCProjectionKeyword(Stem))
-    return {};
-  return Stem.str();
-}
-
-} // namespace
-
-void HighCWriter::collectCallResultNames(const HighFunc &Func) {
-  CallResultNames.clear();
-  CallResultTypes.clear();
-  std::set<std::string> Taken;
-  for (const auto &Param : Func.Params)
-    if (!Param.Name.empty())
-      Taken.insert(Param.Name);
-  for (const auto &[Disp, Slot] : FrameSlots)
-    if (!Slot.Name.empty())
-      Taken.insert(Slot.Name);
-  for (const auto &[Id, Name] : ParamDisplayNames)
-    if (!Name.empty())
-      Taken.insert(Name);
-  Taken.insert({"this", "result", "item", "StackCookie", "retval"});
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (Analysis.DeadStmts.count(&S) || stmtHiddenFromC(S))
-      return;
-    if (S.Kind != StmtKind::Assign || !S.Dst || !S.Val)
-      return;
-    if (S.Dst->Kind != ExprKind::Var && S.Dst->Kind != ExprKind::Phi)
-      return;
-    if (S.Val->Kind != ExprKind::Call || Analysis.OmittedCallResults.count(&S))
-      return;
-    // The destination does not receive a result: no type or name from it.
-    if (knownVoidCall(*S.Val))
-      return;
-    const std::string Name = varName(S.Dst->Var);
-    if (Name.empty() || ValueForward.count(Name) || FieldForward.count(Name) ||
-        CopyForward.count(Name) || CallResultNames.count(Name))
-      return;
-    TypeRef ReturnType = callResultType(*S.Val);
-    if (auto Carrier = integerCallResultCarrier(*S.Val, ReturnType))
-      ReturnType = std::move(Carrier);
-    if (ReturnType)
-      CallResultTypes[Name] = ReturnType;
-    std::string Stem = callResultStem(callIdentifier(*S.Val));
-    // A local of a file-scope name would hide it from the code: `msg` for
-    // td_ta_event_getmsg's result where it calls msg(), or `addrinfo` for
-    // getaddrinfo's where it casts to the record's typedef.
-    if (Stem.empty() || isReservedParamDisplayName(Stem) ||
-        namesFileScope(Stem))
-      return;
-    if (Taken.count(Stem)) {
-      auto Mentions = [&](const HighExpr *E, const std::string &Want) {
-        if (!E)
-          return false;
-        bool Hit = false;
-        std::function<void(const HighExpr &)> Rec = [&](const HighExpr &N) {
-          if (Hit)
-            return;
-          if ((N.Kind == ExprKind::Var || N.Kind == ExprKind::Phi) &&
-              varName(N.Var) == Want)
-            Hit = true;
-          for (const ExprPtr &Op : N.Operands)
-            if (Op)
-              Rec(*Op);
-          if (N.IndirectTarget)
-            Rec(*N.IndirectTarget);
-        };
-        Rec(*E);
-        return Hit;
-      };
-      bool Overlap = false;
-      for (const auto &[Prev, PrevStem] : CallResultNames) {
-        if (PrevStem != Stem)
-          continue;
-        bool Seen = false;
-        walkStmts(Func.Body, [&](const HighStmt &T) {
-          if (Overlap)
-            return;
-          if (&T == &S) {
-            Seen = true;
-            return;
-          }
-          if (!Seen)
-            return;
-          if (T.Kind == StmtKind::Assign && T.Dst &&
-              (T.Dst->Kind == ExprKind::Var || T.Dst->Kind == ExprKind::Phi) &&
-              varName(T.Dst->Var) == Prev)
-            return;
-          forEachRhsExpr(T, [&](const ExprPtr &E) {
-            if (Mentions(E.get(), Prev))
-              Overlap = true;
-          });
-        });
-        if (Overlap)
-          break;
-      }
-      if (Overlap)
-        return;
-      CallResultNames[Name] = Stem;
-      if (ReturnType && !CallResultTypes.count(Stem))
-        CallResultTypes[Stem] = ReturnType;
-      return;
-    }
-    Taken.insert(Stem);
-    if (ReturnType)
-      CallResultTypes[Stem] = ReturnType;
-    CallResultNames[Name] = std::move(Stem);
-  });
 }
 
 bool HighCWriter::debugCallReturnIsDeclared(const HighExpr &Call,
@@ -6279,6 +6254,7 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
   ParamCacheEntry = Func.Entry;
   ParamBindings.assign(Func.Params.size(), {});
   ParamDebugNames.assign(Func.Params.size(), {});
+  BoundParamTypes.assign(Func.Params.size(), nullptr);
   ParamsPlaced = false;
   IndirectReturnPlaced = false;
   EmittedParamTypes.clear();
@@ -6300,13 +6276,13 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
   if (DebugFn)
     for (const auto &Param : DebugFn->Params)
       HasRecordParamTypes |= MayBeRecord(Param.second);
-  if (!DebugFn || Func.SourceTypeHint ||
-      (!DebugFn->PlatformConvention &&
-       DebugFn->CallConv != DebugCallConv::GoRegisterABI))
+  if (!DebugFn || Func.SourceTypeHint || !hasDebugParamConvention(*DebugFn))
     return;
   const size_t Count = DebugFn->Params.size();
   auto Bind = [&](size_t PI, size_t DI) {
-    ParamBindings[PI] = {static_cast<int>(DI), 0, true, false};
+    const bool Address = passesAddressOfCopy(Opts.TheArch, Opts.Format,
+                                             DebugFn->Params[DI].second);
+    ParamBindings[PI] = {static_cast<int>(DI), 0, !Address, Address};
   };
   if (isMsvcIndirectReturn(DebugFn->ReturnType, Opts.TheArch, Opts.Format) &&
       bindIndirectReturnByLocation(Func, *DebugFn)) {
@@ -6364,19 +6340,18 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
     // name C cannot spell otherwise, or one of its keywords, is no name.
     std::string Name =
         llvm::StringRef(DebugFn->Params[B.Index].first).ltrim("~.").str();
-    // GNU C also defines `unix` and `linux` as macros, which would replace
-    // the name.
     if (Name.empty() || llvm::isDigit(Name.front()) ||
         !llvm::all_of(Name,
                       [](char C) { return llvm::isAlnum(C) || C == '_'; }) ||
-        isCProjectionKeyword(Name) || Name == "unix" || Name == "linux")
+        isCProjectionKeyword(Name) || isPredefinedCMacro(Name))
       Name.clear();
     else if (isWriterVariableName(Name))
       Name += '_';
     const auto Member =
         Name.empty() ? std::nullopt : debugParamMember(*DebugFn, B, Dbg);
     ParamDebugNames[PI] = debugPieceName(Name, B, Member);
-    if (!B.Whole) {
+    BoundParamTypes[PI] = boundParamType(*DebugFn, B);
+    if (Member || !BoundParamTypes[PI]) {
       if (Member && hasCValueLayout(Member->Type) && Func.Params[PI].Type &&
           Func.Params[PI].Type->Size == B.Bytes)
         EmittedParamTypes[PI] = Member->Type;
@@ -6385,9 +6360,8 @@ void HighCWriter::bindParams(const HighFunc &Func) const {
     // A debug record's byte size alone does not describe a C type: a type C
     // cannot spell, such as a pointer to a record without a printable name or
     // validated fields, keeps the recovered machine parameter.
-    if (const TypeRef DebugType = (DebugFn->Params[B.Index].second);
-        DebugType && hasCValueLayout(DebugType))
-      EmittedParamTypes[PI] = DebugType;
+    if (hasCValueLayout(BoundParamTypes[PI]))
+      EmittedParamTypes[PI] = BoundParamTypes[PI];
   }
   // A piece's name, `result` or a source name such as `arg1` can meet another
   // parameter's name; every parameter keeps its machine name then.
@@ -6425,9 +6399,17 @@ bool HighCWriter::positionalDebugSignature(const FunctionSym &FS,
   // Windows variadic prefixes use their own ABI admission. Other platforms
   // retain the positional scalar signature below, including libSystem's
   // named pointer parameters before an Apple ARM64 stack-passed tail.
-  if (FS.IsVariadic && Opts.Format == BinaryFormat::COFF)
-    return libc::variadicCallArguments(FS, Opts.TheArch, Opts.Format)
+  if (FS.IsVariadic && Opts.Format == BinaryFormat::COFF) {
+    // Debug information states the calls of a function of the image itself,
+    // unless one passes more than the declaration lists: room for its result.
+    const std::optional<FunctionSym> Stated =
+        Dbg && FS.Addr ? Dbg->resolveCallSignature(FS.Addr) : std::nullopt;
+    return libc::variadicCallArguments(
+               Stated && Stated->Params.size() == FS.Params.size() ? *Stated
+                                                                   : FS,
+               Opts.TheArch, Opts.Format)
         .has_value();
+  }
   // A call's arguments come in the order of the registers they travel in,
   // which a function the debug information says enters with them in
   // registers need not follow.
@@ -6446,18 +6428,25 @@ bool HighCWriter::positionalDebugSignature(const FunctionSym &FS,
       !FS.ReturnType->IsEnum && FS.ReturnType->Size > 2 * Word)
     return false;
   // i386 passes a double in two stack slots, which a call lists apart.
+  // Windows x64 gives every parameter a place of its own, whichever register
+  // file its type selects there, so both kinds may meet.
   bool Integers = true, Floats = Opts.TheArch != Arch::X86;
+  bool Scalars = Opts.TheArch == Arch::X64 && Opts.Format == BinaryFormat::COFF;
   for (const auto &[Name, Type] : FS.Params) {
     (void)Name;
     if (!Type)
       return false;
-    Integers &=
+    const bool Integer =
         Type->Size <= Word &&
         (Type->Kind == NdTypeKind::Int || Type->Kind == NdTypeKind::Ptr ||
          (Type->Kind == NdTypeKind::Struct && Type->IsEnum));
-    Floats &= Type->Kind == NdTypeKind::Float && Type->Size <= sizeof(double);
+    const bool Float =
+        Type->Kind == NdTypeKind::Float && Type->Size <= sizeof(double);
+    Integers &= Integer;
+    Floats &= Float;
+    Scalars &= Integer || Float;
   }
-  if (Integers || Floats)
+  if (Integers || Floats || Scalars)
     return true;
   if (const auto Layout = c_library::standaloneIntegerRecord(FS, Opts)) {
     if (!Call)
@@ -6488,6 +6477,30 @@ bool HighCWriter::positionalDebugSignature(const FunctionSym &FS,
                                      : 0;
                         });
   return false;
+}
+
+std::optional<FloatingCallTypes>
+HighCWriter::boundCallTypes(const HighExpr &Call) const {
+  const FloatingCallArguments *Signature = Call.FloatingCallSignature.get();
+  // A record's calls name its fields apart, and a variadic call its own
+  // arguments: neither lists its callee's parameters.
+  if (Call.Kind != ExprKind::Call || Call.IsIndirectCall || !Signature ||
+      Signature->FixedCount || Signature->ReturnElements ||
+      !Signature->ParameterElements.empty())
+    return std::nullopt;
+  auto Types = floatingCallTypes(Opts.TheArch, Opts.Format, *Signature);
+  if (!Types || Types->Parameters.size() != Call.Operands.size())
+    return std::nullopt;
+  return Types;
+}
+
+bool HighCWriter::boundCallDeclares(
+    llvm::StringRef Identifier,
+    const std::optional<FloatingCallTypes> &Bound) const {
+  return Bound && (!msvcMember(Identifier) ||
+                   llvm::any_of(Bound->Parameters, [](const TypeRef &Type) {
+                     return Type->Kind == NdTypeKind::Float;
+                   }));
 }
 
 TypeRef HighCWriter::emittedParamType(const HighFunc &Func,
@@ -6531,12 +6544,17 @@ HighCWriter::unreadDeclaredParams(const HighFunc &Func) const {
             (Type->Kind == NdTypeKind::Float &&
              (Type->Size == sizeof(float) || Type->Size == sizeof(double))));
   };
+  // Win64 passes any argument in one position, a record as its bytes or as
+  // the address of a copy.
+  const bool OnePosition =
+      Opts.TheArch == Arch::X64 && Opts.Format == BinaryFormat::COFF;
   int Last = -1;
   for (const size_t PI : emittedParamIndices(Func)) {
     const DebugParamBinding &B = ParamBindings[PI];
     if (B.Result)
       continue;
-    if (B.Index < 0 || !B.Whole || !Scalar(Func.Params[PI].Type))
+    if (B.Index < 0 ||
+        (!OnePosition && (!B.Whole || !Scalar(Func.Params[PI].Type))))
       return {};
     Last = std::max(Last, B.Index);
   }
@@ -6545,7 +6563,9 @@ HighCWriter::unreadDeclaredParams(const HighFunc &Func) const {
        Index < DebugFn->Params.size(); ++Index) {
     // Placement already accounts for independent integer and FP banks. An
     // unread floating suffix is still part of the declared interface.
-    if (!Scalar(DebugFn->Params[Index].second))
+    const TypeRef &Declared = DebugFn->Params[Index].second;
+    if (!Scalar(Declared) && !(OnePosition && Declared && Declared->Size &&
+                               Declared->Kind == NdTypeKind::Struct))
       return {};
     Unread.push_back(Index);
   }
@@ -6560,6 +6580,19 @@ TypeRef HighCWriter::unreadDeclaredParamType(const HighFunc &Func,
   const TypeRef &Declared = DebugFn->Params[Index].second;
   if (Declared)
     Dbg->completeType(Declared);
+  // A record's position holds its bytes, or the address of its copy.
+  if (Declared && Declared->Kind == NdTypeKind::Struct && !Declared->IsEnum) {
+    if (passesAddressOfCopy(Opts.TheArch, Opts.Format, Declared))
+      if (const TypeRef Address = NdType::makePtr(Declared);
+          hasCValueLayout(Address))
+        return Address;
+    const uint16_t Word = pointerBytes(Opts.TheArch);
+    return NdType::makeInt(Declared->Size < Word &&
+                                   llvm::isPowerOf2_32(Declared->Size)
+                               ? Declared->Size
+                               : Word,
+                           false);
+  }
   if (TypeRef Display = Declared; Display && hasCValueLayout(Display))
     return Display;
   return NdType::makeInt(Declared ? Declared->Size : pointerBytes(Opts.TheArch),
@@ -6590,7 +6623,7 @@ std::set<int> HighCWriter::readParamIndices(const HighFunc &Func) const {
     E.forEachChildExpr([&](const ExprPtr &Child) { Walk(*Child); });
   };
   walkStmts(Func.Body, [&](const HighStmt &S) {
-    forEachExpr(S, [&](const ExprPtr &E) {
+    forEachExprAndFilter(S, [&](const ExprPtr &E) {
       if (E)
         Walk(*E);
     });
@@ -6729,184 +6762,6 @@ HighCWriter::emittedParamIndices(const HighFunc &Func) const {
   }
   EmittedParamIndices[Key] = All;
   return All;
-}
-
-void HighCWriter::hideX86SehRegistration(const HighFunc &Func) {
-  // `_except_handler3` saves FS:[0] into a frame slot and restores it on
-  // exit. The FS load/store already hide; the slot copies must not print.
-  if (Opts.TheArch != Arch::X86 || !hidesRegistrationMemory(Func))
-    return;
-
-  struct Scalar {
-    MedVar::VarKind Kind = MedVar::Temp;
-    int Id = -1;
-    int SSA = 0;
-    bool valid() const { return Id >= 0; }
-    bool operator==(const Scalar &O) const {
-      return Kind == O.Kind && Id == O.Id && SSA == O.SSA;
-    }
-  };
-  auto Peel = [this](const HighExpr *E) { return unwrapIntegerView(E); };
-  auto ScalarOf = [&](const HighExpr *E) -> Scalar {
-    E = Peel(E);
-    if (!E || (E->Kind != ExprKind::Var && E->Kind != ExprKind::Phi))
-      return {};
-    return {E->Var.Kind, E->Var.Id, E->Var.SSAVer};
-  };
-  auto IsFSLoad = [&](const HighExpr *E) {
-    E = Peel(E);
-    return E && E->Kind == ExprKind::Load &&
-           E->MemoryAddressSpace == NdMemoryAddressSpace::X86FS;
-  };
-  auto IsFSStore = [&](const HighStmt &S) {
-    if (S.Kind == StmtKind::Store)
-      return S.MemoryAddressSpace == NdMemoryAddressSpace::X86FS;
-    return S.Kind == StmtKind::Assign && S.Dst &&
-           S.Dst->Kind == ExprKind::Load &&
-           S.Dst->MemoryAddressSpace == NdMemoryAddressSpace::X86FS;
-  };
-  auto SlotOfStore = [&](const HighStmt &S) -> std::optional<std::string> {
-    if (S.Kind == StmtKind::Store && S.StoreAddr)
-      return namedFrameSlot(*S.StoreAddr);
-    if (S.Kind == StmtKind::Assign && S.Dst && S.Dst->Kind == ExprKind::Load &&
-        !S.Dst->Operands.empty() && S.Dst->Operands[0])
-      return namedFrameSlot(*S.Dst->Operands[0]);
-    return std::nullopt;
-  };
-  auto SlotOfLoadVal = [&](const HighExpr *E) -> std::optional<std::string> {
-    E = Peel(E);
-    if (!E || E->Kind != ExprKind::Load || E->Operands.empty() ||
-        !E->Operands[0])
-      return std::nullopt;
-    return namedFrameSlot(*E->Operands[0]);
-  };
-
-  std::vector<Scalar> FSLoadDests;
-  std::function<void(const std::vector<HighStmt> &)> Collect =
-      [&](const std::vector<HighStmt> &Body) {
-        for (const HighStmt &S : Body) {
-          if (S.Kind == StmtKind::Assign && S.Dst && IsFSLoad(S.Val.get()))
-            if (Scalar D = ScalarOf(S.Dst.get()); D.valid())
-              FSLoadDests.push_back(D);
-          Collect(S.Body);
-          Collect(S.ElseBody);
-          Collect(S.DefaultBody);
-          for (const auto &C : S.Cases)
-            Collect(C.Body);
-          for (const auto &Clause : S.EHClauseBodies)
-            Collect(Clause);
-        }
-      };
-  Collect(Func.Body);
-
-  auto IsFSLoadDest = [&](const HighExpr *E) {
-    Scalar S = ScalarOf(E);
-    if (!S.valid())
-      return false;
-    for (const Scalar &D : FSLoadDests)
-      if (D == S)
-        return true;
-    return false;
-  };
-
-  std::set<std::string> SehSlots;
-  std::function<void(const std::vector<HighStmt> &)> HideFS =
-      [&](const std::vector<HighStmt> &Body) {
-        for (const HighStmt &S : Body) {
-          if (S.Kind == StmtKind::Assign && S.Dst && IsFSLoad(S.Val.get()))
-            Analysis.DeadStmts.insert(&S);
-          if (IsFSStore(S))
-            Analysis.DeadStmts.insert(&S);
-          const HighExpr *Val = nullptr;
-          if (S.Kind == StmtKind::Store)
-            Val = S.StoreVal.get();
-          else if (S.Kind == StmtKind::Assign)
-            Val = S.Val.get();
-          if (Val && (IsFSLoad(Val) || IsFSLoadDest(Val)))
-            if (auto Slot = SlotOfStore(S)) {
-              SehSlots.insert(*Slot);
-              Analysis.DeadStmts.insert(&S);
-            }
-          HideFS(S.Body);
-          HideFS(S.ElseBody);
-          HideFS(S.DefaultBody);
-          for (const auto &C : S.Cases)
-            HideFS(C.Body);
-          for (const auto &Clause : S.EHClauseBodies)
-            HideFS(Clause);
-        }
-      };
-  HideFS(Func.Body);
-  if (SehSlots.empty())
-    return;
-
-  auto Mentions = [&](const HighExpr *E, Scalar Want) -> bool {
-    if (!E || !Want.valid())
-      return false;
-    std::function<bool(const HighExpr &)> Walk = [&](const HighExpr &N) {
-      if (ScalarOf(&N) == Want)
-        return true;
-      for (const auto &Op : N.Operands)
-        if (Op && Walk(*Op))
-          return true;
-      return false;
-    };
-    return Walk(*E);
-  };
-  auto LiveUse = [&](Scalar Want) {
-    bool Found = false;
-    std::function<void(const std::vector<HighStmt> &)> Walk =
-        [&](const std::vector<HighStmt> &Body) {
-          for (const HighStmt &S : Body) {
-            if (!Analysis.DeadStmts.count(&S) && !IsFSStore(S)) {
-              if (S.Dst && Mentions(S.Dst.get(), Want))
-                Found = true;
-              if (S.Val && Mentions(S.Val.get(), Want))
-                Found = true;
-              if (S.StoreAddr && Mentions(S.StoreAddr.get(), Want))
-                Found = true;
-              if (S.StoreVal && Mentions(S.StoreVal.get(), Want))
-                Found = true;
-              if (S.Cond && Mentions(S.Cond.get(), Want))
-                Found = true;
-              if (S.RetVal && Mentions(S.RetVal.get(), Want))
-                Found = true;
-              if (S.CallExpr && Mentions(S.CallExpr.get(), Want))
-                Found = true;
-            }
-            Walk(S.Body);
-            Walk(S.ElseBody);
-            Walk(S.DefaultBody);
-            for (const auto &C : S.Cases)
-              Walk(C.Body);
-            for (const auto &Clause : S.EHClauseBodies)
-              Walk(Clause);
-          }
-        };
-    Walk(Func.Body);
-    return Found;
-  };
-
-  std::function<void(const std::vector<HighStmt> &)> HideRestore =
-      [&](const std::vector<HighStmt> &Body) {
-        for (const HighStmt &S : Body) {
-          if (S.Kind == StmtKind::Assign && S.Dst && S.Val)
-            if (auto Slot = SlotOfLoadVal(S.Val.get());
-                Slot && SehSlots.count(*Slot)) {
-              Scalar D = ScalarOf(S.Dst.get());
-              if (!D.valid() || D.Kind == MedVar::Param || !LiveUse(D))
-                Analysis.DeadStmts.insert(&S);
-            }
-          HideRestore(S.Body);
-          HideRestore(S.ElseBody);
-          HideRestore(S.DefaultBody);
-          for (const auto &C : S.Cases)
-            HideRestore(C.Body);
-          for (const auto &Clause : S.EHClauseBodies)
-            HideRestore(Clause);
-        }
-      };
-  HideRestore(Func.Body);
 }
 
 void HighCWriter::foldCxxThrowConstructors(const HighFunc &Func) {
@@ -7162,7 +7017,7 @@ void HighCWriter::nameCxxCatchObjects(const HighFunc &Func) {
       E->forEachChildExpr([&](const ExprPtr &C) { Visit(C.get()); });
     };
     walkStmts(Body, [&](const HighStmt &S) {
-      forEachExpr(S, [&](const ExprPtr &E) { Visit(E.get()); });
+      forEachExprAndFilter(S, [&](const ExprPtr &E) { Visit(E.get()); });
     });
     return Binds;
   };
@@ -7346,6 +7201,57 @@ void HighCWriter::simulateCatchReaching(const HighFunc &Func) {
 }
 
 void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
+  HeldHandlers.clear();
+  PrintedHolds.clear();
+  Held.reset();
+  // On x86 a `__finally` too is found by a number that some of the code
+  // around it makes wrong.
+  const bool Numbered = Opts.TheArch == Arch::X86;
+  FinishesText = Win32Cleanup = false;
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    for (const HighEHClause &Of : S.EHClauses) {
+      Win32Cleanup |= Numbered && Of.Kind == HighEHClauseKind::SEHFinally;
+      FinishesText |= Of.Kind == HighEHClauseKind::SEHExcept;
+    }
+  });
+  FinishesText = EmitFunctionWrapper && (FinishesText || Win32Cleanup);
+  if (!FinishesText) {
+    renderFunctionProjection(Func);
+    return;
+  }
+  // What a hold needs besides goes where the finished text says.
+  std::string Text;
+  const size_t FirstAnchor =
+      SourceRecorder ? SourceRecorder->positionBuffer() : 0;
+  {
+    llvm::raw_string_ostream TextOS(Text);
+    llvm::raw_ostream *Saved = OS.redirect(&TextOS);
+    const auto Restore = llvm::make_scope_exit([&] { OS.redirect(Saved); });
+    renderFunctionProjection(Func);
+  }
+  const bool Moves = SourceRecorder && SourceRecorder->recordsPositions();
+  if (Held) {
+    Held->Complete = PrintedHolds == HeldHandlers;
+    Held->Numbered = Numbered;
+    const llvm::StringSet<> Routines = calledRoutines(Func);
+    Held->Routines = &Routines;
+    const auto Finished = c_stub::finishHeldDefinition(
+        Text, *Held, [&](llvm::ArrayRef<csyntax::Token> Tokens) {
+          return fitsGeneralRegisters(Func, Tokens, Routines);
+        });
+    HoldNames |= Finished.Names;
+    if (Moves)
+      for (const auto &Insertion : llvm::reverse(Finished.Insertions))
+        SourceRecorder->insertIntoPositionBuffer(FirstAnchor, Insertion.At,
+                                                 Insertion.Text.size());
+  }
+  if (Moves)
+    SourceRecorder->appendPositionBuffer(FirstAnchor, Text.size(), OS.tell());
+  OS << Text;
+}
+
+void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
+  RecordViewNames.clear();
   CurrentFunc = &Func;
   collectItaniumInvokes(Func);
   // A Go function's flow, planned with the unit (collectGoExceptionReferences).
@@ -7353,13 +7259,18 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   if (lowersGoExceptions(Func))
     GoLowered = planGoLowering(Func);
   FrameSlotOffsetsByName.reset();
+  // The unit's declarations may have settled names since the last answer.
+  FileScopeNamesOf = nullptr;
   StatedLocalTypes.clear();
   SourceLocalClasses.clear();
   FrameStorageActive = false;
   ProjectFrameAliasesIntoStorage = false;
   setFrameStorageSlots({});
   FrameRecordMembers.clear();
+  FrameReadBytes.clear();
+  FrameReachedBytes.clear();
   FrameRecordStart = 0;
+  CompactStorage.reset();
   IndirectFrameRecord = false;
   FrameSlotNamesBeforeStorage.clear();
   CopyForward.clear();
@@ -7378,13 +7289,14 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   ValueForward.clear();
   AssignedValuesByName.clear();
   AssignedValuesIndexed = false;
-  CallResultNames.clear();
+  ProjectedResultNames.clear();
+  PointerInitializer = nullptr;
   CallResultTypes.clear();
   UnknownOnlyNames.clear();
   CapturedEntryRegisters.clear();
   DeferredUnknownFlags.clear();
   DeferredPartialWidths.clear();
-  DeferredFlagsProvedOne.clear();
+  DeferredFlagConstants.clear();
   ReadingDeferredPayload = false;
   EmittingStmt = nullptr;
   AvailabilityFlow.reset();
@@ -7415,7 +7327,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
         ParamDisplayNames[static_cast<int>(I)] =
             Identifiers.allocate("arg" + std::to_string(I), "nd_arg");
   }
-  MemoryIdentifiers = GlobalIdentifierAllocator;
+  MemoryIdentifiers = GlobalIdentifierAllocator.localScope();
   MemoryTemporaries.clear();
   AddressTakenNames.clear();
   DeclaredCTypes.clear();
@@ -7425,10 +7337,11 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   PrintedIntegerTypes.clear();
   UnsignedCarrierTexts.clear();
   WiderMemberTexts.clear();
+  DeclaredResultTexts.clear();
   for (const auto &Param : Func.Params)
-    MemoryIdentifiers.allocate(Param.Name);
+    MemoryIdentifiers.reserveName(Param.Name);
   for (const auto &Local : Func.Locals)
-    MemoryIdentifiers.allocate(Local.Name);
+    MemoryIdentifiers.reserveName(Local.Name);
   bool UsesEntryStack = false;
   HighExprSet MemorySeen;
   std::function<void(const ExprPtr &)> ReserveNames = [&](const ExprPtr &E) {
@@ -7441,7 +7354,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
             !SourceVariableTypes::compatible(E->Type, E->Var.Size) ? 4u
             : E->Type->Kind == NdTypeKind::Float                   ? 1u
                                                                    : 2u;
-      MemoryIdentifiers.allocate(varName(E->Var));
+      MemoryIdentifiers.reserveName(varName(E->Var));
       if (Opts.SourceMap) {
         const auto Key =
             std::make_pair(Func.Entry, highSourceVariableId(E->Var));
@@ -7457,15 +7370,45 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
       AddressTakenNames.insert(varName(E->Operands[0]->Var));
     E->forEachChildExpr(ReserveNames);
   };
-  walkStmts(Func.Body,
-            [&](const HighStmt &Stmt) { forEachExpr(Stmt, ReserveNames); });
+  walkStmts(Func.Body, [&](const HighStmt &Stmt) {
+    forEachExprAndFilter(Stmt, ReserveNames);
+  });
+  // Use the same allocator as other generated identifiers. The synthetic
+  // view name cannot shadow an argument, a global or another record.
+  if (Opts.RecordDefinitions)
+    for (const auto &S : Func.Body)
+      if (S.KeepsName && S.Dst && S.Dst->Kind == ExprKind::Var &&
+          S.Dst->Var.RenameTag >= 0 && S.Val && S.Val->SourcePointerType &&
+          S.Val->SourcePointerType == S.Dst->Type &&
+          S.Val->Op == NdOp::INT_ZEXT) {
+        const auto &Base = S.Val->Operands.front();
+        const std::string Stem =
+            Base->Kind == ExprKind::Var && Base->Var.Kind == MedVar::Param
+                ? varName(Base->Var) + "_view"
+                : "record";
+        RecordViewNames.emplace(S.Dst->Var.RenameTag,
+                                MemoryIdentifiers.allocate(Stem));
+      }
   IndirectReturnName.clear();
   if (const auto DebugFn = debugFunction(Func);
       !Func.SourceTypeHint && DebugFn &&
       isMsvcIndirectReturn(DebugFn->ReturnType, Opts.TheArch, Opts.Format))
     IndirectReturnName = "result";
   PrintedIndirectReturn = false;
+  // The list can occur in a forwarded expression before we emit local
+  // declarations. Reserve its identifier along with the other frame names.
+  VaListName.clear();
+  if (const auto *Va = currentVaStart()) {
+    for (size_t I = 0; I < Va->NamedParams; ++I)
+      if (const std::string Name = debugParamName(Func, I); !Name.empty())
+        MemoryIdentifiers.reserveName(Name);
+    const std::string Name = debugNameForDisplacement(Func, Va->VaList);
+    VaListName = MemoryIdentifiers.allocate(Name, "arguments");
+  }
   Analysis = {};
+  Analysis.RecordVariableUses =
+      Opts.SourceMap ||
+      (Opts.VariableTypes && !Opts.VariableTypes->Locals.empty());
   // The passes below ask which statements C hides, and a copy of a frame
   // address into a name that is an alias of it is one.  They run before this
   // definition collects its frame slots, so they read the aliases the
@@ -7480,8 +7423,10 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     if (const auto Own = DeclaredFrameAliases->find(&Func);
         Own != DeclaredFrameAliases->end())
       FrameAliases = Own->second;
+  RegistrationStatements.clear();
   runAnalysisPasses(Func);
   collectNamedFrameSlots(Func);
+  collectRegistrationStatements(Func);
   // A fixed slot write can be read later through an indexed address even if
   // no named slot load mentions it. Preserve those writes before the
   // local-only dead-store pass runs; the backing store is selected below.
@@ -7508,7 +7453,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
       CheckDynamicFrameIndex(CheckDynamicFrameIndex, *Stmt.Dst);
     if (Stmt.StoreAddr)
       CheckDynamicFrameIndex(CheckDynamicFrameIndex, *Stmt.StoreAddr);
-    forEachRhsExpr(Stmt, [&](const ExprPtr &Expr) {
+    forEachRhsExprAndFilter(Stmt, [&](const ExprPtr &Expr) {
       if (Expr)
         CheckDynamicFrameIndex(CheckDynamicFrameIndex, *Expr);
     });
@@ -7522,7 +7467,8 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   // Copy propagation belongs to the HighIR passes, which prove reaching
   // definitions. A function-wide textual alias map cannot represent loop
   // backedges, branches, or a later redefinition of a printed variable.
-  hideX86SehRegistration(Func);
+  Analysis.DeadStmts.insert(RegistrationStatements.begin(),
+                            RegistrationStatements.end());
   if (!PreserveFrameStores)
     hideUnusedFrameSlotWrites(Func);
   {
@@ -7555,7 +7501,6 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   std::vector<ExprPtr> CaptureConversions;
   collectValueForward(Func, CaptureConversions);
   hideCleanupSlotCopyIntoCall(Func);
-  aliasCtorReturnThis(Func);
   collectFieldLoadForward(Func);
   collectTypedPointerArgDests(Func);
   foldCxxThrowConstructors(Func);
@@ -7577,6 +7522,9 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
 
   // Escaping frame addresses may designate a multi-field object (for example
   // a stack Block). Separate C locals do not preserve offsets or adjacency.
+  // An access through an aligned copy of the stack pointer keeps the whole
+  // frame, whose layout the copy was computed for.
+  bool AlignedFrame = false;
   bool NeedsFrameStorage = llvm::any_of(FrameSlots, [&](const auto &Entry) {
     const auto &[Offset, Slot] = Entry;
     if (!Slot.AddressTaken)
@@ -7628,6 +7576,16 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
         return true;
     return false;
   };
+  // FS and GS take a numeric offset. The ordinary local that happens to
+  // have the same displacement cannot supply its stack base.
+  auto NoteSegmentOffset = [&](NdMemoryAddressSpace Space,
+                               const ExprPtr &Address) {
+    if (Space != NdMemoryAddressSpace::Default && Address &&
+        frameDisplacement(*Address)) {
+      NeedsFrameStorage = true;
+      ProjectFrameAliasesIntoStorage = true;
+    }
+  };
   auto VisitFrameUses = [&](auto &&Self, const HighExpr &Expr) -> void {
     if (NeedsFrameStorage && ProjectFrameAliasesIntoStorage)
       return;
@@ -7639,6 +7597,9 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
       ProjectFrameAliasesIntoStorage = true;
       return;
     }
+    if ((Expr.Kind == ExprKind::Load || Expr.Kind == ExprKind::Store) &&
+        !Expr.Operands.empty())
+      NoteSegmentOffset(Expr.MemoryAddressSpace, Expr.Operands[0]);
     if (isNamedFrameMemory(Expr) || namedFrameSlot(Expr) ||
         frameDisplacement(Expr))
       return;
@@ -7675,19 +7636,22 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     // slot would otherwise stop the ordinary frame-use walk early.
     auto NoteAlignedFrame = [&](const ExprPtr &Expr) {
       if (Expr && ContainsAlignedFrame(ContainsAlignedFrame, *Expr, 0)) {
+        AlignedFrame = true;
         NeedsFrameStorage = true;
         ProjectFrameAliasesIntoStorage = true;
       }
     };
     NoteAlignedFrame(Stmt.Dst);
     NoteAlignedFrame(Stmt.StoreAddr);
-    forEachRhsExpr(Stmt, NoteAlignedFrame);
+    forEachRhsExprAndFilter(Stmt, NoteAlignedFrame);
     if (NeedsFrameStorage && ProjectFrameAliasesIntoStorage)
       return;
     if (Stmt.Kind == StmtKind::Assign && Stmt.Dst && Stmt.Val &&
         Stmt.Dst->Kind == ExprKind::Var &&
         Stmt.Dst->Var.Kind != MedVar::Param && frameDisplacement(*Stmt.Val))
       return;
+    if (Stmt.Kind == StmtKind::Store)
+      NoteSegmentOffset(Stmt.MemoryAddressSpace, Stmt.StoreAddr);
     if (Stmt.Kind == StmtKind::Store && Stmt.StoreAddr &&
         namedFrameSlot(*Stmt.StoreAddr)) {
       if (Stmt.StoreVal)
@@ -7696,6 +7660,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     }
     if (Stmt.Kind == StmtKind::Assign && Stmt.Dst &&
         Stmt.Dst->Kind == ExprKind::Load && !Stmt.Dst->Operands.empty() &&
+        Stmt.Dst->MemoryAddressSpace == NdMemoryAddressSpace::Default &&
         namedFrameSlot(*Stmt.Dst->Operands[0])) {
       if (Stmt.Val)
         VisitFrameUses(VisitFrameUses, *Stmt.Val);
@@ -7703,7 +7668,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     }
     if (Stmt.Kind == StmtKind::Assign && Stmt.Dst)
       VisitFrameUses(VisitFrameUses, *Stmt.Dst);
-    forEachRhsExpr(Stmt, [&](const ExprPtr &Expr) {
+    forEachRhsExprAndFilter(Stmt, [&](const ExprPtr &Expr) {
       if (Expr)
         VisitFrameUses(VisitFrameUses, *Expr);
     });
@@ -7713,10 +7678,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     const bool Saved = InEHClauseBody;
     InEHClauseBody = InHandler;
     for (const HighStmt &Stmt : Stmts) {
-      if (!NeedsFrameStorage &&
-          llvm::any_of(Stmt.EHClauses, [&](const auto &Clause) {
-            return sehFilterFrameOffset(Clause).has_value();
-          }))
+      if (!NeedsFrameStorage && sehCallbackReadsFrame(Stmt))
         NeedsFrameStorage = true;
       ConsiderFrameUse(Stmt);
       WalkFrameUses(Stmt.Body, InHandler);
@@ -7989,10 +7951,21 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     // With an aligned Win32 registration frame, Clang can allocate the frame
     // base to a register reserved by inline assembly. Keep FWAIT in its real
     // protected instruction range rather than moving it to a helper.
-    const c_stub::FaultCare Care =
-        Win32WaitFrame ? c_stub::FaultCare::InMemory : careOverFaults(Func);
+    c_stub::FaultCare Care = careOverFaults(Func);
+    if (Win32WaitFrame)
+      Care = c_stub::FaultCare::InMemory;
+    const auto WriteCare = [&] {
+      if (FinishesText)
+        Held = c_stub::HeldDefinition{static_cast<size_t>(OS.tell()), Care};
+      else
+        c_stub::writeFaultCare(OS, Care);
+    };
     if (!RecordEntry)
-      c_stub::writeFaultCare(OS, Care);
+      WriteCare();
+    // The runtime enters an unwind action with its parent's EBP. Reading
+    // the saved frame link requires the action's own prologue.
+    if (UnwindActionParent != InvalidVA)
+      OS << "__attribute__((noinline)) ";
     if (isLocalWin64Definition(Func.Entry))
       OS << "static ";
     const auto UD0Entry = Opts.TheArch == Arch::X64
@@ -8010,7 +7983,7 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
       OS << "__attribute__((naked)) ";
     if (RecordEntry) {
       OS << RecordEntry->Declaration << ";\n";
-      c_stub::writeFaultCare(OS, Care);
+      WriteCare();
       OS << "static ";
     }
     if (isMIPS(Opts.TheArch))
@@ -8052,7 +8025,7 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
       };
       walkStmts(Func.Body, [&](const HighStmt &Stmt) {
         if (!Analysis.DeadStmts.count(&Stmt))
-          forEachExpr(Stmt, Reads);
+          forEachExprAndFilter(Stmt, Reads);
       });
     }
     const bool EntryStack = UsesEntryStack && (Opts.TheArch == Arch::X86 ||
@@ -8320,8 +8293,19 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     uint64_t FrameBaseOffset = checkedStackAdd(LowerSize, EntryResidue);
     uint64_t StorageSize = checkedStackAdd(FrameBaseOffset, UpperSize);
     GoFrameBase = FrameBaseOffset;
+    // What reads the frame by the original's layout keeps every byte of it: a
+    // funclet or filter handed the frame, a recovery, a borrowed or realigned
+    // record and text settled before the storage was chosen.
+    const bool ReadByLayout =
+        CompactRecord || Bias || Win32WaitFrame || AlignedFrame ||
+        !MsvcInvokes.empty() || MsvcCatchFunclet || currentVaStart() ||
+        (GoLowered && Func.GoSource->Defers) || sehCallbackReadsFrame(Func) ||
+        llvm::any_of(Analysis.StoreFwdDeps, [](const auto &Entry) {
+          return Entry.second.count("frame_base") != 0;
+        });
     collectFrameRecordMembers(
-        Func, static_cast<int64_t>(FrameBaseOffset) - Bias, StorageSize);
+        Func, static_cast<int64_t>(FrameBaseOffset) - Bias, StorageSize,
+        ReadByLayout ? std::nullopt : Func.ObjectRegions);
     // Rebase only the exact scalar layout the borrow proof saw. A debug
     // overlay, raw byte view or any other kind of access keeps the full
     // backing and its original entry residue.
@@ -8339,13 +8323,15 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
       StorageSize = static_cast<uint64_t>(Span.end() - Span.first());
     }
     FrameRecordStart = Bias - static_cast<int64_t>(FrameBaseOffset);
-    IndirectFrameRecord = Win32WaitFrame && !FrameRecordMembers.empty();
+    // Any function that Clang expands into this one may hold an assembly.
+    IndirectFrameRecord = Win32Cleanup && !CompactStorage;
     const std::string RecordAddress =
         (IndirectFrameRecord ? "" : "&") + kFrameStorageName.str();
     // The establisher frame, as far below the entry stack pointer in the
     // storage as in the original.
     if (!MsvcInvokes.empty() && !MsvcCatchFunclet &&
-        MsvcEstablisherBytes <= FrameBaseOffset)
+        MsvcEstablisherBytes <= FrameBaseOffset &&
+        Func.ArmCxxLocalBytes <= FrameBaseOffset)
       MsvcEstablisherFrame =
           "(void *)((uint8_t *)" + RecordAddress + " + " +
           std::to_string(FrameBaseOffset - MsvcEstablisherBytes) + ")";
@@ -8353,8 +8339,10 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
         hasMIPS32BitAddressIn64BitGPR(Opts.TheArch)
             ? "const int64_t frame_base = (int64_t)(intptr_t)"
             : "const uintptr_t frame_base = (uintptr_t)";
-    emitIndent(1);
-    if (FrameRecordMembers.empty()) {
+    if (CompactStorage) {
+      FrameBaseDeclaration = writeSplitFrameStorage(Func, FrameBaseInit);
+    } else if (FrameRecordMembers.empty() && !IndirectFrameRecord) {
+      emitIndent(1);
       OS << "_Alignas(" << kSyntheticStackAlignment << ") uint8_t "
          << kFrameStorageName << "[" << StorageSize << "];\n";
       FrameBaseDeclaration = FrameBaseInit + "(" + kFrameStorageName.str() +
@@ -8364,33 +8352,18 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
       // names a structure's gaps. The tag is the function's own: the C++,
       // Go and Rust views read every record into one namespace.
       const std::string Tag = "struct frame_" + llvm::utohexstr(Func.Entry);
-      if (!IndirectFrameRecord)
-        OS << "_Alignas(" << kSyntheticStackAlignment << ") ";
-      OS << Tag << " {\n";
-      uint64_t At = 0;
-      auto Gap = [&](uint64_t End) {
-        if (End <= At)
-          return;
-        emitIndent(2);
-        OS << "uint8_t gap" << llvm::utohexstr(At) << "[" << End - At << "];\n";
-        At = End;
-      };
-      for (const auto &[Disp, Member] : FrameRecordMembers) {
-        const uint64_t Offset = static_cast<uint64_t>(Disp - FrameRecordStart);
-        Gap(Offset);
-        emitIndent(2);
-        if (Member.Type)
-          OS << declarationToC(Member.Type, Member.Name) << ";\n";
-        else
-          OS << "uint8_t " << Member.Name << "[" << Member.Size << "];\n";
-        At = Offset + Member.Size;
-      }
-      Gap(StorageSize);
-      emitIndent(1);
-      if (IndirectFrameRecord) {
-        OS << "};\n" << c_stub::win32AlignedRecord(Tag, kFrameStorageName);
+      const FrameRegion Whole{FrameRecordStart,
+                              FrameRecordStart +
+                                  static_cast<int64_t>(StorageSize)};
+      if (FrameRecordMembers.empty()) {
+        OS << c_stub::win32AlignedBytes(StorageSize, kFrameStorageName);
+      } else if (IndirectFrameRecord) {
+        writeFrameRecord(Tag, FramePiece{Whole}, StorageSize, 1);
+        OS << ";\n" << c_stub::win32AlignedRecord(Tag, kFrameStorageName);
       } else {
-        OS << "} " << kFrameStorageName << ";\n";
+        writeFrameRecord(Tag, FramePiece{Whole}, StorageSize,
+                         kSyntheticStackAlignment);
+        OS << " " << kFrameStorageName << ";\n";
       }
       FrameBaseDeclaration = FrameBaseInit + "((uint8_t *)" + RecordAddress +
                              " + " + std::to_string(FrameBaseOffset) + ")";
@@ -8419,6 +8392,7 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
   hideIncrementOnlyLoads(Func);
   std::set<std::string> PrintedAddrSlots;
   std::set<std::string> PrintedSlotStores;
+  llvm::SmallVector<std::pair<const HighStmt *, std::string>> PrintedWrites;
   std::set<std::string> PrintedSlotLoads;
   std::set<std::string> SlotNames;
   for (const auto &[Disp, Slot] : FrameSlots)
@@ -8532,6 +8506,9 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
         // writeTryBody keeps the outer InEHClauseBody, so a nested try
         // inside catch still rewrites `[frame]=val; return` as `return val`.
         CollectPrinted(S.Body, InHandler);
+        for (const HighEHClause &Clause : S.EHClauses)
+          if (Clause.FilterValue)
+            WalkPrintedAddr(*Clause.FilterValue);
         for (const auto &ClauseBody : S.EHClauseBodies)
           CollectPrinted(ClauseBody, true);
         continue;
@@ -8556,7 +8533,7 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
           return;
         if (auto Name = namedFrameSlot(*Addr);
             Name && !isCxxCatchObjectName(*Name))
-          PrintedSlotStores.insert(*Name);
+          PrintedWrites.emplace_back(&S, std::move(*Name));
       };
       if (S.Kind == StmtKind::Store) {
         NotePrintedStore(S.StoreAddr.get(), S.StoreVal.get());
@@ -8569,7 +8546,7 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
         if (S.Dst->Operands[0])
           WalkPrintedAddr(*S.Dst->Operands[0], true);
       }
-      forEachRhsExpr(S, [&](const ExprPtr &E) {
+      forEachRhsExprAndFilter(S, [&](const ExprPtr &E) {
         if (!E)
           return;
         // A direct frame address identifies the destination, but a load
@@ -8582,22 +8559,7 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
   };
   CollectPrinted(Func.Body, false);
   {
-    auto ExprHasEffect = [](const HighExpr &E) -> bool {
-      std::function<bool(const HighExpr &)> Walk = [&](const HighExpr &N) {
-        if (N.Kind == ExprKind::Call || N.Kind == ExprKind::Store)
-          return true;
-        if (N.MemoryOrdering != NdMemoryOrdering::None)
-          return true;
-        for (const ExprPtr &Op : N.Operands)
-          if (Op && Walk(*Op))
-            return true;
-        return false;
-      };
-      return Walk(E);
-    };
     auto ValIsUnusedHome = [&](const HighExpr &Val) {
-      if (ExprHasEffect(Val))
-        return false;
       if (isUnknownCallOperand(&Val))
         return true;
       const HighExpr *Inner = unwrapIntegerView(&Val);
@@ -8607,123 +8569,20 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
         return true;
       return isParamCopy(Val) || isParamCopy(*Inner);
     };
-    std::function<void(const std::vector<HighStmt> &, bool)> HideHomes;
-    HideHomes = [&](const std::vector<HighStmt> &Stmts, bool InHandler) {
-      for (const HighStmt &S : Stmts) {
-        if (!InHandler && !Analysis.DeadStmts.count(&S)) {
-          const HighExpr *Addr = nullptr;
-          const HighExpr *Val = nullptr;
-          if (S.Kind == StmtKind::Assign && S.Dst && S.Val &&
-              S.Dst->Kind == ExprKind::Load && !S.Dst->Operands.empty()) {
-            Addr = S.Dst->Operands[0].get();
-            Val = S.Val.get();
-          } else if (S.Kind == StmtKind::Store && S.StoreAddr && S.StoreVal) {
-            Addr = S.StoreAddr.get();
-            Val = S.StoreVal.get();
-          }
-          if (Addr && Val && ValIsUnusedHome(*Val) &&
-              S.MemoryOrdering == NdMemoryOrdering::None &&
-              S.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-              !typedMemberAccess(*Addr)) {
-            if (auto Name = namedFrameSlot(*Addr);
-                Name && !PrintedAddrSlots.count(*Name) &&
-                !PrintedSlotLoads.count(*Name)) {
-              bool OverlapsPrinted = false;
-              if (const auto Disp = frameDisplacement(*Addr)) {
-                uint16_t Size = Val->Type ? Val->Type->Size : 0;
-                if (auto It = FrameSlots.find(*Disp);
-                    It != FrameSlots.end() && It->second.Type)
-                  Size = std::max(Size, It->second.Type->Size);
-                if (Size == 0)
-                  Size = 1;
-                const int64_t Begin = *Disp;
-                const int64_t End = Begin + static_cast<int64_t>(Size);
-                for (const auto &[ObsDisp, Obs] : FrameSlots) {
-                  if (!PrintedAddrSlots.count(Obs.Name) &&
-                      !PrintedSlotLoads.count(Obs.Name))
-                    continue;
-                  uint16_t ObsSize = Obs.Type ? Obs.Type->Size : 1;
-                  if (ObsSize == 0)
-                    ObsSize = 1;
-                  const int64_t ObsEnd =
-                      ObsDisp + static_cast<int64_t>(ObsSize);
-                  if (Begin < ObsEnd && ObsDisp < End) {
-                    OverlapsPrinted = true;
-                    break;
-                  }
-                }
-              }
-              if (!OverlapsPrinted) {
-                Analysis.DeadStmts.insert(&S);
-                bool StillPrinted = false;
-                std::function<void(const std::vector<HighStmt> &, bool)> Find =
-                    [&](const std::vector<HighStmt> &Inner, bool Handler) {
-                      if (StillPrinted)
-                        return;
-                      const bool SavedEH = InEHClauseBody;
-                      InEHClauseBody = Handler;
-                      for (const HighStmt &T : Inner) {
-                        if (T.Kind == StmtKind::If ||
-                            T.Kind == StmtKind::While ||
-                            T.Kind == StmtKind::DoWhile ||
-                            T.Kind == StmtKind::For ||
-                            T.Kind == StmtKind::Block) {
-                          Find(T.Body, Handler);
-                          continue;
-                        }
-                        if (T.Kind == StmtKind::IfElse) {
-                          Find(T.Body, Handler);
-                          Find(T.ElseBody, Handler);
-                          continue;
-                        }
-                        if (T.Kind == StmtKind::Switch) {
-                          for (const auto &C : T.Cases)
-                            Find(C.Body, Handler);
-                          Find(T.DefaultBody, Handler);
-                          continue;
-                        }
-                        if (T.Kind == StmtKind::SEHTry ||
-                            T.Kind == StmtKind::CxxTry ||
-                            T.Kind == StmtKind::ItaniumTry) {
-                          Find(T.Body, Handler);
-                          for (const auto &Clause : T.EHClauseBodies)
-                            Find(Clause, true);
-                          continue;
-                        }
-                        if (&T == &S || Analysis.DeadStmts.count(&T) ||
-                            stmtHiddenFromC(T))
-                          continue;
-                        const HighExpr *LiveAddr = nullptr;
-                        if (T.Kind == StmtKind::Store)
-                          LiveAddr = T.StoreAddr.get();
-                        else if (T.Kind == StmtKind::Assign && T.Dst &&
-                                 T.Dst->Kind == ExprKind::Load &&
-                                 !T.Dst->Operands.empty())
-                          LiveAddr = T.Dst->Operands[0].get();
-                        if (LiveAddr)
-                          if (auto Live = namedFrameSlot(*LiveAddr);
-                              Live && *Live == *Name)
-                            StillPrinted = true;
-                      }
-                      InEHClauseBody = SavedEH;
-                    };
-                Find(Func.Body, false);
-                if (!StillPrinted)
-                  PrintedSlotStores.erase(*Name);
-              }
-            }
-          }
-        }
-        HideHomes(S.Body, InHandler);
-        HideHomes(S.ElseBody, InHandler);
-        for (const auto &C : S.Cases)
-          HideHomes(C.Body, InHandler);
-        HideHomes(S.DefaultBody, InHandler);
-        for (const auto &ClauseBody : S.EHClauseBodies)
-          HideHomes(ClauseBody, true);
-      }
-    };
-    HideHomes(Func.Body, false);
+    visitUnreadFrameWrites(
+        Func,
+        [&](const std::string &Name) {
+          return PrintedAddrSlots.count(Name) || PrintedSlotLoads.count(Name);
+        },
+        [&](const UnreadFrameWrite &Write) {
+          if (ValIsUnusedHome(Write.Value) && !typedMemberAccess(Write.Address))
+            Analysis.DeadStmts.insert(&Write.Stmt);
+        });
+    // Another statement, or a nested store expression, may still need
+    // the same declaration. Resolve statement writes after hiding homes.
+    for (auto &[Stmt, Name] : PrintedWrites)
+      if (!Analysis.DeadStmts.count(Stmt))
+        PrintedSlotStores.insert(std::move(Name));
   }
   // An enclosing slot is printed whenever one of its interior accesses is.
   for (const auto &[Disp, Slot] : FrameSlots)
@@ -8744,8 +8603,10 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
       Decl.Type = Slot.Type;
     // A slot's name has its declared type, as a local's has, whether it is
     // declared here or after the body: `var_m24 < 0` is no signed test of a
-    // uint32_t slot.
-    if (Decl.Type && Decl.Type->Kind == NdTypeKind::Int && !Decl.Type->IsEnum)
+    // uint32_t slot, nor one of the bits of a float.
+    if (Decl.Type &&
+        (Decl.Type->Kind == NdTypeKind::Float ||
+         (Decl.Type->Kind == NdTypeKind::Int && !Decl.Type->IsEnum)))
       DeclaredCTypes.emplace(Slot.Name, Decl.Type);
     const bool Printed = PrintedAddrSlots.count(Slot.Name) ||
                          PrintedSlotStores.count(Slot.Name) ||
@@ -8764,11 +8625,11 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
   }
   emitLocalDecls(Func, ParamNames);
   for (const auto &Name : DeclaredCNames)
-    MemoryIdentifiers.allocate(Name);
+    MemoryIdentifiers.reserveName(Name);
   for (const auto &[Name, Decl] : DeferredDecls)
-    MemoryIdentifiers.allocate(Name);
+    MemoryIdentifiers.reserveName(Name);
   for (const auto &Name : ParamNames)
-    MemoryIdentifiers.allocate(Name);
+    MemoryIdentifiers.reserveName(Name);
   if (EmitFunctionWrapper && hasWin32HandlerContinuation(Func))
     c_stub::preserveWin32HandlerRegisters(OS);
   collectDeferredUnknowns(Func);
@@ -8853,10 +8714,8 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
       Pos = End;
     }
   }
-  if (!FrameBaseDeclaration.empty() && BodyIdents.count("frame_base")) {
-    emitIndent(1);
-    OS << FrameBaseDeclaration << ";\n";
-  }
+  if (!FrameBaseDeclaration.empty() && BodyIdents.count("frame_base"))
+    emitRenderedStatement(1, FrameBaseDeclaration + ";");
   for (const auto &[Name, Decl] : DeferredDecls) {
     if (ParamNames.count(Name) || !BodyIdents.count(Name))
       continue;
@@ -8875,9 +8734,9 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
   // A va_start forwarder's va_list is C's own.
   if (currentVaStart() && !VaStartLastNamed.empty()) {
     emitIndent(1);
-    OS << "va_list arguments;\n";
+    OS << "va_list " << VaListName << ";\n";
     emitIndent(1);
-    OS << "va_start(arguments, " << VaStartLastNamed << ");\n";
+    OS << "va_start(" << VaListName << ", " << VaStartLastNamed << ");\n";
   }
   // A Go function's claim and activation begin as it is entered.
   writeGoEntry(Func, GoFrameBase);
@@ -8885,6 +8744,18 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     SourceRecorder->appendPositionBuffer(FirstBodyAnchor, Body.size(),
                                          OS.tell());
   OS << Body;
+  // Keep the original source identity for navigation and type edits. Publish
+  // its visible spelling after recording the underlying machine uses.
+  if (Opts.SourceMap && PointerInitializer) {
+    const auto &Var = PointerInitializer->Dst->Var;
+    auto &Variables = Opts.SourceMap->Variables;
+    const auto It = Variables.find({Func.Entry, highSourceVariableId(Var)});
+    if (It != Variables.end()) {
+      const auto &Name = ProjectedResultNames.at(rawVarName(Var));
+      It->second.Name = Name;
+      It->second.Type = DeclaredCTypes.at(Name);
+    }
+  }
   if (EmitFunctionWrapper && !IndirectReturnName.empty() &&
       !PrintedIndirectReturn) {
     emitIndent(1);

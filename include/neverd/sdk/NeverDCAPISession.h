@@ -57,6 +57,12 @@ neverd_model_rebuild_gguf_json_v1(const char *Input, const char *Output,
 
 NEVERD_API neverd_session_t neverd_session_create(void);
 NEVERD_API void neverd_session_destroy(neverd_session_t Sess);
+/// Before loading, lower the session's reuse budget for each callee-body,
+/// call-graph and call-body cache. Bytes is at least 1 MiB, or zero for the
+/// usual host defaults. This is not a process memory limit: the active
+/// analysis may need more. Returns 1 on success, 0 on error.
+NEVERD_API int neverd_session_set_analysis_cache_limit(neverd_session_t Sess,
+                                                       size_t Bytes);
 /// Returns 1 on success, replacing the image, analysis, and per-image edits.
 /// Returns 0 when preparation fails; a previously loaded session remains
 /// usable with its existing image, analysis, and edits. See
@@ -111,10 +117,32 @@ NEVERD_API const char *neverd_jvm_recover_json_v1(const char *Path,
                                                   neverd_cancel_probe_fn Stop,
                                                   void *Context);
 
+/// Inspect one local WebAssembly module or CLI assembly without executing
+/// it or searching for other assemblies. Format is "wasm" or "cil". The
+/// owned language-recovery-v1 report lists the functions the file defines
+/// by module index or MethodDef token. Instruction PCs are byte offsets
+/// within a body, offsets are file positions, and source is recovered C.
+/// A refused body retains its diagnostic and any complete instruction list.
+/// Stop is synchronous. Cancellation and budget failures publish no partial
+/// inventory. Release the report with neverd_free_string().
+NEVERD_API const char *neverd_vm_document_json_v1(const char *Path,
+                                                  const char *Format,
+                                                  neverd_cancel_probe_fn Stop,
+                                                  void *Context);
+
 /// Decompile the functions of the WebAssembly binary module at \p Path to C,
 /// as "neverd wasm" does (docs/wasm.md). \p Options is NULL or a JSON object:
 /// "functions", an array of C names and function indices, reads only those
 /// functions; "source": false names the functions without reading code.
+/// Alternatively pass only "inspect", a query object as documented in
+/// docs/wasm.md. Its "part" selects a module view, an initial slot, or a
+/// function's instructions/calls/exceptions by exact "function_index".
+/// Callers, direct paths (with "target_index"), value flow and field
+/// evidence use that same index. Check "analysis_complete" independently
+/// of the page and "unresolved_address_roots" for flow and fields.
+/// A page returns "items", "total", "offset", "next_offset" and "complete".
+/// Inspection never decompiles the module. "summary" and "slot" return a
+/// single object with no pagination.
 /// The owned report is {"ok":true,"source"?,"functions":[{"index","name",
 /// "code_offset","body_size","entry","selected"?,"refusal"?}],"data":[{
 /// "file_offset","size","active","memory"?,"address"?,"global"?,"addend"?}]}:
@@ -230,16 +258,25 @@ NEVERD_API const char *neverd_map_reference_json(const char *Path);
 NEVERD_API const char *neverd_symbol_table_reference_json(const char *Path);
 /// Read the input of the next neverd_session_load() as \p OptionsJson says
 /// instead of by its header: {"loader":"binary","processor":"x86"|"x86_64"|
-/// "arm"|"thumb"|"aarch64","base","offset","size","entry"?,"platform"?}
+/// "arm"|"thumb"|"aarch64"|"m68k","base","offset","size","entry"?,"platform"?}
 /// reads it as a binary file -- the bytes from offset on (size 0 for the
 /// rest of the file) as that processor's code at base, starting at entry
-/// (base when absent); numbers are integers or hexadecimal strings.  The
-/// platform whose conventions the code follows decides how it decompiles:
+/// (base when absent). Numbers are integers or hexadecimal strings.
+/// With "m68k", "vectors":true reads the 64 system vectors at the start
+/// of the selected bytes. The reset PC is the default entry for this layout
+/// and for a recognized Mega Drive cartridge. "additional_entries" supplies
+/// an array of further 68000 code addresses. Use "platform":"sysv" for
+/// the System V calling convention when the raw program follows it.
+/// The platform whose conventions the code follows decides how it decompiles:
 /// "sysv" (System V and AAPCS), "windows" or "darwin"; "auto", the default,
 /// reads it from the code -- where calls put their first argument, what
 /// prologues preserve, the thread block and system calls the code reaches --
 /// and assumes System V when the code shows too little.  {"loader":"evm"}
 /// reads a file as EVM bytecode.
+/// {"loader":"plugin","plugin":"Name","processor":"isa_id","offset"?,
+/// "entry"?} selects an initialized processor registered in this session.
+/// Offset is a file position, entry a logical PC. Neither the request nor
+/// a project sidecar imports code; register the plugin before loading.
 /// {"loader":"dyld-cache","cache_image":"/usr/lib/X.dylib"} selects an exact
 /// install name from neverd_dyld_cache_images_json; auto with cache_image makes
 /// the same selection. Cache inputs retain main/subcache hashes and isolate

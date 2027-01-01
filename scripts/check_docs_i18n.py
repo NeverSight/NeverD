@@ -31,9 +31,12 @@ LOCALES = (
     "zh-CN",
     "zh-TW",
 )
+# The contributor guides stay short and synchronized. Their detailed contracts
+# and evidence live in a companion reference in every language.
+CONTRIBUTOR_GUIDE_STEMS = ("architecture", "testing")
 ARCHITECTURE_DOCS = (
-    Path("docs/architecture.md"),
-    *(Path(f"docs/{locale}/architecture.md") for locale in LOCALES),
+    Path("docs/architecture-details.md"),
+    *(Path(f"docs/{locale}/architecture-details.md") for locale in LOCALES),
 )
 ARCHITECTURE_CAPABILITY_TOKENS = {
     "translation.runtime-contract": (
@@ -83,8 +86,8 @@ SBF_GUIDE_DOCS = (
     *(Path(f"docs/{locale}/sbf.md") for locale in LOCALES),
 )
 SBF_TESTING_DOCS = (
-    Path("docs/testing.md"),
-    *(Path(f"docs/{locale}/testing.md") for locale in LOCALES),
+    Path("docs/testing-details.md"),
+    *(Path(f"docs/{locale}/testing-details.md") for locale in LOCALES),
 )
 SBF_UPSTREAM_SOURCES_PATH = Path("include/neverd/sbf/runtime/SBFUpstreamSources.def")
 SBF_PROTOCOL_LIMITS_PATH = Path("include/neverd/sbf/SBFProtocolLimits.def")
@@ -1160,7 +1163,11 @@ def localized_paths(locale: str) -> tuple[Path, ...]:
 
 LOCALIZED_DOCS = tuple(path for locale in LOCALES for path in localized_paths(locale))
 MARKDOWN_DOCS = ENGLISH_DOCS + LOCALIZED_DOCS + (
+    Path("docs/architecture-plugins.md"),
+    *(Path(f"docs/{locale}/architecture-plugins.md") for locale in LOCALES),
     Path("docs/source-patching-details.md"),
+    *ARCHITECTURE_DOCS,
+    *SBF_TESTING_DOCS,
     Path("docs/driver-scheduling.md"),
     *(Path(f"docs/{locale}/driver-scheduling.md") for locale in LOCALES),
     *(Path(f"docs/{stem}.md") for stem in CONDENSED_GUIDE_STEMS),
@@ -3095,6 +3102,12 @@ def validate_driver_documents(errors: list[str], view: RepositoryView) -> None:
         require_tokens(guide.parent / "README.md", ("(driver-emulation.md)",), errors, view)
         require_tokens(
             guide.parent / "architecture.md",
+            ("NEVERD_ENABLE_DRIVER_EMULATION", "`lib/emulation`", "(driver-emulation.md)"),
+            errors,
+            view,
+        )
+        require_tokens(
+            guide.parent / "architecture-details.md",
             ("NEVERD_ENABLE_DRIVER_EMULATION", "`lib/emulation`", "(driver-emulation.md)",
              "KernelModelDeviceStack", "KernelModelIRPStack", "KernelGuestCall",
              "STATUS_MORE_PROCESSING_REQUIRED", "DriverPnp.h", "DeviceLifecycle.def",
@@ -3116,6 +3129,13 @@ def validate_driver_documents(errors: list[str], view: RepositoryView) -> None:
         )
         require_tokens(
             guide.parent / "testing.md",
+            ("NeverDDriverEmulationTests", "NeverDDriverEmulationPublicTests",
+             "'^NeverDDriverEmulation'", "(driver-emulation.md)"),
+            errors,
+            view,
+        )
+        require_tokens(
+            guide.parent / "testing-details.md",
             (
                 "NeverDDriverEmulationTests",
                 "NeverDDriverEmulationPublicTests",
@@ -3177,9 +3197,23 @@ README_SECTION_MARKER = re.compile(r'^<!-- i18n-section: ([a-z0-9-]+) -->$', re.
 README_SOURCE_REVISION = re.compile(r'^<!-- i18n-source: ([0-9a-f]{64}) -->$', re.MULTILINE)
 SYNCHRONIZED_GUIDES = (
     "process-emulation", "memory-safety", "solver", "interpreter-recovery",
-    "source-patching",
+    "source-patching", "architecture-plugins", *CONTRIBUTOR_GUIDE_STEMS,
 )
 GUIDE_SECTION_CONTRACTS = {
+    ("architecture-plugins", "workbench"): (
+        "sdk/python/examples/tiny_arch.py", "zen2-demo.bin", "uc_1fc0", "0x3a4", "tiny8.bin",
+    ),
+    ("architecture-plugins", "authoring"): (
+        "ArchitecturePlugin", "probe(data)", "load(data, architecture)", "decode(window, pc)",
+    ),
+    ("architecture-plugins", "interfaces"): (
+        "--view cfg", "--view pseudocode", "neverd_session_set_load_options",
+        "neverd_function_disasm_json", "neverd_cfg_json", "neverd_decompile",
+    ),
+    ("architecture-plugins", "zenella"): (
+        "plugins/architectures/zenella",
+        "amd_zen1_ucode", "amd_zen2_ucode", "amd_zen5_ucode", "amd_prezen_ucode",
+    ),
     ("source-patching", "compiler"): (
         "--compiler=clang", "--compiler=gcc", "--compiler=neverc", "object",
         'artifact="object"', "--language=c++", 'extern "C"', "--entry", "--func",
@@ -3516,6 +3550,44 @@ def validate_synced_guide_examples(errors: list[str], view: RepositoryView) -> N
                            + ", ".join(sorted(missing)))
 
 
+def validate_contributor_guides(errors: list[str], view: RepositoryView) -> None:
+    """Keep the contributor guides reviewed, in step and linked to their details."""
+    for stem in CONTRIBUTOR_GUIDE_STEMS:
+        source = Path(f"docs/{stem}.md")
+        original = view.read_text(source)
+        revision = hashlib.sha256(original.encode("utf-8")).hexdigest()
+        sections = readme_sections(original, source, errors, "guide")
+        for locale in (None, *LOCALES):
+            folder = Path("docs") if locale is None else Path(f"docs/{locale}")
+            path = folder / f"{stem}.md"
+            text = view.read_text(path)
+            validate_language_selector(path, stem, locale, errors, view)
+            validate_language_selector(
+                folder / f"{stem}-details.md", f"{stem}-details", locale, errors, view
+            )
+            require_tokens(path, (f"({stem}-details.md)",), errors, view)
+            if locale is None:
+                continue
+            if README_SOURCE_REVISION.findall(text) != [revision]:
+                report(errors, f"{path}: guide source revision differs from {source}; "
+                       "review the translation before updating its i18n-source SHA-256")
+            translated = readme_sections(text, path, errors, "guide")
+            for (key, expected), (_, actual) in zip(sections, translated):
+                if readme_table_signature(expected) != readme_table_signature(actual):
+                    report(errors, f"{path}: guide table rows differ in {key}")
+                expected, actual = readme_visible_text(expected), readme_visible_text(actual)
+                missing = (set(re.findall(r"`([^`\n]+)`", expected))
+                           - set(re.findall(r"`([^`\n]+)`", actual)))
+                if missing:
+                    report(errors, f"{path}: guide API/options missing in {key}: "
+                           + ", ".join(sorted(missing)))
+                if key == "banner":
+                    expected, actual = expected.split("\n", 1)[1], actual.split("\n", 1)[1]
+                if ([canonical_readme_url(url, source, {}) for url in readme_urls(expected)]
+                        != [canonical_readme_url(url, path, {}) for url in readme_urls(actual)]):
+                    report(errors, f"{path}: guide link destinations differ in {key}")
+
+
 def validate_source_patch_guides(errors: list[str], view: RepositoryView) -> None:
     """Keep target limits, reviewed translations and discoverability together."""
     stem = "source-patching"
@@ -3740,8 +3812,15 @@ def validate_matrix(errors: list[str], view: RepositoryView) -> None:
 
     validate_readme_parity(errors, view)
     validate_contributing_parity(errors, view)
+    for locale in (None, *LOCALES):
+        folder = Path("docs") if locale is None else Path(f"docs/{locale}")
+        guide = folder / "architecture-plugins.md"
+        validate_language_selector(guide, guide.stem, locale, errors, view)
+        for entry in ("README.md", "python-plugins.md"):
+            require_tokens(folder / entry, (f"({guide.name})",), errors, view)
     validate_emulation_overview(errors, view)
     validate_synced_guide_examples(errors, view)
+    validate_contributor_guides(errors, view)
     validate_source_patch_guides(errors, view)
     validate_macos_guides(errors, view)
     validate_condensed_guides(errors, view)
@@ -3829,7 +3908,7 @@ def validate_matrix(errors: list[str], view: RepositoryView) -> None:
         validate_language_selector(guide, stem, None, errors, view)
 
     require_tokens(
-        Path("docs/testing.md"),
+        Path("docs/testing-details.md"),
         (*registered_evm_tests, *TESTING_REQUIRED_TOKENS),
         errors,
         view,
@@ -3963,14 +4042,21 @@ def validate_matrix(errors: list[str], view: RepositoryView) -> None:
         require_tokens(
             testing,
             (
-                *registered_evm_tests,
-                "NeverDSBFMetadataTests",
-                "NeverDSBFSemanticTests",
-                "NeverDSBFIntegrationTests",
                 "NeverDThreadPointerTests",
                 "NeverDKvmCancellationTests",
                 "DriverBackendParityTests.cpp",
                 "-R 'EVM'",
+            ),
+            errors,
+            view,
+        )
+        require_tokens(
+            testing.with_name("testing-details.md"),
+            (
+                *registered_evm_tests,
+                "NeverDSBFMetadataTests",
+                "NeverDSBFSemanticTests",
+                "NeverDSBFIntegrationTests",
                 *TESTING_REQUIRED_TOKENS,
             ),
             errors,

@@ -59,6 +59,14 @@ class ModuleRuntimeData {
 public:
   virtual ~ModuleRuntimeData() = default;
   virtual const void *typeID() const = 0;
+  /// Resolve a validated name after source lookup. A section linker may
+  /// need a per-section bias or have exports absent from the source symbol
+  /// table. An empty result retains normal source rebasing.
+  virtual llvm::Expected<std::optional<uint64_t>>
+  resolveSymbol(llvm::StringRef,
+                const std::optional<modules::ModuleSymbol> &) const {
+    return std::optional<uint64_t>();
+  }
 };
 struct ModuleMappingPlan {
   ImageMappingPlan Image;

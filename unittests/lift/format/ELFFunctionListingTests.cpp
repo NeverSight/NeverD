@@ -1561,9 +1561,12 @@ unsigned long add_total(unsigned long i, unsigned long n) {
 }
 )";
   const fs::path Library = tmpFile("table.so");
-  const auto Built =
-      exec("clang", {"--target=x86_64-linux-gnu", "-O2", "-fPIC", "-shared",
-                     "-nostdlib", "-o", Library.string(), Source.string()});
+  const auto Built = exec("clang", {"--target=x86_64-linux-gnu",
+#if defined(__APPLE__)
+                                    "-fuse-ld=lld",
+#endif
+                                    "-O2", "-fPIC", "-shared", "-nostdlib",
+                                    "-o", Library.string(), Source.string()});
   ASSERT_EQ(Built.exitCode, 0) << Built.err;
   for (const bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM);

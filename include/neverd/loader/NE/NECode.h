@@ -17,8 +17,8 @@
 /// overlap is a conflict the listing states.  The relocations
 /// check the listing: each location a proven instruction holds lies wholly
 /// inside it after its first byte, as an operand does; a system fixup marks
-/// the first byte of an x87 instruction.  The listing decodes only; no part
-/// of NeverD lifts 16-bit code.
+/// the first byte of an x87 instruction.  The word routine lifter also
+/// uses the proven instruction boundaries and near targets.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_LOADER_NE_NECODE_H
@@ -69,6 +69,9 @@ struct CodeInstruction {
   /// goes to, wrapped within the segment.
   std::string Mnemonic;
   std::string Operands;
+  /// The target of a direct near transfer in this segment, using the
+  /// instruction pointer width of this instruction.
+  std::optional<uint16_t> NearTarget;
   /// The segment's relocations (indices into Segment::Relocations) the
   /// loader patches in its bytes, where the format's rule holds: an
   /// operand's after its first byte, a system fixup's at its WAIT or NOP.

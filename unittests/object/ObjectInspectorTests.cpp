@@ -11,6 +11,7 @@
 
 #include "../loader/Img4Fixture.h"
 #include "../loader/RPXModuleFixture.h"
+#include "../loader/VitaModuleFixture.h"
 #include "../sbf/SBFFixtureBuilder.h"
 #include "ObjectInspectorFixture.h"
 #include "gtest/gtest.h"
@@ -562,6 +563,211 @@ TEST_F(ObjectInspector, NotePlanReparsesAndPreservesTheRestOfTheFile) {
   EXPECT_EQ(code(query("note.o", Options)), "stale_plan");
 }
 
+TEST_F(ObjectInspector,
+       ImageVersionEditsUseTheFieldWidthAndRefreshTheChecksum) {
+  auto Original = web::test::nativePE();
+  constexpr uint64_t Optional = 0x98;
+  test::nativePut(Original, Optional + 64, 1, 4);
+  write("version.exe", Original);
+  write("signed.exe", test::certificatePE());
+  auto Prepared = query("version.exe", json::Object{{"action", "prepare"}});
+  ASSERT_TRUE(Prepared.getObject("plan"));
+  auto Plan = *Prepared.getObject("plan");
+  const auto Field = [this](StringRef File, StringRef ID) {
+    return query(File, json::Object{{"table", "headers"}, {"field", ID}});
+  };
+  for (const auto ID :
+       {"pe.optional.MajorImageVersion", "pe.optional.MinorImageVersion"}) {
+    const auto Report = Field("version.exe", ID);
+    ASSERT_EQ(Report.getInteger("total"), 1);
+    const auto &Version = row(Report);
+    ASSERT_EQ(Version.getBoolean("editable"), true) << ID;
+    EXPECT_EQ(Version.getString("bytes"), "0000");
+    EXPECT_EQ(Version.getString("byte_order"), "little");
+    const auto Signed = Field("signed.exe", ID);
+    ASSERT_EQ(Signed.getInteger("total"), 1);
+    EXPECT_EQ(row(Signed).getBoolean("editable"), false);
+    Plan.getArray("operations")
+        ->push_back(json::Object{
+            {"field", ID},
+            {"old_bytes", "0000"},
+            {"new_bytes", StringRef(ID).contains("Major") ? "2a00" : "3401"}});
+  }
+  for (const auto ID : {"pe.optional.Magic", "pe.optional.CheckSum",
+                        "pe.optional.MajorOperatingSystemVersion"}) {
+    const auto Report = Field("version.exe", ID);
+    ASSERT_EQ(Report.getInteger("total"), 1);
+    EXPECT_EQ(row(Report).getBoolean("editable"), false);
+  }
+  const auto Result =
+      query("version.exe", json::Object{{"action", "apply"},
+                                        {"plan", json::Object(Plan)},
+                                        {"output", path("copy.exe")}});
+  ASSERT_EQ(Result.getBoolean("published"), true) << code(Result).str();
+  auto Expected = Original;
+  test::nativePut(Expected, Optional + 44, 42, 2);
+  test::nativePut(Expected, Optional + 46, 0x134, 2);
+  const auto Check =
+      computePEChecksum(arrayRefFromStringRef(Expected), Optional + 64);
+  ASSERT_TRUE(Check);
+  test::nativePut(Expected, Optional + 64, *Check, 4);
+  auto Copy = MemoryBuffer::getFile(path("copy.exe"));
+  auto Input = MemoryBuffer::getFile(path("version.exe"));
+  ASSERT_TRUE(Copy && Input);
+  EXPECT_EQ((*Copy)->getBuffer(), Expected);
+  EXPECT_EQ((*Input)->getBuffer(), Original);
+  auto &Op = *Plan.getArray("operations")->front().getAsObject();
+  Op["field"] = "pe.optional.Magic";
+  EXPECT_EQ(
+      code(query("version.exe", json::Object{{"action", "preview"},
+                                             {"plan", json::Object(Plan)}})),
+      "read_only");
+}
+
+TEST_F(ObjectInspector, StoredFieldsResolveOnDiskAndRequireSignatureConsent) {
+  const auto Source = test::certificatePE();
+  write("signed.exe", Source);
+  const auto Headers = query("signed.exe", json::Object{{"table", "headers"}});
+  ASSERT_GT(Headers.getInteger("total").value_or(0), 30);
+  for (const auto &Value : *Headers.getArray("rows")) {
+    const auto &Header = *Value.getAsObject();
+    EXPECT_EQ(Header.getBoolean("editable"), false);
+    const auto *Copy = Header.getObject("copy_edit");
+    ASSERT_NE(Copy, nullptr) << Header.getString("name")->str();
+    EXPECT_EQ(Copy->getString("table"), "headers");
+    EXPECT_EQ(Copy->getString("format"), "uint");
+  }
+  const auto Dirs = query("signed.exe", json::Object{{"table", "directories"}});
+  EXPECT_FALSE(row(Dirs, 4).get("copy_edit"));
+  const auto Prepared =
+      query("signed.exe", json::Object{{"action", "prepare"}});
+  ASSERT_TRUE(Prepared.getObject("plan"));
+  auto Plan = *Prepared.getObject("plan");
+  auto *Ops = Plan.getArray("operations");
+  const auto Add = [&](StringRef ID, StringRef New) {
+    const auto Report =
+        query("signed.exe", json::Object{{"table", "headers"}, {"field", ID}});
+    ASSERT_EQ(Report.getInteger("total"), 1);
+    Ops->push_back(json::Object{{"kind", "stored_field"},
+                                {"table", "headers"},
+                                {"field", ID},
+                                {"old_bytes", *row(Report).get("bytes")},
+                                {"new_bytes", New}});
+  };
+  Add("pe.optional.MajorLinkerVersion", "0c");
+  Add("pe.optional.MajorOperatingSystemVersion", "0a00");
+  Add("coff.header.TimeDateStamp", "04030201");
+  Add("pe.optional.ImageBase", "0000008001000000");
+  const auto Apply = [&](bool Confirm) {
+    return query("signed.exe",
+                 json::Object{{"action", "apply"},
+                              {"plan", json::Object(Plan)},
+                              {"acknowledge_signature_impact", Confirm},
+                              {"output", path("copy.exe")}});
+  };
+  EXPECT_EQ(code(Apply(false)), "input_signed");
+  EXPECT_FALSE(sys::fs::exists(path("copy.exe")));
+  auto &Op = *Ops->front().getAsObject();
+  Op["kind"] = "field";
+  EXPECT_EQ(code(Apply(true)), "input_signed");
+  Op["kind"] = "stored_field";
+  Op["table"] = "sections";
+  EXPECT_EQ(code(Apply(true)), "read_only");
+  Op["table"] = "headers";
+  Op["old_bytes"] = "ff";
+  EXPECT_EQ(code(Apply(true)), "stale_plan");
+  Op["old_bytes"] = "00";
+  Op["new_bytes"] = "0100";
+  EXPECT_EQ(code(Apply(true)), "invalid_plan");
+  Op["new_bytes"] = "0c";
+  EXPECT_FALSE(sys::fs::exists(path("copy.exe")));
+  auto Result = Apply(true);
+  ASSERT_EQ(Result.getBoolean("published"), true) << code(Result).str();
+  EXPECT_EQ(Result.getString("signature_impact"), "may_be_invalid");
+  auto Expected = Source;
+  test::nativePut(Expected, 0x98 + 2, 12, 1);
+  test::nativePut(Expected, 0x98 + 40, 10, 2);
+  test::nativePut(Expected, 0x88, 0x1020304, 4);
+  test::nativePut(Expected, 0x98 + 24, 0x180000000, 8);
+  auto Copy = MemoryBuffer::getFile(path("copy.exe"));
+  auto Original = MemoryBuffer::getFile(path("signed.exe"));
+  ASSERT_TRUE(Copy && Original);
+  EXPECT_EQ((*Copy)->getBuffer(), Expected);
+  EXPECT_EQ((*Original)->getBuffer(), Source);
+  EXPECT_EQ(code(Apply(true)), "destination_exists");
+}
+
+TEST_F(ObjectInspector, ExplicitChecksumWinsAndInvalidHeadersDoNotPublish) {
+  const auto Source = test::peUserMetadata();
+  write("input.exe", Source);
+  const auto Prepared = query("input.exe", json::Object{{"action", "prepare"}});
+  ASSERT_TRUE(Prepared.getObject("plan"));
+  auto Plan = *Prepared.getObject("plan");
+  auto *Ops = Plan.getArray("operations");
+  Ops->push_back(json::Object{{"kind", "stored_field"},
+                              {"table", "headers"},
+                              {"field", "pe.optional.CheckSum"},
+                              {"old_bytes", "01000000"},
+                              {"new_bytes", "34120000"}});
+  const auto Apply = [&] {
+    return query("input.exe", json::Object{{"action", "apply"},
+                                           {"plan", json::Object(Plan)},
+                                           {"output", path("output.exe")}});
+  };
+  Ops->push_back(json::Object{{"kind", "stored_field"},
+                              {"table", "headers"},
+                              {"field", "pe.optional.Magic"},
+                              {"old_bytes", "0b02"},
+                              {"new_bytes", "ffff"}});
+  EXPECT_NE(Apply().getString("status"), "ok");
+  EXPECT_FALSE(sys::fs::exists(path("output.exe")));
+  Ops->pop_back();
+  Ops->push_back(json::Object{{"field", "pe.optional.MinorImageVersion"},
+                              {"old_bytes", "0000"},
+                              {"new_bytes", "0c00"}});
+  const auto Result = Apply();
+  ASSERT_EQ(Result.getBoolean("published"), true) << code(Result).str();
+  auto Expected = Source;
+  test::nativePut(Expected, 0x98 + 64, 0x1234, 4);
+  test::nativePut(Expected, 0x98 + 46, 12, 2);
+  auto Copy = MemoryBuffer::getFile(path("output.exe"));
+  ASSERT_TRUE(Copy);
+  EXPECT_EQ((*Copy)->getBuffer(), Expected);
+}
+
+TEST_F(ObjectInspector, OnlyTheFixedPEVersionValuesChange) {
+  if (tool("llvm-rc").empty() || tool("lld-link").empty())
+    GTEST_SKIP() << "llvm-rc or lld-link is unavailable";
+  write("ver.rc", "1 VERSIONINFO\nFILEVERSION 1,2,3,4\n"
+                  "PRODUCTVERSION 5,6,7,8\nBEGIN\nEND\n");
+  ASSERT_TRUE(resourceDLL("ver.rc", "ver.dll"));
+  const auto Versions = query("ver.dll", json::Object{{"table", "version"}});
+  ASSERT_EQ(Versions.getString("status"), "ok");
+  ASSERT_GE(Versions.getInteger("total").value_or(0), 3);
+  const auto &File = row(Versions);
+  const auto &Product = row(Versions, 1);
+  ASSERT_EQ(File.getBoolean("editable"), true);
+  ASSERT_EQ(Product.getBoolean("editable"), true);
+  EXPECT_EQ(row(Versions, 2).getBoolean("editable"), false);
+  EXPECT_EQ(File.getString("bytes"), "0200010004000300");
+  EXPECT_EQ(Product.getString("bytes"), "0600050008000700");
+  auto Prepared = query("ver.dll", json::Object{{"action", "prepare"}});
+  auto &Plan = *Prepared.getObject("plan");
+  Plan.getArray("operations")
+      ->push_back(json::Object{{"field", *Product.get("id")},
+                               {"old_bytes", *Product.get("bytes")},
+                               {"new_bytes", "0a0009000c000b00"}});
+  const auto Saved =
+      query("ver.dll", json::Object{{"action", "apply"},
+                                    {"plan", std::move(Plan)},
+                                    {"output", path("copy.dll")}});
+  ASSERT_EQ(Saved.getBoolean("published"), true) << code(Saved).str();
+  const auto Copy = query("copy.dll", json::Object{{"table", "version"}});
+  ASSERT_EQ(Copy.getString("status"), "ok");
+  EXPECT_EQ(row(Copy).getString("value"), "1.2.3.4");
+  EXPECT_EQ(row(Copy, 1).getString("value"), "9.10.11.12");
+}
+
 TEST_F(ObjectInspector, NativeWritersUseOnlyDeclaredUserFields) {
   struct Fixture {
     StringRef Name;
@@ -642,6 +848,36 @@ TEST_F(ObjectInspector, RawMappingRequiresAnExplicitSupportedAddressSpace) {
   EXPECT_EQ(Target[1].getAsObject()->getString("start"), "0x8000");
 }
 
+TEST_F(ObjectInspector, RawM68KMappingUsesTheSelectedVectorTable) {
+  std::string Bytes(3 + 0x104, '\0');
+  llvm::support::endian::write32be(Bytes.data() + 3, 0xfffe00);
+  llvm::support::endian::write32be(Bytes.data() + 7, 0x800102);
+  llvm::support::endian::write16be(Bytes.data() + 3 + 0x102, 0x4e75);
+  write("vector-table", Bytes);
+  const auto Inspect = [&](json::Value Vectors, json::Array Entries) {
+    return query(
+        "vector-table",
+        json::Object{{"input_kind", "raw"},
+                     {"table", "segments"},
+                     {"mapping", json::Object{{"architecture", "m68k"},
+                                              {"file_offset", 3},
+                                              {"base", "0x800000"},
+                                              {"vectors", std::move(Vectors)},
+                                              {"additional_entries",
+                                               std::move(Entries)}}}});
+  };
+  const auto Report = Inspect(true, json::Array{"0x800100"});
+  ASSERT_EQ(Report.getString("status"), "ok");
+  ASSERT_NE(Report.getObject("summary"), nullptr);
+  EXPECT_EQ(Report.getObject("summary")->getString("entry_va"), "0x800102");
+  EXPECT_EQ(Report.getObject("summary")->getString("code_start_va"),
+            "0x800100");
+  EXPECT_EQ(code(Inspect("true", {})), "invalid_mapping");
+  EXPECT_EQ(code(Inspect(true, json::Array{"0x8000fe"})), "invalid_mapping");
+  EXPECT_EQ(code(Inspect(true, json::Array{"0x800101"})), "invalid_mapping");
+  EXPECT_EQ(code(Inspect(true, json::Array{"0x800104"})), "invalid_mapping");
+}
+
 TEST_F(ObjectInspector, SBFReportsRawRelocationsAndSectionlessStrictImages) {
   const auto Strict = sbf::test::buildStrictELF();
   write("strict.so", toStringRef(Strict));
@@ -705,6 +941,25 @@ TEST_F(ObjectInspector, RegisteredLoaderRowsHaveAnInspectorDisposition) {
         return Row.getString("input_kind") == "evm";
       return Row.getString("container") == Loader;
     })) << Loader.str();
+  }
+}
+
+TEST_F(ObjectInspector, LinuxPayloadLoadersDoNotAdvertiseInspectorActions) {
+  // The ELF profile still applies to an unpacked ELF file.
+  const auto Matrix = query("", json::Object{{"action", "capabilities"}});
+  const auto *Rows = Matrix.getArray("capabilities");
+  ASSERT_TRUE(Rows);
+  for (StringRef Loader : {"linux-boot", "linux-module"}) {
+    const auto It =
+        std::find_if(Rows->begin(), Rows->end(), [&](const json::Value &Value) {
+          return Value.getAsObject()->getString("container") == Loader;
+        });
+    ASSERT_NE(It, Rows->end()) << Loader.str();
+    const auto &Row = *It->getAsObject();
+    EXPECT_EQ(Row.getString("input_kind"), "native");
+    for (StringRef Action : {"inspect", "extract", "edit-preview", "write"})
+      EXPECT_EQ(Row.getBoolean(Action), false)
+          << Loader.str() << " " << Action.str();
   }
 }
 
@@ -1519,6 +1774,163 @@ TEST_F(ObjectInspector, AWiiUModuleGivesItsTablesAndItsExpandedSections) {
                                                {"member", Member},
                                                {"output", path("none.out")}})),
         "invalid_selection");
+}
+
+TEST_F(ObjectInspector, AVitaModuleGivesItsTablesAndItsSegments) {
+  namespace vita = vita_test;
+  using Row = std::tuple<std::string, std::string, std::string>;
+  const auto Rows = [&](StringRef Name, StringRef Table,
+                        json::Object *Summary = nullptr) {
+    std::vector<Row> Out;
+    const auto Report = query(Name, json::Object{{"table", Table}});
+    EXPECT_EQ(Report.getString("status"), "ok") << Name.str();
+    if (Summary)
+      if (const auto *S = Report.getObject("summary"))
+        *Summary = *S;
+    if (const auto *Found = Report.getArray("rows"))
+      for (const auto &R : *Found) {
+        const auto *O = R.getAsObject();
+        Out.push_back({O->getString("name").value_or("").str(),
+                       O->getString("value").value_or("").str(),
+                       O->getString("description").value_or("").str()});
+      }
+    return Out;
+  };
+  const vita::TestModule Module = vita::program();
+  write("module.velf", toStringRef(Module.file()));
+  write("module.self", toStringRef(Module.signedFile()));
+  write("packed.self", toStringRef(Module.signedFile(/*IsCompressed=*/true)));
+  write("locked.self", toStringRef(Module.signedFile(/*IsCompressed=*/false,
+                                                     /*IsEncrypted=*/true)));
+  // The ELF file says the same on its own and inside a signed one.
+  for (const char *Name : {"module.velf", "module.self", "packed.self"}) {
+    SCOPED_TRACE(Name);
+    json::Object Summary;
+    EXPECT_EQ(Rows(Name, "imports", &Summary),
+              (std::vector<Row>{
+                  {"sceClibPrintf", "0x81000058",
+                   "Function of SceLibKernel. Number: 0xfa26bc62"},
+                  {"SceLibKernel_0000ABBA", "0x81000068",
+                   "Function of SceLibKernel. Number: 0xabba"},
+                  {"SceKernelStackChkGuard", "",
+                   "Variable of SceLibKernel. Number: 0x4458bcf3. Relocated "
+                   "uses: 2"},
+              }));
+    EXPECT_EQ(Summary.getString("format"), "vita");
+    EXPECT_EQ(Summary.getString("profile"),
+              StringRef(Name).ends_with(".velf") ? "elf" : "self");
+    EXPECT_EQ(Summary.getString("entry_va"), "0x81000000");
+    const std::vector<Row> Exports = Rows(Name, "exports");
+    ASSERT_EQ(Exports.size(), 5u);
+    EXPECT_EQ(Exports[0],
+              Row("module_start", "0x81000000",
+                  "Function the system asks for. Number: 0x935cd196"));
+    EXPECT_EQ(Exports[3], Row("sample_000000A5", "0x81000030",
+                              "Function of sample. Number: 0xa5"));
+    const std::vector<Row> Headers = Rows(Name, "headers");
+    for (const Row &Wanted :
+         {Row("e_type", "0xfe04", "Object file type"),
+          Row("name", "sample", "Name of the module"),
+          Row("version", "1.2", "Version of the module"),
+          Row("stop", "0x81000028", "Where it stops, in Thumb code"),
+          Row("unwind_index", "0x28",
+              "Bytes of the index of how to unwind its functions")})
+      EXPECT_TRUE(is_contained(Headers, Wanted)) << std::get<0>(Wanted);
+    const std::vector<Row> Relocations = Rows(Name, "relocations");
+    ASSERT_FALSE(Relocations.empty());
+    EXPECT_EQ(Relocations.front(), Row("R_ARM_THM_MOVW_ABS_NC", "0x81000004",
+                                       "Address changed. Target: 0x81000044"));
+    std::vector<std::string> Segments;
+    for (const Row &R : Rows(Name, "segments"))
+      Segments.push_back(std::get<0>(R));
+    EXPECT_EQ(Segments,
+              (std::vector<std::string>{"PT_LOAD", "PT_LOAD",
+                                        "Zero-filled tail", "PT_SCE_RELA"}));
+    // A segment extracts as the module has it, expanded.
+    const std::string Output = path("data.out");
+    const auto Done = query(Name, json::Object{{"action", "extract"},
+                                               {"member", int64_t(1)},
+                                               {"output", Output}});
+    ASSERT_EQ(Done.getString("status"), "ok");
+    {
+      auto Written = MemoryBuffer::getFile(Output);
+      ASSERT_TRUE(Written);
+      EXPECT_EQ((*Written)->getBuffer(), toStringRef(Module.Segments[1].Data));
+    }
+    ASSERT_FALSE(sys::fs::remove(Output));
+    for (json::Value Member : {json::Value(".text"), json::Value(int64_t(3)),
+                               json::Value(int64_t(-1))})
+      EXPECT_EQ(code(query(Name, json::Object{{"action", "extract"},
+                                              {"member", Member},
+                                              {"output", path("none.out")}})),
+                "invalid_selection");
+  }
+  // The generic reader still shows the file as any other ELF file.
+  const auto Generic =
+      query("module.velf",
+            json::Object{{"table", "segments"}, {"input_kind", "elf"}});
+  EXPECT_EQ(Generic.getString("status"), "ok");
+  EXPECT_NE(Generic.getObject("summary")->getString("format"), "vita");
+
+  // An encrypted one has its headers in plain, and nothing else.
+  const auto Locked = query("locked.self", json::Object{{"table", "segments"}});
+  ASSERT_EQ(Locked.getString("status"), "ok");
+  ASSERT_FALSE(Locked.getArray("rows")->empty());
+  EXPECT_EQ(Locked.getArray("rows")->front().getAsObject()->getString("status"),
+            "encrypted");
+  ASSERT_EQ(Locked.getArray("diagnostics")->size(), 1u);
+  EXPECT_EQ(
+      Locked.getArray("diagnostics")->front().getAsObject()->getString("code"),
+      "vita.unreadable");
+  EXPECT_FALSE(Rows("locked.self", "headers").empty());
+  EXPECT_TRUE(Rows("locked.self", "imports").empty());
+  EXPECT_EQ(
+      code(query("locked.self", json::Object{{"action", "extract"},
+                                             {"member", int64_t(0)},
+                                             {"output", path("none.out")}})),
+      "invalid_selection");
+}
+
+TEST_F(ObjectInspector, ReportsWhateverAVitaModuleHolds) {
+  namespace vita = vita_test;
+  vita::TestModule M = vita::program();
+  // A name that is no text, of the module and of a library.
+  M.Name = "\xff\xfe";
+  M.Imports.front().Name = "\xfd";
+  const std::vector<vita::Bytes> Seeds = {M.file(), M.signedFile(),
+                                          M.signedFile(/*IsCompressed=*/true)};
+  // The headers that make it a module stay as they are.
+  constexpr size_t kKeptBytes = 0x14;
+  constexpr const char *Tables[] = {"headers", "segments", "imports", "exports",
+                                    "relocations"};
+  write("odd.self", toStringRef(Seeds.back()));
+  for (const char *Table : Tables)
+    EXPECT_EQ(
+        query("odd.self", json::Object{{"table", Table}}).getString("status"),
+        "ok")
+        << Table;
+  // Bytes anyone can write give a report or a reason, on every table.
+  std::mt19937 Random(20261227);
+  size_t Read = 0, Refused = 0;
+  for (unsigned Round = 0; Round < 300; ++Round) {
+    vita::Bytes Changed = Seeds[Round % Seeds.size()];
+    for (unsigned N = Random() % 6 + 1; N; --N)
+      Changed[kKeptBytes + Random() % (Changed.size() - kKeptBytes)] =
+          static_cast<uint8_t>(Random());
+    write("changed.self", toStringRef(Changed));
+    for (const char *Table : Tables) {
+      const auto Report = query("changed.self", json::Object{{"table", Table}});
+      if (Report.getString("status") == "ok") {
+        ++Read;
+        EXPECT_NE(Report.getArray("rows"), nullptr);
+      } else {
+        ++Refused;
+        EXPECT_EQ(code(Report), "malformed") << Round << ' ' << Table;
+      }
+    }
+  }
+  EXPECT_GT(Read, 0u);
+  EXPECT_GT(Refused, 0u);
 }
 
 TEST_F(ObjectInspector, ReportsWhateverAWiiUModuleHolds) {

@@ -323,6 +323,10 @@ TEST(X64HomeSlots, ARoutineHandedTheSlotDecidesByWhatItReads) {
       {"the local", {{First, ReadsLowHalf}}, 0},
       {"both members", {{First, ReadsBothHalves}}, 8},
       {"the slot at once", {{First, {0x48, 0x8B, 0x01, 0xC3}}}, 8},
+      // fld [rcx] followed by fstp st(0). Only the qword includes the
+      // bytes the caller did not overwrite.
+      {"an x87 float", {{First, {0xD9, 0x01, 0xDD, 0xD8, 0xC3}}}, 0},
+      {"an x87 double", {{First, {0xDD, 0x01, 0xDD, 0xD8, 0xC3}}}, 8},
       {"by a routine of its own",
        {{First, to(First, Frame, Second) + Leave}, {Second, ReadsLowHalf}},
        0},

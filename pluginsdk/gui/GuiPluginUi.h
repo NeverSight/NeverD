@@ -9,6 +9,7 @@
 
 #include <QColor>
 #include <QFont>
+#include <QFuture>
 #include <QJsonObject>
 #include <QString>
 #include <QtPlugin>
@@ -63,6 +64,19 @@ public:
 
 protected:
   ~Context() = default;
+};
+
+/// Optional, read-only document navigation. A position can identify a
+/// member/function and a source or instruction row, never a native address.
+/// Kept separate so existing Context implementations remain ABI compatible.
+class DocumentContext {
+public:
+  /// False also covers an unavailable member, a changed file or cancellation.
+  virtual QFuture<bool> navigateDocument(const QJsonObject &position,
+                                         const QJsonObject &binding) = 0;
+
+protected:
+  ~DocumentContext() = default;
 };
 
 /// Request a host-owned preview, not access to investigation data or edits.

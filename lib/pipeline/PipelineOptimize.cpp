@@ -15,6 +15,7 @@
 
 #include "neverd/Common.h"
 #include "neverd/analysis/LLVMPrivateFrameAccesses.h"
+#include "neverd/analysis/LLVMPrivateFrameRegions.h"
 #include "neverd/backend/ExceptionRewriteContract.h"
 #include "neverd/backend/llvm/LLVMSourceMap.h"
 #include "neverd/pass/ir/HelloWorldPass.h"
@@ -33,6 +34,7 @@
 #include "neverd/pass/ir/simplify/ByteCellScalarizationPass.h"
 #include "neverd/pass/ir/simplify/ByteMemoryForwardingPass.h"
 #include "neverd/pass/ir/simplify/ControlFlowRecoveryPass.h"
+#include "neverd/pass/ir/simplify/EqualMergePass.h"
 #include "neverd/pass/ir/simplify/SymSimplifyPass.h"
 #include "neverd/pass/ir/simplify/WordIdentityPass.h"
 #include "neverd/pipeline/Limits.h"
@@ -196,8 +198,10 @@ runOptimizationPipeline(llvm::Module &Mod,
   llvm::OptNoneInstrumentation OptNone(/*DebugLogging=*/false);
   OptNone.registerCallbacks(PIC);
   registerOptNoneInterproceduralGuard(PIC);
-  llvm::PassBuilder PB(nullptr, llvm::PipelineTuningOptions(), std::nullopt,
-                       &PIC);
+  llvm::PipelineTuningOptions Tuning;
+  // A source view shows a loop once, however few rounds it makes.
+  Tuning.LoopUnrolling = !Options.KeepFunctionBoundaries;
+  llvm::PassBuilder PB(nullptr, Tuning, std::nullopt, &PIC);
 
   if (!Options.Conservative && Options.EnableSemantic &&
       Options.Strength == Pipeline::OptStrength::Deep) {
@@ -223,6 +227,14 @@ runOptimizationPipeline(llvm::Module &Mod,
     PB.registerPeepholeEPCallback(
         [](llvm::FunctionPassManager &FPM, llvm::OptimizationLevel) {
           FPM.addPass(WordIdentityPass());
+        });
+
+  // A source view tells what a value is, as that an address is a member of a
+  // parameter's record. GVN merges copies of one such address.
+  if (!Options.Conservative && Options.KeepFunctionBoundaries)
+    PB.registerScalarOptimizerLateEPCallback(
+        [](llvm::FunctionPassManager &FPM, llvm::OptimizationLevel) {
+          FPM.addPass(EqualMergePass());
         });
 
   PB.registerModuleAnalyses(MAM);
@@ -259,6 +271,8 @@ runOptimizationPipeline(llvm::Module &Mod,
     MAM.invalidate(Mod, llvm::PreservedAnalyses::none());
   }
   llvm::FunctionPassManager FramePromotion;
+  if (!Options.Conservative)
+    FramePromotion.addPass(SplitPrivateFramePass());
   FramePromotion.addPass(llvm::SROAPass(llvm::SROAOptions::PreserveCFG));
   if (!Options.Conservative) {
     // Let ordinary promotion handle exact scalar homes before reconstructing

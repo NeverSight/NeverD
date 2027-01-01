@@ -11,6 +11,8 @@
 
 #include "neverd/loader/NE/NECode.h"
 
+#include "neverd/decode/X86/X86WordOpcode.h"
+
 #include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
@@ -279,7 +281,8 @@ llvm::Error Lister::decode(const Pending &Root) {
     CodeInstruction Instruction;
     Instruction.Offset = static_cast<uint16_t>(Offset);
     Instruction.Length = static_cast<uint8_t>(Length);
-    Instruction.Mnemonic = Insn->mnemonic;
+    const auto Opcode = x86WordOpcode(*Insn);
+    Instruction.Mnemonic = Opcode.Mnemonic;
     Instruction.Operands = Insn->op_str;
     Instruction.Candidate = Candidate;
     Instruction.Inside = Inside;
@@ -291,7 +294,7 @@ llvm::Error Lister::decode(const Pending &Root) {
     // Where the instruction sends control: on, to a target, or nowhere
     // this listing follows.  UD0, UD1 and UD2 raise an invalid opcode
     // exception wherever they run.
-    const unsigned Id = Insn->id;
+    const unsigned Id = Opcode.Id;
     if (inGroup(*Insn, CS_GRP_RET) || inGroup(*Insn, CS_GRP_IRET) ||
         Id == X86_INS_HLT || Id == X86_INS_UD0 || Id == X86_INS_UD1 ||
         Id == X86_INS_UD2)
@@ -303,9 +306,11 @@ llvm::Error Lister::decode(const Pending &Root) {
           enqueue(Target->first, Target->second, Next);
       if (Id == X86_INS_LJMP)
         return llvm::Error::success();
-    } else if (inGroup(*Insn, CS_GRP_JUMP) || inGroup(*Insn, CS_GRP_CALL)) {
+    } else if (inGroup(*Insn, CS_GRP_JUMP) || inGroup(*Insn, CS_GRP_CALL) ||
+               isX86LoopOpcode(Id)) {
       if (const auto Target = directTarget(*Insn)) {
         if (const auto Near = nearTarget(*Insn, *Target)) {
+          Code.Instructions.back().NearTarget = *Near;
           // The decoder does not wrap a 16-bit target: the operand says
           // where the jump goes, as the decoder writes numbers.
           Code.Instructions.back().Operands =
@@ -346,6 +351,20 @@ void Lister::check(unsigned Segment) {
           Before = &Code.Instructions[State.Starts.at(*Before->Inside)];
         if (Location < uint32_t(Before->Offset) + Before->Length)
           Holder = Before;
+      }
+      // A relocation can start in unlisted bytes or in a candidate
+      // instruction and reach the first byte of a proven instruction. Its
+      // entire write must stay outside proven code to be unrelated.
+      if (!Holder || Holder->Candidate) {
+        for (;
+             It != State.Starts.end() && It->first < uint32_t(Location) + Width;
+             ++It) {
+          auto &Next = Code.Instructions[It->second];
+          if (!Holder || !Next.Candidate)
+            Holder = &Next;
+          if (!Next.Candidate)
+            break;
+        }
       }
       if (!Holder) {
         ++Code.LocationsUnreached;

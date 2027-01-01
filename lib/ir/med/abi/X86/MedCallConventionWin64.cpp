@@ -68,7 +68,7 @@ bool win64ScalarPrototypeCall(const NdType &Prototype) {
       return Type->Size == getTargetRegInfo(Arch::X64).PointerSize;
     if (Type->Kind == NdTypeKind::Float)
       return Type->Size == 4 || Type->Size == 8;
-    return Type->Kind == NdTypeKind::Int &&
+    return (Type->Kind == NdTypeKind::Int || Type->IsEnum) &&
            (Type->Size == 1 || Type->Size == 2 || Type->Size == 4 ||
             Type->Size == 8);
   };
@@ -102,6 +102,7 @@ const CallArgumentConvention Win64CallArguments = {
     .ParametersFromIncomingReads = true,
     .PrototypeArgCount = wdkPrototypeArgCount,
     .PrototypeIntegerArguments = wdkPrototypeIntegerArguments,
+    .FormattedCallArguments = true,
     .SingleRegisterReturns = true,
     .ScalarPrototypeCall = win64ScalarPrototypeCall,
 };

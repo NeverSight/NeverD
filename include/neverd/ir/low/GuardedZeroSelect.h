@@ -17,14 +17,27 @@
 
 #include "neverd/ir/low/LowIR.h"
 
+#include "llvm/ADT/ArrayRef.h"
+
+#include <optional>
+
 namespace neverd {
+
+struct BinaryImage;
 
 /// In each block of \p F where every incoming branch (including a loop
 /// back edge) establishes that the same register is nonzero,
 /// replace `SELECT d, (x == 0), a, b` on that register (or a wider view of
-/// it) by `COPY d, b` while the register keeps its value.  Returns the
-/// number of selects replaced.
-unsigned foldGuardedZeroSelects(LowFunc &F);
+/// it) by `COPY d, b` while the register keeps its value. With the image,
+/// also recognize an immediate reload from a proven x86 frame spill.
+/// Returns the number of selects replaced.
+unsigned foldGuardedZeroSelects(LowFunc &F, const BinaryImage *Image = nullptr);
+
+/// The register known to be nonzero at the exit of this conditional branch
+/// along the selected edge. A suffix ending at COND_BR suffices. A missing
+/// definition supplies no proof.
+std::optional<NdVar> guardedNonzeroRegister(llvm::ArrayRef<LowOp> Ops,
+                                            bool Taken);
 
 } // namespace neverd
 

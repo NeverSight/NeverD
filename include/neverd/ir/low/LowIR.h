@@ -780,17 +780,8 @@ canonicalizeLowControlTarget(uint64_t RawTarget, InstructionMode SourceMode,
     return llvm::createStringError(llvm::errc::invalid_argument, "%s", Message);
   };
 
-  switch (SourceMode) {
-  case InstructionMode::Default:
-  case InstructionMode::ARM:
-  case InstructionMode::Thumb:
-  case InstructionMode::MIPSClassic:
-  case InstructionMode::MicroMIPS:
-  case InstructionMode::MIPS16:
-    break;
-  default:
+  if (!isSingleInstructionMode(SourceMode))
     return Invalid("control target has an unknown source instruction mode");
-  }
 
   const bool IsAArch32 = SourceMode == InstructionMode::ARM ||
                          SourceMode == InstructionMode::Thumb;
@@ -798,7 +789,7 @@ canonicalizeLowControlTarget(uint64_t RawTarget, InstructionMode SourceMode,
                           isMIPSCompressedMode(SourceMode);
   if (RawTarget == InvalidVA)
     return Invalid("control target uses the invalid address");
-  if ((IsAArch32 ||
+  if ((IsAArch32 || isLaterM68KMode(SourceMode) ||
        (IsMIPSMode &&
         (AddressBytes != 8 || SourceMode == InstructionMode::MIPS16 ||
          TargetMode == LowInstructionTargetMode::MIPS16 ||

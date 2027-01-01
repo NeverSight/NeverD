@@ -85,11 +85,10 @@ set `NEVERD_ENGINE_LIBRARY` to the runtime DLL and `NEVERD_ENGINE_IMPLIB` to its
 matching import `.lib`; make runtime dependencies available alongside the
 worker.
 
-Open a binary or a project with **File → Open**, or drag one file from
-the system file manager onto the quick-start dialog, workbench or a floating
-view. File drops use the same open workflow. Drop one existing file at a time;
-directories and web URLs are not opened. Opening by drag and drop leaves the
-source file in place.
+Open a binary or a project with **File → Open**, or drag it from the system
+file manager onto Quick Start, the workbench or a floating view. A folder,
+a pair of binaries or saved reports can open a [review tab](#layout) instead.
+Drops leave the originals in place. Web URLs are not accepted.
 
 Drag a [Lua](lua-recovery.md), [Java](jvm-recovery.md) or
 [Python](python-recovery.md) file onto Quick Start or the workbench. For a JAR
@@ -98,6 +97,42 @@ left to read the original VM instructions in **Bytecode** and the recovered
 body in **Pseudocode**. Where the reader supplies a line mapping, selecting a
 line in either pane follows it in the other. Source files open as written,
 without invented bytecode. Closing the document restores the native layout.
+
+Open a [WebAssembly](wasm.md) binary module, a [.NET CLI](cil.md) assembly
+or a local Web source file the same way. There is no separate viewer.
+Choose a Wasm function or managed method to compare its original instructions
+with recovered **C**, not reconstructed C#. A method the engine could not
+recover keeps its diagnostic rather than borrowing another method's code.
+A native DLL still opens as a native image.
+
+For Web files the middle pane shows the original UTF-8 text, not invented
+instructions. The right pane shows the selected section. The offline Web
+reader can identify top-level JavaScript functions and inline HTML scripts.
+For `.js`, it tries the ES module grammar if the classic script parse rejects
+the syntax. Both panes keep the original line numbers. The right starts on
+the first section; select the filename to see the whole file. Without a
+usable parse the full file stays readable. Supported suffixes:
+`.js`, `.mjs`, `.cjs`, `.html`, `.htm`, `.css`, `.jsx` and `.tsx`. The
+reader does not fetch scripts, open URLs or run the page.
+
+Press `G` in either pane to jump to a number in its gutter. Enter a displayed
+line number for source, including the original line number in a Web section.
+For VM instructions, enter an exact decimal PC in the current function. A
+gap between instructions is not a destination. Use `Ctrl+P` to filter
+functions, browse with the arrow keys and press Enter to open the selection.
+Use `Ctrl+F` in the function list to filter names, or in a code pane to
+search its text. Back and Forward restore both cursors, even across
+members of the same JAR or Python package. If a member can no longer
+be verified, the current view and history stay in place.
+
+Opening a code citation raises just the target tab or floating pane.
+If only source or only instructions are available, the workbench chat
+uses the position in that pane.
+
+With the workbench chat plugin enabled, review the current member, function
+and line in the input chip. Remove the chip to omit that selection. Select a
+citation to preview it without leaving chat, then **Open in workbench** to
+reveal the cited line. Reopening chat restores the draft.
 
 **File → New instance** starts another workbench, a process of its own with its
 own worker from the same path, as IDA's command does. It starts as a start
@@ -112,11 +147,12 @@ binary and a database packed from it are separate copies with locks of their
 own, so two workbenches can have one each; **File → Save** asks before it replaces
 what another wrote into the database.
 
-With a program open, **File → Open**, a recent file in the File menu and a dropped
-file go to a workbench of their own, as IDA's do under its default
-`OPEN_IDB_IN_NEW_WINDOW`, and this one stays as it is, unsaved edits included. For
-**File → Open** and a drop the new workbench asks how to load the file, and closes
-if that is declined (`neverd-gui --ask-loader FILE`). A file another workbench has
+By default, **File → Open**, the File menu's recent list and a drop open
+a second program in its own workbench.
+As in IDA with its default `OPEN_IDB_IN_NEW_WINDOW`, the first workbench stays
+as it is, unsaved edits included. For **File → Open** and a drop, the new
+workbench asks how to load the file and closes if you decline
+(`neverd-gui --ask-loader FILE`). A file another workbench has
 open brings that workbench to the front instead of starting one that could not
 have it, and the program this workbench has reopens here. **File → Quick start**
 over the workbench replaces the program here, asking first about unsaved changes,
@@ -230,12 +266,12 @@ returns to the goto. Pseudocode and C name a label after its block's address,
 so the label's row maps to that block: clicking it, or Tab, goes there too.
 Cross references to a goto label use that same block address, from either
 the goto or its definition, without looking up the label as an image symbol.
-LLVM C numbers its labels, which name no address. The record pseudocode
-declares for a function's stack is named after the function
-(`struct frame_140003FE0 { ... } stack_storage;`): double-clicking it,
-`stack_storage` or `frame_base` takes the disassembly to where the function
-begins, and double-clicking a member (`var_m32`) to the instruction of the
-first statement that reads or writes it, while the code stays.
+LLVM C numbers its labels, which name no address. In both HighC and LLVM C,
+double-click a stack member such as `var_m32` to go to the instruction using
+it, or its first mapped use from the declaration. The code stays in place.
+With **Stack layout** on, double-click the HighC record (`frame_140003FE0`),
+`stack_storage`, `frame_base` or the LLVM C storage name (`frame0`) to go to
+the function entry.
 
 The worker can also be built without Qt, either with `NEVERD_BUILD_WORKER=ON` in
 the root build or by configuring `tools/neverd-worker` standalone. The shipped
@@ -243,8 +279,53 @@ worker never links the test engine.
 
 ## Layout
 
-**File → Offline package review** opens a separate modeless evidence workbench.
-Preview/capture a local file or directory, select a manifest/lock file or an
+Choose **Review tools** in Quick Start or **View → Review tools** in the
+workbench. Each tool opens a dockable tab without replacing the current
+program. Closing the tab hides it. Use the same menu to return.
+
+By default, local drops on Quick Start or the workbench open these tabs:
+
+- If there is no open target, a folder or a single `.o`, `.obj`, `.a` or
+  `.lib` opens **Object Inspector**. Use **File → Open** to load an object
+  as a program instead.
+- **Offline package review** previews `package.json`, `package-lock.json`,
+  `npm-shrinkwrap.json` and tar, tgz or zip packages. A `.ndreview` file
+  loads a journal without applying it.
+- Two distinct binaries or object files open the
+  [Binary comparison](binary-diff.md) tab (**Compare binaries** in the menu).
+  **Primary** and **Secondary** follow drop order. You can also drop a file
+  on either field. Check both before choosing **Compare**.
+- One or more `.nddiff` reports go to the
+  [Version comparison graph](binary-diff-lineage.md). A `.ndlineage` file
+  reopens a saved graph. To reopen a report with its original inputs instead,
+  drop it directly on **Binary comparison**.
+
+In the workbench tab, capture makes the evidence controls available.
+The filename suggests the container or manifest format. Check the selection
+before inspecting an archive or assessing a manifest. Previewing a second
+package alone does not change the current report.
+
+**Swap sides** exchanges both paths, formats and image bases before a run.
+After a binary comparison, select a function pair. The two instruction
+listings scroll together. Copy an instruction with the button below its
+listing or the Copy shortcut. A check briefly marks the side you copied.
+With either listing focused, **F8** and **Shift+F8**
+move to the next or previous changed instruction in that pair, wrapping
+at the end. For saved reports, **Compare snapshots** shows both sides of the
+selected report. **Differences only** hides matching fields on both sides;
+the comparison uses full values even for shortened digests. In a package assessment,
+select a finding to read **Details** or JSON. Use **Inputs**
+to show the original settings again.
+
+After saving the comparison, **Add to version graph** opens the saved revision
+in the version tab. It does not submit review drafts.
+
+Review details open in the same comparison tab. Choose **Back** or press
+Esc to return one page at a time. A draft stays in memory; going back
+does not submit it.
+
+In **Offline package review**, drop a file or folder on the pane, choose
+**Capture preview**, then select a manifest/lock file or an
 available tar/tgz/zip member, and optionally select captured registry declarations.
 For a loose manifest, archive controls stay out of the way. Choose an archive
 in **Container** to show **Inspect archive** and **Manifest member**.
@@ -272,8 +353,9 @@ that size. The action pane stays the same width while the recent files use the
 available space. Its side pane holds the ways to start: **New** (N) asks for a
 file to disassemble over the quick start, which stays if you cancel, **Go** (G)
 or Escape works on your own and **Previous** (P) loads the selected recent
-file; the one Enter takes has a subtle row background, and keyboard focus has a
-thin outline. In Dark+ and Light+, the line icons distinguish **New**
+file. A short mark at the start of a row shows what Enter will do, even
+while the pointer is over another row. Keyboard focus has a thin outline.
+In Dark+ and Light+, the line icons distinguish **New**
 (green), **Go** (blue) and **Previous** (apricot). Hover over an action
 or focus it with the keyboard to emphasize its shortcut. Each recent file shows its
 name above the folder and last-opened time. The folded page shows a label
@@ -292,10 +374,11 @@ then choose **Clear history**. Only a file row offers actions on that file.
 Confirm to forget recent paths and opening times. **Cancel** is the default:
 pressing Enter or Esc when the question opens keeps the list. Files on disk
 and the separate jump history are unaffected.
-When the list is empty, **New** is the default. A file dragged over the dialog shows that a
-drop opens it. **Display at startup** decides whether the next
-start shows it again; **File → Quick start** shows it any time, over the
-workbench, restoring the existing Quick Start window if one is already open.
+When the list is empty, Enter chooses **New**. The Enter hint marks the
+default action; hovering over another action does not move it. Drag files
+over Quick Start to see where they will open. **Display at startup** decides
+whether the next start shows it again; **File → Quick start** shows it any
+time, restoring the existing Quick Start window if one is already open.
 Quick Start can be minimized and restored from the macOS Dock, and system Quit
 remains available while it is minimized. Reopening Quick Start over an already
 visible workbench preserves the workbench's size and window state.
@@ -305,8 +388,9 @@ use the folder button on the toolbar or drop a file onto the view. The File
 menu shortens long recent paths from the left; hover for the full path.
 
 **Help → Check for Updates…** asks whether a newer NeverD release is
-available. The check is also on **Help → About NeverD**, which lists the
-release identity, short commit, Qt runtime and build architecture above the
+available. **Help → About NeverD** opens over the main workbench window,
+even when a floating pane has focus. It offers the same update check and lists
+the release identity, short commit, Qt runtime and build architecture above the
 license and credits. Select text in a build line to copy it. With no
 selection, **Ctrl+C** (**⌘C** on macOS) copies those lines without the open
 file, paths or machine name.
@@ -315,8 +399,10 @@ file, paths or machine name.
 chooses the Stable or Nightly channel. Nightly is the default unless the
 install is stamped `stable` or Stable is requested. The startup check never
 downloads a package. When a newer release is found, the status bar shows
-**Update available**; click it to open **Software Update**. Development
-builds leave the startup check off.
+**Update available**; click it or tab to it and press Space to open
+**Software Update**. Short release notes expand to fit their wrapped lines.
+Longer notes scroll independently so the actions stay within reach.
+Development builds leave the startup check off.
 
 The command line uses the same check: `neverd --check-update` or
 `neverd update --check` prints the current release identity, install mode,
@@ -337,7 +423,7 @@ Installer. A portable Windows, Linux or macOS tree waits for the workbench
 to exit, swaps the install directory, and relaunches. A Debian or Arch
 install shows the downloaded package path and the `sudo apt install` or
 `sudo pacman -U` command; **Open Package** opens the file and **Copy
-Install Command** copies that command.
+Install Command** briefly shows a check when it copies the command.
 
 Application settings restore the main window's position, size and
 maximized state once at startup. F11 full screen lasts for the current run;
@@ -355,10 +441,13 @@ The workbench opens with the default desktop:
   close buttons; the workbench owns this chrome on macOS too;
 - the navigation band across the top: the whole address space colored by
   library functions, regular functions, instructions, data, unexplored bytes
-  and external symbols, with the current position in yellow. Hover to
-  preview an address and its legend key without moving the current position.
-  Click or drag anywhere in the strip's row, including the space just above
-  and below it;
+  and external symbols. The yellow pointer marks the current position.
+  Hover to preview a location without moving there. Short marks above and
+  below the strip show the preview, and the matching legend key lights up.
+  With room beside the legend, the address stays visible as you drag. The
+  segment name gives way before the address does. Hover over a legend key
+  to underline the matching ranges. Click or drag anywhere in the strip's
+  row, including the space just above and below it;
 - **Functions** on the left, paged from the worker so a million functions cost
   only their visible rows. Ordinary functions use a quieter version of the
   tab's cube. A blue import arrow marks a thunk, and a recognized library
@@ -383,15 +472,19 @@ The workbench opens with the default desktop:
   and strings orange. String references and Pathfinder are blue. Narrow
   addresses with a segment name keep the last digits visible.
   The same symbols keep their colors in Names and jump
-  results. The menu, toolbar and tab for a subview use the same color as
-  one another. LowIR, MedIR and HighIR tabs use their commands' layer icons.
+  results. A subview keeps the same symbol in its menu, toolbar and tab.
+  In the main and focus toolbars, secondary tools use quieter ink until
+  switched on. High contrast keeps the command colors.
+  LowIR, MedIR and HighIR tabs use their commands' layer icons.
   In the standard themes, repeated icons, addresses and lengths
   are quieter than names.
   Library functions, thunks and entry points keep their distinctive icons.
   A selected row in a list or table has a cool gray background, stronger
   than hover. The highlight runs through the tree indentation and across
   the columns. Icons keep their colors, including in the Functions pane
-  and focus-mode sidebar. High contrast outlines the selection.
+  and focus-mode sidebar. High contrast outlines the selection. In lists with
+  sortable columns, the sort arrow and its heading identify the active column.
+  Only interactive headings respond to hover and press.
 - **NeverD View-A** in the center with **Hex View-1**, **Imports** and
   **Exports** as tabs, and the status line under the listing;
 - **Output** across the bottom, with a command line for expressions and
@@ -400,11 +493,19 @@ The workbench opens with the default desktop:
 - the status bar with the analysis indicator (a dot beside `AU: idle`, a slim
   progress bar while busy), the search direction and free disk space. The
   file summary at the other end stays visible during temporary messages.
-  If the middle of a long summary is shortened, hover for the full text.
+  As the window narrows, the summary drops its icon first, then shortens
+  in the middle. Hover for the full text and input path. Hover over free
+  space to see which directory it refers to.
 
 In **Output**, click **NeverD** beside the command line to show command
-help. **Clear output** at the other end clears the log. Both leave anything
-you are typing and the Up/Down history alone. Echoed commands start with
+help. In a narrow pane only its terminal icon appears. Select lines in the
+log and click **Copy** to copy just that text. A check mark confirms the copy.
+**Clear output** clears the log. None of these actions changes the command
+you are typing or its history. Press Up to browse previous commands.
+The number at the end of the field shows your position. If the pane is too
+narrow, hover over the field to see it. Escape or Down past the newest
+command restores your draft,
+including the cursor and selection. Echoed commands start with
 `>`. A warning has an amber triangle and an error a red cross. These marks
 stay beside the first line when scrolling horizontally and are not copied
 with the text.
@@ -430,13 +531,14 @@ idle until a query builds the reference index.
 
 Every window is a dock: drag tabs to split, stack or float them. A short
 grip marks the middle of a divider on hover. Drag anywhere along the
-divider to resize the panes. Each group's
-current tab shares the page background. In light and dark themes, the focused
-pane's title has the strongest contrast, without a line under the tab. In
-high contrast, a line across the top identifies each group's current tab.
-A tab shows its close button while it is
-current or under the pointer. Docking tabs use the same workbench style and
-close-button dimensions on every desktop.
+divider to resize the panes. Each group's current tab shares the page
+background. The heavier title tells you which pane has focus, even in high
+contrast, where a line across the top marks each group's current tab.
+A tab shows its close button while it is current or under the pointer.
+Docking tabs use the same style and close-button dimensions on every
+desktop. When tabs get crowded, long titles keep both ends so you can
+still tell View-A from View-B. Hover over a shortened title to read it
+in full.
 Double-click a tab to float it. In **Strings**, double-click a row instead
 to jump to its address. Restoring a layout keeps floating sizes independent
 of the main window. If an old size exceeds the desktop, the pane opens at
@@ -513,7 +615,20 @@ These commands leave named layouts alone.
 
 ## Views
 
-Open [Object Inspector](object-inspector.md) from **File → Inspect object file…** or **View → Open subviews**. Its tables use physical, member, and virtual ranges and work before analysis starts. Use its Edit Plan menu to preview and export a copy.
+Open [Object Inspector](object-inspector.md) from **View → Review tools**.
+The tab follows the current program or script, including when the workbench
+restores its layout before the file has finished loading. Closing the file
+clears the inspector. Without a project you can drop a file or folder on the
+empty tab or use **Inspect object file…** or **Inspect artifact folder…**
+in the command palette. The page has no file picker buttons.
+
+Right-click a writable row and choose **Edit value**, double-click it, or
+press **F2**. Enter accepts the value in the table; Escape cancels. **Save
+As…** writes a validated copy to a new path, never over the source. Enter
+header values in decimal or hexadecimal (0x prefix). For a PE with a
+certificate table, saving requires confirmation because changing the copy
+can invalidate its signature. **Compare with original** opens supported
+saved pairs in the workbench without replacing the current target.
 
 In a narrow inspector, commands move below the filter and the page range
 stays beside **Previous** and **Next**. Scroll the field table horizontally
@@ -572,14 +687,15 @@ address while those rows are pending; a destination already in the current
 window reuses its rows.
 Large images keep a single reusable analysis process alongside the browsing
 process, so opening several source panes does not duplicate the image's debug
-indexes in another process. With automatic analysis enabled, opening a large
-file waits for the analysis process to prepare shared source indexes before
-reporting the file ready. Initial discovery releases the snapshot used by that
-process; loading progress reports preparation throughout this interval. The
-browsing process does not also prepare the source type catalogue. The Output
-pane reports preparation failures without preventing browsing; individual
-functions still undergo their own analysis on demand. Changing source panes or
-pressing F5 reuses the prepared process and catalogue.
+indexes in another process. With automatic analysis enabled, the workbench
+opens the browser as soon as the image and selected debug information are
+loaded. Function discovery continues while you browse. For a large PE with
+a verified PDB, a worker that supports interruptible in-place discovery can
+start the source process alongside browsing. Other workers wait until
+discovery releases its image snapshot. An early **F5** uses the same
+analysis process, waiting for any preparation it still needs.
+The Output pane reports preparation failures while browsing stays available.
+Each function still undergoes its own analysis on demand.
 **Search → Lock highlight** keeps up to eight words highlighted, each in its
 own color, in every disassembly and code window while the cursor's highlight
 moves on: Ctrl+Alt+1 through Ctrl+Alt+8 lock the word under the cursor in that
@@ -690,6 +806,24 @@ a line the decompiler writes differently afterwards drops it.
 Changing a number's base, undoing it or redoing it updates that function's
 source view without restarting analysis or refreshing the function list.
 
+The F5 toolbar keeps the view selector at the start and the function lock
+at the end. Narrowing the pane hides the mode labels together. If even the
+icons do not fit beside the selector, the buttons move below it. Hover for
+a description or widen the pane to bring the labels back.
+
+In an F5 window, switch on **Assembly only** beside **Fast** to keep the
+function signature and replace the entire body with its recovered machine
+instructions, one per line. Selecting an instruction follows its address in
+the disassembly, even for instructions folded out of ordinary pseudocode.
+Switch it off to return to the previous reading mode. This switch is local
+to the window; it does not edit the function or change exported source.
+
+C and C++ use an inline assembly block, Rust uses `core::arch::asm!`, and Go
+uses a comment block inside the function. Go uses Go assembler spellings for
+recognized x86 register and immediate forms and keeps native disassembly
+otherwise. This is a read-only listing, not a compilable reconstruction.
+An incomplete listing identifies unknown effects or undecoded bytes.
+
 **Options > General > x86/x64 inline assembly** controls the spelling of
 original instructions in F5 pseudocode, including C through LLVM. **Auto**
 reads the input, not the host: Intel for PE/COFF, raw or unknown images,
@@ -699,7 +833,8 @@ An Intel block such as `__asm { mov ax, ds }` is a reading aid, not a promise
 that the host C compiler accepts it. Hover over the replacement to see the
 emitter's original source, including any compiler operand constraints.
 
-Only a mapped single instruction with matching spellings is projected.
+In ordinary pseudocode only a mapped single instruction with matching
+spellings is projected.
 Multi-instruction helpers and ambiguous source stay as emitted. A partial
 listing keeps its warning, addresses and original failure bytes. This does
 not change the disassembly window, Fast, LLVM IR, patch assembler, source
@@ -771,6 +906,11 @@ group (`#0`) or metadata node (`!4`) goes to the line that defines it, and an
 address or name in a comment resolves as it reads.
 `neverd export --format ir --func` writes the same module.
 
+F5 and the C image view can refer to a mapped global whose full extent is
+unknown. The declaration carries the comment `original image, unknown extent`.
+The reference uses the address in the loaded image. Standalone C export
+still requires enough information to define the storage.
+
 **Pseudocode** and **IR** windows show pseudocode in the function's
 own language, C, Rust, Go, C through LLVM, LowIR, MedIR, HighIR or LLVM IR of
 the requested function. F5 or Tab pressed while a jump is loading decompiles the
@@ -791,7 +931,12 @@ The declarations and an LLVM view's attributes and metadata also carry the gutte
 triangle on their first line, as a brace block does: a click there opens
 them or folds them back. Hovering a type or macro the code
 declares, such as an unaligned access type, shows its declaration, and
-double-clicking it goes there. Hovering the name of an import a call names
+double-clicking it goes there. Double-click a NeverD inline helper such as
+`neverd_x86_write_mxcsr` to unfold the declarations and jump to its definition
+in the same pane. Press **Esc** to return to the exact call site, restoring
+the scroll position and whether the declarations were folded. Click **Forward**
+or press **Ctrl+Enter** to revisit the helper definition. Hovering the name of
+an import a call names
 shows its type, as Hex-Rays' hint does, without the name the code already
 shows (`int32_t(char* __s1, char* __s2)` on `strcmp`), and under it each
 parameter after where it is passed (`rdi  char *__s1`); the hint goes once the
@@ -950,15 +1095,22 @@ double-clicking it goes to the function. A name an image spells with control
 characters, and that no scheme reads, is never copied into a comment.
 
 Beside its representation selector the pseudocode window has a **Fast**
-toggle, off when the workbench starts: on, the window shows the fast
-decompile route's text, which the engine writes for every function of the
-program in one run. While Fast is on, that run starts as soon as the program
-is open (for a large program, once its functions are found), when Fast is
-turned on and again after a rename, so each function opens at once once the
-run is done, and one shown sooner waits for the rest of it. It is for reading
-and less exact than the full
-decompilation: it reads no analysis of the function, and its names, types
-and edits are the full decompilation's, as are the window's transformations,
+toggle, off when the workbench starts. Turning it on starts a background
+read of the program, as does opening a file with Fast on (once its functions
+are found) or renaming a function. The workbench can show a page earlier
+when it can establish the same text and instruction map independently.
+
+While that read is pending, a blank window may first show **Fast preview ·
+current function only**. This is one page from the selected native function.
+A preview uses the engine's names. The program page applies display aliases
+and may revise call and return information.
+The preview stops at its instruction limit. The window keeps waiting for
+the program page if the preview is unavailable. Changing functions drops
+the old request. The program page replaces the preview and follows any
+instruction selected during the wait.
+
+Fast pseudocode is for reading and less exact than the full decompilation.
+Its names, types and edits are the full decompilation's, as are the window's transformations,
 which stay hidden while Fast is on; an edit of a local name or a number taken
 from the fast text is refused, and Ctrl+F5 still writes the full
 decompilation. The line of each statement leads to its instruction, and the
@@ -967,12 +1119,14 @@ renames it in the fast text too. The mode is one for every pseudocode window
 and lasts until the workbench closes; **Options > General > Start in fast
 pseudocode** makes every start begin with it on. The padlock that keeps the
 window on its function stands at the end of the row.
-A function the fast route leaves out shows its full decompilation, and the
-status line says why the fast route left it out. For a program the fast
-route does not read, the window shows the full decompilation and unchecks
-the disabled toggle. Its tooltip and the status line give the reason. Opening
-another program honors the selected mode again. The toggle applies to Pseudocode and C;
-LLVM C and the IR views hide it.
+
+If a fast page fails to load or the fast route skips the selected
+function, the window shows the reason and stays in Fast. You can move
+on to another function or turn Fast off to request full decompilation.
+Only when the program itself is unsupported does the window switch to
+full decompilation and disable the Fast toggle. Its tooltip and the status line
+give the reason. Opening another program honors the selected mode again.
+The toggle applies to Pseudocode and C. LLVM C and the IR views hide it.
 
 For a 32-bit ARM file missing ARM/Thumb entry markers, **Load a new file** and
 **Reload the input file** offer **ARM/Thumb function modes**. Enter each known
@@ -1021,12 +1175,34 @@ and text search expand every fold hiding the target. Refreshing the same functio
 preserves block folds while its brace structure is unchanged. Braces in comments
 and quoted strings do not define folding ranges; incomplete source stays expanded.
 
-New source windows also collapse the generated `frame_*` layout and complete
-exception metadata with no fallback regions. Their headers remain visible;
-the same arrows, keyboard controls, search and navigation reveal every hidden
-line. Exception warnings and fallback details stay expanded. Refresh preserves
-the user's expanded or collapsed choice. These folds only change presentation:
-copying and exporting still include the exact layout and exception records.
+Normal F5 in HighC and LLVM C hides unnecessary record wrappers and padding.
+For example, `stack_storage.var_m30 = 2;` reads as `var_m30 = 2;`. A read
+or write inside a known member can use its address plus a byte offset.
+When a pointer can expose adjacent bytes, F5 keeps them together. You may
+see a full-size buffer or an aligned array with local pointers into it.
+For example, `uint16_t *const p = &a[4];` makes `p[1]` and `a[5]` the same
+value, not two copies. F5 can show adjacent values as `p[0]` and `p[1]`.
+It shows a preceding scalar separately only when the caller and callee
+cannot reach it through the array. The length covers the entire remaining
+storage, not just what one call writes. F5 omits `_Alignas` when the
+array's natural alignment suffices for both functions. If the layout or
+any use is uncertain, F5 keeps a C `struct` with `frame.member` accesses.
+Required padding can share the preceding field's line.
+
+Turn on **Stack layout** beside the selector to inspect the original storage,
+padding and qualified accesses. The choice applies to all full C pseudocode
+windows until the workbench closes. A search for a hidden name reveals it
+in just that pane. Neither action reruns analysis. Full-text copy and export
+include the original layout either way. Fast pseudocode and IR are unchanged.
+
+New source windows collapse long lists of local declarations and complete
+exception metadata with no fallback regions. For 12 or more plain C locals
+the first declaration and a count of the others stay visible. The list may
+follow a stack record and include zero-initialized availability flags, but
+stops before calls, other initializers, labels or diagnostics. **Stack layout**
+does not expand or collapse the list. Use the same arrows, keyboard controls,
+search and navigation to reveal hidden lines. Exception warnings and fallback
+details stay expanded. Refresh preserves the user's block folds.
 
 In an arm64 Linux Image, the EFI stub can place read-only data inside
 executable `.text`. **Strings** (Shift+F12) includes that data when the
@@ -1298,6 +1474,8 @@ Knowledge Exchange assets, and it registers only the `neverd://` scheme.
 With the optional [Harness plugin](../tools/neverd-harness/README.md#chat-in-neverd-gui),
 click **Ask Agent** at the bottom right to open NeverD Harness.
 **Ctrl+Alt+I** (**⌘⌥I** on macOS) opens the chat or returns focus to it.
+Paste a screenshot into the prompt, drop image files on the composer or use
+**Add images…**. Select a thumbnail to preview it before sending.
 While chat has focus,
 **Ctrl+Shift+P** searches chat commands, **Ctrl+/** lists shortcuts,
 **Ctrl+F** searches messages and **Ctrl+S** swaps a local draft
@@ -1329,10 +1507,15 @@ effort beside the ID and click **✓** to apply both to this chat only.
 **Esc** closes the list first, then cancels the edit. Type `/effort`
 and a space to see the available levels without opening the editor.
 
-During a reply, **Alt+Enter** sends a live update. You see the message
-immediately. The model interprets it in context; receipt is not a reply.
+During a reply, **Enter** uses the action marked **↵** above the draft.
+It queues the message by default. Change this in **⋯ → Enter while a task
+is running**. Click either action for one message, or press **Alt+Enter**
+to guide the current task and **Ctrl+Shift+Enter** to queue. Images wait
+for the next turn. **Shift+Enter** inserts a new line.
+
+A live update appears immediately. The model interprets it in context;
+receipt is not a reply.
 Use **Stop** or `/stop` to cancel directly and pause queued questions.
-**Ctrl+Shift+Enter** queues text for later instead.
 
 Use **⋯ → Drafts → Save draft locally…** to keep a text-only copy for
 this chat after closing the workbench. **Ctrl+S** only swaps in memory.
@@ -1478,13 +1661,19 @@ beside **Close** when a report is available. If you cancel a later page
 request, you can still go back. The previous report is no longer
 offered for export.
 
+In **Offline package review**, **Binary comparison** and
+**Version comparison graph**, Ctrl+F focuses the filter and Ctrl+S opens
+the tab's save command when available, rather than saving the program.
+
 In Binary comparison, commands for a function pair appear once a
 comparison is available and wrap in groups as the pane narrows.
 Widen the window to show more of each function name and both instructions.
 Drag an instruction column edge to choose your own width. On a narrow screen,
 scroll the table horizontally to see the other side.
 
-In the version comparison graph, selecting a report highlights its line.
+In the version comparison graph, the snapshot list moves above the other
+views in a narrow pane. In **Graph / sources**, use `Ctrl++` and `Ctrl+-` to
+zoom and `Ctrl+0` to fit the diagram. Selecting a report highlights its line.
 The selected snapshot has a separate outline. Selecting either keeps the
 current zoom. Positions do not indicate release order. A long snapshot name
 shows its beginning and end. Hover over the node for its full name and ID.
@@ -1521,8 +1710,12 @@ or press Esc to cancel.
 disassembly it searches the loaded lines, including visible addresses. In a
 code pane it searches the current function, including folded text. The result
 line keeps your position visible even when you reach either end with
-**Wrap around** off. In the field, press Down or Up to step through matches.
-Clicking **Previous** or **Next** also leaves the caret where you were typing.
+**Wrap around** off. Switching the interface language keeps the current
+match and translates the start or end message in place. In the field,
+press Down or Up to step through matches.
+Clicking **Previous**, **Next** or a search option keeps the caret and
+selection in the query. To toggle an option by keyboard, Tab to it and
+press Space.
 Return or F3 steps forward; add Shift to step back. If **Match case** or
 **Whole words** leaves no matches, **Clear filters** retries without those
 two restrictions. It keeps the text and **Wrap around** setting. Esc closes
@@ -1558,16 +1751,24 @@ tooltips still show the key. The main toolbars use icons only, with shortcuts
 in their tooltips.
 The title-bar command center shows **Command palette** until you open a
 file, then shows the filename. The shortcut appears beside it when there
-is room. **Ctrl+Shift+P** opens the palette even when the hint is hidden.
+is room. Click the command center or tab to it and press Return or Space
+to open the palette below it. The command center stays highlighted until
+you dismiss the palette. **Ctrl+Shift+P** opens the palette over the
+focused pane instead, even when the shortcut hint is hidden.
 In the palette and shortcut list, use Up, Down, Page Up or Page Down
-without leaving the search field. Matching words stand out in command
-names and, when there is space, their English aliases. The clear button
+without leaving the search field. In the palette, a short line beside the
+selected command (an outline in high contrast) shows what Return will run,
+even with the pointer over a different command. Matching words stand out in
+command names and, when there is space, their English aliases. If a shortcut
+doesn't fit beside its command, hover over the row to see both. The clear button
 removes the query without closing the list. **Options → Shortcuts**
 matches words across action, key and scope (for example, `Functions Ctrl+E`),
 includes commands with no assigned key, and distinguishes
 workbench commands from analysis-view and list commands. In the Functions
 list Ctrl+E edits the selected function; in Local Types it edits the selected
 type. These list commands take priority over the workbench's Ctrl+E.
+Adjacent key labels are alternatives. For example, either `;` or `/`
+opens the comment editor. A multi-stroke shortcut stays on one label.
 A dash in the **Shortcut** column means **Unassigned**. Hover over it
 for the label, or type that label in the filter to find these commands.
 Choose **Assigned only** to hide them without clearing the filter.
@@ -1581,7 +1782,9 @@ you select a match. Press ↓ to preview a candidate or ↑ from the first one
 to return to the typed expression. If an address or expression resolves
 without matching a name, the preview uses the full width. Clearing the field
 removes the previous preview and restores recent jumps. Select a recent
-item to enable **Jump** when the field is empty. The footer shows its
+item to enable **Jump** when the field is empty. Long expressions keep
+their final offsets visible. Click a row or use Page Up and Page Down to
+preview it without moving keyboard focus out of the field. The footer shows its
 position in the history (for example, **2 / 4**). When you type a name
 instead, the count is the number of matches. Hover over the input for
 the keyboard reminder. Long names keep the matching text in view when
@@ -1650,7 +1853,9 @@ selection keeps it.
 
 **View → Calculator** (`?`) keeps your expression above its results.
 Copy hexadecimal, decimal, octal or signed decimal separately with the
-button next to the number. The copy contains only the displayed value,
+button next to the number. Tab to a copy button and press Return or Space
+to copy without closing the result. A check briefly marks the last value
+copied. The copy contains only the displayed value,
 including the trailing `h` for hexadecimal. The result stays open and
 Output keeps all four representations. If evaluation fails, the expression
 and the reason appear together instead of a set of values.
@@ -1752,7 +1957,8 @@ folder. Hover over the name to see the complete path. The **Load as** list
 names every way the engine can read the file, the way IDA writes it: `ELF64 for x86-64 (Shared object) [elf]`,
 `Portable executable for AMD64 (PE) [pe]` (listed first), `Mach-O file
 (EXECUTE). ARM64 [macho]`, a row per slice of a universal Mach-O file, `EVM
-bytecode [evm]`, and `Binary file` last. A row NeverD cannot load is shown greyed
+bytecode [evm]`, and `Binary file` last among the built-in loaders.
+A row NeverD cannot load is shown greyed
 with the reason in its tooltip: a processor NeverD has no lifter for (`NeverD has
 no MIPS processor`), a big-endian ELF file, the other slices of a universal file
 (NeverD loads the host's slice, else the first). The first row loadable for
@@ -1766,8 +1972,19 @@ processor cannot be changed. Choosing **Binary file** expands the processor
 list and placement fields. Switching back hides them without discarding
 values typed into the fields. The optional ARM/Thumb modes field still
 appears for a 32-bit ARM image. If a value is invalid, the dialog marks
-the first field to fix and explains why **OK** is unavailable. Correcting
-the field clears the mark or moves it to the next error.
+the first field to fix and explains why **OK** is unavailable just below
+the fields, above **Analysis** and **Options**. Correcting the field clears
+the mark or moves it to the next error.
+
+**Plugins → Plugin manager… → Register processor…** adds a trusted Python
+[processor plugin](architecture-plugins.md#open-the-sample-in-the-workbench)
+to this list. A successful content probe can select a processor ahead of a
+filename guess; a raw ISA can be selected by hand. The plugin owns the
+logical address map. Its optional entry is a logical PC, not a file offset.
+The same Functions, disassembly, **Space** graph and **F5** views apply.
+Listing-only processors cannot supply a graph or pseudocode. Scripts run
+with the user's privileges in the analysis process, including during
+identification. A project remembers the choice but cannot install a script.
 
 ARM64 and RISC-V Linux boot images with EFI stubs appear as
 `Linux ARM64 Image (EFI)` and `Linux RISC-V Image (EFI)` in the load dialog,
@@ -2526,10 +2743,13 @@ Language** switches immediately without reloading the analysis, and Arabic
 mirrors the window chrome while code and addresses stay left to right.
 The workbench displays known diagnostics in the interface language when
 opening files, restoring history, comparing versions and editing types,
-operands or patches. Switching languages updates an open patch preview
-without requesting another preview. Addresses, paths, tool output and
-unrecognized messages stay as received. Previously logged lines are not
-rewritten.
+operands or patches. Switching languages updates open F5 controls, Quick Start,
+the Jump dialog and patch previews in place. It does not request new code or a
+new preview, change the selected view or reset a typed jump. The F5 status
+and folded section captions follow the language without unfolding the code.
+Addresses, paths,
+tool output and unrecognized messages stay as received. Previously logged
+lines are not rewritten.
 
 **Options → General** groups the theme and listing columns under **Appearance**.
 **Pseudocode** and **Opening files** group the defaults for those tasks.
@@ -2556,8 +2776,9 @@ persistent change to the icon.
 on a short example listing, even with no file open. With the theme list
 open, hover or use the arrow keys to try a palette in the sample above it.
 **Esc** closes the list and restores the previous choice. General also previews
-the address prefixes and up to the three bytes in the longest example
-instruction. In **Options → Font**, **Appearance preview** shows the same
+the address prefixes and the width of the opcode byte column. A `+`
+marks omitted bytes. Shorter instructions leave space so the mnemonics
+line up. In **Options → Font**, **Appearance preview** shows the same
 listing at the selected typeface and size below the writing-system sample.
 Only **OK** applies the changes to the workbench;
 **Cancel** leaves the current theme, font and listing alone.

@@ -215,6 +215,15 @@ public:
 // Pipeline::run — orchestration
 //===----------------------------------------------------------------------===//
 
+std::shared_ptr<OmittedCalleeMemo> PipelineAnalysisCache::calleeSignatures() {
+  if (!CalleeSignatures) {
+    CalleeSignatures = std::make_shared<OmittedCalleeMemo>(RetentionLimit);
+    if (Inventory)
+      CalleeSignatures->InventoryCalls = Inventory->Calls;
+  }
+  return CalleeSignatures;
+}
+
 PipelineResult Pipeline::run(const BinaryImage &Img, llvm::LLVMContext &Ctx,
                              const PipelineOptions &Opts, DebugContext *Dbg) {
   if (!Opts.PatchMode && isPowerPC64ELFv2(Img.Arch) &&
@@ -241,12 +250,8 @@ PipelineResult Pipeline::run(const BinaryImage &Img, llvm::LLVMContext &Ctx,
   }
   // Restricted runs of an image read the same callees for their signatures.
   if (Opts.AnalysisCache &&
-      (!Opts.OnlyFunctionEntries.empty() || Opts.MaxFunctions != 0)) {
-    auto &Memo = Opts.AnalysisCache->CalleeSignatures;
-    if (!Memo)
-      Memo = std::make_shared<OmittedCalleeMemo>();
-    Result.CalleeSignatureMemo = Memo;
-  }
+      (!Opts.OnlyFunctionEntries.empty() || Opts.MaxFunctions != 0))
+    Result.CalleeSignatureMemo = Opts.AnalysisCache->calleeSignatures();
 
   if (!analysis::interpreterMachineSourceABIInfo(Opts.InterpreterMachineABI)) {
     Result.Error = "unknown interpreter machine source ABI";

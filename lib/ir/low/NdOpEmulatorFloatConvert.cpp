@@ -119,6 +119,28 @@ bool NdOpEmulator::executeFloatConvert(const LowOp &Op) {
     return true;
   }
 
+  if (Op.Opcode == NdOp::FLOAT_FLOAT2FLOAT ||
+      Op.Opcode == NdOp::FLOAT_ROUNDEVEN) {
+    const llvm::fltSemantics *From = floatSemantics(Op.Inputs[0].Size);
+    const llvm::fltSemantics *To = floatSemantics(Op.Output.Size);
+    // x86 rounds as its control word says when it changes a value's format.
+    if (!From || !To || Img.Arch == Arch::X86 || Img.Arch == Arch::X64 ||
+        !knownOperandBytes(Op.Inputs[0], 0, Op.Inputs[0].Size))
+      return false;
+    llvm::APFloat Value(
+        *From, llvm::APInt(Op.Inputs[0].Size * 8, readOperand(Op.Inputs[0])));
+    if (Op.Opcode == NdOp::FLOAT_FLOAT2FLOAT) {
+      bool Loses = false;
+      Value.convert(*To, llvm::APFloat::rmNearestTiesToEven, &Loses);
+    } else if (From != To) {
+      return false;
+    } else {
+      Value.roundToIntegral(llvm::APFloat::rmNearestTiesToEven);
+    }
+    writeOutput(Op.Output, Value.bitcastToAPInt().getZExtValue());
+    return true;
+  }
+
   if (Op.Opcode != NdOp::FLOAT_FLOAT2INT && Op.Opcode != NdOp::FLOAT_FLOAT2UINT)
     return false;
 

@@ -30,6 +30,17 @@ inline bool isRuntimeWritableAddress(const BinaryImage &Img, va_t Address) {
   return !Img.readOnlyAfterRelocations(Address, 1);
 }
 
+/// Records that the instruction at \p Place, which a relocation completes,
+/// holds the upper part of \p TargetVA, an address of what stands at
+/// \p TargetOwnerVA: its page, or the high half of its word.  The rest comes
+/// from another instruction (BinaryImage::InstructionPageAddressFragments).
+inline void recordUpperAddressPart(BinaryImage &Img, va_t Place, va_t TargetVA,
+                                   va_t TargetOwnerVA) {
+  if (TargetOwnerVA != InvalidVA && Img.hasExecutableCodeOwnerAt(Place) &&
+      Img.relocatedTargetBelongsToOwner(TargetVA, TargetOwnerVA))
+    Img.InstructionPageAddressFragments[Place] = {TargetVA, TargetOwnerVA};
+}
+
 /// One full-width absolute pointer relocation: the slot that holds the
 /// pointer, the target it names, and the address inside the section or
 /// segment that owns the target (the target itself unless the relocation

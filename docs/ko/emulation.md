@@ -1,6 +1,6 @@
 **언어**: [English](../emulation.md) | [简体中文](../zh-CN/emulation.md) | [繁體中文](../zh-TW/emulation.md) | [日本語](../ja/emulation.md) | [한국어](emulation.md) | [Français](../fr/emulation.md) | [Deutsch](../de/emulation.md) | [Español](../es/emulation.md) | [Italiano](../it/emulation.md) | [Русский](../ru/emulation.md) | [العربية](../ar/emulation.md)
 
-<!-- i18n-source: a3e64122b77a690dd856d02f5b2af53973d3bf1affd973bea5f9735aa9dd6722 -->
+<!-- i18n-source: 9ad26eb22a0bdae6bc4837bf4ffde27e7692deac5ba2bd9e4cf019e5e473ff0f -->
 
 [← 문서 색인](README.md)
 
@@ -15,6 +15,8 @@ CPU 실행은 ISA 허용, 게스트 메모리, 백엔드 전송과 게스트 OS 
 지원되는 네이티브 계약에서 게스트와 호스트 ISA가 같으면 `auto`는 Linux의 KVM, Windows의 WHP 또는 [macOS의 HVF](macos-hvf.md)를 선택합니다. 다른 ISA는 Unicorn을 사용하며 `software-cpu-v1`과 기존 V1 API는 소프트웨어 실행을 유지합니다. 명시한 백엔드를 사용할 수 없으면 대체 없이 실패합니다. 네이티브 실행은 진입 전에 허용 명령어, 주소와 효과를 검사합니다. 호스트 가상화는 게스트 OS를 결정하지 않으며 [Darwin 프로필](darwin-emulation.md)이 macOS, iOS와 iOS Simulator를 별도로 모델링합니다. HVF에는 `com.apple.security.hypervisor` 권한이 필요합니다.
 
 `driver-strict` / `checked-x64-v1`은 제한된 x64 실행을 지원하며 Windows 드라이버 로딩도 x64로 제한됩니다. `checked-aarch64-v1`과 `checked-user-aarch64-v1`은 제한된 ARM64 FP32/FP64, 고정 폭 SIMD와 완전한 FPCR/FPSR/벡터 상태를 포함합니다. ARM64 HVF 네이티브 검증 결과는 Mac 가이드에 기록되어 있습니다. ARM64 KVM/WHP 워크로드 검증과 Intel HVF 전체 검증은 미완료입니다. CPU 실행 지원이 모든 드라이버나 앱과의 호환성을 뜻하지는 않습니다.
+
+[Linux 및 Android 커널](../linux-kernel.md)은 x86-64와 arm64에서 개별 함수를 호출할 때 감독자 모드 실행 규약을 검사합니다. 어댑터는 명시한 모듈을 게스트 RAM에 연결하고 실행 보고서에 호출 결과를 기록합니다. [Android 네이티브 라이브러리](../android-native-emulation.md)는 각 아키텍처에 맞는 별도의 사용자 모드 프로필을 사용합니다. i386 커널 어댑터는 스칼라 인수로 함수를 호출하고 ELF32 모듈을 실행할 때 Unicorn의 32비트 플랫 주소 공간을 사용합니다.
 
 <!-- i18n-section: windows-processes -->
 

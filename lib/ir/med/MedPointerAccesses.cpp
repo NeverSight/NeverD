@@ -9,6 +9,7 @@
 #include "neverd/ir/Limits.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <set>
@@ -36,6 +37,24 @@ bool movesAddress(const MedOp &Op) {
          Op.Opcode == NdOp::INT_SUB;
 }
 
+bool ordinaryJoin(const MedFunc &Func, const MedBlock &Block,
+                  const PhiNode &Phi) {
+  if (Phi.ExceptionalEntry || !Block.ExceptionalPreds.empty() ||
+      Block.isFunctionEntry(Func.Entry) || Phi.Args.size() < 2 ||
+      Phi.Args.size() != Block.Preds.size() ||
+      Phi.Args.size() > limits::ir::kMedPointerAccessesMaxChain)
+    return false;
+  const auto Root = Func.ModuleAnalysisRoots.lower_bound(Block.StartAddr);
+  if (Root != Func.ModuleAnalysisRoots.end() &&
+      (*Root == Block.StartAddr || *Root < Block.EndAddr))
+    return false;
+  std::set<int> Missing(Block.Preds.begin(), Block.Preds.end());
+  for (const auto &Arg : Phi.Args)
+    if (!Missing.erase(Arg.first))
+      return false;
+  return true;
+}
+
 } // namespace
 
 MedPointerAccesses::MedPointerAccesses(const MedFunc &Func) {
@@ -59,11 +78,14 @@ MedPointerAccesses::MedPointerAccesses(const MedFunc &Func) {
   // one: an address among them is passed on.
   std::set<Key> PassedOn;
   for (const MedBlock &Block : Func.Blocks) {
-    for (const PhiNode &Phi : Block.Phis)
+    for (const PhiNode &Phi : Block.Phis) {
+      if (ordinaryJoin(Func, Block, Phi))
+        Joins.emplace(keyOf(Phi.Output), &Phi);
       for (const auto &[Pred, Arg] : Phi.Args) {
         (void)Pred;
         PassedOn.insert(keyOf(Arg));
       }
+    }
     for (const MedOp &Op : Block.Ops) {
       if (Op.Dead || movesAddress(Op))
         continue;
@@ -109,42 +131,100 @@ MedPointerAccesses::MedPointerAccesses(const MedFunc &Func) {
 
 std::optional<std::pair<MedVar, int64_t>>
 MedPointerAccesses::baseOf(const MedVar &Address) const {
-  MedVar Var = Address;
-  int64_t Offset = 0;
-  for (unsigned Step = 0;
-       Step < ::neverd::limits::ir::kMedPointerAccessesMaxChain &&
-       !Var.isConst();
-       ++Step) {
-    const auto Found = Definitions.find(keyOf(Var));
-    if (Found == Definitions.end())
-      break;
-    const MedOp &Op = *Found->second;
-    if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1) {
-      const MedVar &From = Op.Inputs[0];
-      if (From.isConst() || From.Size != Var.Size || keyOf(From) == keyOf(Var))
-        break;
-      Var = From;
-      continue;
-    }
-    if ((Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
-        Op.NumInputs == 2) {
-      const MedVar &A = Op.Inputs[0], &B = Op.Inputs[1];
-      if (B.isConst() && !A.isConst()) {
-        Offset += Op.Opcode == NdOp::INT_ADD ? signedValue(B) : -signedValue(B);
-        Var = A;
-        continue;
-      }
-      if (Op.Opcode == NdOp::INT_ADD && A.isConst() && !B.isConst()) {
-        Offset += signedValue(A);
-        Var = B;
-        continue;
-      }
-    }
-    break;
-  }
-  if (Var.isConst())
+  if (Address.isConst())
     return std::nullopt;
-  return std::make_pair(Var, Offset);
+  using Location = std::pair<MedVar, int64_t>;
+  // All incoming paths spend the same allowance. On failure the first join
+  // and any displacement after it remain the address's original evidence.
+  unsigned Remaining = limits::ir::kMedPointerAccessesMaxChain;
+  std::optional<Location> Fallback;
+  auto Follow = [&](auto &&Self, MedVar Var) -> std::optional<Location> {
+    bool Exact = Var.Size == 4 || Var.Size == 8;
+    int64_t Offset = 0;
+    const MedOp *Select = nullptr;
+    const PhiNode *Phi = nullptr;
+    while (Remaining) {
+      --Remaining;
+      const auto Found = Definitions.find(keyOf(Var));
+      if (Found == Definitions.end()) {
+        if (auto It = Joins.find(keyOf(Var)); It != Joins.end())
+          Phi = It->second;
+        break;
+      }
+      const MedOp &Op = *Found->second;
+      if (Op.Opcode == NdOp::SELECT) {
+        Select = &Op;
+        break;
+      }
+      Exact &= Op.Output.Size == Var.Size;
+      if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1) {
+        const auto &From = Op.Inputs[0];
+        if (From.isConst() || From.Size != Var.Size || From == Var)
+          break;
+        Var = From;
+        continue;
+      }
+      if ((Op.Opcode != NdOp::INT_ADD && Op.Opcode != NdOp::INT_SUB) ||
+          Op.NumInputs != 2)
+        break;
+      const bool Swap = Op.Opcode == NdOp::INT_ADD && Op.Inputs[0].isConst();
+      const auto &Base = Op.Inputs[Swap ? 1 : 0];
+      const auto &Delta = Op.Inputs[Swap ? 0 : 1];
+      if (Base.isConst() || !Delta.isConst())
+        break;
+      const int64_t Bytes = signedValue(Delta);
+      int64_t Next = 0;
+      if (Op.Opcode == NdOp::INT_ADD ? llvm::AddOverflow(Offset, Bytes, Next)
+                                     : llvm::SubOverflow(Offset, Bytes, Next)) {
+        Exact = false;
+        break;
+      }
+      // Keep the linear observation even when its width or extension is
+      // ambiguous. It cannot establish equality across paths.
+      Exact = Exact && Base.Size == Var.Size && Delta.Size &&
+              Delta.Size <= Var.Size &&
+              (Delta.Size == Var.Size || Bytes >= 0) &&
+              llvm::isIntN(Var.Size * 8, Next);
+      Offset = Next;
+      Var = Base;
+    }
+    if (!Fallback)
+      Fallback.emplace(Var, Offset);
+    if (!Exact || !Remaining || Var.Kind == MedVar::Unspecified)
+      return std::nullopt;
+    if (!Select && !Phi)
+      return Location{Var, Offset};
+
+    std::optional<Location> Common;
+    auto Agree = [&](const MedVar &Value) {
+      if (Value.isConst() || Value.Kind == MedVar::Unspecified ||
+          Value.Size != Var.Size || Value == Var)
+        return false;
+      const auto Base = Self(Self, Value);
+      if (!Base || Base->first == Var)
+        return false;
+      if (!Common)
+        Common = Base;
+      return *Common == *Base;
+    };
+    if (Phi) {
+      if (Phi->Output.Size != Var.Size)
+        return std::nullopt;
+      for (const auto &Arg : Phi->Args)
+        if (!Agree(Arg.second))
+          return std::nullopt;
+    } else if (Select->Output.Size != Var.Size || Select->NumInputs != 3 ||
+               !Agree(Select->Inputs[1]) || !Agree(Select->Inputs[2]))
+      return std::nullopt;
+    int64_t Total = 0;
+    if (llvm::AddOverflow(Offset, Common->second, Total) ||
+        !llvm::isIntN(Var.Size * 8, Total))
+      return std::nullopt;
+    return Location{Common->first, Total};
+  };
+  if (auto Base = Follow(Follow, Address))
+    return Base;
+  return Fallback;
 }
 
 std::optional<std::pair<MedVar, MedPointerAccess>>

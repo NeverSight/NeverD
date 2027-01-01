@@ -6,9 +6,11 @@ import json
 from pathlib import Path
 
 try:
-    from .run_sbf_corpus import STAGES, callx_site_coverage
+    from .run_sbf_corpus import (OPTIONAL_KINDS, QUALIFICATION_COUNTS, STAGES, callx_site_coverage,
+                                 qualification_counts, rss_samples)
 except ImportError:
-    from run_sbf_corpus import STAGES, callx_site_coverage
+    from run_sbf_corpus import (OPTIONAL_KINDS, QUALIFICATION_COUNTS, STAGES, callx_site_coverage,
+                                qualification_counts, rss_samples)
 
 
 def callx_conditions(report):
@@ -46,6 +48,32 @@ def comparable(before, after, *, callx_contracts=False):
         raise ValueError("duplicate artifacts in comparison inventory")
 
 
+def budget_view(report):
+    """Recheck old zero exits without rewriting stage events or the source receipts."""
+    timeout = report["identity"]["budgets"]["timeout_seconds_per_request"]
+
+    def checked(result, key):
+        if result.get(key) != "passed":
+            return result
+        if result.get("stop_reason"):
+            return {**result, key: result["stop_reason"]}
+        elapsed = result.get("elapsed_seconds")
+        if elapsed is not None and elapsed > timeout:
+            return {**result, key: "elapsed_over_limit", "stop_reason": f"{elapsed} s > {timeout} s"}
+        return result
+
+    rows = []
+    for row in report["artifacts"]:
+        requests = {}
+        for kind, request in row["requests"].items():
+            result = checked(request, "process_state")
+            if "compilation" in request:
+                result = {**result, "compilation": checked(request["compilation"], "state")}
+            requests[kind] = result
+        rows.append({**row, "requests": requests})
+    return {"identity": report["identity"], "artifacts": rows}
+
+
 def state(row, kind, stage):
     return row.get("requests", {}).get(kind, {}).get("stages", {}).get(stage, {}).get("state", "not_run")
 
@@ -65,8 +93,45 @@ def reason(request, stage):
     return error or "see request stderr and stage events"
 
 
+def process_tables(before, after, count, kinds):
+    first, second = before["artifacts"], after["artifacts"]
+
+    def ratio(states):
+        return "未运行" if states.count("not_run") == count else f"{states.count('passed')}/{count}"
+
+    lines = ["", "## 进程与编译", "",
+             "进程退出与阶段完成分别计数。旧回执中超过时限的成功退出标为 elapsed_over_limit，不视为被终止。", "",
+             "| 请求 | 修复前通过 | 修复后通过 |", "| --- | ---: | ---: |"]
+    for kind in sorted(kinds):
+        results = [ratio([r["requests"].get(kind, {}).get("process_state", "not_run") for r in rows])
+                   for rows in (first, second)]
+        lines.append(f"| {kind} | {results[0]} | {results[1]} |")
+    for kind in ("c", "rust"):
+        results = [ratio([r["requests"].get(kind, {}).get("compilation", {}).get("state", "not_run")
+                          for r in rows]) for rows in (first, second)]
+        if results != ["未运行", "未运行"]:
+            lines.append(f"| {kind}-compile | {results[0]} | {results[1]} |")
+    samples = rss_samples(second)
+    if samples:
+        lines += ["", "修复后有 RSS 记录字段的请求。零值和缺失均不证明内存峰值为零。", "",
+                  "| 请求 | 正值 | 零值 | 未采到 |", "| --- | ---: | ---: | ---: |"]
+        for kind, counts in samples.items():
+            lines.append(f"| {kind} | {counts.get('positive', 0)} | {counts.get('zero', 0)} | {counts.get('missing', 0)} |")
+    if "callx-qualification" in kinds:
+        lines += ["", "## CALLX 静态条件查询", "",
+                  "只统计取得计数的查询。条件目标不等于入口轨迹命中，未测量不等于零个位点。", "",
+                  "| 组 | 已测样本 | 位点 | 条件目标 | 条件排除 | 未解决 |", "| --- | ---: | ---: | ---: | ---: | ---: |"]
+        for label, rows in (("修复前", first), ("修复后", second)):
+            data = qualification_counts(rows)
+            measured = data["measured_queries"]
+            totals = " | ".join(str(data[k]) if measured else "—" for k in QUALIFICATION_COUNTS)
+            lines.append(f"| {label} | {measured}/{count} | {totals} |")
+    return lines
+
+
 def make_report(before, after, before_path, after_path):
     comparable(before, after)
+    before, after = budget_view(before), budget_view(after)
     count = after["identity"]["expected_artifacts"]
     budgets = after["identity"]["budgets"]
     lines = ["# SBF corpus 修复前后覆盖结果", "",
@@ -76,14 +141,18 @@ def make_report(before, after, before_path, after_path):
              "输入 SHA-256、runtime profile、请求超时、内存、输出预算及并发配置已比对一致。", "",
              f"预算：每请求 {budgets['timeout_seconds_per_request']} 秒；采样 RSS 上限 {budgets['sampled_rss_bytes_per_request']} bytes；输出上限 {budgets['output_bytes']} bytes；并发 {budgets['jobs']}。", "",
              "| 阶段 | 修复前通过 | 修复后通过 |", "| --- | ---: | ---: |"]
-    phases = [(s, "analysis", s) for s in STAGES] + [(s + " 输出", s, s) for s in ("llvm", "c", "rust")]
+    kinds = {kind for row in after["artifacts"] for kind in row["requests"]}
+    phases = [(s, "analysis", s) for s in STAGES] if "analysis" in kinds else []
+    phases += [(k + " 输出", k, k) for k in ("llvm", "c", "rust") if k in kinds]
+    phases += [(k, k, k) for k in OPTIONAL_KINDS if k in kinds]
     for label, kind, stage in phases:
         passed = [sum(state(r, kind, stage) == "passed" for r in report["artifacts"])
                   for report in (before, after)]
         lines.append(f"| {label} | {passed[0]}/{count} | {passed[1]}/{count} |")
-    lines += ["", "阶段通过表示相应生产分析/输出过程完成。verification 为 requisite policy；独立官方 VM 验证不在本次扫描中。C/Rust 编译与实际程序执行未作为该表的通过条件。", "",
-              "LLVM 阶段包含模块生成、verifyModule 和文本导出。输出大小超限发生在模块验证之后；超时或内存终止不能据此断言模块验证完成。", "",
-              "## 修复后仍未通过的请求", "",
+    lines += ["", "阶段通过仅表示收到该阶段完成事件，不代表整个请求通过。verification 为 requisite policy；独立官方 VM 验证、C/Rust 编译和实际程序执行不在该表中。"]
+    if "llvm" in kinds:
+        lines += ["", "LLVM 阶段包含模块生成、verifyModule 和文本导出。输出大小超限发生在模块验证之后；超时或内存终止不能据此断言模块验证完成。"]
+    lines += [*process_tables(before, after, count, kinds), "", "## 修复后仍未通过的请求", "",
               "| 样本 | 请求 | 阶段 | 结果 | 具体原因 |", "| --- | --- | --- | --- | --- |"]
     failed = []
     for row in after["artifacts"]:
@@ -105,11 +174,14 @@ def make_report(before, after, before_path, after_path):
         lines.append("| " + " | ".join(str(x).replace("|", "\\|").replace("\n", " ") for x in fields) + " |")
     if not failed:
         lines.append("| 无 | | | | |")
-    lines += ["", "## 全部样本", "",
-              "| 样本 | 分析到 Solana | LLVM 输出 | C 输出 | Rust 输出 |", "| --- | --- | --- | --- | --- |"]
-    for row in after["artifacts"]:
-        states = [state(row, "analysis", "solana"), *[state(row, k, k) for k in ("llvm", "c", "rust")]]
-        lines.append("| " + " | ".join([row["name"], *states]) + " |")
+    columns = [("分析到 Solana" if kind == "analysis" else label, kind, stage)
+               for label, kind, stage in phases if kind != "analysis" or stage == "solana"]
+    if columns:
+        lines += ["", "## 全部样本", "", "| 样本 | " + " | ".join(c[0] for c in columns) + " |",
+                  "| --- |" + " --- |" * len(columns)]
+        for row in after["artifacts"]:
+            states = [state(row, kind, stage) for _, kind, stage in columns]
+            lines.append("| " + " | ".join([row["name"], *states]) + " |")
     lines += ["", "## 原始证据", "", f"- 修复前：{before_path}", f"- 修复后：{after_path}",
               "- 每个 request 保留准确命令、stage events、stderr、signal/预算状态和输出 SHA-256。", ""]
     return "\n".join(lines), failed
@@ -173,6 +245,7 @@ def closure_comparison(reports, inventory, kind, title, note, column, host_contr
 
 def make_contract_report(before, after, before_path, after_path):
     comparable(before, after, callx_contracts=True)
+    before, after = budget_view(before), budget_view(after)
     reports = (before, after)
     labels = [" + ".join(filter(None, callx_conditions(r))) or "默认" for r in reports]
     measurements = [

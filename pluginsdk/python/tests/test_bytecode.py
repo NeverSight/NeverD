@@ -65,6 +65,30 @@ class BytecodeTests(unittest.TestCase):
                     decoded_instructions=2, decoded_bytes=2, input_bytes=3,
                     scope="state-c", source="uint64_t sample(void *state);")
 
+    def test_display_and_cfg_are_opt_in_version_one_fields(self):
+        registers = [dict(name="counter", size=4, offset=0)]
+        graph = [dict(function=0, start=0, end=1, successors=[1]),
+                 dict(function=0, start=1, end=2, successors=[])]
+        response = dict(self.success(), cfg=graph, scope="pseudocode", source="state->counter++;")
+        library = Library(response)
+        result = recover_bytecode(b"abc", {}, [], output="pseudocode", registers=registers,
+                                  include_cfg=True, api=HostAPI(library))
+        self.assertEqual(library.request["registers"], registers)
+        self.assertIs(library.request["include_cfg"], True)
+        self.assertEqual(result.cfg[0].successors, (1,))
+        self.assertEqual(result.cfg[1].end, 2)
+        self.assertEqual(len(library.freed), 1)
+        for bad in (None, [], [dict(graph[0], start=True), graph[1]],
+                    [dict(graph[0], successors=[-1]), graph[1]],
+                    [graph[0], dict(graph[1], end=1)]):
+            library = Library(dict(response, cfg=bad))
+            with self.assertRaisesRegex(NeverDError, "CFG"):
+                recover_bytecode(b"abc", {}, [], output="pseudocode",
+                                 include_cfg=True, api=HostAPI(library))
+            self.assertEqual(len(library.freed), 1)
+        with self.assertRaisesRegex(TypeError, "include_cfg"):
+            recover_bytecode(b"abc", {}, [], include_cfg=1, api=HostAPI(library))
+
     def test_forwards_rules_and_binary_lengths_and_frees_result(self):
         library = Library(self.success())
         profile = {"version": 1, "register_bytes": 8}
@@ -77,6 +101,9 @@ class BytecodeTests(unittest.TestCase):
         self.assertEqual(library.request["functions"], functions)
         self.assertTrue(library.request["optimize"])
         self.assertEqual(library.request["output"], "llvmc")
+        self.assertNotIn("include_cfg", library.request)
+        self.assertNotIn("registers", library.request)
+        self.assertFalse(result.cfg)
         self.assertEqual(result.decoded_bytes, 2)
         self.assertEqual(result.input_bytes, 3)
         self.assertFalse(result.with_context)

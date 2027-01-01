@@ -31,6 +31,7 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <atomic>
@@ -226,12 +227,22 @@ struct Statement {
   /// The memory order its operands are read under.
   uint32_t Order = 0;
   Value A = NoValue;
+  /// A store: the stored value. A call: stackProbeBytes(), if known.
   Value B = NoValue;
   uint32_t FirstOperand = 0;
   uint32_t OperandCount = 0;
+  /// An indexed byte store at a fixed frame base. Its observed span
+  /// is a minimum extent, not a bound on the index.
+  uint32_t IndexedFrameBytes = 0;
   uint64_t Target = 0;
   va_t Address = 0;
 };
+
+/// The constant number of bytes an authenticated page probe reads in
+/// the integer result register. It has no ordinary register arguments.
+inline Value stackProbeBytes(const Statement &S) {
+  return S.Kind == StatementKind::Call ? S.B : NoValue;
+}
 
 struct CellValue {
   uint32_t Cell = 0;
@@ -306,6 +317,9 @@ enum ResultUse : uint8_t {
   ResultPastCall = 32,
   /// An instruction read it since that call.
   ResultReadPastCall = 64,
+  /// Of the integer cell: one that read it since (ResultReadSince) did more
+  /// than copy it to another general register.
+  ResultTakenSince = 128,
 };
 
 struct BlockBody {
@@ -369,6 +383,8 @@ struct BlockBody {
   /// stored to in part counts as stored.
   uint32_t IncomingRead = 0;
   uint32_t IncomingStored = 0;
+  /// Bits of Given->Slots whose assumed values this block actually used.
+  uint8_t AssumedSlotReads = 0;
   bool Evaluated = false;
 };
 
@@ -523,17 +539,31 @@ struct FunctionBody : BodyMarks {
   }
 };
 
-/// What an evaluation takes for granted on behalf of a computed jump that
+/// What register cell \p Cell holds where \p Block ends, in the values of
+/// that block.
+Value cellAtEnd(const RegisterModel &Registers, const FunctionBody &Body,
+                ValueGraph &Values, uint32_t Block, uint32_t Cell);
+
+/// Use the buffer's actual frame offset in a byte store whose displacement
+/// was split into several additions. Keep the index and any independent
+/// uses of the partial address. May add nodes to \p Values.
+void normalizeFrameByteStores(const BinaryImage &Image,
+                              const RegisterModel &Registers,
+                              const ImageNames &Names,
+                              const FunctionGraph &Graph, FunctionBody &Body,
+                              ValueGraph &Values);
+
+/// What an evaluation takes for granted on behalf of a computed transfer that
 /// could not be read without it. Each is checked against the values the
 /// function then has: a cell by the evaluation itself, as the stack
-/// pointer around a loop is, and a slot by FunctionFlow::slotsHold().
+/// pointer around a loop is, and a slot by FunctionFlow::unprovedSlot().
 struct Assumptions {
   /// The register cells below 64 that hold, around a loop, the constant
   /// they hold where the loop starts.
   uint64_t Cells = 0;
-  /// A slot of the frame, as wide as an address, that holds a constant in
-  /// every block every path reaches past a block that stores it there: the
-  /// store at StoreAt or one of Others.
+  /// A slot of the frame that holds a constant once every path to a
+  /// read has stored that value. A saved pointer can be narrower than
+  /// the register that will carry it.
   struct Slot {
     /// From the stack pointer the function starts with.
     int64_t Offset = 0;
@@ -541,8 +571,31 @@ struct Assumptions {
     /// ValueGraph marks one.
     uint64_t Bits = 0;
     uint8_t Address = 0;
+    uint8_t Bytes = 0;
     va_t StoreAt = 0;
     llvm::SmallVector<va_t, 2> Others;
+    bool namesStore(va_t At) const {
+      return At == StoreAt || llvm::is_contained(Others, At);
+    }
+    /// Update the coverage of this word at one store. Only an actual save
+    /// named by the assumption can establish coverage. A redundant write
+    /// of the same constant can leave it intact. Report a verified save.
+    bool observeStore(const ValueGraph &Values, int64_t At, const Statement &S,
+                      uint8_t &Covered) const {
+      if (!frameSlotsOverlap(At, S.Size, Offset, Bytes))
+        return false;
+      const ValueNode &N = Values.node(S.B);
+      if (At != Offset || S.Size != Bytes || N.Kind != ValueKind::Constant ||
+          N.Size != Bytes || Values.constantBits(S.B) != Bits ||
+          N.Aux != Address) {
+        Covered = 0;
+        return false;
+      }
+      if (!namesStore(S.Address))
+        return false;
+      Covered = 1;
+      return true;
+    }
   };
   llvm::SmallVector<Slot, 2> Slots;
   /// Loops an evaluation of the function under these found to lose a cell,
@@ -666,6 +719,11 @@ public:
                 const CallFacts *Facts, FunctionBody &Body, std::string &Why,
                 bool Listing = false);
 
+  /// Evaluate again after changing the assumed cells or slots. The
+  /// instructions, graph, facts, body and listing mode must be the same
+  /// as at the last call to evaluate().
+  bool reevaluate(std::string &Why);
+
   /// Takes every call to write all the cells the convention lets it,
   /// whatever \p Facts says of the callee.
   void setCallsWriteAll(bool All) { CallsWriteAll = All; }
@@ -717,6 +775,10 @@ public:
     TableEnd = End;
   }
 
+  /// Whether a target has the form of a pointer read at a fixed offset
+  /// from a base still to be proved. This does not bind a slot.
+  bool mayReadAddressTable(const Statement &Call) const;
+
 private:
   struct CellState {
     /// The value whose part Part the cell holds, or NoValue before the
@@ -739,7 +801,8 @@ private:
   /// a loop did not hold, after which that cell is no longer assumed.
   bool evaluateOnce();
   bool evaluateBlock(uint32_t Id);
-  bool evaluateInstruction(const ExploredInstruction &Insn);
+  bool evaluateInstruction(const ExploredInstruction &Insn,
+                           llvm::SmallVectorImpl<uint8_t> &Releases);
   /// Marks the operations of every block whose result nothing can see: a
   /// flag written again before it is read, on every path from where it is
   /// written, and a temporary only such flags read. Most of an
@@ -842,7 +905,16 @@ private:
   /// transfer statement \p Id the words of them it lists, which start at
   /// \p StackPointer, what that register holds there. \p Leaves says that it
   /// is a jump that leaves the function, not a call.
-  void listStackArguments(uint32_t Id, bool Leaves, Value StackPointer);
+  /// For a call, Released is the number of outgoing words its block
+  /// gives back on a stack-only, caller-cleanup convention.
+  void listStackArguments(uint32_t Id, bool Leaves, Value StackPointer,
+                          unsigned Released = 0);
+  bool callerReleasesArguments() const {
+    return Registers.ListsStackArguments && !Registers.ArgumentsOnStack &&
+           Registers.IntegerArguments.empty() &&
+           Registers.FloatArguments.empty() &&
+           Registers.StackArgumentsFrom == 0;
+  }
   /// Whether what a call passes on the stack can be told a body evaluated
   /// without it (tellStackArguments()). Where arguments are pushed, a call
   /// lists the words it shows as well as the ones its callee takes; and a
@@ -925,6 +997,9 @@ private:
   FormatCache Formats;
   /// Whether \p Address starts a function other than the one evaluated.
   bool startsAnother(va_t Address) const;
+  /// The listed function whose address the slot at \p Slot, which no import
+  /// has, holds once the image is loaded and ever after.
+  std::optional<va_t> functionHeldAt(va_t Slot, unsigned Bytes) const;
   /// By cell: its argument position plus one, or zero.
   std::vector<uint8_t> ArgumentPosition;
   /// By cell: its place among the result cells as ResultUses numbers them,
@@ -1006,6 +1081,9 @@ private:
   void noteRead(uint32_t Cell, unsigned Bytes);
   /// The part of it of a result cell, at \p K of ResultUses.
   void noteResultRead(uint8_t K, uint32_t Cell, unsigned Bytes);
+  /// Whether the instruction only copies what it reads, whole or in part, to
+  /// general registers.
+  bool onlyCopies() const;
   /// How many bytes a result has as the current instruction reads \p Bytes
   /// of its register, from the lowest on: zero where that says nothing.
   uint8_t resultBytesRead(unsigned Bytes) const;
@@ -1074,9 +1152,11 @@ private:
   /// Starts an __except body of 32-bit SEH with the frame the function set
   /// up (ExploredFunction::FrameEntries).
   void enterFrame();
-  /// Whether the instruction right after \p Insn adds \p Bytes to the
-  /// stack pointer.
-  bool releasedNext(const ExploredInstruction &Insn, uint64_t Bytes) const;
+  /// Bytes added to the stack pointer by the next instruction, or zero
+  /// if it shows no such adjustment.
+  uint64_t releasedNext(const ExploredInstruction &Insn) const;
+  /// Words released by the caller for each instruction in this block.
+  void stackReleases(llvm::SmallVectorImpl<uint8_t> &Releases) const;
   /// Every path from the instruction after this call replaces the stack
   /// pointer before reading it. Cache the answer at block entries only
   /// when the question crosses a block boundary.
@@ -1188,10 +1268,8 @@ private:
   /// block that block \p Pred leads to starts is what \p Pred ends with;
   /// drops the first that is not.
   bool bearsOutGiven(uint32_t Pred);
-  /// By slot of Given: the block of its store in the graph evaluated, or
-  /// NoBlock.
-  /// For each slot taken to hold a constant, by block: whether every path
-  /// enters the block past a block that stores the constant there.
+  /// For each slot and block, whether every incoming path has stored the
+  /// constant. Within the current block this becomes true at the store.
   llvm::SmallVector<std::vector<uint8_t>, 2> SlotCovered;
   /// What is known of the stack pointer the function started with: its
   /// residue modulo two to the power Bits, Bits zero where nothing is. The

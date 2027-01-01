@@ -11,6 +11,7 @@
 
 #include "neverd/analysis/BytecodeDecoder.h"
 #include "neverd/analysis/BytecodeSource.h"
+#include "neverd/backend/c/CSourceMap.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/backend/llvm/LLVMSourceMap.h"
@@ -28,7 +29,10 @@
 #include "llvm/Support/Errc.h"
 #include "llvm/Support/JSON.h"
 
+#include <algorithm>
 #include <map>
+#include <optional>
+#include <set>
 
 using namespace neverd::analysis;
 
@@ -63,6 +67,42 @@ bool identifier(llvm::StringRef Name) {
               .Default(false);
 }
 
+std::optional<uint64_t> unsignedField(const llvm::json::Object &Object,
+                                      llvm::StringRef Key) {
+  const auto *Value = Object.get(Key);
+  return Value ? Value->getAsUINT64() : std::nullopt;
+}
+
+/// A display record for the explicit byte bank, not a C layout or an
+/// alignment claim. Narrow accesses keep their actual widths.
+llvm::Expected<TypeRef> registerDisplay(const llvm::json::Value &Value,
+                                        uint32_t BankBytes) {
+  const auto *Registers = Value.getAsArray();
+  if (!Registers || Registers->empty() || Registers->size() > BankBytes)
+    return invalid("registers must be a nonempty array of state fields");
+  auto State = NdType::makeNamedRecord("ProcessorState");
+  std::set<std::string> Names;
+  uint64_t End = 0;
+  for (const auto &Item : *Registers) {
+    const auto *Field = Item.getAsObject();
+    if (!Field || Field->size() != 3)
+      return invalid("each register needs exactly name, offset and size");
+    auto Name = Field->getString("name");
+    auto Offset = unsignedField(*Field, "offset");
+    auto Size = unsignedField(*Field, "size");
+    if (!Name || !identifier(*Name) || !Names.insert(Name->str()).second ||
+        !Offset || *Offset < End || *Offset >= BankBytes || !Size ||
+        (*Size != 1 && *Size != 2 && *Size != 4 && *Size != 8) ||
+        *Size > BankBytes - *Offset)
+      return invalid("invalid register name, order, width or bank range");
+    State->FieldDisplayNames.push_back(Name->str());
+    State->FieldDisplayOffsets.push_back(*Offset);
+    State->FieldDisplayTypes.push_back(NdType::makeInt(*Size, false));
+    End = *Offset + *Size;
+  }
+  return NdType::makePtr(std::move(State));
+}
+
 } // namespace
 
 llvm::Expected<BytecodeRecoveryResult>
@@ -72,7 +112,8 @@ recoverBytecode(llvm::ArrayRef<uint8_t> Code, llvm::StringRef RequestJSON) {
 
 llvm::Expected<BytecodeRecoveryResult>
 recoverBytecode(llvm::ArrayRef<uint8_t> Code, llvm::StringRef RequestJSON,
-                BytecodeDecodeCallback Decode) {
+                BytecodeDecodeCallback Decode,
+                BytecodePresentation *Presentation) {
   if (Code.size() > BytecodeRecoveryInputLimit ||
       RequestJSON.size() > BytecodeRecoveryInputLimit)
     return invalid("input exceeds the 64 MiB limit");
@@ -87,7 +128,7 @@ recoverBytecode(llvm::ArrayRef<uint8_t> Code, llvm::StringRef RequestJSON,
         Key != "functions" && Key != "bindings" && Key != "base" &&
         Key != "output" && Key != "optimize" && Key != "unaligned_pointers" &&
         Key != "with_context" && Key != "observations" &&
-        Key != "source_contracts")
+        Key != "source_contracts" && Key != "registers" && Key != "include_cfg")
       return invalid(llvm::Twine("unknown bytecode recovery key: ") +
                      llvm::StringRef(Key));
   if (Root->get(Decode ? "profile" : "layout"))
@@ -112,16 +153,20 @@ recoverBytecode(llvm::ArrayRef<uint8_t> Code, llvm::StringRef RequestJSON,
       return invalid("base must be an unsigned 64-bit integer");
     Base = *Address;
   }
+  constexpr auto BadOutput = "output must be check, highc, llvmc or pseudocode";
   llvm::StringRef Output = "highc";
   if (Root->get("output")) {
     auto Name = Root->getString("output");
     if (!Name)
-      return invalid("output must be check, highc or llvmc");
+      return invalid(BadOutput);
     Output = *Name;
   }
-  if (Output != "check" && Output != "highc" && Output != "llvmc")
-    return invalid("output must be check, highc or llvmc");
-  for (llvm::StringRef Key : {"optimize", "unaligned_pointers", "with_context"})
+  const bool Pseudocode = Output == "pseudocode";
+  if (Output != "check" && Output != "highc" && Output != "llvmc" &&
+      !Pseudocode)
+    return invalid(BadOutput);
+  for (llvm::StringRef Key :
+       {"optimize", "unaligned_pointers", "with_context", "include_cfg"})
     if (Root->get(Key) && !Root->getBoolean(Key))
       return invalid(Key + " must be a boolean");
   bool LLVMRoute = Output == "llvmc", Check = Output == "check";
@@ -130,6 +175,11 @@ recoverBytecode(llvm::ArrayRef<uint8_t> Code, llvm::StringRef RequestJSON,
       Root->getBoolean("unaligned_pointers").value_or(false);
   bool WithContext = Root->getBoolean("with_context").value_or(false);
   const auto *Observations = Root->get("observations");
+  const auto *Registers = Root->get("registers");
+  if (Registers && !Pseudocode)
+    return invalid("registers are display names for pseudocode only");
+  if (Pseudocode && (Observations || UnalignedPointers))
+    return invalid("pseudocode does not accept C formatting or observations");
   const auto *SourceContracts = Root->get("source_contracts");
   if (SourceContracts && (!LLVMRoute || !Optimize || Observations))
     return invalid("source_contracts require optimized LLVM C without "
@@ -158,6 +208,14 @@ recoverBytecode(llvm::ArrayRef<uint8_t> Code, llvm::StringRef RequestJSON,
              : BytecodeDecoder::create(std::move(*P));
   if (!Decoder)
     return Decoder.takeError();
+  TypeRef Display;
+  if (Registers) {
+    auto State =
+        registerDisplay(*Registers, (*Decoder)->profile().RegisterBytes);
+    if (!State)
+      return State.takeError();
+    Display = std::move(*State);
+  }
   std::vector<LowFunc> Functions;
   std::map<va_t, SourceFunctionTypeHint> Hints;
   std::vector<MedFunc> MedFunctions;
@@ -172,25 +230,29 @@ recoverBytecode(llvm::ArrayRef<uint8_t> Code, llvm::StringRef RequestJSON,
       ::neverd::limits::pipeline::kBytecodeRecoveryRemainingInstructions;
   for (const auto &Item : *Ranges) {
     const auto *O = Item.getAsObject();
-    if (!O || O->size() != 3)
-      return invalid("each function needs exactly entry, end and name");
-    auto Entry = O->getInteger("entry");
-    auto End = O->getInteger("end");
+    if (!O || O->size() != (O->get("start") ? 4u : 3u))
+      return invalid(
+          "each function needs entry, end and name and optionally start");
+    auto Entry = unsignedField(*O, "entry");
+    auto End = unsignedField(*O, "end");
     auto Name = O->getString("name");
-    if (!Entry || *Entry < 0 || !End || *End <= *Entry || !Name ||
-        !identifier(*Name) || !Names.insert(Name->str()).second)
+    if (!Entry || !End || *End <= *Entry || !Name || !identifier(*Name) ||
+        !Names.insert(Name->str()).second)
       return invalid("invalid or duplicate function declaration");
-    auto Next = Intervals.lower_bound(*Entry);
-    if ((Next != Intervals.end() && uint64_t(*End) > Next->first) ||
-        (Next != Intervals.begin() &&
-         std::prev(Next)->second > uint64_t(*Entry)))
+    auto Start = O->get("start") ? unsignedField(*O, "start") : Entry;
+    if (!Start || *Start < Base || *Start > *Entry)
+      return invalid("invalid function start");
+    auto Next = Intervals.lower_bound(*Start);
+    if ((Next != Intervals.end() && *End > Next->first) ||
+        (Next != Intervals.begin() && std::prev(Next)->second > *Start))
       return invalid("overlapping function declarations");
-    Intervals.emplace(*Entry, *End);
+    Intervals.emplace(*Start, *End);
     BytecodeDecodeLimits Limits;
     Limits.MaxInstructions =
         std::min(Limits.MaxInstructions, RemainingInstructions);
     Limits.MaxOperations = std::min(Limits.MaxOperations, RemainingOperations);
-    auto F = (*Decoder)->function(Code, Base, *Entry, *End, *Name, Limits);
+    auto F =
+        (*Decoder)->function(Code, Base, *Entry, *End, *Name, Limits, *Start);
     if (!F)
       return invalid(*Name + ": " + llvm::toString(F.takeError()));
     Bytes += F->DecodedBytes;
@@ -216,9 +278,9 @@ recoverBytecode(llvm::ArrayRef<uint8_t> Code, llvm::StringRef RequestJSON,
       const auto *O = Item.getAsObject();
       if (!O || O->size() != 2)
         return invalid("each binding needs exactly address and name");
-      auto Address = O->getInteger("address");
+      auto Address = unsignedField(*O, "address");
       auto Name = O->getString("name");
-      if (!Address || *Address < 0 || !Name || !identifier(*Name) ||
+      if (!Address || !Name || !identifier(*Name) ||
           !Names.insert(Name->str()).second ||
           !CallNames.emplace(*Address, Name->str()).second)
         return invalid("invalid or duplicate external call binding");
@@ -230,19 +292,44 @@ recoverBytecode(llvm::ArrayRef<uint8_t> Code, llvm::StringRef RequestJSON,
   Result.Functions = Functions.size();
   Result.Blocks = Blocks;
   Result.DecodedBytes = Bytes;
-  Result.DecodedInstructions = 1000000 - RemainingInstructions;
+  Result.DecodedInstructions =
+      limits::pipeline::kBytecodeRecoveryRemainingInstructions -
+      RemainingInstructions;
   Result.CheckedOnly = Check;
+  Result.Pseudocode = Pseudocode;
   Result.WithContext = WithContext;
-  if (Check)
+  if (Root->getBoolean("include_cfg").value_or(false)) {
+    Result.CFG.reserve(Blocks);
+    for (const auto &F : Functions)
+      for (const auto &Block : F.Blocks) {
+        auto &Row = Result.CFG.emplace_back(
+            BytecodeBlockInfo{F.Entry, Block.StartAddr, Block.EndAddr, {}});
+        for (int Successor : Block.Succs)
+          Row.Successors.push_back(F.Blocks[Successor].StartAddr);
+      }
+  }
+  if (Check) {
+    if (Presentation)
+      Presentation->Functions = std::move(Functions);
     return Result;
+  }
+  const bool RecordSequences =
+      Pseudocode && Presentation && Presentation->SourceMap;
+  std::map<va_t, std::vector<std::vector<int>>> Sequences;
   for (auto &F : Functions) {
-    auto Bound =
-        lowerBytecodeState(F, (*Decoder)->profile().RegisterBytes,
-                           Arch::AArch64, 10000000, BoundCalls, WithContext);
+    auto Bound = lowerBytecodeState(F, (*Decoder)->profile().RegisterBytes,
+                                    Arch::AArch64, 10000000, BoundCalls,
+                                    WithContext, RecordSequences);
     if (!Bound)
       return invalid(F.Name + ": " + llvm::toString(Bound.takeError()));
+    if (Display)
+      Bound->SourceABI.Parameters.front().Type = Display;
     Hints.emplace(F.Entry, Bound->SourceABI);
     StoreOrigins.emplace(F.Entry, std::move(Bound->StoreOrigins));
+    if (RecordSequences)
+      Sequences.emplace(F.Entry, std::move(Bound->OriginalSequences));
+    if (Presentation)
+      Presentation->Functions.push_back(std::move(F));
     F = std::move(Bound->Function);
   }
   for (va_t Address : ExternalCalls)
@@ -282,15 +369,16 @@ recoverBytecode(llvm::ArrayRef<uint8_t> Code, llvm::StringRef RequestJSON,
   SourceMap.RecordCallExpressions = Observations != nullptr;
   LLVMSourceMap LLVMSources;
   HighSourceMap HighSources;
-  if (Observations)
+  if (Observations || Pseudocode)
     Options.SourceMap = &SourceMap;
   Options.TheArch = Arch::AArch64;
   Options.Format = BinaryFormat::ELF;
   Options.PreserveLLVMFunctionTypes = true;
-  Options.UseUnalignedPointers = UnalignedPointers;
+  Options.UseUnalignedPointers = UnalignedPointers || Pseudocode;
   // Recovered handlers are compiled to run: their state views must keep
   // byte semantics under any GCC/Clang build.
-  Options.ScalarPointers = CEmitterOptions::ScalarPointerSpelling::AliasTypes;
+  if (!Pseudocode)
+    Options.ScalarPointers = CEmitterOptions::ScalarPointerSpelling::AliasTypes;
   llvm::raw_string_ostream OS(Result.Source);
   if (LLVMRoute) {
     llvm::LLVMContext Context;
@@ -391,7 +479,7 @@ recoverBytecode(llvm::ArrayRef<uint8_t> Code, llvm::StringRef RequestJSON,
     MedToHighConverter Converter;
     Converter.setFuncNames(&CallNames);
     for (const auto &Med : MedFunctions) {
-      if (Observations) {
+      if (Observations || RecordSequences) {
         Converter.setStatementObserver([&](const MedOp &Op, const HighStmt &S) {
           if (Op.Opcode == NdOp::CALL)
             return;
@@ -420,6 +508,58 @@ recoverBytecode(llvm::ArrayRef<uint8_t> Code, llvm::StringRef RequestJSON,
       return invalid("structured C emission failed");
   }
   OS.flush();
+  if (Pseudocode) {
+    if (SourceMap.Definitions.empty())
+      return invalid("missing pseudocode definition");
+    const size_t Prefix = SourceMap.Definitions.front().Begin;
+    Result.Source.erase(0, Prefix);
+    if (RecordSequences) {
+      // All source offsets are UTF-8 byte positions in the text we publish.
+      auto &View = *Presentation->SourceMap;
+      for (auto &Definition : SourceMap.Definitions) {
+        Definition.Begin -= Prefix;
+        View.Definitions.push_back(Definition);
+      }
+      std::map<va_t, const LowFunc *> Originals;
+      for (const auto &F : Presentation->Functions)
+        Originals.emplace(F.Entry, &F);
+      // State lowering expands one guest operation into several operations
+      // and may remove superseded stores. Only retain exact original PCs
+      // and sequences; never attach an ABI-only row to a guest instruction.
+      auto Restore = [&](CSourceAnchor &Anchor) {
+        const auto Original = Originals.find(Anchor.Function);
+        if (Original == Originals.end())
+          return false;
+        const auto &Blocks = Original->second->Blocks;
+        const auto &Indices = Sequences.at(Anchor.Function);
+        for (auto &Occurrence : Anchor.Occurrences) {
+          auto At =
+              std::upper_bound(Blocks.begin(), Blocks.end(), Occurrence.Address,
+                               [](va_t PC, const LowBlock &Block) {
+                                 return PC < Block.StartAddr;
+                               });
+          if (At == Blocks.begin() || Occurrence.Sequence < 0)
+            return false;
+          const auto &Block = *std::prev(At);
+          const auto &Index = Indices[Block.Id];
+          if (static_cast<size_t>(Occurrence.Sequence) >= Index.size())
+            return false;
+          const auto Seq = Index[Occurrence.Sequence];
+          if (Block.Ops[Seq].Addr != Occurrence.Address)
+            return false;
+          Occurrence.Sequence = Seq;
+        }
+        return true;
+      };
+      for (auto &Anchor : SourceMap.Anchors) {
+        if (Anchor.Span.Begin < Prefix || !Restore(Anchor))
+          continue;
+        Anchor.Span.Begin -= Prefix;
+        Anchor.Span.End -= Prefix;
+        View.Anchors.push_back(std::move(Anchor));
+      }
+    }
+  }
   if (Observations) {
     auto Annotated =
         annotateCSourceEvidence(Result.Source, SourceMap, Evidence);

@@ -3,21 +3,22 @@
 #include "../Config.h"
 #include "../ResourceLimits.h"
 #include "Address.h"
+#include "ChooserView.h"
 #include "DiagnosticText.h"
 #include "EmptyState.h"
 #include "FlowLayout.h"
 #include "IconLabel.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
+#include "KeepTranslated.h"
 #include "ListingView.h"
 #include "Resolve.h"
 #include "SecondaryTextDelegate.h"
 #include "Session.h"
-#include "Theme.h"
 #include "WorkbenchStyle.h"
 
 #include <QDialogButtonBox>
-#include <QFontInfo>
+#include <QEvent>
 #include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -27,6 +28,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QPalette>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QSettings>
@@ -88,11 +90,13 @@ JumpTarget::JumpTarget(const QIcon &icon, int bitness, QWidget *parent)
       digits_(bitness == 64 ? 16 : 8) {
   auto *layout = new QHBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
+  layout->setSpacing(
+      ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing / 2);
+  // The destination is the result. Only the count beside it is metadata.
   label_->setObjectName(QStringLiteral("jumpTarget"));
-  label_->setProperty("statusLine", true);
   label_->setTextFormat(Qt::PlainText);
   label_->setLayoutDirection(Qt::LeftToRight);
-  label_->setFont(Theme::defaultCodeFont());
+  label_->setFont(codeColumnFont());
   label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
   layout->addWidget(new IconLabel(icon, this));
   layout->addWidget(label_);
@@ -118,23 +122,18 @@ void JumpDialog::remember(const QString &text) {
 
 JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
                        std::optional<Address> here, QWidget *parent)
-    : QDialog(parent), session_(session), input_(makeFilterEdit(this)),
+    : WrappingDialog(parent), session_(session), input_(makeFilterEdit(this)),
       matches_(new JumpMatches(this)), hint_(new QLabel(this)),
       preview_(new ListingView(session, space, this)), here_(here) {
-  setWindowTitle(tr("Jump anywhere"));
   setWindowIcon(icon(QStringLiteral("jump")));
   activateOnReturn(*matches_);
   resize(::neverd::limits::gui_config::kJumpDialogWidth,
          ::neverd::limits::gui_config::kJumpDialogHeight);
   auto *layout = new QVBoxLayout(this);
-  input_->setPlaceholderText(
-      tr("Address, name or expression (0x401000, main, sub_401000+10)"));
-  input_->setAccessibleName(windowTitle());
-  input_->setToolTip(
-      tr("Enter jumps to the expression; arrows choose a match."));
-  input_->setAccessibleDescription(input_->toolTip());
   input_->setObjectName(QStringLiteral("jumpInput"));
-  input_->setFont(Theme::instance().codeFont());
+  // The list knows its page size. Handle the ends of single steps first:
+  // unlike the command palette, Up can return to the typed expression.
+  navigateFromFilter(*input_, *matches_);
   input_->installEventFilter(this);
   layout->addWidget(input_);
   // Keep history and search results at the same scale as chooser rows.
@@ -143,9 +142,12 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
   matches_->setObjectName(QStringLiteral("jumpMatches"));
   matches_->setIconSize(QSize(side, side));
   matches_->setUniformItemSizes(true);
+  // Clicking a suggestion previews it without taking the typing caret.
+  matches_->setFocusPolicy(Qt::TabFocus);
+  // Offsets and overloads often differ only at the end of a long name.
+  matches_->setTextElideMode(Qt::ElideMiddle);
   // Narrow matches keep the full address beneath the name.
-  QFont addresses = Theme::instance().codeFont();
-  addresses.setPointSizeF(QFontInfo(matches_->font()).pointSizeF());
+  const auto addresses = codeColumnFont();
   // A splitter can still collapse the list, but while visible it
   // needs room for one complete address even with a scrollbar.
   const auto sample = displayAddress(0, session.bitness() == 64 ? 16 : 8);
@@ -165,6 +167,13 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
   previewHint_ =
       emptyStateLabel(*preview_, {}, icon(QStringLiteral("subviews")));
   previewHint_->setObjectName(QStringLiteral("jumpPreviewHint"));
+  // Only disassembly needs an arrow gutter and the zoomed code font.
+  // Keep the prompt centered on one uninterrupted surface.
+  preview_->viewport()->layout()->setContentsMargins(0, 0, 0, 0);
+  const int inset = config::kWorkbenchStyleDialogSpacing;
+  previewHint_->setContentsMargins(inset, 0, inset, 0);
+  previewHint_->setBackgroundRole(QPalette::Base);
+  previewHint_->setAutoFillBackground(true);
   // Keep the initial list width side by side. When stacked, share the
   // height rather than reserving the same pixel count for the list.
   auto policy = matches_->sizePolicy();
@@ -199,19 +208,11 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
   connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
   connect(matches_, &QListWidget::itemActivated, this, [this] { accept(); });
   auto *ok = buttons->button(QDialogButtonBox::Ok);
-  ok->setText(tr("Jump"));
+  // The button box restores its standard labels after the dialog translates.
+  keepTranslated(*ok, [ok] { ok->setText(tr("Jump")); });
   ok->setEnabled(false);
   connect(matches_, &QListWidget::itemSelectionChanged, this, [this, ok] {
     ok->setEnabled(!destination().isEmpty());
-    if (input_->text().trimmed().isEmpty()) {
-      // The empty preview already explains how to choose a recent jump.
-      // After selection show its position, not the same instruction again.
-      auto *item = matches_->selectedItems().value(0);
-      hint_->setText(item ? QStringLiteral("%1 / %2")
-                                .arg(matches_->row(item) + 1)
-                                .arg(matches_->count())
-                          : QString());
-    }
     updatePreview();
   });
   debounce_.setSingleShot(true);
@@ -229,7 +230,9 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
     target_->setAddress(std::nullopt);
     unresolved_ = false;
     namesPending_ = false;
+    namesError_.clear();
     previewHint_->hide();
+    preview_->setAccessibleDescription({});
     hint_->clear();
     const auto term = input_->text().trimmed();
     const bool empty = term.isEmpty();
@@ -259,17 +262,39 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
                             });
             menu->popup(matches_->viewport()->mapToGlobal(point));
           });
+  retranslate();
   showRecent();
+}
+
+void JumpDialog::retranslate() {
+  setWindowTitle(tr("Jump anywhere"));
+  input_->setPlaceholderText(
+      tr("Address, name or expression (0x401000, main, sub_401000+10)"));
+  input_->setAccessibleName(windowTitle());
+  input_->setToolTip(
+      tr("Enter jumps to the expression; arrows choose a match."));
+  input_->setAccessibleDescription(input_->toolTip());
+  previewHint_->setFont(font());
+}
+
+void JumpDialog::changeEvent(QEvent *event) {
+  WrappingDialog::changeEvent(event);
+  if (event->type() == QEvent::LanguageChange)
+    retranslate();
+  if (event->type() == QEvent::LanguageChange ||
+      event->type() == QEvent::LayoutDirectionChange)
+    updatePanes();
 }
 
 void JumpDialog::showRecent() {
   // Recent jumps while nothing is typed.
+  const auto font = codeColumnFont();
   for (const auto &text : QSettings().value(HistoryKey).toStringList()) {
     auto *item = new QListWidgetItem(rowIcon(QStringLiteral("palette_repeat")),
                                      text, matches_);
+    item->setFont(font);
     item->setData(AddressRole, text);
   }
-  hint_->setText(matches_->count() ? QString() : input_->toolTip());
   updatePanes();
 }
 
@@ -295,30 +320,23 @@ void JumpDialog::search() {
           const auto address = addressValue(row.value("address"));
           if (!address)
             continue;
-          const auto kind = row.value("kind").toString();
-          const QString iconName = kind == QLatin1String("import")   ? "imports"
-                                   : kind == QLatin1String("string") ? "strings"
-                                   : kind == QLatin1String("data")
-                                       ? "data_item"
-                                       : "functions";
-          auto *item = new QListWidgetItem(
-              rowIcon(iconName), row.value("name").toString(), matches_);
+          auto *item =
+              new QListWidgetItem(symbolRowIcon(row.value("kind").toString()),
+                                  row.value("name").toString(), matches_);
           const auto label = displayAddress(*address, digits);
           item->setData(SecondaryTextDelegate::SecondaryTextRole, label);
           item->setData(Qt::AccessibleDescriptionRole, label);
           item->setData(AddressRole, hexAddress(*address));
         }
         namesPending_ = false;
-        if (matches_->count())
-          hint_->setText(
-              tr("%n matches", "", int(payload.value("total").toInt())));
+        totalMatches_ = payload.value("total").toInt();
         updatePanes();
       },
       [this, serial](const QString &, const QString &message) {
         if (serial != serial_)
           return;
         namesPending_ = false;
-        hint_->setText(workerDiagnostic("names", message));
+        namesError_ = message;
         updatePanes();
       });
 }
@@ -332,36 +350,51 @@ QString JumpDialog::destination() const {
 void JumpDialog::updatePanes() {
   // A valid expression need not match a name. Wait for both answers
   // before reporting a miss, and give a lone preview the whole splitter.
-  if (namesPending_)
+  if (namesPending_ || debounce_.isActive())
     return;
   const bool rows = matches_->count() > 0;
+  const bool recent = input_->text().trimmed().isEmpty();
+  const auto *selected = matches_->selectedItems().value(0);
   matches_->setVisible(rows);
+  // Translate the original total or diagnostic, never the page size.
+  // In history the empty pane already explains how to choose a row.
+  QString status;
+  if (recent && !rows)
+    status = input_->toolTip();
+  else if (recent && selected)
+    status = QStringLiteral("%1 / %2")
+                 .arg(matches_->row(selected) + 1)
+                 .arg(matches_->count());
+  else if (!recent && rows)
+    status = tr("%n matches", "", totalMatches_);
+  else if (!namesError_.isEmpty())
+    status = workerDiagnostic("names", namesError_);
+  hint_->setText(status);
   // A numeric position has no strong text direction. Anchor it to the
   // trailing edge of the dialog, not the direction of the digits.
   hint_->setAlignment(QStyle::visualAlignment(
       layoutDirection(),
       (rows ? Qt::AlignTrailing : Qt::AlignLeading) | Qt::AlignVCenter));
   QString message;
-  if (destination().isEmpty())
+  if (recent && !selected)
     message =
         rows ? tr("Press ↓ to preview a recent jump") : tr("No recent jumps");
   else if (unresolved_)
-    message = rows && matches_->selectedItems().isEmpty()
-                  ? tr("Press ↓ to preview a match")
-                  : tr("No destination found");
+    message = rows && !selected ? tr("Press ↓ to preview a match")
+                                : tr("No destination found");
   previewHint_->setText(message);
   previewHint_->setVisible(!message.isEmpty());
+  preview_->setAccessibleDescription(message);
 }
 
 void JumpDialog::updatePreview() {
   const quint64 serial = ++previewSerial_;
   const QString text = destination();
   unresolved_ = false;
-  previewHint_->hide();
   target_->setAddress(std::nullopt);
+  updatePanes();
   if (text.isEmpty() || !session_.loaded()) {
     preview_->clear();
-    updatePanes();
     return;
   }
   // The expression resolves as Enter resolves it; text that names nothing
@@ -383,19 +416,26 @@ void JumpDialog::updatePreview() {
 
 bool JumpDialog::eventFilter(QObject *object, QEvent *event) {
   if (object == input_ && event->type() == QEvent::KeyPress) {
-    auto *key = static_cast<QKeyEvent *>(event);
-    if (key->key() == Qt::Key_Down || key->key() == Qt::Key_Up) {
-      const int count = matches_->count();
-      if (!count)
+    const auto *key = static_cast<QKeyEvent *>(event);
+    if (!(key->modifiers() & ~Qt::KeypadModifier)) {
+      const int row = matches_->currentRow();
+      if (key->key() == Qt::Key_Up && row <= 0) {
+        matches_->setCurrentRow(-1);
         return true;
-      int row = matches_->currentRow();
-      row = key->key() == Qt::Key_Down ? std::min(count - 1, row + 1)
-                                       : std::max(-1, row - 1);
-      matches_->setCurrentRow(row);
-      return true;
+      }
+      if (key->key() == Qt::Key_Down) {
+        // Tab can give the list a current row without selecting it.
+        // Let the list's normal Down choose and reveal the first result.
+        if (row >= 0 && !matches_->currentItem()->isSelected()) {
+          matches_->setCurrentRow(-1);
+          return false;
+        }
+        if (row == matches_->count() - 1)
+          return true;
+      }
     }
   }
-  return QDialog::eventFilter(object, event);
+  return WrappingDialog::eventFilter(object, event);
 }
 
 void JumpDialog::accept() {

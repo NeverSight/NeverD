@@ -14,6 +14,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
@@ -23,6 +24,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
+#include <map>
 #include <utility>
 #include <vector>
 
@@ -155,6 +157,42 @@ TEST(CallStackRange, AlignmentCheckDoesNotEscapeTheIncomingVectorSlot) {
   // A malformed guard cannot authorize this inference.
   Block.Ops[1].Inputs[2] = NdVar::cst(3, 8);
   EXPECT_TRUE(localRegisterEffect(Image, Function).UnknownStackReads);
+}
+
+TEST(CallStackRange, X87ContextLoadsReadTheBytesOfTheirMemoryOperand) {
+  // At rsp+44 a float ends with argument five. A double or extended
+  // precision value also reads the next word. None exports the address.
+  for (const uint8_t Opcode : {0xD9, 0xDD, 0xDB}) {
+    SCOPED_TRACE(unsigned(Opcode));
+    auto Image = image();
+    Segment Code;
+    Code.VA = Image.Entry = 0x1000;
+    Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    const uint8_t ModRM = Opcode == 0xDB ? 0x6C : 0x44;
+    Code.Data = {Opcode, ModRM, 0x24, 0x2C, 0xDD, 0xD8, 0xC3};
+    Code.Size = Code.FileSz = Code.Data.size();
+    Image.Segments.push_back(std::move(Code));
+    Decoder Decode;
+    ASSERT_TRUE(Decode.init(Image));
+    auto Function = CFGBuilder().build(Image, Decode, Image.Entry);
+    ASSERT_TRUE(Function.hasCompleteLiftCoverage());
+    const auto Read = localRegisterEffect(Image, Function);
+    EXPECT_FALSE(Read.UnknownStackReads);
+    EXPECT_EQ(Read.StackArgs, Opcode == 0xD9 ? 5 : 6);
+    EXPECT_EQ(Read.StackWordsRead, Opcode == 0xD9 ? 1u : 3u);
+    // A malformed selector must not justify a bounded read.
+    bool Changed = false;
+    for (auto &Block : Function.Blocks)
+      for (auto &Op : Block.Ops)
+        if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs > 2 &&
+            Op.Inputs[0].isConst() &&
+            Op.Inputs[0].Offset == uint64_t(Intrinsic::X87ContextStep)) {
+          Op.Inputs[2].Size = 1;
+          Changed = true;
+        }
+    ASSERT_TRUE(Changed);
+    EXPECT_TRUE(localRegisterEffect(Image, Function).UnknownStackReads);
+  }
 }
 
 TEST(CallStackRange, NarrowHomeSpillsDoNotInventIncomingArguments) {
@@ -598,6 +636,73 @@ TEST(CallStackRange, DerivedIncomingPointersRemainObserversAcrossFormats) {
         append(Block, Observe, {}, {Index});
       EXPECT_TRUE(localRegisterEffect(Image, Function).UnknownStackReads);
     }
+}
+
+TEST(CallStackRange, UnreadWordsAreThoseNoCodeOfTheCallReads) {
+  // A Windows x64 function finds its stack arguments from 40 bytes past the
+  // stack pointer it is entered with.
+  const IntegerArgumentLayout Layout =
+      getTargetRegInfo(Arch::X64).integerArgumentLayout(BinaryFormat::COFF);
+  EXPECT_EQ(stackArgumentWords(Layout, 0, 39), 0u);
+  EXPECT_EQ(stackArgumentWords(Layout, 0, 40), 1u);
+  EXPECT_EQ(stackArgumentWords(Layout, 47, 48), 3u);
+  EXPECT_EQ(stackArgumentWords(Layout, 56, 71), 12u);
+  // The last bit stands for its word and all after it.
+  constexpr StackWordMask Last = StackWordMask{1} << 63;
+  EXPECT_EQ(stackArgumentWords(Layout, 40 + 63 * 8, 40 + 63 * 8), Last);
+  EXPECT_EQ(stackArgumentWords(Layout, 40 + 90 * 8, 40 + 91 * 8), Last);
+  EXPECT_EQ(stackArgumentWords(Layout, 40, 40 + 90 * 8), ~StackWordMask{0});
+
+  const auto Reads = [](va_t Entry, int64_t Offset, unsigned Bytes) {
+    LowFunc Function;
+    Function.Entry = Entry;
+    auto &Block = Function.Blocks.emplace_back();
+    Block.Id = 0;
+    Block.StartAddr = Entry;
+    Block.EndAddr = Entry + 1;
+    append(Block, NdOp::INT_ADD, Address, {SP, NdVar::cst(Offset, 8)});
+    append(Block, NdOp::LOAD, NdVar::tmp(8, Bytes), {Address});
+    return Function;
+  };
+  constexpr va_t Reader = 0x1000, Forwarder = 0x2000, Loop = 0x3000;
+  LowFunc Second = Reads(Reader, 48, 8);
+  append(Second.Blocks.front(), NdOp::RETURN, {}, {});
+  std::map<va_t, LocalRegisterEffect> Effects;
+  Effects[Reader] = localRegisterEffect(image(), Second);
+  EXPECT_EQ(Effects.at(Reader).StackWordsRead, 2u);
+  // What only leaves for another function hands it the same words.
+  LowFunc Fourth = Reads(Forwarder, 64, 4);
+  append(Fourth.Blocks.front(), NdOp::BRANCH, {}, {NdVar::cst(Reader, 8)});
+  Effects[Forwarder] = localRegisterEffect(image(), Fourth);
+  EXPECT_EQ(Effects.at(Forwarder).StackWordsRead, 8u);
+  LowFunc Around = Reads(Loop, 40, 8);
+  append(Around.Blocks.front(), NdOp::BRANCH, {}, {NdVar::cst(Forwarder, 8)});
+  Effects[Loop] = localRegisterEffect(image(), Around);
+
+  const auto NoHandlers = [](va_t) { return StackWordMask{0}; };
+  const auto Unread = [&](va_t Entry, auto Handlers) {
+    LocalRegisterEffectRefs Refs;
+    for (const auto &[Function, Effect] : Effects)
+      Refs.emplace(Function, &Effect);
+    return unreadStackWords(Refs, Entry, Handlers);
+  };
+  EXPECT_EQ(Unread(Reader, NoHandlers), ~StackWordMask{2});
+  EXPECT_EQ(Unread(Forwarder, NoHandlers), ~StackWordMask{10});
+  EXPECT_EQ(Unread(Loop, NoHandlers), ~StackWordMask{11});
+  // The handlers of any function on the way read them as well.
+  EXPECT_EQ(Unread(Loop,
+                   [](va_t Entry) {
+                     return StackWordMask{Entry == Reader ? 4u : 0u};
+                   }),
+            ~StackWordMask{15});
+  // Functions that leave for each other end the walk.
+  Effects.at(Reader).StackTailCallees.insert(Loop);
+  EXPECT_EQ(Unread(Reader, NoHandlers), ~StackWordMask{11});
+  // Code nothing describes may read any of them.
+  Effects.at(Reader).UnknownStackReads = true;
+  EXPECT_EQ(Unread(Loop, NoHandlers), 0u);
+  Effects.erase(Reader);
+  EXPECT_EQ(Unread(Loop, NoHandlers), 0u);
 }
 
 TEST(CallStackRange, IgnoredStepsCannotMoveAHomeSpillOntoAnotherRead) {

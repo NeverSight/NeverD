@@ -58,9 +58,21 @@ ApplicationWindow {
     readonly property var updates: (typeof updater !== "undefined" && updater)
                                    ? updater : fallbackUpdates
     readonly property bool compactColumns: width < 1100
-    property bool projectsVisible: true
+    // An empty workspace has one set of start actions. A missing folder
+    // still needs its entry in the list for retry and removal.
+    readonly property bool emptyWorkspace: !backend.activeId && backend.projects.length === 0
+                                           && backend.unavailableProjects.length === 0
+    property bool projectsExpanded: true
+    readonly property bool projectsVisible: !emptyWorkspace && projectsExpanded
     property bool sideOpen: false
-    onSideOpenChanged: if (!sideOpen) backend.dismissPendingViews()
+    onSideOpenChanged: if (!sideOpen) {
+        if (details.activeView.kind === "passage") {
+            details.passage.flush()
+            mainChat.transcript.keepReadingLine(true)
+            resumeReading(details.passage.origin)
+        }
+        backend.dismissPendingViews()
+    }
     property string menuObject: ""
     property string removeName: ""
     property string removeDirectory: ""
@@ -83,6 +95,7 @@ ApplicationWindow {
     }
     function retraceConversation(index) {
         if (!canVisit || (index !== previousVisit && index !== nextVisit) || index < 0) return
+        if (!details.passage.flush()) return
         const entry = conversationVisits.entries[index]
         pendingVisit = index
         try {
@@ -100,6 +113,7 @@ ApplicationWindow {
     property string noticeText: ""
     property var sideViews: []
     property int sideIndex: 0
+    property string beforePassage: ""
     property string memoryObject: ""
     property string memoryRecordId: ""
 
@@ -127,12 +141,43 @@ ApplicationWindow {
             lastProject = backend.activeId
             lastSession = session
             rememberConversation(lastProject, lastSession)
+            details.passage.clear()
             sideViews = []
             sideIndex = 0
             if (!backend.activeId || !changedProject) sideOpen = false
             else if (sideOpen && !requestedView) requestedView = "files"
         }
         if (requestedView) openSide(requestedView, "")
+    }
+    function resumeReading(origin) {
+        if (origin?.visible) origin.forceActiveFocus()
+        else mainChat.focusContent()
+    }
+    function openPassage(anchor, origin) {
+        if (!details.passage.openFor(anchor, origin)) {
+            noticeText = details.passage.error
+            noticeTimer.restart()
+            return
+        }
+        if (!sideOpen || details.activeView.kind !== "passage") {
+            beforePassage = sideOpen ? details.activeView.key : ""
+            mainChat.transcript.keepReadingLine()
+        }
+        openSide("passage", "")
+        details.passage.focusQuestion()
+    }
+    // A changed answer version is a different source, even if the excerpt
+    // is identical. Retire the old tab; its saved conversation stays put.
+    Connections {
+        target: mainChat.transcript
+        function onMessagesChanged() {
+            const anchor = details.passage.anchor
+            if (!anchor || mainChat.transcript.messages.some(row => row.id === anchor.messageId
+                    && (row.replyVersion || 1) === anchor.version)) return
+            const index = window.sideViews.findIndex(view => view.kind === "passage")
+            details.passage.clear()
+            if (index >= 0) window.dismissSide(index)
+        }
     }
     function openSide(kind, objectId) {
         if (!backend.activeId) return
@@ -162,16 +207,29 @@ ApplicationWindow {
     }
     function dismissSide(index) {
         if (!sideViews[index]) return
+        const passage = sideViews[index].kind === "passage"
+        const origin = passage && sideOpen && sideIndex === index ? details.passage.origin : null
+        if (passage) {
+            if (!details.passage.flush()) return
+            if (origin) mainChat.transcript.keepReadingLine(true)
+            details.passage.clear()
+        }
+        const selected = sideIndex
         const remaining = sideViews.slice()
         remaining.splice(index, 1)
         sideViews = remaining
         if (!remaining.length) {
             sideOpen = false
             sideIndex = 0
-            mainChat.focusContent()
+            if (!origin) mainChat.focusContent()
+        } else if (index !== selected) {
+            sideIndex = selected > index ? selected - 1 : selected
         } else {
-            selectSide(Math.min(index, remaining.length - 1))
+            const previous = origin ? remaining.findIndex(view => view.key === beforePassage) : -1
+            selectSide(previous >= 0 ? previous : Math.min(index, remaining.length - 1))
+            if (origin && !beforePassage) sideOpen = false
         }
+        if (origin) resumeReading(origin)
     }
     function showSettings() {
         if (!window.editingFiles && !settingsDialog.visible) settingsDialog.open()
@@ -190,8 +248,11 @@ ApplicationWindow {
         const found = sideViews.findIndex(v => v.key === key)
         if (found >= 0) sideIndex = found
         else {
-            const empty = sideViews.findIndex(v => v.kind === "evidence" && !v.evidenceId)
             const entry = {key:key, kind:"evidence", evidenceId:id, objectId:backend.evidence.objectId, title:title}
+            // Only consume a blank tab for this object, not an unfinished
+            // query on another object in the same project.
+            let empty = sideViews.findIndex(v => v.kind === "evidence" && !v.evidenceId && v.objectId === entry.objectId)
+            if (empty < 0) empty = sideViews.findIndex(v => v.kind === "evidence" && !v.evidenceId && !v.objectId)
             if (empty >= 0) { const updated = sideViews.slice(); updated[empty] = entry; sideViews = updated; sideIndex = empty }
             else { sideViews = sideViews.concat([entry]); sideIndex = sideViews.length - 1 }
         }
@@ -238,7 +299,7 @@ ApplicationWindow {
         if (editingFiles) {
             close.accepted = false
             editorHost.item.requestExit(true)
-        } else close.accepted = backend.prepareClose()
+        } else close.accepted = details.passage.flush() && backend.prepareClose()
     }
     Loader {
         id: editorHost
@@ -381,7 +442,7 @@ ApplicationWindow {
         sequence: "Ctrl+F"
         enabled: !window.editingFiles && !settingsDialog.visible && !filePicker.visible && !chatSwitcher.visible
         onActivated: {
-            if (!details.findInFocusedChat()) mainChat.findInChat()
+            if (!details.findInFocusedView()) mainChat.findInChat()
         }
     }
     Shortcut {
@@ -399,7 +460,12 @@ ApplicationWindow {
     Shortcut { enabled: !window.editingFiles && !settingsDialog.visible; sequence: "Ctrl+0"; onActivated: window.zoomReading(0) }
     Shortcut { enabled: !window.editingFiles && !settingsDialog.visible; sequence: "Ctrl+N"; onActivated: createDialog.open() }
     Shortcut { enabled: !window.editingFiles && !settingsDialog.visible; sequence: "Ctrl+O"; onActivated: openProjectDialog.open() }
-    Shortcut { enabled: !window.editingFiles; sequence: "Ctrl+,"; onActivated: window.showSettings() }
+    Shortcut {
+        id: settingsShortcut
+        enabled: !window.editingFiles
+        sequence: "Ctrl+,"
+        onActivated: window.showSettings()
+    }
     Shortcut {
         enabled: !!backend.activeId && !window.editingFiles && !settingsDialog.visible
         sequence: "Ctrl+B"
@@ -408,7 +474,7 @@ ApplicationWindow {
     }
     Shortcut {
         id: toggleProjects
-        enabled: !window.editingFiles && !settingsDialog.visible && !startupError
+        enabled: !window.emptyWorkspace && !window.editingFiles && !settingsDialog.visible && !startupError
         sequence: "Ctrl+Shift+B"
         onActivated: projectToggle.click()
     }
@@ -518,15 +584,17 @@ ApplicationWindow {
                 panelOnLeft: projectSidebar.x < splitter.x
                 automaticWidth: window.compactColumns ? Theme.sidebarNarrowWidth : Theme.sidebarWidth
                 minimum: Theme.sidebarMinimumWidth
+                // The title tools span the chat and dock. Keep the whole strip
+                // out of the projects column, including at large text sizes.
                 maximum: Math.min(Theme.sidebarMaximumWidth,
-                    shell.width - splitter.width - Theme.conversationMinimumWidth
-                    - (sideSlot.visible ? sideSlot.Layout.preferredWidth : 0))
+                    shell.width - splitter.width - Math.max(titleActions.implicitWidth,
+                        Theme.conversationMinimumWidth + (sideSlot.visible ? sideSlot.Layout.preferredWidth : 0)))
             }
         }
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            color: Theme.content
+            color: Theme.conversationBackground
             ColumnLayout {
                 anchors.fill: parent
                 spacing: 0
@@ -538,7 +606,8 @@ ApplicationWindow {
                     Item {
                         id: heading
                         anchors.left: parent.left
-                        anchors.leftMargin: window.projectsVisible ? Theme.spaceLarge : Theme.captionButtonSize + Theme.spaceSmall
+                        anchors.leftMargin: window.emptyWorkspace ? Theme.spaceMedium
+                                            : window.projectsVisible ? Theme.spaceLarge : Theme.captionButtonSize + Theme.spaceSmall
                         anchors.right: titleActions.left
                         anchors.rightMargin: Theme.spaceMedium
                         anchors.verticalCenter: parent.verticalCenter
@@ -594,7 +663,7 @@ ApplicationWindow {
                             anchors.leftMargin: projectLabel.anchors.leftMargin + (projectLabel.visible ? heading.prefixWidth : 0)
                             width: Math.max(0, Math.min(implicitWidth, heading.titleWidth - anchors.leftMargin))
                             anchors.verticalCenter: parent.verticalCenter
-                            text: heading.session || heading.path
+                            text: window.emptyWorkspace ? window.title : heading.session || heading.path
                             color: window.active ? Theme.text : Theme.secondary
                             font.weight: Font.Medium
                             font.pointSize: Theme.basePointSize
@@ -602,7 +671,7 @@ ApplicationWindow {
                             HoverHandler { id: titleHover }
                             ThemedToolTip {
                                 visible: titleHover.hovered && (titleLabel.truncated || !heading.fits)
-                                text: heading.path
+                                text: window.emptyWorkspace ? window.title : heading.path
                                 margins: windowFrame.shadowMargin + Theme.spaceTiny
                             }
                         }
@@ -625,7 +694,6 @@ ApplicationWindow {
                     // Large interface fonts grow the strip, not the width
                     // of icon-only tools at the expense of the conversation.
                     component TitleAction: ActionButton {
-                        glyphColor: Theme.highContrast ? Theme.secondary : Theme.quiet
                         Layout.preferredWidth: Math.min(implicitWidth, Theme.captionButtonSize)
                     }
                     RowLayout {
@@ -664,6 +732,29 @@ ApplicationWindow {
                             onClicked: mainChat.findInChat()
                         }
                         TitleAction {
+                            id: coordinationButton
+                            objectName: "coordinationButton"
+                            readonly property var work: window.backend.activeProject.coordination
+                            readonly property var room: window.backend.activeProject.collaboration
+                            readonly property bool hasUpdate: !!room?.unread || !!room?.issue || !!work?.peers.some(peer =>
+                                !!peer.signal || (peer.related && (peer.phase === "running"
+                                                    || peer.batch?.status === "running")))
+                            visible: titleActions.inProject && !!work
+                            glyph: "chats"
+                            hint: qsTranslate("CoordinationDialog", "Chat coordination")
+                                + (room?.agent?.enabled ? " · " + room.actor + " ↔ " + room.agent.peer : "")
+                            Accessible.name: hint
+                            checked: !!room || (!!work && work.mode !== "off")
+                            focusPolicy: Qt.TabFocus
+                            onClicked: coordinationDialog.showForChat()
+                            Rectangle {
+                                visible: coordinationButton.hasUpdate
+                                anchors.right: parent.right; anchors.top: parent.top
+                                anchors.margins: 5
+                                width: 6; height: 6; radius: 3; color: Theme.accent
+                            }
+                        }
+                        TitleAction {
                             objectName: "goalButton"
                             visible: titleActions.inProject
                             glyph: "bookmark"
@@ -679,11 +770,8 @@ ApplicationWindow {
                             hint: qsTr("Add analysis object…")
                             onClicked: objectFileDialog.open()
                         }
-                        // Only the two destinations echo the sidebar. Keep the
-                        // surrounding tools and window controls neutral.
                         TitleAction {
                             objectName: "projectFilesButton"
-                            glyphColor: Theme.folderRowInk
                             visible: !!backend.activeId
                             glyph: "folder"
                             hint: qsTr("Project files") + " · " + fileTreeKey.nativeText
@@ -692,7 +780,6 @@ ApplicationWindow {
                         TitleAction {
                             objectName: "sideChatButton"
                             glyph: "comment"
-                            glyphColor: Theme.chatRowInk
                             readonly property bool waiting: backend.analysisObjectApprovals.some(request =>
                                 request.projectId === backend.activeId && request.sessionId === backend.activeProject.sessionId && !!request.sideChatId)
                             hint: (waiting ? qsTr("Side chat · Approval request pending") : qsTr("Side chat"))
@@ -716,6 +803,24 @@ ApplicationWindow {
                             onClicked: updateSheet.open()
                         }
                         TitleAction {
+                            objectName: "welcomeShortcuts"
+                            visible: window.emptyWorkspace
+                            enabled: showShortcuts.enabled
+                            focusPolicy: Qt.TabFocus
+                            glyph: "keyboard"
+                            hint: qsTranslate("ShortcutGuide", "Keyboard shortcuts") + " · " + showShortcuts.nativeText
+                            onClicked: shortcuts.open()
+                        }
+                        TitleAction {
+                            objectName: "welcomeSettings"
+                            visible: window.emptyWorkspace
+                            focusPolicy: Qt.TabFocus
+                            glyph: "settings"
+                            hint: qsTranslate("ProjectSidebar", "Workspace settings…") + " · " + settingsShortcut.nativeText
+                            Layout.rightMargin: Theme.spaceSmall
+                            onClicked: window.showSettings()
+                        }
+                        TitleAction {
                             id: panelToggle
                             glyph: "subviews"
                             hint: qsTr("Show or hide the sidebar · %1").arg(backend.shortcutText("Ctrl+B"))
@@ -725,7 +830,7 @@ ApplicationWindow {
                             onClicked: window.toggleSide()
                         }
                         Rectangle {
-                            visible: !!backend.activeId
+                            visible: !!backend.activeId || window.emptyWorkspace
                             Layout.preferredWidth: 1
                             Layout.preferredHeight: Theme.iconSize
                             Layout.rightMargin: Theme.spaceSmall
@@ -753,6 +858,7 @@ ApplicationWindow {
                             onOpenRequested: openProjectDialog.open()
                             onAddObjectRequested: objectFileDialog.open()
                             onFilesRequested: window.openSide("files", "")
+                            onPassageRequested: (anchor, origin) => window.openPassage(anchor, origin)
                             onEditRequested: (path, location) => window.beginEditing(path, location, false)
                             onModelSettingsRequested: window.showModelSettings()
                             onEffortRequested: sessionModelDialog.showFor(false, true)
@@ -779,7 +885,7 @@ ApplicationWindow {
                             }
                             readonly property string message: backend.busy ? qsTr("Reading file fingerprints…")
                                 : zoomNotice.running ? qsTr("Reading size · %1 px").arg(zoomNotice.pixels) : window.noticeText
-                            visible: message.length > 0
+                            visible: message.length > 0 && !objectDrop.containsDrag
                             anchors.horizontalCenter: parent.horizontalCenter
                             anchors.top: parent.top
                             anchors.topMargin: Theme.spaceSmall
@@ -821,10 +927,117 @@ ApplicationWindow {
             }
         }
     }
+
+    function addAnalysisObjects(files) {
+        for (const file of files) backend.addObject(file.toString())
+    }
+    // Only a drop on an input attaches images. Elsewhere keep the project's
+    // explicit object import and its existing confirmation behavior.
+    DropArea {
+        id: objectDrop
+        anchors.fill: shell
+        property string projectId: ""
+        property int imageChat: 0
+        function imageTarget(event) {
+            return typeof imageInput === "undefined" ? 0
+                 : imageInput.dropTarget(objectDrop, event.x, event.y, event.urls)
+        }
+        // Popup items, including the editor, live on the overlay. The
+        // floating side pane is part of this same project, not a dialog.
+        readonly property bool blocked: !!startupError || window.editingFiles
+            || Overlay.overlay?.visibleChildren.some(item => item !== details)
+        PathDirectory { id: droppedFiles }
+        // A project change reaches the client before its QML notification.
+        // Read the actual selection again when the user releases the files.
+        function stillTargeted() {
+            return !blocked && !!projectId && projectId === backend.activeId
+        }
+        function actionFor(event) {
+            // Never tell the source to move or delete a file.
+            return event.supportedActions & Qt.CopyAction ? Qt.CopyAction
+                 : event.supportedActions & Qt.LinkAction ? Qt.LinkAction : Qt.IgnoreAction
+        }
+        onEntered: drag => {
+            drag.accepted = false
+            const action = actionFor(drag)
+            if (blocked || !action || !drag.hasUrls || !droppedFiles.canDropFiles(drag.urls)) return
+            if (!backend.activeId) {
+                window.noticeText = qsTr("Open or create a project first.")
+                noticeTimer.restart()
+                return
+            }
+            projectId = backend.activeId
+            imageChat = imageTarget(drag)
+            drag.accept(action)
+        }
+        onPositionChanged: drag => {
+            imageChat = imageTarget(drag)
+            const action = actionFor(drag)
+            if (stillTargeted() && action) drag.accept(action)
+            else drag.accepted = false
+        }
+        onDropped: drop => {
+            drop.accepted = false
+            const action = actionFor(drop)
+            if (!stillTargeted() || !action || !drop.hasUrls || !droppedFiles.canDropFiles(drop.urls)) return
+            drop.accept(action)
+            const chat = imageTarget(drop)
+            if (chat) imageInput.files(drop.urls, chat === 2)
+            else window.addAnalysisObjects(drop.urls)
+        }
+        Surface {
+            visible: objectDrop.containsDrag && objectDrop.stillTargeted()
+            glass: true
+            anchors.top: parent.top
+            anchors.topMargin: Theme.topBarHeight + Theme.spaceMedium
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: Math.min(parent.width - 2 * Theme.spaceLarge, Theme.readingWidth,
+                            info.implicitWidth + 2 * Theme.spaceMedium)
+            height: info.implicitHeight + 2 * Theme.spaceSmall
+            border.color: Theme.quietFocus
+            RowLayout {
+                id: info
+                anchors.fill: parent
+                anchors.topMargin: Theme.spaceSmall
+                anchors.bottomMargin: Theme.spaceSmall
+                anchors.leftMargin: Theme.spaceMedium
+                anchors.rightMargin: Theme.spaceMedium
+                spacing: Theme.spaceSmall
+                Icon { name: "file_load"; color: Theme.workspaceInk(name) }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.spaceTiny
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        textFormat: Text.PlainText
+                        text: objectDrop.imageChat ? qsTr("Drop images into this conversation")
+                                                   : qsTr("Drop files to add analysis objects")
+                        color: Theme.emphasis
+                        font.weight: Font.Medium
+                        wrapMode: Text.Wrap
+                    }
+                    Label {
+                        objectName: "analysisObjectDropTarget"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        textFormat: Text.PlainText
+                        text: backend.activeId ? backend.activeProject.name + " · " + backend.activeProject.directory : ""
+                        color: Theme.secondary
+                        font.pointSize: Theme.smallPointSize
+                        horizontalAlignment: Text.AlignLeft
+                        elide: Text.ElideMiddle
+                    }
+                }
+            }
+        }
+    }
+
     // Stay in the same corner when the projects column leaves the layout.
     ActionButton {
         id: projectToggle
         objectName: "projectSidebarToggle"
+        visible: !window.emptyWorkspace
         anchors.left: shell.left
         anchors.top: shell.top
         width: Theme.captionButtonSize
@@ -835,7 +1048,7 @@ ApplicationWindow {
         // The projects pane is opposite the details pane in both directions.
         transform: Scale { origin.x: projectToggle.width / 2; xScale: -1 }
         hint: (window.projectsVisible ? qsTr("Hide projects · %1") : qsTr("Show projects · %1")).arg(toggleProjects.nativeText)
-        onClicked: window.projectsVisible = !window.projectsVisible
+        onClicked: window.projectsExpanded = !window.projectsExpanded
     }
     SidePanel {
         id: details
@@ -868,7 +1081,7 @@ ApplicationWindow {
             z: 2
             automaticWidth: window.compactColumns ? Theme.detailsCompactWidth
                           : ["evidence", "review", "research"].includes(details.activeView.kind) ? 520
-                          : details.activeView.kind === "chat" ? 380 : 324
+                          : ["chat", "passage"].includes(details.activeView.kind) ? 380 : 324
             minimum: Theme.detailsMinimumWidth
             maximum: details.floating ? Math.min(Theme.detailsMaximumWidth, shell.width - 32)
                      : Math.min(Theme.detailsMaximumWidth, shell.width - Theme.spaceSmall
@@ -876,6 +1089,7 @@ ApplicationWindow {
         }
         backend: controller
         views: window.sideViews
+        transcript: mainChat.transcript
         fileSearchHint: filePicker.placeholder + " · " + quickFiles.nativeText
         onSearchFilesRequested: filePicker.browse()
         onEditorRequested: (git, reason) => window.beginEditing(git ? "" : backend.previewPath, 1, git, reason)
@@ -912,18 +1126,14 @@ ApplicationWindow {
     }
 
     readonly property var backend: controller
-    // A destination has the same color in the project tree and the
-    // add-view menu. The selection owns the foreground in high contrast.
     component WorkspaceMenuItem: ThemedMenuItem {
         objectName: "projectAction-" + glyph
-        ink: Theme.workspaceInk(glyph)
     }
     component ViewMenuItem: WorkspaceMenuItem {
         objectName: "sideView-" + glyph
     }
     component PromptMenuItem: WorkspaceMenuItem {
         glyph: "quote"
-        ink: Theme.chrome("RowIconList")
         text: qsTr("Edit system prompt…")
     }
     ThemedMenu {
@@ -964,7 +1174,6 @@ ApplicationWindow {
         }
         WorkspaceMenuItem {
             glyph: "archive"
-            ink: Theme.draftInk
             text: qsTr("Archive conversation")
             enabled: !sessionMenu.busy
             onTriggered: {
@@ -976,6 +1185,8 @@ ApplicationWindow {
         }
         WorkspaceMenuItem {
             glyph: "trash"
+            ink: Theme.error
+            highlightedInk: Theme.highContrast ? Theme.menuSelectionText : ink
             text: qsTr("Delete conversation…")
             enabled: !sessionMenu.busy
             onTriggered: window.confirmDeleteSession(sessionMenu.projectId, sessionMenu.sessionId, sessionMenu.sessionTitle)
@@ -999,7 +1210,6 @@ ApplicationWindow {
         }
         WorkspaceMenuItem {
             glyph: "code"
-            ink: Theme.chrome("IconView")
             text: qsTr("ARM/Thumb function modes…")
             visible: !!window.menuObject && backend.selectedObject.id === window.menuObject
                      && !!backend.selectedObject.canSetFunctionModes
@@ -1046,7 +1256,6 @@ ApplicationWindow {
         WorkspaceMenuItem {
             // Reopens the project rather than refreshing the current view.
             glyph: "refresh"
-            ink: Theme.activityInk
             text: qsTr("Try opening again")
             onTriggered: backend.openProject(window.removeDirectory)
         }
@@ -1113,7 +1322,7 @@ ApplicationWindow {
         objectName: "objectFileDialog"
         title: qsTr("Add analysis object")
         fileMode: PathDialog.OpenFiles
-        onAccepted: { for (const file of selectedFiles) backend.addObject(file.toString()) }
+        onAccepted: window.addAnalysisObjects(selectedFiles)
     }
     PathDialog {
         id: relocateFileDialog
@@ -1342,7 +1551,6 @@ ApplicationWindow {
                     id: browseProject
                     objectName: "browseNewProject"
                     glyph: "open"
-                    glyphColor: Theme.folderInk
                     hint: qsTr("Browse…")
                     text: createDialog.availableWidth >= Theme.baseMetrics.height * 20 ? hint : ""
                     Layout.maximumWidth: createDialog.availableWidth * 0.38
@@ -1554,6 +1762,17 @@ ApplicationWindow {
     }
     ToolCenter { id: toolCenter; backend: controller; parent: Overlay.overlay }
     ModelSettings { id: modelSettingsDialog; backend: controller; parent: Overlay.overlay }
+    CoordinationDialog {
+        id: coordinationDialog
+        backend: window.backend
+        onCollaborationRequested: collaborationDialog.showForChat()
+        parent: Overlay.overlay
+    }
+    CollaborationDialog {
+        id: collaborationDialog
+        backend: window.backend
+        parent: Overlay.overlay
+    }
     SessionModelDialog {
         id: sessionModelDialog
         backend: controller

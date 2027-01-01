@@ -500,7 +500,8 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
 
 void MedToHighConverter::lowerIntrinsic(HighFunc &Func,
                                         const MedBlock &CurBlock,
-                                        const MedOp &CurOp, size_t OpIdx) {
+                                        const MedOp &CurOp, size_t OpIdx,
+                                        uint32_t DispatchBytes) {
   if (ReturnProtectionAddressReads.contains(&CurOp)) {
     MedOp Read;
     Read.Opcode = NdOp::LOAD;
@@ -547,6 +548,7 @@ void MedToHighConverter::lowerIntrinsic(HighFunc &Func,
                          : medvarToExpr(CurOp.Inputs[AI]));
   auto CallExpr = HighExpr::makeCall(Name, 0, std::move(CoArgs));
   CallExpr->IntrinsicId = IID;
+  CallExpr->AArch64DispatchBytes = DispatchBytes;
   CallExpr->DoesNotReturn = CurOp.DoesNotReturn;
   CallExpr->MemoryOrdering = CurOp.MemoryOrdering;
   CallExpr->MemoryAddressSpace = CurOp.MemoryAddressSpace;

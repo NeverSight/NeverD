@@ -111,7 +111,7 @@ class McpSession:
             assert reply["id"] == self.serial and "result" in reply, reply
             return reply["result"]
 
-    def start(self):
+    def open_tools(self):
         self.request(
             "initialize",
             protocolVersion="2025-11-25",
@@ -119,7 +119,10 @@ class McpSession:
             clientInfo={"name": "neverd-harness", "version": "0.1"},
         )
         self.request("notifications/initialized")
-        return check_catalog(self.request("tools/list"))
+        return self.request("tools/list")
+
+    def start(self):
+        return check_catalog(self.open_tools())
 
     def call(self, name, *, error=False, **args):
         result = self.request("tools/call", name=name, arguments=args)
@@ -173,21 +176,54 @@ def report(name, result, error):
     return json.loads(result["content"][0]["text"])
 
 
-def file_only(worker, image):
+def file_only(session, server, image):
     # Use the spelling supplied by the client. On macOS /var/... is a
     # suffix of /private/var/..., so replacing it first leaves "/private".
     data = b"Not an image: just data\n"
     image.write_bytes(data)
-    with WorkerSession(worker, image) as nd:
-        listing = nd.request(
-            "analysis_tools_open", path=str(image.absolute()), sha256=sha256(data).hexdigest()
-        )
+    with session(server, image) as nd:
+        if session is WorkerSession:
+            listing = nd.request(
+                "analysis_tools_open", path=str(image.absolute()), sha256=sha256(data).hexdigest()
+            )
+        else:
+            listing = nd.open_tools()
         names = {entry["name"] for entry in listing["tools"]}
+        assert "solve_constraints" in names, (
+            f"{session.__name__}: missing solve_constraints; check the loaded SDK "
+            "for neverd_solve_constraints_json_v2"
+        )
         assert (QUERIES | GUEST_QUERIES) & names == {
             "simplify_expression", "solve_constraints", "optimize_llvm_ir"
         }, names
+        solved = nd.call("solve_constraints", expression="x + 1 == 0", width=8, models=2)
+        assert solved["status"] == "sat" and solved["exhausted"] is True, solved
+        assert solved["models"] == [[{"name": "x", "width": 8, "value": "0xff"}]], solved
         failure = nd.call("project_metadata")["load_error"]
         assert "/" not in failure and "\\" not in failure, failure
+
+
+def reading_views(nd):
+    """Exercise the same read-only routes through both Harness providers."""
+    for view in ("fast", "asm", "asm-att", "asm-c", "asm-c-att"):
+        args = dict(address=ENTRY, representation=view, format="json")
+        first = nd.call("read_decompilation", **args, limit=2)
+        rest = nd.call(
+            "read_decompilation", **args, offset=first["next_offset"],
+            expected_revision=first["revision"],
+        )
+        assert not first["complete"] and rest["complete"], (first, rest)
+        assert first["representation"] == rest["representation"] == view
+        body = first["text"] + rest["text"]
+        if view == "fast":
+            assert "return" in body and "__asm" not in body, body
+        else:
+            assert first["dialect"] == "c" and "__asm" in body, first
+            assert ("%edi" in body) == view.endswith("-att"), body
+        refused = nd.call(
+            "read_decompilation", **args, source_options={"symbolic": True}, error=True
+        )
+        assert refused["error"]["code"] == "invalid_request", refused
 
 
 def analysis(session, server, image):
@@ -251,6 +287,7 @@ def analysis(session, server, image):
         variant = nd.call("read_decompilation", **args, source_options=options)
         assert variant["source_options"] == options and variant["text"], variant
         assert nd.call("read_decompilation", **args)["text"] == base["text"]
+        reading_views(nd)
     assert image.read_bytes() == original
 
 
@@ -380,8 +417,7 @@ if __name__ == "__main__":
         else:
             with tempfile.TemporaryDirectory() as directory:
                 path = Path(directory)
-                if session is WorkerSession:
-                    file_only(server, path / "notes.dat")
+                file_only(session, server, path / "notes.dat")
                 analysis(session, server, path / "branch.elf")
                 if args.guest != "skip":
                     emulation(session, server, path / "exit.elf", args.guest == "unicorn")

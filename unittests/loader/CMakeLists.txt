@@ -19,6 +19,8 @@ add_neverd_unittest(NeverDPEDispatchTableTests
 add_neverd_unittest(NeverDNativeBufferTests
   NativeBufferTests.cpp
   FileBufferTests.cpp
+  LinuxBootTests.cpp
+  LinuxKernelExportTests.cpp
   LoadCancellationTests.cpp
   LINK_COMPONENTS Loader Support
 )
@@ -81,6 +83,7 @@ add_neverd_unittest(NeverDXBEModuleTests
   PSXDiscTests.cpp
   PSXExecutableTests.cpp
   RPXModuleTests.cpp
+  VitaModuleTests.cpp
   ELFSectionTableTests.cpp
   ESPAppImageTests.cpp
   StaticLibraryTests.cpp

@@ -11,13 +11,18 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/SourceParameterPlacement.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/libc/LibCArityPrototype.h"
+#include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ELF/MIPSInstructionRelocation.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/bit.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <limits>
+#include <string_view>
 #include <utility>
 
 using namespace neverd;
@@ -174,19 +179,48 @@ void StatedFunctions::add(va_t Entry, StatedFunction Function) {
     return;
   for (StatedArgument &Argument : Function.Arguments)
     Argument.Name = Argument.Name.copy(Names);
-  const auto [Known, New] =
-      Index.try_emplace(Entry, static_cast<uint32_t>(Functions.size()));
-  if (New)
+  const auto [Known, New] = Index.try_emplace(Entry);
+  if (New || Known->second.Shared) {
+    Known->second = {static_cast<uint32_t>(Functions.size())};
     Functions.push_back(std::move(Function));
-  else
-    Functions[Known->second] = std::move(Function);
+  } else {
+    Functions[Known->second.Slot] = std::move(Function);
+  }
+}
+
+bool StatedFunctions::share(va_t Entry, va_t Source) {
+  if (!isAddressKey(Entry) || !isAddressKey(Source))
+    return false;
+  const auto Known = Index.find(Source);
+  if (Known == Index.end() || Index.contains(Entry))
+    return false;
+  // Growing the index can invalidate Known.
+  Known->second.Shared = true;
+  const Location From = Known->second;
+  Index.try_emplace(Entry, From);
+  return true;
 }
 
 const StatedFunction *StatedFunctions::find(va_t Entry) const {
   if (!isAddressKey(Entry))
     return nullptr;
   const auto Known = Index.find(Entry);
-  return Known == Index.end() ? nullptr : &Functions[Known->second];
+  return Known == Index.end() ? nullptr : &Functions[Known->second.Slot];
+}
+
+unsigned fast::statedStackInset(const RegisterModel &Registers,
+                                const StatedFunction &Function, unsigned K,
+                                unsigned Bytes) {
+  const unsigned Inset = Registers.lowStackInset(Bytes);
+  if (!Inset)
+    return 0;
+  const uint64_t At = Registers.StackArgumentsAtEntry +
+                      uint64_t(K) * Registers.stackWord() + Inset;
+  for (const auto &Argument : Function.Arguments)
+    if (Argument.In == Place::Stack && Argument.At == At &&
+        Argument.Bytes == Bytes)
+      return Inset;
+  return 0;
 }
 
 std::optional<ArgumentShape>
@@ -209,7 +243,10 @@ fast::statedArguments(const RegisterModel &Registers,
         return std::nullopt;
       const uint32_t From = Argument.At - Registers.StackArgumentsAtEntry;
       const uint32_t K = From / Word;
-      if (From % Word != 0 || Argument.Bytes > Word || K >= 32 ||
+      if ((From % Word != 0 &&
+           (!llvm::isPowerOf2_32(Argument.Bytes) ||
+            From % Word != Registers.lowStackInset(Argument.Bytes))) ||
+          Argument.Bytes > Word || K >= 32 ||
           K >= fast::limits::kMaxStackArguments || ((Words >> K) & 1))
         return std::nullopt;
       Words |= uint32_t(1) << K;
@@ -259,6 +296,88 @@ fast::statedArguments(const RegisterModel &Registers,
   // Without a place of its own for what it skips, a shape cannot say it.
   if (Shape.StackSkipped != 0 && !Registers.LeavesOutUntakenStackWords)
     return std::nullopt;
+  return Shape;
+}
+
+static std::optional<FunctionSym> scalarImport(const BinaryImage &Image,
+                                               llvm::StringRef Name) {
+  if (!isMIPS(Image.Arch) || !Image.isELF())
+    return std::nullopt;
+  return libc::gnuImportPrototype(std::string_view(Name.data(), Name.size()),
+                                  libc::libcVariantOf(Image), Image.Arch);
+}
+
+bool fast::typedVoidImport(const BinaryImage &Image, va_t Slot,
+                           llvm::StringRef Name) {
+  const auto Prototype = scalarImport(Image, Name);
+  if (!Prototype || Prototype->ReturnType->Kind != NdTypeKind::Void ||
+      Image.IsRelocatable || Image.hasBytePatchIn(Slot, Image.getPointerSize()))
+    return false;
+  const Import *Bound = Image.findImportAt(Slot);
+  return Bound && Bound->IATAddr == Slot && Bound->Name == Name;
+}
+
+bool fast::isGlobalPointerHigh(const BinaryImage &Image, va_t Entry,
+                               uint64_t Value) {
+  if (!Value || !Image.MIPS || !Image.MIPS->PICGP || !Image.isELF() ||
+      Image.IsRelocatable)
+    return false;
+  const uint64_t Delta = *Image.MIPS->PICGP - Entry;
+  if (!llvm::isInt<32>(int64_t(Delta)))
+    return false;
+  constexpr auto High = extractionOf(MIPSImmediatePart::Hi16);
+  const uint32_t Upper = uint32_t(High.apply(Delta)) << High.Shift;
+  return Value == (isMIPS64(Image.Arch) ? uint64_t(int32_t(Upper)) : Upper);
+}
+
+std::optional<ArgumentShape>
+fast::typedImportArguments(const BinaryImage &Image,
+                           const RegisterModel &Registers,
+                           llvm::StringRef Name) {
+  if (!isMIPSO32(Image.Arch) || !Registers.ListsStackArguments)
+    return std::nullopt;
+  const auto Prototype = scalarImport(Image, Name);
+  if (!Prototype)
+    return std::nullopt;
+  llvm::SmallVector<TypeRef> Types;
+  for (const auto &Param : Prototype->Params)
+    Types.push_back(Param.second);
+  const auto Placement = placeSourceParameters(Image.Arch, Image.abiFormat(),
+                                               Prototype->ReturnType, Types);
+  if (!Placement || Placement->Parameters.size() != Types.size() ||
+      Placement->ResultPointer)
+    return std::nullopt;
+  const auto Layout =
+      getTargetRegInfo(Image.Arch).integerArgumentLayout(Image.abiFormat());
+  StatedFunction Function;
+  uint8_t Pairs = 0;
+  for (const auto &Pieces : Placement->Parameters) {
+    // Keep every physical word for liveness. Only the text of the call
+    // puts the two halves of an integer back together.
+    if (Pieces.size() == 2) {
+      const auto &A = Pieces.front().Location;
+      const auto &B = Pieces.back().Location;
+      const int First = Layout.registerIndex(A.RegisterOffset);
+      if (A.Kind != SourceABICarrierKind::IntegerRegister || B.Kind != A.Kind ||
+          A.ValueBytes != sizeof(uint32_t) || B.ValueBytes != A.ValueBytes ||
+          First < 0 ||
+          First + 1 >= std::numeric_limits<decltype(Pairs)>::digits ||
+          Layout.registerIndex(B.RegisterOffset) != First + 1)
+        return std::nullopt;
+      Pairs |= uint8_t(1) << First;
+    } else if (Pieces.size() != 1)
+      return std::nullopt;
+    for (const auto &Piece : Pieces) {
+      const auto Argument =
+          argumentAt(Piece.Location, Piece.Location.ValueBytes);
+      if (!Argument || Piece.Indirect)
+        return std::nullopt;
+      Function.Arguments.push_back(*Argument);
+    }
+  }
+  auto Shape = statedArguments(Registers, Function);
+  if (Shape)
+    Shape->IntegerPairs = Pairs;
   return Shape;
 }
 

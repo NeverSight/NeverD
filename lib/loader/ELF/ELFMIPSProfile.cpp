@@ -15,7 +15,7 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/BinaryFormat/ELF.h"
-#include "llvm/Object/ELFObjectFile.h"
+#include "llvm/Object/ELF.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/MipsABIFlags.h"
@@ -82,11 +82,13 @@ template <typename ELFT> struct GlobalPointerRecords {
   }
 };
 
+} // namespace
+
 template <typename ELFT>
 llvm::Expected<MIPSImageMetadata>
-readProfile(const llvm::object::ELFObjectFile<ELFT> &Object) {
+readMIPSProfile(const llvm::object::ELFFile<ELFT> &ELF,
+                typename ELFT::ShdrRange Sections) {
   using namespace llvm::ELF;
-  const auto &ELF = Object.getELFFile();
   const auto &Header = ELF.getHeader();
   if (Header.e_type != ET_EXEC && Header.e_type != ET_DYN)
     return profileError("only linked ET_EXEC/ET_DYN files are supported");
@@ -223,10 +225,7 @@ readProfile(const llvm::object::ELFObjectFile<ELFT> &Object) {
   };
 
   GlobalPointerRecords<ELFT> GP;
-  auto Sections = ELF.sections();
-  if (!Sections)
-    return Sections.takeError();
-  for (const auto &Section : *Sections) {
+  for (const auto &Section : Sections) {
     if (Section.sh_type == SHT_MIPS_REGINFO ||
         Section.sh_type == SHT_MIPS_OPTIONS)
       if (auto Error = GP.read(ELF, Section.sh_offset, Section.sh_size,
@@ -433,23 +432,15 @@ readProfile(const llvm::object::ELFObjectFile<ELFT> &Object) {
   return Profile;
 }
 
-} // namespace
-
-llvm::Expected<MIPSImageMetadata>
-readMIPSProfile(const llvm::object::ObjectFile &Object) {
-  if (const auto *ELF =
-          llvm::dyn_cast<llvm::object::ELF32LEObjectFile>(&Object))
-    return readProfile(*ELF);
-  if (const auto *ELF =
-          llvm::dyn_cast<llvm::object::ELF32BEObjectFile>(&Object))
-    return readProfile(*ELF);
-  if (const auto *ELF =
-          llvm::dyn_cast<llvm::object::ELF64LEObjectFile>(&Object))
-    return readProfile(*ELF);
-  if (const auto *ELF =
-          llvm::dyn_cast<llvm::object::ELF64BEObjectFile>(&Object))
-    return readProfile(*ELF);
-  return profileError("unsupported ELF class");
-}
+#define INSTANTIATE(ELFT)                                                      \
+  template llvm::Expected<MIPSImageMetadata>                                   \
+  readMIPSProfile<llvm::object::ELFT>(                                         \
+      const llvm::object::ELFFile<llvm::object::ELFT> &,                       \
+      llvm::object::ELFT::ShdrRange);
+INSTANTIATE(ELF32LE)
+INSTANTIATE(ELF32BE)
+INSTANTIATE(ELF64LE)
+INSTANTIATE(ELF64BE)
+#undef INSTANTIATE
 
 } // namespace neverd::elf_loader

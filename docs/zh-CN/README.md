@@ -1,6 +1,6 @@
 **语言**: [English](../README.md) | [简体中文](README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 6a8d3d9582a72542ea8954e4181bc7878fe1140440e5fa15ca3962d0c3fcce4d -->
+<!-- i18n-source: f871d2af72ddf34a8ad81733e376b47f918cd7c4c1d4f72f6806e99e245e1bae -->
 
 [← NeverD 项目](project.md)
 
@@ -42,6 +42,7 @@
 | [CPU 执行与来宾环境](emulation.md) | 后端选择、来宾环境、原生验证与当前限制 |
 | [CPU 执行](cpu-execution.md) | 配置、能力查询、后端可用性与类型化结果 |
 | [Bitvector 证明后端](solver.md) | 可选 Z3 证明、门控合成、独立检查与查询导出 |
+| [Linux 和 Android 内核镜像与模块](linux-kernel.md) | 解析启动镜像、恢复符号、读取内核导出表、链接模块，在 x86-64 和 arm64 上按预算调用函数 |
 | [来宾进程模拟](process-emulation.md) | Linux ELF 配置、进程启动、服务、限制与测试 |
 | [macOS/iOS 进程环境](darwin-emulation.md) | Mach-O 启动、设备与模拟器平台、Darwin 服务与页规则 |
 | [macOS HVF](macos-hvf.md) | 宿主同架构硬件执行、签名权限、打包与验证 |
@@ -55,6 +56,7 @@
 | [Java 产物恢复](jvm-recovery.md) | JVM class 文件版本、JAR 版本选择、带类型的 IR 与逐方法 Java 恢复 |
 | [Python 产物恢复](python-recovery.md) | CPython 版本支持、PyInstaller 组件、原生分析和源码验证 |
 | [Python 插件](python-plugins.md) | 插件编写、会话与事件 API、隔离、测试及发布 |
+| [自定义架构插件](architecture-plugins.md) | 直接使用随附的 Zenella 或注册 Tiny8，查看反汇编与控制流图，按 F5 生成伪代码 |
 | [移动端总览](mobile.md) | Android 与 iOS 支持范围、输入输出格式、快速开始及各平台指南入口 |
 | [Android Java 代码恢复](android.md) | 支持 APK（含多 DEX）、DEX、smali → Java；CLI 参数、JSON 报告、验证与恢复限制 |
 | [iOS 源码恢复](ios.md) | 支持 IPA/.app/Mach-O → 原生 C 和受支持的 Objective-C/Swift 源码；目标选择、JSON 覆盖报告、验证与恢复限制 |

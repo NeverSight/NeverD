@@ -42,6 +42,14 @@ inline bool isMappingSymbolName(llvm::StringRef Name) {
          (Name.size() == 2 || Name[2] == '.');
 }
 
+/// Add to \p Img the sections and the symbols that the tables of the ELF file
+/// \p Bytes describe, as for any linked image. It is for the loader of a
+/// format whose files are such files, 32-bit and little-endian, with segments
+/// or records of its own: \p Img has the segments already, at the addresses
+/// the file states. A file without section headers adds nothing.
+llvm::Error addLinkedSectionsAndSymbols(llvm::ArrayRef<uint8_t> Bytes,
+                                        BinaryImage &Img);
+
 /// Parse the .dynamic section and populate DynInfo (NEEDED, SONAME, RPATH,
 /// INIT/FINI).  Its string table is the one of \p Sections its sh_link names.
 template <typename ELFT>
@@ -92,6 +100,12 @@ bool recordRuntimeCallableRelocation(uint32_t RelocType, va_t Slot,
 /// Whether ELF relocation \p RelocType stores the load base plus its addend
 /// (RELATIVE): the slot holds an address of the image itself.
 bool isRelativeRelocation(Arch Target, uint32_t RelocType);
+
+/// Whether the loader established that this record initializes a pointer
+/// relative to the image. Its slot may still be writable or have other
+/// relocations. MIPS REL32 requires the full record to distinguish a
+/// dynamic symbol binding from an in-place pointer.
+bool isImageRelativePointer(const BinaryImage &Img, const RelocationEntry &R);
 
 /// Record in Img.ConstantCodeSlots each slot of a linked image that a single
 /// RELATIVE relocation starts at one of its function entries and that stays

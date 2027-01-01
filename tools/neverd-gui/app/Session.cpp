@@ -196,9 +196,12 @@ Session::Session(QString workerPath, QObject *parent)
           &Session::sourceRefined);
   connect(&analysis_, &AnalysisPool::loadProgress, this,
           [this](const QJsonObject &payload) {
-            if (opening_)
-              emit loadProgress(QStringLiteral("prepare_views"), -1,
-                                payload.value("detail").toString());
+            if (!opening_)
+              return;
+            const auto phase = payload.value("phase").toString();
+            const bool debug = phase == "debug" || phase == "debug-apply";
+            emit loadProgress(debug ? phase : QStringLiteral("prepare_views"),
+                              -1, payload.value("detail").toString());
           });
   connect(&client_, &EngineClient::message, this, &Session::receive);
   connect(&client_, &EngineClient::diagnostic, this,
@@ -352,6 +355,12 @@ void Session::receive(const QJsonObject &incoming) {
     }
     connected_ = true;
     starting_ = false;
+    const auto zenella = incoming.value("bundled_processors")
+                             .toObject()
+                             .value("Zenella")
+                             .toString();
+    if (pluginServices_ || !zenella.isEmpty())
+      pluginServices().setBundledZenella(zenella);
     capabilities_.clear();
     for (const auto &value : incoming.value("capabilities").toArray())
       capabilities_.insert(value.toString());
@@ -390,7 +399,15 @@ void Session::receive(const QJsonObject &incoming) {
 }
 
 void Session::applyBackgroundSnapshot(const QJsonObject &incoming) {
-  if (!loaded_ || !incoming.value("background").isObject() ||
+  // Older workers can explicitly report no listing after applying debug
+  // information. An idle, sequenced heartbeat for this revision then has
+  // no discovery job to wait for. Missing fields are not such a signal.
+  const bool noListing = waitingForDiscovery_ &&
+                         incoming.value("background").isNull() &&
+                         incoming.value("active_request_id").isNull() &&
+                         incoming.value("background_sequence").isString() &&
+                         incoming.value("revision").isString();
+  if (!loaded_ || (!incoming.value("background").isObject() && !noListing) ||
       incoming.value("project_id").toString() != queries_.projectId() ||
       (incoming.contains("revision") &&
        incoming.value("revision").toString() != queries_.revision()))
@@ -410,11 +427,16 @@ void Session::applyBackgroundSnapshot(const QJsonObject &incoming) {
   }
   const auto background = incoming.value("background").toObject();
   const auto state = background.value("state").toString();
-  if (background.value("discovery_complete")
+  if (noListing || state == QLatin1String("unavailable") ||
+      background.value("discovery_complete")
           .toBool(state == QLatin1String("building") ||
-                  state == QLatin1String("ready") ||
-                  state == QLatin1String("unavailable")))
+                  state == QLatin1String("ready"))) {
+    if (std::exchange(waitingForDiscovery_, false))
+      emit message(tr("Preparing the decompiler"), 0);
     analysis_.setSnapshotBlocked(false);
+  }
+  if (noListing)
+    return;
   if (background != background_) {
     background_ = background;
     const auto generation = background.value("generation").toString();
@@ -462,7 +484,8 @@ Session::read(const QString &operation, const QJsonObject &payload,
   // finishes a Full request. The owner returns a miss before a whole-image
   // read.
   const bool boundedFast = operation == QLatin1String("decompile") &&
-                           payload.value("bounded_fast").toBool();
+                           (payload.value("bounded_fast").toBool() ||
+                            payload.value("fast_preview").toBool());
   auto &service = !boundedFast && AnalysisService::handles(operation)
                       ? analysis_.queries(payload, owner ? owner : &reads_)
                       : queries_;
@@ -617,6 +640,7 @@ void Session::resetState() {
   stepWanted_ = Step::None;
   background_ = {};
   BackgroundSequence.reset();
+  waitingForDiscovery_ = false;
   generation_.clear();
   functionCount_ = -1;
 }
@@ -841,6 +865,9 @@ void Session::openBytecode(const QString &path, BytecodeKind kind) {
         // Keep the old image intact until the new document is ready.
         if (loaded_)
           closeFile();
+        else if (!filePath_.isEmpty())
+          // Saving, discarding or a worker exit already unloaded the image.
+          forgetNativeProject();
         rememberFile(path);
         emit message(
             tr("Opened %1 · %2 · read-only")
@@ -888,6 +915,11 @@ void Session::sendOpen(const QString &requested, const QString &path,
     payload.insert(QStringLiteral("signature_directory"),
                    bundledSignatureTree());
   const auto inputSize = QFileInfo(path).size();
+  if (options.analysis && options.pdb.value("mode") == "verified" &&
+      inputSize > ::neverd::limits::gui::
+                      kSessionSendOpenLargeQFileInfoFilePathSizeLimit &&
+      capabilities_.contains(QStringLiteral("initial_analysis_snapshot")))
+    payload.insert(QStringLiteral("initial_analysis_snapshot"), true);
   if (options.analysis &&
       inputSize >= ::neverd::limits::gui::kSessionIdleRenderMinimumImageBytes &&
       inputSize <= ::neverd::limits::gui::
@@ -910,6 +942,13 @@ void Session::sendOpen(const QString &requested, const QString &path,
     payload.insert(QStringLiteral("archive_member"), options.archiveMember);
   if (!options.hybridView.isEmpty())
     payload.insert(QStringLiteral("hybrid_view"), options.hybridView);
+  if (options.loader == QLatin1String("plugin")) {
+    payload.insert(QStringLiteral("plugin"), options.plugin);
+    payload.insert(QStringLiteral("processor"), options.processor);
+    payload.insert(QStringLiteral("offset"), hexAddress(options.offset));
+    if (options.entry)
+      payload.insert(QStringLiteral("entry"), hexAddress(*options.entry));
+  }
   if (options.loader == QLatin1String("binary")) {
     payload.insert(QStringLiteral("processor"), options.processor);
     payload.insert(QStringLiteral("base"), hexAddress(options.base));
@@ -927,8 +966,16 @@ void Session::sendOpen(const QString &requested, const QString &path,
         resetState();
         loadOptions_ = options;
         metadata_ = payload;
+        if (format() == QLatin1String("Plugin")) {
+          // A saved load.json can select a processor without a new dialog.
+          loadOptions_.analysis = false;
+          loadOptions_.debugInfo = false;
+        }
         const auto openingSnapshot =
             metadata_.take(QStringLiteral("initial_render_snapshot"))
+                .toObject();
+        const auto earlySnapshot =
+            metadata_.take(QStringLiteral("initial_analysis_snapshot"))
                 .toObject();
         // The functions the opened file lists; idle-time discovery can add
         // to them before the first heartbeat reports a count.
@@ -1025,14 +1072,14 @@ void Session::sendOpen(const QString &requested, const QString &path,
                        1);
         if (std::exchange(reloading_, false))
           emit message(tr("Reloaded the input file"), 0);
-        // Large images prepare one reusable source executor before publishing
-        // opened(). Discovery must release its snapshot first, keeping the
-        // same memory bound as later foreground analysis.
+        // The owner only supplies an opening analysis snapshot when it can
+        // discover in place. Otherwise wait until its SDK image copy retires.
         const auto arch = architecture();
         const bool native =
-            arch == QLatin1String("x86") || arch == QLatin1String("x86_64") ||
-            arch == QLatin1String("arm") || arch == QLatin1String("arm64") ||
-            arch == QLatin1String("aarch64");
+            format() != QLatin1String("Plugin") &&
+            (arch == QLatin1String("x86") || arch == QLatin1String("x86_64") ||
+             arch == QLatin1String("arm") || arch == QLatin1String("arm64") ||
+             arch == QLatin1String("aarch64"));
         const auto imageBytes = QFileInfo(filePath_).size();
         const bool large =
             functionCount_ > ::neverd::limits::gui::
@@ -1040,14 +1087,20 @@ void Session::sendOpen(const QString &requested, const QString &path,
             imageBytes > ::neverd::limits::gui::
                              kSessionSendOpenLargeQFileInfoFilePathSizeLimit;
         analysis_.setSingleReplica(large);
-        analysis_.setSnapshotBlocked(options.analysis && native && large);
+        const bool prepareLarge =
+            options.analysis && native && large &&
+            capabilities_.contains(QStringLiteral("prepare_analysis_views"));
+        analysis_.setSnapshotBlocked(
+            options.analysis && native && large && earlySnapshot.isEmpty(),
+            prepareLarge ? earlySnapshot : QJsonObject{});
         // Idle-time work, which a file opened without idle analysis asks for
         // none of.
-        analysis_.setRendersAhead(options.analysis);
+        analysis_.setRendersAhead(idleAnalysis());
         analysis_.setOwnerReadsKept(
+            format() != QLatin1String("Plugin") &&
             capabilities_.contains(QStringLiteral("kept_renders")));
         analysis_.setFastViews(
-            fastViews_ &&
+            format() != QLatin1String("Plugin") && fastViews_ &&
             capabilities_.contains(QStringLiteral("prepare_fast_view")));
         const bool prefetchEntry =
             functionCount_ >=
@@ -1080,36 +1133,30 @@ void Session::sendOpen(const QString &requested, const QString &path,
           if (!prefetchEntry)
             analysis_.startIdleRenders(openingSnapshot);
         }
-        const auto finishOpen = [this, openedEpoch = epoch()](
-                                    const QJsonObject &response) {
-          if (!loaded_ || epoch() != openedEpoch)
-            return;
-          opening_ = false;
-          // Start watching only after opening has completed, including
-          // source preparation. syncProject defers while opening_.
-          syncProject();
-          if (response.value("status") != QLatin1String("ok")) {
+        if (prepareLarge) {
+          waitingForDiscovery_ = earlySnapshot.isEmpty();
+          // Queue once before publishing opened(). An immediate F5 joins the
+          // same lane. Cancelling pane reads must not cancel its preparation.
+          analysis_.prepareViews(&reads_, [this, openedEpoch = epoch()](
+                                              const QJsonObject &reply) {
+            if (!loaded_ || epoch() != openedEpoch ||
+                reply.value("status") == "ok" ||
+                reply.value("status") == "cancelled")
+              return;
             const auto reason =
-                response.value("error").toObject().value("message").toString();
+                reply.value("error").toObject().value("message").toString();
             const auto notice = tr("Could not prepare source views: %1");
             setError(notice.arg(reason), notice.arg(workerDiagnostic(reason)));
-          }
-          emit opened();
-          emit stateChanged();
-          refreshHistory();
-          refreshContributions();
-          if (!pendingFile_.isEmpty())
-            openPending();
-        };
-        if (options.analysis && native && large &&
-            capabilities_.contains(QStringLiteral("prepare_analysis_views"))) {
-          emit loadProgress(QStringLiteral("prepare_views"), -1,
-                            tr("Preparing the decompiler"));
-          // Like the open command, this is session bookkeeping. Cancelling
-          // pane reads does not detach the opening completion callback.
-          analysis_.prepareViews(&reads_, finishOpen);
-        } else
-          finishOpen({{"status", "ok"}});
+          });
+        }
+        opening_ = false;
+        syncProject();
+        emit opened();
+        emit stateChanged();
+        refreshHistory();
+        refreshContributions();
+        if (!pendingFile_.isEmpty())
+          openPending();
       },
       [this](const QString &, const QString &) {
         opening_ = false;
@@ -1122,6 +1169,14 @@ void Session::sendOpen(const QString &requested, const QString &path,
       });
 }
 
+void Session::forgetNativeProject() {
+  resetState();
+  filePath_.clear();
+  projectPath_.clear();
+  databasePath_.clear();
+  loadOptions_ = {};
+}
+
 void Session::closeFile() {
   if (!loaded_)
     return;
@@ -1131,9 +1186,7 @@ void Session::closeFile() {
   }
   // The worker has no unload operation: restart it without a file.
   pendingFile_.clear();
-  resetState();
-  filePath_.clear();
-  loadOptions_ = {};
+  forgetNativeProject();
   emit unloaded();
   restartPending_ = true;
   client_.stop();
@@ -1166,13 +1219,14 @@ void Session::restart() {
     requestTransition(QStringLiteral("restart"));
     return;
   }
-  // The project the user opened, so a database stays the one saving
-  // writes back, and the place the user was.
+  // Recover the last native project, not a request left by a failed start.
   saveDatabaseState();
   pendingFile_ = projectPath_.isEmpty() ? filePath_ : projectPath_;
   pendingOptions_ = loadOptions_;
   resetState();
-  emit unloaded();
+  // The workbench owns read-only documents; restarting must not clear them.
+  if (!pendingFile_.isEmpty())
+    emit unloaded();
   restartPending_ = true;
   client_.stop();
 }

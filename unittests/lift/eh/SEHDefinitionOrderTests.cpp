@@ -242,6 +242,92 @@ TEST(SEHDefinitionOrder, AnArmThatPassesACopyPrintsTheSameInAnyOrder) {
             Alone);
 }
 
+TEST(SEHDefinitionOrder, OnlyTheProtectedResultCanReturnBeforeTheFilter) {
+  constexpr va_t Start = 0x140001A00;
+  const auto Subject = [&](bool Attached, bool AnotherCall) {
+    auto Try = tryWhoseArmJumps(Start, Start + 0x40);
+    auto Done = assign(Start + 8, 9, HighExpr::makeConst(6, 8));
+    Done.IsPhiCopy = true;
+    Try.Body.push_back(std::move(Done));
+    if (Attached) {
+      auto &Arm = Try.EHClauseBodies.front();
+      Arm.back().Addr = 0;
+      Arm.insert(Arm.begin(), callWork(Start + 0x30));
+    } else {
+      Try.EHClauses.front().HandlerVA = Start + 0x40;
+      Try.EHClauseBodies.front().clear();
+    }
+    auto Success = returnAt(Start + 0x10);
+    Success.RetVal =
+        AnotherCall ? HighExpr::makeCall("other", kWork + 0x20, {}) : read(9);
+    auto Failure = returnAt(Start + 0x48);
+    Failure.RetVal = read(9);
+    auto Other = assign(Start + 0x40, 9, HighExpr::makeConst(3, 8));
+    Other.IsPhiCopy = true;
+    auto F = function("result", Start, {Try, Success, Other, Failure});
+    F.ReturnType = NdType::makeInt(8, false);
+    ExceptionFunction EH;
+    EH.CodeRange = {Start, Start + 0x50};
+    F.ExceptionMetadata = std::move(EH);
+    return F;
+  };
+  for (bool Attached : {false, true}) {
+    const auto F = Subject(Attached, false);
+    const auto C = definitionOf(emit({F}), F.Name);
+    ASSERT_NE(C.find("} __except ("), std::string::npos) << C;
+    EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+    EXPECT_LT(C.find(" = 6;"), C.find("return ")) << C;
+    EXPECT_LT(C.find("return "), C.find("} __except (")) << C;
+    EXPECT_LT(C.find("} __except ("), C.find(" = 3;")) << C;
+    EXPECT_LT(C.find(" = 3;"), C.rfind("return ")) << C;
+    EXPECT_EQ(printedAfter(namesItsSlotTwice(), F), C);
+    const auto G = Subject(Attached, true);
+    const auto D = definitionOf(emit({G}), G.Name);
+    EXPECT_LT(D.find("} __except ("), D.find("other(")) << D;
+    EXPECT_LT(D.find("goto "), D.find("other(")) << D;
+    EXPECT_NE(D.find("other("), std::string::npos) << D;
+  }
+}
+
+TEST(SEHDefinitionOrder, OnlyAPrivateVoidReturnMayMoveIntoATry) {
+  constexpr va_t Entry = 0x140001C00;
+  const auto Subject = [&](bool HasJump) {
+    auto Try = tryWhoseArmJumps(Entry + 0x10, Entry + 0x60);
+    Try.EHClauseBodies.front().clear();
+    Try.EHClauses.front().HandlerVA = Entry + 0x60;
+    auto F = function("early", Entry,
+                      {Try, returnAt(Entry + 0x40), callWork(Entry + 0x60),
+                       returnAt(Entry + 0x64)});
+    if (HasJump) {
+      HighStmt Skip;
+      Skip.Kind = StmtKind::If;
+      Skip.Addr = Entry;
+      Skip.Cond = HighExpr::makeCall("condition", kWork + 0x20, {});
+      HighStmt Jump;
+      Jump.Kind = StmtKind::Goto;
+      Jump.Addr = Entry + 8;
+      Jump.GotoTarget = Entry + 0x40;
+      Skip.Body.push_back(std::move(Jump));
+      F.Body.insert(F.Body.begin(), std::move(Skip));
+    }
+    ExceptionFunction EH;
+    EH.CodeRange = {Entry, Entry + 0x70};
+    F.ExceptionMetadata = std::move(EH);
+    return F;
+  };
+  const auto Early = Subject(false);
+  const auto C = definitionOf(emit({Early}), Early.Name);
+  EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+  EXPECT_LT(C.find("return;"), C.find("} __except (")) << C;
+  EXPECT_LT(C.find("} __except ("), C.rfind("work(")) << C;
+  EXPECT_EQ(printedAfter(namesItsSlotTwice(), Early), C);
+  const auto Shared = Subject(true);
+  const auto D = definitionOf(emit({Shared}), Shared.Name);
+  EXPECT_LT(D.find("} __except ("), D.find("return;")) << D;
+  EXPECT_NE(D.find("goto L_140001C60;"), std::string::npos) << D;
+  EXPECT_NE(D.find("L_140001C40:"), std::string::npos) << D;
+}
+
 // The definitions around them print the same in either place too.
 TEST(SEHDefinitionOrder, TheDefinitionsAroundPrintTheSameInAnyOrder) {
   for (const HighFunc &Subject : {callsOnly(), namesItsSlotTwice()}) {

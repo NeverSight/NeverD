@@ -12,9 +12,14 @@
 #include "neverd/debug/PDBLoader.h"
 
 #include "PDBDataContributions.h"
+#include "PDBDataDeclarations.h"
 #include "PDBIdentity.h"
+#include "PDBParameterRecords.h"
+#include "PDBProcedureFrame.h"
 #include "PDBProcedureSignatures.h"
 #include "PDBSectionIdentity.h"
+#include "PDBTypeStream.h"
+#include "TypeSize.h"
 
 #include "neverd/Common.h"
 #include "neverd/Limits.h"
@@ -31,7 +36,9 @@
 #include "neverd/types/PDBTypeImport.h"
 
 #define DEBUG_TYPE "neverd-pdb-loader"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/DebugInfo/CodeView/CVTypeVisitor.h"
 #include "llvm/DebugInfo/CodeView/CodeView.h"
@@ -79,6 +86,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -521,12 +529,6 @@ std::string udtSpelling(llvm::StringRef Name, llvm::StringRef UniqueName) {
   return msvcUdtDisplayName(UniqueName);
 }
 
-uint16_t boundedTypeSize(uint64_t Size) {
-  return Size > 0 && Size <= std::numeric_limits<uint16_t>::max()
-             ? static_cast<uint16_t>(Size)
-             : 0;
-}
-
 llvm::codeview::CPUType cpuTypeFromMachine(llvm::pdb::PDB_Machine Machine) {
   using llvm::codeview::CPUType;
   using llvm::pdb::PDB_Machine;
@@ -549,6 +551,66 @@ bool isIntegerArgumentRegister(llvm::codeview::RegisterId Reg) {
   return Reg == RegisterId::RCX || Reg == RegisterId::RDX ||
          Reg == RegisterId::R8 || Reg == RegisterId::R9 ||
          Reg == RegisterId::ECX || Reg == RegisterId::EDX;
+}
+
+bool isRecord(const TypeRef &Type) {
+  return Type && Type->Kind == NdTypeKind::Struct && !Type->IsEnum;
+}
+
+/// Whether a call passes the address of room for a result of type \p Result,
+/// which no declaration lists: a method's returns every record so.
+bool takesResultAddress(const TypeRef &Result, bool Method) {
+  return isRecord(Result) &&
+         (Method || Result->Passing == NdRecordPassing::ByReference ||
+          !pdb_loader_detail::fitsRegister(Result->Size));
+}
+
+/// How \p Declared, a small record of a class that its type does not say how
+/// calls pass, arrives by \p Param, a procedure's own record of it: \p Held
+/// is the type that has, and \p Source the procedure's.
+NdRecordPassing recordedPassing(const NdType &Declared, const TypeRef &Held,
+                                const pdb_loader_detail::ParameterRecord &Param,
+                                const pdb_loader_detail::ModuleSource &Source) {
+  const auto Names = [&](const TypeRef &Type) {
+    return isRecord(Type) && Type->SourceName == Declared.SourceName &&
+           Type->Size == Declared.Size;
+  };
+  if (Held && Held->Kind == NdTypeKind::Ptr && Names(Held->Pointee))
+    return NdRecordPassing::ByReference;
+  if (!Names(Held))
+    return Declared.Passing;
+  if (Param.Pointed)
+    return NdRecordPassing::ByReference;
+  return Source.PointsToParameters || (Param.Position && !Param.Given)
+             ? NdRecordPassing::ByValue
+             : Declared.Passing;
+}
+
+/// Whether a value of type \p A passes in the bytes one of type \p B does.
+bool passAlike(const TypeRef &A, const TypeRef &B) {
+  return A && B && A->Kind == B->Kind && A->Size == B->Size;
+}
+
+/// Whether a type record names a class, a union or an enumeration, by which
+/// other types come back to it.
+bool isNamedRecord(llvm::codeview::TypeLeafKind Kind) {
+  using LK = llvm::codeview::TypeLeafKind;
+  return Kind == LK::LF_CLASS || Kind == LK::LF_STRUCTURE ||
+         Kind == LK::LF_INTERFACE || Kind == LK::LF_UNION ||
+         Kind == LK::LF_ENUM;
+}
+
+/// \p Declared where a value of it passes as the scalar \p Passed, the address
+/// of one where that is what passes of a record, and \p Passed otherwise.
+TypeRef namedScalar(const TypeRef &Passed, const TypeRef &Declared) {
+  if (!Declared)
+    return Passed;
+  if (Passed->Kind == NdTypeKind::Ptr && isRecord(Declared))
+    return NdType::makePtr(Declared);
+  const bool Alike = passAlike(Passed, Declared) ||
+                     (Passed->Kind == NdTypeKind::Int && Declared->IsEnum &&
+                      Declared->Size == Passed->Size);
+  return Alike ? Declared : Passed;
 }
 
 bool isStackPointerRegister(llvm::codeview::RegisterId Reg) {
@@ -718,6 +780,37 @@ struct PDBDebugContext::Impl {
   mutable std::map<va_t, FunctionSym> Functions;
   mutable std::map<va_t, DataObjectSym> DataObjects;
   mutable std::set<va_t> AbsentPublics;
+  /// The stream of symbol records, which holds the declared objects as well as
+  /// the publics.
+  uint32_t SymbolRecordStream = llvm::pdb::kInvalidStreamIndex;
+  /// The objects the program declares and the records of their types, read
+  /// when the first object is asked for, with what each of them takes: one
+  /// more than its bytes, or zero until someone asks.
+  struct DeclaredData {
+    pdb_loader_detail::DataDeclarations Declarations;
+    pdb_loader_detail::PDBTypeStream Types;
+    std::unique_ptr<std::atomic<uint64_t>[]> Bytes;
+  };
+  mutable std::once_flag DeclaredDataRead;
+  mutable DeclaredData Declared;
+  const DeclaredData &declaredData() const;
+  /// The bytes of the declared object \p Index, or zero.
+  uint64_t declaredBytes(size_t Index) const;
+  /// The declared object at \p Addr, or the number of them where none begins.
+  size_t declaredAt(va_t Addr) const;
+  va_t addressOf(const pdb_loader_detail::DataDeclaration &Object) const {
+    return resolveVA(Object.Section, Object.Offset);
+  }
+  /// The declared objects of \p Addr's section nearest to it: where the last
+  /// at or before it and the first after it begin.
+  std::pair<std::optional<va_t>, std::optional<va_t>>
+  declaredAround(va_t Addr) const;
+  /// Adds the declared objects that no public names to those the publics
+  /// name. What an object takes and its type are read when someone asks.
+  void publishDeclaredData();
+  /// The declared objects someone asked for, with their types. Guarded by
+  /// PublicMutex.
+  mutable std::map<va_t, DataObjectSym> TypedDataObjects;
   /// The functions only a procedure read for its locals has named, and those
   /// whose code several functions share.  Reading a procedure comes when a run
   /// first asks, so no name a run reads ahead of that comes from it, and a
@@ -733,6 +826,17 @@ struct PDBDebugContext::Impl {
   mutable VariableTable StackPointerLocals;
   mutable VariableOffsets AmbiguousLocalOffsets;
   mutable VariableOffsets AmbiguousStackPointerOffsets;
+  /// What a procedure read for its locals keeps in its frame.  The variables
+  /// get their types when someone first asks for one.  Guarded by LocalMutex.
+  struct FrameContents {
+    std::vector<pdb_loader_detail::FrameLocal> Locals;
+    std::optional<FrameVariables> Variables;
+  };
+  mutable std::map<va_t, FrameContents> Frames;
+  /// The functions the image gives a frame register, by their entries.
+  std::vector<pdb_loader_detail::FrameRegister> FrameRegisters;
+  /// The variables of \p Frame by their places.
+  const FrameVariables &variablesOf(FrameContents &Frame) const;
   mutable std::set<uint32_t> LoadedModules;
   mutable std::set<va_t> LoadedLocalVAs;
   /// After a complete module walk that did not find the requested VA, every
@@ -769,8 +873,34 @@ struct PDBDebugContext::Impl {
     return After == Module->second.begin() ? pdb_loader_detail::ModuleSource()
                                            : std::prev(After)->second;
   }
-  /// \p Record as a function returns it that \p Passing describes.
-  TypeRef returnedAs(const TypeRef &Record, NdRecordPassing Passing) const;
+  /// \p Record as a function takes or returns it that \p Passing describes.
+  TypeRef passedAs(const TypeRef &Record, NdRecordPassing Passing) const;
+  /// Its results.  Guarded by TypeMutex.
+  mutable std::map<std::pair<const NdType *, NdRecordPassing>, TypeRef>
+      PassedRecords;
+  /// What the modules state of their procedures, and how one of each distinct
+  /// signature is called, both read when first asked for.
+  mutable std::once_flag SignaturesRead;
+  mutable ProcedureSignatures Signatures;
+  mutable std::once_flag CallsRead;
+  mutable std::vector<std::optional<FunctionSym>> Calls;
+  /// How code is called of which \p Alike states every type, by the scalars
+  /// that pass.
+  std::optional<FunctionSym>
+  statedCall(llvm::ArrayRef<ProcedureSignatures::Place> Alike) const;
+  /// The same with the types that the source names in place of the scalars,
+  /// where every type names the same one.
+  std::optional<FunctionSym>
+  namedCall(llvm::ArrayRef<ProcedureSignatures::Place> Alike) const;
+  /// namedCall() of a call through a pointer whose type is stated once, by
+  /// that type, and of an entry several procedures share.
+  mutable std::mutex NamedCallsMutex;
+  mutable std::map<uint32_t, std::optional<FunctionSym>> CallSiteTypes;
+  mutable std::map<va_t, std::optional<FunctionSym>> SharedEntries;
+  /// Gives \p Function, how code of the type \p Type is called, the types the
+  /// source names in place of the scalars that pass.
+  void nameCallTypes(FunctionSym &Function,
+                     llvm::codeview::TypeIndex Type) const;
   mutable std::mutex RecordParameterMutex;
   mutable std::set<uint32_t> RecordParameterModules;
   mutable std::map<va_t, std::vector<AuthenticatedRecordParameter>>
@@ -780,6 +910,10 @@ struct PDBDebugContext::Impl {
   mutable std::mutex LocalMutex;
   mutable std::mutex PublicMutex;
   mutable std::mutex TypeMutex;
+  /// Held while a type is made or a record's members are read, which take
+  /// TypeMutex for each step: another thread waits for the whole type instead
+  /// of taking one that has no pointee or no members yet.
+  mutable std::recursive_mutex TypeBuildMutex;
   /// First `getPDBTpiStream` on a large companion is tens of milliseconds.
   /// Run it after publics so `--func` CFG / Med / High overlap the open.
   mutable std::mutex TypePrefetchMutex;
@@ -829,20 +963,26 @@ struct PDBDebugContext::Impl {
     bool Indexed = false;
     bool Valid = false;
     llvm::pdb::TpiStream *Stream = nullptr;
+    std::optional<pdb_loader_detail::PDBTypeDefinitionIndex> Definitions;
     std::map<uint32_t, TypeRef> Cache;
   };
   mutable TypeGraph Tpi;
   mutable TypeGraph Ipi;
+  enum class RecordMembers { Unread, Reading, Read };
   /// Named TPI records remember their field list so pointer pointees can
   /// stay name-only until \ref completeType / a Fields walk.
   struct RecordMeta {
     llvm::codeview::TypeIndex FieldList;
     bool UseIpi = false;
-    bool Attached = false;
+    RecordMembers Members = RecordMembers::Unread;
   };
   mutable std::map<const NdType *, RecordMeta> RecordFields;
+  /// How many records' members are being read, one inside the other.  Guarded
+  /// by TypeBuildMutex.
+  mutable unsigned RecordsBeingRead = 0;
   uint16_t PtrSize = 8;
 
+  /// Whether the records a value of the type holds have their members.
   enum class TpiWalk { Named, Fields };
 
   bool ImageIdentityAuthenticated = false;
@@ -988,6 +1128,7 @@ struct PDBDebugContext::Impl {
       Obj.Addr = Addr;
       Obj.Size = 0;
       Obj.IsBuffer = false;
+      Obj.HasLinkerName = true;
     }
     if (!Functions.count(Addr) && !DataObjects.count(Addr))
       AbsentPublics.insert(Addr);
@@ -1103,9 +1244,14 @@ struct PDBDebugContext::Impl {
   returnDeclaration(llvm::codeview::TypeIndex TI) const;
   void loadRecordParameters(uint32_t ModuleIndex) const;
   void ensureGraph(TypeGraph &Graph, bool UseIpi) const;
+  std::optional<llvm::codeview::TypeIndex>
+  definitionOf(llvm::codeview::TypeIndex Forward, bool UseIpi) const;
   void noteRecordFields(const TypeRef &Named,
                         llvm::codeview::TypeIndex FieldList, bool UseIpi) const;
   void ensureRecordFields(const TypeRef &Ty) const;
+  /// ensureRecordFields() of each record a value of the type \p Ty holds.  What
+  /// it points to is read when it is asked for.
+  void ensureValueFields(const TypeRef &Ty) const;
   void materializeVariableType(VariableSym &VS) const;
   /// The variable of the function at \p FuncAddr that \p Variables holds at
   /// \p Offset, with its type.
@@ -1116,7 +1262,7 @@ struct PDBDebugContext::Impl {
                        bool UseIpi, int Depth,
                        TpiWalk Walk = TpiWalk::Fields) const;
   TypeRef resolveRecord(llvm::codeview::CVType CV, bool UseIpi, int Depth,
-                        llvm::codeview::TypeIndex Self, TpiWalk Walk) const;
+                        llvm::codeview::TypeIndex Self) const;
   TypeRef resolveTpi(llvm::codeview::TypeIndex TI, int Depth = 0,
                      TpiWalk Walk = TpiWalk::Fields) const;
   TypeRef resolveIpi(llvm::codeview::TypeIndex TI, int Depth = 0,
@@ -1154,13 +1300,29 @@ void PDBDebugContext::Impl::ensureGraph(TypeGraph &Graph, bool UseIpi) const {
   Graph.Valid = Graph.Stream != nullptr;
 }
 
+std::optional<llvm::codeview::TypeIndex>
+PDBDebugContext::Impl::definitionOf(llvm::codeview::TypeIndex Forward,
+                                    bool UseIpi) const {
+  std::lock_guard<std::mutex> Guard(TypeMutex);
+  TypeGraph &Graph = UseIpi ? Ipi : Tpi;
+  ensureGraph(Graph, UseIpi);
+  if (!Graph.Valid || !Graph.Stream)
+    return std::nullopt;
+  if (!Graph.Definitions)
+    Graph.Definitions.emplace(*Graph.Stream);
+  const auto Found = Graph.Definitions->find(Forward);
+  if (Found && *Found != Forward)
+    return Found;
+  return std::nullopt;
+}
+
 void PDBDebugContext::Impl::noteRecordFields(
     const TypeRef &Named, llvm::codeview::TypeIndex FieldList,
     bool UseIpi) const {
   if (!Named || FieldList.isNoneType() || FieldList.isSimple())
     return;
   std::lock_guard<std::mutex> Guard(TypeMutex);
-  RecordFields.emplace(Named.get(), RecordMeta{FieldList, UseIpi, false});
+  RecordFields.insert_or_assign(Named.get(), RecordMeta{FieldList, UseIpi});
 }
 
 void PDBDebugContext::Impl::ensureRecordFields(const TypeRef &Ty) const {
@@ -1169,47 +1331,98 @@ void PDBDebugContext::Impl::ensureRecordFields(const TypeRef &Ty) const {
     Cur = Cur->Pointee;
   if (!Cur || Cur->Kind != NdTypeKind::Struct)
     return;
+  const auto MembersAre = [&](RecordMembers State) {
+    std::lock_guard<std::mutex> Guard(TypeMutex);
+    const auto It = RecordFields.find(Cur.get());
+    return It == RecordFields.end() || It->second.Members == State;
+  };
+  if (MembersAre(RecordMembers::Read))
+    return;
+  // Another thread that reads them has the lock until they are all there.
+  std::lock_guard<std::recursive_mutex> Building(TypeBuildMutex);
+  // A record this deep in others is read when it is asked for itself.
+  if (!MembersAre(RecordMembers::Unread) ||
+      RecordsBeingRead >= limits::debug::kPDBNestedRecordLimit)
+    return;
   RecordMeta Meta;
   {
     std::lock_guard<std::mutex> Guard(TypeMutex);
-    const auto It = RecordFields.find(Cur.get());
-    if (It == RecordFields.end() || It->second.Attached)
-      return;
-    if (!Cur->FieldDisplayNames.empty()) {
-      It->second.Attached = true;
-      return;
-    }
-    It->second.Attached = true;
-    Meta = It->second;
+    RecordMeta &Known = RecordFields.at(Cur.get());
+    Known.Members = Cur->FieldDisplayNames.empty() ? RecordMembers::Reading
+                                                   : RecordMembers::Read;
+    Meta = Known;
   }
+  if (Meta.Members == RecordMembers::Read)
+    return;
+  ++RecordsBeingRead;
   attachDisplayFields(Cur, Meta.FieldList, Meta.UseIpi, 0);
+  --RecordsBeingRead;
+  std::lock_guard<std::mutex> Guard(TypeMutex);
+  RecordFields.at(Cur.get()).Members = RecordMembers::Read;
 }
 
-TypeRef PDBDebugContext::Impl::returnedAs(const TypeRef &Record,
-                                          NdRecordPassing Passing) const {
+void PDBDebugContext::Impl::ensureValueFields(const TypeRef &Ty) const {
+  if (!Ty)
+    return;
+  if (Ty->Kind == NdTypeKind::Struct) {
+    ensureRecordFields(Ty);
+  } else if (Ty->Kind == NdTypeKind::Array) {
+    ensureValueFields(Ty->ElemType);
+  } else if (Ty->Kind == NdTypeKind::Func) {
+    ensureValueFields(Ty->RetType);
+    for (const TypeRef &Param : Ty->ParamTypes)
+      ensureValueFields(Param);
+  }
+}
+
+TypeRef PDBDebugContext::Impl::passedAs(const TypeRef &Record,
+                                        NdRecordPassing Passing) const {
   // Every use of the type shares Record, and others may be attaching its
   // members, so this is a record of its own that lists the same ones.
-  const TypeRef Returned =
-      NdType::makeNamedRecord(Record->SourceName, Record->Size);
-  Returned->Passing = Passing;
+  std::lock_guard<std::recursive_mutex> Building(TypeBuildMutex);
   std::optional<RecordMeta> Fields;
   {
     std::lock_guard<std::mutex> Guard(TypeMutex);
+    if (const auto It = PassedRecords.find({Record.get(), Passing});
+        It != PassedRecords.end())
+      return It->second;
     if (const auto It = RecordFields.find(Record.get());
         It != RecordFields.end())
       Fields = It->second;
   }
+  const TypeRef Passed =
+      NdType::makeNamedRecord(Record->SourceName, Record->Size);
+  Passed->Passing = Passing;
   if (Fields) {
-    noteRecordFields(Returned, Fields->FieldList, Fields->UseIpi);
-    ensureRecordFields(Returned);
+    noteRecordFields(Passed, Fields->FieldList, Fields->UseIpi);
+    ensureRecordFields(Passed);
   }
-  return Returned;
+  std::lock_guard<std::mutex> Guard(TypeMutex);
+  return PassedRecords.try_emplace({Record.get(), Passing}, Passed)
+      .first->second;
 }
 
 void PDBDebugContext::Impl::materializeVariableType(VariableSym &VS) const {
   if (VS.Type || VS.TypeId == 0)
     return;
   VS.Type = resolveTpi(llvm::codeview::TypeIndex(VS.TypeId));
+}
+
+const FrameVariables &
+PDBDebugContext::Impl::variablesOf(FrameContents &Frame) const {
+  if (!Frame.Variables) {
+    Frame.Variables.emplace();
+    for (pdb_loader_detail::FrameLocal &Local : Frame.Locals) {
+      materializeVariableType(Local.Variable);
+      if (Local.Place)
+        Frame.Variables->add(*Local.Place, std::move(Local.Variable));
+      else
+        Frame.Variables->addElsewhere(Local.Variable);
+    }
+    Frame.Variables->settle();
+    Frame.Locals = {};
+  }
+  return *Frame.Variables;
 }
 
 TypeRef PDBDebugContext::Impl::resolveIndex(TypeGraph &Graph,
@@ -1224,49 +1437,54 @@ TypeRef PDBDebugContext::Impl::resolveIndex(TypeGraph &Graph,
   if (TI.isSimple())
     return pdb_loader_detail::primitiveType(TI, PtrSize);
 
-  llvm::codeview::CVType CV;
-  TypeRef Cached;
-  bool HaveCached = false;
-  {
+  const uint32_t Index = TI.getIndex();
+  const auto Made = [&]() -> TypeRef {
     std::lock_guard<std::mutex> Guard(TypeMutex);
-    ensureGraph(Graph, UseIpi);
-    if (!Graph.Valid || !Graph.Stream)
-      return {};
-    const uint32_t Index = TI.getIndex();
-    if (const auto It = Graph.Cache.find(Index); It != Graph.Cache.end()) {
-      Cached = It->second;
-      HaveCached = true;
-    } else {
-      auto TypeOr = Graph.Stream->tryGetType(TI);
-      if (!TypeOr)
+    const auto It = Graph.Cache.find(Index);
+    return It == Graph.Cache.end() ? TypeRef() : It->second;
+  };
+  TypeRef Result = Made();
+  if (!Result) {
+    std::lock_guard<std::recursive_mutex> Building(TypeBuildMutex);
+    llvm::codeview::CVType CV;
+    {
+      std::lock_guard<std::mutex> Guard(TypeMutex);
+      ensureGraph(Graph, UseIpi);
+      if (!Graph.Valid || !Graph.Stream)
         return {};
-      Graph.Cache.emplace(Index, TypeRef{});
-      CV = *TypeOr;
+      if (const auto It = Graph.Cache.find(Index); It != Graph.Cache.end()) {
+        // One that cannot be read, or that holds itself without a record
+        // between, as no compiler writes it.
+        if (!It->second)
+          return {};
+        Result = It->second;
+      } else {
+        auto TypeOr = Graph.Stream->tryGetType(TI);
+        if (!TypeOr)
+          return {};
+        CV = *TypeOr;
+        if (!isNamedRecord(CV.kind()))
+          Graph.Cache.emplace(Index, TypeRef{});
+      }
+    }
+    if (!Result) {
+      // A record is here before its members are read, which may point to it.
+      Result = resolveRecord(CV, UseIpi, Depth, TI);
+      std::lock_guard<std::mutex> Guard(TypeMutex);
+      Graph.Cache[Index] = Result;
     }
   }
-  if (HaveCached) {
-    if (Walk == TpiWalk::Fields && Cached)
-      ensureRecordFields(Cached);
-    return Cached;
-  }
-
-  TypeRef Result = resolveRecord(CV, UseIpi, Depth, TI, Walk);
-  {
-    std::lock_guard<std::mutex> Guard(TypeMutex);
-    Graph.Cache[TI.getIndex()] = Result;
-  }
+  if (Walk == TpiWalk::Fields)
+    ensureValueFields(Result);
   return Result;
 }
 
-TypeRef PDBDebugContext::Impl::resolveRecord(llvm::codeview::CVType CV,
-                                             bool UseIpi, int Depth,
-                                             llvm::codeview::TypeIndex Self,
-                                             TpiWalk Walk) const {
+TypeRef
+PDBDebugContext::Impl::resolveRecord(llvm::codeview::CVType CV, bool UseIpi,
+                                     int Depth,
+                                     llvm::codeview::TypeIndex Self) const {
   using LK = llvm::codeview::TypeLeafKind;
   auto Recurse = [&](llvm::codeview::TypeIndex Next) -> TypeRef {
-    return resolveTpi(Next, Depth + 1, Walk);
-  };
-  auto RecurseNamed = [&](llvm::codeview::TypeIndex Next) -> TypeRef {
     return resolveTpi(Next, Depth + 1, TpiWalk::Named);
   };
   // Procedure and member-function records share the same fixed parameters
@@ -1331,7 +1549,7 @@ TypeRef PDBDebugContext::Impl::resolveRecord(llvm::codeview::CVType CV,
       llvm::consumeError(std::move(Err));
       return {};
     }
-    TypeRef Pointee = RecurseNamed(Rec.ReferentType);
+    TypeRef Pointee = Recurse(Rec.ReferentType);
     if (!Pointee)
       Pointee = NdType::makeVoid();
     auto Ptr = NdType::makePtr(Pointee);
@@ -1372,31 +1590,13 @@ TypeRef PDBDebugContext::Impl::resolveRecord(llvm::codeview::CVType CV,
           udtSpelling(Union.getName(), Union.getUniqueName());
       if (Name.empty())
         return {};
-      if (Union.isForwardRef() && !Self.isNoneType()) {
-        std::optional<llvm::codeview::TypeIndex> Full;
-        {
-          std::lock_guard<std::mutex> Guard(TypeMutex);
-          TypeGraph &Graph = UseIpi ? Ipi : Tpi;
-          ensureGraph(Graph, UseIpi);
-          if (Graph.Valid && Graph.Stream) {
-            auto FullOr = Graph.Stream->findFullDeclForForwardRef(Self);
-            if (FullOr)
-              Full = *FullOr;
-            else
-              llvm::consumeError(FullOr.takeError());
-          }
-        }
-        if (Full && *Full != Self)
+      if (Union.isForwardRef() && !Self.isNoneType())
+        if (auto Full = definitionOf(Self, UseIpi))
           return Recurse(*Full);
-      }
       TypeRef Named =
           NdType::makeNamedRecord(Name, boundedTypeSize(Union.getSize()));
       Named->Passing = NdRecordPassing::Microsoft;
       noteRecordFields(Named, Union.getFieldList(), UseIpi);
-      if (!Union.isForwardRef() && Walk == TpiWalk::Fields) {
-        attachDisplayFields(Named, Union.getFieldList(), UseIpi, Depth);
-        ensureRecordFields(Named);
-      }
       return Named;
     }
     if (auto Err = llvm::codeview::TypeDeserializer::deserializeAs(CV, Rec)) {
@@ -1406,33 +1606,15 @@ TypeRef PDBDebugContext::Impl::resolveRecord(llvm::codeview::CVType CV,
     const std::string Name = udtSpelling(Rec.getName(), Rec.getUniqueName());
     if (Name.empty())
       return {};
-    if (Rec.isForwardRef() && !Self.isNoneType()) {
-      std::optional<llvm::codeview::TypeIndex> Full;
-      {
-        std::lock_guard<std::mutex> Guard(TypeMutex);
-        TypeGraph &Graph = UseIpi ? Ipi : Tpi;
-        ensureGraph(Graph, UseIpi);
-        if (Graph.Valid && Graph.Stream) {
-          auto FullOr = Graph.Stream->findFullDeclForForwardRef(Self);
-          if (FullOr)
-            Full = *FullOr;
-          else
-            llvm::consumeError(FullOr.takeError());
-        }
-      }
-      if (Full && *Full != Self)
+    if (Rec.isForwardRef() && !Self.isNoneType())
+      if (auto Full = definitionOf(Self, UseIpi))
         return Recurse(*Full);
-    }
     // The program follows the Microsoft C++ ABI, whose class traits PDB
     // does not record.
     TypeRef Named =
         NdType::makeNamedRecord(Name, boundedTypeSize(Rec.getSize()));
     Named->Passing = NdRecordPassing::Microsoft;
     noteRecordFields(Named, Rec.getFieldList(), UseIpi);
-    if (!Rec.isForwardRef() && Walk == TpiWalk::Fields) {
-      attachDisplayFields(Named, Rec.getFieldList(), UseIpi, Depth);
-      ensureRecordFields(Named);
-    }
     return Named;
   }
   case LK::LF_ENUM: {
@@ -1444,23 +1626,9 @@ TypeRef PDBDebugContext::Impl::resolveRecord(llvm::codeview::CVType CV,
     const std::string Name = udtSpelling(Rec.getName(), Rec.getUniqueName());
     if (Name.empty())
       return {};
-    if (Rec.isForwardRef() && !Self.isNoneType()) {
-      std::optional<llvm::codeview::TypeIndex> Full;
-      {
-        std::lock_guard<std::mutex> Guard(TypeMutex);
-        TypeGraph &Graph = UseIpi ? Ipi : Tpi;
-        ensureGraph(Graph, UseIpi);
-        if (Graph.Valid && Graph.Stream) {
-          auto FullOr = Graph.Stream->findFullDeclForForwardRef(Self);
-          if (FullOr)
-            Full = *FullOr;
-          else
-            llvm::consumeError(FullOr.takeError());
-        }
-      }
-      if (Full && *Full != Self)
+    if (Rec.isForwardRef() && !Self.isNoneType())
+      if (auto Full = definitionOf(Self, UseIpi))
         return Recurse(*Full);
-    }
     // An enumeration is as wide and signed as its underlying integer, which
     // a convention passes it as.
     const TypeRef Underlying = Recurse(Rec.getUnderlyingType());
@@ -1472,10 +1640,6 @@ TypeRef PDBDebugContext::Impl::resolveRecord(llvm::codeview::CVType CV,
     if (Underlying && Underlying->Kind == NdTypeKind::Int)
       Named->IsSigned = Underlying->IsSigned;
     noteRecordFields(Named, Rec.getFieldList(), UseIpi);
-    if (!Rec.isForwardRef() && Walk == TpiWalk::Fields) {
-      attachDisplayFields(Named, Rec.getFieldList(), UseIpi, Depth);
-      ensureRecordFields(Named);
-    }
     return Named;
   }
   case LK::LF_PROCEDURE: {
@@ -1508,7 +1672,7 @@ TypeRef PDBDebugContext::Impl::resolveRecord(llvm::codeview::CVType CV,
       llvm::consumeError(std::move(Err));
       return {};
     }
-    return resolveTpi(Rec.FunctionType, Depth + 1);
+    return Recurse(Rec.FunctionType);
   }
   case LK::LF_MFUNC_ID: {
     llvm::codeview::MemberFuncIdRecord Rec;
@@ -1516,10 +1680,101 @@ TypeRef PDBDebugContext::Impl::resolveRecord(llvm::codeview::CVType CV,
       llvm::consumeError(std::move(Err));
       return {};
     }
-    return resolveTpi(Rec.FunctionType, Depth + 1);
+    return Recurse(Rec.FunctionType);
   }
   default:
     return {};
+  }
+}
+
+const PDBDebugContext::Impl::DeclaredData &
+PDBDebugContext::Impl::declaredData() const {
+  std::call_once(DeclaredDataRead, [&] {
+    if (!Native || SymbolRecordStream == llvm::pdb::kInvalidStreamIndex)
+      return;
+    const llvm::pdb::PDBFile &File = Native->getPDBFile();
+    Declared.Declarations =
+        pdb_loader_detail::DataDeclarations(File, SymbolRecordStream);
+    Declared.Types =
+        pdb_loader_detail::PDBTypeStream(File, llvm::pdb::StreamTPI);
+    Declared.Bytes = std::make_unique<std::atomic<uint64_t>[]>(
+        Declared.Declarations.objects().size());
+  });
+  return Declared;
+}
+
+uint64_t PDBDebugContext::Impl::declaredBytes(size_t Index) const {
+  const DeclaredData &Data = declaredData();
+  std::atomic<uint64_t> &Known = Declared.Bytes[Index];
+  if (const uint64_t Bytes = Known.load(std::memory_order_relaxed))
+    return Bytes - 1;
+  pdb_loader_detail::PDBTypeStream::Reader Types(Data.Types);
+  auto Extent = pdb_loader_detail::objectExtent(
+      Types, Data.Declarations.objects()[Index].Type, PtrSize);
+  if (!Extent.Named.isNoneType()) {
+    joinTypePrefetch();
+    if (auto Full = definitionOf(Extent.Named, /*UseIpi=*/false))
+      Extent = pdb_loader_detail::objectExtent(Types, *Full, PtrSize);
+  }
+  if (Extent.Bytes == std::numeric_limits<uint64_t>::max())
+    Extent.Bytes = 0;
+  Known.store(Extent.Bytes + 1, std::memory_order_relaxed);
+  return Extent.Bytes;
+}
+
+size_t PDBDebugContext::Impl::declaredAt(va_t Addr) const {
+  const auto Objects = declaredData().Declarations.objects();
+  const auto Place = sectOffForVA(Addr);
+  if (!Place)
+    return Objects.size();
+  const size_t Through =
+      Declared.Declarations.countThrough(Place->first, Place->second);
+  return Through && Objects[Through - 1].Section == Place->first &&
+                 Objects[Through - 1].Offset == Place->second
+             ? Through - 1
+             : Objects.size();
+}
+
+std::pair<std::optional<va_t>, std::optional<va_t>>
+PDBDebugContext::Impl::declaredAround(va_t Addr) const {
+  const auto Objects = declaredData().Declarations.objects();
+  const auto Place = sectOffForVA(Addr);
+  if (!Place)
+    return {};
+  const size_t Through =
+      Declared.Declarations.countThrough(Place->first, Place->second);
+  std::optional<va_t> Before, After;
+  if (Through && Objects[Through - 1].Section == Place->first)
+    Before = addressOf(Objects[Through - 1]);
+  if (Through < Objects.size() && Objects[Through].Section == Place->first)
+    if (const va_t Next = addressOf(Objects[Through]))
+      After = Next;
+  return {Before, After};
+}
+
+void PDBDebugContext::Impl::publishDeclaredData() {
+  const pdb_loader_detail::DataDeclarations &Declarations =
+      declaredData().Declarations;
+  auto Next = DataObjects.begin();
+  va_t Last = 0;
+  for (const auto &Object : Declarations.objects()) {
+    const va_t Addr = addressOf(Object);
+    if (Addr == 0)
+      continue;
+    // The sections lie in the order of their numbers as linkers write them.
+    if (Addr < Last)
+      Next = DataObjects.lower_bound(Addr);
+    Last = Addr;
+    while (Next != DataObjects.end() && Next->first < Addr)
+      ++Next;
+    if (Next != DataObjects.end() && Next->first == Addr)
+      continue;
+    std::string Name = Declarations.name(Object);
+    if (Name.empty())
+      continue;
+    Next = DataObjects.try_emplace(Next, Addr);
+    Next->second.Name = std::move(Name);
+    Next->second.Addr = Addr;
   }
 }
 
@@ -1784,17 +2039,20 @@ PDBDebugContext::~PDBDebugContext() = default;
 
 void PDBDebugContext::commitFunctions(std::vector<FunctionSym> Functions,
                                       bool Authenticated) {
-  commitDebugFacts(std::move(Functions), {}, Authenticated, false, false);
+  commitDebugFacts(std::move(Functions), {}, {}, Authenticated, false, false);
 }
 
 void PDBDebugContext::commitDebugFacts(
     std::vector<FunctionSym> Functions,
-    std::map<va_t, std::map<int64_t, VariableSym>> Locals, bool Authenticated,
-    bool Signatures, bool Extents) {
+    std::map<va_t, std::map<int64_t, VariableSym>> Locals,
+    std::map<va_t, std::vector<pdb_loader_detail::FrameLocal>> Frames,
+    bool Authenticated, bool Signatures, bool Extents) {
   PImpl = std::make_unique<Impl>();
   for (FunctionSym &FS : Functions)
     PImpl->Functions[FS.Addr] = std::move(FS);
   PImpl->Locals = std::move(Locals);
+  for (auto &[Entry, Variables] : Frames)
+    PImpl->Frames[Entry].Locals = std::move(Variables);
   PImpl->ImageIdentityAuthenticated = Authenticated;
   PImpl->FunctionSignaturesAuthenticated = Signatures;
   PImpl->ObjectExtentsAuthenticated = Extents;
@@ -1889,7 +2147,9 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
   Ctx->PImpl->ImageIdentityAuthenticated = !MissingIdentity;
   Ctx->PImpl->UserSelectedForAnalysis = Policy == LoadPolicy::UserSelected;
   Ctx->PImpl->Native = Native;
+  Ctx->PImpl->SymbolRecordStream = DBI.getSymRecordStreamIndex();
   Ctx->PImpl->CPU = cpuTypeFromMachine(DBI.getMachineType());
+  Ctx->PImpl->FrameRegisters = pdb_loader_detail::frameRegisters(Image);
   Ctx->PImpl->PtrSize =
       (Image.Arch == Arch::X64 || Image.Arch == Arch::AArch64) ? 8 : 4;
   {
@@ -2259,7 +2519,10 @@ PDBDebugContext::loadImpl(const std::filesystem::path &PdbPath,
     Obj.Addr = VA;
     Obj.Size = 0;
     Obj.IsBuffer = false;
+    Obj.HasLinkerName = true;
   });
+  if (!RestrictPublics)
+    Ctx->PImpl->publishDeclaredData();
   Ctx->PImpl->Loaded =
       !Ctx->PImpl->Functions.empty() || Ctx->PImpl->hasLazyPublics();
   Ctx->PImpl->Session = std::move(Session);
@@ -2359,17 +2622,25 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
     // The inline sites open at this record. Their variables are their
     // callees', where each was inlined, not this procedure's.
     unsigned InlineSites = 0;
+    // For a wanted procedure, the variables of its frame, inline sites'
+    // included.
+    std::optional<pdb_loader_detail::ProcedureFrame> Frame;
     // Names only during the CU walk. Resolving TPI per S_LOCAL IsParameter
     // was the `--func` LowIR cost of a moderately sized helper (200+
     // records). `place()` already stores TypeId; finish() applies LF_PROCEDURE
     // types, or resolves these indices once if TPI arity is empty.
-    std::vector<std::pair<std::string, llvm::codeview::TypeIndex>> ParamIds;
+    pdb_loader_detail::ParameterRecords Parameters{0, 0};
+    // Its type may list parameters the code does not take.
+    bool MayLackParameters = false;
   };
   std::vector<OpenProc> Open;
 
   auto finish = [&](OpenProc &Proc) {
     if (Proc.VA == 0)
       return;
+    if (Proc.Frame)
+      PImpl->Frames.try_emplace(
+          Proc.VA, Impl::FrameContents{Proc.Frame->locals(), std::nullopt});
     auto FuncIt = PImpl->Functions.find(Proc.VA);
     if (FuncIt == PImpl->Functions.end())
       return;
@@ -2383,6 +2654,7 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
     const auto Signature = PImpl->functionTypeFromType(
         Proc.FunctionType, Proc.FunctionTypeFromIpi);
     TypeRef ThisType;
+    bool TakesFlag = false;
     if (!Proc.FunctionType.isNoneType()) {
       const bool Found = PImpl->visitProcedureType(
           Proc.FunctionType, Proc.FunctionTypeFromIpi,
@@ -2404,8 +2676,11 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
                             Proc.Source, /*Instance=*/false, Options,
                             Record->Size);
                     Passing != Record->Passing)
-                  Function.ReturnType = PImpl->returnedAs(Record, Passing);
+                  Function.ReturnType = PImpl->passedAs(Record, Passing);
             }
+            TakesFlag = (Options & llvm::codeview::FunctionOptions::
+                                       ConstructorWithVirtualBases) !=
+                        llvm::codeview::FunctionOptions::None;
             if (Function.CallConv == DebugCallConv::Unknown)
               Function.CallConv = pdb_loader_detail::debugCallConv(CC);
             if (!This.isNoneType()) {
@@ -2429,26 +2704,119 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
     if (!Function.Params.empty())
       return;
     std::vector<std::pair<std::string, TypeRef>> Params;
+    const llvm::ArrayRef<pdb_loader_detail::ParameterRecord> Recorded =
+        Proc.Parameters.parameters();
+    const auto IsObject = [&](const pdb_loader_detail::ParameterRecord &P) {
+      return ThisType && P.Name == "this";
+    };
+    const auto StatePassing =
+        [&](TypeRef &Type, const pdb_loader_detail::ParameterRecord &Param) {
+          if (!isRecord(Type) || Type->Passing != NdRecordPassing::Microsoft ||
+              !pdb_loader_detail::fitsRegister(Type->Size))
+            return;
+          const NdRecordPassing Passing = recordedPassing(
+              *Type, PImpl->resolveTpi(Param.Type), Param, Proc.Source);
+          if (Passing != Type->Passing)
+            Type = PImpl->passedAs(Type, Passing);
+        };
+    const size_t Listed = Signature ? Signature->ParamTypes.size() : 0;
+    const bool HasPositions = PImpl->CPU == llvm::codeview::CPUType::X64;
+    // A handler of a function's exceptions is a procedure without a type
+    // where the runtime calls it. Its records name the function's variables,
+    // in the function's frame, and not what the runtime passes.
+    if (Proc.FunctionType.isNoneType() &&
+        (HasPositions || PImpl->CPU == llvm::codeview::CPUType::ARM64) &&
+        !(HasPositions && llvm::any_of(Recorded, [](const auto &Param) {
+            return Param.Position.has_value();
+          })))
+      return;
+    const bool ResultRoom =
+        takesResultAddress(Function.ReturnType, ThisType != nullptr);
+    const bool MayLack =
+        HasPositions && Proc.MayLackParameters && !Function.IsVariadic;
+    pdb_loader_detail::ImplicitFlag Flag = Proc.Parameters.implicitFlag();
+    if (!HasPositions)
+      Flag.Position.reset();
+    bool AllPassed = true;
+    if (MayLack) {
+      // The code has the parameters its records place. With each where a
+      // declaration of just those puts it, that is what it takes.
+      const std::vector<pdb_loader_detail::ParameterRecord> Passed =
+          Proc.Parameters.passed();
+      const bool HasObject = !Passed.empty() && IsObject(Passed.front());
+      const bool InOrder = pdb_loader_detail::arriveInOrder(
+          Passed,
+          ResultRoom ? std::optional<unsigned>(HasObject) : std::nullopt);
+      AllPassed = InOrder && !Flag.Recorded &&
+                  Passed.size() == Listed + (ThisType ? 1 : 0);
+      if (InOrder && !AllPassed) {
+        for (const pdb_loader_detail::ParameterRecord &Param : Passed) {
+          Params.emplace_back(Param.Name, PImpl->resolveTpi(Param.Type));
+          StatePassing(Params.back().second, Param);
+        }
+        namePackParameters(Params);
+        Function.Params = std::move(Params);
+        return;
+      }
+    }
     // LF_MFUNCTION carries its object pointer separately from LF_ARGLIST.
     // An unoptimized MSVC PDB can describe its stack home without a
     // parameter flag. The member type still places it before the arguments.
     if (ThisType)
       Params.emplace_back("this", ThisType);
-    for (const auto &Param : Proc.ParamIds)
-      if (!ThisType || Param.first != "this")
-        Params.emplace_back(Param.first, TypeRef{});
-    if (Signature && !Signature->ParamTypes.empty())
+    const unsigned Ahead = (ThisType ? 1 : 0) + (ResultRoom ? 1 : 0);
+    const bool RecordsFlag =
+        ThisType &&
+        Flag.follows(Listed + 1, Function.IsVariadic ? 1 : Listed + 1);
+    std::vector<const pdb_loader_detail::ParameterRecord *> Declared;
+    std::string ImplicitName;
+    for (const pdb_loader_detail::ParameterRecord &Param : Recorded)
+      if (RecordsFlag && pdb_loader_detail::isImplicitFlag(Param.Name))
+        ImplicitName = Param.Name;
+      else if (!IsObject(Param))
+        Declared.push_back(&Param);
+    if (HasPositions)
+      Declared = pdb_loader_detail::declaredParameters(Declared, Listed, Ahead);
+    for (const pdb_loader_detail::ParameterRecord *Param : Declared)
+      Params.emplace_back(Param ? Param->Name : std::string(), TypeRef{});
+    if (Listed)
       Params = bindDebugParamsToTpi(std::move(Params), Signature->ParamTypes);
     size_t Id = 0;
     for (auto &Param : Params) {
       if (Param.second)
         continue;
-      while (Id < Proc.ParamIds.size() &&
-             Proc.ParamIds[Id].first != Param.first)
+      while (Id < Recorded.size() && Recorded[Id].Name != Param.first)
         ++Id;
-      if (Id < Proc.ParamIds.size())
-        Param.second = PImpl->resolveTpi(Proc.ParamIds[Id++].second);
+      if (Id < Recorded.size())
+        Param.second = PImpl->resolveTpi(Recorded[Id++].Type);
     }
+    for (size_t I = 0; I < Declared.size(); ++I)
+      if (const size_t At = I + (ThisType ? 1 : 0);
+          Declared[I] && At < Params.size())
+        StatePassing(Params[At].second, *Declared[I]);
+    if (!AllPassed) {
+      // Code that is called through a pointer keeps the parameters nothing
+      // reads, and the others are where the declaration has them. A register
+      // no record names may hold something else, a whole word at most.
+      const size_t First = ThisType ? 1 : 0;
+      for (size_t I = First; I < Params.size(); ++I) {
+        const pdb_loader_detail::ParameterRecord *Param =
+            I - First < Declared.size() ? Declared[I - First] : nullptr;
+        TypeRef &Type = Params[I].second;
+        if (!Param) {
+          if (Type && Type->Kind == NdTypeKind::Int)
+            Type = NdType::makeInt(PImpl->PtrSize);
+        } else if (Param->Position &&
+                   (*Param->Position != I - First + Ahead ||
+                    !passAlike(Type, PImpl->resolveTpi(Param->Type)))) {
+          Function.PlatformConvention = false;
+        }
+      }
+    }
+    // The int no declaration lists is where microsoftCallSignature has it.
+    if (ThisType && (TakesFlag || RecordsFlag))
+      Params.insert(Function.IsVariadic ? Params.begin() + 1 : Params.end(),
+                    {ImplicitName, NdType::makeInt(sizeof(int32_t))});
     if (Params.empty())
       return;
     namePackParameters(Params);
@@ -2521,7 +2889,13 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
         PImpl->ModuleProcedureOffs[ModuleIndex].emplace(Next.VA, Off);
       }
       Next.Wanted = Next.VA == Addr;
+      if (Next.Wanted)
+        Next.Frame.emplace(PImpl->CPU, pdb_loader_detail::frameRegisterOf(
+                                           PImpl->FrameRegisters, Next.VA));
       Next.Source = PImpl->sourceAt(ModuleIndex, Off);
+      Next.Parameters = {ProcOr->Segment, ProcOr->CodeOffset};
+      Next.MayLackParameters =
+          pdb_loader_detail::mayLackParameters(Kind, Next.Source);
       if (Next.Wanted && Next.VA != 0 && !ProcOr->Name.empty()) {
         std::lock_guard<std::mutex> Publics(PImpl->PublicMutex);
         FunctionSym &FS = PImpl->Functions[Next.VA];
@@ -2549,6 +2923,9 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
       continue;
 
     OpenProc &Proc = Open.back();
+    Proc.Parameters.read(*It);
+    if (Proc.Frame)
+      Proc.Frame->read(*It);
     // A callee's parameters inlined here are no parameters of this
     // procedure: the register an inlined constructor takes its argument in
     // may hold this procedure's own hidden return address at entry.
@@ -2593,8 +2970,6 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
           (LocalOr->Flags & llvm::codeview::LocalSymFlags::IsParameter) !=
           llvm::codeview::LocalSymFlags::None;
       Proc.PendingPlaced = false;
-      if (Proc.PendingIsParam)
-        Proc.ParamIds.emplace_back(*Proc.PendingName, LocalOr->Type);
       continue;
     }
     if (Kind == llvm::codeview::SymbolKind::S_DEFRANGE_FRAMEPOINTER_REL) {
@@ -2647,7 +3022,7 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
       Proc.PendingIsParam = RelOr->Offset >= 0;
       Proc.PendingPlaced = false;
       if (Proc.PendingIsParam)
-        Proc.ParamIds.emplace_back(*Proc.PendingName, RelOr->Type);
+        Proc.Parameters.addInMemory(*Proc.PendingName, RelOr->Type);
       place(Proc, RelOr->Offset, llvm::codeview::RegisterId::EBP, false);
       continue;
     }
@@ -2665,7 +3040,7 @@ void PDBDebugContext::ensureLocalsForAddress(va_t Addr) const {
       Proc.PendingIsParam = isIntegerArgumentRegister(RelOr->Register);
       Proc.PendingPlaced = false;
       if (Proc.PendingIsParam)
-        Proc.ParamIds.emplace_back(*Proc.PendingName, RelOr->Type);
+        Proc.Parameters.addInMemory(*Proc.PendingName, RelOr->Type);
       place(Proc, static_cast<int32_t>(RelOr->Offset), RelOr->Register, false);
       continue;
     }
@@ -2702,10 +3077,15 @@ std::optional<FunctionSym> PDBDebugContext::resolveFunction(va_t Addr) const {
   if (auto Err = PImpl->ingestPublicAt(Addr, /*Strict=*/false))
     llvm::consumeError(std::move(Err));
   ensureLocalsForAddress(Addr);
-  std::lock_guard<std::mutex> Guard(PImpl->PublicMutex);
+  std::unique_lock<std::mutex> Guard(PImpl->PublicMutex);
   auto It = PImpl->Functions.find(Addr);
-  if (It != PImpl->Functions.end())
-    return It->second;
+  if (It != PImpl->Functions.end()) {
+    FunctionSym Function = It->second;
+    Guard.unlock();
+    if (Function.Origin == NameOrigin::Analysis)
+      keepSharedParameters(Function);
+    return Function;
+  }
   auto LB = PImpl->Functions.lower_bound(Addr);
   if (LB != PImpl->Functions.begin()) {
     --LB;
@@ -2765,6 +3145,21 @@ void PDBDebugContext::forEachVariableName(
         Function != Variables->end())
       for (const auto &[Offset, Variable] : Function->second)
         Visit(Variable.Name);
+  if (const auto Frame = PImpl->Frames.find(FuncAddr);
+      Frame != PImpl->Frames.end())
+    PImpl->variablesOf(Frame->second).forEachName(Visit);
+}
+
+std::optional<VariableSym>
+PDBDebugContext::resolveFrameVariable(va_t Entry, int64_t Offset) const {
+  if (!PImpl)
+    return std::nullopt;
+  ensureLocalsForAddress(Entry);
+  std::lock_guard<std::mutex> Guard(PImpl->LocalMutex);
+  const auto At = PImpl->Frames.find(Entry);
+  if (At == PImpl->Frames.end())
+    return std::nullopt;
+  return PImpl->variablesOf(At->second).at(Offset);
 }
 
 void PDBDebugContext::completeType(const TypeRef &Ty) const {
@@ -2831,19 +3226,69 @@ PDBDebugContext::resolveDataObject(va_t Addr) const {
     return std::nullopt;
   if (auto Err = PImpl->ingestPublicAt(Addr, /*Strict=*/false))
     llvm::consumeError(std::move(Err));
-  std::lock_guard<std::mutex> Guard(PImpl->PublicMutex);
-  const auto It = PImpl->DataObjects.find(Addr);
-  if (It == PImpl->DataObjects.end() || It->second.Name.empty())
+  std::optional<DataObjectSym> Object;
+  {
+    std::lock_guard<std::mutex> Guard(PImpl->PublicMutex);
+    if (const auto Typed = PImpl->TypedDataObjects.find(Addr);
+        Typed != PImpl->TypedDataObjects.end())
+      return Typed->second;
+    if (const auto Public = PImpl->DataObjects.find(Addr);
+        Public != PImpl->DataObjects.end())
+      Object = Public->second;
+  }
+  const auto &Declared = PImpl->declaredData().Declarations;
+  if (const size_t Index = PImpl->declaredAt(Addr);
+      Index < Declared.objects().size()) {
+    const pdb_loader_detail::DataDeclaration &Declaration =
+        Declared.objects()[Index];
+    // The public name is decorated, and is the one the linker knows.
+    if (!Object) {
+      Object.emplace();
+      Object->Name = Declared.name(Declaration);
+      Object->Addr = Addr;
+    }
+    Object->Size = PImpl->declaredBytes(Index);
+    Object->Type = PImpl->resolveTpi(Declaration.Type);
+    Object->IsBuffer =
+        Object->Size && Object->Type && Object->Type->Kind == NdTypeKind::Array;
+    std::lock_guard<std::mutex> Guard(PImpl->PublicMutex);
+    PImpl->TypedDataObjects.emplace(Addr, *Object);
+  }
+  if (!Object || Object->Name.empty())
     return std::nullopt;
-  return It->second;
+  return Object;
+}
+
+std::optional<std::pair<va_t, uint64_t>>
+PDBDebugContext::sizedObjectBefore(va_t Addr) const {
+  if (!PImpl)
+    return std::nullopt;
+  const auto Place = PImpl->sectOffForVA(Addr);
+  if (!Place)
+    return std::nullopt;
+  const auto &Declared = PImpl->declaredData().Declarations;
+  const size_t Through = Declared.countThrough(Place->first, Place->second);
+  if (Through == 0 || Declared.objects()[Through - 1].Section != Place->first)
+    return std::nullopt;
+  const uint64_t Bytes = PImpl->declaredBytes(Through - 1);
+  if (Bytes == 0)
+    return std::nullopt;
+  return std::pair{PImpl->addressOf(Declared.objects()[Through - 1]), Bytes};
 }
 
 std::pair<std::optional<va_t>, std::optional<va_t>>
 PDBDebugContext::dataSymbolsAround(va_t Addr) const {
   if (!PImpl)
     return {};
-  if (PImpl->hasLazyPublics())
-    return PImpl->publicsAround(Addr);
+  if (PImpl->hasLazyPublics()) {
+    auto [Before, After] = PImpl->publicsAround(Addr);
+    const auto [DeclaredBefore, DeclaredAfter] = PImpl->declaredAround(Addr);
+    if (DeclaredBefore && (!Before || *DeclaredBefore > *Before))
+      Before = DeclaredBefore;
+    if (DeclaredAfter && (!After || *DeclaredAfter < *After))
+      After = DeclaredAfter;
+    return {Before, After};
+  }
   // What the default reads of allDataObjects(), whose objects are kept by
   // their address: the last at or before Addr and the first after it.
   std::lock_guard<std::mutex> Guard(PImpl->PublicMutex);
@@ -2861,6 +3306,9 @@ std::optional<va_t> PDBDebugContext::precedingDataSymbol(va_t Addr) const {
     return std::nullopt;
   if (PImpl->hasLazyPublics()) {
     const auto Public = PImpl->publicAtOrBefore(Addr);
+    const std::optional<va_t> Declared = PImpl->declaredAround(Addr).first;
+    if (Declared && (!Public || *Declared > Public->first))
+      return Declared;
     if (!Public || Public->second)
       return std::nullopt;
     return Public->first;
@@ -2927,15 +3375,8 @@ PDBDebugContext::Impl::recordParameter(llvm::codeview::TypeIndex TI,
       if (!ForwardName.empty())
         return std::nullopt;
       ForwardName = C.getName().str();
-      std::lock_guard<std::mutex> Guard(TypeMutex);
-      if (!Tpi.Valid || !Tpi.Stream)
-        return std::nullopt;
-      auto Full = Tpi.Stream->findFullDeclForForwardRef(TI);
-      if (!Full) {
-        llvm::consumeError(Full.takeError());
-        return std::nullopt;
-      }
-      if (*Full == TI)
+      const auto Full = definitionOf(TI, /*UseIpi=*/false);
+      if (!Full)
         return std::nullopt;
       TI = *Full;
       continue;
@@ -3165,16 +3606,210 @@ void PDBDebugContext::Impl::loadRecordParameters(uint32_t ModuleIndex) const {
       ProcedureReturns.emplace(VA, State);
 }
 
-ProcedureSignatures PDBDebugContext::procedureSignatures() const {
+const ProcedureSignatures &PDBDebugContext::procedureSignatures() const {
+  static const ProcedureSignatures None;
   if (!PImpl || !PImpl->Native || !PImpl->hasAnalysisAuthority())
-    return {};
-  PImpl->joinTypePrefetch();
-  return pdb_loader_detail::readProcedureSignatures(
-      PImpl->Native->getPDBFile(),
-      [this](uint16_t Section, uint32_t Offset) {
-        return PImpl->resolveVA(Section, Offset);
-      },
-      PImpl->PtrSize);
+    return None;
+  std::call_once(PImpl->SignaturesRead, [this] {
+    PImpl->joinTypePrefetch();
+    PImpl->Signatures = pdb_loader_detail::readProcedureSignatures(
+        PImpl->Native->getPDBFile(),
+        [this](uint16_t Section, uint32_t Offset) {
+          return PImpl->resolveVA(Section, Offset);
+        },
+        PImpl->PtrSize);
+  });
+  return PImpl->Signatures;
+}
+
+/// The places of \p All at \p Address.
+static llvm::ArrayRef<ProcedureSignatures::Place>
+placesAt(llvm::ArrayRef<ProcedureSignatures::Place> All, va_t Address) {
+  const auto *const First =
+      llvm::lower_bound(All, Address, [](const auto &Place, va_t Sought) {
+        return Place.Address < Sought;
+      });
+  const auto *Last = First;
+  while (Last != All.end() && Last->Address == Address)
+    ++Last;
+  return {First, Last};
+}
+
+std::optional<FunctionSym> PDBDebugContext::Impl::statedCall(
+    llvm::ArrayRef<ProcedureSignatures::Place> Alike) const {
+  std::call_once(CallsRead, [&] {
+    Calls.reserve(Signatures.Distinct.size());
+    for (const ProcedureSignature &Signature : Signatures.Distinct)
+      Calls.push_back(microsoftCallScalars(Signature));
+  });
+  // The code has the signature of each procedure the linker found alike. One
+  // that its compiler may have changed says nothing of their code.
+  std::optional<FunctionSym> Function;
+  std::optional<uint32_t> Last;
+  for (const ProcedureSignatures::Place &Place : Alike) {
+    if (Last == Place.Signature ||
+        Signatures.Distinct[Place.Signature].MayLackParameters)
+      continue;
+    Last = Place.Signature;
+    const std::optional<FunctionSym> &One = Calls[Place.Signature];
+    if (!One)
+      return std::nullopt;
+    Function = Function ? callScalarsOfBoth(std::move(*Function), *One) : One;
+    if (!Function)
+      return std::nullopt;
+  }
+  return Function;
+}
+
+std::optional<FunctionSym> PDBDebugContext::Impl::namedCall(
+    llvm::ArrayRef<ProcedureSignatures::Place> Alike) const {
+  std::optional<FunctionSym> Function;
+  for (const ProcedureSignatures::Place &Place : Alike) {
+    if (Signatures.Distinct[Place.Signature].MayLackParameters)
+      continue;
+    std::optional<FunctionSym> One = statedCall(Place);
+    if (!One)
+      return std::nullopt;
+    nameCallTypes(*One, llvm::codeview::TypeIndex(Place.Type));
+    Function = Function ? callScalarsOfBoth(std::move(*Function), *One)
+                        : std::move(One);
+    if (!Function)
+      return std::nullopt;
+  }
+  return Function;
+}
+
+std::optional<FunctionSym>
+PDBDebugContext::resolveCallSignature(va_t Entry) const {
+  if (!PImpl || PImpl->CPU != llvm::codeview::CPUType::X64)
+    return std::nullopt;
+  std::optional<FunctionSym> Function =
+      PImpl->statedCall(placesAt(procedureSignatures().Procedures, Entry));
+  if (Function)
+    Function->Addr = Entry;
+  return Function;
+}
+
+std::optional<FunctionSym> PDBDebugContext::resolveCallSite(va_t Call) const {
+  if (!PImpl || PImpl->CPU != llvm::codeview::CPUType::X64)
+    return std::nullopt;
+  const auto Alike = placesAt(procedureSignatures().CallSites, Call);
+  if (Alike.size() != 1)
+    return PImpl->namedCall(Alike);
+  std::lock_guard<std::mutex> Guard(PImpl->NamedCallsMutex);
+  const auto [Known, Fresh] =
+      PImpl->CallSiteTypes.try_emplace(Alike.front().Type);
+  if (Fresh)
+    Known->second = PImpl->namedCall(Alike);
+  return Known->second;
+}
+
+std::optional<FunctionSym> PDBDebugContext::resolveCallee(va_t Entry) const {
+  std::optional<FunctionSym> Function = resolveFunction(Entry);
+  if (!Function || Function->Addr != Entry || !Function->ReturnType ||
+      PImpl->CPU != llvm::codeview::CPUType::X64)
+    return Function;
+  const auto Alike = placesAt(procedureSignatures().Procedures, Entry);
+  if (Alike.size() < 2)
+    return Function;
+  std::optional<FunctionSym> Shared;
+  {
+    std::lock_guard<std::mutex> Guard(PImpl->NamedCallsMutex);
+    const auto [Known, Fresh] = PImpl->SharedEntries.try_emplace(Entry);
+    if (Fresh)
+      Known->second = PImpl->namedCall(Alike);
+    Shared = Known->second;
+  }
+  if (!Shared)
+    return Function;
+  // What passes alike has the type every one of them names, a number where
+  // one names a pointer or an enumeration and another does not.
+  const auto Share = [](TypeRef &Own, const TypeRef &Common) {
+    if (!Own || !Common || Own->Size != Common->Size)
+      return;
+    if (Own->Kind == Common->Kind ||
+        (Common->Kind == NdTypeKind::Int &&
+         (Own->IsEnum || Own->Kind == NdTypeKind::Ptr)))
+      Own = Common;
+  };
+  // The declaration does not list the address of room for its result, which
+  // is the first argument, or the second after a method's object.
+  const bool Method =
+      !Function->Params.empty() && Function->Params.front().first == "this";
+  const std::optional<size_t> Room =
+      takesResultAddress(Function->ReturnType, Method)
+          ? std::optional<size_t>(Method ? 1 : 0)
+          : std::nullopt;
+  for (size_t I = 0; I < Function->Params.size(); ++I) {
+    const size_t Passed = Room && I >= *Room ? I + 1 : I;
+    if (Passed < Shared->Params.size())
+      Share(Function->Params[I].second, Shared->Params[Passed].second);
+  }
+  if (!Room) {
+    Share(Function->ReturnType, Shared->ReturnType);
+    return Function;
+  }
+  // Functions that return different records alike write them where the call
+  // says: that address is what they have in common.
+  if (*Room >= Shared->Params.size())
+    return Function;
+  const TypeRef &Object = Shared->Params[*Room].second;
+  if (Object->Pointee &&
+      Object->Pointee->SourceName == Function->ReturnType->SourceName)
+    return Function;
+  Function->Params.insert(Function->Params.begin() + *Room, {"result", Object});
+  Function->ReturnType = Shared->ReturnType;
+  return Function;
+}
+
+void PDBDebugContext::Impl::nameCallTypes(
+    FunctionSym &Function, llvm::codeview::TypeIndex Type) const {
+  const TypeRef Declared = functionTypeFromType(Type, /*FromIpi=*/false);
+  if (!Declared || !Declared->RetType)
+    return;
+  // What a call passes, in its order: the object, room for the result, and
+  // the declared parameters.
+  std::vector<TypeRef> Passed;
+  visitProcedureType(
+      Type, /*FromIpi=*/false,
+      [&](llvm::codeview::TypeIndex, llvm::codeview::CallingConvention,
+          llvm::codeview::TypeIndex This, llvm::codeview::FunctionOptions) {
+        if (!This.isNoneType())
+          Passed.push_back(resolveTpi(This));
+      });
+  TypeRef Result = Declared->RetType;
+  if (Function.ReturnedParameter == Passed.size() && isRecord(Result)) {
+    Result = NdType::makePtr(Result);
+    Passed.push_back(Result);
+  }
+  llvm::append_range(Passed, Declared->ParamTypes);
+  // No declaration names the type of the flag among them.
+  if (Passed.size() + 1 == Function.Params.size() && !Passed.empty())
+    Passed.insert(Function.IsVariadic ? Passed.begin() + 1 : Passed.end(),
+                  nullptr);
+  if (Passed.size() != Function.Params.size())
+    return;
+  for (size_t I = 0; I < Passed.size(); ++I)
+    Function.Params[I].second =
+        namedScalar(Function.Params[I].second, Passed[I]);
+  Function.ReturnType = namedScalar(Function.ReturnType, Result);
+}
+
+void PDBDebugContext::keepSharedParameters(FunctionSym &Function) const {
+  if (Function.Params.empty() || Function.IsVariadic || !Function.ReturnType)
+    return;
+  const std::optional<FunctionSym> Call = resolveCallSignature(Function.Addr);
+  if (!Call || Call->IsVariadic)
+    return;
+  // The declaration does not list the address of room for its result, which
+  // is the first argument, or the second after a method's object.
+  size_t Kept = Call->Params.size();
+  const bool Method = Function.Params.front().first == "this";
+  if (takesResultAddress(Function.ReturnType, Method) &&
+      Kept > (Method ? 1 : 0))
+    --Kept;
+  if (Kept < Function.Params.size())
+    Function.Params.resize(Kept);
 }
 
 std::vector<AuthenticatedRecordParameter>

@@ -3,8 +3,8 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+#include "LinuxIOVectors.h"
 #include "LinuxKernel.h"
-#include "LinuxWriteBuffers.h"
 
 #include "llvm/ADT/SmallVector.h"
 
@@ -117,9 +117,8 @@ writeOutput(ExecutionBackend &CPU, ServiceKind Kind,
     return Total.takeError();
   if (*Total < 0)
     return std::optional<uint64_t>(*Total);
-  // A process descriptor has no write operation, but Linux imports the iovec
-  // before consulting that operation. Share this import and error ordering
-  // with captured output; never inspect payloads or publish bytes for pidfds.
+  // Earlier VFS releases checked f_mode here. The caller has already
+  // returned any mode error that takes precedence over metadata import.
   if (AfterVectorImportError)
     return AfterVectorImportError;
   return publishOutput(CPU, FD, Buffers, Layout, Options, Result);

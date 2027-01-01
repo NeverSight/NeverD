@@ -13,6 +13,9 @@
 #include "FunctionAuditReason.h"
 #include "InstructionFlow.h"
 #include "JSONText.h"
+#include "KernelTextExport.h"
+#include "ProcessorImage.h"
+#include "RecoveredInstructions.h"
 #include "SessionImpl.h"
 #include "X86TextOutput.h"
 
@@ -124,15 +127,14 @@ std::string enumOperands(
   return Result;
 }
 
-std::string displayOperands(Session &S, const Decoder &D,
-                            const DecodedInsn &I, llvm::StringRef Operands) {
+std::string displayOperands(Session &S, const Decoder &D, const DecodedInsn &I,
+                            llvm::StringRef Operands) {
   std::optional<NativeOperands> Facts;
-  return enumOperands(
-      S, I.Addr, Operands, [&](unsigned Index) {
-        if (!Facts)
-          Facts = describeNativeOperands(D, I, S.Img.Arch, false);
-        return nativeImmediateAt(*Facts, I, S.Img.Arch, Index);
-      });
+  return enumOperands(S, I.Addr, Operands, [&](unsigned Index) {
+    if (!Facts)
+      Facts = describeNativeOperands(D, I, S.Img.Arch, false);
+    return nativeImmediateAt(*Facts, I, S.Img.Arch, Index);
+  });
 }
 
 struct InstructionText {
@@ -394,6 +396,8 @@ const LowFunc *recoveredFunction(Session &S, va_t Entry) {
   }
   // A partial LowIR view can still have exact instruction boundaries.
   const bool Prepared = neverd_prepare_function_view(&S, Entry, "cfg");
+  if (S.Processor && !Prepared)
+    return nullptr;
   Entry = S.Img.ppc64GlobalEntry(Entry);
   const LowFunc *Function = S.findLowFunc(Entry);
   if (Prepared && !Function)
@@ -403,9 +407,44 @@ const LowFunc *recoveredFunction(Session &S, va_t Entry) {
   return Function;
 }
 
-const uint8_t *decodeRecoveredInstruction(Session &S, va_t Address,
-                                          uint16_t Size, InstructionMode Mode,
-                                          DecodedInsn &Instruction) {
+} // namespace
+
+llvm::SmallVector<PhysicalInstruction, 32>
+neverd::sdk::recoveredInstructions(const LowFunc &Function, va_t FirstAddress) {
+  llvm::SmallVector<PhysicalInstruction, 32> Boundaries;
+  for (const LowBlock &Block : Function.Blocks)
+    for (const LowInstructionBoundary &Boundary : Block.InstructionBoundaries) {
+      if (isSyntheticTailCall(Block, Boundary))
+        continue;
+      Boundary.forEachPhysicalInstruction([&](va_t Address, uint16_t Size) {
+        if (Address >= FirstAddress)
+          Boundaries.push_back({Address, &Boundary, Size});
+      });
+    }
+  // Overlapping blocks can name the same physical start. Keep the first
+  // boundary in CFG order, including its decode mode and execution unit.
+  const auto ByAddress = [](const auto &A, const auto &B) {
+    return A.Address < B.Address;
+  };
+  const auto NotIncreasing = [](const auto &A, const auto &B) {
+    return A.Address >= B.Address;
+  };
+  if (std::adjacent_find(Boundaries.begin(), Boundaries.end(), NotIncreasing) !=
+      Boundaries.end()) {
+    llvm::stable_sort(Boundaries, ByAddress);
+    Boundaries.erase(std::unique(Boundaries.begin(), Boundaries.end(),
+                                 [](const auto &A, const auto &B) {
+                                   return A.Address == B.Address;
+                                 }),
+                     Boundaries.end());
+  }
+  return Boundaries;
+}
+
+const uint8_t *
+neverd::sdk::decodeRecoveredInstruction(Session &S, va_t Address, uint16_t Size,
+                                        InstructionMode Mode,
+                                        DecodedInsn &Instruction) {
   const auto *Bytes = S.Img.readVA(Address, Size);
   if (!Bytes || !Size || !S.Dec.selectMode(S.Img, Address, Mode)) {
     S.setError("recovered instruction has no matching readable bytes or mode");
@@ -418,6 +457,7 @@ const uint8_t *decodeRecoveredInstruction(Session &S, va_t Address,
   return Bytes;
 }
 
+namespace {
 llvm::json::Object irOperand(const NdVar &Value,
                              const TargetRegInfo &Registers) {
   llvm::json::Object Row{{"offset", vaHex(Value.Offset)}, {"size", Value.Size}};
@@ -546,6 +586,15 @@ const char *neverd_disasm_json_ex(neverd_session_t Sess, neverd_va_t Addr,
     return dupStr(std::string("[]"));
   }
 
+  if (S->Processor) {
+    auto Result = processorDisassembly(*S, Addr, MaxInsns, Options);
+    if (!Result) {
+      S->setError(llvm::toString(Result.takeError()));
+      return dupStr("[]");
+    }
+    return dupStr(jsonToString(*Result));
+  }
+
   if (S->Img.Arch == Arch::EVM) {
     if (!S->ensurePipeline() || !S->PipeResult.EVM)
       return dupStr(std::string("[]"));
@@ -627,17 +676,9 @@ const char *neverd_disasm_json_ex(neverd_session_t Sess, neverd_va_t Addr,
   if (!S->synchronizeFunctions())
     return dupStr(std::string("[]"));
 
-  // Only an exact entry bounds the listing. Aliases use the first listed
-  // extent, including zero. Do not build an image-wide index on first use.
-  uint64_t Span = 0;
-  if (S->functionsInAddressOrder()) {
-    const auto At = llvm::partition_point(
-        S->Functions, [&](const FuncInfo &F) { return F.Entry < Addr; });
-    if (At != S->Functions.end() && At->Entry == Addr)
-      Span = At->Size;
-  } else if (const auto Index = S->functionIndexAt(Addr)) {
-    Span = S->Functions[*Index].Size;
-  }
+  // Aliases use the first listed extent, including zero.
+  const auto *Listed = S->listedFunctionAt(Addr);
+  const uint64_t Span = Listed ? Listed->Size : 0;
   uint64_t Limit =
       MaxInsns > 0
           ? static_cast<uint64_t>(MaxInsns)
@@ -683,44 +724,23 @@ const char *neverd_function_disasm_json(neverd_session_t Sess,
   if (!S)
     return nullptr;
   S->clearError();
+  if (S->Processor) {
+    auto Result = processorDisassembly(
+        *S, FirstAddress, std::clamp(MaxInsns, 1, kMaxFunctionDisasmPage),
+        Options, Entry);
+    if (!Result) {
+      S->setError(llvm::toString(Result.takeError()));
+      return nullptr;
+    }
+    return dupStr(jsonToString(*Result));
+  }
   const LowFunc *Function = recoveredFunction(*S, Entry);
   if (!Function)
     return nullptr;
   if ((Options & NEVERD_DISASM_FLOW) &&
       !prepareFunctionReferences(*S, Function->Entry))
     return nullptr;
-  struct PhysicalInstruction {
-    va_t Address;
-    const LowInstructionBoundary *Owner;
-    uint16_t Size;
-  };
-  llvm::SmallVector<PhysicalInstruction, 32> Boundaries;
-  for (const LowBlock &Block : Function->Blocks)
-    for (const LowInstructionBoundary &Boundary : Block.InstructionBoundaries) {
-      if (isSyntheticTailCall(Block, Boundary))
-        continue;
-      Boundary.forEachPhysicalInstruction([&](va_t Address, uint16_t Size) {
-        if (Address >= FirstAddress)
-          Boundaries.push_back({Address, &Boundary, Size});
-      });
-    }
-  // Overlapping blocks can name the same physical start. Keep the first
-  // boundary in CFG order, including its decode mode and execution unit.
-  const auto ByAddress = [](const auto &A, const auto &B) {
-    return A.Address < B.Address;
-  };
-  const auto NotIncreasing = [](const auto &A, const auto &B) {
-    return A.Address >= B.Address;
-  };
-  if (std::adjacent_find(Boundaries.begin(), Boundaries.end(), NotIncreasing) !=
-      Boundaries.end()) {
-    llvm::stable_sort(Boundaries, ByAddress);
-    Boundaries.erase(std::unique(Boundaries.begin(), Boundaries.end(),
-                                 [](const auto &A, const auto &B) {
-                                   return A.Address == B.Address;
-                                 }),
-                     Boundaries.end());
-  }
+  const auto Boundaries = recoveredInstructions(*Function, FirstAddress);
   const size_t Limit = std::clamp(MaxInsns, 1, kMaxFunctionDisasmPage);
   std::string Buf;
   llvm::raw_string_ostream OS(Buf);
@@ -781,6 +801,27 @@ const char *neverd_instruction_ir_json(neverd_session_t Sess, neverd_va_t Entry,
   for (const LowBlock &Block : Function->Blocks) {
     if (Address < Block.StartAddr || Address >= Block.EndAddr)
       continue;
+    if (S->Processor) {
+      if (!S->Processor->Instructions.contains(Address))
+        continue;
+      auto Listing = processorDisassembly(*S, Address, 1, 0);
+      if (!Listing) {
+        S->setError(llvm::toString(Listing.takeError()));
+        return nullptr;
+      }
+      auto &Row = *Listing->getAsArray()->front().getAsObject();
+      Row["block"] = Block.Id;
+      Row["mode"] = S->LoadedChoice.Processor;
+      Row["unit_address"] = vaHex(Address);
+      Row["unit_size"] = S->Processor->Instructions.at(Address).Size;
+      llvm::json::Array Operations;
+      for (const auto &Op : Block.Ops)
+        if (Op.Addr == Address)
+          Operations.push_back(irOperation(Op, Registers));
+      Row["operations"] = std::move(Operations);
+      Occurrences.push_back(std::move(Row));
+      continue;
+    }
     // Physical ranges can overlap between blocks. Within a block, execution
     // unit boundaries are ordered and contiguous.
     const auto &Units = Block.InstructionBoundaries;
@@ -838,7 +879,8 @@ const char *neverd_instruction_ir_json(neverd_session_t Sess, neverd_va_t Entry,
       {"schema_version", 1},
       {"function", vaHex(Function->Entry)},
       {"address", vaHex(Address)},
-      {"architecture", getArchName(S->Img.Arch)},
+      {"architecture",
+       S->Processor ? S->LoadedChoice.Processor : getArchName(S->Img.Arch)},
       {"analysis_only", Function->AnalysisOnly},
       {"lift_complete", Function->hasCompleteInstructionLift()},
       {"occurrences", std::move(Occurrences)}}));
@@ -868,18 +910,30 @@ const char *neverd_code_refs_json(neverd_session_t Sess, neverd_va_t FirstEntry,
   };
   // Each function's references, merged in entry order.
   std::vector<std::vector<Ref>> Slots(Page.Functions.size());
-  const bool Decoded = decodeFunctionReferences(
-      *S, Page,
-      [&](size_t Index, va_t Address, llvm::StringRef,
-          const InstructionFlow &Flow, unsigned, InstructionMode) {
-        auto &Out = Slots[Index];
-        if (Flow.Target != InvalidVA && !Flow.Kind.empty() &&
-            Flow.Kind != UnliftedFlow)
-          Out.push_back({Address, Flow.Target, Flow.Kind});
-        visitInstructionReferences(S->Img, Flow, [&](const InstructionRef &R) {
-          Out.push_back({Address, R.To, R.Kind, R.Bytes});
-        });
-      });
+  if (S->Processor) {
+    for (size_t I = 0; I < Page.Functions.size(); ++I) {
+      if (!prepareProcessorView(*S, Page.Functions[I]->Entry, "cfg"))
+        return nullptr;
+      for (const auto &[PC, Row] : S->Processor->Instructions)
+        if (Row.Target)
+          Slots[I].push_back({PC, *Row.Target, Row.Flow});
+    }
+  }
+  const bool Decoded =
+      S->Processor ||
+      decodeFunctionReferences(
+          *S, Page,
+          [&](size_t Index, va_t Address, llvm::StringRef,
+              const InstructionFlow &Flow, unsigned, InstructionMode) {
+            auto &Out = Slots[Index];
+            if (Flow.Target != InvalidVA && !Flow.Kind.empty() &&
+                Flow.Kind != UnliftedFlow)
+              Out.push_back({Address, Flow.Target, Flow.Kind});
+            visitInstructionReferences(
+                S->Img, Flow, [&](const InstructionRef &R) {
+                  Out.push_back({Address, R.To, R.Kind, R.Bytes});
+                });
+          });
   if (!Decoded) {
     S->setError("failed to initialize a decoder for the image");
     return nullptr;
@@ -1092,6 +1146,10 @@ const char *neverd_disasm_text(neverd_session_t Sess,
     // With neither exact spelling, share export and C-name alias lookup.
     else if (!(Sym = S->Img.findSymbol(FN)) && Index)
       Function = S->Functions[*Index];
+    neverd_va_t KernelEntry = 0;
+    if (!Function && !Sym && !FN.empty() &&
+        nd_find_kernel_text_entry(Sess, FN.c_str(), &KernelEntry))
+      Function = FuncInfo{KernelEntry, 0, FN};
     // A named PE export can point at a leaf with no unwind or symbol
     // metadata. Admit only an unambiguous, executable function entry.
     if (!Function && !Sym && !FN.empty() && S->Img.isCOFF()) {
@@ -1112,6 +1170,15 @@ const char *neverd_disasm_text(neverd_session_t Sess,
     if (!Sym)
       return nullptr;
     Function = FuncInfo{Sym->Addr, Sym->Size, Sym->Name};
+  }
+
+  if (S->Processor) {
+    auto Listing = processorDisassemblyText(*S, Function->Entry);
+    if (!Listing) {
+      S->setError(llvm::toString(Listing.takeError()));
+      return nullptr;
+    }
+    return dupStr(*Listing);
   }
 
   const Segment *Seg = nullptr;

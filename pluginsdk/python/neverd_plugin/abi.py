@@ -1320,6 +1320,12 @@ _declare(
     ownership=Ownership.OWNED_STRING,
 )
 _declare(
+    "neverd_vm_document_json_v1",
+    "const char *",
+    ["const char *", "const char *", "neverd_cancel_probe_fn", "void *"],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare(
     "neverd_wasm_recover_json_v1",
     "const char *",
     ["const char *", "const char *", "neverd_cancel_probe_fn", "void *"],
@@ -1366,6 +1372,11 @@ _declare(
     "const char *",
     ["const char *"],
     ownership=Ownership.OWNED_STRING,
+)
+_declare(
+    "neverd_session_set_analysis_cache_limit",
+    "int",
+    ["neverd_session_t", "size_t"],
 )
 _declare(
     "neverd_session_set_load_options",
@@ -1465,6 +1476,7 @@ _declare(
     ["neverd_session_t", "const char *"],
     ownership=Ownership.OWNED_STRING,
 )
+_declare("neverd_local_types_load_split_btf", "int", ["neverd_session_t", "const char *"])
 _declare(
     "neverd_local_types_json",
     "const char *",
@@ -2493,6 +2505,30 @@ _declare(
     ownership=Ownership.OWNED_STRING,
 )
 _declare(
+    "neverd_linux_config_json",
+    "const char *",
+    ["neverd_session_t"],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare(
+    "neverd_linux_kernel_exports_json",
+    "const char *",
+    ["neverd_session_t"],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare(
+    "neverd_linux_module_imports_json",
+    "const char *",
+    ["neverd_session_t"],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare(
+    "neverd_linux_modinfo_json",
+    "const char *",
+    ["neverd_session_t"],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare(
     "neverd_entrypoints_json",
     "const char *",
     ["neverd_session_t"],
@@ -2688,6 +2724,13 @@ _declare(
 _declare("neverd_plugins_init", "void", ["neverd_session_t"])
 _declare("neverd_plugins_term", "void", ["neverd_session_t"])
 _declare("neverd_plugins_run", "int", ["neverd_session_t", "const char *", "int"])
+_declare(
+    "neverd_plugins_architecture_json_v1",
+    "const char *",
+    ["neverd_session_t", "const char *", "const unsigned char *", "size_t",
+     "const char *", "size_t"],
+    ownership=Ownership.OWNED_STRING,
+)
 _declare("neverd_plugins_count", "int", ["neverd_session_t"])
 _declare("neverd_plugins_dispatch_event", "void", ["neverd_session_t", "const void *"])
 _declare(

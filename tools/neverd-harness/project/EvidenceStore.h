@@ -22,8 +22,14 @@ public:
                                 const QJsonObject &result);
   static bool save(const Project &project, QJsonObject evidence,
                    const QString &text, QString &error);
+  // The evidence reader pages a document as header + code. Runtime and
+  // export offsets always refer to the original bytes saved on disk.
+  // Descriptor validates the saved identity and object binding without
+  // loading a page. It is not proof of the integrity of the content.
+  enum class View { Stored, Reader, Descriptor };
   static bool read(const Project &project, const QString &reference,
-                   QJsonObject &evidence, QString &error, qint64 offset = 0);
+                   QJsonObject &evidence, QString &error, qint64 offset = 0,
+                   View view = View::Stored);
   static QJsonObject reference(const QJsonObject &evidence);
   static bool validateReference(const QJsonObject &value, QString &error);
   static bool validateBindings(const Project &project,

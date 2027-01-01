@@ -44,7 +44,7 @@ NeverD is a native and smart-contract analysis and decompilation engine built on
 - **One pipeline, several exits** — `lift` → LLVM IR · `decompile` → C / Solidity / Rust · `patch` → rewritten PE / ELF / Mach-O (section trampolines or in-place overwrite).
 - **Built for AI and integrators** — the CLI, integrators and agents share one engine, **`libneverd`**, through a pure C API with deterministic errors and structured C, LLVM IR and JSON output. None of them links Capstone, LLVM or internal C++ directly.
 - **Analysis toolkit** — debug info, signatures, plugins and optional obfuscation passes.
-- **Guest execution** — bounded processes, Android native libraries and x64 Windows drivers run on Unicorn (x64/ARM64 software execution) or, on matching hosts, KVM (Linux), WHP (Windows) or HVF (macOS). See [CPU execution and guest workloads](docs/emulation.md).
+- **Guest execution** — bounded processes, Android native libraries, [Linux and Android kernel functions and modules](docs/linux-kernel.md) and x64 Windows drivers run on Unicorn (x64/ARM64 software execution) or, on matching hosts, KVM (Linux), WHP (Windows) or HVF (macOS). See [CPU execution and guest workloads](docs/emulation.md).
 
 <!-- i18n-section: supported-targets -->
 
@@ -56,7 +56,7 @@ NeverD is a native and smart-contract analysis and decompilation engine built on
 | **ELF** (Linux / Android) | ✓ | ✓ | ✓ | ✓ |
 | **Mach-O** (macOS / iOS) | ✓ | ✓ | ✓ | ✓ |
 
-Every cell is implemented, though integration depth differs; see the [architecture coverage matrix](docs/architecture.md#support-and-test-depth). Mach-O i386 uses thin relocatable objects because modern macOS cannot link historical i386 executables. A static library (`.a` or `.lib`) loads one object member at a time, chosen with `--archive-member`.
+Every cell is implemented, though integration depth differs; see the [architecture coverage matrix](docs/architecture.md#support-and-test-depth). Mach-O i386 uses thin relocatable objects because modern macOS cannot link historical i386 executables. A static library (`.a` or `.lib`) loads one object member at a time, chosen with `--archive-member`. PlayStation Vita programs and libraries that are not encrypted (SELF or ELF) load as ARM32 code, and the system functions they import get their published names.
 
 The other targets each have their own guide:
 
@@ -64,10 +64,12 @@ The other targets each have their own guide:
 |--------|-------|-------|
 | **MIPS** ELF | Disassembly, CFG recovery, C and LLVM output. Admitted functions recompile to relocatable ELF, and `neverd patch --relink` rebuilds fixed-address executables, PIEs and shared libraries. PlayStation 2 R5900 files (EABI, n32 and o32) decompile with their integer core, the Emotion Engine's multiplies and 128-bit loads and stores. | [MIPS](docs/mips.md) |
 | **RISC-V** ELF, UEFI PE, ESP app image | Experimental. ELF supports little-endian RV32 (ILP32, ILP32D) and RV64 (LP64, LP64D) with M, A, C and selected Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm and Zicsr features. Linked RV32 and RV64 EFI images use the integer ABI with M, A, C and Zicsr. ESP32-C2, ESP32-C3, ESP32-C6 and ESP32-H2 app images load as RV32IMC or RV32IMAC under the integer ABI. | [RISC-V and PowerPC](docs/riscv-powerpc.md) |
-| **PowerPC** ELF, Wii U module | Experimental. PPC32 System V and PPC64 ELFv1 / ELFv2, big- and little-endian: a scalar integer subset, POWER10 prefixed instructions and part of VMX. Wii U programs and libraries (RPX, RPL) load as PPC32. | [RISC-V and PowerPC](docs/riscv-powerpc.md) |
+| **PowerPC** ELF, Wii U module | Experimental. PPC32 System V and PPC64 ELFv1 / ELFv2, big- and little-endian: a scalar integer subset, PPC32 scalar floating point, POWER10 prefixed instructions and part of VMX. Wii U programs and libraries (RPX, RPL) load as PPC32. | [RISC-V and PowerPC](docs/riscv-powerpc.md) |
 | **SPARC** ELF | Experimental. SPARC32 (V8, V8+) and SPARC64 (V9), big-endian: an integer subset with delay slots, register windows, PLT imports and GCC’s position-independent code. | [SPARC](docs/sparc.md) |
 | **Xtensa** ELF, ESP app image | Experimental. Little-endian ESP32 and ESP8266 code under the windowed and CALL0 ABIs, and ESP32, ESP32-S2 and ESP32-S3 app images: register windows, literal pools, zero-overhead loops, single-precision floating point, atomics and the processor's own registers. | [Xtensa](docs/xtensa.md) |
 | **AVR** ELF | Experimental. 8-bit AVR microcontroller executables for the avr2 to avr6 cores, as avr-gcc and Clang link them: 16-bit register-pair operations, the stack frame, flags, skips and program memory. | [AVR](docs/avr.md) |
+| **Motorola 68000** ELF and flat binaries | Experimental integer lifting and C output for big-endian objects, static executables and linear Mega Drive cartridges. Flat images also support explicit 68010 and 68020 selection. | [68000 analysis](docs/architecture-details.md#motorola-68000) |
+| **Cell SPU** ELF | Experimental support for static big-endian ELF32 images in local storage. C output covers integer and floating-point operations. Device access requires external helpers. | [Cell SPU](docs/architecture-details.md#cell-spu) |
 | **EVM** | All 150 assigned opcodes through Fusaka → LLVM `i256`, C23 `_BitInt(256)` and Solidity. | [EVM](docs/evm.md) |
 | **Solana SBF** | v0–v4 ELF programs → LLVM, portable C11 and safe Rust. | [Solana SBF](docs/sbf.md) |
 | **Android / iOS** | Experimental `neverd mobile`: APK, DEX and smali → Java; IPA, `.app` and Mach-O → C, Objective-C and Swift; JSON reports. | [Overview](docs/mobile.md), [Android](docs/android.md), [iOS](docs/ios.md) |
@@ -212,6 +214,8 @@ The optional [desktop workbench](docs/gui.md) follows the classic interactive-di
 
 ## CLI
 
+`neverd --version` prints the NeverD version and the LLVM version used to build it.
+
 Use [Object Inspector](docs/object-inspector.md) to inspect stored artifact fields with `neverd objdump` or preview and export a structured copy with `neverd objedit`.
 
 ```text
@@ -232,6 +236,7 @@ available. `neverd update` downloads and verifies that release for this install.
 | `decompile` | `.c` / `.sol` / `.rs` | C, EVM Solidity or SBF Rust, selected with `--language` |
 | `decompile --check-all` | counts | Default C for every loaded function; each body is dropped once checked |
 | `decompile --llvm` | `.c` | Via LLVM IR and the optimizer |
+| `decompile --stack-layout` | `.c` | Show the full stack layout instead of compact locals in C text, also with `--llvm` |
 | `decompile --devirtualize` | `.c` + optional JSON | Experimental x64 interpreter recovery; needs `--func`; see the [contract and examples](docs/interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Fast pseudocode for reading; not recompilable |
 | `wasm` | `.c` / JSON | [WebAssembly binary modules](docs/wasm.md) |
@@ -312,6 +317,7 @@ An assertion that conflicts with verified binary metadata fails loading; a valid
 | `sigs` | Signature patterns (`--auto`) |
 | `rename` / `annotate` / `bookmarks` | Session markup |
 | `export` | Export results |
+| `arch` | [Disassemble a file, show its CFG or generate pseudocode with a Python processor plugin (Tiny8 and Zenella examples)](docs/architecture-plugins.md) |
 | `plugins` | List or run plugins |
 
 Most analysis commands accept `--json`. `sigs --auto` picks the bundled signature set that matches the format, architecture and bitness (see [signature selection](docs/signature-selection.md)). `sigs --fetch` installs it in `signature/` beside the program (beside the `.app` on macOS). Only certificate-signed macOS releases install into Application Support. Large parsed libraries are cached under the user cache directory; `NEVERD_SIGNATURE_CACHE` names another directory, or `off` disables the cache.

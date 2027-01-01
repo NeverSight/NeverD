@@ -13,6 +13,7 @@
 #include "../lib/ir/low/FuncDetectorDetail.h"
 #include "gtest/gtest.h"
 
+#include "neverd/Limits.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/loader/BinaryImage.h"
@@ -26,6 +27,7 @@
 #include "llvm/IR/Module.h"
 
 #include <cstdint>
+#include <functional>
 #include <set>
 #include <utility>
 #include <vector>
@@ -46,6 +48,39 @@ BinaryImage makeCodeFixture(va_t Entry, std::vector<uint8_t> Bytes) {
   Seg.Data = std::move(Bytes);
   Img.Segments.push_back(std::move(Seg));
   return Img;
+}
+
+TEST(FunctionAdmission, CallTargetsKeepTheirOrderAcrossSparseAndDenseSweeps) {
+  const auto Check = [](std::vector<va_t> Targets) {
+    const std::set<va_t> Expected(Targets.begin(), Targets.end());
+    func_detect_detail::sortUniqueCallTargets(Targets);
+    EXPECT_TRUE(llvm::equal(Targets, Expected));
+  };
+  Check({});
+  Check({17});
+  constexpr size_t Min = limits::kMinFuncScanBitmapEntries;
+  for (size_t N : {Min - 1, Min, Min + 1, 2 * Min}) {
+    SCOPED_TRACE(N);
+    Check(std::vector<va_t>(N, 13));
+    std::vector<va_t> Dense, Ordered, HighBit, Wide;
+    for (size_t I = 0; I < N; ++I) {
+      // The entries share low bits, but are not aligned at zero. Use
+      // targets at both ends of bitmap words near the address ceiling.
+      const va_t Index = (I * 37) % 129;
+      Dense.push_back((InvalidVA - 2) - (Index << 12));
+      Ordered.push_back(I / 3);
+      HighBit.push_back(13 | (va_t(I & 1) << 63));
+      Wide.push_back(I & 1 ? I : InvalidVA - 1 - I);
+    }
+    Check(Dense);
+    Check(Ordered);
+    Check(HighBit);
+    Check(Wide);
+    // The first decreasing pair fits. A later outlier forces the
+    // comparison sort, without a range-sized allocation.
+    Dense.back() = 7;
+    Check(Dense);
+  }
 }
 
 TEST(FunctionAdmission, CompactCallQueryUsesOnlyTheExactInstruction) {
@@ -114,6 +149,85 @@ TEST(FunctionAdmission, CallScanResumesAtTheRequestedBoundary) {
   EXPECT_FALSE(Truncated.step(Base + 5));
 }
 
+TEST(FunctionAdmission, CachedStepsKeepPieceEndsAndCancellationBoundaries) {
+  constexpr va_t Base = 0x140001000;
+  // The first piece ends in the ADD. Its remaining bytes must not start
+  // the next piece. The CALL and LEA still need their operands read.
+  BinaryImage Img = makeCodeFixture(
+      Base, {0x90, 0x66, 0x90, 0x48, 0x83, 0xc0, 1, 0x90, 0xe8, 0, 0,
+             0,    0,    0x90, 0x48, 0x8d, 5,    0, 0,    0,    0, 0xc3});
+  const Segment &Seg = Img.Segments.front();
+  const va_t End = Base + Seg.Size;
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Img));
+  Dec.setText(false);
+  Dec.setDetail(false);
+  func_detect_detail::X86CallScan Scan(Img, Dec, Seg, Base, End);
+  std::vector<func_detect_detail::CallScanStep> Steps;
+  const auto Record = [&](const auto &Step) { Steps.push_back(Step); };
+
+  const va_t Next = Scan.sweep(Base, Base + 4, nullptr, Record);
+  ASSERT_EQ(Next, Base + 7);
+  ASSERT_EQ(Steps.size(), 3u);
+  EXPECT_EQ(Scan.sweep(Next, End, nullptr, Record), End);
+  ASSERT_EQ(Steps.size(), 8u);
+  size_t I = 0;
+  for (unsigned Offset : {0, 1, 3, 7, 8, 13, 14, 21})
+    EXPECT_EQ(Steps[I++].Addr, Base + Offset);
+  EXPECT_EQ(Steps[4].Target, Base + 13);
+  EXPECT_EQ(Steps[6].CodeTarget, Base + 21);
+
+  Steps.clear();
+  const std::function<bool()> Cancel = [&] { return Steps.size() == 2; };
+  func_detect_detail::Cancellation Control{Cancel};
+  EXPECT_THROW(Scan.sweep(Base, End, &Control, Record),
+               func_detect_detail::DiscoveryCancelled);
+  ASSERT_EQ(Steps.size(), 2u);
+  EXPECT_EQ(Steps.back().Next, Base + 3);
+}
+
+TEST(FunctionAdmission, CallScanChecksSourceAndTargetAcrossSectionBoundaries) {
+  constexpr va_t Base = 0x140001000;
+  BinaryImage Img = makeCodeFixture(
+      Base, {0x90, 0xe8, 0xfa, 0xff, 0xff, 0xff,    // call Base
+             0x48, 0x8d, 0x05, 6,    0,    0,    0, // lea into data
+             0xe8, 0xee, 0xff, 0xff, 0xff,          // straddles data
+             0x90, 0x90, 0x48, 0x8d, 0x05, 0xe5, 0xff, 0xff, 0xff, // lea Base
+             0xe8, 0xf3, 0xff, 0xff, 0xff,         // call into data
+             0xe8, 0xfb, 0xff, 0xff, 0xff, 0xc3}); // call self
+  const Segment &Seg = Img.Segments.front();
+  const auto Add = [&](uint64_t Start, uint64_t End, SegmentFlags Flags) {
+    auto &Sec = Img.Sections.emplace_back();
+    Sec.VA = Base + Start;
+    Sec.Size = End - Start;
+    Sec.Flags = Flags;
+  };
+  Add(0, 16, Seg.Flags);
+  Add(16, 20, SegmentFlags::Readable);
+  Add(20, Seg.Size, Seg.Flags);
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Img));
+  for (bool Text : {false, true}) {
+    SCOPED_TRACE(Text);
+    Dec.setText(Text);
+    for (bool Detail : {false, true}) {
+      SCOPED_TRACE(Detail);
+      Dec.setDetail(Detail);
+      func_detect_detail::X86CallScan Scan(Img, Dec, Seg, Base,
+                                           Base + Seg.Size);
+      for (unsigned Offset : {0, 1, 6, 13, 18, 19, 20, 27, 32}) {
+        SCOPED_TRACE(Offset);
+        const auto Step = Scan.step(Base + Offset);
+        ASSERT_TRUE(Step);
+        EXPECT_EQ(Step->Target, Offset == 1    ? Base
+                                : Offset == 32 ? Base + 32
+                                               : InvalidVA);
+        EXPECT_EQ(Step->CodeTarget, Offset == 20 ? Base : InvalidVA);
+      }
+    }
+  }
+}
+
 TEST(FunctionAdmission, UnwindlessNonLeafCandidateRemainsAFunction) {
   // An exception directory need not describe every executable entry. Neither
   // a stack adjustment nor a call disproves a candidate outside its records.
@@ -162,6 +276,36 @@ TEST(FunctionAdmission, UnwindlessNonLeafCandidateRemainsAFunction) {
         }));
       }
     }
+}
+
+TEST(FunctionAdmission, ContinuationsShareOnlyAnInstructionModeTag) {
+  const auto Check = [](Arch Target, InstructionMode Mode, bool Tagged) {
+    BinaryImage Img;
+    Img.Arch = Target;
+    Img.Mode = Mode;
+    for (va_t Address : {0x1000u, 0x1001u}) {
+      Img.ContinuationCodeStarts = {Address};
+      EXPECT_TRUE(Img.isFunctionContinuationAt(Address));
+      EXPECT_EQ(Img.isFunctionContinuationAt(Address ^ 1), Tagged);
+      EXPECT_FALSE(Img.isFunctionContinuationAt(0x1002));
+    }
+    Img.ContinuationCodeStarts.clear();
+    ExceptionFunction F;
+    F.Kind = RuntimeFunctionKind::Chained;
+    F.CodeRange = {0x1000, 0x1020};
+    Img.ExceptionMetadata.Functions.push_back(F);
+    Img.ExceptionMetadata.rebuildIndex();
+    EXPECT_TRUE(Img.isFunctionContinuationAt(0x1000));
+    EXPECT_EQ(Img.isFunctionContinuationAt(0x1001), Tagged);
+    EXPECT_FALSE(Img.isFunctionContinuationAt(0x1002));
+  };
+  Check(Arch::X64, InstructionMode::Default, false);
+  Check(Arch::ARM, InstructionMode::ARM, false);
+  Check(Arch::ARM, InstructionMode::Thumb, true);
+  Check(Arch::ARM, InstructionMode::MixedARMThumb, true);
+  Check(Arch::MIPS32, InstructionMode::MIPSClassic, false);
+  Check(Arch::MIPS32EL, InstructionMode::MIPS16, true);
+  Check(Arch::MIPS32, InstructionMode::MicroMIPS, true);
 }
 
 TEST(FunctionAdmission, UnwindRecordOrderDoesNotVetoSelectedCode) {
@@ -329,6 +473,55 @@ TEST(FunctionAdmission, ALeafThatDataPointsAtIsNoPartOfTheRoutineBefore) {
   }
 }
 
+TEST(FunctionAdmission, RepeatedPointersKeepIndependentEntryEvidence) {
+  constexpr va_t Root = 0x140001000;
+  constexpr va_t Slot = Root + 0x1000;
+  constexpr va_t Leaf = Root + 0x10;
+  constexpr va_t Label = Root + 0x20;
+  constexpr va_t Continuation = Root + 0x30;
+  for (auto Format : {BinaryFormat::COFF, BinaryFormat::ELF})
+    for (bool TableFirst : {false, true}) {
+      SCOPED_TRACE(int(Format));
+      SCOPED_TRACE(TableFirst);
+      auto Img = makeCodeFixture(Root, std::vector<uint8_t>(0x40, 0xc3));
+      Img.Entry = Root;
+      Img.Format = Format;
+      Img.ContinuationCodeStarts.insert(Continuation);
+      auto &Data = Img.Segments.emplace_back();
+      Data.VA = Slot;
+      Data.Flags = SegmentFlags::Readable;
+      const auto Add = [&](va_t Target, bool Table) {
+        const size_t Pos = Data.Data.size();
+        Data.Data.resize(Pos + sizeof(va_t));
+        writeLE<va_t>(Data.Data.data() + Pos, Target);
+        Img.CodePtrRelocSlots.insert(Slot + Pos);
+        if (Table)
+          Img.JumpDispatchTableSources[Slot + Pos].insert(Root);
+      };
+      // One case label is also named by ordinary function pointers. A slot
+      // in a jump table alone cannot supply that independent evidence.
+      Add(Leaf, TableFirst);
+      Add(Label, true);
+      Add(Leaf, !TableFirst);
+      Add(Continuation, false);
+      Add(Leaf, false);
+      Add(Label, true);
+      Add(Continuation, false);
+      Data.Size = Data.Data.size();
+
+      RelocatedFunctionEntryVerifier Verify(Img);
+      EXPECT_TRUE(Verify.accepts(Leaf));
+      EXPECT_FALSE(Verify.accepts(Label));
+      EXPECT_FALSE(Verify.accepts(Continuation));
+      Decoder Dec;
+      ASSERT_TRUE(Dec.init(Img));
+      const auto Entries = FuncDetector().detect(Img, Dec);
+      ASSERT_EQ(Entries.size(), 2u);
+      EXPECT_EQ(Entries[0].first, Root);
+      EXPECT_EQ(Entries[1].first, Leaf);
+    }
+}
+
 TEST(FunctionAdmission, APaddingGuessThatEndsInAFarReturnNeedsAnExit) {
   // After padding: `mov eax,1; jle <far jump>; popfq; retf`, where the jle
   // reaches a far jump through memory. A far return returns to no caller, so
@@ -388,6 +581,67 @@ TEST(FunctionAdmission, APaddingGuessThatIsATrapIsMorePadding) {
     EXPECT_EQ(llvm::any_of(Functions,
                            [&](const auto &F) { return F.first == Guess; }),
               Called);
+  }
+}
+
+TEST(FunctionAdmission, OnlyAnIndependentAliasConfirmsAPaddingGuess) {
+  constexpr va_t First = 0x140001000;
+  constexpr va_t Second = First + 0x10;
+  constexpr va_t Primary = Second + 0x10;
+  // Identical trap sequences, but only the first has a stated alias.
+  // The entries and aliases arrive out of address order.
+  std::vector<uint8_t> Code{0x40, 0xcc, 0xc3};
+  Code.resize(0x10, 0xcc);
+  Code.insert(Code.end(), {0x40, 0xcc, 0xc3});
+  Code.resize(0x20, 0xcc);
+  Code.push_back(0xc3);
+  BinaryImage Img = makeCodeFixture(First, std::move(Code));
+  Img.Entry = Primary;
+  for (va_t Addr : {Second, First, Second, First}) {
+    auto &S = Img.Symbols.emplace_back(Symbol::makeFunc(Addr));
+    S.IsBoundaryGuess = true;
+  }
+  Img.Symbols.back().Origin = NameOrigin::Stated;
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Img));
+  const auto Functions = FuncDetector().detect(Img, Dec);
+  const auto Occurrences = [&](va_t Addr) {
+    return llvm::count_if(Functions,
+                          [&](const auto &F) { return F.first == Addr; });
+  };
+  EXPECT_EQ(Occurrences(First), 1);
+  EXPECT_EQ(Occurrences(Second), 0);
+  EXPECT_EQ(Occurrences(Primary), 1);
+}
+
+TEST(FunctionAdmission, ReferenceProbeChecksBothArmsAndKeepsDecoderSettings) {
+  // A separate function takes the address of the first. Its linear probe
+  // ends at the first RET, but the taken branch must decode as well.
+  constexpr va_t Target = 0x140001000;
+  for (bool Valid : {true, false}) {
+    std::vector<uint8_t> Code{0x85, 0xff, 0x74, 1,
+                              0xc3};     // test edi, edi; je +1; ret
+    Code.push_back(Valid ? 0xc3 : 0x06); // ret or invalid in 64-bit mode
+    Code.resize(0x10, 0xcc);
+    Code.insert(Code.end(), {0x48, 0x8d, 0x05, 0xe9, 0xff, 0xff, 0xff, 0xc3});
+    BinaryImage Img = makeCodeFixture(Target, std::move(Code));
+    Img.Entry = Target + 0x10;
+    Img.Symbols.push_back(Symbol::makeFunc(Img.Entry));
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Img));
+    for (bool Text : {true, false})
+      for (bool Detail : {true, false}) {
+        SCOPED_TRACE(testing::Message()
+                     << Valid << '/' << Text << '/' << Detail);
+        Dec.setText(Text);
+        Dec.setDetail(Detail);
+        const auto Found = FuncDetector().detect(Img, Dec);
+        EXPECT_EQ(llvm::any_of(
+                      Found, [&](const auto &F) { return F.first == Target; }),
+                  Valid);
+        EXPECT_EQ(Dec.textEnabled(), Text);
+        EXPECT_EQ(Dec.detailEnabled(), Detail);
+      }
   }
 }
 

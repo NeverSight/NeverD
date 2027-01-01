@@ -50,6 +50,25 @@ bool anyOperandIsPC(const cs_arm &ARM, unsigned First) {
   return false;
 }
 
+/// `ldmdb fp, {r4-r10, fp, sp, pc}`: an APCS epilogue, which restores the
+/// caller's frame pointer, stack pointer and program counter together from
+/// the frame its own frame pointer addresses (`mov ip, sp; push {fp, ip, lr,
+/// pc}; sub fp, ip, #4`).  The PC it loads is the return address the prologue
+/// saved, and the SP the one the function was entered with: it returns.  A
+/// table dispatch loads no SP.
+bool restoresAPCSFrame(const cs_insn &Insn, const cs_arm &ARM) {
+  // The three saved words immediately below fp are at fp - 12, -8 and
+  // -4. Other addressing modes or intervening ip/lr slots move them.
+  if (Insn.id != ARM_INS_LDMDB || Insn.detail->writeback || ARM.op_count < 4)
+    return false;
+  const auto IsReg = [&](unsigned I, arm_reg Reg) {
+    return ARM.operands[I].type == ARM_OP_REG && ARM.operands[I].reg == Reg;
+  };
+  return IsReg(0, ARM_REG_R11) && IsReg(ARM.op_count - 3, ARM_REG_R11) &&
+         IsReg(ARM.op_count - 2, ARM_REG_SP) &&
+         IsReg(ARM.op_count - 1, ARM_REG_PC);
+}
+
 /// `ldr pc, [sp], #N`: `pop {pc}` that also releases the N - 4 bytes above
 /// the saved return address, where MSVC homes a function's register
 /// arguments. A load of PC from anywhere else branches.
@@ -155,12 +174,13 @@ ARMLifter::ARMLifter(Arch A, InstructionMode M)
 // ===----------------------------------------------------------------------===//
 
 void ARMLifter::lift(const cs_insn *Insn, std::vector<LowOp> &Ops,
-                     bool UnrelocatedObjectInstruction) {
+                     bool OnlyNumbers, std::optional<NdVar> HighHalf) {
   auto *Detail = Insn->detail;
   if (!Detail)
     return;
-  const llvm::SaveAndRestore<bool> Numbers(MovesNumbers,
-                                           UnrelocatedObjectInstruction);
+  const llvm::SaveAndRestore<bool> Numbers(MovesNumbers, OnlyNumbers);
+  const llvm::SaveAndRestore<std::optional<NdVar>> Half(MovedHighHalf,
+                                                        HighHalf);
 
   auto &ARM = Detail->arm;
   LiftState S(Insn->address, static_cast<uint16_t>(Insn->size), Ops);
@@ -465,8 +485,9 @@ ARMLifter::ControlInfo ARMLifter::classifyControl(const cs_insn *I,
     const bool UsesSP = !IsPop && ARM.op_count >= 1 &&
                         ARM.operands[0].type == ARM_OP_REG &&
                         ARM.operands[0].reg == ARM_REG_SP;
-    Result.Kind =
-        IsPop || UsesSP ? ControlKind::Return : ControlKind::IndirectBranch;
+    Result.Kind = IsPop || UsesSP || restoresAPCSFrame(*I, ARM)
+                      ? ControlKind::Return
+                      : ControlKind::IndirectBranch;
     Result.TargetMode = LowInstructionTargetMode::FromTargetBit0;
     return Result;
   }

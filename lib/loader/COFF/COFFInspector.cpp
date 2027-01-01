@@ -72,6 +72,27 @@ void peAddress(Report &Out, Field &Row, ArrayRef<Mapping> Sections,
     Out.target(Row, Coordinate::VA, ImageBase + RVA, Size);
 }
 
+// The metadata writer requires separate header and section storage.
+// The inspector's fixed-width field copy is a separate operation.
+bool supportsMetadata(const COFFObjectFile &Obj) {
+  const auto Machine = coff_loader::objectArchitecture(Obj);
+  return Machine == Arch::X86 || Machine == Arch::X64 || Machine == Arch::ARM ||
+         Machine == Arch::AArch64;
+}
+
+bool separateHeaders(const COFFObjectFile &Obj, ArrayRef<Mapping> Sections) {
+  const uint64_t Size = Obj.is64() ? Obj.getPE32PlusHeader()->SizeOfHeaders
+                                   : Obj.getPE32Header()->SizeOfHeaders;
+  const auto *Header = Obj.getCOFFHeader();
+  const auto End = reinterpret_cast<const char *>(Header + 1) -
+                   Obj.getData().data() + Header->SizeOfOptionalHeader +
+                   Sections.size() * sizeof(coff_section);
+  return Size >= End && Size <= Obj.getData().size() &&
+         llvm::all_of(Sections, [Size](const Mapping &Section) {
+           return !Section.RawSize || Section.FileOffset >= Size;
+         });
+}
+
 template <typename Header>
 void peHeader(const Header &PE, Report &Out, ArrayRef<Mapping> Sections,
               const COFFObjectFile &Obj) {
@@ -97,8 +118,21 @@ void peHeader(const Header &PE, Report &Out, ArrayRef<Mapping> Sections,
   PE_FIELD(FileAlignment, "Section alignment on disk");
   PE_FIELD(MajorOperatingSystemVersion, "Required OS major version");
   PE_FIELD(MinorOperatingSystemVersion, "Required OS minor version");
-  PE_FIELD(MajorImageVersion, "Image major version");
-  PE_FIELD(MinorImageVersion, "Image minor version");
+  const bool CanEdit = supportsMetadata(Obj) && separateHeaders(Obj, Sections);
+  const auto ImageVersion = [&](StringRef Name, const auto &Part,
+                                StringRef Description) {
+    Field Row{("pe.optional." + Name).str(), Name.str(), hex(Part),
+              Description.str()};
+    Row.Encoding = Out.fileSpan(&Part, sizeof(Part));
+    Row.ByteOrder = kOrder;
+    Row.Editable = CanEdit && Row.Encoding.has_value();
+    Row.Evidence["edit_format"] = "uint16";
+    Out.add(std::move(Row));
+  };
+  ImageVersion("MajorImageVersion", PE.MajorImageVersion,
+               "Image major version");
+  ImageVersion("MinorImageVersion", PE.MinorImageVersion,
+               "Image minor version");
   PE_FIELD(MajorSubsystemVersion, "Subsystem major version");
   PE_FIELD(MinorSubsystemVersion, "Subsystem minor version");
   PE_FIELD(Win32VersionValue, "Reserved Win32 version value");
@@ -202,9 +236,7 @@ void userMetadata(const COFFObjectFile &Obj, bool PE, Report &Out) {
   constexpr uint64_t Width = 8;
   const auto Data = Obj.getData();
   const auto Size = Magic.size() + Width;
-  const auto Machine = coff_loader::objectArchitecture(Obj);
-  const bool Qualified = Machine == Arch::X86 || Machine == Arch::X64 ||
-                         Machine == Arch::ARM || Machine == Arch::AArch64;
+  const bool Qualified = supportsMetadata(Obj);
   const auto add = [&](uint64_t At, llvm::StringRef FieldID) {
     if (At > Data.size() || Size > Data.size() - At ||
         !Data.substr(At, Size).starts_with(Magic))
@@ -417,6 +449,40 @@ std::string version(uint32_t MS, uint32_t LS) {
          std::to_string(LS >> 16) + "." + std::to_string(LS & 0xFFFF);
 }
 
+// Only the fixed version words in ordinary, uniquely owned read-only data
+// are candidates. A decoded resource does not by itself prove ownership.
+bool versionStorage(const COFFObjectFile &Obj, ArrayRef<Mapping> Sections,
+                    const coff_loader::ResourceLeaf &Leaf,
+                    ArrayRef<uint8_t> Bytes) {
+  auto At = coff_loader::detail::resolveUniqueRawBackedFileOffset(
+      Sections, Obj.getData().size(), Leaf.DataRVA, Leaf.Size);
+  if (!At) {
+    consumeError(At.takeError());
+    return false;
+  }
+  if (Obj.getData().data() + *At !=
+      reinterpret_cast<const char *>(Bytes.data()))
+    return false;
+  const auto *Resources = Obj.getDataDirectory(COFF::RESOURCE_TABLE);
+  if (Leaf.DataRVA < Resources->RelativeVirtualAddress ||
+      uint64_t(Leaf.DataRVA) + Leaf.Size >
+          uint64_t(Resources->RelativeVirtualAddress) + Resources->Size)
+    return false;
+  bool Found = false;
+  for (const auto &Section : Obj.sections()) {
+    const auto &Header = *Obj.getCOFFSection(Section);
+    const uint64_t Begin = Header.PointerToRawData;
+    if (Begin + Header.SizeOfRawData <= *At || Begin >= *At + Leaf.Size)
+      continue;
+    if (Found || (Header.Characteristics &
+                  (COFF::IMAGE_SCN_MEM_EXECUTE | COFF::IMAGE_SCN_CNT_CODE |
+                   COFF::IMAGE_SCN_MEM_WRITE)))
+      return false;
+    Found = true;
+  }
+  return Found;
+}
+
 /// The resources of a PE image, as its resource tree lists them, and the
 /// text of its version information, string tables, message tables and
 /// manifests.
@@ -428,6 +494,8 @@ Error peResources(const COFFObjectFile &Obj, Report &Out,
     Out.diagnostic("pe.resources_invalid", toString(Leaves.takeError()));
     return Error::success();
   }
+  const bool CanEdit = Out.wants("version") && supportsMetadata(Obj) &&
+                       separateHeaders(Obj, Sections);
   const uint64_t Base = Obj.getImageBase();
   uint64_t Index = 0;
   for (const coff_loader::ResourceLeaf &Leaf : *Leaves) {
@@ -471,12 +539,22 @@ Error peResources(const COFFObjectFile &Obj, Report &Out,
         continue;
       }
       if (const auto &F = Info->Fixed) {
-        Out.add({"pe.version." + Key + ".FileVersion", "FileVersion",
-                 version(F->FileVersionMS, F->FileVersionLS),
-                 "Fixed file version"});
-        Out.add({"pe.version." + Key + ".ProductVersion", "ProductVersion",
-                 version(F->ProductVersionMS, F->ProductVersionLS),
-                 "Fixed product version"});
+        const bool Writable =
+            CanEdit && versionStorage(Obj, Sections, Leaf, Bytes);
+        const auto Version = [&](StringRef Name, uint32_t MS, uint32_t LS,
+                                 uint32_t Offset, StringRef Description) {
+          Field Row{"pe.version." + Key + "." + Name.str(), Name.str(),
+                    version(MS, LS), Description.str()};
+          Row.Encoding = Out.fileSpan(Bytes.data() + Offset, 8);
+          Row.ByteOrder = kOrder;
+          Row.Editable = Writable && Row.Encoding.has_value();
+          Row.Evidence["edit_format"] = "version";
+          Out.add(std::move(Row));
+        };
+        Version("FileVersion", F->FileVersionMS, F->FileVersionLS,
+                F->FileVersionOffset, "Fixed file version");
+        Version("ProductVersion", F->ProductVersionMS, F->ProductVersionLS,
+                F->ProductVersionOffset, "Fixed product version");
         Out.add({"pe.version." + Key + ".FileFlags", "FileFlags",
                  hex(F->FileFlags & F->FileFlagsMask), "Fixed file flags"});
         Out.add({"pe.version." + Key + ".FileOS", "FileOS", hex(F->FileOS),
@@ -625,6 +703,18 @@ Error inspectCOFF(const COFFObjectFile &Obj, Report &Out) {
           ? "present_unverified"
           : "absent";
 
+  if (Cert) {
+    Out.CertificateDirectory = Out.fileSpan(Cert, sizeof(*Cert));
+    const uint64_t At = Cert->RelativeVirtualAddress;
+    const uint64_t EndOfHeaders =
+        Obj.is64() ? uint32_t(Obj.getPE32PlusHeader()->SizeOfHeaders)
+                   : uint32_t(Obj.getPE32Header()->SizeOfHeaders);
+    if (At && Cert->Size && At >= EndOfHeaders && Out.CertificateDirectory &&
+        At >=
+            Out.CertificateDirectory->Start + Out.CertificateDirectory->Size &&
+        Out.fileSpan(At, Cert->Size))
+      Out.CertificateOffset = At;
+  }
   Out.tables({{"headers", "Headers"},
               {"sections", "Sections"},
               {"symbols", "Symbols"},

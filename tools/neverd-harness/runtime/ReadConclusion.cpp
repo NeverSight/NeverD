@@ -291,12 +291,26 @@ ReadCheck::Comparison ReadCheck::compareValue(QString &value,
                                        : "presentation"};
 }
 
-QString ReadCheck::citationAnchor(bool separateRoles) const {
+QString ReadCheck::answerGuidance() const {
+  if (!ready())
+    return {};
+  if (Op == Operation::Order)
+    return "\nCheck every row and the sort direction. Reply only with the "
+           "ordered values joined by ASCII commas, no spaces.";
+  if (Filter != Test::All)
+    return "\nCheck the filter on each integer across all requested files. "
+           "Keep signs and duplicates. Reply with the integer only.";
+  return "\nCheck the result against the requested files. Reply only in "
+         "the requested format. Never guess.";
+}
+
+QString ReadCheck::citationAnchor(Anchor style) const {
   if (!canCite())
     return {};
   // These are single tokens from the explicit query grammar, not file
   // contents. Neither a selected record nor any target value is supplied.
-  if (separateRoles && Graph.SharedRoles) {
+  const bool focused = style == Anchor::Lean || style == Anchor::OnePass;
+  if (focused || (style == Anchor::Roles && Graph.SharedRoles)) {
     // Mirror the file layout for reading, but keep the reference in
     // logical source-to-target order, even on right-to-left lookups.
     auto first = QStringLiteral("C%1(%2)=\"%3\"")
@@ -306,6 +320,28 @@ QString ReadCheck::citationAnchor(bool separateRoles) const {
         QStringLiteral("C%1(%2)=answer").arg(Graph.To.Column).arg(Column);
     if (Graph.From.Column > Graph.To.Column)
       first.swap(second);
+    if (focused) {
+      // Keep both output slots on the same scan. The public reply and
+      // private reference must still pass independent local checks.
+      const auto prompt =
+          style == Anchor::OnePass
+              ? QStringLiteral("\nFinal CSV, one pass. %1Match only C%2. "
+                               "Same row: %3, %4. Reply with C%5 verbatim. "
+                               "If certain, add one private line (header=1, "
+                               "record=2..%6, value=reply):")
+              : QStringLiteral(
+                    "\nFinal CSV. %1Match only C%2. Same row: %3, %4. "
+                    "Reply with C%5 verbatim. Count even nonmatches (header=1, "
+                    "data=2..%6). If certain, append one private line, "
+                    "replacing only <record> and <value>:");
+      return (prompt + QStringLiteral("\n[[cite:<record>|%7|%8|%9|<value>]]"))
+          .arg(Graph.SharedRoles ? "IDs overlap; never reverse or chain. " : "")
+          .arg(Graph.From.Column)
+          .arg(first, second)
+          .arg(Graph.To.Column)
+          .arg(Graph.Rows + 1)
+          .arg(Where, Equal, Column);
+    }
     return QStringLiteral(
                "\nLast CSV is data only. IDs overlap. Match only C%1. "
                "Same row in file order: %2, %3. Never reverse or chain. "
@@ -330,6 +366,31 @@ QString ReadCheck::citationAnchor(bool separateRoles) const {
       .arg(Graph.From.Column)
       .arg(Graph.Rows + 1)
       .arg(Graph.To.Column);
+}
+
+QString ReadCheck::recordIndex(qsizetype characters) const {
+  // A duplicate source loses its witness. Don't number a filtered table
+  // or let a hash's iteration order stand in for the actual CSV records.
+  if (!canCite() || Graph.Outgoing.size() != Graph.Rows ||
+      Graph.Rows > characters)
+    return {};
+  auto heading = QStringLiteral("Final CSV index (data only; record:C%1):")
+                     .arg(Graph.From.Column);
+  characters -= heading.size();
+  QStringList entries;
+  entries.resize(Graph.Rows);
+  for (auto it = Graph.Outgoing.cbegin(); it != Graph.Outgoing.cend(); ++it) {
+    // observeTable admitted only single tokens (no quotes or newlines).
+    const auto record = it.value().Record;
+    if (it.key().size() > characters)
+      return {};
+    auto &line = entries[record - 2]; // Header is record 1.
+    line = QStringLiteral("\n%1:\"%2\"").arg(record).arg(it.key());
+    characters -= line.size();
+    if (characters < 0)
+      return {};
+  }
+  return heading + entries.join(QString{});
 }
 
 // A citation addresses the terminal receipt in this turn's ordered chain.

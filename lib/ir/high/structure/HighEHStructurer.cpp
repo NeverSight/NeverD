@@ -2125,7 +2125,7 @@ void MedToHighConverter::structureExceptionRegions(HighFunc &Func,
   if (const auto Display = RegistrationDisplay::build(Med, EH)) {
     Display->structure(Func);
     reportUnprotectedGuardedCode(Func, "after-exceptions");
-    invertSkipGotos(Func);
+    invertSkipGotos(Func, dispatcherEntries());
     return;
   }
   if (!Func.SEHLocalUnwindExits.empty()) {
@@ -2509,15 +2509,30 @@ void MedToHighConverter::structureExceptionRegions(HighFunc &Func,
                         /*IncludeFunctionEdgeUnknown=*/!OnlyRaising, &Host)) ||
           !Host)
         return "scattered statements";
-      // A try joined from split parts may start with a part's statements, and
-      // one of raising statements only after others of its range: its entry,
-      // and the label it carries, is its first statement's address.
-      if (OnlyRaising || !NestedParts.empty())
-        for (const HighStmt &S : ProtectedBody)
-          if (S.Addr && S.Addr != InvalidVA) {
-            Entry = S.Addr;
-            break;
-          }
+      // An Itanium region is found by its addresses alone.  Where a branch of
+      // it reaches out of the range, the slice can be that branch's copies on
+      // an edge, and the calls the table guards stay outside.
+      if (Candidate.Kind == StmtKind::ItaniumTry &&
+          !rangeMayRaise(ProtectedBody, Candidate.Range, Quiet) &&
+          rangeMayRaise(Func.Body, Candidate.Range, Quiet)) {
+        PutBack();
+        return "the raising statements stay outside";
+      }
+      // A try joined from split parts may start with a part's statements, one
+      // of raising statements only after others of its range, and a slice of a
+      // nested list after statements of the range around that list: its entry,
+      // and the label it carries, is its first statement's address.  Where the
+      // range's first statements are gone, a jump to it enters the try.
+      const auto First = llvm::find_if(ProtectedBody, [](const HighStmt &S) {
+        return S.Addr && S.Addr != InvalidVA;
+      });
+      if (First != ProtectedBody.end() &&
+          (OnlyRaising || !NestedParts.empty() ||
+           (First->Addr > Candidate.Range.Begin &&
+            holdsStatementOf(
+                Func.Body,
+                ExceptionAddressRange{Candidate.Range.Begin, First->Addr}))))
+        Entry = First->Addr;
       // A jump from outside into the protected statements has no C spelling;
       // keep that range unstructured instead of emitting one.  So is a guarded
       // statement left outside the slice that may raise: in C it would run
@@ -2982,7 +2997,7 @@ void MedToHighConverter::structureExceptionRegions(HighFunc &Func,
   // Invert-skip of `if (c) goto L; work; L:` inside a try body is blocked
   // before wrapping: Med blocks in the try have ExceptionalPreds. After the
   // handler is a clause, the try list is a closed HighIR run.
-  invertSkipGotos(Func);
+  invertSkipGotos(Func, dispatcherEntries());
 }
 
 } // namespace neverd

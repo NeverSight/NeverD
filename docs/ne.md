@@ -10,13 +10,97 @@ what its tables say:
 build-release/bin/neverd ne WINAPP.EXE
 build-release/bin/neverd ne --json LIBRARY.DLL
 build-release/bin/neverd ne --code WINAPP.EXE
+build-release/bin/neverd ne --c WINAPP.EXE > entry.c
+build-release/bin/neverd ne --c --ordinal=7 LIBRARY.DLL > export7.c
 ```
 
-With `--code` it lists the 16-bit x86 code of the code segments as well
-(see [The code listing](#the-code-listing)). No part of NeverD lifts that
-code, so loading an NE module (`decompile`, `info`) fails and says so, and
-`neverd identify` lists the module's row as one NeverD cannot load, instead
-of guessing a processor from its bytes.
+Use `--code` for the [16-bit listing](#the-code-listing) or `--c` for one
+routine's AX result. These commands read the segmented module directly.
+The native image loader used by `decompile` and `info` still rejects NE.
+
+## Recover an AX result
+
+`neverd ne --c` starts at the header's CS:IP. Use `--ordinal=N` to select
+an exported entry instead. The output is a C function returning the
+16-bit value in AX on ordinary return. Its comment identifies the near or
+far return and the number of argument bytes popped. Other registers and
+flags are outside this result. The C function assumes a valid stack with
+no wraparound.
+
+An executable segment can specify a descriptor privilege level or be
+discardable. Recovery follows its resident instructions. A flag that
+could select 32-bit code, an iterated segment or an unknown segment
+type stops recovery.
+
+The parameter names describe the entry state. For example, a near routine
+at `1:0000` that saves BP, establishes BP from SP and adds the words at
+`[bp+4]` and `[bp+6]` has this declaration.
+
+```c
+uint16_t ne_s1_0000(uint16_t sp_2, uint16_t sp_4);
+```
+
+`sp_2` denotes the word at SS:[SP + 2] **before** the first instruction.
+Offsets are decimal bytes. A far return occupies four bytes, so the first
+argument above it is `sp_4`. Other inputs name registers such as `cx`.
+Saving and restoring a register does not by itself add a parameter.
+
+An ordinary BP frame can start with `push bp` and `mov bp,sp` or with
+`enter size,0` for an even byte count. Word pushes and pops can save
+registers before or inside the frame. A pushed word and a BP-relative
+access to the same two bytes share one value. Each join must agree on
+the stack depth and the position of the saved BP. A newly allocated
+local needs a write even if an earlier allocation used the same address.
+
+A direct near `call` can enter a routine in the same segment. The C
+function includes its effects on registers, flags and private stack
+words. For example, after `push bx` and a near call, a callee starting
+with `push bp` and `mov bp,sp` sees the pushed word at `[bp+4]`.
+The callee can remove it with `ret 2` or leave it for the caller to pop
+or discard with `add sp,2`. A callee must restore its own frame and
+cannot access a return word or reach past the caller's saved BP.
+
+Some Windows routines mark BP with `inc bp` before saving it and undo
+the mark with `dec bp` after restoring it. A carry can cross those two
+instructions. The other arithmetic flags depend on the old BP.
+`lea sp,[bp-6]`, for example, places SP three words below BP without
+changing any flags. The same rules for newly allocated words apply.
+
+A `push cs` immediately before a direct near call builds a four-byte
+return address for a same-segment callee that uses `retf`. Both words
+are protected. A DS save can also pass through word registers or private
+stack words. Every write to DS must copy the original selector on every
+path. If a branch or the returned AX depends on that selector, recovery
+stops.
+
+The supported subset includes byte and word moves, register exchanges,
+integer addition and subtraction with or without carry or borrow, `clc`,
+`stc`, `cmc`, `mul`, `imul`, logic, comparisons, `movsx`, `movzx`, `cbw`, `cwd`, direct
+branches, counted loops and private BP-relative locals. Word shifts,
+including `shld` and `shrd`, and rotations, including `rcl` and `rcr`,
+accept constant counts from 1 through 16. Single shifts and rotations
+on bytes accept constant counts from 1 through 8.
+
+`setcc` writes a single byte. A word `cmovcc` reads its source even when
+the condition is false. That path keeps the old destination, so a
+conditional move alone cannot initialize AX. `lahf` reads SF, ZF, AF, PF
+and CF into AH. For example, `test` leaves AF undefined, so `lahf` cannot
+follow it directly. `sahf` restores those five flags and leaves OF unchanged.
+
+Byte accesses use the containing word's parameter. For example, BH is
+the high byte of `bx`, and SS:[SP + 3] is the high byte of `sp_2` on a
+near entry. A byte write initializes just that byte. A word load from
+a local needs both bytes, and every returning path must write both AL
+and AH, either together or separately.
+
+Each return path must restore the frame. An instruction
+that needs an incoming or undefined flag stops recovery. For example,
+`mul bx` can feed a carry branch but cannot supply a zero flag for `jz`.
+Recovery also stops at uninitialized locals, recursive, indirect or far
+calls, interrupts, instruction prefixes, relocations in the routine and
+unproved memory accesses. The diagnostic identifies the cause. Use
+`--code` separately to inspect the instructions. `--c` excludes `--json`
+and `--code`.
 
 ## What the listing holds
 
@@ -118,7 +202,9 @@ in proven code, in candidate code (and how many of those break it), and in
 bytes nothing reached. A module whose listing would take more than
 `kMaxNECodeInstructions` instructions fails to list.
 
-The JSON form adds a `code` object, with the roots and, per segment, the
-instructions, decode failures, problems and location counts. The decoder
-names two 16-bit instructions after their 32-bit forms: `cwd` (`99`) as
-`cdq`, and `cbw` (`98`) as `cwde`.
+The check covers every byte written by the relocation, including a write
+that starts outside an instruction and extends into it. The JSON form adds
+a `code` object with the roots and each segment's instructions, decode
+failures, problems and location counts. In 16-bit mode `98` and `99` mean
+`cbw` and `cwd`. With the operand-size override `66` they mean `cwde` and
+`cdq`.

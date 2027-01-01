@@ -43,6 +43,18 @@
         <translation>填入草稿</translation>
     </message>
     <message>
+        <source>Send from here</source>
+        <translation>從目前位置傳送</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>上一個回答</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>下一個回答</translation>
+    </message>
+    <message>
         <source>Quote in reply</source>
         <translation>引用到回覆</translation>
     </message>
@@ -145,6 +157,22 @@
     <message>
         <source>%1 · %2 ms</source>
         <translation>%1 · %2 毫秒</translation>
+    </message>
+    <message>
+        <source>Ask separately</source>
+        <translation>單獨追問</translation>
+    </message>
+    <message>
+        <source>Follow-ups</source>
+        <translation>獨立追問</translation>
+    </message>
+    <message>
+        <source>Follow-ups: %1</source>
+        <translation>追問：%1</translation>
+    </message>
+    <message>
+        <source>Resume follow-up draft</source>
+        <translation>繼續上次的追問</translation>
     </message>
 </context>
 <context>
@@ -338,6 +366,10 @@
         <translation>拖曳以移動 · 按兩下放回原處</translation>
     </message>
     <message>
+        <source>Ask about this code…</source>
+        <translation>詢問這段程式碼…</translation>
+    </message>
+    <message>
         <source>Ask about this function…</source>
         <translation>詢問這個函式…</translation>
     </message>
@@ -378,8 +410,8 @@
         <translation>仍可按 %1 開啟對話。若要重新顯示按鈕，請選擇「外掛 → NeverD Harness → 顯示『詢問 Agent』按鈕」。</translation>
     </message>
     <message>
-        <source>Open a binary to ask about its analysis.</source>
-        <translation>開啟二進位檔案後，即可詢問其分析結果。</translation>
+        <source>Open a file to ask about its analysis.</source>
+        <translation>開啟檔案後，即可詢問其分析結果。</translation>
     </message>
     <message>
         <source>Current function · %1</source>
@@ -404,6 +436,10 @@
     <message>
         <source>Stop the current response</source>
         <translation>停止目前的回應</translation>
+    </message>
+    <message>
+        <source>Available when this chat is idle</source>
+        <translation>目前工作和佇列結束後即可使用</translation>
     </message>
     <message>
         <source>Loading saved conversation…</source>
@@ -444,6 +480,18 @@
     <message>
         <source>NeverD Harness reads this analysis through the workbench and answers with evidence you can open. It proposes changes; it never makes them on its own.</source>
         <translation>NeverD Harness 透過工作台讀取此分析，並附上可開啟檢視的證據來回答。它只會提出變更建議，絕不會自行修改。</translation>
+    </message>
+    <message>
+        <source>Explain this code in context</source>
+        <translation>結合上下文說明這段程式碼</translation>
+    </message>
+    <message>
+        <source>What inputs and outputs can you verify?</source>
+        <translation>可以確認哪些輸入和輸出？</translation>
+    </message>
+    <message>
+        <source>Show the relevant lines and explain the control flow</source>
+        <translation>列出相關程式碼行，並說明控制流程</translation>
     </message>
     <message>
         <source>Explain what this function does</source>
@@ -498,8 +546,8 @@
         <translation>從訊息建立對話…</translation>
     </message>
     <message>
-        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
-        <translation>按 %1 詢問目前的函式。按鈕和標題列都可以拖曳。按「⋯」即可在獨立視窗開啟聊天或重設視窗位置。</translation>
+        <source>Press %1 to ask about this code. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>按 %1 詢問目前的程式碼。按鈕和標題列都可以拖曳。按「⋯」即可在獨立視窗開啟聊天或重設視窗位置。</translation>
     </message>
     <message>
         <source>Reset chat position</source>
@@ -635,6 +683,14 @@
         <source>Swap drafts</source>
         <translation>交換草稿</translation>
     </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>取消請求</translation>
+    </message>
+    <message>
+        <source>Ask for a second opinion</source>
+        <translation>諮詢顧問模型</translation>
+    </message>
 </context>
 <context>
     <name>ChatFindBar</name>
@@ -720,6 +776,18 @@
     <message>
         <source>Back to reading</source>
         <translation>返回原處</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>複製</translation>
+    </message>
+    <message>
+        <source>Related chats</source>
+        <translation>相關對話</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>其他對話中尚無相同的引用</translation>
     </message>
 </context>
 <context>
@@ -827,6 +895,10 @@
         <source>Search prompts in this chat</source>
         <translation>搜尋這段對話中問過的問題</translation>
     </message>
+    <message>
+        <source>No previous prompts</source>
+        <translation>尚未提過問題</translation>
+    </message>
 </context>
 <context>
     <name>ShortcutGuide</name>
@@ -892,6 +964,10 @@
 </context>
 <context>
     <name>WorkspaceSettings</name>
+    <message>
+        <source>Enter while a task is running</source>
+        <translation>工作執行時按 Enter</translation>
+    </message>
     <message>
         <source>Cancel</source>
         <translation>取消</translation>
@@ -1003,6 +1079,10 @@
     <message>
         <source>Default</source>
         <translation>預設</translation>
+    </message>
+    <message>
+        <source>Model name</source>
+        <translation>模型名稱</translation>
     </message>
 </context>
 <context>
@@ -1185,6 +1265,299 @@
     <message>
         <source>No text was saved for this evidence.</source>
         <translation>這筆證據沒有儲存文字。</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>元件</translation>
+    </message>
+    <message>
+        <source>Copy preview</source>
+        <translation>複製預覽內容</translation>
+    </message>
+    <message>
+        <source>Copy selection</source>
+        <translation>複製選取內容</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>函式</translation>
+    </message>
+    <message>
+        <source>Instruction matches</source>
+        <translation>指令搜尋結果</translation>
+    </message>
+    <message>
+        <source>Source matches</source>
+        <translation>原始碼搜尋結果</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>指令第 %1 行</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>關閉搜尋</translation>
+    </message>
+    <message>
+        <source>Find in preview</source>
+        <translation>在預覽中尋找</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add images…</source>
+        <translation>加入圖片…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>圖片 (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>每則訊息最多可加入 %1 張圖片。</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>再次加入</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>符合視窗</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>移除圖片</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>無法使用</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>檢視圖片</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>請選擇本機的 PNG、JPEG、WebP、GIF 或 BMP 圖片。</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>螢幕截圖</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>無法讀取圖片或圖片過大。</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>無法編碼圖片。</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>不支援此格式、動圖或過大圖片：%1</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>顧問模型</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>單次提問</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>單次諮詢</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>只傳送這裡的文字，不會修改對話。</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>最近回覆</translation>
+    </message>
+</context>
+<context>
+    <name>GoalEditor</name>
+    <message>
+        <source>Persistent goal</source>
+        <translation>持續目標</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>開始新目標</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>關閉</translation>
+    </message>
+    <message>
+        <source>Pause goal</source>
+        <translation>暫停目標</translation>
+    </message>
+    <message>
+        <source>Save and resume</source>
+        <translation>儲存並繼續</translation>
+    </message>
+    <message>
+        <source>Start goal</source>
+        <translation>開始目標</translation>
+    </message>
+    <message>
+        <source>Describe the expected outcome and when it is complete…</source>
+        <translation>描述預期成果，以及怎樣才算完成…</translation>
+    </message>
+    <message>
+        <source>Total token budget</source>
+        <translation>總 token 預算</translation>
+    </message>
+    <message>
+        <source>Maximum rounds</source>
+        <translation>最多輪數</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>不限</translation>
+    </message>
+    <message>
+        <source>Usage so far: %1 tokens · Rounds: %2</source>
+        <translation>已用 %1 tokens · 已執行 %2 輪</translation>
+    </message>
+    <message>
+        <source>Current progress</source>
+        <translation>目前進度</translation>
+    </message>
+    <message>
+        <source>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</source>
+        <translation>預算留空時不限累計用量。每輪可能發出多次請求，仍適用服務商的限制與計費規則。</translation>
+    </message>
+    <message>
+        <source>The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server&apos;s metering is authoritative. Resuming a goal keeps the budget already used.</source>
+        <translation>預算涵蓋輸入、輸出、子工作與上下文壓縮。每次要求會先預留估計用量，實際用量以伺服器計量為準。繼續目標時會保留已使用的預算。</translation>
+    </message>
+</context>
+<context>
+    <name>GoalStrip</name>
+    <message>
+        <source>Resume</source>
+        <translation>繼續</translation>
+    </message>
+    <message>
+        <source>In progress</source>
+        <translation>進行中</translation>
+    </message>
+    <message>
+        <source>Completed</source>
+        <translation>已完成</translation>
+    </message>
+    <message>
+        <source>Goal</source>
+        <translation>目標</translation>
+    </message>
+    <message>
+        <source>Paused</source>
+        <translation>已暫停</translation>
+    </message>
+    <message>
+        <source>Needs attention</source>
+        <translation>需要處理</translation>
+    </message>
+</context>
+<context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Back</source>
+        <translation>返回</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>已達複核次數上限。若要繼續，請開始新目標。</translation>
+    </message>
+    <message>
+        <source>Contacting the model.</source>
+        <translation>正在連線至模型。</translation>
+    </message>
+    <message>
+        <source>The goal, token budget or round limit is invalid.</source>
+        <translation>目標、token 預算或輪數上限無效。</translation>
+    </message>
+    <message>
+        <source>The goal has reached its budget or round limit. Adjust the goal settings first.</source>
+        <translation>目標已達到預算或輪數上限。請先調整目標設定。</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatPassage</name>
+    <message>
+        <source>Ask about this passage…</source>
+        <translation>追問這段內容…</translation>
+    </message>
+    <message>
+        <source>Close (Esc)</source>
+        <translation>收合 (Esc)</translation>
+    </message>
+    <message>
+        <source>Only this quote and your follow-ups are sent. The main chat stays separate.</source>
+        <translation>只傳送引文和追問記錄，不影響主對話。</translation>
+    </message>
+    <message>
+        <source>Original unavailable · Saved quote</source>
+        <translation>原文無法使用 · 已儲存的引文</translation>
+    </message>
+    <message>
+        <source>Quote latest answer in main chat</source>
+        <translation>在主對話引用最新回答</translation>
+    </message>
+    <message>
+        <source>Send follow-up</source>
+        <translation>傳送追問</translation>
+    </message>
+    <message>
+        <source>Stop follow-up</source>
+        <translation>停止追問</translation>
+    </message>
+    <message>
+        <source>Working…</source>
+        <translation>正在回覆…</translation>
+    </message>
+    <message>
+        <source>Use this selection</source>
+        <translation>改用目前選取內容</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatQuotes</name>
+    <message>
+        <source>Next quote</source>
+        <translation>下一則引文</translation>
+    </message>
+    <message>
+        <source>Previous quote</source>
+        <translation>上一則引文</translation>
+    </message>
+    <message>
+        <source>Remove quote</source>
+        <translation>移除引文</translation>
+    </message>
+    <message>
+        <source>Show original passage</source>
+        <translation>檢視原文</translation>
     </message>
 </context>
 </TS>

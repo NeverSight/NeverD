@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 
 namespace neverd {
@@ -108,6 +109,12 @@ struct DebugInfoRequest {
   /// its servers are not contacted.
   std::optional<std::string> SymbolPath;
 
+  /// Set false when no one will ask for a function's variables by their places
+  /// in its frame (DebugContext::resolveFrameVariable), as the fast route does
+  /// not.  Where the registers they count from stand is then not read for
+  /// every function DWARF describes.
+  bool FrameVariables = true;
+
   /// Explicit user choice permits the named PDB to supply analysis input
   /// when the PE's CodeView identity is absent. Automatic discovery never
   /// uses this exception; machine, sections and present identities must match.
@@ -158,9 +165,11 @@ struct DebugInfoResult {
 /// .gnu_debuglink names, then a split .debug file beside it, which is matched
 /// by name alone.  A companion that records another build ID than the image,
 /// or a linked file of another CRC, is passed over.  Empty for another format
-/// or an image without DWARF.
+/// or an image without DWARF. For a Linux container, supply its decoded
+/// ELF bytes so the build ID and debug link refer to that same object.
 std::optional<DWARFSource> findDWARF(const std::filesystem::path &BinaryPath,
-                                     BinaryFormat Format);
+                                     BinaryFormat Format,
+                                     std::span<const uint8_t> DecodedELF = {});
 
 /// The MAP loadDebugInfo reads for the image at \p BinaryPath when nothing
 /// else describes it: <stem>.map or <name>.map beside it.  Empty when there

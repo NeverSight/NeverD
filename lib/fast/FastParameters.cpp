@@ -338,12 +338,27 @@ bool ParameterReads::addsHeld(Value Address) const {
   return false;
 }
 
-bool ParameterReads::assigns(uint32_t Cell) const {
+bool ParameterReads::isPassedOn(
+    Value V, unsigned &Position,
+    llvm::SmallDenseMap<uint32_t, bool, 8> &Assigned) const {
+  const bool Copied = isCopy(V, Position);
+  if (!Copied && !isArgument(V, Position))
+    return false;
+  const uint32_t Cell = Values.node(V).A;
+  const auto [Known, New] = Assigned.try_emplace(Cell);
+  // The block the function starts with gives the one it is kept in the
+  // argument.
+  if (New)
+    Known->second = assignedBeside(Cell, Copied ? Graph->Entry : NoBlock);
+  return !Known->second;
+}
+
+bool ParameterReads::assignedBeside(uint32_t Cell, uint32_t Block) const {
   const uint32_t Results[3] = {Registers.IntegerResult,
                                Registers.IntegerResultHigh,
                                Registers.FloatResult};
   for (uint32_t Id : Graph->Order) {
-    if (!Flow->liveOut(Id, Cell))
+    if (Id == Block || !Flow->liveOut(Id, Cell))
       continue;
     const BlockBody &B = Body->Blocks[Id];
     for (unsigned K = 0; K < 3; ++K)
@@ -415,10 +430,10 @@ void ParameterReads::widths(
     ++Open;
     return true;
   };
-  for (Value Whole : Values.lowEntryReads())
+  for (Value Whole : Flow->lowEntryReads())
     Opens(Values.node(Whole).A);
   // And so is one read by arithmetic something takes only the low bytes of.
-  for (Value Of : Values.lowArithmetic())
+  for (Value Of : Flow->lowArithmetic())
     if (const uint64_t Leaves = Flow->leaves(Of))
       for (uint32_t Cell : Registers.IntegerArguments)
         if (const unsigned Index = Flow->indexOf(Cell);
@@ -1027,14 +1042,12 @@ void ParameterReads::accesses(llvm::ArrayRef<Candidate> Candidates,
       Out.push_back({N.A, V, N.Size, false});
 }
 
-DeclaredResult ParameterReads::declaredResult(Value V) const {
+const CalleeFacts *ParameterReads::calledFor(Value V) const {
   const ValueNode &N = Values.node(V);
   if (N.Kind != ValueKind::Result || N.B != 0 || N.A >= Body->Statements.size())
-    return DeclaredResult::Unknown;
+    return nullptr;
   const Statement &S = Body->Statements[N.A];
-  const CalleeFacts *Callee =
-      S.Kind == StatementKind::Call ? destination(S) : nullptr;
-  return Callee ? Callee->Returns : DeclaredResult::Unknown;
+  return S.Kind == StatementKind::Call ? destination(S) : nullptr;
 }
 
 std::array<uint8_t, kParameterFacts>
@@ -1059,7 +1072,7 @@ ParameterReads::formatUses(const Statement &S,
   return Uses;
 }
 
-bool ParameterReads::isCount(Value V) const {
+std::optional<bool> ParameterReads::countKind(Value V) const {
   const ValueNode &N = Values.node(V);
   if (N.Kind == ValueKind::Result)
     return declaredResult(V) == DeclaredResult::Number;
@@ -1075,11 +1088,13 @@ bool ParameterReads::isCount(Value V) const {
   };
   switch (N.Opcode) {
   case NdOp::INT_MULT:
-    return !RoundedBy(NdOp::INT_DIV, NdOp::INT_SDIV) ||
-           isCount(Values.node(N.A).A);
+    if (RoundedBy(NdOp::INT_DIV, NdOp::INT_SDIV))
+      return std::nullopt;
+    return true;
   case NdOp::INT_LEFT:
-    return !RoundedBy(NdOp::INT_RIGHT, NdOp::INT_ASHR) ||
-           isCount(Values.node(N.A).A);
+    if (RoundedBy(NdOp::INT_RIGHT, NdOp::INT_ASHR))
+      return std::nullopt;
+    return true;
   case NdOp::INT_SEXT:
   case NdOp::INT_ZEXT:
   case NdOp::INT_RIGHT:
@@ -1097,6 +1112,26 @@ bool ParameterReads::isCount(Value V) const {
   default:
     return false;
   }
+}
+
+bool ParameterReads::isCount(Value V) {
+  // An address can be rounded repeatedly and used at each step. For
+  // these pairs alone isNumber has exactly the answer of isCount, so
+  // each can keep it without treating an unscaled address as a number.
+  const auto Before = [&](Value X) { return Values.node(Values.node(X).A).A; };
+  Value At = V;
+  std::optional<bool> Answer = countKind(At);
+  while (!Answer) {
+    if (const auto Known = Numbers.find(At); Known != Numbers.end()) {
+      Answer = Known->second;
+      break;
+    }
+    At = Before(At);
+    Answer = countKind(At);
+  }
+  for (; V != At; V = Before(V))
+    Numbers[V] = *Answer;
+  return *Answer;
 }
 
 void ParameterReads::findFrameStores() {
@@ -1331,20 +1366,12 @@ bool ParameterReads::isImageAddress(Value V) const {
 }
 
 void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
+                           llvm::function_ref<Candidate *(int64_t)> Home,
                            llvm::ArrayRef<MemoryAccess> Accesses,
                            llvm::ArrayRef<uint32_t> Stores,
                            llvm::ArrayRef<uint8_t> LeftOut) {
   if (Slots.empty())
     return;
-  // The values stored whole in a slot, which the text reads as the slot
-  // where they are read after the store. Slots and stores are few: a list
-  // is looked through faster than a table.
-  const auto Home = [&](int64_t Offset) -> Candidate * {
-    for (Candidate &W : Slots)
-      if (W.Home == Offset)
-        return &W;
-    return nullptr;
-  };
   // A value stored in the slot is read as it wherever it is read, for it is
   // the same address there: but a number is no address, and the same
   // number counted or passed elsewhere says nothing of the slot.
@@ -1360,7 +1387,14 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
         StoredIn.emplace_back(S.B, W);
         MayBeStored |= Bit(S.B);
         W->Seen |= givenResult(S.B);
+        W->Record = joined(W->Record, givenRecord(S.B));
       }
+  // Keep the first slot for a value stored in several. A long sequence
+  // of distinct stores quickly fills the low-bit filter.
+  const bool IndexStores = StoredIn.size() > limits::kMaxLinearFrameSlots;
+  if (IndexStores &&
+      !std::is_sorted(StoredIn.begin(), StoredIn.end(), llvm::less_first()))
+    llvm::stable_sort(StoredIn, llvm::less_first());
   // The slot whose variable the text names \p V as: a read of the slot,
   // or a value stored in it, as one read from memory is.
   const auto SlotOf = [&](Value V) -> Candidate * {
@@ -1369,13 +1403,43 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
         N.Size == Registers.AddressBytes && Values.isStack(N.A))
       if (Candidate *W = Home(Values.stackOffset(N.A)))
         return W;
-    if (MayBeStored & Bit(V))
-      for (const auto &[Stored, W] : StoredIn)
-        if (Stored == V)
-          return W;
+    if (!(MayBeStored & Bit(V)))
+      return nullptr;
+    if (IndexStores) {
+      const auto I = llvm::lower_bound(
+          StoredIn, V, [](const auto &S, Value X) { return S.first < X; });
+      return I != StoredIn.end() && I->first == V ? I->second : nullptr;
+    }
+    for (const auto &[Stored, W] : StoredIn)
+      if (Stored == V)
+        return W;
     return nullptr;
   };
   reached(Slots, SlotOf, Accesses, LeftOut);
+}
+
+// A recovered table gives direct evidence that its selector is an index.
+// A byte load at constant + index alone cannot distinguish an image base
+// from a field offset when the image also covers address zero. Only mark
+// the selector itself. The address from which it was loaded may still be
+// a pointer.
+template <typename NamedFn>
+static void markCaseIndices(const FunctionGraph &Graph,
+                            const FunctionBody &Body, NamedFn Named) {
+  if (Graph.Cases.empty())
+    return;
+  for (uint32_t Id : Graph.Order) {
+    if (!Graph.Blocks[Id].CaseCount)
+      continue;
+    const auto Ops = Body.statements(Body.Blocks[Id]);
+    if (Ops.empty())
+      continue;
+    const Statement &S = Ops.back();
+    if (S.Kind == StatementKind::ComputedJump && S.B != NoValue &&
+        (S.Jump == JumpKind::Table || S.Jump == JumpKind::Runtime))
+      if (auto *W = Named(S.B))
+        W->Seen |= ParameterFact::IsIndex;
+  }
 }
 
 template <typename NamedFn>
@@ -1445,6 +1509,7 @@ void ParameterReads::reached(llvm::MutableArrayRef<Candidate> Variables,
           continue;
         }
         W->Seen |= Based;
+        W->touches(Number, Size);
         Counted = false;
       } else if (!Values.isConstant(Beside)) {
         if (!isNumber(Beside))
@@ -1453,6 +1518,7 @@ void ParameterReads::reached(llvm::MutableArrayRef<Candidate> Variables,
       }
     } else if (W) {
       W->Seen |= Based;
+      W->touches(0, Size);
     }
     if (W) {
       W->Seen |= Size == 1 ? Byte : Other;
@@ -1460,6 +1526,7 @@ void ParameterReads::reached(llvm::MutableArrayRef<Candidate> Variables,
       addElement(*W, Access, Read);
     }
   }
+  markCaseIndices(*Graph, *Body, Named);
   askDestinations(Variables, Named,
                   [&](uint32_t I) { return I < LeftOut.size() && LeftOut[I]; });
 }
@@ -1514,6 +1581,7 @@ void ParameterReads::askDestinations(llvm::MutableArrayRef<Candidate> Variables,
         ToldUses &By = Told[W - Variables.begin()];
         By.Uses |= Callee->Parameters[K].Uses | Formatted[K];
         By.At.add(Callee->Parameters[K].At, Registers.AddressBytes);
+        By.Record = joined(By.Record, Callee->Parameters[K].Record);
       }
     }
   }
@@ -1539,10 +1607,12 @@ void ParameterReads::pointers(llvm::MutableArrayRef<Candidate> Candidates,
     for (const uint32_t I : Body->FrameStores)
       if (const Statement &S = Body->Statements[I];
           S.Size == Registers.AddressBytes)
-        if (const uint8_t Given = givenResult(S.B))
+        if (calledFor(S.B))
           for (Candidate &W : Candidates)
-            if (W.Kept && W.Home == Values.stackOffset(S.A))
-              W.Seen |= Given;
+            if (W.Kept && W.Home == Values.stackOffset(S.A)) {
+              W.Seen |= givenResult(S.B);
+              W.Record = joined(W.Record, givenRecord(S.B));
+            }
   // Most addresses are counted from none of them, which the flow and the
   // reads of memory say at once: a value is looked into only where it
   // reads the register of one, by the bit the flow gave it, or reads
@@ -1599,6 +1669,7 @@ void ParameterReads::pointers(llvm::MutableArrayRef<Candidate> Candidates,
     if (Undecided(W) || (Records && !W.Kept && !(W.Seen & Indexed)))
       return;
     InRegisters &= ~Places(W);
+    W.Dropped = true;
     if (W.Kept)
       InSlots = llvm::any_of(Candidates, [&](const Candidate &Each) {
         return Each.Kept && Undecided(Each);
@@ -1752,6 +1823,8 @@ void ParameterReads::pointers(llvm::MutableArrayRef<Candidate> Candidates,
       // from. So it is where all that is added to it is a number.
       if (Plain && (Offsets || Counted))
         W->Seen |= Based;
+      if (Plain && Offsets)
+        W->touches(Distance, Size);
       addElement(*W, Access, Read);
       // In front of what it points to lies nothing of that, as the header an
       // allocator keeps there: it is a pointer, to nothing told.
@@ -1768,6 +1841,23 @@ void ParameterReads::pointers(llvm::MutableArrayRef<Candidate> Candidates,
       Settle(*W);
     }
   }
+  // How far one that is no longer looked at is reached through is asked of
+  // every access all the same.
+  if (llvm::any_of(Candidates, [](const Candidate &W) { return W.Dropped; }))
+    for (const MemoryAccess &Access : Accesses) {
+      Value At = Access.Address;
+      int64_t Distance = 0;
+      if (const ValueNode &N = Values.node(At);
+          N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ADD &&
+          N.B != NoValue && Values.isConstant(N.B) &&
+          Values.node(N.B).Aux == ValueGraph::NotAddress) {
+        Distance = Values.signedConstant(N.B);
+        At = N.A;
+      }
+      if (Candidate *W = Variable(At); W && W->Dropped)
+        W->touches(Distance, Access.Size);
+    }
+  markCaseIndices(*Graph, *Body, Variable);
   // A block whose statements read none of their registers passes none of
   // those.
   askDestinations(

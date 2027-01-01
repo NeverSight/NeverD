@@ -21,11 +21,13 @@
 
 #include "../NeverDCLI.h"
 
+#include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/FormatVariadic.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/Path.h"
 #include "llvm/Support/Program.h"
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
@@ -336,9 +338,15 @@ int runSetupGit(const char *Argv0) {
   // this clone's own setting, as git keeps no command in the files it
   // shares.
   static int Anchor;
-  const std::string Self = sys::fs::getMainExecutable(Argv0, &Anchor);
+  SmallString<256> Program(sys::fs::getMainExecutable(Argv0, &Anchor));
+#ifdef NEVERD_CLI_ENTRY
+  // The setting outlives this version: it names the program people run, not
+  // the one that becomes for this command.
+  sys::path::remove_filename(Program);
+  sys::path::append(Program, NEVERD_CLI_ENTRY);
+#endif
   const std::string Driver =
-      "\"" + Self + "\" merge-project %O %A %B --path %P";
+      ("\"" + Program + "\" merge-project %O %A %B --path %P").str();
   if (!git({"config", "merge.neverd.name", "NeverD project files"}) ||
       !git({"config", "merge.neverd.driver", Driver})) {
     WithColor::error() << "cannot set the merge driver in git's config\n";

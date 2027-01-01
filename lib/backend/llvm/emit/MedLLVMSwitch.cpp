@@ -21,6 +21,7 @@
 #include "neverd/backend/llvm/LLVMSourceMap.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/med/MedAnalysisDispatch.h"
 #include "neverd/ir/med/MedDispatchSlots.h"
 #include "neverd/ir/med/MedSwitchNorm.h"
 
@@ -139,14 +140,10 @@ bool MedLLVMEmitter::emitValueDispatch(const MedBlock &Blk, const MedOp &BrOp,
   const bool RelativeSlot = JT->SelectorUseRefs.size() == 1 &&
       JT->SelectorUseRefs.front().ExpectedOpcode != NdOp::INDIR_BR;
   if (RelativeSlot) {
-    const auto Plan =
-        CurMedFunc->SwitchSelectorPlans.find({JT->InsnAddr, Blk.Id});
-    if (Plan == CurMedFunc->SwitchSelectorPlans.end() ||
-        Plan->second.PlanKind != MedSwitchSelectorPlan::Kind::Direct ||
-        Plan->second.Selector.Size == 0 || Plan->second.Selector.isConst() ||
-        Plan->second.Selector.Size != Plan->second.ResultSize)
+    const auto Bound = directSwitchSelector(*CurMedFunc, *JT, Blk.Id);
+    if (!Bound)
       return false;
-    Selector = Plan->second.Selector;
+    Selector = *Bound;
   }
   llvm::Value *Target = getVar(Selector, Builder);
   if (!Target || !Target->getType()->isIntegerTy())
@@ -219,15 +216,6 @@ bool MedLLVMEmitter::emitJumpTableSwitch(
     return false;
 
   std::optional<MedVar> IndexVar;
-  auto indexFromSelectorPlan = [&]() -> std::optional<MedVar> {
-    auto It = CurMedFunc->SwitchSelectorPlans.find({JT->InsnAddr, Blk.Id});
-    if (It == CurMedFunc->SwitchSelectorPlans.end() ||
-        It->second.PlanKind != MedSwitchSelectorPlan::Kind::Direct ||
-        It->second.Selector.Size == 0 || It->second.Selector.isConst() ||
-        It->second.Selector.Size != It->second.ResultSize)
-      return std::nullopt;
-    return It->second.Selector;
-  };
   auto edgeMergedIndexFromSelectorPlan = [&]() -> llvm::Value * {
     auto It = CurMedFunc->SwitchSelectorPlans.find({JT->InsnAddr, Blk.Id});
     if (It == CurMedFunc->SwitchSelectorPlans.end() ||
@@ -338,7 +326,7 @@ bool MedLLVMEmitter::emitJumpTableSwitch(
     // A missing final Med binding means the source op was deleted, duplicated,
     // or changed role; never fall back to a physical register/DAG guess.
     if (!JT->SelectorUseRefs.empty()) {
-      IndexVar = indexFromSelectorPlan();
+      IndexVar = directSwitchSelector(*CurMedFunc, *JT, Blk.Id);
       const auto PlanIt =
           CurMedFunc->SwitchSelectorPlans.find({JT->InsnAddr, Blk.Id});
       const bool HasEdgeMergedPlan =
@@ -366,7 +354,7 @@ bool MedLLVMEmitter::emitJumpTableSwitch(
     // occurrence and require it — never fall through to register-number or
     // single-level tracers.
     if (!IndexVar && JT->TwoLevelIndex) {
-      IndexVar = indexFromSelectorPlan();
+      IndexVar = directSwitchSelector(*CurMedFunc, *JT, Blk.Id);
       if (!IndexVar)
         return false;
     }
@@ -389,7 +377,7 @@ bool MedLLVMEmitter::emitJumpTableSwitch(
     // the exact post-SSA selector plan; a stale physical register lifetime is
     // not a fallback identity.
     if (!IndexVar && JT->PreScaledIndex) {
-      IndexVar = indexFromSelectorPlan();
+      IndexVar = directSwitchSelector(*CurMedFunc, *JT, Blk.Id);
       if (!IndexVar)
         return false;
     }

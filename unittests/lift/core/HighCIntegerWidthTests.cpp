@@ -8,6 +8,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/ArchSupport.h"
+#include "neverd/backend/c/CSourceMap.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/loader/BinaryImage.h"
@@ -216,6 +217,67 @@ static unsigned next_count(unsigned value) {
     return value;
 }
 )" + executionHarness(Checks);
+}
+
+TEST(HighCIntegerWidths, BitsOfADoubleKeepTheirSourceLocations) {
+  const auto Word = NdType::makeInt(8, false);
+  const auto Real = NdType::makeFloat(8);
+  HighFunc F;
+  F.Entry = 0x1000;
+  F.Name = "unpack_word";
+  F.Params = {{"bits", Word}};
+  F.ReturnType = Real;
+  returnValue(F, HighExpr::makeBitCast(parameter(0, Word), Real));
+  HighStmt &Return = F.Body.front();
+  Return.Addr = F.Entry;
+  HighSourceMap Origins = {
+      observeHighStatement(F.Entry, {Return.Addr, 0}, Return)};
+  CSourceMap Map;
+  Map.HighSources = &Origins;
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.SourceMap = &Map;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({F}, OS, Options));
+  EXPECT_EQ(Source, emitFunctions({F}));
+  EXPECT_NE(Source.find("#define __builtin_bit_cast"), std::string::npos)
+      << Source;
+  ASSERT_EQ(Map.Definitions.size(), 1u);
+  ASSERT_EQ(Map.Anchors.size(), 1u);
+  const auto Span = Map.Anchors.front().Span;
+  ASSERT_LT(Span.Begin, Span.End);
+  ASSERT_LE(Span.End, Source.size());
+  EXPECT_TRUE(
+      llvm::StringRef(Source).slice(Span.Begin, Span.End).contains("return "));
+  EXPECT_NE(llvm::StringRef(Source)
+                .slice(Map.Definitions.front().Begin, Span.Begin)
+                .find("unpack_word("),
+            llvm::StringRef::npos);
+
+  const std::string Program = Source + R"c(
+int main(void) {
+  const uint64_t values[] = {0, 1, UINT64_C(0x8000000000000000),
+                             UINT64_C(0x7ff8357912345678)};
+  unsigned next = 0;
+  for (unsigned i = 0; i < sizeof values / sizeof *values; ++i) {
+    uint64_t actual = __builtin_bit_cast(uint64_t, unpack_word(values[next++]));
+    if (actual != values[i] || next != i + 1) return 1;
+  }
+  return 0;
+}
+)c";
+  auto GCC = llvm::sys::findProgramByName("gcc");
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    compileAndExecute(Program, false, false, Level);
+    if (GCC)
+      compileAndExecute(Program, false, false, Level, {}, *GCC);
+  }
+
+  F.ReturnType = Word;
+  Return.RetVal = parameter(0, Word);
+  EXPECT_EQ(emitFunctions({F}).find("#define __builtin_bit_cast"),
+            std::string::npos);
 }
 
 TEST(HighCIntegerWidths, FixedWidthRotatesKeepBitsAndEvaluationCount) {
@@ -1163,6 +1225,43 @@ TEST(HighCIntegerWidths, ArithmeticRightShiftRestoresTypeBeforeComparison) {
   compileAndExecute(emitFunctions(Functions) + executionHarness(Checks), true);
 }
 
+TEST(HighCIntegerWidths, AlignmentGuardMasksThePrintedPointerAsAnInteger) {
+  HighFunc F;
+  F.Name = "checked_pointer";
+  F.Entry = 0x1000;
+  F.ReturnType = NdType::makeInt(4, false);
+  // Type recovery declared the stored result as a pointer. The guard
+  // still reads the integer view of that register.
+  const auto Pointer = NdType::makePtr(NdType::makeVoid());
+  F.Params = {{"arg0", Pointer}};
+  MedVar Local;
+  Local.Kind = MedVar::Temp;
+  Local.Id = 12;
+  Local.Size = 8;
+  HighStmt Save;
+  Save.Kind = StmtKind::Assign;
+  Save.Dst = HighExpr::makeVar(Local, Pointer);
+  Save.Val = parameter(0, Pointer);
+  Save.KeepsName = true;
+  F.Body.push_back(std::move(Save));
+  HighStmt Guard;
+  Guard.Kind = StmtKind::Call;
+  Guard.CallExpr =
+      HighExpr::makeCall("require_aligned", 0,
+                         {HighExpr::makeVar(Local, NdType::makeInt(8, false)),
+                          HighExpr::makeConst(8, 8)});
+  Guard.CallExpr->IntrinsicId = Intrinsic::RequireAligned;
+  F.Body.push_back(std::move(Guard));
+  returnValue(F, HighExpr::makeConst(17, 4));
+  const auto Source = emitFunctions({F});
+  EXPECT_NE(Source.find("__builtin_trap()"), std::string::npos) << Source;
+  compileAndExecute(Source + executionHarness(R"(
+    _Alignas(8) unsigned char storage[8];
+    check_value("aligned", checked_pointer(storage), 17);
+)"),
+                    false);
+}
+
 TEST(HighCIntegerWidths, GuardInsideImageBackingKeepsItsAddressResidue) {
   // Naming a captured import can leave only its alignment precondition.
   // Its address is still part of the backing even without a typed load
@@ -1210,6 +1309,54 @@ TEST(HighCIntegerWidths, GuardInsideImageBackingKeepsItsAddressResidue) {
             std::string::npos)
       << Source;
   EXPECT_NE(Source.find("entries[16]"), std::string::npos) << Source;
+}
+
+TEST(HighCIntegerWidths, ImageNamedDefinitionRequiresItsIntegerOperands) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  const auto Word = NdType::makeInt(4, false);
+  HighFunc Callee;
+  Callee.Name = "accept_word";
+  Callee.Entry = 0x5010;
+  Callee.ReturnType = Word;
+  Callee.Params = {{"arg0", Word}};
+  returnValue(Callee, parameter(0, Word));
+  Image.Symbols.push_back({Callee.Name, Callee.Entry, 4, true});
+
+  HighFunc Caller;
+  Caller.Name = "invoke";
+  Caller.Entry = 0x5000;
+  Caller.ReturnType = Word;
+  auto Call = HighExpr::makeCall("sub_5010", Callee.Entry, {});
+  Call->Type = Word;
+  returnValue(Caller, Call);
+  for (const char *Name : {"sub_5010", ""}) {
+    SCOPED_TRACE(Name);
+    Call->CallTarget = Name;
+    const auto Missing = emitFunctions({Caller, Callee}, &Image);
+    EXPECT_EQ(Missing.find("return accept_word();"), std::string::npos)
+        << Missing;
+    EXPECT_NE(Missing.find("__builtin_trap()"), std::string::npos) << Missing;
+    compileAndExecute(Missing + "\nint main(void) { return 0; }\n",
+                      /*CheckShiftUB=*/false);
+    Call->Operands.push_back(HighExpr::makeConst(9, 4));
+    const auto Given = emitFunctions({Caller, Callee}, &Image);
+    EXPECT_EQ(Given.find("__builtin_trap()"), std::string::npos) << Given;
+    EXPECT_NE(Given.find("accept_word(9)"), std::string::npos) << Given;
+    compileAndExecute(Given + "\nint main(void) { return invoke() != 9; }\n",
+                      /*CheckShiftUB=*/false);
+    Call->Operands.clear();
+  }
+  // A different entry with the same symbol spelling does not name the
+  // definition that this unit prints.
+  Call->CallAddr = 0x5020;
+  Call->CallTarget = "sub_5020";
+  Image.Symbols.push_back({Callee.Name, Call->CallAddr, 4, true});
+  const auto Other = emitFunctions({Caller, Callee}, &Image);
+  EXPECT_EQ(Other.find("__builtin_trap()"), std::string::npos) << Other;
+  EXPECT_EQ(Other.find("return accept_word();"), std::string::npos) << Other;
 }
 
 TEST(HighCIntegerWidths, OverlappingX87ImageStoresUpdateOne80BitValue) {

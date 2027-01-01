@@ -14,19 +14,30 @@
 #include <QJsonObject>
 #include <QKeySequence>
 #include <QMenu>
+#include <QStyle>
 #include <QToolButton>
 #include <algorithm>
 
 namespace neverd::gui::pluginui {
 namespace {
 void describe(QToolButton *button, const QString &title,
-              const QString &key = {}) {
-  button->setText(title);
+              const QString &key = {}, bool primary = false) {
+  button->setText(primary ? title + QStringLiteral("  ↵") : title);
   button->setAccessibleName(title);
-  button->setToolTip(
-      key.isEmpty() ? title
-                    : title + " · " +
-                          QKeySequence(key).toString(QKeySequence::NativeText));
+  auto hint = title;
+  if (!key.isEmpty()) {
+    auto keys = QKeySequence(key).toString(QKeySequence::NativeText);
+    if (primary)
+      keys.prepend(QKeySequence("Return").toString(QKeySequence::NativeText) +
+                   " / ");
+    button->setAccessibleDescription(keys);
+    hint += " · " + keys;
+    if (primary)
+      hint += "\n⋯ → " +
+              QCoreApplication::translate("WorkspaceSettings",
+                                          "Enter while a task is running");
+  }
+  button->setToolTip(hint);
 }
 } // namespace
 
@@ -63,6 +74,8 @@ ChatQueue::ChatQueue(const AppearanceContext *appearance, QWidget *parent)
   layout->addStretch();
   Steer = button("NeverDHarnessSteer");
   Enqueue = button("NeverDHarnessEnqueue");
+  EnterAction = Enqueue;
+  Enqueue->setProperty("enterAction", true);
   connect(Steer, &QToolButton::pressed, this, [this] { Pressed = Run; });
   connect(Steer, &QToolButton::clicked, this, [this] {
     if (Pressed == Run)
@@ -78,13 +91,16 @@ void ChatQueue::retranslate() {
   describe(
       Steer,
       QCoreApplication::translate("Conversation", "Add to the current task"),
-      "Alt+Return");
+      "Alt+Return", enterSteers());
   describe(
       Enqueue,
       QCoreApplication::translate("Conversation", "Queue for the next round"),
-      "Ctrl+Shift+Return");
-  Steer->setIcon(chatIcon("comment", Color("SecondaryText")));
-  Enqueue->setIcon(chatIcon("start_previous", Color("IconNavigation")));
+      "Ctrl+Shift+Return", !enterSteers());
+  Steer->setIcon(chatIcon(
+      "comment", Color(enterSteers() ? "IconNavigation" : "SecondaryText")));
+  Enqueue->setIcon(
+      chatIcon("start_previous",
+               Color(enterSteers() ? "SecondaryText" : "IconNavigation")));
   describe(Pause,
            Paused ? QCoreApplication::translate("InputQueue", "Resume queue")
                   : QCoreApplication::translate("InputQueue", "Pause queue"));
@@ -114,15 +130,34 @@ void ChatQueue::setTurn(const QString &run, bool legacy) {
   Legacy = legacy;
 }
 
-void ChatQueue::display(bool running, bool canCompose, bool enabled) {
+void ChatQueue::display(bool running, bool canCompose, bool enabled,
+                        bool canSteer, bool preferSteer) {
   Summary->setVisible(!empty());
   Pause->setVisible(!empty());
   Pause->setEnabled(Paused || running);
-  Steer->setVisible(running && canCompose && (Legacy || !Run.isEmpty()));
+  const bool steer = canSteer && running && (Legacy || !Run.isEmpty());
+  Steer->setVisible(steer && canCompose);
   Enqueue->setVisible(canCompose && (running || Paused));
   setEnabled(enabled);
   setVisible(!empty() || !Enqueue->isHidden());
-  fit();
+  auto *enter = preferSteer && steer ? Steer : Enqueue;
+  if (EnterAction != enter) {
+    EnterAction = enter;
+    for (auto *button : {Steer, Enqueue}) {
+      button->setProperty("enterAction", button == enter);
+      button->style()->unpolish(button);
+      button->style()->polish(button);
+    }
+    retranslate();
+  } else {
+    fit();
+  }
+}
+
+void ChatQueue::submitDefault() {
+  // Use the same eligibility and captured turn as a click on the marked action.
+  if (!EnterAction->isHidden())
+    EnterAction->click();
 }
 
 void ChatQueue::resizeEvent(QResizeEvent *event) {
@@ -143,7 +178,7 @@ void ChatQueue::fit() {
                          : QString::number(Entries.size()));
     room -= Summary->sizeHint().width();
   }
-  for (auto *button : {Enqueue, Steer}) {
+  for (auto *button : {EnterAction, enterSteers() ? Enqueue : Steer}) {
     if (button->isHidden())
       continue;
     const int extra =
@@ -153,6 +188,12 @@ void ChatQueue::fit() {
     if (room >= extra)
       room -= extra;
   }
+}
+
+bool ChatQueue::contains(const QString &key) const {
+  return std::any_of(Entries.cbegin(), Entries.cend(), [&](const auto &row) {
+    return row.toObject()["key"] == key;
+  });
 }
 
 QString ChatQueue::message(const QString &key) const {
@@ -172,8 +213,11 @@ void ChatQueue::openMenu() {
   for (qsizetype i = 0; i < Entries.size(); ++i) {
     const auto row = Entries.at(i).toObject();
     const auto key = row["key"].toString();
+    const auto count = row["imageCount"].toInt();
+    const auto prefix =
+        count ? QStringLiteral("▧ ×%1  ").arg(count) : QString{};
     auto title = Menu->fontMetrics().elidedText(
-        row["text"].toString().simplified(), Qt::ElideRight, measure);
+        prefix + row["text"].toString().simplified(), Qt::ElideRight, measure);
     auto *commands = Menu->addMenu(QString::number(i + 1) + "   " +
                                    title.replace("&", "&&"));
     const auto option = [&](const char *icon, const QString &title,
@@ -185,7 +229,7 @@ void ChatQueue::openMenu() {
       item->setObjectName("NeverDHarnessQueue:" + action);
       item->setEnabled(enabled);
     };
-    if (!Run.isEmpty()) {
+    if (!count && !Run.isEmpty()) {
       auto *promoteItem = commands->addAction(
           chatIcon("comment", Color("IconNavigation")),
           QCoreApplication::translate("Conversation",
@@ -198,7 +242,7 @@ void ChatQueue::openMenu() {
         Paused
             ? QCoreApplication::translate("InputQueue", "Edit queued message")
             : QCoreApplication::translate("InputQueue", "Pause queue and edit"),
-        "edit");
+        "edit", !row["text"].toString().isEmpty());
     if (Entries.size() > 1) {
       option("up", QCoreApplication::translate("InputQueue", "Move up"), "up",
              i > 0);

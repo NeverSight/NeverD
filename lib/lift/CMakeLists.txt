@@ -8,10 +8,13 @@ target_sources(NeverDTargetRegisters PRIVATE
 add_neverd_component_library(NeverDLift
   RISCV/RISCVCompressed.cpp
   RISCV/RISCVLifter.cpp
+  M68K/M68KLifter.cpp
   PowerPC/PowerPCLifter.cpp
+  PowerPC/PowerPCLiftFloating.cpp
   AVR/AVRInstruction.cpp
   AVR/AVRLifter.cpp
   SPARC/SPARCLifter.cpp
+  SPU/SPULifter.cpp
   Xtensa/XtensaLifter.cpp
   MIPS/MIPSLifter.cpp
   MIPS/MIPSLiftR5900.cpp
@@ -180,6 +183,7 @@ add_neverd_component_library(NeverDLift
   X86/X86LiftBoundedLeaf.cpp
   X86/X86LiftSHA512.cpp
   X86/X86Lifter.cpp
+  X86/X86NEWord.cpp
   Wasm/WasmLowering.cpp
   CIL/CILLowering.cpp
 

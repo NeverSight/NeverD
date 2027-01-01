@@ -330,6 +330,7 @@ add_neverd_unittest(NeverDSourceAnchorTests
   LINK_COMPONENTS Pipeline BackendC
 )
 target_include_directories(NeverDSourceDialectTests PRIVATE
+  "${CMAKE_SOURCE_DIR}/lib/backend/c"
   "${CMAKE_SOURCE_DIR}/lib/backend/c/dialect")
 target_compile_definitions(NeverDSourceDialectTests PRIVATE
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
@@ -342,6 +343,7 @@ add_neverd_unittest(NeverDSessionLLVMTests
   "${CMAKE_SOURCE_DIR}/lib/sdk/capi/AnalystStackObjects.cpp"
   "${CMAKE_SOURCE_DIR}/lib/sdk/capi/LocalTypesDebugContext.cpp"
   "${CMAKE_SOURCE_DIR}/lib/sdk/capi/NeverDCAPILocalTypes.cpp"
+  "${CMAKE_SOURCE_DIR}/lib/sdk/capi/NeverDCAPISigs.cpp"
   "${CMAKE_SOURCE_DIR}/lib/sdk/capi/ProgramMain.cpp"
   "${CMAKE_SOURCE_DIR}/lib/sdk/capi/SessionMsvcSource.cpp"
   "${CMAKE_SOURCE_DIR}/lib/sdk/capi/SessionSidecar.cpp"
@@ -358,7 +360,7 @@ add_neverd_unittest(NeverDLocalTypesDebugContextTests
   LocalTypesDebugContextTests.cpp
   "${CMAKE_SOURCE_DIR}/lib/sdk/capi/LocalTypesDebugContext.cpp"
   "${CMAKE_SOURCE_DIR}/lib/ir/NdTypes.cpp"
-  LINK_COMPONENTS IR Types Loader
+  LINK_COMPONENTS IR Types Loader BackendC
 )
 target_include_directories(NeverDLocalTypesDebugContextTests PRIVATE
   "${CMAKE_SOURCE_DIR}/lib/sdk/capi")
@@ -384,6 +386,12 @@ if(TARGET neverd AND Python3_EXECUTABLE)
       --neverd $<TARGET_FILE:neverd>)
   set_tests_properties(NeverDAArch64ShadowCallStack PROPERTIES
     TIMEOUT 120 LABELS "NeverDAArch64ShadowCallStack")
+  add_test(NAME NeverDAArch64SourceRegions
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_SOURCE_DIR}/scripts/tests/test_arm64_source_regions.py"
+      --neverd $<TARGET_FILE:neverd>)
+  set_tests_properties(NeverDAArch64SourceRegions PROPERTIES
+    TIMEOUT 120 LABELS "NeverDAArch64SourceRegions")
   add_test(NAME NeverDFunctionListingCLI
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_SOURCE_DIR}/scripts/tests/test_function_listing_cli.py"
@@ -650,8 +658,11 @@ if(TARGET neverd_shared)
   target_include_directories(NeverDSessionFunctionDiscoveryTests PRIVATE
     "${CMAKE_SOURCE_DIR}/include" "${CMAKE_SOURCE_DIR}/lib/sdk/capi"
     ${LLVM_INCLUDE_DIRS})
+  target_compile_definitions(NeverDSessionFunctionDiscoveryTests PRIVATE
+    NEVERD_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   if(WIN32)
-    target_link_libraries(NeverDSessionFunctionDiscoveryTests PRIVATE NeverDIR)
+    target_link_libraries(NeverDSessionFunctionDiscoveryTests PRIVATE
+      NeverDImageFunctions NeverDIR)
   endif()
   target_include_directories(NeverDSessionCAPITests PRIVATE
     "${CMAKE_SOURCE_DIR}/include"

@@ -244,11 +244,13 @@ BinaryImage x87CallLoopImage(Arch Architecture, BinaryFormat Format,
   return Image;
 }
 
+enum class OrdinaryArguments { None, Stored, LoopCounter, Missing };
+
 BinaryImage x87ConsumingCallImage(
     BinaryFormat Format,
     const std::vector<uint8_t> &Callee = {0x83, 0xec, 4, 0xdb, 0x1c, 0x24, 0x58,
                                           0xc3},
-    bool Extended = false, bool IntegerArgs = false) {
+    bool Extended = false, OrdinaryArguments Args = OrdinaryArguments::None) {
   auto Image = x87CallLoopImage(Arch::X86, Format);
   auto &Text = Image.Segments[0];
   std::fill(Text.Data.begin(), Text.Data.end(), 0xcc);
@@ -261,14 +263,21 @@ BinaryImage x87ConsumingCallImage(
   Caller.insert(Caller.end(), {0x8b, 0x04, 0x24,       // eax = remaining
                                0x89, 0x44, 0x24, 12,   // local = eax
                                0xdb, 0x44, 0x24, 12}); // fild local
-  if (IntegerArgs)
+  // Without an explicit store [esp] still holds the loop counter. To
+  // exercise a genuinely missing argument, reserve a separate word.
+  if (Args == OrdinaryArguments::Stored)
+    Caller.insert(Caller.end(), {0x89, 0x04, 0x24}); // mov [esp], eax
+  if (Args == OrdinaryArguments::Missing)
+    Caller.insert(Caller.end(), {0x83, 0xec, 4}); // sub esp, 4
+  if (Args != OrdinaryArguments::None)
     Caller.insert(Caller.end(),
-                  {0x89, 0x04, 0x24, // explicit outgoing stack argument
-                   0xb9, 11, 0, 0, 0, 0xba, 23, 0, 0, 0}); // ecx, edx
+                  {0xb9, 11, 0, 0, 0, 0xba, 23, 0, 0, 0}); // ecx, edx
   const uint32_t Disp = 0x1100 - (0x1000 + Caller.size() + 5);
   Caller.push_back(0xe8);
   for (unsigned I = 0; I < 4; ++I)
     Caller.push_back(uint8_t(Disp >> (8 * I)));
+  if (Args == OrdinaryArguments::Missing)
+    Caller.insert(Caller.end(), {0x83, 0xc4, 4});   // add esp, 4
   Caller.insert(Caller.end(), {0x01, 0x44, 0x24, 4, // sum += eax
                                0x83, 0x2c, 0x24, 1});
   const int Back = int(Loop) - int(Caller.size() + 2);
@@ -1726,15 +1735,7 @@ TEST(X87CallStack, MissingOrdinaryArgumentsCannotDisplaceTheX87Argument) {
       x87ConsumingCallImage(BinaryFormat::ELF,
                             {0x83, 0xec, 4, 0xdb, 0x1c, 0x24, 0x58, 0x01, 0xc8,
                              0x01, 0xd0, 0x03, 0x44, 0x24, 4, 0xc3},
-                            false, true);
-  auto &Bytes = Image.Segments[0].Data;
-  const std::array<uint8_t, 4> OutgoingStore{0x89, 0x04, 0x24, 0xb9};
-  const auto It = std::search(Bytes.begin(), Bytes.end(), OutgoingStore.begin(),
-                              OutgoingStore.end());
-  ASSERT_NE(It, Bytes.end());
-  // This loop-carried slot has no recovered argument value. Its absence
-  // must remain explicit; the binary80 value still occupies the final slot.
-  std::fill(It, It + 3, 0x90);
+                            false, OrdinaryArguments::Missing);
   for (bool NoOpt : {false, true}) {
     llvm::LLVMContext Context;
     PipelineOptions Options;
@@ -1795,13 +1796,7 @@ TEST(X87CallStack, CachedSelectionsKeepMissingPrefixBeforeBinary80) {
           x87ConsumingCallImage(Format,
                                 {0x83, 0xec, 4, 0xdb, 0x1c, 0x24, 0x58, 0x01,
                                  0xc8, 0x01, 0xd0, 0x03, 0x44, 0x24, 4, 0xc3},
-                                false, true);
-      auto &Bytes = Image.Segments[0].Data;
-      const std::array<uint8_t, 4> OutgoingStore{0x89, 0x04, 0x24, 0xb9};
-      const auto At = std::search(Bytes.begin(), Bytes.end(),
-                                  OutgoingStore.begin(), OutgoingStore.end());
-      ASSERT_NE(At, Bytes.end());
-      std::fill(At, At + 3, 0x90);
+                                false, OrdinaryArguments::Missing);
       PipelineAnalysisCache Cache;
       PipelineOptions Options;
       Options.EmitDumpOutput = false;
@@ -2553,15 +2548,18 @@ TEST_F(X86_32_X87FPU,
       {0xb8, 23, 0, 0, 0, 0xd9, 0xe1, 0xdd, 0xd8, 0xc3},
       {0x83, 0xec, 4, 0xdb, 0x1c, 0x24, 0x58,               // fistp; pop eax
        0x01, 0xc8, 0x01, 0xd0, 0x03, 0x44, 0x24, 4, 0xc3}}; // ecx+edx+stack
-  const std::array<unsigned, 8> Expected{13, 19, 0x3fc3, 13, 13, 76, 121, 121};
-  const std::array<unsigned, 8> HelperForCase{0, 1, 2, 0, 0, 3, 4, 4};
+  const std::array<unsigned, 9> Expected{13, 19,  0x3fc3, 13, 13,
+                                         76, 121, 121,    121};
+  const std::array<unsigned, 9> HelperForCase{0, 1, 2, 0, 0, 3, 4, 4, 4};
   for (unsigned Case = 0; Case < Expected.size(); ++Case)
     for (bool NoOpt : {false, true}) {
       SCOPED_TRACE(Case);
       SCOPED_TRACE(NoOpt);
-      auto Image =
-          x87ConsumingCallImage(BinaryFormat::ELF, Helpers[HelperForCase[Case]],
-                                Case == 2, Case >= 6);
+      const auto Args = Case == 8   ? OrdinaryArguments::LoopCounter
+                        : Case >= 6 ? OrdinaryArguments::Stored
+                                    : OrdinaryArguments::None;
+      auto Image = x87ConsumingCallImage(
+          BinaryFormat::ELF, Helpers[HelperForCase[Case]], Case == 2, Args);
       const bool Wrapper = Case == 3 || Case == 4 || Case == 7;
       if (Wrapper)
         wrapX87Consumer(Image, Case != 3);

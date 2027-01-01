@@ -16,6 +16,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ESP/ESPAppImage.h"
 #include "neverd/loader/ESP/ESPImageLoader.h"
+#include "neverd/loader/LinuxBoot.h"
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/loader/MachO/MachOLoader.h"
 #include "neverd/loader/ObjectFileUtils.h"
@@ -24,6 +25,8 @@
 #include "neverd/loader/PSX/PSXLoader.h"
 #include "neverd/loader/RPX/RPXLoader.h"
 #include "neverd/loader/RPX/RPXModule.h"
+#include "neverd/loader/Vita/VitaLoader.h"
+#include "neverd/loader/Vita/VitaModule.h"
 #include "neverd/loader/XBE/XBELoader.h"
 #include "neverd/loader/XBE/XBEModule.h"
 #include "neverd/loader/XBE/XboxDisc.h"
@@ -143,6 +146,9 @@ Error checkLoadedOptions(const BinaryImage &Img,
 Expected<BinaryImage> loadBinary(const std::filesystem::path &Path,
                                  const BinaryLoadOptions &Opts) try {
   Opts.Progress.report("identify", 0, 1);
+  if (!Opts.Choice.ProcessorPlugin.empty())
+    return createStringError(inconvertibleErrorCode(),
+                             "processor plugins require a registered session");
   std::unique_ptr<Loader> TheLoader;
   if (!Opts.Choice.MachOSharedCacheImage.empty()) {
     // A cache's image is no slice of a universal file.
@@ -175,6 +181,7 @@ Expected<BinaryImage> loadBinary(const std::filesystem::path &Path,
     TheLoader->restrictFunctions(Opts.OnlyFunctionEntries);
   setARMFunctionModes(*TheLoader, Opts);
   TheLoader->setReadsStaticSymbols(Opts.ReadStaticSymbols);
+  TheLoader->setDigestsInput(Opts.DigestInput);
   TheLoader->setUniversalSlice(Opts.Choice.MachOSlice);
   TheLoader->setHybridView(Opts.Choice.HybridView);
   if (Error E = chooseArchiveMember(*TheLoader, Opts.Choice.ArchiveMember))
@@ -211,7 +218,8 @@ Expected<BinaryImage> loadBinaryBuffer(llvm::MemoryBufferRef Buffer,
   if (!Opts.Choice.MachOSharedCacheImage.empty())
     return createStringError(inconvertibleErrorCode(),
                              macho_loader::cache_load::kBufferUnavailable);
-  if (Opts.Choice.Format != BinaryFormat::Unknown)
+  if (Opts.Choice.Format != BinaryFormat::Unknown ||
+      !Opts.Choice.ProcessorPlugin.empty())
     return make_error<StringError>(
         "native buffer does not accept a loader choice",
         inconvertibleErrorCode());
@@ -226,7 +234,10 @@ Expected<BinaryImage> loadBinaryBuffer(llvm::MemoryBufferRef Buffer,
         "a slice is chosen, but the buffer is no universal Mach-O file",
         inconvertibleErrorCode());
   std::unique_ptr<Loader> TheLoader;
-  if (xbe::hasXBEHeader(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
+  if (LinuxBootLoader::recognizes(
+          llvm::arrayRefFromStringRef(Buffer.getBuffer())))
+    TheLoader = std::make_unique<LinuxBootLoader>();
+  else if (xbe::hasXBEHeader(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
     TheLoader = std::make_unique<XBELoader>();
   else if (psx::hasPSXHeader(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
     TheLoader = std::make_unique<PSXLoader>();
@@ -237,6 +248,8 @@ Expected<BinaryImage> loadBinaryBuffer(llvm::MemoryBufferRef Buffer,
     TheLoader = std::make_unique<xbe::XboxDiscLoader>();
   else if (rpx::hasRPXHeader(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
     TheLoader = std::make_unique<RPXLoader>();
+  else if (vita::hasVitaHeader(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
+    TheLoader = std::make_unique<VitaLoader>();
   else if (esp::isAppImage(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
     TheLoader = std::make_unique<ESPImageLoader>();
   else if (img4::isImg4(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
@@ -254,6 +267,7 @@ Expected<BinaryImage> loadBinaryBuffer(llvm::MemoryBufferRef Buffer,
   TheLoader->restrictFunctions(Opts.OnlyFunctionEntries);
   setARMFunctionModes(*TheLoader, Opts);
   TheLoader->setReadsStaticSymbols(Opts.ReadStaticSymbols);
+  TheLoader->setDigestsInput(Opts.DigestInput);
   TheLoader->setUniversalSlice(Opts.Choice.MachOSlice);
   TheLoader->setHybridView(Opts.Choice.HybridView);
   if (Error E = chooseArchiveMember(*TheLoader, Opts.Choice.ArchiveMember))

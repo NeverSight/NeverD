@@ -33,10 +33,13 @@
 #include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/ir/low/MIPS/MIPSControlTarget.h"
+#include "neverd/ir/low/MIPS/MIPSTimingCheck.h"
 #include "neverd/ir/low/RegistrationABI.h"
 #include "neverd/ir/low/RegistrationLeafPrefixMemo.h"
+#include "neverd/ir/low/SEHArm64Cookie.h"
 #include "neverd/ir/low/SEHFrameProof.h"
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
+#include "neverd/ir/low/ThumbCxxFrame.h"
 #include "neverd/ir/low/X86/X64HandlerArguments.h"
 #include "neverd/ir/low/X86/X64HomeSlots.h"
 #include "neverd/ir/med/LowToMed.h"
@@ -56,10 +59,12 @@
 #include "neverd/loader/AArch64LinuxTrace.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/ARM64CxxCatch.h"
+#include "neverd/loader/COFF/ARMFH3Frame.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/FunctionNames.h"
+#include "neverd/loader/LinkerThunk.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/PointerRelocation.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
@@ -81,6 +86,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -2602,34 +2608,39 @@ fh4ContinuationCandidates(const BinaryImage &Img) {
 } // namespace pipeline_detail
 
 namespace {
-/// RET carries the control destination in LR. FH3 returns the continuation
-/// in X0. Prove a full-width ADRP/ADD reaching RET, across an unambiguous
-/// ordinary epilogue if necessary. No other use of a page fragment is a
-/// code reference.
-std::optional<va_t> arm64CatchTarget(const LowFunc &Func, const LowBlock &Exit,
-                                     const TargetRegInfo &TRI,
-                                     ModuleEvidenceBudget &Budget) {
+/// RET transfers control through LR but FH3 returns the continuation in
+/// X0. Each path into a shared epilogue must materialize a full ADRP/ADD
+/// pair. An unknown arm invalidates the complete occurrence, even when
+/// another arm names a perfectly valid destination.
+std::vector<va_t> arm64CatchTargets(const LowFunc &Func, const LowBlock &Exit,
+                                    const TargetRegInfo &TRI,
+                                    ModuleEvidenceBudget &Budget) {
   const NdVar X0 = NdVar::reg(TRI.IntReturnReg, TRI.PointerSize);
-  const LowBlock *Block = &Exit;
-  const LowOp *Add = nullptr;
-  for (size_t Steps = 0; Steps < Func.Blocks.size(); ++Steps) {
-    if (!Block->ExceptionalPreds.empty())
-      return std::nullopt;
+  std::vector<std::pair<const LowBlock *, const LowOp *>> Pending{
+      {&Exit, nullptr}};
+  std::set<int> Visited;
+  std::set<va_t> Targets;
+  while (!Pending.empty()) {
+    auto [Block, Add] = Pending.back();
+    Pending.pop_back();
+    if (!Visited.insert(Block->Id).second || !Block->ExceptionalPreds.empty())
+      return {};
+    bool Found = false;
     for (auto I = Block->Ops.rbegin(); I != Block->Ops.rend(); ++I) {
       if (!Budget.consume())
-        return std::nullopt;
+        return {};
       if (I->Opcode == NdOp::CALL || I->Opcode == NdOp::INDIR_CALL ||
           I->Opcode == NdOp::INTRINSIC)
-        return std::nullopt;
+        return {};
       if (!I->Output.isReg() || I->Output.Offset != X0.Offset)
         continue;
       if (I->Output != X0)
-        return std::nullopt;
+        return {};
       if (!Add) {
         if (I->Opcode != NdOp::INT_ADD || I->NumInputs != 2 ||
             I->Inputs[0] != X0 || !I->Inputs[1].isConst() ||
             I->Inputs[1].Offset >= kPageSize4K)
-          return std::nullopt;
+          return {};
         Add = &*I;
         continue;
       }
@@ -2642,18 +2653,31 @@ std::optional<va_t> arm64CatchTarget(const LowFunc &Func, const LowBlock &Exit,
           !Func.ExceptionMetadata->CodeRange.contains(Add->Addr) ||
           I->Inputs[0].Offset % kPageSize4K || Add->Addr <= I->Addr ||
           Add->Addr - I->Addr != sizeof(uint32_t))
-        return std::nullopt;
-      return I->Inputs[0].Offset + Add->Inputs[1].Offset;
+        return {};
+      const auto Target = I->Inputs[0].Offset + Add->Inputs[1].Offset;
+      if (Target % sizeof(uint32_t))
+        return {};
+      Targets.insert(Target);
+      Found = true;
+      break;
     }
-    if (Block->Preds.size() != 1 || Block->Preds.front() < 0 ||
-        static_cast<size_t>(Block->Preds.front()) >= Func.Blocks.size())
-      return std::nullopt;
-    const LowBlock &Pred = Func.Blocks[Block->Preds.front()];
-    if (!Pred.hasSucc(Block->Id))
-      return std::nullopt;
-    Block = &Pred;
+    if (Found)
+      continue;
+    // Branches back to an entry do not define X0 for its first execution.
+    if (Block->StartAddr == Func.Entry ||
+        Func.ModuleAnalysisRoots.count(Block->StartAddr) ||
+        Block->Preds.empty() || (Add && Block->Preds.size() != 1))
+      return {};
+    for (int Id : Block->Preds) {
+      if (!Budget.consume() || Id < 0 || size_t(Id) >= Func.Blocks.size())
+        return {};
+      const auto &Pred = Func.Blocks[Id];
+      if (!Pred.hasSucc(Block->Id))
+        return {};
+      Pending.emplace_back(&Pred, Add);
+    }
   }
-  return std::nullopt;
+  return {Targets.begin(), Targets.end()};
 }
 
 /// Whether \p Func names an address in one of \p Containers, or one of an
@@ -2737,7 +2761,7 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
     bool CompleteModule = true,
     const std::vector<std::pair<va_t, va_t>> *FH4Candidates = nullptr,
     const LowSEHWritableImageRanges *SEHWritable = nullptr,
-    bool SourceProjection = true, bool OnlyNestedARM64 = false) {
+    bool SourceProjection = true) {
   EHContinuationRootDiscovery Result;
   Result.CxxContinuationExitsByFunction.assign(Funcs.size(), {});
   Result.CxxContinuationExitAnalysisCompleteByFunction.assign(Funcs.size(),
@@ -2782,13 +2806,16 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
         Result.RootsByOwner[Owner->CodeRange.Begin].insert(Target);
     }
 
-  // In both table ABIs a catch funclet returns the address its parent
+  // In the table ABIs a catch funclet returns the address its parent
   // continues at: always in FH3, and in FH4 where the handler that names it
   // records no continuation of its own.  Other Windows targets either use
   // registration records or carry explicit continuation metadata handled
   // above.
   const bool ARM64 = Img.Arch == Arch::AArch64 && SourceProjection;
-  if (Img.Arch != Arch::X64 && !ARM64)
+  const bool Thumb =
+      Img.Arch == Arch::ARM && SourceProjection && !Img.IsRelocatable;
+  const bool ArmSource = ARM64 || Thumb;
+  if (Img.Arch != Arch::X64 && !ArmSource)
     return Result;
 
   // An FH4 handler that records its continuations names where the runtime
@@ -2876,9 +2903,18 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
     }
     return Count == 1;
   };
+  std::map<va_t, seh_local_unwind::Arm64GuardedResume> GuardedResumes;
   std::vector<const ExceptionFunction *> CatchSources(Funcs.size(), nullptr);
   bool HasCatchSource = false;
   for (size_t FuncIndex = 0; FuncIndex < Funcs.size(); ++FuncIndex) {
+    if (ARM64)
+      if (const auto Resume =
+              seh_local_unwind::arm64GuardedResume(Img, Funcs[FuncIndex])) {
+        auto [It, Unique] =
+            GuardedResumes.emplace(Funcs[FuncIndex].Entry, *Resume);
+        if (!Unique)
+          It->second = {};
+      }
     const ExceptionFunction *Source = exactCatchRecord(Funcs[FuncIndex].Entry);
     if (!Source) {
       // The record of the try that names it stands for its FuncInfo.
@@ -2915,7 +2951,7 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
   // even when the module has no separated FH3 catch contribution.  Conversely,
   // an FH3 catch with no address candidates must still publish a completed,
   // exact-empty occurrence snapshot rather than looking unanalysed.
-  if (!HasCatchSource && (ARM64 || CandidateTargets.empty()))
+  if (!HasCatchSource && (ArmSource || CandidateTargets.empty()))
     return Result;
 
   ReturnedCodeEvidence Returned;
@@ -2942,7 +2978,7 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
   // functions that call the routine.  What one of them names is a fact of its
   // own code: one that cannot be read, or that computes its target, withholds
   // its own continuations and no other function's.
-  if (ARM64) {
+  if (ArmSource) {
     const auto &TRI = getTargetRegInfo(Img.Arch);
     Returned.TargetsByFunction.resize(Funcs.size());
     Returned.OccurrencesByFunction.resize(Funcs.size());
@@ -2958,19 +2994,23 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
         for (const LowOp &Op : B.Ops) {
           if (Op.Opcode != NdOp::RETURN)
             continue;
-          const auto Target = arm64CatchTarget(F, B, TRI, Budget);
-          if (&Op != &B.Ops.back() || Op.NumInputs != 1 ||
-              !Op.Inputs[0].isReg() ||
-              !TRI.isLinkRegister(Op.Inputs[0].Offset) ||
-              Op.Inputs[0].Size != TRI.PointerSize || !Target ||
-              *Target % sizeof(uint32_t) || !F.ExceptionMetadata ||
+          std::vector<va_t> Targets;
+          if (Thumb) {
+            if (const auto Target =
+                    thumbCatchTarget(Img, F, B, Budget.Remaining))
+              Targets.push_back(*Target);
+          } else if (Op.NumInputs == 1 && Op.Inputs[0].isReg() &&
+                     TRI.isLinkRegister(Op.Inputs[0].Offset) &&
+                     Op.Inputs[0].Size == TRI.PointerSize)
+            Targets = arm64CatchTargets(F, B, TRI, Budget);
+          if (&Op != &B.Ops.back() || Targets.empty() || !F.ExceptionMetadata ||
               !F.ExceptionMetadata->CodeRange.contains(Op.Addr)) {
             Complete = false;
             break;
           }
-          Returned.TargetsByFunction[I].insert(*Target);
+          Returned.TargetsByFunction[I].insert(Targets.begin(), Targets.end());
           Returned.OccurrencesByFunction[I].push_back(
-              {Op.Addr, Op.Seq, {*Target}, true});
+              {Op.Addr, Op.Seq, std::move(Targets), true});
         }
       Returned.CompleteByFunction[I] = Complete;
       Returned.ExitsCompleteByFunction[I] = Complete;
@@ -2990,7 +3030,7 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
   }
   std::vector<bool> Unwinders(Funcs.size(), false);
   bool HasUnwinder = false;
-  if (!ARM64) {
+  if (!ArmSource) {
     std::map<va_t, bool> Routines;
     for (size_t I = 0; I < Funcs.size(); ++I)
       for (const LowBlock &Block : Funcs[I].Blocks)
@@ -3177,29 +3217,41 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
     size_t Owned = 0;
     for (va_t Target : Returned.TargetsByFunction[FuncIndex]) {
       Target = normalizeCodeAddress(Target, Img.Arch, Img.Mode);
-      // X64 LEA publishes a code reference. ARM64's ADRP and ADD each
-      // carry only part of the address, proven together at RET above.
-      if ((!ARM64 && PublishedBySource.count(Target) == 0) ||
+      // X64 LEA publishes a code reference. The ARM targets can build
+      // the address in pieces, proved together at the return above.
+      if ((!ArmSource && PublishedBySource.count(Target) == 0) ||
           isFunctionEntry(Target) || !Img.hasExecutableCodeOwnerAt(Target))
         continue;
       const ExceptionFunction *Owner =
           uniqueCatchOwner(Target, Source->Cxx->NativeEncoding);
       if (!Owner || !isFunctionEntry(Owner->CodeRange.Begin))
         continue;
+      if (Thumb &&
+          !coff_loader::thumbFH3Continuation(Img, *Owner, *Source, Target))
+        continue;
       // Adding a disconnected continuation without projecting its parent
       // frame would turn the saved X29 into a spurious input of the caller.
       if (ARM64) {
         const auto Entry = Owner->CodeRange.Begin;
         const auto Part = coff_loader::msvcCxxPart(*Owner->Cxx, Entry);
-        if (OnlyNestedARM64 || Part.Role != coff_loader::MsvcCxxRole::Parent) {
+        if (Part.Role != coff_loader::MsvcCxxRole::Parent) {
           const auto Plan = coff_loader::arm64NestedCatch(Img, *Owner);
-          if (!Plan ||
-              (Entry != Plan->Parent &&
-               (Entry != Plan->Catch || SourceLow.Entry != Plan->Inner ||
-                Target != Plan->InnerResume)))
+          const bool Planned = Plan && Entry == Plan->Catch &&
+                               SourceLow.Entry == Plan->Inner &&
+                               Target == Plan->InnerResume;
+          if (!Planned && !coff_loader::arm64LocalCatchResume(
+                              Img, *Owner, SourceLow.Entry, Target))
             continue;
         }
-        if (!coff_loader::msvcCxxBridgeRefusal(Img.Arch, *Owner, &Img).empty())
+        uint32_t Local = 0;
+        if (Owner->GSCookie) {
+          const auto It = GuardedResumes.find(Entry);
+          if (It == GuardedResumes.end() || It->second.Target != Target)
+            continue;
+          Local = It->second.LocalBytes;
+        }
+        if (!coff_loader::msvcCxxBridgeRefusal(Img.Arch, *Owner, &Img, Local)
+                 .empty())
           continue;
       }
       // The owner names this funclet as a handler that continues where it
@@ -3218,7 +3270,7 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
       const bool SameGroup =
           Owner->Cxx->NativeFuncInfoVA &&
           Owner->Cxx->NativeFuncInfoVA == Source->Cxx->NativeFuncInfoVA;
-      if (DeclaresSource && (!ARM64 || SameGroup)) {
+      if (DeclaresSource && (!ArmSource || SameGroup)) {
         ++Owned;
         Result.RootsByOwner[Owner->CodeRange.Begin].insert(Target);
         // The continuation runs in its owner's frame, which the funclet
@@ -3233,7 +3285,7 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
                   {Target, SourceLow.Entry, Exit.ReturnAddr, Exit.ReturnSeq});
       }
     }
-    if (ARM64 && Owned != Returned.TargetsByFunction[FuncIndex].size()) {
+    if (ArmSource && Owned != Returned.TargetsByFunction[FuncIndex].size()) {
       Result.CxxContinuationExitAnalysisCompleteByFunction[FuncIndex] = false;
       Result.CxxContinuationExitsByFunction[FuncIndex].clear();
     }
@@ -4239,6 +4291,7 @@ struct ImageCallSummaries {
   decltype(PipelineResult::CallArgumentTransfers) ArgumentTransfers;
   decltype(PipelineResult::CallEntryReadGPRs) EntryReads;
   decltype(PipelineResult::CallUnreadGPRs) Unread;
+  decltype(PipelineResult::CallUnreadStackWords) UnreadStackWords;
   decltype(PipelineResult::UnreadHomeSpills) UnreadHomeSpills;
   decltype(PipelineResult::CallEntryStackArgs) EntryStackArgs;
   decltype(PipelineResult::CallVariadicFrom) VariadicFrom;
@@ -4270,6 +4323,7 @@ ImageCallSummaries imageCallSummariesOf(const BinaryImage &Img,
   Image.ArgumentTransfers = std::move(Solved.CallArgumentTransfers);
   Image.EntryReads = std::move(Solved.CallEntryReadGPRs);
   Image.Unread = std::move(Solved.CallUnreadGPRs);
+  Image.UnreadStackWords = std::move(Solved.CallUnreadStackWords);
   Image.UnreadHomeSpills = std::move(Solved.UnreadHomeSpills);
   Image.EntryStackArgs = std::move(Solved.CallEntryStackArgs);
   Image.VariadicFrom = std::move(Solved.CallVariadicFrom);
@@ -4302,6 +4356,7 @@ void applyImageCallSummaries(const ImageCallSummaries &Image,
   Result.CallArgumentTransfers = Image.ArgumentTransfers;
   Result.CallEntryReadGPRs = Image.EntryReads;
   Result.CallUnreadGPRs = Image.Unread;
+  Result.CallUnreadStackWords = Image.UnreadStackWords;
   Result.UnreadHomeSpills = Image.UnreadHomeSpills;
   Result.CallEntryStackArgs = Image.EntryStackArgs;
   Result.CallEntryStackArgImports = Image.StackArgImports;
@@ -4420,6 +4475,35 @@ declaredCallArguments(const FunctionSym &Function, const BinaryImage &Image,
   return std::nullopt;
 }
 
+/// The registers a function returns \p Result in, and how many bytes of
+/// each.  One too wide for a register, which compilers return in different
+/// ones, has all of them, and so has a record, whose members decide.
+GPRReadWidths resultRegisterBytes(const NdType &Result,
+                                  const BinaryImage &Image) {
+  const TargetRegInfo &TRI = getTargetRegInfo(Image.Arch);
+  GPRReadWidths Bytes{};
+  const auto Holds = [&](uint64_t Register, uint16_t Size) {
+    if (const auto Family = registerFamilyOf(Image.Arch, Register);
+        Family && Family->first < Bytes.size())
+      Bytes[Family->first] = static_cast<uint8_t>(Size);
+  };
+  if (Result.Kind == NdTypeKind::Void)
+    return Bytes;
+  const bool Word = Result.Size <= TRI.PointerSize;
+  if (Word && Result.Kind == NdTypeKind::Float) {
+    Holds(TRI.FPReturnReg, static_cast<uint16_t>(Result.Size));
+  } else if (Word && (Result.Kind == NdTypeKind::Int ||
+                      Result.Kind == NdTypeKind::Ptr || Result.IsEnum)) {
+    Holds(TRI.IntReturnReg, TRI.PointerSize);
+  } else {
+    for (const uint64_t Register : {TRI.IntReturnReg, TRI.IntReturnReg2})
+      Holds(Register, TRI.PointerSize);
+    for (const uint64_t Register : TRI.FPReturnRegs)
+      Holds(Register, kX64VectorFamilyBytes);
+  }
+  return Bytes;
+}
+
 /// The arguments of the libc imports that \p Funcs and the callees
 /// \p Effects summarizes call: the registers each reads, and with \p
 /// StackArguments the argument positions its stack arguments imply.
@@ -4436,6 +4520,9 @@ struct ImportPrototypeArguments {
   /// join what each body reads itself.
   std::map<va_t, GPRReadWidths> DeclaredReads;
   std::map<va_t, int> DeclaredStackArgs;
+  /// What debug information or the user states of the functions \p Effects
+  /// summarizes, as solveCallRegisterEffects takes it.
+  std::map<va_t, StatedCallRegisters> Stated;
   /// Where every argument is on the stack (i386), the StackArgs a typed
   /// prototype counts slot by slot, unlike the arity tables, which count a
   /// LONGLONG as one argument.
@@ -4709,6 +4796,29 @@ ImportPrototypeArguments importPrototypeArguments(
               stdcallArgumentBytes(Sym.Name, Img.abiFormat(), Img.Arch);
           Bytes && *Bytes % TRI.PointerSize == 0)
         DecoratedBytes.try_emplace(Sym.Addr, *Bytes);
+  // What the declaration of a variadic function of this image states: its
+  // calls pass the arguments before the variable ones as it declares them, and
+  // each what it sets past them.
+  auto StatedVariadic =
+      [&](const FunctionSym &Function) -> std::optional<StatedCallRegisters> {
+    if (!Convention || !Convention->VariadicFromSummary)
+      return std::nullopt;
+    const auto Named =
+        libc::variadicCallArguments(Function, Img.Arch, Img.abiFormat());
+    if (!Named)
+      return std::nullopt;
+    StatedCallRegisters Known;
+    Known.Results = resultRegisterBytes(*Function.ReturnType, Img);
+    Known.VariadicFrom = static_cast<int>(Named->size());
+    for (size_t K = 0; K < Registers.size(); ++K)
+      if (const auto Family = gprFamilyOf(Img.Arch, Registers[K])) {
+        if (K < Named->size())
+          Known.Parameters[*Family] = static_cast<uint8_t>((*Named)[K]);
+        else
+          Known.Variable |= GPRFamilyMask(1) << *Family;
+      }
+    return Known;
+  };
   auto DecoratedArguments = [&](va_t Addr) -> std::optional<Arguments> {
     const auto It = DecoratedBytes.find(Addr);
     if (It == DecoratedBytes.end())
@@ -4782,12 +4892,20 @@ ImportPrototypeArguments importPrototypeArguments(
     std::optional<Arguments> Routine;
     // The summary of an exported routine's own body joins its prototype.
     bool Joins = false;
+    // The result registers of one whose calls debug information or the user
+    // states.
+    std::optional<GPRReadWidths> StatedResults;
     bool PrototypeOwnsArguments = false;
     bool UserDeclared = false;
     if (!Name.empty()) {
       // Every adapter reads this same declaration. Convert its type graph
       // once, including a missing declaration, before classifying its parts.
       std::optional<FunctionSym> Function = Declared(Name);
+      // MIPS needs the scalar widths before assigning physical arguments
+      // and proving which result bytes a subsequent spill can preserve.
+      if (!Function && isMIPS(Img.Arch) && Img.isELF())
+        Function =
+            libc::gnuImportPrototype(Name, libc::libcVariantOf(Img), Img.Arch);
       if (!Function)
         Function =
             libc::runtimeVariadicPrototype(Name, Img.Arch, Img.abiFormat());
@@ -4869,6 +4987,12 @@ ImportPrototypeArguments importPrototypeArguments(
                   isMIPS(Img.Arch) ? Img.instructionModeAt(Addr).value_or(
                                          InstructionMode::Default)
                                    : InstructionMode::Default)) {
+            // On MIPS a scalar layout also covers all-GPR calls. It owns
+            // the result kind and width as well as the argument locations.
+            // Binding the argument-only contract first would hide that
+            // result, or bind both contracts for a call with no arguments.
+            if (isMIPS(Img.Arch))
+              Result.IntegerArguments.erase(Addr);
             Result.FloatingArguments.emplace(Addr, std::move(*Floating));
             Result.PrototypeDeclared.insert(Addr);
             if (isUserFunctionDeclaration(*Function))
@@ -4910,15 +5034,31 @@ ImportPrototypeArguments importPrototypeArguments(
       // declaration explicitly bound to this address.
       if (!Dbg)
         return;
-      const bool IsExported = Exported(Addr);
-      const auto BoundEntries = Dbg->boundFunctionEntries();
-      if (!IsExported && !Dbg->hasAuthenticatedFunctionSignatures() &&
-          !std::binary_search(BoundEntries.begin(), BoundEntries.end(), Addr))
-        return;
-      const auto Function = Dbg->resolveFunction(Addr);
+      const auto DeclaredAt = [&](va_t Entry) -> std::optional<FunctionSym> {
+        if (auto Stated = Dbg->resolveCallSignature(Entry))
+          return Stated;
+        const auto BoundEntries = Dbg->boundFunctionEntries();
+        if (!Exported(Entry) && !Dbg->hasAuthenticatedFunctionSignatures() &&
+            !std::binary_search(BoundEntries.begin(), BoundEntries.end(),
+                                Entry))
+          return std::nullopt;
+        return Dbg->resolveFunction(Entry);
+      };
+      // One that only jumps on, as an incremental linker's thunk does, is
+      // called as the function it reaches.
+      va_t Callee = Addr;
+      std::optional<FunctionSym> Function = DeclaredAt(Callee);
+      if (!Function)
+        if (Callee = forwardedEntry(Img, Addr); Callee != Addr)
+          Function = DeclaredAt(Callee);
       if (!Function)
         return;
-      if (Function->Addr == Addr && Convention &&
+      if (Function->Addr == Callee && Effects.count(Addr))
+        if (const auto Known = StatedVariadic(*Function)) {
+          Result.Stated[Addr] = *Known;
+          return;
+        }
+      if (Function->Addr == Callee && Convention &&
           Convention->ImportArgumentsFromPrototype) {
         if (auto Arguments = declaredCallArguments(*Function, Img, Dbg)) {
           if (auto *Integer =
@@ -4942,10 +5082,12 @@ ImportPrototypeArguments importPrototypeArguments(
           // its physical stack-slot count and stdcall cleanup.
           Routine = SignatureArguments(*Function);
           Joins = RegisterArguments && Effects.count(Addr) != 0;
+          if (Function->ReturnType)
+            StatedResults = resultRegisterBytes(*Function->ReturnType, Img);
         }
       }
       if (!PrototypeOwnsArguments) {
-        if (!RegisterArguments || !IsExported ||
+        if (!RegisterArguments || !Exported(Callee) ||
             Function->PrototypeLibrary.empty())
           return;
         Routine = SignatureArguments(*Function);
@@ -4998,7 +5140,10 @@ ImportPrototypeArguments importPrototypeArguments(
     if (!SlotVectors)
       for (size_t K = 0; K < Routine->Floats.size(); ++K)
         Widths[kX64VectorFamilyBase + K] = Routine->Floats[K];
-    (Joins ? Result.DeclaredReads : Result.Reads)[Addr] = Widths;
+    if (Joins && StatedResults)
+      Result.Stated[Addr] = {Widths, *StatedResults};
+    else
+      (Joins ? Result.DeclaredReads : Result.Reads)[Addr] = Widths;
     // Counted as positions, the registers' included, as the stack summary
     // counts them (LocalRegisterEffect::StackArgs); 0 for none on the stack.
     if (StackArguments)
@@ -5482,7 +5627,8 @@ bool mayBeI386Leaf(const BinaryImage &Image, const Symbol &S, Decoder &Dec) {
 /// Result without summaries. With \p CallerCounts,
 /// a whole-image solve counts there the functions that call each callee.
 bool computeCallRegisterEffects(
-    const BinaryImage &Img, const std::set<va_t> &FuncEntries,
+    const BinaryImage &Img, const ReadOnlyBytesIndex &Fixups,
+    const std::set<va_t> &FuncEntries,
     const libc::NoReturnTargetIndex &NoReturnTargets,
     const libc::StackProbeIndex &StackProbes,
     const NoReturnCalleeProver &NoReturnCallees,
@@ -5514,6 +5660,7 @@ bool computeCallRegisterEffects(
     CFGBuilder ExtraCFG;
     ExtraCFG.setKnownFuncEntries(&FuncEntries);
     ExtraCFG.setNoReturnTargetIndex(&NoReturnTargets);
+    ExtraCFG.setStackProbeIndex(&StackProbes);
     ExtraCFG.setNoReturnCalleeProver(&NoReturnCallees);
     ExtraCFG.setAbsoluteRelocationRootIndex(&AbsoluteRelocationRoots);
     ExtraCFG.setExecutableCodeOwnerIndex(CodeOwnerIndex);
@@ -5666,7 +5813,7 @@ bool computeCallRegisterEffects(
   std::vector<std::vector<SharedFormattedCall>> OwnShared(Own);
   std::vector<std::vector<std::pair<va_t, GPRReadWidths>>> OwnReads(Own);
   parallelForEachWeighted(OwnWeights, [&](auto Claim, size_t N) {
-    ReadOnlyBytesScope ReadScope(Img);
+    ReadOnlyBytesScope ReadScope(Fixups);
     for (size_t I; (I = Claim()) < N;) {
       const CallRegisterBodyView Body(Result.LowFuncs[I]);
       // A function of the run knows where its other roots begin, its
@@ -5709,7 +5856,7 @@ bool computeCallRegisterEffects(
   std::vector<std::shared_ptr<const LocalRegisterEffect>> OwnEffects(Own);
   std::vector<uint8_t> OwnForwards(Own, 0);
   parallelForEachWeighted(OwnWeights, [&](auto Claim, size_t N) {
-    ReadOnlyBytesScope ReadScope(Img);
+    ReadOnlyBytesScope ReadScope(Fixups);
     for (size_t I; (I = Claim()) < N;) {
       const LowFunc &LF = Result.LowFuncs[I];
       // A summary reads the sites of its body's operations only.
@@ -5861,7 +6008,7 @@ bool computeCallRegisterEffects(
       parallelForEachWeighted(
           Weights,
           [&](auto Claim, size_t N) {
-            ReadOnlyBytesScope ReadScope(Img);
+            ReadOnlyBytesScope ReadScope(Fixups);
             // A worker opens a decoder only for a body it builds: a warmed
             // run knows most callees from their facts or kept bodies.
             std::optional<Decoder> ExtraDec;
@@ -5973,6 +6120,7 @@ bool computeCallRegisterEffects(
         ListedGoStubs.emplace(Entry, std::move(*Stub));
     }
   }
+  std::vector<std::pair<va_t, va_t>> VariadicTails;
   if (Img.Arch == Arch::X64 && Img.abiFormat() == BinaryFormat::COFF) {
     std::map<va_t, const LowFunc *> OwnBodies;
     std::optional<Decoder> ReaderDec;
@@ -5999,7 +6147,9 @@ bool computeCallRegisterEffects(
     // MSVC homes an argument register first where a local takes over its slot.
     // That is an argument only where a routine handed the slot's address reads
     // the register there.
-    X64ArgumentReads Reads(Img, VisitBody);
+    X64ArgumentReads Reads(Img, VisitBody, &StackProbes);
+    if (!Img.ExceptionMetadata.GoModule)
+      VariadicTails = x64VariadicTails(Effects, VisitBody);
     for (auto &[Entry, Effect] : settleX64HomeSpills(Effects, Reads)) {
       auto Settled =
           std::make_shared<const LocalRegisterEffect>(std::move(Effect));
@@ -6021,7 +6171,7 @@ bool computeCallRegisterEffects(
       if (!EH || !coff_loader::callbacksReceiveFrame(*EH))
         continue;
       std::optional<X64HandlerArguments> Used =
-          x64HandlerArguments(Img, *EH, VisitBody);
+          x64HandlerArguments(Img, *EH, VisitBody, &StackProbes);
       if (!Used)
         continue;
       int64_t Last = Arguments.EntryStackBase - Arguments.SlotBytes;
@@ -6131,6 +6281,7 @@ bool computeCallRegisterEffects(
   std::map<va_t, int> FixedEntryStackArgs;
   // Imports whose FixedEntryStackArgs count only a variadic prefix.
   std::set<va_t> VariadicStackArgs;
+  std::map<va_t, StatedCallRegisters> Stated;
   std::map<va_t, FixedIntegerCallArguments> FixedEntryIntegerArguments;
   if (Win64) {
     DispatchThunks = GuardForwarders;
@@ -6253,6 +6404,7 @@ bool computeCallRegisterEffects(
       Kept.push_back(Changed);
       return Changed.get();
     };
+    Stated = std::move(Prototyped.Stated);
     // An exported routine's body reads its declared parameters at entry, as
     // its callers pass them, whatever else it reads.
     for (const auto &[Addr, Widths] : Prototyped.DeclaredReads)
@@ -6318,12 +6470,24 @@ bool computeCallRegisterEffects(
         getTargetRegInfo(Img.Arch).integerArgumentLayout(Img.abiFormat());
     for (auto &[Entry, Reads] : forwarderEntryReads(
              Effects, Img.Arch, Own.Registers, Volatile, DispatchThunks,
-             VectorConvention && VectorConvention->PositionalArgumentSlots))
+             VectorConvention && VectorConvention->PositionalArgumentSlots,
+             FixedEntryReads, Stated))
       FixedEntryReads.try_emplace(Entry, Reads);
   }
   CallRegisterSummaries Summaries = solveCallRegisterEffects(
       Effects, Volatile, Arguments, DispatchThunks, FixedEntryReads,
-      FixedEntryStackArgs, VariadicStackArgs);
+      FixedEntryStackArgs, VariadicStackArgs, Stated);
+  // A forwarding tail takes the same open suffix. Only publish it after
+  // resolving the target's actual contract. In particular, keep a fixed
+  // declaration on either end of the jump. The nearest jump comes first,
+  // so a rejected entry cannot pass the suffix on to an outer jump.
+  for (const auto &[Entry, Target] : VariadicTails)
+    if (!Stated.count(Entry) && !FixedEntryReads.count(Entry) &&
+        !FixedEntryStackArgs.count(Entry) && !Stated.count(Target) &&
+        !FixedEntryReads.count(Target))
+      if (const auto It = Summaries.VariadicFrom.find(Target);
+          It != Summaries.VariadicFrom.end())
+        Summaries.VariadicFrom.try_emplace(Entry, It->second);
   Result.CallDispatchThunks = std::move(DispatchThunks);
   Result.CallMayWriteGPRs = std::move(Summaries.MayWrite);
   Result.CallBodyMayWriteGPRs = std::move(Summaries.BodyMayWrite);
@@ -6353,9 +6517,80 @@ bool computeCallRegisterEffects(
   Result.CallUnreadGPRs = std::move(Summaries.Unread);
   Result.CallEntryStackArgs = std::move(Summaries.EntryStackArgs);
   Result.CallVariadicFrom = std::move(Summaries.VariadicFrom);
+  const IntegerArgumentLayout StackLayout =
+      getTargetRegInfo(Img.Arch).integerArgumentLayout(Img.abiFormat());
+  // The exception handlers of a function read its stack arguments too.
+  const auto HandlerReads = [&](va_t Entry) -> StackWordMask {
+    const ExceptionFunction *EH =
+        Img.ExceptionMetadata.findFunctionEntry(Entry);
+    if (!EH || !coff_loader::callbacksReceiveFrame(*EH))
+      return 0;
+    const auto Used = Result.HandlerArguments.find(Entry);
+    if (Used == Result.HandlerArguments.end())
+      return ~StackWordMask{0};
+    StackWordMask Words = 0;
+    for (const std::set<int64_t> *Offsets :
+         {&Used->second.Read, &Used->second.Written})
+      for (int64_t Offset : *Offsets)
+        Words |= stackArgumentWords(StackLayout, Offset, Offset);
+    return Words;
+  };
+  std::map<va_t, StackWordMask> UnreadWords;
+  const auto NoteUnreadWords = [&](va_t Entry, const auto &Parameters) {
+    StackWordMask Declared = 0;
+    for (const auto &Parameter : Parameters)
+      if (Parameter.Kind == SourceABICarrierKind::Stack)
+        Declared |= stackArgumentWords(
+            StackLayout, Parameter.StackOffset,
+            Parameter.StackOffset + std::max<int64_t>(Parameter.Bytes, 1) - 1);
+    if (!Declared)
+      return;
+    if (const StackWordMask Unread =
+            Declared & unreadStackWords(Effects, Entry, HandlerReads))
+      UnreadWords.emplace(Entry, Unread);
+  };
+  for (const auto &[Entry, Arguments] : Result.CallEntryIntegerArguments.get())
+    NoteUnreadWords(Entry, Arguments.Parameters);
+  for (const auto &[Entry, Arguments] : Result.CallEntryFloatingArguments.get())
+    NoteUnreadWords(Entry, Arguments.Scalars);
+  Result.CallUnreadStackWords = std::move(UnreadWords);
   return true;
 }
 } // namespace
+
+MIPSImportBindings omittedMIPSImports(const BinaryImage &Image,
+                                      const PipelineResult &Result,
+                                      const DebugContext *Debug) {
+  // A selection containing only direct local calls may not have needed
+  // any of the slots or stubs used by the body it left out. Classify each
+  // missing import once, under the same declarations and overrides.
+  MIPSImportBindings Bindings{Result.CallEntryFloatingArguments.get(),
+                              Result.CallUserPrototypes.get()};
+  const auto *Convention =
+      callArgumentConvention(Image.Arch, Image.abiFormat());
+  if (!Convention || !Convention->ImportArgumentsFromPrototype)
+    return Bindings;
+  std::vector<va_t> Missing;
+  const auto Collect = [&](va_t Address) {
+    if (Address && !Bindings.Signatures.contains(Address) &&
+        !Bindings.UserPrototypes.contains(Address))
+      Missing.push_back(Address);
+  };
+  for (const Import &Imp : Image.Imports)
+    Collect(Imp.IATAddr);
+  for (const auto &[Address, Index] : Image.ImportStubIndices)
+    Collect(Address);
+  for (const auto &[Address, Name] : Image.ImportPtrSlots)
+    Collect(Address);
+  if (!Missing.empty()) {
+    auto Imported = importPrototypeArguments(
+        Image, {}, {}, Convention->StackArgumentSummary, Debug,
+        /*RegisterArguments=*/true, nullptr, nullptr, &Missing);
+    Bindings.Signatures.merge(Imported.FloatingArguments);
+    Bindings.UserPrototypes.merge(Imported.UserDeclared);
+  }
+  return Bindings;
+}
 
 struct PipelineAnalysisCache::Impl {
   static std::map<std::string, uint16_t>
@@ -6387,7 +6622,7 @@ struct PipelineAnalysisCache::Impl {
     /// Shared with each run (PipelineResult::StackProbeIndex).
     const std::shared_ptr<const libc::StackProbeIndex> SharedStackProbes;
     const libc::StackProbeIndex &StackProbes;
-    const std::map<va_t, PointerVariableCallee> PointerCallees;
+    const std::map<va_t, PointerVariableCallee> &PointerCallees;
     /// What a call through each of those variables passes the arguments of
     /// (PipelineResult::CallArgumentSources), which every run shares.
     const SharedValue<std::map<va_t, va_t>> ArgumentSources;
@@ -6416,10 +6651,12 @@ struct PipelineAnalysisCache::Impl {
                   : libc::NoReturnTargetIndex::DeclaredNoReturn()),
           SharedStackProbes(std::make_shared<const libc::StackProbeIndex>(Img)),
           StackProbes(*SharedStackProbes),
-          PointerCallees(collectPointerVariableCallees(Img)),
+          PointerCallees(this->Inventory->Calls->pointerCallees()),
           ArgumentSources(callArgumentSourcesOf(Img, PointerCallees)),
           X87FloatingImports(declaredX87Imports(Img, Dbg)), Roots(Img),
-          Owners(Img),
+          Owners(Img, Img.AArch64LinuxKernel
+                          ? ExecutableCodeOwnerIndex::SymbolLookup::Indexed
+                          : ExecutableCodeOwnerIndex::SymbolLookup::Linear),
           SEHWritable(std::make_shared<const LowSEHWritableImageRanges>(
               lowSEHWritableImageRanges(Img))) {}
 
@@ -6491,22 +6728,24 @@ struct PipelineAnalysisCache::Impl {
 
   /// Entries are the inventory's starts when \p SymbolEntries is true.
   Impl(std::shared_ptr<ImageInputs> Inputs, std::set<va_t> Entries,
-       bool RetainBodies, bool SymbolEntries)
+       bool RetainBodies, bool SymbolEntries, size_t RetentionLimit)
       : Inputs(std::move(Inputs)),
         BuiltFrom(SymbolEntries ? this->Inputs->Inventory : nullptr),
         Entries(std::move(Entries)),
         Callees(*this->Inputs->Image, &this->Entries, &this->Inputs->Targets,
                 &this->Inputs->Roots, &this->Inputs->Owners),
-        Graphs(createGraphCache(RetainBodies)) {}
+        Graphs(createGraphCache(RetainBodies, RetentionLimit)) {}
 
   /// A cache of x87 call graphs for builders that borrow these facts: Graphs,
   /// and the one a run's jump-table rebuilds keep (buildLowIR).
-  std::shared_ptr<X87CallGraphCache> createGraphCache(bool RetainBodies) const {
-    return createX87CallGraphCache(&Callees, &Inputs->Targets, RetainBodies,
-                                   {limits::kMaxPipelineCallGraphEntries,
-                                    limits::kMaxPipelineCallGraphBytes,
-                                    limits::kMaxPipelineCallBodyBytes},
-                                   &Entries, Inputs->X87FloatingImports);
+  std::shared_ptr<X87CallGraphCache>
+  createGraphCache(bool RetainBodies, size_t Limit = SIZE_MAX) const {
+    return createX87CallGraphCache(
+        &Callees, &Inputs->Targets, RetainBodies,
+        {limits::kMaxPipelineCallGraphEntries,
+         std::min(limits::kMaxPipelineCallGraphBytes, Limit),
+         std::min(limits::kMaxPipelineCallBodyBytes, Limit)},
+        &Entries, Inputs->X87FloatingImports);
   }
 
   /// The facts a selected-function run of a symbol start keeps (buildLowIR),
@@ -6526,7 +6765,7 @@ struct PipelineAnalysisCache::Impl {
       Cache.Facts = std::make_shared<Impl>(
           imageInputs(Img, Dbg, Inventory, Cache.Facts, Cache.SelectionFacts),
           std::set<va_t>(CandidateEntries.begin(), CandidateEntries.end()),
-          /*RetainBodies=*/true, /*SymbolEntries=*/true);
+          /*RetainBodies=*/true, /*SymbolEntries=*/true, Cache.RetentionLimit);
     else
       Cache.Facts->Callees.trimMemoizedProofs(
           limits::kMaxRetainedNoReturnAnswers);
@@ -6650,12 +6889,11 @@ std::vector<va_t> symbolFunctionStarts(const BinaryImage &Img,
 
 } // namespace
 
-PipelineAnalysisCache::SymbolInventory::SymbolInventory(const BinaryImage &Img)
+PipelineAnalysisCache::SymbolInventory::SymbolInventory(
+    const BinaryImage &Img, std::shared_ptr<const ImageCallIndexes> Calls)
     : BoundaryGuesses(Img.boundaryGuessFunctionStarts()),
       Starts(symbolFunctionStarts(Img, BoundaryGuesses)),
-      ExportStarts(exportStarts(Img)), Image(&Img),
-      SymbolData(Img.Symbols.data()), SymbolCount(Img.Symbols.size()),
-      ExportData(Img.Exports.data()), ExportCount(Img.Exports.size()),
+      ExportStarts(exportStarts(Img)), Fixups(Img), Calls(std::move(Calls)),
       RangeData(Img.KnownCodeRanges.data()),
       RangeCount(Img.KnownCodeRanges.size()),
       ContinuationCount(Img.ContinuationCodeStarts.size()),
@@ -6663,22 +6901,26 @@ PipelineAnalysisCache::SymbolInventory::SymbolInventory(const BinaryImage &Img)
 
 bool PipelineAnalysisCache::SymbolInventory::readFrom(
     const BinaryImage &Img) const {
-  return Image == &Img && SymbolData == Img.Symbols.data() &&
-         SymbolCount == Img.Symbols.size() &&
-         ExportData == Img.Exports.data() &&
-         ExportCount == Img.Exports.size() &&
-         RangeData == Img.KnownCodeRanges.data() &&
+  return Calls->readFrom(Img) && RangeData == Img.KnownCodeRanges.data() &&
          RangeCount == Img.KnownCodeRanges.size() &&
          ContinuationCount == Img.ContinuationCodeStarts.size() &&
          CodeNamedCount == Img.CodeNamedFunctionStarts.size();
 }
 
+const ExecutableCodeOwnerIndex *
+PipelineAnalysisCache::SymbolInventory::existingCodeOwners(
+    const PipelineAnalysisCache &Cache) const {
+  for (const auto *Kept : {Cache.Facts.get(), Cache.SelectionFacts.get()})
+    if (Kept && Kept->Inputs->Inventory.get() == this)
+      return &Kept->Inputs->Owners;
+  return nullptr;
+}
+
 const std::map<va_t, std::string> &
 PipelineAnalysisCache::SymbolInventory::functionNames(
     const BinaryImage &Img) const {
-  if (!FunctionNames)
-    FunctionNames = imageFunctionNames(Img);
-  return *FunctionNames;
+  assert(Calls->readFrom(Img));
+  return Calls->functionNames();
 }
 
 const std::vector<std::pair<va_t, va_t>> &
@@ -6700,8 +6942,14 @@ PipelineAnalysisCache::SymbolInventory::runtimeRoutineCalls(
 std::shared_ptr<const PipelineAnalysisCache::SymbolInventory>
 PipelineAnalysisCache::SymbolInventory::of(const BinaryImage &Img,
                                            PipelineAnalysisCache &Cache) {
-  if (!Cache.Inventory || !Cache.Inventory->readFrom(Img))
-    Cache.Inventory = std::make_shared<const SymbolInventory>(Img);
+  if (!Cache.Inventory || !Cache.Inventory->readFrom(Img)) {
+    const auto &Memo = Cache.CalleeSignatures;
+    auto Calls = Memo ? Memo->callIndexes(Img)
+                      : std::make_shared<const ImageCallIndexes>(Img);
+    Cache.Inventory = std::make_shared<const SymbolInventory>(Img, Calls);
+    if (Memo)
+      Memo->InventoryCalls = Calls;
+  }
   return Cache.Inventory;
 }
 
@@ -6718,7 +6966,8 @@ namespace {
 /// calls giving fixed arguments; a run whose other bodies give one of its
 /// calls more takes the body again.  The cache keeps what it has room for.
 void warmCalleeFacts(
-    const BinaryImage &Img, llvm::ArrayRef<va_t> Functions,
+    const BinaryImage &Img, const ReadOnlyBytesIndex &Fixups,
+    llvm::ArrayRef<va_t> Functions,
     const std::shared_ptr<X87CallGraphCache> &Graphs,
     const std::set<va_t> &Entries, const libc::NoReturnTargetIndex &Targets,
     const NoReturnCalleeProver &Callees,
@@ -6746,13 +6995,14 @@ void warmCalleeFacts(
   parallelForEachWeighted(
       Weights,
       [&](auto Claim, size_t N) {
-        ReadOnlyBytesScope ReadScope(Img);
+        ReadOnlyBytesScope ReadScope(Fixups);
         Decoder Dec;
         if (!Dec.init(Img))
           return;
         CFGBuilder Builder;
         Builder.setKnownFuncEntries(&Entries);
         Builder.setNoReturnTargetIndex(&Targets);
+        Builder.setStackProbeIndex(&StackProbes);
         Builder.setNoReturnCalleeProver(&Callees);
         Builder.setAbsoluteRelocationRootIndex(&Roots);
         Builder.setExecutableCodeOwnerIndex(&Owners);
@@ -6836,9 +7086,7 @@ Pipeline::warmAnalysisCache(const BinaryImage &Img, const PipelineOptions &Opts,
     setOmittedImportArguments(Img, Dbg, PointerCallees,
                               /*ExportStarts=*/nullptr, &Cache.ImportCounts,
                               Summaries);
-    if (!Cache.CalleeSignatures)
-      Cache.CalleeSignatures = std::make_shared<OmittedCalleeMemo>();
-    Summaries.CalleeSignatureMemo = Cache.CalleeSignatures;
+    Summaries.CalleeSignatureMemo = Cache.calleeSignatures();
     return warmOmittedCallees(Img, Summaries, Functions);
   }
   // The entries a selected-function run of a symbol start knows (buildLowIR
@@ -6860,9 +7108,9 @@ Pipeline::warmAnalysisCache(const BinaryImage &Img, const PipelineOptions &Opts,
   // Once the image's summaries are solved, runs of these entries read no
   // callee's facts.
   if (!Facts.CallSummaries)
-    warmCalleeFacts(Img, Functions, Facts.Graphs, Facts.Entries, Inputs.Targets,
-                    Facts.Callees, Inputs.Roots, Inputs.Owners,
-                    Inputs.StackProbes, Inputs.PointerCallees,
+    warmCalleeFacts(Img, Inputs.Inventory->Fixups, Functions, Facts.Graphs,
+                    Facts.Entries, Inputs.Targets, Facts.Callees, Inputs.Roots,
+                    Inputs.Owners, Inputs.StackProbes, Inputs.PointerCallees,
                     Facts.CalleeFacts);
   return AnalysisCacheWarmup{Warmup.Retained, Facts.BodiesFull};
 }
@@ -6887,10 +7135,11 @@ bool Pipeline::prepareCallSummaries(const BinaryImage &Img,
   PipelineResult Whole;
   std::map<va_t, uint32_t> Callers;
   if (!computeCallRegisterEffects(
-          Img, Facts.Entries, Inputs.Targets, Inputs.StackProbes, Facts.Callees,
-          Inputs.Roots, &Inputs.Owners, Facts.Graphs, Inputs.PointerCallees,
-          &Inputs.ArgumentSources, Facts.CalleeFacts, Dbg,
-          &Inventory.functionNames(Img), &Inventory.ExportStarts,
+          Img, Inventory.Fixups, Facts.Entries, Inputs.Targets,
+          Inputs.StackProbes, Facts.Callees, Inputs.Roots, &Inputs.Owners,
+          Facts.Graphs, Inputs.PointerCallees, &Inputs.ArgumentSources,
+          Facts.CalleeFacts, Dbg, &Inventory.functionNames(Img),
+          &Inventory.ExportStarts,
           /*KeptImportCounts=*/nullptr, /*ImageSummaries=*/nullptr,
           /*WholeImage=*/true, Whole, &Callers))
     return false;
@@ -6944,9 +7193,7 @@ std::optional<AnalysisCacheWarmup> Pipeline::prefillCalleeSignatures(
                             &Facts.Inputs->Inventory->ExportStarts,
                             &Cache.ImportCounts, Summaries);
   pipeline_detail::applyImageCallSummaries(*Facts.CallSummaries, Summaries);
-  if (!Cache.CalleeSignatures)
-    Cache.CalleeSignatures = std::make_shared<OmittedCalleeMemo>();
-  Summaries.CalleeSignatureMemo = Cache.CalleeSignatures;
+  Summaries.CalleeSignatureMemo = Cache.calleeSignatures();
   const std::vector<va_t> &Order = Facts.CallSummaries->CalleesByCallers;
   // Past the order the cursor steps the image-wide solve of the bodies read
   // (stepGlobalCalleeSignatures) until it completes.
@@ -7034,7 +7281,7 @@ void Pipeline::buildLowIR(
         PipelineAnalysisCache::Impl::imageInputs(
             Img, Dbg, Inventory, Cache.Facts, Cache.SelectionFacts),
         std::set<va_t>(CandidateEntries.begin(), CandidateEntries.end()),
-        Restricted, /*SymbolEntries=*/!AddsEntries);
+        Restricted, /*SymbolEntries=*/!AddsEntries, Cache.RetentionLimit);
   else {
     // Earlier runs' no-return answers hold for the same facts, and replaying
     // a retained body asks them again; the screening data behind them does
@@ -7108,6 +7355,7 @@ void Pipeline::buildLowIR(
     LocalCFG.setAnalysisRecoveryEnabled(Opts.allowsAnalysisRecovery());
     LocalCFG.setKnownFuncEntries(&FuncEntries);
     LocalCFG.setNoReturnTargetIndex(&NoReturnTargets);
+    LocalCFG.setStackProbeIndex(&Inputs.StackProbes);
     LocalCFG.setNoReturnCalleeProver(&NoReturnCallees);
     LocalCFG.setAbsoluteRelocationRootIndex(&AbsoluteRelocationRoots);
     LocalCFG.setExecutableCodeOwnerIndex(CodeOwnerIndex);
@@ -7157,7 +7405,7 @@ void Pipeline::buildLowIR(
     trimFuncStorage(AllLow[I]);
   };
   parallelForEachWeighted(Weight, [&](auto Claim, size_t N) {
-    ReadOnlyBytesScope ReadScope(Img);
+    ReadOnlyBytesScope ReadScope(Inventory->Fixups);
     RegistrationStackPopMemoScope StackPopScope(StackPops);
     RegistrationLeafPrefixMemoScope LeafPrefixScope(LeafPrefixes);
     Decoder LocalDec;
@@ -7187,7 +7435,7 @@ void Pipeline::buildLowIR(
   });
   if (DeferX87Fixup)
     parallelForEachWeighted(Weight, [&](auto Claim, size_t N) {
-      ReadOnlyBytesScope ReadScope(Img);
+      ReadOnlyBytesScope ReadScope(Inventory->Fixups);
       RegistrationStackPopMemoScope StackPopScope(StackPops);
       RegistrationLeafPrefixMemoScope LeafPrefixScope(LeafPrefixes);
       Decoder LocalDec;
@@ -7313,7 +7561,7 @@ void Pipeline::buildLowIR(
     if (!RebuildGraphs)
       RebuildGraphs = Facts.createGraphCache(/*RetainBodies=*/false);
     parallelForEachWeighted(Weight, [&](auto Claim, size_t N) {
-      ReadOnlyBytesScope ReadScope(Img);
+      ReadOnlyBytesScope ReadScope(Inventory->Fixups);
       RegistrationStackPopMemoScope StackPopScope(StackPops);
       RegistrationLeafPrefixMemoScope LeafPrefixScope(LeafPrefixes);
       Decoder LocalDec;
@@ -7323,6 +7571,7 @@ void Pipeline::buildLowIR(
       LocalCFG.setAnalysisRecoveryEnabled(Opts.allowsAnalysisRecovery());
       LocalCFG.setKnownFuncEntries(&FuncEntries);
       LocalCFG.setNoReturnTargetIndex(&NoReturnTargets);
+      LocalCFG.setStackProbeIndex(&Inputs.StackProbes);
       LocalCFG.setNoReturnCalleeProver(&NoReturnCallees);
       LocalCFG.setAbsoluteRelocationRootIndex(&AbsoluteRelocationRoots);
       LocalCFG.setExecutableCodeOwnerIndex(CodeOwnerIndex);
@@ -7472,8 +7721,7 @@ void Pipeline::buildLowIR(
               Opts.OnlyFunctionEntries.empty() && !Opts.MaxFunctions &&
                   Opts.FunctionEdits.empty(),
               Shared ? &Inventory->fh4ContinuationCandidates(Img) : nullptr,
-              Inputs.SEHWritable.get(), Opts.usesSourceDeclarations(),
-              Opts.usesMachineMedIR());
+              Inputs.SEHWritable.get(), Opts.usesSourceDeclarations());
       if (!Discovered.AnalysisComplete) {
         clearContinuationRoots();
         return false;
@@ -7650,6 +7898,9 @@ void Pipeline::buildLowIR(
       AuditIt->LiftedInstructions = Low.LiftedInstructionCount;
       AuditIt->DecodeFailures = Low.DecodeFailureAddresses;
       AuditIt->UnsupportedInstructions = Low.UnsupportedInstructionAddresses;
+      if (!Low.UnsupportedInstructionAddresses.empty())
+        if (const auto Hazard = mips::findTimingHazard(Img, Low))
+          AuditIt->Diagnostic = mips::timingHazardText(*Hazard);
       AuditIt->UnprovenReturns = Low.UnprovenReturnAddresses;
       AuditIt->TruncatedPaths = Low.TruncatedPathAddresses;
       // A failed path need not be the last one in address order. Keep
@@ -7711,7 +7962,7 @@ void Pipeline::buildLowIR(
     }
     // A `bsr` the code reaches only with a nonzero source writes its result:
     // the kept destination is no read of it.
-    foldGuardedZeroSelects(Low);
+    foldGuardedZeroSelects(Low, &Img);
 
     Result.LowFuncs.push_back(std::move(Low));
     if (AuditIt != Result.FunctionAudits.end())
@@ -7730,9 +7981,10 @@ void Pipeline::buildLowIR(
     const auto &Facts = *Kept;
     const auto &Inputs = *Facts.Inputs;
     (void)computeCallRegisterEffects(
-        Img, Facts.Entries, Inputs.Targets, Inputs.StackProbes, Facts.Callees,
-        Inputs.Roots, &Inputs.Owners, Facts.Graphs, Inputs.PointerCallees,
-        &Inputs.ArgumentSources, Facts.CalleeFacts, Dbg,
+        Img, Inventory->Fixups, Facts.Entries, Inputs.Targets,
+        Inputs.StackProbes, Facts.Callees, Inputs.Roots, &Inputs.Owners,
+        Facts.Graphs, Inputs.PointerCallees, &Inputs.ArgumentSources,
+        Facts.CalleeFacts, Dbg,
         UseShared ? &Inventory->functionNames(Img) : nullptr,
         UseShared ? &Inventory->ExportStarts : nullptr,
         RunCache ? &RunCache->ImportCounts : nullptr,

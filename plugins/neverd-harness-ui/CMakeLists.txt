@@ -11,10 +11,14 @@ add_library(neverd-harness-ui MODULE
   ChatEvidence.cpp
   ChatExecution.cpp
   ChatFind.cpp
+  ChatImages.cpp
+  "${harness_dir}/client/ImageInput.cpp"
   ChatModelField.cpp
+  ChatPassage.cpp
   ChatPicker.cpp
   ChatPrompts.cpp
   ChatQueue.cpp
+  ChatTask.cpp
   ChatTranscript.cpp
   ChatUsage.cpp
   MessageText.cpp

@@ -117,6 +117,9 @@ NEVERD_API int neverd_read_bytes(neverd_session_t Sess, neverd_va_t Addr,
 // Disassembly (returns JSON array)
 // ===--------------------------------------------------------------------===//
 
+/// For a processor plugin, an unknown instruction width stops the listing
+/// at the decoded prefix and sets neverd_last_error. A known width without
+/// semantics can still produce a row with an "unsupported" reason.
 NEVERD_API const char *neverd_disasm_json(neverd_session_t Sess,
                                           neverd_va_t Addr, int MaxInsns);
 
@@ -155,7 +158,7 @@ NEVERD_API const char *neverd_disasm_json_ex(neverd_session_t Sess,
                                              neverd_va_t Addr, int MaxInsns,
                                              unsigned Options);
 
-/// Native instructions recovered for one function, in address order, starting
+/// Instructions recovered for one function, in address order, starting
 /// at FirstAddress. Uses the same CFG and recovery checks as the decompiler;
 /// skipped bytes are absent, even inside a sized function. Prepares the low
 /// function view on demand. Options select the same additive fields as raw
@@ -164,7 +167,9 @@ NEVERD_API const char *neverd_disasm_json_ex(neverd_session_t Sess,
 /// Returns {"instructions":[...],"next_address":"0x..."|null,
 /// "lift_complete":bool}. Completeness describes reachable instruction lifting,
 /// not proof that every indirect target is known. MaxInsns is clamped to
-/// 1..4096. NULL with an error for non-native images or unavailable analysis.
+/// 1..4096. Processor plugins publish checked reachable instructions and
+/// direct flow, not native stack or operand evidence. NULL with an error for
+/// EVM, SBF or unavailable analysis (including disassembly-only processors).
 NEVERD_API const char *neverd_function_disasm_json(neverd_session_t Sess,
                                                    neverd_va_t Entry,
                                                    neverd_va_t FirstAddress,
@@ -481,7 +486,8 @@ NEVERD_API const char *neverd_ir_llvm(neverd_session_t Sess,
 /// Return a schema_version=1 page of native Low/Med/High/LLVM IR with
 /// instruction anchors, or C/LLVMC with optional library regions.
 /// Representation is "low", "med", "high", "llvm", "c", "llvmc", "cpp", "rust",
-/// "go", "source" or "fast"; dialects spell the HighC page in that language and
+/// "go", "source", "fast" or an assembly view (below).
+/// Dialects spell the HighC page in that language and
 /// "source" in the function's own (C++, Rust, Go or C), adding dialect, unread
 /// and source_names (where each source name such as core::fmt::write is). Every
 /// C, LLVMC and dialect page lists identifier_symbols: the functions the
@@ -528,6 +534,11 @@ NEVERD_API const char *neverd_ir_llvm(neverd_session_t Sess,
 /// Native views prepare the requested function in fresh/restricted sessions,
 /// as neverd_prepare_function_view does; completed whole-image analyses remain
 /// available. No prior preparation or decompile call is required.
+/// "asm" pages the native function's instructions in its source language;
+/// "asm-c" forces a C wrapper. Append "-att" for AT&T syntax on x86 (Go
+/// uses a comment block). The page names its dialect and sets partial=true
+/// for a partial listing. Only instruction or failure-byte rows have an
+/// address. This reading view has no editable source or LowIR operation IDs.
 /// The call_sites representation returns original LowIR call IDs and their
 /// snapshot, including when a missing prototype prevents source emission.
 /// The fast representation pages the whole-program FAST text and instruction
@@ -535,7 +546,16 @@ NEVERD_API const char *neverd_ir_llvm(neverd_session_t Sess,
 /// and otherwise reads the whole image, which neverd_prepare_fast_view() can
 /// do ahead. The fast-bounded representation returns the same page, or
 /// mapping_status "needs_full_fast_analysis" with empty rows when the
-/// foreground read cannot establish it and the whole image was not read. Each
+/// foreground read cannot establish it and the whole image was not read.
+/// The fast-local representation reads just the function, with fewer call
+/// facts. The fast-preview representation tries a single native body under
+/// an instruction limit, returning function_only true on a preview or
+/// "needs_full_fast_analysis" and no rows if unavailable. Neither local
+/// representation supplies the whole-program cache. Each page of a partial
+/// fast listing reports partial:true, even on the last page. The complete
+/// flag refers only to pagination. A function with no listing reports
+/// left_out with the reason. A line too large for one page fails the
+/// request instead of repeating the offset. Each
 /// row of a line that starts a statement has kind "statement", mapping_status
 /// "instruction_anchor", and first the address of the instruction the
 /// statement was made from, then those of the function's other instructions

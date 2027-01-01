@@ -261,6 +261,68 @@ getX86RegistrationBodyInstructions(const BinaryImage &Image,
   return Reached;
 }
 
+std::set<va_t> getX86FinallyInteriors(const BinaryImage &Image,
+                                      const ExceptionFunction &Function) {
+  std::set<va_t> Interiors;
+  if (Image.Arch != Arch::X86 || Image.Bits != Bitness::Bits32 ||
+      !Function.Registration ||
+      llvm::none_of(Function.Registration->Scopes,
+                    [](const RegistrationScopeRecord &Scope) {
+                      return Scope.IsFinally && Scope.HandlerVA;
+                    }))
+    return Interiors;
+  csh Handle = 0;
+  if (cs_open(CS_ARCH_X86, CS_MODE_32, &Handle) != CS_ERR_OK)
+    return Interiors;
+  const auto Close = llvm::scope_exit([&] { cs_close(&Handle); });
+  if (cs_option(Handle, CS_OPT_DETAIL, CS_OPT_ON) != CS_ERR_OK)
+    return Interiors;
+  auto *Instruction = cs_malloc(Handle);
+  if (!Instruction)
+    return Interiors;
+  const auto Free = llvm::scope_exit([&] { cs_free(Instruction, 1); });
+  // Whether the instruction does nothing but set registers and flags.  The
+  // stack pointer and the frame pointer are the runtime's.
+  const auto OnlySetsRegisters = [&] {
+    for (const auto Group : {CS_GRP_JUMP, CS_GRP_CALL, CS_GRP_RET, CS_GRP_IRET,
+                             CS_GRP_INT, CS_GRP_PRIVILEGE})
+      if (cs_insn_group(Handle, Instruction, Group))
+        return false;
+    const auto &X86 = Instruction->detail->x86;
+    for (uint8_t I = 0; I < X86.op_count; ++I)
+      if (X86.operands[I].type == X86_OP_MEM &&
+          (X86.operands[I].access & CS_AC_WRITE))
+        return false;
+    cs_regs Read, Written;
+    uint8_t ReadCount = 0, WrittenCount = 0;
+    if (cs_regs_access(Handle, Instruction, Read, &ReadCount, Written,
+                       &WrittenCount) != CS_ERR_OK)
+      return false;
+    return WrittenCount &&
+           std::all_of(Written, Written + WrittenCount, [](uint16_t Reg) {
+             return Reg != X86_REG_ESP && Reg != X86_REG_EBP;
+           });
+  };
+  size_t Work = 0;
+  for (const RegistrationScopeRecord &Scope : Function.Registration->Scopes) {
+    if (!Scope.IsFinally || !Scope.HandlerVA)
+      continue;
+    for (va_t Address = Scope.HandlerVA;
+         Function.ownsCode(Address) &&
+         Work < limits::kMaxRegistrationEHStateWork;
+         ++Work) {
+      size_t Remaining = 15;
+      const uint8_t *Cursor = Image.readVA(Address, Remaining);
+      if (!Cursor ||
+          !cs_disasm_iter(Handle, &Cursor, &Remaining, &Address, Instruction) ||
+          !Instruction->detail || !OnlySetsRegisters())
+        break;
+      Interiors.insert(Address);
+    }
+  }
+  return Interiors;
+}
+
 } // namespace neverd::coff_loader
 
 namespace neverd::coff_loader::registration_detail {

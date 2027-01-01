@@ -14,6 +14,7 @@
 #include "neverd/ir/med/LowToMed.h"
 
 #include "../ARM/WindowsGuardCheck.h"
+#include "../X86/I386GOTData.h"
 #include "../X86/RegistrationEpilogue.h"
 #include "../X86/RegistrationPhysicalFrame.h"
 #include "../X86/RegistrationPrologue.h"
@@ -27,8 +28,12 @@
 #include "GoWrapperHandOff.h"
 #include "I386LinuxStackCall.h"
 #include "LowToMedCallReturnDetail.h"
+#include "M68K/ELFCalls.h"
+#include "M68K/LoopCalls.h"
 #include "MIPS/PICGlobalPointer.h"
 #include "PowerPC/ELFCalls.h"
+#include "SPU/Frame.h"
+#include "SPU/Insertions.h"
 #include "X64LinuxStackCall.h"
 
 #include "neverd/Limits.h"
@@ -47,6 +52,7 @@
 #include "neverd/ir/intrinsics/X86/X86RepState.h"
 #include "neverd/ir/intrinsics/X86/X86SgxLeaves.h"
 #include "neverd/ir/intrinsics/X86/X86Unsupported.h"
+#include "neverd/ir/low/AArch64WindowsLse.h"
 #include "neverd/ir/low/AArch64WritebackMemory.h"
 #include "neverd/ir/low/BlockRegisterConstant.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
@@ -59,12 +65,15 @@
 #include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/ir/low/LowRawEnvironment.h"
 #include "neverd/ir/low/LowScalarConstant.h"
+#include "neverd/ir/low/M68K/IntegerTrap.h"
 #include "neverd/ir/low/MIPS/MIPSControlTarget.h"
 #include "neverd/ir/low/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/low/RegistrationABI.h"
+#include "neverd/ir/low/SEHArm32Cookie.h"
 #include "neverd/ir/low/SEHArm64Cookie.h"
 #include "neverd/ir/low/SEHFrameProof.h"
 #include "neverd/ir/low/X86/X64EntryFrame.h"
+#include "neverd/ir/low/X86/X64HomeSlots.h"
 #include "neverd/ir/low/X86/X86CompactShape.h"
 #include "neverd/ir/low/X86/X86FourSourceShape.h"
 #include "neverd/ir/low/X86/X86LinuxRetpoline.h"
@@ -85,6 +94,7 @@
 #include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedShiftedReturnPaths.h"
 #include "neverd/ir/med/MedSyscallConvention.h"
+#include "neverd/ir/med/SPU/Arguments.h"
 #include "neverd/ir/med/X86/X86CpuidSubleaf.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/ir/med/X86/X86PlainFloating.h"
@@ -92,6 +102,7 @@
 #include "neverd/ir/med/X86/X86RegistrationEntry.h"
 #include "neverd/ir/med/X86/X86RegistrationSEHRegisters.h"
 #include "neverd/ir/med/X86/X86ReturnSlot.h"
+#include "neverd/ir/med/X86/X86ScalarSigns.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCVariant.h"
 #include "neverd/libc/StackProbeIndex.h"
@@ -103,6 +114,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
+#include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
 #include "neverd/loader/LinuxKernelTypes.h"
@@ -115,6 +127,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/Sequence.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/ErrorHandling.h"
@@ -123,6 +136,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <deque>
 #include <exception>
 #include <functional>
 #include <limits>
@@ -1809,6 +1823,10 @@ static std::optional<uint64_t> i386LinuxJumpRegister(const BinaryImage &Image,
 void LowToMedConverter::bindIntegerCall(
     MedBlock &Block, MedOp &MOp, const LowOp &LOp,
     const FixedIntegerCallArguments &Signature, bool TailCall) {
+  if (Signature.PointerResultRegister)
+    MOp.Output = ndVarToMedVar(
+        m68k::pointerResult(TargetArch, TargetFormat,
+                            *Signature.PointerResultRegister, LOp.Output));
   MOp.IntegerCallSignature =
       std::make_shared<FixedIntegerCallArguments>(Signature);
   MOp.CalleeRegisterArgs = 0;
@@ -1845,6 +1863,58 @@ void LowToMedConverter::bindIntegerCall(
   }
 }
 
+void LowToMedConverter::bindVariadicCall(MedOp &MOp,
+                                         llvm::ArrayRef<uint16_t> Named) {
+  const CallArgumentConvention *Convention =
+      callArgumentConvention(TargetArch, TargetFormat);
+  const TargetRegInfo &TRI = getTargetRegInfo(TargetArch);
+  const llvm::ArrayRef<uint64_t> Registers = TRI.integerParamRegs(TargetFormat);
+  const size_t Slots =
+      Convention && Convention->RegparmOnlyForInternalCalls
+          ? 0
+          : std::min<size_t>(Registers.size(), kTrackedArgSlots);
+  size_t Count = std::min(Named.size(), Slots);
+  for (size_t I = Count; I < Slots; ++I)
+    if (DispatchCallSetup[I])
+      Count = I + 1;
+  for (size_t I = 0; I < Count; ++I)
+    MOp.addInput(ndVarToMedVar(NdVar::reg(
+        Registers[I], I < Named.size() ? Named[I] : TRI.PointerSize)));
+  MOp.CalleeVariadicFrom = static_cast<int8_t>(Named.size());
+  MOp.CalleeRegisterArgs = static_cast<int8_t>(Count);
+  // The fixed stack prefix is a minimum, including untouched tail-call
+  // inputs; the rest is recovered from setup without an upper bound.
+  MOp.CalleeStackArgs =
+      Named.size() > Slots ? static_cast<int8_t>(Named.size()) : 0;
+}
+
+/// Whether a call with \p Setup passes the floating result of the call before
+/// it as its first argument by leaving that alone, below a later argument it
+/// sets.  In a \p Positional convention an integer one shows that as well.
+static bool passesResult(const CallArgumentSetup &Setup, bool Positional) {
+  constexpr uint8_t First = 1;
+  return Setup.FirstVectorMayBeResult && !Setup.Vectors[0] &&
+         (Setup.VectorsForCall ||
+          (Positional && !(Setup.Held & First) && (Setup.SetForCall & ~First)));
+}
+
+/// How many bytes of the vector register of position \p I a call with \p Setup
+/// passes, 0 where the position's integer register, which the caller sets if
+/// \p IntegerSet, holds its argument or neither does.  An integer register set
+/// in passing holds none where the vector register was set for the call alone.
+/// Where both served something else too, the integer one is the argument: a
+/// pointer is often read through before the call takes it
+/// (`total += p->x; hook(p)`), and XMM0 is where a compiler computes any
+/// number.  A call through a pointer to a variadic routine sets both alike,
+/// and that reads the integer one.
+static uint8_t numberInSlot(const CallArgumentSetup &Setup, size_t I,
+                            bool IntegerSet) {
+  const uint8_t ForNumbers = Setup.VectorsForCall & ~Setup.SetForCall;
+  return I >= Setup.Vectors.size() || (IntegerSet && !((ForNumbers >> I) & 1))
+             ? 0
+             : Setup.Vectors[I];
+}
+
 void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
                                                 const LowOp &LOp,
                                                 bool TailCall) {
@@ -1852,7 +1922,8 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
       LOp.NumInputs == 0)
     return;
   if (MOp.NumInputs == 1 &&
-      (CallSiteIntegerArguments || CallSiteFloatingArguments)) {
+      (CallSiteIntegerArguments || CallSiteFloatingArguments ||
+       CallSiteVariadicArguments)) {
     const SourceCallOccurrenceKey Site{
         LOp.Addr, LOp.Seq, LOp.Opcode,
         LOp.Inputs[0].isConst() ? std::optional<va_t>(LOp.Inputs[0].Offset)
@@ -1869,6 +1940,12 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
       if (const auto I = CallSiteFloatingArguments->find(Site);
           I != CallSiteFloatingArguments->end()) {
         bindScalarCall(Block, MOp, LOp, I->second, TailCall);
+        return;
+      }
+    if (!Explicit && CallSiteVariadicArguments)
+      if (const auto I = CallSiteVariadicArguments->find(Site);
+          I != CallSiteVariadicArguments->end()) {
+        bindVariadicCall(MOp, I->second);
         return;
       }
   }
@@ -1992,23 +2069,8 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
   if (Convention && Convention->ImportArgumentsFromPrototype &&
       CallEntryVariadicArguments && MOp.NumInputs == 1)
     if (const auto V = CallEntryVariadicArguments->find(ArgumentsKey);
-        V != CallEntryVariadicArguments->end()) {
-      const auto &Prefix = V->second;
-      MOp.CalleeVariadicFrom = static_cast<int8_t>(Prefix.size());
-      const int8_t RegisterSlots =
-          Convention->RegparmOnlyForInternalCalls ? 0 : Slots;
-      int8_t Count = std::min<int>(Prefix.size(), RegisterSlots);
-      for (int8_t I = Count; I < RegisterSlots; ++I)
-        if (DispatchCallSetup[I])
-          Count = I + 1;
-      for (int8_t I = 0; I < Count; ++I)
-        MOp.addInput(ndVarToMedVar(NdVar::reg(
-            ArgRegs[I], I < Prefix.size() ? Prefix[I] : TRI.PointerSize)));
-      MOp.CalleeRegisterArgs = Count;
-      // The fixed stack prefix is a minimum, including untouched tail-call
-      // inputs; the rest is recovered from setup without an upper bound.
-      MOp.CalleeStackArgs = Prefix.size() > RegisterSlots ? Prefix.size() : 0;
-    }
+        V != CallEntryVariadicArguments->end())
+      bindVariadicCall(MOp, V->second);
   if (((Convention && Convention->ImportArgumentsFromPrototype) ||
        TargetArch == Arch::PPC32 || TargetArch == Arch::PPC32LE) &&
       CallEntryFloatingArguments && MOp.NumInputs == 1)
@@ -2076,6 +2138,17 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
     const uint8_t Bytes = DispatchCallSetup[I];
     return Bytes == 1 || Bytes == 2 ? Bytes : TRI.PointerSize;
   };
+  // A positional convention passes a floating argument in its slot's vector
+  // register: the whole register, whose value every write reaches, and the
+  // bytes the callee reads of it.
+  const auto AddVectorSlot = [&](int8_t I, uint8_t Bytes) {
+    MOp.addInput(ndVarToMedVar(NdVar::reg(FPParamRegs[I], 16)));
+    MOp.CalleeVectorSlots |= static_cast<uint8_t>(1u << I);
+    MOp.CalleeVectorArgWidths |= static_cast<uint32_t>(Bytes <= 4   ? 1
+                                                       : Bytes <= 8 ? 2
+                                                                    : 4)
+                                 << (4 * I);
+  };
   // An indirect-call dispatcher calls the function in its target register.
   // Its arguments are the registers this function set for it, below the last
   // of which those passed through from this function's entry count too.
@@ -2085,23 +2158,26 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
       CallDispatchThunks->count(Key)) {
     int8_t Count = 0;
     for (int8_t I = 0; I < Slots; ++I)
-      if (DispatchCallSetup[I])
+      if (DispatchCallSetup[I] || VariableCallSetup.Vectors[I])
         Count = I + 1;
     MOp.Opcode = NdOp::INDIR_CALL;
     MOp.Inputs[0] = ndVarToMedVar(
         NdVar::reg(*Convention->DispatcherTargetRegister, TRI.PointerSize));
     for (int8_t I = 0; I < Count; ++I)
-      MOp.addInput(ndVarToMedVar(NdVar::reg(ArgRegs[I], SetupBytes(I))));
+      if (const uint8_t Number = VariableCallSetup.Vectors[I])
+        AddVectorSlot(I, Number);
+      else
+        MOp.addInput(ndVarToMedVar(NdVar::reg(ArgRegs[I], SetupBytes(I))));
     MOp.CalleeRegisterArgs = Count;
+    MOp.CalleeVectorArgs = 0;
   } else if (!MOp.IntegerCallSignature && Convention &&
              Convention->RegisterArgumentsFromCalleeSummary &&
              CallEntryReadGPRs && MOp.NumInputs == 1 && !GoStackCallee)
     if (auto R = CallEntryReadGPRs->find(ArgumentsKey);
         R != CallEntryReadGPRs->end() &&
+        !hasVariadicRegisterSaveArea(*Convention, CallVariadicFrom,
+                                     ArgumentsKey) &&
         !summaryListsNoParameters(*Convention, R->second, GoCallee)) {
-      // A positional convention passes a floating argument in its slot's
-      // vector register: the whole register, whose value every write
-      // reaches, and the bytes the callee reads of it.
       const bool VectorSlots = Convention->VectorArgumentsFromCalleeSummary &&
                                Convention->PositionalArgumentSlots;
       // The routine a function-pointer variable starts at tells what a call
@@ -2116,37 +2192,22 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
                    ? DispatchCallSetup[I]
                    : 0;
       };
-      // It passes the floating result of the call before it as its first
-      // argument by leaving that alone, below a later argument it sets.
-      constexpr uint8_t First = 1;
-      const bool PassesResult =
-          MayCallAnotherRoutine && VariableCallSetup.FirstVectorMayBeResult &&
-          !VariableCallSetup.Vectors[0] &&
-          (VariableCallSetup.VectorsForCall ||
-           (VectorSlots && !(VariableCallSetup.Held & First) &&
-            (VariableCallSetup.SetForCall & ~First)));
+      if (MayCallAnotherRoutine && passesResult(VariableCallSetup, VectorSlots))
+        VariableCallSetup.Vectors[0] = TRI.FPABIRegWidth;
       const auto CallerSetsVector = [&](size_t K) -> uint8_t {
-        if (!MayCallAnotherRoutine || K >= VariableCallSetup.Vectors.size())
-          return 0;
-        return K == 0 && PassesResult ? TRI.FPABIRegWidth
-                                      : VariableCallSetup.Vectors[K];
+        return MayCallAnotherRoutine && K < VariableCallSetup.Vectors.size()
+                   ? VariableCallSetup.Vectors[K]
+                   : 0;
       };
       auto SlotVectorWidth = [&](int8_t I) -> uint8_t {
         if (!VectorSlots || static_cast<size_t>(I) >= FPParamRegs.size() ||
             static_cast<unsigned>(I) >= kX64VectorArgumentFamilies ||
             R->second[ArgRegs[I] / 8])
           return 0;
-        // A register set in passing holds no argument where the slot's vector
-        // register was set for the call alone.  Where both served something
-        // else too, the integer one is the argument: a pointer is often read
-        // through before the call takes it (`total += p->x; hook(p)`), and
-        // XMM0 is where a compiler computes any number.  A call through a
-        // pointer to a variadic routine sets both alike, and that reads the
-        // integer one.
-        const uint8_t ForNumbers =
-            VariableCallSetup.VectorsForCall & ~VariableCallSetup.SetForCall;
         const uint8_t Set =
-            CallerSets(I) && !((ForNumbers >> I) & 1) ? 0 : CallerSetsVector(I);
+            MayCallAnotherRoutine
+                ? numberInSlot(VariableCallSetup, I, CallerSets(I) != 0)
+                : 0;
         return std::max(R->second[kX64VectorFamilyBase + I], Set);
       };
       // The summary reads every register the callee takes arguments in:
@@ -2194,12 +2255,7 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
       // entered with too, unless an earlier call left something else there.
       for (int8_t I = 0; I < Count; ++I) {
         if (const uint8_t Vector = SlotVectorWidth(I)) {
-          MOp.addInput(ndVarToMedVar(NdVar::reg(FPParamRegs[I], 16)));
-          MOp.CalleeVectorSlots |= static_cast<uint8_t>(1u << I);
-          MOp.CalleeVectorArgWidths |= static_cast<uint32_t>(Vector <= 4   ? 1
-                                                             : Vector <= 8 ? 2
-                                                                           : 4)
-                                       << (4 * I);
+          AddVectorSlot(I, Vector);
           continue;
         }
         uint8_t Width = R->second[ArgRegs[I] / 8];
@@ -2336,21 +2392,36 @@ MedFunc
 LowToMedConverter::convert(const LowFunc &SourceLow, Arch TheArch,
                            BinaryFormat Fmt,
                            const FixedIntegerCallArguments *BoundEntry) {
+  return convertWithUnwindFallback(SourceLow, TheArch, Fmt, BoundEntry,
+                                   /*ForCallSignature=*/false);
+}
+
+MedFunc LowToMedConverter::convertCallSignature(const LowFunc &Low,
+                                                Arch TheArch,
+                                                BinaryFormat Fmt) {
+  return convertWithUnwindFallback(Low, TheArch, Fmt, nullptr,
+                                   /*ForCallSignature=*/true);
+}
+
+MedFunc LowToMedConverter::convertWithUnwindFallback(
+    const LowFunc &SourceLow, Arch TheArch, BinaryFormat Fmt,
+    const FixedIntegerCallArguments *BoundEntry, bool ForCallSignature) {
   SEHLocalUnwindExitsEnabled = true;
   ModeledSEHLocalUnwindExits = false;
   try {
-    return convertFunction(SourceLow, TheArch, Fmt, BoundEntry);
+    return convertFunction(SourceLow, TheArch, Fmt, BoundEntry,
+                           ForCallSignature);
   } catch (const LowToMedConversionError &) {
     if (!ModeledSEHLocalUnwindExits)
       throw;
   }
   SEHLocalUnwindExitsEnabled = false;
-  return convertFunction(SourceLow, TheArch, Fmt, BoundEntry);
+  return convertFunction(SourceLow, TheArch, Fmt, BoundEntry, ForCallSignature);
 }
 
 MedFunc LowToMedConverter::convertFunction(
     const LowFunc &SourceLow, Arch TheArch, BinaryFormat Fmt,
-    const FixedIntegerCallArguments *BoundEntry) {
+    const FixedIntegerCallArguments *BoundEntry, bool ForCallSignature) {
   TargetArch = TheArch;
   TargetFormat = Fmt;
   auto Physical = Image && TheArch == Arch::X86 && Fmt == BinaryFormat::COFF
@@ -2368,25 +2439,65 @@ MedFunc LowToMedConverter::convertFunction(
           : std::nullopt;
   if (SEHPhysical)
     Physical = std::move(SEHPhysical->Function);
+  llvm::SmallVector<std::pair<ImportedCallSlotFacts::Operation, va_t>, 0>
+      MIPSImports;
   if (Image && isMIPS(TheArch) && Image->Arch == TheArch &&
       Fmt == BinaryFormat::ELF) {
-    const auto StaticSlot = [&](va_t Slot) {
-      return StaticAllocatorSlots->contains(Slot) ||
-             StaticReleaseSlots->contains(Slot);
+    // The source ABI needs the imported signature before SSA, while
+    // the argument registers and the stack still have physical names.
+    // Project the address proved from entry t9, keeping the load and
+    // the indirect transfer intact.
+    const bool TypedImports =
+        (isMIPSO32(TheArch) || isMIPSN32(TheArch) || isMIPSN64(TheArch)) &&
+        CallEntryFloatingArguments && !CallEntryFloatingArguments->empty() &&
+        !Image->IsRelocatable && !Image->functionHasBytePatch(SourceLow.Entry);
+    const auto TypedSlot = [&](va_t Slot) {
+      return TypedImports && CallEntryFloatingArguments->contains(Slot) &&
+             !Image->hasBytePatchIn(Slot, Image->getPointerSize()) &&
+             !importCalleeName(*Image, Slot).empty();
+    };
+    const auto CallSlot = [&](va_t Slot) {
+      return (StaticAllocatorSlots && (StaticAllocatorSlots->contains(Slot) ||
+                                       StaticReleaseSlots->contains(Slot))) ||
+             TypedSlot(Slot);
     };
     Physical = projectMIPSPICGlobalPointer(
         SourceLow, *Image,
-        StaticAllocatorSlots ? llvm::function_ref<bool(va_t)>(StaticSlot)
-                             : nullptr);
+        StaticAllocatorSlots || TypedImports
+            ? llvm::function_ref<bool(va_t)>(CallSlot)
+            : nullptr,
+        [&](va_t Slot) -> const FloatingCallArguments * {
+          if (!TypedSlot(Slot) ||
+              (UserPrototypeCallees && UserPrototypeCallees->contains(Slot)) ||
+              importOwnRoutine(*Image, CallArgumentSources, Slot))
+            return nullptr;
+          return &CallEntryFloatingArguments->find(Slot)->second;
+        },
+        [&](int Block, size_t Index, va_t Slot) {
+          if (TypedSlot(Slot) &&
+              !importOwnRoutine(*Image, CallArgumentSources, Slot))
+            MIPSImports.emplace_back(
+                ImportedCallSlotFacts::Operation{Block, Index}, Slot);
+        });
   }
-  if (Image && TheArch == Arch::AArch64 && Fmt == BinaryFormat::COFF &&
+  if (Image && TheArch == Arch::ARM && Fmt == BinaryFormat::COFF &&
       SourceReturnProjectionEnabled && !BoundEntry)
+    Physical = seh_local_unwind::projectArm32StackCookie(*Image, SourceLow);
+  if (Image && TheArch == Arch::AArch64 && Fmt == BinaryFormat::COFF &&
+      SourceReturnProjectionEnabled && !BoundEntry) {
     Physical = seh_local_unwind::projectArm64StackCookie(*Image, SourceLow);
+    if (!Physical)
+      Physical = projectWindowsArm64Lse(*Image, SourceLow);
+  }
+  if (Image && TheArch == Arch::SPU && Fmt == BinaryFormat::ELF &&
+      SourceReturnProjectionEnabled && !BoundEntry)
+    Physical = spu::projectInsertions(*Image, SourceLow);
   const LowFunc &Low = Physical ? *Physical : SourceLow;
   // The unwind protocol counts the original BL and its implicit allocation.
   // Reusing the expanded SP arithmetic would count the cookie slot twice.
   const LowFunc &UnwindEvidence =
-      TheArch == Arch::AArch64 && Physical ? SourceLow : Low;
+      (TheArch == Arch::AArch64 || TheArch == Arch::ARM) && Physical ? SourceLow
+                                                                     : Low;
   if (isPowerPC(TheArch))
     requirePPCConditionalReturnLinks(Low);
   const bool MIPS16Literals =
@@ -2436,6 +2547,7 @@ MedFunc LowToMedConverter::convertFunction(
   bool HasAArch64ExceptionReturn = false;
   bool TransfersAArch64PlatformRegister = false;
   bool HasMIPSScalarValues = false;
+  bool HasMIPSTrap = false;
   bool HasMIPSAccumulatorTransport = false;
   for (const LowBlock &Block : Low.Blocks)
     for (const LowOp &Op : Block.Ops) {
@@ -2526,10 +2638,13 @@ MedFunc LowToMedConverter::convertFunction(
         HasAArch64SystemRegister |=
             TheArch == Arch::AArch64 &&
             (Id == Intrinsic::Mrs || Id == Intrinsic::Msr);
+        if (m68k::isIntegerTrap(Id) && !m68k::validTrap(Op, TheArch))
+          throw LowToMedConversionError(m68k::MalformedTrap);
         if (mips::isScalarIntrinsic(Id) &&
             !mipsScalarLowShapeIsValid(Op, TheArch))
           throw LowToMedConversionError(mips::kMalformedScalar);
         HasMIPSScalarValues |= mips::isScalarIntrinsic(Id);
+        HasMIPSTrap |= Id == Intrinsic::MIPSTrapIf;
         HasMIPSAccumulatorTransport |=
             Id == Intrinsic::MIPSAccumulatorAfterWrite;
         HasMatrixTransfer |= Id == Intrinsic::A64_SmeStateTransfer;
@@ -2720,6 +2835,10 @@ MedFunc LowToMedConverter::convertFunction(
       }
     }
   NextVarId = 0;
+  // Record the original binding while a captured register target still
+  // names its slot. Keep the indirect call and its actual return value.
+  llvm::SmallVector<MIPSImportedPointer, 2> ImportedPointers;
+  llvm::SmallVector<MIPSImportedBuffer, 2> ImportedBuffers;
   NextCallSiteId = 1;
   StackSlots.clear();
   RegVarMap.clear();
@@ -2800,6 +2919,7 @@ MedFunc LowToMedConverter::convertFunction(
           }
           return importBytePointerCount(*Image, Slot, N) ? N * Word : 0;
         });
+    CachedImports.Calls.insert(MIPSImports.begin(), MIPSImports.end());
   }
   const auto PopAt = [&](va_t Target) -> uint32_t {
     if (CalleePopMap)
@@ -2836,6 +2956,8 @@ MedFunc LowToMedConverter::convertFunction(
   using OccurrenceKey = std::pair<va_t, int>;
   const RelativeLiteralOutputs RelativeLiterals =
       armRelativeLiteralOutputs(Low, TheArch, Fmt);
+  const std::map<OccurrenceKey, uint64_t> PoolNumbers =
+      armPoolNumbers(Low, TheArch);
   const auto ZeroExtendedAddresses =
       x86ZeroExtendedAddressOutputs(Low, TheArch);
 
@@ -2858,6 +2980,10 @@ MedFunc LowToMedConverter::convertFunction(
   Func.TruncatedPathAddresses.insert(Low.TruncatedPathAddresses.begin(),
                                      Low.TruncatedPathAddresses.end());
   Func.ExceptionMetadata = Low.ExceptionMetadata;
+  if (TheArch == Arch::AArch64 && Physical && Image && Low.ExceptionMetadata &&
+      Low.ExceptionMetadata->Cxx && Low.ExceptionMetadata->GSCookie)
+    Func.ArmCxxLocalBytes =
+        seh_local_unwind::arm64CxxGuardFrame(*Image, SourceLow).value_or(0);
   Func.SEHTerminationFrameBytes = collectLowSEHTerminationFrames(Low, TheArch);
   Func.SEHHomedArguments = collectLowSEHHomedArguments(Low, TheArch);
   Func.EntryMachineFrameBytes = x64EntryMachineFrameBytes(Low, TheArch);
@@ -2870,9 +2996,10 @@ MedFunc LowToMedConverter::convertFunction(
   Func.ReturnsNoX87Value = Low.ReturnsNoX87Value;
   Func.ForwardsArguments =
       CallArgumentForwarders && CallArgumentForwarders->count(Low.Entry);
-  bool HasReturn = false, AllX87Returns = true;
+  bool HasCall = false, HasReturn = false, AllX87Returns = true;
   for (const LowBlock &Block : Low.Blocks)
-    for (const LowOp &Op : Block.Ops)
+    for (const LowOp &Op : Block.Ops) {
+      HasCall |= Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL;
       if (Op.Opcode == NdOp::RETURN) {
         HasReturn = true;
         AllX87Returns &=
@@ -2880,6 +3007,7 @@ MedFunc LowToMedConverter::convertFunction(
             Op.Inputs[0].Size == 10 &&
             getTargetRegInfo(TheArch).isX87StackReg(Op.Inputs[0].Offset);
       }
+    }
   Func.ExplicitX87ReturnValue = HasReturn && AllX87Returns;
   if (KnownRegistrationFrameFacts &&
       KnownRegistrationFrameFacts->Entry == Low.Entry) {
@@ -2919,6 +3047,10 @@ MedFunc LowToMedConverter::convertFunction(
     static CallSetupState behindCall() { return {{}, uint8_t(~0u)}; }
     /// Whether the Ith holds what the function was entered with.
     bool untouched(size_t I) const { return !((Leftover | Written) >> I & 1); }
+    /// Whether it does on some paths, where the function sets it on others.
+    bool partlySet(size_t I) const {
+      return !Bytes[I] && !(Leftover >> I & 1) && (Written >> I & 1);
+    }
     bool operator==(const CallSetupState &) const = default;
   };
   static_assert(kTrackedArgSlots <= 8);
@@ -2926,19 +3058,29 @@ MedFunc LowToMedConverter::convertFunction(
   const CallArgumentConvention *Convention =
       callArgumentConvention(TheArch, Fmt);
   const TargetRegInfo &ConventionRegs = getTargetRegInfo(TheArch);
+  std::optional<uint64_t> PointerResult;
+  if (TheArch == Arch::M68K && Fmt == BinaryFormat::ELF) {
+    if (BoundEntry)
+      PointerResult = BoundEntry->PointerResultRegister;
+    else if (CallEntryIntegerArguments)
+      if (const auto It = CallEntryIntegerArguments->find(Low.Entry);
+          It != CallEntryIntegerArguments->end())
+        PointerResult = It->second.PointerResultRegister;
+  }
   const llvm::ArrayRef<uint64_t> ArgRegs = ConventionRegs.integerParamRegs(Fmt);
   const size_t ArgSlots = std::min<size_t>(ArgRegs.size(), kTrackedArgSlots);
   CallSetupState AllArgs;
   std::fill_n(AllArgs.Bytes.begin(), ArgSlots,
               static_cast<uint8_t>(ConventionRegs.FullRegWidth));
   const bool TrackDispatchArgs =
-      Convention &&
+      HasCall && Convention &&
       ((Convention->DispatcherTargetRegister && CallDispatchThunks &&
         !CallDispatchThunks->empty()) ||
        (Convention->VariadicFromSummary && CallVariadicFrom &&
         !CallVariadicFrom->empty()) ||
        (Convention->VariadicImportArgumentsInRegisters && Image) ||
        (CallEntryVariadicArguments && !CallEntryVariadicArguments->empty()) ||
+       (CallSiteVariadicArguments && !CallSiteVariadicArguments->empty()) ||
        // A call through a function-pointer variable passes what its caller
        // set in a slot the variable's first routine ignores (bindCall).
        (CallArgumentSources && !CallArgumentSources->empty()));
@@ -2975,40 +3117,60 @@ MedFunc LowToMedConverter::convertFunction(
       }
   };
   if (TrackDispatchArgs) {
-    std::map<int, size_t> IndexOf;
     MergeWrites.resize(Low.Blocks.size());
     for (size_t B = 0; B < Low.Blocks.size(); ++B) {
-      IndexOf[Low.Blocks[B].Id] = B;
       std::set<size_t> MergeReads;
       findMaskedMerges(Low.Blocks[B], MergeWrites[B], MergeReads);
     }
     CallSetupIn.assign(Low.Blocks.size(), AllArgs);
-    if (!CallSetupIn.empty())
-      CallSetupIn[0] = {};
-    for (bool Changed = true; Changed;) {
-      Changed = false;
-      for (size_t B = 0; B < Low.Blocks.size(); ++B) {
-        CallSetupState In = B == 0 ? CallSetupState{} : AllArgs;
-        bool AnyPred = false;
-        for (int P : Low.Blocks[B].Preds) {
-          auto It = IndexOf.find(P);
-          if (It == IndexOf.end())
-            continue;
-          CallSetupState Out = CallSetupIn[It->second];
-          const std::vector<LowOp> &Ops = Low.Blocks[It->second].Ops;
-          for (size_t O = 0; O < Ops.size(); ++O)
-            StepCallSetup(Out, Ops[O], It->second, O);
-          for (size_t I = 0; I < ArgSlots; ++I)
-            In.Bytes[I] = std::min(In.Bytes[I], Out.Bytes[I]);
-          In.Leftover |= Out.Leftover;
-          In.Written |= Out.Written;
+    CallSetupIn.front() = {};
+  }
+  if (TrackDispatchArgs &&
+      (Low.Blocks.size() > 1 || !Low.Blocks.front().Preds.empty())) {
+    llvm::DenseMap<int, size_t> IndexOf;
+    IndexOf.reserve(Low.Blocks.size());
+    for (const auto &[B, Block] : llvm::enumerate(Low.Blocks))
+      IndexOf[Block.Id] = B;
+    // Follow the edges used for the meet, including a back edge to the
+    // entry. A block need only run again when its input changes.
+    struct Readers {
+      llvm::SmallVector<size_t, 2> Blocks;
+      bool Queued = true;
+    };
+    std::vector<Readers> Next(Low.Blocks.size());
+    std::deque<size_t> Work;
+    for (size_t B = 0; B < Low.Blocks.size(); ++B) {
+      bool AnyPred = false;
+      for (int P : Low.Blocks[B].Preds)
+        if (auto It = IndexOf.find(P); It != IndexOf.end()) {
+          Next[It->second].Blocks.push_back(B);
           AnyPred = true;
         }
-        if (B != 0 && !AnyPred)
-          In = CallSetupState::behindCall();
-        if (In != CallSetupIn[B]) {
-          CallSetupIn[B] = In;
-          Changed = true;
+      if (B != 0 && !AnyPred)
+        CallSetupIn[B] = CallSetupState::behindCall();
+      Work.push_back(B);
+    }
+    while (!Work.empty()) {
+      const size_t B = Work.front();
+      Work.pop_front();
+      Next[B].Queued = false;
+      if (Next[B].Blocks.empty())
+        continue;
+      CallSetupState Out = CallSetupIn[B];
+      for (const auto &[O, Op] : llvm::enumerate(Low.Blocks[B].Ops))
+        StepCallSetup(Out, Op, B, O);
+      // The guaranteed bytes can only shrink and the possibilities only
+      // grow. Meeting a later output subsumes this block's earlier one.
+      for (size_t S : Next[B].Blocks) {
+        CallSetupState &In = CallSetupIn[S];
+        const CallSetupState Before = In;
+        for (size_t I = 0; I < ArgSlots; ++I)
+          In.Bytes[I] = std::min(In.Bytes[I], Out.Bytes[I]);
+        In.Leftover |= Out.Leftover;
+        In.Written |= Out.Written;
+        if (In != Before && !Next[S].Queued) {
+          Work.push_back(S);
+          Next[S].Queued = true;
         }
       }
     }
@@ -3016,7 +3178,7 @@ MedFunc LowToMedConverter::convertFunction(
   // What is set for a call through a variable that may change, or through a
   // dispatcher, for the few functions that make one.
   std::optional<CallArgumentSetups> ArgumentSetups;
-  const auto SetupAt = [&](const LowBlock &Block, size_t Index) {
+  const auto Setups = [&]() -> CallArgumentSetups & {
     if (!ArgumentSetups)
       ArgumentSetups.emplace(
           Low.Blocks, ConventionRegs, Fmt, [&](const LowOp &Call) {
@@ -3024,22 +3186,52 @@ MedFunc LowToMedConverter::convertFunction(
               return false;
             const auto Writes = CallMayWriteGPRs->find(Call.Inputs[0].Offset);
             return Writes != CallMayWriteGPRs->end() &&
-                   !(Writes->second & kFPReturnWriteBit);
+                   !(Writes->second & kNumberResultBit);
           });
-    return ArgumentSetups->at(Block, Index);
+    return *ArgumentSetups;
   };
-  // Leaves in DispatchCallSetup the arguments of the dispatcher call at op
-  // Index of Block, whose registers hold what State says.  A register set for
-  // the call alone is one, and so are the positions below it.  One that served
-  // something else first, as the R9 a caller loads its port number through, is
-  // one only where each position below holds something: what this function set
-  // there, or a parameter of its own it left in place.  Those reach up to the
-  // last register it reads.
+  // Whether the function writes a vector register that can hold an argument.
+  std::optional<bool> WritesNumbers;
+  const auto MayPassNumbers = [&] {
+    if (!WritesNumbers) {
+      const auto Numbers = ConventionRegs.floatingParamRegs(Fmt);
+      WritesNumbers = llvm::any_of(Low.Blocks, [&](const LowBlock &Block) {
+        return llvm::any_of(Block.Ops, [&](const LowOp &Op) {
+          return Op.Output.isReg() &&
+                 llvm::is_contained(Numbers, Op.Output.Offset);
+        });
+      });
+    }
+    return *WritesNumbers;
+  };
+  // Counts in DispatchCallSetup the registers of a call that some paths set
+  // and others leave as the function was entered with them, where Setup tells
+  // that they are set for the call alone or still hold that parameter, changed:
+  // `if (tagged && !(p &= ~3)) return; hook(p)` tests p before it passes it.
+  const auto CountPartlySet = [&](const CallArgumentSetup &Setup,
+                                  const CallSetupState &State) {
+    for (size_t I = 0; I < ArgSlots; ++I)
+      if (State.partlySet(I) && (((Setup.SetForCall | Setup.Entered) >> I) & 1))
+        DispatchCallSetup[I] =
+            static_cast<uint8_t>(ConventionRegs.FullRegWidth);
+  };
+  // Leaves in DispatchCallSetup and in the Vectors of VariableCallSetup the
+  // arguments of the dispatcher call at op Index of Block, whose registers hold
+  // what State says.  A register set for the call alone is one, and so are the
+  // positions below it.  One that served something else first, as the R9 a
+  // caller loads its port number through, is one only where each position below
+  // holds something: what this function set there, or a parameter of its own it
+  // left in place.  Those reach up to the last register it reads.
   const auto KeepDispatcherArguments = [&](const LowBlock &Block, size_t Index,
                                            const CallSetupState &State) {
+    VariableCallSetup = {};
+    const bool Positional = Convention->PositionalArgumentSlots;
     const auto End = DispatchCallSetup.begin() + ArgSlots;
     const auto Gap = std::find(DispatchCallSetup.begin(), End, 0);
-    if (std::all_of(Gap, End, [](uint8_t Bytes) { return Bytes == 0; }))
+    const auto Slots = llvm::seq<size_t>(0, ArgSlots);
+    if (std::all_of(Gap, End, [](uint8_t Bytes) { return Bytes == 0; }) &&
+        llvm::none_of(Slots, [&](size_t I) { return State.partlySet(I); }) &&
+        !(Positional && MayPassNumbers()))
       return;
     size_t Parameters = ArgSlots;
     if (CallEntryReadGPRs)
@@ -3047,18 +3239,25 @@ MedFunc LowToMedConverter::convertFunction(
           Reads != CallEntryReadGPRs->end())
         while (Parameters && !Reads->second[ArgRegs[Parameters - 1] / 8])
           --Parameters;
-    const CallArgumentSetup Setup = SetupAt(Block, Index);
+    CallArgumentSetup Setup = Setups().at(Block, Index);
+    CountPartlySet(Setup, State);
+    if (passesResult(Setup, Positional))
+      Setup.Vectors[0] = ConventionRegs.FPABIRegWidth;
+    std::array<uint8_t, CallArgumentSetup::kRegisters> Numbers{};
     size_t Count = 0;
     bool Filled = true;
-    for (size_t I = 0; I < ArgSlots; ++I)
-      if (!DispatchCallSetup[I]) {
-        Filled &= (I < Parameters && ((Setup.Held >> I) & 1)) ||
-                  (Convention->PositionalArgumentSlots &&
-                   I < Setup.Vectors.size() && Setup.Vectors[I]);
-      } else if (Filled || ((Setup.SetForCall >> I) & 1)) {
+    for (size_t I = 0; I < ArgSlots; ++I) {
+      if (Positional)
+        Numbers[I] = numberInSlot(Setup, I, DispatchCallSetup[I] != 0);
+      const uint8_t ForCall =
+          Numbers[I] ? Setup.VectorsForCall : Setup.SetForCall;
+      if (!Numbers[I] && !DispatchCallSetup[I]) {
+        Filled &= I < Parameters && ((Setup.Held >> I) & 1);
+      } else if (Filled || ((ForCall >> I) & 1)) {
         Count = I + 1;
         Filled = true;
       }
+    }
     // Setting none, it may hand on the registers it was entered with below the
     // first it wrote, and nothing says how many: the call stops at them.
     if (!Count) {
@@ -3069,6 +3268,60 @@ MedFunc LowToMedConverter::convertFunction(
         return;
     }
     std::fill(DispatchCallSetup.begin() + Count, DispatchCallSetup.end(), 0);
+    std::copy_n(Numbers.begin(), Count, VariableCallSetup.Vectors.begin());
+  };
+  // A Win64 wrapper can take a stack argument and forward a whole suffix
+  // of its register parameters to a local variadic prologue. The entry
+  // summary includes those reads (settleX64HomeSpills). A tail transfer
+  // can additionally replace low bytes of a word supplied by the caller.
+  std::optional<X64VariadicTail> VariadicTail;
+  if (TheArch == Arch::X64 && Fmt == BinaryFormat::COFF && CallVariadicFrom)
+    if (const auto It = CallVariadicFrom->find(Low.Entry);
+        It != CallVariadicFrom->end() && It->second > 0)
+      VariadicTail =
+          x64VariadicTail(CallRegisterBodyView(Low), Low.Entry, It->second);
+  const bool TraceVariadicInputs =
+      TheArch == Arch::X64 && Fmt == BinaryFormat::COFF && CallVariadicFrom &&
+      !CallVariadicFrom->empty() && Low.Blocks.size() > 1 &&
+      lowBlocksShowEveryEntry(CallRegisterBodyView(Low)) &&
+      llvm::none_of(Low.Blocks, [](const LowBlock &B) {
+        return !B.ExceptionalPreds.empty() || !B.ExceptionalSuccs.empty();
+      });
+  const auto KeepVariadicArguments = [&](va_t Target, bool Tail,
+                                         const CallSetupState &State) {
+    const bool Passes = Tail && VariadicTail && VariadicTail->Target == Target;
+    if (Low.Blocks.size() != 1 && (Tail ? !Passes : !TraceVariadicInputs))
+      return;
+    const auto From = CallVariadicFrom->find(Target);
+    if (From == CallVariadicFrom->end() || From->second <= 0 ||
+        static_cast<size_t>(From->second) >= ArgSlots)
+      return;
+    if (Tail) {
+      // A forwarding jump has the same open suffix as the prologue
+      // receiving it. Its callers determine how many words are available.
+      const auto Own = CallVariadicFrom->find(Low.Entry);
+      if (Own == CallVariadicFrom->end() || Own->second != From->second)
+        return;
+    } else {
+      if (!CallEntryStackArgs || !CallEntryReadGPRs)
+        return;
+      const auto Stack = CallEntryStackArgs->find(Low.Entry);
+      const auto Reads = CallEntryReadGPRs->find(Low.Entry);
+      if (Stack == CallEntryStackArgs->end() ||
+          Stack->second <= static_cast<int>(ArgSlots) ||
+          Reads == CallEntryReadGPRs->end())
+        return;
+      for (size_t I = From->second; I < ArgSlots; ++I)
+        if (Reads->second[ArgRegs[I] / 8] != ConventionRegs.FullRegWidth)
+          return;
+    }
+    for (size_t I = From->second; I < ArgSlots; ++I)
+      if (!State.untouched(I) &&
+          !(Passes && ((VariadicTail->Partial >> (ArgRegs[I] / 8)) & 1)))
+        return;
+    std::fill(DispatchCallSetup.begin() + From->second,
+              DispatchCallSetup.begin() + ArgSlots,
+              ConventionRegs.FullRegWidth);
   };
   size_t LowBlockIndex = 0;
   size_t CallTargetWork = limits::ir::kSourceFrameAnalysisRemaining;
@@ -3201,6 +3454,7 @@ MedFunc LowToMedConverter::convertFunction(
 
     // MB only grows while its operations are converted.
     PreSSAMedCallTargets CallTargets(TheArch, Image);
+    std::optional<m68k::LoopTargets> LoopTargets;
     size_t BoundaryIndex = 0;
     for (size_t LowOpIndex = 0; LowOpIndex < LB.Ops.size(); ++LowOpIndex) {
       if (&LB.Ops[LowOpIndex] == IRQ64.data()) {
@@ -3256,8 +3510,6 @@ MedFunc LowToMedConverter::convertFunction(
         ++ShadowAccess;
         continue;
       }
-      // A call through a slot that always holds one of the image's own
-      // functions calls that function (BinaryImage::ConstantCodeSlots).
       std::optional<LowOp> ResolvedCall;
       std::optional<MedCallTarget> CachedTarget;
       if (const auto &Call = LB.Ops[LowOpIndex];
@@ -3273,6 +3525,16 @@ MedFunc LowToMedConverter::convertFunction(
       // read before SSA and use the same slot and argument proofs as a
       // native indirect call. SP inside the stub is not the caller's SP.
       const auto &Physical = LB.Ops[LowOpIndex];
+      if (TheArch == Arch::M68K && Image && Image->IsRelocatable)
+        if (const auto *Address = m68k::checkedAddress(LB, LowOpIndex)) {
+          const auto Target =
+              CallTargets.resolve(MB, ndVarToMedVar(*Address), &CallTargetWork);
+          if (Target &&
+              ((!Target->ThroughSlot && Target->addressesImage(true) &&
+                !(Target->Address & 1)) ||
+               m68k::immutableImportSlot(*Image, *Target)))
+            continue;
+        }
       if (LinuxCalls && SourceReturnProjectionEnabled && Image &&
           Physical.Opcode == NdOp::CALL && Physical.NumInputs == 1 &&
           Physical.Inputs[0].isConst()) {
@@ -3306,6 +3568,16 @@ MedFunc LowToMedConverter::convertFunction(
         }
         const bool AnalystSite = OriginalSite && SourceCallSiteHints &&
                                  SourceCallSiteHints->count(*OriginalSite);
+        if (!CachedTarget && !AnalystSite && OriginalSite &&
+            TheArch == Arch::M68K && SourceCalleeFunctions &&
+            Call.Inputs[0].isReg()) {
+          if (!LoopTargets)
+            LoopTargets = m68k::loopRegisterTargets(
+                *Image, Low, LB, *SourceCalleeFunctions, CallTargetWork);
+          if (const auto It = LoopTargets->find(Call.Inputs[0].Offset);
+              It != LoopTargets->end())
+            CachedTarget = MedCallTarget{It->second, false};
+        }
         if (CachedTarget && !CachedTarget->ThroughSlot && !AnalystSite) {
           const auto Target = qualifiedMIPSCallTarget(*Image, LB, LowOpIndex,
                                                       CachedTarget->Address);
@@ -3326,12 +3598,20 @@ MedFunc LowToMedConverter::convertFunction(
           ResolvedCall->Opcode = NdOp::CALL;
           ResolvedCall->Inputs[0] =
               NdVar::cst(CachedTarget->Address, Call.Inputs[0].Size);
+        } else if (TheArch == Arch::M68K && CachedTarget && !AnalystSite &&
+                   m68k::immutableImportSlot(*Image, *CachedTarget)) {
+          // Constant INDIR_CALL operands name import storage. Retain its
+          // binding without exposing the object's synthetic address.
+          ResolvedCall = Call;
+          ResolvedCall->Inputs[0] =
+              NdVar::dataAddress(CachedTarget->Address, Call.Inputs[0].Size);
         }
       }
+      // A MIPS target also requires the call instruction's mode contract.
+      // The normalized slot address alone cannot authorize a mode change.
       if (const LowOp &Call = LB.Ops[LowOpIndex];
-          Image && !isPowerPC64ELFv1(TheArch) &&
-          Call.Opcode == NdOp::INDIR_CALL && Call.NumInputs >= 1 &&
-          Call.Inputs[0].isConst())
+          Image && isMIPS(TheArch) && Call.Opcode == NdOp::INDIR_CALL &&
+          Call.NumInputs >= 1 && Call.Inputs[0].isConst())
         if (auto It = Image->ConstantCodeSlots.find(Call.Inputs[0].Offset);
             It != Image->ConstantCodeSlots.end()) {
           const auto Target =
@@ -3468,6 +3748,20 @@ MedFunc LowToMedConverter::convertFunction(
       }
       if (MOp.Opcode == NdOp::CALL || MOp.Opcode == NdOp::INDIR_CALL) {
         MOp.CallSiteId = NextCallSiteId++;
+        if (TheArch == Arch::X86 && Low.AnalysisOnly &&
+            Low.RegistrationStates && Low.RegistrationStates->Display) {
+          const auto &Display = *Low.RegistrationStates->Display;
+          if (const auto It = Display.FinallyClobbers.find({LOp.Addr, LOp.Seq});
+              It != Display.FinallyClobbers.end()) {
+            if (LOp.Opcode != NdOp::CALL || LOp.NumInputs != 1 ||
+                !LOp.Inputs[0].isConst() ||
+                LOp.Inputs[0].Offset != It->second.Target ||
+                !Display.NoValueCalls.count(LOp.Addr))
+              throw LowToMedConversionError(
+                  "mismatched i386 finally call register effects");
+            MOp.FinallyClobberedGPRs = It->second.Families;
+          }
+        }
         if (Image)
           MOp.RegisterContract = callRegisterContractOf(
               *Image, Low.Entry,
@@ -3529,6 +3823,12 @@ MedFunc LowToMedConverter::convertFunction(
       } else {
         for (uint8_t I = 0; I < LOp.NumInputs; ++I)
           MOp.addInput(ndVarToMedVar(LOp.Inputs[I]));
+      }
+      if (PointerResult && MOp.Opcode == NdOp::RETURN) {
+        if (LOp.NumInputs != 1)
+          throw LowToMedConversionError("missing M68K pointer return operand");
+        MOp.Inputs[0] = ndVarToMedVar(
+            m68k::pointerResult(TheArch, Fmt, *PointerResult, LOp.Inputs[0]));
       }
       // A stored scalar can coincide with a per-CPU symbol. This also
       // applies to a PUSH of a flag below the usual global threshold:
@@ -3721,6 +4021,10 @@ MedFunc LowToMedConverter::convertFunction(
         }
       }
       DispatchCallSetup = CallSetup.Bytes;
+      if (Convention && Convention->VariadicFromSummary &&
+          Convention->PositionalArgumentSlots && CallVariadicFrom &&
+          LOp.Opcode == NdOp::CALL && LOp.NumInputs && LOp.Inputs[0].isConst())
+        KeepVariadicArguments(LOp.Inputs[0].Offset, MOp.IsTailCall, CallSetup);
       if (Convention && Convention->DispatcherTargetRegister &&
           CallDispatchThunks && LOp.Opcode == NdOp::CALL &&
           LOp.NumInputs >= 1 && LOp.Inputs[0].isConst() &&
@@ -3766,8 +4070,10 @@ MedFunc LowToMedConverter::convertFunction(
               importCalleeName(*Image, Variable->first).empty() &&
               !Image->readOnlyAfterRelocations(Variable->first,
                                                ConventionRegs.PointerSize);
-          if (MayCallAnotherRoutine)
-            VariableCallSetup = SetupAt(LB, LowOpIndex);
+          if (MayCallAnotherRoutine) {
+            VariableCallSetup = Setups().at(LB, LowOpIndex);
+            CountPartlySet(VariableCallSetup, CallSetup);
+          }
         }
       if (LOp.Opcode == NdOp::CALL && LOp.NumInputs >= 1 &&
           LOp.Inputs[0].isConst() && Image)
@@ -3812,6 +4118,53 @@ MedFunc LowToMedConverter::convertFunction(
         MOp.SourceCallHint = std::make_shared<const SourceCallTypeHint>(*Site);
       } else if (!bindFormattedCall(MB, MOp, LOp))
         applyCallRegisterEffect(MB, MOp, LOp, TailCall);
+      // An ordinary Win64 callback can load a scalar through the integer
+      // register of the same position. Keep which vector the call alone
+      // reads before SSA hides the address calculation. No search into
+      // predecessors is needed to distinguish these local writes.
+      if (TheArch == Arch::X64 && Fmt == BinaryFormat::COFF && Convention &&
+          Convention->PositionalArgumentSlots &&
+          LOp.Opcode == NdOp::INDIR_CALL && LOp.NumInputs == 1 &&
+          MOp.Opcode == NdOp::INDIR_CALL && MOp.NumInputs == 1 &&
+          !LOp.Inputs[0].isConst() && !RegisterCallSlot && !CallArgumentsFrom &&
+          MOp.CalleeRegisterArgs < 0 && MOp.CalleeVectorArgs < 0 &&
+          !MOp.ExactArguments && LB.ExceptionalPreds.empty() &&
+          MayPassNumbers()) {
+        const auto Setup = Setups().inBlock(LB, LowOpIndex);
+        for (size_t I = 0;
+             I < ArgSlots && I < sizeof(MOp.IndirectVectorSetup) * 2; ++I) {
+          const auto Bytes = numberInSlot(Setup, I, /*IntegerSet=*/true);
+          if (Bytes == sizeof(float) || Bytes == sizeof(double) ||
+              Bytes == ConventionRegs.FPABIRegWidth)
+            MOp.IndirectVectorSetup |= uint16_t(Bytes / sizeof(float))
+                                       << (4 * I);
+        }
+      }
+      // Across a join the call's own block may set only the first few
+      // arguments. Preserve which later registers the caller updated
+      // before SSA, while reads of a loop counter or a scratch pointer
+      // are still visible. A clobbered position breaks the prefix.
+      if (LOp.Opcode == NdOp::INDIR_CALL && LOp.NumInputs == 1 &&
+          MOp.Opcode == NdOp::INDIR_CALL && MOp.NumInputs == 1 &&
+          !LOp.Inputs[0].isConst() && !RegisterCallSlot && !CallArgumentsFrom &&
+          MOp.CalleeRegisterArgs < 0 && !MOp.ExactArguments && Convention &&
+          Convention->IndirectCallsTakePrecedingSetup && !LB.Preds.empty() &&
+          LB.ExceptionalPreds.empty()) {
+        const auto Setup = Setups().at(LB, LowOpIndex);
+        for (size_t I = 0; I < ArgSlots; ++I) {
+          if (!((Setup.Held >> I) & 1)) {
+            // A call on one edge may have clobbered this slot. Keep a
+            // partially written argument and any earlier positions a
+            // later setup establishes. A register used to index the
+            // target table does not by itself establish them.
+            if (I && ((CallSetup.Leftover >> I) & 1) && !CallSetup.Bytes[I] &&
+                !(Setup.SetForCall >> I))
+              MOp.IndirectArgumentGap = static_cast<uint8_t>(I);
+            break;
+          }
+          MOp.IndirectArgumentUpdates |= Setup.UpdatedForCall & (1u << I);
+        }
+      }
       // A write barrier defines only the buffer space it returns, in its own
       // register, and returns nothing where it performs the store itself
       // (GoWriteBarrierKind): no result register changes.
@@ -4281,6 +4634,15 @@ MedFunc LowToMedConverter::convertFunction(
         MOp.addInput(MedVar::makeConst(Proof.TargetVA, 4, Proof.Provenance,
                                        Proof.TargetOwnerVA));
       }
+      // A word of a literal pool that nothing relocates is a number.
+      if (const auto Number = PoolNumbers.find(MaterializationKey);
+          Number != PoolNumbers.end() && MOp.Opcode == NdOp::LOAD &&
+          MOp.IntrinsicOutputs.empty()) {
+        MOp.Opcode = NdOp::COPY;
+        MOp.NumInputs = 0;
+        MOp.addInput(MedVar::makeConst(Number->second, MOp.Output.Size,
+                                       ConstantAddressProvenance::Scalar));
+      }
       // The zero extension that completes an x86-64 relocated 32-bit address
       // holds that whole address.
       if (const auto Completed = ZeroExtendedAddresses.find(MaterializationKey);
@@ -4348,6 +4710,29 @@ MedFunc LowToMedConverter::convertFunction(
         Save.Output = Snapshot->second;
         Save.addInput(MOp.Output);
         MB.Ops.push_back(std::move(Save));
+      }
+      if (QualifyMIPSReturns && Image && MOp.ScalarCallSignature &&
+          MOp.CallSiteId && !MOp.SourceCallHint && !CallArgumentsFrom &&
+          !TailCall && LOp.NumInputs) {
+        const va_t Target =
+            LOp.Inputs[0].isConst() ? LOp.Inputs[0].Offset : RegisterCallSlot;
+        const auto &Signature = *MOp.ScalarCallSignature;
+        if (Target && Signature.ReturnKind == NdTypeKind::Ptr) {
+          // Static allocation analysis requires its own binding evidence.
+          if (const auto Origin = mipsImportedPointerOrigin(
+                  *Image, Low.Entry, Target, Signature, CallArgumentSources,
+                  UserPrototypeCallees);
+              Origin && (!StaticAllocatorSlots ||
+                         *Origin != MIPSImportedPointer::Allocation))
+            ImportedPointers.push_back({MOp.CallSiteId, *Origin});
+        } else if (Target && Signature.ReturnKind == NdTypeKind::Int &&
+                   llvm::any_of(Signature.Scalars,
+                                [](const auto &Arg) { return Arg.Pointer; })) {
+          if (const auto Buffer = mipsImportedBuffer(
+                  *Image, Low.Entry, Target, MOp.CallSiteId, Signature,
+                  CallArgumentSources, UserPrototypeCallees))
+            ImportedBuffers.push_back(*Buffer);
+        }
       }
       if (isMIPS(TheArch) && !isMIPS64(TheArch) && MOp.ScalarCallSignature &&
           MOp.ScalarCallSignature->MIPS16Parameters &&
@@ -4582,8 +4967,14 @@ MedFunc LowToMedConverter::convertFunction(
               Op.Inputs[0].isConst() &&
               Image->PPC32PLTGOTDisplacements.contains(Op.Inputs[0].ConstVal))
             throw LowToMedConversionError("PPC32 PIC PLT call requires SSA");
+    if (TheArch == Arch::SPU && Fmt == BinaryFormat::ELF &&
+        SourceReturnProjectionEnabled)
+      for (const auto &B : Func.Blocks)
+        for (const auto &Op : B.Ops)
+          if (!Op.Dead && Op.Opcode == NdOp::INDIR_CALL)
+            throw LowToMedConversionError("SPU source callback requires SSA");
     Func.SkippedSSA = true;
-    if (isPowerPC(TheArch) || TheArch == Arch::AArch64)
+    if (isPowerPC(TheArch) || TheArch == Arch::AArch64 || TheArch == Arch::SPU)
       materializePredicatedEffects(Func, Low);
     if (isMIPS(TheArch))
       requireMIPSSourceAccumulators(Func);
@@ -4773,17 +5164,25 @@ MedFunc LowToMedConverter::convertFunction(
         usesGoRegisterArguments(*Image, Low.Entry))
       if (const std::optional<uint64_t> Goroutine = goRoutineRegister(TheArch))
         elideGoWrapperPanicHandOff(Func, *Goroutine, GoGoroutinePanicOffset);
+    const GPRReadWidths *OwnEntryReads = nullptr;
+    if (CallEntryReadGPRs)
+      if (const auto Reads = CallEntryReadGPRs->find(Low.Entry);
+          Reads != CallEntryReadGPRs->end())
+        OwnEntryReads = &Reads->second;
+    // Keep the bound used by direct callers even if local simplification
+    // removes an access to a word in the outgoing area.
+    if (HasCall && OwnEntryReads && TheArch == Arch::X64 &&
+        Fmt == BinaryFormat::COFF)
+      for (size_t K = 0; K < ArgSlots; ++K)
+        if (const auto Family = gprFamilyOf(TheArch, ArgRegs[K]);
+            Family && (*OwnEntryReads)[*Family] == ConventionRegs.PointerSize)
+          Func.Win64EntryWordReads |= 1u << K;
     // Go's internal ABI enters a function with X15 zero, and its calls keep
     // it so (CallRegisterContract::GoInternal).  Assembly that takes Go's
     // argument registers follows that ABI (goAssemblyTakesRegisterArguments):
     // `runtime.memclrNoHeapPointers` stores X15 as its zero.  So does a Duff's
     // device routine (goDuffDeviceAt), which compiled code alone calls, at
     // whichever entry: `runtime.duffzero` stores X15 sixty-four times.
-    const GPRReadWidths *OwnEntryReads = nullptr;
-    if (CallEntryReadGPRs)
-      if (const auto Reads = CallEntryReadGPRs->find(Low.Entry);
-          Reads != CallEntryReadGPRs->end())
-        OwnEntryReads = &Reads->second;
     if (Image && TheArch == Arch::X64 && !Func.Blocks.empty() &&
         (usesGoRegisterArguments(*Image, Low.Entry) ||
          (goDuffDeviceAt(*Image, Low.Entry) &&
@@ -4802,8 +5201,8 @@ MedFunc LowToMedConverter::convertFunction(
     simplifyCfg(Func);
     debugVerifyMedFunc(Func, "simplifyCfg");
 
-    // ARM predication, MIPS annulled slots, PowerPC conditional transfers
-    // and AArch64 Linux alternatives use execution-unit guards.
+    // ARM predication, MIPS annulled slots, PowerPC conditional transfers,
+    // SPU event calls and AArch64 Linux alternatives use execution-unit guards.
     // Materialize that micro-CFG before SSA so the skip path keeps the incoming
     // architectural registers while the effect path receives the new
     // definitions.  Doing this in the LLVM emitter would be too late: SSA would
@@ -4825,6 +5224,13 @@ MedFunc LowToMedConverter::convertFunction(
     debugVerifyMedFunc(Func, "liftRuntimeRoutineCalls");
     modelArmDivModCalls(Func);
     debugVerifyMedFunc(Func, "modelArmDivModCalls");
+
+    spu::CallbackEntries SPUCallbacks;
+    if (TheArch == Arch::SPU && Fmt == BinaryFormat::ELF &&
+        SourceReturnProjectionEnabled)
+      spu::prepareFrameCalls(Func, SourceCalleeFunctions, NextVarId,
+                             SPUCallbacks,
+                             [&](const NdVar &V) { return ndVarToMedVar(V); });
 
     splitEntryLoopHeader(Func);
     debugVerifyMedFunc(Func, "splitEntryLoopHeader");
@@ -4918,6 +5324,14 @@ MedFunc LowToMedConverter::convertFunction(
         }
       }
       bool PrivateSaves = false;
+      const auto IsLocalMIPSEntry = [&](va_t Entry) {
+        return Image && mips::hasClassicProcedureMode(*Image) &&
+               !Image->functionHasBytePatch(Func.Entry) &&
+               !Image->functionHasBytePatch(Entry) &&
+               Image->isFunctionEntryCandidateAt(Entry) &&
+               Image->hasFunctionSymbolAt(Entry, nullptr,
+                                          /*IncludeBoundaryGuesses=*/false);
+      };
       MIPSReturnsQualified = hasMIPSSourceReturnTargets(
           Low, Func, TheArch, Fmt, ResultInputs, StaticAllocatorCalls,
           &Func.UsesStaticAllocatorBinding,
@@ -4925,7 +5339,8 @@ MedFunc LowToMedConverter::convertFunction(
                   (StaticAllocatorSlots && AllStaticCallsBound)
               ? &PrivateSaves
               : nullptr,
-          SavedMIPSFPRs, MIPSByteTransfer, MIPSFrames);
+          SavedMIPSFPRs, MIPSByteTransfer, MIPSFrames, IsLocalMIPSEntry,
+          ImportedPointers, ImportedBuffers);
       if (StaticAllocatorSlots && AllStaticCallsBound)
         Func.PreservesStaticAllocationBindings = PrivateSaves;
       if (!SavedMIPSFPRs.empty()) {
@@ -4976,7 +5391,8 @@ MedFunc LowToMedConverter::convertFunction(
     // Model a call's 64-bit integer return on 32-bit targets (i386 EDX:EAX,
     // ARM32 R1:R0): the lifter did not model the call as defining the high-half
     // register, so reconnect post-call reads of it to the call's high result.
-    modelCallWideIntReturn(Func, TargetArch, nullptr, &SourceLow);
+    modelCallWideIntReturn(Func, TargetArch, nullptr, &SourceLow,
+                           LinuxCalls != nullptr);
     debugVerifyMedFunc(Func, "modelCallWideIntReturn");
 
     // Post-SSA pass: fix sub-register reads that should reference a loop PHI.
@@ -5064,25 +5480,34 @@ MedFunc LowToMedConverter::convertFunction(
       }
     }
 
-    // Complementary direction: the block above fixes a narrow read that should
-    // come from a wider loop PHI; this fixes a WIDE read that must merge a
-    // narrower loop-carried sub-register PHI (e.g. byte-popcount `movl %edi`
-    // over `shrb %dil`).  Runs post-SSA so the narrow phi is visible.
-    mergeLoopCarriedPartialReads(Func);
-    debugVerifyMedFunc(Func, "mergeLoopCarriedPartialReads");
-
-    // ARM/AArch64 analogue: a wide vector (Q) read at a loop header that
+    // ARM/AArch64: a wide vector (Q) read at a loop header that
     // resolves to the loop-invariant preamble value because only its 64-bit
     // halves (D sub-registers) are loop-carried via phis.  Reconstruct from the
     // half phis.
     mergeLoopCarriedVectorReads(Func);
     debugVerifyMedFunc(Func, "mergeLoopCarriedVectorReads");
 
+    if (TheArch == Arch::X86 && Image && !Low.I386GetPcOccurrences.empty())
+      if (const auto GOT = Image->linkedI386GlobalOffsetTable()) {
+        // Use the same POP witnesses here and on the final SSA below. The
+        // bindings at this point must not survive the intervening rewrites.
+        resolveI386GetPcModels(Func, Low.I386GetPcOccurrences);
+        x86::bindI386GotData(Func, Low, *Image, *GOT);
+        Func.I386GetPcModels.clear();
+      }
+
+    // A mask that changes a scalar's sign says how wide the scalar is, which
+    // ABI discovery then finds for the parameter it arrived in.
+    if (Image && readX86SignMasks(Func, TheArch, Fmt, *Image,
+                                  [this] { return allocVarId(); }))
+      debugVerifyMedFunc(Func, "readX86SignMasks");
+
     // A selection a dominating branch decides takes its arm before ABI
     // discovery, so the arm it never takes reads no register: `bsf` keeps
     // its destination where its source is zero, which a test before it
     // has ruled out.
-    if (foldDominatedSelects(Func))
+    const bool Decided = foldDominatedSelects(Func);
+    if (Decided)
       debugVerifyMedFunc(Func, "foldDominatedSelects");
     // A PHI arm that a selection never takes where the arm's edge leaves
     // reads no register (`ite ne; ldrne r3, [r5]; addeq r3, r0, #12` where
@@ -5090,6 +5515,13 @@ MedFunc LowToMedConverter::convertFunction(
     // with it, before ABI discovery invents a parameter for what they read.
     if (foldUnobservedPhiArms(Func))
       debugVerifyMedFunc(Func, "foldUnobservedPhiArms");
+    // Nor does a selection whose readers now read the arm that holds there:
+    // `cmp r2, #0; movne r1, #0; strbne r1, [r2]` stores the zero, and what
+    // R1 held is no parameter.
+    if (Decided) {
+      runDce(Func);
+      debugVerifyMedFunc(Func, "runDce(selections)");
+    }
     // A CPUID whose constant leaf ignores ECX reads no sub-leaf.
     if (TheArch == Arch::X64 || TheArch == Arch::X86)
       if (dropIgnoredCpuidSubleaves(Func))
@@ -5202,7 +5634,9 @@ MedFunc LowToMedConverter::convertFunction(
     if (LinuxCalls && SourceReturnProjectionEnabled && !Func.SkippedSSA &&
         !BoundEntry)
       bindColdEntryComparison(Func, *Image);
-    detectCc(Func, TheArch, Fmt, BoundEntry, LinuxEntry);
+    if (!SPUCallbacks.empty())
+      spu::bindCallbackInputs(Func);
+    detectCc(Func, TheArch, Fmt, BoundEntry, LinuxEntry, ForCallSignature);
     if (XenBridge)
       Func.IsVariadic = true;
     // An interrupt handler takes no arguments: what it reads of the
@@ -5239,6 +5673,13 @@ MedFunc LowToMedConverter::convertFunction(
     if (getTargetRegInfo(TheArch).ArithmeticWritesFlags) {
       runDce(Func);
       debugVerifyMedFunc(Func, "runDce");
+    }
+    // Each condition is now one comparison.  A way no run takes goes before
+    // anything asks what reaches a return or a read of the frame.
+    if (SourceReturnProjectionEnabled && foldDecidedBranches(Func)) {
+      propagate(Func);
+      runDce(Func);
+      debugVerifyMedFunc(Func, "foldDecidedBranches");
     }
 
     // Compiled Go code reads the goroutine its ABI keeps in a register.  On
@@ -5365,6 +5806,12 @@ MedFunc LowToMedConverter::convertFunction(
             NextVarId = std::max(NextVarId, Op.Inputs[I].Id + 1);
       }
     }
+    if (HasMIPSTrap && SourceReturnProjectionEnabled &&
+        recoverGuardedMIPSWordDivisions(Func, TheArch,
+                                        [this] { return allocVarId(); })) {
+      runDce(Func);
+      debugVerifyMedFunc(Func, "recoverGuardedMIPSWordDivisions");
+    }
     // A constant division reads as the C that writes it once SSA and
     // propagation have settled its operations, before any selector plan
     // binds them.
@@ -5400,6 +5847,15 @@ MedFunc LowToMedConverter::convertFunction(
         debugVerifyMedFunc(Func, "foldEfiSelectorSpill");
       }
       preserveX86LinuxObservations(Func, *Image);
+    }
+    if (TheArch == Arch::SPU && Fmt == BinaryFormat::ELF &&
+        SourceReturnProjectionEnabled) {
+      bool Changed = spu::projectMemory(Func, SourceCalleeFunctions);
+      Changed |= spu::dispatchCallbacks(Func, SPUCallbacks);
+      if (Changed) {
+        runDce(Func);
+        debugVerifyMedFunc(Func, "projectSPUMemory");
+      }
     }
     if (TheArch == Arch::X86 && Fmt == BinaryFormat::COFF)
       x86_registration::discardUnusedNestedFinallyStackRoots(Func);

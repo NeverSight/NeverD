@@ -13,6 +13,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../../safety/StackSlotFlow.h"
+#include "../../CallbackReturnPath.h"
 #include "../X86/I386RegisterSetup.h"
 #include "../pass/MedEntryStackOffsets.h"
 #include "MedABIPassDetail.h"
@@ -48,6 +49,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -84,11 +86,10 @@ static bool callKeepsArgumentRegister(const AbiCallContext &C, const MedOp &Op,
 }
 
 namespace {
-/// The shape forwardsIndirectly takes, over the argument registers of
-/// \p Layout: no write to one of them, and one call, an indirect one the
-/// function returns from at once, whose target comes from one of them or
-/// from a parameter through loads, constant offsets and copies.
-bool forwardsThroughArgument(const MedFunc &Func, const TargetRegInfo &TRI,
+/// The indirect call takes the entry registers. Its target comes from
+/// one of them or from a parameter through loads, constant offsets
+/// and copies. A subsequent direct call may take its result.
+bool forwardsThroughArgument(const MedFunc &Func, const BinaryImage &Img,
                              const IntegerArgumentLayout &Layout) {
   if (Func.SourceTypeHint || Func.ExactRegisterParameters)
     return false;
@@ -99,35 +100,75 @@ bool forwardsThroughArgument(const MedFunc &Func, const TargetRegInfo &TRI,
   const auto IsArgument = [&](const MedVar &V) {
     return V.Kind == MedVar::Reg && Layout.registerIndex(V.RegOff) >= 0;
   };
-  // Only the stack pointer is restored between the call and the return.
-  const auto ReturnsAtOnce = [&](const MedBlock &Block, size_t Call) {
-    for (size_t I = Call + 1; I < Block.Ops.size(); ++I) {
-      const MedOp &Op = Block.Ops[I];
-      if (Op.Opcode == NdOp::RETURN)
-        return true;
-      if ((Op.Opcode != NdOp::INT_ADD && Op.Opcode != NdOp::COPY) ||
-          Op.Output.Kind != MedVar::Reg || Op.Output.RegOff != TRI.StackPointer)
-        return false;
-    }
-    return false;
-  };
-  // Where the function defines each value, and its one call.
+  // Where the function defines each value, and its one indirect call.
   std::map<Key, const MedOp *> Defs;
   const MedOp *Call = nullptr;
+  bool GuardedReturn = false;
   for (const MedBlock &Block : Func.Blocks) {
-    if (llvm::any_of(Block.Phis,
-                     [&](const auto &Phi) { return IsArgument(Phi.Output); }))
+    bool Returning = GuardedReturn;
+    if (Returning && Block.isRuntimeEntry())
+      return false;
+    // The common exit can also join the scratch register's two
+    // versions. This definition is downstream of the callback.
+    if (!GuardedReturn && llvm::any_of(Block.Phis, [&](const auto &Phi) {
+          return IsArgument(Phi.Output);
+        }))
       return false;
     for (size_t I = 0; I < Block.Ops.size(); ++I) {
       const MedOp &Op = Block.Ops[I];
       if (Op.Opcode == NdOp::CALL)
         return false;
       if (Op.Opcode == NdOp::INDIR_CALL) {
-        if (Call || Op.NumInputs < 1 || !ReturnsAtOnce(Block, I))
+        // The call-register solve has checked the return sequence in
+        // LowIR. SSA may express an integer result adjustment through
+        // temporaries. Check that the same call still leads to the return.
+        if (Call || Op.NumInputs < 1)
           return false;
+        const MedOp &Last = Block.Ops.back();
+        if (Last.Opcode != NdOp::RETURN) {
+          if (Last.Opcode != NdOp::COND_BR || Last.NumInputs != 2)
+            return false;
+          const MedBlockIdIndex Blocks(Func);
+          if (!Blocks.unique() || !detail::callbackReturnPath(
+                                      Block, Last.Inputs[0].ConstVal,
+                                      [&](int Id) { return Blocks.first(Id); }))
+            return false;
+        }
         Call = &Op;
+        // A copy to RCX for the next call is not a definition of an
+        // incoming argument of this one. Check both calls and the copy
+        // before skipping over the result's use.
+        const size_t Next = I + 2;
+        Returning = !Block.isRuntimeEntry() && !Op.IsTailCall &&
+                    detail::wholeWin64CallbackReturn(Img, Func.Blocks, Block);
+        if (Returning && Last.Opcode == NdOp::COND_BR) {
+          // The entry is first. Both remaining blocks follow the call,
+          // in either storage order, with no independent entry.
+          if (!Block.isFunctionEntry(Func.Entry) ||
+              llvm::any_of(Func.ModuleAnalysisRoots,
+                           [&](va_t Root) { return Root != Func.Entry; }))
+            return false;
+          GuardedReturn = true;
+          continue;
+        }
+        if (Returning &&
+            detail::callsWithCallbackResult(
+                Img, Block, Next,
+                [](const MedVar &V, uint64_t Reg, unsigned Size) {
+                  return V.Kind == MedVar::Reg && V.RegOff == Reg &&
+                         V.Size == Size;
+                },
+                [](const MedVar &V) { return V.ConstVal; },
+                /*MayBindResult=*/true) &&
+            !Block.Ops[Next].IsTailCall)
+          I = Next;
         continue;
       }
+      // LowIR checked the return sequence. A temporary in an argument
+      // register after the call supplies neither its target nor its inputs.
+      // Still reject additional calls above.
+      if (Returning)
+        continue;
       // Only the entry's copy of an argument register to itself.
       if (IsArgument(Op.Output) &&
           !(Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
@@ -167,6 +208,60 @@ bool forwardsThroughArgument(const MedFunc &Func, const TargetRegInfo &TRI,
 }
 } // namespace
 
+// Visit full predecessor blocks, except for the first visit to the use.
+// A PHI limits only that first step to the edges carrying the entry value.
+static bool
+incomingArgumentReaches(const MedFunc &Func, const MedBlock &Use,
+                        size_t UseIndex, size_t &Remaining, const auto &Lookup,
+                        const auto &Clobbers,
+                        const safety::detail::ExactPhiGraph *Graph = nullptr,
+                        const std::set<int> *Incoming = nullptr) {
+  std::vector<std::pair<const MedBlock *, size_t>> Work{{&Use, UseIndex}};
+  std::set<int> Seen;
+  bool ReachedEntry = false;
+  while (!Work.empty()) {
+    auto [B, End] = Work.back();
+    Work.pop_back();
+    if (!Remaining || End > B->Ops.size() || !B->ExceptionalPreds.empty())
+      return false;
+    --Remaining;
+    // Revisit the call block on a backedge: the entire previous iteration,
+    // including its calls, must preserve the incoming value as well.
+    if (End == B->Ops.size() && !Seen.insert(B->Id).second)
+      continue;
+    if (Graph && (B->isRuntimeEntry() || B->Preds.size() > Remaining ||
+                  !Graph->hasCompleteNormalPredecessors(*B)))
+      return false;
+    auto Root = Func.ModuleAnalysisRoots.lower_bound(B->StartAddr);
+    if (Root != Func.ModuleAnalysisRoots.end() &&
+        (*Root == B->StartAddr || *Root < B->EndAddr) && *Root != Func.Entry)
+      return false;
+    for (size_t I = 0; I < End; ++I) {
+      if (!Remaining)
+        return false;
+      --Remaining;
+      if (Clobbers(B->Ops[I]))
+        return false;
+    }
+    if (B == &Func.Blocks.front()) {
+      ReachedEntry = true;
+      if (B->Preds.empty())
+        continue;
+    } else if (B->Preds.empty())
+      return false;
+    for (int Id : B->Preds) {
+      if (Incoming && B == &Use && End == UseIndex && !Incoming->contains(Id))
+        continue;
+      const MedBlock *P = Lookup(Id);
+      if (!P ||
+          (!Graph && std::count(P->Succs.begin(), P->Succs.end(), B->Id) != 1))
+        return false;
+      Work.emplace_back(P, P->Ops.size());
+    }
+  }
+  return ReachedEntry;
+}
+
 bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex,
                                  bool CallsKeep) {
   if (C.Func.Blocks.empty() || C.CallIdx < 0)
@@ -177,53 +272,71 @@ bool incomingArgumentReachesCall(const AbiCallContext &C, int ArgIndex,
       C.Blocks ? *C.Blocks : OwnBlocks.emplace(C.Func);
   if (!Blocks.unique())
     return false;
-  std::vector<std::pair<const MedBlock *, size_t>> Work{
-      {&C.Blk, static_cast<size_t>(C.CallIdx)}};
-  std::set<int> Seen;
-  bool ReachedEntry = false;
-  while (!Work.empty()) {
-    auto [B, End] = Work.back();
-    Work.pop_back();
-    if (!Remaining-- || End > B->Ops.size() || !B->ExceptionalPreds.empty())
-      return false;
-    // Revisit the call block on a backedge: the entire previous iteration,
-    // including its calls, must preserve the incoming value as well.
-    if (End == B->Ops.size() && !Seen.insert(B->Id).second)
+  const auto Clobbers = [&](const MedOp &Op) {
+    if (endsCallArgumentSetup(Op, /*RegistersOnly=*/true) &&
+        !(CallsKeep && callKeepsArgumentRegister(C, Op, ArgIndex)) &&
+        !(CallsKeep && C.TheArch == Arch::X86 && !C.CI.IsIndirect &&
+          static_cast<unsigned>(ArgIndex) < C.Layout.Registers.size() &&
+          i386KeepsSetup(Op, C.Layout.Registers[ArgIndex])))
+      return true;
+    if (Op.Output.Kind == MedVar::Reg && Op.Output.Size &&
+        C.Layout.registerIndex(Op.Output.RegOff) == ArgIndex &&
+        !(Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+          Op.Inputs[0] == Op.Output))
+      return true;
+    return false;
+  };
+  return incomingArgumentReaches(
+      C.Func, C.Blk, C.CallIdx, Remaining,
+      [&](int Id) { return Blocks.first(Id); }, Clobbers);
+}
+
+bool incomingArgumentOnPhiEdge(const MedFunc &Func, const MedBlock &Block,
+                               const PhiNode &Phi,
+                               const safety::detail::ExactPhiGraph &Graph,
+                               size_t &Remaining, size_t BeforeOp) {
+  const auto &V = Phi.Output;
+  if (Func.SkippedSSA || !Func.CompleteLiftCoverage || Func.Blocks.empty() ||
+      !Func.Blocks.front().Preds.empty() ||
+      Graph.blockById(Block.Id) != &Block ||
+      !Func.Blocks.front().isFunctionEntry(Func.Entry) ||
+      &Block == &Func.Blocks.front() || Block.isRuntimeEntry() ||
+      Phi.ExceptionalEntry || V.Kind != MedVar::Reg || V.Id < 0 ||
+      V.SSAVer < 0 || !V.Size || Phi.Args.size() > Remaining ||
+      !Graph.hasCompleteIncoming(&Block - Func.Blocks.data(), Phi))
+    return false;
+  Remaining -= Phi.Args.size();
+  // The renamer uses version -1 only if no definition or alias displaced
+  // the original register. Do not reinterpret an unspecified clobber.
+  auto Entry = V;
+  Entry.SSAVer = -1;
+  std::set<int> Incoming;
+  for (const auto &[Pred, Arg] : Phi.Args) {
+    if (Arg.Kind != MedVar::Reg || Arg.SSAVer >= 0)
       continue;
-    auto Root = C.Func.ModuleAnalysisRoots.lower_bound(B->StartAddr);
-    if (Root != C.Func.ModuleAnalysisRoots.end() &&
-        (*Root == B->StartAddr || *Root < B->EndAddr) && *Root != C.Func.Entry)
+    if (!safety::detail::sameRegisterOccurrence(Entry, Arg))
       return false;
-    for (size_t I = 0; I < End; ++I) {
-      if (!Remaining--)
-        return false;
-      const auto &Op = B->Ops[I];
-      if (endsCallArgumentSetup(Op, /*RegistersOnly=*/true) &&
-          !(CallsKeep && callKeepsArgumentRegister(C, Op, ArgIndex)) &&
-          !(CallsKeep && C.TheArch == Arch::X86 && !C.CI.IsIndirect &&
-            static_cast<unsigned>(ArgIndex) < C.Layout.Registers.size() &&
-            i386KeepsSetup(Op, C.Layout.Registers[ArgIndex])))
-        return false;
-      if (Op.Output.Kind == MedVar::Reg && Op.Output.Size &&
-          C.Layout.registerIndex(Op.Output.RegOff) == ArgIndex &&
-          !(Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
-            Op.Inputs[0] == Op.Output))
-        return false;
-    }
-    if (B == &C.Func.Blocks.front()) {
-      ReachedEntry = true;
-      if (B->Preds.empty())
-        continue;
-    } else if (B->Preds.empty())
-      return false;
-    for (int Id : B->Preds) {
-      const MedBlock *P = Blocks.first(Id);
-      if (!P || std::count(P->Succs.begin(), P->Succs.end(), B->Id) != 1)
-        return false;
-      Work.emplace_back(P, P->Ops.size());
-    }
+    Incoming.insert(Pred);
   }
-  return ReachedEntry;
+  if (Incoming.empty())
+    return false;
+  const auto Overlaps = [&](const MedVar &Out) {
+    if (Out.Kind != MedVar::Reg)
+      return false;
+    if (!Out.Size)
+      return Out.RegOff == V.RegOff;
+    return Out.RegOff <= V.RegOff ? V.RegOff - Out.RegOff < Out.Size
+                                  : Out.RegOff - V.RegOff < V.Size;
+  };
+  return incomingArgumentReaches(
+      Func, Block, BeforeOp, Remaining,
+      [&](int Id) { return Graph.blockById(Id); },
+      [&](const MedOp &Op) {
+        return endsCallArgumentSetup(Op, /*RegistersOnly=*/true) ||
+               Overlaps(Op.Output) ||
+               llvm::any_of(Op.IntrinsicOutputs, Overlaps);
+      },
+      &Graph, &Incoming);
 }
 
 bool forwardsIndirectly(const MedFunc &Func, const BinaryImage &Img) {
@@ -233,7 +346,7 @@ bool forwardsIndirectly(const MedFunc &Func, const BinaryImage &Img) {
       Img.ExceptionMetadata.GoModule)
     return false;
   const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
-  return forwardsThroughArgument(Func, TRI,
+  return forwardsThroughArgument(Func, Img,
                                  TRI.integerArgumentLayout(Format)) &&
          !Img.findImportAt(Func.Entry);
 }
@@ -281,11 +394,40 @@ static bool reusesWin32StreamSlot(const AbiCallContext &C,
          C.CallStackOffset(Push.Inputs[0]) == 0;
 }
 
+bool mayBeMadeFromStackPointer(const MedVar &V, const TargetRegInfo &TRI,
+                               MedDefSiteIndex &Definitions) {
+  std::vector<MedVar> Pending{V};
+  std::set<std::tuple<int, int, int, uint64_t>> Seen;
+  while (!Pending.empty()) {
+    const MedVar Cur = Pending.back();
+    Pending.pop_back();
+    if (Cur.isConst() || !Seen.emplace(static_cast<int>(Cur.Kind), Cur.Id,
+                                       Cur.SSAVer, Cur.RegOff)
+                              .second)
+      continue;
+    if (Seen.size() > limits::kCallArgStoreAddressDepth ||
+        (Cur.Kind == MedVar::Reg && TRI.isStackPointer(Cur.RegOff)))
+      return true;
+    const MedDefSite Site = Definitions.find(Cur);
+    if (Site.Ambiguous)
+      return true;
+    if (Site.Phi)
+      for (const auto &[Pred, Arg] : Site.Phi->Args)
+        Pending.push_back(Arg);
+    if (Site.Op && Site.Op->Opcode != NdOp::LOAD &&
+        Site.Op->Opcode != NdOp::CALL && Site.Op->Opcode != NdOp::INDIR_CALL)
+      for (uint8_t I = 0; I < Site.Op->NumInputs; ++I)
+        Pending.push_back(Site.Op->Inputs[I]);
+  }
+  return false;
+}
+
 // The Win32 stack and a mapped image occupy separate storage. Only a
 // complete ordinary write with image provenance can cross the setup scan.
-static bool storesWin32DataObject(const BinaryImage &Image, const MedOp &Op) {
+bool storesWin32DataObject(const BinaryImage &Image, const MedOp &Op) {
   if (Image.Arch != Arch::X86 || Image.Format != BinaryFormat::COFF ||
-      Image.Bits != Bitness::Bits32 || Op.NumInputs != 2 ||
+      Image.Bits != Bitness::Bits32 || Op.Opcode != NdOp::STORE ||
+      Op.NumInputs != 2 || Op.MemoryOrdering != NdMemoryOrdering::None ||
       Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
     return false;
   const MedVar &Address = Op.Inputs[0];
@@ -299,16 +441,87 @@ static bool storesWin32DataObject(const BinaryImage &Image, const MedOp &Op) {
          Seg->contains(Address.ConstVal + Bytes - 1);
 }
 
+/// Two arms can prepare different-length argument lists for the same
+/// variadic call. Require a separate value of the first named parameter
+/// from each arm. Its value need not say how many arguments follow.
+static bool separateVariadicLists(const AbiCallContext &C) {
+  const auto &B = C.Blk;
+  if (B.Preds.size() != 2 || !B.ExceptionalPreds.empty() ||
+      !B.ExceptionalSuccs.empty() || B.Preds[0] == B.Preds[1] ||
+      B.isFunctionEntry(C.Func.Entry) || !C.Blocks || !C.Blocks->unique() ||
+      C.Layout.Registers.empty() ||
+      B.Phis.size() > limits::kMaxCallSetupStackProofWork)
+    return false;
+  for (int Id : B.Preds) {
+    const auto *Pred = C.Blocks->first(Id);
+    if (!Pred || Pred->Succs.size() != 1 || Pred->Succs.front() != B.Id ||
+        !Pred->ExceptionalPreds.empty() || !Pred->ExceptionalSuccs.empty())
+      return false;
+  }
+  return llvm::any_of(B.Phis, [&](const PhiNode &Phi) {
+    if (Phi.Output.Kind != MedVar::Reg ||
+        Phi.Output.RegOff != C.Layout.Registers.front() ||
+        Phi.ExceptionalEntry || Phi.Args.size() != B.Preds.size())
+      return false;
+    const auto &[LeftPred, Left] = Phi.Args[0];
+    const auto &[RightPred, Right] = Phi.Args[1];
+    return LeftPred != RightPred && llvm::is_contained(B.Preds, LeftPred) &&
+           llvm::is_contained(B.Preds, RightPred) &&
+           Left.Kind != MedVar::Unspecified &&
+           Right.Kind != MedVar::Unspecified && Left != Right;
+  });
+}
+
+/// Between the join and the call, allow the address of a stack word
+/// and writes to later argument registers. A new value of the first
+/// register would hide the distinction between the two lists.
+static bool preparesVariadicArgument(const AbiCallContext &C, const MedOp &Op) {
+  if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return false;
+  if (Op.Output.Kind == MedVar::Temp)
+    return Op.Output.Size == C.Layout.SlotBytes && Op.NumInputs == 2 &&
+           (Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
+           Op.Inputs[0].Size == Op.Output.Size && Op.Inputs[1].isConst() &&
+           Op.Inputs[1].Size == Op.Output.Size &&
+           !isAddressProvenance(Op.Inputs[1].Provenance);
+  if (Op.Output.Kind != MedVar::Reg ||
+      C.Layout.registerIndex(Op.Output.RegOff) <= 0 || Op.NumInputs != 1 ||
+      !Op.Inputs[0].Size || Op.Inputs[0].Kind == MedVar::Unspecified ||
+      (Op.Output.Size != sizeof(uint32_t) &&
+       Op.Output.Size != C.Layout.SlotBytes))
+    return false;
+  return (Op.Opcode == NdOp::COPY && Op.Inputs[0].Size == Op.Output.Size) ||
+         (Op.Opcode == NdOp::INT_ZEXT && Op.Inputs[0].Size < Op.Output.Size);
+}
+
 std::map<int64_t, MedVar>
 callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
                      size_t *SharedWork, bool *Incomplete,
                      std::map<int64_t, CallSetupStackLane> *WideSlots,
-                     const BinaryImage *FrameImage, bool *ReusedStreamSlot) {
+                     const BinaryImage *FrameImage, bool *ReusedStreamSlot,
+                     bool JoinVariadicWords) {
   if (ReusedStreamSlot)
     *ReusedStreamSlot = false;
-  using Stores = std::map<int64_t, CallSetupStackValue>;
+  struct StoredWord {
+    CallSetupStackValue Value;
+    const MedOp *Origin = nullptr;
+    bool Patched = false;
+  };
+  using Stores = std::map<int64_t, StoredWord>;
+  const auto FullStore = [&](const MedOp *Store) {
+    return Store && !Store->Output.Size &&
+           Store->Inputs[1].Size == C.Layout.SlotBytes &&
+           Store->Inputs[1].Kind != MedVar::Unspecified &&
+           !holdsUndefinedIncomingScratch(C.Func, C.TheArch, C.Format,
+                                          Store->Inputs[1]);
+  };
   if (Joins)
     *Joins = {};
+  const bool VariableLists =
+      JoinVariadicWords && Joins && !Incomplete && separateVariadicLists(C);
+  bool Partial = false;
+  if (VariableLists)
+    Incomplete = &Partial;
   if (Incomplete)
     *Incomplete = false;
   if (WideSlots)
@@ -342,6 +555,45 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
     markIncomplete();
     return {};
   }
+  using Arms =
+      std::map<int64_t, std::vector<std::pair<int, CallSetupStackValue>>>;
+  // A shorter call receives the same trailing padding as it would at
+  // a separate call site (finalizeVariadicCallees). A gap or partial
+  // store anywhere in either list prevents this proof.
+  const auto PadShorter = [&](const Stores &Prefix, const Stores &First,
+                              Stores &Second, Arms &Inputs) {
+    // The join can supply the same leading words to both calls. Count
+    // those words once. Neither arm may leave a gap or overlap them.
+    const auto Full = [&](const Stores &List, int64_t Next) {
+      for (const auto &[Offset, Value] : List) {
+        const auto *V = std::get_if<MedVar>(&Value.Value);
+        if (Offset != Next || !V || V->Size != Word ||
+            V->Kind == MedVar::Unspecified)
+          return false;
+        Next += Word;
+      }
+      return true;
+    };
+    const int64_t Start = Base + int64_t(Prefix.size()) * Word;
+    if (First.size() == Second.size() ||
+        (Prefix.empty() && (First.empty() || Second.empty())) ||
+        !Full(Prefix, Base) || !Full(First, Start) || !Full(Second, Start))
+      return;
+    const size_t Longer = std::max(First.size(), Second.size());
+    const size_t Shorter = std::min(First.size(), Second.size());
+    if (Longer - Shorter >= Remaining)
+      return;
+    Remaining -= Longer - Shorter;
+    const auto Padding = MedVar::makeConst(0, C.Layout.SlotBytes,
+                                           ConstantAddressProvenance::Scalar);
+    for (size_t K = Shorter; K < Longer; ++K) {
+      const int64_t Offset = Start + int64_t(K) * Word;
+      if (K >= First.size())
+        Inputs[Offset].emplace_back(C.Blk.Preds.front(), Padding);
+      else
+        Second.emplace(Offset, StoredWord{Padding});
+    }
+  };
   std::set<int> Active;
   const auto bytes = [&](const CallSetupStackValue &Value) {
     if (const auto *Scalar = std::get_if<MedVar>(&Value))
@@ -420,6 +672,7 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
     --Remaining;
     Stores Local;
     std::set<int64_t> Overwritten;
+    std::map<int64_t, CallSetupStackReload> Patched;
     bool Inherit = true;
     const MedVar *Cursor = Depth == 1 ? EdgeSP.lookup(B.Id) : nullptr;
     int64_t CursorOffset = JoinOffset;
@@ -435,10 +688,14 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
       }
       --Remaining;
       const MedOp &Op = B.Ops[I - 1];
+      if (VariableLists && !Depth && Op.Opcode != NdOp::STORE &&
+          !preparesVariadicArgument(C, Op))
+        markIncomplete();
       if (FrameImage && Depth == 0 && Op.Opcode == NdOp::INDIR_CALL &&
           Op.MemoryOrdering == NdMemoryOrdering::None && Local.size() == 1 &&
           Local.begin()->first == Base &&
-          reusesWin32StreamSlot(C, *FrameImage, I - 1, Local.begin()->second)) {
+          reusesWin32StreamSlot(C, *FrameImage, I - 1,
+                                Local.begin()->second.Value)) {
         if (ReusedStreamSlot)
           *ReusedStreamSlot = true;
         // Earlier arguments must be present in this very block. Never
@@ -487,6 +744,11 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
         break;
       }
       const int64_t StoreEnd = *Offset + Op.Inputs[1].Size;
+      if (VariableLists && !Depth &&
+          (Op.Output.Size || *Offset < Base || *Offset >= Limit ||
+           (*Offset - Base) % Word || Op.Inputs[1].Size != Word ||
+           Overwritten.count(*Offset)))
+        markIncomplete();
       // CALL's return PC below the arguments and spills above them do
       // not hide earlier pushes. A local still kills each byte it covers.
       if (StoreEnd <= Base || *Offset >= Limit)
@@ -494,8 +756,24 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
       const bool FrameLocal = C.IsFrameLocal && C.IsFrameLocal(Op.Inputs[0]);
       for (int64_t Slot = Base; Slot < Limit; Slot += Word) {
         if (*Offset >= Slot + Word || StoreEnd <= Slot ||
-            !Overwritten.insert(Slot).second)
+            Overwritten.count(Slot))
           continue;
+        // An interior write can update a previously initialized argument.
+        // Keep looking for its full store. An aligned narrow scalar starts
+        // a new argument and always kills the earlier value.
+        if (JoinVariadicWords && Joins && !FrameLocal && *Offset > Slot &&
+            StoreEnd <= Slot + Word && !Op.Output.Size &&
+            Op.Inputs[1].Kind != MedVar::Unspecified &&
+            !isIncomingRegisterSave(C.TRI, C.Format, Op.Inputs[1], &C.Func) &&
+            !holdsUndefinedIncomingScratch(C.Func, C.TheArch, C.Format,
+                                           Op.Inputs[1])) {
+          Patched.try_emplace(
+              Slot, CallSetupStackReload{
+                        Op.Inputs[0], static_cast<uint16_t>(*Offset - Slot)});
+          markIncomplete();
+          continue;
+        }
+        Overwritten.insert(Slot);
         if (FrameLocal) {
           markIncomplete();
           continue;
@@ -505,15 +783,15 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
         // from another store or reinterpret an interior byte as a new slot.
         if (*Offset == Slot && Op.Inputs[1].Size <= Word &&
             (Op.Inputs[1].Size & (Op.Inputs[1].Size - 1)) == 0 &&
-            !isIncomingRegisterSave(C.TRI, Op.Inputs[1], &C.Func))
-          Local.emplace(Slot, Op.Inputs[1]);
+            !isIncomingRegisterSave(C.TRI, C.Format, Op.Inputs[1], &C.Func))
+          Local.emplace(Slot, StoredWord{Op.Inputs[1], &Op});
         // A partial scalar write cannot prove an entire required carrier.
         // Keep concrete evidence for complete aligned lanes. A slot number
         // alone cannot certify what a later local scan reconstructs.
         const bool WholeWideStore =
             *Offset % Word == 0 && Op.Inputs[1].Size > Word &&
             Op.Inputs[1].Size % Word == 0 &&
-            !isIncomingRegisterSave(C.TRI, Op.Inputs[1], &C.Func);
+            !isIncomingRegisterSave(C.TRI, C.Format, Op.Inputs[1], &C.Func);
         if (WholeWideStore && Depth == 0 && WideSlots)
           WideSlots->emplace(
               Slot, CallSetupStackLane{Op.Inputs[1],
@@ -526,9 +804,13 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
     if (Overwritten.size() == SlotCount)
       Inherit = false;
     Stores Common;
-    std::map<int64_t, std::vector<std::pair<int, CallSetupStackValue>>>
-        IncomingJoins;
+    Arms IncomingJoins;
     const bool JoinHere = Joins && B.Preds.size() > 1;
+    const auto CanJoin = [&](int64_t Offset, const StoredWord &Value) {
+      // A patch at the call needs a complete initializer on every edge.
+      return !Value.Patched &&
+             (Depth || !Patched.count(Offset) || FullStore(Value.Origin));
+    };
     if (Incomplete && Inherit &&
         ((!B.isFunctionEntry(C.Func.Entry) &&
           (Independent || !B.ExceptionalPreds.empty() || B.Preds.empty())) ||
@@ -558,22 +840,36 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
                 return {};
               }
               --Remaining;
-              IncomingJoins[Offset].emplace_back(Id, Value);
+              if (CanJoin(Offset, Value))
+                IncomingJoins[Offset].emplace_back(Id, Value.Value);
             }
           Common = std::move(Incoming);
           First = false;
         } else {
+          if (!Depth && VariableLists && !Partial)
+            PadShorter(Local, Common, Incoming, IncomingJoins);
           if (Incomplete && (Common.size() != Incoming.size() ||
                              llvm::any_of(Common, [&](const auto &Item) {
                                const auto Other = Incoming.find(Item.first);
                                return Other == Incoming.end() ||
-                                      !same(Item.second, Other->second);
+                                      !same(Item.second.Value,
+                                            Other->second.Value);
                              })))
             markIncomplete();
-          std::erase_if(Common, [&](const auto &Item) {
-            const auto Other = Incoming.find(Item.first);
-            return Other == Incoming.end() || !same(Item.second, Other->second);
-          });
+          for (auto It = Common.begin(); It != Common.end();) {
+            const auto Other = Incoming.find(It->first);
+            if (Other == Incoming.end() ||
+                !same(It->second.Value, Other->second.Value)) {
+              It = Common.erase(It);
+              continue;
+            }
+            // Equal values stored on separate paths need not have the
+            // same SSA address available at the call.
+            if (It->second.Origin != Other->second.Origin)
+              It->second.Origin = nullptr;
+            It->second.Patched |= Other->second.Patched;
+            ++It;
+          }
           for (auto It = IncomingJoins.begin(); It != IncomingJoins.end();) {
             if (!Remaining) {
               markIncomplete();
@@ -582,11 +878,11 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
             --Remaining;
             const auto Other = Incoming.find(It->first);
             const auto &FirstValue = It->second.front().second;
-            if (Other == Incoming.end() ||
-                bytes(FirstValue) != bytes(Other->second)) {
+            if (Other == Incoming.end() || !CanJoin(It->first, Other->second) ||
+                bytes(FirstValue) != bytes(Other->second.Value)) {
               It = IncomingJoins.erase(It);
             } else {
-              It->second.emplace_back(Id, Other->second);
+              It->second.emplace_back(Id, Other->second.Value);
               ++It;
             }
           }
@@ -601,6 +897,21 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
       IncomingJoins.erase(Slot);
     }
     Common.insert(Local.begin(), Local.end());
+    for (const auto &[Slot, Patch] : Patched) {
+      const auto It = Common.find(Slot);
+      // When different stores supply the word, neither address needs to
+      // dominate the call. The patch in the call block reaches it, and
+      // the aligned slot is a known distance back from that write.
+      const bool Complete = IncomingJoins.erase(Slot) != 0;
+      if (!Depth && Complete && (It == Common.end() || !It->second.Origin) &&
+          Patch.Address.Size == Word &&
+          (Patch.Address.Kind == MedVar::Temp ||
+           Patch.Address.Kind == MedVar::Reg)) {
+        Joins->Reloads.emplace(Slot, Patch);
+        Common.erase(Slot);
+      } else if (It != Common.end())
+        It->second.Patched = true;
+    }
     if (JoinHere) {
       for (const auto &[Offset, Value] : Common)
         IncomingJoins.erase(Offset);
@@ -613,7 +924,7 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
         const size_t Index = Joins->Nodes.size();
         const uint16_t Bytes = bytes(Args.front().second);
         Joins->Nodes.push_back({B.Id, Bytes, std::move(Args)});
-        Common.emplace(Offset, Index);
+        Common.emplace(Offset, StoredWord{Index});
       }
     }
     Active.erase(B.Id);
@@ -629,11 +940,18 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
     return {};
   }
   std::map<int64_t, MedVar> Result;
-  for (const auto &[Offset, Value] : Reaching)
-    if (const auto *Scalar = std::get_if<MedVar>(&Value))
+  for (const auto &[Offset, Value] : Reaching) {
+    if (Value.Patched) {
+      const MedOp *Store = Value.Origin;
+      if (FullStore(Store))
+        Joins->Reloads.emplace(Offset, CallSetupStackReload{Store->Inputs[0]});
+      continue;
+    }
+    if (const auto *Scalar = std::get_if<MedVar>(&Value.Value))
       Result.emplace(Offset, *Scalar);
     else
-      Joins->Slots.emplace(Offset, std::get<size_t>(Value));
+      Joins->Slots.emplace(Offset, std::get<size_t>(Value.Value));
+  }
   return Result;
 }
 
@@ -1067,9 +1385,19 @@ resolveMedCallTarget(const MedBlock &Block, size_t Before, const MedVar &Value,
                      size_t *WorkRemaining, Arch Architecture,
                      const BinaryImage *Image) {
   size_t OwnWork = limits::ir::kSourceFrameAnalysisRemaining;
-  return resolveMedCallTargetImpl(Block, Before, Value,
-                                  WorkRemaining ? WorkRemaining : &OwnWork,
-                                  Architecture, Image, 0);
+  auto Target = resolveMedCallTargetImpl(
+      Block, Before, Value, WorkRemaining ? WorkRemaining : &OwnWork,
+      Architecture, Image, 0);
+  // A wide JALR carrier can hold a signed ELF32 pointer. Both SSA and
+  // pre-SSA callers need the original word read and the exact slot key.
+  if (Target && Target->ThroughSlot &&
+      hasMIPS32BitAddressIn64BitGPR(Architecture) &&
+      Value.Size == getTargetRegInfo(Architecture).addressRegisterBytes() &&
+      (Target->Address > UINT32_MAX ||
+       Block.Ops[Target->LoadIndex].Output.Size !=
+           getTargetRegInfo(Architecture).PointerSize))
+    return std::nullopt;
+  return Target;
 }
 
 MedVar PreSSAMedCallTargets::read(MedVar Value) {
@@ -1141,8 +1469,12 @@ std::optional<MedCallTarget>
 PreSSAMedCallTargets::resolve(const MedBlock &Block, const MedVar &Value,
                               size_t *WorkRemaining) {
   if (Failed || Architecture == Arch::Unknown ||
-      Block.Ops.size() > limits::kMaxCallSetupStackProofWork ||
-      Value.Size != getTargetRegInfo(Architecture).PointerSize)
+      Block.Ops.size() > limits::kMaxCallSetupStackProofWork)
+    return std::nullopt;
+  const auto &TRI = getTargetRegInfo(Architecture);
+  const bool Wide = Value.Size != TRI.PointerSize;
+  if (Wide && (!hasMIPS32BitAddressIn64BitGPR(Architecture) ||
+               Value.Size != TRI.addressRegisterBytes()))
     return std::nullopt;
   size_t OwnWork = limits::ir::kSourceFrameAnalysisRemaining;
   if (!WorkRemaining)
@@ -1154,8 +1486,11 @@ PreSSAMedCallTargets::resolve(const MedBlock &Block, const MedVar &Value,
       Failed = true;
       return std::nullopt;
     }
-  return resolveMedCallTarget(Proof, Proof.Ops.size(), read(Value),
-                              WorkRemaining, Architecture, Image);
+  auto Target = resolveMedCallTarget(Proof, Proof.Ops.size(), read(Value),
+                                     WorkRemaining, Architecture, Image);
+  if (Wide && Target && !Target->ThroughSlot)
+    return std::nullopt;
+  return Target;
 }
 
 std::optional<MedCallTarget>
@@ -1788,6 +2123,11 @@ static StackDeltaWalk stackPtrDeltaUncached(const MedFunc &Func,
   const MedOp *Def = Site.Op;
   const MedBlock &DefBlock = *Site.Block;
 
+  // A runtime frame is not a copy of the incoming register. Let the
+  // entry-offset proof check the exact occurrence and file format, neither
+  // of which belongs to this walk's definition-only cache.
+  if (Def->RegistrationRoot != MedOp::RegistrationRootKind::None)
+    return Walk;
   if (Def->Opcode == NdOp::COPY && Def->NumInputs == 1) {
     const MedVar &In = Def->Inputs[0];
     // The entry stack-pointer self-copy (`COPY ESP, ESP`, the live-in marker)
@@ -2413,14 +2753,26 @@ bool isEntryValueOf(const MedFunc &Func, const MedVar &V, uint64_t Reg,
   return V.SSAVer == 0 && !Site.Op && !Site.Phi && !Site.Ambiguous;
 }
 
+const PhiNode *MedDefSiteIndex::argumentPhi(const MedVar &V) {
+  if (!ArgumentPhis) {
+    // The entry-value check normally already looked up this register.
+    // A unique definition of the same width needs no second index.
+    if (Built && V.Kind == MedVar::Reg) {
+      const auto Site = find(V);
+      if (!Site.Ambiguous)
+        return Site.Phi && Site.Phi->Output.Size == V.Size ? Site.Phi : nullptr;
+    }
+    ArgumentPhis = std::make_unique<PhiMap>();
+    for (const MedBlock &Block : Func.Blocks)
+      for (const PhiNode &Phi : Block.Phis)
+        ArgumentPhis->try_emplace(argumentKey(Phi.Output), &Phi);
+  }
+  return ArgumentPhis->lookup(argumentKey(V));
+}
+
 bool setOnEveryWay(const MedFunc &Func, const MedVar &V,
                    const ValuesLeftByCalls &LeftByCalls,
                    MedDefSiteIndex &Definitions) {
-  using Key = std::tuple<int, int, int, uint64_t, uint16_t>;
-  auto keyOf = [](const MedVar &Value) {
-    return Key{static_cast<int>(Value.Kind), Value.Id, Value.SSAVer,
-               Value.Kind == MedVar::Reg ? Value.RegOff : 0, Value.Size};
-  };
   auto unset = [&](const MedVar &Value) {
     if (Value.Kind == MedVar::Unspecified || LeftByCalls.contains(Value))
       return true;
@@ -2431,29 +2783,21 @@ bool setOnEveryWay(const MedFunc &Func, const MedVar &V,
                          }) &&
            isEntryValueOf(Func, Value, Value.RegOff, Definitions);
   };
-  // The PHIs, by the value each defines, once a value may be one.
-  std::map<Key, const PhiNode *> Joins;
-  bool Indexed = false;
-  std::set<Key> Seen;
+  llvm::SmallDenseSet<MedDefSiteIndex::ArgumentKey, 4> Seen;
   llvm::SmallVector<MedVar, 8> Work{V};
   while (!Work.empty()) {
     const MedVar Value = Work.pop_back_val();
     if (unset(Value))
       return false;
-    if ((Value.Kind != MedVar::Reg && Value.Kind != MedVar::Temp) ||
-        !Seen.insert(keyOf(Value)).second)
+    if (Value.Kind != MedVar::Reg && Value.Kind != MedVar::Temp)
       continue;
-    if (!Indexed) {
-      for (const MedBlock &Block : Func.Blocks)
-        for (const PhiNode &Phi : Block.Phis)
-          Joins.emplace(keyOf(Phi.Output), &Phi);
-      Indexed = true;
-    }
-    if (const auto It = Joins.find(keyOf(Value)); It != Joins.end()) {
-      for (const auto &Arm : It->second->Args)
+    if (!Seen.insert(MedDefSiteIndex::argumentKey(Value)).second)
+      continue;
+    if (const auto *Phi = Definitions.argumentPhi(Value)) {
+      for (const auto &Arm : Phi->Args)
         Work.push_back(Arm.second);
-      if (It->second->ExceptionalEntry)
-        Work.push_back(*It->second->ExceptionalEntry);
+      if (Phi->ExceptionalEntry)
+        Work.push_back(*Phi->ExceptionalEntry);
     }
   }
   return true;
@@ -2551,7 +2895,7 @@ const PhiNode *argPhiReachingCall(const MedFunc &Func, const MedBlock &Block,
   if (ArgIdx < 0 || ArgIdx >= static_cast<int>(Layout.Registers.size()))
     return nullptr;
   const uint64_t ArgReg = Layout.Registers[ArgIdx];
-  const auto ArgBytes = Layout.SlotBytes;
+  const auto ArgBytes = TRI.integerRegisterWordBytes();
   auto writesArgument = [&](const MedVar &V) {
     return V.Kind == MedVar::Reg && V.Size > 0 &&
            Layout.registerIndex(V.RegOff) == ArgIdx;
@@ -2591,8 +2935,8 @@ argRegValueBefore(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
           Layout.registerIndex(Aux.RegOff) == ArgIdx)
         return Aux;
     if (ArgReg)
-      if (auto Value = valueLeftByCall(Func, Op, ArgReg, Layout.SlotBytes, TRI,
-                                       Format)) {
+      if (auto Value = valueLeftByCall(
+              Func, Op, ArgReg, TRI.integerRegisterWordBytes(), TRI, Format)) {
         Left = true;
         return Value;
       }
@@ -2628,7 +2972,7 @@ findReachingArgReg(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
   std::optional<MedBlockIdIndex> OwnBlocks;
   const MedBlockIdIndex &ById = Blocks ? *Blocks : OwnBlocks.emplace(Func);
 
-  const auto ArgBytes = Layout.SlotBytes;
+  const auto ArgBytes = TRI.integerRegisterWordBytes();
   auto scanOps = [&](const MedBlock &B, int UpTo, bool &Left,
                      bool CallBlock = false) {
     return argRegValueBefore(Func, TRI, TheArch, B, UpTo, ArgIdx, Layout,
@@ -2733,7 +3077,7 @@ findReachingArgReg(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
         V.Id = -1;
         V.RegOff = Reg;
         V.SSAVer = 0;
-        V.Size = P.Size > 0 ? P.Size : Layout.SlotBytes;
+        V.Size = P.Size > 0 ? P.Size : ArgBytes;
         V.TheArch = TheArch;
         return V;
       }
@@ -2742,7 +3086,7 @@ findReachingArgReg(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
       V.Kind = MedVar::Reg;
       V.RegOff = Reg;
       V.SSAVer = 0;
-      V.Size = Layout.SlotBytes;
+      V.Size = ArgBytes;
       V.TheArch = TheArch;
       if (FromLiveIn)
         *FromLiveIn = true;
@@ -2774,13 +3118,17 @@ bool reachesOnEveryWay(const MedFunc &Func, const TargetRegInfo &TRI,
         return false;
       continue;
     }
+    // A published alternate entry can bypass all ordinary predecessors.
+    // Only an explicit write after that entry can supply the register.
+    if (B->isRuntimeEntry() || Func.ModuleAnalysisRoots.contains(B->StartAddr))
+      return false;
     if (const PhiNode *Phi =
             selectAuthoritativeArgPhi(Func, *B, TRI, ArgIdx, Layout)) {
       if (Phi->Output != V)
         return false;
       continue;
     }
-    if (B->Preds.empty() || B->isRuntimeEntry())
+    if (B->Preds.empty())
       return false;
     for (const int Pred : B->Preds)
       if (FromTheirEnd.insert(Pred).second)

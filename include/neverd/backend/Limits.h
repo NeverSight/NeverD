@@ -20,6 +20,14 @@
 
 namespace neverd::limits::backend {
 
+// lib/backend/c/COFFSEHHolds.cpp
+/// Statements inside each other that the edges of a `__try` are looked for in.
+/// Clang itself reads no more than 256 levels of braces.
+inline constexpr unsigned kMaxSEHHoldNesting = 512;
+/// Times a definition is read to find the labels and the loops that some way
+/// leads to with another `__try`'s number. Then each counts as one of them.
+inline constexpr unsigned kMaxSEHStateReadings = 16;
+
 // lib/backend/c/CSourceRecorder.cpp
 inline constexpr size_t kCSourceRecorderCSourceRecorderPrepareHighSourcesWork =
     250000;
@@ -31,6 +39,16 @@ inline constexpr size_t kCSourceRecorderCSourceRecorderPrepareLLVMSourcesWork =
 // lib/backend/c/HighC/HighCEmitter.cpp
 /// The longest string C promises to translate (C11 5.2.4.1).
 inline constexpr uint64_t kHighCEmitterImageStringMaxBytes = 4095;
+
+// lib/backend/c/HighC/HighCDeclaredObjects.cpp
+/// The initialized bytes up to which a view defines an object of a declared
+/// type whole where it reads only parts of it.
+inline constexpr uint64_t kHighCDeclaredObjectViewBytes = 1024;
+/// The characters a line of a long initializer holds at most.
+inline constexpr size_t kHighCDeclaredObjectLineChars = 96;
+/// The printable units from which an array of plain integers is taken for
+/// text.
+inline constexpr uint64_t kHighCDeclaredObjectMinText = 4;
 
 // lib/backend/c/LLVMC/LLVMCExprWriter.cpp
 inline constexpr unsigned kLLVMCExprWriterCheckConstantFoldBudgetMaxWork = 256;
@@ -45,6 +63,10 @@ inline constexpr uint64_t kLLVMCExprWriterMaxInterior = 256;
 inline constexpr unsigned
     kLLVMCFuncWriterLLVMCWriterPlanExpressionMaterializationWork = 64;
 inline constexpr unsigned kLLVMCFuncWriterCanSinkCallBudget = 4096;
+/// Scan a function once after this many simple call lookups.
+inline constexpr size_t kLLVMCIndexSimpleCallsAfter = 8;
+/// Limit the temporary index for one LLVM C function projection.
+inline constexpr size_t kMaxLLVMCIndexedCallSpellings = 8192;
 inline constexpr size_t kLLVMCFuncWriterMaxEHAnnotationRows = 4096;
 inline constexpr size_t kLLVMCFuncWriterMaxEHAnnotationChars = 256 * 1024;
 inline constexpr size_t kLLVMCFuncWriterMaxEHAnnotationStringChars = 4096;
@@ -293,6 +315,11 @@ inline constexpr int
 inline constexpr int kHighCFuncWriterHighCWriterCollectValueForwardDepthLimit =
     64;
 
+// lib/backend/c/HighC/HighCItaniumExceptions.cpp
+/// A pair can remove two landing assignments and a jump. Do not indent
+/// more intervening statements than those three shared operations.
+inline constexpr size_t kHighCItaniumPairGap = 3;
+
 // lib/backend/c/HighC/HighCSourceCalls.cpp
 inline constexpr int
     kHighCSourceCallsHighCWriterRenderSourceCallExprObjcMsgSendHintNilTerminatedObjectsSizeLimit =
@@ -311,10 +338,6 @@ inline constexpr int kLLVMCEmitterPromoteCallResultHomesDepthLimit = 8;
 
 // lib/backend/c/LLVMC/LLVMCExprWriter.cpp
 inline constexpr int kLLVMCExprWriterLLVMCWriterImageDataVAActiveSizeLimit = 64;
-inline constexpr int
-    kLLVMCExprWriterLLVMCWriterDiscoverSyntheticFrameOffFrameOffDepthLimit = 8;
-inline constexpr int
-    kLLVMCExprWriterLLVMCWriterDiscoverSyntheticFrameScanEndMinArgument2 = 4096;
 inline constexpr int kLLVMCExprWriterLLVMCWriterPeelPointerOffsetSeenSizeLimit =
     64;
 inline constexpr int kLLVMCExprWriterPeelMulScaleSeenSizeLimit = 64;
@@ -732,8 +755,6 @@ inline constexpr int kHighSwiftEmitterExpressionDepthLimit = 200;
 inline constexpr int kHighSwiftEmitterBlockDepthLimit = 200;
 
 // lib/backend/c/HighC/HighCExprWriter.cpp
-inline constexpr int
-    kHighCExprWriterHighCWriterCollectUnknownOnlyNamesGuardLimit = 8;
 inline constexpr int
     kHighCExprWriterHighCWriterCollectCtorSourceNamesGuardLimit = 8;
 

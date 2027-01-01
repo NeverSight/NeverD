@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](../ko/CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: a6d77a3f409dc869118b4d6f9838421331dddc19ff89cd186b59d50c2b8d93b3 -->
+<!-- i18n-source: 56b96257571ab173ccb73b5491850363b006daa15c27ad1df99b95664855095a -->
 
 # Contribuir a NeverD
 
@@ -99,13 +99,17 @@ perfilado necesite símbolos.
 ### Asignador del proceso
 
 Linux, macOS y Windows MSVC/clang-cl activan `NEVERD_ENABLE_MIMALLOC` por defecto.
-Las herramientas, workers de análisis y pruebas creados con el auxiliar CMake común usan
-la rama predeterminada del fork mimalloc de NeverSight, siguiendo el modelo anfitrión de NeverC.
+Todas las aplicaciones de NeverD, incluidos el worker compilado por separado, los servidores MCP,
+el anfitrión de plugins y los clientes de escritorio y de terminal, y las pruebas creadas con el
+auxiliar CMake común usan la rama predeterminada del fork mimalloc de NeverSight, siguiendo el
+modelo anfitrión de NeverC.
 Unix lo integra una vez por ejecutable. Windows usa una DLL mimalloc y la correspondiente
 `mimalloc-redirect*.dll` de su arquitectura para redirigir el CRT dinámico, incluidos
 libneverd y plugins nativos. Ambas se colocan junto a los ejecutables y se instalan en `bin`;
 distribuya las dos. Windows exige `/MD` o `/MDd`; con CRT estático desactive mimalloc.
-La biblioteca SDK no impone asignador al anfitrión. En Windows ARM64 use compilación ARM64
+Las bibliotecas dinámicas y los plugins usan el asignador del proceso anfitrión. No integre otro
+reemplazo en un archivo del SDK, de un plugin o de un componente. Una aplicación ajena a NeverD
+que integre el SDK conserva su propia política de asignador. En Windows ARM64 use compilación ARM64
 nativa: una DLL x64 no puede redirigir el CRT ARM64EC de la emulación x64. MinGW conserva
 el asignador del sistema. Consulte los [requisitos Windows originales](https://github.com/NeverSight/mimalloc/blob/main3/bin/readme.md).
 

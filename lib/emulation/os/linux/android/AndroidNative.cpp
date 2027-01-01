@@ -1,4 +1,4 @@
-//===- AndroidNative.cpp - Bounded Android AArch64 native workloads ------===//
+//===- AndroidNative.cpp - Bounded Android LP64 native workloads ------===//
 //
 // NeverD Decompiler
 //
@@ -16,14 +16,25 @@
 #include "neverd/loader/ELF/ELFLoader.h"
 
 #include <set>
+#include <utility>
 
 namespace neverd::emulation::android_model {
 llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
+                                        ProcessProfile Profile,
                                         const ProcessOptions &Options) {
   if (!Options.Android || !Options.Arguments.empty() ||
       !Options.Environment.empty())
     return failure(diagnostic::NativeOptions);
   const auto &Native = *Options.Android;
+  const bool X64 = Profile == ProcessProfile::AndroidNativeX64;
+  const auto ISA = X64 ? GuestArchitecture::X64 : GuestArchitecture::AArch64;
+  const auto &Service = linux_model::serviceABI(ISA);
+  const uint64_t Page = linux_model::processPageSize(Options);
+  if (!linux_model::validPageSize(Page, ISA))
+    return linux_model::failure(linux_model::KernelPageSize);
+  const uint64_t ReturnPC = returnPC(Options);
+  if (X64 && (Native.JNI || Native.JavaLibrary || !Native.DexImages.empty()))
+    return failure("Android x86-64 does not model JNI or Java entry points");
   if (auto E = validateAuxiliaryVector(Native))
     return std::move(E);
   if (auto E = validateCalendar(Native))
@@ -49,12 +60,12 @@ llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
   if (!Options.Limits.Instructions || !Options.Limits.Events ||
       !Options.Limits.TimeoutMicroseconds || !Options.MemoryLimit ||
       !Options.StackSize || !Options.OutputLimit ||
-      !Options.InstructionQuantum || Options.StackSize % PageSize ||
+      !Options.InstructionQuantum || Options.StackSize % Page ||
       Options.StackSize >= Options.MemoryLimit ||
-      Options.StackSize >= linux_model::StackTop - ThunkBase ||
+      Options.StackSize >= linux_model::StackTop - ReturnPC ||
       Options.OutputLimit > Options.MemoryLimit ||
       Native.LoadBias < linux_model::MinimumAddress ||
-      Native.LoadBias >= TLSAddress || Native.LoadBias % PageSize ||
+      Native.LoadBias >= TLSAddress || Native.LoadBias % Page ||
       Native.TraceLimit > Options.OutputLimit / 8 ||
       Native.Arguments.size() > Options.StackSize / 8)
     return failure(diagnostic::ExecutionLimits);
@@ -65,8 +76,7 @@ llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
   uint64_t ReportSize = Native.TraceLimit * 8;
   const uint64_t CPUStateBytes =
       sizeof(uint64_t) +
-      architectureRegisters(GuestArchitecture::AArch64).size() *
-          sizeof(RegisterValue);
+      architectureRegisters(ISA).size() * sizeof(RegisterValue);
   if (Native.ObserveCPUState) {
     if (CPUStateBytes > Options.OutputLimit - ReportSize)
       return failure(diagnostic::SnapshotLimits);
@@ -85,13 +95,13 @@ llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
     ReportSize += ThreadBytes;
   }
   auto SnapshotBytes =
-      finalMemorySnapshotBytes(Native, Options.OutputLimit - ReportSize);
+      finalMemorySnapshotBytes(Native, Options.OutputLimit - ReportSize, ISA);
   if (!SnapshotBytes)
     return SnapshotBytes.takeError();
   ReportSize += *SnapshotBytes;
   if (Native.ObserveExecution) {
-    auto Bytes = executionObservationBytes(*Native.ObserveExecution,
-                                           Options.OutputLimit - ReportSize);
+    auto Bytes = executionObservationBytes(
+        *Native.ObserveExecution, Options.OutputLimit - ReportSize, ISA);
     if (!Bytes)
       return Bytes.takeError();
     ReportSize += *Bytes;
@@ -153,7 +163,7 @@ llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
   auto Space = AddressSpace::create(*Physical, Options.MemoryLimit);
   if (!Space)
     return Space.takeError();
-  auto Linked = loadImage(**Space, *Image, Options);
+  auto Linked = loadImage(**Space, *Image, Options, ISA);
   if (!Linked)
     return Linked.takeError();
   auto Properties = initializeProperties(**Space, Options, *Resources);
@@ -165,7 +175,7 @@ llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
                              Read | Write | UserAccessible))
     return std::move(E);
   for (const auto &Region : Native.Memory) {
-    if (!Region.Size || Region.Size % PageSize || Region.Address % PageSize ||
+    if (!Region.Size || Region.Size % Page || Region.Address % Page ||
         Region.Address < linux_model::MinimumAddress ||
         Region.Address >= TLSAddress ||
         Region.Size > TLSAddress - Region.Address ||
@@ -193,21 +203,21 @@ llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
     if (!*Accessible)
       return failure(diagnostic::SnapshotEntry);
   }
-  auto Calls = IntegerABI::get(IntegerCallingConvention::AAPCS64);
+  auto Calls = IntegerABI::get(X64 ? IntegerCallingConvention::SysVAMD64
+                                   : IntegerCallingConvention::AAPCS64);
   if (!Calls)
     return Calls.takeError();
-  linux_model::MemoryLayout Layout{linux_model::UserLimitARM64, PageSize};
-  auto Backend = createExecutionBackend(Options.Backend,
-                                        ExecutionContract::CheckedUserAArch64,
-                                        *Space, GuestArchitecture::AArch64);
+  linux_model::MemoryLayout Layout{userLimit(ISA), Page};
+  auto Backend =
+      createExecutionBackend(Options.Backend,
+                             X64 ? ExecutionContract::CheckedUserX64
+                                 : ExecutionContract::CheckedUserAArch64,
+                             *Space, ISA);
   if (!Backend)
     return Backend.takeError();
-  if (auto E = Backend->CPU->writeRegister(CPURegister::AArch64TPIDR_EL0,
-                                           {TLSAddress, 0}))
+  if (auto E = Backend->CPU->writeRegister(threadPointer(ISA), {TLSAddress, 0}))
     return std::move(E);
-  ProcessResult Result{ProcessProfile::AndroidNativeAArch64,
-                       GuestArchitecture::AArch64, Backend->Kind,
-                       Backend->Reason};
+  ProcessResult Result{Profile, ISA, Backend->Kind, Backend->Reason};
   Result.Entry = Result.PC = Linked->Entry;
   Result.InitializersEnabled = Native.Initialize;
   if (Native.EventLogWrites)
@@ -242,7 +252,7 @@ llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
     Result.ExecutionObservationsEnabled = true;
     std::vector<ExecutionWatch> Watches;
     for (uint64_t PC : Native.ObserveExecution->PCs)
-      Watches.push_back({PC, 4});
+      Watches.push_back({PC, entryAlignment(ISA)});
     if (auto E = (*Session)->watchExecution(std::move(Watches)))
       return std::move(E);
   }
@@ -253,7 +263,8 @@ llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
     return std::move(E);
   if (auto E = Kernel.initializeProc())
     return std::move(E);
-  Kernel.setTaskProvider([&] { return Threads.procTasks(); });
+  Kernel.setTaskProvider([&] { return Threads.procTasks(); },
+                         [&](uint32_t ID) { return Threads.localTask(ID); });
   Bionic LibC(CPU, Kernel, Layout, Options, Result, *Resources, *Linked,
               &Threads);
   if (auto E = LibC.initializeDex())
@@ -277,7 +288,7 @@ llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
     if (!Frame)
       return Frame.takeError();
     EntryReturnSP = Frame->ReturnStackPointer;
-    return CPU.writeRegister(CPURegister::AArch64PC, {Result.PC, 0});
+    return CPU.writeRegister(Service.PC, {Result.PC, 0});
   };
   if (auto E = Prepare())
     return std::move(E);
@@ -323,7 +334,7 @@ llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
       }
       if (!*Ready)
         break;
-      auto PC = CPU.readRegister(CPURegister::AArch64PC);
+      auto PC = CPU.readRegister(Service.PC);
       if (!PC) {
         RuntimeFailure(PC.takeError());
         break;
@@ -367,7 +378,7 @@ llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
       break;
     }
     Result.LastCPUExit = std::move(Exit->CPU);
-    auto PC = CPU.readRegister(CPURegister::AArch64PC);
+    auto PC = CPU.readRegister(Service.PC);
     if (!PC) {
       RuntimeFailure(PC.takeError());
       break;
@@ -432,7 +443,9 @@ llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
       RuntimeFailure(Request.takeError());
       break;
     }
-    if (Request->Immediate == ModelTrap && Request->PC == ReturnPC) {
+    const bool ModelRequest = Request->Kind == Service.Trap &&
+                              (X64 || Request->Immediate == ModelTrap);
+    if (ModelRequest && Request->PC == ReturnPC) {
       if (!Callbacks.empty()) {
         const auto Pending = Callbacks.back();
         auto SP = CPU.readRegister(Calls->info().StackPointer);
@@ -440,10 +453,25 @@ llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
           RuntimeFailure(SP.takeError());
           break;
         }
-        if ((*SP)[0] != Pending.StackPointer) {
+        if ((*SP)[0] !=
+            Pending.StackPointer - Calls->info().returnAddressSize()) {
           RuntimeFailure(failure(diagnostic::CallbackStack));
           break;
         }
+        // The SysV callback popped its own return slot. Restore the
+        // suspended import's stack pointer before entering another callback.
+        if (X64) {
+          if (auto E = CPU.writeRegister(Calls->info().StackPointer,
+                                         {Pending.StackPointer, 0})) {
+            RuntimeFailure(std::move(E));
+            break;
+          }
+        }
+        auto RestoreLink = [&]() -> llvm::Error {
+          if (X64)
+            return llvm::Error::success();
+          return CPU.writeRegister(Calls->info().Link, {Pending.Link, 0});
+        };
         auto Value = LibC.finishCallback(Pending.Call);
         if (!Value) {
           RuntimeFailure(Value.takeError());
@@ -462,8 +490,7 @@ llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
           continue;
         }
         if (std::holds_alternative<GuestThreadWait>(**Value)) {
-          if (auto E =
-                  CPU.writeRegister(Calls->info().Link, {Pending.Link, 0})) {
+          if (auto E = RestoreLink()) {
             RuntimeFailure(std::move(E));
             break;
           }
@@ -473,7 +500,7 @@ llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
           continue;
         }
         const uint64_t Returned = std::get<uint64_t>(**Value);
-        if (auto E = CPU.writeRegister(Calls->info().Link, {Pending.Link, 0})) {
+        if (auto E = RestoreLink()) {
           RuntimeFailure(std::move(E));
           break;
         }
@@ -494,7 +521,7 @@ llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
         }
         continue;
       }
-      auto Value = CPU.readRegister(CPURegister::AArch64X0);
+      auto Value = CPU.readRegister(Calls->info().Result);
       if (!Value) {
         RuntimeFailure(Value.takeError());
         break;
@@ -502,7 +529,7 @@ llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
       const bool Entry = Threads.isEntry();
       // A child start routine's return is implicit pthread_exit(value). Its
       // stack is not a caller frame to resume; FinishThread owns completion.
-      if (Threads.enabled() && Entry) {
+      if ((X64 || Threads.enabled()) && Entry) {
         auto SP = CPU.readRegister(Calls->info().StackPointer);
         if (!SP) {
           RuntimeFailure(SP.takeError());
@@ -528,13 +555,14 @@ llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
       continue;
     }
     auto Import = Linked->Imports.find(Request->PC);
-    if (Request->Immediate == ModelTrap && Import != Linked->Imports.end()) {
+    if (ModelRequest && Import != Linked->Imports.end()) {
       NativeCallEvent Event{Request->PC, Import->second};
       if (Options.LinuxFiles && Options.LinuxFiles->IoctlTrace &&
           (Event.Name == "ioctl" || Event.Name == "syscall")) {
-        // AArch64 reads the link register, not guest stack memory. Missing
-        // observation must not change the native call's result.
-        auto Return = Calls->readReturnAddress(CPU, 0);
+        // Optional call-site evidence must not change the service result.
+        auto SP = CPU.readRegister(Calls->info().StackPointer);
+        auto Return = SP ? Calls->readReturnAddress(CPU, (*SP)[0])
+                         : llvm::Expected<uint64_t>(SP.takeError());
         if (Return)
           Event.ReturnAddress = *Return;
         else
@@ -546,7 +574,8 @@ llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
       if (Provider != Linked->DynamicProviders.end())
         Event.Library = Provider->second;
       bool Failed = false;
-      for (size_t I = 0; I < Event.Arguments.size(); ++I) {
+      Event.ArgumentCount = Calls->info().Arguments.size();
+      for (size_t I = 0; I < Event.ArgumentCount; ++I) {
         auto V = CPU.readRegister(Calls->info().Arguments[I]);
         if (!V) {
           RuntimeFailure(V.takeError());
@@ -557,6 +586,21 @@ llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
       }
       if (Failed)
         break;
+      if (X64 && Event.Name == symbol::Syscall) {
+        // API 28 syscall.S always imports the sixth kernel argument from
+        // 8(%rsp). Ordinary fixed-arity calls never read a spare stack slot.
+        auto SP = CPU.readRegister(Calls->info().StackPointer);
+        if (!SP) {
+          RuntimeFailure(SP.takeError());
+          break;
+        }
+        auto Last = Calls->readArgument(CPU, (*SP)[0], Event.ArgumentCount);
+        if (!Last) {
+          RuntimeFailure(Last.takeError());
+          break;
+        }
+        Event.Arguments[Event.ArgumentCount++] = *Last;
+      }
       Result.NativeCalls.push_back(Event);
       auto Value = LibC.invoke(Result.NativeCalls.back());
       if (!Value) {
@@ -607,9 +651,8 @@ llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
         break;
       }
     } else {
-      // Only Linux svc #0 is a kernel call. A forged model trap never gains
-      // an import model merely by carrying its immediate operand.
-      if (Request->Immediate) {
+      // Raw SVC and SYSCALL run through the Linux register contract.
+      if (!X64 && Request->Immediate) {
         Result.Stop = ProcessStopReason::UnsupportedService;
         Result.Diagnostic = diagnostic::SVCImmediate;
         break;
@@ -649,6 +692,11 @@ llvm::Expected<ProcessResult> runNative(const std::filesystem::path &Path,
       }
     }
     Result.PC = Request->NextPC;
+    // Save a completed syscall or Bionic return before giving another
+    // runnable thread a turn. No wait, timeout or signal restart is needed.
+    if (auto *Thread = Threads.kernel();
+        Thread && std::exchange(Thread->Yielded, false))
+      NeedSchedule = true;
   }
   Result.Instructions = Resources->instructions();
   Result.Events = Resources->events();

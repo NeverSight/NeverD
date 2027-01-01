@@ -10,6 +10,8 @@
 
 #include "BytecodeReader.h"
 
+#include "../../common/DocumentKind.h"
+
 #include "DiagnosticText.h"
 #include "QueryService.h"
 
@@ -68,29 +70,17 @@ QString BytecodeReader::diagnostic(const QJsonObject &object) {
 
 void BytecodeReader::read(QueryService &service, QObject *owner,
                           Completion done) const {
-  QString operation;
+  const auto key = script::operation(kind);
+  const auto operation = QString::fromLatin1(key.data(), qsizetype(key.size()));
   QJsonObject payload{{"path", path}};
   const bool inventory = kind == BytecodeKind::Java && component < 0 &&
                          path.endsWith(".jar", Qt::CaseInsensitive);
-  switch (kind) {
-  case BytecodeKind::Lua:
-    operation = QStringLiteral("lua_recover");
-    break;
-  case BytecodeKind::Java:
-    operation = QStringLiteral("jvm_recover");
-    if (inventory)
-      payload["options"] = QJsonObject{{"inventory", true}};
-    else if (component >= 0)
-      payload["options"] = QJsonObject{{"component", component}};
-    break;
-  case BytecodeKind::Python:
-    operation = QStringLiteral("python_recover");
-    if (component >= 0)
-      payload["component"] = component;
-    break;
-  case BytecodeKind::None:
-    Q_UNREACHABLE();
-  }
+  if (inventory)
+    payload["options"] = QJsonObject{{"inventory", true}};
+  else if (kind == BytecodeKind::Java && component >= 0)
+    payload["options"] = QJsonObject{{"component", component}};
+  else if (kind == BytecodeKind::Python && component >= 0)
+    payload["component"] = component;
   service.subscribe(
       {operation,
        payload,
@@ -129,7 +119,14 @@ void BytecodeReader::read(QueryService &service, QObject *owner,
           done({}, failure(report));
           return;
         }
-        done(report, {});
+        // Keep the trusted reader identity separate from a human-readable
+        // dialect (notably Python packages, .NET and Javascript).
+        auto document = report;
+        const auto language = script::languageKey(input.kind);
+        document.insert(
+            "document",
+            QString::fromLatin1(language.data(), qsizetype(language.size())));
+        done(document, {});
       });
 }
 

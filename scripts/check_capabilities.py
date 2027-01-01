@@ -123,6 +123,10 @@ GTEST_FILTER_PATTERNS = (
     re.compile(r"^([A-Za-z_]\w*)\.([A-Za-z_]\w*)$"),  # TEST/TEST_F
 )
 CXX_NON_CODE = re.compile(
+    # A raw string can contain unmatched quotes, comment delimiters and
+    # apparent test declarations. Match its own delimiter before ordinary
+    # literals so the next real declaration stays visible.
+    r'\b(?:u8|[uUL])?R"(?P<delimiter>[^\s()\\]{0,16})\(.*?\)(?P=delimiter)"|'
     r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\r\n]*|/\*.*?\*/',
     re.DOTALL,
 )
@@ -284,7 +288,7 @@ def _cxx_without_comments(text: str) -> str:
     return CXX_NON_CODE.sub(
         lambda match: (
             match.group(0)
-            if match.group(0).startswith(('"', "'"))
+            if not match.group(0).startswith(("//", "/*"))
             else _replace_preserving_newlines(match)
         ),
         text,
@@ -2317,11 +2321,14 @@ def _run_bounded_process(
         deadline = time.monotonic() + timeout
         failure: str | None = None
         while True:
+            # Sample the logs after polling: a final write between fstat and
+            # an exit observation would otherwise escape the combined limit.
+            return_code = process.poll()
             stdout_size = os.fstat(stdout_log.fileno()).st_size
             stderr_size = os.fstat(stderr_log.fileno()).st_size
             total_size = stdout_size + stderr_size
             if total_size > output_limit:
-                if process.poll() is None:
+                if return_code is None:
                     _terminate_build_process_tree(process)
                 final_size = (
                     os.fstat(stdout_log.fileno()).st_size
@@ -2332,7 +2339,6 @@ def _run_bounded_process(
                     f"({final_size} bytes)"
                 )
                 break
-            return_code = process.poll()
             if return_code is not None:
                 break
             remaining = deadline - time.monotonic()

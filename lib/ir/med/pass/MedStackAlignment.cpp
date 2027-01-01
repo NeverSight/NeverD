@@ -15,6 +15,7 @@
 #include "../../AffineFrameState.h"
 #include "../MedMemoryGuard.h"
 #include "MedEntryStackOffsets.h"
+#include "MedIndependentEntry.h"
 #include "MedScalarBounds.h"
 #include "MedScalarSelectRange.h"
 #include "MedStackRecurrence.h"
@@ -33,8 +34,10 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/ConstantRange.h"
 #include "llvm/Support/SaveAndRestore.h"
@@ -268,6 +271,30 @@ public:
                : std::nullopt;
   }
 
+  std::optional<EntryStackOffsetProof::Alternatives>
+  fixedAlternatives(const MedVar &Value) {
+    // Follow only transparent edges. An arithmetic step must be exact even
+    // if the recurrence it belongs to has finite bounds.
+    Steps = 0;
+    bool HasCycle = false;
+    EntryStackOffsetProof::Alternatives Result;
+    const auto Edges = phiComponentBoundaries(
+        Value, 0, HasCycle, /*RangeQuery=*/false, &Result.Joins);
+    if (!Edges)
+      return std::nullopt;
+    llvm::SaveAndRestore Exact(ExactQuery, true);
+    for (const auto &[Arg, Depth] : *Edges) {
+      const auto At = resolve(Arg, Depth);
+      if (!At)
+        return std::nullopt;
+      Result.Offsets.push_back(*At);
+    }
+    auto &Offsets = Result.Offsets;
+    llvm::sort(Offsets);
+    Offsets.erase(std::unique(Offsets.begin(), Offsets.end()), Offsets.end());
+    return Result;
+  }
+
   std::optional<int64_t> cyclicStackOffset(const MedVar &Value) {
     const auto Joint = jointStackOffset(Value);
     return Joint && !Joint->Anchor ? std::optional(Joint->Offset)
@@ -315,6 +342,8 @@ private:
   // function visit each definition once; a system over the limit refuses its
   // values.
   std::optional<JointOffset> jointStackOffset(const MedVar &Root) {
+    if (const MedVar *Native = containedAddress(Root))
+      return jointStackOffset(*Native);
     using Frame = detail::AffineFrameState;
     JointWork = {kMaxJointSteps, true};
     JointFrame.clearEquations();
@@ -415,6 +444,32 @@ private:
   }
 
 public:
+  // 68000 word and long accesses both require even addresses. The
+  // intrinsic carries a zero-extended address. Prove the low bits in
+  // the original address space, before the synthetic frame is allocated.
+  bool satisfiedStackCheck(const MedOp &Op) {
+    if (Architecture != Arch::M68K || Op.Dead || Op.NumInputs != 3 ||
+        !isMemoryPreservingGuard(Op, Architecture) ||
+        Op.Inputs[0].ConstVal != uint64_t(Intrinsic::RequireAligned))
+      return false;
+    const uint64_t Alignment = Op.Inputs[2].ConstVal;
+    if (Alignment > guaranteedEntryStackAlignment(Architecture, Format, Entry))
+      return false;
+    const auto &Address = Op.Inputs[1];
+    const auto It = Definitions.find(key(Address));
+    if (It == Definitions.end() || It->second.Ambiguous)
+      return false;
+    const auto *Ext = It->second.Op;
+    if (!Ext || Ext->Dead || !sameOccurrence(Ext->Output, Address) ||
+        Ext->Opcode != NdOp::INT_ZEXT || Ext->NumInputs != 1 ||
+        Ext->Inputs[0].Size != AddressBytes)
+      return false;
+    const auto Delta = offset(Ext->Inputs[0]);
+    return Delta && ((uint64_t(*Delta) +
+                      syntheticEntryStackResidue(Architecture, Format, Entry)) &
+                     (Alignment - 1)) == 0;
+  }
+
   std::optional<int64_t> independentOffset(const MedVar &Value) {
     // Keep a root query's budget and cycle state independent of earlier roots.
     // Active definitions and assumptions are restored by the traversal itself.
@@ -664,7 +719,15 @@ public:
     return Root.Bound;
   }
 
-  llvm::ConstantRange scalar(const MedVar &Value) {
+  llvm::ConstantRange scalar(const MedVar &Value,
+                             const MedBlock *At = nullptr) {
+    if (At)
+      if (auto Constraint = entryConstraint(*At)) {
+        ScalarConstraints.push_back(std::move(*Constraint));
+        const auto Clear =
+            llvm::scope_exit([&] { ScalarConstraints.pop_back(); });
+        return scalar(Value);
+      }
     const auto Range = scalarRange(Value, 0);
     return Steps > kMaxProofSteps ? llvm::ConstantRange(Value.Size * 8, true)
                                   : Range;
@@ -751,6 +814,39 @@ private:
 
   std::vector<detail::ScalarConstraint> ScalarConstraints;
 
+  // A single ordinary edge is evidence for uses in this block only.
+  // Check both successors by address. Their order carries no truth value.
+  std::optional<detail::ScalarConstraint>
+  entryConstraint(const MedBlock &Block) {
+    if (!RangeImage || Func.SkippedSSA || Block.Role != MedBlockRole::Machine ||
+        Block.isRuntimeEntry() || Block.Preds.size() != 1 ||
+        detail::hasIndependentEntry(Func, Block, *RangeImage))
+      return std::nullopt;
+    const auto Machine = [&](int Id) -> const MedBlock * {
+      if (Id < 0 || size_t(Id) >= Func.Blocks.size())
+        return nullptr;
+      const auto &B = Func.Blocks[Id];
+      return B.Id == Id && B.Role == MedBlockRole::Machine ? &B : nullptr;
+    };
+    const auto *Pred = Machine(Block.Preds.front());
+    if (!Pred || Pred == &Block || Pred->Ops.empty() || Pred->Succs.size() != 2)
+      return std::nullopt;
+    const auto &Branch = Pred->Ops.back();
+    if (Branch.Opcode != NdOp::COND_BR || Branch.Dead ||
+        Branch.NumInputs != 2 || !Branch.Inputs[0].isConst())
+      return std::nullopt;
+    const auto *A = Machine(Pred->Succs[0]);
+    const auto *B = Machine(Pred->Succs[1]);
+    const auto Target = Branch.Inputs[0].ConstVal;
+    if (!A || !B || (A != &Block && B != &Block) ||
+        (A->StartAddr == Target) == (B->StartAddr == Target))
+      return std::nullopt;
+    detail::ScalarSelectRange Proof(
+        [&](const MedVar &V) { return scalarDefinition(V); }, sameOccurrence,
+        [&](const MedVar &V) { return stableScalarConstant(V); }, Steps);
+    return Proof.condition(Branch.Inputs[1], Block.StartAddr == Target, 0);
+  }
+
   bool stableScalarConstant(const MedVar &Value) const {
     return Value.isConst() && !isAddressProvenance(Value.Provenance) &&
            !(RangeImage &&
@@ -817,21 +913,29 @@ private:
     if (!FollowJoins || AddressBytes != 4 || Op.Dead ||
         Op.Opcode != NdOp::SUBBYTES || Op.NumInputs != 2 ||
         Op.Output.Size != AddressBytes ||
-        Op.Inputs[0].Size != sizeof(uint64_t) ||
         !stableScalarConstant(Op.Inputs[1]) || Op.Inputs[1].ConstVal != 0 ||
         Op.MemoryOrdering != NdMemoryOrdering::None ||
         Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
         !Op.IntrinsicOutputs.empty())
       return nullptr;
-    const auto Carrier = scalarDefinition(Op.Inputs[0]);
-    if (!Carrier || !*Carrier || (*Carrier)->Opcode != NdOp::INT_ZEXT ||
-        (*Carrier)->NumInputs != 1 ||
-        (*Carrier)->Inputs[0].Size != AddressBytes || ++Steps > kMaxProofSteps)
-      return nullptr;
     // LEA returns the low native pointer from a zero-extended address
     // container. Charge the skipped extension and use this same relation in
     // exact, component and one-sided proofs, including loop backedges.
-    return &(*Carrier)->Inputs[0];
+    const MedVar *Native = containedAddress(Op.Inputs[0]);
+    return Native && ++Steps <= kMaxProofSteps ? Native : nullptr;
+  }
+
+  /// The native pointer in \p Container, the zero-extended 64-bit value a
+  /// 32-bit target's memory accesses take it in, or null.
+  const MedVar *containedAddress(const MedVar &Container) const {
+    if (!FollowJoins || AddressBytes != 4 || Container.Size != sizeof(uint64_t))
+      return nullptr;
+    const auto Carrier = scalarDefinition(Container);
+    return Carrier && *Carrier && (*Carrier)->Opcode == NdOp::INT_ZEXT &&
+                   (*Carrier)->NumInputs == 1 &&
+                   (*Carrier)->Inputs[0].Size == AddressBytes
+               ? &(*Carrier)->Inputs[0]
+               : nullptr;
   }
 
   llvm::ConstantRange scalarSlice(const MedVar &Value, unsigned Offset,
@@ -1320,7 +1424,8 @@ private:
   /// and retain resolve()'s semantics.
   std::optional<std::vector<std::pair<MedVar, unsigned>>>
   phiComponentBoundaries(const MedVar &Root, unsigned Depth, bool &HasCycle,
-                         bool RangeQuery = false) {
+                         bool RangeQuery = false,
+                         std::vector<const PhiNode *> *Joins = nullptr) {
     std::set<Key> Visited, Active;
     std::vector<std::pair<MedVar, unsigned>> Boundaries;
     std::set<Key> Seeded;
@@ -1385,6 +1490,11 @@ private:
         return true;
       Active.insert(K);
       if (Phi) {
+        if (Joins) {
+          if (!hasCompleteIncoming(*Phi))
+            return false;
+          Joins->push_back(Phi);
+        }
         for (const auto &[Pred, Arg] : Phi->Args) {
           (void)Pred;
           if (!Self(Self, Arg, AtDepth + 1, K))
@@ -1416,6 +1526,18 @@ private:
     if (Seeded.size() != Visited.size())
       return std::nullopt;
     return Boundaries;
+  }
+
+  bool hasCompleteIncoming(const PhiNode &Join) {
+    if (!CompleteJoins) {
+      CompleteJoins = std::make_unique<llvm::DenseSet<const PhiNode *>>();
+      safety::detail::ExactPhiGraph Graph(Func);
+      for (auto [I, Block] : llvm::enumerate(Func.Blocks))
+        for (const PhiNode &Phi : Block.Phis)
+          if (Graph.hasCompleteIncoming(I, Phi))
+            CompleteJoins->insert(&Phi);
+    }
+    return CompleteJoins->contains(&Join);
   }
 
   std::optional<int64_t> joinPhiComponent(const MedVar &Root, unsigned Depth) {
@@ -1760,6 +1882,7 @@ private:
   // A realignment root must be established by the exact entry prefix already
   // executed before its mask. Ordinary entry-offset queries also follow joins.
   const std::set<const MedOp *> *AllowedDefinitions = nullptr;
+  std::unique_ptr<llvm::DenseSet<const PhiNode *>> CompleteJoins;
   // All definitions are inserted before queries begin, so their addresses stay
   // stable during traversal. Only read-only proofs follow joins. Their
   // completed traversals retain the exact occurrence, work and depth proved.
@@ -1830,14 +1953,15 @@ public:
 
 std::vector<std::optional<uint64_t>>
 unsignedScalarUpperBounds(const MedFunc &Func, const BinaryImage &Image,
-                          llvm::ArrayRef<MedVar> Values) {
+                          llvm::ArrayRef<MedVar> Values,
+                          llvm::ArrayRef<const MedBlock *> At) {
   StackOffsetProof Proof(Func, Image.Arch, Image.abiFormat(),
                          StackEntryKind::Call, false, {}, false, {}, nullptr,
                          &Image);
   std::vector<std::optional<uint64_t>> Bounds;
   Bounds.reserve(Values.size());
-  for (const MedVar &Value : Values) {
-    const auto Range = Proof.scalar(Value);
+  for (const auto &[I, Value] : llvm::enumerate(Values)) {
+    const auto Range = Proof.scalar(Value, I < At.size() ? At[I] : nullptr);
     Bounds.push_back(
         Range.isFullSet() || Range.isEmptySet()
             ? std::nullopt
@@ -2182,14 +2306,27 @@ EntryStackOffsetProof::EntryStackOffsetProof(const MedFunc &Func,
 
 EntryStackOffsetProof::~EntryStackOffsetProof() = default;
 
-std::optional<int64_t> EntryStackOffsetProof::offset(const MedVar &Value) {
+EntryStackOffsetProof::Proof *EntryStackOffsetProof::proof() {
   const auto &TRI = getTargetRegInfo(Architecture);
   if ((TRI.PointerSize != 4 && TRI.PointerSize != 8) || Func.Blocks.empty())
-    return std::nullopt;
+    return nullptr;
   if (!Built)
     Built = std::make_unique<Proof>(Func, Architecture, Format, Entry,
                                     /*FollowJoins=*/true);
-  return Built->offset(Value);
+  return Built.get();
+}
+
+std::optional<int64_t> EntryStackOffsetProof::offset(const MedVar &Value) {
+  if (Proof *P = proof())
+    return P->offset(Value);
+  return std::nullopt;
+}
+
+std::optional<EntryStackOffsetProof::Alternatives>
+EntryStackOffsetProof::fixedAlternatives(const MedVar &Value) {
+  if (Proof *P = proof())
+    return P->fixedAlternatives(Value);
+  return std::nullopt;
 }
 
 int64_t privateFrameBias(const MedFunc &Func, Arch Architecture,
@@ -2356,9 +2493,12 @@ void simplifyProvenStackAlignment(MedFunc &Func, Arch Architecture,
         Proof.simplifyAllocation(First.Ops[I],
                                  llvm::ArrayRef(First.Ops).take_front(I),
                                  Func.FrameSize);
+  llvm::SmallPtrSet<const MedOp *, 8> Satisfied;
   for (MedBlock &Block : Func.Blocks)
     for (MedOp &Op : Block.Ops)
-      if (const auto Aligned = Proof.alignment(Op)) {
+      if (Architecture == Arch::M68K && Proof.satisfiedStackCheck(Op)) {
+        Satisfied.insert(&Op);
+      } else if (const auto Aligned = Proof.alignment(Op)) {
         const MedVar Base = Op.Inputs[Aligned->BaseIndex];
         Op.Inputs[0] = Base;
         if (Aligned->Remainder == 0) {
@@ -2371,6 +2511,16 @@ void simplifyProvenStackAlignment(MedFunc &Func, Arch Architecture,
           Op.NumInputs = 2;
         }
       }
+  // The proof holds pointers into the operation lists. Erase only once
+  // it has finished. A Dead bit alone cannot retire a trapping intrinsic:
+  // the liveness pass correctly treats each remaining check as essential.
+  if (!Satisfied.empty())
+    for (MedBlock &Block : Func.Blocks)
+      Block.Ops.erase(std::remove_if(Block.Ops.begin(), Block.Ops.end(),
+                                     [&](const MedOp &Op) {
+                                       return Satisfied.contains(&Op);
+                                     }),
+                      Block.Ops.end());
 }
 
 } // namespace neverd

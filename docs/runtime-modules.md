@@ -6,9 +6,10 @@
 and debug files. System files and privately built modules use the same interface.
 The resource layer supports eager/lazy preparation, strict debug identity,
 transactional guest mappings and resource repair at validated CPU stops.
-The C SDK, Python binding and JSON-lines CLI expose the same persistent raw-buffer
-execution owner. Its only registered environment is `buffer`; other environment
-kinds fail explicitly. Windows driver and Ring3 adapters are separate consumers.
+The C SDK, Python binding and JSON-lines CLI share a persistent execution
+owner. Registered environments include `buffer` and
+[`linux-kernel`](linux-kernel.md). Windows driver and Ring3 adapters are
+separate consumers.
 
 ## Declare and prepare inputs
 
@@ -184,7 +185,9 @@ prepared image, byte accounting or revision. Replacing an already declared
 debug input is unsupported.
 
 `lookupSymbol()` returns an original image address and symbol kind, not an
-implicitly chosen guest address. Equal-name observations at different addresses
+implicitly chosen guest address. For a flat arm64 Linux kernel with no native
+export directory it also uses [verified code exports](linux-kernel.md#inspect-the-input).
+Equal-name observations at different addresses
 or with incompatible kinds fail as ambiguous. Symbol names and debug presence
 do not authorize native execution or make runtime global values known.
 
@@ -347,13 +350,18 @@ existing fault boundary, including instruction-prefix stores and completed REP
 iterations. It does not abandon those effects through an OS exception transfer.
 Direct/native opaque execution does not enable this resource policy yet.
 
-The software Unicorn x64 adapter admits instruction-fetch boundaries, scalar
-integer MOV/MOVZX/MOVSX/MOVSXD memory loads, and exact `REP MOVSB` byte iterations.
-After Unicorn returns, it verifies the expected status and actual PC before
-publishing a resource exit. Other software operand shapes, protection failures,
-MMIO/model failures and terminal faults retain their existing behavior. Software
-ARM64 rejects resource hooks; checked ARM64 uses its architectural preflight.
-The adapter never clears `FirstFault` to resume a terminal CPU.
+The software Unicorn adapter admits instruction-fetch boundaries for x86, x64
+and ARM64. On x86 and x64 it can also restart scalar integer MOV/MOVZX/MOVSX/MOVSXD
+memory loads and exact `REP MOVSB` byte iterations. ARM64 accepts a four-byte
+fetch at the aligned PC or a naturally aligned, single-register integer load
+from the LDR/LDUR families without base writeback. Signed loads use the source
+width. Paired, vector and exclusive transfers, stores and unaligned ARM64 reads
+remain ineligible. Checked ARM64 uses its architectural preflight.
+
+After Unicorn returns, the adapter verifies the expected status and actual PC
+before publishing a resource exit. Protection failures, MMIO/model failures
+and terminal faults retain their existing behavior. The adapter never clears
+`FirstFault` to resume a terminal CPU.
 
 While a resource pause is pending, CPU mutation and snapshots are rejected.
 The owner repairs memory through the address-space/module transaction while
@@ -424,8 +432,14 @@ handle, or using a released handle, fails explicitly.
 
 The configuration has an explicit `environment` object, optional `run` controls
 and optional `bindings`. The `buffer` kind accepts explicitly supplied CPU
-instruction/data bytes without an OS loader; other environment kinds fail with an
-unsupported-environment error; they never select a fallback. Ring3 execution remains a reserved integration point.
+instruction/data bytes without an OS loader. The [`linux-kernel` kind](linux-kernel.md)
+takes a module catalogue, a primary binary and optional ordered providers.
+For a 32-bit x86 buffer, select `"architecture":"x86"`,
+`"contract":"software-cpu-v1"` and `"backend":"unicorn"` in `cpu`.
+In that mode the CPU can pause on instruction fetches, selected integer
+loads and byte iterations of `REP MOVSB`. The environment and resource
+policy must also accept the request. Unsupported faults are terminal.
+Unknown kinds fail explicitly. Ring3 execution remains a reserved integration point.
 
 ```json
 {
@@ -489,6 +503,12 @@ through `ImageMappingPlan` and the common module transaction, preserving segment
 permissions; a nonzero entry in nonexecutable RAM is rejected. OS relocation/import/model policy belongs to each separately registered adapter.
 Mapped symbols do not imply modeled API behavior. Python `HostAPI` has matching
 ctypes handles, structure, owned-string and byte-buffer signatures.
+The [Python Execution context manager](linux-kernel.md#call-a-kernel-from-python)
+creates and releases the catalogue and execution handles. Its `command`
+method assigns request IDs and returns the native result object. Use
+`command("state")` or `command("pause")` from a second thread during a run.
+If `close()` reports a busy guest, wait for the active operation to finish
+before closing it again.
 
 The exports remain linkable with CPU emulation disabled and report that execution
 is disabled. File-resource registration, preparation and symbol queries remain
@@ -630,8 +650,24 @@ and an optional `offset`. These representations cannot be mixed in one argument.
 }
 ```
 
-Supported explicit ABIs are `win64`, `sysv_amd64` and `aapcs64`; this codec adds
-no OS adapter or application execution example. The engine still checks the
+A buffer may also contain `pointers`. Each row supplies the byte position
+`at` of a pointer field, the target `buffer` index and an optional target
+byte `offset` (default zero). After copying `input_hex` and zero filling
+the rest, the runtime writes the target guest address over that field.
+Addresses use little-endian guest words, four bytes for i386 and eight for
+the 64-bit ABIs. A pointer may refer to the same buffer, a later buffer
+or one byte past the last element. The field itself must fit within the
+containing buffer. Fields may be unaligned but cannot overlap. An invocation
+can contain at most 4,096 such fields across all buffers. See the
+[Linux list head example](linux-kernel.md#initialize-pointers-in-guest-structures).
+
+The explicit ABIs are `win64`, `sysv_amd64`, `aapcs64` and
+[`linux_kernel_i386`](linux-kernel.md#run-an-i386-kernel-function).
+In that last ABI, each guest address and slot occupies 32 bits. Use
+`{"u64":"0x1234567800000001"}` for a 64-bit integer argument and
+`"return_u64":true` on the invocation to collect both result words.
+The 64-slot limit includes any register skipped to keep a pair on the
+stack. The engine checks the
 actual architecture, stage, private stack and environment capabilities before
 installation. The codec bounds argument/buffer counts and the ABI-aligned
 aggregate payload against the supplied transfer limit. It decodes only supplied
@@ -670,8 +706,8 @@ The run validates an environment's stage inventory and the caller's requested
 `PauseStages` at creation. A `StageBoundary` pauses only when selected. The
 inventory supports future application environments without requiring kernel
 names, `DriverEntry`, Windows or a particular loader. Raw-buffer environments
-exercise the generic layer. Future OS adapters can publish their stage inventory
-through this same boundary; this change registers only the buffer environment.
+exercise the generic layer. The Linux supervisor adapter publishes `loaded`,
+`returned` and optional `cleaned` boundaries through the same interface.
 
 `ExecutionRun::create` optionally adopts a shared budget with matching limits and
 time policy. Existing instruction/event usage and active/deadline time are not
@@ -743,9 +779,11 @@ guessed. `IntegerABI` supplies the existing non-variadic 64-bit scalar conventio
 floating-point/aggregate arguments, implicit extension and variadic calls are
 unsupported. The environment also checks which conventions/targets it admits.
 
-Each `GuestInvocationBuffer` has `Size`, initial `Input` bytes and a `Capture`
-flag. Buffers occupy bounded, aligned payload storage in the environment's
-private call stack; bytes beyond `Input` start at zero. A scalar argument has
+Each `GuestInvocationBuffer` has `Size`, initial `Input` bytes, a `Capture`
+flag and optional `Pointers`. Each `GuestInvocationPointer` stores `At`,
+`Buffer` and `Offset`. The runtime assigns addresses to all buffers before
+it fills these fields. Buffers occupy aligned storage on the private call
+stack. Bytes beyond `Input` start at zero. A scalar argument has
 `Value` and no `Buffer`; a buffer pointer has the buffer index in `Buffer` and
 its byte offset in `Value`. Offsets through one-past and zero-sized buffers are
 explicitly permitted. At most 64 arguments and 64 buffers are accepted, with

@@ -3,6 +3,7 @@
 Set NEVERD_TEST_LIBNEVERD and NEVERD_TEST_PROCESS_FIXTURES explicitly. These
 tests use the generated freestanding ELF corpus, without invoking host programs.
 NEVERD_TEST_DARWIN_FIXTURES enables the macOS/iOS Mach-O corpus.
+NEVERD_TEST_ANDROID_FIXTURES enables the arm64 and x86-64 Bionic libraries.
 """
 from __future__ import annotations
 
@@ -14,11 +15,15 @@ import struct
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 import unittest
+
+if TYPE_CHECKING:
+    from neverd_plugin import Session
 
 
 class ProcessIntegrationTests(unittest.TestCase):
-    def test_android_jni_values_and_thread_identity(self) -> None:
+    def _android_session(self) -> tuple[Session, Path]:
         library = os.environ.get("NEVERD_TEST_LIBNEVERD")
         fixtures = os.environ.get("NEVERD_TEST_ANDROID_FIXTURES")
         if not library or not fixtures:
@@ -35,7 +40,59 @@ class ProcessIntegrationTests(unittest.TestCase):
         self.assertGreater(address, 0)
         handle = ctypes.c_void_p(address)
         self.addCleanup(host.call, "neverd_session_destroy", handle)
-        session = Session(handle, _native=SimpleNamespace(session_address=lambda _: address), _host=host)
+        native = SimpleNamespace(session_address=lambda _: address)
+        return Session(handle, _native=native, _host=host), Path(fixtures)
+
+    def test_android_native_abis_and_shared_linux_counters(self) -> None:
+        session, fixtures = self._android_session()
+        buffer = 0x20000000
+        for arch, suffix in (("aarch64", ""), ("x86_64", "-X64")):
+            for image, entry, args in (("abi", "abi_probe", list(range(1, 9))),
+                                       ("identity", "observe_identity", [0]),
+                                       ("poll", "event_counter", [])):
+                with self.subTest(arch=arch, entry=entry):
+                    options = {
+                        "backend": "unicorn",
+                        "linux_kernel": {"gki": "android16-6.12",
+                                         "uname": {"nodename": "node", "domainname": "lab",
+                                                   "release": "6.12.31-android16-2-test",
+                                                   "version": "#1 SMP"}},
+                        "linux_files": {"files": [], "descriptor_limit": 16},
+                        "android": {
+                            "entry_symbol": entry, "initialize": False,
+                            "arguments": [buffer, *args], "thread_limit": 2,
+                            "memory": [{"address": buffer, "size": 4096}],
+                            "read_memory": [{"address": buffer, "size": 832}],
+                        },
+                    }
+                    result = session.emulate_process(
+                        str(fixtures / f"{image}{suffix}-O2-android.so"),
+                        f"android-{arch}-api28-v1", json.dumps(options))
+                    self.assertEqual(result["architecture"], arch)
+                    self.assertEqual(result["stop_reason"], "returned", result["diagnostic"])
+                    self.assertEqual(result["return_value"], "0")
+                    report = result["android"]
+                    data = bytes.fromhex(report["memory"][0]["bytes_hex"])
+                    if image == "poll":
+                        self.assertEqual(struct.unpack_from("<QQ", data), (2**64 - 2, 1))
+                        continue
+                    if image == "identity":
+                        identity = options["linux_kernel"]["uname"]
+                        record = b"".join(s.encode().ljust(65, b"\0") for s in (
+                            "Linux", identity["nodename"], identity["release"],
+                            identity["version"], arch, identity["domainname"]))
+                        self.assertEqual(data[:390], record)
+                        self.assertEqual(data[400:790], record)
+                        self.assertEqual(data[800:816], b"node\0\0\0\0lab\0\0\0\0\0")
+                        continue
+                    self.assertEqual(struct.unpack_from("<QQQ", data), (204, 1000, 1))
+                    for offset in (64, 160):
+                        self.assertTrue(data.startswith(b"1/2/3/4/5/6/7/8/9.5\0", offset))
+                    call = next(c for c in report["native_calls"] if c["name"] == "syscall")
+                    self.assertEqual(call["arguments"][6], "123")
+
+    def test_android_jni_values_and_thread_identity(self) -> None:
+        session, fixtures = self._android_session()
         for entry in ("jni_vm_lifecycle", "jni_string_values", "jni_arrays",
                       "jni_references", "jni_threads", "jni_primitive_bits",
                       "jni_art_string_edges", "jni_method_values", "jni_method_exceptions"):
@@ -507,10 +564,28 @@ class ProcessIntegrationTests(unittest.TestCase):
             self.assertEqual(failed["stop_reason"], "unsupported_service")
             self.assertIn("async-safe text log write contract", failed["diagnostic"])
             function = "strrchr" if reverse else "strchr"
-            self.assertEqual(bytes.fromhex(failed["stderr_hex"]),
-                             f"FORTIFY: {function}: prevented read past end of buffer\n".encode())
+            message = f"FORTIFY: {function}: prevented read past end of buffer".encode()
+            self.assertEqual(bytes.fromhex(failed["stderr_hex"]), message + b"\n")
             self.assertEqual(failed["android"]["native_calls"][-1]["name"], name)
             self.assertIsNone(failed["android"]["native_calls"][-1]["result"])
+
+            # Provide the crash-log outcome and an unbound abort-message slot.
+            # With the default SIGABRT disposition Bionic can now finish abort().
+            options["android"].update(abort_message_slot=0, text_log_writes=[{
+                "log_id": 4, "payload": (b"\x07libc\0" + message + b"\0").hex(),
+                "result": -11, "async_safe": True,
+            }])
+            options["linux_signals"] = {
+                "actions": [{"signal": 6, "handler": 0, "flags": 0, "restorer": 0, "mask": 0}],
+                "initial_mask": 32, "alternate_stack_disabled": True,
+            }
+            aborted = session.emulate_process(path, "android-aarch64-api28-v1", json.dumps(options))
+            self.assertEqual(aborted["stop_reason"], "signaled", aborted["diagnostic"])
+            self.assertEqual(aborted["termination_signal"], 6)
+            self.assertEqual(aborted["stderr_hex"], failed["stderr_hex"])
+            self.assertEqual(aborted["android"]["text_log_writes_consumed"], 1)
+            self.assertEqual(aborted["android"]["native_calls"][-1]["name"], name)
+            self.assertIsNone(aborted["android"]["native_calls"][-1]["result"])
         self.assertEqual(host.call("neverd_session_is_loaded", handle), 0)
 
     def test_android_memory_files_share_descriptors_with_guest_threads(self) -> None:

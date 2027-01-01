@@ -110,7 +110,7 @@ u64 format_one_string(char *out, u64 n, const char *format, const char *value) {
 }
 u64 format_unsafe(char *out, u64 mode) {
   if (mode == 0)
-    return (unsigned)snprintf(out, 64, "before:%f", 1.25);
+    return (unsigned)snprintf(out, 64, "before:%e", 1.25);
   if (mode == 1)
     return (unsigned)snprintf(out, 64, "before:%ls", L"wide");
   if (mode == 2)

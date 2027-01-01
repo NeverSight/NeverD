@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 #include "../../../arch/x86_64/X64UserProcessor.h"
+#include "../kernel/LinuxKernelAvailability.h"
 #include "LinuxProcess.h"
 
 #include "neverd/loader/BinaryImageModel.h"
@@ -63,6 +64,12 @@ prepareStack(GuestMemory &Memory, const BinaryImage &Image,
     }
     Words.push_back(0);
   }
+  if (Options.LinuxKernel)
+    for (auto Type : {AuxRseqFeatureSize, AuxRseqAlign})
+      if (auto Value = rseqAuxValue(*Options.LinuxKernel, Type)) {
+        Words.push_back(Type);
+        Words.push_back(*Value);
+      }
 #define NEVERD_LINUX_AUX(Name, Tag, Value)                                     \
   Words.push_back(Tag);                                                        \
   Words.push_back(Value);

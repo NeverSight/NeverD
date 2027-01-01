@@ -15,6 +15,7 @@
 #include "ARMModes.h"
 #include "ResourceLimits.h"
 
+#include "neverd/sdk/AssemblyView.h"
 #include "neverd/sdk/Limits.h"
 
 #include <algorithm>
@@ -107,8 +108,10 @@ std::vector<Tool> catalog() {
       tool("project_metadata", "metadata",
            "Read metadata for the explicitly opened NeverD input."),
       tool("inspect_binary_overview", "binary_overview",
-           "Read one revision's binary identity, entry points, section "
-           "sample, function count and top function/import rows.",
+           "Identify an object and discover its document readers. A native "
+           "image also has entry points, a section sample, currently known "
+           "function count and top function/import rows. Use list_functions "
+           "for discovery.",
            {{"limit", integer(1, DefaultOverviewRows)}}),
       tool("inspect_binary", "binary_layout",
            "Read the engine's headers, sections, segments, exports or "
@@ -158,6 +161,32 @@ std::vector<Tool> catalog() {
              integer(1, ::neverd::limits::binary_tools::
                             kToolsCatalogReadDisassemblyLimitIntegerMaximum)}},
            {"address"}),
+      tool(
+          "list_script_code", ScriptListOperation,
+          "List functions (default) or archive components, optionally by "
+          "name filter. For matching lines use part=matches, view=source "
+          "or instructions and a nonempty literal filter. Matches ignore "
+          "case. Read a hit with read_script_code using its id as function, "
+          "its row offset, view and component (default member if omitted). "
+          "IDs are not addresses. Continue this list at next_offset.",
+          page({{"part",
+                 {{"type", "string"},
+                  {"enum", {"components", "functions", "matches"}}}},
+                {"component", integer(0, std::numeric_limits<int>::max())},
+                {"filter", Filter},
+                {"view",
+                 {{"type", "string"}, {"enum", {"source", "instructions"}}}}})),
+      tool("read_script_code", ScriptCodeOperation,
+           "Read one function from list_script_code by numeric component "
+           "and function id. Defaults to the document root. Request source "
+           "or original VM instructions explicitly with view. If omitted, "
+           "read source when available, otherwise instructions. Offset counts "
+           "lines or instruction rows, not addresses. Continue at next_offset.",
+           page({{"component", integer(0, std::numeric_limits<int>::max())},
+                 {"function", integer(0, std::numeric_limits<int>::max())},
+                 {"view",
+                  {{"type", "string"}, {"enum", {"source", "instructions"}}}},
+                 {"format", CodeFormat}})),
       tool("list_python_code", PythonListOperation,
            "List this Python bytecode input's code objects (the module, "
            "each function, class body and comprehension) by name and id, "
@@ -176,20 +205,42 @@ std::vector<Tool> catalog() {
              integer(1, ::neverd::limits::binary_tools::
                             kToolsCatalogReadPythonCodeLimitIntegerMaximum)},
             {"format", CodeFormat}}),
-      tool(
-          "list_wasm_module", WasmModuleOperation,
-          "List this WebAssembly module's functions (part functions, "
-          "filtered by name) or its data segments (part data): each "
-          "segment's memory address, size and file offset, and the bytes "
-          "of a small one. read_file_bytes reads a larger one.",
-          page({{"part", {{"type", "string"}, {"enum", {"functions", "data"}}}},
-                {"filter", Filter}})),
+      tool("list_wasm_module", WasmModuleOperation,
+           "Inspect WebAssembly functions (default, filter by name), data, "
+           "summary counts, imports, exports, types, tables, elements or tags. "
+           "Use function_index including imports for instructions, exceptions, "
+           "calls, direct callers or a direct path to target_index. Use flow "
+           "to trace arguments, results and memory, fields for memory only. "
+           "Optional max_depth for path, flow and fields. Check "
+           "analysis_complete. "
+           "Part slot requires slot, optional table and known env.tableBase "
+           "as table_base. Initial state only. Continue at next_offset.",
+           page({{"part",
+                  {{"type", "string"},
+                   {"enum",
+                    {"functions", "data", "summary", "imports", "exports",
+                     "types", "tables", "elements", "tags", "slot",
+                     "instructions", "calls", "exceptions", "callers", "path",
+                     "flow", "fields"}}}},
+                 {"function_index", integer(0, UINT32_MAX)},
+                 {"target_index", integer(0, UINT32_MAX)},
+                 {"reuse_summaries", {{"type", "boolean"}}},
+                 {"max_depth", Depth},
+                 {"table", integer(0, UINT32_MAX)},
+                 {"slot", integer(0, UINT32_MAX)},
+                 {"table_base", integer(0, UINT32_MAX)},
+                 {"filter", Filter}})),
       tool("read_wasm_source", WasmSourceOperation,
            "Read the C NeverD recovers from this WebAssembly module, or "
-           "from one function of it by name. The C reads linear memory at "
+           "from one definition by function name or exact function_index. "
+           "Set infer_fields to project candidate fields with offset names. "
+           "Use list_wasm_module for indices, instructions and calls. The C "
+           "reads linear memory at "
            "plain addresses, the data segments' addresses. left_out names "
            "a function the C leaves out and why. Continue at next_offset.",
            {{"function", Node},
+            {"function_index", integer(0, UINT32_MAX)},
+            {"infer_fields", {{"type", "boolean"}}},
             {"offset", integer(0, std::numeric_limits<int>::max())},
             {"limit",
              integer(1, ::neverd::limits::binary_tools::
@@ -217,9 +268,13 @@ std::vector<Tool> catalog() {
           {"modes"}),
       tool(
           "read_decompilation", "decompile",
-          "Read one function's pseudocode (\"source\": its own language; or "
-          "C, Rust, Go) or IR. Starts at the definition; prelude=true adds "
-          "the includes and declarations that make it compile. C is "
+          "Read one function's pseudocode (source: its own language; or "
+          "C, Rust, Go) or IR. Read-only views: fast for a quick single-body "
+          "approximation; asm for original instructions in the function's "
+          "language (Go: comment block), asm-c to force C. Append -att to "
+          "either asm view for x86 AT&T except Go. Omit source_options for "
+          "read-only views. Source starts at the definition; prelude=true "
+          "adds includes and declarations. C is "
           "abbreviated as the header's legend says; exact=true gives the "
           "engine's spelling. Returns a JSON header followed by code. With "
           "format=json the code is in the text field of one JSON object. "
@@ -235,11 +290,7 @@ std::vector<Tool> catalog() {
                 {"source_options", sourceOptionsSchema()},
                 {"prelude", Flag},
                 {"exact", Flag},
-                {"representation",
-                 {{"type", "string"},
-                  {"enum",
-                   {"source", "c", "rust", "go", "llvmc", "low", "med", "high",
-                    "llvm", "fast"}}}}}),
+                {"representation", decompilationRepresentationSchema()}}),
           {"address"}),
       tool("read_bytes", "bytes",
            "Read up to 4096 mapped bytes at a virtual address.",
@@ -249,8 +300,11 @@ std::vector<Tool> catalog() {
            {"address"}),
       tool(
           "list_xrefs", "xrefs",
-          "Read references associated with a virtual address.",
+          "Read references at a virtual address. source=index uses the "
+          "reference index at that exact address without preparing a new CFG. "
+          "It can miss targets requiring further recovery.",
           page({{"address", address()},
+                {"source", {{"type", "string"}, {"enum", {"direct", "index"}}}},
                 {"direction", {{"type", "string"}, {"enum", {"to", "from"}}}}}),
           {"address"}),
       tool("list_strings", "strings",
@@ -554,6 +608,23 @@ void copy(const Json &Payload, Ordered &Out,
       Out[Key] = Ordered(Payload[Key]);
 }
 
+// A JSON list split across file pages is no longer a usable table. For
+// wide pages shorten the result at a row boundary and let the caller follow
+// next_offset. Never split a name, change the total or drop a single row.
+std::string documentTable(Ordered Page) {
+  auto Text = encode(Page);
+  while (Text.size() > limits::binary_tools::kDocumentTableBytes) {
+    auto &Rows = Page.at("rows");
+    if (Rows.size() < 2)
+      break;
+    Rows.erase(Rows.begin() + Rows.size() / 2, Rows.end());
+    Page["next_offset"] = Page.at("offset").get<std::size_t>() + Rows.size();
+    Page["complete"] = false;
+    Text = encode(Page);
+  }
+  return Text;
+}
+
 std::string code(Ordered Header, const std::string &Text, bool AsJSON = false) {
   if (AsJSON) {
     Header["text"] = Text;
@@ -709,6 +780,8 @@ Ordered strings(const Json &Payload, Ordered Out) {
 }
 
 Ordered xrefs(const Json &Payload, Ordered Out, const std::string &Direction) {
+  if (member(Payload, "source") == "index")
+    copy(Payload, Out, {"source", "virtual_reference_coverage"});
   const char *Other = Direction == "from" ? "to" : "from";
   return table(Payload, std::move(Out), {Other, "kind", "location"},
                [&](const Json &Item) {
@@ -784,12 +857,15 @@ std::string decompilation(const Json &Payload, Ordered Out, bool Exact,
   Out["address"] = Ordered(member(Payload, "address"));
   const auto &Dialect = member(Payload, "dialect");
   const auto &Representation = member(Payload, "representation");
-  Out["representation"] = Ordered(
-      Representation == "fast" || !truthy(Dialect) ? Representation : Dialect);
+  const bool Reading = isReadingView(Payload);
+  Out["representation"] =
+      Ordered(Reading || !truthy(Dialect) ? Representation : Dialect);
   if (truthy(member(Payload, "source_options")))
     copy(Payload, Out, {"source_options"});
   if (Representation == "fast")
     copy(Payload, Out, {"mapping_status", "reason", "left_out"});
+  else if (Reading)
+    copy(Payload, Out, {"dialect", "mapping_status", "partial"});
   for (const char *Key :
        {"control_flow", "body_offset", "prelude_lines", "offset", "total_lines",
         "next_offset", "complete", "unread"}) {
@@ -1007,6 +1083,21 @@ Json address() {
           {"format", "address"}};
 }
 
+Json decompilationRepresentationSchema() {
+  return {{"type", "string"},
+          {"enum",
+           {"source", "fast", "asm", "asm-att", "asm-c", "asm-c-att", "c",
+            "rust", "go", "llvmc", "low", "med", "high", "llvm"}}};
+}
+
+bool isReadingView(const Json &Payload) {
+  const auto &View = member(Payload, "representation");
+  if (View == "fast")
+    return true;
+  return View.is_string() &&
+         sdk::isAssemblyView(View.get_ref<const std::string &>());
+}
+
 Json sourceOptionsSchema() {
   const Json Optimization{
       {"type", "string"},
@@ -1158,10 +1249,13 @@ compactResult(const std::string &Operation, const Json &Arguments,
     Out["error"] = Ordered(member(Response, "error"));
     return {encode(pruned(Out)), true};
   }
-  Json Payload = member(Response, "payload");
-  if (!Payload.is_object())
-    Payload = Payload.is_null() ? Json::object()
-                                : Json{{"value", std::move(Payload)}};
+  // The formatters borrow their input. Don't deep-copy the worker's rows,
+  // references and name tables just to read a code page's header and text.
+  const auto &Value = member(Response, "payload");
+  Json Wrapped;
+  if (!Value.is_object())
+    Wrapped = Value.is_null() ? Json::object() : Json{{"value", Value}};
+  const auto &Payload = Value.is_object() ? Value : Wrapped;
   if (Operation == "metadata")
     return {encode(metadata(Payload, std::move(Out))), false};
   if (Operation == "functions")
@@ -1177,6 +1271,9 @@ compactResult(const std::string &Operation, const Json &Arguments,
   if (Operation == "classes")
     return {encode(classes(Payload, std::move(Out))), false};
   if (Operation == "xrefs") {
+    if (member(Arguments, "source") == "index" &&
+        member(Payload, "source") != "index")
+      return {"This backend did not return indexed references", true};
     const auto &Direction = member(Arguments, "direction");
     return {encode(xrefs(Payload, std::move(Out),
                          Direction.is_string() ? Direction.get<std::string>()
@@ -1194,6 +1291,22 @@ compactResult(const std::string &Operation, const Json &Arguments,
                           truthy(member(Arguments, "exact")),
                           member(Arguments, "format") == "json", Numbers),
             false};
+  if (isDocumentOperation(Operation)) {
+    copy(Payload, Out,
+         {"language", "dialect", "component", "component_name", "offset",
+          "next_offset", "complete"});
+    if (Operation == ScriptListOperation) {
+      copy(Payload, Out, {"part", "view", "total", "columns", "rows"});
+      return {documentTable(std::move(Out)), false};
+    }
+    copy(Payload, Out,
+         {"function", "name", "view", "status", "total_lines", "original_line",
+          "diagnostics"});
+    return {code(std::move(Out),
+                 Payload.at("text").get_ref<const std::string &>(),
+                 member(Arguments, "format") == "json"),
+            false};
+  }
   if (Operation == PythonListOperation) {
     copy(Payload, Out, {"status"});
     return {encode(table(Payload, std::move(Out),
@@ -1219,6 +1332,12 @@ compactResult(const std::string &Operation, const Json &Arguments,
   }
   if (Operation == WasmModuleOperation) {
     copy(Payload, Out, {"part"});
+    if (member(Payload, "part") != "functions" &&
+        member(Payload, "part") != "data") {
+      for (const auto &[Name, Value] : Payload.items())
+        Out[Name] = Ordered(Value);
+      return {encode(Out), false};
+    }
     if (member(Payload, "part") == "data")
       return {encode(table(Payload, std::move(Out),
                            {"index", "address", "size", "file_offset", "bytes"},
@@ -1242,8 +1361,8 @@ compactResult(const std::string &Operation, const Json &Arguments,
   }
   if (Operation == WasmSourceOperation) {
     copy(Payload, Out,
-         {"function", "offset", "total_lines", "next_offset", "complete",
-          "left_out", "left_out_total"});
+         {"function", "function_index", "offset", "total_lines", "next_offset",
+          "complete", "left_out", "left_out_total"});
     const auto &Body = member(Payload, "text");
     return {code(std::move(Out),
                  Body.is_string() ? Body.get<std::string>() : "",

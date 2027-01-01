@@ -42,9 +42,79 @@ class UnifiedCLI(unittest.TestCase):
                       f"{args}: {proc.stderr[:1000]} {proc.stdout[:300]}")
         return proc
 
+    def test_inline_asm_is_a_read_only_function_view(self):
+        image = self.root / "add7.bin"
+        image.write_bytes(bytes.fromhex("89f883c007c3"))
+        args = ("decompile", image, "--loader=binary", "--processor=x86_64",
+                "--platform=sysv", "--load-base=0x1000")
+        view = (*args, "--inline-asm", "--func=0x1000")
+        before = self.cli(*args, "--func=0x1000").stdout
+        self.assertIn("return ", before)
+        text = self.cli(*view).stdout
+        self.assertIn("__asm {\n        mov eax, edi\n        add eax, 7\n        ret", text)
+        self.assertNotIn("return ", text)
+        self.assertEqual(self.cli(*view, "--language=source", "-o", "-").stdout, text)
+        self.assertEqual(self.cli(*args, "--inline-asm", "--max-func=1").stdout, text)
+        self.cli(*view, "--asm-syntax=att", "-o", self.output)
+        self.assertIn("movl %edi, %eax", self.output.read_text())
+        page, = json.loads(self.cli(*view, "--json").stdout)["pages"]
+        self.assertEqual((page["representation"], page["text"]), ("asm", text))
+        self.assertEqual([int(a, 16) for row in page["rows"] for a in row["addresses"]],
+                         [0x1000, 0x1002, 0x1005])
+        self.assertEqual(self.cli(*args, "--func=0x1000").stdout, before)
+
+        image.write_bytes(bytes.fromhex("89f00f0cb82a000000c3"))
+        page, = json.loads(self.cli(*view, "--language=c", "--json").stdout)["pages"]
+        self.assertEqual(page["representation"], "asm-c")
+        self.assertTrue(page["partial"])
+        self.assertIn(".byte 0x0f", page["text"])
+        self.assertNotIn("0x2a", page["text"])
+
+    def test_inline_asm_keeps_page_and_function_boundaries(self):
+        image = self.root / "long.bin"
+        image.write_bytes(b"\x90" * 2050 + b"\xc3")
+        view = ("decompile", image, "--loader=binary", "--processor=x86_64",
+                "--platform=sysv", "--load-base=0x1000", "--inline-asm", "--func=0x1000")
+        pages = json.loads(self.cli(*view, "--json").stdout)["pages"]
+        self.assertGreater(len(pages), 1)
+        self.assertEqual(pages[0]["next_offset"], pages[1]["offset"])
+        self.assertTrue(pages[-1]["complete"])
+        text = "".join(p["text"] for p in pages)
+        self.assertEqual(text.count("nop"), 2050)
+        self.assertEqual(text, self.cli(*view).stdout)
+
+        program = self.root / "hello"
+        shutil.copyfile(ELF, program)
+        batch = ("decompile", program, "--inline-asm", "--max-func=3")
+        self.cli(*batch, "--json", "-o", self.output)
+        saved = self.output.read_bytes()
+        pages = json.loads(saved)["pages"]
+        self.assertEqual(len({p["address"] for p in pages}), 3)
+        self.assertEqual(self.cli(*batch).stdout, "".join(p["text"] for p in pages))
+        self.cli(*batch, "--func=main", "-o", self.output, status=1)
+        self.assertEqual(self.output.read_bytes(), saved)
+
+    def test_inline_asm_does_not_silently_fall_back(self):
+        image = self.root / "ret.bin"
+        image.write_bytes(bytes.fromhex("c3"))
+        args = ("decompile", image, "--loader=binary", "--processor=x86_64",
+                "--load-base=0x1000", "--func=0x1000")
+        for option in ("--llvm", "--stack-layout", "--check-all", "--callees",
+                       "--symbolic-simplify", "--asm-syntax=bogus", "--language=solidity"):
+            with self.subTest(option=option):
+                result = self.cli(*args, "--inline-asm", option, status=1)
+                self.assertIn("--inline-asm", result.stderr)
+                self.assertNotIn("__asm", result.stdout)
+        self.assertIn("--inline-asm", self.cli(*args, "--asm-syntax=att", status=1).stderr)
+        contract = self.root / "contract.evm"
+        contract.write_text("6001600055")
+        error = self.cli("decompile", contract, "--inline-asm", "--func=0x0", status=1)
+        self.assertIn("native", error.stderr)
+
     def test_command_help_and_option_isolation(self):
         commands = {
-            "wasm": ["--inventory", "--function", "--json"],
+            "decompile": ["--inline-asm", "--asm-syntax"],
+            "wasm": ["--inventory", "--function", "--inspect", "--infer-fields", "--json"],
             "cil": ["--reference", "--json"],
             "bytecode": ["--profile", "--functions", "--llvm", "--check", "--json"],
             "bytecode-observe": ["--annotate-c"],
@@ -62,6 +132,7 @@ class UnifiedCLI(unittest.TestCase):
         self.assertNotIn("--options-file", self.cli("bytecode", "--help").stdout)
         self.assertNotIn("--verify", self.cli("wasm", "--help").stdout)
         self.assertNotIn("--annotate-c", self.cli("cil", "--help").stdout)
+        self.assertNotIn("--inline-asm", self.cli("fast-decompile", "--help").stdout)
         self.assertIn("usage: neverd bytecode-observe",
                       self.cli("bytecode-observe", status=2).stderr)
 
@@ -131,6 +202,11 @@ class UnifiedCLI(unittest.TestCase):
         view = source["pages"][0]
         self.assertEqual((view["address"], view["representation"], view["dialect"]),
                          (main["addr"], "source", "cpp"))
+        asm = json.loads(self.example("decompile", "./hello", "--func=main",
+                                      "--inline-asm", "--json").stdout)["pages"][0]
+        self.assertEqual((asm["address"], asm["representation"], asm["dialect"]),
+                         (main["addr"], "asm-att", "cpp"))
+        self.assertIn("__asm__ volatile(", asm["text"])
 
     def test_bundled_jar_view_uses_selected_method(self):
         fixtures = json.loads((FIXTURES / "jvm/fixtures/jars.json").read_bytes())
@@ -221,6 +297,24 @@ class UnifiedCLI(unittest.TestCase):
         for flags in [("--function", "absent"), ("--function", "0", "--inventory")]:
             self.cli("wasm", module, *flags, "-o", self.output, status=1)
             self.assertEqual(self.output.read_text(), whole)
+
+    def test_wasm_inspection_uses_module_indices_and_json(self):
+        module = self.root / "two.wasm"
+        module.write_bytes(MODULE)
+        query = json.dumps({"part": "flow", "function_index": 0})
+        report = json.loads(self.cli("wasm", module, "--inspect", query).stdout)
+        self.assertTrue(report["analysis_complete"])
+        self.assertEqual(report["items"][-1]["origin"]["opcode"], "i32.add")
+        self.assertEqual([v["origin"]["parameter"] for v in report["items"]
+                          if v["kind"] == "operand"], [0, 1])
+        for invalid in [(query, "--inventory"), (query, "--function=add"), ("{",),
+                        (query, "--infer-fields"), ("null",),
+                        ('{"part":"path","function_index":0}',)]:
+            self.cli("wasm", module, "--inspect", *invalid, status=1)
+        self.cli("wasm", module, "--inventory", "--infer-fields", status=1)
+        # Arithmetic alone does not establish an object layout.
+        self.assertEqual(self.cli("wasm", module, "--infer-fields").stdout,
+                         self.cli("wasm", module).stdout)
 
     def test_wasm_partial_keeps_reason_and_valid_function(self):
         module = self.root / "partial.wasm"

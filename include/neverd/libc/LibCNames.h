@@ -19,6 +19,7 @@
 #include <functional>
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -276,7 +277,6 @@ std::optional<LibCArity> libcArity(std::string_view Name, LibCVariant Variant,
 /// (WindowsKernelRoutines.inc): the bytes the Win64 ABI passes for each, in
 /// order.
 struct WindowsKernelPrototype {
-  std::string_view Name;
   std::array<uint8_t, 16> ArgWidths{};
   uint8_t ArgCount = 0;
 };
@@ -290,7 +290,6 @@ const WindowsKernelPrototype *windowsKernelPrototype(std::string_view Name);
 /// (bit 0 the first), and the bytes the Win64 ABI passes for each parameter,
 /// one position each, in order.
 struct WindowsUserRoutine {
-  std::string_view Name;
   uint8_t Floating = 0;
   uint8_t Positions = 0;
   std::array<uint8_t, 24> Widths{};
@@ -569,6 +568,9 @@ public:
   /// Nested CFG proofs may reuse such an index without invoking a caller's
   /// resolver or declaration callback while that proof is in progress.
   bool isImageOnly() const { return !ResolveName && !Declared; }
+  /// This index without its callbacks, which such a proof may ask instead of
+  /// the live lookup: that one reads every symbol for each target.
+  const NoReturnTargetIndex &imageOnly() const;
 
 private:
   const BinaryImage *Image;
@@ -582,6 +584,8 @@ private:
   DeclaredNoReturn Declared;
   mutable std::mutex LazyMutex;
   mutable std::map<va_t, bool> LazyAnswers;
+  mutable std::once_flag ImageOnlyOnce;
+  mutable std::unique_ptr<NoReturnTargetIndex> ImageOnly;
 };
 
 /// isNoReturnTarget() answered through \p Index when one is available, so

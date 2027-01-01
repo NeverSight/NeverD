@@ -36,8 +36,10 @@ struct LoadOptions {
   bool analysis = true;
   /// The loader the user chose for a file that names no format itself:
   /// "evm" for EVM bytecode, or "binary" as the fields below place it; empty
-  /// reads the file as its header or contents say.
+  /// reads the file as its header or contents say. "plugin" identifies a
+  /// registered processor by plugin name and ISA, never by an import path.
   QString loader;
+  QString plugin;
   /// A binary file: the processor its code is read as ("x86_64", "thumb",
   /// ...), the address its bytes map at, the bytes from offset on (size 0
   /// for the rest of the file), and where execution starts (the base when
@@ -138,6 +140,10 @@ public:
   const QSet<QString> &workerCapabilities() const { return capabilities_; }
   bool reportsBoundedFastView() const {
     return capabilities_.contains(QStringLiteral("bounded_fast_view"));
+  }
+  bool canPreviewFastView() const {
+    return capabilities_.contains(QStringLiteral("fast_preview")) &&
+           analysis_.waitingForFastView();
   }
   /// Whether the code windows show fast pseudocode: the analysis replica then
   /// reads the whole program's fast text ahead of any page of it, for each
@@ -621,6 +627,7 @@ private:
   /// page, and the encodings searched by default join the list.
   void migrateStringOptions(const QJsonArray &encodings);
   void resetState();
+  void forgetNativeProject();
   void setError(const QString &text, const QString &display = {});
   void reportPdb(const QJsonObject &result);
   /// Say which MAP files \p debug, an open's or load's debug_info, read.
@@ -657,6 +664,7 @@ private:
   std::function<QHash<QString, QByteArray>()> stateProvider_;
   QString generation_;
   std::optional<quint64> BackgroundSequence;
+  bool waitingForDiscovery_ = false;
   qint64 functionCount_ = -1;
   QJsonObject metadata_, background_, history_, selection_;
   /// The reads of the history that are on their way, and the step asked for

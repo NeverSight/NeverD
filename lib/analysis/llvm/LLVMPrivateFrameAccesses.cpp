@@ -16,13 +16,8 @@
 #include "llvm/TargetParser/Triple.h"
 #include "llvm/Transforms/Utils/Local.h"
 
-#include <optional>
-
 namespace neverd {
 using namespace frame_access;
-#define LLVM_FRAME_NAME(Name, Text)                                            \
-  static constexpr llvm::StringLiteral Name(Text);
-#include "neverd/analysis/LLVMPrivateFrameAccesses.def"
 
 /// Recover a constant displacement from the synthetic entry stack pointer.
 /// Only transparent integer-width adapters and constant arithmetic belong to
@@ -101,6 +96,37 @@ static bool returnDependsOnProvenLoad(
   return false;
 }
 
+std::optional<PrivateFrame> findPrivateFrame(llvm::Function &F) {
+  if (F.isDeclaration() ||
+      !F.getEntryBlock().getName().starts_with(kFrameSetupBlock))
+    return std::nullopt;
+  for (llvm::Instruction &I : F.getEntryBlock()) {
+    auto *P2I = llvm::dyn_cast<llvm::PtrToIntInst>(&I);
+    if (!P2I || P2I->getName() != kRspInitValue)
+      continue;
+    auto *End =
+        llvm::dyn_cast<llvm::GetElementPtrInst>(P2I->getPointerOperand());
+    if (!End || End->getName() != kFrameEnd || End->getNumIndices() != 1)
+      return std::nullopt;
+    auto *Object = llvm::dyn_cast<llvm::AllocaInst>(End->getPointerOperand());
+    auto *Bytes =
+        Object ? llvm::dyn_cast<llvm::ArrayType>(Object->getAllocatedType())
+               : nullptr;
+    auto *Index = llvm::dyn_cast<llvm::ConstantInt>(End->getOperand(1));
+    if (!Object || Object->getName() != kFrameObject ||
+        !Object->isStaticAlloca() || !Bytes ||
+        !Bytes->getElementType()->isIntegerTy(8) || !Index ||
+        Index->isNegative() || Index->getBitWidth() > 64)
+      return std::nullopt;
+    const PrivateFrame Frame{Object, End, P2I, Index->getZExtValue(),
+                             Bytes->getNumElements()};
+    if (Frame.EntryOffset > Frame.Bytes || Frame.Bytes > uint64_t(INT64_MAX))
+      return std::nullopt;
+    return Frame;
+  }
+  return std::nullopt;
+}
+
 /// Lifting represents all native stack addresses numerically so unknown
 /// aliases remain visible. An exact access wholly inside its own synthetic
 /// frame has a stronger proof: it names a byte range of the frame alloca.
@@ -116,43 +142,15 @@ bool canonicalizePrivateFrameAccesses(llvm::Module &Mod) {
   const bool AllowNarrowStackView =
       llvm::Triple(Mod.getTargetTriple()).isArch32Bit();
   for (llvm::Function &F : Mod) {
-    if (F.isDeclaration() || F.hasOptNone() ||
-        !F.getEntryBlock().getName().starts_with(kFrameSetupBlock))
+    if (F.isDeclaration() || F.hasOptNone())
       continue;
-    llvm::PtrToIntInst *EntrySP = nullptr;
-    llvm::AllocaInst *Frame = nullptr;
-    uint64_t BaseOffset = 0;
-    uint64_t FrameBytes = 0;
-    for (llvm::Instruction &I : F.getEntryBlock()) {
-      auto *P2I = llvm::dyn_cast<llvm::PtrToIntInst>(&I);
-      if (!P2I || P2I->getName() != kRspInitValue)
-        continue;
-      auto *End =
-          llvm::dyn_cast<llvm::GetElementPtrInst>(P2I->getPointerOperand());
-      if (!End || End->getName() != kFrameEnd || End->getNumIndices() != 1)
-        break;
-      auto *Candidate =
-          llvm::dyn_cast<llvm::AllocaInst>(End->getPointerOperand());
-      auto *Bytes =
-          Candidate
-              ? llvm::dyn_cast<llvm::ArrayType>(Candidate->getAllocatedType())
-              : nullptr;
-      auto *Index = llvm::dyn_cast<llvm::ConstantInt>(End->getOperand(1));
-      if (!Candidate || Candidate->getName() != kFrameObject ||
-          !Candidate->isStaticAlloca() || !Bytes ||
-          !Bytes->getElementType()->isIntegerTy(8) || !Index ||
-          Index->isNegative() || Index->getBitWidth() > 64)
-        break;
-      BaseOffset = Index->getZExtValue();
-      FrameBytes = Bytes->getNumElements();
-      if (BaseOffset > FrameBytes || FrameBytes > uint64_t(INT64_MAX))
-        break;
-      EntrySP = P2I;
-      Frame = Candidate;
-      break;
-    }
-    if (!EntrySP || !Frame)
+    const auto Private = findPrivateFrame(F);
+    if (!Private)
       continue;
+    llvm::PtrToIntInst *EntrySP = Private->EntrySP;
+    llvm::AllocaInst *Frame = Private->Object;
+    const uint64_t BaseOffset = Private->EntryOffset;
+    const uint64_t FrameBytes = Private->Bytes;
     llvm::SmallVector<std::pair<llvm::Instruction *, llvm::Value *>, 16>
         Accesses;
     llvm::SmallPtrSet<const llvm::LoadInst *, 32> ProvenLoads;

@@ -41,6 +41,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1033,12 +1034,20 @@ TEST(COFFExceptionIR, LLVMCNativeMixedDestructorChainPrintsInUnwindOrder) {
   const auto ObjectEnd = Source.find(';', ObjectAt);
   ASSERT_NE(InnerEnd, std::string::npos) << Source;
   ASSERT_NE(ObjectEnd, std::string::npos) << Source;
-  EXPECT_EQ(Source.substr(InnerAt, InnerEnd - InnerAt).find("-32"),
-            std::string::npos)
-      << Source;
-  EXPECT_NE(Source.substr(ObjectAt, ObjectEnd - ObjectAt).find("-32"),
-            std::string::npos)
-      << Source;
+  // The direct funclet receives the frame itself. The destructor receives
+  // the object below that same base, printed as a subtraction (e.g. - 0x20).
+  const llvm::StringRef Text(Source);
+  auto Base = Text.slice(InnerAt, InnerEnd).split('&').second;
+  ASSERT_TRUE(Base.consume_back(")")) << Source;
+  ASSERT_TRUE(Base.starts_with("eh_object_base")) << Source;
+  ASSERT_EQ(Base.find_first_of(" +-()"), llvm::StringRef::npos) << Source;
+  auto Address = Text.slice(ObjectAt, ObjectEnd).split('&').second;
+  ASSERT_TRUE(Address.consume_front(Base)) << Source;
+  ASSERT_TRUE(Address.consume_front(" - ")) << Source;
+  ASSERT_TRUE(Address.consume_back("))")) << Source;
+  uint64_t Distance = 0;
+  ASSERT_FALSE(Address.getAsInteger(0, Distance)) << Source;
+  EXPECT_EQ(Distance, 32u) << Source;
 }
 
 TEST(COFFExceptionIR, LLVMCNativeNestedOutOfLineFuncletsPrintInUnwindOrder) {
@@ -4151,6 +4160,49 @@ std::unique_ptr<llvm::Module> emitSourceView(const std::vector<MedFunc> &Unit,
                       BinaryFormat::COFF);
 }
 
+// __GSHandlerCheck tests the stack cookie while an exception passes a function
+// by, and handles nothing. A source view optimizes such a function like one
+// without exception data. A rewritten image needs the test, and a function that
+// also has scopes needs them in either.
+TEST(COFFExceptionIR, SourceViewOptimizesAFunctionThatOnlyTestsItsCookie) {
+  constexpr va_t Entry = 0x140001000;
+  MedFunc Func;
+  Func.Entry = Entry;
+  Func.Name = "guarded";
+  Func.ReturnType = NdType::makeVoid();
+  MedBlock Body;
+  Body.StartAddr = Entry;
+  Body.EndAddr = Entry + 0x10;
+  MedOp Return;
+  Return.Opcode = NdOp::RETURN;
+  Return.Addr = Entry;
+  Body.Ops.push_back(std::move(Return));
+  Func.Blocks.push_back(std::move(Body));
+
+  ExceptionFunction EH;
+  EH.CodeRange = {Entry, Entry + 0x10};
+  EH.Encoding = ExceptionEncoding::X64UnwindV1;
+  EH.ParseStatus = ExceptionParseStatus::Complete;
+  EH.Personality = ExceptionPersonality::GSHandlerCheck;
+  EH.PersonalityVA = 0x140004000;
+  EH.GSCookie.emplace();
+  EH.GSCookie->ParseStatus = ExceptionParseStatus::Complete;
+  EH.GSCookie->CookieOffset = 48;
+  const auto IsOptimized = [&](bool Source) {
+    Func.ExceptionMetadata = EH;
+    llvm::LLVMContext Context;
+    const auto Module = emitSourceView({Func}, Context, Arch::X64, Source);
+    EXPECT_NE(Module, nullptr);
+    return Module &&
+           exception_rewrite::functionsBlockingRewrite(*Module).empty();
+  };
+  EXPECT_TRUE(IsOptimized(true));
+  EXPECT_FALSE(IsOptimized(false));
+  EH.Personality = ExceptionPersonality::GSHandlerCheckSEH;
+  EH.SEH.emplace();
+  EXPECT_FALSE(IsOptimized(true));
+}
+
 // Printed C runs an AArch64 callback by calling it, as x64's runtime does:
 // the callback reads its parent only through the two arguments it is given.
 TEST(COFFExceptionIR, SourceViewCallsAnAArch64CallbackOfItsArguments) {
@@ -5163,6 +5215,58 @@ TEST(COFFExceptionIR, ReportsUnresolvedNativePersonalityExactlyOnce) {
   ASSERT_TRUE(Compiled.Success);
   ASSERT_EQ(Compiled.Unresolved.size(), 1u);
   EXPECT_EQ(Compiled.Unresolved.front(), "__CxxFrameHandler3");
+}
+
+TEST(COFFExceptionIR, ContinuationArbitrationUsesTheWholeCurrentUnit) {
+  constexpr va_t ParentVA = 0x140001000;
+  constexpr va_t CatchVA = 0x140002000;
+  constexpr va_t OtherVA = 0x140003000;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = 0x140000000;
+  llvm::LLVMContext Context;
+  MedLLVMEmitter Emitter;
+  MedFunc Parent = makeContinuationPlanFunction(ParentVA, "parent", {ParentVA});
+  MedFunc Catch = makeContinuationPlanFunction(CatchVA, "handler", {CatchVA});
+  MedFunc Other = makeContinuationPlanFunction(OtherVA, "external", {});
+  setSeparatedFH3GroupIdentity(Parent, Catch, 0x140010800);
+  Catch.ReturnType = NdType::makeInt(8, false);
+  addContinuationEvidence(Catch, 0, {ParentVA});
+  std::vector<MedFunc> Funcs{Parent, Catch, Other};
+  const std::vector<char> Mask{1, 0, 0};
+  auto Emit = [&] {
+    return Emitter.emit(Funcs, Context, "plan", Arch::X64, {}, &Image,
+                        BinaryFormat::COFF, /*MergeableGlobals=*/false, &Mask);
+  };
+  auto HasPlan = [&](va_t Entry) {
+    return MedLLVMEmitterTestPeer::cxxContinuationPlan(Emitter, Entry)
+        .has_value();
+  };
+  // Even a masked handler needs every entry for target arbitration.
+  auto WithHandler = Emit();
+  ASSERT_TRUE(WithHandler);
+  expectVerifierClean(*WithHandler);
+  EXPECT_TRUE(HasPlan(ParentVA));
+  EXPECT_TRUE(HasPlan(CatchVA));
+  EXPECT_TRUE(HasPlan(OtherVA));
+
+  Funcs[0].AnalystStackFrame = true;
+  EXPECT_THROW(Emit(), std::runtime_error);
+  EXPECT_FALSE(HasPlan(ParentVA));
+  EXPECT_FALSE(HasPlan(CatchVA));
+  EXPECT_FALSE(HasPlan(OtherVA));
+
+  Funcs[0] = makeContinuationPlanFunction(ParentVA, "parent", {ParentVA});
+  Funcs[1] = makeContinuationPlanFunction(CatchVA, "plain", {CatchVA});
+  auto Plain = Emit();
+  ASSERT_TRUE(Plain);
+  expectVerifierClean(*Plain);
+  expectNoContinuationReturnMarkers(*Plain);
+  EXPECT_FALSE(HasPlan(ParentVA));
+  EXPECT_FALSE(HasPlan(CatchVA));
+  EXPECT_FALSE(HasPlan(OtherVA));
 }
 
 TEST(COFFExceptionIR,

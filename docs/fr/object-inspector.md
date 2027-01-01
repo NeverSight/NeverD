@@ -6,7 +6,7 @@
 
 > Ce guide couvre l’inspection et les modifications contrôlées. La matrice complète par profil, les références et le détail des mesures figurent dans le [guide anglais](../object-inspector.md).
 
-L’inspecteur d’objets lit la structure enregistrée d’un artefact local avant l’analyse du programme. La CLI, l’API C version 1 et l’atelier Qt partagent les requêtes, identifiants de champs, coordonnées, diagnostics et plans d’édition. (`neverd_object_inspector_json_v1`)
+L’inspecteur d’objets lit la structure enregistrée d’un artefact local avant l’analyse du programme. La CLI, l’API C version 1 et l’atelier Qt partagent les requêtes, identifiants de champs, coordonnées, diagnostics et règles de validation. (`neverd_object_inspector_json_v1`)
 
 ## Inspecter un artefact
 
@@ -23,7 +23,23 @@ neverd objdump --capabilities
 
 Le résumé recense les tables disponibles. Utilisez `--section` ou `--segment` pour sélectionner une structure, `--range=KIND:START:SIZE` pour rechercher des plages de stockage ou des cibles, et `--bytes=START:SIZE` pour lire une plage physique bornée. Le JSON encode les coordonnées en chaînes hexadécimales de pleine précision.
 
-Dans l’atelier, sélectionnez **Fichier → Inspecter un fichier objet…** ou **Affichage → Ouvrir les sous-vues → Inspecteur d’objets**. Filtrez les tables, puis saisissez un filtre de champs et appuyez sur Entrée, ou cliquez sur un en-tête pour trier. À nom égal sans distinction de casse ou à valeur numérique égale, les lignes sont départagées par ordre lexicographique croissant des identifiants de champ, même si le tri principal est décroissant. **Octets du champ (hex)** affiche son encodage et **Octets de la cible (hex)** affiche les données référencées. La vue **Désassemblage** requiert un emplacement d’instruction associé sans ambiguïté à l’entrée chargée.
+Sélectionnez **Affichage → Outils d’examen → Inspecteur d’objets**. Lors de la restauration de la disposition, l’inspecteur affiche le programme principal ou le script ouvert dans l’atelier. Il s’actualise quand vous changez de fichier et se vide à la fermeture du projet. Tant qu’un projet est ouvert, vous ne pouvez pas choisir un autre fichier ou dossier pour le seul inspecteur. L’onglet masqué conserve la table et les filtres. Restaurer la disposition n’ouvre pas automatiquement un fichier récent.
+
+Si aucun projet n’est ouvert, déposez un fichier objet indépendant ou un dossier sur l’onglet. Vous pouvez aussi choisir **Inspecter un fichier objet…** ou **Inspecter un dossier d’artefacts…** dans la palette de commandes. L’onglet lui-même ne comporte pas de bouton de sélection de fichier ou de dossier.
+
+Filtrez les tables, puis saisissez un filtre de champs et appuyez sur Entrée, ou cliquez sur un en-tête pour trier. À nom égal sans distinction de casse ou à valeur numérique égale, les lignes sont départagées par ordre lexicographique croissant des identifiants de champ, même si le tri principal est décroissant. **Octets du champ (hex)** affiche son encodage et **Octets de la cible (hex)** affiche les données référencées. La vue **Désassemblage** requiert un emplacement d’instruction associé sans ambiguïté à l’entrée chargée.
+
+Dans un dossier ordinaire, l’onglet affiche uniquement le niveau courant. Filtrez par nom, puis double-cliquez ou appuyez sur Entrée pour ouvrir un élément. **Revenir au dossier** rétablit la liste filtrée. Un paquet d’application (`.app`) s’ouvre toujours comme un seul artefact.
+
+**Chercher un champ modifiable** examine la page actuelle et la première page de chaque tableau visible. D’autres champs peuvent se trouver sur les pages suivantes.
+
+Faites un clic droit sur la ligne voulue et choisissez **Modifier la valeur** pour modifier la valeur sur place. Vous pouvez aussi double-cliquer sur la ligne ou la sélectionner et appuyer sur F2 ou Entrée. Pour un texte de longueur fixe, conservez le même nombre de caractères ASCII imprimables. Avec **Modifier en hexadécimal**, chaque paire de chiffres représente un octet et le nombre total d’octets doit rester identique. Entrée valide la saisie, Échap l’annule. Vous pouvez annuler ou rétablir les modifications, ou choisir **Rétablir la valeur d’origine** dans le menu contextuel.
+
+Dans les répertoires de données PE, chaque entrée de 8 octets contient deux valeurs de 4 octets : la RVA (un décalage dans le fichier pour la table des certificats) et la taille en octets. Par exemple, `00 50 00 00 b0 01 00 00` indique une RVA de `0x5000` et une taille de `0x1b0` (432 octets). Double-cliquez sur l’adresse ou la taille pour modifier uniquement cette valeur. Pour modifier toute l’entrée, faites un clic droit sur une ligne modifiable et choisissez **Modifier les 8 octets**. Les plages cibles restent celles du fichier d’origine tant que vous n’ouvrez pas la copie.
+
+Dans les détails du champ, `−` indique les octets d’origine et `+` les octets modifiés. Vous pouvez sélectionner chaque valeur sans le signe. **Enregistrer sous…** enregistre une copie vérifiée dans un nouveau fichier sans écraser l’original. Même si l’onglet est masqué, une invite signale les modifications non enregistrées lorsque vous quittez l’application.
+
+Filtrez l’arborescence par nom affiché, nom anglais ou identifiant de table. Dans un fichier Mach-O, « Bibliothèques dynamiques », `Dynamic Libraries` et `dylibs` désignent la même table.
 
 Lorsque vous appliquez un filtre de champs, l’inspecteur efface les lignes et les détails précédents. Si vous lancez une autre recherche en cours de traitement, seuls les derniers résultats s’affichent. Le volet des détails présente le premier champ trouvé et reste vide si aucun champ ne correspond.
 
@@ -37,7 +53,7 @@ Lorsque vous appliquez un filtre de champs, l’inspecteur efface les lignes et 
 
 Une plage ELF remplie de zéros possède une position virtuelle. L’encodage du répertoire de certificats PE et les octets du certificat ont des plages de fichier distinctes. Un membre compressé peut avoir une plage physique pour les octets compressés et des décalages décodés pour ses champs. Le même décalage dans deux tranches Mach-O désigne deux plages physiques différentes.
 
-## Plans d’édition et exportation
+## Plans d’édition et exportation en ligne de commande
 
 ```sh
 neverd objedit sample.o --new-plan > changes.json
@@ -48,7 +64,11 @@ neverd objdump library.a --member=0 --extract -o member.o --json
 
 Un plan version 1 lie le SHA-256 original et le profil ainsi que la tranche, le contrat EVM ou le hard fork sélectionné, le cas échéant. Une opération à largeur constante contient le `field` stable et les valeurs hexadécimales `old_bytes` et `new_bytes`. Une opération `mapped_bytes` fournit `va` et passe les contrôles d’association et de relocation de la surcouche d’octets existante.
 
-Préparez un champ admissible dans Qt, puis annulez ou rétablissez les opérations préparées au besoin. Un plan importé exige une nouvelle prévisualisation. Exportez vers un nouveau chemin. L’exportateur relit la sortie temporaire et conserve l’entrée. `changes` indique les octets modifiés, y compris une somme de contrôle PE non nulle recalculée. Un plan vide qui préserve les octets copie aussi le remplissage et les données de fin.
+La CLI et le processus de travail conservent le protocole des plans d’édition. Dans l’atelier, vous modifiez les champs directement, sans étape de préparation ni commande d’importation, d’exportation ou d’aperçu des plans. L’exportateur relit la sortie temporaire et conserve l’entrée. `changes` indique les octets modifiés, y compris une somme de contrôle PE non nulle recalculée. Un plan vide qui préserve les octets copie aussi le remplissage et les données de fin.
+
+Dans les fichiers PE non signés qui autorisent ces modifications, `MajorImageVersion` et `MinorImageVersion` de l’en-tête facultatif acceptent des entiers de 0 à 65535. Dans les ressources de version compatibles, modifiez les champs fixes `FileVersion` et `ProductVersion` au format `a.b.c.d`. Chaque composante accepte la même plage de valeurs. Les champs de texte de même nom restent intacts.
+
+Les champs portant `copy_edit` sont modifiables à largeur constante. Saisissez les nombres en décimal ou avec le préfixe 0x. L’ordre des octets est respecté. Si le PE comporte une table de certificats, confirmez à chaque enregistrement que la signature de la copie risque de devenir invalide. L’original et les données du certificat restent intacts. **Comparer à l’original** ouvre les paires compatibles.
 
 Les modifications natives structurées concernent les métadonnées non signées PE et Mach-O qualifiées, une section de métadonnées COFF supprimable par l’éditeur de liens et une note ELF non allouée. L’export d’une note SBF v0 vérifie l’image VM héritée, l’entrée, les fonctions et les relocations. Les annotations locales EVM bornées préservent le bytecode de création et d’exécution ainsi que l’état de l’engagement.
 
@@ -56,7 +76,7 @@ Pour un GGUF autonome, sélectionnez explicitement `gguf_reconstruction` avec `k
 
 ## Prise en charge et limites
 
-`neverd objdump --capabilities` indique l’inspection, l’extraction, la prévisualisation et l’écriture par famille d’entrée, conteneur, profil, architecture et type de fichier. Les écritures structurées suivent le périmètre du profil. Les artefacts natifs signés, les GGUF fractionnés et SBF v1–v4 restent en lecture seule pour ces modifications.
+`neverd objdump --capabilities` indique l’inspection, l’extraction, la prévisualisation et l’écriture par famille d’entrée, conteneur, profil, architecture et type de fichier. Les écritures structurées suivent le périmètre du profil. Les GGUF fractionnés et SBF v1–v4 restent en lecture seule pour ces modifications.
 
 Une entrée brute demande une association explicite. Dans une archive, sélectionnez un membre embarqué sans ambiguïté. Une archive thin affiche ses références externes. Le DEX d’un APK et le Mach-O d’un `.app` ou d’un IPA admis sont inspectables. Un fichier Web empaqueté demande un profil de producteur exact et un nouveau répertoire pour les exports autorisés. Les tables de déroulement et de débogage, l’export autonome du cache dyld, les conteneurs de firmware et la réorganisation des sections natives ont des entrées distinctes.
 

@@ -43,6 +43,7 @@ class StackProbeIndex;
 } // namespace libc
 class LowSEHRuntimeMemory;
 class ELFIndexedData;
+class ExecutableCodeOwnerIndex;
 
 struct BinaryImage;
 struct MIPSReturnFrameFacts;
@@ -58,14 +59,20 @@ public:
   /// the caller. Ordinary machine conversion uses the three-argument form.
   MedFunc convert(const LowFunc &Low, Arch TheArch, BinaryFormat Fmt,
                   const FixedIntegerCallArguments *BoundEntry);
+  /// Inspect a callee omitted from the unit. The temporary body is used
+  /// only to infer its signature and must never be emitted.
+  MedFunc convertCallSignature(const LowFunc &Low, Arch TheArch,
+                               BinaryFormat Fmt);
 
   /// Provide the fully loaded image while converting pipeline-owned LowIR.
   /// Constant propagation uses this immutable layout evidence to avoid
   /// freezing arithmetic between addresses that will be rebuilt as distinct
   /// symbols. Optional for standalone IR clients; null preserves the generic
-  /// image-independent folding policy.
+  /// image-independent folding policy. Both indexes are borrowed for
+  /// conversion and must describe the same unchanged image.
   void setBinaryImage(const BinaryImage *I,
-                      const ELFIndexedData *IndexedData = nullptr) {
+                      const ELFIndexedData *IndexedData = nullptr,
+                      const ExecutableCodeOwnerIndex *CodeOwners = nullptr) {
     // What the converter read from another image does not describe this one.
     if (I != Image) {
       RuntimeRoutineCalls.reset();
@@ -75,6 +82,7 @@ public:
     }
     Image = I;
     SharedELFIndexedData = IndexedData;
+    SharedCodeOwners = CodeOwners;
   }
 
   void setX86LinuxCalls(std::shared_ptr<const X86LinuxCalls> Calls) {
@@ -239,6 +247,10 @@ public:
   void setCallSiteFloatingArguments(
       const std::map<SourceCallOccurrenceKey, FloatingCallArguments> *M) {
     CallSiteFloatingArguments = M;
+  }
+  void setCallSiteVariadicArguments(
+      const std::map<SourceCallOccurrenceKey, std::vector<uint16_t>> *M) {
+    CallSiteVariadicArguments = M;
   }
   void setCallEntryVariadicArguments(
       const std::map<va_t, std::vector<uint16_t>> *M) {
@@ -413,12 +425,14 @@ private:
   MedVar spliceX86Subregister(const MedVar &Wide, const MedVar &Narrow,
                               uint16_t ByteOffset, va_t Addr,
                               std::vector<MedOp> &Ops);
-  /// x86/x86-64: when a preserving partial write (AL/AX, legacy XMM/scalar
-  /// SIMD, ...) has a parent register read in a *different* block (so Phase
-  /// B2's in-block merge cannot reach it), define the wide parent right after
-  /// the partial write so buildSsa carries the merged value across the block
-  /// boundary / into successor phis (LowToMedX86.cpp, Phase B2x).
-  void mergePartialWritesCrossBlockX86(MedFunc &Func);
+  /// x86/x86-64 and AVR: where a partial write that keeps the register's
+  /// other bytes (AL/AX, legacy XMM, half an AVR pair) may reach a wider read
+  /// in another block or in the next round of a loop, out of Phase B2's
+  /// reach, or one no operand shows, let it define the whole register too, so
+  /// buildSsa carries it there (LowToMedX86CrossBlock.cpp, Phase B2x).
+  /// Returns the view each such definition was made of, by the temporary with
+  /// the whole register's value.
+  std::map<int, MedVar> mergePartialWritesCrossBlockX86(MedFunc &Func);
   /// ARM ELF: the `PC + R_ARM_REL32` literal values CFGBuilder proved at their
   /// ADD outputs, keyed by instruction and op sequence, and the outputs whose
   /// proof is ambiguous (LowToMedARM.cpp).  Empty for other images.
@@ -431,6 +445,11 @@ private:
   RelativeLiteralOutputs armRelativeLiteralOutputs(const LowFunc &Low,
                                                    Arch TheArch,
                                                    BinaryFormat Fmt) const;
+  /// ARM: what each load of a literal pool reads that nothing relocates, in a
+  /// linked image that relocates its addresses, keyed by instruction and op
+  /// sequence (LowToMedARM.cpp).  Empty for other images.
+  std::map<std::pair<va_t, int>, uint64_t> armPoolNumbers(const LowFunc &Low,
+                                                          Arch TheArch) const;
   /// x86-64: the zero extensions that complete a relocated 32-bit address,
   /// keyed by instruction and op sequence of the extension.  `mov r32, imm32`
   /// sets the low register to the field and zero-extends it into the full
@@ -452,7 +471,6 @@ private:
   bool redirectWideSubpieceToNarrowARM(MedBlock &MB, size_t OI,
                                        const RegWriteMap &Writes);
 
-  void mergeLoopCarriedPartialReads(MedFunc &Func);
   /// The AVR's call ABI enters a function with r1 zero: define it so at the
   /// entry, but in an interrupt handler, which the ABI does not enter.
   void defineAVREntryZero(MedFunc &Func);
@@ -529,6 +547,9 @@ private:
   void bindIntegerCall(MedBlock &Block, MedOp &MOp, const LowOp &LOp,
                        const FixedIntegerCallArguments &Signature,
                        bool TailCall);
+  /// Bind the register arguments of a call to a variadic routine that names
+  /// parameters of the widths \p Named: these, and what the call sets behind.
+  void bindVariadicCall(MedOp &MOp, llvm::ArrayRef<uint16_t> Named);
   void applyCallRegisterEffect(MedBlock &Block, MedOp &MOp, const LowOp &LOp,
                                bool TailCall);
   /// The fixed parameters of the variadic C library routine the import a
@@ -551,6 +572,8 @@ private:
   /// passes the first one's arguments at least, and what its caller sets
   /// (VariableCallSetup).
   bool MayCallAnotherRoutine = false;
+  /// That of the call being converted, for one through such a variable.  For a
+  /// dispatcher's only Vectors count: the positions that pass a number.
   CallArgumentSetup VariableCallSetup;
   void buildSsa(MedFunc &Func, const LowFunc &Low);
   void runDce(MedFunc &Func);
@@ -568,7 +591,7 @@ private:
                                    uint16_t PointerSize);
   void detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
                 const FixedIntegerCallArguments *BoundEntry,
-                const X86LinuxCall *LinuxEntry);
+                const X86LinuxCall *LinuxEntry, bool ForCallSignature);
   void simplifyCfg(MedFunc &Func);
   /// Split an ARM instruction-local predicate guard from the effects it
   /// controls before SSA construction.  The skip and effect edges then receive
@@ -607,6 +630,7 @@ private:
   const BinaryImage *Image = nullptr;
   std::shared_ptr<const X86LinuxCalls> LinuxCalls;
   const ELFIndexedData *SharedELFIndexedData = nullptr;
+  const ExecutableCodeOwnerIndex *SharedCodeOwners = nullptr;
   bool SourceCallHintsEnabled = false;
   bool SourceCallRuntimeHintsEnabled = true;
   const std::map<SourceCallOccurrenceKey, SourceCallTypeHint>
@@ -625,9 +649,14 @@ private:
   /// jumps leaves them runtime calls: the conversion runs again without them.
   bool SEHLocalUnwindExitsEnabled = true;
   bool ModeledSEHLocalUnwindExits = false;
+  MedFunc convertWithUnwindFallback(const LowFunc &SourceLow, Arch TheArch,
+                                    BinaryFormat Fmt,
+                                    const FixedIntegerCallArguments *BoundEntry,
+                                    bool ForCallSignature);
   MedFunc convertFunction(const LowFunc &SourceLow, Arch TheArch,
                           BinaryFormat Fmt,
-                          const FixedIntegerCallArguments *BoundEntry);
+                          const FixedIntegerCallArguments *BoundEntry,
+                          bool ForCallSignature);
   const LowSEHRuntimeMemory *SEHRuntimeMemory = nullptr;
   const std::map<va_t, ObjCBlockCaptureCallFields> *ObjCBlockCaptureFields =
       nullptr;
@@ -667,6 +696,8 @@ private:
       *CallSiteIntegerArguments = nullptr;
   const std::map<SourceCallOccurrenceKey, FloatingCallArguments>
       *CallSiteFloatingArguments = nullptr;
+  const std::map<SourceCallOccurrenceKey, std::vector<uint16_t>>
+      *CallSiteVariadicArguments = nullptr;
   const std::set<va_t> *UserPrototypeCallees = nullptr;
   const std::set<va_t> *CallDispatchThunks = nullptr;
   const std::set<va_t> *CallArgumentForwarders = nullptr;
@@ -737,16 +768,22 @@ private:
 /// when the local straight-line/loop-carried heuristic cannot observe the high
 /// half because it is consumed as the next call's argument (recovered only
 /// later in the ABI pass).  Pass nullptr for the heuristic-only run during
-/// low->med conversion.
+/// low->med conversion.  \p RegisterArguments tells that i386 functions take
+/// arguments in EAX, EDX and ECX, as those of a kernel do.
 void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
                             const std::set<va_t> *ForceI64Callees = nullptr);
 void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
                             const std::set<va_t> *ForceI64Callees,
-                            const LowFunc *SourceLow);
+                            const LowFunc *SourceLow,
+                            bool RegisterArguments = false);
 
-/// ARM direct calls whose continuation overwrites R1 before any observed or
-/// implicit use. A loop merge alone cannot prove a pair at these sites.
-std::set<va_t> armCallsWithUnreadHighResult(const LowFunc &Func);
+/// Calls of \p Func, lifted as \p Low, that hand back no register pair that
+/// anything takes. A loop merges whatever is left in both registers at its
+/// head, so that merge alone cannot prove a pair at these sites. \p TakesHigh
+/// tells whether a call takes the high word as an argument, if that is known.
+std::set<va_t> callsWithoutPairResult(
+    Arch TheArch, const LowFunc &Low, const MedFunc &Func,
+    llvm::function_ref<std::optional<bool>(const LowOp &)> TakesHigh = nullptr);
 
 /// Take each bit of a status image (an x86 PUSHF, an ARM MRS of APSR) whose
 /// modelled flag no instruction defined since its root was entered, or since

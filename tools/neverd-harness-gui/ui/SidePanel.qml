@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -14,6 +16,8 @@ Surface {
     radius: Theme.radius
     required property var backend
     property var views: []
+    property var transcript: null
+    readonly property alias passage: passageView
     property int currentView: 0
     readonly property var activeView: views[currentView] || {kind: "files", objectId: ""}
     required property string fileSearchHint
@@ -40,6 +44,7 @@ Surface {
         case "review": return qsTr("Changes")
         case "research": return qsTr("Research")
         case "chat": return qsTr("Chat")
+        case "passage": return qsTranslate("ChatTranscript", "Follow-ups")
         case "files": return qsTr("Files")
         case "progress": return qsTr("Progress")
         case "evidence": {
@@ -56,6 +61,7 @@ Surface {
         case "research": return qsTr("Research log")
         case "evidence": return view.title || qsTr("Function evidence")
         case "chat": return qsTr("Side chat")
+        case "passage": return qsTranslate("ChatTranscript", "Follow-ups")
         case "files": return qsTr("Project files")
         case "progress": return view.objectName ? qsTr("%1 · Progress").arg(view.objectName) : qsTr("Progress")
         default: return view.objectName ? qsTr("%1 · Memory").arg(view.objectName) : qsTr("Memory")
@@ -86,6 +92,7 @@ Surface {
                 wrapMode: Text.Wrap
             }
             Label {
+                id: detailValue
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 textFormat: Text.PlainText
@@ -95,13 +102,13 @@ Surface {
                 font.pointSize: Theme.smallPointSize
                 elide: Text.ElideMiddle
                 HoverHandler { id: valueHover }
-                ThemedToolTip { visible: valueHover.hovered && parent.truncated; text: detail.value }
+                ThemedToolTip { visible: valueHover.hovered && detailValue.truncated; text: detail.value }
             }
         }
         ActionButton {
             objectName: detail.fingerprint ? "copyProgressDigest" : "copyProgressPath"
             glyph: copied.running ? "check" : "copy"
-            glyphColor: copied.running ? Theme.resultInk : Theme.secondary
+            glyphColor: copied.running ? Theme.resultInk : commandInk
             hint: copied.running ? qsTranslate("ChatTranscript", "Copied")
                                  : qsTranslate("ChatTranscript", "Copy") + " · " + detail.caption
             MarkdownDocument { id: clipboard }
@@ -136,6 +143,7 @@ Surface {
             Layout.fillWidth: true
             spacing: 0
             Label {
+                id: projectName
                 Layout.leftMargin: Theme.spaceSmall
                 textFormat: Text.PlainText
                 text: panel.backend.activeProject.name || qsTr("Open a project first")
@@ -148,12 +156,11 @@ Surface {
                 Layout.minimumWidth: 0
                 elide: Text.ElideMiddle
                 HoverHandler { id: projectHover }
-                ThemedToolTip { visible: projectHover.hovered && parent.truncated; text: parent.text }
+                ThemedToolTip { visible: projectHover.hovered && projectName.truncated; text: projectName.text }
             }
             FileTool {
                 objectName: "openCodeEditor"
                 glyph: "edit"
-                glyphColor: Theme.activityInk
                 hint: qsTranslate("EditorWorkspace", "Code editor")
                 enabled: !!panel.directory
                 onClicked: panel.editorRequested(false, focusReason)
@@ -161,7 +168,6 @@ Surface {
             FileTool {
                 objectName: "openSourceControl"
                 glyph: "git"
-                glyphColor: Theme.resultInk
                 hint: qsTranslate("EditorWorkspace", "Source control") + " · " + panel.backend.shortcutText("Ctrl+Shift+G")
                 enabled: !!panel.directory
                 onClicked: panel.editorRequested(true, focusReason)
@@ -201,12 +207,12 @@ Surface {
                 Layout.maximumWidth: panel.width - 2 * Theme.spaceMedium
                 text: qsTranslate("Main", "Add analysis object…")
                 glyph: "file_load"
-                glyphColor: Theme.chrome("IconFile")
                 onClicked: panel.addObjectRequested()
             }
             Item { Layout.fillHeight: true }
         }
         EvidenceView {
+            id: inspector
             visible: panel.activeView.kind === "evidence" && !needsObject.visible
             Layout.fillWidth: true; Layout.fillHeight: true
             backend: panel.backend
@@ -230,6 +236,7 @@ Surface {
                 Layout.fillWidth: true
                 spacing: 0
                 Label {
+                    id: directoryLabel
                     Layout.rightMargin: Theme.spaceTiny
                     text: panel.directory
                     textFormat: Text.PlainText
@@ -240,13 +247,13 @@ Surface {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     HoverHandler { id: pathHover }
-                    ThemedToolTip { visible: pathHover.hovered && parent.truncated; text: parent.text }
+                    ThemedToolTip { visible: pathHover.hovered && directoryLabel.truncated; text: directoryLabel.text }
                 }
                 ActionButton {
                     objectName: "copyProjectDirectory"
                     groupedTool: true
                     glyph: pathCopied.running ? "check" : "copy"
-                    glyphColor: pathCopied.running ? Theme.resultInk : Theme.secondary
+                    glyphColor: pathCopied.running ? Theme.resultInk : commandInk
                     hint: pathCopied.running ? qsTranslate("ChatTranscript", "Copied")
                                              : qsTranslate("ChatTranscript", "Copy") + " · " + panel.directory
                     enabled: !!panel.directory
@@ -258,7 +265,6 @@ Surface {
                     objectName: "openProjectDirectory"
                     groupedTool: true
                     glyph: "open"
-                    glyphColor: Theme.folderInk
                     hint: qsTr("Open folder")
                     enabled: !!panel.directory
                     onClicked: panel.backend.showProjectFolder()
@@ -383,7 +389,6 @@ Surface {
                         Layout.maximumWidth: progressPane.availableWidth
                         text: qsTr("Open in the NeverD workbench")
                         glyph: "float"
-                        glyphColor: Theme.workbenchInk
                         onClicked: panel.backend.openInGui(panel.backend.selectedObjectId)
                     }
                 }
@@ -403,13 +408,22 @@ Surface {
                 ActionButton {
                     text: qsTr("Add…")
                     glyph: "plus"
-                    glyphColor: Theme.workspaceInk(glyph)
                     onClicked: panel.addMemoryRequested(panel.backend.selectedObjectId)
                 }
                 ActionButton { text: qsTr("Import…"); glyph: "file_load"; onClicked: panel.transferRequested(panel.backend.selectedObjectId, true) }
                 ActionButton { text: qsTr("Export…"); glyph: "file_produce"; onClicked: panel.transferRequested(panel.backend.selectedObjectId, false) }
                 ActionButton { glyph: "refresh"; hint: qsTr("Refresh memory"); onClicked: panel.backend.refreshMemory() }
             }
+        }
+        PassageThread {
+            id: passageView
+            objectName: "passageThread"
+            visible: panel.activeView.kind === "passage"
+            Layout.fillWidth: true; Layout.fillHeight: true
+            backend: panel.backend
+            transcript: panel.transcript
+            onDismissed: panel.viewDismissed(panel.currentView)
+            onSourceLocated: if (panel.floating) panel.closeRequested()
         }
         SideChatView {
             shortcutGuide: panel.shortcutGuide
@@ -425,11 +439,15 @@ Surface {
         }
     }
     function focusChat() { sideConversation.focusComposer() }
-    readonly property bool canLeaveChat: !sideConversation.visible || sideConversation.canLeave
-    function findInFocusedChat() {
-        if (!sideConversation.visible) return false
+    readonly property bool canLeaveChat: (!sideConversation.visible || sideConversation.canLeave)
+                                         && (!passageView.visible || !passageView.composing)
+    function findInFocusedView() {
         for (let item = Window.activeFocusItem; item; item = item.parent) {
-            if (item === sideConversation) {
+            if (item === inspector && inspector.visible && inspector.scriptMode) {
+                inspector.findInDocument()
+                return true
+            }
+            if (item === sideConversation && sideConversation.visible) {
                 sideConversation.findInChat()
                 return true
             }
@@ -441,6 +459,7 @@ Surface {
     }
     onDirectoryChanged: pathCopied.stop()
     onActiveViewChanged: {
+        inspector.activateTab(activeView.kind === "evidence" ? activeView : null)
         if (activeView.objectId)
             backend.selectObject(activeView.objectId)
         else if ((activeView.kind === "progress" || activeView.kind === "memory") && !backend.selectedObjectId && objectPicker.count > 0)

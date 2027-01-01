@@ -14,9 +14,11 @@
 #include "../NeverDCLI.h"
 #include "../UnwindQuery.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Format.h"
 #include "llvm/Support/JSON.h"
+#include "llvm/Support/Program.h"
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -269,7 +271,131 @@ int runInfo(neverd_session_t Sess) {
   return 0;
 }
 
+bool headersExtractPayload() {
+  return HeaderKernelConfig || HeaderKernelExports || HeaderModuleInfo ||
+         HeaderModuleImports;
+}
+
 int runHeaders(neverd_session_t Sess) {
+  if (HeaderKernelConfig + HeaderKernelExports + HeaderModuleInfo +
+          HeaderModuleImports >
+      1) {
+    errs() << "choose one of --kernel-config, --kernel-exports, --modinfo or "
+              "--module-imports\n";
+    return 1;
+  }
+  if (headersExtractPayload()) {
+    const char *Config =
+        HeaderKernelConfig    ? neverd_linux_config_json(Sess)
+        : HeaderKernelExports ? neverd_linux_kernel_exports_json(Sess)
+        : HeaderModuleInfo    ? neverd_linux_modinfo_json(Sess)
+                              : neverd_linux_module_imports_json(Sess);
+    if (!Config) {
+      errs() << takeLastError(Sess) << "\n";
+      return 1;
+    }
+    if (JsonOutput) {
+      outs() << Config << '\n';
+      neverd_free_string(Config);
+      return 0;
+    }
+    auto Parsed = json::parse(Config);
+    neverd_free_string(Config);
+    if (!Parsed) {
+      errs() << toString(Parsed.takeError()) << "\n";
+      return 1;
+    }
+    auto *Root = Parsed->getAsObject();
+    auto PrintExports = [](const json::Array &Rows) {
+      const bool Namespaced = llvm::any_of(Rows, [](const json::Value &Item) {
+        const auto *Row = Item.getAsObject();
+        return Row->get("namespace") || Row->get("namespace_hex");
+      });
+      outs() << "Address\tCRC\tName" << (Namespaced ? "\tNamespace\n" : "\n");
+      for (const auto &Item : Rows) {
+        const auto *Row = Item.getAsObject();
+        outs() << *Row->getString("addr") << '\t';
+        if (auto CRC = Row->getInteger("crc"))
+          outs() << format_hex(*CRC, 10);
+        outs() << '\t';
+        outs().write_escaped(*Row->getString("name"));
+        if (Namespaced) {
+          outs() << '\t';
+          if (auto Space = Row->getString("namespace"))
+            outs().write_escaped(*Space);
+          else if (auto Bytes = Row->getString("namespace_hex"))
+            outs() << "0x" << *Bytes;
+        }
+        outs() << '\n';
+      }
+    };
+    if (HeaderKernelExports) {
+      const auto *Rows = Root ? Root->getArray("exports") : nullptr;
+      if (!Rows) {
+        errs() << "Linux kernel export response lacks exports\n";
+        return 1;
+      }
+      PrintExports(*Rows);
+      return 0;
+    }
+    if (HeaderModuleImports) {
+      auto *Rows = Root ? Root->getArray("imports") : nullptr;
+      auto *Versions = Root ? Root->getArray("versions") : nullptr;
+      if (!Rows || !Versions) {
+        errs() << "Linux module import response lacks imports or versions\n";
+        return 1;
+      }
+      outs() << "Branches\tAddresses\tOther\tBinding\tKind\tName\n";
+      for (auto &Item : *Rows) {
+        auto *Row = Item.getAsObject();
+        outs() << *Row->getInteger("branches") << '\t'
+               << *Row->getInteger("addresses") << '\t'
+               << *Row->getInteger("other") << '\t'
+               << *Row->getString("binding") << '\t' << *Row->getString("kind")
+               << '\t';
+        outs().write_escaped(*Row->getString("name")) << '\n';
+      }
+      if (!Versions->empty()) {
+        outs() << "\nVersion CRC\tName\n";
+        for (auto &Item : *Versions) {
+          auto *Row = Item.getAsObject();
+          outs() << llvm::format_hex(*Row->getInteger("crc"), 10) << '\t';
+          outs().write_escaped(*Row->getString("name")) << '\n';
+        }
+      }
+      if (auto *Exports = Root->getArray("exports")) {
+        outs() << "\nModule exports\n";
+        PrintExports(*Exports);
+      }
+      return 0;
+    }
+    if (HeaderModuleInfo) {
+      auto *Records = Root ? Root->getArray("records") : nullptr;
+      if (!Records) {
+        errs() << "Linux .modinfo response lacks records\n";
+        return 1;
+      }
+      for (auto &Record : *Records) {
+        auto *Row = Record.getAsObject();
+        if (auto Raw = Row->getString("raw_hex"))
+          outs() << "[hex] " << *Raw << '\n';
+        else {
+          outs().write_escaped(*Row->getString("key")) << '=';
+          outs().write_escaped(*Row->getString("value")) << '\n';
+        }
+      }
+      return 0;
+    }
+    auto Text = Root ? Root->getString("text") : std::nullopt;
+    if (!Text) {
+      errs() << "Linux IKCONFIG response lacks text\n";
+      return 1;
+    }
+    // Keep the original configuration bytes when redirected on Windows.
+    sys::ChangeStdoutToBinary();
+    outs() << *Text;
+    return 0;
+  }
   const char *Json = neverd_headers_json(Sess);
   if (JsonOutput) {
     outs() << (Json ? Json : "{}") << "\n";

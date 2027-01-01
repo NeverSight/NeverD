@@ -25,6 +25,8 @@ QString prefix(const QString &text, qsizetype limit) {
   return text.left(end && text.at(end - 1).isHighSurrogate() ? end - 1 : end);
 }
 
+} // namespace
+
 // A temporary label is an excerpt, not a name the user chose. Leave room
 // for the ellipsis. Prefer the last line-break opportunity unless that
 // would hide most of a long identifier. Never split a grapheme cluster.
@@ -42,7 +44,6 @@ QString questionExcerpt(const QString &text) {
     end = boundary(QTextBoundaryFinder::Grapheme);
   return sample.left(end).trimmed() + QChar(0x2026);
 }
-} // namespace
 
 QString conversationTitle(const QJsonObject &conversation) {
   const auto custom = conversation["customTitle"].toString().simplified();
@@ -53,8 +54,14 @@ QString conversationTitle(const QJsonObject &conversation) {
     return prefix(saved, kChatTitleCharacters);
   for (const auto &value : conversation["messages"].toArray()) {
     const auto entry = value.toObject();
-    if (entry["role"] == "user" && !entry["inherited"].toBool())
-      return questionExcerpt(entry["text"].toString().simplified());
+    if (entry["role"] == "user" && !entry["inherited"].toBool()) {
+      const auto text = entry["text"].toString().simplified();
+      if (text.isEmpty())
+        for (const auto &ref : entry["context"].toArray())
+          if (ref.toObject()["kind"] == "image")
+            return questionExcerpt(ref.toObject()["title"].toString());
+      return questionExcerpt(text);
+    }
   }
   return {};
 }

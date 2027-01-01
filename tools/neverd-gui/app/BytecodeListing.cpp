@@ -8,6 +8,7 @@
 /// method, prototype or code object; it must not enter native navigation.
 //===----------------------------------------------------------------------===//
 
+#include "CodeView.h"
 #include "ListingView.h"
 #include "WorkerCodes.h"
 
@@ -105,6 +106,26 @@ StyledLine displayInstruction(const QJsonObject &row, int mnemonicWidth,
 }
 } // namespace
 
+void ListingView::showOriginal(const CodeText &source) {
+  clear();
+  bytecodeColumns_ = 0;
+  atStart_ = atEnd_ = true;
+  // Raw rows share selection, search and scrolling with bytecode, but have
+  // only a line number. Never create an address, PC, or operand for text.
+  for (int i = 0; i < source.lineCount(); ++i) {
+    auto &line = lines_.emplace_back();
+    line.prefix = QString::number(i + 1);
+    line.row.insert("original_line", i + 1);
+    line.styled = source.sourceListingLine(i);
+    bytecodeColumns_ = std::max(bytecodeColumns_, int(line.styled.text.size()));
+  }
+  updateMetrics();
+  updateScrollBar();
+  updateView();
+  emit searchDocumentChanged();
+  emit cursorChanged();
+}
+
 void ListingView::showBytecode(const QJsonArray &instructions) {
   clear();
   bytecodeColumns_ = 0;
@@ -132,9 +153,20 @@ void ListingView::showBytecode(const QJsonArray &instructions) {
   emit cursorChanged();
 }
 
-void ListingView::selectBytecodeRow(int row) {
-  if (displaysBytecode() && row >= 0 && row < int(lines_.size()) &&
-      row != cursorLine_)
-    moveCursor(row, 0, false);
+int ListingView::bytecodeRowForPC(qint64 pc) const {
+  // The reader supplies instructions in decode order. Multi-byte opcodes
+  // and auxiliary words leave gaps, not additional jump destinations.
+  const auto found = std::lower_bound(
+      lines_.cbegin(), lines_.cend(), pc, [](const Line &line, qint64 value) {
+        return line.row["pc"].toInteger(-1) < value;
+      });
+  return found != lines_.cend() && found->row["pc"].toInteger(-1) == pc
+             ? int(found - lines_.cbegin())
+             : -1;
+}
+
+void ListingView::setBytecodeCursor(int row, int column) {
+  if (displaysBytecode() && row >= 0 && row < int(lines_.size()))
+    moveCursor(row, column, false);
 }
 } // namespace neverd::gui

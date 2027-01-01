@@ -19,8 +19,7 @@ namespace neverd {
 
 inline bool archLiftSupported(Arch A) {
   return A == Arch::X64 || A == Arch::AArch64 || A == Arch::X86 ||
-         A == Arch::ARM || isMIPS(A) || isRISCV(A) || isPowerPC(A) ||
-         isSPARC(A) || isXtensa(A) || isAVR(A);
+         A == Arch::ARM || isMIPS(A) || isELFIntegerTarget(A);
 }
 
 /// Installing code in an existing image needs its fixups and layout writer.
@@ -64,6 +63,8 @@ inline bool archELFPatchSupported(Arch A) {
 constexpr uint64_t kPageSize4K = 0x1000;
 constexpr uint64_t kPageSize16K = 0x4000;
 constexpr uint64_t kSyntheticStackAlignment = 16;
+/// m68k System V stack, 32-bit integer and pointer alignment in bytes.
+constexpr uint64_t kM68KABIAlignment = 2;
 /// The widest atomic access a target performs, a 16-byte compare-and-swap:
 /// the most alignment an atomically accessed image object needs in C.
 constexpr uint64_t kMaxAtomicAccessBytes = 16;
@@ -103,11 +104,13 @@ syntheticEntryStackResidue(Arch A, BinaryFormat Fmt = BinaryFormat::Unknown,
 constexpr uint64_t
 guaranteedEntryStackAlignment(Arch A, BinaryFormat Fmt,
                               StackEntryKind Kind = StackEntryKind::Call) {
+  if (A == Arch::M68K)
+    return kM68KABIAlignment;
   // EABI keeps the stack aligned to eight bytes, as o32 does.
   if (A == Arch::ARM || isMIPSO32(A) || isMIPSEABI(A))
     return 8;
   if (isMIPS64(A) || isRISCV(A) || isPowerPC(A) || A == Arch::SPARC64 ||
-      isXtensa(A))
+      A == Arch::SPU || isXtensa(A))
     return 16;
   if (A == Arch::SPARC32)
     return 8;
@@ -181,6 +184,9 @@ inline const char *getTriple(Arch A, BinaryFormat Fmt) {
 #define NEVERD_ELF_INTEGER_TARGET(Name, LLVMArch, Spelling)                    \
   case Arch::Name:                                                             \
     return Spelling "-unknown-linux-gnu";
+#define NEVERD_ELF_INTEGER_BUILTIN_TARGET(Name, Spelling)                      \
+  case Arch::Name:                                                             \
+    return nullptr;
 #include "neverd/ELFIntegerTargets.def"
   default:
     return nullptr;

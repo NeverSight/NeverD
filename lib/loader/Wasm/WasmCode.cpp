@@ -20,6 +20,7 @@
 
 #include "llvm/ADT/SmallVector.h"
 
+#include <algorithm>
 #include <optional>
 
 namespace neverd::wasm {
@@ -29,10 +30,12 @@ using namespace detail;
 using namespace limits::loader;
 
 constexpr Opcode kBlock = 0x02, kLoop = 0x03, kIf = 0x04, kElse = 0x05,
-                 kEnd = 0x0B;
+                 kTry = 0x06, kCatch = 0x07, kThrow = 0x08, kRethrow = 0x09,
+                 kEnd = 0x0B, kDelegate = 0x18, kCatchAll = 0x19;
 
 constexpr ValueType I32 = ValueType::I32, I64 = ValueType::I64,
-                    F32 = ValueType::F32, F64 = ValueType::F64;
+                    F32 = ValueType::F32, F64 = ValueType::F64,
+                    V128 = ValueType::V128;
 
 /// The operand stack holds types; an unknown one stands for any type, as the
 /// stack of unreachable code does.
@@ -55,6 +58,7 @@ struct Signature {
   /// A memory access's bytes.
   unsigned Bytes = 0;
   bool Load = false, Store = false;
+  AtomicOp Atomic = AtomicOp::None;
 };
 
 std::optional<Signature> signatureOf(Opcode Code) {
@@ -68,6 +72,14 @@ std::optional<Signature> signatureOf(Opcode Code) {
 #define NEVERD_WASM_LOAD(C, Name, Out, N)                                      \
   case C:                                                                      \
     return Signature{0, Out, Out, N, true, false};
+#define NEVERD_WASM_ATOMIC(C, Name, T, N, Op)                                  \
+  case C: {                                                                    \
+    constexpr auto A = AtomicOp::Op;                                           \
+    constexpr unsigned Count = A == AtomicOp::Load              ? 0            \
+                               : A == AtomicOp::CompareExchange ? 2            \
+                                                                : 1;           \
+    return Signature{Count, T, {}, N, A != AtomicOp::Store, Count != 0, A};    \
+  }
 #define NEVERD_WASM_STORE(C, Name, In, N)                                      \
   case C:                                                                      \
     return Signature{1, In, std::nullopt, N, false, true};
@@ -91,13 +103,7 @@ std::string unreadOpcode(Opcode Code) {
     return Byte >= 0x0C && Byte <= 0x11 ? "a table instruction"
                                         : "an unknown 0xFC instruction";
   switch (Byte) {
-  case 0x06:
-  case 0x07:
-  case 0x08:
-  case 0x09:
   case 0x0A:
-  case 0x18:
-  case 0x19:
   case 0x1F:
     return "an exception-handling instruction";
   case 0x12:
@@ -128,7 +134,7 @@ public:
             const FunctionType &Type)
       : M(M), R(R), Code(Code), Type(Type) {}
 
-  llvm::Error run();
+  llvm::Error run(VMInstructionBudget *Budget);
 
 private:
   const Module &M;
@@ -141,6 +147,7 @@ private:
   Instruction &current() { return Code.Instructions.back(); }
 
   void push(Operand V) {
+    current().PushesValue = true;
     Values.push_back(V);
     Code.MaxHeight = std::max(Code.MaxHeight, uint32_t(Values.size()));
   }
@@ -280,14 +287,18 @@ llvm::Error Validator::memoryAccess(const Signature &S) {
     return R.fail(std::string(opcodeName(I.Code)) + " aligns to 2^" +
                   std::to_string(I.Align) + ", more than its " +
                   std::to_string(S.Bytes) + " bytes");
+  I.Atomic = S.Atomic;
+  if (I.Atomic != AtomicOp::None && (1u << I.Align) != S.Bytes)
+    return R.fail(opcodeName(I.Code) + " requires natural alignment");
   const ValueType Address = Is64 ? I64 : I32;
-  if (S.Store)
+  for (unsigned N = 0; N < S.Operands; ++N)
     if (auto V = pop(S.Operand); !V)
       return V.takeError();
   if (auto V = pop(Address); !V)
     return V.takeError();
   if (S.Load)
     push(S.Operand);
+  I.AccessBytes = uint8_t(S.Bytes);
   I.Operand = S.Operand;
   return llvm::Error::success();
 }
@@ -331,6 +342,7 @@ llvm::Error Validator::instruction(Opcode C) {
     return llvm::Error::success();
   case kBlock:
   case kLoop:
+  case kTry:
   case kIf: {
     auto T = blockType();
     if (!T)
@@ -361,8 +373,70 @@ llvm::Error Validator::instruction(Opcode C) {
     pushAll(F.Type.Params);
     return llvm::Error::success();
   }
+  case kThrow:
+  case kCatch:
+  case kCatchAll: {
+    llvm::ArrayRef<ValueType> Payload;
+    if (C != kCatchAll) {
+      auto Tag = R.index("an exception tag");
+      if (!Tag)
+        return Tag.takeError();
+      if (*Tag >= M.TagTypes.size())
+        return R.fail("unknown exception tag " + llvm::Twine(*Tag));
+      I.Index = *Tag;
+      Payload = M.Types[M.TagTypes[*Tag]].Params;
+    }
+    if (C == kThrow) {
+      if (auto E = popAll(Payload))
+        return E;
+      unreachable();
+      return llvm::Error::success();
+    }
+    Frame &F = Frames.back();
+    if (F.Code != kTry && F.Code != kCatch)
+      return R.fail("catch requires an open try before catch_all");
+    if (auto E = popAll(F.Type.Results))
+      return E;
+    if (Values.size() != F.Height)
+      return R.fail("a try arm leaves values it does not declare");
+    I.Block = F.Opened;
+    Code.Instructions[F.Opened].Targets.push_back(
+        uint32_t(Code.Instructions.size() - 1));
+    F.Code = C;
+    F.Unreachable = false;
+    pushAll(Payload);
+    return llvm::Error::success();
+  }
+  case kRethrow: {
+    auto Depth = R.index("a rethrow depth");
+    if (!Depth)
+      return Depth.takeError();
+    auto Target = label(*Depth);
+    if (!Target)
+      return Target.takeError();
+    if ((*Target)->Code != kCatch && (*Target)->Code != kCatchAll)
+      return R.fail("rethrow does not name an active catch");
+    I.Index = *Depth;
+    I.Block = (*Target)->Opened;
+    I.Targets.push_back(Code.Instructions[I.Block].Targets.back());
+    unreachable();
+    return llvm::Error::success();
+  }
+  case kDelegate:
   case kEnd: {
     Frame F = Frames.back();
+    if (C == kDelegate) {
+      if (F.Code != kTry)
+        return R.fail("delegate requires a try without handlers");
+      auto Depth = R.index("a delegate depth");
+      if (!Depth)
+        return Depth.takeError();
+      // Count from outside the closing try, including the function.
+      if (*Depth >= Frames.size() - 1)
+        return R.fail("delegate depth exceeds the outer labels");
+      I.Index = *Depth;
+      I.Targets.push_back(Frames[Frames.size() - 2 - *Depth].Opened);
+    }
     if (auto E = popAll(F.Type.Results))
       return E;
     if (Values.size() != F.Height)
@@ -515,8 +589,6 @@ llvm::Error Validator::instruction(Opcode C) {
     Operand Result = *First ? *First : *Second;
     if (C == 0x1B && Result && isReference(*Result))
       return R.fail("select without a type chooses references");
-    if (C == 0x1B && Result && *Result == ValueType::V128)
-      return R.fail("select chooses a SIMD value");
     push(Result);
     I.Operand = Result ? *Result : I32;
     return llvm::Error::success();
@@ -609,6 +681,83 @@ llvm::Error Validator::instruction(Opcode C) {
     push(I.Operand);
     return llvm::Error::success();
   }
+  case 0xFD52:   // v128.bitselect
+  case 0xFDAB:   // i32x4.shl
+  case 0xFDAC:   // i32x4.shr_s
+  case 0xFDAD: { // i32x4.shr_u
+    if (auto V = pop(C == 0xFD52 ? V128 : I32); !V)
+      return V.takeError();
+    if (C == 0xFD52)
+      if (auto V = pop(V128); !V)
+        return V.takeError();
+    if (auto V = pop(V128); !V)
+      return V.takeError();
+    I.Operand = V128;
+    push(V128);
+    return llvm::Error::success();
+  }
+  case 0xFD1B:   // i32x4.extract_lane
+  case 0xFD1C:   // i32x4.replace_lane
+  case 0xFD1D:   // i64x2.extract_lane
+  case 0xFD1F:   // f32x4.extract_lane
+  case 0xFD20:   // f32x4.replace_lane
+  case 0xFD54:   // v128.load8_lane
+  case 0xFD55:   // v128.load16_lane
+  case 0xFD56:   // v128.load32_lane
+  case 0xFD57:   // v128.load64_lane
+  case 0xFD58:   // v128.store8_lane
+  case 0xFD59:   // v128.store16_lane
+  case 0xFD5A:   // v128.store32_lane
+  case 0xFD5B: { // v128.store64_lane
+    const bool Memory = C >= 0xFD54;
+    const unsigned Width = Memory        ? 1u << ((C - 0xFD54) % 4)
+                           : C == 0xFD1D ? 8
+                                         : 4;
+    if (Memory) {
+      const bool Load = C < 0xFD58;
+      if (auto E = memoryAccess(Signature{1, V128, {}, Width, Load, !Load}))
+        return E;
+    } else {
+      const bool Replace = C == 0xFD1C || C == 0xFD20;
+      const ValueType Scalar = C == 0xFD1D ? I64 : C < 0xFD1F ? I32 : F32;
+      if (Replace)
+        if (auto V = pop(Scalar); !V)
+          return V.takeError();
+      if (auto V = pop(V128); !V)
+        return V.takeError();
+      I.Operand = Replace ? V128 : Scalar;
+      push(I.Operand);
+    }
+    auto Lane = R.byte("a SIMD lane index");
+    if (!Lane)
+      return Lane.takeError();
+    if (*Lane >= 16 / Width)
+      return R.fail(opcodeName(C) + " needs a lane index below " +
+                    llvm::Twine(16 / Width));
+    I.Lane = *Lane;
+    return llvm::Error::success();
+  }
+  case 0xFD0C:   // v128.const
+  case 0xFD0D: { // i8x16.shuffle
+    auto Bits = R.take(16, C == 0xFD0C ? "a v128 constant" : "a shuffle mask");
+    if (!Bits)
+      return Bits.takeError();
+    if (C == 0xFD0D) {
+      for (uint8_t Byte : *Bits)
+        if (Byte >= 32)
+          return R.fail("i8x16.shuffle needs indices below 32");
+      for (unsigned K = 0; K != 2; ++K)
+        if (auto V = pop(V128); !V)
+          return V.takeError();
+    }
+    for (unsigned N = 0; N < 8; ++N) {
+      I.Constant |= uint64_t((*Bits)[N]) << (8 * N);
+      I.ConstantHigh |= uint64_t((*Bits)[N + 8]) << (8 * N);
+    }
+    I.Operand = V128;
+    push(V128);
+    return llvm::Error::success();
+  }
   case 0xFC08:   // memory.init
   case 0xFC0A:   // memory.copy
   case 0xFC0B: { // memory.fill
@@ -674,7 +823,7 @@ llvm::Error Validator::instruction(Opcode C) {
   }
 }
 
-llvm::Error Validator::run() {
+llvm::Error Validator::run(VMInstructionBudget *Budget) {
   // The function's own block takes nothing and leaves its results.
   Instruction Body;
   Body.Offset = R.offset();
@@ -682,11 +831,19 @@ llvm::Error Validator::run() {
   Body.Type.Results = Type.Results;
   Code.Instructions.push_back(Body);
   Frames.push_back({kBlock, Body.Type, 0, false, 0});
+  const size_t Limit =
+      Budget ? std::min(Budget->Remaining, kMaxWasmFunctionInstructions)
+             : kMaxWasmFunctionInstructions;
   while (!Frames.empty()) {
-    if (Code.Instructions.size() > kMaxWasmFunctionInstructions)
-      return R.fail("the function has more than the " +
-                    llvm::Twine(kMaxWasmFunctionInstructions) +
+    // The implicit outer block is not an instruction in the file.
+    if (Code.Instructions.size() > Limit) {
+      if (Budget && Limit == Budget->Remaining) {
+        Budget->Exceeded = true;
+        return R.fail("document instruction budget exceeded");
+      }
+      return R.fail("the function has more than the " + llvm::Twine(Limit) +
                     " instructions this reader reads");
+    }
     if (R.done())
       return R.fail("the function's code ends before its blocks do");
     Instruction I;
@@ -716,6 +873,8 @@ llvm::Error Validator::run() {
   }
   if (!R.done())
     return R.fail("code follows the function's last end");
+  if (Budget)
+    Budget->Remaining -= Code.Instructions.size() - 1;
   return llvm::Error::success();
 }
 
@@ -732,6 +891,9 @@ llvm::StringRef opcodeName(Opcode Code) {
 #define NEVERD_WASM_LOAD(C, Name, Out, N)                                      \
   case C:                                                                      \
     return Name;
+#define NEVERD_WASM_ATOMIC(C, Name, T, N, Op)                                  \
+  case C:                                                                      \
+    return Name;
 #define NEVERD_WASM_STORE(C, Name, In, N)                                      \
   case C:                                                                      \
     return Name;
@@ -746,7 +908,8 @@ llvm::StringRef opcodeName(Opcode Code) {
 
 llvm::Expected<FunctionCode> readFunctionCode(const Module &M,
                                               llvm::ArrayRef<uint8_t> File,
-                                              uint32_t Function) {
+                                              uint32_t Function,
+                                              VMInstructionBudget *Budget) {
   if (Function < M.ImportedFunctions ||
       Function - M.ImportedFunctions >= M.Functions.size())
     return llvm::createStringError(llvm::inconvertibleErrorCode(),
@@ -768,7 +931,7 @@ llvm::Expected<FunctionCode> readFunctionCode(const Module &M,
   const uint64_t CodeBytes = F.BodyOffset + F.BodySize - F.CodeOffset;
   Reader R(File.slice(F.CodeOffset, CodeBytes), F.CodeOffset);
   Validator V(M, R, Code, Type);
-  if (auto E = V.run())
+  if (auto E = V.run(Budget))
     return std::move(E);
   return Code;
 }

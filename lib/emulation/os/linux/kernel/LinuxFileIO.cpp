@@ -4,6 +4,8 @@
 //
 //===----------------------------------------------------------------------===//
 #include "LinuxFiles.h"
+#include "LinuxIOVectors.h"
+#include "LinuxKernelAvailability.h"
 #include "LinuxUserMemory.h"
 
 #include <algorithm>
@@ -38,8 +40,8 @@ std::optional<uint64_t> LinuxFiles::duplicate(ServiceKind Kind, uint32_t Old,
   return New;
 }
 
-uint32_t LinuxFiles::nextDescriptor() const {
-  uint32_t FD = 0;
+uint32_t LinuxFiles::nextDescriptor(uint32_t Minimum) const {
+  uint32_t FD = Minimum;
   while (FD < Options->DescriptorLimit && Descriptors.contains(FD))
     ++FD;
   return FD;
@@ -56,46 +58,113 @@ LinuxFiles::close(uint32_t FD, ProcessResult &Result) {
   return std::optional<uint64_t>(0);
 }
 
+std::optional<uint64_t> LinuxFiles::closeRange(uint32_t First, uint32_t Last,
+                                               uint32_t Flags,
+                                               ProcessResult &Result) {
+  constexpr uint32_t Unshare = 2, MarkOnExec = 4;
+  if (First > Last || (Flags & ~(Unshare | MarkOnExec)))
+    return uint64_t(0) - InvalidArgument;
+  if ((Flags & Unshare) && procTasks().size() > 1)
+    return unsupported(
+        Result,
+        "close_range cannot unshare a live thread group's descriptor table");
+
+  // Iterate the open descriptors only. Last is inclusive and can be UINT_MAX.
+  const auto Begin = Descriptors.lower_bound(First);
+  const auto End = Descriptors.upper_bound(Last);
+  if (Flags & MarkOnExec) {
+    for (auto I = Begin; I != End; ++I)
+      CloseOnExec.insert(I->first);
+    return 0;
+  }
+
+  // A pending device may have several aliases in this range. Check the
+  // final reference before retiring any number, without retaining it here.
+  std::map<const Descriptor *, long> Retiring;
+  for (auto I = Begin; I != End; ++I) {
+    const auto &Owner = I->second;
+    if (std::holds_alternative<OpenDevice>(*Owner) &&
+        !canRelease(Owner, ++Retiring[Owner.get()]))
+      return unsupported(Result,
+                         "Device last close cannot retire pending work");
+  }
+  Descriptors.erase(Begin, End);
+  CloseOnExec.erase(CloseOnExec.lower_bound(First),
+                    CloseOnExec.upper_bound(Last));
+  return 0;
+}
+
 llvm::Expected<std::optional<uint64_t>>
-LinuxFiles::readDescriptor(uint32_t FD, uint64_t Address, uint64_t Size,
+LinuxFiles::readDescriptor(ServiceKind Kind, uint32_t FD, uint64_t Address,
+                           uint64_t Size,
+                           const std::optional<LinuxKernelOptions> &Kernel,
                            ProcessResult &Result, ThreadContext *Thread) {
+  using Reply = std::optional<uint64_t>;
   auto I = Descriptors.find(FD);
   if (I == Descriptors.end())
-    return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
-  if (std::holds_alternative<OpenSocket>(*I->second)) {
-    if (!Layout.containsUserRange(Address, Size))
-      return std::optional<uint64_t>(uint64_t(0) - BadAddress);
-    // Linux sock_read_iter returns before dequeuing for a zero-size read.
-    // recvfrom with a zero-size buffer still consumes a UDP datagram.
-    if (!Size)
-      return std::optional<uint64_t>(0);
-    return receiveSocket(I->second, Address,
-                         std::min(Size, Layout.maxReadWriteCount()), Result,
-                         Thread);
+    return Reply(uint64_t(0) - BadDescriptor);
+  auto &D = *I->second;
+  const auto *Rules = Kernel && Kernel->GKI ? gkiRules(*Kernel->GKI) : nullptr;
+  const auto *Pipe = std::get_if<OpenPipe>(&D);
+  const auto *Standard = std::get_if<Stream>(&D);
+  auto *File = std::get_if<OpenFile>(&D);
+  const bool Vector = Kind == ServiceKind::ReadV;
+  uint64_t ModeError = 0;
+  if ((Pipe && !Pipe->reader()) || (Standard && *Standard != Stream::Input) ||
+      (File && (File->Flags & 3) == 1))
+    ModeError = BadDescriptor;
+  else if (std::holds_alternative<ProcessDescriptor>(D) ||
+           std::holds_alternative<OpenEpoll>(D))
+    ModeError = InvalidArgument;
+  // In older VFS implementations do_iter_read checks f_mode after the
+  // import. Later releases check it in vfs_readv before touching the array.
+  if (ModeError && (!Vector || (Rules && Rules->IOVectorModeFirst)))
+    return Reply(uint64_t(0) - ModeError);
+  GuestBuffers Output;
+  if (Vector) {
+    auto Total = importGuestBuffers(CPU, Address, Size, Layout, Kernel, Output);
+    if (!Total)
+      return Total.takeError();
+    if (*Total < 0)
+      return Reply(*Total);
+    if (ModeError)
+      return Reply(uint64_t(0) - ModeError);
+    if (!*Total)
+      return Reply(0);
+  } else {
+    Output = GuestBuffers(Address, Size);
   }
-  if (std::holds_alternative<ProcessDescriptor>(*I->second) ||
-      std::holds_alternative<std::shared_ptr<EpollState>>(*I->second))
-    return std::optional<uint64_t>(uint64_t(0) - InvalidArgument);
-  if (std::holds_alternative<OpenDevice>(*I->second))
+  if (std::holds_alternative<OpenDevice>(D))
     return unsupported(Result, DeviceOperation);
-  if (std::holds_alternative<OpenDirectory>(*I->second))
-    return std::optional<uint64_t>(uint64_t(0) - IsDirectory);
-  if (auto *P = std::get_if<OpenProcFile>(I->second.get()))
-    return readProc(*P, Address, Size, Result);
-  auto *File = std::get_if<OpenFile>(I->second.get());
-  if (!File) {
-    if (std::get<Stream>(*I->second) != Stream::Input)
-      return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
-    if (!Options->StandardInput)
-      return unsupported(Result, FileInputStream);
-    return readInput(Address, Size, Result);
+  if (std::holds_alternative<OpenDirectory>(D))
+    return Reply(uint64_t(0) - IsDirectory);
+  if (Standard && !Options->StandardInput)
+    return unsupported(Result, FileInputStream);
+  if (!Vector && !Layout.containsUserRange(Address, Size))
+    return Reply(uint64_t(0) - BadAddress);
+  if (Pipe)
+    return readPipe(I->second, std::move(Output), Result, Thread);
+  if (std::holds_alternative<EventCounter>(D) ||
+      std::holds_alternative<TimerCounter>(D))
+    return readCounter(I->second, std::move(Output),
+                       !Rules || Rules->TimerFDReadIter, Result, Thread);
+  if (std::holds_alternative<OpenSocket>(D)) {
+    // sock_read_iter never dequeues on a zero-length read. A zero-size
+    // recvfrom can still consume a UDP datagram.
+    if (!Output.Size)
+      return Reply(0);
+    Output.Size = std::min(Output.Size, Layout.maxReadWriteCount());
+    return receiveSocket(I->second, std::move(Output), Result, Thread);
   }
-  if ((File->Flags & 3) == 1)
-    return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
-  auto Value = read(*File, Address, Size);
+  if (auto *P = std::get_if<OpenProcFile>(&D))
+    return readProc(*P, Output, Result);
+  if (Standard)
+    return readInput(Output, Result);
+  assert(File);
+  auto Value = read(*File, Output);
   if (!Value)
     return Value.takeError();
-  return std::optional<uint64_t>(*Value);
+  return Reply(*Value);
 }
 
 llvm::Expected<std::optional<uint64_t>>
@@ -106,8 +175,12 @@ LinuxFiles::seekDescriptor(uint32_t FD, uint64_t Offset, uint32_t Whence,
     return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
   if (Whence > SeekHole)
     return std::optional<uint64_t>(uint64_t(0) - InvalidArgument);
+  if (std::holds_alternative<EventCounter>(*I->second) ||
+      std::holds_alternative<TimerCounter>(*I->second))
+    return std::optional<uint64_t>(0); // noop_llseek
   if (std::holds_alternative<ProcessDescriptor>(*I->second) ||
-      std::holds_alternative<std::shared_ptr<EpollState>>(*I->second) ||
+      std::holds_alternative<OpenEpoll>(*I->second) ||
+      std::holds_alternative<OpenPipe>(*I->second) ||
       std::holds_alternative<OpenSocket>(*I->second))
     return std::optional<uint64_t>(uint64_t(0) - IllegalSeek);
   if (std::holds_alternative<OpenDevice>(*I->second))
@@ -139,54 +212,61 @@ LinuxFiles::seekDescriptor(uint32_t FD, uint64_t Offset, uint32_t Whence,
       return unsupported(Result, FileInputStream);
     return std::optional<uint64_t>(uint64_t(0) - IllegalSeek);
   }
-  if (Whence > SeekEnd)
+  if (Whence > SeekEnd && !tracksFileMetadata(File->Path))
     return unsupported(Result, FileSeekMode);
   return std::optional<uint64_t>(seek(*File, Offset, Whence));
 }
 
-llvm::Expected<uint64_t> LinuxFiles::read(OpenFile &File, uint64_t Address,
-                                          uint64_t Size) {
-  // access_ok checks the original extent, before count clamping or EOF.
-  if (Address > Layout.UserLimit || Size > Layout.UserLimit - Address)
-    return uint64_t(0) - BadAddress;
-  // Every cursor is nonnegative. Check the original signed file extent before
-  // either transfer clamping or EOF can reduce the request.
-  if (Size > MaxSignedIOSize - File.Offset)
+llvm::Expected<uint64_t> LinuxFiles::read(OpenFile &File,
+                                          const GuestBuffers &Output) {
+  // Check the signed extent before clamping to EOF. Vector import has already
+  // applied MAX_RW_COUNT to the full request.
+  if (Output.Size > MaxSignedIOSize - File.Offset)
     return uint64_t(0) - InvalidArgument;
   const auto Bytes = fileBytes(File);
-  const uint64_t Available =
-      Bytes.size() - std::min<uint64_t>(File.Offset, Bytes.size());
-  Size = std::min({Size, Available, Layout.maxReadWriteCount()});
-  uint64_t Copied = 0;
-  while (Copied < Size) {
-    const uint64_t Start = Address + Copied;
-    const uint64_t Count =
-        std::min(Size - Copied, Layout.PageSize - Start % Layout.PageSize);
-    auto Access = CPU.canAccess(Start, Count, Write | UserAccessible);
-    if (!Access)
-      return Access.takeError();
-    if (!*Access)
-      return Copied ? Copied : uint64_t(0) - BadAddress;
-    if (auto E = CPU.write(Start, Bytes.slice(File.Offset, Count)))
-      return std::move(E);
-    Copied += Count;
-    File.Offset += Count;
-  }
-  return Copied;
+  const auto Start = std::min<uint64_t>(File.Offset, Bytes.size());
+  const auto Size = std::min({Output.Size, uint64_t(Bytes.size() - Start),
+                              Layout.maxReadWriteCount()});
+  ReadCursor Cursor(Output);
+  auto Copied = Cursor.store(CPU, Layout, Bytes.slice(Start, Size));
+  if (!Copied)
+    return Copied.takeError();
+  File.Offset += *Copied;
+  return Size && !*Copied ? uint64_t(0) - BadAddress : *Copied;
 }
 
 llvm::Expected<std::optional<uint64_t>>
-LinuxFiles::readInput(uint64_t Address, uint64_t Size, ProcessResult &Result) {
+LinuxFiles::readInput(const GuestBuffers &Output, ProcessResult &Result) {
   // vfs_read checks the original extent; pipe_read then returns zero for an
   // empty request and otherwise at most what the pipe holds, which is end of
   // file once the declared bytes are consumed. A buffer that is accessible
   // only in part is counted per pipe buffer, whose layout the declared input
   // does not fix, so that copy stops instead of choosing a prefix.
-  if (Address > Layout.UserLimit || Size > Layout.UserLimit - Address)
-    return std::optional<uint64_t>(uint64_t(0) - BadAddress);
   const llvm::ArrayRef<uint8_t> Input = *Options->StandardInput;
-  Size = std::min({Size, uint64_t(Input.size()) - InputConsumed,
-                   uint64_t(PipeCapacity), Layout.maxReadWriteCount()});
+  const auto Size =
+      std::min({Output.Size, uint64_t(Input.size()) - InputConsumed,
+                Layout.pipeCapacity(), Layout.maxReadWriteCount()});
+  if (Output.Vectored) {
+    auto Ready = Output.accessible(CPU, Size, Write);
+    if (!Ready)
+      return Ready.takeError();
+    if (!*Ready) {
+      // The first fault is unambiguous even when the declared byte stream
+      // does not specify how it was split into pipe buffers. Skip empty
+      // entries using the same traversal as a successful transfer.
+      auto First = Output.accessible(CPU, 1, Write);
+      if (!First)
+        return First.takeError();
+      if (!*First)
+        return std::optional<uint64_t>(uint64_t(0) - BadAddress);
+      return unsupported(Result, FileInputPartialOutput);
+    }
+    if (auto E = Output.scatter(CPU, Input.slice(InputConsumed, Size)))
+      return std::move(E);
+    InputConsumed += Size;
+    return std::optional<uint64_t>(Size);
+  }
+  const auto Address = Output.Ranges.front().Address;
   auto Stored =
       writeUserMemory(CPU, Layout, Address, Input.slice(InputConsumed, Size));
   if (!Stored)
@@ -204,31 +284,71 @@ LinuxFiles::readInput(uint64_t Address, uint64_t Size, ProcessResult &Result) {
 }
 
 llvm::Expected<std::optional<uint64_t>>
-LinuxFiles::readAt(uint32_t FD, uint64_t Address, uint64_t Size,
-                   uint64_t Offset, ProcessResult &Result) {
-  // ksys_pread64 refuses a negative position, then the descriptor, then a
-  // description without positioned reads; vfs_read then checks the range.
+LinuxFiles::positionedIO(ServiceKind Kind, const ProcessServiceEvent &Event,
+                         const std::optional<LinuxKernelOptions> &Kernel,
+                         ProcessResult &Result) {
+  using Reply = std::optional<uint64_t>;
+  const auto &A = Event.Arguments;
+  const uint32_t FD = A[0];
+  const uint64_t Address = A[1], Size = A[2], Offset = A[3];
+  const bool Store =
+      Kind == ServiceKind::PWrite || Kind == ServiceKind::PWriteV;
+  const bool Vector =
+      Kind == ServiceKind::PReadV || Kind == ServiceKind::PWriteV;
+  // Reject a negative offset before looking up the descriptor, and a
+  // nonseekable provider before touching any guest iovec.
   if (Offset > MaxSignedIOSize)
-    return std::optional<uint64_t>(uint64_t(0) - InvalidArgument);
+    return Reply(uint64_t(0) - InvalidArgument);
   auto I = Descriptors.find(FD);
   if (I == Descriptors.end())
-    return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
-  if (std::holds_alternative<OpenDirectory>(*I->second))
-    return std::optional<uint64_t>(uint64_t(0) - IsDirectory);
-  if (std::holds_alternative<OpenDevice>(*I->second) ||
-      std::holds_alternative<OpenProcFile>(*I->second))
+    return Reply(uint64_t(0) - BadDescriptor);
+  const auto &D = *I->second;
+  if (std::holds_alternative<OpenDevice>(D) ||
+      std::holds_alternative<OpenProcFile>(D))
     return unsupported(Result, DeviceOperation);
-  auto *File = std::get_if<OpenFile>(I->second.get());
+  const auto *File = std::get_if<OpenFile>(&D);
+  if (!File && !std::holds_alternative<OpenDirectory>(D))
+    return Reply(uint64_t(0) - IllegalSeek);
+
+  const bool Denied =
+      Store ? !File || !(File->Flags & 3) : File && (File->Flags & 3) == 1;
+  const auto *Rules = Kernel && Kernel->GKI ? gkiRules(*Kernel->GKI) : nullptr;
+  if (Denied && (!Vector || (Rules && Rules->IOVectorModeFirst)))
+    return Reply(uint64_t(0) - BadDescriptor);
+  GuestBuffers Reads;
+  llvm::SmallVector<WriteBuffer, 1> Writes;
+  if (Vector) {
+    auto Total =
+        Store ? importWriteBuffers(CPU, Address, Size, Layout, Kernel, Writes)
+              : importGuestBuffers(CPU, Address, Size, Layout, Kernel, Reads);
+    if (!Total)
+      return Total.takeError();
+    if (*Total < 0)
+      return Reply(*Total);
+    if (Denied)
+      return Reply(uint64_t(0) - BadDescriptor);
+    if (!*Total)
+      return Reply(0);
+  } else {
+    if (!Layout.containsUserRange(Address, Size))
+      return Reply(uint64_t(0) - BadAddress);
+    if (Store)
+      Writes.push_back({Address, Size});
+    else
+      Reads = GuestBuffers(Address, Size);
+  }
   if (!File)
-    return std::optional<uint64_t>(uint64_t(0) - IllegalSeek);
-  if ((File->Flags & 3) == 1)
-    return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
+    return Reply(uint64_t(0) - IsDirectory);
+  // Offset belongs to this transfer, including a partial copy. Flags and
+  // inode contents still select the same provider and append semantics.
   OpenFile At = *File;
   At.Offset = Offset;
-  auto Value = read(At, Address, Size);
+  if (Store)
+    return writeFile(At, Writes, Result);
+  auto Value = read(At, Reads);
   if (!Value)
     return Value.takeError();
-  return std::optional<uint64_t>(*Value);
+  return Reply(*Value);
 }
 
 std::variant<LinuxFiles::MappedFile, uint64_t, std::monostate>
@@ -261,6 +381,9 @@ LinuxFiles::mappingFile(uint32_t FD, ProcessResult &Result) const {
     unsupported(Result, FileMappingKind);
     return std::monostate{};
   }
+  if (const auto *P = std::get_if<OpenPipe>(I->second.get()))
+    return MappedFile{{},
+                      uint64_t(0) - (P->reader() ? NoDevice : AccessDenied)};
   if (const auto *S = std::get_if<Stream>(I->second.get())) {
     // Only a declared pipe has a known kind. Its write ends are not
     // readable, and pipes have no mmap operation.
@@ -296,6 +419,36 @@ uint64_t LinuxFiles::seek(OpenFile &File, uint64_t Offset, uint32_t Whence) {
   case SeekEnd:
     Base = fileBytes(File).size();
     break;
+  case SeekData:
+  case SeekHole: {
+    // Like shmem_file_llseek, reject negative starts and EOF for both
+    // operations. Only a successful search updates the open description.
+    const uint64_t Size = fileBytes(File).size();
+    if (Offset >= Size)
+      return uint64_t(0) - NoDeviceOrAddress;
+    auto I = MutableFiles.find(File.Path);
+    // The initial tracked snapshot is dense. Avoid materializing a writable
+    // copy just to query its allocation.
+    if (I == MutableFiles.end()) {
+      File.Offset = Whence == SeekData ? Offset : Size;
+      return File.Offset;
+    }
+    const auto &Pages = I->second.AllocatedPages;
+    uint64_t Page = Offset / MemoryFilePageSize;
+    auto Next = Pages.lower_bound(Page);
+    if (Whence == SeekData) {
+      if (Next == Pages.end())
+        return uint64_t(0) - NoDeviceOrAddress;
+      File.Offset = std::max(Offset, *Next * MemoryFilePageSize);
+    } else {
+      while (Next != Pages.end() && *Next == Page) {
+        ++Next;
+        ++Page;
+      }
+      File.Offset = std::min(Size, std::max(Offset, Page * MemoryFilePageSize));
+    }
+    return File.Offset;
+  }
   default:
     llvm_unreachable("seek mode must be admitted by the service owner");
   }

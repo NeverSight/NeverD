@@ -12,9 +12,49 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QUrl>
 #include <utility>
 
 namespace neverd::harness::terminal {
+
+QStringList WorkspaceScreen::localPaths(const QString &text) {
+  QList<QUrl> urls;
+  for (const auto &line : text.split('\n')) {
+    auto path = line.trimmed();
+    if (path.isEmpty())
+      continue;
+    // Accept quoted paths copied by a file manager. Never interpret
+    // a pasted shell command or split a path at spaces.
+    if (path.size() >= 2 && (path.front() == '"' || path.front() == '\'') &&
+        path.back() == path.front())
+      path = path.sliced(1, path.size() - 2);
+#ifndef Q_OS_WIN
+    // Some terminals escape spaces in file drops. Prefer a real filename
+    // containing a backslash, and leave quoted paths and file: URLs alone.
+    else if (PasteImage && path.startsWith('/') && path.contains("\\ ") &&
+             !Directory.canDropFiles({QUrl::fromLocalFile(path)}))
+      path.replace("\\ ", " ");
+#endif
+    urls.append(path.startsWith("file:", Qt::CaseInsensitive)
+                    ? QUrl(path, QUrl::StrictMode)
+                    : QUrl::fromLocalFile(QDir::fromNativeSeparators(path)));
+  }
+  if (!Directory.canDropFiles(urls)) {
+    Feedback = guiText("PathDialog", "Check the path and file type.");
+    return {};
+  }
+  QStringList paths;
+  for (const auto &url : urls) {
+    const auto path = url.toLocalFile();
+    if (path != plain(path)) {
+      Feedback = guiText("PathDialog", "Check the path and file type.");
+      return {};
+    }
+    paths << path;
+  }
+  paths.removeDuplicates();
+  return paths;
+}
 
 void WorkspaceScreen::askPath(PathKind kind, QString title, QString initial,
                               std::function<bool(QString)> action,
@@ -26,7 +66,13 @@ void WorkspaceScreen::askPath(PathKind kind, QString title, QString initial,
 
 void WorkspaceScreen::browsePath() {
   const auto initial = QString::fromStdString(FieldValue);
-  auto path = QDir::fromNativeSeparators(initial);
+  // In the image list F3 replaces only the line containing the caret.
+  const auto line = PasteImage
+                        ? std::count(FieldValue.begin(),
+                                     FieldValue.begin() + FieldCursor, '\n')
+                        : 0;
+  auto path = QDir::fromNativeSeparators(
+      PasteImage ? initial.section('\n', line, line) : initial);
   if (path == "~" || path.startsWith("~/"))
     path = QDir::homePath() + path.mid(1);
   if (isRemotePath(path) || path != plain(path, false)) {
@@ -52,12 +98,22 @@ void WorkspaceScreen::browsePath() {
   }
   BrowseKind = FieldPath;
   RestorePath = [this, initial, title = Title, cursor = FieldCursor,
-                 apply = AcceptField, back = Back,
-                 base = FieldBase](QString selection) {
-    askPath(BrowseKind, title, selection.isEmpty() ? initial : selection, apply,
-            base);
-    if (selection.isEmpty())
-      FieldCursor = cursor;
+                 apply = AcceptField, back = Back, base = FieldBase,
+                 images = PasteImage, line](QString selection) {
+    auto value = selection.isEmpty() ? initial : selection;
+    int position = selection.isEmpty()
+                       ? cursor
+                       : static_cast<int>(selection.toUtf8().size());
+    if (images && !selection.isEmpty()) {
+      auto paths = initial.split('\n');
+      paths[line] = selection;
+      value = paths.join('\n');
+      position = static_cast<int>(value.section('\n', 0, line).toUtf8().size());
+    }
+    askPath(BrowseKind, title, value, apply, base);
+    PasteImage = images;
+    Multiline = bool(images);
+    FieldCursor = position;
     Back = back;
   };
   enterDirectory(folder);

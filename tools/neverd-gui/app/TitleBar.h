@@ -31,9 +31,9 @@ public:
   void setCommandCenterText(const QString &text, const QString &toolTip);
   /// The command the command center runs when clicked.
   void setCommandCenterAction(QAction *action);
-  /// The command center while a click on it runs its command, so that what
-  /// the command opens can drop from it; null otherwise.
-  QWidget *clickedCommandCenter() const { return clicked_; }
+  /// Anchor a click's palette to the command center and keep it lit for
+  /// that popup. A shortcut has no title-bar anchor.
+  QWidget *commandPaletteAnchor(QWidget &palette);
 
   enum class WindowControl { Minimize, Maximize, Close };
   /// The docking control has its own glyph but the same neutral face.

@@ -9,18 +9,22 @@
 
 #include "neverd/loader/ReadOnlyBytes.h"
 
+#include "ELF/ELFMIPSStaticGOT.h"
 #include "ReadOnlyBytesIndex.h"
 
 #include "neverd/ArchSupport.h"
+#include "neverd/Limits.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/PEProcessEntry.h"
 #include "neverd/loader/ELF/ELFIndexedData.h"
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
+#include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/Limits.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/object/ELFLayout.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/BinaryFormat/COFF.h"
@@ -29,22 +33,40 @@
 
 #include <algorithm>
 #include <bit>
+#include <cassert>
 #include <mutex>
 #include <set>
 
 namespace neverd {
 
 namespace read_only_detail {
+// Only the normalized instruction operands carry a field pointer.
+// These vector records represent base relocations and forbidden storage.
+struct VectorFixup {
+  explicit VectorFixup(const PE32CodeFixup &Record)
+      : Address(Record.Address), Type(Record.Type), Width(Record.Width),
+        BaseType(Record.BaseType) {
+    assert(!Record.Field && Type != PE32CodeFixup::Kind::Operand);
+  }
+
+  va_t Address;
+  PE32CodeFixup::Kind Type;
+  uint8_t Width;
+  uint8_t BaseType;
+
+  PE32CodeFixup expand() const { return {Type, Address, Width, BaseType}; }
+};
+
 struct VectorFixupRecords {
   VectorFixupRecords(const BinaryImage &Image, size_t Count)
       : Image(Image), Count(Count) {}
 
-  llvm::ArrayRef<PE32CodeFixup> sorted() const;
+  llvm::ArrayRef<VectorFixup> sorted() const;
 
   const BinaryImage &Image;
   const size_t Count;
   mutable std::once_flag Init;
-  mutable std::vector<PE32CodeFixup> Fixups;
+  mutable std::vector<VectorFixup> Fixups;
 };
 
 struct VectorFixupIndex {
@@ -53,7 +75,7 @@ struct VectorFixupIndex {
   explicit VectorFixupIndex(const VectorFixupRecords &Records)
       : Records(Records) {}
 
-  llvm::ArrayRef<PE32CodeFixup> sorted() const {
+  llvm::ArrayRef<VectorFixup> sorted() const {
     if (!View)
       View = Records.sorted();
     return *View;
@@ -61,7 +83,7 @@ struct VectorFixupIndex {
 
   std::optional<VectorFixupRecords> Owned;
   const VectorFixupRecords &Records;
-  mutable std::optional<llvm::ArrayRef<PE32CodeFixup>> View;
+  mutable std::optional<llvm::ArrayRef<VectorFixup>> View;
   // The PE32 instruction index remains local to this thread and scope.
   mutable std::shared_ptr<const PE32CodeFixupIndex> CodeFixups;
 };
@@ -107,11 +129,16 @@ bool visitVectorFixups(
     // duplicate records; the reader still decides whether either is allowed.
     const va_t First = Range->Begin >= 7 ? Range->Begin - 7 : 0;
     const auto Fixups = ActiveVectorFixups->sorted();
-    auto It = std::lower_bound(
-        Fixups.begin(), Fixups.end(), First,
-        [](const auto &F, va_t Address) { return F.Address < Address; });
+    auto It = Fixups.begin();
+    if (It != Fixups.end() && It->Address < First) {
+      if (Fixups.back().Address < First)
+        return true;
+      It = std::lower_bound(
+          It + 1, Fixups.end(), First,
+          [](const auto &F, va_t Address) { return F.Address < Address; });
+    }
     for (; It != Fixups.end() && It->Address < Range->End; ++It)
-      if (!Visit(*It))
+      if (!Visit(It->expand()))
         return false;
     return true;
   }
@@ -134,20 +161,33 @@ std::optional<size_t> vectorFixupCount(const BinaryImage &Image,
 }
 } // namespace
 
-llvm::ArrayRef<read_only_detail::PE32CodeFixup>
+llvm::ArrayRef<read_only_detail::VectorFixup>
 read_only_detail::VectorFixupRecords::sorted() const {
   std::call_once(Init, [&] {
-    std::vector<PE32CodeFixup> Ordered;
+    std::vector<VectorFixup> Ordered;
     Ordered.reserve(Count);
     const auto Append = [&](const PE32CodeFixup &Fixup) {
-      Ordered.push_back(Fixup);
+      Ordered.emplace_back(Fixup);
       return true;
     };
     visitStaticVectorFixups(Image, Append);
     visitRuntimeFixups(Image, Append);
-    std::sort(Ordered.begin(), Ordered.end(), [](const auto &A, const auto &B) {
+    // Keep the verified address order of the initial run, often the
+    // image's base relocations. Other inventories can interleave with it,
+    // so merge before the first read. Equal records still count separately.
+    const auto Earlier = [](const VectorFixup &A, const VectorFixup &B) {
       return A.Address < B.Address;
-    });
+    };
+    const auto Begin = Ordered.begin(), End = Ordered.end();
+    const auto Rest = std::is_sorted_until(Begin, End, Earlier);
+    if (Rest != End) {
+      if (std::is_sorted(Ordered.rbegin(), Ordered.rend(), Earlier)) {
+        std::reverse(Begin, End);
+      } else {
+        std::sort(Rest, End, Earlier);
+        std::inplace_merge(Begin, Rest, End, Earlier);
+      }
+    }
     Fixups = std::move(Ordered);
   });
   return Fixups;
@@ -465,12 +505,14 @@ struct PE32TableFixups {
   }
 };
 
+enum class RequiredBaseFixup { None, PE, MIPSGOT };
+
 // Byte copies admit no fixup. Each pointer reader admits only its exact
 // normalized slot kind, with independently checked resolution and target.
 bool hasConflictingFixups(const BinaryImage &Image, va_t Address,
                           uint64_t Extent, bool Pointer, bool Import = false,
                           bool ObjCReference = false, bool CodePointer = false,
-                          bool ExactPEPointer = false,
+                          RequiredBaseFixup Required = RequiredBaseFixup::None,
                           PE32TableFixups *Table = nullptr,
                           bool DataLiteral = false) {
   const uint64_t PointerWidth = Image.getPointerSize();
@@ -542,9 +584,22 @@ bool hasConflictingFixups(const BinaryImage &Image, va_t Address,
           Seen = 1;
           return true;
         }
+        // parseGOTEntries records one type-zero base relocation per
+        // nonzero cell. Its width is that of the ELF address, including
+        // for ELF32 on a 64-bit MIPS processor.
+        if (Required == RequiredBaseFixup::MIPSGOT &&
+            Fixup.Type == read_only_detail::PE32CodeFixup::Kind::Base &&
+            Fixup.BaseType == 0) {
+          if (!overlaps(Address, Extent, Fixup.Address, PointerWidth))
+            return true;
+          if (SawExact || Fixup.Address != Address || Extent != PointerWidth)
+            return false;
+          SawExact = true;
+          return true;
+        }
         if (!overlaps(Address, Extent, Fixup.Address, Fixup.Width))
           return true;
-        if (!ExactPEPointer || SawExact ||
+        if (Required != RequiredBaseFixup::PE || SawExact ||
             Fixup.Type != read_only_detail::PE32CodeFixup::Kind::Base ||
             Fixup.Address != Address || Fixup.Width != PointerWidth ||
             (Fixup.BaseType != llvm::COFF::IMAGE_REL_BASED_HIGHLOW &&
@@ -554,7 +609,33 @@ bool hasConflictingFixups(const BinaryImage &Image, va_t Address,
         return true;
       },
       ExceptionAddressRange{Address, Address + Extent});
-  return !Compatible || (ExactPEPointer && !SawExact);
+  return !Compatible || (Required != RequiredBaseFixup::None && !SawExact);
+}
+
+/// A sectionless ARM executable can keep a literal pool among the
+/// instructions without mapping symbols. Discovery marks only reachable
+/// instructions. Following a loaded address does not make the word an
+/// instruction, a named object or a constant valid in a relinked image.
+std::optional<uint64_t> readARMBranchWord(const BinaryImage &Image,
+                                          va_t Address, uint32_t Size) {
+  if (Image.Arch != Arch::ARM || !Image.isELF() ||
+      !Image.numbersAreAddresses() || !Image.Sections.empty() ||
+      !Image.ARMReachabilityConstrained || Size != sizeof(uint32_t) ||
+      !Address || Address % Size || Address > UINT32_MAX - (Size - 1) ||
+      Image.instructionModeAt(Address))
+    return std::nullopt;
+  const auto *Segment = Image.getSegmentFor(Address);
+  if (!Segment || !rangeInBounds(Address - Segment->VA, Size, Segment->Size) ||
+      !rangeInBounds(Address - Segment->VA, Size, Segment->FileSz) ||
+      Image.bytesBeforeELFHeaders(*Segment, Address, Size) != Size ||
+      Image.hasBytePatchIn(Address, Size))
+    return std::nullopt;
+  for (const auto &Other : Image.Segments)
+    if (&Other != Segment && overlaps(Address, Size, Other.VA, Other.Size))
+      return std::nullopt;
+  if (hasConflictingFixups(Image, Address, Size, false))
+    return std::nullopt;
+  return Image.readImmutableARMLiteral(Address, Size);
 }
 
 std::optional<va_t> linkedELFReadOnlyDataOwner(const BinaryImage &Image,
@@ -575,12 +656,7 @@ std::optional<va_t> linkedELFReadOnlyDataOwner(const BinaryImage &Image,
       !rangeInBounds(Address - S->VA, Size, S->FileSz) ||
       !rangeInBounds(Address - S->VA, Size, S->Data.size()))
     return std::nullopt;
-  const auto &ELF = *Image.ELFMetadata;
-  const uint64_t FileOffset = S->FileOff + (Address - S->VA);
-  if (FileOffset < ELF.HeaderSize ||
-      overlaps(FileOffset, Size, ELF.ProgramHeaderFileOffset,
-               uint64_t(ELF.ProgramHeaderEntrySize) *
-                   ELF.ProgramHeaders.size()))
+  if (Image.bytesBeforeELFHeaders(*S, Address, Size) != Size)
     return std::nullopt;
   for (const Segment &Other : Image.Segments)
     if (&Other != S && overlaps(Address, Size, Other.VA, Other.Size))
@@ -592,9 +668,114 @@ std::optional<va_t> linkedELFReadOnlyDataOwner(const BinaryImage &Image,
 std::optional<va_t> ELFIndexedData::readOnlyOwner(va_t Address,
                                                   uint64_t Size) const {
   const auto Owner = linkedELFReadOnlyDataOwner(Image, Address, Size);
-  if (!Owner)
+  if (!Owner || crossesObjectBoundary(Address, Size))
     return std::nullopt;
-  // Adjacent symbols in one .rodata section can become independent C
+  return Owner;
+}
+
+std::optional<va_t> ELFIndexedData::sectionAnchorOwner(va_t Anchor,
+                                                       va_t Address,
+                                                       uint64_t Size,
+                                                       va_t OwnerVA) const {
+  if (!Image.isELF() ||
+      (Image.IsRelocatable ? OwnerVA == InvalidVA : !Anchor) ||
+      Address < Anchor || !Size || Size > InvalidVA - Address)
+    return std::nullopt;
+  const Section *Sec = Image.getSectionFor(Anchor);
+  const Segment *Seg = Image.getSegmentFor(Anchor);
+  if (!Sec || !Seg || (OwnerVA != InvalidVA && Sec->VA != OwnerVA) ||
+      !Sec->isReadable() || !Seg->isReadable() || Sec->isExecutable() ||
+      Seg->isExecutable() || Sec->isDebugInfo() || Sec->IsImageHeader ||
+      Sec->Size > InvalidVA - Sec->VA || Seg->Size > InvalidVA - Seg->VA ||
+      !rangeInBounds(Address - Sec->VA, Size, Sec->Size) ||
+      !rangeInBounds(Address - Seg->VA, Size, Seg->Size) ||
+      (Sec->Type != llvm::ELF::SHT_NOBITS &&
+       !rangeInBounds(Address - Seg->VA, Size, Seg->Data.size())) ||
+      Image.isELFHeaderByte(*Seg, Anchor) ||
+      Image.isELFHeaderByte(*Seg, Address))
+    return std::nullopt;
+  const auto Extent = Address - Anchor + Size;
+  for (const Section &Other : Image.Sections)
+    if (&Other != Sec && Other.Flags != SegmentFlags::None &&
+        overlaps(Anchor, Extent, Other.VA, Other.Size))
+      return std::nullopt;
+  for (const Segment &Other : Image.Segments)
+    if (&Other != Seg && overlaps(Anchor, Extent, Other.VA, Other.Size))
+      return std::nullopt;
+  if (crossesObjectBoundary(Address, Size))
+    return std::nullopt;
+  return Sec->VA;
+}
+
+std::optional<ELFIndexedData::DataTarget>
+ELFIndexedData::initialDataTarget(va_t Slot, uint64_t Size,
+                                  va_t OwnerVA) const {
+  const unsigned Width = Image.getPointerSize();
+  if (!Image.numbersAreAddresses() || (Width != 4 && Width != 8) ||
+      !sectionAnchorOwner(Slot, Slot, Width, OwnerVA) ||
+      Image.getSectionFor(Slot)->Type != llvm::ELF::SHT_PROGBITS ||
+      Image.hasBytePatchIn(Slot, Width) ||
+      hasConflictingFixups(Image, Slot, Width, /*Pointer=*/false))
+    return std::nullopt;
+  const auto *Bytes = mappedBytes(Image, Slot, Width, /*Immutable=*/false);
+  if (!Bytes)
+    return std::nullopt;
+  const va_t Target = readPtr(Bytes, Width == 8, archLittleEndian(Image.Arch));
+  const auto Owner = sectionAnchorOwner(Target, Target, Size, InvalidVA);
+  if (!Owner || Image.hasBytePatchIn(Target, Size))
+    return std::nullopt;
+  const auto Type = Image.getSectionFor(Target)->Type;
+  if (Type != llvm::ELF::SHT_PROGBITS && Type != llvm::ELF::SHT_NOBITS)
+    return std::nullopt;
+  return DataTarget{Target, *Owner};
+}
+
+std::optional<ELFIndexedData::Array>
+ELFIndexedData::relativeArray(va_t Table, uint64_t Count, va_t OwnerVA) const {
+  constexpr auto Word = sizeof(int32_t);
+  if (Count < 2 || Count > limits::kMaxRelativeTableSpanBytes / Word)
+    return std::nullopt;
+  const auto Storage = readOnlyOwner(Table, Count * Word);
+  if (!Storage || (OwnerVA != InvalidVA && *Storage != OwnerVA))
+    return std::nullopt;
+  const auto Bytes = readImmutableImageBytes(Image, Table, Count * Word);
+  if (!Bytes)
+    return std::nullopt;
+  const auto Offset = [&](size_t I) -> int64_t {
+    return std::bit_cast<int32_t>(
+        llvm::support::endian::read32le(Bytes->data() + I * Word));
+  };
+  const int64_t First = Offset(0);
+  const int64_t Stride = Offset(1) - First;
+  if (Stride <= 0 ||
+      uint64_t(Stride) > limits::kMaxRelativeTableSpanBytes / Count)
+    return std::nullopt;
+  for (size_t I = 2; I < Count; ++I)
+    if (Offset(I) != First + int64_t(I) * Stride)
+      return std::nullopt;
+
+  // No storage between the two sections is needed. Rebuilding a pointer
+  // from the original delta would instead depend on the linker's placement
+  // of unrelated C objects.
+  const va_t Base = Table + uint64_t(First);
+  const uint64_t Size = Count * Stride;
+  if ((First < 0) != (Base < Table))
+    return std::nullopt;
+  const auto Owner = sectionAnchorOwner(Base, Base, Size, InvalidVA);
+  if (!Owner || *Owner == *Storage)
+    return std::nullopt;
+  const auto *Sec = Image.getSectionFor(Base);
+  if (!Sec || (Sec->Type != llvm::ELF::SHT_PROGBITS &&
+               Sec->Type != llvm::ELF::SHT_NOBITS))
+    return std::nullopt;
+  if (!(Sec->VA == Base && Sec->Size == Size) &&
+      Image.dataObjectSizeAt(Base) != Size)
+    return std::nullopt;
+  return Array{Base, uint64_t(Stride), *Owner};
+}
+
+bool ELFIndexedData::crossesObjectBoundary(va_t Address, uint64_t Size) const {
+  // Adjacent symbols in one section can become independent C
   // objects. Strip leaves the physical mapping as the remaining evidence.
   std::call_once(Init, [&] {
     auto Record = [&](va_t Base, uint64_t Bytes) {
@@ -610,9 +791,7 @@ std::optional<va_t> ELFIndexedData::readOnlyOwner(va_t Address,
     llvm::sort(Boundaries);
   });
   const auto Next = llvm::upper_bound(Boundaries, Address);
-  if (Next != Boundaries.end() && *Next - Address < Size)
-    return std::nullopt;
-  return Owner;
+  return Next != Boundaries.end() && *Next - Address < Size;
 }
 
 bool supportsImmutableImageReads(const BinaryImage &Image) {
@@ -685,7 +864,7 @@ bool hasImmutablePE32TableWords(const BinaryImage &Image, va_t Address,
   PE32TableFixups Table{Address, CodeFields,
                         std::vector<uint8_t>(Words.size())};
   if (hasConflictingFixups(Image, Address, Size, false, false, false, false,
-                           false, &Table) ||
+                           RequiredBaseFixup::None, &Table) ||
       Table.BaseFixups != CodeFields)
     return false;
   size_t Pointers = 0;
@@ -763,14 +942,8 @@ readImmutableCodeBytes(const BinaryImage &Image, va_t Address, uint32_t Size) {
 }
 
 namespace {
-/// The scalar readers' common body. KeepAddresses returns a pointer-width
-/// value that may be an image address instead of refusing it.
-std::optional<uint64_t> readImmutableScalar(const BinaryImage &Image,
-                                            va_t Address, uint32_t Size,
-                                            size_t *RemainingWork,
-                                            bool KeepAddresses) {
-  if (!Size || Size > sizeof(uint64_t) || !supportsImmutableImageReads(Image))
-    return std::nullopt;
+bool chargeScalarRead(const BinaryImage &Image, uint32_t Size,
+                      size_t *RemainingWork) {
   if (RemainingWork) {
     size_t Available = *RemainingWork;
     // Charge inventories even when a mapping/fixup check could return early.
@@ -783,6 +956,7 @@ std::optional<uint64_t> readImmutableScalar(const BinaryImage &Image,
           Image.ELFMetadata ? Image.ELFMetadata->ProgramHeaders.size()
                             : size_t{0},
           Image.ARMCodeRegions.size(),
+          Image.Arch == Arch::ARM ? Image.BytePatchRanges.size() : size_t{0},
           Image.Relocations.size(),
           Image.BaseRelocations.size(),
           Image.RuntimeCallablePointerSlots.size(),
@@ -806,7 +980,7 @@ std::optional<uint64_t> readImmutableScalar(const BinaryImage &Image,
           Image.RodataAnchorSeg.size(),
           Image.CodeRefTargets.size()}) {
       if (Work > Available)
-        return std::nullopt;
+        return false;
       Available -= Work;
     }
     // Pointer-candidate checks can query section/segment ownership for each
@@ -814,18 +988,32 @@ std::optional<uint64_t> readImmutableScalar(const BinaryImage &Image,
     if (Size == Image.getPointerSize())
       for (size_t Inventory : {Image.Sections.size(), Image.Segments.size()}) {
         if (Inventory && Image.Segments.size() > Available / Inventory)
-          return std::nullopt;
+          return false;
         Available -= Inventory * Image.Segments.size();
       }
     *RemainingWork = Available;
   }
+  return true;
+}
+
+/// The scalar readers' common body. KeepAddresses returns a pointer-width
+/// value that may be an image address instead of refusing it.
+std::optional<uint64_t> readImmutableScalar(const BinaryImage &Image,
+                                            va_t Address, uint32_t Size,
+                                            size_t *RemainingWork,
+                                            bool KeepAddresses) {
+  if (!Size || Size > sizeof(uint64_t) || !supportsImmutableImageReads(Image))
+    return std::nullopt;
+  if (!chargeScalarRead(Image, Size, RemainingWork))
+    return std::nullopt;
   auto Bytes = readImmutableImageBytes(Image, Address, Size);
   // A real LOAD may read scalar constants placed among instructions. Keep
   // the code reader's exact permissions, mapping and no-fixup requirements.
   if (!Bytes)
     Bytes = readImmutableCodeBytes(Image, Address, Size);
   if (!Bytes)
-    return std::nullopt;
+    return KeepAddresses ? readARMBranchWord(Image, Address, Size)
+                         : std::nullopt;
   uint64_t Bits = 0;
   for (unsigned I = 0; I < Size; ++I)
     Bits |= uint64_t{(*Bytes)[I]} << (I * 8);
@@ -848,6 +1036,54 @@ std::optional<uint64_t> readImmutableBranchScalar(const BinaryImage &Image,
                                                   size_t *RemainingWork) {
   return readImmutableScalar(Image, Address, Size, RemainingWork,
                              Image.LoadsAtLinkAddress);
+}
+
+std::optional<va_t> readImmutableMIPSGOTPage(const BinaryImage &Image,
+                                             va_t Slot, size_t *RemainingWork) {
+  if (!Image.isELF() || !Image.numbersAreAddresses() ||
+      !mips::hasClassicProcedureMode(Image) || !Image.MIPS->PICGP)
+    return std::nullopt;
+  const unsigned Width = Image.getPointerSize();
+  if ((Width != sizeof(uint32_t) && Width != sizeof(uint64_t)) || Slot % Width)
+    return std::nullopt;
+  const auto &Unmapped = Image.MIPS->UnmappedGOTPageSlots;
+  if (RemainingWork) {
+    size_t Available = *RemainingWork;
+    for (size_t Work : {Image.BytePatchRanges.size(), Unmapped.size()}) {
+      if (Work > Available)
+        return std::nullopt;
+      Available -= Work;
+    }
+    if (!chargeScalarRead(Image, Width, &Available))
+      return std::nullopt;
+    *RemainingWork = Available;
+  }
+  const auto [Table, Bytes] = elf_loader::detail::staticMIPSGOT(Image);
+  if (!Table || !Table->contains(Slot) || Slot - Table->VA < 2 * Width ||
+      (Slot - Table->VA) % Width ||
+      Image.hasBytePatchIn(Table->VA, Table->Size))
+    return std::nullopt;
+  const auto *Raw = mappedBytes(Image, Slot, Width, /*Immutable=*/true);
+  if (!Raw || Raw != Bytes + (Slot - Table->VA))
+    return std::nullopt;
+  const va_t Page = readPtr(Raw, Width == 8, archLittleEndian(Image.Arch));
+  if (!Page || (Page & 0xffff))
+    return std::nullopt;
+  // Only the loader's own exact data slot may occupy this word. The
+  // unallocated page case has no pointer fixup and needs a signed offset.
+  const bool Mapped = Image.getSegmentFor(Page) != nullptr;
+  if (Mapped) {
+    const auto Owner = Image.DataPtrRelocTargetOwners.find(Slot);
+    if (!Image.DataPtrRelocSlots.count(Slot) ||
+        Owner == Image.DataPtrRelocTargetOwners.end() ||
+        !Image.relocatedTargetBelongsToOwner(Page, Owner->second))
+      return std::nullopt;
+  } else if (!std::binary_search(Unmapped.begin(), Unmapped.end(), Slot))
+    return std::nullopt;
+  if (hasConflictingFixups(Image, Slot, Width, /*Pointer=*/Mapped, false, false,
+                           false, RequiredBaseFixup::MIPSGOT))
+    return std::nullopt;
+  return Page;
 }
 
 std::optional<uint32_t> readMIPS16LiteralWord(const BinaryImage &Image,
@@ -1273,7 +1509,7 @@ std::optional<va_t> readImmutablePEPointerStorage(const BinaryImage &Image,
     const auto Owner = Image.DataPtrRelocTargetOwners.find(Address);
     if (!Bytes || (!Code && Owner == Image.DataPtrRelocTargetOwners.end()) ||
         hasConflictingFixups(Image, Address, Width, !Code, false, false, Code,
-                             true))
+                             RequiredBaseFixup::PE))
       return std::nullopt;
     const uint64_t Target = Width == 8 ? llvm::support::endian::read64le(Bytes)
                                        : llvm::support::endian::read32le(Bytes);
@@ -1344,6 +1580,27 @@ std::optional<va_t> readImmutablePE32JumpTableTarget(const BinaryImage &Image,
                                 Limit);
 }
 
+std::optional<uint32_t> readImmutablePEDataRVA(const BinaryImage &Image,
+                                               va_t Address) {
+  if (Image.Bits != Bitness::Bits64 || !supportedPEImage(Image) ||
+      !Image.PEHeaderBytes || Image.imageBaseOffset(Address))
+    return std::nullopt;
+  const auto Bytes = readImmutableImageBytes(Image, Address, sizeof(uint32_t));
+  if (!Bytes)
+    return std::nullopt;
+  const uint32_t RVA = llvm::support::endian::read32le(Bytes->data());
+  if (RVA < Image.PEHeaderBytes || RVA >= InvalidVA - Image.Base)
+    return std::nullopt;
+  // Only the distance needs file-backed immutable bytes. The destination
+  // may be writable and can lie in the zero-filled tail of a section.
+  const va_t Target = Image.Base + RVA;
+  if (!mappedBytes<false>(Image, Target, 1, false) ||
+      Image.getSectionFor(Target)->isExecutable() ||
+      Image.getSegmentFor(Target)->isExecutable())
+    return std::nullopt;
+  return RVA;
+}
+
 std::optional<va_t> readImmutablePE64JumpTableTarget(const BinaryImage &Image,
                                                      va_t Address) {
   if (Image.Bits != Bitness::Bits64 || !supportedPEImage(Image))
@@ -1372,7 +1629,7 @@ std::optional<va_t> readImmutableImagePointer(const BinaryImage &Image,
           !mappedBytes(Image, Field.TargetVA, 1, false) ||
           Image.getSectionFor(Field.TargetVA)->VA != Field.TargetOwnerVA ||
           hasConflictingFixups(Image, Address, Word, false, false, false, false,
-                               true, nullptr, true))
+                               RequiredBaseFixup::PE, nullptr, true))
         return std::nullopt;
       return Field.TargetVA;
     }

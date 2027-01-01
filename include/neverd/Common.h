@@ -391,6 +391,17 @@ constexpr bool isXtensa(Arch A) {
 /// AVR: 8-bit registers, 16-bit data addresses, a program counter of words.
 constexpr bool isAVR(Arch A) { return A == Arch::AVR; }
 
+/// ELF targets sharing physical integer instruction and control dispatch.
+constexpr bool isELFIntegerTarget(Arch A) {
+  switch (A) {
+#define NEVERD_ELF_INTEGER_TARGET(Name, LLVMArch, Spelling) case Arch::Name:
+#include "neverd/ELFIntegerTargets.def"
+    return true;
+  default:
+    return false;
+  }
+}
+
 constexpr bool isMIPSN32(Arch A) {
   return A == Arch::MIPS64N32 || A == Arch::MIPS64N32EL;
 }
@@ -436,6 +447,10 @@ inline bool isSingleInstructionMode(InstructionMode Mode) {
 #include "neverd/InstructionModes.def"
   }
   return false;
+}
+
+inline bool isLaterM68KMode(InstructionMode Mode) {
+  return Mode == InstructionMode::M68010 || Mode == InstructionMode::M68020;
 }
 
 inline bool isMIPSCompressedMode(InstructionMode Mode) {
@@ -590,6 +605,9 @@ struct Import {
   /// the OS loader must bind at image admission. Display names are not proof
   /// of this distinction.
   bool IsDelayImport = false;
+  /// A direct stub with a known narrow format parameter. A display name
+  /// alone does not establish that its argument stops at the first NUL.
+  std::optional<uint8_t> NarrowFormatArgument = std::nullopt;
 };
 
 struct Export {

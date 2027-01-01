@@ -90,8 +90,9 @@ encoding; whitespace, URL-safe variants and nonzero padding bits are rejected.
 The decoded bytes have identical validation and mapping semantics. This compact
 encoding permits a 32 KiB snapshot plus options within the unchanged 64 KiB
 JSON request limit; larger complete requests still fail at that boundary.
-Offsets and nonempty payload lengths must be multiples of
-4,096; their sum must fit a signed 64-bit offset. Entries cannot overlap.
+Offsets and nonempty payload lengths must be multiples of the guest
+[page size](process-emulation.md) (4096 by default). Their sum must fit
+a signed 64-bit offset. Entries cannot overlap.
 At most 16 entries per device are admitted, and their bytes count against the
 same 16 MiB catalogue budget. Omitting the array preserves the unsupported
 mapping boundary. No ioctl result creates a mapping input implicitly.
@@ -152,6 +153,7 @@ Host time, sample PCs and inferred hardware events do not trigger writes.
 
 ## Explicit KGSL context subset
 
+KGSL devices require 4096-byte guest pages.
 A device may opt into `"kgsl_contexts":{"memstore_offset":4096,"context_limit":3}`.
 The offset must select one declared mapping whose 40-byte slots fit IDs 0 through
 the inclusive limit (1–1,024). This is an LP64 Adreno protocol subset, not a GPU
@@ -203,6 +205,10 @@ command profile below owns its own queued and retired timestamps.
 
 ## Binder control and looper protocol
 
+The API 28 native Binder callers use the same LP64 contracts on arm64
+and x86-64. The guest uses the architecture's checked CPU and Bionic ABI.
+Managed Binder calls through JNI and DEX require arm64.
+
 An explicit device entry can set `"binder":true`, with `access_mode`,
 `open_errno` and an empty `ioctls` array as usual. For example:
 
@@ -240,7 +246,8 @@ even within this one emulated process. A read-only MAP_PRIVATE (optionally
 MAP_NORESERVE), offset-zero arena of at most 4 MiB supplies receiver buffers;
 only one mapping per open is admitted. The memory owner retains each buffer's
 mapping identity, permissions and lifetime.
-Lengths are page-rounded before the limit check, and receive pages share the
+Lengths round up to `linux_kernel.page_size` before the limit check.
+Receive pages share the
 process memory budget. Allocation refusal leaves the open available for a
 smaller retry. A larger mapping does not raise the 64 KiB limit on each payload
 and offset table.

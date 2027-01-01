@@ -21,6 +21,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -57,6 +58,32 @@ std::optional<MedSlotKey> medAddressSlotKey(const MedVar &V,
                                             const MedDefLookup &DefOf,
                                             int Depth = 0,
                                             bool ThroughRegs = false);
+
+/// The unscaled selectors in the address additions of individually
+/// authenticated byte reads. Borrows the function's operations and SSA
+/// values. Rebuild after rewriting the function.
+class MedByteTableIndices {
+public:
+  explicit MedByteTableIndices(const MedFunc &Func);
+
+  bool isIndex(const MedOp &Read, const MedVar &Input) const;
+
+  /// The named read can still be a standalone assignment while the high
+  /// level switch is being built. Match the exact result, never just its PC.
+  bool isReadResult(va_t Address, const MedVar &Output) const;
+
+private:
+  struct Binding {
+    const MedOp *Read = nullptr;
+    const MedVar *Index = nullptr;
+  };
+  std::map<va_t, Binding> Indices;
+};
+
+/// Byte extents proved for individual indexed reads of dense AArch64
+/// dispatch tables in a linked PE. Only the named occurrence has that bound.
+std::map<const MedOp *, uint32_t>
+aarch64DispatchReads(const MedFunc &Med, const BinaryImage *Image);
 
 /// The scaled index of the table load \p Target flows from within \p Blk,
 /// forwarding through a spill of the target to a slot of the same block.

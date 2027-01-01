@@ -200,6 +200,14 @@ TEST(ResumableTrapIdentity, ArmHaltKeepsItsCodeAndResumedReturn) {
     }
 }
 
+/// Whether \p Code is what __builtin_trap is in an image of \p Format: the
+/// path ends at the first one.
+bool endsThePath(InstructionMode Mode, uint32_t Code, BinaryFormat Format) {
+  return Format != BinaryFormat::COFF &&
+         (Mode == InstructionMode::Thumb ? Code == 0xfe || Code == 0xff
+                                         : Code == 0 || Code == 0xfdee);
+}
+
 TEST(ResumableTrapIdentity, ArmUndefinedAliasesKeepTheirCodeAndLiveReturn) {
   for (InstructionMode Mode : {InstructionMode::ARM, InstructionMode::Thumb})
     for (uint32_t Code :
@@ -235,9 +243,11 @@ TEST(ResumableTrapIdentity, ArmUndefinedAliasesKeepTheirCodeAndLiveReturn) {
             EXPECT_EQ(occurrences(Source, "__asm__ volatile(\"" + Mnemonic +
                                               " #0x" + llvm::utohexstr(Code) +
                                               "\""),
-                      2u)
+                      endsThePath(Mode, Code, Format) ? 1u : 2u)
                 << Source;
-            EXPECT_NE(Source.find("return 7;"), std::string::npos) << Source;
+            EXPECT_EQ(Source.find("return 7;") == std::string::npos,
+                      endsThePath(Mode, Code, Format))
+                << Source;
           }
     }
 }
@@ -341,6 +351,7 @@ TEST(ResumableTrapIdentity, ArmSourcesRecompileWithTheirTrapCodes) {
   for (InstructionMode Mode : {InstructionMode::ARM, InstructionMode::Thumb}) {
     std::string Source;
     std::vector<std::string> Encodings;
+    std::vector<size_t> Expected;
     unsigned Index = 0;
     for (uint32_t Code : {0xf9u, 0xfeu, 0xffu, 0x100u, 0x1234u, 0xffffu}) {
       std::vector<uint8_t> Bytes;
@@ -355,6 +366,7 @@ TEST(ResumableTrapIdentity, ArmSourcesRecompileWithTheirTrapCodes) {
           Bytes.push_back(Word >> Shift);
       }
       Encodings.emplace_back(Bytes.begin(), Bytes.end());
+      Expected.push_back(endsThePath(Mode, Code, BinaryFormat::ELF) ? 4 : 8);
       auto Repeated = Bytes;
       Repeated.insert(Repeated.end(), Bytes.begin(), Bytes.end());
       for (bool LLVMRoute : {false, true})
@@ -375,6 +387,7 @@ TEST(ResumableTrapIdentity, ArmSourcesRecompileWithTheirTrapCodes) {
            Shift < (Mode == InstructionMode::Thumb ? 16u : 32u); Shift += 8)
         Bytes.push_back(Word >> Shift);
       Encodings.emplace_back(Bytes.begin(), Bytes.end());
+      Expected.push_back(8);
       auto Repeated = Bytes;
       Repeated.insert(Repeated.end(), Bytes.begin(), Bytes.end());
       for (bool LLVMRoute : {false, true})
@@ -420,10 +433,10 @@ TEST(ResumableTrapIdentity, ArmSourcesRecompileWithTheirTrapCodes) {
         for (size_t I = 0; I < Encodings.size(); ++I)
           Counts[I] += occurrences(*Contents, Encodings[I]);
       }
-      // Two instructions per function, across both routes and pipeline
-      // optimization settings. Check object bytes, not a comment in the C.
-      for (size_t Count : Counts)
-        EXPECT_EQ(Count, 8u);
+      // Two instructions per function, or the first one that ends it, across
+      // both routes and pipeline optimization settings. Check object bytes,
+      // not a comment in the C.
+      EXPECT_EQ(Counts, Expected);
     }
   }
 }

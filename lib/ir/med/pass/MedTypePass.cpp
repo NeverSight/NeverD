@@ -26,6 +26,7 @@
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/MIPS/MIPSIntrinsicShapes.h"
+#include "neverd/ir/med/MedDispatchSlots.h"
 #include "neverd/ir/med/MedSourceParameterUses.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedStackGuard.h"
@@ -37,6 +38,7 @@
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallBitVector.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
@@ -94,6 +96,15 @@ static uint16_t floatProducerBytes(const MedOp &Op) {
   return 0;
 }
 
+static bool isBitwise(NdOp Opc) {
+  return Opc == NdOp::INT_AND || Opc == NdOp::INT_OR || Opc == NdOp::INT_XOR ||
+         Opc == NdOp::INT_NOT;
+}
+
+static uint16_t
+maskedFloatSize(const std::map<std::pair<int, int>, const MedOp *> &Defs,
+                const MedOp &Bitwise, int Depth);
+
 // The byte size of the scalar floating-point value a write to the FP return
 // register carries, or 0 if the value is not floating-point.  The lifter
 // materializes an XMM write as `CONCAT(preserved-high, fp-low)` (the scalar
@@ -101,7 +112,7 @@ static uint16_t floatProducerBytes(const MedOp &Op) {
 // the CONCAT / COPY / SUBBYTES chain, not just a bare FLOAT_* opcode.
 static uint16_t
 fpReturnElemSize(const std::map<std::pair<int, int>, const MedOp *> &Defs,
-                 const MedVar &V, int Depth) {
+                 const MedVar &V, int Depth, bool ThroughMasks = true) {
   if (Depth > ::neverd::limits::ir::kMedTypePassFpReturnElemSizeDepthLimit ||
       V.Kind == MedVar::Const)
     return 0;
@@ -183,13 +194,16 @@ fpReturnElemSize(const std::map<std::pair<int, int>, const MedOp *> &Defs,
   if (const auto Bytes = floatProducerBytes(*Def))
     return Bytes <= 4 ? 4 : 8;
   if (Def->Opcode == NdOp::CONCAT && Def->NumInputs >= 2)
-    return fpReturnElemSize(Defs, Def->Inputs[1], Depth + 1); // low lane
+    return fpReturnElemSize(Defs, Def->Inputs[1], Depth + 1,
+                            ThroughMasks); // low lane
+  if (isBitwise(Def->Opcode))
+    return ThroughMasks ? maskedFloatSize(Defs, *Def, Depth) : 0;
   // A choice between floating-point values: minsd/maxsd select one of the
   // two operands a floating-point compare ordered.
   if (Def->Opcode == NdOp::SELECT && Def->NumInputs == 3) {
-    const uint16_t Chosen =
-        std::max(fpReturnElemSize(Defs, Def->Inputs[1], Depth + 1),
-                 fpReturnElemSize(Defs, Def->Inputs[2], Depth + 1));
+    const uint16_t Chosen = std::max(
+        fpReturnElemSize(Defs, Def->Inputs[1], Depth + 1, ThroughMasks),
+        fpReturnElemSize(Defs, Def->Inputs[2], Depth + 1, ThroughMasks));
     if (Chosen)
       return Chosen;
     const MedVar &Cond = Def->Inputs[0];
@@ -202,7 +216,7 @@ fpReturnElemSize(const std::map<std::pair<int, int>, const MedOp *> &Defs,
   }
   if ((Def->Opcode == NdOp::COPY || Def->Opcode == NdOp::SUBBYTES) &&
       Def->NumInputs >= 1)
-    return fpReturnElemSize(Defs, Def->Inputs[0], Depth + 1);
+    return fpReturnElemSize(Defs, Def->Inputs[0], Depth + 1, ThroughMasks);
   // A floating-point shuffle/pack intrinsic assembling the FP return register
   // from scalar FP values — e.g. x86 `unpcklps` packing two floats into XMM0
   // for a `struct{float,float}` returned in one SSE register.  It is FP iff a
@@ -211,13 +225,44 @@ fpReturnElemSize(const std::map<std::pair<int, int>, const MedOp *> &Defs,
   if (Def->Opcode == NdOp::INTRINSIC) {
     uint16_t Best = 0;
     for (uint8_t I = 0; I < Def->NumInputs; ++I) {
-      uint16_t E = fpReturnElemSize(Defs, Def->Inputs[I], Depth + 1);
+      uint16_t E =
+          fpReturnElemSize(Defs, Def->Inputs[I], Depth + 1, ThroughMasks);
       if (E > Best)
         Best = E;
     }
     return Best;
   }
   return 0;
+}
+
+// Each byte of a bitwise result comes from those at its own place: where a
+// comparison's mask selects one of two scalars (`andpd`, `andnpd`, `orpd`), or
+// a scalar takes another's sign, the result is as wide as those scalars are.
+static uint16_t
+maskedFloatSize(const std::map<std::pair<int, int>, const MedOp *> &Defs,
+                const MedOp &Bitwise, int Depth) {
+  llvm::SmallVector<const MedOp *, 8> Pending{&Bitwise};
+  llvm::SmallPtrSet<const MedOp *, 8> Seen{&Bitwise};
+  uint16_t Widest = 0;
+  while (!Pending.empty()) {
+    const MedOp &Op = *Pending.pop_back_val();
+    for (uint8_t I = 0; I < Op.NumInputs; ++I) {
+      const MedVar &Input = Op.Inputs[I];
+      const auto Def =
+          Input.isConst() ? Defs.end() : Defs.find({Input.Id, Input.SSAVer});
+      if (Def == Defs.end())
+        continue;
+      const MedOp *From = Def->second;
+      if (!isBitwise(From->Opcode) && From->Opcode != NdOp::COPY)
+        Widest = std::max(Widest, fpReturnElemSize(Defs, Input, Depth + 1,
+                                                   /*ThroughMasks=*/false));
+      else if (Seen.size() <
+                   ::neverd::limits::ir::kMedTypePassMaskedFloatOperands &&
+               Seen.insert(From).second)
+        Pending.push_back(From);
+    }
+  }
+  return Widest;
 }
 
 // A scalar floating-point value loaded straight into the FP return register
@@ -837,6 +882,7 @@ class DefinedLowBytes {
   mutable std::set<Key> *Unsolved = nullptr;
   const TargetRegInfo &TRI;
   const std::map<va_t, uint16_t> *FloatReturns;
+  const std::map<va_t, uint16_t> *IntegerReturns;
 
   /// The value \p K names in the solve: its last clobber's, else its PHI's,
   /// else its definition's output; null where none defines it.
@@ -962,9 +1008,12 @@ class DefinedLowBytes {
 
   /// Whether \p V is what a call left as its integer result, or bytes of
   /// it, on every path: the upper bytes a write of the low ones keeps after
-  /// `call g; mov al, 1; ret` are no bytes the function defines, whatever g
-  /// returns.
+  /// `call g; mov al, 1; ret` do not by themselves establish a wide result.
   bool callResult(const MedVar &V) const {
+    // An observed wide result has a separate proof in evaluate. Let the
+    // ordinary byte transfers carry those known widths through the merge.
+    if (IntegerReturns)
+      return false;
     std::set<Key> Seen;
     std::vector<MedVar> Work{V};
     bool Called = false;
@@ -1012,6 +1061,8 @@ class DefinedLowBytes {
       return std::min(C->second->PreservedPrefixSize,
                       (*this)(C->second->PreservedInput));
     if (const auto P = Phis.find(K); P != Phis.end()) {
+      if (IntegerReturns && P->second->Args.empty())
+        return 0;
       uint16_t Result = Value.Size;
       for (const auto &[Pred, Input] : P->second->Args)
         Result = std::min(Result, (*this)(Input));
@@ -1023,6 +1074,21 @@ class DefinedLowBytes {
     if (It == Defs.end())
       return 0;
     const MedOp &Op = *It->second;
+    if (IntegerReturns && Op.Dead)
+      return 0;
+    if (IntegerReturns &&
+        (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)) {
+      if (Op.Opcode != NdOp::CALL || !Op.NumInputs || !Op.Inputs[0].isConst() ||
+          Op.Output.Kind != MedVar::Reg ||
+          Op.Output.RegOff != TRI.IntReturnReg || Op.SourceCallHint ||
+          Op.ScalarCallSignature || Op.CalleeFloatReturnBytes ||
+          Op.RegisterContract != CallRegisterContract::Platform)
+        return 0;
+      const auto Found = IntegerReturns->find(Op.Inputs[0].ConstVal);
+      return Found == IntegerReturns->end()
+                 ? 0
+                 : std::min(Value.Size, Found->second);
+    }
     if (mipsScalarMedShapeIsValid(Op) &&
         static_cast<Intrinsic>(Op.Inputs[0].ConstVal) ==
             Intrinsic::MIPSUnpredictable)
@@ -1089,16 +1155,19 @@ class DefinedLowBytes {
                                                                  : Low;
       }
     }
-    return Value.Size;
+    // The ordinary type pass takes a computation at its result width.
+    // A wider caller contract needs an actual proof through its operands.
+    return IntegerReturns ? 0 : Value.Size;
   }
 
 public:
   DefinedLowBytes(const MedFunc &Func, const std::map<Key, const MedOp *> &Defs,
                   const std::map<Key, const PhiNode *> &Phis,
                   const TargetRegInfo &TRI,
-                  const std::map<va_t, uint16_t> *FloatReturns)
+                  const std::map<va_t, uint16_t> *FloatReturns,
+                  const std::map<va_t, uint16_t> *IntegerReturns = nullptr)
       : Func(Func), Defs(Defs), Phis(Phis), TRI(TRI),
-        FloatReturns(FloatReturns) {
+        FloatReturns(FloatReturns), IntegerReturns(IntegerReturns) {
     for (const MedCallClobber &Clobber : Func.CallClobbers)
       Clobbers[{Clobber.Value.Id, Clobber.Value.SSAVer}] = &Clobber;
     for (const MedBlock &Block : Func.Blocks)
@@ -1114,6 +1183,9 @@ public:
     if (V.Kind == MedVar::Unspecified)
       return 0;
     const Key K{V.Id, V.SSAVer};
+    if (IntegerReturns)
+      if (const auto *Def = valueOf(K); Def && Def->Kind != V.Kind)
+        return 0;
     if (V.Kind == MedVar::Reg && V.SSAVer == 0 && !Phis.count(K)) {
       const auto Op = Defs.find(K);
       const bool EntryCopy =
@@ -1143,6 +1215,41 @@ public:
     return It == Bytes.end() ? 0 : std::min(V.Size, It->second);
   }
 };
+
+uint16_t
+definedIntegerResultBytes(const MedFunc &Func, Arch TheArch,
+                          llvm::ArrayRef<MedVar> Exits,
+                          const std::map<va_t, uint16_t> &CalleeBytes) {
+  if (Func.SkippedSSA || Exits.empty())
+    return 0;
+  using Key = std::pair<int, int>;
+  std::map<Key, const MedOp *> Defs;
+  std::map<Key, const PhiNode *> Phis;
+  std::set<Key> Ambiguous;
+  for (const auto &Block : Func.Blocks) {
+    for (const auto &Op : Block.Ops)
+      if (Op.Output.Size &&
+          !Defs.emplace(Key{Op.Output.Id, Op.Output.SSAVer}, &Op).second)
+        Ambiguous.emplace(Op.Output.Id, Op.Output.SSAVer);
+    for (const auto &Phi : Block.Phis)
+      if (Phi.Output.Size &&
+          !Phis.emplace(Key{Phi.Output.Id, Phi.Output.SSAVer}, &Phi).second)
+        return 0;
+  }
+  // A flag and a temporary for the same test can share a key. Neither
+  // supplies a known value, but a separate return PHI can still do so.
+  for (const auto &K : Ambiguous)
+    Defs.erase(K);
+  for (const auto &[K, Phi] : Phis)
+    if (Defs.contains(K) || Ambiguous.contains(K))
+      return 0;
+  const auto &TRI = getTargetRegInfo(TheArch);
+  DefinedLowBytes Defined(Func, Defs, Phis, TRI, nullptr, &CalleeBytes);
+  uint16_t Bytes = TRI.FullRegWidth;
+  for (const auto &Value : Exits)
+    Bytes = std::min(Bytes, Defined(Value));
+  return Bytes;
+}
 
 /// The width of the floating member \p Slice takes whole from a record a call
 /// returns in registers (MedOp::RegisterReturnFields), or 0.
@@ -1447,6 +1554,11 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
   // register is what it restored there for the code it interrupted.
   if (Func.PreservesAllRegisters)
     return NdType::makeVoid();
+  // The declaration says which register holds the result, over anything the
+  // body shows: a float kept in a saved register while a call returns an
+  // integer looked like a function that returns the integer.
+  if (Func.DeclaredFloatReturnBytes)
+    return NdType::makeFloat(Func.DeclaredFloatReturnBytes);
   // Every explicit RETURN already carries the ECX value. Inferring a
   // width from the unmodified data in AX could replace that value with
   // the first parameter, even after constant propagation proved an error.
@@ -1586,20 +1698,54 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
       ReturnWrites.emplace(Func, TRI, Defs);
     return ReturnWrites->computed(Load);
   };
-  // The values an operation other than a merge or a return reads.  A result
-  // the function computes is read by nothing else before it returns.
-  std::optional<std::set<ValueKey>> BodyInputs;
-  auto ReadInBody = [&](const MedVar &Value) {
-    if (!BodyInputs) {
-      BodyInputs.emplace();
+  // How many operations other than a merge or a return read a value.  A
+  // result the function computes is read by nothing else before it returns.
+  std::optional<std::map<ValueKey, unsigned>> BodyReaders;
+  auto ReadersInBody = [&](const MedVar &Value) -> unsigned {
+    if (!BodyReaders) {
+      BodyReaders.emplace();
       for (const auto &Blk : Func.Blocks)
-        for (const auto &Op : Blk.Ops)
-          if (Op.Opcode != NdOp::RETURN)
-            for (uint8_t I = 0; I < Op.NumInputs; ++I)
-              if (!Op.Inputs[I].isConst())
-                BodyInputs->insert({Op.Inputs[I].Id, Op.Inputs[I].SSAVer});
+        for (const auto &Op : Blk.Ops) {
+          if (Op.Opcode == NdOp::RETURN)
+            continue;
+          std::set<ValueKey> Read;
+          for (uint8_t I = 0; I < Op.NumInputs; ++I)
+            if (!Op.Inputs[I].isConst())
+              Read.insert({Op.Inputs[I].Id, Op.Inputs[I].SSAVer});
+          for (const ValueKey &Key : Read)
+            ++(*BodyReaders)[Key];
+        }
     }
-    return BodyInputs->contains({Value.Id, Value.SSAVer});
+    const auto Found = BodyReaders->find({Value.Id, Value.SSAVer});
+    return Found == BodyReaders->end() ? 0 : Found->second;
+  };
+  auto ReadInBody = [&](const MedVar &Value) {
+    return ReadersInBody(Value) != 0;
+  };
+  // Whether the body reads the scalar that \p Write leaves in the low lane of
+  // its register: from the register, or before the write joins it with the
+  // other lanes, as `minss xmm0, [rsi]; movss [rsi], xmm0` stores it.
+  auto ScalarReadInBody = [&](const MedOp &Write) {
+    if (ReadInBody(Write.Output))
+      return true;
+    const MedOp *Op = &Write;
+    for (int Depth = 0; Depth < limits::ir::kMedTypePassViewRootDLimit;
+         ++Depth) {
+      const bool Joins = Op->Opcode == NdOp::CONCAT && Op->NumInputs == 2;
+      if (!Joins && (Op->Opcode != NdOp::COPY || Op->NumInputs != 1))
+        break;
+      const MedVar &Scalar = Op->Inputs[Joins ? 1 : 0];
+      if (Scalar.isConst())
+        break;
+      // The operation followed here is one of the readers.
+      if (ReadersInBody(Scalar) > 1)
+        return true;
+      const auto Def = Defs.find({Scalar.Id, Scalar.SSAVer});
+      if (Def == Defs.end())
+        break;
+      Op = Def->second;
+    }
+    return false;
   };
   // Whether a merged epilogue's integer-return PHI takes, on every edge, the
   // predecessor's last integer-return write, made after the value the
@@ -1777,6 +1923,20 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
     for (const auto &Arm : Merge->second->Args)
       Bytes = std::max(Bytes, HeldBytes(Arm.second, Depth));
     return Bytes;
+  };
+  // The bytes \p Return hands back in the register its block writes in part:
+  // where it reads all of it, the write is spliced into what the rest of the
+  // register keeps. A caller may read those bytes too.
+  const auto SplicedBytes = [&](const MedOp &Return) -> uint16_t {
+    if (!TRI.ReturnOperandIsValue || Return.NumInputs != 1)
+      return 0;
+    const auto Def = Defs.find({Return.Inputs[0].Id, Return.Inputs[0].SSAVer});
+    if (Def == Defs.end())
+      return 0;
+    const MedOp &Op = *Def->second;
+    const bool JoinsUpperBytes = Op.Opcode == NdOp::CONCAT &&
+                                 Op.NumInputs == 2 && !Op.Inputs[0].isConst();
+    return JoinsUpperBytes || KeptAbove(Op) ? WrittenBytes(Op) : uint16_t{0};
   };
   // The widest of the writes that reach the end of \p Return from the blocks
   // before it, each path followed back to its last write or merge of the
@@ -2016,7 +2176,7 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
       if (FirstFloat && IntWrite) {
         const bool IntTested = TestedByBranch(*IntWrite);
         const bool FloatTested = TestedByBranch(*FirstFloat);
-        if (IntTested && !FloatTested && !ReadInBody(FirstFloat->Output))
+        if (IntTested && !FloatTested && !ScalarReadInBody(*FirstFloat))
           UseFloat = true;
         else if (FloatTested && !IntTested && !ReadInBody(IntWrite->Output))
           UseFloat = false;
@@ -2038,8 +2198,8 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
       // What this path leaves, in its own block or one before it.
       if (!UseFloat)
         if (const MedOp *Write = WidestInt ? WidestInt : EarlierInt)
-          WidestReturnedBytes =
-              std::max(WidestReturnedBytes, WrittenBytes(*Write));
+          WidestReturnedBytes = std::max(
+              {WidestReturnedBytes, WrittenBytes(*Write), SplicedBytes(*Rit)});
 
       // No in-block integer-return write: the result may arrive through a
       // return-register PHI at a merged epilogue.  Type it by the widest
@@ -2275,7 +2435,8 @@ static void inferParamTypes(MedFunc &Func, const TargetRegInfo &TRI,
   for (const auto &Value : x86AddressIndexValues(Func))
     if (auto Index = EntryValues.parameterIndex(Value))
       IndexParameters.insert(*Index);
-  auto recordAddressLiveIns = [&](const MedVar &AddrVar,
+  const MedByteTableIndices TableIndices(Func);
+  auto recordAddressLiveIns = [&](const MedOp &Read, const MedVar &AddrVar,
                                   std::set<size_t> &Roles) {
     if (auto Index = EntryValues.parameterIndex(AddrVar))
       Roles.insert(*Index);
@@ -2285,14 +2446,18 @@ static void inferParamTypes(MedFunc &Func, const TargetRegInfo &TRI,
     if (Dit == DefMap.end() || Dit->second->Opcode != NdOp::INT_ADD ||
         Dit->second->NumInputs < 2)
       return;
-    for (uint8_t I = 0; I < Dit->second->NumInputs; ++I)
-      if (auto Index = EntryValues.parameterIndex(Dit->second->Inputs[I]))
+    for (uint8_t I = 0; I < Dit->second->NumInputs; ++I) {
+      const auto &Input = Dit->second->Inputs[I];
+      if (TableIndices.isIndex(Read, Input))
+        continue;
+      if (auto Index = EntryValues.parameterIndex(Input))
         Roles.insert(*Index);
+    }
   };
   for (const auto &Blk : Func.Blocks) {
     for (const auto &Op : Blk.Ops) {
       if (visitOriginalMemoryPointerInputs(Op, [&](const MedVar &Address) {
-            recordAddressLiveIns(Address, PtrParameters);
+            recordAddressLiveIns(Op, Address, PtrParameters);
           }))
         continue;
       if (Op.Opcode == NdOp::INDIR_BR || Op.Opcode == NdOp::INDIR_CALL) {
@@ -2314,7 +2479,7 @@ static void inferParamTypes(MedFunc &Func, const TargetRegInfo &TRI,
                    static_cast<Intrinsic>(Op.Inputs[0].ConstVal)))
         MemoryAddress = &Op.Inputs[1];
       if (MemoryAddress) {
-        recordAddressLiveIns(*MemoryAddress,
+        recordAddressLiveIns(Op, *MemoryAddress,
                              Op.MemoryAddressSpace ==
                                          NdMemoryAddressSpace::Default &&
                                      !x86NativeMemoryHasSegmentOffset(Op)

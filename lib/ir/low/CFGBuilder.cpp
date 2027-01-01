@@ -18,6 +18,8 @@
 #include "neverd/ir/low/CFGBuilder.h"
 
 #include "AArch64/UnsignedGuard.h"
+#include "ConstantSlotCalls.h"
+#include "InstructionConstants.h"
 #include "LowStackOffsets.h"
 #include "MachO/DarwinThreadLocalCalls.h"
 #include "PrologueStackAllocation.h"
@@ -34,11 +36,16 @@
 #include "neverd/ir/low/AArch64LinuxAlternative.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/GuardedZeroSelect.h"
+#include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/ImportedMemoryCopy.h"
 #include "neverd/ir/low/InternalNoReturn.h"
 #include "neverd/ir/low/MIPS/MIPSControlTarget.h"
+#include "neverd/ir/low/MIPS/MIPSPICGlobalPointer.h"
+#include "neverd/ir/low/MIPS/MIPSTimingCheck.h"
 #include "neverd/ir/low/RegistrationABI.h"
+#include "neverd/ir/low/X86/AnalysisDispatch.h"
 #include "neverd/ir/low/X86/X86LinuxRetpoline.h"
+#include "neverd/libc/NoReturnLoadedTarget.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
@@ -1060,11 +1067,22 @@ LowFunc CFGBuilder::build(const BinaryImage &Img, Decoder &Dec, va_t EntryAddr,
     std::shared_ptr<detail::ResolverPrefixCache> &Prefix;
     ~PrefixRelease() { Prefix.reset(); }
   } ReleasePrefix{TwoTablePrefix};
-  // A `bsr` the code reaches only with a nonzero source writes its result:
-  // the kept destination is no read of it.  Every body a build gives is
-  // folded so (foldGuardedZeroSelects), the published functions' and those
-  // of the callees whose summaries and signatures a run reads alike: an
-  // unfolded callee would read a register its callers never pass.
+  // The code of an early MIPS processor is lifted without the marks of its
+  // timing: a function that depends on it is not read (Settle).
+  Dec.readsWholeFunctions();
+  const auto Settle = [&](LowFunc &Func) {
+    // A `bsr` the code reaches only with a nonzero source writes its result:
+    // the kept destination is no read of it.  Every body a build gives is
+    // folded so, the published functions' and those of the callees whose
+    // summaries and signatures a run reads alike: an unfolded callee would
+    // read a register its callers never pass.
+    foldGuardedZeroSelects(Func, &Img);
+    fuseAVRPairs(Img, Dec, Func);
+    if (const auto Hazard = mips::findTimingHazard(Img, Func);
+        Hazard &&
+        !llvm::is_contained(Func.UnsupportedInstructionAddresses, *Hazard))
+      Func.UnsupportedInstructionAddresses.push_back(*Hazard);
+  };
   for (;;) {
     LowFunc Func = buildOnce(Img, Dec, EntryAddr, FuncName);
     // Standalone builders have no pipeline callee index. A kernel call
@@ -1113,8 +1131,7 @@ LowFunc CFGBuilder::build(const BinaryImage &Img, Decoder &Dec, va_t EntryAddr,
         continue;
     }
     if (OwnInteriorCallSites.empty()) {
-      foldGuardedZeroSelects(Func);
-      fuseAVRPairs(Img, Dec, Func);
+      Settle(Func);
       return Func;
     }
     OwnInteriorCallVerdict Verdict = classifyOwnInteriorCalls(Img, Func);
@@ -1146,8 +1163,7 @@ LowFunc CFGBuilder::build(const BinaryImage &Img, Decoder &Dec, va_t EntryAddr,
                               *Verdict.Unproven))
         Func.UnsupportedInstructionAddresses.push_back(*Verdict.Unproven);
     }
-    foldGuardedZeroSelects(Func);
-    fuseAVRPairs(Img, Dec, Func);
+    Settle(Func);
     return Func;
   }
 }
@@ -1502,6 +1518,16 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   Func.CalleePopBytes = Dec.getX86RetPopBytes();
 
   rebuildBlocks(Func);
+  // A frame a page probe allocates has a constant size, too.  The records take
+  // it as well: the proofs below read them, and each later graph is made of
+  // them.
+  for (const LowOp &Allocation :
+       canonicalizePrologueStackAllocation(Img, Func, StackProbes))
+    if (const auto It = Insns.find(Allocation.Addr); It != Insns.end())
+      for (LowOp &Op : It->second.Ops)
+        if (Op.Seq == Allocation.Seq && Op.Opcode == Allocation.Opcode &&
+            Op.Output == Allocation.Output)
+          Op = Allocation;
 
   size_t ScalarBranchWork = limits::kMaxScalarBranchEvidenceWork;
   size_t ComputedBranchWork = limits::kMaxComputedBranchEvidenceWork;
@@ -1705,6 +1731,56 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
     }
     if (Changed)
       rebuildBlocks(Func);
+  }
+
+  // Coverage is published below. Do not propagate entry facts through a
+  // graph that could still be missing an incoming edge. Retain the indirect
+  // call and its delay slot, dropping only its impossible continuation.
+  if (mips::hasClassicProcedureMode(Img) && Img.MIPS->PICGP &&
+      !Img.Imports.empty() && !FailedLift && TruncatedPathAddresses.empty() &&
+      !Img.functionHasBytePatch(EntryAddr) &&
+      llvm::any_of(Insns,
+                   [](const auto &Item) {
+                     const auto &R = Item.second;
+                     return R.IsCall && R.IsIndirect && !R.IsRet &&
+                            !R.IsNoReturnCall;
+                   }) &&
+      llvm::none_of(Insns, [&](const auto &Item) {
+        const auto &R = Item.second;
+        return (R.IsIndirect && ((R.IsBranch && !R.IsRet && !R.IsCall) ||
+                                 (R.IsRet && R.IsCall))) ||
+               Img.hasBytePatchIn(R.Addr, R.Size);
+      })) {
+    llvm::SmallVector<va_t, 2> Terminals;
+    const auto RecordCall = [&](int Id, size_t Index, va_t Slot) {
+      const auto &Op = Func.Blocks[Id].Ops[Index];
+      const auto It = Insns.find(Op.Addr);
+      if (It == Insns.end())
+        return;
+      const auto &R = It->second;
+      if (!R.IsCall || !R.IsIndirect || R.IsRet || R.IsCond ||
+          R.IsNoReturnCall || R.IsInstructionGuard || !Slot ||
+          Slot % Img.getPointerSize() ||
+          Img.hasBytePatchIn(Slot, Img.getPointerSize()) ||
+          !libc::isNoReturnLoadedTarget(Img, Slot, NoReturnTargets))
+        return;
+      const auto *Bound = Img.findImportAt(Slot);
+      if (!Bound || Bound->IATAddr != Slot || Bound->Name.empty() ||
+          importCalleeName(Img, Slot) != Bound->Name)
+        return;
+      Terminals.push_back(Op.Addr);
+    };
+    const auto Select = [&](va_t Slot, bool OnlyFrameWrites) {
+      return OnlyFrameWrites ||
+             Img.readOnlyAfterRelocations(Slot, Img.getPointerSize());
+    };
+    if (mips::analyzePICGlobalPointer(Func, Img, Select, nullptr, RecordCall) ==
+            mips::PICStatus::OK &&
+        !Terminals.empty()) {
+      for (va_t Addr : Terminals)
+        Insns.find(Addr)->second.IsNoReturnCall = true;
+      rebuildBlocks(Func);
+    }
   }
 
   std::set<va_t> ReachableInsnAddrs;
@@ -2395,14 +2471,12 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
                           << llvm::utohexstr(Func.Entry) << "\n");
   Func.AnalysisOnly |= AnalysisRecoveryUsed;
   if (AnalysisRecoveryUsed)
-    for (auto &Table : Func.JumpTables) {
-      Table.AnalysisOnly = true;
-      Table.SuppressibleRelocationSlots.clear();
-      Table.AuthenticatedTableLoads.clear();
-    }
-  canonicalizePrologueStackAllocation(Img, Func);
+    for (auto &Table : Func.JumpTables)
+      markX86AnalysisDispatch(Table);
+  canonicalizePrologueStackAllocation(Img, Func, StackProbes);
   canonicalizeStackClashProbeLoops(Img, Func);
   liftDarwinThreadLocalCalls(Img, Func);
+  callConstantSlotsDirectly(Img, Func);
   return Func;
 }
 
@@ -3071,6 +3145,8 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
       }
       classifyInsn(Rec);
       foldXtensaLiteralRead(Img, Rec);
+      if (!Replacement)
+        foldARMAddressLiterals(Img, Rec);
       if (Rec.IsCall && !Rec.IsIndirect && Rec.Immediate)
         rewriteGetPcThunkCall(Img, Rec, Next);
       if (Rec.IsCall && !Rec.IsIndirect && Rec.Immediate)
@@ -3103,9 +3179,8 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
         Rec.IsOpaqueTerminator = true;
         const bool Warning = Img.X86LinuxSites &&
                              liftX86LinuxWarning(Img, Cur, Rec.Size, Rec.Ops);
-        Rec.IsResumableTerminator =
-            Warning ||
-            (Dec.isResumableTrap(DI) && !Dec.isWindowsARMFastFail(Img, DI));
+        Rec.IsResumableTerminator = Warning || (Dec.isResumableTrap(DI) &&
+                                                !Dec.isFatalARMTrap(Img, DI));
         if (Rec.IsResumableTerminator && !Replacement &&
             Img.AArch64LinuxKernel && Rec.Ops.size() == 1) {
           const LowOp &Trap = Rec.Ops.front();
@@ -4681,20 +4756,12 @@ void CFGBuilder::completeExactARMRelativeLiteralAddresses(
   // the ADD base on every feasible incoming path.
   for (const auto &[Addr, Rec] : Insns) {
     (void)Addr;
-    std::vector<std::pair<NdVar, uint32_t>> Known;
-    auto knownValue = [&](const NdVar &Value) -> std::optional<uint32_t> {
-      if (Value.isConst())
-        return static_cast<uint32_t>(Value.Offset);
-      for (auto It = Known.rbegin(); It != Known.rend(); ++It)
-        if (It->first == Value)
-          return It->second;
-      return std::nullopt;
-    };
+    InstructionConstants Known;
     for (const LowOp &Op : Rec.Ops) {
       if (Op.Opcode == NdOp::LOAD) {
         const LowMemoryOperandView Memory = lowMemoryOperands(Op);
         if (Memory.Complete && Memory.Address) {
-          const std::optional<uint32_t> Slot = knownValue(*Memory.Address);
+          const std::optional<uint32_t> Slot = Known.of(*Memory.Address);
           const auto Applied = Slot ? Img.ARMRelativeLiteralFields.find(*Slot)
                                     : Img.ARMRelativeLiteralFields.end();
           const Segment *SlotSegment =
@@ -4750,22 +4817,7 @@ void CFGBuilder::completeExactARMRelativeLiteralAddresses(
         }
       }
 
-      std::optional<uint32_t> Result;
-      if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1) {
-        Result = knownValue(Op.Inputs[0]);
-      } else if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2) {
-        const auto Left = knownValue(Op.Inputs[0]);
-        const auto Right = knownValue(Op.Inputs[1]);
-        if (Left && Right)
-          Result = static_cast<uint32_t>(*Left + *Right);
-      } else if (Op.Opcode == NdOp::INT_SUB && Op.NumInputs == 2) {
-        const auto Left = knownValue(Op.Inputs[0]);
-        const auto Right = knownValue(Op.Inputs[1]);
-        if (Left && Right)
-          Result = static_cast<uint32_t>(*Left - *Right);
-      }
-      if (Result && Op.Output.Size == 4)
-        Known.emplace_back(Op.Output, *Result);
+      Known.note(Op);
     }
   }
   if (Literals.empty())
@@ -4785,15 +4837,7 @@ void CFGBuilder::completeExactARMRelativeLiteralAddresses(
       (void)Addr;
       if (Rec.IsInstructionGuard)
         continue;
-      std::vector<std::pair<NdVar, uint32_t>> Known;
-      auto knownValue = [&](const NdVar &Value) -> std::optional<uint32_t> {
-        if (Value.isConst())
-          return static_cast<uint32_t>(Value.Offset);
-        for (auto It = Known.rbegin(); It != Known.rend(); ++It)
-          if (It->first == Value)
-            return It->second;
-        return std::nullopt;
-      };
+      InstructionConstants Known;
       for (const LowOp &Op : Rec.Ops) {
         if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
             (Op.Output.isReg() || Op.Output.isTemp()) && Op.Output.Size == 4 &&
@@ -4801,7 +4845,7 @@ void CFGBuilder::completeExactARMRelativeLiteralAddresses(
           const uint32_t PC = armreg::pcReadValue(Op.Addr, Rec.Mode);
           int PCSide = -1;
           for (int Side = 0; Side < 2; ++Side) {
-            const std::optional<uint32_t> Value = knownValue(Op.Inputs[Side]);
+            const std::optional<uint32_t> Value = Known.of(Op.Inputs[Side]);
             if (!Value || *Value != PC)
               continue;
             if (PCSide != -1) {
@@ -4863,22 +4907,7 @@ void CFGBuilder::completeExactARMRelativeLiteralAddresses(
           }
         }
 
-        std::optional<uint32_t> Result;
-        if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1) {
-          Result = knownValue(Op.Inputs[0]);
-        } else if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2) {
-          const auto Left = knownValue(Op.Inputs[0]);
-          const auto Right = knownValue(Op.Inputs[1]);
-          if (Left && Right)
-            Result = static_cast<uint32_t>(*Left + *Right);
-        } else if (Op.Opcode == NdOp::INT_SUB && Op.NumInputs == 2) {
-          const auto Left = knownValue(Op.Inputs[0]);
-          const auto Right = knownValue(Op.Inputs[1]);
-          if (Left && Right)
-            Result = static_cast<uint32_t>(*Left - *Right);
-        }
-        if (Result && Op.Output.Size == 4)
-          Known.emplace_back(Op.Output, *Result);
+        Known.note(Op);
       }
     }
     if (Queries.empty())

@@ -102,9 +102,9 @@ LineageReleaseView::LineageReleaseView(LineageSession &S, QWidget *Owner)
   Remove = button(tr("Remove release…"), "lineageReleaseRemove", Upper);
   OpenSnapshot = button(tr("Open snapshot"), "lineageReleaseSnapshot", Upper);
   styleCommandButton(*Add, "function_create");
-  styleCommandButton(*Edit, "function_edit");
+  styleCommandButton(*Edit, toolIcon("function_edit"));
   styleCommandButton(*Remove, "function_delete");
-  styleCommandButton(*OpenSnapshot, "open");
+  styleCommandButton(*OpenSnapshot, toolIcon("open"));
   int Position = 0;
   for (auto *B : {Add, Edit, Remove, OpenSnapshot}) {
     Actions->addWidget(B, Position / 2, Position % 2);
@@ -125,7 +125,7 @@ LineageReleaseView::LineageReleaseView(LineageSession &S, QWidget *Owner)
   AddParent = button(tr("Add parent…"), "lineageReleaseAddParent", ParentPane);
   RemoveParent = button(tr("Remove parent link"), "lineageReleaseRemoveParent",
                         ParentPane);
-  styleCommandButton(*AddParent, "link");
+  styleCommandButton(*AddParent, toolIcon("link"));
   styleCommandButton(*RemoveParent, "undefine");
   ParentActions->addWidget(AddParent);
   ParentActions->addWidget(RemoveParent);

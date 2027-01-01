@@ -22,6 +22,7 @@
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/X86/X86RegistrationCallback.h"
+#include "neverd/ir/med/X86/X86RegistrationFrame.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -208,19 +209,17 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
     return;
   }
 
-  // A void exit does not observe a merge of the scratch return register.
-  // Otherwise PHI copies can keep an assignment from a void call alive
-  // solely to feed the unprinted return. The predecessor statements (in
-  // particular calls) still execute, and every other PHI use is unchanged.
+  // A void exit observes no register, whether the RETURN names the result's
+  // or, as on ARM, only the address it goes to. Otherwise PHI copies can keep
+  // an assignment from a void call alive solely to feed the unprinted return:
+  // a value nothing defines, asked for on every path through the call. The
+  // predecessor statements (in particular calls) still execute, and every
+  // other PHI use is unchanged.
   // A Win32 registration frame also contains runtime-invoked exits. Its
   // parent's void ABI says nothing about the decision a filter returns in
   // EAX. Keep the merge until the registration regions have been split.
   if (Med.ReturnsNoValue && !Med.SourceTypeHint && Func.DebugName.empty() &&
-      TargetArch == Arch::X86 && Med.MultiReturn.empty() &&
-      CurOp.NumInputs == 1 && CurOp.Inputs[0].Kind == MedVar::Reg &&
-      CurOp.Inputs[0].RegOff == getTargetRegInfo(TargetArch).IntReturnReg &&
-      PhiOutputVars.count(varKey(CurOp.Inputs[0])) &&
-      !isRegistrationSEHFilterReturn(Med, CurOp)) {
+      Med.MultiReturn.empty() && !isRegistrationSEHFilterReturn(Med, CurOp)) {
     Func.Body.push_back(std::move(S));
     return;
   }
@@ -679,7 +678,8 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
       (WordBytes == 4 || isMIPS(TargetArch) || isAVR(TargetArch) ||
        ProvenPair) &&
       HighRegister && RetVal && RetVal->Type &&
-      RetVal->Type->Size == WordBytes) {
+      RetVal->Type->Size == WordBytes &&
+      !isRegistrationDisplayRuntimeReturn(Med, CurOp.Addr)) {
     // A call after the high register's last write leaves what its callee
     // put there, which this function computed none of.
     ExprPtr High;
@@ -788,6 +788,15 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
       RetVal->Type->Kind == NdTypeKind::Int &&
       Func.ReturnType->Size < RetVal->Type->Size)
     RetVal = sourceBitSlice(RetVal, 0, Func.ReturnType->Size);
+
+  // So is a result whose declaration makes it narrower than the register: a
+  // `bool` in AL has what an earlier value left there above it.
+  if (!UsesFPReturnReg && !Med.FPReturnViaX87 && DeclaredResultBytes &&
+      RetVal->Type && RetVal->Type->Kind == NdTypeKind::Int &&
+      DeclaredResultBytes < RetVal->Type->Size) {
+    RetVal = sourceBitSlice(RetVal, 0, DeclaredResultBytes);
+    Func.ReturnType = NdType::makeInt(DeclaredResultBytes, false);
+  }
 
   if (Med.FPReturnViaX87 && RetVal && RetVal->Type && Func.ReturnType &&
       RetVal->Type->Kind == NdTypeKind::Float &&

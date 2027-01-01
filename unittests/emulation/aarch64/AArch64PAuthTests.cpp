@@ -143,13 +143,27 @@ TEST_P(AArch64PAuth, XPACLRIPreservesUnsignedLow48BitReturnAddresses) {
     ASSERT_NO_FATAL_FAILURE(check(0xd50320ff, true));
   }
 }
+TEST_P(AArch64PAuth, XPACLRIKeepsCanonicalHighReturnPCsOnlyAtEL1) {
+  for (uint64_t Value :
+       {uint64_t(0xffff000000000000), uint64_t(0xffffffc009401e50),
+        uint64_t(0xfffffffffffffffc)}) {
+    SCOPED_TRACE(Value);
+    if (!CPU) {
+      ASSERT_NO_FATAL_FAILURE(initialize());
+      ASSERT_TRUE(CPU);
+    }
+    llvm::cantFail(CPU->setReg(AArch64Register::X30, Value));
+    ASSERT_NO_FATAL_FAILURE(check(0xd50320ff, !std::get<1>(GetParam())));
+  }
+}
 TEST_P(AArch64PAuth,
        XPACLRIRejectsReturnAddressesOutsideTheFixedPointContract) {
   // SCTLR authentication enables do not disable XPACLRI. A transport with
   // PAuth can change these bits while a baseline CPU treats HINT #7 as a NOP.
   for (uint64_t Value :
        {uint64_t(1) << 48, uint64_t(1) << 55, uint64_t(1) << 63,
-        uint64_t(0x81800000abcdef00), UINT64_MAX}) {
+        uint64_t(0x81800000abcdef00), uint64_t(0xfffefffffffffffc),
+        uint64_t(0xffffffc009401e52), UINT64_MAX}) {
     SCOPED_TRACE(Value);
     if (!CPU) {
       ASSERT_NO_FATAL_FAILURE(initialize());

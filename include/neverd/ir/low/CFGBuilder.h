@@ -45,7 +45,8 @@ class RegistrationCallCalleeIndex;
 
 namespace libc {
 class NoReturnTargetIndex;
-}
+class StackProbeIndex;
+} // namespace libc
 
 /// Decides whether an internal function never returns, for a direct call the
 /// name list does not settle (InternalNoReturn.h implements the proof).
@@ -884,6 +885,10 @@ public:
   void setNoReturnTargetIndex(const libc::NoReturnTargetIndex *Index) {
     NoReturnTargets = Index;
   }
+  /// Share the image's stack-probe helpers in the same way.
+  void setStackProbeIndex(const libc::StackProbeIndex *Index) {
+    StackProbes = Index;
+  }
   /// Share bounded registration callee proofs during nested CFG construction
   /// for one unchanged image. In-progress callees provide no stack fact. The
   /// index must outlive the builds; a different image uses a fresh owned index.
@@ -1518,6 +1523,9 @@ private:
   /// change, in an image that runs where it was linked, is lifted as the
   /// constant the literal holds (CFGBuilderXtensaLiterals.cpp).
   void foldXtensaLiteralRead(const BinaryImage &Img, InsnRecord &Rec);
+  /// An ARM load of a literal into which a relocation puts an address is
+  /// lifted as that address (CFGBuilderARMLiterals.cpp).
+  void foldARMAddressLiterals(const BinaryImage &Img, InsnRecord &Rec);
   /// Two AVR instructions in one block that are one operation on register
   /// pairs become one 16-bit operation (CFGBuilderAVRPairs.cpp).
   void fuseAVRPairs(const BinaryImage &Img, const Decoder &Dec, LowFunc &Func);
@@ -1641,6 +1649,10 @@ private:
   /// in address order; only their public vector/ID order is normalized.
   void normalizeEntryBlock(LowFunc &Func);
 
+  /// Find jump tables reachable from persistent roots before relocation
+  /// suppression. Borrows Func.Blocks as scratch and leaves it empty.
+  std::set<va_t> provisionalTableOwners(LowFunc &Func);
+
   /// (Re)build Func.Blocks from the current Insns/BlockStarts, then link
   /// successors and extract jump tables.  Shared by the initial build, the
   /// multi-stage re-resolution, and the indirect-tail-call conversion.
@@ -1673,6 +1685,7 @@ private:
   /// function's landing pads and its call-site range goes on past \p Next.
   /// The unwinder finds the range from the return address less one.
   bool unwindsIntoCurrentLandingPadBefore(va_t Next) const;
+  void splitLandingPadRestore(va_t Return);
   bool isCurrentOwnedFragment(va_t Address) const;
   bool isCurrentOwnedCode(va_t Address) const;
   /// An instruction starting in sized ownership must fit wholly inside it.
@@ -1690,6 +1703,19 @@ private:
   /// Decode relocation-proven and same-function-discovered address-taken
   /// blocks as disconnected CFG roots, without splitting decoded instructions.
   void exploreAddressTakenRoots(const BinaryImage &Img, Decoder &Dec);
+  /// The labels of this function whose addresses relocation-proven pointers
+  /// outside the code hold: what an indirect jump of it can name.  They are
+  /// roots of the function already, entered with its frame.
+  std::set<va_t> addressTakenLabels(const BinaryImage &Img) const;
+  /// The state an ARM function's \p Label runs in, where the image does not
+  /// say and the pointers to it do not either: the function's own, unless ARM
+  /// code of another function may stand there.  Nothing for a machine with one
+  /// state, and where it stays unknown.
+  std::optional<InstructionMode> armLabelMode(const BinaryImage &Img,
+                                              va_t Label) const;
+  /// The numbers \p Jump goes to \p Label with: its address, and on ARM the
+  /// state in bit 0 where the jump reads it.
+  std::vector<va_t> valuesNaming(const InsnRecord &Jump, va_t Label) const;
   const detail::AbsoluteRelocationRootIndex &
   absoluteRelocationRootIndex(const BinaryImage &Img);
   bool isOwnedInteriorTarget(const BinaryImage &Img, va_t Target) const;
@@ -1875,6 +1901,22 @@ private:
     /// predicates. This grants neither a finite mask nor predecessor-join
     /// ownership. The caller separately authenticates memory and addresses.
     GuardedUnsignedLessThan,
+    /// Discover one plain number of any width at the exact use, then prove it
+    /// against every feasible reaching value. An address or a part of one is
+    /// no number: its bits change when the program is linked again.
+    ConstantNumber,
+  };
+
+  /// What the edges of a resolved jump say of the index it dispatched on:
+  /// control reaches a target only where the index is the number of an entry
+  /// that names the target.
+  struct JumpTableEdgeFact {
+    va_t Branch = InvalidVA;
+    JumpTableValueOccurrence Index;
+    /// Every target with the number of an entry that names it, in order.
+    std::vector<std::pair<va_t, uint32_t>> Entries;
+
+    bool operator==(const JumpTableEdgeFact &Other) const = default;
   };
 
   struct JumpTableValueQuery {
@@ -1925,6 +1967,9 @@ private:
     /// Fold pure, exactly sized scalar AND/OR/SHL nodes while proving a
     /// constant at this use. Other relations retain producer identity.
     bool FoldScalarConstantOps = false;
+    /// Other jumps, ordered by address, whose edges constrain the values of a
+    /// JoinedUnsignedFeasibleSet query like a check does.
+    std::vector<JumpTableEdgeFact> TableEdges;
 
     bool operator==(const JumpTableValueQuery &) const = default;
   };
@@ -2071,14 +2116,18 @@ private:
   };
 
   struct JumpTableInfo {
-    /// A bounded table can pass a single exchange mode to recursive
-    /// descent only when every computed pointer agrees with that mode.
-    InstructionMode RelativeExchangeMode = InstructionMode::Default;
+    /// The state an ARM jump through the table runs in.  A bounded table can
+    /// pass it to recursive descent only when every computed pointer selects
+    /// that state.
+    InstructionMode ExchangeMode = InstructionMode::Default;
+    /// The jump keeps its state whatever bit 0 of the address says, as
+    /// `mov pc, rN` does in Thumb code.
+    bool KeepsState = false;
     std::optional<InstructionMode> boundedExchangeMode() const {
-      if (RelativeExchangeMode == InstructionMode::Default ||
+      if (ExchangeMode == InstructionMode::Default ||
           (!MaxEntries && RuntimeSlotIndices.empty()))
         return std::nullopt;
-      return RelativeExchangeMode;
+      return ExchangeMode;
     }
     va_t BaseAddr = 0;
     bool HasBaseAddr = false;
@@ -2555,14 +2604,14 @@ private:
       std::vector<JumpTableFrameInitializerChunk> *InitializersOut = nullptr,
       std::vector<JumpTableValueOccurrence> *StorageConsumersOut =
           nullptr) const;
-  bool tryAArch64CompactTable(const BinaryImage &Img, const InsnRecord &Rec,
-                              JumpTableInfo &Info,
-                              size_t *CandidateEvidenceBudget) const;
+  bool tryCompactTable(const BinaryImage &Img, const InsnRecord &Rec,
+                       JumpTableInfo &Info,
+                       size_t *CandidateEvidenceBudget) const;
   bool analyzeTableLoadAddr(
       const std::vector<LowOp> &Ops, int FromIdx, const NdVar &AddrV,
       uint64_t &BaseReg, uint64_t &IndexReg, bool &HasScaledIndex,
-      uint64_t &Disp, va_t *AddrAddVA = nullptr, NdVar *IndexValue = nullptr,
-      va_t *IndexUseAddr = nullptr, int *IndexUseSeq = nullptr,
+      uint64_t &Disp, NdVar *IndexValue = nullptr, va_t *IndexUseAddr = nullptr,
+      int *IndexUseSeq = nullptr,
       JumpTableValueOccurrence *AddressOccurrence = nullptr,
       JumpTableFrameAddressUse *FrameRuntimeBase = nullptr) const;
   /// Bind one i386 ELF GOTOFF constant input to its unique decoded operand,
@@ -2908,6 +2957,11 @@ private:
       ResolverQueryScope *ReadOnlyScope = nullptr,
       const std::map<va_t, std::vector<va_t>> *CertifiedEdgeOverrides = nullptr,
       bool UseGroupContext = true) const;
+  /// What the edges of every resolved jump but \p Except say of its index.  A
+  /// table whose entry numbers are not the values of one index says nothing.
+  /// The result is empty where \p Budget runs out.
+  std::optional<std::vector<JumpTableEdgeFact>>
+  resolvedTableEdges(va_t Except, size_t &Budget) const;
   /// UseGroupContext=false only for final joint-domain replay on one frozen
   /// owner graph with every member's exact certified edge set.
   std::vector<bool> tableValuesMatchAtUses(
@@ -2922,7 +2976,7 @@ private:
       uint32_t ResolverDepthLimit = 0,
       const std::map<va_t, std::vector<va_t>> *CertifiedEdgeOverrides = nullptr,
       bool UseGroupContext = true, ResolverQueryScope *ReadOnlyScope = nullptr,
-      std::vector<std::optional<va_t>> *QueryConstantAddresses = nullptr) const;
+      std::vector<std::optional<uint64_t>> *QueryConstants = nullptr) const;
   /// Prove that the actual INDIR_BR input is derived from the strategy's exact
   /// TargetLoad occurrence on every feasible path.  Mere address co-occurrence
   /// in static scans or emulation is not sufficient.
@@ -2995,6 +3049,10 @@ private:
                      bool AllowDecodedContinuation = false) const;
   bool sanityCheckTargets(const BinaryImage &Img,
                           std::vector<va_t> &Targets) const;
+  /// Work that reading one table entry and one check of its target may take:
+  /// every list of the image they ask, through the index of code owners where
+  /// it belongs to this image. No value means that the work has no bound.
+  std::optional<size_t> targetCheckWork(const BinaryImage &Img) const;
 
   /// Architecture-aware instruction alignment.  Returns the minimum
   /// alignment in bytes for the current target (e.g. 4 for AArch64).
@@ -3499,6 +3557,7 @@ private:
   /// landing pads, as disjoint [Begin, End) pairs sorted by Begin.
   std::vector<std::pair<va_t, va_t>> CurrentLandingPadRanges;
   const libc::NoReturnTargetIndex *NoReturnTargets = nullptr;
+  const libc::StackProbeIndex *StackProbes = nullptr;
   const NoReturnCalleeProver *NoReturnCallees = nullptr;
   unsigned NoReturnCalleeDepth = 0;
   const detail::AbsoluteRelocationRootIndex *AbsoluteRelocationRoots = nullptr;

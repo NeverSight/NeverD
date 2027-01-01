@@ -1089,8 +1089,7 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
       JmpCompleteAddress = {};
       JmpRuntimeBase = {};
       if (analyzeTableLoadAddr(Ops, I - 1, AddrV, JmpBaseReg, EntryIdxReg,
-                               Scaled, Disp, /*AddrAddVA=*/nullptr,
-                               /*IndexValue=*/nullptr,
+                               Scaled, Disp, /*IndexValue=*/nullptr,
                                /*IndexUseAddr=*/nullptr,
                                /*IndexUseSeq=*/nullptr, &JmpCompleteAddress,
                                &JmpRuntimeBase) &&
@@ -1403,37 +1402,9 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
   std::vector<va_t> PEInnerTargets;
   // The loader/ownership inventory one isValidTarget query may traverse.
   auto consumeTargetValidation = [&](size_t Count) {
-    const size_t KnownEntryLookup =
-        KnownFuncEntries ? orderedLookupWork(KnownFuncEntries->size()) : 0;
-    const size_t FragmentLookup =
-        orderedLookupWork(Img.ExceptionMetadata.Functions.size());
-    const size_t FragmentWorkPerEntry =
-        FragmentLookup <= (std::numeric_limits<size_t>::max() - 3) / 2
-            ? FragmentLookup * 2 + 3
-            : std::numeric_limits<size_t>::max();
-    return consumeProducts({{Count, 16}}) &&
-           consumeFactorProduct({Count, Img.Symbols.size(), 4}) &&
-           consumeFactorProduct({Count, Img.Segments.size(), 16}) &&
-           consumeFactorProduct({Count, Img.Sections.size(), 8}) &&
-           consumeFactorProduct({Count, Img.ExceptionMetadata.Functions.size(),
-                                 FragmentWorkPerEntry}) &&
-           consumeFactorProduct({Count, Img.ImportStubRanges.size(), 3}) &&
-           consumeFactorProduct({Count, Img.Imports.size(), 2}) &&
-           consumeFactorProduct({Count, Img.KnownCodeRanges.size(), 2}) &&
-           consumeFactorProduct(
-               {Count, Img.Imports.size(), Img.Segments.size(), 4}) &&
-           consumeFactorProduct(
-               {Count, Img.Imports.size(), Img.Sections.size(), 4}) &&
-           consumeFactorProduct(
-               {Count, orderedLookupWork(Img.RuntimeFunctionAddrs.size()),
-                2}) &&
-           consumeFactorProduct(
-               {Count, orderedLookupWork(Img.VerifiedFunctionEntries.size()),
-                2}) &&
-           consumeFactorProduct(
-               {Count, orderedLookupWork(Img.ImportStubIndices.size()), 2}) &&
-           consumeFactorProduct({Count, orderedLookupWork(Insns.size())}) &&
-           consumeFactorProduct({Count, KnownEntryLookup, 2});
+    const auto Work = targetCheckWork(Img);
+    return consumeFactorProduct(
+        {Count, Work.value_or(std::numeric_limits<size_t>::max())});
   };
   if (PEAnchor) {
     if (PECodeRelative &&
@@ -1851,44 +1822,12 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
     Queries.push_back(std::move(FallbackIsConstant));
     Queries.push_back(std::move(BitmapIsConstant));
 
-    const size_t KnownEntryLookup =
-        orderedLookupWork(knownFunctionEntryCount());
-    const size_t RuntimeEntryLookup =
-        orderedLookupWork(Img.RuntimeFunctionAddrs.size());
-    const size_t VerifiedEntryLookup =
-        orderedLookupWork(Img.VerifiedFunctionEntries.size());
-    const size_t ImportStubLookup =
-        orderedLookupWork(Img.ImportStubIndices.size());
-    const size_t InsnLookup = orderedLookupWork(Insns.size());
-    const size_t FragmentLookup =
-        orderedLookupWork(Img.ExceptionMetadata.Functions.size());
-    const size_t FragmentWorkPerEntry =
-        FragmentLookup <= (std::numeric_limits<size_t>::max() - 3) / 2
-            ? FragmentLookup * 2 + 3
-            : std::numeric_limits<size_t>::max();
     // Decode the exact inner object only after paying the same attacker-shaped
     // loader/ownership inventories as ordinary physical target reads.  The two
     // M-element vectors below retain decoded targets and suppressible slots;
     // their allocation, elements, and eventual cleanup are all prepaid before
     // the first reserve or push.
-    if (!consumeProducts({{M, 16}, {M, 6}, {1, 9}}) ||
-        !consumeFactorProduct({M, Img.Symbols.size(), 4}) ||
-        !consumeFactorProduct({M, Img.Segments.size(), 16}) ||
-        !consumeFactorProduct({M, Img.Sections.size(), 8}) ||
-        !consumeFactorProduct({M, Img.ExceptionMetadata.Functions.size(),
-                               FragmentWorkPerEntry}) ||
-        !consumeFactorProduct({M, Img.ImportStubRanges.size(), 3}) ||
-        !consumeFactorProduct({M, Img.Imports.size(), 2}) ||
-        !consumeFactorProduct({M, Img.KnownCodeRanges.size(), 2}) ||
-        !consumeFactorProduct(
-            {M, Img.Imports.size(), Img.Segments.size(), 4}) ||
-        !consumeFactorProduct(
-            {M, Img.Imports.size(), Img.Sections.size(), 4}) ||
-        !consumeFactorProduct({M, RuntimeEntryLookup, 2}) ||
-        !consumeFactorProduct({M, VerifiedEntryLookup, 2}) ||
-        !consumeFactorProduct({M, ImportStubLookup, 2}) ||
-        !consumeFactorProduct({M, InsnLookup}) ||
-        !consumeFactorProduct({M, KnownEntryLookup, 2}))
+    if (!consumeProducts({{M, 6}, {1, 9}}) || !consumeTargetValidation(M))
       return false;
     std::vector<va_t> ProofTargets;
     ProofTargets.reserve(M);
@@ -2283,42 +2222,8 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
                         {Scan, InnerSlotLookup + 3},
                         {1, 4}}))
     return false;
-  if (!Clamp.Present && !PEAnchor) {
-    const size_t KnownEntryLookup =
-        orderedLookupWork(knownFunctionEntryCount());
-    const size_t RuntimeEntryLookup =
-        orderedLookupWork(Img.RuntimeFunctionAddrs.size());
-    const size_t VerifiedEntryLookup =
-        orderedLookupWork(Img.VerifiedFunctionEntries.size());
-    const size_t ImportStubLookup =
-        orderedLookupWork(Img.ImportStubIndices.size());
-    const size_t InsnLookup = orderedLookupWork(Insns.size());
-    const size_t FragmentLookup =
-        orderedLookupWork(Img.ExceptionMetadata.Functions.size());
-    const size_t FragmentWorkPerEntry =
-        FragmentLookup <= (std::numeric_limits<size_t>::max() - 3) / 2
-            ? FragmentLookup * 2 + 3
-            : std::numeric_limits<size_t>::max();
-    if (!consumeProducts({{Scan, 16}}) ||
-        !consumeFactorProduct({Scan, Img.Symbols.size(), 4}) ||
-        !consumeFactorProduct({Scan, Img.Segments.size(), 16}) ||
-        !consumeFactorProduct({Scan, Img.Sections.size(), 8}) ||
-        !consumeFactorProduct({Scan, Img.ExceptionMetadata.Functions.size(),
-                               FragmentWorkPerEntry}) ||
-        !consumeFactorProduct({Scan, Img.ImportStubRanges.size(), 3}) ||
-        !consumeFactorProduct({Scan, Img.Imports.size(), 2}) ||
-        !consumeFactorProduct({Scan, Img.KnownCodeRanges.size(), 2}) ||
-        !consumeFactorProduct(
-            {Scan, Img.Imports.size(), Img.Segments.size(), 4}) ||
-        !consumeFactorProduct(
-            {Scan, Img.Imports.size(), Img.Sections.size(), 4}) ||
-        !consumeFactorProduct({Scan, RuntimeEntryLookup, 2}) ||
-        !consumeFactorProduct({Scan, VerifiedEntryLookup, 2}) ||
-        !consumeFactorProduct({Scan, ImportStubLookup, 2}) ||
-        !consumeFactorProduct({Scan, InsnLookup}) ||
-        !consumeFactorProduct({Scan, KnownEntryLookup, 2}))
-      return false;
-  }
+  if (!Clamp.Present && !PEAnchor && !consumeTargetValidation(Scan))
+    return false;
   std::vector<va_t> Targets;
   std::set<uint32_t> InnerSlots;
   Targets.reserve(Scan);

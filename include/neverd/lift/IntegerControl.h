@@ -27,7 +27,9 @@ struct IntegerControl {
   }
 
   bool terminates() const {
-    return Opcode == NdOp::BRANCH ||
+    // An intrinsic in the control record denotes an unconditional escape
+    // to an architectural exception. Conditional guards have no such record.
+    return Opcode == NdOp::INTRINSIC || Opcode == NdOp::BRANCH ||
            ((Opcode == NdOp::RETURN || Opcode == NdOp::INDIR_BR) &&
             Target == InvalidVA);
   }

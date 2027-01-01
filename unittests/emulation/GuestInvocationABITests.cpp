@@ -11,6 +11,7 @@
 
 #include "gtest/gtest.h"
 
+#include "neverd/emulation/ExecutionLimits.h"
 #include "neverd/emulation/ExecutionRun.h"
 
 #include "llvm/Support/Endian.h"
@@ -84,6 +85,37 @@ struct Profile {
   IntegerCallingConvention ABI;
   ExecutionContract Contract;
 };
+TEST(GuestInvocationBuffers, ValidatesAllPointerFieldsBeforeInstallation) {
+  GuestInvocationRequest R;
+  R.Entry = Code;
+  R.ABI = IntegerCallingConvention::SysVAMD64;
+  R.Buffers.resize(2);
+  auto &B = R.Buffers.front();
+  B.Size = 16;
+  B.Pointers = {{8, 1, 0}, {0, 0, 16}};
+  auto Validate = [&] {
+    return llvm::toString(
+        GuestInvocation::validate(R, GuestArchitecture::X64, 65536));
+  };
+  EXPECT_EQ(Validate(), "");
+  B.Pointers[0].At = 7;
+  EXPECT_NE(Validate(), "");
+  B.Pointers[0].At = 9;
+  EXPECT_NE(Validate(), "");
+  B.Pointers = {{0, 2, 0}};
+  EXPECT_NE(Validate(), "");
+  B.Pointers = {{0, 1, 1}};
+  EXPECT_NE(Validate(), "");
+  B.Pointers.clear();
+  B.Size = execution_limit::BufferPointers * 8;
+  for (uint64_t At = 0; At < B.Size; At += 8)
+    B.Pointers.push_back({At, 0, 0});
+  EXPECT_EQ(Validate(), "");
+  R.Buffers.back().Size = 8;
+  R.Buffers.back().Pointers = {{0, 0, 0}};
+  EXPECT_NE(Validate(), "");
+}
+
 class GuestInvocationABI : public testing::TestWithParam<Profile> {};
 TEST_P(GuestInvocationABI, ExplicitABIExecutesAndRestoresItsCallerRegisters) {
   const auto ABI = llvm::cantFail(IntegerABI::get(GetParam().ABI));
@@ -145,12 +177,23 @@ TEST_P(GuestInvocationABI, ExplicitABIExecutesAndRestoresItsCallerRegisters) {
   Request.Entry = Code;
   Request.ABI = GetParam().ABI;
   Request.Arguments = {{40, {}}, {2, {}}};
+  Request.Buffers = {{17, {0x55, 0xff}, true, {{9, 1, 2}, {1, 0, 1}}},
+                     {2, {0x76, 0x54}, false}};
   Request.Limits.Instructions = 3;
   ASSERT_EQ(llvm::toString((*Run)->invoke(Request)), "");
   Event = (*Run)->run();
   ASSERT_TRUE(bool(Event));
   ASSERT_TRUE(Event->Invocation) << Event->Diagnostic;
   EXPECT_EQ(Event->Invocation->Value, 42u);
+  const auto &Buffers = Event->Invocation->Buffers;
+  ASSERT_EQ(Buffers.size(), 2u);
+  ASSERT_EQ(Buffers[0].Bytes.size(), 17u);
+  EXPECT_EQ(Buffers[0].Bytes[0], 0x55u);
+  EXPECT_EQ(llvm::support::endian::read64le(&Buffers[0].Bytes[1]),
+            Buffers[0].Address + 1);
+  EXPECT_EQ(llvm::support::endian::read64le(&Buffers[0].Bytes[9]),
+            Buffers[1].Address + 2);
+  EXPECT_TRUE(Buffers[1].Bytes.empty());
   EXPECT_EQ(llvm::cantFail(CPU.readRegister(ABI.info().Result))[0], 99u);
   EXPECT_EQ(llvm::cantFail(CPU.readRegister(PC))[0], Code + 0x200);
   EXPECT_EQ(llvm::cantFail(CPU.readRegister(ABI.info().StackPointer))[0],

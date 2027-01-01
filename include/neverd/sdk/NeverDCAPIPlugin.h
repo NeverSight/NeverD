@@ -65,6 +65,24 @@ NEVERD_API void neverd_plugins_term(neverd_session_t Sess);
 NEVERD_API int neverd_plugins_run(neverd_session_t Sess, const char *Name,
                                   int Arg);
 
+/// Query an initialized Python ArchitecturePlugin without loading a native
+/// image. Name identifies the loaded plugin, or is null when exactly one
+/// plugin is loaded. Data and RequestJSON are borrowed for this call only;
+/// neither needs a trailing NUL. Each buffer is limited to 64 MiB. Data can
+/// be null for a zero-length input (e.g. the list view).
+/// Request: {schemaVersion:1,
+/// view:"list"|"probe"|"info"|"disasm"|"lowir"|"cfg"|
+/// "xrefs"|"check"|"pseudocode"|"highc"|"llvmc"|"report", architecture?,
+/// offset?, entry?, optimize?}. See docs/architecture-plugins.md. The owned
+/// JSON response contains schemaVersion and ok, plus text (for probe: plugin,
+/// architectures and nullable match, without mapping a session) or error
+/// on refusal. Null indicates a host failure; consult neverd_last_error(). Free
+/// every non-null response with neverd_free_string(). Load only trusted
+/// plugins.
+NEVERD_API const char *neverd_plugins_architecture_json_v1(
+    neverd_session_t Sess, const char *Name, const unsigned char *Data,
+    size_t Size, const char *RequestJSON, size_t RequestSize);
+
 /// Return the number of currently loaded plugins.
 NEVERD_API int neverd_plugins_count(neverd_session_t Sess);
 

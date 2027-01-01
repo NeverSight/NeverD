@@ -10,7 +10,11 @@
 #include "../../../lib/ir/high/HighExprUseCounts.h"
 #include "gtest/gtest.h"
 
+#include "neverd/ir/high/HighExprVisits.h"
+
 #include <algorithm>
+#include <limits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -34,9 +38,65 @@ void expandedReads(const ExprPtr &E, VarKeyMap<int> &Reads) {
   expandedReads(E->IndirectTarget, Reads);
 }
 
+TEST(HighExprUseCounts, OnlySharedEdgesNeedVisitRecords) {
+  // Two operands enter a chain whose last call points back to its first
+  // node through an indirect target. None of the interior nodes is shared.
+  auto Chain = HighExpr::makeCall("", InvalidVA, {});
+  auto *Tail = Chain.get();
+  for (unsigned I = 0; I < 64; ++I)
+    Chain = HighExpr::makeUnary(NdOp::INT_NEGATE, std::move(Chain));
+  Tail->IndirectTarget = Chain;
+  auto Root = HighExpr::makeBinop(NdOp::INT_ADD, Chain, Chain);
+  HighExprSet Seen;
+  unsigned Count = 0;
+  const auto Visit = [&](auto &Self, const ExprPtr &E) -> void {
+    if (!firstVisitThroughOwner(E, Seen))
+      return;
+    ++Count;
+    E->forEachChildExpr([&](const ExprPtr &C) { Self(Self, C); });
+  };
+  Visit(Visit, Root);
+  Tail->IndirectTarget.reset();
+  EXPECT_EQ(Count, 66u);
+  EXPECT_EQ(Seen.size(), 1u);
+  EXPECT_TRUE(Seen.contains(Chain.get()));
+}
+
+TEST(HighExprUseCounts, ASharedReadCountsItsUnsharedChainTwice) {
+  HighExprUseVisits Visits;
+  HighVarCounts Uses;
+  auto X = variable(1);
+  ExprPtr Chain = X;
+  for (unsigned I = 0; I < 64; ++I)
+    Chain = HighExpr::makeUnary(NdOp::INT_NEGATE, std::move(Chain));
+  auto Root = HighExpr::makeBinop(NdOp::INT_ADD, Chain, Chain);
+  countExprVarUsesUpToTwo(Root, Uses, Visits);
+  EXPECT_EQ(Uses.lookup(varKey(X->Var)), 2);
+  // The two uses meet at Chain. No interior node needs its own counter.
+  EXPECT_EQ(Visits.size(), 2u);
+  EXPECT_TRUE(Visits.contains(Chain.get()));
+  EXPECT_TRUE(Visits.contains(Root.get()));
+}
+
+TEST(HighExprUseCounts, CountsKeepFullWidthIdsAndParameterVersions) {
+  constexpr int Last = std::numeric_limits<int>::max();
+  auto X = variable(Last);
+  auto Y = variable(Last);
+  X->Var.SSAVer = Last;
+  Y->Var.SSAVer = Last;
+  Y->Var.Kind = MedVar::Param;
+  HighVarCounts Uses;
+  HighExprUseVisits Visits;
+  for (const auto &E : {X, Y, X})
+    countExprVarUsesUpToTwo(E, Uses, Visits);
+  ASSERT_EQ(Uses.size(), 2u);
+  EXPECT_EQ(Uses.lookup(varKey(X->Var)), 2);
+  EXPECT_EQ(Uses.lookup(varKey(Y->Var)), 1);
+}
+
 TEST(HighExprUseCounts, LeavesRetainDistinctAndRepeatedVariableReads) {
   HighExprUseVisits Visits;
-  VarKeyMap<int> Uses;
+  HighVarCounts Uses;
   const auto X = variable(1);
   const auto Y = variable(2);
   std::vector<ExprPtr> Roots = {X, Y};
@@ -50,23 +110,23 @@ TEST(HighExprUseCounts, LeavesRetainDistinctAndRepeatedVariableReads) {
   for (const auto &Root : Roots)
     countExprVarUsesUpToTwo(Root, Uses, Visits);
   ASSERT_EQ(Uses.size(), 2u);
-  EXPECT_EQ(Uses.at(varKey(X->Var)), 2);
-  EXPECT_EQ(Uses.at(varKey(Y->Var)), 1);
+  EXPECT_EQ(Uses.lookup(varKey(X->Var)), 2);
+  EXPECT_EQ(Uses.lookup(varKey(Y->Var)), 1);
 }
 
 TEST(HighExprUseCounts, EmptyArgumentsKeepTheIndirectTargetRead) {
   HighExprUseVisits Visits;
-  VarKeyMap<int> Uses;
+  HighVarCounts Uses;
   const auto Target = variable(1);
   auto Call = HighExpr::makeCall("", 0, {});
   Call->IsIndirectCall = true;
   Call->IndirectTarget = Target;
   countExprVarUsesUpToTwo(Call, Uses, Visits);
   ASSERT_EQ(Uses.size(), 1u);
-  EXPECT_EQ(Uses.at(varKey(Target->Var)), 1);
+  EXPECT_EQ(Uses.lookup(varKey(Target->Var)), 1);
   countExprVarUsesUpToTwo(Call, Uses, Visits);
   countExprVarUsesUpToTwo(Call, Uses, Visits);
-  EXPECT_EQ(Uses.at(varKey(Target->Var)), 2);
+  EXPECT_EQ(Uses.lookup(varKey(Target->Var)), 2);
 }
 
 TEST(HighExprUseCounts, SharedGraphsMatchExpandedTreeReads) {
@@ -80,16 +140,16 @@ TEST(HighExprUseCounts, SharedGraphsMatchExpandedTreeReads) {
       Nodes.push_back(HighExpr::makeBinop(NdOp::INT_ADD, Left, Right));
     }
     HighExprUseVisits Visits;
-    VarKeyMap<int> Uses;
+    HighVarCounts Uses;
     VarKeyMap<int> Expected;
     for (const auto &Root :
          {Nodes.back(), Nodes[Seed % Nodes.size()], Nodes.back()}) {
       expandedReads(Root, Expected);
       countExprVarUsesUpToTwo(Root, Uses, Visits);
     }
-    for (auto &[Key, Count] : Expected)
-      Count = std::min(2, Count);
-    EXPECT_EQ(Uses, Expected);
+    ASSERT_EQ(Uses.size(), Expected.size());
+    for (const auto &[Key, Count] : Expected)
+      EXPECT_EQ(Uses.lookup(Key), std::min(2, Count));
   }
 }
 

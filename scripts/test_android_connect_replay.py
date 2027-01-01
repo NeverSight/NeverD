@@ -66,7 +66,47 @@ def replay(cli, fixture, backend, directory):
     size = 9 * 8
     tls_read = {"register": "tpidr_el0", "offset": 16, "size": 4}
 
-    def run(entry, mode, network, words, diagnostic, *, errno, returned, clock=None, observe=None):
+    def check_returns(options, original, returns):
+        # The import thunk executes RET immediately after SVC. Observe X0
+        # and errno before the caller resumes, including PCs of pending calls
+        # that must not reach RET. Reconnect can replace errno, so only the
+        # address and shape of the final TLS read are common to all returns.
+        names = {name for name, _, _ in returns}
+        calls = [call for call in original["android"]["native_calls"] if call["name"] in names]
+        if len(calls) != len(returns):
+            raise AssertionError(f"{fixture.name}: expected {len(returns)} calls, got {len(calls)}")
+        tls = original["android"]["memory"][1]
+        pcs = set()
+        expected = []
+        for call, (name, value, error) in zip(calls, returns):
+            result = None if value is None else f"{value & ((1 << 64) - 1):x}"
+            if (call["name"], call["result"]) != (name, result):
+                raise AssertionError(f"{fixture.name}: expected {name} result {result}, got {call}")
+            pc = int(call["pc"], 16) + 4
+            pcs.add(pc)
+            if value is not None:
+                memory = [dict(tls, bytes_hex=struct.pack("<I", error).hex())]
+                expected.append((pc, result, memory))
+        options["android"]["observe_execution"] = {
+            "pcs": sorted(pcs), "limit": max(1, len(expected)),
+            "read_register_memory": [tls_read],
+        }
+        request.write_text(json.dumps(options), encoding="utf-8")
+        watched = run_android(cli, fixture, request, report, original["stop_reason"])
+        android = watched["android"]
+        records = android.pop("execution_observations")
+        # Only the main thread runs. Check order separately: both polls
+        # can return zero at the same PC with the same errno.
+        if (any(r["thread_id"] != 1000 for r in records)
+                or any(a["instructions"] >= b["instructions"] for a, b in zip(records, records[1:]))):
+            raise AssertionError(f"{fixture.name}: expected ordered returns on one thread")
+        actual = [(int(r["pc"], 16), r["registers"][0], r["memory"]) for r in records]
+        if android.pop("execution_observations_truncated") or actual != expected:
+            raise AssertionError(f"{fixture.name}: expected returns {expected}, got {actual}")
+        if watched != original:
+            raise AssertionError(f"{fixture.name}: observing {returns} changed the replay")
+
+    def run(entry, mode, network, words, diagnostic, *, errno, returned, clock=None, returns=()):
         options = {
             "backend": backend, "linux_files": {"files": []},
             "linux_network": network,
@@ -81,8 +121,6 @@ def replay(cli, fixture, backend, directory):
         }
         if clock is not None:
             options["linux_time"] = clock
-        if observe is not None:
-            options["android"]["observe_execution"] = observe
         request.write_text(json.dumps(options), encoding="utf-8")
         stop = ("unsupported_service", None) if diagnostic else ("returned", f"{returned:x}")
         data = run_android(cli, fixture, request, report, stop[0])
@@ -96,6 +134,8 @@ def replay(cli, fixture, backend, directory):
             raise AssertionError(f"{fixture.name}: expected {expected.hex()}, got {actual.hex()}")
         if bytes.fromhex(tls["bytes_hex"]) != struct.pack("<I", errno):
             raise AssertionError(f"{fixture.name}: {entry}({mode}): expected errno {errno}, got {tls}")
+        if returns:
+            check_returns(options, data, returns)
         return data
 
     def failures(entries, fixed, words, diagnostic):
@@ -125,7 +165,7 @@ def replay(cli, fixture, backend, directory):
         check_prefix(before, after, operation, result)
         before = after
 
-    def stream(mode, connections, diagnostic, *, observe=None):
+    def stream(mode, connections, diagnostic, *, returns=()):
         network = {
             "connections": connections,
             "tcp_connect_failures": {"errno": 111, "count": 1, "after_connections": 0},
@@ -134,7 +174,7 @@ def replay(cli, fixture, backend, directory):
         # that reuse only after the second success and returns 5 after sending.
         words = [1, 1] if len(connections) == 2 else []
         return run("network_stream_identity", mode, network, words, diagnostic,
-                   errno=111, returned=5, observe=observe)
+                   errno=111, returned=5, returns=returns)
 
     for mode in range(4):
         # A dup keeps the first stream alive when its FD is recycled. Even
@@ -144,24 +184,9 @@ def replay(cli, fixture, backend, directory):
         connections[1 - selected]["expected_send_hex"] = "00ff"
         retry = stream(mode, [], exhausted(2, peers[0]))
         missing = missing_peer(3, 1, peers[0])
-        reuse = stream(mode, connections[:1], missing)
+        reuse = stream(mode, connections[:1], missing,
+                       returns=[("connect", -1, 111), ("connect", 0, 111), ("connect", None, 111)])
         check_prefix(retry, reuse, "connect", 0)
-
-        # The import thunk executes RET immediately after SVC. Read X0 and
-        # errno before the caller can change them. The third call is pending.
-        pc = int(retry["android"]["native_calls"][-1]["pc"], 16) + 4
-        watched = stream(mode, connections[:1], missing, observe={
-            "pcs": [pc], "limit": 2, "read_register_memory": [dict(tls_read, pc=pc)],
-        })
-        android = watched["android"]
-        records = android.pop("execution_observations")
-        actual = [(int(r["pc"], 16), r["registers"][0], r["memory"]) for r in records]
-        tls = android["memory"][1:]
-        expected = [(pc, "ffffffffffffffff", tls), (pc, "0", tls)]
-        if android.pop("execution_observations_truncated") or actual != expected:
-            raise AssertionError(f"{fixture.name}: expected connect returns {expected}, got {actual}")
-        if watched != reuse:
-            raise AssertionError(f"{fixture.name}: observing connect returns changed the replay")
 
         pending = stream(mode, connections, insufficient_send(0, 2, 0, selected))
         check_prefix(reuse, pending, "connect", 0)
@@ -176,8 +201,19 @@ def replay(cli, fixture, backend, directory):
             connections.append(dict(peers[0], **retry))
         clock = {"advance_on_idle": True,
                  "clocks": [{"id": 1, "seconds": 10, "nanoseconds": 999_500_000}]}
+        # The first connect precedes the errno seed. The next three results
+        # are the send, write and poll. Watch the pending import as well.
+        returns = [("connect", 0, 0)]
+        names = ("syscall" if mode else "sendto", "write", "poll")
+        returns.extend((name, value, 73) for name, value in zip(names, [*words, None]))
+        if len(words) >= 3 and words[2] == 0:
+            # Timeout reuses the FD and either the connect or syscall thunk.
+            result = None if retry is None else words[6]
+            returns.append(("syscall" if mode else "connect", result, errno))
+            if result == 0:
+                returns.append(("poll", words[8] if len(words) > 8 else None, errno))
         return run("network_send_poll", mode, {"connections": connections}, words, diagnostic,
-                   errno=errno, returned=0, clock=clock)
+                   errno=errno, returned=0, clock=clock, returns=returns)
 
     for mode in (0, 1):
         # The first send is capped at two bytes. write on a duplicate must

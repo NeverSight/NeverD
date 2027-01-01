@@ -9,6 +9,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../loader/RPXModuleFixture.h"
+#include "../loader/VitaModuleFixture.h"
 #include "gtest/gtest.h"
 
 #include "neverd/decode/Decoder.h"
@@ -280,6 +281,83 @@ TEST_F(BytePatch, RefusesTheFieldsTheSystemWritesInAModule) {
     return D.Code == "rpx.checksum" &&
            D.Message.find(".text") != std::string::npos;
   }));
+}
+
+TEST_F(BytePatch, RefusesWhatTheSystemWritesInAVitaModule) {
+  // The console relocates a module as it loads it, and replaces the stub of
+  // each imported function with a jump to the function.
+  using namespace vita_test;
+  const TestModule Program = program();
+  const struct {
+    va_t Address;
+    uint64_t Size, Field;
+  } Refused[] = {
+      // movw r0, message, its first byte and its last; blx print, with what
+      // stands in front of it.
+      {kText + 0x04, 1, kText + 0x04},
+      {kText + 0x07, 1, kText + 0x04},
+      {kText + 0x0C, 4, kText + 0x0E},
+      // movt r1 of the address of an imported variable.
+      {kText + 0x34, 4, kText + 0x34},
+      // Each instruction of a stub.
+      {kPrint, 4, kPrint},
+      {kPrint + 4, 4, kPrint + 4},
+      {kPrint + 0x0B, 1, kPrint + 8},
+      {kData + 4, 4, kData + 4},
+  };
+  // The same places in the ELF file and in a signed one, which has the
+  // segments at other offsets.
+  for (const bool IsSigned : {false, true}) {
+    reset(IsSigned ? Program.signedFile() : Program.file());
+    auto Loaded = loadBinary(Path);
+    ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+    Img = std::move(*Loaded);
+    auto Opened = InputFile::open(Path, Img);
+    ASSERT_TRUE(bool(Opened)) << llvm::toString(Opened.takeError());
+    Input = std::move(*Opened);
+    for (const auto &[Address, Size, Field] : Refused) {
+      SCOPED_TRACE(testing::Message() << std::hex << Address << "+" << Size);
+      const std::string Refusal = llvm::toString(
+          Overlay.apply(Img, *Input, Address, std::vector<uint8_t>(Size, 0),
+                        PatchKind::Bytes));
+      EXPECT_NE(Refusal.find("relocation at 0x" +
+                             llvm::utohexstr(Field, /*LowerCase=*/true) +
+                             " reaches into the patch"),
+                std::string::npos)
+          << Refusal;
+    }
+    EXPECT_TRUE(Overlay.empty());
+
+    // What lies between them is the module's own: mov r1, r4 becomes a nop,
+    // and the number of the last word another one.
+    ASSERT_FALSE(bool(Overlay.apply(Img, *Input, kText + 0x0C, {0x00, 0xBF},
+                                    PatchKind::Bytes)));
+    ASSERT_FALSE(bool(
+        Overlay.apply(Img, *Input, kTotal, {7, 0, 0, 0}, PatchKind::Bytes)));
+    const auto Patched =
+        Directory / (IsSigned ? "patched.self" : "patched.elf");
+    ASSERT_FALSE(bool(exportPatches(Img, *Input, Overlay, Patched)));
+    auto Again = loadBinary(Patched);
+    ASSERT_TRUE(bool(Again)) << llvm::toString(Again.takeError());
+    EXPECT_EQ(Again->Entry, Img.Entry);
+    const uint8_t *Code = Again->readVA(kText + 0x0C, 2);
+    ASSERT_NE(Code, nullptr);
+    EXPECT_EQ(llvm::support::endian::read16le(Code), 0xBF00u);
+    const uint8_t *Total = Again->readVA(kTotal, 4);
+    ASSERT_NE(Total, nullptr);
+    EXPECT_EQ(llvm::support::endian::read32le(Total), 7u);
+  }
+
+  // A compressed segment has no bytes in the file that a patch could change.
+  reset(Program.signedFile(/*IsCompressed=*/true));
+  auto Packed = loadBinary(Path);
+  ASSERT_TRUE(bool(Packed)) << llvm::toString(Packed.takeError());
+  Img = std::move(*Packed);
+  auto Opened = InputFile::open(Path, Img);
+  ASSERT_TRUE(bool(Opened)) << llvm::toString(Opened.takeError());
+  const std::string Refusal = llvm::toString(Overlay.apply(
+      Img, *Opened, kText + 0x0C, {0x00, 0xBF}, PatchKind::Bytes));
+  EXPECT_NE(Refusal.find("has no file bytes"), std::string::npos) << Refusal;
 }
 
 TEST_F(BytePatch, AssemblyCoversWholeInstructionsOnlyWithExplicitConsent) {

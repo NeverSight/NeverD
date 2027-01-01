@@ -7,8 +7,10 @@
 #include "COFFRegistrationEHDetail.h"
 
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/loader/LanguageRuntime.h"
 #include "neverd/loader/Limits.h"
+#include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/ISAEncoding.h"
 
@@ -16,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <optional>
 #include <set>
 #include <utility>
@@ -236,6 +239,73 @@ std::optional<va_t> slotRecordEntry(const BinaryImage &Img, const Segment &Seg,
   return std::nullopt;
 }
 
+/// A fixed clang-cl C++ frame has no scope-table word. A realigned EH3
+/// frame writes its record through ESI rather than EBP. Check the entire
+/// installation before separating either from a preceding funclet.
+std::optional<ExceptionAddressRange>
+checkedSlotRecord(const BinaryImage &Img, const Segment &Seg, size_t Offset,
+                  const FunctionRangeMap &Functions, const InstallSite &Site,
+                  const std::optional<ExceptionAddressRange> &Range,
+                  size_t &Work) {
+  const bool Cxx = Site.Identity.CxxFuncInfoVA != 0;
+  if (Cxx && Site.TryLevel != -1)
+    return std::nullopt;
+  if (!Cxx && (!Site.TableVA || Site.Identity.Personality !=
+                                    ExceptionPersonality::ExceptHandler3))
+    return std::nullopt;
+  const size_t Start =
+      Offset -
+      std::min(
+          Offset,
+          ::neverd::limits::loader::kCOFFRegistrationEHScanMaxInstallWindow);
+  for (size_t I = Offset; I-- > Start;) {
+    if (Seg.Data[I] != 0x55)
+      continue;
+    if (Work >= limits::kMaxRegistrationEHStateWork)
+      return std::nullopt;
+    const va_t Entry = Seg.VA + I;
+    if (Range && Entry < Range->Begin)
+      break;
+    if (!Cxx) {
+      // Limit the extra search to candidate clang-cl entries. Charge the
+      // span even when the candidate fails before the immutable byte check.
+      if (Offset - I < 3 || Seg.Data[I + 1] != 0x89 || Seg.Data[I + 2] != 0xe5)
+        continue;
+      if (Offset - I > limits::kMaxRegistrationEHStateWork - Work) {
+        Work = limits::kMaxRegistrationEHStateWork;
+        return std::nullopt;
+      }
+      Work += Offset - I;
+    }
+    auto Body = Functions.findFrom(Img, Entry, Site.InstallVA);
+    if (!Body)
+      continue;
+    InstallSite Candidate = Site;
+    Candidate.Range = *Body;
+    if (!Cxx) {
+      if (Body->contains(Site.HandlerVA))
+        continue;
+      const auto Layout =
+          decodeRealignedEH3RegistrationLayout(Img, Candidate, Work);
+      if (Layout && Layout->ChainReadVA == Site.InstallVA)
+        return Body;
+      continue;
+    }
+    const auto Layout = decodeFixedCxxRegistrationLayout(Img, Candidate);
+    if (!Layout || Layout->ChainReadVA != Site.InstallVA)
+      continue;
+    const auto Store =
+        getX86RegistrationChainStoreSize(Img, Layout->ChainInstallVA);
+    if (!Store ||
+        !readImmutablePE32CodeBytes(
+            Img, Entry, Layout->ChainInstallVA - Entry + *Store,
+            Layout->AddressOperands, Work, limits::kMaxRegistrationEHStateWork))
+      return std::nullopt;
+    return Body;
+  }
+  return std::nullopt;
+}
+
 /// Observe the caller's exact `push allocation; push table; call helper`
 /// prefix. This supplies an entry candidate, not a registration layout.
 std::optional<va_t> helperCallerEntry(const Segment &Seg, size_t CallOffset,
@@ -416,11 +486,9 @@ std::vector<InstallSite> findInstallSites(const BinaryImage &Img,
       // a handler on its own.
       std::optional<ExceptionAddressRange> Range =
           Functions.find(Img, Site.InstallVA);
-      const auto SlotEntry = slotRecordEntry(Img, Seg, I, PrologueWork);
+      auto SlotEntry = slotRecordEntry(Img, Seg, I, PrologueWork);
       if (SlotEntry)
         Range = Functions.findFrom(Img, *SlotEntry, Site.InstallVA);
-      if (!Range)
-        continue;
 
       std::vector<InstallOperand> Operands = collectInstallOperands(Seg, I);
       for (const InstallOperand &Candidate : Operands) {
@@ -445,9 +513,14 @@ std::vector<InstallSite> findInstallSites(const BinaryImage &Img,
         // the wrapper's whole body does `_except_handler4`'s, which the CRT
         // links next to the shared prologue. An in-range generic/Delphi target
         // cannot inherit that exception.
-        if (Range->contains(Candidate.Value) && !Probe.CxxFuncInfoVA &&
-            !IsWrapper)
-          continue;
+        if (!Probe.CxxFuncInfoVA && !IsWrapper) {
+          // A stripped EH3 routine can precede every known entry.
+          // Require an independent handler identity until checkedSlotRecord
+          // can verify both the prologue and the handler's exclusion.
+          if (Range ? Range->contains(Candidate.Value)
+                    : Probe.Personality != ExceptionPersonality::ExceptHandler3)
+            continue;
+        }
         const bool Classified =
             Probe.Personality != ExceptionPersonality::Unknown &&
             Probe.Personality != ExceptionPersonality::None;
@@ -472,6 +545,15 @@ std::vector<InstallSite> findInstallSites(const BinaryImage &Img,
             continue;
           Site.TableVA = Candidate.Value;
         }
+
+      if (!SlotEntry)
+        if (auto Frame = checkedSlotRecord(Img, Seg, I, Functions, Site, Range,
+                                           PrologueWork)) {
+          Range = Frame;
+          SlotEntry = Frame->Begin;
+        }
+      if (!Range)
+        continue;
 
       // A second complete direct prologue owns a separate frame even when
       // entry discovery placed both installs in one tentative range.
@@ -529,3 +611,68 @@ void expandPrologueHelpers(const BinaryImage &Img,
 }
 
 } // namespace neverd::coff_loader::registration_detail
+
+namespace neverd::coff_loader {
+
+std::set<va_t> getX86RegistrationCallbacks(const BinaryImage &Image) {
+  using namespace registration_detail;
+  std::set<va_t> Callbacks;
+  if (Image.Arch != Arch::X86 || Image.Format != BinaryFormat::COFF ||
+      Image.CodePtrRelocSlots.empty())
+    return Callbacks;
+  std::set<va_t> Tables;
+  std::set<va_t> Handlers;
+  for (const Segment &Seg : Image.Segments) {
+    if (!Seg.isExecutable())
+      continue;
+    const uint8_t *Data = Seg.Data.data();
+    const size_t Size = Seg.Data.size();
+    for (size_t I = 0; I < Size; ++I) {
+      const void *Prefix =
+          std::memchr(Data + I, x86::kFSSegmentPrefix, Size - I);
+      if (!Prefix)
+        break;
+      I = static_cast<size_t>(static_cast<const uint8_t *>(Prefix) - Data);
+      if (chainHeadReadLength(Data + I, Size - I) == 0)
+        continue;
+      for (const InstallOperand &Operand : collectInstallOperands(Seg, I)) {
+        if (isExecutableAddress(Image, Operand.Value))
+          Handlers.insert(Operand.Value);
+        else if (Image.readVA(Operand.Value, 12))
+          Tables.insert(Operand.Value);
+      }
+    }
+  }
+  const auto Take = [&](va_t Slot, va_t Target) {
+    if (Target && Image.CodePtrRelocSlots.count(Slot))
+      Callbacks.insert(Target);
+  };
+  for (const va_t Table : Tables) {
+    const auto Next = Tables.upper_bound(Table);
+    const va_t Limit = Next == Tables.end() ? 0 : *Next;
+    // The records follow `_except_handler4`'s four cookie words.
+    for (const bool IsEH4 : {false, true}) {
+      const va_t Records = Table + (IsEH4 ? 16 : 0);
+      std::vector<RegistrationScopeRecord> Scopes;
+      bool Exhausted = false;
+      decodeScopeRecords(Image, Records, Limit, IsEH4, Scopes, Exhausted);
+      for (size_t I = 0; I < Scopes.size(); ++I) {
+        Take(Records + I * 12 + 4, Scopes[I].FilterVA);
+        Take(Records + I * 12 + 8, Scopes[I].HandlerVA);
+      }
+    }
+  }
+  for (const va_t Handler : Handlers) {
+    HandlerIdentity Identity;
+    if (!decodeCxxHandlerThunk(Image, Handler, Identity))
+      continue;
+    ExceptionFunction Function;
+    std::map<va_t, va_t> Words;
+    decodeX86FuncInfo(Function, Image, Identity.CxxFuncInfoVA, &Words);
+    for (const auto &[Slot, Target] : Words)
+      Take(Slot, Target);
+  }
+  return Callbacks;
+}
+
+} // namespace neverd::coff_loader

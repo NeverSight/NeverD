@@ -194,7 +194,7 @@ QString AnalysisProgress::stepText() const {
 }
 
 QString AnalysisProgress::detail() const {
-  return readsTheFile(phase_) ? QString() : detail_;
+  return readsTheFile(phase_) || detail_ == stepText() ? QString() : detail_;
 }
 
 qint64 AnalysisProgress::elapsedMs() const {

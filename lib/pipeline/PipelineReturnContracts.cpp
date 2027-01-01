@@ -36,6 +36,9 @@
 /// constants (such as `xor %eax, %eax` to store a zero). The function also
 /// returns none when a path hands back nothing defined and none a deliberate
 /// value.
+/// An instruction that computes the return register for a return alone
+/// (computesResultForReturn) outweighs what a call left on another path, though
+/// not a path that wrote the register nowhere.
 ///
 /// A caller reads a result where something it does depends on a byte of it
 /// (MedByteDemand): not the views of the return register the lift keeps in
@@ -77,6 +80,7 @@
 #include "neverd/ir/low/X86/X86LinuxRetpoline.h"
 #include "neverd/ir/med/IndirectCallSlot.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
+#include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedConstantPropagation.h"
@@ -86,11 +90,13 @@
 #include "neverd/ir/med/MedShiftedReturnPaths.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedStackGuard.h"
+#include "neverd/ir/med/MedTypePass.h"
 #include "neverd/ir/med/X86/I386PicAddress.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/ir/med/X86/X86RegistrationFrame.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
+#include "neverd/loader/COFF/X64UnwindFrame.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/loader/SymbolSpelling.h"
@@ -111,6 +117,7 @@
 #include "llvm/Support/MathExtras.h"
 
 #include <array>
+#include <bit>
 #include <bitset>
 #include <cassert>
 #include <map>
@@ -139,6 +146,9 @@ enum class ReturnedValue : uint8_t {
   /// Nothing defined, and more: compiled code that means to return a value
   /// has no such path, so the path shows the function means none.
   Unwritten,
+  /// An x86 pop restores the incoming low bytes and reads a local above
+  /// them. A caller may still consume the larger register.
+  RestoredPrefix,
   /// What a call to a routine declared to return nothing left, handed back
   /// after the routine returned: it shows the same.
   Nothing,
@@ -150,9 +160,9 @@ enum class ReturnedValue : uint8_t {
   /// A system call's result, which the call writes to the return register
   /// whatever the function means: a value where a caller reads it.
   SystemCallResult,
-  /// What the exception runtime leaves in the register where it resumes the
-  /// function for a termination handler (MedBlockRole::HandlerResume), whatever
-  /// the function means: a value where a caller reads it.
+  /// A value left by the exception runtime at a termination handler
+  /// (MedBlockRole::HandlerResume) or by linking a 32-bit registration.
+  /// A caller that reads the register still gives it a result.
   RuntimeResult,
   /// The GOT address reloaded from its spill: no value the function means,
   /// unless a caller reads what a call to it returns.  A read the stack model
@@ -219,6 +229,7 @@ struct ReturnRegister {
     Unresolved,
     Definition,
     Entry,
+    RestoredPrefix,
     VoidCall,
     /// Only the exception runtime sets it (ReturnedValue::RuntimeResult).
     Runtime
@@ -262,6 +273,8 @@ struct FunctionFacts {
     /// A return hands one back: directly, through the PHIs that merge it,
     /// or as the narrower or wider view of it a return reads.
     bool Returned = false;
+    /// Bytes of a direct integer result actually consumed here.
+    MedByteMask IntegerBytes = 0;
   };
   std::map<va_t, ResultUse> CallResults;
   /// The block and the value found by the shared return-register lookup.
@@ -273,6 +286,9 @@ struct FunctionFacts {
   };
   std::vector<ReturnSite> Returns;
   bool SelectsReturnValue = false;
+  /// Whether an instruction computes the return register for a return alone
+  /// (computesResultForReturn), asked only where it decides the answer.
+  bool ComputesReturnValue = false;
   bool HasScalarShift = false;
   /// Whether the return register is written, rather than simply handed
   /// back from an incoming parameter.
@@ -313,6 +329,13 @@ bool isReturningVoidSourceCall(const MedOp &Op) {
 // verified void result still kills the integer return value on that edge.
 // Respect an explicit result binding and edits to the linked definition.
 bool leavesVoidCallClobber(const BinaryImage &Image, const MedOp &Op) {
+  // A MIPS import can have a checked scalar ABI without a source hint.
+  // Only the call that still matches that ABI can leave a void clobber.
+  if (isMIPS(Image.Arch))
+    return !Op.DoesNotReturn && Op.ScalarCallSignature &&
+           Op.ScalarCallSignature->ReturnKind == NdTypeKind::Void &&
+           boundFloatingCallArguments(Op, Image.Arch, Image.abiFormat())
+               .has_value();
   if (Image.Arch == Arch::AArch64)
     return isReturningVoidSourceCall(Op);
   // HighC can consume the call-info list before return recovery. A
@@ -398,8 +421,9 @@ public:
   }
 
   bool canJoinEntryWithVoid() const {
-    return TRI.TheArch == Arch::AArch64 && Func.CompleteLiftCoverage &&
-           !Func.SkippedSSA && Func.UnsafeIndirectBranchAddresses.empty();
+    return (TRI.TheArch == Arch::AArch64 || isMIPS(TRI.TheArch)) &&
+           Func.CompleteLiftCoverage && !Func.SkippedSSA &&
+           Func.UnsafeIndirectBranchAddresses.empty();
   }
 
   bool leavesVoid(const MedOp &Op) const {
@@ -415,9 +439,8 @@ public:
       // names its result even after copy propagation substitutes a source.
       if ((Operand.Kind == MedVar::Reg && Operand.RegOff == TRI.IntReturnReg) ||
           TRI.TheArch == Arch::X86 || TRI.TheArch == Arch::X64) {
-        if (readsBackEntryValue(Operand))
-          return {Origin::Entry};
-        return {Origin::Definition, &Operand};
+        const Origin From = restoredResult(Operand);
+        return {From, From == Origin::Entry ? nullptr : &Operand};
       }
     }
     if (const auto Local = definitionIn(Block, Index))
@@ -504,7 +527,7 @@ private:
   llvm::SmallDenseMap<int64_t, const MedBlock *, 8> SparseBlocks;
   std::map<std::pair<int, int>, const MedOp *> Definitions;
   std::optional<EntryStackOffsetProof> Frame;
-  std::map<int64_t, bool> SlotsReadBack;
+  std::map<int64_t, Origin> SlotsReadBack;
 
   const MedBlock *blockById(int Id) {
     if (Id >= 0 && static_cast<size_t>(Id) < Func.Blocks.size() &&
@@ -516,19 +539,17 @@ private:
     return SparseBlocks.lookup(Id);
   }
 
-  /// Whether \p Value, what an x86 return hands back, is the result
+  /// How much of \p Value, what an x86 return hands back, is the result
   /// register's entry value read back from the frame slot the entry block
   /// stored it to, as an alignment `push rax` ... `pop rax; ret` leaves it:
-  /// nothing else stores to the slot, and no frame address leaves the
-  /// operations that read and write the frame, so neither a callee nor a
-  /// store through a pointer reaches it. Such a return writes nothing of
-  /// its own there.
-  bool readsBackEntryValue(const MedVar &Value) {
+  /// a spill above the inferred result width may change the other bytes.
+  /// Any escape of a frame address keeps the register a possible result.
+  Origin restoredResult(const MedVar &Value) {
     // Copy propagation may name the pop's own value for the register.
     if (Value.Size != TRI.FullRegWidth || Value.Id < 0 ||
         (Value.Kind == MedVar::Reg && Value.SSAVer == 0) ||
         Func.Blocks.empty() || !Func.CompleteLiftCoverage || Func.SkippedSSA)
-      return false;
+      return Origin::Definition;
     if (Definitions.empty())
       for (const MedBlock &B : Func.Blocks)
         for (const MedOp &Op : B.Ops)
@@ -538,21 +559,62 @@ private:
     if (Load == Definitions.end() || Load->second->Opcode != NdOp::LOAD ||
         Load->second->NumInputs != 1 ||
         Load->second->MemoryAddressSpace != NdMemoryAddressSpace::Default)
-      return false;
+      return Origin::Definition;
     if (!Frame)
       Frame.emplace(Func, Image.Arch, Image.abiFormat(), Func.EntryKind);
     const auto Slot = Frame->offset(Load->second->Inputs[0]);
     if (!Slot || *Slot >= 0 || *Slot > -static_cast<int64_t>(Value.Size))
-      return false;
+      return Origin::Definition;
     if (const auto Known = SlotsReadBack.find(*Slot);
         Known != SlotsReadBack.end())
       return Known->second;
-    return SlotsReadBack[*Slot] = holdsOnlyEntryValue(*Slot, Value.Size);
+    return SlotsReadBack[*Slot] = savedResult(*Slot, Value.Size);
   }
 
-  /// Whether the frame slot at \p Slot, of \p Bytes, holds the result
-  /// register's entry value from the entry block on (readsBackEntryValue).
-  bool holdsOnlyEntryValue(int64_t Slot, uint16_t Bytes) {
+  // Win64 can describe a single push of the volatile result register
+  // as stack allocation. In an otherwise private word, a local in the
+  // upper half leaves EAX as it was on entry. A caller reading any part
+  // of the register still keeps the whole value (RestoredPrefix).
+  bool allocatesResultSlot(const MedOp &Store, int64_t Slot,
+                           uint16_t Bytes) const {
+    if (TRI.TheArch != Arch::X64 || Image.abiFormat() != BinaryFormat::COFF ||
+        Slot != -int64_t(Bytes) || Func.FrameSize != Bytes ||
+        Store.Addr != Func.Entry ||
+        Store.MemoryOrdering != NdMemoryOrdering::None ||
+        Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Store.Inputs[0].Kind != MedVar::Reg ||
+        Store.Inputs[0].RegOff != TRI.StackPointer || !Func.ExceptionMetadata)
+      return false;
+    const auto &EH = *Func.ExceptionMetadata;
+    if (!EH.CodeRange.isValid() || EH.CodeRange.Begin != Func.Entry ||
+        EH.PrologueSize >= EH.CodeRange.size() ||
+        (EH.FunctionEntry && EH.FunctionEntry != Func.Entry) ||
+        EH.UnwindFlags || !EH.FragmentRanges.empty() ||
+        EH.Personality != ExceptionPersonality::None ||
+        EH.UnwindOperations.size() != 1)
+      return false;
+    const auto &Allocation = EH.UnwindOperations.front();
+    if (Allocation.Kind != UnwindOperationKind::AllocateSmall ||
+        Allocation.SlotCount != 1 || Allocation.OpInfo ||
+        Allocation.CodeOffset != EH.PrologueSize)
+      return false;
+    auto Layout = decodeX64UnwindFrame(EH, /*AllowFrameRegister=*/false);
+    if (!Layout) {
+      llvm::consumeError(Layout.takeError());
+      return false;
+    }
+    return Layout->AllocatedBytes == Bytes;
+  }
+
+  /// The part of the frame slot at \p Slot, of \p Bytes, that holds the
+  /// register's entry value from the entry block on (restoredResult).
+  Origin savedResult(int64_t Slot, uint16_t Bytes) {
+    const bool X86 = TRI.TheArch == Arch::X86 || TRI.TheArch == Arch::X64;
+    unsigned Width =
+        X86 && Func.ReturnType && Func.ReturnType->Kind == NdTypeKind::Int
+            ? Func.ReturnType->Size
+            : 0;
+    bool LocalAbove = false;
     const auto IsStack = [&](const MedVar &V) {
       return V.Kind == MedVar::Reg && V.RegOff == TRI.StackPointer;
     };
@@ -577,7 +639,7 @@ private:
     };
     for (const MedCallInfo &Call : Func.CallInfos)
       if (llvm::any_of(Call.Args, InFrame))
-        return false;
+        return Origin::Definition;
     const MedBlock &Entry = Func.Blocks.front();
     bool EntryStore = false;
     // A call can leave its result in the register with no output of its own
@@ -589,7 +651,7 @@ private:
         if (!Followed(Phi.Output) &&
             llvm::any_of(Phi.Args,
                          [&](const auto &Arm) { return InFrame(Arm.second); }))
-          return false;
+          return Origin::Definition;
       for (const MedOp &Op : B.Ops) {
         if (&B == &Entry &&
             (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
@@ -604,27 +666,39 @@ private:
           if ((Op.Opcode != NdOp::LOAD && Op.Opcode != NdOp::STORE) || I) {
             if (InFrame(Input) && !isComparison(Op.Opcode) &&
                 (!computesAddress(Op.Opcode) || !Followed(Op.Output)))
-              return false;
+              return Origin::Definition;
             continue;
           }
           const auto At = Frame->offset(Input);
           // A stack pointer the proof cannot place may address the slot.
           if (!At && IsStack(Input))
-            return false;
+            return Origin::Definition;
           if (!At || Op.Opcode != NdOp::STORE || Op.NumInputs < 2 ||
               !Op.Inputs[1].Size || *At >= Slot + static_cast<int64_t>(Bytes) ||
               *At + static_cast<int64_t>(Op.Inputs[1].Size) <= Slot)
             continue;
           const MedVar &Stored = Op.Inputs[1];
+          // A push may make room for a local in the high bytes. Its
+          // low bytes are still the incoming register. A partial overlap
+          // with the result, even by one byte, defines a possible value.
+          if (EntryStore && Width && Width < Bytes && *At >= Slot + Width &&
+              *At + Stored.Size <= Slot + Bytes) {
+            LocalAbove = true;
+            continue;
+          }
           if (EntryStore || &B != &Entry || EntryCall || *At != Slot ||
               Stored.Kind != MedVar::Reg || Stored.RegOff != TRI.IntReturnReg ||
               Stored.SSAVer != 0 || Stored.Size != Bytes)
-            return false;
+            return Origin::Definition;
           EntryStore = true;
+          if (Width == Bytes && allocatesResultSlot(Op, Slot, Bytes))
+            Width = sizeof(uint32_t);
         }
       }
     }
-    return EntryStore;
+    if (!EntryStore)
+      return Origin::Definition;
+    return LocalAbove ? Origin::RestoredPrefix : Origin::Entry;
   }
 
   /// Whether an operation makes an address of the address it is given.
@@ -735,6 +809,9 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
   MedByteDemand &Demand = OmittedBodyDemand ? *OmittedBodyDemand : CallerDemand;
   ReturnRegisterLookup ReturnRegisters(Func, TRI, Img);
   bool JoinsReturnRegister = false;
+  const bool HasRegistration = Img.Arch == Arch::X86 && Img.isCOFF() &&
+                         Func.ExceptionMetadata &&
+                         Func.ExceptionMetadata->Registration;
   for (const MedBlock &Block : Func.Blocks) {
     for (const PhiNode &Phi : Block.Phis) {
       JoinsReturnRegister |= Phi.Output.Kind == MedVar::Reg &&
@@ -759,6 +836,10 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
           });
       if (Op.Output.Size && !Op.Output.isConst())
         Facts.Defs.try_emplace(keyOf(Op.Output), &Op);
+      if (HasRegistration)
+        if (const MedVar *Link = x86RegistrationLink(Op);
+            Link && !Link->isConst() && Link->Id >= 0)
+          Facts.RuntimeResults.insert(keyOf(*Link));
       for (const MedVar &Output : Op.IntrinsicOutputs)
         if (!Output.isConst())
           Facts.IntrinsicOutputDefs.try_emplace(keyOf(Output), &Op);
@@ -788,9 +869,9 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
       if (Clobber.Value.RegOff == TRI.IntReturnReg &&
           !Clobber.PreservedPrefixSize && VoidSites.count(Clobber.CallSiteId))
         Facts.VoidCallClobbers.insert(keyOf(Clobber.Value));
-  // A conditional void call can leave either the untouched first argument
-  // or a clobber in x0. Joining them is not a machine write. Let classify
-  // inspect the incoming edges; a real write to w0/x0 still counts above.
+  // A conditional void call can leave either the untouched entry register
+  // (x0 or v0) or a clobber. Joining them is not a machine write. Let
+  // classify inspect the incoming edges. A real write still counts above.
   if (!ReturnRegisters.canJoinEntryWithVoid() || Facts.VoidCallClobbers.empty())
     Facts.WritesReturnRegister |= JoinsReturnRegister;
   Demand.settle();
@@ -813,6 +894,15 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
     FunctionFacts::ResultUse &Use = Facts.CallResults[*Callee];
     Use.Read |= Demand.reads(Call->Output);
     Use.Returned |= Demand.handsBack(Call->Output);
+    if (Img.Arch == Arch::X64 && Img.abiFormat() == BinaryFormat::COFF &&
+        !OmittedBodyDemand && !Func.SkippedSSA && !Call->Dead &&
+        Call->Opcode == NdOp::CALL && Call->NumInputs &&
+        Call->RegisterContract == CallRegisterContract::Platform &&
+        Call->Inputs[0].isConst() && Call->Inputs[0].ConstVal == *Callee &&
+        Call->Output.Kind == MedVar::Reg &&
+        Call->Output.RegOff == TRI.IntReturnReg && !Call->SourceCallHint &&
+        !Call->ScalarCallSignature && !Call->CalleeFloatReturnBytes)
+      Use.IntegerBytes |= Demand.bytesRead(Call->Output);
   }
   return Facts;
 }
@@ -1611,13 +1701,14 @@ public:
     // the directory names as a PEXCEPTION_FILTER and reads the LONG it
     // returns to choose whether the `__except` arm runs.
     for (const ExceptionFunction &EH : Img.ExceptionMetadata.Functions)
-      if (EH.SEH)
+      if (EH.SEH) {
         for (const SEHScopeRecord &Scope : EH.SEH->Scopes)
           if (Scope.Kind == SEHScopeKind::Finally && Scope.FilterOrFinallyVA)
             TerminationHandlers.insert(Scope.FilterOrFinallyVA);
           else if (Scope.Kind == SEHScopeKind::Filter &&
                    Scope.FilterOrFinallyVA)
             ExceptionFilters.insert(Scope.FilterOrFinallyVA);
+      }
     // A Microsoft C++ unwind funclet the runtime calls on unwinding a state
     // returns nothing it reads; a catch funclet returns its continuation.
     for (const ExceptionFunction &EH : Img.ExceptionMetadata.Functions)
@@ -1649,6 +1740,9 @@ public:
         States[I].Facts = collectFacts(*States[I].Func, TRI, Img,
                                        ArgumentSources, OmittedBodyDemand);
     });
+    if (!OmittedBodyDemand && Img.Arch == Arch::X64 &&
+        Img.abiFormat() == BinaryFormat::COFF)
+      keepObservedCallBytes(ArgumentSources);
     if (Projection == MedStackProjection::Source)
       bindEmbeddedReturns();
     for (size_t I = 0; I < States.size(); ++I) {
@@ -1807,6 +1901,17 @@ private:
   std::vector<State> States;
   std::map<va_t, size_t> IndexOf;
   std::map<va_t, const LowFunc *> LowBodies;
+
+  /// The one body lifted at \p Entry, or null.
+  const LowFunc *lowBody(va_t Entry) {
+    if (LowBodies.empty())
+      for (const LowFunc &Low : Result.LowFuncs)
+        if (auto [It, Inserted] = LowBodies.try_emplace(Low.Entry, &Low);
+            !Inserted)
+          It->second = nullptr;
+    const auto Body = LowBodies.find(Entry);
+    return Body == LowBodies.end() ? nullptr : Body->second;
+  }
   /// What each declared function's declaration says: true for none.
   std::map<va_t, bool> Declared;
   std::map<va_t, std::string> Names;
@@ -1815,6 +1920,76 @@ private:
   std::set<va_t> TerminationHandlers;
   std::set<va_t> ExceptionFilters;
   std::set<va_t> CxxUnwindFunclets;
+
+  /// MOV AL after a call normally establishes a byte result. A wider
+  /// use outside the wrapper also needs the bytes the call supplied.
+  /// Check both boundaries before discounting any such call as unread.
+  void keepObservedCallBytes(const std::map<va_t, va_t> &ArgumentSources) {
+    std::map<va_t, MedByteMask> Observed;
+    for (const auto &S : States)
+      for (const auto &[Target, Use] : S.Facts.CallResults)
+        if (Use.IntegerBytes)
+          Observed[Target] |= Use.IntegerBytes;
+    const auto Defined =
+        [&](const State &S,
+            const std::map<va_t, uint16_t> &Callees) -> uint16_t {
+      if (!S.Settles || !S.IntegerResult || !S.Func->ReturnType ||
+          S.Func->DoesNotReturn || S.Func->ReturnsNoValue)
+        return 0;
+      llvm::SmallVector<MedVar, 4> Values;
+      for (const auto &Ret : S.Facts.Returns) {
+        if (!Ret.Value || Ret.Origin != ReturnRegister::Origin::Definition)
+          return 0;
+        Values.push_back(*Ret.Value);
+      }
+      return definedIntegerResultBytes(*S.Func, Img.Arch, Values, Callees);
+    };
+
+    // A call cannot justify its own width around a cycle. Establish
+    // each inner result with all calls contributing zero known bytes.
+    std::map<va_t, uint16_t> Proven;
+    std::vector<std::pair<size_t, uint16_t>> Wider;
+    for (const auto &[Entry, Mask] : Observed) {
+      const auto Target = IndexOf.find(Entry);
+      if (Target == IndexOf.end())
+        continue;
+      const auto &S = States[Target->second];
+      const auto &F = *S.Func;
+      const auto Low = F.DefinedReturnBytes;
+      if (!Low || !S.Settles || !F.ReturnType || F.ReturnType->Size != Low ||
+          Low >= TRI.FullRegWidth || !(Mask >> Low) ||
+          S.Facts.CallResults.empty())
+        continue;
+      const uint16_t Width = std::bit_ceil(unsigned(std::bit_width(Mask)));
+      if (Width > TRI.FullRegWidth || Defined(S, {}) >= Width)
+        continue;
+      std::map<va_t, uint16_t> Inputs;
+      for (const auto &[Callee, Use] : S.Facts.CallResults) {
+        const auto Inner = IndexOf.find(Callee);
+        if (Inner == IndexOf.end() || Callee == Entry)
+          continue;
+        auto [It, New] = Proven.try_emplace(Callee, 0);
+        if (New) {
+          const State &Body = States[Inner->second];
+          if (const auto Bytes = Defined(Body, {}))
+            It->second = std::min(Bytes, Body.Func->ReturnType->Size);
+        }
+        if (It->second)
+          Inputs.emplace(Callee, It->second);
+      }
+      if (!Inputs.empty() && Defined(S, Inputs) >= Width)
+        Wider.emplace_back(Target->second, Width);
+    }
+    // Decide against one snapshot, then recompute the byte demand of
+    // every changed wrapper before constructing the call graph.
+    for (const auto &[Index, Width] : Wider) {
+      auto &S = States[Index];
+      auto &F = Result.MedFuncs[S.Function];
+      F.DefinedReturnBytes = Width == TRI.FullRegWidth ? 0 : Width;
+      F.ReturnType = NdType::makeInt(Width);
+      S.Facts = collectFacts(F, TRI, Img, ArgumentSources, nullptr);
+    }
+  }
 
   // The first regparm argument can reach RET in EAX unchanged while another
   // edge leaves scratch data. A join on AMD64 can likewise merge unrelated
@@ -1990,17 +2165,11 @@ private:
     if (llvm::none_of(Phi.Args,
                       [&](const auto &A) { return Incoming(A.second); }))
       return false;
-    if (LowBodies.empty())
-      for (const LowFunc &Low : Result.LowFuncs)
-        if (auto [It, Inserted] = LowBodies.try_emplace(Low.Entry, &Low);
-            !Inserted)
-          It->second = nullptr;
-    const auto Body = LowBodies.find(Func.Entry);
-    if (Body == LowBodies.end() || !Body->second ||
-        !Body->second->hasCompleteLiftCoverage())
+    const LowFunc *Body = lowBody(Func.Entry);
+    if (!Body || !Body->hasCompleteLiftCoverage())
       return false;
     std::map<int, const LowBlock *> Blocks;
-    for (const LowBlock &B : Body->second->Blocks)
+    for (const LowBlock &B : Body->Blocks)
       if (!Blocks.emplace(B.Id, &B).second)
         return false;
     auto Keeps = [&](const LowBlock &B) {
@@ -2018,7 +2187,7 @@ private:
     // MedIR can fold a jump-only predecessor and renumber the blocks.
     // Match by instruction address, requiring a unique low edge for
     // each incoming arm.
-    const auto &Low = *Body->second;
+    const auto &Low = *Body;
     const auto Join = llvm::find_if(Low.Blocks, [&](const LowBlock &B) {
       return B.StartAddr == Exit.Block->StartAddr;
     });
@@ -2094,6 +2263,11 @@ private:
                             : F.WritesReturnRegister ? ReturnedValue::Other
                                                      : ReturnedValue::Incoming);
           break;
+        case ReturnRegister::Origin::RestoredPrefix:
+          F.Paths.push_back(entersReturnRegister(*S.Func)
+                                ? ReturnedValue::Other
+                                : ReturnedValue::RestoredPrefix);
+          break;
         case ReturnRegister::Origin::VoidCall:
           F.Paths.push_back(ReturnedValue::Nothing);
           break;
@@ -2123,6 +2297,17 @@ private:
                    P.Kind == ReturnedValue::CalleeResult;
           }))
         F.SelectsReturnValue = selectsLiteralReturns(F, TRI);
+      if (llvm::any_of(F.Paths,
+                       [](const ReturnPath &P) {
+                         return P.Kind == ReturnedValue::Undefined ||
+                                P.Kind == ReturnedValue::Nothing ||
+                                P.Kind == ReturnedValue::CalleeResult;
+                       }) &&
+          llvm::any_of(F.Paths, [](const ReturnPath &P) {
+            return P.Kind == ReturnedValue::Other;
+          }))
+        if (const LowFunc *Low = lowBody(S.Func->Entry))
+          F.ComputesReturnValue = computesResultForReturn(*Low, TRI);
       // No ordinary RETURN is not a proof of no return: an external catch
       // funclet can resume its parent and supply a value after attachment.
       // Use the shared proof, which includes exceptional edges and missing
@@ -2796,6 +2981,11 @@ private:
       if (intrinsicReturnsSystemCallResult(Id)) {
         return Record(ReturnedValue::SystemCallResult);
       }
+      if (const auto E = spu::effect(Id))
+        return Record(E->ResultBytes &&
+                              spuEffectMedShapeIsValid(Op, Img.Arch, *E)
+                          ? ReturnedValue::Other
+                          : ReturnedValue::Undefined);
       if (const auto D = ppc::fixedPoint(Id)) {
         return Record(powerPCFixedPointMedShapeIsValid(Op, Img.Arch, *D)
                           ? ReturnedValue::Other
@@ -2951,7 +3141,7 @@ private:
     if (Paths.empty())
       return {S.Facts.NeverReturns, false};
     size_t Undefined = 0, Deliberate = 0, UnlessRead = 0;
-    bool Shown = false;
+    bool Shown = false, Unwritten = false;
     for (const ReturnPath &Path : Paths)
       switch (Path.Kind) {
       case ReturnedValue::CalleeResult:
@@ -2961,12 +3151,21 @@ private:
         }
         break;
       case ReturnedValue::Unwritten:
+        Unwritten = true;
+        [[fallthrough]];
       case ReturnedValue::Nothing:
         Shown = true;
         ++Undefined;
         break;
       case ReturnedValue::Undefined:
         ++Undefined;
+        break;
+      case ReturnedValue::RestoredPrefix:
+        // Only callers ignoring the result justify discarding the high
+        // bytes. Without a caller there is no evidence of their demand.
+        if (S.Callers.empty())
+          return {};
+        ++UnlessRead;
         break;
       case ReturnedValue::Incoming:
       case ReturnedValue::ARMGuard:
@@ -2989,6 +3188,12 @@ private:
       return {true, Shown};
     if (Read || S.Facts.SelectsReturnValue)
       return {};
+    // What a compiler computes for a return alone outweighs a path that hands
+    // back what a call left: a way its tests rule out (`x >= 0x5a`, then
+    // `x > 0x59`) has nothing to set the result to.  A path from the entry
+    // that wrote the register nowhere still shows there is none.
+    if (S.Facts.ComputesReturnValue && !Unwritten)
+      return {};
     // A constant left beside a path that shows the function means no value
     // is what the code happened to hold there (`xor %eax, %eax` to store a
     // zero).  Beside a path that only leaves nothing, such as the code after
@@ -3005,6 +3210,19 @@ void settleReturnContracts(const BinaryImage &Img, PipelineResult &Result,
                            const DebugContext *Dbg,
                            MedStackProjection Projection) {
   ReturnContracts(Img, Result, Dbg, nullptr, Projection).settle();
+}
+
+std::vector<MedVar> integerReturnValues(const MedFunc &Func,
+                                        const TargetRegInfo &TRI,
+                                        const BinaryImage &Img) {
+  ReturnRegisterLookup Registers(Func, TRI, Img);
+  std::vector<MedVar> Values;
+  for (const MedBlock &Block : Func.Blocks)
+    for (size_t I = 0; I < Block.Ops.size(); ++I)
+      if (Block.Ops[I].Opcode == NdOp::RETURN)
+        if (const MedVar *Value = Registers.at(Block, I).Value)
+          Values.push_back(*Value);
+  return Values;
 }
 
 bool provesOmittedIdlePollReturnsNoValue(const BinaryImage &Img,

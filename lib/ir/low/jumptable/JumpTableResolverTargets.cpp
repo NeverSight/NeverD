@@ -27,6 +27,7 @@
 #include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/loader/MachO/EmbeddedRead.h"
+#include "neverd/support/ISAEncoding.h"
 
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/ErrorHandling.h"
@@ -82,7 +83,7 @@ bool CFGBuilder::isValidTarget(const BinaryImage &Img, va_t Target,
     return false;
   const size_t Off = static_cast<size_t>(Target - Seg->VA);
   if (!rangeInBounds(Off, Align, Seg->Data.size()) ||
-      !Img.hasExecutableCodeOwnerRange(Target, Align))
+      !hasExecutableCodeOwnerRange(Img, Target, Align, ExecutableCodeOwners))
     return false;
 
   // A chained unwind fragment has its own runtime range start, but is still
@@ -119,6 +120,49 @@ bool CFGBuilder::isValidTarget(const BinaryImage &Img, va_t Target,
   }
 
   return true;
+}
+
+std::optional<size_t>
+CFGBuilder::targetCheckWork(const BinaryImage &Img) const {
+  const auto Fragment =
+      explicitFunctionFragmentLookupWork(Img, ExecutableCodeOwners);
+  if (!Fragment)
+    return std::nullopt;
+  const auto Search = [](size_t Count) {
+    size_t Work = 1;
+    for (size_t N = Count; N > 1; N = N / 2 + N % 2)
+      ++Work;
+    return Work;
+  };
+  // An index of this image finds an owner by search; the image itself walks
+  // the whole list, and looks up the storage of each import on its way. The
+  // bytes of an instruction wider than one are always asked of the image.
+  const bool Indexed =
+      ExecutableCodeOwners && ExecutableCodeOwners->fragmentLookupWork(Img);
+  const auto Owners = [&](size_t Count) {
+    return Indexed ? Search(Count) : Count;
+  };
+  const size_t Mappings = Img.Segments.size() + Img.Sections.size();
+  size_t Work = 16;
+  if (!detail::addLinearComparisonWork(Work, *Fragment, 3) ||
+      !detail::addLinearComparisonWork(Work, Img.Segments.size(), 19) ||
+      !detail::addLinearComparisonWork(Work, Img.Sections.size(), 12) ||
+      !detail::addLinearComparisonWork(Work, Img.ImportStubRanges.size(), 3) ||
+      !detail::addLinearComparisonWork(Work,
+                                       getInsnAlignment() == 1
+                                           ? Owners(Img.Symbols.size())
+                                           : Img.Symbols.size(),
+                                       4) ||
+      !detail::addLinearComparisonWork(Work, Owners(Img.KnownCodeRanges.size()),
+                                       2) ||
+      !detail::addLinearComparisonWork(Work, Owners(Img.Imports.size()),
+                                       Indexed ? 2 : Mappings * 4 + 2))
+    return std::nullopt;
+  for (const size_t Count :
+       {Img.RuntimeFunctionAddrs.size(), Img.VerifiedFunctionEntries.size(),
+        Img.ImportStubIndices.size(), knownFunctionEntryCount(), Insns.size()})
+    Work += Search(Count) * 2;
+  return Work;
 }
 
 //===----------------------------------------------------------------------===//
@@ -169,7 +213,8 @@ bool CFGBuilder::sanityCheckTargets(const BinaryImage &Img,
     // `ret` is 1 byte), truncating an otherwise valid table at that entry.
     size_t TOff = static_cast<size_t>(Targets[I] - TSeg->VA);
     if (!rangeInBounds(TOff, getInsnAlignment(), TSeg->Data.size()) ||
-        !Img.hasExecutableCodeOwnerRange(Targets[I], getInsnAlignment())) {
+        !hasExecutableCodeOwnerRange(Img, Targets[I], getInsnAlignment(),
+                                     ExecutableCodeOwners)) {
       TruncAt = I;
       break;
     }
@@ -246,7 +291,7 @@ std::optional<va_t> decodeTableEntry(const uint8_t *P, uint16_t EntrySize,
   if (IsRelative)
     return static_cast<va_t>(((BaseAddr & AddressMask) + Entry) & AddressMask);
 
-  return Raw & AddressMask;
+  return static_cast<va_t>(Entry & AddressMask);
 }
 
 std::optional<va_t> canonicalizeAbsoluteTableCodeTarget(const BinaryImage &Img,
@@ -324,6 +369,15 @@ CFGBuilder::readTableEntries(const BinaryImage &Img, const JumpTableInfo &Info,
   va_t PrevTarget = InvalidVA;
   int DuplicateRun = 0;
   uint32_t NullSlots = 0;
+  // Sectionless ARM images have no data mapping symbols. A PC-relative
+  // branch may count from inside its table, but cannot execute a slot.
+  const bool InlineARMBytes =
+      Img.Arch == Arch::ARM && Info.IsRelative && Info.HasTargetBase &&
+      !Info.IsSigned && Info.EntrySize == sizeof(uint8_t) &&
+      EntryStride == Info.EntrySize && Info.EntryScale == arm::kInsnSize &&
+      Info.TargetBase == Info.BaseAddr + arm::kInsnSize;
+  va_t FirstCode = InvalidVA;
+  va_t LastByte = 0;
 
   for (uint32_t Position = 0; Position < Limit; ++Position) {
     const uint32_t I =
@@ -374,11 +428,12 @@ CFGBuilder::readTableEntries(const BinaryImage &Img, const JumpTableInfo &Info,
     if (const auto Mode = Info.boundedExchangeMode()) {
       // BX and A32 ALUWritePC select the state from the sum, not the
       // displacement. A mixed table cannot carry one mode per branch.
-      const auto Canonical = armExchangeTarget(Img, Target, *Mode);
+      const auto Canonical =
+          armExchangeTarget(Img, Info.KeepsState ? Target | 1 : Target, *Mode);
       if (!Canonical)
         return {};
       Target = *Canonical;
-    } else if (Info.RelativeExchangeMode == InstructionMode::Thumb) {
+    } else if (Info.IsRelative && Info.ExchangeMode == InstructionMode::Thumb) {
       return {};
     } else if (!Info.IsRelative && !Info.HasTargetBase) {
       std::optional<va_t> Canonical =
@@ -408,6 +463,12 @@ CFGBuilder::readTableEntries(const BinaryImage &Img, const JumpTableInfo &Info,
       PrevTarget = Target;
     }
 
+    if (InlineARMBytes) {
+      LastByte = std::max(LastByte, EntryVA);
+      FirstCode = std::min(FirstCode, Target);
+      if (FirstCode <= LastByte)
+        return {};
+    }
     Targets.push_back(Target);
     if (KeptIndices)
       KeptIndices->push_back(I);

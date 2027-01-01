@@ -14,6 +14,15 @@
 
 namespace neverd::mips {
 
+/// Linked classic procedure addresses need no mode tag. The console
+/// profile has separate entry rules. This alone does not prove an entry.
+inline bool hasClassicProcedureMode(const BinaryImage &Image) {
+  return isMIPS(Image.Arch) && Image.MIPS && !Image.MIPS->R5900 &&
+         Image.isELF() && !Image.IsRelocatable &&
+         (Image.Mode == InstructionMode::Default ||
+          Image.Mode == InstructionMode::MIPSClassic);
+}
+
 /// Check every local mode crossed by a unit, including zero-sized symbols.
 inline bool codeModeRangeMatches(const BinaryImage &Image, va_t Start,
                                  uint64_t Size, InstructionMode Mode) {

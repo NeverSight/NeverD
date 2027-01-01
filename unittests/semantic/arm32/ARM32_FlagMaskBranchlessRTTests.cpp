@@ -23,8 +23,42 @@ class ARM32FlagMaskRT : public SemanticRoundTripFixture,
                         public ::testing::WithParamInterface<RoundTripTC> {};
 TEST_P(ARM32FlagMaskRT, Verify) { roundTripARM32(GetParam()); }
 
+// Each selection below uses only one of the later instruction's flags.
+// The earlier comparison still supplies a live condition in the same block.
+static constexpr char SelectOnAddOverflow[] = R"(
+unsigned f(unsigned a, unsigned b) {
+  unsigned limit = 9;
+  __asm__ volatile("cmp %0, #0\n\t"
+                   "movwgt %1, #42\n\t"
+                   "movtgt %1, #1\n\t"
+                   "adds %0, %0, %2\n\t"
+                   "movvs %0, %1"
+                   : "+&r"(a), "+&r"(limit) : "r"(b) : "cc");
+  return a;
+}
+)";
+
+static constexpr char SelectOnSecondBorrow[] = R"(
+unsigned f(unsigned a, unsigned b) {
+  unsigned r = 3;
+  __asm__ volatile("cmp %1, #0\n\t"
+                   "movmi %0, #9\n\t"
+                   "cmp %1, %2\n\t"
+                   "movwlo %0, #42\n\t"
+                   "movtlo %0, #1"
+                   : "+&r"(r) : "r"(a), "r"(b) : "cc");
+  return r;
+}
+)";
+
 // clang-format off
 static const std::vector<RoundTripTC> kARM32 = {
+  {"select_add_overflow", SelectOnAddOverflow, {0x7fffffff, 1}, "ARM32FlagMask", 2},
+  {"select_add_underflow", SelectOnAddOverflow, {0x80000000, 0xffffffff}, "ARM32FlagMask", 2},
+  {"select_add_in_range", SelectOnAddOverflow, {17, 5}, "ARM32FlagMask", 2},
+  {"select_new_borrow", SelectOnSecondBorrow, {3, 9}, "ARM32FlagMask", 2},
+  {"select_no_borrow", SelectOnSecondBorrow, {0x80000000, 2}, "ARM32FlagMask", 2},
+
   // ===== sbc borrow mask: subs sets C=(a>=b unsigned); sbc rd,rd,rd = C-1. =====
   {"sbc_mask_lt",
    "int f(int a,int b){int m;"

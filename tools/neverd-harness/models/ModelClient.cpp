@@ -8,6 +8,8 @@
 //===----------------------------------------------------------------------===//
 #include "ModelClient.h"
 
+#include "project/ImageStore.h"
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDeadlineTimer>
@@ -22,17 +24,31 @@
 namespace neverd::harness {
 std::optional<QNetworkRequest> modelRequest(const ModelProfile &profile,
                                             const QString &key) {
+  if (profile.subscribed() &&
+      (!profile.isSubscriptionEndpoint() || key.isEmpty()))
+    return std::nullopt;
   if (!key.isEmpty() && !profile.carriesKeysSafely())
     return std::nullopt;
   QNetworkRequest request(profile.endpoint());
+  if (profile.subscribed())
+    request.setRawHeader("User-Agent", "NeverD-Harness/0.1.0");
+  if (profile.Plan == Subscription::OpenCodeGo) {
+    // Regular chats have a stable opaque routing ID. A standalone connection
+    // check or catalog lookup is not part of the user's conversation.
+    const auto session =
+        profile.OpenCodeSession.isEmpty()
+            ? "ses_" + QUuid::createUuid().toString(QUuid::Id128)
+            : profile.OpenCodeSession;
+    request.setRawHeader("x-opencode-session", session.toLatin1());
+  }
   request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                        QNetworkRequest::ManualRedirectPolicy);
-  if (!key.isEmpty())
-    request.setRawHeader(
-        profile.Protocol == ModelProtocol::Messages ? "x-api-key"
-                                                    : "Authorization",
-        (profile.Protocol == ModelProtocol::Messages ? key : "Bearer " + key)
-            .toUtf8());
+  if (!key.isEmpty()) {
+    const bool apiKey =
+        profile.Protocol == ModelProtocol::Messages && !profile.subscribed();
+    request.setRawHeader(apiKey ? "x-api-key" : "Authorization",
+                         (apiKey ? key : "Bearer " + key).toUtf8());
+  }
   if (profile.Protocol == ModelProtocol::Messages)
     request.setRawHeader("anthropic-version",
                          profile.AnthropicVersion.toUtf8());
@@ -49,6 +65,52 @@ thread_local QHash<CooldownKey, QDeadlineTimer> ChatCooldowns;
 CooldownKey cooldownKey(const ModelProfile &profile) {
   return {{profile.CredentialId, profile.Model},
           profile.officialDeepSeek() ? QUrl{} : profile.endpoint()};
+}
+
+QString alternateChatField(const QString &sent, const QJsonObject &response) {
+  if (sent.isEmpty() || response.contains("usage") ||
+      response.contains("choices") || response.contains("output"))
+    return {};
+  const auto error = response["error"].toObject();
+  const auto param = error["param"];
+  const auto code = error["code"];
+  const bool unsupported =
+      code == "unsupported_parameter" || code == "unknown_parameter";
+  const bool generic = code.isUndefined() || code.isNull() ||
+                       code == "invalid_request" ||
+                       code == "invalid_request_error";
+  if ((!param.isUndefined() && !param.isNull() && param != sent) ||
+      (!generic && !unsupported))
+    return {};
+  const auto other = sent == "max_tokens"
+                         ? QStringLiteral("max_completion_tokens")
+                         : QStringLiteral("max_tokens");
+  if (unsupported && param == sent)
+    return other;
+  // A generic request error needs the exact field rejection. A mention
+  // in a range or context limit error cannot authorize a second POST.
+  const auto message = error["message"].toString().simplified();
+  if (message == QStringLiteral("Unsupported parameter: '%1' is not supported "
+                                "with this model. Use '%2' instead.")
+                     .arg(sent, other) ||
+      message == QStringLiteral("Unrecognized request argument supplied: %1")
+                     .arg(sent))
+    return other;
+  return {};
+}
+
+// Never try a second API after a model, credential, capacity or generation
+// failure. An unqualified 404 can mean that the model itself is missing.
+bool unsupportedProtocol(int status, const QJsonObject &response) {
+  if ((status != 400 && status != 404 && status != 405 && status != 422) ||
+      response.contains("usage") || response.contains("output") ||
+      response.contains("choices") || response.contains("content"))
+    return false;
+  const auto error = response.value("error").toObject();
+  const auto code = error.value("code");
+  return code == "unsupported_endpoint" || code == "endpoint_not_found" ||
+         code == "unsupported_protocol" || code == "route_not_found" ||
+         (status == 405 && error.isEmpty());
 }
 
 // Retry-After is a lower bound. Ignore malformed advice, but do not
@@ -170,6 +232,14 @@ void ModelClient::watchReadProgress() {
   IdleNotice.start(model_limits::kReadIdleNoticeMs);
 }
 void ModelClient::timeout() {
+  if (Authorization.cancel()) {
+    IdleNotice.stop();
+    ModelTurn turn;
+    turn.TimedOut = true;
+    turn.Error = tr("Model authentication timed out.");
+    emit finished(turn);
+    return;
+  }
   if (!Reply)
     return;
   // A slow error body must not mask a 401 or a server Retry-After.
@@ -194,16 +264,41 @@ void ModelClient::start(const ModelProfile &profile, const QString &key,
 }
 void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
                                const QJsonObject &body) {
-  Q_ASSERT(!Reply);
+  Q_ASSERT(!running());
+  Streaming = false;
+  if (!profile.subscribed() && profile.CredentialHome.isEmpty())
+    return post(profile, key, body);
+  Timer.start(profile.TimeoutSeconds * 1000);
+  Authorization.resolve(
+      profile, key,
+      [this, profile, body](const QString &bearer, const QString &error) {
+        Timer.stop();
+        if (!error.isEmpty()) {
+          IdleNotice.stop();
+          ModelTurn turn;
+          turn.Error = error;
+          turn.Rejected = true;
+          emit finished(turn);
+          return;
+        }
+        post(profile, bearer, body);
+      });
+}
+
+void ModelClient::post(const ModelProfile &profile, const QString &key,
+                       const QJsonObject &body) {
   auto request = modelRequest(profile, key);
   if (!request) {
     Cancelled = false;
-    QTimer::singleShot(0, this, [this] {
+    QTimer::singleShot(0, this, [this, subscription = profile.subscribed()] {
       ModelTurn turn;
-      turn.Error = QCoreApplication::translate(
-          "neverd::harness::HarnessController",
-          "An API key is sent only over HTTPS, or over HTTP to this "
-          "computer. Use an HTTPS address for a remote server.");
+      turn.Error =
+          subscription
+              ? SubscriptionLogin::unavailable()
+              : QCoreApplication::translate(
+                    "neverd::harness::HarnessController",
+                    "An API key is sent only over HTTPS, or over HTTP to this "
+                    "computer. Use an HTTPS address for a remote server.");
       emit finished(turn);
     });
     return;
@@ -211,7 +306,6 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
   Key = key;
   Body.clear();
   Failure.clear();
-  Streaming = false;
   Cancelled = false;
   TimedOut = false;
   Codec = std::make_unique<ProviderCodec>(profile.Protocol);
@@ -220,13 +314,31 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
   LastProgressAtMs = 0;
   request->setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
   request->setRawHeader("Accept", "text/event-stream, application/json");
+  auto wire = body;
+  QString imageError;
+  if (!images::materialize(ImageDirectory, profile, wire, imageError)) {
+    QTimer::singleShot(0, this, [this, imageError] {
+      ModelTurn turn;
+      turn.Error = imageError;
+      emit finished(turn);
+    });
+    return;
+  }
   RequestClock.start();
   Reply = Network->post(*request,
-                        QJsonDocument(body).toJson(QJsonDocument::Compact));
+                        QJsonDocument(wire).toJson(QJsonDocument::Compact));
   const auto id = QUuid::createUuid();
   Reply->setReadBufferSize(model_limits::kMaxEventBytes);
   connect(Reply, &QNetworkReply::readyRead, this, &ModelClient::read);
-  connect(Reply, &QNetworkReply::finished, this, [this, profile, id] {
+  // Inspect the actual POST, not a preference another chat may have
+  // resolved while this one was in flight. Don't retain the request body.
+  QString field;
+  if (profile.Protocol == ModelProtocol::ChatCompletions &&
+      body.contains("max_tokens") != body.contains("max_completion_tokens"))
+    field = body.contains("max_tokens")
+                ? QStringLiteral("max_tokens")
+                : QStringLiteral("max_completion_tokens");
+  connect(Reply, &QNetworkReply::finished, this, [this, profile, id, field] {
     Timer.stop();
     QueueDeadline.stop();
     IdleNotice.stop();
@@ -275,17 +387,32 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
         Network = new QNetworkAccessManager(this);
       }
     } else if (status < 200 || status >= 300) {
-      const auto error =
-          QJsonDocument::fromJson(Body).object()["error"].toObject();
+      const auto response = QJsonDocument::fromJson(Body).object();
+      const auto error = response["error"].toObject();
       turn.Rejected =
           status == 401 || status == 402 || status == 403 || status == 407;
       turn.RateLimited = status == 429;
       turn.ContextExceeded =
           (status == 400 || status == 413 || status == 422) &&
           ProviderCodec::contextExceeded(error);
+      if (!turn.ContextExceeded &&
+          Reply->error() != QNetworkReply::OperationCanceledError &&
+          !Reply->hasRawHeader("Retry-After")) {
+        if (status == 400 || status == 422)
+          turn.AlternateChatField = alternateChatField(field, response);
+        turn.UnsupportedProtocol =
+            profile.ProtocolDefault && unsupportedProtocol(status, response);
+      }
       turn.Error = QString("HTTP %1: %2")
                        .arg(status)
                        .arg(error["message"].toString(Reply->errorString()));
+      if (profile.subscribed() && status == 401)
+        turn.Error = SubscriptionLogin::unavailable();
+      else if (profile.subscribed() && (status == 402 || status == 403))
+        turn.Error = tr("%1 declined this model (HTTP %2). Check your "
+                        "subscription and model access.")
+                         .arg(subscriptionName(profile.Plan))
+                         .arg(status);
       turn.Transient =
           status ? transientStatus(status) : transientFailure(Reply->error());
       if (turn.Transient) {
@@ -339,6 +466,11 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
     turn.QueueMs = FirstProgressMs < 0 ? elapsed : FirstProgressMs;
     if (FirstTextMs >= 0)
       turn.BodyMs = elapsed - FirstTextMs;
+    if (!field.isEmpty() && field == profile.ChatTokenTrial &&
+        turn.Error.isEmpty())
+      profile.confirmChatTokenField();
+    if (turn.Error.isEmpty() && !turn.Cancelled && !turn.MalformedResponse)
+      profile.confirmProtocol();
     if (!Key.isEmpty())
       turn.Error.replace(Key, "[redacted]");
     Key.clear();
@@ -426,6 +558,15 @@ void ModelClient::read() {
 }
 void ModelClient::cancel() {
   Cancelled = true;
+  if (Authorization.cancel()) {
+    Timer.stop();
+    IdleNotice.stop();
+    ModelTurn turn;
+    turn.Cancelled = true;
+    turn.Error = tr("Analysis cancelled.");
+    emit finished(turn);
+    return;
+  }
   if (Reply)
     Reply->abort();
 }

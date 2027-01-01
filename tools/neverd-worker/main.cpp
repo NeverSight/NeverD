@@ -3,8 +3,10 @@
 #include "EngineSymbols.h"
 #include "LineageService.h"
 #include "LoadProgress.h"
+#include "ProcessorPlugins.h"
 #include "Protocol.h"
 #include "ResourceLimits.h"
+#include "ScriptRecovery.h"
 #include "ToolQueries.h"
 #include "UnwindQuery.h"
 #include "WebEngine.h"
@@ -54,7 +56,13 @@ public:
     if (descriptor_ < 0 || _dup2(_fileno(stderr), _fileno(stdout)) != 0)
       throw std::runtime_error("Cannot isolate protocol output");
     _setmode(descriptor_, _O_BINARY);
-    _setmode(_fileno(stdin), _O_BINARY);
+    // A blocking _read holds the CRT descriptor lock. CPython inspects
+    // stdin on first import from the executor thread, while this thread
+    // is already waiting for the next frame. Keep the protocol private.
+    input_ = _dup(_fileno(stdin));
+    if (input_ < 0 || !std::freopen("NUL", "rb", stdin))
+      throw std::runtime_error("Cannot isolate protocol input");
+    _setmode(input_, _O_BINARY);
 #else
     descriptor_ = ::dup(STDOUT_FILENO);
     if (descriptor_ < 0 || ::dup2(STDERR_FILENO, STDOUT_FILENO) < 0)
@@ -65,6 +73,7 @@ public:
   }
   ~Transport() {
 #ifdef _WIN32
+    _close(input_);
     _close(descriptor_);
 #else
     ::close(descriptor_);
@@ -105,12 +114,12 @@ public:
     }
     return true;
   }
-  static bool readExact(char *buffer, std::size_t size, bool header) {
+  bool readExact(char *buffer, std::size_t size, bool header) const {
     std::size_t offset = 0;
     while (offset < size) {
 #ifdef _WIN32
-      const auto count = _read(_fileno(stdin), buffer + offset,
-                               static_cast<unsigned>(size - offset));
+      const auto count =
+          _read(input_, buffer + offset, static_cast<unsigned>(size - offset));
 #else
       const auto count = ::read(STDIN_FILENO, buffer + offset, size - offset);
 #endif
@@ -127,6 +136,9 @@ public:
   }
 
 private:
+#ifdef _WIN32
+  int input_ = -1;
+#endif
   int descriptor_ = -1;
   std::mutex mutex_;
   bool failed_ = false;
@@ -211,96 +223,6 @@ Engine::Reply scanModel(bool Rebuild, const Json &Input,
   }
   return {parseJson(Report.get()), {}};
 }
-auto jvmRecovery() {
-  static auto Recover = engineSymbol<decltype(&neverd_jvm_recover_json_v1)>(
-      "neverd_jvm_recover_json_v1");
-  return Recover;
-}
-auto luaRecovery() {
-  static auto Recover = engineSymbol<decltype(&neverd_lua_recover_json_v1)>(
-      "neverd_lua_recover_json_v1");
-  return Recover;
-}
-auto pythonRecovery() {
-  static auto Recover = engineSymbol<decltype(&neverd_python_recover_json_v1)>(
-      "neverd_python_recover_json_v1");
-  return Recover;
-}
-auto pythonNativeExport() {
-  static auto Export =
-      engineSymbol<decltype(&neverd_python_export_native_json_v1)>(
-          "neverd_python_export_native_json_v1");
-  return Export;
-}
-bool scriptOperation(const std::string &Op) {
-  return Op == "jvm_recover" || Op == "lua_recover" || Op == "python_recover" ||
-         Op == "python_export_native";
-}
-Engine::Reply recoverScript(const std::string &Op, const Json &input,
-                            std::atomic<bool> &cancelled) {
-  const auto path = stringField(input, "path");
-  const auto profile = stringField(input, "profile", "auto");
-  if (path.empty() || path.find(char(0)) != std::string::npos ||
-      profile.find(char(0)) != std::string::npos)
-    throw Error("invalid_request",
-                "A valid artifact path and profile are required");
-  auto stop = [](void *ctx) -> int {
-    return static_cast<std::atomic<bool> *>(ctx)->load();
-  };
-  const char *raw = nullptr;
-  if (Op == "jvm_recover") {
-    auto Recover = jvmRecovery();
-    if (!Recover)
-      throw Error("unsupported", "This engine does not provide JVM recovery");
-    auto Options = input.value("options", Json::object());
-    if (!Options.is_object())
-      throw Error("invalid_request", "JVM options must be an object");
-    raw = Recover(path.c_str(), Options.dump().c_str(), stop, &cancelled);
-  } else if (Op == "lua_recover") {
-    auto recover = luaRecovery();
-    if (!recover)
-      throw Error("unsupported", "This engine does not provide Lua recovery");
-    raw = recover(path.c_str(), profile.c_str(), stop, &cancelled);
-  } else {
-    int component = -1;
-    if (auto id = input.find("component"); id != input.end()) {
-      if (!id->is_number_integer() || *id < -1 ||
-          *id > std::numeric_limits<int>::max())
-        throw Error("invalid_request", "Invalid Python component ID");
-      component = id->get<int>();
-    }
-    if (Op == "python_export_native") {
-      auto exportNative = pythonNativeExport();
-      if (!exportNative)
-        throw Error("unsupported", "Native component export is unavailable");
-      const auto sha = stringField(input, "sha256"),
-                 dest = stringField(input, "destination");
-      if (component < 0 || sha.size() != 64 || dest.empty() ||
-          dest.find(char(0)) != std::string::npos)
-        throw Error(
-            "invalid_request",
-            "Native export requires a component, hash and new file path");
-      raw = exportNative(path.c_str(), profile.c_str(), component, sha.c_str(),
-                         dest.c_str(), stop, &cancelled);
-    } else {
-      auto recover = pythonRecovery();
-      if (!recover)
-        throw Error("unsupported",
-                    "This engine does not provide Python recovery");
-      raw = recover(path.c_str(), profile.c_str(), component, stop, &cancelled);
-    }
-  }
-  std::unique_ptr<const char, decltype(&neverd_free_string)> result(
-      raw, neverd_free_string);
-  if (!result)
-    throw Error("engine_error", "Script recovery returned no report");
-  if (Op == "jvm_recover") {
-    if (auto Report = tryEncodeScriptReport(result.get()))
-      return {Json{{"status", std::move(Report->Status)}},
-              std::make_shared<EncodedJson>(std::move(Report->Payload))};
-  }
-  return {parseJson(result.get()), {}};
-}
 bool isWeb(const Json &request) {
   if (!request.is_object())
     return false;
@@ -319,6 +241,9 @@ struct State {
   std::set<std::string> pending;
   std::size_t queuedBytes = 0;
   bool stopping = false;
+  // The discovery probe can run concurrently on many SDK threads. Only
+  // the executor consumes the queue, and rearms this flag under mutex.
+  std::atomic<bool> interruptIdle{false};
   bool finished = false;
   std::string revision = "0", projectId;
   // Engine background work state, shared by replies and heartbeats.
@@ -403,6 +328,7 @@ Json hello() {
                 "analysis_section_remove",
                 "analysis_snapshot",
                 "analysis_restore",
+                "initial_analysis_snapshot",
                 "prepare_analysis_views",
                 "defer_view_preparation",
                 "analysis_update_names",
@@ -413,6 +339,7 @@ Json hello() {
                 "kept_renders",
                 "listed_source_prefetch",
                 "bounded_fast_view",
+                "fast_preview",
                 "page_delta",
                 "prepare_function",
                 "functions",
@@ -546,14 +473,7 @@ Json hello() {
       result["capabilities"].push_back(operation);
   if (Engine::keepsOperandFormats())
     result["capabilities"].push_back("operand_format");
-  if (jvmRecovery())
-    result["capabilities"].push_back("jvm_recover");
-  if (pythonRecovery())
-    result["capabilities"].push_back("python_recover");
-  if (pythonNativeExport())
-    result["capabilities"].push_back("python_export_native");
-  if (luaRecovery())
-    result["capabilities"].push_back("lua_recover");
+  advertiseScriptOperations(result["capabilities"]);
   if (Engine::identifiesFiles())
     result["capabilities"].push_back("identify");
   if (Engine::loadsPdbFiles()) {
@@ -617,6 +537,8 @@ Json hello() {
       result["capabilities"].push_back(operation);
   if (Engine::recoversInterpreterSource())
     result["capabilities"].push_back("interpreter_recovery");
+  if (const auto path = bundledProcessor(); !path.empty())
+    result["bundled_processors"] = {{"Zenella", path}};
   result["web"] = WebEngine::capabilities();
   return result;
 }
@@ -712,10 +634,13 @@ void executeLoop(State &state, Transport &transport) {
           });
         while (!state.stopping && state.queue.empty() && engine.hasIdleWork()) {
           const bool wasDiscovered = discoveryComplete(state.background);
+          state.interruptIdle.store(false, std::memory_order_relaxed);
           lock.unlock();
           bool advanced = true;
           try {
-            advanced = engine.idleStep();
+            advanced = engine.idleStep([&state] {
+              return state.interruptIdle.load(std::memory_order_relaxed);
+            });
           } catch (const std::exception &) {
             // A failed step leaves its error in the published state.
           }
@@ -809,16 +734,19 @@ void executeLoop(State &state, Transport &transport) {
         if (scriptOperation(op))
           transport.send(response(value, revision(), project(), "progress",
                                   {{"phase", "reading"}}));
-        auto reply =
-            op == "object_inspect" ? inspectObject(input, request->cancelled)
-            : (op == "model_scan" || op == "model_rebuild_gguf")
-                ? scanModel(op == "model_rebuild_gguf", input,
-                            request->cancelled)
-            : scriptOperation(op) ? recoverScript(op, input, request->cancelled)
-            : webRequest          ? Engine::Reply{web.execute(op, input), {}}
-            : ToolQueries::handles(op)
-                ? Engine::Reply{tools.execute(engine, op, input), {}}
-                : engine.executeResponse(op, input);
+        auto reply = op == "object_inspect"
+                         ? inspectObject(input, request->cancelled)
+                     : (op == "model_scan" || op == "model_rebuild_gguf")
+                         ? scanModel(op == "model_rebuild_gguf", input,
+                                     request->cancelled)
+                     : scriptOperation(op)
+                         ? recoverScript(
+                               op, input,
+                               [&] { return request->cancelled.load(); }, true)
+                     : webRequest ? Engine::Reply{web.execute(op, input), {}}
+                     : ToolQueries::handles(op)
+                         ? Engine::Reply{tools.execute(engine, op, input), {}}
+                         : engine.executeResponse(op, input);
         encodedPayload = std::move(reply.encoded);
         result = response(value, revision(), project(), "ok",
                           std::move(reply.value));
@@ -968,11 +896,11 @@ int main(int argc, char **argv) {
     try {
       while (true) {
         unsigned char header[4];
-        if (!Transport::readExact(reinterpret_cast<char *>(header), 4, true))
+        if (!transport.readExact(reinterpret_cast<char *>(header), 4, true))
           break;
         const auto bytes = frameSize(header);
         std::string body(bytes, '\0');
-        Transport::readExact(body.data(), body.size(), false);
+        transport.readExact(body.data(), body.size(), false);
         Json value = Json::object();
         try {
           value = parseJson(body);
@@ -1043,6 +971,7 @@ int main(int argc, char **argv) {
                         state.active->value["operation"] != "names"))}}));
           } else if (op == "shutdown") {
             state.stopping = true;
+            state.interruptIdle.store(true, std::memory_order_relaxed);
             cancelQueued(state, transport);
             transport.send(
                 response(value, state.revision, state.projectId, "ok",
@@ -1058,6 +987,7 @@ int main(int argc, char **argv) {
                 std::make_shared<Request>(std::move(value), bytes));
             state.pending.insert(id);
             state.queuedBytes += bytes;
+            state.interruptIdle.store(true, std::memory_order_relaxed);
             lock.unlock();
             state.requestReady.notify_one();
           }
@@ -1090,6 +1020,7 @@ int main(int argc, char **argv) {
     {
       std::lock_guard lock(state.mutex);
       state.stopping = true;
+      state.interruptIdle.store(true, std::memory_order_relaxed);
       cancelQueued(state, transport);
     }
     state.requestReady.notify_one();

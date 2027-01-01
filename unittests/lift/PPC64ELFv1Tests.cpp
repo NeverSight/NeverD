@@ -22,6 +22,7 @@
 #include "neverd/loader/ELF/ELFLoader.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
+#include "neverd/loader/LoadCandidate.h"
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/ADT/StringExtras.h"
@@ -63,6 +64,8 @@ struct Fixture {
   bool Interposed = false;
   std::vector<va_t> Dynamic;
   bool Sectionless = false;
+  uint8_t OSABI = llvm::ELF::ELFOSABI_NONE;
+  uint8_t ABIVersion = 0;
   std::string yaml() const {
     auto Result =
         llvm::formatv(
@@ -135,7 +138,8 @@ ProgramHeaders:
                     .str();
     return Result;
   }
-  llvm::Expected<BinaryImage> load() const {
+  llvm::Expected<BinaryImage>
+  load(std::vector<LoadCandidate> *Rows = nullptr) const {
     llvm::SmallVector<char, 0> Storage;
     std::string Diagnostic;
     auto Object = llvm::yaml::yaml2ObjectFile(
@@ -145,6 +149,8 @@ ProgramHeaders:
     llvm::support::endian::write32(
         Storage.data() + offsetof(llvm::object::ELF64LE::Ehdr, e_flags), Flags,
         Little ? llvm::endianness::little : llvm::endianness::big);
+    Storage[llvm::ELF::EI_OSABI] = OSABI;
+    Storage[llvm::ELF::EI_ABIVERSION] = ABIVersion;
     if (Sectionless) {
       using Header = llvm::object::ELF64LE::Ehdr;
       std::fill_n(Storage.data() + offsetof(Header, e_shoff),
@@ -154,9 +160,162 @@ ProgramHeaders:
       std::fill_n(Storage.data() + offsetof(Header, e_shstrndx),
                   sizeof(Header::e_shstrndx), 0);
     }
+    if (Rows)
+      ELFLoader::identify(Object->getMemoryBufferRef(), *Rows);
     return ELFLoader().loadBuffer(Object->getMemoryBufferRef());
   }
 };
+
+void expectBothFunctionSymbols(const BinaryImage &Image) {
+  std::vector<va_t> Entries;
+  for (const auto &S : Image.Symbols)
+    if (S.IsFunc)
+      Entries.push_back(S.Addr);
+  std::sort(Entries.begin(), Entries.end());
+  EXPECT_EQ(Entries, (std::vector<va_t>{Text, Text + 8}));
+}
+
+Fixture cellPPU() {
+  Fixture F{false};
+  F.Flags = 0;
+  F.OSABI = 0x66;
+  F.SecondSymbol = OPD + 8;
+  F.Entry = *F.SecondSymbol;
+  // Each pair of big-endian words is one descriptor, with no environment.
+  F.Table = {(Text << 32) | FirstTOC, ((Text + 8) << 32) | SecondTOC};
+  return F;
+}
+
+TEST(PPC64ELFv1, CellPPUResolvesCompactDescriptorsAndPreservesTheirBytes) {
+  for (bool Stripped : {false, true}) {
+    SCOPED_TRACE(Stripped);
+    Fixture F = cellPPU();
+    if (Stripped)
+      F.SecondSymbol.reset();
+    std::vector<LoadCandidate> Rows;
+    auto I = F.load(&Rows);
+    ASSERT_EQ(Rows.size(), 1u);
+    EXPECT_TRUE(Rows[0].Loadable) << Rows[0].Reason;
+    EXPECT_EQ(Rows[0].TheArch, Arch::PPC64ELFv1);
+    ASSERT_TRUE(bool(I)) << llvm::toString(I.takeError());
+    EXPECT_EQ(I->Arch, Arch::PPC64ELFv1);
+    EXPECT_EQ(I->Entry, Text + 8);
+    ASSERT_EQ(I->PPC64Descriptors.size(), 2u);
+    for (va_t Off : {0u, 8u}) {
+      ASSERT_TRUE(I->PPC64Descriptors.count(OPD + Off));
+      const auto &D = I->PPC64Descriptors.at(OPD + Off);
+      EXPECT_EQ(D.Entry, Text + Off);
+      EXPECT_EQ(D.TOC, FirstTOC + Off);
+      EXPECT_FALSE(D.Environment);
+      ASSERT_TRUE(I->PPC64EntryContexts.count(D.Entry));
+      const auto &C = I->PPC64EntryContexts.at(D.Entry);
+      EXPECT_EQ(C.Descriptor, OPD + Off);
+      EXPECT_EQ(C.TOC, D.TOC);
+      EXPECT_TRUE(I->isRuntimeFunctionAt(D.Entry));
+      EXPECT_FALSE(I->isFunctionEntryCandidateAt(OPD + Off));
+      const auto *Bytes = I->readVA(OPD + Off, 8);
+      ASSERT_NE(Bytes, nullptr);
+      EXPECT_EQ(llvm::support::endian::read32be(Bytes), D.Entry);
+      EXPECT_EQ(llvm::support::endian::read32be(Bytes + 4), D.TOC);
+    }
+    EXPECT_EQ(I->Exports.size(), Stripped ? 0u : 2u);
+    for (const auto &E : I->Exports)
+      EXPECT_EQ(E.Addr, E.Name == "first" ? Text : Text + 8);
+    expectBothFunctionSymbols(*I);
+    if (!Stripped)
+      for (const auto &S : I->Symbols)
+        if (S.IsFunc)
+          EXPECT_EQ(S.Name, S.Addr == Text ? "first" : "second");
+  }
+}
+
+TEST(PPC64ELFv1, CellPPUSeedsEachFunctionWithItsOwnTOC) {
+  Fixture F = cellPPU();
+  F.SecondSymbol.reset();
+  auto I = F.load();
+  ASSERT_TRUE(bool(I)) << llvm::toString(I.takeError());
+  for (va_t Off : {0u, 8u}) {
+    PipelineOptions Options;
+    Options.OnlyFunctionEntries = {Text + Off};
+    Options.LiftMode = true;
+    Options.EmitDumpOutput = false;
+    llvm::LLVMContext Ctx;
+    auto R = Pipeline().run(*I, Ctx, Options);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_TRUE(R.LlvmModule);
+    EXPECT_FALSE(llvm::verifyModule(*R.LlvmModule, &llvm::errs()));
+    ASSERT_EQ(R.MedFuncs.size(), 1u);
+    bool Found = false;
+    for (const auto &B : R.MedFuncs.front().Blocks)
+      for (const auto &Op : B.Ops)
+        if (Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 &&
+            Op.Inputs[0].isConst()) {
+          EXPECT_EQ(Op.Inputs[0].ConstVal, Data + Off);
+          Found = true;
+        }
+    EXPECT_TRUE(Found);
+  }
+}
+
+TEST(PPC64ELFv1, CellPPUAcceptsOneCompleteDescriptor) {
+  Fixture F = cellPPU();
+  F.SecondSymbol.reset();
+  F.Entry = OPD;
+  F.Table.resize(1);
+  auto I = F.load();
+  ASSERT_TRUE(bool(I)) << llvm::toString(I.takeError());
+  EXPECT_EQ(I->Entry, Text);
+  ASSERT_EQ(I->PPC64Descriptors.size(), 1u);
+  EXPECT_EQ(I->PPC64Descriptors.at(OPD).TOC, FirstTOC);
+  EXPECT_FALSE(I->isRuntimeFunctionAt(Text + 8));
+}
+
+TEST(PPC64ELFv1, CellPPUUsesOnlyTheEntryDescriptorWithoutSectionEvidence) {
+  Fixture F = cellPPU();
+  F.Sectionless = true;
+  auto I = F.load();
+  ASSERT_TRUE(bool(I)) << llvm::toString(I.takeError());
+  EXPECT_EQ(I->Entry, Text + 8);
+  ASSERT_EQ(I->PPC64Descriptors.size(), 1u);
+  ASSERT_TRUE(I->PPC64Descriptors.count(F.Entry));
+  EXPECT_EQ(I->PPC64Descriptors.at(F.Entry).TOC, SecondTOC);
+  EXPECT_FALSE(I->isRuntimeFunctionAt(Text));
+}
+
+TEST(PPC64ELFv1, CellPPURequiresThePlatformAndCompleteCallableEntries) {
+  auto Reject = [](Fixture F) {
+    auto I = F.load();
+    ASSERT_FALSE(bool(I));
+    EXPECT_TRUE(
+        llvm::StringRef(llvm::toString(I.takeError())).starts_with("elf:"));
+  };
+  auto Bad = [&](auto Change) {
+    Fixture F = cellPPU();
+    Change(F);
+    Reject(F);
+  };
+  Bad([](auto &F) { F.Little = true; });
+  Bad([](auto &F) { F.Flags = 2; });
+  Bad([](auto &F) { F.ABIVersion = 1; });
+  Bad([](auto &F) { F.OSABI = llvm::ELF::ELFOSABI_NONE; });
+  Bad([](auto &F) { F.Shared = true; });
+  Bad([](auto &F) { F.Dynamic = {0, 0}; });
+  Bad([](auto &F) { F.Entry = 0; });
+  Bad([](auto &F) { F.Entry = OPD + 4; });
+  Bad([](auto &F) { F.Entry = Text; });
+  Bad([](auto &F) { F.SecondSymbol = OPD + 4; });
+  Bad([](auto &F) { F.Table[0] = (Data << 32) | FirstTOC; });
+  Bad([](auto &F) { F.Table[0] = ((Text + 2) << 32) | FirstTOC; });
+  Bad([](auto &F) { F.Table.pop_back(); });
+  Bad([](auto &F) {
+    F.Sectionless = true;
+    F.Entry = (va_t{1} << 32) | OPD;
+  });
+  Bad([](auto &F) {
+    F.Sectionless = true;
+    F.Entry += 4;
+  });
+}
 
 TEST(PPC64ELFv1, DescriptorsBindNamesEntriesAndInitializersInBothOrders) {
   for (bool Little : {false, true}) {
@@ -178,6 +337,7 @@ TEST(PPC64ELFv1, DescriptorsBindNamesEntriesAndInitializersInBothOrders) {
       for (const auto &S : I->Symbols)
         if (S.IsFunc)
           EXPECT_EQ(S.Addr, S.Name == "first" ? Text : Text + 8);
+      expectBothFunctionSymbols(*I);
       ASSERT_EQ(I->Exports.size(), 2u);
       for (const auto &E : I->Exports)
         EXPECT_EQ(E.Addr, E.Name == "first" ? Text : Text + 8);
@@ -195,6 +355,7 @@ TEST(PPC64ELFv1, StrippedOverlappingDescriptorsKeepIndependentTOCs) {
     F.SecondSymbol.reset();
     auto I = F.load();
     ASSERT_TRUE(bool(I)) << llvm::toString(I.takeError());
+    expectBothFunctionSymbols(*I);
     EXPECT_FALSE(I->PPC64Descriptors.at(OPD).Environment);
     EXPECT_EQ(I->PPC64Descriptors.at(OPD + 16).Entry, Text + 8);
     for (auto [Entry, Target] : {std::pair{Text, Data}, {Text + 8, Data + 8}}) {
@@ -303,6 +464,23 @@ TEST(PPC64ELFv1, SplitTOCDisplacementsResolveDataAndCallableValues) {
   }
 }
 
+TEST(PPC64ELFv1, StrippedDescriptorsShareOneFunctionForAnAliasedEntry) {
+  Fixture F{false};
+  F.SecondSymbol.reset();
+  F.Table[3] = Text;
+  auto I = F.load();
+  ASSERT_TRUE(bool(I)) << llvm::toString(I.takeError());
+  EXPECT_FALSE(I->PPC64EntryContexts.at(Text).TOC);
+  EXPECT_TRUE(I->Exports.empty());
+  unsigned Found = 0;
+  for (const auto &S : I->Symbols)
+    if (S.IsFunc) {
+      EXPECT_EQ(S.Addr, Text);
+      ++Found;
+    }
+  EXPECT_EQ(Found, 1u);
+}
+
 TEST(PPC64ELFv1, ConflictingTOCAliasesCannotSeedOneBody) {
   Fixture F{false};
   F.Table[3] = Text;
@@ -347,6 +525,77 @@ TEST(PPC64ELFv1, SourceCallsRequireTOCAndInitializerEvidence) {
               0x7d8903a6, 0x4e800421, 0x4e800020};
     RejectCall("initializer");
   }
+}
+
+TEST(PPC64ELFv1, CellPPUIndirectCallRequiresBothCurrentCompactFields) {
+  auto Check = [](Fixture F, std::vector<uint32_t> Setup, bool Valid,
+                  llvm::StringRef Failure = "no proven function descriptor") {
+    SCOPED_TRACE(::testing::PrintToString(Setup));
+    F.SecondSymbol.reset();
+    F.Entry = OPD;
+    F.Code = {0x7c0802a6, 0xf821ff91, 0xf8010080, 0xf8410028};
+    F.Code.insert(F.Code.end(), Setup.begin(), Setup.end());
+    // mtctr r12; mr r3,r4; bctrl; restore the caller's r2 and LR.
+    F.Code.insert(F.Code.end(),
+                  {0x7d8903a6, 0x7c832378, 0x4e800421, 0xe8410028, 0x38630001,
+                   0x38210070, 0xe8010010, 0x7c0803a6, 0x4e800020});
+    auto I = F.load();
+    ASSERT_TRUE(bool(I)) << llvm::toString(I.takeError());
+    Decoder D;
+    ASSERT_TRUE(D.init(*I));
+    auto L = CFGBuilder().build(*I, D, Text, "callback");
+    ASSERT_TRUE(L.hasCompleteLiftCoverage());
+    LowToMedConverter Convert;
+    Convert.setBinaryImage(&*I);
+    if (!Valid) {
+      try {
+        Convert.convert(L, I->Arch, BinaryFormat::ELF);
+        FAIL() << "accepted an unproven descriptor call";
+      } catch (const LowToMedConversionError &E) {
+        EXPECT_TRUE(llvm::StringRef(E.what()).contains(Failure)) << E.what();
+      }
+      return;
+    }
+    auto M = Convert.convert(L, I->Arch, BinaryFormat::ELF);
+    unsigned Calls = 0;
+    for (const auto &B : M.Blocks)
+      for (const auto &Op : B.Ops)
+        if (Op.Opcode == NdOp::INDIR_CALL) {
+          ++Calls;
+          ASSERT_GT(Op.NumInputs, 0);
+          EXPECT_EQ(Op.Inputs[0].RegOff,
+                    getTargetRegInfo(I->Arch).IntParamRegs.front());
+          EXPECT_TRUE(
+              Op.Inputs[0].Kind == MedVar::Param ||
+              (Op.Inputs[0].Kind == MedVar::Reg && Op.Inputs[0].SSAVer == 0));
+        }
+    EXPECT_EQ(Calls, 1u);
+  };
+  Fixture F = cellPPU();
+  F.Table.resize(1);
+  constexpr uint32_t EntryLoad = 0x81830000; // lwz r12,0(r3)
+  constexpr uint32_t TOCLoad = 0x80430004;   // lwz r2,4(r3)
+  Check(F, {EntryLoad, TOCLoad}, true);
+  Check(F, {TOCLoad, EntryLoad}, true);
+  Check(F, {EntryLoad}, false);
+  Check(F, {EntryLoad, 0x80440004}, false);          // Different descriptor.
+  Check(F, {EntryLoad, 0x80430008}, false);          // Wrong displacement.
+  Check(F, {0xe9830000, TOCLoad}, false);            // ld, not lwz.
+  Check(F, {EntryLoad, 0xe8430004}, false);          // ld, not lwz.
+  Check(F, {0xe9830002, TOCLoad}, false);            // lwa sign-extends.
+  Check(F, {EntryLoad, TOCLoad, 0x90830000}, false); // stw after both loads.
+  Check(F, {EntryLoad, 0xe8430006}, false);          // lwa for the TOC.
+  Check(F, {EntryLoad, TOCLoad, 0x38420001}, false); // r2 overwritten.
+  Check(F, {0xe9830000, 0xe8430008, 0xe9630010}, false); // System V loads.
+  // An indirect call establishes a use, not permission to relocate the
+  // pointer in the caller's data. Check both widths of the pointer itself.
+  F.DataWords[0] = OPD << 32;
+  Check(F, {0x80628000, EntryLoad, TOCLoad}, false, "initializer");
+  F.DataWords[0] = OPD;
+  Check(F, {0xe8628000, EntryLoad, TOCLoad}, false, "initializer");
+  Fixture SysV{false};
+  SysV.Table = {Text, FirstTOC, 0};
+  Check(SysV, {EntryLoad, TOCLoad}, false);
 }
 
 TEST(PPC64ELFv1, IndirectCallRequiresMatchingEntryTOCAndEnvironment) {

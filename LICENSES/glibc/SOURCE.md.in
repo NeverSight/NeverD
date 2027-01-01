@@ -1,0 +1,17 @@
+# GNU C Library
+
+The program `neverd` on Linux x86-64 contains the parts it uses of the GNU C
+Library @_glibc_version@, as the system it was built on provides them for
+static linking (`libc.a`, `libm.a`). `neverd-cli` and every other program load
+the library of the system they run on.
+
+Copyright (C) the Free Software Foundation, Inc. and others. The library is
+licensed under the GNU Lesser General Public License, version 2.1 or later
+(`COPYING.LIB`); `LICENSES` holds the notices of the files in it that have
+other copyright owners.
+
+Source: <https://ftp.gnu.org/gnu/glibc/>, `glibc-@_glibc_version@.tar.xz`, and
+the source package of the system's distribution for the changes it made.
+NeverD changes nothing in it. The rest of the program is NeverD's own source:
+to run it with another version of the library, build it on a system that has
+that version, or with `-DNEVERD_STATIC_ENTRY=OFF` to load the system's.

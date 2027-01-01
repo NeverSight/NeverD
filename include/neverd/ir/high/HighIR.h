@@ -16,6 +16,7 @@
 
 #include "neverd/Common.h"
 #include "neverd/ir/FloatingCallArguments.h"
+#include "neverd/ir/FrameRegion.h"
 #include "neverd/ir/NdTypes.h"
 #include "neverd/ir/SourceFrameBytes.h"
 #include "neverd/ir/SourceImageBytes.h"
@@ -146,6 +147,10 @@ struct HighExpr {
   /// the transaction but address the compiled function's actual return slot.
   std::optional<uint16_t> SourceReturnSlotOffset;
   Intrinsic IntrinsicId = Intrinsic::None;
+  /// Extent from the constant base of this exact AArch64 indexed load.
+  /// The switch resolver bounded its slot and proved the complete table.
+  /// This gives no other read of that base an index bound.
+  uint32_t AArch64DispatchBytes = 0;
 
   /// For BinOp / UnaryOp
   std::vector<std::shared_ptr<HighExpr>> Operands;
@@ -717,6 +722,8 @@ struct HighFunc {
   /// Bytes reserved below and above the synthetic entry stack pointer.
   int64_t FrameSize = 0;
   int64_t FrameHeadroom = 0;
+  /// MedFunc::ObjectRegions.
+  FrameRegions ObjectRegions;
   /// A nonzero bias means all memory accesses fit in the physical frame.
   /// Stack displacements still refer to the original register value.
   int64_t PrivateFrameBias = 0;
@@ -790,6 +797,8 @@ struct HighFunc {
   std::string ConversionFailure;
   std::optional<ExceptionFunction> ExceptionMetadata;
   bool AnalysisOnly = false;
+  /// MedFunc::ArmCxxLocalBytes.
+  uint32_t ArmCxxLocalBytes = 0;
   /// Entry-SP coordinates of frame PHIs when the Itanium C++ view enters
   /// pads only from their protected calls. The machine range edges remain
   /// unchanged. Use only after every pad has become a C++ clause.

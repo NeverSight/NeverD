@@ -4,8 +4,10 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "PipelineCallAbiDetail.h"
 #include "PipelineHighIRDetail.h"
 #include "PipelineLLVMDetail.h"
+#include "PipelineLowIRDetail.h"
 #include "gtest/gtest.h"
 
 #include "neverd/Limits.h"
@@ -36,6 +38,8 @@
 #include "neverd/support/Parallel.h"
 #include "neverd/support/StackSizeMain.h"
 
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/IR/BasicBlock.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instructions.h"
@@ -53,6 +57,7 @@
 #include <filesystem>
 #include <initializer_list>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -138,6 +143,15 @@ public:
   static std::shared_ptr<const void>
   symbolInventory(const PipelineAnalysisCache &Cache) {
     return Cache.Inventory;
+  }
+
+  static auto inventory(const BinaryImage &Image,
+                        PipelineAnalysisCache &Cache) {
+    return PipelineAnalysisCache::SymbolInventory::of(Image, Cache);
+  }
+
+  static auto calleeMemo(PipelineAnalysisCache &Cache) {
+    return Cache.calleeSignatures();
   }
 
   /// The addresses a run sharing \p Cache reads as importCallAddresses
@@ -1171,6 +1185,78 @@ TEST(PipelineOutcome, AnalysisCacheReadsTheSymbolInventoryOnce) {
 
   Cache.reset();
   EXPECT_EQ(PipelineTestPeer::symbolInventory(Cache), nullptr);
+}
+
+TEST(PipelineOutcome, OmittedCalleesShareTheImageCallIndexes) {
+  for (bool MemoFirst : {false, true}) {
+    SCOPED_TRACE(MemoFirst);
+    BinaryImage Image = selectionCacheImage(false);
+    Image.Symbols.front().Name = "worker";
+    Image.IsRelocatable = true;
+    Image.ObjectExternFunctionPointers.emplace(0x3300, "notify");
+    PipelineAnalysisCache Cache;
+    PipelineResult Run;
+    auto Memo = MemoFirst ? PipelineTestPeer::calleeMemo(Cache) : nullptr;
+    if (Memo) {
+      Memo->adopt(Image, Run);
+      EXPECT_EQ(Memo->functionNames().at(Image.Entry), "worker");
+    }
+    auto Inventory = PipelineTestPeer::inventory(Image, Cache);
+    if (!Memo)
+      Memo = PipelineTestPeer::calleeMemo(Cache);
+    Memo->adopt(Image, Run);
+    EXPECT_EQ(&Memo->functionNames(), &Inventory->functionNames(Image));
+    EXPECT_EQ(&Memo->pointerCallees(), &Inventory->Calls->pointerCallees());
+    EXPECT_EQ(Memo->pointerCallees().at(0x3300).ImportName, "notify");
+    const auto *Names = &Memo->functionNames();
+    const auto *Callees = &Memo->pointerCallees();
+
+    // Another selection may change the lift's entries, never its image.
+    Run.KnownFunctionEntries =
+        std::make_shared<const std::set<va_t>>(std::set<va_t>{Image.Entry});
+    Memo->adopt(Image, Run);
+    EXPECT_EQ(&Memo->functionNames(), Names);
+    EXPECT_EQ(&Memo->pointerCallees(), Callees);
+    Cache.reset();
+    Inventory.reset();
+    EXPECT_EQ(&Memo->functionNames(), Names);
+    EXPECT_EQ(Memo->functionNames().at(Image.Entry), "worker");
+    EXPECT_EQ(Memo->pointerCallees().at(0x3300).ImportName, "notify");
+    auto Fresh = PipelineTestPeer::inventory(Image, Cache);
+    EXPECT_NE(&Fresh->functionNames(Image), Names);
+  }
+}
+
+TEST(PipelineOutcome, CalleeNamesFollowSymbolsExportsAndTheAdoptedImage) {
+  BinaryImage Image = selectionCacheImage(false);
+  Image.Symbols.front().Name = "worker";
+  BinaryImage Other = selectionCacheImage(false);
+  Other.Symbols.front().Name = "other_worker";
+  PipelineAnalysisCache Cache;
+  PipelineResult Run;
+  const auto Memo = PipelineTestPeer::calleeMemo(Cache);
+  const auto Check = [&](const BinaryImage &Current, const char *Expected) {
+    const auto Inventory = PipelineTestPeer::inventory(Current, Cache);
+    Memo->adopt(Current, Run);
+    EXPECT_EQ(&Memo->functionNames(), &Inventory->functionNames(Current));
+    EXPECT_EQ(&Memo->pointerCallees(), &Inventory->Calls->pointerCallees());
+    EXPECT_EQ(Memo->functionNames().at(Current.Entry), Expected);
+  };
+  Check(Image, "worker");
+  Image.Exports.push_back({"exported", 1, Image.Entry});
+  Check(Image, "exported");
+  Image.Symbols.push_back(Symbol::makeFunc(0x1200, 1));
+  Image.Symbols.back().Name = "another";
+  Check(Image, "exported");
+  EXPECT_EQ(Memo->functionNames().at(0x1200), "another");
+  Check(Other, "other_worker");
+  EXPECT_EQ(Memo->functionNames().count(0x1200), 0u);
+
+  // A standalone adoption must never read the last inventory by mistake.
+  Memo->adopt(Image, Run);
+  EXPECT_EQ(Memo->functionNames().at(Image.Entry), "exported");
+  Image.Exports.clear();
+  EXPECT_EQ(Memo->functionNames().at(Image.Entry), "worker");
 }
 
 TEST(PipelineOutcome, SelectionsOutsideTheSymbolInventoryKeepTheirOwnFacts) {
@@ -2294,6 +2380,92 @@ std::unique_ptr<llvm::Module> shardModule(llvm::LLVMContext &Context,
   return Module;
 }
 
+TEST(PipelineOutcome, ReemitsAnOwnedShardWhenItsInvokeContractChanges) {
+  enum class Mode { Optimize, NoOpt, RejectReplay };
+  for (const auto M : {Mode::Optimize, Mode::NoOpt, Mode::RejectReplay}) {
+    SCOPED_TRACE(unsigned(M));
+    llvm::LLVMContext Context;
+    std::array<unsigned, 2> Attempts{};
+    auto Result = PipelineTestPeer::runShards(
+        {}, Context, 2, 2, M == Mode::NoOpt,
+        [&](unsigned Shard, llvm::LLVMContext &C) {
+          ++Attempts[Shard];
+          PipelineTestPeer::LLVMEmissionResult E;
+          if (Shard != 0) {
+            E.Module = shardModule(C, "g");
+            E.UnhandledValueIntrinsics = 2;
+            return E;
+          }
+          E.UnhandledValueIntrinsics = 3;
+          if (Attempts[0] > 1 && M == Mode::RejectReplay) {
+            E.Error = "fresh emission refused";
+            return E;
+          }
+          E.Module = shardModule(C, "f", false);
+          auto *F = E.Module->getFunction("f");
+          auto *Call = llvm::BasicBlock::Create(C, "call", F);
+          auto *Done = llvm::BasicBlock::Create(C, "done", F);
+          auto *Unwind = llvm::BasicBlock::Create(C, "unwind", F);
+          llvm::IRBuilder<> B(&F->getEntryBlock());
+          auto Personality = E.Module->getOrInsertFunction(
+              "__gxx_personality_v0",
+              llvm::FunctionType::get(B.getInt32Ty(), {}, true));
+          F->setPersonalityFn(
+              llvm::cast<llvm::Constant>(Personality.getCallee()));
+          // The optimized body loses the constant-dead invoke. Its protected
+          // call count must still match the source when the shard is published.
+          B.CreateCondBr(B.getTrue(), Done, Call);
+          B.SetInsertPoint(Call);
+          auto *Invoke = B.CreateInvoke(
+              E.Module->getOrInsertFunction("may_throw", B.getVoidTy()), Done,
+              Unwind);
+          B.SetInsertPoint(Done);
+          B.CreateRetVoid();
+          B.SetInsertPoint(Unwind);
+          auto *Pad = B.CreateLandingPad(
+              llvm::StructType::get(B.getPtrTy(), B.getInt32Ty()), 0);
+          Pad->setCleanup(true);
+          B.CreateResume(Pad);
+          exception_rewrite::setContract(
+              *F, exception_rewrite::SourceState::Complete,
+              exception_rewrite::LoweringState::Complete, 1, 1);
+          E.Sources = std::make_shared<LLVMSourceMap>();
+          E.Sources->Functions[0x1000] = F;
+          E.Sources->Observations.push_back({0x1000, {0x1004, 0}, Invoke});
+          return E;
+        });
+
+    EXPECT_EQ(Attempts[0], M == Mode::NoOpt ? 1u : 2u);
+    EXPECT_EQ(Attempts[1], 1u);
+    EXPECT_EQ(Result.UnhandledValueIntrinsics, 5u);
+    if (M == Mode::RejectReplay) {
+      EXPECT_FALSE(Result.Module);
+      EXPECT_FALSE(Result.Sources);
+      EXPECT_EQ(Result.Error,
+                "LLVM shard 0 emission failed: fresh emission refused");
+      continue;
+    }
+    ASSERT_TRUE(Result.Module) << Result.Error;
+    EXPECT_FALSE(Result.LLVMVerifierFailed);
+    EXPECT_FALSE(llvm::verifyModule(*Result.Module));
+    auto *F = Result.Module->getFunction("f");
+    ASSERT_TRUE(F);
+    EXPECT_EQ(llvm::count_if(*F,
+                             [](const llvm::BasicBlock &BB) {
+                               return llvm::isa<llvm::InvokeInst>(
+                                   BB.getTerminator());
+                             }),
+              1);
+    ASSERT_TRUE(Result.Sources);
+    EXPECT_EQ(Result.Sources->Functions.at(0x1000), F);
+    ASSERT_EQ(Result.Sources->Observations.size(), 1u);
+    const auto *Invoke = llvm::dyn_cast_or_null<llvm::InvokeInst>(
+        static_cast<llvm::Value *>(Result.Sources->Observations[0].Value));
+    ASSERT_TRUE(Invoke);
+    EXPECT_EQ(Invoke->getFunction(), F);
+  }
+}
+
 TEST(PipelineOutcome, ShardExceptionsReturnAfterEveryWorkerFinishes) {
   for (unsigned Threads : {1u, 2u}) {
     SCOPED_TRACE(Threads);
@@ -2355,28 +2527,144 @@ TEST(PipelineOutcome, ShardExceptionsReturnAfterEveryWorkerFinishes) {
 
 TEST(PipelineOutcome,
      ShardVerifierRetainsOriginalDiagnosticAndRejectsPartialOutput) {
+  for (bool NoOpt : {true, false}) {
+    SCOPED_TRACE(NoOpt);
+    llvm::LLVMContext Context;
+    std::atomic<unsigned> Finished{0};
+    auto Result = PipelineTestPeer::runShards(
+        {}, Context, 3, 2, NoOpt,
+        [&](unsigned Shard, llvm::LLVMContext &ShardContext) {
+          PipelineTestPeer::LLVMEmissionResult Emission;
+          Emission.Module = shardModule(
+              ShardContext, "function_" + std::to_string(Shard), Shard != 1);
+          Emission.UnhandledValueIntrinsics = Shard + 1;
+          Finished.fetch_add(1);
+          return Emission;
+        });
+    EXPECT_EQ(Finished.load(), 3u);
+    EXPECT_EQ(Result.Module, nullptr);
+    EXPECT_TRUE(Result.LLVMVerifierFailed);
+    EXPECT_EQ(Result.UnhandledValueIntrinsics, 6u);
+    EXPECT_NE(Result.Error.find("LLVM shard 1 verification failed"),
+              std::string::npos)
+        << Result.Error;
+    EXPECT_NE(Result.Error.find("does not have terminator"), std::string::npos)
+        << Result.Error;
+    EXPECT_NE(Result.Error.find("function_1"), std::string::npos)
+        << Result.Error;
+  }
+}
+
+TEST(PipelineOutcome,
+     LinkedFunctionOrderUsesFirstOccurrenceAndKeepsUnlistedOrder) {
+  // Match by name, even for repeated or missing entries. Extra definitions
+  // keep link order after the input functions, including across shards.
+  std::vector<MedFunc> Input;
+  for (const auto *Name :
+       {"first", "", "missing", "second", "first", "third"}) {
+    Input.emplace_back();
+    Input.back().Name = Name;
+  }
+  for (unsigned Threads : {1u, 3u}) {
+    SCOPED_TRACE(Threads);
+    llvm::LLVMContext Context;
+    auto Result = PipelineTestPeer::runShards(
+        Input, Context, 3, Threads, /*NoOpt=*/true,
+        [](unsigned Shard, llvm::LLVMContext &C) {
+          const char *const Listed[] = {"third", "second", "first"};
+          const char *const Extra[] = {"other_z", "other_a", "other_m"};
+          PipelineTestPeer::LLVMEmissionResult E;
+          E.Module = shardModule(C, Extra[Shard]);
+          auto *Body = llvm::Function::Create(
+              llvm::FunctionType::get(llvm::Type::getVoidTy(C), false),
+              llvm::GlobalValue::ExternalLinkage, Listed[Shard], *E.Module);
+          llvm::IRBuilder<>(llvm::BasicBlock::Create(C, "entry", Body))
+              .CreateRetVoid();
+          return E;
+        });
+    ASSERT_TRUE(Result.Module) << Result.Error;
+    std::vector<std::string> Actual;
+    for (const auto &F : *Result.Module)
+      Actual.push_back(F.getName().str());
+    EXPECT_EQ(Actual,
+              (std::vector<std::string>{"first", "second", "third", "other_z",
+                                        "other_a", "other_m"}));
+  }
+}
+
+TEST(PipelineOutcome, ShardObservationsKeepAnonymousAndRenamedLocalOwners) {
   llvm::LLVMContext Context;
-  std::atomic<unsigned> Finished{0};
   auto Result = PipelineTestPeer::runShards(
-      {}, Context, 3, 2, true,
-      [&](unsigned Shard, llvm::LLVMContext &ShardContext) {
-        PipelineTestPeer::LLVMEmissionResult Emission;
-        Emission.Module = shardModule(
-            ShardContext, "function_" + std::to_string(Shard), Shard != 1);
-        Emission.UnhandledValueIntrinsics = Shard + 1;
-        Finished.fetch_add(1);
-        return Emission;
+      {}, Context, 2, 2, /*NoOpt=*/true,
+      [](unsigned Shard, llvm::LLVMContext &C) {
+        const va_t Base = Shard * 0x10000;
+        const auto Name = "entry_" + std::to_string(Shard);
+        PipelineTestPeer::LLVMEmissionResult E;
+        E.Module = shardModule(C, Name);
+        E.Sources = std::make_shared<LLVMSourceMap>();
+        auto *Entry = E.Module->getFunction(Name);
+        E.Sources->Functions[Base + 0x1000] = Entry;
+        auto *Exit = Entry->front().getTerminator();
+        llvm::IRBuilder<> B(Exit);
+        const auto MakeCall = [&](va_t Address, unsigned Value,
+                                  const char *Symbol) {
+          auto *F = llvm::Function::Create(
+              llvm::FunctionType::get(B.getInt32Ty(), false),
+              llvm::GlobalValue::InternalLinkage, Symbol, *E.Module);
+          auto *Ret = llvm::IRBuilder<>(llvm::BasicBlock::Create(C, "", F))
+                          .CreateRet(B.getInt32(Value));
+          B.CreateCall(F);
+          E.Sources->Functions[Address] = F;
+          return Ret;
+        };
+        auto *First = MakeCall(Base + 0x2000, 17, "");
+        auto *Second = MakeCall(Base + 0x3000, 31, "");
+        MakeCall(Base + 0x4000, 73, "local_helper");
+        // Neither the observation order nor the source entry is a reliable
+        // instruction coordinate after optimization.
+        E.Sources->Observations.push_back(
+            {Base + 0x1000, {Base + 0x1010, 3}, Second, true});
+        E.Sources->Observations.push_back(
+            {Base + 0x2000, {Base + 0x2004, 1}, First});
+        E.Sources->Observations.push_back(
+            {Base + 0x1000, {Base + 0x1014, 2}, B.getInt32(7)});
+        E.Sources->Observations.push_back(
+            {Base + 0x1000, {Base + 0x1018, 0}, Exit});
+        E.Sources->Observations.push_back(
+            {Base + 0x3000, {Base + 0x3004, 0}, Second});
+        return E;
       });
-  EXPECT_EQ(Finished.load(), 3u);
-  EXPECT_EQ(Result.Module, nullptr);
-  EXPECT_TRUE(Result.LLVMVerifierFailed);
-  EXPECT_EQ(Result.UnhandledValueIntrinsics, 6u);
-  EXPECT_NE(Result.Error.find("LLVM shard 1 verification failed"),
-            std::string::npos)
-      << Result.Error;
-  EXPECT_NE(Result.Error.find("does not have terminator"), std::string::npos)
-      << Result.Error;
-  EXPECT_NE(Result.Error.find("function_1"), std::string::npos) << Result.Error;
+  ASSERT_TRUE(Result.Module) << Result.Error;
+  ASSERT_TRUE(Result.Sources);
+  ASSERT_EQ(Result.Sources->Observations.size(), 8u);
+  for (unsigned Shard : {0u, 1u}) {
+    SCOPED_TRACE(Shard);
+    const va_t Base = Shard * 0x10000;
+    auto *Entry = Result.Module->getFunction("entry_" + std::to_string(Shard));
+    ASSERT_NE(Entry, nullptr);
+    std::vector<llvm::Function *> Callees;
+    for (auto &I : Entry->front())
+      if (auto *Call = llvm::dyn_cast<llvm::CallInst>(&I))
+        Callees.push_back(Call->getCalledFunction());
+    ASSERT_EQ(Callees.size(), 3u);
+    for (auto *Callee : Callees)
+      ASSERT_NE(Callee, nullptr);
+    ASSERT_NE(Callees[0], Callees[1]);
+    const auto &Obs = Result.Sources->Observations;
+    EXPECT_EQ(Obs[4 * Shard].Function, Base + 0x1000u);
+    EXPECT_EQ(Obs[4 * Shard].Occurrence.Sequence, 3);
+    EXPECT_TRUE(Obs[4 * Shard].ExpressionDerived);
+    EXPECT_EQ(Obs[4 * Shard].Value, Callees[1]->front().getTerminator());
+    EXPECT_EQ(Obs[4 * Shard + 1].Value, Callees[0]->front().getTerminator());
+    EXPECT_EQ(Obs[4 * Shard + 2].Value, Entry->front().getTerminator());
+    EXPECT_EQ(Obs[4 * Shard + 3].Value, Callees[1]->front().getTerminator());
+    EXPECT_FALSE(Obs[4 * Shard + 3].ExpressionDerived);
+    auto &Functions = Result.Sources->Functions;
+    EXPECT_EQ(Functions[Base + 0x1000], Entry);
+    EXPECT_EQ(Functions[Base + 0x2000], Callees[0]);
+    EXPECT_EQ(Functions[Base + 0x3000], Callees[1]);
+    EXPECT_EQ(Functions[Base + 0x4000], Callees[2]);
+  }
 }
 
 TEST(PipelineOutcome, MissingShardModuleHasAnOwnedDiagnostic) {

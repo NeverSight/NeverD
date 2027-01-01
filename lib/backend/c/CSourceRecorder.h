@@ -53,6 +53,8 @@ public:
   std::string expression(va_t Function, const HighExpr &Expr, std::string Text);
   std::string expression(const llvm::Instruction &Value, std::string Text);
   std::optional<size_t> instruction(const llvm::Instruction &Value);
+  std::optional<size_t> frameZero(va_t Function, uint64_t RecordBytes,
+                                  uint64_t Offset, uint64_t Bytes);
   std::optional<size_t> statement(va_t Function, const HighStmt &Stmt);
   std::optional<size_t> function(va_t Entry);
   std::optional<size_t> function(const llvm::Function &Function);
@@ -63,6 +65,11 @@ public:
   /// spelling from operand text must read this, or the delimiters change the
   /// source it reproduces.
   llvm::StringRef plain(llvm::StringRef Text, std::string &Storage) const;
+  /// The bytes of the delimiter \p Text begins with, whichever recorder wrote
+  /// it, or zero.
+  static size_t markLength(llvm::StringRef Text);
+  /// The bytes of those that \p Text begins with and that end something.
+  static size_t endMarksLength(llvm::StringRef Text);
   /// A delimiter where a top-level function definition begins.
   std::string definition(std::optional<va_t> Entry);
   std::string definition(const llvm::Function &Function);
@@ -74,6 +81,8 @@ public:
   size_t positionBuffer() const { return PositionAnchors.size(); }
   /// Move a completed body's anchors to where its unchanged bytes are appended.
   void appendPositionBuffer(size_t First, uint64_t Size, uint64_t Offset);
+  /// Move a buffer's anchors as \p Size bytes go in before its byte \p At.
+  void insertIntoPositionBuffer(size_t First, uint64_t At, uint64_t Size);
   /// Publish only complete, in-bounds positions in this emission's exact text.
   bool finishPositions(llvm::StringRef Ordinary);
 
@@ -91,6 +100,7 @@ private:
     std::optional<va_t> Function;
   };
   std::vector<Event> Events;
+  std::map<size_t, CSourceFrameZero> FrameZeros;
   std::vector<std::optional<va_t>> DefinitionEntries;
   std::vector<CSourceDefinition> PositionDefinitions;
   std::vector<CSourceAnchor> PositionAnchors;

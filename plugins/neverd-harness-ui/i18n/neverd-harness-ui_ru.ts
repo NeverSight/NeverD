@@ -43,6 +43,18 @@
         <translation>Вставить в черновик</translation>
     </message>
     <message>
+        <source>Send from here</source>
+        <translation>Отправить отсюда</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>Предыдущий ответ</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>Следующий ответ</translation>
+    </message>
+    <message>
         <source>Quote in reply</source>
         <translation>Процитировать в ответе</translation>
     </message>
@@ -145,6 +157,22 @@
     <message>
         <source>%1 · %2 ms</source>
         <translation>%1 · %2 мс</translation>
+    </message>
+    <message>
+        <source>Ask separately</source>
+        <translation>Спросить отдельно</translation>
+    </message>
+    <message>
+        <source>Follow-ups</source>
+        <translation>Уточнения</translation>
+    </message>
+    <message>
+        <source>Follow-ups: %1</source>
+        <translation>Уточнения: %1</translation>
+    </message>
+    <message>
+        <source>Resume follow-up draft</source>
+        <translation>Продолжить черновик уточнения</translation>
     </message>
 </context>
 <context>
@@ -338,6 +366,10 @@
         <translation>Перетащите для перемещения · Дважды щёлкните, чтобы вернуть на место</translation>
     </message>
     <message>
+        <source>Ask about this code…</source>
+        <translation>Спросите об этом коде…</translation>
+    </message>
+    <message>
         <source>Ask about this function…</source>
         <translation>Спросите об этой функции…</translation>
     </message>
@@ -378,8 +410,8 @@
         <translation>%1 по-прежнему открывает беседу. Чтобы снова показать кнопку, выберите Плагины → NeverD Harness → Показывать кнопку «Спросить агента».</translation>
     </message>
     <message>
-        <source>Open a binary to ask about its analysis.</source>
-        <translation>Откройте двоичный файл, чтобы задавать вопросы о его анализе.</translation>
+        <source>Open a file to ask about its analysis.</source>
+        <translation>Откройте файл, чтобы задавать вопросы о его анализе.</translation>
     </message>
     <message>
         <source>Current function · %1</source>
@@ -404,6 +436,10 @@
     <message>
         <source>Stop the current response</source>
         <translation>Остановить текущий ответ</translation>
+    </message>
+    <message>
+        <source>Available when this chat is idle</source>
+        <translation>Доступно, когда в чате нет активных задач</translation>
     </message>
     <message>
         <source>Loading saved conversation…</source>
@@ -444,6 +480,18 @@
     <message>
         <source>NeverD Harness reads this analysis through the workbench and answers with evidence you can open. It proposes changes; it never makes them on its own.</source>
         <translation>NeverD Harness читает этот анализ через рабочую область и отвечает со свидетельствами, которые можно открыть. Он предлагает изменения, но никогда не вносит их сам.</translation>
+    </message>
+    <message>
+        <source>Explain this code in context</source>
+        <translation>Объясните этот код с учётом контекста</translation>
+    </message>
+    <message>
+        <source>What inputs and outputs can you verify?</source>
+        <translation>Какие входные и выходные данные можно подтвердить?</translation>
+    </message>
+    <message>
+        <source>Show the relevant lines and explain the control flow</source>
+        <translation>Покажите соответствующие строки и объясните поток управления</translation>
     </message>
     <message>
         <source>Explain what this function does</source>
@@ -498,8 +546,8 @@
         <translation>Новый чат с сообщения…</translation>
     </message>
     <message>
-        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
-        <translation>Нажмите %1, чтобы спросить об этой функции. Кнопку и заголовок окна можно перетаскивать. В меню «Ещё» (⋯) можно открыть чат в отдельном окне или сбросить его положение.</translation>
+        <source>Press %1 to ask about this code. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>Нажмите %1, чтобы спросить об этом коде. Кнопку и заголовок окна можно перетаскивать. В меню «Ещё» (⋯) можно открыть чат в отдельном окне или сбросить его положение.</translation>
     </message>
     <message>
         <source>Reset chat position</source>
@@ -635,6 +683,14 @@
         <source>Swap drafts</source>
         <translation>Поменять черновики местами</translation>
     </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>Отменить запрос</translation>
+    </message>
+    <message>
+        <source>Ask for a second opinion</source>
+        <translation>Получить второе мнение</translation>
+    </message>
 </context>
 <context>
     <name>ChatFindBar</name>
@@ -720,6 +776,18 @@
     <message>
         <source>Back to reading</source>
         <translation>Продолжить чтение</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>Копировать</translation>
+    </message>
+    <message>
+        <source>Related chats</source>
+        <translation>Связанные чаты</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>В других чатах нет таких же ссылок</translation>
     </message>
 </context>
 <context>
@@ -827,6 +895,10 @@
         <source>Search prompts in this chat</source>
         <translation>Поиск по моим вопросам в этом чате</translation>
     </message>
+    <message>
+        <source>No previous prompts</source>
+        <translation>Предыдущих вопросов нет</translation>
+    </message>
 </context>
 <context>
     <name>ShortcutGuide</name>
@@ -892,6 +964,10 @@
 </context>
 <context>
     <name>WorkspaceSettings</name>
+    <message>
+        <source>Enter while a task is running</source>
+        <translation>Клавиша Enter во время задачи</translation>
+    </message>
     <message>
         <source>Cancel</source>
         <translation>Отмена</translation>
@@ -1003,6 +1079,10 @@
     <message>
         <source>Default</source>
         <translation>По умолчанию</translation>
+    </message>
+    <message>
+        <source>Model name</source>
+        <translation>Имя модели</translation>
     </message>
 </context>
 <context>
@@ -1185,6 +1265,299 @@
     <message>
         <source>No text was saved for this evidence.</source>
         <translation>Для этого источника не сохранён текст.</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>Компоненты</translation>
+    </message>
+    <message>
+        <source>Copy preview</source>
+        <translation>Копировать предпросмотр</translation>
+    </message>
+    <message>
+        <source>Copy selection</source>
+        <translation>Копировать выделенное</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>Функции</translation>
+    </message>
+    <message>
+        <source>Instruction matches</source>
+        <translation>Совпадения в инструкциях</translation>
+    </message>
+    <message>
+        <source>Source matches</source>
+        <translation>Совпадения в исходном коде</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>Строка ВМ %1</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>Закрыть поиск</translation>
+    </message>
+    <message>
+        <source>Find in preview</source>
+        <translation>Найти в предпросмотре</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add images…</source>
+        <translation>Добавить изображения…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>Изображения (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>Можно прикрепить до %1 изображений к сообщению.</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>Прикрепить снова</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>Вписать</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>Удалить изображение</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>Недоступно</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>Открыть изображение</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>Выберите локальные файлы PNG, JPEG, WebP, GIF или BMP.</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>Снимок экрана</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>Не удалось прочитать изображение или оно слишком большое.</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>Не удалось закодировать изображение.</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>Изображение не поддерживается, анимировано или слишком велико: %1</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>Советник</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>Разовый вопрос</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>Спросить разово</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>Будет отправлен только этот текст. Чат не изменится.</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>Последний ответ</translation>
+    </message>
+</context>
+<context>
+    <name>GoalEditor</name>
+    <message>
+        <source>Persistent goal</source>
+        <translation>Постоянная цель</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>Начать новую цель</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Закрыть</translation>
+    </message>
+    <message>
+        <source>Pause goal</source>
+        <translation>Приостановить цель</translation>
+    </message>
+    <message>
+        <source>Save and resume</source>
+        <translation>Сохранить и возобновить</translation>
+    </message>
+    <message>
+        <source>Start goal</source>
+        <translation>Запустить цель</translation>
+    </message>
+    <message>
+        <source>Describe the expected outcome and when it is complete…</source>
+        <translation>Опишите ожидаемый результат и условие завершения…</translation>
+    </message>
+    <message>
+        <source>Total token budget</source>
+        <translation>Общий бюджет токенов</translation>
+    </message>
+    <message>
+        <source>Maximum rounds</source>
+        <translation>Максимум раундов</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>Без ограничений</translation>
+    </message>
+    <message>
+        <source>Usage so far: %1 tokens · Rounds: %2</source>
+        <translation>Использовано токенов: %1 · Раундов: %2</translation>
+    </message>
+    <message>
+        <source>Current progress</source>
+        <translation>Текущий прогресс</translation>
+    </message>
+    <message>
+        <source>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</source>
+        <translation>Оставьте бюджет пустым, чтобы не ограничивать токены. В одном раунде может быть несколько запросов. Лимиты и тарифы провайдера по-прежнему действуют.</translation>
+    </message>
+    <message>
+        <source>The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server&apos;s metering is authoritative. Resuming a goal keeps the budget already used.</source>
+        <translation>Бюджет охватывает ввод, вывод, подзадачи и сжатие контекста. Каждый запрос сначала резервирует оценку; решающим является учёт на сервере. При возобновлении цели израсходованная часть бюджета не сбрасывается.</translation>
+    </message>
+</context>
+<context>
+    <name>GoalStrip</name>
+    <message>
+        <source>Resume</source>
+        <translation>Возобновить</translation>
+    </message>
+    <message>
+        <source>In progress</source>
+        <translation>Выполняется</translation>
+    </message>
+    <message>
+        <source>Completed</source>
+        <translation>Завершена</translation>
+    </message>
+    <message>
+        <source>Goal</source>
+        <translation>Цель</translation>
+    </message>
+    <message>
+        <source>Paused</source>
+        <translation>Приостановлена</translation>
+    </message>
+    <message>
+        <source>Needs attention</source>
+        <translation>Требует внимания</translation>
+    </message>
+</context>
+<context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Back</source>
+        <translation>Назад</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>Лимит проверок исчерпан. Задайте новую цель, чтобы продолжить.</translation>
+    </message>
+    <message>
+        <source>Contacting the model.</source>
+        <translation>Обращение к модели.</translation>
+    </message>
+    <message>
+        <source>The goal, token budget or round limit is invalid.</source>
+        <translation>Цель, бюджет токенов или лимит раундов некорректны.</translation>
+    </message>
+    <message>
+        <source>The goal has reached its budget or round limit. Adjust the goal settings first.</source>
+        <translation>Цель исчерпала бюджет или лимит раундов. Сначала измените параметры цели.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatPassage</name>
+    <message>
+        <source>Ask about this passage…</source>
+        <translation>Спросить об этом фрагменте…</translation>
+    </message>
+    <message>
+        <source>Close (Esc)</source>
+        <translation>Закрыть (Esc)</translation>
+    </message>
+    <message>
+        <source>Only this quote and your follow-ups are sent. The main chat stays separate.</source>
+        <translation>Отправляются только цитата и уточнения. Основная беседа не меняется.</translation>
+    </message>
+    <message>
+        <source>Original unavailable · Saved quote</source>
+        <translation>Оригинал недоступен · Сохранённая цитата</translation>
+    </message>
+    <message>
+        <source>Quote latest answer in main chat</source>
+        <translation>Цитировать последний ответ в основной беседе</translation>
+    </message>
+    <message>
+        <source>Send follow-up</source>
+        <translation>Отправить уточнение</translation>
+    </message>
+    <message>
+        <source>Stop follow-up</source>
+        <translation>Остановить уточнение</translation>
+    </message>
+    <message>
+        <source>Working…</source>
+        <translation>Подготовка ответа…</translation>
+    </message>
+    <message>
+        <source>Use this selection</source>
+        <translation>Использовать выделение</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatQuotes</name>
+    <message>
+        <source>Next quote</source>
+        <translation>Следующая цитата</translation>
+    </message>
+    <message>
+        <source>Previous quote</source>
+        <translation>Предыдущая цитата</translation>
+    </message>
+    <message>
+        <source>Remove quote</source>
+        <translation>Убрать цитату</translation>
+    </message>
+    <message>
+        <source>Show original passage</source>
+        <translation>Показать оригинал</translation>
     </message>
 </context>
 </TS>

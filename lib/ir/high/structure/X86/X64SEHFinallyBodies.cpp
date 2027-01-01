@@ -4,10 +4,11 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "../../pass/HighFrameAddress.h"
+#include "../SEHFilterValues.h"
 #include "../SEHFinallyBodiesDetail.h"
+#include "../SEHFrameTouches.h"
 
-#include "neverd/Limits.h"
+#include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/HighSourceFlow.h"
 
@@ -24,70 +25,38 @@ namespace neverd {
 namespace seh_finally {
 namespace {
 
-/// A parameter a function homes, and how many of its low bytes the slot holds.
+/// An incoming parameter the prologue saves in the function's frame.
 struct HomedParameter {
   MedVar Var;
   uint16_t Bytes = 0;
+  /// Whether the function gives the parameter another value or name, which its
+  /// home does not follow.
+  bool Moves = false;
+  /// The statement that saves it.  A home nothing in the function reads leaves
+  /// none behind in HighIR.
+  const HighStmt *Save = nullptr;
 };
 
-/// The incoming parameter a function homes at entry-SP displacement \p Offset,
-/// as a Win64 prologue spills `[rsp + k] = arg`.  Only the statements before
-/// the first structured region are consulted, and a displacement written more
-/// than once, or by a non-parameter, yields nothing there.
+/// The parameters \p Func saves for its callbacks by their entry-SP
+/// displacement (HighFunc::SEHHomedArguments).  A store to a home that is not
+/// its \ref HomedParameter::Save is for the caller to find.
 std::map<int64_t, HomedParameter> homedParameters(const HighFunc &Func,
                                                   Arch TargetArch) {
   std::map<int64_t, HomedParameter> Homed;
-  std::set<int64_t> Ambiguous;
-  size_t Budget = limits::kMaxCxxObjectAddressWork;
-  for (const HighStmt &S : Func.Body) {
-    if (S.Kind == StmtKind::SEHTry || S.Kind == StmtKind::CxxTry ||
-        S.Kind == StmtKind::ItaniumTry)
-      break;
-    if (S.Kind != StmtKind::Store || !S.StoreAddr || !S.StoreVal)
-      continue;
-    const auto Offset =
-        high_detail::frameAddressOffset(S.StoreAddr, Func, TargetArch, Budget);
-    if (!Offset)
-      continue;
-    if (!Ambiguous.insert(*Offset).second) {
-      Homed.erase(*Offset);
-      continue;
-    }
-    // The store's value says how many of the parameter's bytes the slot
-    // holds: an `int` homes four.  Only the prologue's proof
-    // (collectLowSEHHomedArguments) says that nothing else, in the protected
-    // ranges or after them, writes the slot.
-    const ExprPtr &V = S.StoreVal;
-    const uint16_t Width = getTargetRegInfo(TargetArch).PointerSize;
-    const auto Proven = Func.SEHHomedArguments.find(*Offset);
-    if (V->Kind == ExprKind::Var && V->Var.Kind == MedVar::Param &&
-        S.StoreAddr->Type && S.StoreAddr->Type->Size == Width && V->Type &&
-        V->Type->Size && V->Type->Size <= Width &&
-        Proven != Func.SEHHomedArguments.end() &&
-        Proven->second.Position == static_cast<unsigned>(V->Var.Id) &&
-        Proven->second.Bytes == V->Type->Size)
-      Homed.emplace(*Offset, HomedParameter{V->Var, V->Type->Size});
-  }
-  // A home nothing in the function reads leaves no store behind in HighIR; the
-  // prologue's own says what it holds.
-  for (const auto &[Offset, Home] : Func.SEHHomedArguments) {
-    const unsigned Position = Home.Position;
-    if (Homed.count(Offset) || Ambiguous.count(Offset) ||
-        Position >= Func.Params.size() || !Home.Bytes)
+  for (const auto &[At, Home] : Func.SEHHomedArguments) {
+    if (Home.Position >= Func.Params.size() || !Home.Bytes)
       continue;
     MedVar Param;
     Param.Kind = MedVar::Param;
     Param.TheArch = TargetArch;
-    Param.Id = static_cast<int>(Position);
+    Param.Id = static_cast<int>(Home.Position);
     Param.SSAVer = 0;
     Param.RenameTag = -1;
-    Param.RegOff = Func.Params[Position].RegOff;
+    Param.RegOff = Func.Params[Home.Position].RegOff;
     Param.Size = getTargetRegInfo(TargetArch).PointerSize;
-    Homed.emplace(Offset, HomedParameter{Param, Home.Bytes});
+    Homed.emplace(At, HomedParameter{Param, Home.Bytes});
   }
-  // The home keeps the incoming value; a parameter the function assigns or
-  // merges under another name no longer spells it.
-  auto Reassigned = [&](const MedVar &V) {
+  const auto Reassigned = [](const MedVar &V) {
     return V.Kind == MedVar::Param && (V.SSAVer != 0 || V.RenameTag >= 0);
   };
   std::set<int> Moved;
@@ -105,14 +74,46 @@ std::map<int64_t, HomedParameter> homedParameters(const HighFunc &Func,
     if (S.Dst && S.Dst->Kind == ExprKind::Var &&
         S.Dst->Var.Kind == MedVar::Param)
       Moved.insert(S.Dst->Var.Id);
-    forEachExpr(S, Visit);
+    forEachExprAndFilter(S, Visit);
   });
-  for (auto It = Homed.begin(); It != Homed.end();)
-    if (Moved.count(It->second.Var.Id))
-      It = Homed.erase(It);
-    else
-      ++It;
+  for (auto &[At, Home] : Homed)
+    Home.Moves = Moved.count(Home.Var.Id);
+  // The prologue runs before the first structured region.
+  std::set<const HighStmt *> Definitions;
+  const std::map<VarKey, int64_t> Aliases =
+      frameAliases(Func.Body, TargetArch, Definitions);
+  for (const HighStmt &S : Func.Body) {
+    if (S.Kind == StmtKind::SEHTry || S.Kind == StmtKind::CxxTry ||
+        S.Kind == StmtKind::ItaniumTry)
+      break;
+    if (S.Kind != StmtKind::Store || !S.StoreAddr || !S.StoreVal ||
+        !S.StoreVal->Type)
+      continue;
+    const auto At = entryDistance(S.StoreAddr.get(), TargetArch, Aliases);
+    const auto Home = At ? Homed.find(*At) : Homed.end();
+    const HighExpr *Value = seh_filter::peelViews(S.StoreVal.get());
+    if (Home == Homed.end() || Home->second.Save || !Value ||
+        Value->Kind != ExprKind::Var || Value->Var.Kind != MedVar::Param ||
+        Value->Var.Id != Home->second.Var.Id || Reassigned(Value->Var) ||
+        S.StoreVal->Type->Size != Home->second.Bytes)
+      continue;
+    Home->second.Save = &S;
+    if (Value == S.StoreVal.get())
+      Home->second.Var = Value->Var;
+  }
   return Homed;
+}
+
+/// The frame Windows passes as the second argument of an x64 callback.
+ExprPtr establisherFrame(const MedVar &EntrySP, uint64_t FrameBytes) {
+  const TypeRef Word = NdType::makeInt(EntrySP.Size, false);
+  ExprPtr Base = HighExpr::makeVar(EntrySP, Word);
+  if (!FrameBytes)
+    return Base;
+  return HighExpr::makeBinop(
+      NdOp::INT_SUB, std::move(Base),
+      HighExpr::makeConst(FrameBytes, EntrySP.Size,
+                          ConstantAddressProvenance::Scalar));
 }
 
 /// The funclet body projected into the parent frame: the establisher-frame
@@ -123,9 +124,8 @@ std::map<int64_t, HomedParameter> homedParameters(const HighFunc &Func,
 /// filter's exception pointers), with the funclet's names moved past
 /// \p Names.  Nullopt when they cannot move.
 std::optional<std::vector<HighStmt>>
-projectFuncletBody(const std::vector<HighStmt> &FuncletBody,
-                   const HighFunc &Parent, Arch TargetArch, uint64_t FrameBytes,
-                   const ExprPtr &First,
+projectFuncletBody(const std::vector<HighStmt> &FuncletBody, Arch TargetArch,
+                   uint64_t FrameBytes, const ExprPtr &First,
                    const std::map<int64_t, HomedParameter> &Homed,
                    const MedVar &EntrySP, FuncletNames &Names) {
   const TargetRegInfo &TRI = getTargetRegInfo(TargetArch);
@@ -145,12 +145,9 @@ projectFuncletBody(const std::vector<HighStmt> &FuncletBody,
       return Value;
     }
     if (E->Var.Kind == MedVar::Param && E->Var.Id == 1) {
-      ExprPtr Base = HighExpr::makeVar(EntrySP, NdType::makeInt(8, false));
-      ExprPtr Rebased = HighExpr::makeBinop(
-          NdOp::INT_SUB, Base,
-          HighExpr::makeConst(FrameBytes, 8,
-                              ConstantAddressProvenance::Scalar));
-      Rebased->Type = E->Type ? E->Type : NdType::makeInt(8, false);
+      ExprPtr Rebased = establisherFrame(EntrySP, FrameBytes);
+      if (E->Type)
+        Rebased->Type = E->Type;
       return Rebased;
     }
     return E;
@@ -159,15 +156,17 @@ projectFuncletBody(const std::vector<HighStmt> &FuncletBody,
   // A load of a homed slot no wider than what the parent saved there is the
   // homed parameter, or its low bytes.
   if (!Homed.empty()) {
-    size_t Budget = limits::kMaxCxxObjectAddressWork;
+    std::set<const HighStmt *> Definitions;
+    const std::map<VarKey, int64_t> Aliases =
+        frameAliases(Body, TargetArch, Definitions);
     mapExprs(Body, [&](ExprPtr E) -> ExprPtr {
       if (!E || E->Kind != ExprKind::Load || E->Operands.size() != 1 ||
           !E->Type || !E->Type->Size || E->Type->Size > TRI.PointerSize ||
           E->MemoryOrdering != NdMemoryOrdering::None ||
           E->MemoryAddressSpace != NdMemoryAddressSpace::Default)
         return E;
-      const auto Offset = high_detail::frameAddressOffset(
-          E->Operands[0], Parent, TargetArch, Budget);
+      const auto Offset =
+          entryDistance(E->Operands[0].get(), TargetArch, Aliases);
       if (!Offset)
         return E;
       auto It = Homed.find(*Offset);
@@ -195,7 +194,7 @@ projectFuncletBody(const std::vector<HighStmt> &FuncletBody,
 bool readsEstablisherFrame(const std::vector<HighStmt> &Stmts) {
   bool Found = false;
   walkStmts(Stmts, [&](const HighStmt &S) {
-    forEachExpr(S, [&](const ExprPtr &Root) {
+    forEachExprAndFilter(S, [&](const ExprPtr &Root) {
       std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
         if (!E || Found)
           return;
@@ -210,51 +209,232 @@ bool readsEstablisherFrame(const std::vector<HighStmt> &Stmts) {
   return Found;
 }
 
-/// Whether \p Stmts name \p Parent's entry stack pointer.
-bool namesFrame(const std::vector<HighStmt> &Stmts, const HighFunc &Parent) {
-  bool Used = false;
-  std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
-    if (!E || Used)
-      return;
-    if (E->Kind == ExprKind::Var &&
-        isSyntheticEntryStackPointer(E->Var, Parent, Arch::X64))
-      Used = true;
-    E->forEachChildExpr(Visit);
-  };
-  walkStmts(Stmts, [&](const HighStmt &S) { forEachExpr(S, Visit); });
-  return Used;
-}
-
 /// A finally callback takes only (flag, frame) and a filter only (exception
 /// pointers, frame), each in its register, and neither reads a register of the
 /// parent: the dispatcher calls them with its own.  The frame
 /// rebases onto the parent's entry stack pointer by the bytes its prologue
-/// allocates, and a home slot it reads is the argument the parent saved there.
+/// allocates, and a home slot it reads is the argument the parent saved there,
+/// unless something may have changed it since.
 class X64Projection final : public HandlerProjection {
 public:
-  explicit X64Projection(HighFunc &Parent) : Parent(Parent) {}
+  X64Projection(HighFunc &Parent, const CallbackLookup &Callback)
+      : Parent(Parent), Callback(Callback) {}
 
   void prepare(FuncletNames &Names) override {
-    Homed = homedParameters(Parent, Arch::X64);
     EntrySP = entryStackPointer(Parent, Arch::X64, Names);
+    Own = touchesOf(Parent.Body);
+    const std::map<int64_t, HomedParameter> Saved =
+        homedParameters(Parent, Arch::X64);
+    if (Saved.empty())
+      return;
+    partChanged(Saved, Names);
+    for (const auto &[At, Home] : Saved)
+      if (!Home.Save)
+        Unfilled.emplace(At, Home);
   }
 
   std::optional<std::vector<HighStmt>>
   project(const HighFunc &Handler, const std::set<va_t> &UnwindTargets,
           const ExprPtr &Flag, FuncletNames &Names) override {
-    return projectBody(Handler, &UnwindTargets, Flag, Names);
+    return spelled(Handler, &UnwindTargets, Flag, Names);
   }
 
   std::optional<std::vector<HighStmt>>
   projectFilter(const HighFunc &Filter, const ExprPtr &Pointers,
                 FuncletNames &Names) override {
-    return projectBody(Filter, nullptr, Pointers, Names);
+    return spelled(Filter, nullptr, Pointers, Names);
   }
 
 private:
   HighFunc &Parent;
+  const CallbackLookup &Callback;
+  /// The homes that hold their argument whenever a callback runs.  Any other
+  /// is a variable the parent sets from its parameter.
   std::map<int64_t, HomedParameter> Homed;
+  /// Those of all that no statement of the parent fills.
+  std::map<int64_t, HomedParameter> Unfilled;
+  /// What the parent's own statements touch of its frame.
+  FrameTouches Own;
   MedVar EntrySP;
+
+  /// What \p Body, spelled in the parent, touches of its frame, but for the
+  /// statements \p Definitions.
+  static FrameTouches touchesOf(const std::vector<HighStmt> &Body,
+                                const std::set<va_t> &Callbacks = {},
+                                std::set<const HighStmt *> Definitions = {}) {
+    size_t Budget = limits::ir::kSEHFilterFrameScanWork;
+    const std::map<VarKey, int64_t> Aliases =
+        frameAliases(Body, Arch::X64, Definitions);
+    return frameTouches(Body, Arch::X64, Aliases, Definitions, Budget,
+                        Callbacks);
+  }
+
+  /// Whether \p Home, saved at \p At, may lie in what is reached through the
+  /// frame address \p Address.  A caller passes its words as one object to
+  /// whoever walks them, and the return address parts them from the frame.
+  /// In the frame an object ends where \p Regions says, if anything does.
+  static bool leadsTo(int64_t Address, int64_t At, const HomedParameter &Home,
+                      const FrameRegions &Regions) {
+    if (Address >= At + Home.Bytes)
+      return false;
+    if (At >= 0)
+      return Address >= 0;
+    if (Regions && !Regions->Indexed)
+      for (const FrameRegion &Object : Regions->Regions)
+        if (Object.Begin <= Address && Address < Object.End)
+          return At < Object.End;
+    return true;
+  }
+
+  /// Whether an address \p Touches hands on may lead to \p Home.
+  static bool handsOn(const FrameTouches &Touches, int64_t At,
+                      const HomedParameter &Home, const FrameRegions &Regions) {
+    const auto Leads = [&](int64_t Address) {
+      return leadsTo(Address, At, Home, Regions);
+    };
+    return Touches.Lost || llvm::any_of(Touches.Addresses, Leads) ||
+           llvm::any_of(Touches.KeptAddresses,
+                        [&](const auto &Kept) { return Leads(Kept.Address); });
+  }
+
+  static bool mayChange(const FrameTouches &Touches, int64_t At,
+                        const HomedParameter &Home,
+                        const FrameRegions &Regions) {
+    return handsOn(Touches, At, Home, Regions) ||
+           llvm::any_of(Touches.Writes, [&](const auto &Write) {
+             return Write.first < At + Home.Bytes &&
+                    At < Write.first + static_cast<int64_t>(Write.second);
+           });
+  }
+
+  /// What the body \p Body of the callback at \p Entry, spelled in the parent,
+  /// touches of its frame.  One that hands its whole frame on may reach
+  /// anything.
+  FrameTouches touchesOfCallback(const std::vector<HighStmt> &Body,
+                                 va_t Entry) const {
+    FrameTouches Touches = touchesOf(Body);
+    const auto Frame = Parent.SEHTerminationFrameBytes.find(Entry);
+    Touches.Lost |= Frame != Parent.SEHTerminationFrameBytes.end() &&
+                    Touches.takes(-static_cast<int64_t>(Frame->second));
+    return Touches;
+  }
+
+  /// Parts the homes \p Saved: one that a callback of the parent or a
+  /// statement behind the prologue writes, or whose address either hands on, is
+  /// a variable.  The prologue's own proof (collectLowSEHHomedArguments) knows
+  /// the stores through the stack pointer alone, not through an address another
+  /// block left in a register.  A callback this cannot spell in the parent may
+  /// write any home.
+  void partChanged(const std::map<int64_t, HomedParameter> &Saved,
+                   FuncletNames Names) {
+    std::set<va_t> Callbacks;
+    for (const SEHScopeRecord &Scope : Parent.ExceptionMetadata->SEH->Scopes)
+      if (Scope.Kind != SEHScopeKind::CatchAll && Scope.FilterOrFinallyVA &&
+          !Parent.ExceptionMetadata->ownsCode(Scope.FilterOrFinallyVA))
+        Callbacks.insert(Scope.FilterOrFinallyVA);
+    std::vector<FrameTouches> Others;
+    for (const va_t Entry : Callbacks) {
+      const HighFunc *Handler = Callback(Entry);
+      const auto Body = Handler && Handler != &Parent
+                            ? projectBody(*Handler, nullptr, nullptr, Names)
+                            : std::nullopt;
+      if (Body)
+        Others.push_back(touchesOfCallback(*Body, Entry));
+      else
+        Others.emplace_back().Lost = true;
+    }
+    std::set<const HighStmt *> Saves;
+    for (const auto &[At, Home] : Saved)
+      Saves.insert(Home.Save);
+    const FrameTouches Parents = touchesOf(Parent.Body, Callbacks, Saves);
+    for (const auto &[At, Home] : Saved) {
+      const bool Changes =
+          Home.Moves || mayChange(Parents, At, Home, Parent.ObjectRegions) ||
+          llvm::any_of(Others,
+                       [&, At = At, &Home = Home](const FrameTouches &Touches) {
+                         return mayChange(Touches, At, Home, std::nullopt);
+                       });
+      if (!Changes)
+        Homed.emplace(At, Home);
+    }
+  }
+
+  /// Whether every place \p Touches reaches of the parent's frame is one the
+  /// parent's own statements say something of.  What its prologue saved in
+  /// any other left no statement behind.
+  bool staysInKnownPlaces(const FrameTouches &Touches) const {
+    const auto Holds = [&](int64_t At, uint64_t Size) {
+      return llvm::any_of(Own.Bytes, [&](const auto &Known) {
+        return Known.first <= At &&
+               At + static_cast<int64_t>(Size) <=
+                   Known.first + static_cast<int64_t>(Known.second);
+      });
+    };
+    const auto Names = [&](int64_t At) {
+      return Own.takes(At) || Holds(At, 1);
+    };
+    return !Touches.Lost &&
+           llvm::all_of(Touches.Bytes,
+                        [&](const auto &Bytes) {
+                          return Holds(Bytes.first, Bytes.second);
+                        }) &&
+           llvm::all_of(Touches.Addresses, Names) &&
+           llvm::all_of(Touches.KeptAddresses,
+                        [&](const auto &Kept) { return Names(Kept.Address); });
+  }
+
+  /// The body of \p Callback as projectBody spells it, unless it may read what
+  /// the parent's prologue saved without leaving a statement.
+  std::optional<std::vector<HighStmt>>
+  spelled(const HighFunc &Callback, const std::set<va_t> *UnwindTargets,
+          const ExprPtr &First, FuncletNames &Names) {
+    auto Body = projectBody(Callback, UnwindTargets, First, Names);
+    if (!Body)
+      return std::nullopt;
+    const FrameTouches Touches = touchesOfCallback(*Body, Callback.Entry);
+    if (Parent.FrameSize <= 0 && !staysInKnownPlaces(Touches))
+      return std::nullopt;
+    for (const auto &[At, Home] : Unfilled)
+      if (Touches.reads(At, Home.Bytes) ||
+          handsOn(Touches, At, Home, std::nullopt))
+        return std::nullopt;
+    return Body;
+  }
+
+  /// A nested filter left as a call gets the handler's own stack, which
+  /// disappears if we move the handler's statements into its parent.
+  bool needsOwnFrame(const HighFunc &Handler) const {
+    bool Needed = false;
+    walkStmts(Handler.Body, [&](const HighStmt &S) {
+      for (const HighEHClause &Clause : S.EHClauses) {
+        if (Clause.Kind != HighEHClauseKind::SEHExcept || Clause.FilterValue ||
+            !Clause.FilterOrActionVA)
+          continue;
+        const HighFunc *Filter = Callback(Clause.FilterOrActionVA);
+        Needed |= !Filter || Filter->Params.size() > 1;
+      }
+    });
+    return Needed;
+  }
+
+  /// Preserve the two calls and their distinct frames. A local unwind that
+  /// must jump into the parent cannot cross an ordinary C call.
+  std::optional<std::vector<HighStmt>> callHandler(const HighFunc &Handler,
+                                                   const ExprPtr &Flag) const {
+    const auto Frame = Parent.SEHTerminationFrameBytes.find(Handler.Entry);
+    if (!Flag || Handler.Params.size() != 2 || Parent.FrameSize < 0 ||
+        Frame == Parent.SEHTerminationFrameBytes.end() ||
+        Frame->second > static_cast<uint64_t>(Parent.FrameSize) ||
+        !Parent.SEHHandlerUnwindTargets.empty())
+      return std::nullopt;
+    HighStmt Call;
+    Call.Kind = StmtKind::Call;
+    Call.CallExpr = HighExpr::makeCall(
+        Handler.Name, Handler.Entry,
+        {cloneExpr(Flag), establisherFrame(EntrySP, Frame->second)});
+    Call.CallExpr->Type = NdType::makeVoid();
+    return std::vector<HighStmt>{std::move(Call)};
+  }
 
   /// The callback's body spelled in the parent, its first argument replaced by
   /// \p First.  A termination handler's (\p UnwindTargets given) makes its
@@ -269,6 +449,8 @@ private:
     for (size_t I = 0; I < Handler.Params.size(); ++I)
       if (I >= Arguments.size() || Handler.Params[I].RegOff != Arguments[I])
         return std::nullopt;
+    if (needsOwnFrame(Handler))
+      return UnwindTargets ? callHandler(Handler, First) : std::nullopt;
     std::vector<HighStmt> Body = cloneStmts(Handler.Body);
     if (UnwindTargets) {
       jumpLocalUnwinds(Body, *UnwindTargets, Arch::X64);
@@ -288,31 +470,16 @@ private:
         return std::nullopt;
       FrameBytes = Frame->second;
     }
-    // A parent without frame slots of its own may keep what the handler reads
-    // in its argument homes, where the projection finds the arguments.
-    const int64_t OwnFrameSize = Parent.FrameSize;
-    if (FrameBytes && OwnFrameSize <= 0)
-      Parent.FrameSize = static_cast<int64_t>(FrameBytes);
-    std::optional<std::vector<HighStmt>> Projected = projectFuncletBody(
-        Body, Parent, Arch::X64, FrameBytes, First, Homed, EntrySP, Names);
-    // Other slots of a frame the parent holds nothing in: whatever its
-    // prologue may have saved there left no statement that says what they
-    // hold.
-    const bool Unknowable =
-        Projected && OwnFrameSize <= 0 && namesFrame(*Projected, Parent);
-    Parent.FrameSize = OwnFrameSize;
-    if (!Projected)
-      return std::nullopt;
-    if (Unknowable)
-      return std::nullopt;
-    return Projected;
+    return projectFuncletBody(Body, Arch::X64, FrameBytes, First, Homed,
+                              EntrySP, Names);
   }
 };
 
 } // namespace
 
-std::unique_ptr<HandlerProjection> makeX64Projection(HighFunc &Parent) {
-  return std::make_unique<X64Projection>(Parent);
+std::unique_ptr<HandlerProjection>
+makeX64Projection(HighFunc &Parent, const CallbackLookup &Callback) {
+  return std::make_unique<X64Projection>(Parent, Callback);
 }
 
 } // namespace seh_finally

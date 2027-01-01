@@ -24,7 +24,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QList>
 #include <QLocale>
+#include <QPointer>
 #include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
@@ -52,9 +54,20 @@ public:
   QByteArray lastAccept;
   QByteArray lastAgent;
 
+  // In manual mode the test controls when each complete GET receives a
+  // response. A speculative or cancelled connection may never send one.
+  struct Request {
+    QByteArray line;
+    QPointer<QTcpSocket> socket;
+  };
+  bool holdReplies = false;
+  int connections = 0;
+  QList<Request> pending;
+
   bool listen() {
     connect(&server_, &QTcpServer::newConnection, this, [this] {
       while (auto *socket = server_.nextPendingConnection()) {
+        ++connections;
         connect(socket, &QTcpSocket::readyRead, socket, [this, socket] {
           buffer_[socket] += socket->readAll();
           if (!buffer_[socket].contains("\r\n\r\n"))
@@ -62,6 +75,10 @@ public:
           const auto request = buffer_[socket];
           buffer_.remove(socket);
           const auto first = request.left(request.indexOf("\r\n"));
+          if (holdReplies) {
+            pending.append(Request{first, socket});
+            return;
+          }
           if (first.contains("/releases")) {
             lastAccept.clear();
             lastAgent.clear();
@@ -169,11 +186,11 @@ private slots:
 
   void progressNamesTheLibraryAndKeepsItsCancelVisible() {
     using namespace neverd::gui;
-    QTcpServer hold;
-    QVERIFY(hold.listen(QHostAddress::LocalHost));
-    qputenv("NEVERD_SIGNATURE_RELEASES_API_URL",
-            "http://127.0.0.1:" + QByteArray::number(hold.serverPort()) +
-                "/releases");
+    FixtureServer hold;
+    hold.holdReplies = true;
+    QVERIFY(hold.listen());
+    const auto base = hold.base().toUtf8();
+    qputenv("NEVERD_SIGNATURE_RELEASES_API_URL", base + "/releases");
     Session session(QStringLiteral("unused-worker"));
     QWidget host;
     host.resize(800, 600);
@@ -193,11 +210,14 @@ private slots:
             transfer);
     QVERIFY(!library.windowTitle().isEmpty());
     QCOMPARE(path->accessibleName(), QDir::toNativeSeparators(dest));
-    QVERIFY(!hold.hasPendingConnections());
+    QCOMPARE(hold.connections, 0);
+    QVERIFY(hold.pending.isEmpty());
     QVERIFY(!bar->isVisible());
     const auto promptSize = library.size();
     QTest::mouseClick(start, Qt::LeftButton);
-    QTRY_VERIFY(hold.hasPendingConnections());
+    QTRY_COMPARE(hold.pending.size(), 1);
+    const auto discovery = hold.pending.takeFirst();
+    QVERIFY(discovery.socket && discovery.line.startsWith("GET /releases "));
     QCOMPARE(transfer->stage(), SignatureDownload::Stage::Discovering);
     QVERIFY(library.isVisible() && bar->isVisible() && bar->height() >= 4);
     QVERIFY(!status->text().isEmpty() && status->isVisible());
@@ -213,23 +233,29 @@ private slots:
     QVERIFY(!transfer->running());
 
     // Hold a real reply open: a missing length is not zero percent.
-    qputenv("NEVERD_SIGNATURE_URL",
-            "http://127.0.0.1:" + QByteArray::number(hold.serverPort()) +
-                "/pack.tar.xz");
-    qputenv("NEVERD_SIGNATURE_SUMS_URL",
-            "http://127.0.0.1:" + QByteArray::number(hold.serverPort()) +
-                "/SHA256SUMS");
-    hold.nextPendingConnection()->deleteLater();
+    qputenv("NEVERD_SIGNATURE_URL", base + "/pack.tar.xz");
+    qputenv("NEVERD_SIGNATURE_SUMS_URL", base + "/SHA256SUMS");
     for (const bool totalKnown : {false, true}) {
       library.offerDownload(dest);
       QTest::mouseClick(start, Qt::LeftButton);
-      QTRY_VERIFY(hold.hasPendingConnections());
+      QTRY_COMPARE(hold.pending.size(), 1);
+      const auto checksum = hold.pending.takeFirst();
+      QVERIFY(checksum.socket && checksum.line.startsWith("GET /SHA256SUMS "));
       QCOMPARE(transfer->stage(), SignatureDownload::Stage::Checksums);
-      auto *sums = hold.nextPendingConnection();
-      sums->write(httpResponse("test"));
-      sums->disconnectFromHost();
-      QTRY_VERIFY(hold.hasPendingConnections());
-      auto *reply = hold.nextPendingConnection();
+      // A TCP connection is not an archive request. Keep a second socket
+      // open while the checksum reply is still outstanding.
+      const int connected = hold.connections;
+      QTcpSocket idle;
+      idle.connectToHost(QHostAddress::LocalHost, checksum.socket->localPort());
+      QTRY_COMPARE(idle.state(), QAbstractSocket::ConnectedState);
+      QTRY_VERIFY(hold.connections > connected);
+      QVERIFY(hold.pending.isEmpty());
+      checksum.socket->write(httpResponse("test"));
+      checksum.socket->disconnectFromHost();
+      QTRY_COMPARE(hold.pending.size(), 1);
+      const auto archive = hold.pending.takeFirst();
+      QVERIFY(archive.socket && archive.line.startsWith("GET /pack.tar.xz "));
+      auto *reply = archive.socket.data();
       QCOMPARE(transfer->stage(), SignatureDownload::Stage::Downloading);
       reply->write(totalKnown
                        ? "HTTP/1.1 200 OK\r\nContent-Length: 131072\r\n\r\n"

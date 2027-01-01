@@ -9,6 +9,8 @@
 
 #include "X86LegacyPortIO.h"
 
+#include "neverd/decode/X86/X86PortEncoding.h"
+
 #include "llvm/Support/Errc.h"
 
 #include <cstdint>
@@ -20,22 +22,19 @@ namespace neverd::translate::detail {
 std::optional<X86LegacyPortInstruction>
 decodeLegacyPortIO(llvm::ArrayRef<uint8_t> Bytes, bool Code32) {
   X86LegacyEncoding E(Bytes, Code32);
-  const uint8_t Opcode = E.byte();
-  const bool String = (Opcode & 0xfc) == 0x6c;
-  const bool Immediate = (Opcode & 0xfc) == 0xe4;
-  if ((!String && !Immediate && (Opcode & 0xfc) != 0xec) ||
-      E.Group1Prefix == 0xf2 || (!String && E.Group1Prefix == 0xf3))
+  auto Op = x86PortOpcode(E.byte(), E.OperandBytes == 2);
+  if (!Op || E.Group1Prefix == 0xf2 || (!Op->String && E.Group1Prefix == 0xf3))
     return std::nullopt;
   X86LegacyPortInstruction F;
-  F.Input = !(Opcode & 2);
-  F.String = String;
+  F.Input = Op->Input;
+  F.String = Op->String;
   F.Repeat = E.Group1Prefix == 0xf3;
   F.Locked = E.Group1Prefix == 0xf0;
-  F.Bytes = Opcode & 1 ? E.OperandBytes : 1;
+  F.Bytes = Op->Bytes;
   F.AddressBytes = E.AddressBytes;
   F.Segment = F.Input ? X86SegmentRegister::ES
                       : E.Segment.value_or(X86SegmentRegister::DS);
-  if (Immediate)
+  if (Op->Immediate)
     F.ImmediatePort = E.byte();
   return E.done() ? std::optional(F) : std::nullopt;
 }

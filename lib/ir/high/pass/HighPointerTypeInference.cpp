@@ -27,6 +27,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <utility>
 #include <vector>
 
 namespace neverd {
@@ -86,6 +87,9 @@ class PointerTypes {
   HighPointerUseLocations *Uses;
   HighPointerUseLocations UseCandidates;
   std::set<const HighExpr *> RejectedUses;
+  // A SELECT can share either arm with other choices in the same expression
+  // DAG. Its proof depends on the incoming locals and private frame cells.
+  std::map<const HighExpr *, std::optional<HighPointerLocation>> Choices;
 
   bool spend(size_t Count = 1) {
     if (Count > Budget) {
@@ -253,6 +257,22 @@ class PointerTypes {
                  ? Held
                  : std::nullopt;
     }
+    if (E.Kind == ExprKind::BinOp && E.Op == NdOp::SELECT &&
+        E.Operands.size() == 3 && E.Operands[0]) {
+      auto [It, Fresh] = Choices.try_emplace(&E);
+      if (!Fresh)
+        return It->second;
+      // As at a control-flow join, both values must carry the same record
+      // type and displacement. They need not designate the same object.
+      const auto Left = pointer(E.Operands[1], State, Depth + 1);
+      if (!Left || (E.Type->Kind == NdTypeKind::Ptr &&
+                    (Left->ByteOffset || !sameType(Left->Type, E.Type))))
+        return std::nullopt;
+      const auto Right = pointer(E.Operands[2], State, Depth + 1);
+      if (Right && sameLocation(*Left, *Right))
+        It->second = Left;
+      return It->second;
+    }
     // Retain the byte displacement independently of the source pointer type.
     // Consumers must subtract it before treating the carrier as a record base.
     if (E.Kind == ExprKind::BinOp && E.Operands.size() == 2 &&
@@ -373,6 +393,7 @@ class PointerTypes {
 
   TypeState transfer(const HighSourceFlowNode &Node, const NodeEffects &Effects,
                      TypeState State, bool Observe = false) {
+    Choices.clear();
     if (!spend(State.size() + Effects.Expressions.size() + 1))
       return {};
     if (Effects.ClobbersMemory)
@@ -551,8 +572,8 @@ public:
     if (Entry.Pointers.empty() && Origins.empty())
       return {};
     std::vector<std::optional<TypeState>> Inputs(Graph.Nodes.size());
-    Inputs[Graph.Entry] = Entry;
     size_t StateEntries = Entry.size();
+    Inputs[Graph.Entry] = std::move(Entry);
     std::deque<size_t> Pending{Graph.Entry};
     std::vector<bool> Queued(Graph.Nodes.size());
     Queued[Graph.Entry] = true;
@@ -562,13 +583,20 @@ public:
       Queued[Index] = false;
       auto Output =
           transfer(Graph.Nodes[Index], Effects[Index], *Inputs[Index]);
-      for (size_t Successor : Graph.Nodes[Index].Successors) {
+      const auto &Successors = Graph.Nodes[Index].Successors;
+      for (size_t I = 0; I < Successors.size(); ++I) {
+        const size_t Successor = Successors[I];
         if (!spend(Output.size() + 1))
           break;
         auto &Input = Inputs[Successor];
         bool Changed = !Input;
         if (!Input) {
-          Input = Output;
+          // The last edge can take the maps. Earlier edges still need
+          // their own copy, even when the same successor occurs twice.
+          if (I + 1 == Successors.size())
+            Input = std::move(Output);
+          else
+            Input = Output;
           StateEntries += Input->size();
         } else {
           const size_t Before = Input->size();
@@ -595,9 +623,10 @@ public:
       return {};
     // Commit only after reaching a fixed point. In particular a loop back edge
     // must be included before a first-iteration pointer fact can type a local.
+    // No edge reads these inputs again. Consume each state as we visit it.
     for (size_t I = 0; I < Graph.Nodes.size() && Complete; ++I)
-      transfer(Graph.Nodes[I], Effects[I], Inputs[I].value_or(TypeState()),
-               true);
+      transfer(Graph.Nodes[I], Effects[I],
+               std::move(Inputs[I]).value_or(TypeState()), true);
     if (!Complete)
       return {};
     for (const auto &Key : Rejected)

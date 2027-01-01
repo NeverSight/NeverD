@@ -16,6 +16,7 @@ OUTPUT = Path("pluginsdk/python/neverd_plugin/_limits.py")
 # Native definitions remain the authority. Bind only contracts Python checks;
 # equal numeric values do not make independent request limits interchangeable.
 BINDINGS = (
+    ("include/neverd/sdk/Limits.h", "kMaxCodeViewPageLines", "MAX_CODE_VIEW_PAGE_LINES"),
     ("include/neverd/sdk/Limits.h", "kMaxSourcePatchInputBytes", "MAX_SOURCE_PATCH_INPUT_BYTES"),
     ("include/neverd/sdk/Limits.h", "kMaxSourcePatchMappings", "MAX_SOURCE_PATCH_MAPPINGS"),
     ("include/neverd/sdk/Limits.h", "kMaxSourcePatchCompilerArguments", "MAX_SOURCE_PATCH_COMPILER_ARGUMENTS"),
@@ -24,6 +25,9 @@ BINDINGS = (
     ("include/neverd/sdk/Limits.h", "kMaxSourcePatchTimeoutSeconds", "MAX_SOURCE_PATCH_TIMEOUT_SECONDS"),
     ("include/neverd/sdk/Limits.h", "kDefaultSourcePatchTimeoutSeconds", "DEFAULT_SOURCE_PATCH_TIMEOUT_SECONDS"),
     ("include/neverd/pipeline/Limits.h", "BytecodeRecoveryInputLimit", "MAX_BYTECODE_RECOVERY_INPUT_BYTES"),
+    ("include/neverd/analysis/Limits.h", "BytecodeInstructionByteLimit", "MAX_BYTECODE_INSTRUCTION_BYTES"),
+    ("include/neverd/analysis/Limits.h", "kMaxBytecodeRegisterBankBytes", "MAX_BYTECODE_REGISTER_BYTES"),
+    ("include/neverd/analysis/BytecodeDecoder.h", "BytecodeDecodeLimits::MaxInstructions", "MAX_BYTECODE_INSTRUCTIONS"),
     ("include/neverd/sdk/NeverDCAPISymbolic.h", "NEVERD_LOWIR_CONCOLIC_MAX_REGISTER_SEEDS_V1", "LOWIR_CONCOLIC_MAX_REGISTER_SEEDS_V1"),
     ("include/neverd/sdk/Limits.h", "kDefaultSymbolicWidth", "DEFAULT_SYMBOLIC_WIDTH"),
     ("include/neverd/pass/Limits.h", "kDefaultInstructionSubstitutionRounds", "DEFAULT_INSTRUCTION_SUBSTITUTION_ROUNDS"),

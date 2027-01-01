@@ -11,12 +11,17 @@
 
 #include "FastFlow.h"
 
+#include "PowerPC/FastPowerPCLinkage.h"
+
 #include "neverd/fast/Limits.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <array>
@@ -27,22 +32,32 @@
 using namespace neverd;
 using namespace neverd::fast;
 
-unsigned FunctionFlow::track(uint32_t Cell) {
+unsigned FunctionFlow::trackNew(uint32_t Cell) {
   uint8_t &Index = CellIndex[Cell];
-  if (Index == Unread) {
-    if (Tracked.size() < 64) {
-      Index = static_cast<uint8_t>(Tracked.size());
-      Tracked.push_back(Cell);
-    } else {
-      Index = Untracked;
-      WideIndex[Cell] = static_cast<uint16_t>(Overflowed.size());
-      Overflowed.push_back(Cell);
-    }
+  if (Tracked.size() < 64) {
+    Index = static_cast<uint8_t>(Tracked.size());
+    Tracked.push_back(Cell);
+  } else {
+    Index = Untracked;
+    WideIndex[Cell] = static_cast<uint16_t>(Overflowed.size());
+    Overflowed.push_back(Cell);
   }
   return Index;
 }
 
+const CalleeFacts *FunctionFlow::calleeOf(const Statement &S) const {
+  return Facts && S.A == NoValue ? Facts->find(S.Target, S.ThroughSlot)
+                                 : nullptr;
+}
+
 ArgumentShape FunctionFlow::arguments(const Statement &S) const {
+  return arguments(S, calleeOf(S));
+}
+
+ArgumentShape FunctionFlow::arguments(const Statement &S,
+                                      const CalleeFacts *Callee) const {
+  if (stackProbeBytes(S) != NoValue)
+    return {};
   // A callee whose parameters are known takes those; a variadic one takes
   // at least the ones it names.
   ArgumentShape Shape;
@@ -52,8 +67,6 @@ ArgumentShape FunctionFlow::arguments(const Statement &S) const {
   // nothing else read is passed; one whose facts are still to come reads
   // whatever the block set.
   bool AddressKnown = false;
-  const CalleeFacts *Callee =
-      Facts && S.A == NoValue ? Facts->find(S.Target, S.ThroughSlot) : nullptr;
   if (Facts && S.A == NoValue && !Callee)
     Later = later(S);
   if (Callee && Callee->ResultAddressKnown)
@@ -142,30 +155,29 @@ ArgumentShape FunctionFlow::arguments(const Statement &S) const {
       S.A != NoValue && S.Block < UnreadIn.size()
           ? S.ArgumentsInherited & S.ArgumentsUntouched & UnreadIn[S.Block]
           : 0;
-  auto Count = [&](unsigned First, unsigned Cells) {
-    unsigned Leading = 0, Proven = 0;
-    while (Leading < Cells && (S.ArgumentsWritten >> (First + Leading)) & 1)
-      ++Leading;
+  auto Count = [&](unsigned First, unsigned Cells) -> unsigned {
+    // How many cells from cell \p From on \p Mask has without a gap.
+    const auto Run = [&](uint16_t Mask, unsigned From = 0) -> unsigned {
+      return llvm::countr_one((uint32_t(Mask) >> (First + From)) &
+                              lowWords(Cells - From));
+    };
+    const unsigned Leading = Run(S.ArgumentsWritten);
     if (Later)
       return Leading;
-    unsigned Ahead = 0;
-    while (Ahead < Cells &&
-           ((S.ArgumentsUnread | Carried) >> (First + Ahead)) & 1)
-      ++Ahead;
-    for (unsigned I = 0; I < Cells && (((Holds >> (First + I)) & 1) ||
-                                       (First == 0 && Padding(I)));
-         ++I)
-      if ((S.ArgumentsUnread >> (First + I)) & 1)
-        Proven = I + 1;
+    const unsigned Ahead = Run(S.ArgumentsUnread | Carried);
+    unsigned Held = Run(Holds);
+    while (First == 0 && Held < Cells && Padding(Held)) {
+      ++Held;
+      Held += Run(Holds, Held);
+    }
+    const unsigned Proven = llvm::bit_width(
+        (uint32_t(S.ArgumentsUnread) >> First) & lowWords(Held));
     return std::max({Leading, Proven, Ahead});
   };
   // What only holds what a caller happened to leave is no argument.
   const auto LeftOut = [&](unsigned First, unsigned From, unsigned To) {
-    uint8_t Mask = 0;
-    for (unsigned I = From; I < To && I < 8; ++I)
-      if ((((Left & ~Passed & ~Set) >> (First + I)) & 1))
-        Mask |= uint8_t(1) << I;
-    return Mask;
+    return static_cast<uint8_t>((uint32_t(Left & ~Passed & ~Set) >> First) &
+                                lowWords(To) & ~lowWords(From));
   };
   const unsigned IntegersNamed = Shape.Integers, FloatsNamed = Shape.Floats;
   Shape.Integers = std::max(Shape.Integers, Count(0, Integers));
@@ -173,6 +185,13 @@ ArgumentShape FunctionFlow::arguments(const Statement &S) const {
   if (!Later) {
     if (passesItsObject(S))
       Shape.Integers = std::max(Shape.Integers, 1u);
+    if (S.A != NoValue && !Callee && Shape.Integers == 1 && Image &&
+        usesCellPPUDescriptors(*Image) && Analyzing &&
+        &S >= Analyzing->Statements.data() &&
+        &S < Analyzing->Statements.data() + Analyzing->Statements.size() &&
+        cellPPUForwardsPair(Values, Registers.IntegerArguments, S.A,
+                            Analyzing->operands(S)))
+      Shape.Integers = 2;
     Shape.Skipped |= LeftOut(0, IntegersNamed, Shape.Integers);
     Shape.FloatSkipped |= LeftOut(Integers, FloatsNamed, Shape.Floats);
     for (unsigned I = 1; I < Shape.Integers; I += 2)
@@ -311,7 +330,12 @@ bool FunctionFlow::moved(Value V, uint32_t Cell, uint32_t Id,
 }
 
 uint16_t FunctionFlow::listed(const Statement &S) const {
-  const ArgumentShape Shape = arguments(S);
+  return listed(S, calleeOf(S));
+}
+
+uint16_t FunctionFlow::listed(const Statement &S,
+                              const CalleeFacts *Callee) const {
+  const ArgumentShape Shape = arguments(S, Callee);
   return static_cast<uint16_t>(
       (((1u << Shape.Integers) - 1) & ~unsigned(Shape.Skipped)) |
       ((((1u << Shape.Floats) - 1) & ~unsigned(Shape.FloatSkipped))
@@ -319,14 +343,15 @@ uint16_t FunctionFlow::listed(const Statement &S) const {
 }
 
 uint16_t FunctionFlow::passed(const Statement &S) const {
+  if (stackProbeBytes(S) != NoValue)
+    return 0;
   const uint16_t Set =
       S.ArgumentsWritten | (S.ArgumentsInherited & SetIn[S.Block]);
   // Nothing is known of such a function yet.
   if (later(S))
     return Set;
-  const CalleeFacts *Callee =
-      Facts && S.A == NoValue ? Facts->find(S.Target, S.ThroughSlot) : nullptr;
-  const uint16_t Counted = listed(S);
+  const CalleeFacts *Callee = calleeOf(S);
+  const uint16_t Counted = listed(S, Callee);
   // A callee with known parameters reads those and no more, and so does a
   // printf-family routine whose format names its further ones.
   return Callee && Callee->ArgumentsKnown &&
@@ -461,18 +486,24 @@ bool FunctionFlow::later(const Statement &S) const {
 }
 
 template <typename VisitT>
-void FunctionFlow::forEachArgument(VisitT Visit) const {
+void FunctionFlow::forEachArgumentCell(VisitT Visit) const {
   const auto Argument = [&](uint32_t Cell, uint32_t Bit) {
-    if (Cell == UINT32_MAX)
-      return;
-    if (const uint8_t Index = CellIndex[Cell]; Index < 64)
-      Visit(Bit, uint32_t(Index));
+    if (Cell != UINT32_MAX)
+      Visit(Bit, Cell);
   };
   for (unsigned I = 0; I < Registers.IntegerArguments.size() && I < 8; ++I)
     Argument(Registers.IntegerArguments[I], I);
   for (unsigned I = 0; I < Registers.positionalFloats() && I < 8; ++I)
     Argument(Registers.FloatArguments[I], 8 + I);
   Argument(Registers.ResultAddress, 16);
+}
+
+template <typename VisitT>
+void FunctionFlow::forEachArgument(VisitT Visit) const {
+  forEachArgumentCell([&](uint32_t Bit, uint32_t Cell) {
+    if (const uint8_t Index = CellIndex[Cell]; Index < 64)
+      Visit(Bit, uint32_t(Index));
+  });
 }
 
 uint32_t FunctionFlow::laterFrom(const FunctionBody &Body, const Statement &S,
@@ -491,35 +522,10 @@ uint32_t FunctionFlow::laterFrom(const FunctionBody &Body, const Statement &S,
   return From & ~OwnReads;
 }
 
-uint64_t FunctionFlow::keptBySome(uint32_t Block) const {
-  return Block == EntryBlock ? LeftCells
-                             : LeftCells & KeptIn[Block] & ~Rebinds[EntryBlock];
-}
-
-uint16_t FunctionFlow::passedBySome(const Statement &S) const {
-  if (!keptBySome(S.Block))
-    return 0;
-  const unsigned Integers = Registers.IntegerArguments.size();
-  const uint16_t Alone = forwarded(S);
-  const uint32_t Counted =
-      passed(S) | (Alone & 0xff) | (uint32_t(Alone >> 8) << Integers);
-  return static_cast<uint16_t>(
-      lowWords(Integers + Registers.positionalFloats()) & ~Counted);
-}
-
-uint32_t FunctionFlow::laterFromSome(const FunctionBody &Body,
-                                     const Statement &S,
-                                     unsigned Position) const {
-  const llvm::ArrayRef<Value> Operands = Body.operands(S);
-  const uint64_t Kept = keptBySome(S.Block);
-  if (Position >= Operands.size() || !(Leaves[Operands[Position]] & Kept))
-    return 0;
-  const uint64_t Cell = movedCell(Operands[Position]) & Kept;
+uint32_t FunctionFlow::argumentsMoved(Value V, uint64_t Kept) const {
   uint32_t From = 0;
-  if (Cell)
-    forEachArgument([&](uint32_t Bit, uint32_t Index) {
-      From |= static_cast<uint32_t>((Cell >> Index) & 1) << Bit;
-    });
+  for (uint64_t Cells = movedCell(V) & Kept; Cells; Cells &= Cells - 1)
+    From |= uint32_t(1) << ArgumentOf[Tracked[llvm::countr_zero(Cells)]];
   return From;
 }
 
@@ -594,6 +600,8 @@ void FunctionFlow::findOwnReads(const FunctionGraph &Graph,
     if ((LiveIn[EntryBlock] >> Index) & 1)
       Live.push_back({Bit, Index});
   });
+  if (Live.empty())
+    return;
   const auto EndsUnknown = [&](uint32_t Id) {
     const llvm::ArrayRef<Statement> Statements =
         Body.statements(Body.Blocks[Id]);
@@ -674,28 +682,41 @@ uint16_t FunctionFlow::forwarded(const Statement &S) const {
   return leftAlone(S) & MayBePassed;
 }
 
+uint16_t FunctionFlow::forwardedAsShown(const Statement &S,
+                                        uint16_t Forwarded) const {
+  // Where each kind has registers of its own, what the block wrote is last.
+  if (!Forwarded || (!Registers.SharesArgumentPositions && !S.ArgumentsWritten))
+    return 0;
+  CalleeFacts Nothing;
+  Nothing.ArgumentsKnown = false;
+  const uint16_t Listed = listed(S, &Nothing);
+  const unsigned Integers = Registers.IntegerArguments.size();
+  return Forwarded &
+         static_cast<uint16_t>((Listed & lowWords(std::min(Integers, 8u))) |
+                               (uint32_t(Listed >> Integers) << 8));
+}
+
 uint16_t FunctionFlow::leftAlone(const Statement &S) const {
   // A cell neither the block before the transfer nor any path to the block
   // wrote or lost to a call still holds what the function was passed.
   if (leftByChance(S))
     return 0;
-  const uint16_t Inherited = S.ArgumentsInherited & InheritedIn[S.Block];
-  uint16_t Mask = 0;
   const unsigned Integers = Registers.IntegerArguments.size();
-  const unsigned Floats = Registers.positionalFloats();
-  auto Unwritten = [&](uint32_t Cell) {
-    const uint8_t Index = CellIndex[Cell];
-    return Index == Unread ||
-           (Index != Untracked && !((WrittenIn[S.Block] >> Index) & 1));
-  };
-  for (unsigned I = 0; I < Integers; ++I)
-    if (((Inherited >> I) & 1) && Unwritten(Registers.IntegerArguments[I]))
-      Mask |= uint16_t(1) << I;
-  for (unsigned I = 0; I < Floats; ++I)
-    if (((Inherited >> (Integers + I)) & 1) &&
-        Unwritten(Registers.FloatArguments[I]))
-      Mask |= uint16_t(1) << (8 + I);
-  return Mask;
+  uint32_t Alone = S.ArgumentsInherited & InheritedIn[S.Block] &
+                   lowWords(Integers + Registers.positionalFloats());
+  // Most blocks that inherit any follow none that wrote a cell.
+  if (const uint64_t Written = WrittenIn[S.Block];
+      Written || !Overflowed.empty())
+    for (uint32_t Left = Alone; Left; Left &= Left - 1) {
+      const unsigned P = llvm::countr_zero(Left);
+      const uint8_t Index =
+          CellIndex[P < Integers ? Registers.IntegerArguments[P]
+                                 : Registers.FloatArguments[P - Integers]];
+      if (Index == Untracked || (Index != Unread && ((Written >> Index) & 1)))
+        Alone &= ~(uint32_t(1) << P);
+    }
+  return static_cast<uint16_t>((Alone & lowWords(Integers)) |
+                               ((Alone >> Integers) << 8));
 }
 
 namespace {
@@ -807,6 +828,116 @@ bool convertedOperand(const ValueGraph &Values, Value Result,
 }
 } // namespace
 
+void FunctionFlow::findResultCell(const FunctionGraph &Graph,
+                                  const FunctionBody &Body) {
+  ReturnsFloatCell = TakesFloatCell = false;
+  const uint32_t Float = Registers.FloatResult;
+  if (ReturnsNothing || StackResult >= 0 || StatedResult != Result::Unknown ||
+      Registers.IntegerResult == UINT32_MAX || Float == UINT32_MAX)
+    return;
+  const bool IsArgument = !Registers.FloatArguments.empty() &&
+                          Registers.FloatArguments.front() == Float;
+  bool FloatAlone = false;
+  // The returns whose integer cell holds what the ways to them left there.
+  llvm::SmallVector<uint32_t, 16> Handing;
+  for (uint32_t Id : Graph.Order) {
+    const BlockBody &B = Body.Blocks[Id];
+    TakesFloatCell |= IsArgument && (B.ResultUses[1] & ResultReadFirst) &&
+                      !writtenOnEntry(Id, Float);
+    const llvm::ArrayRef<Statement> Statements = Body.statements(B);
+    if (Statements.empty() || Statements.back().Kind != StatementKind::Return)
+      continue;
+    const uint8_t Cleared = clearedResults(Id);
+    // A value written for the return is one nothing read since.
+    if (!(Cleared & (IntegerResultCleared | IntegerResultLeftOver))) {
+      if (IntegerUnread[Id] & SomePath)
+        return;
+      Handing.push_back(Id);
+    }
+    FloatAlone |=
+        (FloatUnread[Id] & AllPaths) && !(Cleared & FloatResultCleared);
+  }
+  if (!FloatAlone)
+    return;
+  // One the function made and only copied is a result as well.
+  llvm::SmallDenseSet<uint32_t, 32> Asked(Handing.begin(), Handing.end());
+  while (!Handing.empty()) {
+    const uint32_t Id = Handing.pop_back_val();
+    const uint8_t Uses = Body.Blocks[Id].ResultUses[0];
+    if (Uses & (ResultWritten | ResultLeftByCall)) {
+      if (leavesUntakenInteger(Body, Id))
+        return;
+    } else if (!(Uses & ResultReadFirst)) {
+      for (const uint32_t Pred : Graph.preds(Graph.Blocks[Id]))
+        if (Asked.insert(Pred).second)
+          Handing.push_back(Pred);
+    }
+  }
+  ReturnsFloatCell = true;
+}
+
+bool FunctionFlow::leavesUntakenInteger(const FunctionBody &Body,
+                                        uint32_t Id) const {
+  const BlockBody &B = Body.Blocks[Id];
+  if (!(B.ResultUses[0] & ResultWritten) ||
+      (B.ResultUses[0] & ResultTakenSince))
+    return false;
+  Value Left = NoValue;
+  for (const CellValue &Out : Body.outs(B))
+    if (Out.Cell == Registers.IntegerResult)
+      Left = Out.V;
+  // Equal constants are one value, wherever each came from.
+  if (Left == NoValue || Values.isConstant(Left))
+    return false;
+  // At most copied: the copy may be taken before it is widened.
+  const auto Unwidened = [&](Value V) {
+    while (Values.isOperation(V, NdOp::INT_ZEXT) ||
+           Values.isOperation(V, NdOp::INT_SEXT))
+      V = Values.node(V).A;
+    return V;
+  };
+  const Value Made = Unwidened(Left);
+  llvm::SmallVector<Value, 32> Work;
+  llvm::SmallDenseSet<Value, 32> Seen;
+  const auto Take = [&](Value V) {
+    if (V != NoValue && Seen.insert(V).second)
+      Work.push_back(V);
+  };
+  // Flags say how it was made, and a floating register may be where it is from.
+  for (const CellValue &Out : Body.outs(B)) {
+    if (Out.Cell == Registers.IntegerResult || !Registers.isGeneral(Out.Cell))
+      continue;
+    Value Held = Unwidened(Out.V);
+    while (Values.isOperation(Held, NdOp::SUBBYTES))
+      Held = Unwidened(Values.node(Held).A);
+    if (Held != Made)
+      Take(Held);
+  }
+  for (const Statement &S : Body.statements(B))
+    if (S.Kind != StatementKind::Return)
+      forEachUse(Body, S, Take);
+  while (!Work.empty()) {
+    const Value V = Work.pop_back_val();
+    if (V == Left || V == Made)
+      return false;
+    const ValueNode &N = Values.node(V);
+    switch (N.Kind) {
+    case ValueKind::Operation:
+      Take(N.C);
+      [[fallthrough]];
+    case ValueKind::Piece:
+      Take(N.B);
+      [[fallthrough]];
+    case ValueKind::Load:
+      Take(N.A);
+      break;
+    default:
+      break;
+    }
+  }
+  return true;
+}
+
 void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
                                         const FunctionBody &Body) {
   ForwardInteger = ForwardFloat = false;
@@ -816,8 +947,9 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
   // A single block has neither another exit nor a join to reconsider.
   if (Graph.Order.size() < 2 || ReturnsNothing || StackResult >= 0 ||
       Body.OpaqueFloating || Body.UnverifiedReturn || Body.StoppedAtGap ||
-      !Body.Unknowns.empty() || Integer == UINT32_MAX || Float == UINT32_MAX ||
-      CellIndex[Integer] >= 64 || CellIndex[Float] >= 64)
+      !Body.Unknowns.empty() || Integer == UINT32_MAX ||
+      CellIndex[Integer] >= 64 ||
+      (Float != UINT32_MAX && CellIndex[Float] >= 64))
     return;
 
   // Only a cell read before any write to it can be a forwarded argument.
@@ -825,7 +957,6 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
   bool IntegerExit = false, FloatExit = false;
   bool IntegerInput = false;
   bool IntegerWritten = false, FloatWritten = false;
-  bool GuardedExit = false;
   const bool Dedicated = Registers.DedicatedIntegerResult;
   bool CopiedInput = false, BoundInput = false, OtherInteger = false;
   bool TestedInput = false, ScratchOnly = true;
@@ -843,14 +974,19 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
         clearedResults(Id) || (Last[Id] && !Returns) ||
         (!Statements.empty() && Statements.back().hasUnknownSuccessor()))
       return;
+    IntegerInput |=
+        (B.ResultUses[0] & ResultReadFirst) && !writtenOnEntry(Id, Integer);
+    IntegerExit |= Returns && (IntegerUnread[Id] & SomePath);
+    // An integer-only convention can also return its first argument
+    // unchanged. There is no floating result to distinguish from it.
+    if (Float == UINT32_MAX)
+      continue;
     const Value Condition =
         !Statements.empty() && Statements.back().Kind == StatementKind::Branch
             ? Statements.back().A
             : NoValue;
     FloatInput |=
         (B.ResultUses[1] & ResultReadFirst) && !writtenOnEntry(Id, Float);
-    IntegerInput |=
-        (B.ResultUses[0] & ResultReadFirst) && !writtenOnEntry(Id, Integer);
     if (Dedicated && (B.ResultUses[0] & ResultWritten)) {
       for (const CellValue &C : Body.outs(B)) {
         if (C.Cell != Integer)
@@ -962,11 +1098,9 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
     AllFloat &= (FloatUnread[Id] & AllPaths) != 0;
     ClearFloat |=
         (FloatUnread[Id] & AllPaths) && !(IntegerUnread[Id] & SomePath);
-    IntegerExit |= (IntegerUnread[Id] & SomePath) != 0;
     FloatExit |= (FloatUnread[Id] & SomePath) != 0;
     IntegerWritten |= writtenBefore(Id, Integer);
     FloatWritten |= writtenBefore(Id, Float);
-    GuardedExit |= Graph.Blocks[Id].GuardedReturn;
   }
   FloatInput &= !Registers.FloatArguments.empty() &&
                 Registers.FloatArguments.front() == Float;
@@ -974,10 +1108,10 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
                   Registers.IntegerArguments.front() == Integer;
 
   // Keep the original argument on a separate, unwritten return only
-  // with evidence of the same result channel on another path. A
-  // predicated return is not an independent exit instruction.
-  ForwardInteger = !GuardedExit && IntegerInput && IntegerExit && !FloatWritten;
-  ForwardFloat = !GuardedExit && FloatInput && FloatExit && !IntegerWritten;
+  // with evidence of the same result channel on another path. A return
+  // under a condition of its own is one too.
+  ForwardInteger = IntegerInput && IntegerExit && !FloatWritten;
+  ForwardFloat = FloatInput && FloatExit && !IntegerWritten;
 
   // A test of the input's bits can leave its old integer copy or a
   // comparison limit alongside a new floating value. Don't discard a
@@ -988,12 +1122,11 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
   // temporary used to form the floating result. Account for every
   // other integer write before reconsidering a shared return.
   PreferFloat |= Dedicated && FloatInput && FloatExit && TestedInput &&
-                 !GuardedExit && OtherInteger && ScratchOnly &&
-                 (ClearFloat && TestedInteger && (AllFloat || !(IntegerExit)));
+                 OtherInteger && ScratchOnly && ClearFloat && TestedInteger &&
+                 (AllFloat || !IntegerExit);
   // Both tests must lead directly to the same mixed return.
   // Every other return already has a fresh scalar on all paths.
-  if (MaskedInput && FloatInput && !GuardedExit && ScratchOnly &&
-      Shared != NoBlock) {
+  if (MaskedInput && FloatInput && ScratchOnly && Shared != NoBlock) {
     const auto Preds = Graph.preds(Graph.Blocks[Shared]);
     PreferFloat |= Preds.size() == 2 &&
                    (llvm::is_contained(Preds, RangeTest) &&
@@ -1026,6 +1159,10 @@ bool FunctionFlow::returnsFloat(const Statement &S) const {
     return false;
   if (ForwardFloat || PreferFloat)
     return true;
+  // A function returns in one cell: a call's leavings, or what was written
+  // for a use of its own, are no result where another return shows the cell.
+  if (ReturnsFloatCell)
+    return TakesFloatCell || writtenBefore(S.Block, Registers.FloatResult);
   if (!writtenBefore(S.Block, Registers.FloatResult))
     return false;
   // Of two cells a call may have left its result in, neither says more: that
@@ -1666,23 +1803,84 @@ void FunctionFlow::secondResultsRead(
     }
 }
 
-bool FunctionFlow::slotsHold(const FunctionGraph &Graph,
-                             const FunctionBody &Body,
-                             llvm::ArrayRef<Assumptions::Slot> Slots) {
-  if (Slots.empty())
+namespace {
+
+/// Runs of consecutive argument words touched by frame stores. A narrow
+/// pointer can occupy either half of a word, and the arguments preceding
+/// it may have been stored in other blocks. Include all stores when the
+/// calling convention cannot list those arguments. A limit on how many
+/// arguments are printed cannot prove a later word safe.
+class StoredArgumentWords {
+  using Run = std::pair<int64_t, int64_t>;
+  llvm::SmallVector<Run, 16> Runs;
+
+public:
+  bool collect(const FunctionBody &Body, const ValueGraph &Values,
+               int64_t Word) {
+    for (uint32_t Id : Body.FrameStores) {
+      const auto &S = Body.Statements[Id];
+      const int64_t At = Values.stackOffset(S.A);
+      int64_t End;
+      if (!S.Size || llvm::AddOverflow(At, int64_t(S.Size), End))
+        return false;
+      Runs.emplace_back(llvm::divideFloorSigned(At, Word),
+                        llvm::divideCeilSigned(End, Word));
+    }
+    llvm::sort(Runs);
+    size_t Count = 0;
+    for (const auto &[First, End] : Runs) {
+      if (Count && First <= Runs[Count - 1].second)
+        Runs[Count - 1].second = std::max(End, Runs[Count - 1].second);
+      else
+        Runs[Count++] = {First, End};
+    }
+    Runs.resize(Count);
     return true;
+  }
+
+  /// Extend the listed outgoing area over the run starting at the call.
+  bool extend(int64_t First, int64_t Word, int64_t &Base) const {
+    if (First % Word)
+      return false;
+    auto It =
+        llvm::upper_bound(Runs, First / Word, [](int64_t At, const Run &R) {
+          return At < R.first;
+        });
+    if (It == Runs.begin() || std::prev(It)->second <= First / Word)
+      return true;
+    int64_t End;
+    if (llvm::MulOverflow(std::prev(It)->second, Word, End))
+      return false;
+    Base = std::max(Base, End);
+    return true;
+  }
+};
+
+} // namespace
+
+std::optional<size_t>
+FunctionFlow::unprovedSlot(const FunctionGraph &Graph, const FunctionBody &Body,
+                           llvm::ArrayRef<Assumptions::Slot> Slots,
+                           bool &RecheckSlots) {
+  if (Slots.empty())
+    return std::nullopt;
   if (!Body.Unknowns.empty())
-    return false;
-  const unsigned Word = Registers.AddressBytes;
-  const auto Holds = [&](Value V, const Assumptions::Slot &Slot) {
-    const ValueNode &N = Values.node(V);
-    return N.Kind == ValueKind::Constant && N.Size == Word &&
-           Values.constantBits(V) == Slot.Bits && N.Aux == Slot.Address;
-  };
+    return 0;
+  const unsigned ArgumentWord = Registers.stackWord();
+  StoredArgumentWords Narrow;
+  if (Registers.SignedPointerBytes &&
+      !Narrow.collect(Body, Values, ArgumentWord))
+    return 0;
   // The words the block stored into the frame since its last call.
   llvm::SmallVector<int64_t, 16> Stored;
   // The stores the evaluation was given, of each slot, that store it.
   llvm::SmallVector<llvm::SmallVector<va_t, 4>, 2> Found(Slots.size());
+  llvm::SmallVector<uint8_t, 4> Preserved(Slots.size());
+  static_assert(
+      fast::limits::kMaxAssumedSlots <=
+      std::numeric_limits<decltype(BlockBody::AssumedSlotReads)>::digits);
+  std::vector<uint8_t> Saved(Graph.Blocks.size()), Changed(Graph.Blocks.size());
+  llvm::SmallVector<uint32_t, 8> Work;
   for (uint32_t Id : Graph.Order) {
     const BlockBody &B = Body.Blocks[Id];
     // Every store and every call has to be placed in the frame. Where
@@ -1690,6 +1888,7 @@ bool FunctionFlow::slotsHold(const FunctionGraph &Graph,
     // or ends, a store through a computed address may be one through the
     // stack pointer, and so may what a call is passed.
     Stored.clear();
+    std::fill(Preserved.begin(), Preserved.end(), 1);
     const bool Placed =
         llvm::any_of(Body.known(B),
                      [&](const CellValue &Known) {
@@ -1705,24 +1904,17 @@ bool FunctionFlow::slotsHold(const FunctionGraph &Graph,
         // value, which the last test of this function is about.
         if (S.Space != 0 || !Values.isStack(S.A)) {
           if (!Placed)
-            return false;
+            return 0;
           continue;
         }
         const int64_t At = Values.stackOffset(S.A);
-        for (size_t K = 0; K < Slots.size(); ++K) {
-          const Assumptions::Slot &Slot = Slots[K];
-          if (At >= Slot.Offset + int64_t(Word) ||
-              Slot.Offset >= At + int64_t(S.Size))
-            continue;
-          // Nothing else is stored to the slot, nor to a part of it.
-          if (At != Slot.Offset || S.Size != Word || !Holds(S.B, Slot))
-            return false;
-          if ((S.Address == Slot.StoreAt ||
-               llvm::is_contained(Slot.Others, S.Address)) &&
-              !llvm::is_contained(Found[K], S.Address))
-            Found[K].push_back(S.Address);
-        }
-        if (S.Size == Word)
+        for (size_t K = 0; K < Slots.size(); ++K)
+          if (Slots[K].observeStore(Values, At, S, Preserved[K])) {
+            Saved[Id] |= uint8_t(1u << K);
+            if (!llvm::is_contained(Found[K], S.Address))
+              Found[K].push_back(S.Address);
+          }
+        if (S.Size == ArgumentWord)
           Stored.push_back(At);
         continue;
       }
@@ -1730,46 +1922,92 @@ bool FunctionFlow::slotsHold(const FunctionGraph &Graph,
           S.Kind != StatementKind::Atomic)
         continue;
       if (!Placed)
-        return false;
+        return 0;
       if (S.Kind != StatementKind::Call)
         continue;
       // What lies below the stack pointer at a call is the callee's frame,
-      // and the words it is passed are the callee's own to change: those
-      // the call lists, and those the block stored from the stack pointer
-      // up without a gap, which is all that is known of a callee whose
-      // facts are still to come. So the two passes ask the same of a slot
-      // wherever a call shows what it passes.
+      // as is any room the convention reserves for register arguments.
+      // The words the call lists and those the block stored consecutively
+      // start above that room. A stack word need not be pointer-sized.
       const llvm::ArrayRef<Value> Operands = Body.operands(S);
       const Value Top = Operands[Operands.size() - S.StackArguments - 1];
       if (!Values.isStack(Top))
-        return false;
+        return 0;
       unsigned Words = S.StackArguments;
-      for (unsigned K = 0; K < fast::limits::kMaxStackArguments; ++K) {
-        if (!llvm::is_contained(Stored,
-                                Values.stackOffset(Top) + int64_t(K) * Word))
-          break;
-        Words = std::max(Words, K + 1);
+      const auto SP = Values.stackOffset(Top);
+      const unsigned Limit =
+          std::max<unsigned>(Words, fast::limits::kMaxStackArguments);
+      if (SP > INT64_MAX - Registers.StackArgumentsFrom -
+                   int64_t(Limit) * ArgumentWord)
+        return 0;
+      const int64_t First = SP + Registers.StackArgumentsFrom;
+      // With a fixed outgoing area, its lowest unused word can hold a
+      // local. Count consecutive stores as possible arguments only while
+      // the call's shape leaves the number of words open.
+      const auto *Callee =
+          Registers.ListsStackArguments ? calleeOf(S) : nullptr;
+      const bool Open = Registers.ArgumentsOnStack || !Callee ||
+                        !Callee->ArgumentsKnown || Callee->Variadic ||
+                        Callee->Counted;
+      if (Open && !Registers.SignedPointerBytes)
+        for (unsigned K = 0; K < fast::limits::kMaxStackArguments; ++K) {
+          if (!llvm::is_contained(Stored, First + int64_t(K) * ArgumentWord))
+            break;
+          Words = std::max(Words, K + 1);
+        }
+      int64_t Base = First + int64_t(Words) * ArgumentWord;
+      if (Open && Registers.SignedPointerBytes &&
+          !Narrow.extend(First, ArgumentWord, Base))
+        return 0;
+      for (const auto &[K, Slot] : llvm::enumerate(Slots)) {
+        if (Slot.Offset >= Base)
+          continue;
+        if (Slot.Offset >= First && !Callee && S.A == NoValue &&
+            !S.ThroughSlot && Facts && Facts->Later && Facts->Later(S.Target))
+          RecheckSlots = true;
+        return K;
       }
-      const int64_t Base = Values.stackOffset(Top) + int64_t(Words) * Word;
-      for (const Assumptions::Slot &Slot : Slots)
-        if (Slot.Offset < Base)
-          return false;
       Stored.clear();
     }
+    for (size_t K = 0; K < Slots.size(); ++K)
+      if (!Preserved[K])
+        Changed[Id] |= uint8_t(1u << K);
+    if (Changed[Id])
+      Work.push_back(Id);
   }
   for (size_t K = 0; K < Slots.size(); ++K)
     if (Found[K].size() != 1 + Slots[K].Others.size())
-      return false;
+      return K;
+  // The evaluator stops using a changed word inside its block. Check all
+  // paths from each such exit to a speculative read, including back edges.
+  // A verified save cuts off the incoming change for successors. A later
+  // overwrite in the same block has already seeded a change of its own.
+  while (!Work.empty()) {
+    const uint32_t Id = Work.pop_back_val();
+    uint8_t Invalid = 0;
+    Graph.forEachSuccessor(Graph.Blocks[Id], [&](uint32_t To) {
+      Invalid |= Changed[Id] & Body.Blocks[To].AssumedSlotReads;
+      const uint8_t New = Changed[Id] & ~Saved[To] & ~Changed[To];
+      if (New) {
+        Changed[To] |= New;
+        Work.push_back(To);
+      }
+    });
+    if (Invalid)
+      return llvm::countr_zero(Invalid);
+  }
   // An address reaches up from where it points: none at or below a slot
   // is a value of its own.
-  int64_t Highest = INT64_MIN;
-  for (const Assumptions::Slot &Slot : Slots)
-    Highest = std::max(Highest, Slot.Offset + int64_t(Word) - 1);
   markUses(Graph, Body);
   for (Value V = 1; V < Values.size(); ++V)
-    if ((Used[V] & 1) && Values.isStack(V) && Values.stackOffset(V) <= Highest)
-      return false;
-  return true;
+    if ((Used[V] & 1) && Values.isStack(V)) {
+      const int64_t At = Values.stackOffset(V);
+      for (const auto &[K, Slot] : llvm::enumerate(Slots))
+        if (At <= Slot.Offset ||
+            frameSlotsOverlap(At, 1, Slot.Offset, Slot.Bytes))
+          return K;
+    }
+  return std::nullopt;
 }
 
 bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
@@ -1798,7 +2036,10 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
     // It stores an argument cell's incoming value, which nothing else in
     // its block may read.
     bool Argument = false;
+    // The entire incoming word is passed by value at a terminal jump.
+    bool Tail = false;
   };
+  bool HasTail = false;
   llvm::SmallVector<Candidate, 8> Candidates;
   const auto IsArgument = [&](uint32_t Cell) {
     return llvm::is_contained(Registers.IntegerArguments, Cell) ||
@@ -1830,6 +2071,12 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
     const unsigned All = lowWords(Registers.IntegerArguments.size());
     return All && (listed(S) & All) == All;
   };
+  const bool PrivateWords =
+      Registers.PreservesArgumentWords &&
+      llvm::none_of(Body.Statements, [](const Statement &S) {
+        return S.Kind == StatementKind::Call ||
+               S.Kind == StatementKind::TailCall;
+      });
   for (uint32_t Id : Graph.Order) {
     const BlockBody &B = Body.Blocks[Id];
     uint32_t SinceCall = B.FirstStatement;
@@ -1845,6 +2092,14 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
               Values.stackOffset(Top) + (S.Kind == StatementKind::Call
                                              ? Registers.StackArgumentsFrom
                                              : Registers.StackArgumentsAtEntry);
+          const auto &Block = Graph.Blocks[Id];
+          const bool Tail = S.Kind == StatementKind::TailCall &&
+                            !S.ThroughSlot && S.A == NoValue &&
+                            Registers.ListsStackArguments &&
+                            Values.stackOffset(Top) == 0 &&
+                            I + 1 == B.FirstStatement + B.StatementCount &&
+                            Block.Taken == NoBlock && Block.Next == NoBlock &&
+                            !Block.CaseCount;
           // Only the words actually passed need a reaching store. Search
           // back to the last call. The first write touching any byte of a
           // word decides it, even if it cannot supply that argument.
@@ -1862,11 +2117,16 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
               // than a word. A pushed argument occupies a whole word.
               if (Offset == At && Write.B == Operands[Start + K] &&
                   (Write.Size == Word ||
-                   (!Registers.ArgumentsOnStack && Write.Size < Word)))
+                   (!Registers.ArgumentsOnStack && Write.Size < Word))) {
+                const bool Passed =
+                    Tail && Write.Size == Word && !Body.keepsIncomingStore(At);
+                HasTail |= Passed;
                 Candidates.push_back({At, Write.Size, J,
                                       K < S.StackArgumentsTaken
                                           ? Holds::TakenWord
-                                          : Holds::ShownWord});
+                                          : Holds::ShownWord,
+                                      /*Argument=*/false, Passed});
+              }
               break;
             }
           }
@@ -1899,7 +2159,15 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
       // Only a push is there for the room: code no compiler improved also
       // moves each argument to its place in the frame. What a landing pad
       // starts with is no argument, however it is stored.
-      if (!S.Pushes && !(Stored->Kind == ValueKind::Entry && PadValue(*Stored)))
+      // An x86-64 Linux leaf may save a whole argument register in its
+      // private frame without a push. The caller can see incoming slots.
+      const bool PrivateSave =
+          PrivateWords && !S.Pushes && S.Size == Word && At <= -int64_t(Word) &&
+          Stored->Kind == ValueKind::Entry &&
+          llvm::is_contained(Registers.IntegerArguments, Stored->A) &&
+          !writtenOnEntry(Id, Stored->A);
+      if (!S.Pushes && !PrivateSave &&
+          !(Stored->Kind == ValueKind::Entry && PadValue(*Stored)))
         continue;
       // What a call left undefined, and a register no call keeps as the
       // function was entered with it, are nobody's values.
@@ -1930,7 +2198,9 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
           (!Whole || S.Size == Registers.cellBytes(Stored->A)) &&
           IsArgument(Stored->A) &&
           (Registers.PopsRoom || !writtenOnEntry(Id, Stored->A)))
-        Candidates.push_back({At, S.Size, I, Holds::Nothing, true});
+        Candidates.push_back({At, S.Size, I,
+                              PrivateSave ? Holds::ShownWord : Holds::Nothing,
+                              true});
     }
   }
   if (Candidates.empty())
@@ -1959,6 +2229,7 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
     return Bit < Width ? byteMask(Size) << Bit : 0;
   };
   uint64_t Read = 0, Reached = 0;
+  uint32_t LastRead[Width] = {};
   llvm::SmallVector<ValueNode, 8> Loads;
   const auto Spoil = [&](int64_t Offset, unsigned Size) {
     if (Compact) {
@@ -1979,6 +2250,11 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
       const int64_t At = Values.stackOffset(N.A);
       if (const uint64_t Of = Compact ? Bytes(At, N.Size) : 0) {
         Read |= Of;
+        if (HasTail)
+          for (uint64_t Mask = Of; Mask; Mask &= Mask - 1) {
+            auto &Last = LastRead[llvm::countr_zero(Mask)];
+            Last = std::max(Last, N.B);
+          }
         Loads.push_back(N);
       } else if (!Compact) {
         Spoil(At, N.Size);
@@ -2022,6 +2298,17 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
       const uint64_t Own = Bytes(C.Offset, C.Size);
       if (Reached & Own)
         return true;
+      // The call spells out the stored value. A load from the incoming
+      // slot before the store reads the old value. Only a later load in
+      // this terminal block can observe the new word. A store advances
+      // the memory order after its inputs are read.
+      if (C.Tail && !Lowest) {
+        const auto &Write = Body.Statements[C.Statement];
+        for (uint64_t Mask = Read & Own; Mask; Mask &= Mask - 1)
+          if (LastRead[llvm::countr_zero(Mask)] > Write.Order)
+            return true;
+        return false;
+      }
       if ((Read & Own) &&
           (C.What != Holds::Nothing ||
            llvm::any_of(Loads, [&](const ValueNode &Load) {
@@ -2291,9 +2578,70 @@ void FunctionFlow::solveWideLiveness(const FunctionGraph &Graph,
     LiveIn[EntryBlock] &= ~UndemandedArguments;
 }
 
-void FunctionFlow::demandedBytes(const FunctionGraph &Graph,
-                                 const FunctionBody &Body, bool AnyResult,
-                                 uint64_t Sought, uint64_t *Itself) const {
+namespace {
+
+using WordReads = llvm::DenseMap<int64_t, unsigned>;
+
+/// For each aligned local word outside every outgoing argument area, the
+/// low bytes covering all its reloads. Include reads on every path, even
+/// those before a store. stackLoadBytes separately rejects escaping frame
+/// addresses. Only a complete call layout can bound the outgoing area.
+WordReads privateWordReads(const FunctionBody &Body,
+                           const RegisterModel &Registers,
+                           const ValueGraph &Values, const CallFacts *Facts) {
+  const unsigned Word = Registers.stackWord();
+  if (Registers.LittleEndian || !Registers.ListsStackArguments ||
+      !llvm::isPowerOf2_32(Word) || !Body.Unknowns.empty())
+    return WordReads();
+  int64_t First = INT64_MIN;
+  for (const Statement &S : Body.Statements) {
+    if (S.Kind == StatementKind::Store || S.Kind == StatementKind::Branch ||
+        S.Kind == StatementKind::Return)
+      continue;
+    if (S.Kind != StatementKind::Call || S.A != NoValue || S.ThroughSlot ||
+        !Facts || S.MissingStackInput)
+      return WordReads();
+    const auto *Callee = Facts->find(S.Target, S.ThroughSlot);
+    const auto Args = Body.operands(S);
+    if (!Callee || !Callee->Stated || !Callee->ArgumentsKnown ||
+        Callee->Variadic || S.StackArguments < Callee->Arguments.Stack ||
+        Args.size() <= S.StackArguments)
+      return WordReads();
+    const Value Top = Args[Args.size() - S.StackArguments - 1];
+    const int64_t Size =
+        Registers.StackArgumentsFrom + int64_t(S.StackArguments) * Word;
+    if (!Values.isStack(Top) || Values.stackOffset(Top) > -Size)
+      return WordReads();
+    First = std::max(First, Values.stackOffset(Top) + Size);
+  }
+
+  WordReads Read;
+  for (Value V = 1; V < Values.size(); ++V) {
+    const auto &N = Values.node(V);
+    if (N.Kind != ValueKind::Load || !Values.isStackRelative(N.A))
+      continue;
+    if (N.Aux || !Values.isStack(N.A))
+      return WordReads();
+    const int64_t At = Values.stackOffset(N.A);
+    if (At >= 0)
+      continue;
+    const unsigned Inset = uint64_t(At) % Word;
+    if (N.Size > Word - Inset)
+      return WordReads();
+    if (At - Inset >= First) {
+      auto &Bytes = Read[At - Inset];
+      Bytes = std::max(Bytes, Word - Inset);
+    }
+  }
+  return Read;
+}
+
+} // namespace
+
+template <bool StackLoads>
+uint64_t FunctionFlow::demandedBytes(const FunctionGraph &Graph,
+                                     const FunctionBody &Body, bool AnyResult,
+                                     uint64_t Sought, uint64_t *Itself) const {
   const size_t Nodes = Values.size();
   const size_t Blocks = Graph.Blocks.size();
   const size_t Cells = Tracked.size();
@@ -2306,32 +2654,58 @@ void FunctionFlow::demandedBytes(const FunctionGraph &Graph,
   const unsigned Returned = AnyResult && ReturnsNothing
                                 ? lowResult(Graph, Body, /*AnyResult=*/true)
                                 : ResultBytes;
-  // What is read only grows, so each round takes up what the one before it
-  // found.
-  std::vector<uint64_t> &In = Demanded.In, &Out = Demanded.Out;
-  std::vector<uint64_t> &InCells = Demanded.InCells;
-  std::vector<uint64_t> &OutCells = Demanded.OutCells;
+  // An output a successor reads may itself depend on another block's
+  // output. Follow those dependencies directly: a chain of N additions
+  // in N blocks must not need N walks of the entire graph.
+  std::vector<size_t> &Work = Demanded.Work;
+  std::vector<uint64_t> &Out = Demanded.Out;
   std::vector<uint64_t> &Grown = Demanded.Grown;
   std::vector<uint64_t> &Demand = Demanded.OfValue, &Asked = Demanded.Asked;
-  In.assign(Blocks * Cells, 0);
+  Work.clear();
   Out.assign(Blocks * Cells, 0);
-  InCells.assign(Blocks, 0);
-  OutCells.assign(Blocks, 0);
   Grown.assign(Blocks, 0);
   Demand.assign(Nodes, 0);
   Asked.assign((Nodes + 63) / 64, 0);
-  const auto Operand = [&](Value V, uint64_t Read) {
-    if (V == NoValue)
+  const auto ReadsOut = [&](uint32_t Id, unsigned Index, uint64_t Read) {
+    uint64_t &Now = Out[Id * Cells + Index];
+    if (!(Read & ~Now))
       return;
-    const uint64_t More = Read & byteMask(Values.node(V).Size) & ~Demand[V];
+    Now |= Read;
+    if (!Grown[Id])
+      Work.push_back(Id);
+    Grown[Id] |= uint64_t(1) << Index;
+  };
+  // A read at the start of the entry block reaches the caller as well
+  // as any loop back to that block. Other blocks just pass the read on.
+  uint64_t AtEntry = 0;
+  const auto ReadsEntry = [&](uint32_t Id, unsigned Index, uint64_t Read) {
+    if (Id == EntryBlock)
+      AtEntry |= uint64_t(1) << Index;
+    for (uint32_t Pred : Graph.preds(Graph.Blocks[Id]))
+      if (Graph.Blocks[Pred].OrderIndex != NoBlock)
+        ReadsOut(Pred, Index, Read);
+  };
+  const auto Operand = [&](Value V, uint64_t Read) {
+    // A stack load can be independent of every tracked cell. Keep
+    // those operands only for the stack walk.
+    if (StackLoads ? V == NoValue : !Leaves[V])
+      return;
+    const ValueNode &N = Values.node(V);
+    const uint64_t More = Read & byteMask(N.Size) & ~Demand[V];
     if (!More)
       return;
     Demand[V] |= More;
-    Asked[V / 64] |= uint64_t(1) << (V % 64);
-  };
-  const auto ReadsEntry = [&](uint32_t Id, unsigned Index, uint64_t Read) {
-    In[Id * Cells + Index] |= Read;
-    InCells[Id] |= uint64_t(1) << Index;
+    // A cell at block entry has no local operands. Post the new bytes to
+    // its predecessors directly, including backedges into the entry block.
+    if (N.Kind == ValueKind::Entry) {
+      if (const uint8_t Index = CellIndex[N.A]; Index < 64 && N.B < Blocks)
+        ReadsEntry(N.B, Index, More);
+      return;
+    }
+    uint64_t &Word = Asked[V / 64];
+    if (!Word)
+      Work.push_back(Blocks + V / 64);
+    Word |= uint64_t(1) << (V % 64);
   };
   // A call reads the bytes of Mask of what it is passed in Cell, V.
   const auto Passes = [&](Value V, uint32_t Cell, uint64_t Mask) {
@@ -2345,6 +2719,9 @@ void FunctionFlow::demandedBytes(const FunctionGraph &Graph,
     else
       Operand(V, Mask);
   };
+  WordReads Reloads;
+  if constexpr (StackLoads)
+    Reloads = privateWordReads(Body, Registers, Values, Facts);
   // What transfers to later functions pass is counted last, where it is to
   // be told from the rest.
   bool Deferring = Itself != nullptr, Deferred = false;
@@ -2352,6 +2729,19 @@ void FunctionFlow::demandedBytes(const FunctionGraph &Graph,
     const auto Whole = [&](Value V) { Operand(V, ~uint64_t(0)); };
     switch (S.Kind) {
     case StatementKind::Store:
+      if (StackLoads && !S.Space && Values.isStack(S.A)) {
+        // Saving an incoming word across a call need not make its
+        // padding observable. Keep the store itself at its original size.
+        unsigned Bytes = S.Size;
+        const auto &Stored = Values.node(S.B);
+        if (Bytes == Registers.stackWord() && Stored.Kind == ValueKind::Load &&
+            !Stored.Aux && Stored.Size == Bytes && Values.isStack(Stored.A) &&
+            Values.stackOffset(Stored.A) >= Registers.StackArgumentsAtEntry)
+          if (const unsigned Read = Reloads.lookup(Values.stackOffset(S.A)))
+            Bytes = Read;
+        Operand(S.B, byteMask(Bytes));
+        return;
+      }
       if (!storesForNothing(I))
         break;
       Whole(S.A);
@@ -2419,39 +2809,35 @@ void FunctionFlow::demandedBytes(const FunctionGraph &Graph,
     }
     forEachUse(Body, S, Whole);
   };
-  // Code this reading does not have may read whatever solveLiveness() keeps
-  // live for it.
-  for (uint32_t Id : Graph.Order) {
-    const llvm::ArrayRef<Statement> Statements =
-        Body.statements(Body.Blocks[Id]);
-    if (Statements.empty() || !Statements.back().hasUnknownSuccessor())
-      continue;
-    const uint64_t Live = Statements.back().Jump == JumpKind::Runtime
-                              ? WrittenOut[Id]
-                              : ~uint64_t(0);
-    for (unsigned Bit = 0; Bit < Cells; ++Bit)
-      if ((Live >> Bit) & 1) {
-        Out[Id * Cells + Bit] = byteMask(Registers.cellBytes(Tracked[Bit]));
-        OutCells[Id] |= uint64_t(1) << Bit;
-      }
-    Grown[Id] = OutCells[Id];
-  }
   for (uint32_t Id : Graph.Order) {
     const BlockBody &B = Body.Blocks[Id];
+    // Code this reading does not have may read whatever solveLiveness()
+    // keeps live for it.
+    const llvm::ArrayRef<Statement> Statements = Body.statements(B);
+    if (!Statements.empty() && Statements.back().hasUnknownSuccessor()) {
+      const uint64_t Live = Statements.back().Jump == JumpKind::Runtime
+                                ? WrittenOut[Id]
+                                : ~uint64_t(0);
+      for (unsigned Bit = 0; Bit < Cells; ++Bit)
+        if ((Live >> Bit) & 1)
+          ReadsOut(Id, Bit, byteMask(Registers.cellBytes(Tracked[Bit])));
+    }
     for (uint32_t I = B.FirstStatement;
          I != B.FirstStatement + B.StatementCount; ++I)
       ReadBy(Body.Statements[I], I);
-    for (const CellValue &Held : Body.outs(B))
-      if (CellIndex[Held.Cell] >= 64 && liveOut(Id, Held.Cell))
-        Operand(Held.V, ~uint64_t(0));
+    // Only a live cell outside the masks adds a use here. Unread cells
+    // carry no demand, and tracked cells are visited as their bytes grow.
+    if (!Overflowed.empty())
+      for (const CellValue &Held : Body.outs(B))
+        if (CellIndex[Held.Cell] == Untracked && liveOut(Id, Held.Cell))
+          Operand(Held.V, ~uint64_t(0));
   }
-  const auto FoundAll = [&] { return Sought && !(Sought & ~readAtEntry()); };
-  for (bool Changed = true; !FoundAll();) {
-    if (!Changed) {
+  while (!Sought || (Sought & ~AtEntry)) {
+    if (Work.empty()) {
       if (!Deferred)
         break;
       // Everything else is followed: now what later functions are passed.
-      *Itself = readAtEntry();
+      *Itself = AtEntry;
       Deferring = Deferred = false;
       for (uint32_t Id : Graph.Order) {
         const BlockBody &B = Body.Blocks[Id];
@@ -2460,63 +2846,61 @@ void FunctionFlow::demandedBytes(const FunctionGraph &Graph,
           if (later(Body.Statements[I]))
             ReadBy(Body.Statements[I], I);
       }
+      continue;
     }
-    for (uint32_t Id : Graph.Order) {
-      const uint64_t More = std::exchange(Grown[Id], 0);
-      if (!More)
-        continue;
-      for (const CellValue &Held : Body.outs(Body.Blocks[Id])) {
-        const uint8_t Index = CellIndex[Held.Cell];
-        if (Index >= 64 || !((More >> Index) & 1))
-          continue;
-        const uint64_t Read = Out[Id * Cells + Index];
-        Operand(Held.V, Read);
-        if (Registers.cellBytes(Held.Cell) <= 8 && (Read >> PassedShift))
-          Passes(Held.V, Held.Cell, Read >> PassedShift);
-      }
-    }
-    // A value's operands were made before it.
-    for (size_t Word = Asked.size(); Word-- > 0;)
+    const size_t Item = Work.back();
+    Work.pop_back();
+    if (Item >= Blocks) {
+      // A value's operands were made before it. Keep its bit set while
+      // they are scheduled so this word is queued only once.
+      const size_t Word = Item - Blocks;
       while (Asked[Word]) {
         const unsigned Bit = 63 - llvm::countl_zero(Asked[Word]);
-        Asked[Word] ^= uint64_t(1) << Bit;
         const Value V = static_cast<Value>(Word * 64 + Bit);
         const ValueNode &N = Values.node(V);
-        if (N.Kind != ValueKind::Entry)
+        // An ordinary load names a frame slot without using its
+        // address as a value. Other uses can observe the whole slot.
+        if (!StackLoads || N.Kind != ValueKind::Load || N.Aux ||
+            !Values.isStack(N.A))
           takenBytes(Values, N, Demand[V], Operand);
-        else if (const uint8_t Index = CellIndex[N.A];
-                 Index < 64 && N.B < Blocks)
-          ReadsEntry(N.B, Index, Demand[V]);
+        Asked[Word] ^= uint64_t(1) << Bit;
       }
-    if (FoundAll())
-      break;
-    // What a block's successors read of a cell, through those that leave
-    // it as they find it.
-    Changed = false;
-    propagate</*Forward=*/false>(Graph, [&](uint32_t Id) {
-      uint64_t *Now = &Out[Id * Cells];
-      uint64_t More = 0;
-      Graph.forEachSuccessor(Graph.Blocks[Id], [&](uint32_t To) {
-        const uint64_t Through = OutCells[To] & ~(Writes[To] | CallWrites[To]);
-        for (uint64_t Left = InCells[To] | Through; Left; Left &= Left - 1) {
-          const unsigned Bit = llvm::countr_zero(Left);
-          uint64_t Read = In[To * Cells + Bit];
-          if ((Through >> Bit) & 1)
-            Read |= Out[To * Cells + Bit];
-          if (Read & ~Now[Bit]) {
-            Now[Bit] |= Read;
-            More |= uint64_t(1) << Bit;
-          }
-        }
-      });
-      OutCells[Id] |= More;
-      Grown[Id] |= More;
-      Changed |= More != 0;
-      return More != 0;
-    });
+      continue;
+    }
+    const auto Id = static_cast<uint32_t>(Item);
+    const uint64_t More = std::exchange(Grown[Id], 0);
+    // A cell the block leaves as it found it is read on every incoming
+    // edge. A write instead demands the bytes of its value.
+    for (uint64_t Through = More & ~(Writes[Id] | CallWrites[Id]); Through;
+         Through &= Through - 1) {
+      const unsigned Bit = llvm::countr_zero(Through);
+      ReadsEntry(Id, Bit, Out[Id * Cells + Bit]);
+    }
+    if (!(More & Writes[Id]))
+      continue;
+    for (const CellValue &Held : Body.outs(Body.Blocks[Id])) {
+      const uint8_t Index = CellIndex[Held.Cell];
+      if (Index >= 64 || !((More >> Index) & 1))
+        continue;
+      const uint64_t Read = Out[Id * Cells + Index];
+      Operand(Held.V, Read);
+      if (Registers.cellBytes(Held.Cell) <= 8 && (Read >> PassedShift))
+        Passes(Held.V, Held.Cell, Read >> PassedShift);
+    }
   }
   if (Deferring)
-    *Itself = readAtEntry();
+    *Itself = AtEntry;
+  return AtEntry;
+}
+
+llvm::ArrayRef<uint64_t>
+FunctionFlow::stackLoadBytes(const FunctionGraph &Graph,
+                             const FunctionBody &Body) const {
+  demandedBytes</*StackLoads=*/true>(Graph, Body, /*AnyResult=*/true);
+  for (Value V = 1; V < Values.size(); ++V)
+    if (Demanded.OfValue[V] && Values.isStackRelative(V))
+      return {};
+  return Demanded.OfValue;
 }
 
 uint64_t FunctionFlow::undemandedArguments(const FunctionGraph &Graph,
@@ -2527,10 +2911,11 @@ uint64_t FunctionFlow::undemandedArguments(const FunctionGraph &Graph,
   // them, of more than a byte, that some write of a few of a cell's bytes
   // keeps the rest of: everything else reads what it names.
   uint64_t Kept = 0;
-  for (Value V : Values.pieces()) {
-    while (Values.node(V).Kind == ValueKind::Piece)
-      V = Values.node(V).A;
-    if (const ValueNode &N = Values.node(V);
+  // Every piece is in the list, including the first one made from an
+  // incoming register. Following an entire chain from each later write
+  // would find that same entry once for every byte written.
+  for (const Value V : Values.pieces()) {
+    if (const ValueNode &N = Values.node(Values.node(V).A);
         N.Kind == ValueKind::Entry && CellIndex[N.A] < 64)
       Kept |= uint64_t(1) << CellIndex[N.A];
   }
@@ -2544,18 +2929,11 @@ uint64_t FunctionFlow::undemandedArguments(const FunctionGraph &Graph,
     return 0;
   uint64_t Itself = 0;
   const bool Later = Facts && Facts->Later;
-  demandedBytes(Graph, Body, /*AnyResult=*/false, Candidates,
-                Later ? &Itself : nullptr);
-  const uint64_t Read = readAtEntry();
+  const uint64_t Read = demandedBytes(Graph, Body, /*AnyResult=*/false,
+                                      Candidates, Later ? &Itself : nullptr);
   if (Later)
     ForLater = Candidates & Read & ~Itself;
   return Candidates & ~Read;
-}
-
-uint64_t FunctionFlow::readAtEntry() const {
-  return Demanded.InCells[EntryBlock] |
-         (Demanded.OutCells[EntryBlock] &
-          ~(Writes[EntryBlock] | CallWrites[EntryBlock]));
 }
 
 unsigned FunctionFlow::lowResult(const FunctionGraph &Graph,
@@ -2702,6 +3080,9 @@ uint64_t FunctionFlow::collectCells(const FunctionGraph &Graph,
   // the cells it reads.
   const size_t Nodes = Values.size();
   Leaves.assign(Nodes, 0);
+  // Remember lengths, not pointers into arrays that can grow during printing.
+  LowEntryReadCount = Values.lowEntryReads().size();
+  LowArithmeticCount = Values.lowArithmetic().size();
   // Which of a node's three numbers are operands, by its kind. One that is
   // none is taken for NoValue, which has no leaves: what comes next in a
   // function is hard to foresee, and this looks at every value of it.
@@ -2787,8 +3168,14 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   // Every cell the function before this one gave a place, or found no
   // place for, starts again as unread.
   forgetCells();
-  CellIndex.resize(Registers.CellCount, Unread);
-  WideIndex.resize(Registers.CellCount);
+  if (CellIndex.size() != Registers.CellCount) {
+    CellIndex.resize(Registers.CellCount, Unread);
+    WideIndex.resize(Registers.CellCount);
+    ArgumentOf.resize(Registers.CellCount);
+    forEachArgumentCell([&](uint32_t Bit, uint32_t Cell) {
+      ArgumentOf[Cell] = static_cast<uint8_t>(Bit);
+    });
+  }
   uint64_t Results = collectCells(Graph, Body);
   // One without a place counts as read where the function starts. Where the
   // function names more than the masks have bits for, as one that works in
@@ -2808,14 +3195,20 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
 
   const size_t Blocks = Graph.Blocks.size();
   // By block: the tracked cells that hold, where it ends, what a call left.
+  // Most blocks of a function that call lose the same ones.
+  const BlockBody *Asked = nullptr;
+  uint64_t Answer = 0;
   auto LeftByCalls = [&](const BlockBody &B) {
-    uint64_t Mask = 0;
     if (B.LastCall == NoStatement)
-      return Mask;
+      return uint64_t(0);
+    if (Asked && Asked->Lost == B.Lost && Asked->WideLost == B.WideLost)
+      return Answer;
+    Asked = &B;
+    Answer = 0;
     for (unsigned I = 0; I < Tracked.size(); ++I)
       if (leftByCall(B, Tracked[I]))
-        Mask |= uint64_t(1) << I;
-    return Mask;
+        Answer |= uint64_t(1) << I;
+    return Answer;
   };
 
   CallWrites.assign(Blocks, 0);
@@ -3007,6 +3400,10 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     return Changed;
   });
 
+  // What the function before this one had in its place is none of its own.
+  UnreadStore.clear();
+  Revised = false;
+  findResultCell(Graph, Body);
   analyzeResultSources(Graph, Body);
   if (StatedResult == Result::Integer)
     ResultBytes = StatedBytes;
@@ -3015,8 +3412,6 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   else
     ResultBytes =
         BytesFound ? BytesFound : lowResult(Graph, Body, /*AnyResult=*/false);
-  UnreadStore.clear();
-  Revised = false;
   // What is read, with every store taken to read what it stores; and once
   // more where that shows a store of an argument as the function was
   // passed it to be one nothing reads.

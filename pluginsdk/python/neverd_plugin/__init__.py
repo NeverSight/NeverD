@@ -68,13 +68,31 @@ from .api import (
     translate_x86_64_block_to_aarch64_object,
 )
 from .bytecode import (
-    BytecodeRecoveryResult, recover_bytecode, recover_bytecode_with_decoder,
+    BytecodeBlock, BytecodeOutput, BytecodeRecoveryResult,
+    recover_bytecode, recover_bytecode_with_decoder,
+)
+from .architecture import (
+    Architecture, ArchitectureImage, ArchitecturePlugin, FileRegion, FunctionRange,
+    Instruction, Operation, Register,
+    _architecture_request as _architecture_request,  # Embedded host entry point.
+    _open_processor as _open_processor,
 )
 from ._version import __version__
+from .execution import Execution
 from .lineage import Lineage
 
 __all__ = [
     "Lineage",
+    "Architecture",
+    "ArchitectureImage",
+    "ArchitecturePlugin",
+    "FileRegion",
+    "FunctionRange",
+    "Instruction",
+    "Operation",
+    "Register",
+    "BytecodeBlock",
+    "BytecodeOutput",
     "BytecodeRecoveryResult",
     "recover_bytecode",
     "recover_bytecode_with_decoder",
@@ -101,6 +119,7 @@ __all__ = [
     "ConcolicTraceReason",
     "Event",
     "EventType",
+    "Execution",
     "ExpressionSyntaxError",
     "Function",
     "LLVMIRSyntaxError",

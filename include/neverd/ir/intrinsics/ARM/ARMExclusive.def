@@ -1,0 +1,24 @@
+//===- ARMExclusive.def - ARM32 single-register exclusive accesses --------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// The instruction, intrinsic, access width in bytes, store flag and
+/// ordering. Each instruction observes or changes the exclusive monitor.
+//===----------------------------------------------------------------------===//
+
+NEVERD_ARM_EXCLUSIVE(LDREX, ArmLdrex, 4, false, Relaxed)
+NEVERD_ARM_EXCLUSIVE(LDREXH, ArmLdrexh, 2, false, Relaxed)
+NEVERD_ARM_EXCLUSIVE(LDREXB, ArmLdrexb, 1, false, Relaxed)
+NEVERD_ARM_EXCLUSIVE(LDAEX, ArmLdaex, 4, false, Acquire)
+NEVERD_ARM_EXCLUSIVE(LDAEXH, ArmLdaexh, 2, false, Acquire)
+NEVERD_ARM_EXCLUSIVE(LDAEXB, ArmLdaexb, 1, false, Acquire)
+NEVERD_ARM_EXCLUSIVE(STREX, ArmStrex, 4, true, Relaxed)
+NEVERD_ARM_EXCLUSIVE(STREXH, ArmStrexh, 2, true, Relaxed)
+NEVERD_ARM_EXCLUSIVE(STREXB, ArmStrexb, 1, true, Relaxed)
+NEVERD_ARM_EXCLUSIVE(STLEX, ArmStlex, 4, true, Release)
+NEVERD_ARM_EXCLUSIVE(STLEXH, ArmStlexh, 2, true, Release)
+NEVERD_ARM_EXCLUSIVE(STLEXB, ArmStlexb, 1, true, Release)
+
+#undef NEVERD_ARM_EXCLUSIVE

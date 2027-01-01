@@ -2,14 +2,19 @@ add_neverd_component_library(NeverDBackendC
   CallArgumentConstants.cpp
   CSourceRecorder.cpp
   CSourceEvidence.cpp
+  CxxNameStem.cpp
   CValueAvailability.cpp
   CAnalysisDispatch.cpp
   DebugParamBinding.cpp
+  LinkedObjects.cpp
   COFFSEHFaults.cpp
+  COFFSEHHolds.cpp
   COFFSEHStates.cpp
   MsvcCallee.cpp
   X86/Win32Cxx.cpp
   X86/Win32CxxFrame.cpp
+  X86/X64GeneralRegisters.cpp
+  X86/X86SEHStates.cpp
   MIPS/CRecordEntry.cpp
   dialect/CDialect.cpp
   dialect/CSyntaxLexer.cpp
@@ -32,6 +37,8 @@ add_neverd_component_library(NeverDBackendC
   HighC/X86/HighCPortableX87.cpp
   HighC/HighCSourceCalls.cpp
   HighC/HighCSourceNames.cpp
+  HighC/HighCFrameStorage.cpp
+  HighC/HighCResultNames.cpp
   HighC/HighCFuncWriter.cpp
   HighC/HighCStmtWriter.cpp
   HighC/HighCValueAvailability.cpp
@@ -44,19 +51,26 @@ add_neverd_component_library(NeverDBackendC
   HighC/COFF/HighCCxxEH.cpp
   HighC/COFF/HighCMsvcExceptions.cpp
   HighC/COFF/HighCImageBase.cpp
+  HighC/HighCDeclaredObjects.cpp
   HighC/HighCObjectExterns.cpp
   HighC/X86/HighCCallSetup.cpp
   HighC/X86/HighCContextSave.cpp
+  HighC/X86/HighCGeneralRegisters.cpp
   HighC/X86/HighCRegistration.cpp
   LLVMC/LLVMCEmitter.cpp
   LLVMC/LLVMCValueAvailability.cpp
   LLVMC/COFF/LLVMCImageBase.cpp
+  LLVMC/X86/LLVMCGeneralRegisters.cpp
   LLVMC/X86/LLVMCRegistrationCallbacks.cpp
   LLVMC/LLVMCVariableEdits.cpp
   LLVMC/LLVMCExprWriter.cpp
+  LLVMC/LLVMCFrameStorage.cpp
   LLVMC/LLVMCFuncWriter.cpp
+  LLVMC/LLVMCLocalNames.cpp
   LLVMC/LLVMCMemoryUpdates.cpp
   LLVMC/LLVMCScalarRegions.cpp
+  LLVMC/LLVMCSourceRegions.cpp
+  LLVMC/LLVMCSourceReturnSwitch.cpp
   LLVMC/LLVMCScalarExpressions.cpp
   LLVMC/LLVMCStmtWriter.cpp
   LLVMC/LLVMCAnalysisDispatch.cpp

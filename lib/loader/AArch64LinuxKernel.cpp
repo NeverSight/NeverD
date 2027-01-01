@@ -597,31 +597,88 @@ llvm::StringRef nvheSymbolName(llvm::StringRef Name) {
 
 constexpr unsigned RelaSize = 24;
 
+llvm::ArrayRef<uint8_t>
+bootRelocations(const BinaryImage &Image,
+                const linux_arm64::KernelSymbols &Embedded) {
+  if (!Embedded.RelaStart || !Embedded.RelaEnd ||
+      *Embedded.RelaStart >= *Embedded.RelaEnd || *Embedded.RelaStart % 8)
+    return {};
+  const auto Length = *Embedded.RelaEnd - *Embedded.RelaStart;
+  if (Length % RelaSize)
+    return {};
+  if (const uint8_t *Data = fileBytes(Image, *Embedded.RelaStart, Length))
+    return {Data, size_t(Length)};
+  return {};
+}
+
 std::optional<va_t>
-relocatedKVMHostLinkText(const linux_arm64::KernelSymbols &Embedded,
-                         llvm::ArrayRef<uint8_t> Relas) {
-  if (!Embedded.RelativeBaseField || Embedded.RelativeBase || Relas.empty())
+relocatedLinkText(const linux_arm64::KernelSymbols &Embedded,
+                  llvm::ArrayRef<uint8_t> Relas) {
+  if (!Embedded.RelativeBaseField || Relas.empty() ||
+      (Embedded.RelativeBase && Embedded.LinkText))
     return Embedded.LinkText;
-  // A position-independent Image can leave kallsyms_relative_base zero.
-  // Its RELATIVE relocation targets the field and adds the linked base.
-  // Their distance is known from the validated kallsyms offsets.
-  const va_t Delta = Embedded.LinkText - Embedded.RelativeBase;
-  if (*Embedded.RelativeBaseField < Delta)
-    return std::nullopt;
-  const va_t Distance = *Embedded.RelativeBaseField - Delta;
+  // The on-disk kallsyms_relative_base can be zero. In a text-only Image
+  // its normalized value may already include the distance to _stext.
+  // A unique RELATIVE record must give both the field and that base the
+  // same displacement from the validated kallsyms coordinates.
   std::optional<va_t> LinkText;
   for (size_t Offset = 0; Offset < Relas.size(); Offset += RelaSize) {
     const va_t Field = readLE<uint64_t>(&Relas[Offset]);
     const va_t Addend = readLE<uint64_t>(&Relas[Offset + 16]);
     if (readLE<uint64_t>(&Relas[Offset + 8]) != llvm::ELF::R_AARCH64_RELATIVE ||
-        Field < Addend || Field - Addend != Distance ||
-        Addend > InvalidVA - Delta || (Addend + Delta) % 4096)
+        Field < *Embedded.RelativeBaseField || Addend < Embedded.RelativeBase)
+      continue;
+    const va_t Origin = Field - *Embedded.RelativeBaseField;
+    if (Origin % 4096 || Origin < Embedded.LinkText ||
+        Origin - Embedded.LinkText != Addend - Embedded.RelativeBase)
       continue;
     if (LinkText)
       return std::nullopt;
-    LinkText = Addend + Delta;
+    LinkText = Origin;
   }
   return LinkText;
+}
+
+// Compact kallsyms stores a displacement from each word, with no
+// kallsyms_relative_base pointer. arm64 vmlinux.lds.S links _text at
+// KIMAGE_VADDR. Require a unique 2 MiB aligned origin for the entire
+// RELATIVE range and corroborate it with two distinct PC-relative text
+// labels. A zero addend contributes no address evidence.
+std::optional<va_t> compactLinkText(const AArch64LinuxKernelMetadata &Metadata,
+                                    llvm::ArrayRef<uint8_t> Relas,
+                                    va_t ImageBase, uint64_t ImageSize) {
+  constexpr va_t Alignment = 2u << 20;
+  if (!ImageSize || ImageSize > InvalidVA - ImageBase)
+    return std::nullopt;
+  va_t Lowest = InvalidVA, Highest = 0;
+  for (size_t Offset = 0; Offset < Relas.size(); Offset += RelaSize) {
+    if (readLE<uint64_t>(&Relas[Offset + 8]) != llvm::ELF::R_AARCH64_RELATIVE)
+      continue;
+    const va_t Slot = readLE<uint64_t>(&Relas[Offset]);
+    const va_t Value = readLE<uint64_t>(&Relas[Offset + 16]);
+    if (Slot % 8 || Slot > InvalidVA - 8)
+      return std::nullopt;
+    Lowest = std::min(Lowest, Value ? std::min(Slot, Value) : Slot);
+    Highest = std::max(Highest, std::max(Slot + 8, Value));
+  }
+  const va_t Origin = llvm::alignDown(Lowest, Alignment);
+  if (Origin < 0xffff000000000000ULL || Highest < Origin ||
+      ImageSize > InvalidVA - Origin || Highest - Origin > ImageSize ||
+      ImageSize - (Highest - Origin) >= Alignment)
+    return std::nullopt;
+  std::optional<va_t> First;
+  for (size_t Offset = 0; Offset < Relas.size(); Offset += RelaSize) {
+    if (readLE<uint64_t>(&Relas[Offset + 8]) != llvm::ELF::R_AARCH64_RELATIVE)
+      continue;
+    const va_t Value = readLE<uint64_t>(&Relas[Offset + 16]);
+    if (!Value || First == Value ||
+        !Metadata.hasEmbeddedTextStart(ImageBase + (Value - Origin)))
+      continue;
+    if (First)
+      return Origin;
+    First = Value;
+  }
+  return std::nullopt;
 }
 
 // __kvm_hyp_init is an exception vector table, often STT_NOTYPE. Check
@@ -648,7 +705,7 @@ bool isHypInitVector(const BinaryImage &Image, const Symbol &Sym) {
 void readKVMHostCalls(const BinaryImage &Image, const Symbol &Table,
                       llvm::ArrayRef<Symbol> Symbols,
                       AArch64LinuxKernelMetadata &Metadata,
-                      const linux_arm64::KernelSymbols *Embedded = nullptr) {
+                      llvm::ArrayRef<uint8_t> Relas = {}) {
   if (Table.IsFunc || !Table.Size || Table.Size % 8 ||
       Table.Size / 8 > KVMHostCallSlots)
     return;
@@ -678,20 +735,7 @@ void readKVMHostCalls(const BinaryImage &Image, const Symbol &Table,
             It->second = 0;
         }
   }
-  llvm::ArrayRef<uint8_t> Relas;
-  if (Embedded && Embedded->RelaStart && Embedded->RelaEnd &&
-      *Embedded->RelaStart < *Embedded->RelaEnd) {
-    const uint64_t Length = *Embedded->RelaEnd - *Embedded->RelaStart;
-    if (Length % RelaSize == 0)
-      if (const uint8_t *Data = fileBytes(Image, *Embedded->RelaStart, Length))
-        Relas = llvm::ArrayRef(Data, Length);
-  }
-  std::optional<va_t> LinkText;
-  if (Embedded) {
-    LinkText = relocatedKVMHostLinkText(*Embedded, Relas);
-    if (!LinkText)
-      return;
-  }
+  const auto LinkText = Metadata.LinkedTextBase;
   const auto loadedTarget = [&](va_t Target) -> va_t {
     if (!Target)
       return InvalidVA;
@@ -718,7 +762,7 @@ void readKVMHostCalls(const BinaryImage &Image, const Symbol &Table,
               ? loadedTarget(readLE<uint64_t>(&Relas[Offset + 16]))
               : InvalidVA;
     }
-    Metadata.KVMHostCallRelocations = {*Embedded->RelaStart, Relas.size()};
+    Metadata.KVMHostCallRelocations = Metadata.BootRelocations;
   }
   Metadata.KVMHostCallTable = Table.Addr;
   auto &Calls = Metadata.KVMHostCalls;
@@ -733,7 +777,7 @@ void readKVMHostCalls(const BinaryImage &Image, const Symbol &Table,
     // never overwrite the vector-derived input count for slot zero.
     if (Target % 4 || !fileBytes(Image, Target, 4, true)) {
       // Embedded bounds include padding beyond the consecutive handlers.
-      if (Embedded && Slot)
+      if (LinkText && Slot)
         break;
       continue;
     }
@@ -1892,8 +1936,14 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
              ImageBytes.size() == Image.Raw.size() &&
              (Image.Segments.size() == 1 || Symbols->Regions))
       mapRawBSS(Image, *Symbols, ImageSize);
-    for (const auto &[Page, Name] : Symbols->LinkerAddresses)
-      recordAddress(Page, Name, ImageSize);
+    for (const auto &[Page, Name] : Symbols->LinkerAddresses) {
+      if (linux_arm64::isExportBoundary(Name)) {
+        auto [It, Inserted] = Metadata.ExportBoundaries.emplace(Name, Page);
+        if (!Inserted && It->second != Page)
+          It->second = InvalidVA;
+      } else
+        recordAddress(Page, Name, ImageSize);
+    }
     // KALLSYMS_ALL=n can omit _end. Only a complete flat input and
     // both page directories proved from startup code can stand in for it.
     if (Symbols->InferredBootTables && Image.Format == BinaryFormat::Raw &&
@@ -1905,7 +1955,9 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
       if (const auto At = textOnlyBanner(llvm::toStringRef(ImageBytes));
           At && *At < InvalidVA - Image.Base)
         Release = linuxReleaseAt(Image, Image.Base + *At);
-    if (Symbols->RodataStart && Symbols->RodataEnd &&
+    if ((!Symbols->TextOnly ||
+         (Image.Format == BinaryFormat::COFF && Release.atLeast(6, 1))) &&
+        Symbols->RodataStart && Symbols->RodataEnd &&
         *Symbols->RodataStart < *Symbols->RodataEnd &&
         fileBytes(Image, *Symbols->RodataStart,
                   *Symbols->RodataEnd - *Symbols->RodataStart))
@@ -1923,9 +1975,10 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
     Metadata.Android13HostSetup =
         Release.Android13HostSetup && !Symbols->KVMHostTable &&
         Symbols->UnnamedHypROData.first < Symbols->UnnamedHypROData.second;
-    if (Symbols->KVMHostTable)
-      readKVMHostCalls(Image, *Symbols->KVMHostTable, Symbols->KVMHostHandlers,
-                       Metadata, &*Symbols);
+    const auto Relas = bootRelocations(Image, *Symbols);
+    Metadata.LinkedTextBase = relocatedLinkText(*Symbols, Relas);
+    if (!Relas.empty())
+      Metadata.BootRelocations = {*Symbols->RelaStart, Relas.size()};
     Metadata.NopCallback = Symbols->NopCallback;
     if (Symbols->Alternatives && Symbols->AlternativesEnd &&
         *Symbols->Alternatives < *Symbols->AlternativesEnd)
@@ -1978,8 +2031,12 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
         if (const auto Owner = Symbols->textSymbolAtOrBefore(*Exit);
             Owner && Owner->Name == llvm::StringRef(Part.Name).drop_back(5))
           recordColdPart(Part, *Owner, Exit);
-    Metadata.LinkedTextBase = Symbols->LinkText;
     auto TextNames = std::make_shared<linux_arm64::KernelTextNames>(*Symbols);
+    // Both indexes and the validated symbol groups are in address order.
+    // A range that ends at a label no longer contains it.
+    auto Storage = llvm::ArrayRef(Metadata.ReplacementRanges);
+    auto Linker = Metadata.LinkerAddresses.begin();
+    const auto LastLinker = Metadata.LinkerAddresses.end();
     Symbols->forEachAddress([&](va_t Begin, va_t End,
                                 linux_arm64::KernelAddressKind Kind,
                                 llvm::ArrayRef<uint8_t> Group) {
@@ -1990,10 +2047,15 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
               return Begin == Window.Start || Begin == Window.Start + 4;
             }))
           return;
-        if (Begin != Image.Base && Metadata.LinkerAddresses.contains(Begin))
+        while (Linker != LastLinker && Linker->first < Begin)
+          ++Linker;
+        if (Begin != Image.Base && Linker != LastLinker &&
+            Linker->first == Begin)
           return;
-        if (Begin % 4 == 0 && fileBytes(Image, Begin, 4, true) &&
-            !Metadata.isReplacementStorage(Begin)) {
+        while (!Storage.empty() && Storage.front().second <= Begin)
+          Storage = Storage.drop_front();
+        if ((Storage.empty() || Begin < Storage.front().first) &&
+            Begin % 4 == 0 && fileBytes(Image, Begin, 4, true)) {
           Metadata.EmbeddedTextStarts.push_back(Begin);
           Metadata.LocalTextStarts.push_back(Local);
           TextNames->append(End, Group);
@@ -2006,6 +2068,16 @@ void linux_arm64::populateKernelMetadata(BinaryImage &Image,
     });
     if (!Metadata.EmbeddedTextStarts.empty())
       Metadata.EmbeddedTextNames = std::move(TextNames);
+    if (Symbols->Addresses ==
+            linux_arm64::KernelSymbols::Encoding::PCRelative &&
+        !Symbols->LinkText && !Relas.empty())
+      Metadata.LinkedTextBase =
+          compactLinkText(Metadata, Relas, Image.Base, ImageSize);
+    if (Symbols->KVMHostTable && Metadata.LinkedTextBase)
+      readKVMHostCalls(Image, *Symbols->KVMHostTable, Symbols->KVMHostHandlers,
+                       Metadata, Relas);
+    if (Symbols->TextOnly && Release.atLeast(6, 1))
+      recoverTextOnlyExportTables(Image, Metadata);
   }
   // Use the displayed declared name at a shared entry. Some kernel builds
   // put the void icache wrapper and the error-returning entry at the same VA.

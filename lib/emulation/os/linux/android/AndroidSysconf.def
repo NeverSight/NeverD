@@ -7,4 +7,9 @@
 // Android 9 defines distinct names for these equivalent page-size queries.
 NEVERD_ANDROID_SYSCONF(PageSize, 0x0027)
 NEVERD_ANDROID_SYSCONF(PageSizeAlias, 0x0028)
+NEVERD_ANDROID_SYSCONF(ClockTicks, 0x0006)
+NEVERD_ANDROID_SYSCONF(ConfiguredProcessors, 0x0060)
+NEVERD_ANDROID_SYSCONF(OnlineProcessors, 0x0061)
+NEVERD_ANDROID_SYSCONF(PhysicalPages, 0x0062)
+NEVERD_ANDROID_SYSCONF(AvailablePages, 0x0063)
 #endif

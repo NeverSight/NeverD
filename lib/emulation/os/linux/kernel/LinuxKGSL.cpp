@@ -125,9 +125,9 @@ bool LinuxMemory::contextIdle(const LinuxDeviceState &Device,
          llvm::support::endian::read32le(Slot + 8);
 }
 
-bool LinuxFiles::canRelease(
-    const std::shared_ptr<Descriptor> &Description) const {
-  if (Description.use_count() != 1)
+bool LinuxFiles::canRelease(const std::shared_ptr<Descriptor> &Description,
+                            long References) const {
+  if (Description.use_count() != References)
     return true;
   const auto *Device = std::get_if<OpenDevice>(Description.get());
   if (!Device || Device->use_count() != 1)

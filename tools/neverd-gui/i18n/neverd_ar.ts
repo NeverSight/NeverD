@@ -95,8 +95,8 @@
         <translation>فتح(&amp;O)...</translation>
     </message>
     <message>
-        <source>Open a binary for analysis</source>
-        <translation>فتح ملف ثنائي لتحليله</translation>
+        <source>Open a file for analysis</source>
+        <translation>فتح ملف لتحليله</translation>
     </message>
     <message>
         <source>&amp;Reload the input file</source>
@@ -167,8 +167,8 @@
         <translation>إغلاق(&amp;C)</translation>
     </message>
     <message>
-        <source>Close the current binary</source>
-        <translation>إغلاق الملف الثنائي الحالي</translation>
+        <source>Close the current file</source>
+        <translation>إغلاق الملف الحالي</translation>
     </message>
     <message>
         <source>&amp;Quick start</source>
@@ -1011,10 +1011,6 @@
         <translation>تعريف التعليمات بدءًا من العنوان الحالي</translation>
     </message>
     <message>
-        <source>Offline package &amp;review...</source>
-        <translation>مراجعة الحزم دون اتصال(&amp;R)...</translation>
-    </message>
-    <message>
         <source>Inspect local package evidence and analyst reviews</source>
         <translation>فحص أدلة الحزم المحلية ومراجعات المحللين</translation>
     </message>
@@ -1243,10 +1239,6 @@
         <translation>القيمة الثابتة للسجل...</translation>
     </message>
     <message>
-        <source>Compare &amp;binaries…</source>
-        <translation>مقارنة الملفات الثنائية(&amp;B)…</translation>
-    </message>
-    <message>
         <source>Compare two binaries, inspect changes and review function correspondence</source>
         <translation>مقارنة ملفين ثنائيين وفحص التغييرات ومراجعة تطابق الدوال</translation>
     </message>
@@ -1399,10 +1391,6 @@
         <translation>تتبّع الدوال وافحص الأدلة المتعارضة عبر المقارنات المحفوظة</translation>
     </message>
     <message>
-        <source>Version comparison &amp;graph…</source>
-        <translation>رسم مقارنة الإصدارات (&amp;G)…</translation>
-    </message>
-    <message>
         <source>Add analysis section...</source>
         <translation>إضافة قسم تحليل...</translation>
     </message>
@@ -1487,12 +1475,28 @@
         <translation>فحص ملف كائن…</translation>
     </message>
     <message>
-        <source>Inspect the open file on disk</source>
-        <translation>فحص نسخة الملف المفتوح على القرص</translation>
-    </message>
-    <message>
         <source>Object Inspector</source>
         <translation>فاحص الكائنات</translation>
+    </message>
+    <message>
+        <source>Jump to a line or instruction PC</source>
+        <translation>الانتقال إلى سطر أو إلى عدّاد التعليمة (PC)</translation>
+    </message>
+    <message>
+        <source>Compare &amp;binaries</source>
+        <translation>مقارنة الملفات الثنائية(&amp;B)</translation>
+    </message>
+    <message>
+        <source>Inspect an object file or artifact folder</source>
+        <translation>فحص ملف كائن أو مجلد مخرجات</translation>
+    </message>
+    <message>
+        <source>Offline package &amp;review</source>
+        <translation>مراجعة الحزم دون اتصال(&amp;R)</translation>
+    </message>
+    <message>
+        <source>Version comparison &amp;graph</source>
+        <translation>رسم مقارنة الإصدارات (&amp;G)</translation>
     </message>
 </context>
 <context>
@@ -1921,6 +1925,10 @@
     <message>
         <source>Patch</source>
         <translation>تعديل</translation>
+    </message>
+    <message>
+        <source>Review tools</source>
+        <translation>أدوات المراجعة</translation>
     </message>
 </context>
 <context>
@@ -5538,6 +5546,22 @@ Double-click to go to the declaration.</source>
         <translation>يستمر التحليل في الخلفية</translation>
     </message>
     <message>
+        <source>Fast preview · current function only</source>
+        <translation>معاينة سريعة · الدالة الحالية فقط</translation>
+    </message>
+    <message>
+        <source>Fast skipped this function (%1). Turn off Fast for full decompilation.</source>
+        <translation>تخطى الوضع السريع هذه الدالة (%1). أوقف الوضع السريع لفك الترجمة بالكامل.</translation>
+    </message>
+    <message>
+        <source>Inline assembly · read-only</source>
+        <translation>تجميع مضمّن · للقراءة فقط</translation>
+    </message>
+    <message>
+        <source>Partial assembly · read-only</source>
+        <translation>تجميع جزئي · للقراءة فقط</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>شيفرة زائفة سريعة، للقراءة</translation>
     </message>
@@ -5550,6 +5574,14 @@ Double-click to go to the declaration.</source>
 </context>
 <context>
     <name>neverd::gui::CodeView</name>
+    <message>
+        <source>Stack layout</source>
+        <translation>تخطيط المكدس</translation>
+    </message>
+    <message>
+        <source>Show stack storage and padding. Copy and export keep the full code.</source>
+        <translation>إظهار مساحة التخزين والحشو في المكدس. يحتفظ النسخ والتصدير بالشيفرة الكاملة.</translation>
+    </message>
     <message>
         <source>Fold library code</source>
         <translation>طيّ شيفرة المكتبة</translation>
@@ -5632,12 +5664,16 @@ Double-click to go to the declaration.</source>
         <translation>العودة إلى المصدر العادي</translation>
     </message>
     <message>
-        <source>Fast</source>
-        <translation>سريع</translation>
+        <source>Assembly only</source>
+        <translation>التجميع فقط</translation>
     </message>
     <message>
-        <source>Fast pseudocode leaves this function out: %1. Showing the full decompilation.</source>
-        <translation>تتجاهل الشيفرة الزائفة السريعة هذه الدالة: %1. يُعرض فك الترجمة الكامل.</translation>
+        <source>Show the function's original instructions as inline assembly, or as a comment block in Go. For reading only.</source>
+        <translation>عرض تعليمات الدالة الأصلية كتجميع مضمّن، أو ككتلة تعليق في Go. للقراءة فقط.</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>سريع</translation>
     </message>
     <message>
         <source>Fast pseudocode for reading, ready for every function at once but less exact than the full decompilation, which recovers types and names and takes edits.</source>
@@ -5804,6 +5840,10 @@ Double-click to go to the declaration.</source>
     <message>
         <source> · Offset %1</source>
         <translation> · الإزاحة %1</translation>
+    </message>
+    <message>
+        <source>Line %1</source>
+        <translation>السطر %1</translation>
     </message>
     <message>
         <source> · Original line %1</source>
@@ -6357,8 +6397,8 @@ Signed: %4</source>
         <translation>لا يوجد سطح مكتب محفوظ</translation>
     </message>
     <message>
-        <source>Open binary or database</source>
-        <translation>فتح ملف ثنائي أو قاعدة بيانات</translation>
+        <source>Open file or database</source>
+        <translation>فتح ملف أو قاعدة بيانات</translation>
     </message>
     <message>
         <source>All files (*);;NeverD databases (*.nddb)</source>
@@ -7234,6 +7274,38 @@ After:
         <source>Bytecode</source>
         <translation>الشيفرة البايتية</translation>
     </message>
+    <message>
+        <source>Binary comparison</source>
+        <translation>مقارنة الملفات الثنائية</translation>
+    </message>
+    <message>
+        <source>Drop to compare these files</source>
+        <translation>أفلت لمقارنة هذه الملفات</translation>
+    </message>
+    <message>
+        <source>Drop to inspect this folder</source>
+        <translation>أفلت لفحص هذا المجلد</translation>
+    </message>
+    <message>
+        <source>Drop to inspect this object</source>
+        <translation>أفلت لفحص هذا الكائن</translation>
+    </message>
+    <message>
+        <source>Drop to open offline package review</source>
+        <translation>أفلت لفتح مراجعة الحزم دون اتصال</translation>
+    </message>
+    <message>
+        <source>Drop to open the version graph</source>
+        <translation>أفلت لفتح رسم مقارنة الإصدارات</translation>
+    </message>
+    <message>
+        <source>Offline package review</source>
+        <translation>مراجعة الحزم دون اتصال</translation>
+    </message>
+    <message>
+        <source>Version comparison graph</source>
+        <translation>رسم مقارنة الإصدارات</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>
@@ -7242,12 +7314,6 @@ After:
 Byte order: %1</source>
         <translation>
 ترتيب البايتات: %1</translation>
-    </message>
-    <message>
-        <source>
-Field %1</source>
-        <translation>
-الحقل %1</translation>
     </message>
     <message>
         <source>
@@ -7262,10 +7328,8 @@ Raw bytes: %1</source>
 البايتات الخام: %1</translation>
     </message>
     <message>
-        <source>
-Target %1</source>
-        <translation>
-الهدف %1</translation>
+        <source>%1 bytes</source>
+        <translation>%1 بايت</translation>
     </message>
     <message>
         <source>%1–%2 of %3</source>
@@ -7288,12 +7352,12 @@ Target %1</source>
         <translation>أُلغي</translation>
     </message>
     <message>
-        <source>Choose a file to inspect from the File menu.</source>
-        <translation>اختر ملفًا لفحصه من قائمة «ملف».</translation>
+        <source>Changes may invalidate the signature on the copy. The original file will not change.</source>
+        <translation>قد تُبطل التعديلات توقيع النسخة. لن يتغير الملف الأصلي.</translation>
     </message>
     <message>
-        <source>Clear staged plan</source>
-        <translation>مسح الخطة المُعَدّة</translation>
+        <source>Compare with original</source>
+        <translation>مقارنة بالأصل</translation>
     </message>
     <message>
         <source>Copy original bytes</source>
@@ -7316,18 +7380,6 @@ Target %1</source>
         <translation>التفرّع الصلب لـ EVM</translation>
     </message>
     <message>
-        <source>Edit Plan</source>
-        <translation>خطة التعديل</translation>
-    </message>
-    <message>
-        <source>Edit Preview</source>
-        <translation>معاينة التعديل</translation>
-    </message>
-    <message>
-        <source>Edit plan ready.</source>
-        <translation>خطة التعديل جاهزة.</translation>
-    </message>
-    <message>
         <source>Editable</source>
         <translation>قابل للتعديل</translation>
     </message>
@@ -7336,12 +7388,12 @@ Target %1</source>
         <translation>أدخل %1 من أزواج الأرقام السداسية عشرية.</translation>
     </message>
     <message>
-        <source>Entry %1</source>
-        <translation>السجل %1</translation>
+        <source>Enter 0 to %1 in decimal or hexadecimal (0x…).</source>
+        <translation>أدخل عددًا من 0 إلى %1 بالنظام العشري أو الست عشري (0x…).</translation>
     </message>
     <message>
-        <source>Expected a version 1 object edit plan.</source>
-        <translation>كان المتوقع خطة تعديل كائن بالإصدار 1.</translation>
+        <source>Entry %1</source>
+        <translation>السجل %1</translation>
     </message>
     <message>
         <source>Export Artifacts to a New Directory</source>
@@ -7350,18 +7402,6 @@ Target %1</source>
     <message>
         <source>Export Artifacts…</source>
         <translation>تصدير مخرجات البناء…</translation>
-    </message>
-    <message>
-        <source>Export Edited Copy</source>
-        <translation>تصدير النسخة المعدّلة</translation>
-    </message>
-    <message>
-        <source>Export copy…</source>
-        <translation>تصدير نسخة…</translation>
-    </message>
-    <message>
-        <source>Exported a validated copy.</source>
-        <translation>صُدّرت نسخة متحقَّق منها.</translation>
     </message>
     <message>
         <source>Exported validated artifacts.</source>
@@ -7408,18 +7448,6 @@ Target %1</source>
         <translation>تصفية الجداول</translation>
     </message>
     <message>
-        <source>Import Object Edit Plan</source>
-        <translation>استيراد خطة تعديل كائن</translation>
-    </message>
-    <message>
-        <source>Import plan…</source>
-        <translation>استيراد خطة…</translation>
-    </message>
-    <message>
-        <source>Input %1 bytes · Output %2 bytes</source>
-        <translation>المدخل: %1 بايت · المخرج: %2 بايت</translation>
-    </message>
-    <message>
         <source>Input kind</source>
         <translation>نوع المدخل</translation>
     </message>
@@ -7428,16 +7456,8 @@ Target %1</source>
         <translation>خيارات المدخل…</translation>
     </message>
     <message>
-        <source>Input range %1</source>
-        <translation>نطاق المدخل %1</translation>
-    </message>
-    <message>
         <source>Inspector worker stopped.</source>
         <translation>توقفت عملية الفحص.</translation>
-    </message>
-    <message>
-        <source>JSON files (*.json)</source>
-        <translation>ملفات JSON (*.json)</translation>
     </message>
     <message>
         <source>Location</source>
@@ -7448,32 +7468,12 @@ Target %1</source>
         <translation>عضو أو حزمة</translation>
     </message>
     <message>
-        <source>New GGUF edit plan</source>
-        <translation>خطة تعديل GGUF جديدة</translation>
-    </message>
-    <message>
-        <source>New Web edit plan</source>
-        <translation>خطة تعديل ويب جديدة</translation>
-    </message>
-    <message>
-        <source>New edit plan…</source>
-        <translation>خطة تعديل جديدة…</translation>
-    </message>
-    <message>
-        <source>New hexadecimal bytes for %1</source>
-        <translation>بايتات سداسية عشرية جديدة لـ %1</translation>
-    </message>
-    <message>
         <source>New template text</source>
         <translation>النص الجديد للقالب</translation>
     </message>
     <message>
         <source>Next</source>
         <translation>التالي</translation>
-    </message>
-    <message>
-        <source>No bytes change.</source>
-        <translation>لم يتغير أي بايت.</translation>
     </message>
     <message>
         <source>No items</source>
@@ -7506,22 +7506,6 @@ Target %1</source>
     <message>
         <source>Operation</source>
         <translation>العملية</translation>
-    </message>
-    <message>
-        <source>Output range %1</source>
-        <translation>نطاق المخرج %1</translation>
-    </message>
-    <message>
-        <source>Output zero padding</source>
-        <translation>حشو المخرج بأصفار</translation>
-    </message>
-    <message>
-        <source>Preview plan</source>
-        <translation>معاينة الخطة</translation>
-    </message>
-    <message>
-        <source>Preview ready.</source>
-        <translation>المعاينة جاهزة.</translation>
     </message>
     <message>
         <source>Previous</source>
@@ -7560,10 +7544,6 @@ Target %1</source>
         <translation>إعادة البناء مع إبقاء القوالب</translation>
     </message>
     <message>
-        <source>Redo staged edit</source>
-        <translation>إعادة التعديل المُعَدّ</translation>
-    </message>
-    <message>
         <source>Remove chat template</source>
         <translation>إزالة قالب المحادثة</translation>
     </message>
@@ -7576,18 +7556,6 @@ Target %1</source>
         <translation>تمريرة إعادة الكتابة</translation>
     </message>
     <message>
-        <source>Save Object Edit Plan</source>
-        <translation>حفظ خطة تعديل الكائن</translation>
-    </message>
-    <message>
-        <source>Save plan…</source>
-        <translation>حفظ الخطة…</translation>
-    </message>
-    <message>
-        <source>Saved edit plan.</source>
-        <translation>حُفظت خطة التعديل.</translation>
-    </message>
-    <message>
         <source>Show bytes encoding the field on disk</source>
         <translation>عرض البايتات التي ترمّز الحقل في الملف</translation>
     </message>
@@ -7596,28 +7564,12 @@ Target %1</source>
         <translation>عرض البايتات الفعلية التي يشير إليها الحقل</translation>
     </message>
     <message>
-        <source>Signature impact %1</source>
-        <translation>الأثر على التوقيع %1</translation>
-    </message>
-    <message>
         <source>Signature present, unverified</source>
         <translation>التوقيع موجود ولم يُتحقّق منه</translation>
     </message>
     <message>
         <source>Slice %1 (%2)</source>
         <translation>الشريحة %1 (%2)</translation>
-    </message>
-    <message>
-        <source>Stage field edit</source>
-        <translation>إعداد تعديل الحقل</translation>
-    </message>
-    <message>
-        <source>Stage field edit…</source>
-        <translation>إعداد تعديل الحقل…</translation>
-    </message>
-    <message>
-        <source>Staged %1 field edit(s).</source>
-        <translation>عدد تعديلات الحقول المُعَدّة: %1.</translation>
     </message>
     <message>
         <source>Starting inspector worker…</source>
@@ -7640,32 +7592,230 @@ Target %1</source>
         <translation>العنوان الافتراضي لمهيّئ Tauri</translation>
     </message>
     <message>
-        <source>The plan names a missing slice.</source>
-        <translation>تشير الخطة إلى شريحة مفقودة.</translation>
-    </message>
-    <message>
-        <source>This field exceeds the structured editor's byte limit.</source>
-        <translation>يتجاوز هذا الحقل حد البايتات الذي يدعمه محرر البنية.</translation>
-    </message>
-    <message>
         <source>This field has no mapped instruction destination</source>
         <translation>لا يقابل هذا الحقل أي موضع لتعليمة</translation>
-    </message>
-    <message>
-        <source>Undo staged edit</source>
-        <translation>التراجع عن التعديل المُعَدّ</translation>
-    </message>
-    <message>
-        <source>Unreferenced input ranges omitted during reconstruction</source>
-        <translation>نطاقات المدخل غير المُشار إليها التي جرى تجاوزها عند إعادة البناء</translation>
     </message>
     <message>
         <source>Value</source>
         <translation>القيمة</translation>
     </message>
     <message>
-        <source>Verified tensor payloads %1</source>
-        <translation>عدد حمولات الموترات المتحقَّق منها: %1</translation>
+        <source>Back to folder</source>
+        <translation>العودة إلى المجلد</translation>
+    </message>
+    <message>
+        <source>Double-click or press Enter to open</source>
+        <translation>انقر مرتين أو اضغط على Enter للفتح</translation>
+    </message>
+    <message>
+        <source>Filter files and folders</source>
+        <translation>تصفية الملفات والمجلدات</translation>
+    </message>
+    <message>
+        <source>Folder unavailable</source>
+        <translation>المجلد غير متاح</translation>
+    </message>
+    <message>
+        <source>Modified</source>
+        <translation>تاريخ التعديل</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>الاسم</translation>
+    </message>
+    <message>
+        <source>No files or folders</source>
+        <translation>لا توجد ملفات أو مجلدات</translation>
+    </message>
+    <message>
+        <source>No matching files or folders</source>
+        <translation>لا توجد ملفات أو مجلدات مطابقة</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>الحجم</translation>
+    </message>
+    <message>
+        <source>Find editable field</source>
+        <translation>البحث عن حقل قابل للتحرير</translation>
+    </message>
+    <message>
+        <source>No editable fields on the pages checked.</source>
+        <translation>لا توجد حقول قابلة للتحرير في الصفحات التي تم فحصها.</translation>
+    </message>
+    <message>
+        <source>Search this page and the first page of each visible table.</source>
+        <translation>البحث في هذه الصفحة والصفحة الأولى من كل جدول ظاهر.</translation>
+    </message>
+    <message>
+        <source>
+Field: %1</source>
+        <translation>
+الحقل: %1</translation>
+    </message>
+    <message>
+        <source>
+Target: %1</source>
+        <translation>
+الهدف: %1</translation>
+    </message>
+    <message>
+        <source>Damaged</source>
+        <translation>تالف</translation>
+    </message>
+    <message>
+        <source>Decoded offset</source>
+        <translation>إزاحة البيانات بعد فك الترميز</translation>
+    </message>
+    <message>
+        <source>Directory</source>
+        <translation>مجلد</translation>
+    </message>
+    <message>
+        <source>External</source>
+        <translation>خارجي</translation>
+    </message>
+    <message>
+        <source>File offset</source>
+        <translation>إزاحة الملف</translation>
+    </message>
+    <message>
+        <source>Link</source>
+        <translation>رابط</translation>
+    </message>
+    <message>
+        <source>Member offset</source>
+        <translation>إزاحة العضو</translation>
+    </message>
+    <message>
+        <source>Slice offset</source>
+        <translation>إزاحة الشريحة</translation>
+    </message>
+    <message>
+        <source>big-endian</source>
+        <translation>البايت الأكثر أهمية أولًا</translation>
+    </message>
+    <message>
+        <source>little-endian</source>
+        <translation>البايت الأقل أهمية أولًا</translation>
+    </message>
+    <message>
+        <source>Apply value</source>
+        <translation>تطبيق القيمة</translation>
+    </message>
+    <message>
+        <source>Choose a new filename. Existing files are not replaced.</source>
+        <translation>اختر اسم ملف جديدًا. لن تُستبدل الملفات الموجودة.</translation>
+    </message>
+    <message>
+        <source>Copy value</source>
+        <translation>نسخ القيمة</translation>
+    </message>
+    <message>
+        <source>Edit as hex</source>
+        <translation>تعديل بالنظام السداسي عشري</translation>
+    </message>
+    <message>
+        <source>Edit value</source>
+        <translation>تعديل القيمة</translation>
+    </message>
+    <message>
+        <source>Edited</source>
+        <translation>معدّل</translation>
+    </message>
+    <message>
+        <source>Enter %1 printable ASCII characters.</source>
+        <translation>أدخل %1 من محارف ASCII القابلة للطباعة.</translation>
+    </message>
+    <message>
+        <source>Modified fields: %1</source>
+        <translation>الحقول المعدّلة: %1</translation>
+    </message>
+    <message>
+        <source>Object Inspector</source>
+        <translation>فاحص الكائنات</translation>
+    </message>
+    <message>
+        <source>Open a file in the workbench to see its structure.</source>
+        <translation>افتح ملفًا في مساحة العمل لعرض بنيته.</translation>
+    </message>
+    <message>
+        <source>Original values restored.</source>
+        <translation>استُعيدت القيم الأصلية.</translation>
+    </message>
+    <message>
+        <source>Redo</source>
+        <translation>إعادة</translation>
+    </message>
+    <message>
+        <source>Restore original value</source>
+        <translation>استعادة القيمة الأصلية</translation>
+    </message>
+    <message>
+        <source>Save As…</source>
+        <translation>حفظ باسم…</translation>
+    </message>
+    <message>
+        <source>Save a new file without changing the original</source>
+        <translation>حفظ ملف جديد دون تغيير الملف الأصلي</translation>
+    </message>
+    <message>
+        <source>Save changes to %1 as a new file?</source>
+        <translation>هل تريد حفظ التغييرات على %1 في ملف جديد؟</translation>
+    </message>
+    <message>
+        <source>Saved %1 · Signature may be invalid</source>
+        <translation>تم حفظ %1 · قد يكون التوقيع غير صالح</translation>
+    </message>
+    <message>
+        <source>Saved a validated copy: %1</source>
+        <translation>حُفظت نسخة متحقَّق منها: %1</translation>
+    </message>
+    <message>
+        <source>Saving…</source>
+        <translation>جارٍ الحفظ…</translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <translation>تراجع</translation>
+    </message>
+    <message>
+        <source>Use four numbers from 0 to 65535, e.g. 1.0.0.0.</source>
+        <translation>أدخل أربعة أعداد من 0 إلى 65535، مثل 1.0.0.0.</translation>
+    </message>
+    <message>
+        <source>Use printable ASCII without quotes or backslashes.</source>
+        <translation>استخدم محارف ASCII القابلة للطباعة دون علامات اقتباس أو شرطات مائلة عكسية.</translation>
+    </message>
+    <message>
+        <source>Address</source>
+        <translation>العنوان</translation>
+    </message>
+    <message>
+        <source>Edit address</source>
+        <translation>تعديل العنوان</translation>
+    </message>
+    <message>
+        <source>Edit size</source>
+        <translation>تعديل الحجم</translation>
+    </message>
+    <message>
+        <source>Edit all %1 bytes</source>
+        <translation>تعديل البايتات كلها (%1)</translation>
+    </message>
+    <message>
+        <source>Restore original entry</source>
+        <translation>استعادة الإدخال الأصلي</translation>
+    </message>
+    <message>
+        <source>%1 · Size: %2 (%3 bytes)</source>
+        <translation>%1 · الحجم: %2 (%3 بايت)</translation>
+    </message>
+    <message>
+        <source>
+Original target: %1</source>
+        <translation>
+الهدف الأصلي: %1</translation>
     </message>
 </context>
 <context>
@@ -7766,8 +7916,8 @@ Target %1</source>
         <translation>جديد(&amp;N)</translation>
     </message>
     <message>
-        <source>Disassemble a new file</source>
-        <translation>تفكيك ملف جديد</translation>
+        <source>Analyze a new file</source>
+        <translation>تحليل ملف جديد</translation>
     </message>
     <message>
         <source>&amp;Go</source>
@@ -8282,6 +8432,34 @@ Target %1</source>
         <source>Choose a format to load this file.</source>
         <translation>اختر صيغة لتحميل هذا الملف.</translation>
     </message>
+    <message>
+        <source> [disassembly only]</source>
+        <translation> [تفكيك فقط]</translation>
+    </message>
+    <message>
+        <source> [processor plugin]</source>
+        <translation> [إضافة معالج]</translation>
+    </message>
+    <message>
+        <source>Processor options</source>
+        <translation>خيارات المعالج</translation>
+    </message>
+    <message>
+        <source>Open the control flow graph with Space. Pseudocode is unavailable.</source>
+        <translation>افتح مخطط تدفق التحكم بمفتاح المسافة. الشيفرة الزائفة غير متاحة.</translation>
+    </message>
+    <message>
+        <source>Processor default</source>
+        <translation>إعداد المعالج الافتراضي</translation>
+    </message>
+    <message>
+        <source>Processor plugin: open the graph with Space and pseudocode with F5.</source>
+        <translation>إضافة معالج: اضغط على مفتاح المسافة لعرض مخطط تدفق التحكم وعلى F5 لعرض الشفرة الزائفة.</translation>
+    </message>
+    <message>
+        <source>This processor provides disassembly only, without a graph or pseudocode.</source>
+        <translation>يدعم هذا المعالج التفكيك فقط، من دون مخطط أو شفرة زائفة.</translation>
+    </message>
 </context>
 <context>
     <name>Processors</name>
@@ -8642,6 +8820,18 @@ Target %1</source>
             <numerusform>%n تطابق</numerusform>
         </translation>
     </message>
+    <message>
+        <source>Bytecode: current function, including visible PCs</source>
+        <translation>الشيفرة البايتية: الدالة الحالية مع قيم PC الظاهرة</translation>
+    </message>
+    <message>
+        <source>Original source: including visible line numbers</source>
+        <translation>المصدر الأصلي مع أرقام الأسطر الظاهرة</translation>
+    </message>
+    <message>
+        <source>Source: displayed text</source>
+        <translation>المصدر: النص المعروض</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::FunctionEditDialog</name>
@@ -8966,10 +9156,6 @@ Target %1</source>
         <translation>جارٍ قراءة الأدلة دون اتصال ضمن الحدود المسموح بها…</translation>
     </message>
     <message>
-        <source>Preview: %1 artifacts, %2 bytes. Capture reads local bytes; source and names remain private.</source>
-        <translation>المعاينة: عدد العناصر %1، وعدد البايتات %2. يقرأ الالتقاط البايتات المحلية؛ ولا يُكشف عن المصدر ولا الأسماء.</translation>
-    </message>
-    <message>
         <source>%1 findings · %2 analyst decisions · partial coverage · head %3</source>
         <translation>النتائج: %1 · قرارات المحلل: %2 · تغطية جزئية · رأس المراجعة: %3</translation>
     </message>
@@ -9012,6 +9198,158 @@ Target %1</source>
     <message>
         <source>Discard unsaved analyst assertions and continue?</source>
         <translation>هل تريد تجاهل إقرارات المحلل غير المحفوظة والمتابعة؟</translation>
+    </message>
+    <message>
+        <source>Drop a package, manifest or folder here</source>
+        <translation>أفلت حزمة أو ملف بيان أو مجلدًا هنا</translation>
+    </message>
+    <message>
+        <source>Preview: %1. The review below stays unchanged until capture.</source>
+        <translation>المعاينة: %1. لن تتغير المراجعة أدناه حتى الالتقاط.</translation>
+    </message>
+    <message>
+        <source>Advisory</source>
+        <translation>تنبيه</translation>
+    </message>
+    <message>
+        <source>Advisory matching</source>
+        <translation>مطابقة التنبيهات</translation>
+    </message>
+    <message>
+        <source>Analyst assertion</source>
+        <translation>إفادة المحلل</translation>
+    </message>
+    <message>
+        <source>Assess the selected evidence to see findings here.</source>
+        <translation>قيّم الأدلة المحددة لعرض النتائج هنا.</translation>
+    </message>
+    <message>
+        <source>Attestation</source>
+        <translation>الإفادة</translation>
+    </message>
+    <message>
+        <source>Attestation metadata</source>
+        <translation>بيانات الإفادة الوصفية</translation>
+    </message>
+    <message>
+        <source>Behavior</source>
+        <translation>السلوك</translation>
+    </message>
+    <message>
+        <source>Behavior comparison</source>
+        <translation>مقارنة السلوك</translation>
+    </message>
+    <message>
+        <source>Comparison</source>
+        <translation>المقارنة</translation>
+    </message>
+    <message>
+        <source>Conflicting identity</source>
+        <translation>تعارض في الهوية</translation>
+    </message>
+    <message>
+        <source>Coverage</source>
+        <translation>التغطية</translation>
+    </message>
+    <message>
+        <source>Declaration only</source>
+        <translation>التصريح فقط</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>التفاصيل</translation>
+    </message>
+    <message>
+        <source>Identity declared</source>
+        <translation>هوية مصرّح بها</translation>
+    </message>
+    <message>
+        <source>Incomplete identity</source>
+        <translation>هوية غير مكتملة</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>المدخلات</translation>
+    </message>
+    <message>
+        <source>Inspect the archive, then select a manifest.</source>
+        <translation>افحص الأرشيف ثم اختر ملف بيان.</translation>
+    </message>
+    <message>
+        <source>Installation</source>
+        <translation>التثبيت</translation>
+    </message>
+    <message>
+        <source>Installation traces</source>
+        <translation>آثار التثبيت</translation>
+    </message>
+    <message>
+        <source>Integrity</source>
+        <translation>السلامة</translation>
+    </message>
+    <message>
+        <source>Inventory</source>
+        <translation>المخزون</translation>
+    </message>
+    <message>
+        <source>Inventory comparison</source>
+        <translation>مقارنة المخزون</translation>
+    </message>
+    <message>
+        <source>Inventory entry</source>
+        <translation>عنصر المخزون</translation>
+    </message>
+    <message>
+        <source>Not reviewed</source>
+        <translation>لم تتم مراجعته</translation>
+    </message>
+    <message>
+        <source>Original digest in attestation</source>
+        <translation>ملخص الأصل في الإفادة</translation>
+    </message>
+    <message>
+        <source>Original file integrity</source>
+        <translation>سلامة الملف الأصلي</translation>
+    </message>
+    <message>
+        <source>Partial evidence</source>
+        <translation>أدلة جزئية</translation>
+    </message>
+    <message>
+        <source>Selection only</source>
+        <translation>الاختيار فقط</translation>
+    </message>
+    <message>
+        <source>Source behavior</source>
+        <translation>سلوك المصدر</translation>
+    </message>
+    <message>
+        <source>Unmatched advisories</source>
+        <translation>تنبيهات غير مطابقة</translation>
+    </message>
+    <message>
+        <source>Artifacts: %1 · Bytes: %2</source>
+        <translation>العناصر: %1 · البايتات: %2</translation>
+    </message>
+    <message>
+        <source>Capture reads local bytes; source and names remain private.</source>
+        <translation>تقرأ عملية الالتقاط البيانات المحلية فقط. تظل الشيفرة المصدرية والأسماء خاصة.</translation>
+    </message>
+    <message>
+        <source>Archive member</source>
+        <translation>عنصر الأرشيف</translation>
+    </message>
+    <message>
+        <source>Captured file</source>
+        <translation>ملف ملتقط</translation>
+    </message>
+    <message>
+        <source>npm lockfile</source>
+        <translation>ملف قفل npm</translation>
+    </message>
+    <message>
+        <source>Disposition</source>
+        <translation>القرار</translation>
     </message>
 </context>
 <context>
@@ -10769,10 +11107,6 @@ This records your chosen correspondence. Undo restores previous pairs.</source>
 يسجل هذا التطابق الذي اخترته. تعيد عملية التراجع الأزواج السابقة.</translation>
     </message>
     <message>
-        <source>%1 functions · Select a row to review its current pairing.</source>
-        <translation>%1 دوال · حدد صفًا لمراجعة اقترانه الحالي.</translation>
-    </message>
-    <message>
         <source>%1 is already paired with this function.</source>
         <translation>%1 مقترنة بهذه الدالة بالفعل.</translation>
     </message>
@@ -10883,14 +11217,6 @@ This records your chosen correspondence. Undo restores previous pairs.</source>
         <translation>ترتيب الدوال</translation>
     </message>
     <message>
-        <source>The comparison changed. Close this window and choose the function again.</source>
-        <translation>تغيرت المقارنة. أغلق هذه النافذة واختر الدالة مجددًا.</translation>
-    </message>
-    <message>
-        <source>The comparison worker is unavailable. Close this window and retry the comparison.</source>
-        <translation>عملية المقارنة غير متاحة. أغلق هذه النافذة وأعد محاولة المقارنة.</translation>
-    </message>
-    <message>
         <source>This function has no retained ambiguity group. Choose All functions to select a counterpart.</source>
         <translation>لا توجد مجموعة التباس محتفظ بها لهذه الدالة. اختر كل الدوال لتحديد نظير.</translation>
     </message>
@@ -10901,6 +11227,18 @@ This records your chosen correspondence. Undo restores previous pairs.</source>
     <message>
         <source>secondary</source>
         <translation>الثانوي</translation>
+    </message>
+    <message>
+        <source>The comparison changed. Choose the function again.</source>
+        <translation>تغيّرت المقارنة. اختر الدالة من جديد.</translation>
+    </message>
+    <message>
+        <source>The comparison worker is unavailable. Retry the comparison.</source>
+        <translation>عملية المقارنة غير متاحة. أعد محاولة المقارنة.</translation>
+    </message>
+    <message>
+        <source>Functions: %1 · Select a row to review its current pairing.</source>
+        <translation>الدوال: %1 · اختر صفًا لمراجعة الاقتران الحالي.</translation>
     </message>
 </context>
 <context>
@@ -10950,6 +11288,10 @@ Structural correspondence does not establish semantic equivalence or patch prese
     <message>
         <source>%1 matched  ·  %2 changed  ·  %3 ambiguous  ·  %4 / %5 unmatched  ·  %6 / %7 incomplete  ·  %8 uncertain</source>
         <translation>%1 متطابقة  ·  %2 متغيرة  ·  %3 ملتبسة  ·  %4 / %5 دون تطابق  ·  %6 / %7 غير مكتملة  ·  %8 غير مؤكدة</translation>
+    </message>
+    <message>
+        <source>Add to version graph</source>
+        <translation>إضافة إلى رسم الإصدارات</translation>
     </message>
     <message>
         <source>All functions</source>
@@ -11162,6 +11504,10 @@ Coverage: %7</source>
         <translation>مقارنة NeverD (*.nddiff);;JSON (*.json)</translation>
     </message>
     <message>
+        <source>Next change</source>
+        <translation>التغيير التالي</translation>
+    </message>
+    <message>
         <source>No accepted counterpart. Inspect ambiguity candidates or choose a pair manually.</source>
         <translation>لا يوجد نظير مقبول. افحص المرشحين الملتبسين أو اختر زوجًا يدويًا.</translation>
     </message>
@@ -11172,6 +11518,10 @@ Coverage: %7</source>
     <message>
         <source>Pair with…</source>
         <translation>إقران مع…</translation>
+    </message>
+    <message>
+        <source>Previous change</source>
+        <translation>التغيير السابق</translation>
     </message>
     <message>
         <source>Primary</source>
@@ -11276,6 +11626,10 @@ Coverage: %7</source>
     <message>
         <source>Starting comparison worker…</source>
         <translation>بدء عملية المقارنة…</translation>
+    </message>
+    <message>
+        <source>Swap sides</source>
+        <translation>تبديل الجانبين</translation>
     </message>
     <message>
         <source>The binaries are identical (matching SHA-256). Confidence and coverage describe the analysis, not file differences.</source>
@@ -11436,6 +11790,38 @@ Reference identities: unresolved. Some call or data targets cannot be compared. 
     <message>
         <source>Extend shared regions across direct calls whose targets are paired. Results depend on the current function pairs and are recomputed when pairs change. This does not validate call behavior.</source>
         <translation>توسيع المناطق المشتركة عبر الاستدعاءات المباشرة التي تمت مطابقة أهدافها. تعتمد النتائج على أزواج الدوال الحالية ويعاد حسابها عند تغير الأزواج. لا يتحقق هذا من سلوك الاستدعاءات.</translation>
+    </message>
+    <message>
+        <source>Discard unsaved changes to this comparison?</source>
+        <translation>هل تريد تجاهل التغييرات غير المحفوظة في هذه المقارنة؟</translation>
+    </message>
+    <message>
+        <source>Save the current comparison before replacing it.</source>
+        <translation>احفظ المقارنة الحالية قبل استبدالها.</translation>
+    </message>
+    <message>
+        <source>Copy primary instruction</source>
+        <translation>نسخ التعليمة من الملف الأساسي</translation>
+    </message>
+    <message>
+        <source>Copy secondary instruction</source>
+        <translation>نسخ التعليمة من الملف الثانوي</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>المدخلات</translation>
+    </message>
+    <message>
+        <source>Pairing</source>
+        <translation>الإقران</translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation>المراجعة</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>رجوع</translation>
     </message>
 </context>
 <context>
@@ -12622,6 +13008,162 @@ Every use of a projected parameter reads the same low bits. Whole-function behav
     <message>
         <source>The same call position in unique complete blocks of independently matched callers</source>
         <translation>موضع الاستدعاء نفسه في كتل أساسية فريدة ومكتملة ضمن دوال مستدعية طوبقت بشكل مستقل</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <translation>%1: %2</translation>
+    </message>
+    <message>
+        <source>Address-taking site</source>
+        <translation>موضع أخذ العنوان</translation>
+    </message>
+    <message>
+        <source>Bottom-up graph</source>
+        <translation>الرسم البياني من الأسفل للأعلى</translation>
+    </message>
+    <message>
+        <source>Branch inversion</source>
+        <translation>عكس شرط التفرع</translation>
+    </message>
+    <message>
+        <source>Call graph position</source>
+        <translation>الموضع في رسم الاستدعاءات</translation>
+    </message>
+    <message>
+        <source>Call site</source>
+        <translation>موضع الاستدعاء</translation>
+    </message>
+    <message>
+        <source>Call site in block</source>
+        <translation>موضع الاستدعاء في الكتلة</translation>
+    </message>
+    <message>
+        <source>Caller and callee roles</source>
+        <translation>دور المستدعي والمستدعى</translation>
+    </message>
+    <message>
+        <source>Calls</source>
+        <translation>الاستدعاءات</translation>
+    </message>
+    <message>
+        <source>Calls to imports</source>
+        <translation>استدعاءات الدوال المستوردة</translation>
+    </message>
+    <message>
+        <source>Constant changed</source>
+        <translation>تغيّرت قيمة ثابتة</translation>
+    </message>
+    <message>
+        <source>Constants</source>
+        <translation>الثوابت</translation>
+    </message>
+    <message>
+        <source>Control-flow edges</source>
+        <translation>حواف تدفق التحكم</translation>
+    </message>
+    <message>
+        <source>Data initializer</source>
+        <translation>مهيّئ البيانات</translation>
+    </message>
+    <message>
+        <source>Data references</source>
+        <translation>مراجع البيانات</translation>
+    </message>
+    <message>
+        <source>Deleted</source>
+        <translation>حُذفت</translation>
+    </message>
+    <message>
+        <source>Entry block</source>
+        <translation>كتلة الدخول</translation>
+    </message>
+    <message>
+        <source>Graph neighborhood</source>
+        <translation>الجوار في الرسم البياني</translation>
+    </message>
+    <message>
+        <source>Identical</source>
+        <translation>متطابقة</translation>
+    </message>
+    <message>
+        <source>Identical bytes</source>
+        <translation>بايتات متطابقة</translation>
+    </message>
+    <message>
+        <source>Import name</source>
+        <translation>اسم الرمز المستورد</translation>
+    </message>
+    <message>
+        <source>Initializer context</source>
+        <translation>سياق التهيئة</translation>
+    </message>
+    <message>
+        <source>Inlined tail call</source>
+        <translation>استدعاء ذيلي مضمّن</translation>
+    </message>
+    <message>
+        <source>Inserted</source>
+        <translation>أُدرجت</translation>
+    </message>
+    <message>
+        <source>Loops</source>
+        <translation>الحلقات</translation>
+    </message>
+    <message>
+        <source>Manual</source>
+        <translation>يدوي</translation>
+    </message>
+    <message>
+        <source>Mnemonic counts</source>
+        <translation>تكرارات رموز التعليمات</translation>
+    </message>
+    <message>
+        <source>Mnemonics and graph</source>
+        <translation>رموز التعليمات والرسم البياني</translation>
+    </message>
+    <message>
+        <source>Moved</source>
+        <translation>نُقلت</translation>
+    </message>
+    <message>
+        <source>Normalized body</source>
+        <translation>جسم الدالة بعد التطبيع</translation>
+    </message>
+    <message>
+        <source>Operand changed</source>
+        <translation>تغيّر المعامل</translation>
+    </message>
+    <message>
+        <source>Operands</source>
+        <translation>المعاملات</translation>
+    </message>
+    <message>
+        <source>References</source>
+        <translation>المراجع</translation>
+    </message>
+    <message>
+        <source>Relocation</source>
+        <translation>إعادة التمركز</translation>
+    </message>
+    <message>
+        <source>Replaced</source>
+        <translation>استُبدلت</translation>
+    </message>
+    <message>
+        <source>Stack roles</source>
+        <translation>أدوار مواضع المكدس</translation>
+    </message>
+    <message>
+        <source>String references</source>
+        <translation>مراجع السلاسل النصية</translation>
+    </message>
+    <message>
+        <source>Symbol name</source>
+        <translation>اسم الرمز</translation>
+    </message>
+    <message>
+        <source>Top-down graph</source>
+        <translation>الرسم البياني من الأعلى للأسفل</translation>
     </message>
 </context>
 <context>
@@ -13980,10 +14522,6 @@ SHA-256 الثانوي: %3
         <translation> · غير محفوظ</translation>
     </message>
     <message>
-        <source>%1 snapshots · %2 source comparisons · %3 functions · %4 conflict groups · %5 incomplete reports%6</source>
-        <translation>اللقطات: %1 · المقارنات المصدرية: %2 · الدوال: %3 · مجموعات التعارض: %4 · التقارير غير المكتملة: %5%6</translation>
-    </message>
-    <message>
         <source>&amp;Add comparisons…</source>
         <translation>إضافة مقارنات (&amp;A)…</translation>
     </message>
@@ -14110,6 +14648,10 @@ SHA-256 الثانوي: %3
     <message>
         <source>Diagram of the current source-report page; layout does not indicate release order.</source>
         <translation>رسم صفحة التقارير المصدرية الحالية؛ لا يشير التخطيط إلى ترتيب الإصدارات.</translation>
+    </message>
+    <message>
+        <source>Differences only</source>
+        <translation>الاختلافات فقط</translation>
     </message>
     <message>
         <source>Direct evidence</source>
@@ -14546,6 +15088,42 @@ Ambiguities and manual decisions remain report-local. Region hypotheses retain t
     <message>
         <source>All SSA spans</source>
         <translation>كل مقاطع SSA</translation>
+    </message>
+    <message>
+        <source>Analysis revision</source>
+        <translation>مراجعة التحليل</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>إغلاق</translation>
+    </message>
+    <message>
+        <source>Compare snapshots</source>
+        <translation>مقارنة اللقطات</translation>
+    </message>
+    <message>
+        <source>No matches in this report.</source>
+        <translation>لا توجد نتائج مطابقة في هذا التقرير.</translation>
+    </message>
+    <message>
+        <source>Path</source>
+        <translation>المسار</translation>
+    </message>
+    <message>
+        <source>The saved pair could not be located.</source>
+        <translation>تعذر العثور على الزوج المحفوظ.</translation>
+    </message>
+    <message>
+        <source>Function count</source>
+        <translation>عدد الدوال</translation>
+    </message>
+    <message>
+        <source>, </source>
+        <translation>، </translation>
+    </message>
+    <message>
+        <source>Snapshots: %1 · Source reports: %2 · Functions: %3 · Conflict groups: %4 · Incomplete reports: %5%6</source>
+        <translation>اللقطات: %1 · تقارير المصدر: %2 · الدوال: %3 · مجموعات التعارض: %4 · التقارير غير المكتملة: %5%6</translation>
     </message>
 </context>
 <context>
@@ -15516,10 +16094,6 @@ Your previous graph is still available.</source>
         <translation>عملية خارجية</translation>
     </message>
     <message>
-        <source>Import a plugin manifest to add workbench commands or views.</source>
-        <translation>استورد ملف تعريف إضافة لإضافة أوامر أو عروض إلى مساحة العمل.</translation>
-    </message>
-    <message>
         <source>Installed plugins</source>
         <translation>الإضافات المثبتة</translation>
     </message>
@@ -15542,6 +16116,58 @@ Your previous graph is still available.</source>
     <message>
         <source>Unknown</source>
         <translation>غير معروف</translation>
+    </message>
+    <message>
+        <source>Cannot read processor settings: %1</source>
+        <translation>تعذّرت قراءة إعدادات المعالج: %1</translation>
+    </message>
+    <message>
+        <source>Cannot write processor settings: %1</source>
+        <translation>تعذّرت كتابة إعدادات المعالج: %1</translation>
+    </message>
+    <message>
+        <source>Choose an existing Python processor file.</source>
+        <translation>اختر ملف معالج Python موجودًا.</translation>
+    </message>
+    <message>
+        <source>Import a workbench manifest or register a trusted Python processor for Open file.</source>
+        <translation>استورد ملف تعريف لبيئة العمل أو سجّل معالج Python موثوقًا لاستخدامه عند فتح الملفات.</translation>
+    </message>
+    <message>
+        <source>NeverD will run this Python file in analysis workers when identifying and opening files. It can read and write files with your permissions. Only register code and locations you trust.</source>
+        <translation>سيشغّل NeverD ملف Python هذا في عمليات التحليل عند التعرّف على الملفات وفتحها. يمكنه قراءة الملفات وكتابتها بصلاحياتك. لا تسجّل إلا الشفرة والمواقع التي تثق بها.</translation>
+    </message>
+    <message>
+        <source>On file open</source>
+        <translation>عند فتح ملف</translation>
+    </message>
+    <message>
+        <source>Processor settings saved. They apply the next time you open a file.</source>
+        <translation>حُفظت إعدادات المعالج. ستُطبَّق عند فتح الملف التالي.</translation>
+    </message>
+    <message>
+        <source>Python processors (*.py)</source>
+        <translation>معالجات Python (*.py)</translation>
+    </message>
+    <message>
+        <source>Register processor</source>
+        <translation>تسجيل معالج</translation>
+    </message>
+    <message>
+        <source>Register processor…</source>
+        <translation>تسجيل معالج…</translation>
+    </message>
+    <message>
+        <source>Trust this processor?</source>
+        <translation>هل تثق بهذا المعالج؟</translation>
+    </message>
+    <message>
+        <source>Type: Python processor
+File: %1
+Registered architectures appear in Open file. The processor supplies disassembly and, when supported, the graph and F5 pseudocode.</source>
+        <translation>النوع: معالج Python
+الملف: %1
+تظهر المعماريات المسجّلة في نافذة فتح الملف. يوفّر المعالج التفكيك، وكذلك المخطط والشفرة الزائفة عبر F5 عند توفر الدعم.</translation>
     </message>
 </context>
 <context>
@@ -16728,6 +17354,13 @@ Install with: %2</source><translation>الحزمة المنزّلة: %1
     </message>
 </context>
 <context>
+    <name>neverd::gui::CopyFeedback</name>
+    <message>
+        <source>Copied</source>
+        <translation>تم النسخ</translation>
+    </message>
+</context>
+<context>
     <name>neverd::gui::BytecodeView</name>
     <message>
         <source>Component</source>
@@ -16810,6 +17443,10 @@ Install with: %2</source><translation>الحزمة المنزّلة: %1
         <translation>اختر ملفًا آخر للحفاظ على ملف الإدخال دون تغيير.</translation>
     </message>
     <message>
+        <source>Copy original source</source>
+        <translation>نسخ الشفرة المصدرية الأصلية</translation>
+    </message>
+    <message>
         <source>Copy disassembly</source>
         <translation>نسخ التفكيك</translation>
     </message>
@@ -16821,6 +17458,26 @@ Install with: %2</source><translation>الحزمة المنزّلة: %1
         <source>Instructions: %1</source>
         <translation>التعليمات: %1</translation>
     </message>
+    <message>
+        <source>Enter a line from %1 to %2</source>
+        <translation>أدخل رقم سطر بين %1 و%2</translation>
+    </message>
+    <message>
+        <source>Instruction PC:</source>
+        <translation>عدّاد التعليمة (PC):</translation>
+    </message>
+    <message>
+        <source>No instruction at this PC</source>
+        <translation>لا توجد تعليمة عند قيمة PC هذه</translation>
+    </message>
+    <message>
+        <source>Original line:</source>
+        <translation>السطر الأصلي:</translation>
+    </message>
+    <message>
+        <source>Source line:</source>
+        <translation>سطر الشيفرة المصدرية:</translation>
+    </message>
 </context>
 <context>
     <name>BytecodeReader</name>
@@ -16831,6 +17488,257 @@ Install with: %2</source><translation>الحزمة المنزّلة: %1
     <message>
         <source>The file changed. Reload it before choosing another component.</source>
         <translation>تغيّر الملف. أعد تحميله قبل اختيار مكوّن آخر.</translation>
+    </message>
+</context>
+<context>
+    <name>ObjectStructure</name>
+    <message>
+        <source>Accelerators</source>
+        <translation>مفاتيح الاختصار</translation>
+    </message>
+    <message>
+        <source>Audio Channels</source>
+        <translation>قنوات الصوت</translation>
+    </message>
+    <message>
+        <source>Bundle Storage Regions</source>
+        <translation>مناطق تخزين الحزمة</translation>
+    </message>
+    <message>
+        <source>Bytecode Regions</source>
+        <translation>مناطق الشيفرة البايتية</translation>
+    </message>
+    <message>
+        <source>Cache Mappings</source>
+        <translation>تعيينات ذاكرة التخزين المؤقت</translation>
+    </message>
+    <message>
+        <source>Cached Images</source>
+        <translation>الصور المخزنة مؤقتًا</translation>
+    </message>
+    <message>
+        <source>Classes</source>
+        <translation>الأصناف</translation>
+    </message>
+    <message>
+        <source>Code Ranges</source>
+        <translation>نطاقات الشيفرة</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>المكوّنات</translation>
+    </message>
+    <message>
+        <source>Data Directories</source>
+        <translation>أدلة البيانات</translation>
+    </message>
+    <message>
+        <source>Declared Mapping</source>
+        <translation>التعيين المصرّح به</translation>
+    </message>
+    <message>
+        <source>Dialogs</source>
+        <translation>مربعات الحوار</translation>
+    </message>
+    <message>
+        <source>Dynamic Entries</source>
+        <translation>المدخلات الديناميكية</translation>
+    </message>
+    <message>
+        <source>Dynamic Libraries</source>
+        <translation>المكتبات الديناميكية</translation>
+    </message>
+    <message>
+        <source>Entries</source>
+        <translation>المدخلات</translation>
+    </message>
+    <message>
+        <source>Exports</source>
+        <translation>الصادرات</translation>
+    </message>
+    <message>
+        <source>File Overlay</source>
+        <translation>البيانات الملحقة بالملف</translation>
+    </message>
+    <message>
+        <source>File Set Images</source>
+        <translation>صور مجموعة الملفات</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>الملفات</translation>
+    </message>
+    <message>
+        <source>Findings</source>
+        <translation>النتائج</translation>
+    </message>
+    <message>
+        <source>Headers</source>
+        <translation>الترويسات</translation>
+    </message>
+    <message>
+        <source>Hybrid Code</source>
+        <translation>الشيفرة الهجينة</translation>
+    </message>
+    <message>
+        <source>Imports</source>
+        <translation>الواردات</translation>
+    </message>
+    <message>
+        <source>Instructions</source>
+        <translation>التعليمات</translation>
+    </message>
+    <message>
+        <source>Keybags</source>
+        <translation>حزم المفاتيح</translation>
+    </message>
+    <message>
+        <source>Load Commands</source>
+        <translation>أوامر التحميل</translation>
+    </message>
+    <message>
+        <source>Local Annotations</source>
+        <translation>التعليقات المحلية</translation>
+    </message>
+    <message>
+        <source>Local Artifacts</source>
+        <translation>النتاجات المحلية</translation>
+    </message>
+    <message>
+        <source>Manifest</source>
+        <translation>ملف البيان</translation>
+    </message>
+    <message>
+        <source>Manifests</source>
+        <translation>ملفات البيان</translation>
+    </message>
+    <message>
+        <source>Members</source>
+        <translation>الأعضاء</translation>
+    </message>
+    <message>
+        <source>Menus</source>
+        <translation>القوائم</translation>
+    </message>
+    <message>
+        <source>Message Tables</source>
+        <translation>جداول الرسائل</translation>
+    </message>
+    <message>
+        <source>Metadata</source>
+        <translation>البيانات الوصفية</translation>
+    </message>
+    <message>
+        <source>Metadata Trailers</source>
+        <translation>تذييلات البيانات الوصفية</translation>
+    </message>
+    <message>
+        <source>Notes</source>
+        <translation>ملاحظات</translation>
+    </message>
+    <message>
+        <source>ONNX Graphs</source>
+        <translation>مخططات ONNX</translation>
+    </message>
+    <message>
+        <source>Packages</source>
+        <translation>الحزم</translation>
+    </message>
+    <message>
+        <source>Parameters</source>
+        <translation>المعاملات</translation>
+    </message>
+    <message>
+        <source>Payload</source>
+        <translation>الحمولة</translation>
+    </message>
+    <message>
+        <source>Pictures</source>
+        <translation>الصور</translation>
+    </message>
+    <message>
+        <source>PlayStation Media</source>
+        <translation>وسائط PlayStation</translation>
+    </message>
+    <message>
+        <source>Program Headers</source>
+        <translation>ترويسات البرنامج</translation>
+    </message>
+    <message>
+        <source>Relocations</source>
+        <translation>إعادات التموضع</translation>
+    </message>
+    <message>
+        <source>Resources</source>
+        <translation>الموارد</translation>
+    </message>
+    <message>
+        <source>Restore Info</source>
+        <translation>معلومات الاستعادة</translation>
+    </message>
+    <message>
+        <source>SBF Instructions</source>
+        <translation>تعليمات SBF</translation>
+    </message>
+    <message>
+        <source>SBF Loader Relocations</source>
+        <translation>إعادات تموضع محمّل SBF</translation>
+    </message>
+    <message>
+        <source>SBF VM Regions</source>
+        <translation>مناطق آلة SBF الافتراضية</translation>
+    </message>
+    <message>
+        <source>Section Headers</source>
+        <translation>ترويسات الأقسام</translation>
+    </message>
+    <message>
+        <source>Sections</source>
+        <translation>الأقسام</translation>
+    </message>
+    <message>
+        <source>Segments</source>
+        <translation>المقاطع</translation>
+    </message>
+    <message>
+        <source>Selected Image Sections</source>
+        <translation>أقسام الصورة المحددة</translation>
+    </message>
+    <message>
+        <source>Selected Image Segments</source>
+        <translation>مقاطع الصورة المحددة</translation>
+    </message>
+    <message>
+        <source>Sounds</source>
+        <translation>الأصوات</translation>
+    </message>
+    <message>
+        <source>String Tables</source>
+        <translation>جداول السلاسل النصية</translation>
+    </message>
+    <message>
+        <source>Structure Records</source>
+        <translation>سجلات البنية</translation>
+    </message>
+    <message>
+        <source>Symbols</source>
+        <translation>الرموز</translation>
+    </message>
+    <message>
+        <source>Tensors</source>
+        <translation>الموترات</translation>
+    </message>
+    <message>
+        <source>Universal Slices</source>
+        <translation>شرائح الملف الشامل</translation>
+    </message>
+    <message>
+        <source>User Metadata</source>
+        <translation>بيانات المستخدم الوصفية</translation>
+    </message>
+    <message>
+        <source>Version Information</source>
+        <translation>معلومات الإصدار</translation>
     </message>
 </context>
 </TS>

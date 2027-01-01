@@ -27,6 +27,7 @@
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/loader/MachO/UniversalSliceLoad.h"
 #include "neverd/loader/Raw/ISAIdentify.h"
+#include "neverd/loader/Raw/RawLoader.h"
 #include "neverd/sdk/Limits.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/support/ProjectFiles.h"
@@ -1863,15 +1864,11 @@ llvm::Error loadOptionsError(const llvm::Twine &Message) {
 }
 
 /// A number of the load options: an integer, or hexadecimal digits with or
-/// without 0x; \p Missing when the key is absent.
-std::optional<uint64_t> optionNumber(const llvm::json::Object &Object,
-                                     llvm::StringRef Key, uint64_t Missing) {
-  const llvm::json::Value *Value = Object.get(Key);
-  if (!Value)
-    return Missing;
-  if (auto Integer = Value->getAsUINT64())
+/// without 0x. Apply the same syntax to a single address and to each list item.
+std::optional<uint64_t> optionNumber(const llvm::json::Value &Value) {
+  if (auto Integer = Value.getAsUINT64())
     return *Integer;
-  if (auto Text = Value->getAsString()) {
+  if (auto Text = Value.getAsString()) {
     llvm::StringRef Digits = *Text;
     if (!Digits.consume_front("0x"))
       Digits.consume_front("0X");
@@ -1880,6 +1877,13 @@ std::optional<uint64_t> optionNumber(const llvm::json::Object &Object,
       return Result;
   }
   return std::nullopt;
+}
+
+std::optional<uint64_t> optionNumber(const llvm::json::Object &Object,
+                                     llvm::StringRef Key, uint64_t Missing) {
+  if (const auto *Value = Object.get(Key))
+    return optionNumber(*Value);
+  return Missing;
 }
 
 } // namespace
@@ -1894,6 +1898,33 @@ neverd::sdk::parseLoadOptions(llvm::StringRef Text) {
     return loadOptionsError("load options are not a JSON object");
   const auto Loader = Object->getString("loader");
   LoaderChoice Choice;
+  if ((Object->get("vectors") || Object->get("additional_entries")) &&
+      Loader != getLoadRowLoader(LoadRow::Binary))
+    return loadOptionsError(
+        "vectors and additional entries require the binary loader");
+  if (Loader == "plugin" || Object->get("plugin")) {
+    const auto Plugin = Object->getString("plugin");
+    const auto Processor = Object->getString("processor");
+    if (Loader != "plugin" || !Plugin || Plugin->empty() ||
+        Plugin->contains('\0') || !Processor || Processor->empty() ||
+        Processor->contains('\0'))
+      return loadOptionsError(
+          "a plugin loader needs a plugin and processor ID");
+    for (const auto &[Key, Value] : *Object)
+      if (Key != "loader" && Key != "plugin" && Key != "processor" &&
+          Key != "offset" && Key != "entry")
+        return loadOptionsError("unexpected processor load option: " +
+                                Key.str());
+    const auto Offset = optionNumber(*Object, "offset", 0);
+    if (Object->get("entry"))
+      Choice.Raw.Entry = optionNumber(*Object, "entry", 0);
+    if (!Offset || (Object->get("entry") && !Choice.Raw.Entry))
+      return loadOptionsError("offset and entry must be unsigned addresses");
+    Choice.Raw.Offset = *Offset;
+    Choice.ProcessorPlugin = Plugin->str();
+    Choice.Processor = Processor->str();
+    return Choice;
+  }
   // The slice of a universal Mach-O file, which the file's own loader reads.
   if (const auto *Field = Object->get(macho_loader::kSliceKey)) {
     const auto Slice = Field->getAsString();
@@ -1970,13 +2001,29 @@ neverd::sdk::parseLoadOptions(llvm::StringRef Text) {
   if (!Named.empty() && Named != AutomaticLoaderName) {
     const auto Processor = parseRawProcessor(Named);
     if (!Processor)
-      return loadOptionsError("a binary file is read as auto, x86, x86_64, "
-                              "arm, thumb or aarch64");
+      return loadOptionsError(kRawProcessorHelp);
     std::tie(Options.TheArch, Options.Mode) = *Processor;
     Options.ProcessorDetected =
         Object->getString("processor_source") == DetectedPlatformSource;
     Options.ProcessorEvidence =
         Object->getString("processor_evidence").value_or("").str();
+  }
+  if (const auto *Field = Object->get("vectors")) {
+    const auto Vectors = Field->getAsBoolean();
+    if (!Vectors)
+      return loadOptionsError("vectors must be a boolean");
+    Options.Vectors = *Vectors;
+  }
+  if (const auto *Field = Object->get("additional_entries")) {
+    const auto *Entries = Field->getAsArray();
+    if (!Entries)
+      return loadOptionsError("additional_entries must be an array");
+    for (const auto &Item : *Entries) {
+      const auto Address = optionNumber(Item);
+      if (!Address)
+        return loadOptionsError("expected an unsigned entry address");
+      Options.AdditionalEntries.push_back(*Address);
+    }
   }
   const auto Base = optionNumber(*Object, "base", 0);
   const auto Offset = optionNumber(*Object, "offset", 0);
@@ -2004,11 +2051,22 @@ neverd::sdk::parseLoadOptions(llvm::StringRef Text) {
     Options.PlatformEvidence =
         Object->getString("platform_evidence").value_or("").str();
   }
+  if (auto Error = Options.validateProcessorOptions())
+    return std::move(Error);
   return Choice;
 }
 
 std::string neverd::sdk::loadOptionsJson(const LoaderChoice &Choice) {
   llvm::json::Object Object;
+  if (!Choice.ProcessorPlugin.empty()) {
+    Object["loader"] = "plugin";
+    Object["plugin"] = Choice.ProcessorPlugin;
+    Object["processor"] = Choice.Processor;
+    Object["offset"] = vaHex(Choice.Raw.Offset);
+    if (Choice.Raw.Entry)
+      Object["entry"] = vaHex(*Choice.Raw.Entry);
+    return jsonToString(llvm::json::Value(std::move(Object)));
+  }
   if (!Choice.MachOSharedCacheImage.empty()) {
     Object[macho_loader::cache_load::kLoaderKey] =
         macho_loader::cache_load::kLoader;
@@ -2049,6 +2107,14 @@ std::string neverd::sdk::loadOptionsJson(const LoaderChoice &Choice) {
     Object["size"] = vaHex(Raw.Size);
     if (Raw.Entry)
       Object["entry"] = vaHex(*Raw.Entry);
+    if (Raw.Vectors)
+      Object["vectors"] = true;
+    if (!Raw.AdditionalEntries.empty()) {
+      llvm::json::Array Entries;
+      for (const auto Address : Raw.AdditionalEntries)
+        Entries.push_back(vaHex(Address));
+      Object["additional_entries"] = std::move(Entries);
+    }
     if (Raw.Platform) {
       Object["platform"] = getRawPlatformName(*Raw.Platform);
       Object["platform_source"] =
@@ -2089,11 +2155,10 @@ neverd::sdk::sessionLoadOptions(const Session *S,
   if (S && S->RequestedLoad)
     return *S->RequestedLoad;
   if (S && S->Loaded &&
-      (S->Img.MachOSharedCache || !S->Img.MachOUniversalSlice.empty() ||
-       !S->Img.ArchiveMember.empty())) {
+      (S->Processor || S->Img.MachOSharedCache ||
+       !S->Img.MachOUniversalSlice.empty() || !S->Img.ArchiveMember.empty())) {
     // Reanalysis must retain this session's image even if another window
-    // saved a different selection in the input's root load-options file:
-    // a cache's image, a universal file's slice, or a library's member.
+    // saved a different selection in the input's root load-options file.
     std::error_code Error;
     if (Input == S->FilePath ||
         std::filesystem::equivalent(Input, S->SanitizeSourcePath, Error))
@@ -2160,8 +2225,12 @@ neverd::sdk::settleBinaryFileProcessor(const std::filesystem::path &Input,
 
 void neverd::sdk::settleBinaryFilePlatform(BinaryImage &Img,
                                            LoaderChoice &Choice) {
-  if (Img.Format != BinaryFormat::Raw ||
+  if (!Choice.ProcessorPlugin.empty() || Img.Format != BinaryFormat::Raw ||
       Img.ConventionFormat != BinaryFormat::Unknown)
+    return;
+  // The platform probe reads x86 or ARM instructions and desktop strings.
+  // A raw 68000 board or cartridge supplies no C calling convention.
+  if (Img.Arch == Arch::M68K)
     return;
   Decoder Dec;
   PlatformEvidence Evidence;
@@ -2233,6 +2302,7 @@ int neverd_load_options_save(neverd_session_t Sess) {
   const auto Path = loadOptionsPath(S->FilePath);
   // A file read as its header or contents say needs no sidecar.
   if (S->LoadedChoice.Format == BinaryFormat::Unknown &&
+      S->LoadedChoice.ProcessorPlugin.empty() &&
       S->LoadedChoice.ARMFunctionModes.empty() &&
       S->LoadedChoice.MachOSlice.empty() &&
       S->LoadedChoice.ArchiveMember.empty()) {

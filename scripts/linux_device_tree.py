@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""Read a single flattened device tree for a Linux guest, entirely offline."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import struct
+import sys
+import zlib
+
+if __package__:
+    from .linux_initramfs import ANDROID_BOOT, VENDOR_BOOT, android_dtb_extent, vendor_dtb_extent
+else:
+    from linux_initramfs import ANDROID_BOOT, VENDOR_BOOT, android_dtb_extent, vendor_dtb_extent
+
+MAGIC = 0xD00DFEED
+TABLE_MAGIC = b"\xd7\xb7\xab\x1e"
+HEADER = struct.Struct(">10I")
+BEGIN_NODE, END_NODE, PROP, NOP, END = 1, 2, 3, 4, 9
+MAX_TREE = 16 << 20
+MAX_BLOBS = 256
+MAX_ENTRIES = 262144
+MAX_DEPTH = 128
+MAX_NAME = 255
+PROC = "/proc/device-tree/"
+SYSFS = "/sys/firmware/devicetree/base/"
+
+
+def _name(blob, start, end):
+    nul = blob.find(b"\0", start, min(end, start + MAX_NAME + 1))
+    if nul < 0:
+        raise ValueError("unterminated or oversized FDT name")
+    value = blob[start:nul]
+    if (value in (b".", b"..") or b"/" in value or
+            any(c < 0x21 or c > 0x7e for c in value)):
+        raise ValueError("invalid FDT path component")
+    return value.decode("ascii"), nul + 1
+
+
+def parse_tree(blob):
+    """Validate a version 17 FDT and return raw bytes grouped by node path."""
+    if not HEADER.size <= len(blob) <= MAX_TREE:
+        raise ValueError("invalid FDT size")
+    magic, total, pos, strings, reserved, version, compat, _, names, size = HEADER.unpack_from(blob)
+    end = pos + size
+    if (magic != MAGIC or total != len(blob) or (version, compat) != (17, 16)
+            or reserved % 8 or pos % 4 or size % 4
+            or not HEADER.size <= reserved < pos < end <= strings <= strings + names <= total):
+        raise ValueError("invalid FDT header, version or block bounds")
+    # The reservation block must end with a pair of zero 64-bit cells.
+    for i in range(4096):
+        off = reserved + 16 * i
+        if off + 16 > pos:
+            raise ValueError("unterminated FDT memory reservation block")
+        if struct.unpack_from(">QQ", blob, off) == (0, 0):
+            break
+    else:
+        raise ValueError("too many FDT reserved regions")
+
+    def padded(next_pos):
+        aligned = (next_pos + 3) & ~3
+        # libfdt advances to the next aligned token. A shortened property
+        # may leave old data in the gap. Never return it as property bytes.
+        if aligned > end:
+            raise ValueError("invalid FDT value length or alignment")
+        return aligned
+
+    stack = []
+    nodes = {}
+    paths = entries = tokens = 0
+    properties = False
+    while pos < end:
+        tokens += 1
+        if tokens > 3 * MAX_ENTRIES:
+            raise ValueError("FDT token limit exceeded")
+        token, = struct.unpack_from(">I", blob, pos)
+        pos += 4
+        if token == NOP:
+            continue
+        if token == END:
+            if stack or not nodes or pos != end:
+                raise ValueError("premature or misplaced FDT end token")
+            return nodes
+        if token == END_NODE:
+            if not stack:
+                raise ValueError("unmatched FDT end node")
+            stack.pop()
+            properties = False
+            continue
+        entries += 1
+        if entries > MAX_ENTRIES:
+            raise ValueError("FDT entry limit exceeded")
+        if token == BEGIN_NODE:
+            name, after = _name(blob, pos, end)
+            pos = padded(after)
+            if len(stack) >= MAX_DEPTH or bool(stack) != bool(name):
+                raise ValueError("invalid FDT root, name or depth")
+            if name in ("__overlay__", "__fixups__", "__local_fixups__"):
+                raise ValueError("select a complete device tree without pending overlays")
+            path = stack[-1].rstrip("/") + "/" + name if stack else "/"
+            paths += len(path)
+            if len(path) > 4095 or paths > MAX_TREE or path in nodes:
+                raise ValueError("oversized or duplicate FDT node path")
+            stack.append(path)
+            nodes[path] = {}
+            properties = True
+            continue
+        if token != PROP or not properties or not stack or pos + 8 > end:
+            raise ValueError("invalid FDT token or property order")
+        length, offset = struct.unpack_from(">II", blob, pos)
+        pos += 8
+        name, _ = _name(blob, strings + offset, strings + names)
+        paths += len(name)
+        if paths > MAX_TREE:
+            raise ValueError("FDT name budget exceeded")
+        if not name or name in nodes[stack[-1]]:
+            raise ValueError("empty or duplicate FDT property name")
+        next_pos = padded(pos + length)
+        nodes[stack[-1]][name] = blob[pos:pos + length]
+        pos = next_pos
+    raise ValueError("missing FDT end token")
+
+
+def _concatenated(source, start, end):
+    images = []
+    while start < end:
+        source.seek(start)
+        prefix = source.read(min(8, end - start))
+        if len(prefix) != 8 or len(images) >= MAX_BLOBS:
+            raise ValueError("truncated or excessive DTB list")
+        magic, total = struct.unpack(">II", prefix)
+        if magic != MAGIC or not HEADER.size <= total <= min(MAX_TREE, end - start):
+            raise ValueError("invalid DTB magic or totalsize")
+        images.append((start, total, 0))
+        start += total
+    return images
+
+
+def _table(source, start, end):
+    """Android DT table v0/v1, including exact aliases for shared payloads."""
+    source.seek(start)
+    header = source.read(min(end - start, 32))
+    if len(header) != 32:
+        raise ValueError("truncated Android DT table")
+    _, size, header_size, stride, count, offset, page, version = struct.unpack(">8I", header)
+    entries_end = offset + count * stride
+    if (version not in (0, 1) or header_size != 32 or stride != 32
+            or not 1 <= count <= MAX_BLOBS or offset < header_size or offset % 4
+            or entries_end > size or start + size > end
+            or not page or page & (page - 1)):
+        raise ValueError("invalid Android DT table bounds")
+    source.seek(start + offset)
+    entries = source.read(count * stride)
+    if len(entries) != count * stride:
+        raise ValueError("truncated Android DT entries")
+    images = []
+    for length, pos, _, _, flags, _, _, _ in struct.iter_unpack(">8I", entries):
+        encoding = (flags & 15) if version else 0
+        if (not 0 < length <= MAX_TREE or pos < entries_end or pos + length > size
+                or encoding not in (0, 1, 2)):
+            raise ValueError("invalid Android DT entry extent or compression")
+        images.append((start + pos, length, encoding))
+    last = 0
+    for pos, length, _ in sorted(set(images)):
+        if pos < last:
+            raise ValueError("overlapping Android DT entries")
+        last = pos + length
+    return images
+
+
+def read_tree(source, index=None):
+    """Select a declared DTB. Never scan for a magic sequence in payload data."""
+    end = source.seek(0, 2)
+    start = 0
+    source.seek(start)
+    prefix = source.read(8)
+    if prefix in (ANDROID_BOOT, VENDOR_BOOT):
+        extent = vendor_dtb_extent if prefix == VENDOR_BOOT else android_dtb_extent
+        start, length = extent(source, end)
+        end = start + length
+    source.seek(start)
+    if source.read(min(4, end - start)) == TABLE_MAGIC:
+        images = _table(source, start, end)
+    else:
+        images = _concatenated(source, start, end)
+    if not images:
+        raise ValueError("no device tree")
+    if index is None and len(images) == 1:
+        index = 0
+    if type(index) is not int or not 0 <= index < len(images):
+        raise ValueError(f"select --dtb-index in [0, {len(images)})")
+    start, total, encoding = images[index]
+    source.seek(start)
+    data = source.read(total)
+    if len(data) != total:
+        raise ValueError("truncated DTB")
+    if encoding:
+        decoder = zlib.decompressobj(15 if encoding == 1 else 31)
+        try:
+            data = decoder.decompress(data, MAX_TREE + 1)
+        except zlib.error as error:
+            raise ValueError("invalid compressed DTB") from error
+        if not decoder.eof or decoder.unused_data or len(data) > MAX_TREE:
+            raise ValueError("invalid compressed DTB extent")
+    return parse_tree(data)
+
+
+def node_properties(tree, path):
+    """Mirror the missing name property added in drivers/of/fdt.c."""
+    if path not in tree:
+        raise ValueError(f"unknown device tree node {path}")
+    result = tree[path].copy()
+    base = path.rsplit("/", 1)[-1].rsplit("@", 1)[0]
+    result.setdefault("name", base.encode("ascii") + b"\0")
+    return result
+
+
+def property_files(tree, paths, features):
+    """Project only requested properties onto literal, read-only guest paths."""
+    if len(paths) > 256:
+        raise ValueError("too many guest device tree files")
+    if any(features.get(k) == "n" for k in
+           ("CONFIG_OF", "CONFIG_OF_FLATTREE", "CONFIG_OF_KOBJ", "CONFIG_SYSFS")):
+        raise ValueError("kernel configuration disables device tree files")
+    result = {}
+    total = 0
+    for path in paths:
+        if path.startswith(PROC):
+            if features.get("CONFIG_PROC_FS") == "n":
+                raise ValueError("kernel configuration disables procfs")
+            key = path[len(PROC):]
+        elif path.startswith(SYSFS):
+            key = path[len(SYSFS):]
+        else:
+            raise ValueError("expected an absolute /proc/device-tree/ or sysfs property path")
+        node, _, prop = ("/" + key).rpartition("/")
+        if (not key or "//" in "/" + key or path in result or
+                prop.startswith("security-") or "/" + key in tree):
+            raise ValueError(f"invalid, ambiguous or duplicate device tree file {path}")
+        properties = node_properties(tree, node or "/")
+        if prop not in properties:
+            raise ValueError(f"unknown device tree property {path}")
+        total += len(properties[prop])
+        if total > MAX_TREE:
+            raise ValueError("device tree file budget exceeded")
+        result[path] = properties[prop]
+    return result
+
+
+def device_tree_node(tree, path, *, device=None, of_node=None, fwnode=None):
+    """Create one immutable property set for typed guest handles."""
+    fields = {}
+    for key, value in (("device", device), ("of_node", of_node), ("fwnode", fwnode)):
+        if value is not None:
+            if type(value) is not int or not 0 < value < (1 << 64) - 4095:
+                raise ValueError(f"invalid {key} guest address")
+            fields[key] = hex(value)
+    if not fields:
+        raise ValueError("provide one or more guest object addresses")
+    props = node_properties(tree, path)
+    if len(props) > 4096 or sum(map(len, props.values())) > 1 << 20:
+        raise ValueError("device tree node exceeds the module property budget")
+    fields["properties"] = {k: v.hex() for k, v in props.items()}
+    return fields
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("dtb", type=Path, help="DTBs, Android DT table, boot v2 or vendor_boot v3/v4")
+    parser.add_argument("--dtb-index", type=int, help="zero-based tree index")
+    parser.add_argument("--node", required=True, help="absolute node path including unit addresses")
+    for key in ("device", "of-node", "fwnode"):
+        parser.add_argument("--" + key, type=lambda s: int(s, 0), help="opaque guest address")
+    args = parser.parse_args()
+    try:
+        with args.dtb.open("rb") as source:
+            tree = read_tree(source, args.dtb_index)
+        node = device_tree_node(tree, args.node, device=args.device,
+                                of_node=args.of_node, fwnode=args.fwnode)
+        print(json.dumps({"device_tree": [node]}, indent=2))
+    except (OSError, ValueError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

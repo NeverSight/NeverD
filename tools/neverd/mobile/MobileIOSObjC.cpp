@@ -1,6 +1,7 @@
 #include "../ResourceLimits.h"
 #include "MobileIOSInternal.h"
 
+#include "neverd/backend/c/BitCast.h"
 #include "neverd/backend/c/FloatingPointContract.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
 #include "neverd/backend/c/render/CRotateBuiltins.h"
@@ -84,6 +85,8 @@ std::vector<Token> tokens(std::string_view s) {
       llvm::StringRef preamble;
       if (remaining.starts_with(c_float::ContractionPolicy))
         preamble = c_float::ContractionPolicy;
+      else if (remaining.starts_with(c_bit_cast::BitCastCPrelude))
+        preamble = c_bit_cast::BitCastCPrelude;
       else if (remaining.starts_with(kAArch64PAuthCRawCallHeader))
         preamble = kAArch64PAuthCRawCallHeader;
       else

@@ -8,6 +8,7 @@
 
 #include "neverd/backend/llvm/WindowsEHMetadata.h"
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
+#include "neverd/loader/COFF/COFFException.h"
 #include "neverd/loader/ExceptionInfo.h"
 #include "neverd/support/BinaryEncoding.h"
 
@@ -36,8 +37,9 @@ const ExceptionFunction *owner(const ExceptionInfo &Table, va_t Address) {
 
 /// Whether the code at \p Entry ends a scope of \p Function, or one of the
 /// termination handlers that do.
-bool endsScopeOf(const ExceptionInfo &Table, const ExceptionFunction &Function,
+bool endsScopeOf(const BinaryImage &Image, const ExceptionFunction &Function,
                  va_t Entry) {
+  const ExceptionInfo &Table = Image.ExceptionMetadata;
   std::set<const ExceptionFunction *> Seen;
   std::vector<const ExceptionFunction *> Work{&Function};
   while (!Work.empty()) {
@@ -53,7 +55,10 @@ bool endsScopeOf(const ExceptionInfo &Table, const ExceptionFunction &Function,
       Work.push_back(owner(Table, Scope.FilterOrFinallyVA));
     }
   }
-  return false;
+  // The optimizer can inline the normal exit and leave a never-dispatched
+  // handler in the table. Its local unwind still names this parent when
+  // the outlined body is translated on its own.
+  return coff_loader::isEmptySEHFinally(Image, Function, Entry);
 }
 
 } // namespace
@@ -87,7 +92,7 @@ std::optional<va_t> sehHandlerResume(const BinaryImage &Image,
   const ExceptionFunction *Parent = owner(Table, Target);
   if (!Parent || !Parent->SEH || !Parent->ownsCode(Target) ||
       Parent->ownsCode(Handler.Entry) ||
-      !endsScopeOf(Table, *Parent, Handler.Entry))
+      !endsScopeOf(Image, *Parent, Handler.Entry))
     return std::nullopt;
   return Target;
 }
@@ -122,7 +127,7 @@ sehHandlerResumes(const BinaryImage &Image, const MedFunc &Handler,
   std::erase_if(Targets, [&](va_t Target) {
     const ExceptionFunction *Parent = owner(Table, Target);
     return !Parent || Parent->ownsCode(Handler.Entry) ||
-           !endsScopeOf(Table, *Parent, Handler.Entry);
+           !endsScopeOf(Image, *Parent, Handler.Entry);
   });
   return Targets;
 }

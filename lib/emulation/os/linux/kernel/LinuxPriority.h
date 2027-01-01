@@ -28,6 +28,11 @@ public:
   void cancel(uint64_t Child) { Tasks.erase(Child); }
   void exit(uint64_t Child);
 
+  std::optional<int32_t> niceValue(uint32_t ID) const {
+    auto It = Tasks.find(ID);
+    return It == Tasks.end() ? std::nullopt : It->second;
+  }
+
   std::optional<uint64_t> handle(ServiceKind Kind,
                                  const ProcessServiceEvent &Event,
                                  uint64_t CurrentTask, ProcessResult &Result);

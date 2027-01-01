@@ -87,6 +87,23 @@ QVariantList languages() {
   return result;
 }
 
+QString documentLanguage(const QString &language, const QString &dialect,
+                         const QString &view, int function) {
+  if (view == "instructions")
+    return "asm";
+  if (view != "source")
+    return {};
+  if (language == "wasm" || language == "cil")
+    return "c";
+  if (language == "web") {
+    // The root is the HTML itself. Children are inline scripts only.
+    if (dialect == "HTML" && function > 0)
+      return "javascript";
+    return fence(dialect);
+  }
+  return fence(language);
+}
+
 QString fence(const QString &label) {
   static const auto aliases = [] {
     auto result = suffixes();

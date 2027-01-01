@@ -17,6 +17,7 @@
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ExceptionReturn.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64WindowsLse.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/X86/X86Unsupported.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
@@ -69,6 +70,20 @@ bool verifyMedFunc(const MedFunc &Func, const char *PassName) {
         else if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs > 0 &&
                  Op.Inputs[0].isConst()) {
           const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
+          if (Id == Intrinsic::SPUCallIndirect &&
+              (Op.CallSiteId == 0 || Op.IsTailCall || Op.DoesNotReturn ||
+               !spuEffectMedShapeIsValid(Op, Op.Output.TheArch,
+                                         *spu::effect(Id))))
+            Err("invalid SPU indirect call", Blk.Id, Op.Addr);
+          if (Id == Intrinsic::SPUCallWord &&
+              !spuEffectMedShapeIsValid(Op, Arch::SPU, *spu::effect(Id)))
+            Err("invalid SPU call word", Blk.Id, Op.Addr);
+          if (armExclusiveAccess(Id) && !armExclusiveMedShapeIsValid(Op))
+            Err("invalid ARM exclusive access", Blk.Id, Op.Addr);
+          if (Id == Intrinsic::A64_WindowsLseProbe &&
+              !aarch64WindowsLseShapeIsValid(Op.NumInputs - 1, Op.Output.Size,
+                                             Op.IntrinsicOutputs.size()))
+            Err(kMalformedAArch64WindowsLse, Blk.Id, Op.Addr);
           if (!aarch64ExceptionReturnShapeIsValid(
                   Id, Op.NumInputs, Op.Output.Size, Op.IntrinsicOutputs.size()))
             Err(kAArch64ExceptionReturnMalformed, Blk.Id, Op.Addr);
@@ -333,8 +348,14 @@ bool verifyMedFunc(const MedFunc &Func, const char *PassName) {
     for (const MedOp &Op : Blk.Ops) {
       if (Op.Output.Id >= 0 && Op.Output.Size > 0)
         ExplicitDefs.emplace(Op.Output.Kind, Op.Output.Id, Op.Output.SSAVer);
-      if ((Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
-          Op.CallSiteId != 0 && !CallSites.emplace(Op.CallSiteId, &Op).second)
+      // A device-dispatched call still owns the volatile definitions
+      // recorded for its physical INDIR_CALL by SSA.
+      if (Op.CallSiteId != 0 &&
+          (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+           spuEffectMedShapeIsValid(
+               Op, Op.Output.TheArch,
+               *spu::effect(Intrinsic::SPUCallIndirect))) &&
+          !CallSites.emplace(Op.CallSiteId, &Op).second)
         Err("duplicate call-site identity", Blk.Id, Op.Addr);
     }
     for (const PhiNode &Phi : Blk.Phis)

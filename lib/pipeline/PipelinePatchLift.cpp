@@ -325,8 +325,12 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
 
   materializeKnownStructReturnCallSites(Img, Result);
 
-  bindFloatCallResults(Img, Result, Opts.SourceProjection ? Dbg : nullptr);
+  const bool SourceView = Opts.SourceProjection && !Opts.PatchMode;
+  bindFloatCallResults(Img, Result, Opts.SourceProjection ? Dbg : nullptr,
+                       SourceView, SourceView);
   keepCallersValueInReturnRegister(Img, Result);
+  if (Opts.SourceProjection && !Opts.PatchMode)
+    passUnreadArguments(Img, Result);
 
   // LLVM-to-C uses the same declared source returns as HighC. Binary lifting
   // keeps its machine contract; a display prototype cannot authorize a
@@ -336,9 +340,7 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
 
   recoverModuleCallAbi(Img, Result, AllFuncNames,
                        Opts.SourceProjection && !Opts.PatchMode,
-                       Opts.SourceProjection && !Opts.PatchMode);
-  for (MedFunc &MF : Result.MedFuncs)
-    foldGuardedUndefinedArms(MF, Img.Arch);
+                       Opts.SourceProjection && !Opts.PatchMode, Dbg);
 
   if (Opts.SourceProjection && !Opts.PatchMode)
     refineSourcePointerParameters(Img, Result, Dbg);
@@ -361,6 +363,9 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
   // Call-setup recovery adds parameters the first settlement could not see.
   settleReturnContracts(Img, Result, Opts.SourceProjection ? Dbg : nullptr,
                         medStackProjection(Opts));
+  // Only now: a value written for an unset register would count as returned.
+  for (MedFunc &MF : Result.MedFuncs)
+    foldGuardedUndefinedArms(MF, Img.Arch);
   // Which pairs' unset high halves no caller reads, over the records, calls
   // and returns the emitter lowers.
   proveUnsetRecordFieldsUnread(Img, Result, Result.CallersComplete);

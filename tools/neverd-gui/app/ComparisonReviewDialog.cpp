@@ -10,6 +10,7 @@
 
 #include "ComparisonReviewDialog.h"
 
+#include "../Config.h"
 #include "../ResourceLimits.h"
 #include "ComparisonModel.h"
 #include "ComparisonSession.h"
@@ -60,7 +61,7 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
   Latest->setObjectName("reviewLatest");
   Refresh = new QPushButton(tr("Refresh history"), this);
   Refresh->setObjectName("reviewRefresh");
-  styleCommandButton(*Refresh, "refresh");
+  styleCommandButton(*Refresh, toolIcon("refresh"));
   Filters->addWidget(CaseFilter, 0, 0);
   Filters->addWidget(Latest, 0, 1);
   Filters->addWidget(Refresh, 0, 2);
@@ -88,12 +89,19 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
   Tabs->setObjectName("reviewTabs");
   auto *Form = new QWidget(Tabs);
   auto *FormLayout = new QVBoxLayout(Form);
+  // The surrounding tab and the outer footer already provide vertical
+  // separation. Leave the room for the draft and its history instead.
+  constexpr int Gap =
+      ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing / 2;
+  FormLayout->setContentsMargins(Gap, 0, Gap, 0);
+  FormLayout->setSpacing(Gap);
   Target = new QLabel(Form);
   Target->setObjectName("reviewTarget");
   Target->setTextFormat(Qt::PlainText);
   Target->setWordWrap(true);
   FormLayout->addWidget(Target);
   auto *Fields = new QGridLayout;
+  Fields->setVerticalSpacing(Gap);
   Fields->setColumnStretch(1, 1);
   Fields->setColumnStretch(3, 1);
   const auto Edit = [&](const QString &Title, const char *Name, int Row,
@@ -131,7 +139,7 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
   auto *Buttons = new QHBoxLayout;
   NewDraft = new QPushButton(tr("New draft for selected pair"), Form);
   NewDraft->setObjectName("reviewNewDraft");
-  styleCommandButton(*NewDraft, "comment");
+  styleCommandButton(*NewDraft, toolIcon("comment"));
   Append = new QPushButton(tr("Append assessment"), Form);
   Append->setObjectName("reviewAppend");
   Buttons->addWidget(NewDraft);
@@ -267,6 +275,9 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
     controls();
   });
   controls();
+}
+bool ComparisonReviewDialog::hasDraftNote() const {
+  return !Note->toPlainText().trimmed().isEmpty();
 }
 QString ComparisonReviewDialog::binding() const {
   const auto S = Session.summary();

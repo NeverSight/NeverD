@@ -37,6 +37,8 @@ public:
     // token; the localized title and any aliases also select this row.
     QStringList Tokens = {};
     QString Alias = {};
+    // Unavailable actions stay hidden unless they can explain how to proceed.
+    QString DisabledReason = {};
     bool matchesKey(const QString &term) const {
       return !term.isEmpty() && (term.compare(Key, Qt::CaseInsensitive) == 0 ||
                                  term.compare(Alias, Qt::CaseInsensitive) == 0);
@@ -49,20 +51,24 @@ public:
              QWidget *anchor, QWidget *parent);
   void bind(ChatShortcuts &keys, Provider commands);
   void openCommands();
+  void refreshCommands();
   void refreshIcons();
   bool complete();
-  void browse(Options options, const QString &hint, const QString &query = {});
+  void browse(Options options, const QString &hint, const QString &query = {},
+              const QString &emptyNotice = {});
   // Keep a field's text intact while searching an asynchronous list.
   void suggest(QLineEdit *field, Options options, const QString &hint,
                const QString &notice, QAction *refresh);
   bool suggesting() const { return Field != nullptr; }
   static bool isCommand(const QString &text);
   bool completing() const { return Inline && !isHidden(); }
+  bool blocksSubmission() const;
   void dismiss(bool focus = true);
   void accept(bool explicitChoice = false);
 
 private:
-  void filter(const QString &query);
+  class ChoiceRow;
+  void filter(const QString &query, bool refresh = false);
   void place();
   bool eventFilter(QObject *target, QEvent *event) override;
   void paintEvent(QPaintEvent *event) override;
@@ -76,11 +82,14 @@ private:
   QAction *Refresh = nullptr;
   QString Notice;
   QListWidget *Rows;
+  ChoiceRow *Delegate;
   QLabel *Empty;
   Options Entries;
   Provider Commands;
   QString Argument;
+  int CompletionRevision = -1;
   bool Inline = false;
+  bool CommandSearch = false;
   bool Navigated = false;
   bool Composing = false;
 };

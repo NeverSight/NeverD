@@ -13,6 +13,9 @@
 #include "neverd/emulation/AddressSpace.h"
 #include "neverd/emulation/ExecutionLimits.h"
 
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/Support/Endian.h"
+
 #include <algorithm>
 
 namespace neverd::emulation {
@@ -43,7 +46,10 @@ llvm::Error GuestInvocation::validate(const GuestInvocationRequest &R,
     return ABI.takeError();
   if (ABI->info().Architecture != Architecture)
     return failure("guest invocation ABI does not match the CPU architecture");
-  uint64_t Total = 0;
+  if (R.Entry > ABI->info().wordMax())
+    return failure("guest invocation entry exceeds the ABI word size");
+  uint64_t Total = 0, PointerCount = 0;
+  const uint64_t Width = ABI->info().WordSize;
   for (const auto &B : R.Buffers) {
     if (B.Size > ByteLimit || B.Input.size() > B.Size)
       return failure("guest invocation buffer exceeds its bounds");
@@ -51,11 +57,31 @@ llvm::Error GuestInvocation::validate(const GuestInvocationRequest &R,
     if (Size > ByteLimit - Total)
       return failure("guest invocation payload exceeds the transfer bound");
     Total += Size;
+    if (B.Pointers.empty())
+      continue;
+    if (B.Pointers.size() > execution_limit::BufferPointers - PointerCount)
+      return failure("too many guest invocation buffer pointers");
+    PointerCount += B.Pointers.size();
+    llvm::SmallVector<uint64_t, 8> Sites;
+    for (const auto &P : B.Pointers) {
+      if (P.At > B.Size || Width > B.Size - P.At)
+        return failure("guest pointer field exceeds its buffer");
+      if (P.Buffer >= R.Buffers.size() || P.Offset > R.Buffers[P.Buffer].Size)
+        return failure("guest pointer refers outside its target buffer");
+      Sites.push_back(P.At);
+    }
+    std::sort(Sites.begin(), Sites.end());
+    for (size_t I = 1; I < Sites.size(); ++I)
+      if (Sites[I] - Sites[I - 1] < Width)
+        return failure("overlapping guest pointer fields");
   }
-  for (const auto &A : R.Arguments)
+  for (const auto &A : R.Arguments) {
+    if (A.Value > ABI->info().wordMax())
+      return failure("guest invocation argument exceeds the ABI word size");
     if (A.Buffer &&
         (*A.Buffer >= R.Buffers.size() || A.Value > R.Buffers[*A.Buffer].Size))
       return failure("guest invocation argument refers outside its buffer");
+  }
   return llvm::Error::success();
 }
 
@@ -80,6 +106,7 @@ llvm::Expected<std::unique_ptr<GuestInvocation>> GuestInvocation::prepare(
   if (!ABI)
     return ABI.takeError();
   if (!Entry || !Plan.ReturnPC || Entry == Plan.ReturnPC || !Plan.StackSize ||
+      Entry > ABI->info().wordMax() || Plan.ReturnPC > ABI->info().wordMax() ||
       Plan.StackSize > execution_limit::TransferBytes ||
       Plan.StackSize > UINT64_MAX - Plan.StackBase ||
       contains(Plan.StackBase, Plan.StackSize, Entry) ||
@@ -146,9 +173,21 @@ llvm::Error GuestInvocation::install(ExecutionSession &Session) {
     return Layout.takeError();
   std::vector<uint8_t> Payload(PayloadSize, 0);
   const uint64_t Base = Frame.StackBase + Frame.StackSize - PayloadSize;
-  for (size_t I = 0; I < Request.Buffers.size(); ++I)
-    std::copy(Request.Buffers[I].Input.begin(), Request.Buffers[I].Input.end(),
-              Payload.begin() + (Addresses[I] - Base));
+  for (size_t I = 0; I < Request.Buffers.size(); ++I) {
+    const auto &B = Request.Buffers[I];
+    const auto Start = Addresses[I] - Base;
+    std::copy(B.Input.begin(), B.Input.end(), Payload.begin() + Start);
+    // Layout assigned every address before this pass, including forward
+    // references and self-linked list heads. Packed fields may be unaligned.
+    for (const auto &P : B.Pointers) {
+      const uint64_t Value = Addresses[P.Buffer] + P.Offset;
+      auto *Field = Payload.data() + Start + P.At;
+      if (ABI.info().WordSize == 4)
+        llvm::support::endian::write32le(Field, static_cast<uint32_t>(Value));
+      else
+        llvm::support::endian::write64le(Field, Value);
+    }
+  }
   return Session.cpu().addressSpace()->write(Base, Payload);
 }
 
@@ -179,13 +218,13 @@ GuestInvocation::result(ExecutionSession &Session) const {
     return SP.takeError();
   if ((*SP)[0] != Frame.ReturnStackPointer)
     return failure("guest invocation returned with an unbalanced stack");
-  auto Value = Session.cpu().readRegister(ABI.info().Result);
+  auto Value = ABI.readResult(Session.cpu(), Request.ReturnU64);
   if (!Value)
     return Value.takeError();
   const auto Progress = progress(Session.budget());
   GuestInvocationResult Result{
       Frame.Entry,
-      (*Value)[0],
+      *Value,
       Progress.Instructions,
       Progress.Events,
       StartMicroseconds -

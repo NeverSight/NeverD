@@ -86,6 +86,9 @@ struct CallScanStep {
   va_t CodeTarget = InvalidVA;
 };
 
+/// Sort the destinations found across scan pieces and retain each once.
+void sortUniqueCallTargets(std::vector<va_t> &Targets);
+
 /// Bytes owned by one executable section of one executable segment, or
 /// by one section-less executable segment, with no intervening data. Thus
 /// BinaryImage::hasExecutableCodeOwnerRange accepts every byte range inside
@@ -119,9 +122,55 @@ public:
   X86CallScan(const BinaryImage &Img, Decoder &Dec, const Segment &Seg,
               va_t Start, va_t End);
   /// Return the step at Cur. The parallel merge can resume at a new boundary.
-  std::optional<CallScanStep> step(va_t Cur);
+  std::optional<CallScanStep> step(va_t Cur) {
+    // A cached prefix already fits the segment and the scan bound. Most
+    // steps in it need only advance the instruction boundary.
+    if (Cur == Next && !Dec.detailEnabled() && !Dec.textEnabled() &&
+        hasLengthOnlyStep())
+      return takeLengthOnlyStep();
+    return readStep(Cur);
+  }
+
+  /// Visit each boundary in order, up to the first one at or beyond
+  /// Stop. The caller records the evidence without changing the decoder.
+  template <typename Visitor>
+  va_t sweep(va_t Cur, va_t Stop, const Cancellation *Control, Visitor Visit) {
+    while (Cur < Stop) {
+      checkCancellation(Control);
+      const auto Step = step(Cur);
+      if (!Step)
+        break;
+      Visit(*Step);
+      Cur = Step->Next;
+      // A cancellation probe must still see every step. Otherwise all
+      // the lengths before the next operand of interest are ready.
+      if (Control)
+        continue;
+      while (Cur < Stop && hasLengthOnlyStep()) {
+        Visit(takeLengthOnlyStep());
+        Cur = Next;
+      }
+    }
+    return Cur;
+  }
 
 private:
+  // Decoder::classifyX86Prefix packs the length into the low byte.
+  static unsigned id(uint32_t Item) { return Item >> 8; }
+  static unsigned length(uint32_t Item) { return Item & 0xff; }
+  static bool mayNameCode(unsigned Id) {
+    return Id == X86_INS_CALL || Id == X86_INS_LEA;
+  }
+  bool hasLengthOnlyStep() const {
+    return Index < Count && !mayNameCode(id(Instructions[Index]));
+  }
+  CallScanStep takeLengthOnlyStep() {
+    const va_t Addr = Next;
+    Next += length(Instructions[Index++]);
+    return {Addr, Next};
+  }
+  std::optional<CallScanStep> readStep(va_t Cur);
+
   const BinaryImage &Img;
   Decoder &Dec;
   const Segment &Seg;
@@ -158,6 +207,12 @@ void scanCodeAddressImmediatesX86(const BinaryImage &Img, Decoder &Dec,
 /// catch block's `mov eax, offset continuation`, does not.
 bool isX86EscapingCodeImmediate(const BinaryImage &Img, va_t Insn);
 
+/// A linked Win64 frame passes a full code address beyond its unwind range
+/// in an argument register. The caller still checks label reachability.
+bool passesX64CodeAddress(const BinaryImage &Img, Decoder &Dec, va_t Entry,
+                          va_t Insn, va_t Target, const std::set<va_t> &Calls,
+                          const Cancellation *Control);
+
 void scanSegmentCallsX86(const BinaryImage &Img, Decoder &Dec,
                          const Segment *Seg, va_t Start, va_t End,
                          std::set<va_t> &Out,
@@ -167,6 +222,9 @@ void scanSegmentCallsARM(const BinaryImage &Img, Decoder &Dec,
                          const Segment *Seg, va_t Start, va_t End,
                          std::set<va_t> &Out,
                          const Cancellation *Control = nullptr);
+/// A Thumb leaf that tail-calls through one independently relocated,
+/// writable data word. The word remains a runtime load.
+bool isThumbWordTailCall(const BinaryImage &Img, va_t Entry);
 /// The routines that code of one instruction state reaches only by a jump:
 /// the targets of the unconditional direct jumps that leave the routine
 /// they are in, added to \p Out. \p Entries are the routine starts other
@@ -178,6 +236,9 @@ void scanSegmentCallsARM(const BinaryImage &Img, Decoder &Dec,
 void findARMTailJumpTargets(const BinaryImage &Img, Decoder &Dec,
                             const std::set<va_t> &Entries, std::set<va_t> &Out,
                             const Cancellation *Control = nullptr);
+/// Local MIPS GOT slots used as the high part of a linked call address.
+std::set<va_t> adjustedMIPSGOTPages(const BinaryImage &Img, Decoder &Dec,
+                                    const Cancellation *Control);
 void scanSegmentCallsMIPS(const BinaryImage &Img, Decoder &Dec,
                           const Segment *Seg, va_t Start, va_t End,
                           std::set<va_t> &Out,
@@ -207,6 +268,11 @@ void scanSegmentCallsAArch64(const BinaryImage &Img, const Segment *Seg,
 bool aarch64MarkedEntryAfterFunctionEnd(const BinaryImage &Img, va_t Addr,
                                         const InternalNoReturnIndex &NoReturn,
                                         va_t LastConditionalTarget = 0);
+
+/// Reconcile a marker-only candidate with the kernel's text index.
+/// Return its entry including any fallthrough prefix, or InvalidVA if
+/// there is no room for an independent body before the next label.
+va_t aarch64KernelMarkerStart(const BinaryImage &Img, va_t Addr);
 
 void scanELFIntegerCalls(const BinaryImage &Img, Decoder &Dec,
                          const Segment *Seg, va_t Start, va_t End,

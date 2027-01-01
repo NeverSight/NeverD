@@ -133,6 +133,13 @@ public:
   /// prototype of the routine imported, under its name; at the image's
   /// entry point, the type its kind's specification gives it.
   std::optional<FunctionSym> resolveFunction(va_t Addr) const override;
+  std::optional<FunctionSym> resolveCallee(va_t Entry) const override;
+  /// The inner context's, but where a declaration is bound to the entry.
+  std::optional<FunctionSym> resolveCallSignature(va_t Entry) const override;
+
+  std::optional<FunctionSym> resolveCallSite(va_t Call) const override {
+    return Inner.resolveCallSite(Call);
+  }
 
   std::optional<std::string> functionName(va_t Addr) const override {
     return Inner.functionName(Addr);
@@ -195,6 +202,10 @@ public:
                                 int64_t Offset) const override {
     return Inner.resolveStackPointerVariableAt(FuncAddr, UsePC, Offset);
   }
+  std::optional<VariableSym>
+  resolveFrameVariable(va_t Entry, int64_t Offset) const override {
+    return Inner.resolveFrameVariable(Entry, Offset);
+  }
   VariableExtentLookup
   resolveFramePointerVariableAt(va_t FuncAddr, va_t UsePC,
                                 int64_t Offset) const override {
@@ -243,9 +254,15 @@ public:
   std::optional<va_t> precedingDataSymbol(va_t Addr) const override {
     return Inner.precedingDataSymbol(Addr);
   }
+  std::optional<std::pair<va_t, uint64_t>>
+  sizedObjectBefore(va_t Addr) const override {
+    return Inner.sizedObjectBefore(Addr);
+  }
   bool hasInfo() const override {
     return Inner.hasInfo() || !Declarations.empty();
   }
+  std::optional<std::vector<std::pair<uint32_t, uint32_t>>>
+  unnamedUnions(const TypeRef &Record) const override;
 
   /// The signature the library gives \p Name: its return type and named
   /// parameters, the library that declares it and the declaration.  None
@@ -368,7 +385,8 @@ private:
                      const types::FunctionDef &Function) const;
 
   /// The function at \p Addr as the context gives it without a declaration.
-  std::optional<FunctionSym> undeclared(va_t Addr) const;
+  /// \p Called asks for it as a call knows it (resolveCallee).
+  std::optional<FunctionSym> undeclared(va_t Addr, bool Called = false) const;
 
   const DebugContext &Inner;
   UserFactReads *DeclarationReads = nullptr;

@@ -141,6 +141,43 @@ TEST(RichHeader, BuildsNameTheirRelease) {
   EXPECT_EQ(describeRichEntry(0xFFF0, 1).VisualStudioYear, 0u);
 }
 
+TEST(RichHeader, OnlyMicrosoftsToolsMadeAnImageWithoutOtherObjects) {
+  constexpr uint16_t Import = 0x0001, Other = 0x0000, Resource = 0x00FF;
+  const auto Made = [](std::vector<RichEntry> Entries, bool Checked = true) {
+    const auto Header =
+        decodeRichHeader(fileWithRichHeader(Entries, /*KeepChecksum=*/Checked));
+    EXPECT_TRUE(Header);
+    // All of the code is theirs only where some is.
+    EXPECT_TRUE(!Header || !madeByMicrosoftTools(*Header) ||
+                hasMicrosoftCode(*Header));
+    return Header && madeByMicrosoftTools(*Header);
+  };
+  EXPECT_TRUE(Made({{CppCompiler, 30133, 4}, {Linker, 30133, 1}}));
+  // The linker counts each imported name, and its own work.
+  EXPECT_TRUE(
+      Made({{Import, 0, 90}, {CppCompiler, 30133, 4}, {Linker, 30133, 1}}));
+  // Another compiler's objects name no tool.
+  EXPECT_FALSE(
+      Made({{Other, 0, 2}, {CppCompiler, 30133, 4}, {Linker, 30133, 1}}));
+  // No compiler, or a block edited after linking, says nothing.
+  EXPECT_FALSE(
+      Made({{Import, 0, 90}, {Resource, 30133, 1}, {Linker, 30133, 1}}));
+  EXPECT_FALSE(Made({{CppCompiler, 30133, 4}, {Linker, 30133, 1}}, false));
+}
+
+TEST(RichHeader, OtherObjectsLeaveMicrosoftsCodeInTheImage) {
+  constexpr uint16_t Import = 0x0001, Other = 0x0000;
+  const auto Has = [](std::vector<RichEntry> Entries, bool Checked = true) {
+    const auto Header =
+        decodeRichHeader(fileWithRichHeader(Entries, /*KeepChecksum=*/Checked));
+    EXPECT_TRUE(Header);
+    return Header && hasMicrosoftCode(*Header);
+  };
+  EXPECT_TRUE(Has({{Other, 0, 2}, {CppCompiler, 30133, 4}}));
+  EXPECT_FALSE(Has({{Other, 0, 2}, {CppCompiler, 30133, 4}}, false));
+  EXPECT_FALSE(Has({{Other, 0, 2}, {Import, 0, 90}, {Linker, 30133, 1}}));
+}
+
 TEST(RichHeader, TheLinkerChoosesTheRelease) {
   // The runtime objects of VS 2026 14.50 were compiled with a build that
   // precedes every listed VS 2026 build; the linker's build decides.
@@ -188,21 +225,22 @@ TEST(RichHeader, SelectsTheLinkersReleaseAndEveryOtherFile) {
 
 TEST(RichHeader, APartOfAReleasesFileIsThatRelease) {
   const std::vector<std::filesystem::path> Files = {
-      "d/vs2022.pat", "d/vs2022.part2.pat", "d/vs2026.pat",
-      "d/vs2026.part2.pat", "d/winsdk.pat", "d/winsdk.part2.pat"};
+      "d/vs2022.pat",       "d/vs2022.part2.pat", "d/vs2026.pat",
+      "d/vs2026.part2.pat", "d/winsdk.pat",       "d/winsdk.part2.pat"};
   BinaryImage Img;
   RichHeader Header;
   Header.ChecksumMatches = true;
   Header.Entries = {{Linker, 36257, 1}};
   Img.COFFRichHeader = Header;
-  EXPECT_EQ(names(sigs::SignatureDB::selectForImage(Img, Files)),
-            (std::vector<std::filesystem::path>{
-                "vs2026.pat", "vs2026.part2.pat", "winsdk.pat",
-                "winsdk.part2.pat"}));
+  EXPECT_EQ(
+      names(sigs::SignatureDB::selectForImage(Img, Files)),
+      (std::vector<std::filesystem::path>{"vs2026.pat", "vs2026.part2.pat",
+                                          "winsdk.pat", "winsdk.part2.pat"}));
 
   EXPECT_EQ(sigs::SignatureDB::libraryName("d/ubuntu-libc6.part12.pat"),
             "ubuntu-libc6");
-  EXPECT_EQ(sigs::SignatureDB::libraryName("d/ubuntu-libc6.pat"), "ubuntu-libc6");
+  EXPECT_EQ(sigs::SignatureDB::libraryName("d/ubuntu-libc6.pat"),
+            "ubuntu-libc6");
   EXPECT_EQ(sigs::SignatureDB::libraryName("d/x.part1.pat"), "x.part1");
   EXPECT_EQ(sigs::SignatureDB::libraryName("d/x.part02.pat"), "x.part02");
   EXPECT_EQ(sigs::SignatureDB::libraryName("d/x.partial.pat"), "x.partial");

@@ -1,6 +1,6 @@
 **Langues** : [English](../emulation.md) | [简体中文](../zh-CN/emulation.md) | [繁體中文](../zh-TW/emulation.md) | [日本語](../ja/emulation.md) | [한국어](../ko/emulation.md) | [Français](emulation.md) | [Deutsch](../de/emulation.md) | [Español](../es/emulation.md) | [Italiano](../it/emulation.md) | [Русский](../ru/emulation.md) | [العربية](../ar/emulation.md)
 
-<!-- i18n-source: a3e64122b77a690dd856d02f5b2af53973d3bf1affd973bea5f9735aa9dd6722 -->
+<!-- i18n-source: 9ad26eb22a0bdae6bc4837bf4ffde27e7692deac5ba2bd9e4cf019e5e473ff0f -->
 
 [← Index de la documentation](README.md)
 
@@ -15,6 +15,8 @@ L’exécution CPU sépare admission ISA, mémoire invitée, transport du moteur
 Pour les contrats natifs pris en charge, `auto` choisit KVM sous Linux, WHP sous Windows ou [HVF sous macOS](macos-hvf.md), avec la même ISA pour le guest et l’hôte. Les ISA différentes utilisent Unicorn ; `software-cpu-v1` et l’API V1 originale conservent l’exécution logicielle. Un backend explicitement choisi mais indisponible échoue sans repli. L’exécution native vérifie les instructions admises, adresses et effets avant l’entrée. La virtualisation de l’hôte ne choisit pas l’OS invité : les [profils Darwin](darwin-emulation.md) modélisent séparément macOS, iOS et iOS Simulator. HVF nécessite le droit `com.apple.security.hypervisor`.
 
 `driver-strict` / `checked-x64-v1` couvre une exécution x64 bornée ; le chargement des pilotes Windows reste x64. `checked-aarch64-v1` et `checked-user-aarch64-v1` incluent ARM64 FP32/FP64 borné, SIMD fixe et l’état complet FPCR/FPSR/vectoriel. Le guide Mac consigne l’acceptation native ARM64 HVF ; la validation des charges ARM64 KVM/WHP et l’acceptation complète Intel HVF restent à terminer. Le support CPU n’implique pas la compatibilité avec tout pilote ou application.
+
+Les [noyaux Linux et Android](../linux-kernel.md) utilisent des contrats vérifiés en mode superviseur pour les appels individuels sur x86-64 et arm64. L’adaptateur lie les modules déclarés dans la mémoire de l’invité et consigne les résultats dans le rapport d’exécution. Les [bibliothèques natives Android](../android-native-emulation.md) utilisent des profils distincts en mode utilisateur pour ces architectures. Pour les appels de fonctions à arguments scalaires et les modules ELF32, l’adaptateur du noyau i386 utilise le modèle d’adressage plat 32 bits d’Unicorn.
 
 <!-- i18n-section: windows-processes -->
 

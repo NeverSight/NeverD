@@ -62,7 +62,6 @@ ColumnLayout {
         ActionButton {
             groupedTool: true
             glyph: "edit"
-            glyphColor: Theme.chrome("IconEdit")
             hint: qsTranslate("Main", "Rename conversation")
             enabled: !!view.chat
             onClicked: view.renameRequested(view.chat.id, view.chat.title, "")
@@ -77,7 +76,6 @@ ColumnLayout {
         ActionButton {
             groupedTool: true
             glyph: "plus"
-            glyphColor: Theme.activityInk
             hint: qsTr("New side chat from the main conversation")
             onClicked: view.backend.createSideChat()
         }
@@ -171,7 +169,14 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.bottomMargin: Theme.spaceSmall - view.spacing
         request: view.objectApproval
-        onDecision: (id, allow) => view.backend.resolveAnalysisObjectApproval(id, allow)
+        onDecision: (id, allow, remember) => {
+            if (remember) view.backend.rememberAnalysisObjectApproval(id, allow)
+            else view.backend.resolveAnalysisObjectApproval(id, allow)
+        }
+    }
+    FollowUpActions {
+        editor: composer
+        Layout.bottomMargin: Theme.spaceSmall - view.spacing
     }
     ComposerSurface {
         id: composerBox
@@ -182,9 +187,28 @@ ColumnLayout {
         Layout.preferredHeight: composer.heightForLines(approval.visible ? 1 : Math.min(4, Math.max(2, composer.lineCount)))
                                 + composerColumn.spacing + 2 * composerColumn.anchors.margins
                                 + composerActions.implicitHeight
+                                + (draftImages.visible ? draftImages.implicitHeight + composerColumn.spacing : 0)
+                                + (imageWarning.visible ? imageWarning.implicitHeight + composerColumn.spacing : 0)
         ColumnLayout {
             id: composerColumn
             anchors.fill: parent; anchors.margins: 10; spacing: Theme.spaceSmall
+            ImageStrip {
+                id: draftImages
+                Layout.fillWidth: true
+                removable: true
+                rootPath: view.backend?.activeProject?.imageRoot || ""
+                references: view.chat ? view.chat.draftContext : []
+                onRemoveRequested: index => view.backend.removeContext(index, true)
+            }
+            Label {
+                id: imageWarning
+                textFormat: Text.PlainText
+                visible: composer.imageBlocked
+                Layout.fillWidth: true
+                color: Theme.attention
+                wrapMode: Text.Wrap
+                text: qsTr("Choose a model with image input or remove the images.")
+            }
             ScrollPane {
                 Layout.fillWidth: true; Layout.fillHeight: true; clip: true
                 ChatComposer {
@@ -227,7 +251,6 @@ ColumnLayout {
                     onBranchBeforeRequested: messageList.previewBranch("")
                     onCompactRequested: view.backend.compactSession(true)
                     onSubmitRequested: postInput()
-                    onQueueRequested: view.backend.sendSideRequest()
                 }
             }
             GridLayout {
@@ -243,7 +266,7 @@ ColumnLayout {
                     spacing: composerActions.columnSpacing
                     RowLayout {
                         spacing: 0
-                        ActionButton { groupedTool: true; glyph: "plus"; hint: qsTr("Add context…"); onClicked: view.contextRequested() }
+                        AttachmentButton { side: true; onContextRequested: view.contextRequested() }
                         ActionButton {
                             visible: messageList.count > 2
                             objectName: "browseQuestions"
@@ -258,9 +281,12 @@ ColumnLayout {
                         id: chatModel
                         objectName: "sideComposerModel"
                         glyph: "options"
+                        glyphColor: Theme.workspaceInk(glyph)
                         groupedTool: true
                         hint: qsTranslate("Conversation", "Model settings… · %1").arg(
                                   view.backend.sideSessionModel?.model || qsTranslate("Conversation", "Not configured"))
+                              + (view.backend.sideSessionModel?.activeProtocol
+                                 ? " · " + view.backend.sideSessionModel.activeProtocol : "")
                         onClicked: view.chatModelRequested()
                     }
                     ReasoningChoice {
@@ -313,49 +339,18 @@ ColumnLayout {
                             Qt.callLater(() => messageList.jumpToPrompt(id))
                         }
                     }
-                    ActionButton {
-                        visible: view.chat && view.chat.running
-                        glyph: "stop"
-                        glyphColor: Theme.workspaceInk(glyph)
-                        hint: qsTr("Stop and pause the queue")
-                        onClicked: view.chat.cancel()
-                    }
-                    ActionButton {
-                        primary: true
-                        round: true
-                        objectName: "sideSend"
-                        glyph: inputQueue.queueing && !composer.canSteer ? "clock" : "send"
-                        hint: composer.canSteer ? qsTr("Add to the current task") : inputQueue.queueing
-                              ? qsTr("Enter to queue for the next round · Shift+Enter for a new line")
-                              : qsTr("Enter to send · Shift+Enter for a new line")
-                        enabled: composer.canSubmit
-                        onClicked: composer.submitRequested()
-                    }
-                    ActionButton {
-                        visible: view.chat && view.chat.running
-                        glyph: "chevron_down"; hint: qsTr("Send options"); enabled: composer.canSubmit
-                        onClicked: sideSendMode.open()
-                        ThemedMenu {
-                            id: sideSendMode; y: -height - 8
-                            ThemedMenuItem {
-                                text: qsTr("Add to the current task")
-                                keyHint: view.backend.shortcutText("Return")
-                                enabled: composer.canSteer && composer.canSubmit
-                                onTriggered: composer.submitRequested()
-                            }
-                            ThemedMenuItem {
-                                text: qsTr("Queue for the next round")
-                                keyHint: view.backend.shortcutText("Ctrl+Shift+Return")
-                                onTriggered: composer.queueRequested()
-                            }
-                        }
+                    ComposerButtons {
+                        editor: composer
+                        queueing: inputQueue.queueing
+                        onStopRequested: view.chat.cancel()
                     }
                 }
             }
         }
         ComposerFocusArea {
             editor: composer
-            height: composerColumn.y + composerActions.y
+            y: draftImages.visible ? composerColumn.y + draftImages.y + draftImages.height : 0
+            height: composerColumn.y + composerActions.y - y
         }
     }
     DraftButton {

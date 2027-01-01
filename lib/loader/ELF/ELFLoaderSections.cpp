@@ -98,7 +98,10 @@ llvm::Error buildSections(llvm::ArrayRef<typename ELFT::Shdr> Sections,
           "elf: invalid section alignment", llvm::inconvertibleErrorCode());
     Sec.Alignment =
         SH.sh_addralign ? static_cast<uint32_t>(SH.sh_addralign) : 1;
-    Sec.Flags = elfSHFlagsToNd(SH.sh_flags);
+    uint64_t Flags = SH.sh_flags;
+    if (Img.Arch == Arch::SPU && Name == kSPUIdentifierSection)
+      Flags &= ~uint64_t(SHF_EXECINSTR);
+    Sec.Flags = elfSHFlagsToNd(Flags);
     if (Sec.Size > InvalidVA - Sec.VA)
       return llvm::make_error<llvm::StringError>(
           "elf: section virtual address range overflows",
@@ -233,7 +236,15 @@ llvm::Error collectSymbols(const llvm::object::ELFFile<ELFT> &ELF,
       // zero names no address, but where the code a symbol is defined in
       // starts there, as a microcontroller's flash does.
       const auto CodeAtZero = [&] {
-        if (Sym.st_shndx >= SHN_LORESERVE || Sym.st_shndx >= Sections.size())
+        if (Sym.st_shndx >= SHN_LORESERVE)
+          return false;
+        // Without the file's section headers the segment there tells whether
+        // it is code or, as in most images, the ELF header.
+        if (OwnerSections.empty()) {
+          const Segment *Seg = Img.getSegmentFor(0);
+          return Seg && Seg->isExecutable() && !Img.isELFHeaderByte(*Seg, 0);
+        }
+        if (Sym.st_shndx >= Sections.size())
           return false;
         const Elf_Shdr &Section = Sections[Sym.st_shndx];
         return Section.sh_addr == 0 && Section.sh_size != 0 &&
@@ -405,13 +416,29 @@ llvm::Error collectSymbols(const llvm::object::ELFFile<ELFT> &ELF,
             llvm::inconvertibleErrorCode());
     Img.ARMCodeModeEntries = std::move(ARMCodeModes);
     Img.Mode = ARMMode.value_or(InstructionMode::ARM);
+    // A function may stand on what a mapping symbol calls data: instructions
+    // that were written as words. Nothing says then how to read them, and
+    // the function has no mode. It keeps no other from being read.
+    std::vector<va_t> OnData;
     for (const auto &[Address, Mode] : Img.ARMCodeModeEntries) {
       const auto Mapped = Img.instructionModeAt(Address);
-      if (!Mapped || *Mapped != Mode)
+      if (Mapped && *Mapped == Mode)
+        continue;
+      const ARMCodeRegion *Region = Img.armMappingRegionAt(Address);
+      if (!Region || Region->Kind != ARMCodeRegionKind::Data)
         return llvm::make_error<llvm::StringError>(
             "elf: conflicting ARM/Thumb instruction modes at one code address",
             llvm::inconvertibleErrorCode());
+      OnData.push_back(Address);
     }
+    for (const va_t Address : OnData)
+      Img.ARMCodeModeEntries.erase(Address);
+    if (!OnData.empty())
+      Img.addLoadDiagnostic(
+          "elf.arm_function_on_data",
+          "function symbols on bytes that mapping symbols call data: " +
+              std::to_string(OnData.size()) + ", the first at 0x" +
+              llvm::utohexstr(OnData.front()));
   }
   return llvm::Error::success();
 }
@@ -463,5 +490,30 @@ template llvm::Error collectSymbols<llvm::object::ELF64BE>(
     BinaryImage &);
 
 } // namespace detail
+
+llvm::Error addLinkedSectionsAndSymbols(llvm::ArrayRef<uint8_t> Bytes,
+                                        BinaryImage &Img) {
+  using ELFT = llvm::object::ELF32LE;
+  auto File = llvm::object::ELFFile<ELFT>::create(llvm::toStringRef(Bytes));
+  if (!File)
+    return File.takeError();
+  auto Sections = File->sections();
+  if (!Sections)
+    return Sections.takeError();
+  if (Sections->empty())
+    return llvm::Error::success();
+  auto Names = File->getSectionStringTable(*Sections);
+  if (!Names)
+    return Names.takeError();
+  const std::vector<va_t> Stated(Sections->size(), 0);
+  if (llvm::Error E = detail::buildSections<ELFT>(
+          *Sections, *Names, Bytes.data(), Bytes.size(), Stated,
+          /*IsRelocatable=*/false, Img))
+    return E;
+  return detail::collectSymbols<ELFT>(*File, *Sections, *Sections, Bytes.size(),
+                                      Stated, /*IsRelocatable=*/false,
+                                      /*CommonSlots=*/{}, Img);
+}
+
 } // namespace elf_loader
 } // namespace neverd

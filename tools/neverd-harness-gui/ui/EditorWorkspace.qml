@@ -436,7 +436,6 @@ Popup {
             objectName: "tabCopyPath"
             text: qsTr("Copy relative path")
             glyph: "copy"
-            ink: Theme.chrome("IconEdit")
             onTriggered: tabMenu.page.copyPath()
         }
         ThemedMenuItem {
@@ -445,14 +444,12 @@ Popup {
             text: qsTranslate("SourceBar", "Copy file location")
             keyHint: tabMenu.page === workspace.current ? workspace.backend.shortcutText("Ctrl+Shift+C") : ""
             glyph: "go_to"
-            ink: Theme.activityInk
             onTriggered: tabMenu.page.copyLocation()
         }
         ThemedMenuItem {
             objectName: "tabFileHistory"
             text: qsTranslate("GitHistoryDialog", "File history")
             glyph: "clock"
-            ink: Theme.resultInk
             visible: gitPanel.hasTree
             enabled: gitPanel.canBrowse && !!tabMenu.page && !tabMenu.page.document.newFile
             onTriggered: gitPanel.history(tabMenu.page.title)
@@ -475,7 +472,6 @@ Popup {
         ThemedMenuItem {
             objectName: "tabReopen"
             glyph: "discard"
-            ink: Theme.activityInk
             text: workspace.reopenLabel
             keyHint: workspace.reopenKeys
             enabled: !!workspace.closedFiles.length
@@ -562,7 +558,6 @@ Popup {
                 ActionButton {
                     objectName: "backToConversation"
                     glyph: "comment"; hint: qsTr("Back to conversation")
-                    glyphColor: Theme.chatRowInk
                     enabled: !workspace.pending
                     onClicked: workspace.requestExit(false)
                 }
@@ -612,7 +607,7 @@ Popup {
                 ActionButton {
                     id: openButton
                     objectName: "editorOpen"
-                    glyph: "open"; glyphColor: Theme.folderInk
+                    glyph: "open"
                     hint: qsTr("Open file") + " · " + workspace.backend.shortcutText("Ctrl+O")
                     onClicked: workspace.choose(false)
                 }
@@ -624,7 +619,6 @@ Popup {
                 ActionButton {
                     objectName: "editorSave"
                     glyph: "save"
-                    glyphColor: Theme.activityInk
                     hint: qsTranslate("PathDialog", "Save") + " · " + workspace.backend.shortcutText("Ctrl+S")
                     enabled: !!workspace.current?.dirty && !workspace.pending
                     onClicked: workspace.save(workspace.current)
@@ -676,7 +670,7 @@ Popup {
                             objectName: "editorFiles"
                             glyphSize: Theme.iconSize - 2
                             glyph: "folder"
-                            glyphColor: Theme.folderInk
+                            glyphColor: checked && !Theme.highContrast ? Theme.folderInk : commandInk
                             checked: !workspace.showGit
                             text: qsTranslate("SidePanel", "Files")
                             Layout.maximumWidth: Math.max(Theme.rowHeight, editorGrip.panelWidth - 2 * Theme.spaceSmall
@@ -688,7 +682,7 @@ Popup {
                             objectName: "editorGit"
                             glyphSize: Theme.iconSize - 2
                             glyph: "git"
-                            glyphColor: Theme.resultInk
+                            glyphColor: checked && !Theme.highContrast ? Theme.resultInk : commandInk
                             checked: workspace.showGit
                             text: "Git"
                             hint: qsTr("Source control") + " · " + workspace.backend.shortcutText("Ctrl+Shift+G")
@@ -874,7 +868,7 @@ Popup {
                                             hint: qsTranslate("CodeEditor", "Close") + " · " + (tab.modelData?.title ?? "")
                                             glyph: "close_small"
                                             opacity: tab.active || hover.hovered || visualFocus || tab.modelData?.dirty ? 1 : 0.45
-                                            glyphColor: dot.visible ? "transparent" : Theme.secondary
+                                            glyphColor: dot.visible ? "transparent" : commandInk
                                             onClicked: workspace.closeTab(tab.modelData)
                                             Rectangle {
                                                 id: dot

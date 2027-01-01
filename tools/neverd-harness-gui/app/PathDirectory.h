@@ -11,6 +11,7 @@
 #define NEVERD_TOOLS_HARNESS_APP_PATHDIRECTORY_H
 
 #include <QAbstractListModel>
+#include <QList>
 #include <QUrl>
 #include <QVariantList>
 
@@ -33,6 +34,7 @@ public:
   bool loading() const;
   Q_INVOKABLE QVariantList places() const;
   Q_INVOKABLE QString initial(const QUrl &url) const;
+  Q_INVOKABLE bool canDropFiles(const QList<QUrl> &urls) const;
   Q_INVOKABLE bool enter(const QString &path, bool foldersOnly, bool hidden);
   Q_INVOKABLE void order(bool size, bool descending);
   Q_INVOKABLE void filter(const QString &query, const QString &pattern);

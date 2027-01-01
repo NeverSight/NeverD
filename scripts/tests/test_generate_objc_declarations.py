@@ -1,6 +1,7 @@
 import unittest
 
-from scripts.generate_objc_declarations import catalog_rows, common_encodings
+from scripts.generate_objc_declarations import (
+    ROWS_PER_TEXT, catalog_rows, common_encodings, declaration_lines, render)
 
 
 class ObjCDeclarationCatalogTests(unittest.TestCase):
@@ -28,6 +29,26 @@ class ObjCDeclarationCatalogTests(unittest.TestCase):
         ])
         reverse = dict(reversed(list(arm.items())))
         self.assertEqual(rows, list(catalog_rows([reverse, arm, intel, intel])))
+
+    def test_rows_name_what_is_missing_and_what_is_negative(self):
+        arm = {"value": {"Q16@0:8"}, "format:": {""}}
+        text = render([arm, arm, {}, {}], "test", "test")
+        self.assertIn(
+            'OBJC_DECLARATION("format:", "", OBJC_NO_DECLARATION)\n'
+            'OBJC_DECLARATION("value", "Q16@0:8", OBJC_NO_DECLARATION)\n', text)
+        self.assertNotIn("OBJC_FRAMEWORK", text)
+
+    def test_one_literal_holds_a_bounded_number_of_rows(self):
+        rows = [("A", "a", f"m{index:03}", "@16@0:8", "@16@0:8")
+                for index in range(2 * ROWS_PER_TEXT + 1)]
+        lines = list(declaration_lines(rows))
+        breaks = [index for index, line in enumerate(lines)
+                  if line == "OBJC_NEXT_TEXT"]
+        # The line that names the framework is not a row.
+        self.assertEqual(breaks, [ROWS_PER_TEXT + 1, 2 * ROWS_PER_TEXT + 2])
+        self.assertEqual(lines[0], 'OBJC_FRAMEWORK("A", "a")')
+        self.assertEqual(sum(line.startswith("OBJC_FRAMEWORK")
+                             for line in lines), 1)
 
     def test_missing_target_profile_cannot_generate_a_catalog(self):
         with self.assertRaises(ValueError):

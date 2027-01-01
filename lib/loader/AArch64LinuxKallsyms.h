@@ -112,6 +112,10 @@ struct KernelSymbols {
 struct KernelTextNames {
   explicit KernelTextNames(const KernelSymbols &Symbols);
   void append(va_t Limit, llvm::ArrayRef<uint8_t> Group);
+  /// The spelling includes the kallsyms type byte. Its storage is valid
+  /// during the callback only. Stop at the first accepted spelling.
+  bool anyTextName(size_t Index,
+                   llvm::function_ref<bool(llvm::StringRef)> Accept) const;
   bool supports(size_t Index, va_t Address, uint64_t Length,
                 llvm::StringRef Name) const;
 
@@ -120,15 +124,30 @@ private:
     va_t Limit;
     size_t End;
   };
+  // Length chooses the active member. Short tokens include the
+  // padding read by expandPaddedName, long ones index owned storage.
+  union Token {
+    char Bytes[sizeof(uint64_t)]{};
+    size_t Offset;
+  };
   std::vector<GroupEnd> Ends;
   std::vector<uint8_t> Encoded;
-  std::array<std::string, 256> Dictionary;
+  std::array<uint16_t, 256> Lengths;
+  std::array<Token, 256> Dictionary;
+  std::string LongTokens;
   bool Extended;
 };
 
 inline bool isVectorTable(llvm::StringRef Name) {
   return Name == "vectors" || Name == "__bp_harden_el1_vectors" ||
          Name == "__hyp_stub_vectors";
+}
+
+inline bool isExportBoundary(llvm::StringRef Name) {
+  if (!Name.consume_front("__start___") && !Name.consume_front("__stop___"))
+    return false;
+  return Name == "ksymtab" || Name == "ksymtab_gpl" || Name == "kcrctab" ||
+         Name == "kcrctab_gpl";
 }
 
 inline bool isLinkerAddress(llvm::StringRef Name) {
@@ -145,7 +164,7 @@ inline bool isLinkerAddress(llvm::StringRef Name) {
          Name == "__hyp_data_start" || Name == "__hyp_data_end" ||
          Name == "__kvm_nvhe___per_cpu_start" ||
          Name == "__kvm_nvhe___per_cpu_end" || Name == "__end_rodata" ||
-         Name == "__bss_stop";
+         Name == "__bss_stop" || isExportBoundary(Name);
 }
 
 std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name);
@@ -154,6 +173,11 @@ std::optional<AArch64LinuxRoutineABI> routineABI(llvm::StringRef Name);
 /// Returned addresses use the Image load base, including for an EFI stub.
 std::optional<KernelSymbols> readKallsyms(llvm::ArrayRef<uint8_t> Bytes,
                                           va_t ImageBase);
+
+/// For text-only kallsyms on recent kernels, require one complete pair of
+/// sorted PREL32 tables with a parallel CRC array and covered string pool.
+void recoverTextOnlyExportTables(const BinaryImage &Image,
+                                 AArch64LinuxKernelMetadata &Metadata);
 
 /// The raw loader needs the same symbol proof before copying any segments.
 /// Reuse that read when publishing metadata; linked ELFs use their own symbols.

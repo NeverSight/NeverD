@@ -12,10 +12,13 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../../low/InstructionConstants.h"
+
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/CodePointerSources.h"
 
 #include <algorithm>
 #include <functional>
@@ -25,7 +28,7 @@
 
 namespace neverd {
 
-// ARM/AArch64 counterpart to mergeLoopCarriedPartialReads.  On NEON, a 128-bit
+// Reconstruct a wide read of vector halves a loop carries.  On NEON, a 128-bit
 // Q register (Q9 = D18:D19) loaded inside a loop via `vld1 {d18,d19}` writes
 // its two 64-bit halves (D18/D19) as *separate* register Ids; buildSsa
 // therefore creates loop phis for D18 and D19 but NOT for the wide Q register
@@ -787,6 +790,39 @@ LowToMedConverter::armRelativeLiteralOutputs(const LowFunc &Low, Arch TheArch,
       Outputs.Ambiguous.insert(Key);
   }
   return Outputs;
+}
+
+std::map<std::pair<va_t, int>, uint64_t>
+LowToMedConverter::armPoolNumbers(const LowFunc &Low, Arch TheArch) const {
+  // An image that relocates its addresses says that a word it does not
+  // relocate is a number, such as the distance position-independent code adds
+  // to the PC: only their sum is an address. The sections of an object move
+  // apart, so a sum there needs the proof the CFG builder gives it.
+  std::map<std::pair<va_t, int>, uint64_t> Numbers;
+  if (TheArch != Arch::ARM || !Image || Image->Arch != Arch::ARM ||
+      Image->IsRelocatable || !relocatesItsAddresses(*Image))
+    return Numbers;
+  for (const LowBlock &Block : Low.Blocks) {
+    InstructionConstants Known;
+    va_t Instruction = InvalidVA;
+    for (const LowOp &Op : Block.Ops) {
+      if (Op.Addr != Instruction) {
+        Known = {};
+        Instruction = Op.Addr;
+      }
+      if (Op.Opcode == NdOp::LOAD &&
+          Op.MemoryOrdering == NdMemoryOrdering::None &&
+          Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
+        if (const LowMemoryOperandView Memory = lowMemoryOperands(Op);
+            Memory.Complete && Memory.Address)
+          if (const std::optional<uint32_t> Place = Known.of(*Memory.Address))
+            if (const std::optional<uint64_t> Number =
+                    Image->readImmutableARMLiteral(*Place, Op.Output.Size))
+              Numbers.try_emplace({Op.Addr, Op.Seq}, *Number);
+      Known.note(Op);
+    }
+  }
+  return Numbers;
 }
 
 } // namespace neverd

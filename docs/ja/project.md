@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 59967443a6d05b6c43e1c08a5660894e007a272c29aa6e135ee366f11188f5e7 -->
+<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
 
 <div align="center">
 
@@ -46,7 +46,7 @@ NeverD は、**命令レベルの 1:1 リフト**を中核とする、ネイテ�
 - **1 本のパイプライン、複数の出力先** — `lift` → LLVM IR · `decompile` → C / Solidity / Rust · `patch` → 書き換え済みの PE / ELF / Mach-O（セクショントランポリンまたはインプレース上書き）。
 - **AI とインテグレーター向け** — CLI、インテグレーター、エージェントは、純粋な C API を通じて同じエンジン **`libneverd`** を共有します。エラーは決定的で、構造化された C、LLVM IR、JSON を出力できます。いずれも Capstone、LLVM、内部 C++ に直接リンクしません。
 - **解析ツールキット** — デバッグ情報、シグネチャ、プラグイン、オプションの難読化パス。
-- **ゲスト実行** — 制限付きプロセス、Android のネイティブライブラリ、x64 Windows ドライバーは Unicorn（x64/ARM64 のソフトウェア実行）上で動作し、対応するホストでは KVM（Linux）、WHP（Windows）、HVF（macOS）も使えます。[CPU 実行とゲスト環境](emulation.md)を参照してください。
+- **ゲスト実行** — 制限付きプロセス、Android のネイティブライブラリ、[Linux と Android のカーネル関数およびモジュール](../linux-kernel.md)、x64 Windows ドライバーは Unicorn（x64/ARM64 のソフトウェア実行）上で動作し、対応するホストでは KVM（Linux）、WHP（Windows）、HVF（macOS）も使えます。[CPU 実行とゲスト環境](emulation.md)を参照してください。
 
 <!-- i18n-section: supported-targets -->
 
@@ -58,7 +58,7 @@ NeverD は、**命令レベルの 1:1 リフト**を中核とする、ネイテ�
 | **ELF**（Linux / Android） | ✓ | ✓ | ✓ | ✓ |
 | **Mach-O**（macOS / iOS） | ✓ | ✓ | ✓ | ✓ |
 
-表のすべてのセルが実装済みですが、統合の深さは異なります。詳しくは[アーキテクチャのカバレッジ表](architecture.md#support-and-test-depth)を参照してください。Mach-O i386 は、現在の macOS が過去の i386 実行ファイルをリンクできないため、thin（単一アーキテクチャ）の再配置可能オブジェクトを使います。静的ライブラリ（`.a` または `.lib`）は、`--archive-member` で選んだオブジェクトメンバーを 1 つずつ読み込みます。
+表のすべてのセルが実装済みですが、統合の深さは異なります。詳しくは[アーキテクチャのカバレッジ表](architecture.md#support-and-test-depth)を参照してください。Mach-O i386 は、現在の macOS が過去の i386 実行ファイルをリンクできないため、thin（単一アーキテクチャ）の再配置可能オブジェクトを使います。静的ライブラリ（`.a` または `.lib`）は、`--archive-member` で選んだオブジェクトメンバーを 1 つずつ読み込みます。暗号化されていない PlayStation Vita のプログラムとライブラリ（SELF または ELF）は ARM32 コードとして読み込まれ、インポートするシステム関数には公開されている名前が付きます。
 
 そのほかのターゲットには、それぞれ専用のガイドがあります。
 
@@ -66,10 +66,12 @@ NeverD は、**命令レベルの 1:1 リフト**を中核とする、ネイテ�
 |------------|----------|--------|
 | **MIPS** ELF | 逆アセンブル、CFG の復元、C と LLVM の出力に対応します。受け入れ基準を満たした関数は再配置可能 ELF に再コンパイルでき、`neverd patch --relink` で固定アドレスの実行ファイル、PIE、共有ライブラリを再構築できます。PlayStation 2 の R5900 ファイル（EABI、n32、o32）は、整数コア、Emotion Engine の乗算、128 ビットのロードとストアを逆コンパイルできます。 | [MIPS](mips.md) |
 | **RISC-V** ELF、UEFI PE、ESP アプリイメージ | 実験的。ELF はリトルエンディアンの RV32（ILP32、ILP32D）と RV64（LP64、LP64D）に対応し、M、A、C 拡張と、Zba、Zbb、Zbs、Zbkb、Zcb、Zicond、Zicntr、Zihpm、Zicsr の一部の機能を扱います。 リンク済みの RV32 と RV64 の EFI イメージでは整数 ABI を使用し、M、A、C、Zicsr 拡張を扱います。 ESP32-C2・ESP32-C3・ESP32-C6・ESP32-H2 のアプリイメージは RV32IMC または RV32IMAC として整数 ABI で読み込みます。 | [RISC-V と PowerPC](riscv-powerpc.md) |
-| **PowerPC** ELF、Wii U モジュール | 実験的。PPC32 System V と PPC64 ELFv1 / ELFv2 を、ビッグエンディアン・リトルエンディアンの両方で扱います。スカラー整数のサブセット、POWER10 のプレフィックス付き命令、VMX の一部に対応します。Wii U のプログラムとライブラリ（RPX、RPL）は PPC32 として読み込みます。 | [RISC-V と PowerPC](riscv-powerpc.md) |
+| **PowerPC** ELF、Wii U モジュール | 実験的。PPC32 System V と PPC64 ELFv1 / ELFv2 を、ビッグエンディアン・リトルエンディアンの両方で扱います。スカラー整数のサブセット、PPC32 のスカラー浮動小数点、POWER10 のプレフィックス付き命令、VMX の一部に対応します。Wii U のプログラムとライブラリ（RPX、RPL）は PPC32 として読み込みます。 | [RISC-V と PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | 実験的。SPARC32（V8、V8+）と SPARC64（V9）、ビッグエンディアン：遅延スロット、レジスタウィンドウ、PLT インポート、GCC の位置独立コードに対応した整数サブセットです。 | [SPARC](../sparc.md) |
 | **Xtensa** ELF、ESP アプリイメージ | 実験的。ウィンドウ ABI と CALL0 ABI のリトルエンディアン ESP32・ESP8266 コード、および ESP32・ESP32-S2・ESP32-S3 のアプリイメージ：レジスタウィンドウ、リテラルプール、ゼロオーバーヘッドループ、単精度浮動小数点、アトミック操作、プロセッサ固有のレジスタに対応しています。 | [Xtensa](../xtensa.md) |
 | **AVR** ELF | 実験的。avr-gcc と Clang がリンクする avr2〜avr6 コアの 8 ビット AVR マイコン実行ファイル：レジスタペアの 16 ビット演算、スタックフレーム、フラグ、スキップ命令、プログラムメモリ。 | [AVR](../avr.md) |
+| **Motorola 68000** ELF とフラットバイナリ | ビッグエンディアンのオブジェクト、静的実行ファイル、リニアマッピングの Mega Drive カートリッジで、整数命令のリフトと C 出力を試験的にサポートします。フラットバイナリでは 68010 または 68020 も選択できます。 | [68000 の解析](../architecture-details.md#motorola-68000) |
+| **Cell SPU** ELF | ローカルストア内の静的リンク済みビッグエンディアン ELF32 に実験的に対応。整数演算と浮動小数点演算を C に出力します。デバイスへのアクセスには外部関数が必要です。 | [Cell SPU](architecture-details.md#cell-spu) |
 | **EVM** | Fusaka までに割り当てられた全 150 オペコード → LLVM `i256`、C23 `_BitInt(256)`、Solidity。 | [EVM](evm.md) |
 | **Solana SBF** | v0〜v4 の ELF プログラム → LLVM、ポータブルな C11、安全な Rust。 | [Solana SBF](sbf.md) |
 | **Android / iOS** | 実験的な `neverd mobile`。APK・DEX・smali → Java、IPA・`.app`・Mach-O → C・Objective-C・Swift、JSON レポート。 | [概要](mobile.md)、[Android](android.md)、[iOS](ios.md) |
@@ -214,6 +216,8 @@ cmake --build build --target check-neverd
 
 ## CLI
 
+`neverd --version` は NeverD のバージョンとビルドに使用した LLVM のバージョンを表示します。
+
 [オブジェクトインスペクター](object-inspector.md)の `neverd objdump` でディスク上のフィールドを調べ、`neverd objedit` で変更をプレビューしてコピーを書き出せます。
 
 ```text
@@ -233,6 +237,7 @@ neverd <command> [options] <binary>
 | `decompile` | `.c` / `.sol` / `.rs` | C、EVM の Solidity、SBF の Rust を `--language` で選択 |
 | `decompile --check-all` | 件数 | 読み込んだすべての関数を既定の C で処理。各関数の本体は検査後に破棄 |
 | `decompile --llvm` | `.c` | LLVM IR とオプティマイザー経由 |
+| `decompile --stack-layout` | `.c` | C 出力の簡潔なローカル変数表示を完全なスタック配置に切り替えます。`--llvm` でも使用できます |
 | `decompile --devirtualize` | `.c` + 任意の JSON | 実験的な x64 インタープリター復元。`--func` が必要。[仕様と例](interpreter-recovery.md)を参照 |
 | `fast-decompile` | `.c` | 読解用の高速な擬似コード。再コンパイル不可 |
 | `wasm` | `.c` / JSON | [WebAssembly バイナリモジュール](../wasm.md) |
@@ -308,6 +313,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 | `sigs` | シグネチャパターン（`--auto`） |
 | `rename` / `annotate` / `bookmarks` | セッションの注釈 |
 | `export` | 結果のエクスポート |
+| `arch` | [Python プロセッサープラグインで逆アセンブル結果、制御フローグラフ、擬似コードを表示（Tiny8 と Zenella の例）](architecture-plugins.md) |
 | `plugins` | プラグインの一覧表示と実行 |
 
 ほとんどの解析コマンドは `--json` に対応しています。`sigs --auto` は、形式、アーキテクチャ、ビット幅に合う同梱のシグネチャセットを選びます（[シグネチャの選択](signature-selection.md)を参照）。`sigs --fetch` はプログラムまたは `.app` と同じ階層の `signature/` に保存します。証明書で署名された macOS 版のみユーザーの Application Support を使います。解析済みの大きなライブラリは、ユーザーのキャッシュディレクトリに保存されます。`NEVERD_SIGNATURE_CACHE` で別のディレクトリを指定でき、`off` でキャッシュを無効にできます。

@@ -169,37 +169,135 @@ TEST_P(LinuxPoll, QuietDurationStartsAtConnectAndIsSharedByAliases) {
   auto &Connections = Options.LinuxNetwork->Connections;
   Connections[0].Receive.clear();
   Connections[0].ReceiveEOF = false;
-  Connections[0].ReceiveQuietAfterConnectNS = 2000000;
+  Connections[0].ReceiveQuietAfterConnectNS = 6'000'000'000ULL;
   Connections.resize(2, Connections.front());
   ASSERT_TRUE(Kernel->clock().advanceTo(71, Report));
   ASSERT_EQ(socket(), 3u);
   ASSERT_EQ(call(ServiceKind::Dup, 3), 4u);
   ASSERT_EQ(call(ServiceKind::Close, 3), 0u);
   entry(0, 4, 1);
-  EXPECT_EQ(call(ServiceKind::Poll, Base + 256, 1, 1), 0u);
+  // Split the interval across two non-integral seconds. Both the seconds
+  // and the remaining milliseconds must contribute to the deadline.
+  EXPECT_EQ(call(ServiceKind::Poll, Base + 256, 1, 2999), 0u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 2'999'000'071ULL);
   EXPECT_EQ(call(ServiceKind::ReceiveFrom, 4, Base + 128, 1, 0x40),
             uint64_t(-11)); // MSG_DONTWAIT observes the same quiet interval.
-  EXPECT_EQ(call(ServiceKind::Poll, Base + 256, 1, 1), 0u);
-  EXPECT_EQ(Kernel->clock().elapsed(), 2000071u);
+  EXPECT_EQ(call(ServiceKind::Poll, Base + 256, 1, 3001), 0u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 6'000'000'071ULL);
   EXPECT_EQ(events(0), 0u);
   entry(0, 4, 1);
   EXPECT_FALSE(call(ServiceKind::Poll, Base + 256, 1, 1));
-  EXPECT_EQ(Kernel->clock().elapsed(), 2000072u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 6'000'000'072ULL);
   EXPECT_EQ(Report.Diagnostic, "socket readiness has no offline observation "
                                "(TCP connection index 0, read readiness), "
-                               "receive quiet through 2000071 ns elapsed");
+                               "receive quiet through 6000000071 ns elapsed");
   EXPECT_EQ(events(0), 0xa5a5u);
   EXPECT_FALSE(call(ServiceKind::ReceiveFrom, 4, Base + 128, 1, 0x40));
   ASSERT_EQ(call(ServiceKind::Close, 4), 0u);
   ASSERT_EQ(socket(), 3u);
   entry(0, 3, 1);
-  EXPECT_EQ(call(ServiceKind::Poll, Base + 256, 1, 2), 0u);
-  EXPECT_EQ(Kernel->clock().elapsed(), 4000072u);
+  // The recycled FD gets its own six seconds, beyond 32-bit nanoseconds.
+  EXPECT_EQ(call(ServiceKind::Poll, Base + 256, 1, 6000), 0u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 12'000'000'072ULL);
+  EXPECT_EQ(events(0), 0u);
   EXPECT_FALSE(call(ServiceKind::Poll, Base + 256, 1, 1));
   EXPECT_EQ(Report.Diagnostic, "socket readiness has no offline observation "
                                "(TCP connection index 1, read readiness), "
-                               "receive quiet through 4000072 ns elapsed");
+                               "receive quiet through 12000000072 ns elapsed");
 }
+TEST_P(LinuxPoll, AliasConsumptionAndFDReuseKeepThePendingDeadline) {
+  auto &Connections = Options.LinuxNetwork->Connections;
+  Connections.push_back(Connections.front());
+  auto &First = Connections.front();
+  First.Receive.clear();
+  First.ReceiveEOF = false;
+  First.ReceiveEvents = {{{0x5a}, 0, 0, 15}};
+  First.ReceiveQuietAfterConnectNS = 10;
+  Options.LinuxTime->NanosecondsPerInstruction = 1;
+  auto &Clock = Kernel->clock();
+  ASSERT_TRUE(Clock.accountInstructions(10, Report));
+  ASSERT_EQ(socket(), 3u);
+  ASSERT_EQ(call(ServiceKind::Dup, 3), 4u);
+
+  entry(0, 4, 1);
+  word(Base + 104, 10);
+  linux_model::ThreadContext Thread;
+  ASSERT_FALSE(poll(Base + 256, 1, Base + 96, &Thread));
+  ASSERT_TRUE(Thread.Pending);
+  EXPECT_EQ(Thread.Pending->nextWake(), 15u);
+  ASSERT_TRUE(Clock.accountInstructions(15, Report));
+  ASSERT_TRUE(Thread.Pending->ready());
+
+  // Another consumer wins after the readiness check. Reusing its FD must
+  // neither wake the watched alias nor restart the original ten nanoseconds.
+  ASSERT_EQ(call(ServiceKind::Read, 3, Base + 128, 1), 1u);
+  ASSERT_EQ(call(ServiceKind::Close, 3), 0u);
+  ASSERT_EQ(socket(), 3u);
+  EXPECT_FALSE(require(Thread.Pending->resume(Report)));
+  EXPECT_FALSE(Thread.Pending->ready());
+  EXPECT_EQ(Thread.Pending->nextWake(), 20u);
+  EXPECT_EQ(events(0), 0xa5a5u);
+  EXPECT_EQ(word(Base + 104), 10u);
+
+  ASSERT_TRUE(Clock.advanceTo(20, Report));
+  ASSERT_TRUE(Thread.Pending->ready());
+  EXPECT_EQ(require(Thread.Pending->resume(Report)), 0u);
+  EXPECT_EQ(events(0), 0u);
+  EXPECT_EQ(word(Base + 104), 0u);
+  EXPECT_EQ(call(ServiceKind::Read, 3, Base + 128, 2), 2u);
+  EXPECT_EQ(Clock.elapsed(), 20u);
+}
+
+TEST_P(LinuxPoll, ReconnectingToSamePeerStartsNewSendAndQuietWindows) {
+  auto &Connections = Options.LinuxNetwork->Connections;
+  LinuxStreamConnection Endpoint;
+  Endpoint.Peer = Connections.front().Peer;
+  Connections.assign(3, Endpoint);
+  Connections[0].ExpectedSend = {0x11};
+  Connections[0].ReceiveQuietAfterConnectNS = 10'000'000;
+  Connections[1].ConnectErrno = 111;
+  Connections[2].ExpectedSend = {0x22, 0x33};
+  Connections[2].ReceiveQuietUntilNS = 3'000'000;
+
+  ASSERT_EQ(socket(), 3u);
+  require(cpu().write(Base + 128, Connections[0].ExpectedSend));
+  ASSERT_EQ(call(ServiceKind::SendTo, 3, Base + 128, 1), 1u);
+  entry(0, 3, 1);
+  ASSERT_EQ(call(ServiceKind::Poll, Base + 256, 1, 1), 0u);
+  EXPECT_EQ(events(0), 0u);
+  ASSERT_EQ(Kernel->clock().elapsed(), 1'000'000u);
+  ASSERT_EQ(call(ServiceKind::Close, 3), 0u);
+
+  ASSERT_EQ(call(ServiceKind::Socket, 2, 1, 6), 3u);
+  ASSERT_EQ(call(ServiceKind::Connect, 3, Base, 16), uint64_t(-111));
+  ASSERT_EQ(call(ServiceKind::Close, 3), 0u);
+  ASSERT_EQ(socket(), 3u);
+  // The old byte no longer matches. The rejected send must leave the new
+  // stream at offset zero despite reusing both the descriptor and peer.
+  EXPECT_FALSE(call(ServiceKind::SendTo, 3, Base + 128, 1));
+  EXPECT_EQ(Report.Diagnostic,
+            "outgoing TCP bytes differ from the offline contract at "
+            "stream offset 0 (buffer offset 0): expected 0x22, "
+            "actual 0x11 (connection index 2)");
+  require(cpu().write(Base + 128, Connections[2].ExpectedSend));
+  ASSERT_EQ(call(ServiceKind::SendTo, 3, Base + 128, 2), 2u);
+
+  // The last deadline is absolute, not relative to either successful connect.
+  entry(0, 3, 1);
+  ASSERT_EQ(call(ServiceKind::Poll, Base + 256, 1, 2), 0u);
+  EXPECT_EQ(events(0), 0u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 3'000'000u);
+  entry(0, 3, 1);
+  const uint64_t PendingEntry = word(Base + 256);
+  EXPECT_FALSE(call(ServiceKind::Poll, Base + 256, 1, 1));
+  EXPECT_EQ(word(Base + 256), PendingEntry);
+  EXPECT_EQ(Kernel->clock().elapsed(), 3'000'001u);
+  EXPECT_EQ(Report.Diagnostic,
+            "socket readiness has no offline observation "
+            "(TCP connection index 2, read readiness), "
+            "sent bytes 2, receive quiet through 3000000 ns elapsed");
+}
+
 TEST_P(LinuxPoll, PendingPollStopsAtFirstUncoveredDescriptor) {
   auto &Connections = Options.LinuxNetwork->Connections;
   Connections.front().Receive.clear();
@@ -244,6 +342,67 @@ TEST_P(LinuxPoll, PendingPollStopsAtFirstUncoveredDescriptor) {
   EXPECT_EQ(events(0), 0xa5a5u);
   EXPECT_EQ(events(1), 0xa5a5u);
   EXPECT_EQ(word(Base + 104), 3u);
+}
+
+TEST_P(LinuxPoll, PendingErrorOutranksAnArrivalAndAFutureWake) {
+  auto &Connections = Options.LinuxNetwork->Connections;
+  Connections.front().Receive.clear();
+  Connections.front().ReceiveEOF = false;
+  Connections.resize(3, Connections.front());
+  Connections[0].ReceiveEvents = {{{1}, 0, 0, 30}};
+  Connections[1].ReceiveEvents = {{{2}, 0, 0, 7}};
+  Connections[2].ReceiveQuietAfterConnectNS = 6;
+  for (unsigned I = 0; I != 3; ++I) {
+    ASSERT_EQ(socket(), 3u + I);
+    entry(I, 3 + I, 1);
+  }
+  word(Base + 104, 20);
+  linux_model::ThreadContext Thread;
+  ASSERT_FALSE(poll(Base + 256, 3, Base + 96, &Thread));
+  ASSERT_TRUE(Thread.Pending);
+  EXPECT_FALSE(Thread.Pending->ready());
+  EXPECT_EQ(Thread.Pending->nextWake(), 7u);
+
+  // The second slot is readable now, but the last has no observation.
+  ASSERT_TRUE(Kernel->clock().advanceTo(7, Report));
+  EXPECT_TRUE(Thread.Pending->ready());
+  EXPECT_FALSE(Thread.Pending->nextWake());
+  EXPECT_FALSE(require(Thread.Pending->resume(Report)));
+  EXPECT_EQ(Report.Diagnostic, "socket readiness has no offline observation "
+                               "(TCP connection index 2, read readiness), "
+                               "receive quiet through 6 ns elapsed");
+  for (unsigned I = 0; I != 3; ++I)
+    EXPECT_EQ(events(I), 0xa5a5u);
+  EXPECT_EQ(word(Base + 104), 20u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 7u);
+}
+
+TEST_P(LinuxPoll, SuspendedAliasesKeepEverySlotAcrossALargeArray) {
+  constexpr unsigned Count = 65;
+  Options.LinuxFiles->DescriptorLimit = Count;
+  auto &C = Options.LinuxNetwork->Connections.front();
+  C.Receive.clear();
+  C.ReceiveEOF = false;
+  C.ReceiveEvents = {{{0x5a}, 0, 0, 9}};
+  ASSERT_EQ(socket(), 3u);
+  ASSERT_EQ(call(ServiceKind::Dup, 3), 4u);
+  constexpr int32_t FDs[] = {3, -1, 4, -1};
+  for (unsigned I = 0; I != Count; ++I)
+    entry(I, FDs[I % 4], 1);
+  word(Base + 104, 15);
+  linux_model::ThreadContext Thread;
+  ASSERT_FALSE(poll(Base + 256, Count, Base + 96, &Thread));
+  ASSERT_TRUE(Thread.Pending);
+  EXPECT_EQ(Thread.Pending->nextWake(), 9u);
+  ASSERT_TRUE(Kernel->clock().advanceTo(9, Report));
+  EXPECT_TRUE(Thread.Pending->ready());
+  for (unsigned I = 0; I != Count; ++I)
+    EXPECT_EQ(events(I), 0xa5a5u);
+  EXPECT_EQ(require(Thread.Pending->resume(Report)), 33u);
+  for (unsigned I = 0; I != Count; ++I)
+    EXPECT_EQ(events(I), I % 2 ? 0u : 1u) << I;
+  EXPECT_EQ(word(Base + 104), 6u);
+  EXPECT_EQ(call(ServiceKind::Read, 4, Base + 128, 1), 1u);
 }
 
 TEST_P(LinuxPoll, StreamIOKeepsTheConnectRelativeQuietEnd) {
@@ -345,7 +504,8 @@ TEST_P(LinuxPoll, ZeroCountDeadlinesAndMillisAdapterDoNotNeedGKI) {
   EXPECT_EQ(call(ServiceKind::Poll, 0, 0, 2), 0u);
   EXPECT_EQ(Kernel->clock().elapsed(), 2000014u);
   EXPECT_FALSE(call(ServiceKind::Poll, 0, 0, uint32_t(-1)));
-  EXPECT_NE(Report.Diagnostic.find("readiness schedule"), std::string::npos);
+  EXPECT_EQ(Report.Diagnostic,
+            "descriptor wait requires a virtual readiness schedule");
 }
 TEST_P(LinuxPoll, MissingReadObservationReportsAcceptedBytesAcrossAliases) {
   auto &C = Options.LinuxNetwork->Connections.front();
@@ -426,6 +586,104 @@ TEST_P(LinuxPoll, PollAdmissionAndOrderedCopiesPreserveEarlierFields) {
   EXPECT_EQ(word(Base + 4088), (uint64_t(0x20) << 48) | 99);
   EXPECT_EQ(word(Base + 4096), 99u);
 }
+TEST_P(LinuxPoll, CloseRangePreservesAliasesAndSkipsUnusedNumbers) {
+  auto Range = [&](uint64_t First, uint64_t Last, uint64_t Flags) {
+    return require(Kernel->handle({0, 436, {First, Last, Flags}, {}}));
+  };
+  ASSERT_EQ(call(ServiceKind::EventFD2, 1), 3u);
+  ASSERT_EQ(call(ServiceKind::Dup3, 3, 7), 7u);
+  ASSERT_EQ(call(ServiceKind::Dup3, 3, 9), 9u);
+  ASSERT_EQ(call(ServiceKind::EpollCreate1), 4u);
+  registration(1, 0x4321);
+  ASSERT_EQ(call(ServiceKind::EpollCtl, 4, 1, 7, Base + 128), 0u);
+  EXPECT_EQ(Range(8, 7, 0), uint64_t(-22));
+  EXPECT_EQ(Range(0, UINT32_MAX, 1), uint64_t(-22));
+  EXPECT_EQ(Range(UINT32_MAX, UINT32_MAX, 0), 0u);
+  EXPECT_EQ(Range(5, UINT64_MAX, 6), 0u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 3, 1), 0u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 7, 1), 1u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 9, 1), 1u);
+  // Marking an empty slot must not leak to a newly opened descriptor.
+  ASSERT_EQ(call(ServiceKind::Dup, 3), 5u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 5, 1), 0u);
+  EXPECT_EQ(Range(5, 7, 0), 0u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 7, 1), uint64_t(-9));
+  EXPECT_EQ(call(ServiceKind::Fcntl, 9, 1), 1u);
+  // The registration is owned by the still-live open description.
+  EXPECT_EQ(epoll(4), 1u);
+  EXPECT_EQ(word(Base + 512 + eventSize() - 8), 0x4321u);
+  EXPECT_EQ(Range(3, 3, 2), 0u);
+  EXPECT_EQ(epoll(4), 1u);
+  EXPECT_EQ(Range(9, UINT32_MAX, 0), 0u);
+  EXPECT_EQ(epoll(4), 0u);
+  EXPECT_EQ(call(ServiceKind::Dup3, 4, 9), 9u);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 9, 1), 0u);
+}
+
+TEST_P(LinuxPoll, CloseRangeStopsBeforeUnsharingALiveThreadGroup) {
+  Kernel->setTaskProvider(
+      [] { return std::vector<linux_model::ProcTask>{{41, 'R'}, {42, 'S'}}; });
+  ASSERT_EQ(call(ServiceKind::EventFD2), 3u);
+  EXPECT_FALSE(call(ServiceKind::CloseRange, 3, 3, 2));
+  EXPECT_EQ(Report.Stop, ProcessStopReason::UnsupportedService);
+  EXPECT_EQ(call(ServiceKind::Fcntl, 3, 1), 0u);
+}
+
+TEST_P(LinuxPoll, EpollPwait2ReadsNanosecondsBeforeMaskAndDoesNotWriteBack) {
+  constexpr uint64_t Time = Base + 4096;
+  auto Wait = [&](uint64_t FD, uint64_t Address, uint64_t Mask = 0,
+                  uint64_t Size = 0) {
+    return require(
+        Kernel->handle({0, 441, {FD, Base + 512, 1, Address, Mask, Size}, {}}));
+  };
+  ASSERT_EQ(call(ServiceKind::EpollCreate1), 3u);
+  word(Base + 512, UINT64_MAX);
+  EXPECT_EQ(Wait(99, 1, 1, 4), uint64_t(-14));
+  word(Time, UINT64_MAX);
+  EXPECT_EQ(Wait(99, Time), uint64_t(-22));
+  word(Time, 0);
+  word(Time + 8, 1000000000);
+  EXPECT_EQ(Wait(3, Time, 1, 8), uint64_t(-22));
+  word(Time + 8, 0);
+  EXPECT_EQ(Wait(3, Time, 1, 4), uint64_t(-22));
+  EXPECT_EQ(Wait(3, Time, 1, 8), uint64_t(-14));
+  EXPECT_EQ(Wait(3, Time), 0u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 0u);
+  word(Time, 1);
+  word(Time + 8, 17);
+  require(cpu().addressSpace()->protect(Time, 4096, Read | UserAccessible));
+  EXPECT_EQ(Wait(3, Time), 0u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 1000000017u);
+  EXPECT_EQ(word(Time), 1u);
+  EXPECT_EQ(word(Time + 8), 17u);
+  EXPECT_EQ(word(Base + 512), UINT64_MAX);
+  ASSERT_EQ(call(ServiceKind::EventFD2, 1), 4u);
+  registration(1, 77);
+  ASSERT_EQ(call(ServiceKind::EpollCtl, 3, 1, 4, Base + 128), 0u);
+  EXPECT_EQ(Wait(3, 0), 1u);
+  EXPECT_EQ(word(Base + 512 + eventSize() - 8), 77u);
+  EXPECT_EQ(Wait(3, Time), 1u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 1000000017u);
+}
+
+TEST_P(LinuxPoll, AbsentDescriptorCallsPrecedeAllGuestArgumentChecks) {
+  auto &K = Options.LinuxKernel.emplace();
+  K.UnavailableSyscalls.insert(LinuxUnavailableSyscall::CloseRange);
+  K.UnavailableSyscalls.insert(LinuxUnavailableSyscall::EpollPwait2);
+  K.UnavailableSyscalls.insert(LinuxUnavailableSyscall::Statx);
+  K.UnavailableSyscalls.insert(LinuxUnavailableSyscall::FaccessAt2);
+  EXPECT_EQ(call(ServiceKind::CloseRange, 1, 0, 1), uint64_t(-38));
+  EXPECT_EQ(call(ServiceKind::EpollPwait2, 99, 1, 0, 1), uint64_t(-38));
+  EXPECT_EQ(call(ServiceKind::Statx, 99, 1, 0x6000, 1), uint64_t(-38));
+  EXPECT_EQ(call(ServiceKind::FaccessAt2, 99, 1, 8, 0), uint64_t(-38));
+  K.UnavailableSyscalls.clear();
+  K.GKI = AndroidGKIKernel::Android13_5_10;
+  EXPECT_EQ(call(ServiceKind::CloseRange, 1, 0, 1), uint64_t(-22));
+  EXPECT_EQ(call(ServiceKind::EpollPwait2, 99, 1, 0, 1), uint64_t(-38));
+  K.GKI = AndroidGKIKernel::Android13_5_15;
+  EXPECT_EQ(call(ServiceKind::EpollPwait2, 99, 1, 0, 1), uint64_t(-14));
+}
+
 TEST_P(LinuxPoll, EpollLevelOneShotModifyAndOpaqueDataRoundTrip) {
   ASSERT_EQ(socket(), 3u);
   EXPECT_EQ(call(ServiceKind::EpollCreate, 0), uint64_t(-22));
@@ -450,6 +708,31 @@ TEST_P(LinuxPoll, EpollLevelOneShotModifyAndOpaqueDataRoundTrip) {
   EXPECT_EQ(call(ServiceKind::EpollCtl, 4, 2, 3, 1), uint64_t(-2));
   EXPECT_EQ(epoll(4), 0u);
 }
+TEST_P(LinuxPoll, SynchronousEpollDeliversOnceThenWaitsForTheDeadline) {
+  auto &C = Options.LinuxNetwork->Connections.front();
+  C.Receive.clear();
+  C.ReceiveEOF = false;
+  C.ReceiveEvents = {{{0x5a}, 0, 0, 7}};
+  ASSERT_EQ(socket(), 3u);
+  ASSERT_EQ(call(ServiceKind::EpollCreate1), 4u);
+  registration(1 | (1u << 30), 77);
+  ASSERT_EQ(call(ServiceKind::EpollCtl, 4, 1, 3, Base + 128), 0u);
+
+  ASSERT_EQ(epoll(4, Base + 512, 1, 1), 1u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 7u);
+  EXPECT_EQ(uint32_t(word(Base + 512)), 1u);
+  EXPECT_EQ(word(Base + 512 + eventSize() - 8), 77u);
+
+  // The unread byte is still there, but the one-shot registration is off.
+  word(Base + 512, UINT64_MAX);
+  word(Base + 520, UINT64_MAX);
+  EXPECT_EQ(epoll(4, Base + 512, 1, 1), 0u);
+  EXPECT_EQ(Kernel->clock().elapsed(), 1'000'007u);
+  EXPECT_EQ(word(Base + 512), UINT64_MAX);
+  EXPECT_EQ(word(Base + 520), UINT64_MAX);
+  EXPECT_EQ(call(ServiceKind::Read, 3, Base + 128, 1), 1u);
+}
+
 TEST_P(LinuxPoll, EpollDupCloseReuseAndRegistrationIdentity) {
   ASSERT_EQ(socket(), 3u);
   ASSERT_EQ(call(ServiceKind::EpollCreate1), 4u);

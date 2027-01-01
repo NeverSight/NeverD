@@ -198,7 +198,8 @@ bool CFGBuilder::isOwnedInteriorTarget(const BinaryImage &Img,
     return false;
   if ((Target % getInsnAlignment()) != 0 ||
       !Img.hasExecutableCodeOwnerAt(Target, ExecutableCodeOwners) ||
-      !Img.hasExecutableCodeOwnerRange(Target, getInsnAlignment()) ||
+      !hasExecutableCodeOwnerRange(Img, Target, getInsnAlignment(),
+                                   ExecutableCodeOwners) ||
       !Img.readVA(Target, 1))
     return false;
   // Never let an x86 data value that happens to point into an instruction
@@ -386,7 +387,7 @@ void CFGBuilder::exploreAddressTakenRoots(const BinaryImage &Img,
         DurableCFGRoots.insert(Target);
       }
       if (!ExploredAddrs.count(Target))
-        explore(Img, Dec, Target);
+        explore(Img, Dec, Target, armLabelMode(Img, Target));
       Added = true;
     }
     if (!Added)
@@ -1351,6 +1352,15 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
   return Recovered;
 }
 
+std::set<va_t> CFGBuilder::addressTakenLabels(const BinaryImage &Img) const {
+  std::set<va_t> Labels;
+  for (const auto &[Target, Sources] : RelocationCFGRootSources)
+    if (!Sources.empty() && OrdinaryCFGRoots.count(Target) &&
+        Insns.count(Target) && isOwnedInteriorTarget(Img, Target))
+      Labels.insert(Target);
+  return Labels;
+}
+
 void CFGBuilder::dispatchUnprovedBranchesByValue(const BinaryImage &Img,
                                                  LowFunc &Func) {
   if (!CurrentFuncRange)
@@ -1373,14 +1383,8 @@ void CFGBuilder::dispatchUnprovedBranchesByValue(const BinaryImage &Img,
     if (!TableJumps.empty())
       rebuildBlocks(Func);
   };
-  // The labels a jump of this function can name: the blocks whose addresses
-  // relocation-proven pointers outside the code hold.  They are roots of this
-  // function already, entered with its frame.
-  std::vector<va_t> Labels;
-  for (const auto &[Target, Sources] : RelocationCFGRootSources)
-    if (!Sources.empty() && OrdinaryCFGRoots.count(Target) &&
-        Insns.count(Target) && isOwnedInteriorTarget(Img, Target))
-      Labels.push_back(Target);
+  const std::set<va_t> Named = addressTakenLabels(Img);
+  std::vector<va_t> Labels(Named.begin(), Named.end());
   if (Labels.size() > static_cast<size_t>(limits::kMaxJumpTableEntries))
     Labels.clear();
   std::vector<va_t> Jumps;
@@ -1519,9 +1523,13 @@ void CFGBuilder::dispatchUnprovedBranchesByValue(const BinaryImage &Img,
   // exact field names, or the one a frame copy the jump reads was made from.
   std::vector<std::vector<bool>> Allowed(
       Jumps.size(), std::vector<bool>(Labels.size(), false));
-  for (size_t J = 0; J < UnprovedJumps; ++J)
+  // A jump that keeps the state of the code goes to code in that state only.
+  for (size_t J = 0; J < UnprovedJumps; ++J) {
+    const InsnRecord &Rec = Insns.at(Jumps[J]);
     for (size_t L = 0; L < RootLabels; ++L)
-      Allowed[J][L] = true;
+      Allowed[J][L] = Rec.TargetMode != LowInstructionTargetMode::Preserve ||
+                      Insns.at(Labels[L]).Mode == Rec.Mode;
+  }
   for (size_t J = UnprovedJumps; J < Jumps.size(); ++J)
     for (va_t Target : Insns.at(Jumps[J]).JumpTableTargets)
       Allowed[J][LabelIndex.at(Target)] = true;

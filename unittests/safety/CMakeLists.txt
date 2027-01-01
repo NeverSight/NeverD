@@ -3,6 +3,7 @@ add_neverd_unittest(NeverDSafetyTests
   SinkCatalogTests.cpp
   SinkScannerTests.cpp
   ArgSlicerTests.cpp
+  StackSlotFlowTests.cpp
   ObjectModelTests.cpp
   HuntEngineTests.cpp
   AllocLifetimeTests.cpp

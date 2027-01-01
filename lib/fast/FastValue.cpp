@@ -24,6 +24,7 @@
 
 #include <cassert>
 #include <cstring>
+#include <utility>
 
 using namespace neverd;
 using namespace neverd::fast;
@@ -339,16 +340,24 @@ Value ValueGraph::folded(NdOp Opcode, unsigned Size, Value A, Value B) {
   const uint8_t KindB = B != NoValue ? Nodes[B].Aux : uint8_t(NotAddress);
   uint8_t Kind = NotAddress;
   if (KindA != NotAddress || KindB != NotAddress) {
+    const bool FullAddress = Size == AddressBytes ||
+                             (SignedPointerBytes && Size == SignedPointerBytes);
     switch (Opcode) {
     case NdOp::COPY:
       Kind = KindA;
       break;
+    case NdOp::INT_SEXT:
+      if (!SignedPointerBytes || Size != AddressBytes ||
+          Nodes[A].Size != SignedPointerBytes || KindA != IsAddress)
+        return NoValue;
+      Kind = IsAddress;
+      break;
     case NdOp::INT_ADD:
-      Kind = Size == AddressBytes ? addressSum(KindA, KindB) : NoAddressKind;
+      Kind = FullAddress ? addressSum(KindA, KindB) : NoAddressKind;
       break;
     case NdOp::INT_SUB:
-      Kind = Size == AddressBytes ? addressSum(KindA, addressNegated(KindB))
-                                  : NoAddressKind;
+      Kind = FullAddress ? addressSum(KindA, addressNegated(KindB))
+                         : NoAddressKind;
       break;
     case NdOp::INT_EQUAL:
     case NdOp::INT_NOTEQUAL:
@@ -468,7 +477,16 @@ Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size, bool &Exposed,
     Exposed = true;
     return V;
   }
-  // The bytes of a number; those of an address move with the image.
+  // A saved ABI pointer keeps the address only when widening it back
+  // with its sign gives the whole register. Other slices of an address
+  // move with the image.
+  if (N.Kind == ValueKind::Constant && N.Aux == IsAddress &&
+      SignedPointerBytes && Offset == 0 && Size == SignedPointerBytes &&
+      N.Size == AddressBytes) {
+    const uint64_t Bits = constantBits(V);
+    if (uint64_t(llvm::SignExtend64(Bits, Size * 8)) == Bits)
+      return constant(Bits, Size, IsAddress);
+  }
   if (N.Kind == ValueKind::Constant && N.Aux == NotAddress) {
     const uint64_t Bits = constantBits(V);
     return constant(Offset >= 8 ? 0 : Bits >> (Offset * 8), Size);
@@ -1290,6 +1308,33 @@ Value ValueGraph::simplifiedCompare(NdOp Opcode, Value A, Value B) {
   return NoValue;
 }
 
+/// A mask selecting exactly one side of a rotation keeps that shift.
+/// In particular, clearing the low word after a swap leaves the original
+/// low word shifted up, even if the low word is later written again.
+static Value maskedRotation(const ValueGraph &Values, const ValueNode &Pair,
+                            uint64_t Mask) {
+  Value Left = Pair.A, Right = Pair.B;
+  if (Values.isOperation(Right, NdOp::INT_LEFT))
+    std::swap(Left, Right);
+  if (!Values.isOperation(Left, NdOp::INT_LEFT) ||
+      !Values.isOperation(Right, NdOp::INT_RIGHT))
+    return NoValue;
+  const ValueNode &L = Values.node(Left), &R = Values.node(Right);
+  if (L.A != R.A || L.Size != Pair.Size || R.Size != Pair.Size ||
+      Values.node(L.A).Size != Pair.Size || L.B == NoValue || R.B == NoValue)
+    return NoValue;
+  const unsigned Bits = Pair.Size * 8;
+  const auto Up = Values.asConstant(L.B);
+  if (!Up || *Up == 0 || *Up >= Bits || Values.asConstant(R.B) != Bits - *Up ||
+      Values.node(L.B).Aux != ValueGraph::NotAddress ||
+      Values.node(R.B).Aux != ValueGraph::NotAddress)
+    return NoValue;
+  const uint64_t Low = (uint64_t(1) << *Up) - 1;
+  if (Mask == Low)
+    return Right;
+  return Mask == (maskOf(Pair.Size) ^ Low) ? Left : NoValue;
+}
+
 /// Whether \p N is zero or one by its operation.
 static bool isTruthValue(const ValueNode &N) {
   if (N.Kind == ValueKind::Constant)
@@ -1650,6 +1695,11 @@ Value ValueGraph::simplify(NdOp Opcode, unsigned Size, Value A, Value B,
     break;
   case NdOp::FLOAT_INT2FLOAT:
   case NdOp::FLOAT_FLOAT2FLOAT:
+    // Widening keeps every value, so narrowing back gives what was widened.
+    if (Opcode == NdOp::FLOAT_FLOAT2FLOAT && Size < ASize &&
+        isOperation(A, NdOp::FLOAT_FLOAT2FLOAT) && Nodes[A].A != NoValue &&
+        Nodes[Nodes[A].A].Size == Size)
+      return Nodes[A].A;
     if (KA && Nodes[A].Aux == NotAddress)
       if (const std::optional<uint64_t> Bits =
               exactConversion(Opcode, *KA, ASize, Size))
@@ -1793,6 +1843,11 @@ Value ValueGraph::simplify(NdOp Opcode, unsigned Size, Value A, Value B,
           return zeroExtended(Bit, Size);
       if (*KB == Ones && Opcode != NdOp::INT_XOR)
         return Opcode == NdOp::INT_AND ? A : B;
+      if (Opcode == NdOp::INT_AND && Nodes[B].Aux == NotAddress &&
+          isOperation(A, NdOp::INT_OR))
+        if (const Value Shift = maskedRotation(*this, Nodes[A], *KB);
+            Shift != NoValue)
+          return Shift;
       // A mask that keeps nothing above the part of a register written last
       // masks that part, or what is computed from it: what the register held
       // above it does not count.

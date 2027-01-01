@@ -96,6 +96,92 @@ TEST(PEHeaderMapping, ExportNameIndexKeepsSparseOrdinalsAndAliasOrder) {
   }
 }
 
+// The address bytes of a Thumb MOV32T are distributed over two instructions.
+// Neither instruction contains a pointer slot. Only the MOVT contributes an
+// address fragment, so a path entering at MOVT still reads the old low half.
+TEST(PEHeaderMapping, ThumbBaseRelocationsNameTheHighHalfOfAnAddress) {
+  enum Variant {
+    Exact,
+    NoFixup,
+    OtherMachine,
+    Unmapped,
+    OtherRegister,
+    BadOpcode,
+    Odd,
+    Truncated,
+    Overlap
+  };
+  for (Variant V : {Exact, NoFixup, OtherMachine, Unmapped, OtherRegister,
+                    BadOpcode, Odd, Truncated, Overlap}) {
+    SCOPED_TRACE(V);
+    auto Bytes = test::peHeaderImage(false, V == OtherMachine
+                                                ? IMAGE_FILE_MACHINE_I386
+                                                : IMAGE_FILE_MACHINE_ARMNT);
+    Bytes.resize(0x600, '\0');
+    auto *Data = reinterpret_cast<uint8_t *>(Bytes.data());
+    auto PE = locatePEHeaders(Data, Bytes.size());
+    PE.FileHeader->NumberOfSections = 2;
+    auto *Sections = reinterpret_cast<coff_section *>(PE.SectionTable);
+    Sections[0].VirtualSize = Sections[0].SizeOfRawData;
+    auto &DataSection = Sections[1];
+    std::memcpy(DataSection.Name, ".data", 5);
+    DataSection.VirtualAddress = 0x3000;
+    DataSection.VirtualSize = 0x200;
+    DataSection.PointerToRawData = 0x400;
+    DataSection.SizeOfRawData = 0x200;
+    DataSection.Characteristics = IMAGE_SCN_CNT_INITIALIZED_DATA |
+                                  IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE;
+    setPESizeOfImage(PE, 0x4000);
+
+    // movw r2, #0x30c8; movt r2, #0x40; bx lr
+    auto *Code = Data + Sections[0].PointerToRawData;
+    writeLE<uint16_t>(Code, 0xf243);
+    writeLE<uint16_t>(Code + 2, 0x02c8);
+    writeLE<uint16_t>(Code + 4, V == BadOpcode ? 0xf240 : 0xf2c0);
+    writeLE<uint16_t>(Code + 6, V == OtherRegister ? 0x0340
+                                : V == Unmapped    ? 0x0250
+                                                   : 0x0240);
+    writeLE<uint16_t>(Code + 8, 0x4770);
+    setPEDataDirectory(PE, BASE_RELOCATION_TABLE, 0x3100, 12);
+    writeLE<uint32_t>(Data + 0x500, 0x1000);
+    writeLE<uint32_t>(Data + 0x504, 12);
+    const unsigned Offset = V == Odd ? 1 : V == Truncated ? 0x1fc : 0;
+    writeLE<uint16_t>(
+        Data + 0x508,
+        V == NoFixup ? 0 : (IMAGE_REL_BASED_ARM_MOV32T << 12) | Offset);
+    if (V == Overlap)
+      writeLE<uint16_t>(Data + 0x50a, (IMAGE_REL_BASED_HIGHLOW << 12) | 4);
+
+    for (bool Restricted : {false, true}) {
+      SCOPED_TRACE(Restricted);
+      auto Image = load(Bytes, Restricted);
+      if (V == OtherRegister || V == BadOpcode || V == Odd || V == Truncated ||
+          V == Overlap) {
+        ASSERT_FALSE(bool(Image));
+        const auto Error = llvm::toString(Image.takeError());
+        const char *Reason = V == Truncated ? "file-backed"
+                             : V == Overlap ? "overlapping"
+                                            : "MOV32T";
+        EXPECT_NE(Error.find(Reason), std::string::npos) << Error;
+        continue;
+      }
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      const auto &Halves = Image->InstructionPageAddressFragments;
+      if (V != Exact) {
+        EXPECT_TRUE(Halves.empty());
+        continue;
+      }
+      ASSERT_EQ(Halves.size(), 1u);
+      const auto Half = Halves.find(0x401004);
+      ASSERT_NE(Half, Halves.end());
+      EXPECT_EQ(Half->second.TargetVA, 0x4030c8u);
+      EXPECT_EQ(Half->second.TargetOwnerVA, 0x403000u);
+      EXPECT_TRUE(Image->DataAddressRelocOperands.empty());
+      EXPECT_TRUE(Image->CodeAddressRelocOperands.empty());
+    }
+  }
+}
+
 // Three HIGHLOW fields in the same executable section: code naming a literal,
 // code naming the entry, and a CRT initializer slot naming that same entry.
 TEST(PEHeaderMapping, LinkerGroupsClassifyMergedDataRelocations) {

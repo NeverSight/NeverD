@@ -431,11 +431,8 @@ bool spellAArch64CallbackFrame(HighFunc &Callback, const HighFunc &Parent) {
     }
     E->forEachChildExpr(Visit);
   };
-  walkStmts(Callback.Body, [&](const HighStmt &S) {
-    forEachExpr(S, Visit);
-    for (const HighEHClause &Clause : S.EHClauses)
-      Visit(Clause.FilterValue);
-  });
+  walkStmts(Callback.Body,
+            [&](const HighStmt &S) { forEachExprAndFilter(S, Visit); });
   if (!Reads)
     return false;
 

@@ -15,6 +15,7 @@ from unittest.mock import patch
 from scripts import build_sbf_official_oracle as oracle
 from scripts.run_sbf_corpus import qualify, run_manifest
 from scripts.sbf_artifacts import ArtifactWorkspace
+from scripts.sbf_corpus_common import LIMITS
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 
@@ -50,33 +51,81 @@ print(json.dumps(dict(stage=kind,state='passed')))
 import sys
 from pathlib import Path
 if '--version' in sys.argv: print('fixture compiler 1')
-else: Path(sys.argv[sys.argv.index('-o')+1]).write_bytes(b'object'*1024)
+else:
+    output = Path(sys.argv[sys.argv.index('-o')+1])
+    output.write_bytes(b'object'*1024)
+    output.with_suffix('.o.tmp').touch()
+    output.with_suffix('.rcgu.o').touch()
+    metadata = output.parent / 'rmeta-fixture'
+    metadata.mkdir(exist_ok=True)
+    (metadata / 'full.rmeta').write_bytes(b'metadata')
 ''')
         self.compiler.chmod(0o755)
+
+    def assert_no_compiler_products(self, *retained_tmp):
+        directory = self.root / 'out/fixture'
+        self.assertEqual(list(directory.rglob('*.tmp')), list(retained_tmp))
+        for pattern in ('*.o', 'rmeta-fixture', '*-objects-*'):
+            self.assertEqual(list(directory.rglob(pattern)), [])
 
     def test_native_objects_are_deleted_even_when_sources_are_retained(self):
         with patch('scripts.run_sbf_corpus.shutil.which', return_value=str(self.compiler)):
             result = qualify(self.row, self.manifest, self.worker, self.cache,
-                             self.root / 'out', ['c', 'rust'], 5, 1024**3,
+                             self.root / 'out', ['c', 'rust'], LIMITS.stage_timeout_seconds, 1024**3,
                              retain_sources=True, compile_sources=True)
         for kind in ['c', 'rust']:
             self.assertEqual(result['requests'][kind]['compilation']['state'], 'passed')
             self.assertEqual(result['requests'][kind]['compilation']['object_bytes'], 6144)
-        self.assertEqual(list((self.root / 'out').rglob('*.o')), [])
+        self.assert_no_compiler_products()
         self.assertTrue((self.root / 'out/fixture/output.c').exists())
+
+    def test_compiler_timeout_removes_only_its_own_intermediates(self):
+        with self.compiler.open('a') as stream:
+            stream.write("if '--version' not in sys.argv:\n"
+                         "    import time\n"
+                         "    print('side products created', file=sys.stderr, flush=True)\n"
+                         "    time.sleep(60)\n")
+        directory = self.root / 'out/fixture'
+        directory.mkdir(parents=True)
+        sibling = directory / 'unrelated.o.tmp'
+        sibling.write_bytes(b'keep')
+        stderr = directory / 'rust-compile/stderr.txt'
+        timeout = LIMITS.stage_timeout_seconds
+
+        # Start-up latency must not time out the emitter before the compiler
+        # runs. Advance only the runner's clock after the compiler flushes
+        # its marker; the actual child still has to be stopped and reaped.
+        def after_products():
+            ready = stderr.is_file() and 'side products created' in stderr.read_text()
+            return time.monotonic() + (timeout + 1 if ready else 0)
+
+        with patch('scripts.run_sbf_corpus.shutil.which', return_value=str(self.compiler)), \
+             patch('scripts.run_sbf_corpus.time', wraps=time) as clock:
+            clock.monotonic.side_effect = after_products
+            result = qualify(self.row, self.manifest, self.worker, self.cache,
+                             self.root / 'out', ['rust'], timeout, 1024**3,
+                             retain_sources=True, compile_sources=True)
+        receipt = result['requests']['rust']['compilation']
+        self.assertEqual(receipt['state'], 'timeout')
+        self.assertLess(receipt['exit_code'], 0)
+        self.assertIn('side products created', Path(receipt['stderr_path']).read_text())
+        self.assertTrue((directory / 'output.rs').is_file())
+        self.assertTrue((directory / 'rust-native-probe.rs').is_file())
+        self.assertEqual(sibling.read_bytes(), b'keep')
+        self.assert_no_compiler_products(sibling)
 
     def test_compiler_receipt_failure_also_removes_object(self):
         with patch('scripts.run_sbf_corpus.shutil.which', return_value=str(self.compiler)), \
              patch('scripts.run_sbf_corpus.subprocess.check_output', side_effect=OSError('version failed')):
             with self.assertRaisesRegex(OSError, 'version failed'):
                 qualify(self.row, self.manifest, self.worker, self.cache,
-                        self.root / 'out', ['c'], 5, 1024**3,
+                        self.root / 'out', ['c'], LIMITS.stage_timeout_seconds, 1024**3,
                         retain_sources=True, compile_sources=True)
-        self.assertEqual(list((self.root / 'out').rglob('*.o')), [])
+        self.assert_no_compiler_products()
 
     def test_actual_manifest_driver_rotates_bounded_results_and_preserves_reader(self):
         args = SimpleNamespace(manifest=self.root / 'manifest.json', kinds=['c'],
-                               timeout=5, memory_bytes=1024**3, jobs=1,
+                               timeout=LIMITS.stage_timeout_seconds, memory_bytes=1024**3, jobs=1,
                                retain_sources=True, compile_sources=True,
                                artifact_role='corpus-current', pending_reader='source-audit',
                                build_metadata=None, assume_valid_contiguous_input=False,
@@ -124,7 +173,7 @@ else: Path(sys.argv[sys.argv.index('-o')+1]).write_bytes(b'object'*1024)
                '--manifest',str(manifest),'--cache',str(self.cache),'--worker',str(self.worker),
                '--build-metadata',str(metadata),'--output',str(output),'--kinds','c',
                '--retain-sources','--artifact-workspace',str(output.parent),
-               '--pending-reader','source-audit','--jobs','1','--timeout','5']
+               '--pending-reader','source-audit','--jobs','1']
         return cmd, output
 
     def test_managed_cli_records_metadata_and_protects_pending_audit(self):
@@ -167,26 +216,31 @@ else: Path(sys.argv[sys.argv.index('-o')+1]).write_bytes(b'object'*1024)
         self.assertIn(flag, requests['callx-contexts']['command'])
         self.assertNotIn(flag, requests['c']['command'])
 
-    def start_slow_cli(self, seconds):
+    def start_blocked_cli(self):
         cmd, output = self.cli_command()
         ready = self.root/'worker-ready'
+        # Keep the lease until the test removes the ready marker. A fixed
+        # sleep can end before the parent gets scheduled to check the lease.
         self.worker.write_text(self.worker.read_text()+
             f"\nimport os,time\nready = Path({str(ready)!r})\n"
             "pending = ready.with_suffix('.tmp')\n"
             "pending.write_text(str(os.getpid()))\npending.replace(ready)\n"
-            f"time.sleep({seconds})\n")
+            f"deadline = time.monotonic() + {LIMITS.stage_timeout_seconds}\n"
+            "while ready.exists() and time.monotonic() < deadline:\n"
+            "    time.sleep(0.02)\n")
         process = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        deadline = time.monotonic()+5
+        deadline = time.monotonic() + LIMITS.stage_timeout_seconds
         while not ready.exists():
             if process.poll() is not None or time.monotonic()>deadline:
                 process.kill()
                 _, stderr = process.communicate()
-                self.fail(stderr.decode())
+                self.fail('fixture worker did not become ready: ' + stderr.decode())
             time.sleep(0.02)
-        return process, output, int(ready.read_text())
+        return process, output, ready
 
     def test_managed_cli_sigterm_cancels_children_and_removes_partial_products(self):
-        process, output, worker_pid = self.start_slow_cli(60)
+        process, output, ready = self.start_blocked_cli()
+        worker_pid = int(ready.read_text())
         try:
             process.terminate()
             process.communicate(timeout=5)
@@ -203,13 +257,16 @@ else: Path(sys.argv[sys.argv.index('-o')+1]).write_bytes(b'object'*1024)
         self.assertEqual(json.loads((output.parent/'.sbf-artifacts/state.json').read_text())['entries'],{})
 
     def test_killed_cli_defers_recovery_until_its_worker_finishes(self):
-        process, output, worker_pid = self.start_slow_cli(1.0)
-        process.kill()
-        process.communicate(timeout=5)
-        with self.assertRaisesRegex(RuntimeError,'active producer or reader'):
-            with ArtifactWorkspace(output.parent):
-                pass
-        self.assertTrue(output.exists())
+        process, output, ready = self.start_blocked_cli()
+        try:
+            process.kill()
+            process.communicate(timeout=5)
+            with self.assertRaisesRegex(RuntimeError,'active producer or reader'):
+                with ArtifactWorkspace(output.parent):
+                    pass
+            self.assertTrue(output.exists())
+        finally:
+            ready.unlink()
         deadline = time.monotonic()+5
         while True:
             try:

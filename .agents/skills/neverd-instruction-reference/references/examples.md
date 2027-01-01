@@ -41,6 +41,9 @@ with `after`; `--write` records them. `check` fails when `after` does not follow
 | PowerPC | `r0`-`r31`, `f0`-`f31`, `cr0`-`cr7` (four bits LT GT EQ SO), `lr`, `ctr`, XER flags `so ov ca` | none | 32-bit, big-endian; no AltiVec, VSX or 64-bit instructions |
 | EVM | `stack[i]` (0 is the top), `[addr]:w`, `storage[key]`, `transient[key]`, `calldata` | none | the evaluator in `isa_help.py`; no chain state |
 | Solana SBF | `r0`-`r10`, `[addr]:w` | `v0` to `v4`; `v1` when absent; `v2` for the SIMD-0173/0174 instructions, `v3` and `v4` for static calls and the 32-bit jumps | the evaluator in `isa_help.py`; no syscalls, no `callx` |
+| JVM, CPython, classic Lua, WebAssembly, CIL | `stack[i]` (0 is the top); JVM and CIL also `local[i]`; WebAssembly also `local0`… | none | the evaluators in `isa_help_bytecode.py`; integer subset only |
+| Dalvik / DEX | `v0`-`v15` | none | the evaluator in `isa_help_bytecode.py`; integer subset only |
+| Lua, LuaJIT, Luau | `r0`-`r15`, constants `k0`… | none | the evaluators in `isa_help_bytecode.py`; integer subset only |
 
 An SBF instruction outside its version fails the run with a message that names
 the mode to give (`... exists only in SBF v2: give the example mode "v2"`).

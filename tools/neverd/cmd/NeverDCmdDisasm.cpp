@@ -12,6 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../../lib/sdk/capi/FunctionListStream.h"
+#include "../../../lib/sdk/capi/KernelTextExport.h"
 #include "../NeverDCLI.h"
 
 #include "llvm/ADT/SmallString.h"
@@ -134,15 +135,28 @@ int runFuncs(neverd_session_t Sess) {
   return 0;
 }
 
+std::optional<neverd_va_t> namedFunctionEntry(neverd_session_t Sess,
+                                              const std::string &Text) {
+  if (const int Index = neverd_func_find_by_name(Sess, Text.c_str());
+      Index >= 0)
+    return neverd_func_entry(Sess, Index);
+  neverd_va_t Entry = 0;
+  if (!Text.empty() && !StringRef(Text).starts_with_insensitive("0x") &&
+      nd_find_kernel_text_entry(Sess, Text.c_str(), &Entry))
+    return Entry;
+  return std::nullopt;
+}
+
 int runDisasm(neverd_session_t Sess) {
+  // The text view also admits loader symbols. The other views start at
+  // the requested address, even when no listed function begins there.
+  auto disasmEntry = [&]() -> std::optional<uint64_t> {
+    if (auto Entry = namedFunctionEntry(Sess, DisasmFunc.getValue()))
+      return Entry;
+    return parseAddrArg(DisasmFunc);
+  };
   if (!RegisterQuery.empty() || InstructionPC.getNumOccurrences()) {
-    std::optional<uint64_t> Entry;
-    const auto Index =
-        neverd_func_find_by_name(Sess, DisasmFunc.getValue().c_str());
-    if (Index >= 0)
-      Entry = neverd_func_entry(Sess, Index);
-    else
-      Entry = parseAddrArg(DisasmFunc);
+    const auto Entry = disasmEntry();
     const auto PC = parseAddrArg(InstructionPC);
     if (DisasmFunc.empty() || !Entry || !PC) {
       WithColor::error()
@@ -176,13 +190,7 @@ int runDisasm(neverd_session_t Sess) {
   }
 
   if (JsonOutput) {
-    std::string FuncId = DisasmFunc.getValue();
-    int FuncIdx = findFunction(Sess, FuncId);
-    // An address no listed function starts is disassembled from there, as
-    // the text form does.
-    const auto Entry =
-        FuncIdx >= 0 ? std::optional<uint64_t>(neverd_func_entry(Sess, FuncIdx))
-                     : parseAddrArg(DisasmFunc);
+    const auto Entry = disasmEntry();
     if (!Entry) {
       WithColor::error() << "disasm failed: function not found\n";
       return 1;
@@ -280,16 +288,24 @@ int runCfg(neverd_session_t Sess) {
   }
 
   const char *InPath = InputFile.getValue().c_str();
-  const char *FuncId = DisasmFunc.getValue().c_str();
+  std::string FuncId = DisasmFunc.getValue();
 
   // Analyze the function alone, as the workbench does, so that another
   // function of the program cannot fail its graph.
-  const int FuncIdx = findFunction(Sess, FuncId);
-  if (FuncIdx < 0) {
+  neverd_va_t Entry = 0;
+  if (const int FuncIdx = neverd_func_find_by_name(Sess, FuncId.c_str());
+      FuncIdx >= 0) {
+    Entry = neverd_func_entry(Sess, FuncIdx);
+  } else if (!StringRef(FuncId).starts_with_insensitive("0x") &&
+             nd_find_kernel_text_entry(Sess, FuncId.c_str(), &Entry)) {
+    // The label need not be the LowIR function's display name.
+    FuncId = "0x" + utohexstr(Entry);
+  } else if (!parseHexAddress(FuncId, Entry) ||
+             (neverd_func_find_by_addr(Sess, Entry) < 0 &&
+              !nd_find_kernel_text_entry(Sess, nullptr, &Entry))) {
     WithColor::error() << "cfg failed: function not found\n";
     return 1;
   }
-  const neverd_va_t Entry = neverd_func_entry(Sess, FuncIdx);
   if (!neverd_prepare_function(Sess, Entry)) {
     WithColor::error() << "cfg failed: " << takeLastError(Sess) << "\n";
     return 1;
@@ -297,7 +313,7 @@ int runCfg(neverd_session_t Sess) {
 
   if (!CfgSvg.empty() || CfgDot) {
     int Styled = !CfgSvg.empty() ? 1 : 0;
-    const char *Dot = neverd_cfg_dot(Sess, InPath, FuncId, Styled);
+    const char *Dot = neverd_cfg_dot(Sess, InPath, FuncId.c_str(), Styled);
     if (!Dot) {
       WithColor::error() << "cfg failed: " << takeLastError(Sess) << "\n";
       return 1;
@@ -357,7 +373,7 @@ int runCfg(neverd_session_t Sess) {
     outs() << Json << "\n";
     neverd_free_string(Json);
   } else {
-    const char *Dot = neverd_cfg_dot(Sess, InPath, FuncId, 0);
+    const char *Dot = neverd_cfg_dot(Sess, InPath, FuncId.c_str(), 0);
     if (!Dot) {
       WithColor::error() << "cfg failed: " << takeLastError(Sess) << "\n";
       return 1;

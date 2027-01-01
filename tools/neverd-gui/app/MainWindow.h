@@ -12,9 +12,11 @@
 
 #include <QByteArray>
 #include <QElapsedTimer>
+#include <QFuture>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QList>
 #include <QPointer>
 #include <QSet>
 #include <QTimer>
@@ -25,9 +27,11 @@
 #include <utility>
 
 class QDialog;
+class QDropEvent;
 class QLabel;
 class QMenuBar;
 class QToolBar;
+class QToolButton;
 class McpConnectionManager;
 class GuiSessionBroker;
 
@@ -55,6 +59,7 @@ class FocusSidebar;
 class LocalTypesView;
 class PathfinderView;
 class ObjectInspectorView;
+class QuickStartDialog;
 class TypeLibrariesView;
 class GraphOverview;
 class HexView;
@@ -103,6 +108,8 @@ public:
   void initializeLayout();
   /// Show the workbench, laying out its desktop first if nothing did yet.
   void showWorkbench();
+  /// A review occupies the document area, not a hidden tab or floating pane.
+  bool reviewInWorkbench() const;
   /// Restore startup geometry without resuming a previous F11 session.
   bool restoreWindowedGeometry(const QByteArray &geometry);
   /// Keep full screen local to this run when saving the startup geometry.
@@ -167,6 +174,21 @@ private:
   using Dock = KDDockWidgets::QtWidgets::DockWidget;
   static KDDockWidgets::Core::DockWidget *createDock(const QString &name);
   Dock *dockNamed(const QString &name);
+  Dock *makeReviewDock(const QString &name);
+  void revealReviewDock(Dock *dock);
+  void fitReviewSpace();
+  void restoreReviewSpace();
+  bool inReview(const QWidget *widget) const;
+  void connectReviewActions();
+  bool canInspectOtherFiles() const;
+  void updateObjectInspector(bool reload = false);
+  void showReview(const QString &name, const QStringList &paths = {},
+                  QWidget *dropTarget = nullptr);
+  bool openSavedReview(const QString &path);
+  void compareProduced(const QString &path);
+  bool canCloseReviews();
+  void handleFileDrop(QWidget *widget, QDropEvent *drop,
+                      QuickStartDialog *start);
   void retranslateUi();
   bool isToolPane(const QWidget *view) const;
   Dock *subviewAnchor() const;
@@ -309,6 +331,7 @@ private:
   bool openKnownInput(const QString &path);
   void showBytecode(const QString &path, const QJsonObject &report);
   bool hasBytecode() const;
+  QFuture<bool> locateDocument(const QJsonObject &position);
   void showBytecodePanes();
   void closeBytecode();
   void chooseLoader(const QString &path);
@@ -524,6 +547,12 @@ private:
   QPointer<ScriptRecoveryDialog> luaRecovery_, pythonRecovery_;
   QPointer<ComparisonDialog> comparison_;
   QPointer<LineageDialog> lineage_;
+  /// Empty native panes temporarily parked while reading a review.
+  struct ReviewSpace {
+    bool band;
+    QList<Dock *> panes;
+  };
+  std::optional<ReviewSpace> reviewSpace_;
   bool startupQuickStartPending_ = false;
   /// Maximize the first workbench shown after accepting the startup greeting.
   bool maximizeWorkbenchOnShow_ = false;
@@ -536,7 +565,7 @@ private:
   StatusLabel *directionLabel_ = nullptr;
   StatusLabel *diskLabel_ = nullptr;
   StatusLabel *fileLabel_ = nullptr;
-  StatusLabel *updateLabel_ = nullptr;
+  QToolButton *updateButton_ = nullptr;
   QPointer<SoftwareUpdateDialog> updateDialog_;
   void applyAvailableUpdate(const QString &packagePath);
   void finishAvailableUpdate();

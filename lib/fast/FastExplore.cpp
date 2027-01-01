@@ -21,6 +21,7 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/NdOps.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
 #include "neverd/lift/ARM/ARMRegs.h"
@@ -28,10 +29,12 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/HybridTransfer.h"
 #include "neverd/loader/COFF/X64UnwindFrame.h"
+#include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/ExceptionEntryPoints.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/LanguageEHRegistration.h"
 #include "neverd/loader/ReadOnlyBytes.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/support/ProloguePatterns.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -52,6 +55,45 @@ using namespace neverd::fast;
 namespace {
 
 std::string hex(va_t Address) { return "0x" + llvm::utohexstr(Address); }
+
+/// A second entry in a store's literal can itself start a store. Check
+/// exactly one instruction on each path. Their trailing literal must occupy
+/// the same bytes and both paths must rejoin before the next boundary.
+/// Keep the current instruction's borrowed decoder storage intact.
+bool sharedStoreEnd(const BinaryImage &Image, const uint8_t *Code, va_t Cur,
+                    va_t Alternate, va_t Next, va_t End, size_t &ChecksLeft,
+                    size_t *Budget) {
+  if (!ChecksLeft || (Budget && !*Budget) || Next >= End ||
+      Image.IsRelocatable || Image.HybridMachine ||
+      !Image.HybridCodeRanges.empty())
+    return false;
+  --ChecksLeft;
+  Decoder Check;
+  if (!Check.init(Image) || !Check.hasUniformX86Mode())
+    return false;
+  auto Read = [&](va_t At, va_t &Fallthrough) -> unsigned {
+    if (Budget) {
+      if (!*Budget)
+        return 0;
+      --*Budget;
+    }
+    DecodedInsn DI;
+    const int Size = Check.decodeOne(Code + (At - Cur),
+                                     static_cast<size_t>(End - At), At, DI);
+    if (Size <= 0 || static_cast<va_t>(Size) >= End - At)
+      return 0;
+    Fallthrough = At + Size;
+    return x64StoreImmediateBytes(DI);
+  };
+  va_t Join = 0, Other = 0;
+  const unsigned Width = Read(Next, Join);
+  if (!Width || Read(Alternate, Other) != Width || Other != Join)
+    return false;
+  // Only two consecutive x86 instructions are covered here.
+  const auto Extent = static_cast<uint32_t>(Join - Cur);
+  return !Image.hasUnappliedCodeRelocation(Cur, Extent) &&
+         readImmutableCodeBytes(Image, Cur, Extent).has_value();
+}
 
 /// Quote the decoder's view of the file without emitting executable bytes.
 /// An instruction can have a known extent even when its path ends here.
@@ -235,6 +277,9 @@ bool FunctionExplorer::initDecoder() {
   // The route keeps a floating register in one cell of eight bytes, as FR=1
   // has it, and reads FPXX code so, which means the same under either mode.
   Dec.setMIPSFPXXAsFR1(true);
+  // The register model of an early MIPS processor checks what depends on its
+  // timing (RegisterModel::SettleGraph).
+  Dec.readsWholeFunctions();
   return Dec.init(Image);
 }
 
@@ -487,6 +532,7 @@ void FunctionExplorer::begin(const ExploredFunction &Function) {
   Seen.clear();
   SeenWords.clear();
   Pending.clear();
+  JumpModes.clear();
   OwnedParts.clear();
   InferredEnds.clear();
   Literals.clear();
@@ -659,11 +705,45 @@ bool FunctionExplorer::visit(va_t Address, InstructionMode Mode,
   return First;
 }
 
+std::optional<InstructionMode>
+FunctionExplorer::modeAt(const WalkTarget &Target) const {
+  const auto Jump = JumpModes.find(Target.From);
+  if (Jump == JumpModes.end())
+    return std::nullopt;
+  const auto [Mode, Decides] = Jump->second;
+  const bool ByLowBit = Decides == LowInstructionTargetMode::FromTargetBit0;
+  llvm::Expected<LowControlTarget> To = canonicalizeLowControlTarget(
+      Target.Address | va_t(ByLowBit && Target.LowBit), Mode, Decides,
+      getTargetRegInfo(Image.Arch).addressRegisterBytes());
+  if (To)
+    return To->Mode;
+  // The walk says what is wrong with such an address.
+  llvm::consumeError(To.takeError());
+  return std::nullopt;
+}
+
+va_t FunctionExplorer::passesOnTo(const WalkTarget &Target) {
+  constexpr size_t Bytes = 4;
+  const std::optional<InstructionMode> Mode = modeAt(Target);
+  const uint8_t *Code = Mode ? Image.readVA(Target.Address, Bytes) : nullptr;
+  if (!Code)
+    return Target.Address;
+  DirectBranchForms Forms;
+  Forms.Jumps = true;
+  const std::optional<DirectBranch> Jump =
+      decodeDirectBranch(Image.Arch, *Mode, Code, Bytes, Target.Address, Forms);
+  const std::optional<va_t> To = Jump ? Jump->target() : std::nullopt;
+  return To && Image.isCodeRange(*To, 1) && !startsAnotherFunction(*To)
+             ? *To
+             : Target.Address;
+}
+
 void FunctionExplorer::extend(ExploredFunction &Function,
-                              llvm::ArrayRef<va_t> Targets) {
+                              llvm::ArrayRef<WalkTarget> Targets) {
   if (!Function.Refusal.empty())
     return;
-  for (va_t Target : Targets) {
+  for (const WalkTarget &To : Targets) {
+    const va_t Target = To.Address;
     if (startsAnotherFunction(Target)) {
       Function.clearInstructions();
       Pending.clear();
@@ -671,8 +751,11 @@ void FunctionExplorer::extend(ExploredFunction &Function,
                          ", where another function starts";
       return;
     }
-    if (!isAddressKey(Target) || !seen(Target))
-      Pending.push_back({Target, std::nullopt});
+    // The walk refuses code that two paths reach in different modes.
+    const std::optional<InstructionMode> Mode = modeAt(To);
+    if (!isAddressKey(Target) || !seen(Target) ||
+        (Mode && Seen.lookup(Target) != *Mode))
+      Pending.push_back({Target, Mode});
   }
   if (!Pending.empty())
     walk(Function);
@@ -983,9 +1066,21 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     Pending.clear();
     Function.Refusal = std::move(Why);
   };
+  const auto RefuseBudget = [&] {
+    Refuse("the foreground FAST instruction budget was reached");
+  };
+
+  const auto NeedsProgram = [&](const ExploredInstruction &Insn) {
+    return Request == ViewRead::Independent && !Listing &&
+           Insn.preventsIndependentRead();
+  };
+  const auto RefuseProgram = [&] {
+    Refuse("the transfer needs a whole-program FAST reading");
+  };
 
   // Whether a conditional jump of the walk leads to another function.
   bool LeavesUnderCondition = false;
+  size_t StoreChecksLeft = limits::kMaxStoreEntryChecks;
   const auto FollowTarget = [&](ExploredInstruction &Part,
                                 std::optional<InstructionMode> Mode) {
     if (startsAnotherFunction(Part.Target)) {
@@ -1022,8 +1117,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     Templates.enable(Image, InstructionBudget);
   const bool Share = Function.Ops.bind(Templates.published());
   InstructionRelocationCursor Fields(Image);
-  const bool HasAddressOperands = !Image.CodeAddressRelocOperands.empty() ||
-                                  !Image.DataAddressRelocOperands.empty();
+  const bool HasAddressOperands = Fields.hasAnyAddressField();
   const auto Unrelocated = [&](va_t At, unsigned Size) {
     return !HasAddressOperands || !Fields.hasAddressField(At, Size);
   };
@@ -1037,7 +1131,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     // Unwind entries and explicitly owned fragments belong to this frame.
     const bool Shared =
         Listing && Image.Arch == Arch::X86 &&
-        Image.Format == BinaryFormat::COFF && !InstructionBudget &&
+        Image.Format == BinaryFormat::COFF &&
+        (!InstructionBudget || Request == ViewRead::Preview) &&
         !inEntryRange(Cur) && Function.ExceptionEntries.empty() &&
         !isExplicitlyOwnedFunctionFragment(Image, Entry, Cur, &Owners);
     ReachedSharedCode |= Shared;
@@ -1123,7 +1218,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       }
       if (InstructionBudget) {
         if (!*InstructionBudget)
-          return Refuse("the foreground FAST instruction budget was reached");
+          return RefuseBudget();
         --*InstructionBudget;
       }
       if (Instructions.size() >= limits::kMaxFunctionInstructions)
@@ -1169,10 +1264,12 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       const va_t Available = std::min({CodeLimit, CodeEnd, Boundary}) - Cur;
       if (Templates.enabled()) {
         Control = Templates.control(BytesHere, Available, Cur);
-        // A direct call to a PC thunk lifts to a register copy. Check
-        // this occurrence's target even when another call filled the slot.
+        // A direct call to a PC thunk or a jump to a Linux return thunk
+        // needs a site-specific lift even if the opcode has a template.
         uint64_t Register = 0;
         if (Control.ready() &&
+            !(Image.X86LinuxSites && BytesHere[0] == 0xe9 &&
+              Control.Target == Image.X86LinuxSites->ReturnThunk) &&
             !(ReturnsCallAddress &&
               Templates.ops(*Control.Slot).back().Opcode == NdOp::CALL &&
               ReturnsCallAddress(Image, Control.Target, Register)) &&
@@ -1200,6 +1297,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           }
           if (Opcode == NdOp::CALL) {
             DirectCall(Insn, Control.Target);
+            if (NeedsProgram(Insn))
+              return RefuseProgram();
             if (Insn.CallNeverReturns)
               break;
           } else {
@@ -1207,6 +1306,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             Insn.Leaves = Opcode == NdOp::BRANCH ? Transfer::Jump
                                                  : Transfer::ConditionalJump;
             FollowTarget(Insn, std::nullopt);
+            if (NeedsProgram(Insn))
+              return RefuseProgram();
             if (Insn.Leaves == Transfer::Jump)
               break;
           }
@@ -1246,6 +1347,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           Function.WritesVectors |= Slot->WritesVector;
           Insn.Intrinsic = Slot->Intrinsic;
           Insn.Calls = Slot->CallsIndirectly;
+          if (NeedsProgram(Insn))
+            return RefuseProgram();
           if (Insn.Calls && IsEndingSite(Cur)) {
             Insn.CallNeverReturns = true;
             break;
@@ -1470,6 +1573,19 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
                         ", relocation extends past the decoded instruction");
         return Refuse(Failure.what());
       }
+      // A Linux return thunk pops the caller's PC without writing a
+      // result. Preserve the caller's accumulator exactly as a RET does.
+      if (Image.X86LinuxSites && Ops.size() == Insn.First + 1) {
+        auto &Op = Ops.back();
+        if (Op.Opcode == NdOp::BRANCH && Op.NumInputs == 1 &&
+            Op.Inputs[0].isConst() &&
+            Image.X86LinuxSites->isReturnThunkJump(Image, Cur, Size,
+                                                   Op.Inputs[0].Offset)) {
+          const auto &TRI = getTargetRegInfo(Image.Arch);
+          Op.Opcode = NdOp::RETURN;
+          Op.Inputs[0] = NdVar::reg(TRI.IntReturnReg, TRI.PointerSize);
+        }
+      }
       // A call or a jump through a slot that always holds one of the
       // image's own functions goes to that function.
       if (!Image.ConstantCodeSlots.empty())
@@ -1595,7 +1711,6 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             Part.NamesUnfollowed = Unfollowed(Op.Output);
             for (uint8_t Input = 0; Input < Op.NumInputs; ++Input)
               Part.NamesUnfollowed |= Unfollowed(Op.Inputs[Input]);
-            Function.UsesUnfollowed |= Part.NamesUnfollowed;
           }
           // A value of ten bytes is x87's, a floating value however it is
           // moved.
@@ -1682,6 +1797,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           case NdOp::INTRINSIC:
             Function.Intrinsics = true;
             Part.Intrinsic = 1;
+            if (Image.Arch == Arch::SPU && isArchitecturalNoReturn(Op))
+              Part.Leaves = Transfer::Stop;
             break;
           case NdOp::RETURN:
             Part.Leaves = Transfer::Return;
@@ -1692,6 +1809,20 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           default:
             break;
           }
+        }
+        if (Part.NamesUnfollowed) {
+          if (Whole && Image.Arch == Arch::X64 && !Part.Calls &&
+              Part.Leaves == Transfer::None && Part.First == 0 &&
+              Part.Count == Ops.size() && Part.StackIn == Part.StackOut &&
+              bindMMXContext(Image, Part.Address, Ops)) {
+            // The pending-exception check carries this occurrence's PC.
+            Vacant = nullptr;
+            Part.NamesUnfollowed = false;
+            Function.Intrinsics = true;
+            Part.Intrinsic = true;
+            Part.Count = static_cast<uint32_t>(Ops.size());
+          } else
+            Function.UsesUnfollowed = true;
         }
         Function.Floating |= Floating;
         Function.WritesVectors |= WritesVector && VectorBytes;
@@ -1726,8 +1857,11 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           return Part.Leaves == Transfer::ConditionalJump;
         }
         case Transfer::IndirectJump:
-        case Transfer::Return:
+          if (ModeByAddress)
+            JumpModes.try_emplace(Part.Address, Dec.currentMode(),
+                                  Dec.controlTargetMode(DI, Dec.currentMode()));
           return false;
+        case Transfer::Return:
         case Transfer::Stop:
           return false;
         }
@@ -1847,6 +1981,9 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           // Anything else under a condition is two parts: the jump over
           // it, one byte long, and the rest, which is what runs. Nothing
           // the rest reads may come from before the jump but registers.
+          if (Image.Arch == Arch::SPU)
+            holdSPUGuardedTarget(llvm::MutableArrayRef<LowOp>(Ops).slice(
+                Insn.First, Insn.Count));
           llvm::SmallVector<NdVar, 8> Written;
           bool Changes = false;
           // A value the rest reads that was made before the jump, as the
@@ -1997,21 +2134,24 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       Classify(Insn, /*Whole=*/true);
       if (Refused)
         return;
-      // An x64 entry may start in the literal of a store on one arm
-      // of a branch. Follow the store's own instruction stream only
-      // when the other arm already enters the code beyond it and no
-      // further entry intervenes. On this architecture only a conditional
-      // branch can queue a target and continue down this same path.
-      if (Straddles && Listing && !Function.OverlappingEntry &&
-          Image.Format == BinaryFormat::COFF && Image.Arch == Arch::X64 &&
-          Insn.Leaves == Transfer::None && !Insn.Calls &&
-          Pending.size() > PendingAtStart &&
-          x64StoreLiteral(DI, Boundary - Cur)) {
-        const va_t Join = Pending.back().Address;
+      // An x64 entry may start in the literal of a store. Only show
+      // both streams if a conditional branch already reaches beyond the
+      // store or both streams provably rejoin at the next store's end.
+      if (Straddles && Listing && Image.Format == BinaryFormat::COFF &&
+          Image.Arch == Arch::X64 && Insn.Leaves == Transfer::None &&
+          !Insn.Calls && x64StoreLiteral(DI, Boundary - Cur)) {
         const auto After =
             std::upper_bound(Entries.begin(), Entries.end(), Boundary);
-        if (Join >= Next && Join < CodeEnd &&
-            (After == Entries.end() || Join < *After)) {
+        const va_t Limit = After == Entries.end() ? InvalidVA : *After;
+        const bool BranchJoins =
+            !Function.OverlappingEntry && Pending.size() > PendingAtStart &&
+            Pending.back().Address >= Next &&
+            Pending.back().Address < std::min(CodeEnd, Limit);
+        if (BranchJoins ||
+            (Relocations.Addresses.empty() && Relocations.Scalars.empty() &&
+             sharedStoreEnd(Image, BytesHere, Cur, Boundary, Next,
+                            std::min({CodeEnd, CodeLimit, Limit}),
+                            StoreChecksLeft, InstructionBudget))) {
           Function.OverlappingEntry = true;
           Boundary = boundaryFrom(After);
         }
@@ -2028,6 +2168,10 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       const bool Continues = Follow(Insn);
       if (Refused)
         return;
+      // No later evaluation can make this an independent page. Keep the
+      // final check as well for fall-throughs and instructions added in runs.
+      if (NeedsProgram(Insn))
+        return RefuseProgram();
       // An operation written in place of a lifted one has no address, and
       // belongs to this instruction alone.
       const auto AsLifted = [&, Lifted = llvm::ArrayRef<LowOp>(Ops).slice(
@@ -2063,6 +2207,11 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       Cur = Next;
     }
   }
+  // A page cannot be published with no work left, even if the last
+  // instruction ended a path. Stop before ordering and evaluating it.
+  // Ordinary walks using a counter can still spend the last instruction.
+  if (Request != ViewRead::None && InstructionBudget && !*InstructionBudget)
+    return RefuseBudget();
   if (LeavesUnderCondition)
     for (size_t I = 0, Count = Instructions.size(); I != Count; ++I)
       splitLeavingJump(Function, I);

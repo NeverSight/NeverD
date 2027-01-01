@@ -227,7 +227,7 @@ void HighCWriter::collectMsvcExceptionReferences(
               auto Known = MsvcThrowInfos.find(*Address);
               if (Known == MsvcThrowInfos.end()) {
                 std::optional<coff_loader::X64ThrowInfo> Info =
-                    coff_loader::readX64ThrowInfo(*Opts.Image, *Address);
+                    coff_loader::readMsvcThrowInfo(*Opts.Image, *Address);
                 auto Nameable = [&](va_t Callback) {
                   return Defines(Callback) ||
                          !imageFunctionSymbol(Callback).empty();
@@ -299,7 +299,8 @@ void HighCWriter::planMsvcInvokes(const HighFunc &Func, bool Record) {
   MsvcEstablisherBytes = 0;
   const ExceptionFunction &EH = *Func.ExceptionMetadata;
   const CxxExceptionInfo &Cxx = *EH.Cxx;
-  if (std::string Why = coff_loader::msvcCxxTablesRefusal(EH, *Opts.Image);
+  if (std::string Why = coff_loader::msvcCxxTablesRefusal(
+          EH, *Opts.Image, Func.ArmCxxLocalBytes);
       !Why.empty())
     refuse(Why);
   // What the tables name, as C names them (writeMsvcSupport).
@@ -621,6 +622,10 @@ void HighCWriter::writeMsvcSupport(const HighFunc &Func) {
 
   const CxxExceptionInfo &Cxx = *Func.ExceptionMetadata->Cxx;
   const std::string &Table = MsvcFunctionTable;
+  const auto Funclet =
+      coff_loader::msvcCxxFuncletOffset(*Func.ExceptionMetadata, Opts.Image);
+  if (!Funclet)
+    refuse("the parent frame of an ARM64 cleanup is unknown");
   OS << "static const neverd_eh_msvc_unwind " << Table << "_unwind[] = {";
   for (size_t I = 0; I < Cxx.UnwindMap.size(); ++I) {
     const CxxUnwindAction &Action = Cxx.UnwindMap[I];
@@ -644,7 +649,7 @@ void HighCWriter::writeMsvcSupport(const HighFunc &Func) {
     }
     OS << ", (void (*)(void))"
        << FunctionNamed(Action.ActionVA, "unwind action") << ", "
-       << Action.ObjectOffset << "}";
+       << (Action.isDestructor() ? Action.ObjectOffset : *Funclet) << "}";
   }
   OS << "};\n";
   for (size_t I = 0; I < Cxx.TryBlocks.size(); ++I) {
@@ -746,6 +751,12 @@ void HighCWriter::writeMsvcInvokeCall(const HighStmt &Stmt,
   OS << "__builtin_trap(); /* a continuation the tables do not give */\n";
   emitIndent(Indent);
   OS << "}\n";
+  // A caught exception has already transferred to its continuation.
+  // Only a normal return from the thunk could reach this point.
+  if (isNoReturnCallStmt(Stmt)) {
+    emitIndent(Indent);
+    OS << "__builtin_unreachable();\n";
+  }
 }
 
 } // namespace neverd

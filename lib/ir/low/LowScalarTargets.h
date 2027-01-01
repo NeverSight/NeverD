@@ -76,11 +76,11 @@ finiteScalarBlockEntryValues(const LowFunc &Function,
 /// The same finite dataflow as computed branches, for exact operand
 /// occurrences. Joins union all paths, memory and opaque effects supply no
 /// values, and budget exhaustion publishes nothing. Independent entry roots
-/// in the summary projection provide no inherited register facts.
-std::optional<LowScalarOperandValues>
-finiteScalarOperandValues(CallRegisterBodyView Function,
-                          const LowScalarOperandQueries &Queries,
-                          size_t &RemainingWork);
+/// in the summary projection provide no inherited register facts. Only a call
+/// \p Calls describes retains registers.
+std::optional<LowScalarOperandValues> finiteScalarOperandValues(
+    CallRegisterBodyView Function, const LowScalarOperandQueries &Queries,
+    size_t &RemainingWork, const LowScalarCallEffects *Calls = nullptr);
 
 /// Complete overapproximations of INDIR_BR operands in the supplied CFG.
 /// Missing values are unknown, never zero; incomplete work publishes nothing.

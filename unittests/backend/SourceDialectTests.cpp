@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "COFFSEHHolds.h"
 #include "CSyntax.h"
 #include "gtest/gtest.h"
 
@@ -105,6 +106,33 @@ TEST(SourceDialect, ReturnProtectionRemainsVisibleInEveryDialect) {
         << Text.Text;
     EXPECT_EQ(Text.Text.find("target_feature(enable = \"branch-protection"),
               std::string::npos)
+        << Text.Text;
+  }
+}
+
+TEST(SourceDialect, ADefinitionThatHoldsValuesOverAFaultIsRead) {
+  // The words before it are macros that its own text defines.
+  const std::string C =
+      (c_stub::SEHHoldSupport + "__neverd_seh_held __neverd_seh_general\n"
+                                "int f(int a, int *p) {\n"
+                                "  __try {\n"
+                                "    __neverd_seh_hold();\n"
+                                "    while (*p) {\n"
+                                "      __neverd_seh_edge();\n"
+                                "      p = p + 1;\n"
+                                "    }\n"
+                                "  } __except (1) {\n"
+                                "  }\n"
+                                "  return a;\n"
+                                "}\n")
+          .str();
+  EXPECT_EQ(tokens(spell(C, SourceDialect::C).Text), tokens(C));
+  for (SourceDialect Dialect :
+       {SourceDialect::Cpp, SourceDialect::Rust, SourceDialect::Go}) {
+    const auto Text = spell(C, Dialect);
+    EXPECT_TRUE(Text.Unread.empty())
+        << (Text.Unread.empty() ? "" : Text.Unread.front()) << Text.Text;
+    EXPECT_NE(Text.Text.find("__neverd_seh_hold()"), std::string::npos)
         << Text.Text;
   }
 }

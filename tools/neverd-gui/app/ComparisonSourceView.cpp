@@ -185,7 +185,7 @@ QLabel *label(QWidget *Parent, const QString &Text = {}) {
 } // namespace
 
 ComparisonSourceView::ComparisonSourceView(ComparisonSession &S,
-                                           QWidget *Parent)
+                                           QWidget *Parent, bool Embedded)
     : QWidget(Parent), Session(S) {
   setObjectName("comparisonSource");
   auto *Root = new QVBoxLayout(this);
@@ -208,10 +208,10 @@ ComparisonSourceView::ComparisonSourceView(ComparisonSession &S,
   AlignmentMode->setChecked(true);
   auto *Reload = new QPushButton(tr("Reload source"), this);
   Reload->setObjectName("comparisonSourceReload");
-  styleCommandButton(*Reload, "refresh");
+  styleCommandButton(*Reload, toolIcon("refresh"));
   auto *Options = new QToolButton(this);
   Options->setText(tr("Options"));
-  Options->setIcon(icon("options"));
+  Options->setIcon(toolIcon("options"));
   Options->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   Options->setPopupMode(QToolButton::InstantPopup);
   auto *Menu = new QMenu(Options);
@@ -245,6 +245,8 @@ ComparisonSourceView::ComparisonSourceView(ComparisonSession &S,
   Hint = label(this);
   Root->addWidget(Hint);
   auto *Split = new QSplitter(this);
+  if (Embedded)
+    Split->setLayoutDirection(Qt::LeftToRight);
   Split->setChildrenCollapsible(false);
   // Each source ends in its own controls, so the two stand a gutter apart
   // with the hairline in the middle; on a bare hairline one side's Show
@@ -254,9 +256,13 @@ ComparisonSourceView::ComparisonSourceView(ComparisonSession &S,
   for (int Side = 0; Side < 2; ++Side) {
     auto &P = Panes[Side];
     auto *Container = new SourceColumn(Split);
+    if (Embedded)
+      Container->setLayoutDirection(layoutDirection());
     auto *Layout = new QVBoxLayout(Container);
     Layout->setContentsMargins(0, 0, 0, 0);
     P.Title = new ElidedLabel(Container);
+    if (Embedded)
+      P.Title->setProperty("comparisonSide", Side ? "secondary" : "primary");
     P.Title->setObjectName(Side ? "comparisonSecondarySourceTitle"
                                 : "comparisonPrimarySourceTitle");
     Layout->addWidget(P.Title);
@@ -280,12 +286,12 @@ ComparisonSourceView::ComparisonSourceView(ComparisonSession &S,
                                  : "comparisonPrimarySourceStatus");
     Layout->addWidget(P.Status);
     auto *Paging = new QHBoxLayout;
-    P.Previous = new QToolButton(Container);
-    P.Previous->setIcon(icon(isRightToLeft() ? "forward" : "back"));
+    P.Previous =
+        makeRowTool(Container, toolIcon(isRightToLeft() ? "forward" : "back"));
     P.Previous->setToolTip(tr("Previous source page"));
     P.Previous->setAccessibleName(P.Previous->toolTip());
-    P.Next = new QToolButton(Container);
-    P.Next->setIcon(icon(isRightToLeft() ? "back" : "forward"));
+    P.Next =
+        makeRowTool(Container, toolIcon(isRightToLeft() ? "back" : "forward"));
     P.Next->setToolTip(tr("Next source page"));
     P.Next->setAccessibleName(P.Next->toolTip());
     P.Line = new SourceLineSelector(Container);

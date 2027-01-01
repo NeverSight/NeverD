@@ -5,8 +5,8 @@
 //===----------------------------------------------------------------------===//
 // The baseline register subsets exclude SVE/SME, optional ISA extensions,
 // half-precision FP and constrained-unpredictable writeback. System access
-// admits only the exact flags, thread-pointer and FP control/status encodings
-// below. FP arithmetic requires masked exceptions and baseline rounding/FZ/DN
+// admits only the encodings below. SP_EL0 requires an explicit supervisor
+// value. FP arithmetic requires masked exceptions and baseline rounding/FZ/DN
 // control.
 #ifdef NEVERD_AARCH64_INSTRUCTION
 NEVERD_AARCH64_INSTRUCTION(ADC, Integer)
@@ -75,7 +75,9 @@ NEVERD_AARCH64_INSTRUCTION(MRS, System)
 NEVERD_AARCH64_INSTRUCTION(MSR, System)
 // Capstone reports DC/IC aliases under the real SYS instruction ID.
 NEVERD_AARCH64_INSTRUCTION(SYS, CacheMaintenance)
+NEVERD_AARCH64_INSTRUCTION(PRFM, Prefetch)
 NEVERD_AARCH64_INSTRUCTION(DSB, Barrier)
+NEVERD_AARCH64_INSTRUCTION(DMB, Barrier)
 NEVERD_AARCH64_INSTRUCTION(ISB, Barrier)
 NEVERD_AARCH64_INSTRUCTION(DUP, Vector)
 NEVERD_AARCH64_INSTRUCTION(INS, Vector)
@@ -104,9 +106,14 @@ NEVERD_AARCH64_INSTRUCTION(CMHI, Vector)
 NEVERD_AARCH64_INSTRUCTION(CMEQ, Vector)
 NEVERD_AARCH64_INSTRUCTION(CMLT, Vector)
 NEVERD_AARCH64_INSTRUCTION(UZP1, Vector)
+NEVERD_AARCH64_INSTRUCTION(ZIP1, Vector)
 NEVERD_AARCH64_INSTRUCTION(REV64, Vector)
 NEVERD_AARCH64_INSTRUCTION(XTN, Vector)
 NEVERD_AARCH64_INSTRUCTION(XTN2, Vector)
+NEVERD_AARCH64_INSTRUCTION(ADDP, Vector)
+NEVERD_AARCH64_INSTRUCTION(UMAXP, Vector)
+NEVERD_AARCH64_INSTRUCTION(CNT, Vector)
+NEVERD_AARCH64_INSTRUCTION(ADDV, Vector)
 NEVERD_AARCH64_INSTRUCTION(UMAXV, Vector)
 NEVERD_AARCH64_INSTRUCTION(UMINV, Vector)
 NEVERD_AARCH64_INSTRUCTION(FMOV, Floating)
@@ -169,8 +176,15 @@ NEVERD_AARCH64_INSTRUCTION(ST3, StructureMemory)
 NEVERD_AARCH64_INSTRUCTION(ST4, StructureMemory)
 #endif
 #ifdef NEVERD_AARCH64_ENCODING
+// Advanced SIMD CNT. Only Q (8B or 16B), Rn and Rd vary.
+NEVERD_AARCH64_ENCODING(CountVectorBits, 0xbffffc00, 0x0e205800)
 // Exact admitted system registers. Only the general-register field varies.
 NEVERD_AARCH64_ENCODING(ReadThreadPointer, 0xffffffe0, 0xd53bd040)
+NEVERD_AARCH64_ENCODING(ReadEL0StackPointer, 0xffffffe0, 0xd5384100)
+NEVERD_AARCH64_ENCODING(ReadEL1ThreadPointer, 0xffffffe0, 0xd538d080)
+NEVERD_AARCH64_ENCODING(WriteEL1ThreadPointer, 0xffffffe0, 0xd518d080)
+NEVERD_AARCH64_ENCODING(ReadDAIF, 0xffffffe0, 0xd53b4220)
+NEVERD_AARCH64_ENCODING(WriteDAIF, 0xffffffe0, 0xd51b4220)
 NEVERD_AARCH64_ENCODING(WriteThreadPointer, 0xffffffe0, 0xd51bd040)
 NEVERD_AARCH64_ENCODING(ReadFPControl, 0xffffffe0, 0xd53b4400)
 NEVERD_AARCH64_ENCODING(WriteFPControl, 0xffffffe0, 0xd51b4400)
@@ -179,16 +193,23 @@ NEVERD_AARCH64_ENCODING(WriteFPStatus, 0xffffffe0, 0xd51b4420)
 NEVERD_AARCH64_ENCODING(ReadNZCV, 0xffffffe0, 0xd53b4200)
 NEVERD_AARCH64_ENCODING(WriteNZCV, 0xffffffe0, 0xd51b4200)
 NEVERD_AARCH64_ENCODING(ReadCacheType, 0xffffffe0, 0xd53b0020)
+NEVERD_AARCH64_ENCODING(ReadZeroID, 0xffffffe0, 0xd53b00e0)
+NEVERD_AARCH64_ENCODING(ZeroByAddress, 0xffffffe0, 0xd50b7420)
+// MSR (immediate). Only imm4 at bits 11:8 varies.
+NEVERD_AARCH64_ENCODING(DAIFSet, 0xfffff0ff, 0xd50340df)
+NEVERD_AARCH64_ENCODING(DAIFClr, 0xfffff0ff, 0xd50340ff)
 NEVERD_AARCH64_ENCODING(CleanDataToUnification, 0xffffffe0, 0xd50b7b20)
 NEVERD_AARCH64_ENCODING(InvalidateInstructionToUnification, 0xffffffe0,
                         0xd50b7520)
 NEVERD_AARCH64_ENCODING(DataSynchronization, 0xfffff0ff, 0xd503309f)
+NEVERD_AARCH64_ENCODING(DataMemoryBarrier, 0xfffff0ff, 0xd50330bf)
 NEVERD_AARCH64_ENCODING(InstructionSynchronization, 0xffffffff, 0xd5033fdf)
 NEVERD_AARCH64_ENCODING(UnsignedMemory, 0x3b000000, 0x39000000)
 NEVERD_AARCH64_ENCODING(ImmediateMemory, 0x3b200000, 0x38000000)
 NEVERD_AARCH64_ENCODING(RegisterMemory, 0x3b200c00, 0x38200800)
 NEVERD_AARCH64_ENCODING(PairMemory, 0x3a000000, 0x28000000)
 NEVERD_AARCH64_ENCODING(LiteralMemory, 0x3b000000, 0x18000000)
+NEVERD_AARCH64_ENCODING(PrefetchUnsignedOffset, 0xffc00000, 0xf9800000)
 // Baseline LDAR[B/H]/STLR[B/H]: only size, L, Rn and Rt vary. This excludes
 // exclusive, limited-order, RCpc and optional pre-indexed release forms.
 NEVERD_AARCH64_ENCODING(AcquireReleaseMemory, 0x3fbffc00, 0x089ffc00)
@@ -196,6 +217,9 @@ NEVERD_AARCH64_ENCODING(NOP, 0xffffffff, 0xd503201f)
 #endif
 #ifdef NEVERD_AARCH64_FIELD
 NEVERD_AARCH64_FIELD(RegisterMask, 31)
+NEVERD_AARCH64_FIELD(DAIFImmediateToPStateShift, 2)
+NEVERD_AARCH64_FIELD(PrefetchTypeMask, 0x18)
+NEVERD_AARCH64_FIELD(PrefetchLevelMask, 0x06)
 NEVERD_AARCH64_FIELD(BarrierOptionShift, 8)
 NEVERD_AARCH64_FIELD(BarrierAccessMask, 3)
 NEVERD_AARCH64_FIELD(BaseShift, 5)

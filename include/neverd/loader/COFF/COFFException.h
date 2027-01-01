@@ -37,6 +37,12 @@ ExceptionFunction decodeX64ExceptionFunction(const BinaryImage &Img,
 std::vector<BinaryImage::COFFPDataRecord>
 x64RuntimeFunctionRecords(const BinaryImage &Img);
 
+/// Did an empty protected range in this function's mixed scope table name
+/// this termination handler? The record identifies an outlined body but
+/// cannot cause exception dispatch or introduce a protected edge.
+bool isEmptySEHFinally(const BinaryImage &Img, const ExceptionFunction &Parent,
+                       va_t Entry);
+
 /// Resolve and decode language personalities after imports, symbols, and
 /// executable import veneers have been discovered.  Unknown personalities are
 /// retained without guessing their handler-data schema.  When

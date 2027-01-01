@@ -40,6 +40,58 @@ NEVERD_SYMBOL(neverd_aarch64_call_with_result):
         ldr     x6, [sp]
         ldr     x7, [sp, #8]
         br      x16
+#if defined(_WIN32)
+/* The Windows interlocked dispatcher's feature query. Keep the faulting
+   instruction and its language handler in the same assembly unit. An
+   ordinary C __try around inline assembly can lose the exception range
+   when the compiler assumes only calls can raise.
+ */
+        .p2align 2
+        .globl  neverd_aarch64_windows_lse
+        .seh_proc neverd_aarch64_windows_lse
+neverd_aarch64_windows_lse:
+        .seh_handler .Lneverd_lse_handler, @except
+        .seh_endprologue
+        mov     x0, xzr
+.Lneverd_read_level:
+        mrs     x0, CurrentEL
+        tst     x0, #12
+        b.ne    .Lneverd_read_isar
+        mov     x9, #0x7ffe0000
+        ldrb    w0, [x9, #0x296]
+        ret
+.Lneverd_read_isar:
+        mrs     x9, ID_AA64ISAR0_EL1
+        ubfx    x9, x9, #20, #4
+        cmp     x9, #2
+        cset    w0, hs
+        ret
+        .seh_endfunclet
+        .seh_handlerdata
+        .rva    .Lneverd_read_level
+        .text
+        .seh_endproc
+
+/* Only an illegal instruction at the CurrentEL read resumes with the
+   initial zero. Any other fault keeps searching for a handler. */
+        .p2align 2
+.Lneverd_lse_handler:
+        ldr     w9, [x0]                // EXCEPTION_RECORD.ExceptionCode
+        mov     w10, #0x1d
+        movk    w10, #0xc000, lsl #16
+        mov     w0, #1                  // ExceptionContinueSearch
+        cmp     w9, w10
+        b.ne    .Lneverd_lse_done
+        ldr     x9, [x2, #0x108]        // CONTEXT.Pc
+        adr     x10, .Lneverd_read_level
+        cmp     x9, x10
+        b.ne    .Lneverd_lse_done
+        add     x9, x9, #4
+        str     x9, [x2, #0x108]
+        mov     w0, wzr                 // ExceptionContinueExecution
+.Lneverd_lse_done:
+        ret
+#endif
 #if defined(__ELF__)
         .size   neverd_aarch64_call_with_result, . - neverd_aarch64_call_with_result
         .section .note.GNU-stack,"",%progbits

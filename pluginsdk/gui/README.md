@@ -3,10 +3,13 @@
 Create an external program that contributes workbench actions, parameter
 dialogs and result views. The host manages its tasks independently of the main
 analysis worker. No NeverD engine library, Qt dependency or embedded Python
-support is required for the Python example.
+support is required for Workbench Explorer.
 
 Read the [process-plugin SDK contract](../../docs/process-plugin-sdk.md), then run the complete
 [Workbench Explorer example](examples/workbench-explorer/README.md).
+To add an ISA to Open, disassembly, Space and F5, register a
+[processor plugin](../../docs/architecture-plugins.md) instead. It needs no
+process manifest, custom command or result view.
 
 `GuiPluginUi.h` declares the in-process native view interface
 (`neverd.gui-ui.v1`) instead. [GUI plugins](../../docs/gui-plugins.md) describes

@@ -32,7 +32,7 @@ namespace neverd {
   X(INT_XOR)                                                                   \
   X(INT_LEFT)                                                                  \
   X(INT_RIGHT)                                                                 \
-  X(INT_ASHR)                                                                \
+  X(INT_ASHR)                                                                  \
   X(INT_MULT)                                                                  \
   X(INT_DIV)                                                                   \
   X(INT_SDIV)                                                                  \
@@ -49,8 +49,8 @@ namespace neverd {
   X(INT_NEGATE)                                                                \
   X(INT_NOT)                                                                   \
   X(INT_CARRY)                                                                 \
-  X(INT_SOVF)                                                                \
-  X(INT_SBOR)                                                               \
+  X(INT_SOVF)                                                                  \
+  X(INT_SBOR)                                                                  \
   X(BOOL_AND)                                                                  \
   X(BOOL_OR)                                                                   \
   X(BOOL_XOR)                                                                  \
@@ -70,21 +70,21 @@ namespace neverd {
   X(FLOAT_TRUNC)                                                               \
   X(FLOAT_CEIL)                                                                \
   X(FLOAT_FLOOR)                                                               \
-  X(CONCAT)                                                                     \
+  X(CONCAT)                                                                    \
   X(SUBBYTES)                                                                  \
   X(BRANCH)                                                                    \
   X(COND_BR)                                                                   \
-  X(INDIR_BR)                                                                 \
+  X(INDIR_BR)                                                                  \
   X(CALL)                                                                      \
-  X(INDIR_CALL)                                                                   \
+  X(INDIR_CALL)                                                                \
   X(RETURN)                                                                    \
-  X(INT_NEG2)                                                                 \
+  X(INT_NEG2)                                                                  \
   X(POPCOUNT)                                                                  \
   X(SELECT)                                                                    \
   X(NOP)                                                                       \
   X(INTRINSIC)                                                                 \
   X(FLOAT_LESSEQUAL)                                                           \
-  X(FLOAT_ISNAN)                                                                 \
+  X(FLOAT_ISNAN)                                                               \
   X(FLOAT_FLOAT2FLOAT)                                                         \
   X(FLOAT_ROUND)                                                               \
   X(LZCOUNT)                                                                   \
@@ -152,6 +152,34 @@ constexpr bool opcodeSupportsMemoryAddressSpace(NdOp Opcode) {
   case NdOp::ATOMIC_ADD:
   case NdOp::ATOMIC_CMPXCHG:
   case NdOp::INTRINSIC:
+    return true;
+  default:
+    return false;
+  }
+}
+
+/// Whether \p Opcode yields a truth value: a comparison, a flag or a boolean
+/// operation, whose result is 0 or 1.
+constexpr bool yieldsTruthValue(NdOp Opcode) {
+  switch (Opcode) {
+  case NdOp::INT_EQUAL:
+  case NdOp::INT_NOTEQUAL:
+  case NdOp::INT_LESS:
+  case NdOp::INT_SLESS:
+  case NdOp::INT_LESSEQUAL:
+  case NdOp::INT_SLESSEQUAL:
+  case NdOp::INT_CARRY:
+  case NdOp::INT_SOVF:
+  case NdOp::INT_SBOR:
+  case NdOp::BOOL_AND:
+  case NdOp::BOOL_OR:
+  case NdOp::BOOL_XOR:
+  case NdOp::BOOL_NOT:
+  case NdOp::FLOAT_EQUAL:
+  case NdOp::FLOAT_NOTEQUAL:
+  case NdOp::FLOAT_LESS:
+  case NdOp::FLOAT_LESSEQUAL:
+  case NdOp::FLOAT_ISNAN:
     return true;
   default:
     return false;

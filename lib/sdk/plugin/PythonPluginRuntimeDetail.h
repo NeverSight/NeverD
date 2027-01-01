@@ -31,7 +31,6 @@
 #endif
 
 #include <Python.h>
-
 #include <atomic>
 #include <cstddef>
 #include <string>
@@ -94,8 +93,9 @@ struct SessionControl {
 
 // --- Exception translation (PythonPluginError.cpp) ---
 
-/// Render the active Python exception, with its traceback when available.
-std::string formatPythonException();
+/// Render the active Python exception. For an expected input rejection,
+/// supply its exception type to show the message instead of a traceback.
+std::string formatPythonException(PyObject *MessageOnly = nullptr);
 
 // --- Script-facing bridge module (PythonPluginBridge.cpp) ---
 

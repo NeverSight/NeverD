@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import gzip
+import hashlib
 import json
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -37,6 +40,58 @@ class DisabledExecutionCLI(unittest.TestCase):
 
     def test_buffer_startup_reports_disabled_execution(self) -> None:
         self.check_environment({"kind": "buffer"})
+
+    def test_kernel_startup_reports_disabled_before_resolving_providers(self) -> None:
+        self.check_environment({"kind": "linux-kernel", "module_id": "missing",
+                                "kernel_id": "gki", "dependency_ids": ["transport"]})
+
+    def test_android_boot_configuration_is_available_without_execution(self) -> None:
+        config = (b"CONFIG_ARM64=y\nCONFIG_IKCONFIG=y\nCONFIG_USB=m\n"
+                  b"# CONFIG_KALLSYMS_ALL is not set\n")
+        packed = gzip.compress(config, mtime=0)
+        record = b"IKCFG_ST" + packed + b"IKCFG_ED"
+        image = bytearray(4096)
+        struct.pack_into("<I", image, 0, 0x14000010)
+        struct.pack_into("<Q", image, 16, len(image))
+        image[56:60] = b"ARM\x64"
+        struct.pack_into("<I", image, 64, 0xD65F03C0)
+        image[256:256 + len(record)] = record
+        kernel = gzip.compress(image, mtime=0)
+        boot = bytearray(4096)
+        boot[:8] = b"ANDROID!"
+        struct.pack_into("<I", boot, 8, len(kernel))
+        struct.pack_into("<I", boot, 20, 1584)
+        struct.pack_into("<I", boot, 40, 4)
+        with tempfile.TemporaryDirectory(prefix="neverd-disabled-") as directory:
+            path = Path(directory) / "boot.img"
+            path.write_bytes(boot + kernel)
+            command = [str(self.executable), "headers", "--kernel-config"]
+            self.assertEqual(subprocess.check_output([*command, str(path)], timeout=15), config)
+            report = json.loads(subprocess.check_output(
+                [*command, "--json", str(path)],
+                timeout=15,
+            ))
+            # A configuration marker alone cannot identify a raw kernel.
+            raw = Path(directory) / "Image"
+            raw.write_bytes(image)
+            missing = subprocess.run(
+                [*command, str(raw)], capture_output=True, timeout=15,
+            )
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertFalse(missing.stdout)
+            self.assertIn(b"no embedded Linux IKCONFIG", missing.stderr)
+            banner = b"Linux version 6.12.0-test (test@build) (cc) #1 SMP\n\0"
+            image[512:512 + len(banner)] = banner
+            raw.write_bytes(image)
+            self.assertEqual(subprocess.check_output([*command, str(raw)], timeout=15), config)
+        self.assertEqual(report["text"].encode(), config)
+        self.assertEqual(report["sha256"], hashlib.sha256(config).hexdigest())
+        self.assertEqual(report["gzip_hex"], packed.hex())
+        self.assertEqual(report["gzip_offset"], 264)
+        self.assertEqual(report["options"], {
+            "CONFIG_ARM64": "y", "CONFIG_IKCONFIG": "y",
+            "CONFIG_USB": "m", "CONFIG_KALLSYMS_ALL": "n",
+        })
 
     def test_driver_startup_reports_disabled_before_opening_the_image(self) -> None:
         self.check_environment(

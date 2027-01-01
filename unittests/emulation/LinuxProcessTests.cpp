@@ -289,7 +289,7 @@ TEST_P(LinuxProcess, NegativePrctlOptionsUseIntWidthOnBothLP64ABIs) {
     EXPECT_EQ(Run->Diagnostic, "prctl operation is unmodeled");
     EXPECT_TRUE(Run->StandardOutput.empty());
     ASSERT_FALSE(Run->Services.empty());
-    EXPECT_EQ(Run->Services.back().Arguments[0], 0x800000000000000fULL);
+    EXPECT_EQ(Run->Services.back().Arguments[0], 0x800000007ffffffeULL);
     EXPECT_FALSE(Run->Services.back().Result);
   }
 }
@@ -445,7 +445,8 @@ TEST_P(LinuxProcess, MemoryFilesPreserveBinaryBytesCursorsAndFaultPrefixes) {
   for (const char *Optimization : {"O0", "O2"}) {
     auto FilePath = Path.parent_path() /
                     (Path.stem().string() + "-files-" + Optimization + ".elf");
-    for (char Mode : {'s', 'f', 'c', 't', 'n', 'a', 'p', 'd', 'q', 'v', 'l'}) {
+    for (char Mode :
+         {'s', 'f', 'c', 't', 'n', 'j', 'a', 'p', 'd', 'q', 'v', 'l'}) {
       SCOPED_TRACE(testing::Message() << Optimization << ':' << Mode);
       Options.Arguments = {"files", std::string(1, Mode)};
       Options.LinuxFiles->DescriptorLimit =
@@ -513,9 +514,10 @@ TEST_P(LinuxProcess,
       Options.Arguments = {"files", std::string(1, mode)};
       auto r = llvm::cantFail(
           emulateProcess(file, ProcessProfile::LinuxELF64, Options));
-      if (mode == 'e') {
+      if (mode == 'e' || mode == 'G' || mode == 'K') {
         EXPECT_EQ(r.Stop, ProcessStopReason::Exited) << r.Diagnostic;
-        EXPECT_EQ(r.ExitStatus, 0u);
+        const unsigned Error = mode == 'G' ? 9 : mode == 'K' ? 2 : 0;
+        EXPECT_EQ(r.ExitStatus, (0u - Error) & 0xff);
       } else {
         EXPECT_EQ(r.Stop, ProcessStopReason::UnsupportedService)
             << r.Diagnostic;

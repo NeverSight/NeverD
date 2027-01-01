@@ -1,4 +1,4 @@
-//===- UnicornObservationTests.cpp - Flat x64 stopped observations --------===//
+//===- UnicornObservationTests.cpp - Flat x86 stopped observations --------===//
 //
 // NeverD Decompiler
 //
@@ -171,6 +171,42 @@ TEST_F(UnicornObservation, FaultingStoreKeepsPriorityOverAWriteWatch) {
   EXPECT_EQ(Writes, 0u);
   ASSERT_TRUE(CPU->fault());
   EXPECT_EQ(CPU->fault()->PC, Code);
+}
+
+TEST(UnicornI386, InspectsShortInstructionsAtTheLastGuestAddress) {
+  auto Backend = createExecutionBackend(ExecutionBackendKind::Unicorn,
+                                        ExecutionContract::Software, 16 * Page,
+                                        GuestArchitecture::X86);
+  if (!Backend) {
+    auto E = Backend.takeError();
+    const bool Unavailable = E.isA<BackendUnavailableError>();
+    auto Text = llvm::toString(std::move(E));
+    if (Unavailable)
+      GTEST_SKIP() << Text;
+    FAIL() << Text;
+  }
+  auto &CPU = *Backend->CPU;
+  constexpr uint64_t Top = uint64_t{1} << 32;
+  auto Outside = CPU.map(Top, Page, Read | Write);
+  EXPECT_TRUE(bool(Outside));
+  llvm::consumeError(std::move(Outside));
+  auto Crossing = CPU.map(Top - Page, 2 * Page, Read | Write);
+  EXPECT_TRUE(bool(Crossing));
+  llvm::consumeError(std::move(Crossing));
+  llvm::cantFail(CPU.map(Top - Page, Page, Read | Write | Execute));
+  llvm::cantFail(CPU.writeRegister(CPURegister::X86EIP, {Code, 0}));
+  // DEC EAX in 32-bit mode. In long mode this byte starts a REX prefix.
+  constexpr uint8_t Dec[] = {0x48}, Incomplete[] = {0x0f};
+  llvm::cantFail(CPU.write(Top - 1, Dec));
+  EXPECT_EQ(llvm::cantFail(CPU.instructionSize(Top - 1)), 1u);
+  llvm::cantFail(CPU.write(Top - 1, Incomplete));
+  for (auto Address : {Top - 1, Top}) {
+    auto Failure = CPU.instructionSize(Address);
+    EXPECT_FALSE(bool(Failure));
+    llvm::consumeError(Failure.takeError());
+  }
+  EXPECT_EQ(llvm::cantFail(CPU.readRegister(CPURegister::X86EIP))[0], Code);
+  EXPECT_FALSE(CPU.fault());
 }
 
 TEST_F(UnicornObservation, StoppedInspectionKeepsStateAndGuestFaultsUntouched) {

@@ -15,9 +15,11 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "IndirectJumpScope.h"
 #include "IndirectTailFrame.h"
 #include "LowInstructionSlice.h"
 #include "X86/LinuxPatchSites.h"
+#include "jumptable/JumpTableResolverDetail.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -67,13 +69,13 @@ void CFGBuilder::convertIndirectTailCalls(LowFunc &Func) {
   // The proof reads Func, which the loop leaves as it is until the blocks are
   // rebuilt after it, so it runs once a candidate first asks.  Most functions
   // have no candidate.
+  ExceptionAddressRange OwnedCode;
+  if (AuthoritativeCurrentFuncRange)
+    OwnedCode = {AuthoritativeCurrentFuncRange->first,
+                 AuthoritativeCurrentFuncRange->second};
   std::optional<std::set<va_t>> RestoredFrames;
   auto Restored = [&](va_t Addr) {
     if (!RestoredFrames) {
-      ExceptionAddressRange OwnedCode;
-      if (AuthoritativeCurrentFuncRange)
-        OwnedCode = {AuthoritativeCurrentFuncRange->first,
-                     AuthoritativeCurrentFuncRange->second};
       if (!FrameProofAdmitted)
         RestoredFrames.emplace();
       else if (CurrentImg->Arch == Arch::AArch64) {
@@ -92,6 +94,44 @@ void CFGBuilder::convertIndirectTailCalls(LowFunc &Func) {
     }
     return RestoredFrames->count(Addr) != 0;
   };
+  // The other machines have no such proof. There a candidate only has to break
+  // no rule that every tail call keeps.
+  std::optional<std::set<va_t>> JumpsWithin;
+  auto StaysWithin = [&](va_t Addr) {
+    if (!JumpsWithin)
+      JumpsWithin =
+          indirectJumpsWithin(Func, *CurrentImg, OwnedCode, KnownFuncEntries,
+                              addressTakenLabels(*CurrentImg));
+    return JumpsWithin->count(Addr) != 0;
+  };
+  // Retain a displaced, indexed word even when the GP, table bytes or
+  // selector cannot be authenticated. Adding an arbitrary load to GP alone
+  // says nothing about the presence of an indexed table.
+  if (isMIPS(CurrentImg->Arch))
+    for (const auto &Block : Func.Blocks) {
+      if (Block.Ops.empty() || Block.Ops.back().Opcode != NdOp::INDIR_BR)
+        continue;
+      auto It = Insns.find(Block.Ops.back().Addr);
+      if (It == Insns.end() || !It->second.JumpTableTargets.empty())
+        continue;
+      const auto IndexedOffset = [&](const std::vector<LowOp> &Ops) {
+        const int At = mipsGPRelativeLoad(Ops, CurrentImg->Arch,
+                                          CurrentImg->getPointerSize(),
+                                          getInsnAlignment());
+        if (At < 0 || !Ops[At].NumInputs)
+          return false;
+        const LowOp &Read = Ops[At];
+        const auto &Address = Read.Inputs[Read.NumInputs >= 2 ? 1 : 0];
+        uint64_t Base, Index, Disp;
+        bool Scaled;
+        return analyzeTableLoadAddr(Ops, At - 1, Address, Base, Index, Scaled,
+                                    Disp) &&
+               Scaled && Disp;
+      };
+      if (IndexedOffset(Block.Ops) ||
+          IndexedOffset(collectPathOps(Block.StartAddr, It->first)))
+        It->second.IsTableBranch = true;
+    }
   bool Changed = false;
   for (auto &[Addr, Rec] : Insns) {
     // A lack of jump-table targets alone cannot establish a tail call. An
@@ -116,7 +156,8 @@ void CFGBuilder::convertIndirectTailCalls(LowFunc &Func) {
         PendingAmbiguousI386GOTPCBranches.count(Addr) ||
         (PreservePotentialJumpTableBranches &&
          PotentialJumpTableBranches.count(Addr)) ||
-        (UnsafeJumpTableBranches && UnsafeJumpTableBranches->count(Addr)))
+        (UnsafeJumpTableBranches && UnsafeJumpTableBranches->count(Addr)) ||
+        (!NeedsFrameGuard && StaysWithin(Addr)))
       continue;
     rewriteAsIndirectTailCall(Rec);
     Changed = true;
@@ -660,12 +701,20 @@ void CFGBuilder::restoreAdjacentNoReturnCall(InsnRecord &Rec,
     Rec.Ops = std::move(Candidate.Ops);
 }
 
+// SPU branches can write a link outside the ABI link register and
+// change interrupt state. Synthetic fallthrough stubs have no such prefix.
+static bool hasSPUTailPrefix(Arch A, llvm::ArrayRef<LowOp> Ops) {
+  return A == Arch::SPU && Ops.size() > 1 &&
+         (Ops.back().Opcode == NdOp::BRANCH ||
+          Ops.back().Opcode == NdOp::INDIR_BR);
+}
+
 void CFGBuilder::rewriteAsTailCall(InsnRecord &Rec) {
   if (!CurrentImg)
     return;
   va_t Target = Rec.BranchTarget;
 
-  // The instruction's only effect is the control transfer, so drop every op it
+  // For a transfer with no other effects, drop every op it
   // lifted to (e.g. x86 emits a lone BRANCH; ARM also emits a `COPY PC, target`
   // pipeline model whose leftover constant would otherwise pollute
   // call-argument recovery) and replace them with CALL(retReg, target) +
@@ -684,9 +733,8 @@ void CFGBuilder::rewriteAsTailCall(InsnRecord &Rec) {
       std::binary_search(Failures.begin(), Failures.end(), Target);
   if (NeverReturns)
     Transfer.pop_back();
-  if (Rec.DelaySlot) {
-    // A delayed tail jump still performs every prefix and slot effect. Only
-    // its final transfer is replaced; physical-member slices stay stable.
+  if (Rec.DelaySlot || hasSPUTailPrefix(CurrentImg->Arch, Rec.Ops)) {
+    // Only replace the final transfer. Physical-member slices stay stable.
     const int Sequence = Rec.Ops.back().Seq;
     Rec.Ops.pop_back();
     for (size_t I = 0; I < Transfer.size(); ++I) {
@@ -935,11 +983,14 @@ void CFGBuilder::rewriteOwnInteriorTailReturn(const BinaryImage &Img,
   // ordinary tail-call conversion, on both passes of the slot proof.
   const unsigned StoreSize = Img.Arch == Arch::X64 ? 4 : 3;
   const bool ViaThunk =
-      !OwnInteriorCallSites.empty() && Rec.IsBranch && !Rec.IsIndirect &&
-      !Rec.IsCond && Rec.Size == 5 && Rec.Addr >= StoreSize &&
-      OwnInteriorCallSites.count(Rec.Addr - StoreSize) && Rec.Ops.size() == 1 &&
+      Rec.IsBranch && !Rec.IsIndirect && !Rec.IsCond && Rec.Ops.size() == 1 &&
       Rec.Ops.front().Opcode == NdOp::BRANCH &&
-      isX86LinuxPlainReturn(Img, Rec.Addr);
+      ((Img.X86LinuxSites && Img.X86LinuxSites->isReturnThunkJump(
+                                 Img, Rec.Addr, Rec.Size, Rec.BranchTarget)) ||
+       (Rec.Size == 5 && !OwnInteriorCallSites.empty() &&
+        Rec.Addr >= StoreSize &&
+        OwnInteriorCallSites.count(Rec.Addr - StoreSize) &&
+        isX86LinuxPlainReturn(Img, Rec.Addr)));
   if (ViaThunk) {
     const auto &TRI = getTargetRegInfo(Img.Arch);
     auto &Ret = Rec.Ops.front();
@@ -1048,8 +1099,10 @@ void CFGBuilder::rewriteAsIndirectTailCall(InsnRecord &Rec) {
   // architectural bookkeeping into call-argument recovery.
   std::vector<LowOp> Rewritten;
   Rewritten.reserve(BranchIndex + 2);
+  const bool Preserve =
+      Rec.DelaySlot || hasSPUTailPrefix(CurrentImg->Arch, Rec.Ops);
   for (size_t I = 0; I < BranchIndex; ++I)
-    if (Rec.DelaySlot || Keep[I])
+    if (Preserve || Keep[I])
       Rewritten.push_back(Rec.Ops[I]);
 
   LowOp Call;

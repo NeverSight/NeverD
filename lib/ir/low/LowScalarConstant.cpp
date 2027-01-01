@@ -11,6 +11,7 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
+#include "neverd/ir/intrinsics/SPU/Effects.h"
 #include "neverd/ir/low/BlockRegisterConstant.h"
 #include "neverd/ir/low/CallRegisterBody.h"
 #include "neverd/ir/low/MIPS/MIPSIntrinsicShapes.h"
@@ -109,25 +110,13 @@ std::optional<uint64_t> lowScalarConstantResult(
     const auto Right = ValueOf(Op.Inputs[1]);
     if (Left && Right) {
       const auto Width = Op.Inputs[0].Size;
-      uint64_t L = *Left & Mask(Width), R = *Right & Mask(Width);
-      if (Op.Opcode == NdOp::INT_SBOR) {
-        bool Overflow;
-        (void)llvm::APInt(Width * 8, L).ssub_ov(llvm::APInt(Width * 8, R),
-                                                Overflow);
-        return Overflow;
-      }
-      if (Op.Opcode == NdOp::INT_SLESS || Op.Opcode == NdOp::INT_SLESSEQUAL) {
-        // Bias the sign bit instead of converting an out-of-range unsigned
-        // value to a host signed integer.
-        const uint64_t Sign = uint64_t{1} << (Width * 8 - 1);
-        L ^= Sign;
-        R ^= Sign;
-      }
-      Result = Op.Opcode == NdOp::INT_EQUAL      ? L == R
-               : Op.Opcode == NdOp::INT_NOTEQUAL ? L != R
-               : Op.Opcode == NdOp::INT_LESS || Op.Opcode == NdOp::INT_SLESS
-                   ? L < R
-                   : L <= R;
+      if (Op.Opcode != NdOp::INT_SBOR)
+        return compareLowIntegers(Op.Opcode, Width, *Left, *Right);
+      const uint64_t L = *Left & Mask(Width), R = *Right & Mask(Width);
+      bool Overflow;
+      (void)llvm::APInt(Width * 8, L)
+          .ssub_ov(llvm::APInt(Width * 8, R), Overflow);
+      return Overflow;
     }
   } else if (Op.NumInputs == 2 &&
              (Op.Opcode == NdOp::INT_LEFT || Op.Opcode == NdOp::INT_RIGHT ||
@@ -332,6 +321,14 @@ void visitScalarValues(const LowBlock &Block, RegisterConstants &Registers,
                 Op.Inputs[0].Offset < static_cast<uint64_t>(Intrinsic::_Count)
             ? static_cast<Intrinsic>(Op.Inputs[0].Offset)
             : Intrinsic::None;
+    // A taken BISL or BISLED may update interrupt mode between sampling
+    // its target and using it. This leaves the captured word and GPRs
+    // intact. Keep malformed effects as barriers.
+    if (IntrinsicId == Intrinsic::SPUSetInterrupts &&
+        spu::effect(IntrinsicId)->matches(Arch::SPU, Op, [](const NdVar &V) {
+          return V.Offset;
+        }))
+      continue;
     if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
         (Op.Opcode == NdOp::INTRINSIC && !mipsScalarLowShapeIsValid(Op) &&
          !onlyChecksForAFault(IntrinsicId) &&
@@ -402,8 +399,8 @@ bool visitScalarBlockValues(llvm::ArrayRef<LowBlock> Blocks,
 
 bool visitInheritedScalarValues(
     const CallRegisterBodyView &Function, ScalarSelection Pending,
-    ScalarObservation Observe, size_t &Remaining, bool ConditionalEdges = false,
-    bool NumericOnly = false,
+    ScalarObservation Observe, size_t &Remaining,
+    bool AllowPartialForks = false, bool NumericOnly = false,
     llvm::function_ref<bool(const LowBlock &)> EquivalentDetour = {}) {
   if (!lowBlocksShowEveryEntry(Function))
     return true;
@@ -466,7 +463,7 @@ bool visitInheritedScalarValues(
       if (Found == Blocks.end())
         break;
       const auto &Pred = *Found->second;
-      if ((!ConditionalEdges && Pred.Succs.size() != 1) ||
+      if ((!AllowPartialForks && Pred.Succs.size() > 2) ||
           !llvm::is_contained(Pred.Succs, Current.Id) ||
           !Pred.ExceptionalSuccs.empty() || !Pred.ExceptionalPreds.empty() ||
           Pred.InstructionBoundaries.empty())
@@ -483,8 +480,36 @@ bool visitInheritedScalarValues(
       const bool Direct =
           Edge.Control == LowInstructionControl::Branch && Edge.Immediate &&
           !hasLowInstructionControlFlag(Edge.ControlFlags,
-                                        LowInstructionControlFlag::Indirect) &&
-          (ConditionalEdges || !Conditional);
+                                        LowInstructionControlFlag::Indirect);
+      // A register installed before a branch reaches either arm with a
+      // unique predecessor. For call recovery require both ordinary edges
+      // and an unconditional execution of the setup before the transfer.
+      if (!AllowPartialForks && Conditional) {
+        if (!Direct || Pred.Succs.size() != 2 || !Edge.OpCount ||
+            Edge.DelaySlot || *Edge.Immediate == Pred.EndAddr ||
+            hasLowInstructionControlFlag(
+                Edge.ControlFlags, LowInstructionControlFlag::InstructionGuard))
+          break;
+        const auto &Jump = Pred.Ops.back();
+        if (Jump.Opcode != NdOp::COND_BR || Jump.Addr != Edge.Address ||
+            Jump.NumInputs != 2 || !Jump.Inputs[0].isConst() ||
+            Jump.Inputs[0].Offset != *Edge.Immediate)
+          break;
+        const auto *A = Blocks.lookup(Pred.Succs[0]);
+        const auto *B = Blocks.lookup(Pred.Succs[1]);
+        if (!A || !B ||
+            !((A->StartAddr == *Edge.Immediate &&
+               B->StartAddr == Pred.EndAddr) ||
+              (B->StartAddr == *Edge.Immediate &&
+               A->StartAddr == Pred.EndAddr)))
+          break;
+        if (!Spend(A->Preds.size()) || !Spend(B->Preds.size()))
+          return false;
+        if (!llvm::is_contained(A->Preds, Pred.Id) ||
+            !llvm::is_contained(B->Preds, Pred.Id))
+          break;
+      } else if (!AllowPartialForks && Pred.Succs.size() != 1)
+        break;
       const bool Taken = Direct && *Edge.Immediate == Current.StartAddr;
       const bool Fallthrough = (Edge.Control == LowInstructionControl::None ||
                                 (Direct && Conditional)) &&
@@ -611,7 +636,7 @@ std::map<const LowOp *, uint64_t> lowIntrinsicRegisterConstants(
       !visitInheritedScalarValues(
           CallRegisterBodyView(Function),
           [&](const LowOp &Op) { return Select(Op) && !Result.count(&Op); },
-          Observe, Remaining, /*ConditionalEdges=*/true, /*NumericOnly=*/true,
+          Observe, Remaining, /*AllowPartialForks=*/true, /*NumericOnly=*/true,
           EquivalentDetour))
     return {};
   return Result;

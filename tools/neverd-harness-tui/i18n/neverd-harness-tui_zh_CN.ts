@@ -4,6 +4,22 @@
   <context>
     <name>neverd::harness::TerminalText</name>
     <message>
+      <source>Later updates stay with the previous answer.</source>
+      <translation>后续补充会保留在上一个回答里。</translation>
+    </message>
+    <message>
+      <source>Send again with the original context? Your draft stays here. Switch back to the previous answer to see its follow-ups.</source>
+      <translation>沿用原问题的上下文重新发送？当前草稿会保留。切回原答案即可查看当时的追问。</translation>
+    </message>
+    <message>
+      <source>Cannot read the collaboration profile.</source>
+      <translation>无法读取协作配置文件。</translation>
+    </message>
+    <message>
+      <source>Token file</source>
+      <translation>令牌文件</translation>
+    </message>
+    <message>
       <source>
 
 Project  </source>
@@ -146,9 +162,9 @@ Esc      返回</translation>
 </translation>
     </message>
     <message>
-      <source>Enter    Send or queue in chat; select in lists
+      <source>Enter    Send (during a task: %1); select in lists
 </source>
-      <translation>Enter    发送或排队，在列表中选择
+      <translation>Enter    发送（任务运行时：%1），在列表中选择
 </translation>
     </message>
     <message>
@@ -164,8 +180,8 @@ Esc      返回</translation>
       <translation>Ctrl-P 命令</translation>
     </message>
     <message>
-      <source>Enter Send/Queue</source>
-      <translation>Enter 发送/排队</translation>
+      <source>Send</source>
+      <translation>发送</translation>
     </message>
     <message>
       <source>Enter a file path.</source>
@@ -262,10 +278,6 @@ F10      退出
     <message>
       <source>F5   Send or queue message</source>
       <translation>F5   发送或排队</translation>
-    </message>
-    <message>
-      <source>F5 Send/Queue</source>
-      <translation>F5 发送/排队</translation>
     </message>
     <message>
       <source>F6   Steer current run</source>
@@ -828,6 +840,22 @@ F10      退出
     <message>
       <source>Set start</source>
       <translation>设为起点</translation>
+    </message>
+    <message>
+      <source>Add multiple files…</source>
+      <translation>批量添加文件…</translation>
+    </message>
+    <message>
+      <source>One absolute file path per line</source>
+      <translation>每行输入一个文件的绝对路径</translation>
+    </message>
+    <message>
+      <source>Paste image</source>
+      <translation>粘贴图片</translation>
+    </message>
+    <message>
+      <source>No clipboard image available. Choose a file with F3.</source>
+      <translation>无法读取剪贴板图片。按 F3 选择本地文件。</translation>
     </message>
   </context>
   <context>

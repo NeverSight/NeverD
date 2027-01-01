@@ -6,7 +6,7 @@
 
 > このページは[英語版ガイド](../runtime-modules.md)を要約したものです。契約の全文、上限、すべての操作は英語版にあります。
 
-`NeverDModules` は、呼び出し元が提供するバイナリファイルとデバッグファイルの、形式に依存しないカタログを管理します。システムファイルも独自にビルドしたモジュールも、同じインターフェースを使います。準備は即時または遅延で行われ、デバッグ ID は厳密に検証され、ゲストへのマッピングはトランザクションとして扱われ、リソースは検証済みの CPU 停止位置で修復できます。C SDK、Python バインディング、JSON Lines CLI は、同じ永続的な生バッファ実行オーナーを公開します。登録される環境は `buffer` だけで、ほかの種類は明示的に失敗します。Windows ドライバーと Ring3 のアダプターは別の利用側です。
+`NeverDModules` は、呼び出し元が提供するバイナリファイルとデバッグファイルの、形式に依存しないカタログを管理します。システムファイルも独自にビルドしたモジュールも、同じインターフェースを使います。準備は即時または遅延で行われ、デバッグ ID は厳密に検証され、ゲストへのマッピングはトランザクションとして扱われ、リソースは検証済みの CPU 停止位置で修復できます。C SDK、Python バインディング、JSON Lines CLI は、`buffer` と `linux-kernel` に共通の永続的な実行コンテキストを使います。Windows ドライバーと Ring3 のアダプターは独立しています。
 
 ## 入力の宣言と準備
 
@@ -69,13 +69,15 @@ CLI はこれらの関数を呼び出すだけです。`inspect` は入力を準
 
 `BackendHooks::ResourcePause` は任意で純粋な受け入れポリシーであり、ファイル IO、モジュールの解決、CPU の実行を行ってはなりません。型付きの `ExecutionExitKind::ResourcePause` が後から届いて初めて最終的なバックエンド検証が公開され、`ResourcePause` は障害、アクセス、実際の `ResumePC`、再開の種類、必要な権限マスク全体を記録します。ソフトウェアの Unicorn x64 アダプターは命令フェッチ境界、スカラー整数の MOV/MOVZX/MOVSX/MOVSXD ロード、正確な `REP MOVSB` の反復を受け入れ、それ以外の形は従来の動作のままです。一時停止が保留中の間は CPU の変更とスナップショットが拒否され、`ExecutionSession::acknowledgeResourcePause()` は必須の継続 PC を保持し、次の実行はそれを使わなければなりません。`ExecutionEnvironment::prepareExecution` はアダプターのメタデータを完成させ、`ExecutionEnvironment::prepareCPUEntry` は CPU に入るたびに、コミット済み RAM の OS 側の投影を更新し、`SessionModelHooks` は `Stop`、`Emulate`、`Defer` による独立した OS 受け入れ境界を加えます。
 
+ARM64 の Unicorn では、境界に揃った命令フェッチを再開できます。LDR または LDUR 系の整数ロードは、単一レジスターへの自然境界に揃った読み取りで、ベースレジスターの更新がない場合に再試行できます。
+
 ## 一時停止をまたぐ時間ポリシー
 
 `ExecutionBudget::create()` は絶対期限のポリシーを維持し、`createWithTimePolicy(..., ExecutionTimePolicy::ActiveWork)` は `enterWork()` のスコープを通じて累積の実作業時間を数えるため、停止している間隔は時間を消費しません。命令とイベントのクレジットは保持され、補充されることはありません。これは任意のホストコールバックに対する厳密な実時間の上限ではありません。
 
 ## 永続実行 C API
 
-[`NeverDCAPIExecution.h`](../../include/neverd/sdk/NeverDCAPIExecution.h) は、解析セッションとは独立した 15 個の実行エクスポートを提供します。サイズが正確な `neverd_execution_options_v1` は `struct_size`、有効な `module_set` ハンドル、必須の `configuration_json` を持ち、呼び出し元がそのハンドルを破棄しても、実行はソースの状態を保持します。設定には明示的な `environment` と、任意の `run` 制御および `bindings` があります。`buffer` 種別は OS ローダーなしで、呼び出し元が提供する命令バイトとデータバイトを受け付け、ほかの種別はフォールバックせず、未サポートとして失敗します。
+[`NeverDCAPIExecution.h`](../../include/neverd/sdk/NeverDCAPIExecution.h) は、解析セッションとは独立した 15 個の実行エクスポートを提供します。サイズが正確な `neverd_execution_options_v1` は `struct_size`、有効な `module_set` ハンドル、必須の `configuration_json` を持ち、呼び出し元がそのハンドルを破棄しても、実行はソースの状態を保持します。設定には明示的な `environment` と、任意の `run` 制御および `bindings` があります。`buffer` 種別は OS ローダーなしで、呼び出し元が提供する命令バイトとデータバイトを受け付けます。[`linux-kernel`](../linux-kernel.md) ではカーネル関数やモジュールを実行できます。未知の種別はエラーになります。
 
 ```json
 {
@@ -169,7 +171,9 @@ C++ の [`ExecutionRunJSON`](../../include/neverd/emulation/ExecutionRunJSON.h) 
 }
 ```
 
-時間ポリシーは `active_work` または `absolute_deadline` で、デコードしても予算は作成もリセットもされません。`executionSupplyFromJSON` が受け付けるのは `token` と `bindings` だけで、トークンは `owner`、`version`、`sequence` からなります。`guestInvocationFromJSON` には明示的なエントリとスカラー ABI（`win64`、`sysv_amd64`、`aapcs64`）が必要です。空の `instance_id` は絶対ゲストアドレスを選び、空でなければ `entry` は RVA になり、バッファポインタは `buffer` と任意の `offset` を使います。入力はすべて最大 2 MiB で、未知または重複したフィールド、小数、uint64 のオーバーフローは明示的に失敗し、符号なしフィールドは JSON 整数または 10 進/`0x` 文字列を受け付けます。エンコーダーは `schema_version: 1` を返し、すべての uint64 値を 16 進文字列で書き出します。
+時間ポリシーは `active_work` または `absolute_deadline` で、デコードしても予算は作成もリセットもされません。`executionSupplyFromJSON` が受け付けるのは `token` と `bindings` だけで、トークンは `owner`、`version`、`sequence` からなります。`guestInvocationFromJSON` には明示的なエントリとスカラー ABI（`win64`、`linux_kernel_i386`、`sysv_amd64`、`aapcs64`）が必要です。空の `instance_id` は絶対ゲストアドレスを選び、空でなければ `entry` は RVA になり、バッファポインタは `buffer` と任意の `offset` を使います。入力はすべて最大 2 MiB で、未知または重複したフィールド、小数、uint64 のオーバーフローは明示的に失敗し、符号なしフィールドは JSON 整数または 10 進/`0x` 文字列を受け付けます。エンコーダーは `schema_version: 1` を返し、すべての uint64 値を 16 進文字列で書き出します。
+
+i386 カーネルでは、ゲストアドレスと引数の各スロットは 32 ビットです。64 ビット整数を渡すには `{"u64":"0x1234567800000001"}` を指定します。呼び出しオブジェクトで `"return_u64":true` を指定すると、戻り値の 2 ワードを結合します。2 ワードをまとめてスタックに置くために飛ばしたレジスタも、上限の 64 ワードに含まれます。
 
 ## 永続ワークロードと環境
 

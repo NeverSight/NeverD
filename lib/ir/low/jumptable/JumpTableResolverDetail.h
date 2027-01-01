@@ -37,6 +37,7 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
+#include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/symbolic/SymExpr.h"
 
@@ -229,6 +230,30 @@ loadAddressCarrier(const std::vector<LowOp> &Ops, int Before, va_t InsnAddr,
 /// Reaching-definition index of \p V searching backward from \p FromIdx, or -1.
 int reachingDefIdx(const std::vector<LowOp> &Ops, int FromIdx, const NdVar &V);
 
+/// The linked n32 address is a word in a wider GPR. Match only an exact
+/// low-word extraction by this instruction, including one in a delay slot.
+inline bool isMIPSLowWord(const LowOp &Op) {
+  return Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
+         Op.Output.isTemp() && Op.Output.Size == sizeof(uint32_t) &&
+         Op.Inputs[0].Size == sizeof(uint64_t) && Op.Inputs[1].isConst() &&
+         !Op.Inputs[1].Offset;
+}
+
+inline int mipsWordSource(const std::vector<LowOp> &Ops, int At,
+                          const NdVar &V) {
+  if (!V.isTemp())
+    return -1;
+  const int D = reachingDefIdx(Ops, At - 1, V);
+  return D >= 0 && Ops[D].Output == V && Ops[D].Addr == Ops[At].Addr &&
+                 isMIPSLowWord(Ops[D])
+             ? D
+             : -1;
+}
+
+/// Load supplying the relative offset of a MIPS register jump, or -1.
+int mipsGPRelativeLoad(const std::vector<LowOp> &Ops, Arch Target,
+                       unsigned PointerSize, unsigned Alignment);
+
 /// Find the definition of a LOAD address through copies and widening of a
 /// complete guest pointer into the internal VA container. Narrow offsets and
 /// signed extensions do not preserve that coordinate.
@@ -250,9 +275,22 @@ uint64_t traceToRegister(const std::vector<LowOp> &Ops, int FromIdx, NdVar V);
 uint64_t traceRegSource(const std::vector<LowOp> &Ops, int FromIdx,
                         uint64_t RegOff);
 
+/// A 64-bit machine without an extending shift computes `zext(X) << K` for a
+/// 32-bit X as `(X << 32) >> (32 - K)`.  Whether \p Op is the first shift.
+bool raisesLowHalf(const LowOp &Op);
+
+/// Adjacent shift and mask of a MIPS DEXT of the low word.
+bool extractsLowWord(const LowOp &Shift, const LowOp &Mask);
+/// K where \p Op has the form of the second shift.  Whether its operand is
+/// `X << 32` is for the caller to prove.
+std::optional<uint32_t> raisedHalfScale(const LowOp &Op);
+/// The index of the first shift where \p Ops[Second] is the second one of a
+/// pair, or -1.
+int raisedHalfSource(const std::vector<LowOp> &Ops, int Second);
+
 /// If a nd-var is a scaled index (traced through COPY/ZEXT/SEXT to an
-/// INT_MULT(reg, const>1) or INT_LEFT(reg, const)), return the source index
-/// register; otherwise InvalidVA.
+/// INT_MULT(reg, const>1), an INT_LEFT(reg, const) or the pair of shifts
+/// above), return the source index register; otherwise InvalidVA.
 uint64_t scaledIndexReg(const std::vector<LowOp> &Ops, int FromIdx, NdVar V,
                         NdVar *IndexValue = nullptr,
                         va_t *IndexUseAddr = nullptr,
@@ -420,6 +458,21 @@ bool frameSlotKey(const std::vector<LowOp> &Ops, int FromIdx, NdVar AddrV,
 //===----------------------------------------------------------------------===//
 // Table entry decoding
 //===----------------------------------------------------------------------===//
+
+/// A value at the operation that reads it.
+struct ValueUse {
+  NdVar Value;
+  va_t Addr = InvalidVA;
+  int Seq = -1;
+};
+
+/// Where the indirect jump of \p Ops goes, at the operation that reads it.
+/// `jalr` and `bctr` clear low bits no instruction address has, and every
+/// published target is aligned to \p InsnAlignment, so the word they clear
+/// names the same place.
+std::optional<ValueUse> jumpAddressUse(llvm::ArrayRef<LowOp> Ops,
+                                       uint16_t PointerSize,
+                                       uint32_t InsnAlignment);
 
 /// Decode a single table entry into a target address.  When HasTargetBase is
 /// set, the target is `TargetBase + entry * Scale`; otherwise relative tables

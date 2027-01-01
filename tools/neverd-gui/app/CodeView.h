@@ -19,6 +19,7 @@
 #include <QVarLengthArray>
 #include <QVector>
 #include <QWidget>
+#include <functional>
 #include <optional>
 #include <tuple>
 
@@ -49,6 +50,9 @@ public:
   /// workbench closes.
   bool fast() const { return fast_; }
   void setFast(bool enabled);
+  /// A reading preference for this workbench, never an emitter option.
+  bool stackLayout() const { return stackLayout_; }
+  void setStackLayout(bool visible);
   /// Whether each start of the workbench begins with fast pseudocode: no
   /// unless Options > General turned it on, since the fast text is less
   /// exact than the full decompilation.
@@ -64,11 +68,13 @@ public:
 signals:
   void changed();
   void fastChanged();
+  void stackLayoutChanged(bool visible);
   void assemblyChanged();
 
 private:
   SourceDefaults();
   bool fast_;
+  bool stackLayout_ = false;
 };
 
 /// Text of one function in a code representation: C pseudocode (native or
@@ -112,8 +118,12 @@ public:
   QJsonObject defaultSourceOptions() const;
   void clear();
   /// Replace the document without a native function, edit metadata or
-  /// addresses.
-  void showRecovered(const QString &language, const QString &source);
+  /// addresses. A source excerpt keeps the original gutter numbers; its
+  /// cursor and evidence offsets remain local and zero-based.
+  void showRecovered(const QString &language, const QString &source,
+                     int firstLine = 1);
+  /// Give the original-source listing the same tokens, not navigation targets.
+  StyledLine sourceListingLine(int row) const;
   /// A language change must not discard the current cursor or scroll position.
   void setRecoveryStatus(const QString &status);
   /// Stop obsolete requests/pages, including an in-flight analysis process
@@ -221,7 +231,9 @@ public:
   void setSearchHighlight(const ViewSearchQuery &query);
   QString searchSeed() const;
   /// Move the cursor to \p line and reveal it.
-  void setCursorLine(int line) { moveCursor(line, 0, false); }
+  void setCursorLine(int line, int column = 0) {
+    moveCursor(line, column, false);
+  }
   /// Select the whole text, as Ctrl+A does, without moving the view.
   void selectAll();
   /// The displayed line the cursor is on.
@@ -242,6 +254,8 @@ public:
   bool anyFolded() const { return library_.anyFolded(); }
   /// Some recognized library operation shows as its summary.
   bool libraryFolded() const { return library_.libraryFolded(); }
+  bool offersStackLayout() const;
+  bool stackLayoutVisible() const;
   /// Code with the declarations before its definition: C's includes and
   /// declarations, or what an LLVM IR function refers to.
   bool hasPrelude() const;
@@ -251,14 +265,18 @@ public:
   bool hasEpilogue() const;
   bool epilogueFolded() const;
   void setEpilogueFolded(bool folded);
-  /// The source line that declares type or macro \p name in this code: a
-  /// typedef, struct, union, enum or #define.  Functions are named in the
-  /// binary and navigate there instead.  In LLVM IR, the line that defines a
-  /// global (`@name`), type, value or block (`%name`), attribute group (`#0`)
-  /// or metadata (`!4`).
+  /// The source line declaring a type, macro or NeverD inline helper.
+  /// Image functions navigate to the binary instead. In LLVM IR, the line
+  /// defining a global (`@name`), type, value or block (`%name`), attribute
+  /// group (`#0`) or metadata (`!4`).
   std::optional<int> declarationLine(const QString &name) const;
   /// Show the declaration of \p name, expanding the fold that holds it.
   bool goToDeclaration(const QString &name);
+  /// Inline helpers have no address in the disassembly's jump history.
+  bool canNavigateHelper(bool forward) const {
+    return !(forward ? helperForward_ : helperBack_).isEmpty();
+  }
+  bool navigateHelper(bool forward);
   /// The block address the goto label \p name stands for, with the source
   /// line that defines it, when the shown code defines that label.
   std::optional<std::pair<Address, int>>
@@ -288,7 +306,9 @@ public:
   void setFolded(bool folded);
   /// Fold the header's block, or the innermost block containing the cursor.
   bool setCurrentBlockFolded(bool folded);
-  const QString &status() const { return status_; }
+  QString status() const { return notice_ ? notice_() : status_; }
+  /// Refresh the language of the completed page without requesting it again.
+  void retranslatePage();
   /// Pages of the current function are still arriving.
   bool loading() const { return loading_; }
   bool interrupted() const { return interrupted_; }
@@ -308,11 +328,9 @@ public:
                                                              int column) const;
 
 signals:
-  /// A page of fast pseudocode came without the function's text: \p program
-  /// when the fast route does not read the loaded program at all, otherwise
-  /// because it leaves this function out; \p reason says why. The text is
-  /// left as it was for the window to show the function another way.
-  void fastDeclined(bool program, const QString &reason);
+  /// The fast route does not support this program. A refusal for a
+  /// single function stays in the fast view.
+  void fastDeclined(const QString &reason);
   /// The cursor moved to a row mapped to \p address, not by selectAddress or
   /// revealAddress following the disassembly.
   void locationChanged(neverd::gui::Address address);
@@ -353,6 +371,13 @@ private:
   quint64 beginLoad(Address function, const QString &representation,
                     std::optional<QJsonObject> options, bool here,
                     bool refresh = false);
+  /// A marked first page while the replica reads the whole program.
+  void requestFastPreview(quint64 serial);
+  void cancelOwnerFastRead();
+  void clearPageData();
+  void updatePageStatus();
+  void showReadFailure(const QString &reason);
+  bool showsFastPreview() const;
   void request(int offset, quint64 serial, bool refresh = false,
                bool allowWholeSource = true, bool tryBoundedFast = true);
   /// Takes a page of the text being read, at \p offset: the offset of the
@@ -369,9 +394,11 @@ private:
                       qint64 pageOffset);
   /// Load the function's source without symbolic simplification, saying
   /// \p why in the status line when it arrives.
-  void showOrdinary(const QString &why);
+  void showOrdinary(std::function<QString()> why);
   /// The library regions of the loaded function, its prelude and epilogue.
   QJsonArray foldRegions() const;
+  QString preludeCaption() const;
+  QString epilogueCaption() const;
   /// The source line where the epilogue begins.
   int epilogueLine() const;
   /// The token at a line and column; in LLVM IR, a name with its sigil.
@@ -392,10 +419,16 @@ private:
   void rebuildLines(bool append = false);
   /// Position in the displayed text of a line and column.
   int displayPosition(int line, int column) const;
+  /// Scroll horizontally to show the given range on a displayed line.
+  void revealColumns(int line, int begin, int end);
+  /// Cursor and optional selection anchor, in the worker's original text.
+  std::pair<int, std::optional<int>> sourcePoints() const;
   QString regionAt(const QPoint &position) const;
   QString blockAt(const QPoint &position) const;
   void updateMouseCursor(const QPoint &position);
   void setRegionFolded(const QString &id, bool folded);
+  void changeProjection(const std::function<void()> &change);
+  bool revealStackRange(int begin, int end);
   void highlightLine(Line &line, bool &inComment) const;
   void updateMetrics();
   void updateRange();
@@ -521,6 +554,14 @@ private:
     int cursorLine = 0, cursorColumn = 0, topLine = 0;
   };
   std::optional<SourcePlace> placeAfterLoad_;
+  struct HelperPlace {
+    SourcePlace source;
+    int horizontal;
+    bool folded;
+  };
+  HelperPlace currentHelperPlace() const;
+  void clearHelperHistory();
+  QVector<HelperPlace> helperBack_, helperForward_;
   /// The places keepPlace kept, newest last, with the text they were in.
   struct KeptPlace {
     Address address = 0, function = 0;
@@ -532,16 +573,18 @@ private:
   /// The place kept at \p address, if the code is shown as it was then.
   const KeptPlace *keptPlace(Address address) const;
   SourcePlace currentPlace() const;
+  void restorePlace(SourcePlace place);
   /// The first shown line at or after a source line.
   int shownLine(int sourceLine) const;
   QString representation_, status_, highlight_;
   ViewSearchQuery SearchHighlight;
-  /// Why the source on its way is not the one asked for (showOrdinary).
-  QString statusNote_;
+  /// Short-lived messages and the explanation for a fallback (showOrdinary)
+  /// are translated when displayed, not when the worker replies.
+  std::function<QString()> notice_, statusNote_;
   QJsonObject sourceOptions_, renderedOptions_;
   QJsonObject RecoveryReport, RecoveryOptions;
   quint64 serial_ = 0;
-  quint64 boundedFastRead_ = 0;
+  quint64 ownerFastRead_ = 0;
   quint64 DocumentVersion = 0;
   bool inComment_ = false, loading_ = false, foldAfterLoad_ = false;
   bool complete_ = false;
@@ -639,6 +682,7 @@ private:
   /// The language the first page names, and how many declarations it shows
   /// as C because that language could not spell them.
   QString pageLanguage_;
+  int firstDisplayedLine_ = 1;
   int unread_ = 0;
   /// The source names of every page by their spelling, and those spellings
   /// by their first character, longest first.
@@ -662,6 +706,8 @@ private:
   struct Declarations {
     /// Types and macros, by their source lines.
     QHash<QString, int> types;
+    /// Inline helper definitions emitted alongside the function.
+    QHash<QString, int> helpers;
     /// Functions declared with an assembler label: source line and symbol.
     QHash<QString, std::pair<int, QString>> linked;
     /// Globals declared at image addresses.
@@ -746,10 +792,10 @@ public:
   /// Whether the Fast toggle applies to \p representation: Pseudocode and
   /// C, whose place the fast text takes.
   static bool offersFast(const QString &representation);
-  /// What the window shows of the selector's representation: the fast text
-  /// while the Fast toggle is on and the program and function have it, the
-  /// selector's representation otherwise. Source edits and number formats
-  /// ask this; the window's identity is representation().
+  /// What the window shows of the selector's representation: assembly in
+  /// this window, otherwise Fast where enabled or the full source.
+  /// Source edits and number formats ask this; the window's identity is
+  /// representation().
   QString shownRepresentation() const;
   /// Whether a representation shows source code rather than an IR: the
   /// pseudocode window holds it.
@@ -766,6 +812,8 @@ signals:
 
 private:
   void updateStatus();
+  bool offersAssembly() const;
+  void switchAssembly();
   /// Loads the function shown again, as the Fast toggle now has it.
   void showAgain();
   /// The representations the loaded program offers: C beside Pseudocode
@@ -775,16 +823,20 @@ private:
   Session &session_;
   QComboBox *selector_;
   QWidget *documentBar_ = nullptr;
-  QToolButton *fast_, *fold_, *lock_, *optimize_;
+  QToolButton *fast_, *assembly_, *stackLayout_, *fold_, *lock_, *optimize_;
   QLabel *status_;
   CodeText *text_;
+  /// Local source choices do not apply to the instruction page. Restore
+  /// them only when returning to that same function and representation.
+  struct SourceReading {
+    Address function;
+    QString representation;
+    QJsonObject options;
+  };
+  std::optional<SourceReading> beforeAssembly_;
   /// Whether the fast route reads the loaded program; until a page says it
   /// does not, it is taken to.
   bool fastReads_ = true;
-  /// The function the fast route leaves out that the window shows the full
-  /// decompilation of instead, and why it is left out.
-  std::optional<Address> fastLeftOut_;
-  QString fastNote_;
   /// Why the fast route does not read the loaded program.
   QString fastRefusal_;
 };

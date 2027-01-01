@@ -218,6 +218,75 @@ TEST_F(ExecutionCAPI, UnregisteredWindowsAdapterIsRejectedEvenWithCPUEnabled) {
   EXPECT_NE(error().find("unsupported execution environment: windows-driver"),
             std::string::npos);
 }
+TEST_F(ExecutionCAPI, LinuxModuleReportAndLookupShareThePublishedInstance) {
+#ifndef NEVERD_KERNEL_FIXTURE_DIR
+  GTEST_SKIP() << "Clang and ld.lld kernel fixtures unavailable";
+#else
+  add("module",
+      std::filesystem::path(NEVERD_KERNEL_FIXTURE_DIR) / "AArch64-O2.ko");
+  create(j::Object{
+      {"environment", j::Object{{"kind", "linux-kernel"},
+                                {"cpu", j::Object{{"backend", "unicorn"}}},
+                                {"module_id", "module"},
+                                {"symbol", "init_module"},
+                                {"monotonic_ns", 7},
+                                {"cleanup", true}}},
+      {"run", j::Object{{"pause_stages", j::Array{"returned"}}}}});
+  ASSERT_NE(Run, 0u);
+  ASSERT_EQ(neverd_module_set_destroy(Sources, &Error), 1) << error();
+  Sources = 0;
+  auto E = command(j::Object{{"op", "run"}});
+  ASSERT_TRUE(E.getAsObject());
+  ASSERT_EQ(E.getAsObject()->getString("stage"), "returned");
+  auto S = command(j::Object{
+      {"op", "lookup"}, {"instance_id", "module"}, {"symbol", "guest_state"}});
+  ASSERT_TRUE(S.getAsObject());
+  ASSERT_TRUE(S.getAsObject()->getString("address"));
+  auto Bytes = command(j::Object{{"op", "read"},
+                                 {"address", *S.getAsObject()->get("address")},
+                                 {"size", 8}});
+  ASSERT_TRUE(Bytes.getAsObject());
+  EXPECT_EQ(Bytes.getAsObject()->getString("bytes_hex"), "2a00000000000000");
+  ASSERT_EQ(neverd_execution_resume(Run, &Error), 1) << error();
+  E = event();
+  ASSERT_TRUE(E.getAsObject());
+  EXPECT_EQ(E.getAsObject()->getString("state"), "completed");
+  auto I = command(j::Object{{"op", "inspect"}});
+  ASSERT_TRUE(I.getAsObject());
+  auto *Report = I.getAsObject()->getObject("environment_report");
+  ASSERT_TRUE(Report);
+  EXPECT_EQ(Report->getString("module_id"), "module");
+  EXPECT_EQ(Report->getInteger("init_status"), 0);
+  EXPECT_EQ(Report->getBoolean("cleanup_returned"), true);
+  ASSERT_TRUE(Report->getObject("kernel_calls"));
+  EXPECT_EQ(Report->getObject("kernel_calls")->getString("ktime_get_ns"),
+            "0x1");
+#endif
+}
+TEST_F(ExecutionCAPI, LinkedLinuxKernelExecutesAtHighX86Addresses) {
+#ifndef NEVERD_KERNEL_FIXTURE_DIR
+  GTEST_SKIP() << "Clang and ld.lld kernel fixtures unavailable";
+#else
+  add("kernel",
+      std::filesystem::path(NEVERD_KERNEL_FIXTURE_DIR) / "X64-linked.elf");
+  create(j::Object{
+      {"environment", j::Object{{"kind", "linux-kernel"},
+                                {"cpu", j::Object{{"backend", "unicorn"}}},
+                                {"module_id", "kernel"},
+                                {"symbol", "accumulate"},
+                                {"arguments", j::Array{7, 4}}}}});
+  ASSERT_NE(Run, 0u);
+  auto E = event();
+  ASSERT_TRUE(E.getAsObject());
+  EXPECT_EQ(E.getAsObject()->getString("state"), "completed");
+  auto I = snapshot();
+  ASSERT_TRUE(I.getAsObject());
+  auto *Report = I.getAsObject()->getObject("environment_report");
+  ASSERT_TRUE(Report);
+  EXPECT_EQ(Report->getBoolean("relocatable"), false);
+  EXPECT_EQ(Report->getString("return_value"), "0x2A");
+#endif
+}
 TEST_F(ExecutionCAPI, CreateOwnsItsInputsAndRunsOnlyWhenAsked) {
   create(config());
   ASSERT_NE(Run, 0u);

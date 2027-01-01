@@ -89,6 +89,8 @@ struct TargetRegisterRange {
 /// respectively before CALL and at the callee entry (including its return PC).
 struct IntegerArgumentLayout {
   llvm::ArrayRef<uint64_t> Registers;
+  /// Distance between consecutive integer arguments on the stack. For a
+  /// value in a register use TargetRegInfo::integerRegisterWordBytes().
   uint16_t SlotBytes = 0;
   int64_t CallStackBase = 0;
   int64_t EntryStackBase = 0;
@@ -214,9 +216,9 @@ struct TargetRegInfo {
   /// by getTargetRegInfo().
   bool HasSegmentAddressSpaces = false;
 
-  /// Ordinary arithmetic writes the condition flags (x86), rather than only
-  /// the flag-setting forms of each instruction, so flag lowering leaves many
-  /// flag writes nothing reads.  Set by getTargetRegInfo().
+  /// Ordinary arithmetic writes the condition flags (x86, Thumb), rather than
+  /// only the flag-setting forms of each instruction, so flag lowering leaves
+  /// many flag writes nothing reads.  Set by getTargetRegInfo().
   bool ArithmeticWritesFlags = false;
 
   /// An auto-declared unknown external callee must use a variadic prototype so
@@ -519,11 +521,13 @@ struct TargetRegInfo {
 
   /// n32 and EABI pass and return words as wide as their registers, wider
   /// than their addresses; the AVR, as wide as its register pairs, narrower.
-  unsigned integerReturnWordBytes() const {
+  /// SPU uses a single preferred word within a quadword parameter slot.
+  unsigned integerRegisterWordBytes() const {
     return isMIPSN32(TheArch) || isMIPSEABI(TheArch) || isAVR(TheArch)
                ? FullRegWidth
                : PointerSize;
   }
+  unsigned integerReturnWordBytes() const { return integerRegisterWordBytes(); }
   unsigned integerReturnWordOffset(unsigned Lane) const {
     return (IntegerReturnPairHighFirst ? 1 - Lane : Lane) *
            integerReturnWordBytes();

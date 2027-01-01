@@ -18,6 +18,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <string>
+#include <vector>
 
 using namespace neverd;
 using fasttest::functionText;
@@ -217,6 +218,36 @@ void expectHasNo(const std::string &Text, const char *Name,
         << Function;
 }
 
+TEST(FastPartialWrite, ABitScanOnTheNegativeEdgeNeedsNoOldDestination) {
+  // TEST RDI, RDI. Only change JS to JNS. Both functions scan RDI into
+  // RSI and return it on the taken edge. JNS admits a zero source.
+  const uint8_t Code[] = {0x48, 0x85, 0xff, 0x78, 0x03, 0x31, 0xc0, 0xc3,
+                          0x48, 0x0f, 0xbd, 0xf7, 0x48, 0x89, 0xf0, 0xc3,
+                          0x48, 0x85, 0xff, 0x79, 0x03, 0x31, 0xc0, 0xc3,
+                          0x48, 0x0f, 0xbd, 0xf7, 0x48, 0x89, 0xf0, 0xc3};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = Base;
+  Image.Entry = Base + 0x1000;
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const auto Text = fasttest::decompile(
+      Image, {{Image.Entry, "negative"}, {Image.Entry + 16, "nonnegative"}});
+  const auto Signature = [&](const char *Name) {
+    const auto Function = functionText(Text, Name);
+    return Function.substr(0, Function.find(')'));
+  };
+  const auto Negative = Signature("negative");
+  const auto Nonnegative = Signature("nonnegative");
+  EXPECT_NE(Negative.find("rdi"), std::string::npos) << Text;
+  EXPECT_NE(Nonnegative.find("rdi"), std::string::npos) << Text;
+  EXPECT_EQ(Negative.find("rsi"), std::string::npos) << Text;
+  EXPECT_NE(Nonnegative.find("rsi"), std::string::npos) << Text;
+}
+
 // Win64 leaves the rest of a narrow argument's register unspecified, and a
 // compiler sets only the byte. The byte is the argument, though the function
 // called reads the whole register: what the register held before is no
@@ -291,6 +322,45 @@ TEST(FastPartialWrite, ABlockLeavesTheBytesLaterOnesRead) {
             {"rax = ((uint32_t)rax << 8 & 0xffffffffffffff00) | *rcx;"});
 }
 
+TEST(FastPartialWrite, OnlyTheBytesReadAfterALongLoopReachItsEntry) {
+  for (bool Wide : {false, true}) {
+    SCOPED_TRACE(Wide);
+    std::vector<uint8_t> Bytes{0x8a, 0x17}; // mov dl, [rdi]
+    const auto Head = Bytes.size();
+    // Both sides of each branch lead to a sum in a new block. Its low
+    // byte only needs the previous sum's low byte, even on the back edge.
+    for (unsigned I = 0; I != 257; ++I)
+      Bytes.insert(Bytes.end(), {0x85, 0xf6,            // test esi, esi
+                                 0x74, 0x01, 0x90,      // je sum; nop
+                                 0x48, 0x8d, 0x52, 3}); // sum: lea rdx, [rdx+3]
+    Bytes.insert(Bytes.end(), {0x83, 0xee, 1, 0x0f, 0x85}); // sub esi,1; jne
+    const uint32_t Back = 0u - static_cast<uint32_t>(Bytes.size() + 4 - Head);
+    for (unsigned Shift = 0; Shift != 32; Shift += 8)
+      Bytes.push_back(static_cast<uint8_t>(Back >> Shift));
+    if (Wide)
+      Bytes.insert(Bytes.end(), {0x48, 0x89, 0xd0, 0xc3}); // mov rax,rdx; ret
+    else
+      Bytes.insert(Bytes.end(), {0x0f, 0xb6, 0xc2, 0xc3}); // movzx eax,dl; ret
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::ELF;
+    Image.Base = Base;
+    Image.Entry = Base + 0x1000;
+    fasttest::mapBytes(Image, ".text", Image.Entry,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       Bytes.data(), Bytes.data() + Bytes.size());
+    const auto Text = fasttest::decompile(Image, {{Image.Entry, "tally"}});
+    if (Wide)
+      expectHas(
+          Text, "tally",
+          {"tally(uint8_t *rdi, uint32_t rsi, uint64_t rdx)", "return rdx;"});
+    else
+      expectHas(Text, "tally",
+                {"tally(uint8_t *rdi, uint32_t rsi)", "return (uint8_t)rdx;"});
+  }
+}
+
 // The low bytes of a sum are made of the low bytes of what it adds: what a
 // register whose low byte alone was set held above it is no part of them.
 TEST(FastPartialWrite, WhatStandsAboveTheByteIsNoPartOfASumsLowBytes) {
@@ -313,7 +383,7 @@ TEST(FastPartialWrite, WhatTheRegisterHeldAboveTheByteIsNoParameter) {
              "return (uint32_t)rdx << 6 & 0xfc0;"});
   expectHas(Text, "adds_low",
             {"void adds_low(uint8_t *rdi, uint64_t rsi)\n",
-             "rdi[2] = (uint8_t)((uint32_t)rcx + (uint32_t)rdx << 2);"});
+             "rdi[2] = (uint8_t)(((uint32_t)rcx + (uint32_t)rdx) << 2);"});
 }
 
 // Nor is it one a function takes that is called while the byte is set.

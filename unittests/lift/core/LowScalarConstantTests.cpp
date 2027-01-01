@@ -363,6 +363,35 @@ TEST(LowScalarConstant, SelectReadsOnlyTheChosenWord) {
   EXPECT_FALSE(lowScalarConstantResult(Op, constant));
 }
 
+TEST(LowScalarConstant, ComparisonsUseTheOperandWidth) {
+  const BinaryImage Image;
+  for (uint16_t Width : {1, 2, 4, 8}) {
+    const uint64_t Sign = uint64_t{1} << (8 * Width - 1);
+    for (const auto Predicate :
+         {NdOp::INT_EQUAL, NdOp::INT_NOTEQUAL, NdOp::INT_LESS,
+          NdOp::INT_LESSEQUAL, NdOp::INT_SLESS, NdOp::INT_SLESSEQUAL}) {
+      for (uint64_t Left : {uint64_t{0}, Sign - 1, Sign, UINT64_MAX})
+        for (uint64_t Right : {uint64_t{0}, Sign - 1, Sign, UINT64_MAX}) {
+          SCOPED_TRACE(::testing::Message()
+                       << unsigned(Predicate) << ':' << Width << ':' << Left
+                       << ':' << Right);
+          auto Op = binary(Predicate, Width, Left, Right);
+          Op.Output = NdVar::reg(0, 1);
+          NdOpEmulator Emulator(Image);
+          ASSERT_TRUE(Emulator.step(Op));
+          const auto Expected = Emulator.getRegister(0);
+          ASSERT_TRUE(Expected);
+          EXPECT_EQ(compareLowIntegers(Predicate, Width, Left, Right),
+                    bool(*Expected & 1));
+          EXPECT_EQ(lowScalarConstantResult(Op, constant), *Expected & 1);
+        }
+    }
+  }
+  EXPECT_FALSE(compareLowIntegers(NdOp::INT_LESS, 0, 0, 1));
+  EXPECT_FALSE(compareLowIntegers(NdOp::INT_LESS, 9, 0, 1));
+  EXPECT_FALSE(compareLowIntegers(NdOp::INT_SBOR, 4, 0, 1));
+}
+
 TEST(LowScalarConstant, UnaryResultsMatchConcreteFixedWidthExecution) {
   for (uint16_t Width : {1, 2, 4, 8}) {
     const uint64_t Mask = UINT64_MAX >> ((8 - Width) * 8);
@@ -917,6 +946,69 @@ TEST(ConstantRegisterCall, DirectPredecessorsAndCachedBodiesShareTheProof) {
   Edge.Address = F.Blocks.front().EndAddr - Edge.Size;
   F.Blocks.front().Ops.back().Addr = Edge.Address;
   EXPECT_EQ(constantRegisterCallTargets(F), Expected);
+}
+
+TEST(ConstantRegisterCall, BothArmsOfACompleteDirectForkInheritTheRegister) {
+  auto F = directEdgeCall();
+  auto &Other = F.Blocks.emplace_back();
+  auto &Head = F.Blocks.front();
+  auto &Taken = F.Blocks[1];
+  Other.Id = 2;
+  Other.StartAddr = Head.EndAddr;
+  Other.EndAddr = Other.StartAddr + 2;
+  Other.Preds = {Head.Id};
+  Other.Ops = Taken.Ops;
+  Other.Ops.front().Addr = Other.StartAddr;
+  Head.Succs.push_back(Other.Id);
+  auto &Edge = Head.InstructionBoundaries.back();
+  Edge.ControlFlags = LowInstructionControlFlag::Branch |
+                      LowInstructionControlFlag::Conditional;
+  auto &Jump = Head.Ops.back();
+  Jump.Opcode = NdOp::COND_BR;
+  Jump.addInput(NdVar::reg(48, 1));
+  F.DecodedInstructionCount = F.LiftedInstructionCount = 4;
+  const auto Targets = constantRegisterCallTargets(F);
+  ASSERT_EQ(Targets.size(), 2u);
+  for (const auto *Arm : {&Taken, &Other})
+    EXPECT_EQ(Targets.at(*sourceCallOccurrenceKey(Arm->Ops.front())),
+              0x140001040u);
+  std::reverse(Head.Succs.begin(), Head.Succs.end());
+  EXPECT_EQ(constantRegisterCallTargets(F), Targets);
+  Other.Preds.push_back(Taken.Id);
+  auto One = constantRegisterCallTargets(F);
+  ASSERT_EQ(One.size(), 1u);
+  EXPECT_EQ(One.begin()->first, sourceCallOccurrenceKey(Taken.Ops.front()));
+  Other.Preds.pop_back();
+  for (unsigned Change = 0; Change < 11; ++Change) {
+    SCOPED_TRACE(Change);
+    auto Bad = F;
+    auto &Pred = Bad.Blocks[0];
+    auto &Last = Pred.InstructionBoundaries.back();
+    if (Change == 0)
+      Pred.Succs.pop_back();
+    if (Change == 1)
+      Pred.Succs[0] = Pred.Succs[1];
+    if (Change == 2)
+      Pred.Succs[0] = 8;
+    if (Change == 3)
+      Last.Immediate = Other.StartAddr;
+    if (Change == 4)
+      Bad.Blocks[2].StartAddr++;
+    if (Change == 5)
+      Bad.Blocks[2].Preds.clear();
+    if (Change == 6)
+      Last.DelaySlot = LowDelaySlot{};
+    if (Change == 7)
+      Last.ControlFlags |= LowInstructionControlFlag::InstructionGuard;
+    if (Change == 8)
+      Pred.Ops.back().Opcode = NdOp::BRANCH;
+    if (Change == 9)
+      Pred.Ops.back().Inputs[0] = NdVar::cst(0x3010, 8);
+    if (Change == 10)
+      Bad.Blocks[2].Preds.resize(limits::ir::kConstantRegisterCallOperations,
+                                 1);
+    EXPECT_TRUE(constantRegisterCallTargets(Bad).empty());
+  }
 }
 
 TEST(ConstantRegisterCall,

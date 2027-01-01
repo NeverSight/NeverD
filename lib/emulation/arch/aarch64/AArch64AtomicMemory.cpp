@@ -37,7 +37,19 @@ commitAArch64AtomicWrite(uint64_t Address, llvm::ArrayRef<uint8_t> Bytes,
                          MemoryProjection &Memory,
                          const AArch64AtomicAccess &Access) {
   assert(isAArch64AtomicAligned(Address, Bytes.size(), Access.Alignment));
-  if (Access.Hooks.Write)
+  return commitAArch64RAMWrite(Address, Bytes, Memory, Access.Hooks,
+                               Access.Stopped, Access.WritePermissions);
+}
+
+llvm::Expected<bool> commitAArch64RAMWrite(uint64_t Address,
+                                           llvm::ArrayRef<uint8_t> Bytes,
+                                           MemoryProjection &Memory,
+                                           const BackendHooks &Hooks,
+                                           llvm::function_ref<bool()> Stopped,
+                                           unsigned WritePermissions) {
+  assert(!Bytes.empty() &&
+         Bytes.size() <= memory::PageSize - Address % memory::PageSize);
+  if (Hooks.Write)
     for (unsigned Offset = 0; Offset < Bytes.size();
          Offset += aarch64::WordBytes) {
       const unsigned Count =
@@ -45,13 +57,13 @@ commitAArch64AtomicWrite(uint64_t Address, llvm::ArrayRef<uint8_t> Bytes,
       uint64_t Value = 0;
       for (unsigned B = 0; B < Count; ++B)
         Value |= uint64_t(Bytes[Offset + B]) << (B * CHAR_BIT);
-      Access.Hooks.Write(Address + Offset, Count, Value);
-      if (Access.Stopped())
+      Hooks.Write(Address + Offset, Count, Value);
+      if (Stopped())
         return false;
     }
   const RAMWriteRange Range{Address, Bytes.size()};
-  auto Transaction = RAMTransaction::create(Memory, Range, Bytes.size(),
-                                            Access.WritePermissions);
+  auto Transaction =
+      RAMTransaction::create(Memory, Range, Bytes.size(), WritePermissions);
   if (!Transaction)
     return Transaction.takeError();
   const auto &Page = Memory.mappings().at(Address & ~(memory::PageSize - 1));
@@ -60,7 +72,7 @@ commitAArch64AtomicWrite(uint64_t Address, llvm::ArrayRef<uint8_t> Bytes,
       Bytes.data(), Bytes.size());
   if (auto E = (*Transaction)->stage())
     return std::move(E);
-  if (Access.Stopped())
+  if (Stopped())
     return false;
   if (auto E = (*Transaction)->commit())
     return std::move(E);

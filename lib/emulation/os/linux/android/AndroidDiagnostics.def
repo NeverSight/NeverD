@@ -188,6 +188,9 @@ NEVERD_ANDROID_DIAGNOSTIC(CallbackStack,
 NEVERD_ANDROID_DIAGNOSTIC(SVCImmediate, "unsupported Android SVC immediate")
 NEVERD_ANDROID_DIAGNOSTIC(SnapshotReturn, "requested memory became unreadable")
 NEVERD_ANDROID_DIAGNOSTIC(Image, "requires an AArch64 ELF64LE shared library")
+NEVERD_ANDROID_DIAGNOSTIC(ImageX64, "requires an x86-64 ELF64LE shared library")
+NEVERD_ANDROID_DIAGNOSTIC(X64RelocationKindPrefix,
+                          "unsupported x86-64 dynamic relocation ")
 NEVERD_ANDROID_DIAGNOSTIC(ImageTLS,
                           "interpreters and ELF TLS templates are unsupported")
 NEVERD_ANDROID_DIAGNOSTIC(ExecutableStack, "executable stacks are unsupported")
@@ -265,10 +268,10 @@ NEVERD_ANDROID_DIAGNOSTIC(
 NEVERD_ANDROID_DIAGNOSTIC(FormatInputLimit,
                           "formatting input exceeds memory limit")
 NEVERD_ANDROID_DIAGNOSTIC(ArgumentRegisterSaveArea,
-                          "invalid AAPCS64 register save area")
+                          "invalid Bionic register save area")
 NEVERD_ANDROID_DIAGNOSTIC(ArgumentCallStackAlignment,
-                          "unaligned AAPCS64 call stack")
-NEVERD_ANDROID_DIAGNOSTIC(ArgumentStack, "invalid AAPCS64 argument stack")
+                          "unaligned Bionic call stack")
+NEVERD_ANDROID_DIAGNOSTIC(ArgumentStack, "invalid Bionic argument stack")
 NEVERD_ANDROID_DIAGNOSTIC(FormatStringOverflow,
                           "formatting string address overflow")
 NEVERD_ANDROID_DIAGNOSTIC(FormatWidthPrecision,
@@ -287,14 +290,18 @@ NEVERD_ANDROID_DIAGNOSTIC(FormatPointerLength,
                           "length-qualified pointer conversion")
 NEVERD_ANDROID_DIAGNOSTIC(FormatConversion,
                           "unsupported format conversion (including "
-                          "positional, floating-point, wide text and %n)")
+                          "positional, long double, wide text and %n)")
 NEVERD_ANDROID_DIAGNOSTIC(
     FormatCapacity, "formatting capacity exceeds the supported INT_MAX bound")
 NEVERD_ANDROID_DIAGNOSTIC(FormatFortifyCount,
                           "checked sprintf terminator count overflows int")
-NEVERD_ANDROID_DIAGNOSTIC(ArgumentVAListAlignment, "unaligned AAPCS64 va_list")
+NEVERD_ANDROID_DIAGNOSTIC(ArgumentVAListAlignment, "unaligned Bionic va_list")
 NEVERD_ANDROID_DIAGNOSTIC(ArgumentRegisterOffset,
-                          "invalid AAPCS64 general register offset")
+                          "invalid Bionic general register offset")
+NEVERD_ANDROID_DIAGNOSTIC(ArgumentVectorOffset,
+                          "invalid Bionic vector register offset")
+NEVERD_ANDROID_DIAGNOSTIC(ArgumentVectorCount,
+                          "invalid SysV AMD64 variadic vector argument count")
 NEVERD_ANDROID_DIAGNOSTIC(DladdrObservationCount,
                           "dladdr observation count exceeds its limit")
 NEVERD_ANDROID_DIAGNOSTIC(DladdrObservationInvalid,

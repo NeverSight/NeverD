@@ -8,6 +8,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     add_compile_options(/utf-8)
   endif()
   include(CTest)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDMimalloc.cmake")
   include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDHarness.cmake")
   include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDZlib.cmake")
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../neverd-worker" "${CMAKE_BINARY_DIR}/worker")
@@ -66,6 +67,10 @@ FetchContent_MakeAvailable(neverd_docking)
 # the desktop runtime install. Referenced targets still build normally.
 set_property(DIRECTORY "${neverd_docking_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
 
+if(NOT TARGET neverd_source_reading)
+  add_subdirectory(../common/reading reading)
+endif()
+
 # Worker transport, request dispatch and MCP bridges: no widgets.
 add_library(neverd_gui_core STATIC EngineClient.cpp QueryService.cpp PageDelta.cpp
   plugins/PluginManifest.cpp plugins/PluginJobs.cpp
@@ -74,7 +79,8 @@ target_include_directories(neverd_gui_core PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
 target_compile_features(neverd_gui_core PUBLIC cxx_std_20)
-target_link_libraries(neverd_gui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Network neverd_plugin_protocol)
+target_link_libraries(neverd_gui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Network neverd_plugin_protocol
+  PRIVATE neverd_source_reading)
 
 # Offline package data, session and local journals. The dialog belongs to
 # the workbench so it can use the shared controls without a reverse link.
@@ -150,6 +156,7 @@ qt_add_resources(neverd_gui_app "brand_assets" PREFIX /neverd
         "${CMAKE_CURRENT_SOURCE_DIR}/../../docs/assets/neverd-logo-light.svg")
 
 qt_add_executable(neverd-gui WIN32 MACOSX_BUNDLE main.cpp)
+neverd_link_mimalloc(neverd-gui COMPONENT NeverDDesktop)
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   set_target_properties(neverd-gui PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME "neverd-gui"
     MACOSX_BUNDLE_GUI_IDENTIFIER "dev.neversight.neverd")
@@ -271,9 +278,11 @@ if(BUILD_TESTING)
       ENVIRONMENT "NEVERD_TEST_GUI_WORKBENCH=$<TARGET_FILE:neverd-gui>;NEVERD_TEST_GUI_HARNESS=$<TARGET_FILE:neverd-harness-gui>;NEVERD_TEST_HARNESS_CLI=$<TARGET_FILE:neverd-harness>")
   endif()
   option(NEVERD_GUI_CI_DIAGNOSTICS
-    "Write file diagnostics for GitHub Actions GUI unit and controller test runners" OFF)
+    "Write file diagnostics for GitHub Actions GUI test runners" OFF)
   set(_neverd_controller_test_log_args)
   set(_neverd_units_test_log_args)
+  set(_neverd_update_test_log_args)
+  set(_neverd_signature_test_log_args)
   if(NEVERD_GUI_CI_DIAGNOSTICS)
     if(NOT "$ENV{CI}" STREQUAL "true" OR
        NOT "$ENV{GITHUB_ACTIONS}" STREQUAL "true")
@@ -288,6 +297,13 @@ if(BUILD_TESTING)
     # A crash loses what a pipe buffered; the file keeps each line.
     set(_neverd_units_test_log_args
       -o "${_neverd_gui_ci_log_dir}/units.txt,txt"
+      -o "-,txt")
+    # A Windows QtTest failure can reach CTest with an empty console log.
+    set(_neverd_update_test_log_args
+      -o "${_neverd_gui_ci_log_dir}/update.txt,txt"
+      -o "-,txt")
+    set(_neverd_signature_test_log_args
+      -o "${_neverd_gui_ci_log_dir}/signature-download.txt,txt"
       -o "-,txt")
   endif()
   find_package(Qt6 6.12 REQUIRED COMPONENTS Test)
@@ -385,6 +401,8 @@ if(BUILD_TESTING)
 
   qt_add_executable(neverd-gui-library-view-tests tests/LibraryCodeViewTests.cpp)
   target_link_libraries(neverd-gui-library-view-tests PRIVATE neverd_gui_core Qt6::Test)
+  target_compile_definitions(neverd-gui-library-view-tests PRIVATE
+    TEST_C_COMPILER="${CMAKE_C_COMPILER}" TEST_CXX_COMPILER="${CMAKE_CXX_COMPILER}")
   add_test(NAME NeverDGuiLibraryView COMMAND neverd-gui-library-view-tests)
   set_tests_properties(NeverDGuiLibraryView PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
@@ -393,7 +411,8 @@ if(BUILD_TESTING)
     tests/SoftwareUpdateTests.h)
   target_link_libraries(neverd-gui-update-tests PRIVATE neverd_gui_app Qt6::Test Qt6::Network)
   set_target_properties(neverd-gui-update-tests PROPERTIES WIN32_EXECUTABLE FALSE)
-  add_test(NAME NeverDGuiUpdate COMMAND neverd-gui-update-tests)
+  add_test(NAME NeverDGuiUpdate
+    COMMAND neverd-gui-update-tests ${_neverd_update_test_log_args})
   set_tests_properties(NeverDGuiUpdate PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
 
@@ -404,7 +423,7 @@ if(BUILD_TESTING)
   set_target_properties(neverd-gui-signature-download-tests PROPERTIES
     WIN32_EXECUTABLE FALSE)
   add_test(NAME NeverDGuiSignatureDownload
-    COMMAND neverd-gui-signature-download-tests)
+    COMMAND neverd-gui-signature-download-tests ${_neverd_signature_test_log_args})
   set_tests_properties(NeverDGuiSignatureDownload PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30 LABELS "GUI;Signatures")
 
@@ -421,15 +440,23 @@ if(BUILD_TESTING)
   add_test(NAME NeverDGuiAppearance COMMAND neverd-gui-appearance-tests)
   set_tests_properties(NeverDGuiAppearance PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
-  if(NEVERD_WORKER_REAL_ENGINE_TESTS AND TARGET neverd)
+  # A standalone SDK desktop may already supply a matching CLI.
+  if(NEVERD_WORKER_REAL_ENGINE_TESTS AND (TARGET neverd OR EXISTS "${NEVERD_DESKTOP_CLI}"))
     qt_add_executable(neverd-gui-object-inspector-tests tests/ObjectInspectorViewTests.cpp)
     target_link_libraries(neverd-gui-object-inspector-tests PRIVATE neverd_gui_app Qt6::Test)
     set_target_properties(neverd-gui-object-inspector-tests PROPERTIES WIN32_EXECUTABLE FALSE)
-    target_compile_definitions(neverd-gui-object-inspector-tests PRIVATE
-      TEST_OBJECT_CLI="$<TARGET_FILE:neverd>" TEST_OBJECT_WORKER="$<TARGET_FILE:neverd-worker>")
-    add_dependencies(neverd-gui-object-inspector-tests neverd neverd-worker)
+    target_compile_definitions(neverd-gui-object-inspector-tests PRIVATE TEST_OBJECT_WORKER="$<TARGET_FILE:neverd-worker>")
+    add_dependencies(neverd-gui-object-inspector-tests neverd-worker)
+    if(TARGET neverd)
+      target_compile_definitions(neverd-gui-object-inspector-tests PRIVATE TEST_OBJECT_CLI="$<TARGET_FILE:neverd>")
+      add_dependencies(neverd-gui-object-inspector-tests neverd)
+    else()
+      target_compile_definitions(neverd-gui-object-inspector-tests PRIVATE TEST_OBJECT_CLI="${NEVERD_DESKTOP_CLI}")
+    endif()
     add_test(NAME NeverDGuiObjectInspector COMMAND neverd-gui-object-inspector-tests)
     set_tests_properties(NeverDGuiObjectInspector PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90 LABELS "GUI;ObjectInspector")
+  endif()
+  if(NEVERD_WORKER_REAL_ENGINE_TESTS AND TARGET neverd)
     qt_add_executable(neverd-gui-model-scan-tests tests/ModelScanDialogTests.cpp)
     target_link_libraries(neverd-gui-model-scan-tests PRIVATE neverd_gui_app Qt6::Test)
     set_target_properties(neverd-gui-model-scan-tests PROPERTIES WIN32_EXECUTABLE FALSE)
@@ -547,6 +574,19 @@ if(BUILD_TESTING)
     add_test(NAME NeverDGuiSourceVariableTypes COMMAND neverd-gui-source-types-tests)
     set_tests_properties(NeverDGuiSourceVariableTypes PROPERTIES
       ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 180)
+    if(TARGET neverd-python-plugin-sdk)
+      qt_add_executable(neverd-gui-processor-tests tests/ProcessorPluginTests.cpp)
+      target_link_libraries(neverd-gui-processor-tests PRIVATE neverd_gui_app Qt6::Test)
+      target_compile_definitions(neverd-gui-processor-tests PRIVATE
+        TEST_REAL_WORKER="$<TARGET_FILE:neverd-worker>"
+        TEST_PROCESSOR_PYTHON="${Python3_EXECUTABLE}"
+        TEST_PROCESSOR_SDK="$<TARGET_FILE_DIR:neverd_shared>/sdk/python")
+      add_dependencies(neverd-gui-processor-tests neverd-worker neverd-python-plugin-sdk)
+      set_target_properties(neverd-gui-processor-tests PROPERTIES WIN32_EXECUTABLE FALSE)
+      add_test(NAME NeverDGuiProcessorPlugin COMMAND neverd-gui-processor-tests)
+      set_tests_properties(NeverDGuiProcessorPlugin PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 180)
+    endif()
   endif()
   # The window system interface sets the application's active state, which
   # the progress bar's animation follows.
@@ -640,11 +680,25 @@ if(BUILD_TESTING)
         TEST_HARNESS_UI="$<TARGET_FILE_DIR:neverd-harness-ui>/plugin.json"
         TEST_MCP="$<TARGET_FILE:neverd-mcp>")
       add_dependencies(neverd-gui-native-ui-tests neverd-harness-ui neverd-harness neverd-mcp)
+      if(NEVERD_WORKER_REAL_ENGINE_TESTS)
+        target_compile_definitions(neverd-gui-native-ui-tests PRIVATE
+          TEST_DOCUMENT_WORKER="$<TARGET_FILE:neverd-worker>"
+          TEST_MANIFESTS="${CMAKE_CURRENT_SOURCE_DIR}/../../unittests")
+        add_dependencies(neverd-gui-native-ui-tests neverd-worker)
+      endif()
     endif()
     set_target_properties(neverd-gui-native-ui-tests PROPERTIES WIN32_EXECUTABLE FALSE)
-    add_test(NAME NeverDGuiNativeUi COMMAND neverd-gui-native-ui-tests)
+    add_test(NAME NeverDGuiNativeUi COMMAND neverd-gui-native-ui-tests
+      -o "${CMAKE_BINARY_DIR}/NativeUi-qtest.txt,txt" -o "-,txt")
+    # The linked suite also opens real documents and exercises both chat
+    # routes. Share Handoff's suite budget, not the fixture-only watchdog.
+    if(TEST NeverDHarness.Handoff)
+      get_property(_native_ui_timeout TEST NeverDHarness.Handoff PROPERTY TIMEOUT)
+    else()
+      set(_native_ui_timeout 60)
+    endif()
     set_tests_properties(NeverDGuiNativeUi PROPERTIES
-      ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT "${_native_ui_timeout}")
     if(WIN32 AND TARGET neverd-harness-ui)
       set_tests_properties(NeverDGuiNativeUi PROPERTIES ENVIRONMENT_MODIFICATION
         "PATH=path_list_prepend:$<TARGET_FILE_DIR:neverd_shared>")

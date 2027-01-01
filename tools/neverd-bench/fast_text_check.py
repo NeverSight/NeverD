@@ -515,11 +515,45 @@ def below_entry(name, word):
     return word + int(number, 16)
 
 
+# The types the text spells that no header of a library declares.
+PLAIN = re.compile(r"u?int\d+_t|long double|double|float|void")
+
+
+def opaque_records(params, body):
+    """A heading's parameters and the lines of its body with each record of a
+    library's headers they name, `FILE *rdi` or `struct stat *var_8`, and each
+    pointer that has a name of its own, `HWND rcx`, as a pointer to a structure
+    of which C is told nothing, so that C refuses text that moves one by the
+    size of what lies there; and the tags of those structures."""
+    typed = r"([A-Za-z_][\w ]*) (\**)(?:%s)"
+    found = [m.groups() for m in (
+        re.fullmatch(typed % r"\w+" + r"(?: /\* \w+ \*/)?", param.strip())
+        for param in params.split(",")) if m]
+    found += [m.groups() for m in (
+        re.fullmatch("    (?!return )" + typed % LOCAL + ";", line)
+        for line in body) if m]
+    kinds = {kind: "record_" + kind.rpartition(" ")[2]
+             for kind, stars in found if not PLAIN.fullmatch(kind)}
+    if not kinds:
+        return params, body, []
+    text = "\n".join([params] + body)
+    for kind, tag in kinds.items():
+        if (kind, "") in found:
+            text = re.sub(r"\b%s (?=\w)" % kind, "struct %s *" % tag, text)
+            text = re.sub(r"\(%s( ?)(\**)\)" % kind,
+                          r"(struct %s *\2)" % tag, text)
+        else:
+            text = re.sub(r"\b%s(?= \*)" % kind, "struct " + tag, text)
+    params, *body = text.split("\n")
+    return params, body, sorted(kinds.values())
+
+
 class Function:
     """One function of the text."""
 
     def __init__(self, addr, name, params, body, result=""):
         self.addr = addr
+        params, body, self.records = opaque_records(params, body)
         self.name = name
         # The type the heading gives the result, without any attributes.
         self.result = result
@@ -857,14 +891,15 @@ def transform(f, names, imports, machine, import_slots, takes,
     slots = {}
 
     # A slot the text declares a pointer holds one: `uint8_t *local_10;`,
-    # `void *local_10;`, or `uint8_t **local_10;`.
+    # `void *local_10;`, `uint8_t **local_10;`, or `FILE *local_10;`.
     def declared(m):
         slots[m.group(3)] = ("uint8_t[]" if m.group(4) else m.group(1) +
                              (" " + m.group(2) if m.group(2) else ""))
         return ""
 
     body = re.sub(
-        r"^    (u?int\d+_t|long double|double|float|void) (\*+)?(%s)"
+        r"^    (u?int\d+_t|long double|double|float|void|struct record_\w+)"
+        r" (\*+)?(%s)"
         r"(\[\d+\])?;$" % LOCAL, declared, body, flags=re.M)
     # The registers the text assigns, which it declares at the top of the
     # body, those of one width on a line: the rewrite declares every
@@ -945,9 +980,9 @@ def transform(f, names, imports, machine, import_slots, takes,
         if before.isdigit():
             pieces.append(tok)      # the rest of a number
             continue
-        if tok in KEYWORDS or tok in TYPES or tok in (
+        if tok in KEYWORDS or tok in TYPES or tok in f.records or tok in (
                 "BASE_", "AT_", "CALLP_", "ULL", "void", "word_t",
-                "uintptr_t", "long", "double", "float"):
+                "uintptr_t", "long", "double", "float", "struct"):
             pieces.append(tok)
             continue
         if tok in floating:
@@ -1134,7 +1169,8 @@ def transform(f, names, imports, machine, import_slots, takes,
 
     # An integer argument register the heading gives a floating type is
     # passed as its bits.
-    head = ["uint64_t def_%x(%s)" % (
+    head = ["struct %s;" % tag for tag in f.records] + [
+        "uint64_t def_%x(%s)" % (
         f.addr, ", ".join(["word_t " + incoming(r) for r in argregs] +
                           (["const word_t *stack_"] if machine.stack
                            else []) +
@@ -1192,9 +1228,10 @@ def transform(f, names, imports, machine, import_slots, takes,
         # The frame, with the stack pointer the function starts with as far
         # off the stack's alignment as a call of the machine leaves it; the
         # words passed on the stack lie right above it.
-        head.insert(2, "    uint8_t frame_[0x2000] __attribute__((aligned(64)));"
-                       " uint8_t *ESP_ = frame_ + 0x%x; "
-                       "__builtin_memset(frame_, 0, sizeof frame_);"
+        head.insert(head.index("{") + 1,
+                    "    uint8_t frame_[0x2000] __attribute__((aligned(64)));"
+                    " uint8_t *ESP_ = frame_ + 0x%x; "
+                    "__builtin_memset(frame_, 0, sizeof frame_);"
                     % (0x1c00 - machine.pushed) +
                     (" __builtin_memcpy(ESP_ + %d, stack_, %d);" % (
                         machine.pushed, machine.stack * machine.bits // 8)

@@ -25,6 +25,7 @@ NEVERD_LOAD_ROW(NE, "ne", "Segmented executable for {0} (NE)")
 NEVERD_LOAD_ROW(XBE, "xbe", "Original Xbox executable{0} (XBE)")
 NEVERD_LOAD_ROW(PSX, "psx", "PlayStation executable (PS-X EXE){0}")
 NEVERD_LOAD_ROW(RPX, "rpx", "Wii U {0} ({1})")
+NEVERD_LOAD_ROW(Vita, "vita", "PlayStation Vita module ({0})")
 NEVERD_LOAD_ROW(ESP, "esp", "App image for {0}{1} (ESP)")
 NEVERD_LOAD_ROW(PlayStationDisc, "psx-disc", "PlayStation{0} disc {1}: {2}")
 NEVERD_LOAD_ROW(XboxDisc, "xbox-disc", "Original Xbox disc: default.xbe, {0}")
@@ -32,6 +33,8 @@ NEVERD_LOAD_ROW(Img4, "img4", "Image4 {0} payload: {1}")
 NEVERD_LOAD_ROW(ArchiveMember, "archive", "Member {0} of a static library: {1}")
 NEVERD_LOAD_ROW(ImportLibrary, "archive", "Import library of {0}: {1} imports")
 NEVERD_LOAD_ROW(StaticLibrary, "archive", "Static library")
+NEVERD_LOAD_ROW(LinuxBoot, "linux-boot", "Linux kernel ({0}, {1})")
+NEVERD_LOAD_ROW(LinuxModule, "linux-module", "Linux module ({0}, {1})")
 #undef NEVERD_LOAD_ROW
 #endif
 
@@ -41,10 +44,13 @@ NEVERD_LOAD_REASON(Processor, "NeverD has no {0} processor")
 NEVERD_LOAD_REASON(BigEndian, "Unsupported big-endian ELF architecture")
 NEVERD_LOAD_REASON(Class, "This ELF class is not supported")
 NEVERD_LOAD_REASON(Malformed, "The header cannot be read: {0}")
+NEVERD_LOAD_REASON(Unreadable, "This file cannot be read: {0}")
 NEVERD_LOAD_REASON(SBFVersion, "Unsupported SBF version in the ELF flags")
 NEVERD_LOAD_REASON(Slice, "NeverD loads the {0} slice of this file unless "
                           "the load options name this one, {1}")
-NEVERD_LOAD_REASON(SixteenBit, "NeverD lists its structure and code (neverd "
-                               "ne --code) but does not lift 16-bit x86 code")
+NEVERD_LOAD_REASON(SixteenBit,
+                   "The native loader cannot load a segmented image. Use "
+                   "neverd ne --code for the 16-bit listing or neverd ne --c "
+                   "for a supported AX result")
 #undef NEVERD_LOAD_REASON
 #endif

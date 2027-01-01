@@ -385,9 +385,10 @@ std::string portableInstallRoot(std::string_view ExecutablePath,
 #endif
   const auto Name = Exe.filename();
   if (Name == "neverd-gui" || Name == "neverd-gui.exe" || Name == "NeverD" ||
-      Name == "neverd" || Name == "neverd.exe" || Name == "neverd-harness" ||
-      Name == "neverd-harness.exe" || Name == "neverd-harness-gui" ||
-      Name == "neverd-harness-gui.exe" || Name == "NeverD Harness") {
+      Name == "neverd" || Name == "neverd.exe" || Name == "neverd-cli" ||
+      Name == "neverd-harness" || Name == "neverd-harness.exe" ||
+      Name == "neverd-harness-gui" || Name == "neverd-harness-gui.exe" ||
+      Name == "NeverD Harness") {
     if (Exe.parent_path().filename() == "bin")
       return pathToUTF8(Exe.parent_path().parent_path());
     if (Exe.parent_path().filename() == "MacOS")

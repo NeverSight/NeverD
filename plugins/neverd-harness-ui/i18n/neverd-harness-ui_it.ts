@@ -43,6 +43,18 @@
         <translation>Usa come bozza</translation>
     </message>
     <message>
+        <source>Send from here</source>
+        <translation>Invia da qui</translation>
+    </message>
+    <message>
+        <source>Previous answer</source>
+        <translation>Risposta precedente</translation>
+    </message>
+    <message>
+        <source>Next answer</source>
+        <translation>Risposta successiva</translation>
+    </message>
+    <message>
         <source>Quote in reply</source>
         <translation>Cita nella risposta</translation>
     </message>
@@ -145,6 +157,22 @@
     <message>
         <source>%1 · %2 ms</source>
         <translation>%1 · %2 ms</translation>
+    </message>
+    <message>
+        <source>Ask separately</source>
+        <translation>Chiedi a parte</translation>
+    </message>
+    <message>
+        <source>Follow-ups</source>
+        <translation>Approfondimenti</translation>
+    </message>
+    <message>
+        <source>Follow-ups: %1</source>
+        <translation>Approfondimenti: %1</translation>
+    </message>
+    <message>
+        <source>Resume follow-up draft</source>
+        <translation>Riprendi bozza della domanda</translation>
     </message>
 </context>
 <context>
@@ -338,6 +366,10 @@
         <translation>Trascina per spostarla · Fai doppio clic per rimetterla al suo posto</translation>
     </message>
     <message>
+        <source>Ask about this code…</source>
+        <translation>Fai una domanda su questo codice…</translation>
+    </message>
+    <message>
         <source>Ask about this function…</source>
         <translation>Fai una domanda su questa funzione…</translation>
     </message>
@@ -378,8 +410,8 @@
         <translation>%1 apre ancora la conversazione. Per mostrare di nuovo il pulsante, scegli Plugin → NeverD Harness → Mostra il pulsante “Chiedi all’agente”.</translation>
     </message>
     <message>
-        <source>Open a binary to ask about its analysis.</source>
-        <translation>Apri un binario per fare domande sulla sua analisi.</translation>
+        <source>Open a file to ask about its analysis.</source>
+        <translation>Apri un file per fare domande sulla sua analisi.</translation>
     </message>
     <message>
         <source>Current function · %1</source>
@@ -404,6 +436,10 @@
     <message>
         <source>Stop the current response</source>
         <translation>Arresta la risposta in corso</translation>
+    </message>
+    <message>
+        <source>Available when this chat is idle</source>
+        <translation>Disponibile quando la chat è inattiva</translation>
     </message>
     <message>
         <source>Loading saved conversation…</source>
@@ -444,6 +480,18 @@
     <message>
         <source>NeverD Harness reads this analysis through the workbench and answers with evidence you can open. It proposes changes; it never makes them on its own.</source>
         <translation>NeverD Harness legge questa analisi tramite l’area di lavoro e risponde con evidenze che puoi aprire. Propone modifiche; non le apporta mai di propria iniziativa.</translation>
+    </message>
+    <message>
+        <source>Explain this code in context</source>
+        <translation>Spiega questo codice nel suo contesto</translation>
+    </message>
+    <message>
+        <source>What inputs and outputs can you verify?</source>
+        <translation>Quali dati in ingresso e in uscita puoi verificare?</translation>
+    </message>
+    <message>
+        <source>Show the relevant lines and explain the control flow</source>
+        <translation>Mostra le righe pertinenti e spiega il flusso di controllo</translation>
     </message>
     <message>
         <source>Explain what this function does</source>
@@ -498,8 +546,8 @@
         <translation>Nuova chat da un messaggio…</translation>
     </message>
     <message>
-        <source>Press %1 to ask about this function. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
-        <translation>Premi %1 per fare domande sulla funzione. Trascina il pulsante o la barra del titolo per spostarli. Dal menu Altro (⋯) puoi aprire la chat in una finestra separata o ripristinare la posizione.</translation>
+        <source>Press %1 to ask about this code. Drag the button or title bar to move it. Use More (⋯) to detach or reset the chat.</source>
+        <translation>Premi %1 per fare domande su questo codice. Trascina il pulsante o la barra del titolo per spostarli. Dal menu Altro (⋯) puoi aprire la chat in una finestra separata o ripristinare la posizione.</translation>
     </message>
     <message>
         <source>Reset chat position</source>
@@ -635,6 +683,14 @@
         <source>Swap drafts</source>
         <translation>Scambia bozze</translation>
     </message>
+    <message>
+        <source>Cancel request</source>
+        <translation>Annulla richiesta</translation>
+    </message>
+    <message>
+        <source>Ask for a second opinion</source>
+        <translation>Chiedi un secondo parere</translation>
+    </message>
 </context>
 <context>
     <name>ChatFindBar</name>
@@ -720,6 +776,18 @@
     <message>
         <source>Back to reading</source>
         <translation>Torna alla lettura</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>Copia</translation>
+    </message>
+    <message>
+        <source>Related chats</source>
+        <translation>Chat correlate</translation>
+    </message>
+    <message>
+        <source>No other chats share these references</source>
+        <translation>Nessun’altra chat condivide questi riferimenti</translation>
     </message>
 </context>
 <context>
@@ -827,6 +895,10 @@
         <source>Search prompts in this chat</source>
         <translation>Cerca le mie domande in questa chat</translation>
     </message>
+    <message>
+        <source>No previous prompts</source>
+        <translation>Nessuna domanda precedente</translation>
+    </message>
 </context>
 <context>
     <name>ShortcutGuide</name>
@@ -892,6 +964,10 @@
 </context>
 <context>
     <name>WorkspaceSettings</name>
+    <message>
+        <source>Enter while a task is running</source>
+        <translation>Invio durante un’attività</translation>
+    </message>
     <message>
         <source>Cancel</source>
         <translation>Annulla</translation>
@@ -1003,6 +1079,10 @@
     <message>
         <source>Default</source>
         <translation>Predefinito</translation>
+    </message>
+    <message>
+        <source>Model name</source>
+        <translation>Nome del modello</translation>
     </message>
 </context>
 <context>
@@ -1185,6 +1265,299 @@
     <message>
         <source>No text was saved for this evidence.</source>
         <translation>Nessun testo salvato per questa evidenza.</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>Componenti</translation>
+    </message>
+    <message>
+        <source>Copy preview</source>
+        <translation>Copia anteprima</translation>
+    </message>
+    <message>
+        <source>Copy selection</source>
+        <translation>Copia selezione</translation>
+    </message>
+    <message>
+        <source>Functions</source>
+        <translation>Funzioni</translation>
+    </message>
+    <message>
+        <source>Instruction matches</source>
+        <translation>Risultati nelle istruzioni</translation>
+    </message>
+    <message>
+        <source>Source matches</source>
+        <translation>Risultati nel sorgente</translation>
+    </message>
+    <message>
+        <source>VM row %1</source>
+        <translation>Riga VM %1</translation>
+    </message>
+    <message>
+        <source>Close search</source>
+        <translation>Chiudi ricerca</translation>
+    </message>
+    <message>
+        <source>Find in preview</source>
+        <translation>Cerca nell’anteprima</translation>
+    </message>
+</context>
+<context>
+    <name>AttachmentButton</name>
+    <message>
+        <source>Add images…</source>
+        <translation>Aggiungi immagini…</translation>
+    </message>
+    <message>
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</source>
+        <translation>Immagini (*.png *.jpg *.jpeg *.webp *.gif *.bmp)</translation>
+    </message>
+</context>
+<context>
+    <name>ImageAttachments</name>
+    <message>
+        <source>Attach up to %1 images per message.</source>
+        <translation>Allega fino a %1 immagini per messaggio.</translation>
+    </message>
+</context>
+<context>
+    <name>ImageStrip</name>
+    <message>
+        <source>Attach again</source>
+        <translation>Allega di nuovo</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>Adatta</translation>
+    </message>
+    <message>
+        <source>Remove image</source>
+        <translation>Rimuovi immagine</translation>
+    </message>
+    <message>
+        <source>Unavailable</source>
+        <translation>Non disponibile</translation>
+    </message>
+    <message>
+        <source>View image</source>
+        <translation>Mostra immagine</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::ComposerImages</name>
+    <message>
+        <source>Choose local PNG, JPEG, WebP, GIF or BMP images.</source>
+        <translation>Scegli immagini locali PNG, JPEG, WebP, GIF o BMP.</translation>
+    </message>
+    <message>
+        <source>Screenshot</source>
+        <translation>Schermata</translation>
+    </message>
+    <message>
+        <source>This image cannot be read or is too large.</source>
+        <translation>Immagine illeggibile o troppo grande.</translation>
+    </message>
+    <message>
+        <source>Unable to encode this image.</source>
+        <translation>Impossibile codificare l’immagine.</translation>
+    </message>
+    <message>
+        <source>Unsupported, animated or oversized image: %1</source>
+        <translation>Immagine non supportata, animata o troppo grande: %1</translation>
+    </message>
+</context>
+<context>
+    <name>AdvisorDialog</name>
+    <message>
+        <source>Advisor</source>
+        <translation>Consulente</translation>
+    </message>
+    <message>
+        <source>One-time question</source>
+        <translation>Domanda singola</translation>
+    </message>
+    <message>
+        <source>Ask once</source>
+        <translation>Chiedi una volta</translation>
+    </message>
+    <message>
+        <source>Only this text will be sent. Your chat stays unchanged.</source>
+        <translation>Verrà inviato solo questo testo. La chat non cambierà.</translation>
+    </message>
+    <message>
+        <source>Latest reply</source>
+        <translation>Ultima risposta</translation>
+    </message>
+</context>
+<context>
+    <name>GoalEditor</name>
+    <message>
+        <source>Persistent goal</source>
+        <translation>Obiettivo persistente</translation>
+    </message>
+    <message>
+        <source>Start new goal</source>
+        <translation>Avvia nuovo obiettivo</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Chiudi</translation>
+    </message>
+    <message>
+        <source>Pause goal</source>
+        <translation>Sospendi obiettivo</translation>
+    </message>
+    <message>
+        <source>Save and resume</source>
+        <translation>Salva e riprendi</translation>
+    </message>
+    <message>
+        <source>Start goal</source>
+        <translation>Avvia obiettivo</translation>
+    </message>
+    <message>
+        <source>Describe the expected outcome and when it is complete…</source>
+        <translation>Descrivi il risultato atteso e quando può dirsi completato…</translation>
+    </message>
+    <message>
+        <source>Total token budget</source>
+        <translation>Budget totale di tokens</translation>
+    </message>
+    <message>
+        <source>Maximum rounds</source>
+        <translation>Numero massimo di turni</translation>
+    </message>
+    <message>
+        <source>Unlimited</source>
+        <translation>Illimitato</translation>
+    </message>
+    <message>
+        <source>Usage so far: %1 tokens · Rounds: %2</source>
+        <translation>Consumo finora: %1 token · Turni: %2</translation>
+    </message>
+    <message>
+        <source>Current progress</source>
+        <translation>Avanzamento attuale</translation>
+    </message>
+    <message>
+        <source>Leave the budget blank for unlimited tokens. One round can make several requests. Provider limits and charges still apply.</source>
+        <translation>Lascia vuoto il budget per non limitare i token. Un turno può includere più richieste. Restano validi i limiti e le tariffe del fornitore.</translation>
+    </message>
+    <message>
+        <source>The budget covers input, output, subtasks and context compaction. Each request reserves an estimate first; the server&apos;s metering is authoritative. Resuming a goal keeps the budget already used.</source>
+        <translation>Il budget comprende input, output, sottoattività e compattazione del contesto. Ogni richiesta riserva prima una stima; fa fede il conteggio del server. Riprendendo un obiettivo si mantiene il budget già utilizzato.</translation>
+    </message>
+</context>
+<context>
+    <name>GoalStrip</name>
+    <message>
+        <source>Resume</source>
+        <translation>Riprendi</translation>
+    </message>
+    <message>
+        <source>In progress</source>
+        <translation>In corso</translation>
+    </message>
+    <message>
+        <source>Completed</source>
+        <translation>Completato</translation>
+    </message>
+    <message>
+        <source>Goal</source>
+        <translation>Obiettivo</translation>
+    </message>
+    <message>
+        <source>Paused</source>
+        <translation>In pausa</translation>
+    </message>
+    <message>
+        <source>Needs attention</source>
+        <translation>Richiede attenzione</translation>
+    </message>
+</context>
+<context>
+    <name>ToolCenter</name>
+    <message>
+        <source>Back</source>
+        <translation>Indietro</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Review limit reached. Start a new goal to continue.</source>
+        <translation>Limite di verifiche raggiunto. Avvia un nuovo obiettivo per continuare.</translation>
+    </message>
+    <message>
+        <source>Contacting the model.</source>
+        <translation>Richiesta al modello in corso.</translation>
+    </message>
+    <message>
+        <source>The goal, token budget or round limit is invalid.</source>
+        <translation>L’obiettivo, il budget di tokens o il limite di turni non è valido.</translation>
+    </message>
+    <message>
+        <source>The goal has reached its budget or round limit. Adjust the goal settings first.</source>
+        <translation>L’obiettivo ha raggiunto il budget o il limite di turni. Modifica prima le impostazioni dell’obiettivo.</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatPassage</name>
+    <message>
+        <source>Ask about this passage…</source>
+        <translation>Chiedi di questo passaggio…</translation>
+    </message>
+    <message>
+        <source>Close (Esc)</source>
+        <translation>Chiudi (Esc)</translation>
+    </message>
+    <message>
+        <source>Only this quote and your follow-ups are sent. The main chat stays separate.</source>
+        <translation>Vengono inviati solo citazione e approfondimenti. La chat principale resta separata.</translation>
+    </message>
+    <message>
+        <source>Original unavailable · Saved quote</source>
+        <translation>Originale non disponibile · Citazione salvata</translation>
+    </message>
+    <message>
+        <source>Quote latest answer in main chat</source>
+        <translation>Cita l’ultima risposta nella chat principale</translation>
+    </message>
+    <message>
+        <source>Send follow-up</source>
+        <translation>Invia domanda</translation>
+    </message>
+    <message>
+        <source>Stop follow-up</source>
+        <translation>Interrompi approfondimento</translation>
+    </message>
+    <message>
+        <source>Working…</source>
+        <translation>Risposta in corso…</translation>
+    </message>
+    <message>
+        <source>Use this selection</source>
+        <translation>Usa questa selezione</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::pluginui::ChatQuotes</name>
+    <message>
+        <source>Next quote</source>
+        <translation>Citazione successiva</translation>
+    </message>
+    <message>
+        <source>Previous quote</source>
+        <translation>Citazione precedente</translation>
+    </message>
+    <message>
+        <source>Remove quote</source>
+        <translation>Rimuovi citazione</translation>
+    </message>
+    <message>
+        <source>Show original passage</source>
+        <translation>Mostra il testo originale</translation>
     </message>
 </context>
 </TS>

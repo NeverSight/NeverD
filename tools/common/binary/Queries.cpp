@@ -23,7 +23,7 @@ namespace neverd::binary_tools {
 namespace {
 /// Whether \p Payload is a page of C.
 bool cPage(const Json &Payload) {
-  if (member(Payload, "representation") == "fast")
+  if (isReadingView(Payload))
     return false;
   const auto &Dialect = member(Payload, "dialect");
   return (truthy(Dialect) ? Dialect : member(Payload, "representation")) == "c";
@@ -68,6 +68,27 @@ Json navigationAddress(Backend &Session, const std::string &Operation,
     // A disconnected provider cannot prove a link. Keep the original page.
   }
   return {};
+}
+
+// A complete first page already contains the page starting at the definition.
+// Use the worker's line offsets (after LF, not a character count). Only the
+// local tool's text and header are consumed; resources keep the full page.
+bool takeDefinition(Json &Page, const Json &Lines) {
+  if (member(Page, "offset") != 0 || member(Page, "complete") != true ||
+      !Lines.is_number_integer() || Lines <= 0 ||
+      !member(Page, "text").is_string())
+    return false;
+  auto &Text = Page.at("text").get_ref<std::string &>();
+  std::size_t Start = 0;
+  for (auto Left = Lines.get<std::size_t>(); Left; --Left) {
+    const auto Newline = Text.find('\n', Start);
+    if (Newline == std::string::npos)
+      return false;
+    Start = Newline + 1;
+  }
+  Text.erase(0, Start);
+  Page["offset"] = Lines;
+  return true;
 }
 
 std::string encode(const Json &Value) {
@@ -319,13 +340,28 @@ Json Queries::listResources() const {
   return {{"resources", std::move(Resources)}};
 }
 
+Json Backend::namedIndexPage(Json &Payload,
+                             const std::optional<std::string> &Revision) {
+  // Ownership can require recovering nearby CFGs. Read the exact address
+  // instead, with the same revision guard on both worker operations.
+  auto Resolved = query(
+      "resolve", {{"query", Payload.at("address")}, {"address_only", true}},
+      Revision);
+  if (!succeeded(Resolved))
+    return Resolved;
+  Payload["address"] = member(member(Resolved, "payload"), "address");
+  return query("xrefs", Payload, Revision);
+}
+
 std::optional<Json>
-Queries::resolveAddress(const std::string &Operation, Json &Arguments,
+Queries::prepareAddress(const std::string &Operation, Json &Arguments,
                         const std::optional<std::string> &Revision) {
   const auto It = Arguments.find("address");
   if (It == Arguments.end() || !It->is_string() ||
       hexAddress(It->get_ref<const std::string &>()))
     return std::nullopt;
+  if (Operation == "xrefs" && member(Arguments, "source") == "index")
+    return Session.namedIndexPage(Arguments, Revision);
   // A name, resolved as the workbench resolves what it shows; code views
   // take the entry of the function it lies in.
   auto Resolved = Session.query("resolve", {{"query", *It}}, Revision);
@@ -378,10 +414,12 @@ Json Queries::callTool(const Tool &Selected, Json Arguments, Json *Location) {
            !Arguments.contains("representation"))
     Arguments["representation"] = "c";
   try {
-    if (auto Refused = resolveAddress(Operation, Arguments, Revision))
+    auto Prepared = prepareAddress(Operation, Arguments, Revision);
+    if (Prepared && !succeeded(*Prepared) &&
+        member(*Prepared, "operation") != "xrefs")
       return textResult(
-          compactResult("resolve", Json::object(), *Refused).first, true,
-          *Refused);
+          compactResult("resolve", Json::object(), *Prepared).first, true,
+          *Prepared);
     const bool Prelude = truthy(member(Arguments, "prelude"));
     const bool Exact = truthy(member(Arguments, "exact"));
     Arguments.erase("prelude");
@@ -394,14 +432,18 @@ Json Queries::callTool(const Tool &Selected, Json Arguments, Json *Location) {
     Arguments.erase("mnemonic");
     Arguments.erase("operand_contains");
     Json Response;
-    if (Operation == "search")
+    if (Prepared)
+      Response = std::move(*Prepared);
+    else if (Operation == "search")
       Response = search(Arguments);
     else if (Operation == "binary_overview")
       Response = overview(Arguments, Revision);
     else if (Operation == "local_type" && Arguments.contains("address"))
       Response = recordAt(Arguments, Revision);
     else
-      Response = Session.query(Operation, Arguments, Revision);
+      Response = Operation == "decompile"
+                     ? Session.decompileText(Arguments, Revision)
+                     : Session.query(Operation, Arguments, Revision);
     if (!succeeded(Response))
       arm_modes::rewordUnknownMode(
           Response,
@@ -441,13 +483,16 @@ Json Queries::callTool(const Tool &Selected, Json Arguments, Json *Location) {
         !truthy(member(Arguments, "offset"))) {
       // A source page starts at the definition: the lines before it make
       // the file compile and are read on request.
-      Json Definition = Arguments;
-      Definition["offset"] = Lines;
-      const auto &Taken = member(Response, "revision");
-      Response = Session.query(Operation, Definition,
-                               Taken.is_string()
-                                   ? std::optional(Taken.get<std::string>())
-                                   : std::nullopt);
+      if (Session.attached() || !succeeded(Response) ||
+          !takeDefinition(Response.at("payload"), Lines)) {
+        Json Definition = Arguments;
+        Definition["offset"] = Lines;
+        const auto &Taken = member(Response, "revision");
+        Response = Session.decompileText(
+            Definition, Taken.is_string()
+                            ? std::optional(Taken.get<std::string>())
+                            : std::nullopt);
+      }
       if (member(Response, "payload").is_object())
         Response["payload"]["prelude_lines"] = Lines;
     }
@@ -501,7 +546,20 @@ Json Queries::callTool(const Tool &Selected, Json Arguments, Json *Location) {
       Arguments["format"] = "json";
     auto [Text, IsError] =
         compactResult(Operation, Arguments, Response, Numbers);
-    if (Location && !IsError && Target.is_string())
+    if (Location && !IsError && Operation == ScriptCodeOperation) {
+      // Use only the reader's resolved identifiers. A document row is not
+      // an address, nor can an empty page authorize a jump.
+      const auto &Page = Response.at("payload");
+      if (Page.at("offset") < Page.at("total_lines")) {
+        *Location = {{"document", Page.at("language")},
+                     {"revision", Response.at("revision")},
+                     {"function", Page.at("function")},
+                     {"view", Page.at("view")},
+                     {"offset", Page.at("offset")}};
+        if (Page.contains("component"))
+          (*Location)["component"] = Page.at("component");
+      }
+    } else if (Location && !IsError && Target.is_string())
       *Location = {{"address", std::move(Target)},
                    {"revision", member(Response, "revision")},
                    {"view", Operation == "decompile" ? "pseudocode"
@@ -532,7 +590,7 @@ Json Queries::overview(const Json &Arguments,
   };
   // A file the engine could not load has no sections, functions or imports
   // to list: what it is, and why, is the whole overview.
-  if (truthy(member(Metadata, "load_error"))) {
+  if (truthy(member(Metadata, "load_error")) || !Session.offers("functions")) {
     Response["payload"] = {
         {"metadata",
          Compact("metadata", {{"status", "ok"}, {"payload", Metadata}})}};
@@ -540,9 +598,15 @@ Json Queries::overview(const Json &Arguments,
   }
   Json Sections = Session.query(
       "binary_layout", {{"view", "sections"}, {"limit", Limit}}, Revision);
-  Json Functions = Session.query(
-      "functions", {{"sort", "size"}, {"descending", true}, {"limit", Limit}},
-      Revision);
+  Json Functions = Session.sampleFunctions(
+      {{"sort", "size"}, {"descending", true}, {"limit", Limit}}, Revision);
+  // A peer can discover functions or the shared host can retire between
+  // reads without editing the project revision. Use one inventory snapshot.
+  const auto &Sample = member(Functions, "payload");
+  if (succeeded(Functions) && Sample.contains("function_inventory")) {
+    Metadata["function_inventory"] = Sample.at("function_inventory");
+    Metadata["function_count"] = Sample.at("total");
+  }
   Json Imports = Session.query("imports", {{"limit", Limit}}, Revision);
   Response["payload"] = {
       {"metadata",
@@ -616,7 +680,7 @@ std::optional<std::string> Queries::wholeFunction(const Json &Arguments,
   std::string Whole;
   try {
     for (unsigned Page = 0; Page < MaxDecompilationPages; ++Page) {
-      const auto Reply = Session.query("decompile", Request, Revision);
+      const auto Reply = Session.decompileText(Request, Revision);
       const auto &Part = member(Reply, "payload");
       const auto &Lines = member(Part, "text");
       if (!succeeded(Reply) || !Lines.is_string() ||
@@ -827,7 +891,7 @@ Json Queries::readResource(const Json &Given) {
     Arguments.erase(It);
   }
   // A resource is the worker's complete response.
-  auto Response = resolveAddress(Selected->Operation, Arguments, Revision);
+  auto Response = prepareAddress(Selected->Operation, Arguments, Revision);
   if (!Response)
     Response = Session.query(Selected->Operation, Arguments, Revision);
   auto Text = encode(*Response);

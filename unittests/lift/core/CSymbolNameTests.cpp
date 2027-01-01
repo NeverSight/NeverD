@@ -235,6 +235,54 @@ TEST(CSymbolNames, NumberedMembersKeepTheRulesOfTheirKind) {
   }
 }
 
+TEST(CSymbolNames, AMethodThatReadsLikeAMemberKeepsItsArguments) {
+  // Text::assign(const unsigned char *, int) and operator= both read
+  // Text_assign. Only the operator takes one argument besides its object.
+  const std::string Operator = "??4Text@@QEAAAEAV0@AEBV0@@Z";
+  const std::string Method = "?assign@Text@@QEAAXPEBEH@Z";
+  const auto Arguments = [] {
+    return std::vector{HighExpr::makeConst(64, 8), HighExpr::makeConst(96, 8),
+                       HighExpr::makeConst(7, 8)};
+  };
+  const auto Check = [](const std::string &Source) {
+    llvm::SmallVector<llvm::StringRef, 2> Passed;
+    llvm::StringRef Rest = Source;
+    for (size_t At; (At = Rest.find("  Text_assign")) != NotFound;) {
+      Rest = Rest.drop_front(At + 2);
+      Passed.push_back(Rest.take_until([](char C) { return C == '\n'; }));
+    }
+    ASSERT_EQ(Passed.size(), 2u) << Source;
+    EXPECT_EQ(Passed[0].count(", "), 1u) << Source;
+    EXPECT_EQ(Passed[1].count(", "), 2u) << Source;
+    EXPECT_TRUE(Passed[1].ends_with("7);")) << Source;
+  };
+  Check(emitHighC({function("run", 0x1000,
+                            {callStatement(Operator, 0x2000, Arguments()),
+                             callStatement(Method, 0x2010, Arguments())})},
+                  BinaryFormat::COFF, Arch::X64));
+
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+declare i64 @"??4Text@@QEAAAEAV0@AEBV0@@Z"(i64, i64, i64)
+declare i64 @"?assign@Text@@QEAAXPEBEH@Z"(i64, i64, i64)
+define void @run() {
+  call i64 @"??4Text@@QEAAAEAV0@AEBV0@@Z"(i64 64, i64 96, i64 7)
+  call i64 @"?assign@Text@@QEAAXPEBEH@Z"(i64 64, i64 96, i64 7)
+  ret void
+}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options));
+  Check(Source);
+}
+
 TEST(CSymbolNames, ABIUnderscoreOnlyWhereTheFormatAddsOne) {
   EXPECT_TRUE(hasABIUnderscore(BinaryFormat::MachO, Arch::AArch64));
   EXPECT_TRUE(hasABIUnderscore(BinaryFormat::COFF, Arch::X86));
@@ -996,6 +1044,47 @@ TEST(CSymbolNames, WindowsAPIRoutinesAreStdcallOn32BitX86) {
       << X64;
 }
 
+TEST(CSymbolNames, Win32ExceptionRuntimeKeepsTheCalleeCleanup) {
+  const auto Word = [] { return HighExpr::makeConst(0, 4); };
+  const auto Func =
+      function("dispatch", 0x1000,
+               {callStatement("_seh_longjmp_unwind", 0x2000, {Word()}),
+                callStatement("_seh_longjmp_unwind4", 0x2100, {Word()}),
+                callStatement("_CxxThrowException", 0x2200, {Word(), Word()})});
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X86;
+  for (const auto &Stmt : Func.Body) {
+    if (!Stmt.CallExpr)
+      continue;
+    Import Imp;
+    Imp.Name = Stmt.CallExpr->CallTarget;
+    Imp.IATAddr = Stmt.CallExpr->CallAddr;
+    Image.Imports.push_back(std::move(Imp));
+  }
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  Options.StructuredExceptionSyntax = false;
+  std::string X86;
+  llvm::raw_string_ostream OS(X86);
+  ASSERT_TRUE(HighCEmitter().emit({Func}, OS, Options));
+  EXPECT_NE(
+      X86.find("__attribute__((stdcall)) void _seh_longjmp_unwind(void *)"),
+      NotFound)
+      << X86;
+  EXPECT_NE(
+      X86.find("__attribute__((stdcall)) void _seh_longjmp_unwind4(void *)"),
+      NotFound)
+      << X86;
+  EXPECT_NE(
+      X86.find(
+          "__attribute__((stdcall)) void _CxxThrowException(void *, void *)"),
+      NotFound)
+      << X86;
+}
+
 TEST(CSymbolNames, FortifiedRoutinesAreVariadicWhereGlibcDeclaresThem) {
   const std::string Source =
       emitFor({function("report", 0x1000,
@@ -1328,6 +1417,115 @@ TEST(CSymbolNames, AThunkNamedLikeItsImportCallsThroughTheSlot) {
               NotFound)
         << Source;
   }
+}
+
+TEST(CSymbolNames, Win32ImportSlotLinksWithTheStdcallByteCount) {
+  BinaryImage Img;
+  Img.Arch = Arch::X86;
+  Img.Format = BinaryFormat::COFF;
+  Segment Text;
+  Text.Name = ".text";
+  Text.VA = 0x1000;
+  Text.Size = 0x100;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(0x100, 0xC3);
+  Img.Segments.push_back(std::move(Text));
+  Import Imp;
+  Imp.Module = "KERNEL32.dll";
+  Imp.Name = "TerminateProcess";
+  Imp.IATAddr = 0x2000;
+  Img.Imports.push_back(Imp);
+  ASSERT_TRUE(Img.recordImportStub(0x1000, 0));
+  const auto Source = [&]() {
+    auto Thunk = slotThunk("_TerminateProcess", Imp.Name.c_str(), Arch::X86);
+    return emitFor({Thunk}, Img.Format, Img.Arch, &Img);
+  };
+  const std::string C = Source();
+  // The import library also defines _TerminateProcess@8. The translated
+  // stub has its own identity and still goes through the imported pointer.
+  EXPECT_NE(C.find("TerminateProcess_1000("), NotFound) << C;
+  EXPECT_NE(C.find("(*_imp__TerminateProcess)("), NotFound) << C;
+  EXPECT_NE(C.find("__asm__(\"__imp__TerminateProcess@8\")"), NotFound) << C;
+  EXPECT_NE(C.find("return _imp__TerminateProcess((void *)arg0, arg1)"),
+            NotFound)
+      << C;
+  EXPECT_EQ(C.find("extern __attribute__((stdcall)) int32_t TerminateProcess("),
+            NotFound)
+      << C;
+
+  // A real symbol takes precedence over the API table. A library may
+  // supply its own slot whose name carries no byte count.
+  Symbol Named;
+  Named.Name = "__imp__other_TerminateProcess";
+  Named.Addr = Imp.IATAddr;
+  Img.Symbols.push_back(Named);
+  const auto Other = Source();
+  EXPECT_NE(Other.find("(*_imp__other_TerminateProcess)("), NotFound) << Other;
+  EXPECT_EQ(Other.find("__imp__TerminateProcess@8"), NotFound) << Other;
+
+  Img.Symbols.back().Name = "__imp__other_TerminateProcess@8";
+  const auto Decorated = Source();
+  EXPECT_NE(Decorated.find("__asm__(\"__imp__other_TerminateProcess@8\")"),
+            NotFound)
+      << Decorated;
+
+  Img.Symbols.back().Name = "__imp__TerminateProcess@8";
+  Img.Symbols.back().Addr = 0x3000;
+  const auto Conflict = Source();
+  EXPECT_EQ(Conflict.find("(*_imp__TerminateProcess)("), NotFound) << Conflict;
+  EXPECT_EQ(Conflict.find("__imp__TerminateProcess@8"), NotFound) << Conflict;
+}
+
+TEST(CSymbolNames, Win32HeaderImportUsesItsPhysicalStdcallSlots) {
+  class HeaderDebug : public NullDebugContext {
+  public:
+    FunctionSym Declaration;
+    std::optional<FunctionSym>
+    resolvePrototypeABI(llvm::StringRef Name) const override {
+      if (Name == Declaration.Name)
+        return Declaration;
+      return std::nullopt;
+    }
+    bool hasInfo() const override { return true; }
+  } Debug;
+  auto &Decl = Debug.Declaration;
+  Decl.Name = "FromHeader";
+  Decl.ReturnType = NdType::makeInt(4);
+  Decl.Params = {{"number", NdType::makeInt(8)}, {"flags", NdType::makeInt(1)}};
+  Decl.PrototypeFromHeader = true;
+  Decl.CallConv = DebugCallConv::Stdcall;
+  BinaryImage Img;
+  Img.Arch = Arch::X86;
+  Img.Format = BinaryFormat::COFF;
+  Import Imp;
+  Imp.Module = "example.dll";
+  Imp.Name = Decl.Name;
+  Imp.IATAddr = 0x2000;
+  Img.Imports.push_back(Imp);
+  CEmitterOptions Options;
+  Options.TheArch = Img.Arch;
+  Options.Format = Img.Format;
+  Options.Image = &Img;
+  const auto Source = [&]() {
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    auto Thunk = slotThunk("_FromHeader", Imp.Name.c_str(), Img.Arch);
+    EXPECT_TRUE(HighCEmitter().emit({Thunk}, OS, Options, &Debug));
+    return Text;
+  };
+  const auto First = Source();
+  EXPECT_NE(First.find("__asm__(\"__imp__FromHeader@12\")"), NotFound) << First;
+  std::swap(Decl.Params.front(), Decl.Params.back());
+  const auto Last = Source();
+  EXPECT_NE(Last.find("__asm__(\"__imp__FromHeader@12\")"), NotFound) << Last;
+  Decl.IsVariadic = true;
+  EXPECT_EQ(Source().find("__imp__FromHeader@"), NotFound);
+  Decl.IsVariadic = false;
+  Decl.CallConv = DebugCallConv::Unknown;
+  EXPECT_EQ(Source().find("__imp__FromHeader@"), NotFound);
+  Decl.CallConv = DebugCallConv::Stdcall;
+  Decl.Params.back().second.reset();
+  EXPECT_EQ(Source().find("__imp__FromHeader@"), NotFound);
 }
 
 TEST(CSymbolNames, AWrapperNamedLikeItsImportCallsTheSlotTheImageNames) {
@@ -2010,6 +2208,88 @@ static BinaryImage imageWith(const char *Symbol) {
     Img.Symbols.push_back(std::move(Sym));
   }
   return Img;
+}
+
+// Clang lowers a 64-bit remainder to a call to __umoddi3 on i386. A
+// translated local copy that still has that linker name can call itself
+// instead of the compiler's runtime, even at -O0.
+TEST(CSymbolNames, APrivateDoubleWordRoutineLeavesTheCompilerItsName) {
+  BinaryImage Image = imageWith("__umoddi3");
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  const auto Word = NdType::makeInt(4, false);
+  auto Local = function("__umoddi3", 0x1100, {});
+  Local.Params = {{"low", Word}, {"high", Word}, {"d", Word}, {"upper", Word}};
+  const auto Caller =
+      returnsCall("caller", 0x1000,
+                  HighExpr::makeCall(
+                      "__umoddi3", 0x1100,
+                      {HighExpr::makeConst(19, 4), HighExpr::makeConst(0, 4),
+                       HighExpr::makeConst(7, 4), HighExpr::makeConst(0, 4)}));
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+define i64 @__umoddi3(i32 %low, i32 %high, i32 %d, i32 %upper) {
+  ret i64 0
+}
+define i64 @caller() {
+  %value = call i64 @__umoddi3(i32 19, i32 0, i32 7, i32 0)
+  ret i64 %value
+}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  auto *Helper = Module->getFunction("__umoddi3");
+  ASSERT_NE(Helper, nullptr);
+  rewrite_source::setOriginalVA(*Helper, 0x1100);
+  const auto Check = [&](bool Private) {
+    std::string High, LLVM;
+    llvm::raw_string_ostream HighOS(High), LLVMOS(LLVM);
+    const bool Selected = !Options.WholeProgram;
+    std::vector<HighFunc> Funcs{Caller};
+    if (!Selected)
+      Funcs.push_back(Local);
+    ASSERT_TRUE(HighCEmitter().emit(Funcs, HighOS, Options));
+    // LLVMC selects a single function by pointer. Its full-module API
+    // can leave the HighC option at its default.
+    auto LLVMOptions = Options;
+    LLVMOptions.WholeProgram = false;
+    ASSERT_TRUE(LLVMCEmitter().emit(
+        *Module, LLVMOS, LLVMOptions, nullptr, &Image,
+        Selected ? Module->getFunction("caller") : nullptr));
+    for (const auto &Source : {High, LLVM}) {
+      const char *Expected = Private ? "__umoddi3_1100(" : "__umoddi3(";
+      const auto First = Source.find(Expected);
+      EXPECT_NE(First, NotFound) << Source;
+      if (First == NotFound)
+        continue;
+      EXPECT_NE(Source.find(Expected, First + 1), NotFound) << Source;
+      if (Private) {
+        EXPECT_EQ(Source.find("__umoddi3("), NotFound) << Source;
+        EXPECT_EQ(Source.find("__asm__(\"__umoddi3\")"), NotFound) << Source;
+      }
+    }
+  };
+  Check(false);
+  Options.WholeProgram = true;
+  Check(true);
+  Image.IsRelocatable = true;
+  Check(false);
+  Image.IsRelocatable = false;
+  Export Public;
+  Public.Name = "__umoddi3";
+  Public.Addr = 0x1100;
+  Image.Exports.push_back(Public);
+  Check(false);
+  Image.Exports.front().StaticOnly = true;
+  Check(true);
+  Image.Arch = Options.TheArch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Check(false);
 }
 
 TEST(CSymbolNames, DarwinOptionalArgumentStubsRequireTheExactImport) {

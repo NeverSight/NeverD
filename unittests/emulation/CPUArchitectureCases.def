@@ -25,6 +25,11 @@ NEVERD_CPU_TEST_CODE(SignedLoads, 0x39800020, 0x79c00422, 0xb9800423,
 // tpidr_el0; nop
 NEVERD_CPU_TEST_CODE(SIMD, 0x4f02e740, 0x6e201c01, 0x9e670062, 0xd53bd044,
                      0xd503201f)
+// cnt v31.8b, v1.8b; cnt v1.16b, v1.16b; addv b2, v1.16b; nop
+NEVERD_CPU_TEST_CODE(VectorCounts, 0x0e20583f, 0x4e205821, 0x4e31b822,
+                     0xd503201f)
+// cnt x0, x0 (FEAT_CSSC); nop
+NEVERD_CPU_TEST_CODE(ScalarCount, 0xdac01c00, 0xd503201f)
 // b .
 NEVERD_CPU_TEST_CODE(Loop, 0x14000000)
 // mrs x0, cntvct_el0; nop

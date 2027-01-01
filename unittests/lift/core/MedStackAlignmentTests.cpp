@@ -393,6 +393,42 @@ TEST(X86ReturnSlot, AWholeSlotItsBlockStoredJumpsUnlessItIsTheReturnAddress) {
   }
 }
 
+TEST(MedStackAlignment, M68KOnlyDischargesEvenStackAddresses) {
+  constexpr Arch A = Arch::M68K;
+  auto F = frameWithEntrySP(A);
+  auto &Ops = F.Blocks.front().Ops;
+  int Next = 2;
+  const auto Check = [&](MedVar Base, int32_t Offset, uint64_t Align) {
+    auto Address = temp(Next++, A);
+    auto Wide = temp(Next++, A);
+    Wide.Size = 8;
+    Ops.push_back(op(NdOp::INT_ADD, Address, Base,
+                     MedVar::makeConst(static_cast<uint32_t>(Offset), 4)));
+    Ops.push_back(op(NdOp::INT_ZEXT, Wide, Address));
+    auto Guard =
+        op(NdOp::INTRINSIC, {},
+           MedVar::makeConst(uint64_t(Intrinsic::RequireAligned), 2), Wide);
+    Guard.addInput(MedVar::makeConst(Align, 8));
+    Ops.push_back(Guard);
+    return Wide.Id;
+  };
+  const auto SP = reg(0, A);
+  Check(SP, 4, 2);
+  const auto Odd = Check(SP, 5, 2);
+  Check(SP, -6, 2);
+  const auto Stronger = Check(SP, 4, 4);
+  const auto Unknown = Check(temp(Next++, A), 4, 2);
+  const auto Invalid = Check(SP, 4, 3);
+  simplifyProvenStackAlignment(F, A, BinaryFormat::ELF);
+  std::vector<int> Kept;
+  for (const auto &Op : Ops)
+    if (Op.Opcode == NdOp::INTRINSIC) {
+      EXPECT_FALSE(Op.Dead);
+      Kept.push_back(Op.Inputs[1].Id);
+    }
+  EXPECT_EQ(Kept, (std::vector<int>{Odd, Stronger, Unknown, Invalid}));
+}
+
 TEST(MedStackAlignment, RegistrationDisplayJoinsRequireTheWholeStackPointer) {
   const auto Entry = reg(0, Arch::X86);
   const auto Recovered = temp(2, Arch::X86);
@@ -1480,6 +1516,57 @@ TEST(MedStackAlignment, ScaledDynamicAllocationsRetainMachineWidthBounds) {
       EXPECT_FALSE(entryStackOffsetRanges(Func, {Allocated}, Architecture,
                                           BinaryFormat::ELF)[0]);
     }
+  }
+}
+
+TEST(MedStackAlignment, FixedChoicesRequireAnOriginOnEveryPath) {
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<unsigned>(A));
+    const auto SP = reg(0, A);
+    const auto First = temp(1, A);
+    const auto Last = temp(2, A);
+    const auto Amount = temp(3, A);
+    const auto Dynamic = temp(4, A);
+    const auto Copy = temp(5, A);
+    const auto Join = temp(6, A);
+    auto F = frameWithEntrySP(A);
+    auto &Entry = F.Blocks.front();
+    Entry.Succs = {1};
+    Entry.Ops.push_back(
+        op(NdOp::INT_ADD, First, SP, MedVar::makeConst(4, SP.Size)));
+    Entry.Ops.push_back(
+        op(NdOp::INT_ADD, Last, SP, MedVar::makeConst(16, SP.Size)));
+    Entry.Ops.push_back(
+        op(NdOp::INT_ZEXT, Amount, MedVar::makeUnspecified(1, A)));
+    Entry.Ops.push_back(op(NdOp::INT_ADD, Dynamic, First, Amount));
+    MedBlock Loop;
+    Loop.Id = 1;
+    Loop.StartAddr = 0x1010;
+    Loop.Succs = {1};
+    Loop.Preds = {0, 1};
+    Loop.Phis = {{Join, {{0, First}, {1, Copy}}}};
+    Loop.Ops.push_back(op(NdOp::COPY, Copy, Last));
+    F.Blocks.push_back(std::move(Loop));
+    {
+      EntryStackOffsetProof Proof(F, A, BinaryFormat::ELF);
+      EXPECT_FALSE(Proof.offset(Join));
+      const auto Choices = Proof.fixedAlternatives(Join);
+      ASSERT_TRUE(Choices);
+      EXPECT_EQ(Choices->Offsets, (std::vector<int64_t>{4, 16}));
+      ASSERT_EQ(Choices->Joins.size(), 1u);
+      EXPECT_EQ(Choices->Joins.front(), &F.Blocks[1].Phis.front());
+      EXPECT_FALSE(Proof.offset(Join));
+    }
+    // An interval is not evidence of reading every argument in it.
+    F.Blocks[1].Ops.front().Inputs[0] = Dynamic;
+    ASSERT_TRUE(
+        entryStackOffsetRanges(F, {Join}, A, BinaryFormat::ELF).front());
+    EXPECT_FALSE(
+        EntryStackOffsetProof(F, A, BinaryFormat::ELF).fixedAlternatives(Join));
+    // A detached copy cycle still lacks its own entry origin.
+    F.Blocks[1].Ops.front().Inputs[0] = Copy;
+    EXPECT_FALSE(
+        EntryStackOffsetProof(F, A, BinaryFormat::ELF).fixedAlternatives(Join));
   }
 }
 

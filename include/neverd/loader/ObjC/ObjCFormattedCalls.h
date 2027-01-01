@@ -17,6 +17,12 @@ objcFormatArgumentTypes(llvm::ArrayRef<uint16_t> Format,
                         SourceCallTypeHint::FormatSyntax Syntax =
                             SourceCallTypeHint::FormatSyntax::NSString);
 
+/// Integer and pointer arguments of a narrow Windows CRT printf call.
+/// Win64 keeps long at 32 bits. Floating arguments need both register
+/// classes and are left to the ordinary variadic argument analysis.
+std::optional<std::vector<TypeRef>>
+win64PrintfArgumentTypes(const BinaryImage &Image, va_t FormatAddress);
+
 /// Linux vsprintf also accepts L as a long-long integer qualifier.
 /// Do not enable this extension for ordinary C or Objective-C formats.
 std::optional<std::vector<TypeRef>>

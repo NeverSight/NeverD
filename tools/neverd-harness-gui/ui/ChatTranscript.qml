@@ -9,9 +9,9 @@ ListView {
     // and replay. In the view, the live reply belongs below its corrections.
     property var sourceMessages: []
     property var outgoing: null
-    function stage(ticket, text, run) {
+    function stage(ticket, text, run, context = []) {
         outgoing = {id: "sending:" + ticket, role: "user", text: text, status: "sending",
-                    inputKind: run ? "steer" : "", target: run, base: sourceMessages.length}
+                    context, inputKind: run ? "steer" : "", target: run, base: sourceMessages.length}
     }
     property var messages: {
         const entries = sourceMessages
@@ -95,14 +95,65 @@ ListView {
         onTriggered: now = Date.now()
     }
     readonly property bool canEdit: !!owner && !owner.running && !backend.reviewBusy
+    readonly property bool canChangeAnswer: canEdit && !outgoing && !backend.running
+                                            && !backend.sideChats?.some(chat => chat.running)
+                                            && !backend.pendingInputs?.length && !owner.pendingInputs?.length
+                                            && typeof backend?.regenerateAnswer === "function"
+    function resendable(entry) {
+        return !!entry?.canResend && !entry.inherited && typeof backend?.editAndResend === "function"
+    }
+    function beginEdit(entry) {
+        followTail = false
+        editBuffer = entry.text
+        editingId = entry.id
+    }
+    function editQuestion(entry) {
+        if (!entry || !canChangeAnswer || editingId) return
+        if (!entry.replyQuestionId) {
+            if (resendable(entry)) beginEdit(entry)
+            return
+        }
+        // The reply points to the first question. Editing from the answer
+        // should keep any later updates that shaped that answer.
+        let row = messages.findIndex(item => item.id === entry.replyQuestionId)
+        if (row < 0) return
+        for (let i = row + 1; messages[i]?.inputKind === "steer"; ++i)
+            if (resendable(messages[i])) row = i
+        if (!resendable(messages[row])) return
+        moveToRow(row)
+        beginEdit(messages[row])
+    }
+    // The CLI updates its state before the view receives the notification.
+    // Resolve the new row during refresh, never against the outgoing model.
+    property var versionJump: null
+    function anchorQuestion(id) {
+        if (versionJump) return false
+        let row = messages.findIndex(item => item.id === id)
+        // Even when resending an update, the whole turn gets new IDs.
+        while (messages[row]?.inputKind === "steer") --row
+        if (messages[row]?.role !== "user") return false
+        versionJump = {row, id: messages[row].id}
+        return true
+    }
+    function changeVersion(entry, step) {
+        if (!canChangeAnswer || editingId || !entry.replyQuestionId || !anchorQuestion(entry.replyQuestionId)) return
+        if (!backend.selectReplyVersion(entry.id, entry.replyVersion - 1 + step, sideContext))
+            versionJump = null
+    }
     function closeEditor() {
         editingId = ""
         editBuffer = ""
-        followTail = atYEnd
+        followTail = !versionJump && atYEnd
     }
     signal linkRequested(string link)
     signal focusComposerRequested()
     signal quoteRequested(string messageId)
+    signal passageRequested(var anchor, Item origin)
+    signal archivedQuoteRequested(var reference)
+    signal researchRequested()
+    readonly property bool canOpenMap: !sideContext && count > 0 && !editingId
+                                       && typeof backend?.passageThread === "function"
+    function openMap() { if (canOpenMap) conversationMap.browse() }
     signal reuseRequested(string prompt)
     function previewBranch(id, rewind = false, thread = false) {
         const preview = thread ? backend.previewThread(id, sideContext) : backend.previewBranch(id, sideContext)
@@ -141,7 +192,7 @@ ListView {
             readonly property MessageCommand sourceCommand: branch.rewinding ? rewindCommand
                                                            : branch.thread ? threadCommand : branchCommand
             glyph: sourceCommand.glyph
-            ink: sourceCommand.ink
+            ink: branch.rewinding ? Theme.draftInk : branch.thread ? Theme.activityInk : Theme.resultInk
             text: branch.rewinding ? qsTranslate("ChatComposer", "Rewind to a question")
                  : branch.thread ? qsTr("Fork into a new chat")
                  : branch.selector ? qsTr("Branch from this message")
@@ -225,7 +276,6 @@ ListView {
     }
 
     component MessageCommand: ThemedMenuItem {
-        ink: Theme.activityInk
         font.pointSize: Theme.smallPointSize
         enabled: visible
     }
@@ -266,8 +316,15 @@ ListView {
             visible: messageMenu.assistant
             text: qsTr("Add to draft")
             glyph: "reuse"
-            ink: Theme.draftInk
             onTriggered: if (messageMenu.entry) messageList.reuseRequested(messageMenu.entry.text)
+        }
+        MessageCommand {
+            objectName: "editReplyQuestion"
+            visible: messageList.canChangeAnswer
+                     && (!!messageMenu.entry?.replyQuestionId || messageList.resendable(messageMenu.entry))
+            text: messageMenu.assistant ? qsTr("Edit and resend") : qsTr("Send from here")
+            glyph: messageMenu.assistant ? "edit" : "reuse"
+            onTriggered: messageList.editQuestion(messageMenu.entry)
         }
         MessageCommand {
             objectName: "sourceQuestion"
@@ -281,7 +338,6 @@ ListView {
             objectName: "branchMessage:" + messageMenu.messageId
             text: qsTr("Branch from this message")
             glyph: "graph"
-            ink: Theme.resultInk
             onTriggered: if (messageMenu.entry) messageList.previewBranch(messageMenu.messageId)
         }
         MessageCommand {
@@ -341,8 +397,11 @@ ListView {
         function onFrameSwapped() { messageList.settleJump() }
     }
     onSessionKeyChanged: {
+        versionJump = null
         messageMenu.reset()
         outlinePicker.close()
+        conversationMap.close()
+        dockPoint = null
         readingPoint = null
         destination = null
         flash.clear()
@@ -358,6 +417,28 @@ ListView {
     }
     function rememberReading() {
         if (!readingPoint) readingPoint = visibleLine()
+    }
+    // Docking a follow-up changes the line breaks, not the reading location.
+    // This temporary alignment is independent of Back to reading.
+    property var dockPoint: null
+    function keepReadingLine(closing = false) {
+        const previous = dockPoint
+        dockPoint = null
+        if (editingId || !visible) return
+        stopReadingMotion()
+        let point = visibleLine()
+        if (closing && previous && messages[previous.row]?.id === previous.id) {
+            // Reuse the original character across both reflows unless the
+            // reader deliberately navigated away in the meantime.
+            const body = itemAtIndex(previous.row)?.messageBody
+            if (body && previous.start <= body.length
+                    && Math.abs(lineY(body, previous.start) - previous.y) < bodyMetrics.lineSpacing)
+                point = previous
+        }
+        if (!point || (destination && !destination.docking)) return
+        if (!closing) dockPoint = point
+        followTail = false
+        destination = {row: point.row, point, docking: true, returning: closing}
     }
     // Persistent selections can outlive focus. Only a passage in this
     // pane's focused message (or its selection toolbar) belongs to Find.
@@ -388,6 +469,7 @@ ListView {
         destination = {row, point: {id}, prompt: true}
     }
     function moveToRow(row) {
+        dockPoint = null
         stopReadingMotion()
         flash.clear()
         selection.dismiss()
@@ -427,25 +509,37 @@ ListView {
         }
         return []
     }
-    function matchesPassage(body, start, text) {
-        const end = start + text.length
-        return start >= 0 && end <= body.length && body.getText(start, end).replace(/\u2029/g, "\n") === text
+    // Reuse the rendered answer where possible. An offscreen candidate
+    // needs a probe only while building the map, not on every keystroke.
+    // The renderer decides what is a heading or link (never code samples).
+    function navigationParts(index, entry) {
+        const cached = itemAtIndex(index)?.messageBody
+        if (!cached && !/(?:nd-evidence:|^[ \t]*(?:#|[=-]+[ \t]*$))/im.test(entry.text)) return []
+        const probe = cached?.source === entry.text ? cached : reader.createObject(messageList, {source: entry.text})
+        const parts = probe.outline().filter(item => item.level)
+        for (const ref of probe.documentModel.evidenceLinks())
+            parts.push({text: ref.context || ref.title || ref.link, link: ref.link, label: ref.title,
+                        position: ref.start, end: ref.start + ref.title.length})
+        if (probe !== cached) probe.destroy()
+        return parts.sort((a, b) => a.position - b.position)
     }
     function goToPassage(reference) {
-        const id = reference.passage.messageId
+        const anchor = Object.assign({}, reference.passage, {text: reference.text})
+        const id = anchor.messageId
         const row = messages.findIndex(entry => entry.id === id)
-        if (row < 0) return false
+        if (row < 0 || !visible || editingId === id) return false
+        const entry = messages[row]
+        if (anchor.version && anchor.version !== (entry.replyVersion || 1)) return false
         const cached = itemAtIndex(row)?.messageBody
-        const probe = cached || reader.createObject(messageList, {source: messages[row].text})
-        const matches = matchesPassage(probe, reference.passage.start, reference.text)
-        if (!cached) probe.destroy()
-        if (!matches) return false
-        const start = reference.passage.start
-        const text = reference.text
+        const probe = cached?.source === entry.text ? cached : reader.createObject(messageList, {source: entry.text})
+        const range = probe.documentModel.locatePassage(anchor)
+        if (probe !== cached) probe.destroy()
+        if (range.start === undefined) return false
         rememberReading()
         moveToRow(row)
-        destination = {row: row, point: {id: id, start: start, y: height / 3}, text: text}
-        if (cached) settleJump()
+        destination = {row, point: {id, start: range.start, y: height / 3}, end: range.end,
+                       source: entry.text, version: entry.replyVersion}
+        if (probe === cached) settleJump()
         return true
     }
     function settleJump() {
@@ -460,11 +554,12 @@ ListView {
         }
         const body = itemAtIndex(target.row)?.messageBody
         if (!body) return
+        if (target.source !== undefined && (body.source !== target.source
+                || messages[target.row].replyVersion !== target.version)) return
         const start = Math.min(body.length, target.point.start)
         followTail = false
         alignLine(body, start, target.point.y)
-        if (target.text && matchesPassage(body, start, target.text))
-            flash.show(body, start, start + target.text.length)
+        if (target.end !== undefined) flash.show(body, start, target.end)
         else if (target.returning) followTail = atYEnd
     }
     Timer {
@@ -533,22 +628,29 @@ ListView {
         let reset = messageModel.count > items.length
         for (let i = 0; !reset && i < messageModel.count; ++i)
             reset = messageModel.get(i).entry.id !== items[i].id
+        // Switching an earlier answer can restore a long continuation. Keep
+        // the chosen question in view instead of jumping to its last reply.
+        const jump = reset && versionJump && items[versionJump.row]?.role === "user"
+                     && items[versionJump.row].id !== versionJump.id ? versionJump.row : -1
         if (reset) {
+            dockPoint = null
+            versionJump = null
             readingWheel.stop()
             messageMenu.reset()
+            conversationMap.close()
             destination = null
             flash.clear()
             if (readingPoint && !items.some(item => item.id === readingPoint.id)) readingPoint = null
             if (editingId && !items.some(item => item.id === editingId)) closeEditor()
             tailMotion.stop()
-            messageList.followTail = true
+            messageList.followTail = jump < 0
             messageModel.clear()
         }
         // Insert new messages in one batch so the view lays out once, not once per row.
         const known = messageModel.count
         if (items.length > known) {
             const added = items.slice(known)
-            if (!followTail && added.some(entry => entry.role === "assistant" && entry.text))
+            if (jump < 0 && !followTail && added.some(entry => entry.role === "assistant" && entry.text))
                 newReply = true
             messageModel.append(added.map(entry => ({entry: entry})))
         }
@@ -561,6 +663,12 @@ ListView {
                 newReply = true
             if (old.text !== items[i].text || old.edited !== items[i].edited || old.status !== items[i].status || old.runId !== items[i].runId
                     || old.steerReply !== items[i].steerReply
+                    || old.canResend !== items[i].canResend
+                    || old.replyQuestionId !== items[i].replyQuestionId
+                    || old.replyVersion !== items[i].replyVersion
+                    || old.replyVersionCount !== items[i].replyVersionCount
+                    || old.followUpCount !== items[i].followUpCount
+                    || old.hasFollowUpDraft !== items[i].hasFollowUpDraft
                     || old.turnUsage?.elapsedMs !== items[i].turnUsage?.elapsedMs
                     || old.turnUsage?.effort?.level !== items[i].turnUsage?.effort?.level
                     || old.turnUsage?.effort?.reason !== items[i].turnUsage?.effort?.reason
@@ -568,6 +676,11 @@ ListView {
                     || old.turnUsage?.recovery !== items[i].turnUsage?.recovery
                     || old.turnUsage?.savedCharacters !== items[i].turnUsage?.savedCharacters)
                 messageModel.setProperty(i, "entry", items[i])
+        }
+        if (jump >= 0) {
+            newReply = false
+            moveToRow(jump)
+            destination = {row: jump, point: {id: items[jump].id}, prompt: true}
         }
         scheduleFollow()
     }
@@ -636,6 +749,7 @@ ListView {
     }
     FontMetrics { id: bodyMetrics; font.pointSize: Theme.bodyPointSize }
     FontMetrics { id: effortMetrics; font.pointSize: Theme.smallPointSize }
+    TextMetrics { id: updateReceipt; font: effortMetrics.font; text: qsTr("Update · Edited") }
     // Zoom keeps the same reading line without changing the back target.
     Connections {
         target: appearance
@@ -764,6 +878,10 @@ ListView {
             messageList.focusComposerRequested()
         }
     }
+    ConversationMap {
+        id: conversationMap
+        transcript: messageList
+    }
     Row {
         id: jumpStrip
         parent: messageList.navigationDock || messageList
@@ -777,6 +895,18 @@ ListView {
                                        && (messageList.sideContext || parent.width < 520)
         readonly property real available: (compact ? 0 : messageList.navigationDock ? parent.width / 2 : messageList.width)
                                           - 2 * spacing - (outlineButton.visible ? outlineButton.width + spacing : 0)
+                                          - (mapButton.visible ? mapButton.width + spacing : 0)
+        ActionButton {
+            id: mapButton
+            objectName: "conversationMap"
+            visible: !!messageList.navigationDock && messageList.canOpenMap
+            glyph: "link"
+            glyphColor: Theme.workbenchInk
+            hint: qsTr("Conversation map") + (Qt.platform.os === "osx" ? " · ⇧⌘L" : " · Ctrl+Shift+L")
+            implicitHeight: Theme.navigationHeight
+            focusPolicy: Qt.TabFocus
+            onClicked: messageList.openMap()
+        }
         ActionButton {
             id: outlineButton
             objectName: "replyOutline"
@@ -864,6 +994,11 @@ ListView {
             if (editButton.visible) editButton.forceActiveFocus()
         }
         readonly property bool fromUser: entry.role === "user"
+        readonly property bool savedUpdate: fromUser && entry.inputKind === "steer" && entry.status === "saved"
+        readonly property bool retryable: !!entry.replyQuestionId && messageList.canChangeAnswer && !messageList.editingId
+        readonly property bool errorAnswer: !fromUser && !!entry.replyQuestionId
+                                            && (entry.status === "failed" || entry.status === "interrupted"
+                                                || entry.status === "cancelled")
         // Sign replies consistently across clients. An ordinary question
         // already has a distinct bubble at the trailing edge.
         readonly property string speaker: (entry.inherited ? qsTr("%1 · Main conversation") : "%1").arg(
@@ -924,15 +1059,69 @@ ListView {
                     elide: Text.ElideRight
                 }
             }
-            Label {
-                textFormat: Text.PlainText
+            RowLayout {
                 visible: messageRow.named
-                text: messageRow.speaker
-                color: Theme.quiet
-                font.pointSize: Theme.smallPointSize
                 Layout.alignment: messageRow.fromUser ? Qt.AlignRight : Qt.AlignLeft
                 Layout.leftMargin: messageRow.fromUser ? 0 : 2
                 Layout.rightMargin: messageRow.fromUser ? Theme.spaceMedium : 0
+                spacing: Theme.spaceSmall
+                Label {
+                    textFormat: Text.PlainText
+                    text: messageRow.speaker
+                    color: Theme.quiet
+                    font.pointSize: Theme.smallPointSize
+                }
+                // Keep navigation near the start of the answer, separate
+                // from elapsed time, copy and the execution controls.
+                Loader {
+                    active: messageRow.entry.replyVersionCount > 1
+                    visible: active
+                    sourceComponent: RowLayout {
+                        id: pager
+                        spacing: 0
+                        readonly property int current: messageRow.entry.replyVersion || 1
+                        readonly property int total: messageRow.entry.replyVersionCount || 1
+                        MessageTool {
+                            objectName: "previousAnswer:" + messageRow.entry.id
+                            glyphColor: Theme.text
+                            glyph: "chevron_right"
+                            LayoutMirroring.enabled: !appearance.rightToLeft
+                            LayoutMirroring.childrenInherit: true
+                            hint: qsTr("Previous answer")
+                            clipGlyph: actions.clipped
+                            enabled: messageRow.retryable && pager.current > 1
+                            onClicked: messageList.changeVersion(messageRow.entry, -1)
+                        }
+                        Label {
+                            objectName: "answerVersion:" + messageRow.entry.id
+                            textFormat: Text.PlainText
+                            text: pager.current + "/" + pager.total
+                            color: Theme.secondary
+                            font.pointSize: Theme.smallPointSize
+                            Accessible.name: qsTr("Answer %1 of %2").arg(pager.current).arg(pager.total)
+                        }
+                        MessageTool {
+                            objectName: "nextAnswer:" + messageRow.entry.id
+                            glyphColor: Theme.text
+                            glyph: "chevron_right"
+                            hint: qsTr("Next answer")
+                            clipGlyph: actions.clipped
+                            enabled: messageRow.retryable && pager.current < pager.total
+                            onClicked: messageList.changeVersion(messageRow.entry, 1)
+                        }
+                    }
+                }
+            }
+            Loader {
+                id: sentImages
+                Layout.fillWidth: true
+                active: messageRow.fromUser && !!messageRow.entry.context?.some(ref => ref.kind === "image")
+                visible: active
+                sourceComponent: ImageStrip {
+                    references: messageRow.entry.context
+                    rootPath: messageList.backend?.activeProject?.imageRoot || ""
+                    onReuseRequested: ref => imageInput.reuse(rootPath, ref, messageList.sideContext)
+                }
             }
             Loader {
                 id: sentQuotes
@@ -966,8 +1155,27 @@ ListView {
                         border.color: body.activeFocus ? Theme.emphasis : Theme.bubbleBorder
                     }
                     property bool failed: false
+                    readonly property bool canResend: messageList.canChangeAnswer && messageList.resendable(messageRow.entry)
+                    property bool resendFailed: false
+                    function resend() {
+                        if (!resendButton.enabled) return
+                        // Sending can synchronously replace this delegate.
+                        // Keep the owning list, not a stale editor, on success.
+                        const list = messageList
+                        const question = messageRow.entry.id
+                        if (!list.anchorQuestion(question)) return
+                        if (list.backend.editAndResend(question, body.text, list.sideContext)) {
+                            if (list.editingId === question) list.closeEditor()
+                            return
+                        }
+                        list.versionJump = null
+                        resendFailed = true
+                        failed = true
+                        body.forceActiveFocus()
+                    }
                     function save() {
                         if (!saveButton.enabled) return
+                        resendFailed = false
                         if (messageList.backend.editMessage(messageRow.entry.id, body.text, messageList.sideContext)) {
                             messageRow.finishEdit()
                             return
@@ -1018,10 +1226,16 @@ ListView {
                                     if (event.key === Qt.Key_Escape) {
                                         event.accepted = true
                                         messageRow.finishEdit()
-                                    } else if ((event.key === Qt.Key_Enter || event.key === Qt.Key_Return)
-                                               && (event.modifiers & Qt.ControlModifier)) {
+                                    } else if (event.key === Qt.Key_Enter || event.key === Qt.Key_Return) {
+                                        const modifiers = event.modifiers & ~Qt.KeypadModifier
+                                        const saveOnly = modifiers === Qt.ControlModifier
+                                        // Keep newline editing for replies and Shift+Enter. Never
+                                        // turn a held key or IME confirmation into a second send.
+                                        if (!saveOnly && (modifiers !== Qt.NoModifier || !editPanel.canResend)) return
                                         event.accepted = true
-                                        editPanel.save()
+                                        if (event.isAutoRepeat) return
+                                        if (saveOnly) editPanel.save()
+                                        else editPanel.resend()
                                     }
                                 }
                             }
@@ -1030,27 +1244,38 @@ ListView {
                             Layout.fillWidth: true
                             visible: editPanel.failed
                             textFormat: Text.PlainText
-                            text: qsTr("Could not save this edit.")
+                            text: editPanel.resendFailed ? qsTr("Could not resend this question.") : qsTr("Could not save this edit.")
                             wrapMode: Text.Wrap
                             color: Theme.error
                             font.pointSize: Theme.smallPointSize
                         }
                         GridLayout {
                             id: editActions
-                            // Equal shares of the *sum* can still clip the longer translation.
-                            readonly property real buttonWidth: Math.max(cancelButton.implicitWidth, saveButton.implicitWidth)
                             // The loader has the column width before the pane is polished.
-                            columns: 2 * buttonWidth + columnSpacing + 2 * editPanel.padding <= messageColumn.width ? 2 : 1
+                            readonly property real available: Math.max(0, messageColumn.width - 2 * editPanel.padding)
+                            readonly property real buttonWidth: Math.max(cancelButton.implicitWidth, saveButton.implicitWidth)
+                            columns: {
+                                // For a plain edit the two faces stay equal, even when stacked.
+                                if (!resendButton.visible)
+                                    return 2 * buttonWidth + columnSpacing <= available ? 2 : 1
+                                // With a third action, let the shorter caption give up space
+                                // before stacking three full rows in a narrow side chat.
+                                const pair = cancelButton.implicitWidth + saveButton.implicitWidth + columnSpacing
+                                if (pair + columnSpacing + resendButton.implicitWidth <= available) return 3
+                                return pair <= available ? 2 : 1
+                            }
                             columnSpacing: 6
                             rowSpacing: 0 // The two vertical insets already leave a small gap.
                             Layout.alignment: Qt.AlignRight
                             Layout.fillWidth: false
+                            Layout.maximumWidth: available
                             Keys.onEscapePressed: messageRow.finishEdit()
                             ActionButton {
                                 id: cancelButton
                                 compactFace: true
                                 font.pointSize: Theme.smallPointSize
                                 objectName: "cancelMessageEdit"
+                                Layout.minimumWidth: implicitWidth
                                 Layout.preferredWidth: editActions.buttonWidth
                                 Layout.fillWidth: true
                                 text: qsTranslate("Main", "Cancel")
@@ -1062,13 +1287,30 @@ ListView {
                                 compactFace: true
                                 font.pointSize: Theme.smallPointSize
                                 objectName: "saveMessage"
+                                Layout.minimumWidth: implicitWidth
                                 Layout.preferredWidth: editActions.buttonWidth
                                 Layout.fillWidth: true
                                 text: qsTranslate("FunctionModesEditor", "Save")
                                 hint: text + " · " + (Qt.platform.os === "osx" ? "⌘↵" : "Ctrl+↵")
-                                primary: true
+                                primary: !resendButton.visible
                                 enabled: messageList.canEdit && body.text.trim().length > 0
                                 onClicked: editPanel.save()
+                            }
+                            ActionButton {
+                                id: resendButton
+                                objectName: "resendMessage"
+                                compactFace: true
+                                wrapLabel: true
+                                font.pointSize: Theme.smallPointSize
+                                visible: editPanel.canResend
+                                enabled: visible && saveButton.enabled
+                                Layout.columnSpan: editActions.columns === 2 ? 2 : 1
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: Math.min(implicitWidth, editActions.available)
+                                text: qsTr("Send from here")
+                                hint: text + " · ↵"
+                                primary: true
+                                onClicked: editPanel.resend()
                             }
                         }
                     }
@@ -1080,7 +1322,7 @@ ListView {
             }
             Rectangle {
                 id: bubble
-                visible: !messageRow.editing
+                visible: !messageRow.editing && (!sentImages.active || !!messageRow.entry.text)
                 TextMetrics { id: userMetrics; text: messageRow.fromUser ? messageRow.entry.text : ""; font: messageText.font }
                 // The person's words are as wide as they are, within four
                 // fifths of the column; an answer takes the column.
@@ -1105,15 +1347,33 @@ ListView {
                     anchors.topMargin: messageRow.fromUser ? Theme.spaceSmall + 2 : 0
                     MarkdownView {
                         id: messageText
+                        objectName: "messageText:" + messageRow.entry.id
                         viewport: messageList
                         Layout.fillWidth: true
                         source: messageRow.entry.text
                         visible: messageRow.fromUser || source.length > 0
                         canReference: messageList.backend !== null
                         canAskSide: messageList.backend !== null && !messageList.sideContext
+                        canFollowUp: canAskSide && !messageList.editingId && !messageRow.entry.inherited
+                                     && !!messageRow.entry.id && typeof messageList.backend.passageThread === "function"
+                                     && (messageRow.entry.status === "saved" || messageRow.entry.status === "succeeded"
+                                         || messageRow.entry.status === "partial")
+                        function passage(text, start) {
+                            return documentModel.selectPassage(messageRow.entry.id, messageRow.entry.replyVersion || 1,
+                                                               start, text)
+                        }
+                        onFollowUpRequested: (text, start) => {
+                            const anchor = passage(text, start)
+                            if (canFollowUp && anchor.text) messageList.passageRequested(anchor, messageText)
+                        }
                         onReferenceRequested: (text, start) => {
-                            messageList.backend.attachPassage(text, qsTr("Conversation selection"), messageList.sideContext,
-                                                              messageRow.entry.id, start)
+                            const title = qsTr("Conversation selection")
+                            const client = messageList.backend
+                            if (typeof client.attachAnchoredPassage === "function") {
+                                const anchor = passage(text, start)
+                                if (anchor.text) client.attachAnchoredPassage(anchor, title, messageList.sideContext)
+                                else client.attachSelection(text, title, messageList.sideContext)
+                            } else client.attachPassage(text, title, messageList.sideContext, messageRow.entry.id, start)
                             messageList.focusComposerRequested()
                         }
                         // TextEdit finalizes the selection on release. Wait for it,
@@ -1139,6 +1399,7 @@ ListView {
                         }
                         onSideQuestionRequested: text => messageList.backend.createSideChatFromSelection(text)
                         streaming: messageRow.entry.status === "running"
+                        fileLinkClient: messageList.backend
                         onLinkRequested: link => messageList.linkRequested(link)
                         onContentHeightChanged: {
                             if (messageRow.index === messageList.count - 1) messageList.scheduleFollow()
@@ -1153,9 +1414,10 @@ ListView {
                 Layout.fillWidth: true
                 Layout.rightMargin: messageRow.fromUser ? Theme.spaceMedium : 0
                 textFormat: Text.PlainText
-                // A burst of additions needs a single acknowledgement,
-                // not an identical caption under every bubble.
+                // A burst needs one acknowledgement. After a local edit
+                // only the footer applies: the new text was not sent.
                 visible: !messageRow.editing && messageRow.statusText.length > 0 && !brief.active
+                         && !(messageRow.savedUpdate && messageRow.entry.edited)
                          && !(messageRow.entry.inputKind === "steer"
                               && ((messageRow.index === messageList.count - 2
                                    && (messageList.steerPhase || (messageList.liveRun && messageRow.entry.status === "saved")))
@@ -1293,12 +1555,12 @@ ListView {
                     readonly property bool shown: messageHover.hovered || copyButton.activeFocus || quoteButton.activeFocus
                                                   || copyButton.hovered || quoteButton.hovered || copyTimer.running
                                                   || editButton.hovered || editButton.activeFocus
+                                                  || regenerate.hovered || regenerate.activeFocus
                                                   || moreButton.hovered || moreButton.activeFocus
                                                   || (messageMenu.visible && messageMenu.messageId === messageRow.entry.id)
-                                                  || reuseButton.hovered || reuseButton.activeFocus
+                                                  || resendTool.hovered || resendTool.activeFocus
                     readonly property bool reply: messageRow.entry.role === "assistant"
                     readonly property bool showTools: shown || reply
-                    readonly property color toolInk: shown ? Theme.secondary : Theme.quiet
                     // Keep timing visible, and the full accounting one click
                     // away. Reserve the whole column for it, even in side chat.
                     ActionButton {
@@ -1318,14 +1580,28 @@ ListView {
                     }
                     // Keep the actions beside the bubble, even after an edit.
                     Label {
+                        objectName: "messageEdited"
                         visible: !!messageRow.entry.edited
                         textFormat: Text.PlainText
-                        text: qsTr("Edited")
+                        Accessible.name: messageRow.savedUpdate ? updateReceipt.text : text
+                        text: messageRow.savedUpdate && Math.ceil(updateReceipt.advanceWidth) <= Layout.maximumWidth
+                              ? updateReceipt.text : qsTr("Edited")
                         color: Theme.quiet
                         font.pointSize: Theme.smallPointSize
                         Layout.leftMargin: 6
                         Layout.rightMargin: 6
-                        Layout.maximumWidth: messageColumn.width / 3
+                        Layout.maximumWidth: {
+                            if (!messageRow.savedUpdate) return messageColumn.width / 3
+                            // Keep the four hover targets in place. Prefer a complete
+                            // "Edited" to half a translated receipt in a narrow chat.
+                            const tools = copyButton.implicitWidth + editButton.implicitWidth
+                                        + (resendTool.visible ? resendTool.implicitWidth : 0) + moreButton.implicitWidth
+                                    + (followUps.visible ? followUps.implicitWidth : 0)
+                            const time = postedTime.visible ? postedTime.implicitWidth
+                                + postedTime.Layout.leftMargin + postedTime.Layout.rightMargin : 0
+                            return Math.max(0, messageColumn.width - footer.Layout.rightMargin
+                                - Layout.leftMargin - Layout.rightMargin - tools - time)
+                        }
                         elide: Text.ElideRight
                     }
                     Item { Layout.fillWidth: true; visible: footer.alignTools && !footer.sideLive }
@@ -1335,7 +1611,7 @@ ListView {
                         visible: !actions.reply || !!messageRow.entry.text
                         clipGlyph: actions.clipped
                         glyph: copyTimer.running ? "check" : "copy"
-                        glyphColor: copyTimer.running ? Theme.resultInk : actions.toolInk
+                        glyphColor: copyTimer.running ? Theme.resultInk : commandInk
                         hint: copyTimer.running ? qsTr("Copied") : qsTr("Copy")
                         opacity: actions.showTools ? 1 : 0
                         onClicked: { messageText.copyMessage(); copyTimer.restart() }
@@ -1343,37 +1619,47 @@ ListView {
                     }
                     MessageTool {
                         id: editButton
-                        glyphColor: Theme.workspaceInk(glyph)
                         clipGlyph: actions.clipped
                         objectName: "editMessage:" + messageRow.entry.id
                         visible: !!messageRow.entry.id && !messageRow.entry.inherited && !messageRow.entry.goalId
-                                 && messageRow.entry.inputKind !== "steer" && messageRow.entry.status !== "snapshot"
+                                 && (messageRow.entry.inputKind !== "steer" || messageRow.savedUpdate)
+                                 && messageRow.entry.status !== "snapshot"
                                  && messageRow.entry.status !== "running" && messageRow.entry.status !== "pending"
                                  && messageRow.entry.status !== "sending" && messageRow.entry.status !== "save_pending"
                                  && messageList.canEdit && !messageList.editingId
                         glyph: "edit"
-                        hint: qsTr("Edit message")
+                        hint: messageRow.errorAnswer ? qsTr("Edit and resend") : qsTr("Edit message")
+                        enabled: !messageRow.errorAnswer || messageRow.retryable
                         opacity: actions.showTools ? 1 : 0
                         onClicked: {
-                            messageList.followTail = false
-                            messageList.editBuffer = messageRow.entry.text
-                            messageList.editingId = messageRow.entry.id
+                            if (messageRow.errorAnswer) messageList.editQuestion(messageRow.entry)
+                            else messageList.beginEdit(messageRow.entry)
                         }
                     }
                     MessageTool {
-                        id: reuseButton
+                        id: regenerate
+                        objectName: "regenerateMessage:" + messageRow.entry.id
+                        visible: !!messageRow.entry.replyQuestionId
+                        enabled: messageRow.retryable
+                        glyph: "refresh"
+                        glyphColor: messageRow.errorAnswer ? Theme.activityInk : commandInk
                         clipGlyph: actions.clipped
-                        objectName: "reusePrompt"
-                        visible: messageList.isPrompt(messageRow.entry)
+                        hint: qsTr("Regenerate answer")
+                        onClicked: messageList.backend.regenerateAnswer(messageRow.entry.id, messageList.sideContext)
+                    }
+                    MessageTool {
+                        id: resendTool
+                        clipGlyph: actions.clipped
+                        objectName: "sendFromHere:" + messageRow.entry.id
+                        visible: messageList.resendable(messageRow.entry)
+                        enabled: messageList.canChangeAnswer && !messageList.editingId
                         glyph: "reuse"
-                        glyphColor: Theme.activityInk
-                        hint: qsTr("Add to draft")
+                        hint: qsTr("Send from here")
                         opacity: parent.shown ? 1 : 0
-                        onClicked: messageList.reuseRequested(messageRow.entry.text)
+                        onClicked: messageList.editQuestion(messageRow.entry)
                     }
                     MessageTool {
                         id: quoteButton
-                        glyphColor: actions.toolInk
                         clipGlyph: actions.clipped
                         visible: messageList.allowQuote && !messageRow.fromUser && messageRow.entry.status !== "running"
                         glyph: "quote"
@@ -1381,9 +1667,24 @@ ListView {
                         opacity: actions.showTools ? 1 : 0
                         onClicked: messageList.quoteRequested(messageRow.entry.id)
                     }
+                    ActionButton {
+                        id: followUps
+                        objectName: "resumePassage:" + messageRow.entry.id
+                        visible: messageText.canFollowUp && (!!messageRow.entry.followUpCount || !!messageRow.entry.hasFollowUpDraft)
+                        glyph: "comment"
+                        glyphSize: Theme.iconSize - 2
+                        glyphColor: messageRow.entry.hasFollowUpDraft ? Theme.draftInk : Theme.activityInk
+                        clipGlyph: actions.clipped
+                        text: messageRow.entry.followUpCount ? String(messageRow.entry.followUpCount) : ""
+                        hint: (text ? qsTr("Follow-ups: %1").arg(text) : qsTr("Follow-ups"))
+                              + (messageRow.entry.hasFollowUpDraft ? " · " + qsTranslate("ConversationPicker", "Draft") : "")
+                        font.pointSize: Theme.smallPointSize
+                        implicitHeight: Theme.iconFaceSize + Theme.spaceTiny
+                        onClicked: messageList.passageRequested({messageId: messageRow.entry.id,
+                                                               version: messageRow.entry.replyVersion || 1}, followUps)
+                    }
                     MessageTool {
                         id: moreButton
-                        glyphColor: actions.toolInk
                         clipGlyph: actions.clipped
                         objectName: "messageActions:" + messageRow.entry.id
                         glyph: "more"
@@ -1397,6 +1698,7 @@ ListView {
                         onClicked: messageMenu.showFor(moreButton, messageRow)
                     }
                     Label {
+                        id: postedTime
                         textFormat: Text.PlainText
                         opacity: parent.shown ? 1 : 0
                         // A timestamp is part of the row's measured width. Hiding it

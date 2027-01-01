@@ -196,19 +196,13 @@ class Trace {
         return std::nullopt;
       return Address{Page + Delta, true};
     }
-    if ((*Word & 0xffc00000) != 0x91000000 || B->OpCount != 3 || Op.Seq != 2 ||
-        Op.Opcode != NdOp::INT_ADD || Op.NumInputs != 2 ||
+    // Only ADDS snapshots its inputs for the flags. The unshifted ADD
+    // that finishes an ADRP is a single operation, even for ADD Xn, Xn.
+    if ((*Word & 0xffc00000) != 0x91000000 || B->OpCount != 1 ||
+        B->FirstOp != *Index || Op.Seq != 0 || Op.Opcode != NdOp::INT_ADD ||
+        Op.NumInputs != 2 ||
         Op.Inputs[0] != NdVar::reg(((*Word >> 5) & 31) * 8, 8) ||
         Op.Inputs[1] != NdVar::scalar((*Word >> 10) & 0xfff, 4))
-      return std::nullopt;
-    const auto &Left = Block.Ops[B->FirstOp];
-    const auto &Right = Block.Ops[B->FirstOp + 1];
-    if (!ordinary(Left) || !ordinary(Right) || Left.Opcode != NdOp::COPY ||
-        Left.Seq != 0 || Left.NumInputs != 1 || !Left.Output.isTemp() ||
-        Left.Output.Size != 8 || Left.Inputs[0] != Op.Inputs[0] ||
-        Right.Opcode != NdOp::COPY || Right.Seq != 1 || Right.NumInputs != 1 ||
-        !Right.Output.isTemp() || Right.Output.Size != 4 ||
-        overlaps(Left.Output, Right.Output) || Right.Inputs[0] != Op.Inputs[1])
       return std::nullopt;
     const auto Base = address(Op.Inputs[0], B->FirstOp, Depth + 1);
     const auto Offset = (*Word >> 10) & 0xfff;

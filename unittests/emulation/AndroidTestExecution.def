@@ -7,6 +7,33 @@
 NEVERD_ANDROID_TEST_EXECUTION(
     "OptimizationAndPacking", "AndroidFinalizers",
     "FiniteRegistryRejectsBeforeSuccessAndCanBeReused", 120, 1)
+// Three quanta and four wake modes, each with a 30-second guest deadline.
+NEVERD_ANDROID_TEST_EXECUTION("OptimizationPackingAndBackend",
+                              "AndroidSemaphore",
+                              "MultipleWaitersRecheckTokensAfterEveryWake", 390,
+                              0)
+// Four independently bounded pending-wait outcomes.
+NEVERD_ANDROID_TEST_EXECUTION("OptimizationPackingAndBackend",
+                              "AndroidSemaphore",
+                              "PendingWaitsKeepFailureAndDeadlockVisible", 150,
+                              0)
+// Each mode runs the ordinary, V and A forms in separate guests. Allow
+// 30 seconds per guest plus 30 seconds per batch for setup and teardown.
+NEVERD_ANDROID_TEST_EXECUTION(
+    "Backends", "AndroidJNI",
+    "BinderTransportUsesGuestServiceAndRetainedReplyArenas", 1380, 0)
+NEVERD_ANDROID_TEST_EXECUTION(
+    "Backends", "AndroidJNI",
+    "BinderObjectsRetainProxyIdentityAndDriverOwnership", 570, 0)
+NEVERD_ANDROID_TEST_EXECUTION(
+    "Backends", "AndroidJNI",
+    "JavaBinderDispatchUsesPoolAndIncomingNativeContinuations", 660, 0)
+NEVERD_ANDROID_TEST_EXECUTION(
+    "Backends", "AndroidJNI",
+    "ParcelBorrowedRepliesGrowWithSharedBinderOwnership", 1650, 0)
+NEVERD_ANDROID_TEST_EXECUTION(
+    "Backends", "AndroidJNI",
+    "EventLogOverloadsAndTruncationShareOneWriteTranscript", 390, 0)
 // Four dispatch routes each have a 30-second guest deadline.
 NEVERD_ANDROID_TEST_EXECUTION(
     "Compiled", "AndroidDevices",

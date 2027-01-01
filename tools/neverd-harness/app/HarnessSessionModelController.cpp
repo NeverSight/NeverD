@@ -10,6 +10,7 @@
 #include "HarnessController.h"
 #include "HarnessWorkbenchController.h"
 #include "models/ModelDefaults.h"
+#include "runtime/Collaboration.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -49,8 +50,17 @@ QString digest(const QJsonArray &identity) {
           .toHex());
 }
 
-QString provider(const ModelProfile &profile) {
-  return digest({profile.protocolName(), profile.endpoint().toString()});
+QString provider(ModelProfile profile) {
+  if (profile.Plan == Subscription::OpenCodeGo)
+    return digest({subscriptionId(profile.Plan), profile.BaseUrl});
+  // Changing the model's wire format within one connection must not
+  // invalidate the choices made in other chats on that connection.
+  if (profile.ProtocolDefault)
+    profile.Protocol = *profile.ProtocolDefault;
+  QJsonArray route{profile.protocolName(), profile.endpoint().toString()};
+  if (profile.subscribed())
+    route.append(subscriptionId(profile.Plan));
+  return digest(route);
 }
 
 bool validFields(const QJsonObject &overrides) {
@@ -69,15 +79,18 @@ QJsonObject choices(const ModelProfile &base, const QJsonObject &stored) {
 
 ModelProfile apply(ModelProfile base, const QJsonObject &stored) {
   const auto overrides = choices(base, stored);
+  const auto model = overrides["model"].toString(base.Model);
+  if (model == base.Model && base.ProtocolDefault)
+    base.applyModelRoute();
   if (overrides.isEmpty())
     return base;
-  const auto model = overrides["model"].toString(base.Model);
   if (model != base.Model) {
     // Never carry another ID's metadata across a model change. Hints
     // come from an explicitly opened list; no lookup occurs at dispatch.
     base.Model = model;
     base.Capabilities =
         ModelProfile::capabilities(stored["capabilities"].toObject());
+    base.applyModelRoute();
     const int window = stored["contextTokens"].toInt();
     const int maximum = base.Capabilities["max_output_tokens"].toInt();
     const auto limits =
@@ -118,6 +131,8 @@ QJsonObject options(const ModelProfile &model) {
 QJsonObject view(const ModelProfile &base, const QJsonObject &stored) {
   const auto current = apply(base, stored);
   auto result = options(current);
+  if (current.ProtocolDefault)
+    result["activeProtocol"] = current.protocolName();
   if (current.Capabilities.contains("effort"))
     result["capabilities"] =
         QJsonObject{{"effort", current.Capabilities["effort"]}};
@@ -176,6 +191,7 @@ void HarnessController::forgetSessionModel(const Project &project,
 ModelProfile
 HarnessController::effectiveModel(const SessionKey &session) const {
   auto profile = apply(Profile, SessionModels.value(session));
+  profile.bindConversation(session.ProjectId, session.Id);
   if (WorkbenchEffort && session == activeSession())
     profile.ReasoningEffort = *WorkbenchEffort;
   return profile;
@@ -190,6 +206,7 @@ ModelProfile HarnessController::chatModel(bool side) const {
 QVariantMap HarnessController::sessionModelView(const SessionKey &session,
                                                 bool side) const {
   auto state = view(Profile, SessionModels.value(session));
+  state["supportsImages"] = effectiveModel(session).allowsImages();
   state["projectId"] = session.ProjectId;
   state["sessionId"] = session.Id;
   state["side"] = side;
@@ -284,6 +301,9 @@ bool HarnessController::updateSessionModel(const QVariantMap &changes) {
     emit operationError(error);
     return false;
   }
+  if (!side)
+    if (auto *channel = Channels.value(session.ProjectId))
+      channel->leave(session.Id);
   if (auto *runtime = chatRuntime(side))
     runtime->discardCompaction();
   emit sessionModelChanged();

@@ -73,6 +73,11 @@ public:
   /// the image as if stripped (BinaryImage::ReadsStaticSymbols).
   void setReadsStaticSymbols(bool Reads) { ReadsStaticSymbols = Reads; }
 
+  /// Whether the next load computes the digest of the file, which reads all
+  /// of its bytes, or leaves BinaryImage::InputFileSHA256 unset. A dyld shared
+  /// cache is known by its files' digests and always has them.
+  void setDigestsInput(bool Digests) { DigestsInput = Digests; }
+
   /// The slice of a universal file the next load reads, by the architecture
   /// name its header gives (`arm64`, `x86_64`); empty reads the one the
   /// format's loader picks. A load of a file with no such slice fails.
@@ -99,6 +104,7 @@ protected:
   std::set<va_t> RestrictFunctionEntries;
   std::map<va_t, InstructionMode> ARMFunctionModes;
   bool ReadsStaticSymbols = true;
+  bool DigestsInput = true;
   std::string UniversalSlice;
   std::string HybridView;
   LoadProgress Progress;
@@ -110,19 +116,19 @@ protected:
                  const LoadProgress &Progress = {});
 
   /// Restricted PE loads already retain section data and may omit Img.Raw.
-  static void initializeImage(llvm::MemoryBufferRef Buffer, BinaryImage &Img,
-                              BinaryFormat Fmt, bool CopyRaw = true,
-                              const LoadProgress &Progress = {});
+  void initializeImage(llvm::MemoryBufferRef Buffer, BinaryImage &Img,
+                       BinaryFormat Fmt, bool CopyRaw = true,
+                       const LoadProgress &Progress = {}) const;
 
   /// Copy a byte span with checkpoints, without a second full-size temporary.
   static void copyImageBytes(llvm::ArrayRef<uint8_t> Bytes,
                              std::vector<uint8_t> &Destination,
                              const LoadProgress &Progress = {});
 
-  static llvm::Expected<std::unique_ptr<llvm::MemoryBuffer>>
+  llvm::Expected<std::unique_ptr<llvm::MemoryBuffer>>
   readFileInto(const std::filesystem::path &Path, BinaryImage &Img,
                BinaryFormat Fmt, bool CopyRaw = true,
-               const LoadProgress &Progress = {});
+               const LoadProgress &Progress = {}) const;
 
 private:
   static const char *getFormatTag(BinaryFormat Fmt) {

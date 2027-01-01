@@ -81,6 +81,15 @@ NEVERD_BACKEND_EXECUTION_FEATURE(WHP, X64, CheckedUserX64, SIMDExceptions)
 // Name, contract, ISA, privilege, address model, features, native, allowlist.
 NEVERD_EXECUTION_PROFILE(LegacyX64, Legacy, X64, Flat, Flat, SoftwareFeatures,
                          false, false)
+NEVERD_EXECUTION_PROFILE(SoftwareX86, Software, X86, Flat, Flat,
+                         Feature::ScalarInteger |
+                             Feature::InstructionObservation |
+                             Feature::SharedPhysicalMemory |
+                             Feature::MultipleAddressSpaces |
+                             Feature::RetainedMemoryViews |
+                             Feature::TypedExits | Feature::CooperativeCPUs |
+                             Feature::MMIO,
+                         false, false)
 NEVERD_EXECUTION_PROFILE(SoftwareX64, Software, X64, Flat, Flat,
                          SoftwareFeatures, false, false)
 NEVERD_EXECUTION_PROFILE(SoftwareARM64, Software, AArch64, Flat, Flat,

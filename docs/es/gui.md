@@ -41,9 +41,36 @@ La compilación requiere C++20, CMake 3.24+, Qt 6.12+ (Core, Gui, Widgets, Netwo
 
 ## Apertura de archivos
 
-Abra un binario o un proyecto con **Archivo → Abrir**, o suelte un archivo sobre el inicio rápido, el banco de trabajo o una vista flotante; los directorios y las URL web no se abren, y el archivo de origen permanece donde está. **Archivo → Nueva instancia** inicia otro banco de trabajo con su propio worker. Un archivo que otro banco de trabajo tiene abierto no se abre dos veces, porque su bloqueo de escritura lo limita a un solo banco de trabajo. Con un programa abierto, **Archivo → Abrir**, un archivo reciente y un archivo soltado inician un banco de trabajo aparte, como hace IDA de forma predeterminada, y dejan este y sus cambios sin guardar intactos; **Abrir otros archivos en una nueva instancia** en **Opciones → General** lo desactiva.
+Abra un binario o un proyecto con **Archivo → Abrir**, o suelte un archivo sobre el inicio rápido, el banco de trabajo o una vista flotante. El archivo de origen permanece en su sitio. No se aceptan URL web. **Archivo → Nueva instancia** inicia otro banco de trabajo con su propio worker. Un archivo que otro banco de trabajo tiene abierto no se abre dos veces, porque su bloqueo de escritura lo limita a un solo banco de trabajo. Si ya hay un programa abierto, al abrir otro mediante **Archivo → Abrir**, los archivos recientes o arrastrándolo y soltándolo, se inicia por defecto un banco de trabajo aparte, como en IDA. El actual conserva los cambios sin guardar; **Abrir otros archivos en una nueva instancia** en **Opciones → General** lo desactiva.
+
+Las herramientas de **Ver → Herramientas de revisión** también están en el menú del mismo nombre de **Inicio rápido**. Se abren en pestañas acoplables, sin sustituir el programa actual ni abrir ventanas independientes. Al cerrar una pestaña, solo se oculta. Use el mismo menú para volver a verla. También puede soltar archivos o carpetas locales en el inicio rápido o en el banco de trabajo:
+
+- **Inspector de objetos**: si no hay ningún proyecto abierto, suelte un único archivo `.o`, `.obj`, `.a` o `.lib`, o una carpeta de artefactos. Para cargar un archivo objeto como programa, use **Archivo → Abrir**.
+- **Revisión de paquetes sin conexión**: al soltar `package.json`, `package-lock.json`, `npm-shrinkwrap.json` o un archivo TAR, TGZ o ZIP, solo se muestra una vista previa. No se guarda nada automáticamente. Un archivo `.ndreview` permite consultar una revisión guardada sin aplicar sus decisiones hasta que confirme la restauración.
+- **Comparar binarios**: suelte a la vez dos archivos distintos, por ejemplo dos archivos `.o`. El primero ocupa el campo **Principal** y el segundo, **Secundario**. Compruebe el orden y pulse **Comparar** para iniciar la comparación.
+- **Grafo de comparación de versiones**: suelte uno o varios informes `.nddiff` o un solo grafo `.ndlineage`. Para restaurar una comparación concreta, seleccione las dos entradas originales en la pestaña **Comparación binaria**, suelte allí un archivo `.nddiff` y pulse **Reabrir comparación**.
+
+**Intercambiar lados** cambia las rutas, formatos y direcciones base. En las listas, **F8** y **Shift+F8** recorren los cambios del par de funciones de forma circular. **Solo diferencias** compara los valores completos y oculta los campos iguales en ambos lados.
+
+**Añadir al grafo de versiones** abre la comparación guardada sin enviar los borradores.
+
+En la revisión de paquetes sin conexión, los controles de evidencia aparecen tras capturar lo previsualizado. El nombre del archivo sugiere el formato del contenedor o del manifiesto. Comprueba la selección antes de inspeccionar un archivo comprimido o evaluar un manifiesto. Previsualizar otro paquete no altera el informe actual.
+
+Tras comparar los binarios, seleccione un par de funciones. Las dos listas de instrucciones se desplazan juntas. En los informes guardados, **Comparar instantáneas** muestra ambos lados del informe seleccionado. En la evaluación de un paquete, seleccione un resultado para ver **Detalles** o el JSON. Use **Entradas** para volver a mostrar los ajustes.
+
+Los detalles de la revisión se abren en la misma pestaña de comparación. Pulse **Volver** o Esc para retroceder una página. El borrador se conserva sin enviarse.
 
 Arrastre un archivo de [Lua](lua-recovery.md), [Java](jvm-recovery.md) o [Python](python-recovery.md) al inicio rápido o al banco de trabajo. En un JAR o paquete de Python, elija el miembro encima del desensamblado. Seleccione una función a la izquierda: **Bytecode** muestra las instrucciones originales de la máquina virtual y **Pseudocódigo** el código fuente recuperado. Si hay correspondencia entre líneas, al seleccionar una se localiza la otra. Los archivos fuente se muestran tal cual, sin generar bytecode. Al cerrar el documento se restaura la disposición anterior.
+
+Suelte también módulos WebAssembly o ensamblados .NET CLI en la ventana principal. Elija la función o el método a la izquierda para ver las instrucciones originales en el centro y el código C recuperado (no C#) a la derecha. Si no se recupera el código, se muestra el diagnóstico. Las DLL nativas se siguen abriendo como imágenes nativas.
+
+Para archivos web UTF-8 locales (`.js`, `.mjs`, `.cjs`, `.html`, `.htm`, `.css`, `.jsx`, `.tsx`), se muestra el original en el centro y el fragmento elegido a la derecha. El lector sin conexión puede separar funciones JavaScript de nivel superior y scripts incrustados en HTML. Si no puede hacerlo, el texto completo sigue disponible. No ejecuta páginas ni descarga scripts. En el chat, retire la etiqueta para omitir la selección. Pulse el número de una referencia para previsualizarla y ábrala en el área de trabajo para ir a la línea sin perder el borrador.
+
+Si la sintaxis de un archivo `.js` no es válida como script clásico, el lector prueba la de los módulos ES. A la derecha se muestra la primera sección disponible con la numeración original. Selecciona el nombre del archivo para verlo entero.
+
+Pulsa `G` en cualquiera de los paneles para ir a un número del margen. En el código fuente, introduce la línea que se muestra, que en un fragmento web es la del archivo original. En las instrucciones de la máquina virtual, el PC decimal debe corresponder a una instrucción de la función actual. Usa `Ctrl+P` para filtrar funciones, las flechas para recorrerlas e Intro para abrir la selección. Con `Ctrl+F` puedes filtrar nombres en la lista de funciones o buscar texto en el panel de código activo. Atrás y Adelante restauran ambos cursores incluso al cambiar de miembro dentro del mismo JAR o paquete de Python. Si ya no se puede verificar el destino, la vista y el historial se mantienen intactos.
+
+Al abrir una referencia de código, solo pasa al frente la pestaña o el panel flotante de destino. Si solo hay código fuente o solo hay instrucciones, el chat del área de trabajo usa la posición del panel con contenido.
 
 En **Inicio rápido**, el icono indica el formato del archivo. Salvo en los proyectos, el formato se reconoce por la cabecera. Si no se reconoce, aparece `BIN`. En el menú **Archivo** y en el selector de archivos, los iconos solo se basan en la extensión.
 
@@ -58,6 +85,8 @@ Una captura PE sin los datos finales de TLS o de certificado se carga informando
 En Windows se usan como mínimo 13 píxeles lógicos, Noto Sans SemiBold para el texto latino de la interfaz y JetBrains Mono NL Bold para el código. Prueba la fuente incluida durante una sesión con `neverd-gui --default-code-font` sin modificar tu preferencia guardada.
 
 Hacer doble clic en el nombre de una función en una vista de código la sigue en la misma ventana. Atrás y Adelante permanecen en la ventana de código activa y vuelven a donde estaba: cada salto añade una parada al historial, los clics y las teclas posteriores a un salto no añaden ninguna, y la flecha junto al botón de la barra de herramientas enumera las paradas que alcanza. Hacer doble clic en una etiqueta goto pasa al bloque que etiqueta, y Atrás vuelve al goto.
+
+En el pseudocódigo, haga doble clic en el nombre de una función auxiliar integrada de NeverD, como `neverd_x86_write_mxcsr`. Las declaraciones se despliegan y la vista salta a la definición en el mismo panel. Pulse **Esc** para volver al punto exacto de la llamada y recuperar la posición de desplazamiento y el estado anterior de las declaraciones (plegadas o desplegadas). Para volver a la definición, elija **Saltar a la posición siguiente** en la barra de herramientas o pulse **Ctrl+Enter**.
 
 ## Disposición
 
@@ -82,13 +111,23 @@ Las tareas de plugins se abren en otra pestaña del mismo grupo. Los resultados 
 
 ## Vistas
 
-Abre el [inspector de objetos](object-inspector.md) desde **Archivo → Inspeccionar archivo objeto…** o **Ver → Abrir subvistas**. Los rangos de archivo, miembro y memoria virtual están disponibles antes del análisis. El menú de planes permite previsualizar y exportar una copia.
+El [Inspector de objetos](object-inspector.md) muestra el programa principal o el script abierto en el entorno de trabajo. Al restaurar la disposición se muestra el archivo actual. La vista se actualiza al cambiar de archivo y se vacía al cerrar el proyecto. Los rangos de archivo, miembro y memoria virtual están disponibles antes del análisis.
+
+Si no hay ningún proyecto abierto, se puede arrastrar un archivo objeto independiente o una carpeta a la pestaña. La paleta de comandos también ofrece las opciones **Inspeccionar archivo objeto…** e **Inspeccionar carpeta de artefactos…**. La pestaña no tiene botones de selección de archivos ni de carpetas.
+
+Haga clic con el botón derecho en la fila que quiere modificar y elija **Editar valor**. También puede hacer doble clic en la fila o seleccionarla y pulsar F2 o Intro. Pulse Intro para confirmar o Esc para cancelar. **Guardar como…** escribe una copia verificada en un archivo nuevo sin modificar el original.
 
 **Desensamblado** es la imagen completa como un único listado ordenado por dirección en el formato clásico: cabeceras de segmento, cabeceras de función con sus atributos y variables de pila, `proc`/`endp`, etiquetas `loc_`, elementos de datos, alineación y comentarios de referencias cruzadas, y la grafía clásica de las instrucciones (`retn`, `[rbp+var_30]`). La canaleta de flechas dibuja las ramas, hacer clic en un identificador resalta todas sus apariciones, y **Buscar → Bloquear resaltado** mantiene resaltadas hasta ocho palabras, cada una en su propio color. Pulse **Shift+V** sobre una instrucción para abrir el inspector de instrucciones: explica qué hace la instrucción y, en una instrucción nativa, muestra sus bytes, sus operaciones LowIR ordenadas y las operaciones MedIR que descienden de ellas (consulte la [guía de navegación por instrucciones](../gui-instruction-navigation.md#inspect-one-instruction)). La **vista de grafo** (Space) dispone la función actual en capas, con aristas condicionales verdes y rojas y una vista general del grafo.
 
 Abrir un archivo solo inicia el desensamblado. **F5** abre una ventana de pseudocódigo independiente para la función actual y **Tab** cambia a la última ventana de código; dentro de una ventana de código fuente, F5 reconstruye el análisis de esa función. Los cursores se siguen mutuamente, como en Hex-Rays: un movimiento en cualquiera de las vistas selecciona las filas correspondientes de la otra sin añadir historial, y **Sincronizar con el desensamblado** en el menú de la ventana de código lo desactiva. Cambiar de pestaña deja que una descompilación iniciada termine en segundo plano, y **Cancelar solicitudes pendientes** detiene el trabajo de forma explícita.
 
+En la vista normal de F5, HighC y LLVM C muestran las variables locales directamente y ocultan la estructura de almacenamiento generada y el relleno sin referencias. Si varias variables comparten memoria, pueden aparecer como punteros locales a elementos de un mismo arreglo. En caso de duda se conserva la estructura. Active **Diseño de la pila** para ver la disposición original en las ventanas de la sesión sin repetir el análisis. Al copiar todo el texto o exportar se conserva la disposición original.
+
+Los valores contiguos pueden aparecer como `p[0]` y `p[1]`. El escalar anterior solo se muestra por separado si ni la función que llama ni la llamada pueden acceder a él a través del arreglo. Su longitud abarca todo el espacio restante, no solo lo que escribe una llamada. F5 omite `_Alignas` si la alineación natural del arreglo basta para ambas funciones.
+
 El pseudocódigo se lee en el lenguaje en que se escribió la función, C++, Rust o Go cuando su símbolo lo indica y C en caso contrario, y **C** en el menú de la ventana lee toda función como C. `neverd decompile --language=rust`, `go` o `source` imprime las mismas vistas desde la CLI. El interruptor **Rápido** muestra el texto de la ruta de descompilación rápida para una lectura veloz; es menos exacto, y Ctrl+F5 sigue escribiendo la descompilación completa. Los números se imprimen en hexadecimal salvo que el decimal sea su lectura natural; el clic derecho sobre un número ofrece sus bases, y **H** alterna entre hexadecimal y decimal. Los bloques entre llaves se pliegan con la flecha junto al número de línea o con Ctrl+Shift+[ y Ctrl+Shift+], y al copiar siempre se incluye el código oculto.
+
+En la ventana de **F5**, active **Solo ensamblador** junto a **Rápido**. Se conserva la firma de la función y se muestra una instrucción recuperada por línea. C y C++ usan un bloque de ensamblador en línea, Rust usa `core::arch::asm!` y Go usa un bloque de comentarios. Al seleccionar una instrucción se salta a su dirección en el desensamblado. Los avisos indican si faltan instrucciones. La opción solo afecta a esa ventana y no altera el código exportado. Desactívela para volver a la vista anterior.
 
 El HighC nativo omite de forma predeterminada la simplificación simbólica opcional de expresiones; el menú **Optimización** de la ventana de código fuente la activa, y **Simplificación simbólica de todas las funciones** la convierte en la predeterminada. C a través de LLVM usa de forma predeterminada la recuperación del flujo de control y O2, y ofrece también O0, O1, O3 y una selección personalizada de pasadas. Los equivalentes de la CLI son `--llvm-opt=O2`, `--llvm-control-flow=true` y `--symbolic-simplify`. La vista **LLVM IR** muestra el IR elevado, con las ranuras temporales promovidas a SSA, como un módulo independiente que se lee y se ensambla por sí solo, y `neverd export --format ir --func` escribe el mismo módulo.
 
@@ -132,6 +171,13 @@ El centro de comandos muestra «Paleta de comandos» hasta que se abre un archiv
 ## Carga de un archivo nuevo
 
 Un binario sin proyecto muestra primero **Cargar un archivo nuevo**, como IDA. La lista nombra cada forma en que el motor puede leer el archivo, como `ELF64 for x86-64 (Shared object) [elf]` y `Portable executable for AMD64 (PE) [pe]`, con `Binary file` al final. Una fila que NeverD no puede cargar aparece atenuada, con el motivo en su información sobre herramientas, y se elige la primera fila cargable. **Binary file** lee cualquier archivo como código de un solo procesador, como necesitan el firmware y los volcados de memoria: NeverD deduce el procesador a partir de los bytes con modelos estadísticos de 28 conjuntos de instrucciones, dice lo que mostraron los bytes y le deja la elección cuando no resuelven nada. **Base de la imagen**, **Desplazamiento en el archivo**, **Tamaño de carga** y **Punto de entrada** son hexadecimales, y **Plataforma**, por defecto **Detectar a partir del código**, selecciona las convenciones de llamada y los tamaños de los tipos C. La elección se conserva en `load.json`; la CLI la recibe como `--loader binary --processor aarch64 --load-base 0x80000` (más `--load-offset`, `--load-size`, `--load-entry` y `--platform`), y `neverd identify <input>` lista las mismas filas. **Archivo → Cargar archivo → Recargar el archivo de entrada** vuelve a leer la entrada con un worker nuevo y conserva las anotaciones guardadas.
+
+En **Plugins → Administrador de plugins… → Registrar procesador…**, elija un
+[plugin de arquitectura](architecture-plugins.md) de Python de confianza. El script puede ejecutarse
+con sus permisos en el proceso de análisis desde la identificación del archivo. Si no se reconoce el
+contenido, seleccione el procesador a mano. La entrada es un PC lógico, no un desplazamiento de archivo.
+En el desensamblado, **Espacio** muestra el grafo y **F5** el pseudocódigo, salvo si el procesador solo
+desensambla. El proyecto guarda la elección sin instalar el script.
 
 La información de depuración se ofrece antes de cargar el archivo, solo para una entrada recién abierta, y el proyecto conserva cada respuesta:
 

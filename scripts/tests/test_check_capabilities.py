@@ -1688,6 +1688,28 @@ class CapabilitySchemaTests(unittest.TestCase):
 
             self.assertNotEqual(diagnostics, [])
 
+    def test_raw_literals_preserve_the_next_test_declaration(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "unittests").mkdir()
+            source = "unittests/Fixture.cpp"
+            content = (
+                'auto partial = R"("driver_registrations": [{"tty":")";\n'
+                'TEST_P(Kernel, Serial) {}\n'
+                'auto nested = u8R"json("// /* )" \n'
+                'TEST(Kernel, Embedded) {} \n'
+                ')json"; // comment\n'
+                'TEST(Kernel, Later) {}\n'
+            )
+            (root / source).write_text(content, encoding="utf-8")
+            declarations, _ = capabilities.collect_test_declarations(root)
+            self.assertEqual(set(declarations), {(source, "Kernel.Serial"),
+                                                   (source, "Kernel.Later")})
+            self.assertEqual(capabilities._cxx_code(content).count("\n"), 6)
+            stripped = capabilities._cxx_without_comments(content)
+            self.assertIn('u8R"json("// /* )" \n', stripped)
+            self.assertNotIn("// comment", stripped)
+
     def test_commented_test_declarations_are_not_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2102,6 +2124,23 @@ class CapabilitySchemaTests(unittest.TestCase):
             self.assertIn("default build failed with exit 7", diagnostics[0])
             self.assertIn("TAIL-MARKER", diagnostics[0])
             self.assertLess(len(diagnostics[0]), 1400)
+
+    def test_evidence_runner_counts_the_final_write_at_exit(self) -> None:
+        with mock.patch.object(subprocess, "Popen") as start:
+            def exit_with_output() -> int:
+                for stream, size in (("stdout", 32), ("stderr", 33)):
+                    log = start.call_args.kwargs[stream]
+                    log.write(b"x" * size)
+                    log.flush()
+                return 0
+
+            start.return_value.poll.side_effect = exit_with_output
+            completed, error = capabilities._run_bounded_process(
+                ("fixture",), timeout=5, output_limit=64,
+            )
+
+        self.assertIsNone(completed)
+        self.assertEqual(error, "combined output exceeded 64-byte limit (65 bytes)")
 
     def test_evidence_runner_rejects_output_beyond_the_capture_limit(self) -> None:
         completed, error = capabilities._run_bounded_process(
@@ -3346,9 +3385,11 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "analysis.ir-view.instruction-anchors": "experimental",
                 "analysis.materialized-image-sections": "experimental",
                 "analysis.ne-module-structure": "experimental",
+                "analysis.m68k-integer": "experimental",
                 "analysis.object-inspector": "experimental",
                 "analysis.fast-pseudocode": "experimental",
                 "analysis.external-bytecode-recovery": "experimental",
+                "analysis.processor-plugins": "experimental",
                 "analysis.interpreter-source-recovery": "experimental",
                 "analysis.cil-source-recovery": "experimental",
                 "analysis.wasm-source-recovery": "experimental",
@@ -3361,6 +3402,9 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "emulation.build-features": "experimental",
                 "emulation.cpu-configuration": "experimental",
                 "emulation.darwin-process": "experimental",
+                "analysis.linux-kernel-exports": "experimental",
+                "analysis.linux-split-btf": "experimental",
+                "emulation.linux-kernel": "experimental",
                 "emulation.linux-process": "experimental",
                 "emulation.windows-driver-initialization": "experimental",
                 "exception.itanium.ada-d": "experimental",
@@ -3391,7 +3435,10 @@ class RepositoryCapabilityTests(unittest.TestCase):
         expected_surfaces = {
             **dict.fromkeys(expected_mips, no_surfaces),
             "analysis.cil-source-recovery": {
-                "c": ["neverd_cil_recover_json_v1"],
+                "c": [
+                    "neverd_cil_recover_json_v1",
+                    "neverd_vm_document_json_v1",
+                ],
                 "python": [],
                 "cli": [
                     "neverd cil",
@@ -3399,24 +3446,83 @@ class RepositoryCapabilityTests(unittest.TestCase):
                     "neverd cil --o",
                     "neverd cil --reference",
                 ],
-                "json": ["neverd_cil_recover_json_v1"],
+                "json": [
+                    "neverd_cil_recover_json_v1",
+                    "neverd_vm_document_json_v1",
+                ],
             },
             "analysis.wasm-source-recovery": {
-                "c": ["neverd_wasm_recover_json_v1"],
+                "c": [
+                    "neverd_vm_document_json_v1",
+                    "neverd_wasm_recover_json_v1",
+                ],
                 "python": [],
                 "cli": [
                     "neverd wasm",
                     "neverd wasm --function",
+                    "neverd wasm --infer-fields",
+                    "neverd wasm --inspect",
                     "neverd wasm --inventory",
                     "neverd wasm --json",
                     "neverd wasm --o",
                 ],
-                "json": ["neverd_wasm_recover_json_v1"],
+                "json": [
+                    "neverd_vm_document_json_v1",
+                    "neverd_wasm_recover_json_v1",
+                ],
             },
             "analysis.ne-module-structure": {
                 "c": [],
                 "python": [],
-                "cli": ["neverd ne", "neverd ne --json", "neverd ne --code"],
+                "cli": [
+                    "neverd ne",
+                    "neverd ne --json",
+                    "neverd ne --code",
+                    "neverd ne --c",
+                    "neverd ne --ordinal",
+                ],
+                "json": [],
+            },
+            "analysis.m68k-integer": {
+                "c": [],
+                "python": [],
+                "cli": [
+                    "neverd annotate --load-vectors",
+                    "neverd bookmarks --load-vectors",
+                    "neverd callgraph --load-vectors",
+                    "neverd calltree --load-vectors",
+                    "neverd cfg --load-vectors",
+                    "neverd dashboard --load-vectors",
+                    "neverd decompile --load-vectors",
+                    "neverd disasm --load-vectors",
+                    "neverd entrypoints --load-vectors",
+                    "neverd export --load-vectors",
+                    "neverd exports --load-vectors",
+                    "neverd fast-decompile --load-vectors",
+                    "neverd funcs --load-vectors",
+                    "neverd function-edits --load-vectors",
+                    "neverd headers --load-vectors",
+                    "neverd hex --load-vectors",
+                    "neverd imports --load-vectors",
+                    "neverd info --load-vectors",
+                    "neverd items --load-vectors",
+                    "neverd lift --load-vectors",
+                    "neverd operands --load-vectors",
+                    "neverd patch --load-vectors",
+                    "neverd paths --load-vectors",
+                    "neverd relocs --load-vectors",
+                    "neverd rename --load-vectors",
+                    "neverd scan --load-vectors",
+                    "neverd search --load-vectors",
+                    "neverd sections --load-vectors",
+                    "neverd segments --load-vectors",
+                    "neverd sigs --load-vectors",
+                    "neverd strings --load-vectors",
+                    "neverd switches --load-vectors",
+                    "neverd sym-explore --load-vectors",
+                    "neverd symbols --load-vectors",
+                    "neverd xrefs --load-vectors",
+                ],
                 "json": [],
             },
             "analysis.object-inspector": {
@@ -3574,6 +3680,19 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 ],
                 "json": ["neverd_emulate_process_json"],
             },
+            "analysis.linux-kernel-exports": {
+                "c": ["neverd_linux_kernel_exports_json"],
+                "python": ["Session.linux_kernel_exports"],
+                "cli": ["neverd headers --kernel-exports"],
+                "json": ["neverd_linux_kernel_exports_json"],
+            },
+            "analysis.linux-split-btf": {
+                "c": ["neverd_local_types_load_split_btf"],
+                "python": ["Session.load_split_btf", "Session.local_type"],
+                "cli": ["neverd types --btf-base"],
+                "json": [],
+            },
+            "emulation.linux-kernel": no_surfaces,
             "emulation.linux-process": {
                 "c": [
                     "neverd_emulate_process_json",
@@ -3610,6 +3729,32 @@ class RepositoryCapabilityTests(unittest.TestCase):
                     "neverd cpu-capabilities --probe-host",
                 ],
                 "json": ["neverd_cpu_capabilities_json"],
+            },
+            "analysis.processor-plugins": {
+                "c": ["neverd_plugins_architecture_json_v1"],
+                "python": [
+                    "Architecture.register_bytes",
+                    "ArchitectureImage.end",
+                    "ArchitecturePlugin.analyze",
+                    "ArchitecturePlugin.load",
+                    "ArchitecturePlugin.load_configured",
+                    "ArchitecturePlugin.probe",
+                    "Operation.as_dict",
+                    "Register.view",
+                ],
+                "cli": [
+                    "neverd arch",
+                    "neverd arch --arch",
+                    "neverd arch --entry",
+                    "neverd arch --json",
+                    "neverd arch --list",
+                    "neverd arch --o",
+                    "neverd arch --offset",
+                    "neverd arch --optimize",
+                    "neverd arch --plugin",
+                    "neverd arch --view",
+                ],
+                "json": ["neverd_plugins_architecture_json_v1"],
             },
             "analysis.external-bytecode-recovery": {
                 "c": ["neverd_bytecode_recover_json_v1",
@@ -3762,7 +3907,7 @@ class RepositoryCapabilityTests(unittest.TestCase):
             },
             "analysis.ir-view.instruction-anchors": {
                 "c": ["neverd_ir_view_json"],
-                "python": [],
+                "python": ["Session.ir_view"],
                 "cli": [],
                 "json": ["neverd_ir_view_json"],
             },

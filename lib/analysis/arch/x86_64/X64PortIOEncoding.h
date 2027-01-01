@@ -12,6 +12,8 @@
 
 #include "X64SegmentEncoding.h"
 
+#include "neverd/decode/X86/X86PortEncoding.h"
+
 #include "llvm/ADT/ArrayRef.h"
 
 #include <cstddef>
@@ -52,21 +54,19 @@ x64PortIOEncoding(llvm::ArrayRef<uint8_t> Bytes) {
   X64SegmentPrefixes Prefix;
   if (!x64SegmentPrefixes(Element, P, Prefix))
     return std::nullopt;
-  const uint8_t Opcode = Element[P++];
-  const bool String = (Opcode & 0xfc) == 0x6c;
-  const bool Immediate = (Opcode & 0xfc) == 0xe4;
-  if ((!String && !Immediate && (Opcode & 0xfc) != 0xec) ||
-      (!String && Repeat) || P + unsigned(Immediate) != Element.size())
+  // REX.W overrides 66, but port transfers remain capped at a dword.
+  auto Op = x86PortOpcode(Element[P++], Prefix.Operand16 && !(Prefix.Rex & 8));
+  if (!Op || (!Op->String && Repeat) ||
+      P + unsigned(Op->Immediate) != Element.size())
     return std::nullopt;
   X64PortIOEncoding F;
-  F.Input = !(Opcode & 2);
-  F.String = String;
+  F.Input = Op->Input;
+  F.String = Op->String;
   F.Repeat = Repeat;
-  // REX.W overrides 66, but port transfers remain capped at a dword.
-  F.Bytes = !(Opcode & 1) ? 1 : Prefix.Operand16 && !(Prefix.Rex & 8) ? 2 : 4;
+  F.Bytes = Op->Bytes;
   F.AddressBytes = Prefix.AddressBytes;
   F.Segment = Prefix.Segment;
-  if (Immediate)
+  if (Op->Immediate)
     F.ImmediatePort = Element[P];
   return F;
 }

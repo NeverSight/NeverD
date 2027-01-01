@@ -11,8 +11,11 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "neverd/ir/med/MedDCE.h"
+
 #include "../X86/I386RegisterSetup.h"
 #include "../abi/MedABIPassDetail.h"
+#include "MedLiveValues.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -108,17 +111,31 @@ void trimRepStatus(const MedFunc &Func, const MedBlock &B, MedOp &Op, Arch A,
       x86RepControl(Id, A, *Shape.Descriptor)->AddressBytes != Count.Size ||
       !nonemptyRep(Func, B, Count, BlockById))
     return;
-  auto Def = [&](const MedVar &V, NdOp Opcode) -> const MedOp * {
-    if (V.Kind != MedVar::Temp || V.Id < 0)
+  auto Definition = [&](const MedVar &V) -> const MedOp * {
+    if (V.Id < 0)
       return nullptr;
     const auto It = Defs.find({V.Id, V.SSAVer});
     if (It == Defs.end() || It->second.size() != 1)
       return nullptr;
     const auto *D = It->second.front();
-    return D->Addr == Op.Addr && D->Opcode == Opcode && D->Output == V &&
-                   D->Output.Size == V.Size
-               ? D
-               : nullptr;
+    return D->Output == V && D->Output.Size == V.Size ? D : nullptr;
+  };
+  auto Def = [&](const MedVar &V, NdOp Opcode) -> const MedOp * {
+    const auto *D = V.Kind == MedVar::Temp ? Definition(V) : nullptr;
+    return D && D->Addr == Op.Addr && D->Opcode == Opcode ? D : nullptr;
+  };
+  // A flag is 0 or 1, whether the pack tests it or reads the comparison that
+  // set it.
+  auto TruthValue = [&](MedVar V) {
+    for (unsigned Step = 0; Step < limits::ir::kMaxFlagValueSteps; ++Step) {
+      if (V.isConst())
+        return V.ConstVal <= 1;
+      const auto *D = Definition(V);
+      if (!D || D->Opcode != NdOp::COPY || D->NumInputs != 1)
+        return D && yieldsTruthValue(D->Opcode);
+      V = D->Inputs[0];
+    }
+    return false;
   };
   auto ArithmeticOnly = [&](const MedVar &V) {
     if (V.isConst())
@@ -128,7 +145,7 @@ void trimRepStatus(const MedFunc &Func, const MedBlock &B, MedOp &Op, Arch A,
         !llvm::is_contained(X86RepFlagBits, Shift->Inputs[1].ConstVal))
       return false;
     const auto *Wide = Def(Shift->Inputs[0], NdOp::INT_ZEXT);
-    return Wide && Def(Wide->Inputs[0], NdOp::INT_NOTEQUAL);
+    return Wide && TruthValue(Wide->Inputs[0]);
   };
   auto &Status = Op.Inputs[4];
   for (unsigned I = 0; I != X86RepFlagBits.size(); ++I) {
@@ -212,16 +229,40 @@ void LowToMedConverter::runDce(MedFunc &Func) {
           Clobber.PreservedInput.Id);
   }
 
+  // The live values whose definitions have not been looked at yet.
+  std::vector<std::pair<int, int>> Worklist;
   auto MarkLive = [&](const MedVar &V) {
+    const auto Mark = [&](int Id) {
+      if (LiveDefs.insert({Id, V.SSAVer}).second)
+        Worklist.push_back({Id, V.SSAVer});
+    };
     if (V.Id >= 0) {
-      LiveDefs.insert({V.Id, V.SSAVer});
+      Mark(V.Id);
       if (V.Kind == MedVar::Reg) {
         for (int AliasId : RegOffVars[V.RegOff]) {
           if (AliasId != V.Id)
-            LiveDefs.insert({AliasId, V.SSAVer});
+            Mark(AliasId);
         }
       }
     }
+  };
+
+  // Whether \p Op writes all of the register of \p V, or calls a function that
+  // may leave another value there.
+  std::optional<llvm::DenseSet<std::pair<uint32_t, uint64_t>>> ClobberedAt;
+  const auto Replaces = [&](const MedOp &Op, const MedVar &V) {
+    if (Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == V.RegOff &&
+        Op.Output.Size >= V.Size)
+      return true;
+    if (!Op.CallSiteId)
+      return false;
+    if (!ClobberedAt) {
+      ClobberedAt.emplace();
+      for (const MedCallClobber &Clobber : Func.CallClobbers)
+        if (Clobber.Value.Kind == MedVar::Reg && !Clobber.PreservedPrefixSize)
+          ClobberedAt->insert({Clobber.CallSiteId, Clobber.Value.RegOff});
+    }
+    return ClobberedAt->contains({Op.CallSiteId, V.RegOff});
   };
 
   // A nonlocal finally exit consumes the restored parent SP through the
@@ -337,24 +378,60 @@ void LowToMedConverter::runDce(MedFunc &Func) {
         seedReg(R);
     }
 
+    // What a predecessor leaves in a return register comes back from here
+    // too, unless every way on from there writes all of it first: `movss
+    // xmm0, [rdi]; ucomiss xmm0, xmm1; je` may skip an `addss xmm0, xmm2;
+    // ret` and return what it loaded.  Each register counts on its own:
+    // `movs r0, #5; movs r1, #6; ...; bxne lr` returns the five, and no ARM
+    // return names it.
+    const auto ReplacedAfter = [&](const MedBlock &Pred, const MedVar &V) {
+      llvm::SmallVector<const MedBlock *, 8> Open{&Pred};
+      llvm::SmallDenseSet<int, 8> Seen;
+      while (!Open.empty()) {
+        const MedBlock &From = *Open.pop_back_val();
+        if (!From.ExceptionalSuccs.empty())
+          return false;
+        for (int Id : From.Succs) {
+          if (!Seen.insert(Id).second)
+            continue;
+          if (Id < 0 || Id >= static_cast<int>(Func.Blocks.size()) ||
+              Seen.size() > limits::ir::kMaxReturnedValueWalkBlocks)
+            return false;
+          const MedBlock &Next = Func.Blocks[Id];
+          const auto End = llvm::find_if(Next.Ops, [&](const MedOp &Op) {
+            return Op.Opcode == NdOp::RETURN || Replaces(Op, V);
+          });
+          if (End == Next.Ops.end())
+            Open.push_back(&Next);
+          else if (End->Opcode == NdOp::RETURN)
+            return false;
+        }
+      }
+      return true;
+    };
     for (int PredId : Blk.Preds) {
       if (PredId < 0 || PredId >= static_cast<int>(Func.Blocks.size()))
         continue;
       auto &Pred = Func.Blocks[PredId];
-      const MedVar *Last = nullptr, *Widest = nullptr;
+      struct Writes {
+        const MedVar *Last = nullptr, *Widest = nullptr;
+      };
+      llvm::SmallDenseMap<uint64_t, Writes, 4> Registers;
       for (auto Rit = Pred.Ops.rbegin(); Rit != Pred.Ops.rend(); ++Rit) {
-        if (Rit->Output.Kind == MedVar::Reg &&
-            TRI.isReturnReg(Rit->Output.RegOff) && Rit->Output.Size > 0) {
-          if (!Last)
-            Last = &Rit->Output;
-          if (!Widest || Rit->Output.Size > Widest->Size)
-            Widest = &Rit->Output;
-        }
+        const MedVar &Out = Rit->Output;
+        if (Out.Kind != MedVar::Reg || Out.Size == 0 ||
+            !TRI.isReturnReg(Out.RegOff))
+          continue;
+        Writes &Known = Registers[Out.RegOff];
+        if (!Known.Last)
+          Known.Last = &Out;
+        if (!Known.Widest || Out.Size > Known.Widest->Size)
+          Known.Widest = &Out;
       }
-      if (Last)
-        MarkLive(*Last);
-      if (Widest)
-        MarkLive(*Widest);
+      for (const auto &[Register, Known] : Registers)
+        for (const MedVar *Written : {Known.Last, Known.Widest})
+          if (!ReplacedAfter(Pred, *Written))
+            MarkLive(*Written);
     }
   }
 
@@ -371,6 +448,13 @@ void LowToMedConverter::runDce(MedFunc &Func) {
       TargetArch == Arch::X86
           ? med_calling_conv_detail::i386NonstandardArgumentRegisters()
           : llvm::ArrayRef<uint64_t>();
+  // A register that carries an argument can occupy only part of a
+  // vector register. In particular, the odd AArch32 S registers are
+  // valid VFP argument lanes between consecutive D register bases.
+  const auto MayPassArgument = [&](uint64_t RegOff) {
+    return TRI.isParamReg(RegOff) || TRI.isVectorReg(RegOff) ||
+           TRI.isFPArgReg(RegOff, TargetFormat);
+  };
   // The walks below go backward from calls, intrinsics and returns, and
   // neighboring walks pass the same ops.  Record once for each op, by its
   // block's position and its own, what those walks ask of it.  No op changes
@@ -434,8 +518,7 @@ void LowToMedConverter::runDce(MedFunc &Func) {
       Facts |= ParamWritesWalked | (DirectCall ? DirectParamWritesWalked : 0);
       const MedOp &Prev = Block.Ops[static_cast<size_t>(J)];
       if (Prev.Output.Kind == MedVar::Reg && Prev.Output.Size > 0 &&
-          (TRI.isParamReg(Prev.Output.RegOff) ||
-           TRI.isVectorReg(Prev.Output.RegOff) ||
+          (MayPassArgument(Prev.Output.RegOff) ||
            (DirectCall && (llvm::is_contained(AlternateArgumentRegisters,
                                               Prev.Output.RegOff) ||
                            llvm::is_contained(NonstandardArgumentRegisters,
@@ -704,7 +787,7 @@ void LowToMedConverter::runDce(MedFunc &Func) {
       if (Call.Opcode == NdOp::CALL || Call.Opcode == NdOp::INDIR_CALL ||
           IsTail)
         for (const auto &[Register, Ids] : RegOffVars)
-          if (TRI.isParamReg(Register) || TRI.isVectorReg(Register) ||
+          if (MayPassArgument(Register) ||
               (DirectCall &&
                llvm::is_contained(AlternateArgumentRegisters, Register)))
             seedReachingDef(Blk, static_cast<int>(I) - 1, Register,
@@ -904,10 +987,9 @@ void LowToMedConverter::runDce(MedFunc &Func) {
       const MedVar &V = Phi.Output;
       if (isFlagVar(V) || V.Kind != MedVar::Reg)
         continue;
-      if (!(TRI.isParamReg(V.RegOff) || TRI.isReturnReg(V.RegOff) ||
+      if (!(MayPassArgument(V.RegOff) || TRI.isReturnReg(V.RegOff) ||
             TRI.isCalleeSaveReg(V.RegOff) || TRI.isStackPointer(V.RegOff) ||
-            TRI.isFramePointer(V.RegOff) || TRI.isLinkRegister(V.RegOff) ||
-            TRI.isVectorReg(V.RegOff)))
+            TRI.isFramePointer(V.RegOff) || TRI.isLinkRegister(V.RegOff)))
         continue;
       MarkLive(V);
       for (auto &[PredId, Arg] : Phi.Args)
@@ -944,6 +1026,12 @@ void LowToMedConverter::runDce(MedFunc &Func) {
   llvm::DenseMap<std::pair<int, int>, llvm::SmallVector<PhiNode *, 1>,
                  DCEValueKeyInfo>
       PhiDefs;
+  // A callee that never writes the integer return register, but leaves a
+  // float, keeps its output until the recovery of results has read it. What
+  // reads that output then reads the caller's own value again
+  // (keepCallersValueInReturnRegister), so its definition stays as well.
+  llvm::SmallDenseMap<const MedOp *, std::pair<const MedBlock *, int>, 4>
+      KeptAcross;
   for (auto &Blk : Func.Blocks) {
     for (auto &Phi : Blk.Phis)
       if (Phi.Output.Id >= 0)
@@ -951,11 +1039,16 @@ void LowToMedConverter::runDce(MedFunc &Func) {
     for (auto &Op : Blk.Ops) {
       if (Op.Output.Id >= 0)
         OpDefs[{Op.Output.Id, Op.Output.SSAVer}].push_back(&Op);
+      if (TargetArch == Arch::X64 && Op.CallPreservedGPRs &&
+          Op.Output.Kind == MedVar::Reg &&
+          Op.Output.RegOff == TRI.IntReturnReg &&
+          callPreservesRegisterBytes(TargetArch, Op.CallPreservedGPRs,
+                                     Op.Output.RegOff, Op.Output.Size))
+        KeptAcross[&Op] = {&Blk, static_cast<int>(&Op - Blk.Ops.data())};
       if (const auto *Flags = FlagResult(Op))
         OpDefs[{Flags->Id, Flags->SSAVer}].push_back(&Op);
     }
   }
-  std::vector<std::pair<int, int>> Worklist(LiveDefs.begin(), LiveDefs.end());
   auto markInputs = [&](const MedOp &Op) {
     const bool UnusedMerge =
         mipsScalarMedShapeIsValid(Op, TargetArch) &&
@@ -1000,8 +1093,12 @@ void LowToMedConverter::runDce(MedFunc &Func) {
                 Worklist.push_back(ArgKey);
             }
       if (auto It = OpDefs.find(Key); It != OpDefs.end())
-        for (MedOp *Op : It->second)
+        for (MedOp *Op : It->second) {
           markInputs(*Op);
+          if (const auto Call = KeptAcross.find(Op); Call != KeptAcross.end())
+            seedReachingDef(*Call->second.first, Call->second.second - 1,
+                            Op->Output.RegOff);
+        }
     }
   };
   Propagate();
@@ -1072,14 +1169,11 @@ namespace {
 using ValueId = std::pair<int, int>;
 ValueId idOf(const MedVar &V) { return {V.Id, V.SSAVer}; }
 
-/// Byte ranges [first, second).
-using ByteRanges = std::vector<std::pair<int64_t, int64_t>>;
-
 /// The bytes the filter or termination handler \p Callback reads of its
 /// parent's frame, from the frame address it is given in its second argument.
 /// There is no answer where it passes the address on or indexes the frame.
-std::optional<ByteRanges> parentFrameReads(MedFunc &Callback, Arch TheArch,
-                                           BinaryFormat Format) {
+std::optional<FrameByteRuns> parentFrameReads(MedFunc &Callback, Arch TheArch,
+                                              BinaryFormat Format) {
   const TargetRegInfo &TRI = getTargetRegInfo(TheArch);
   const llvm::ArrayRef<uint64_t> Arguments =
       TRI.integerArgumentLayout(Format).Registers;
@@ -1130,7 +1224,7 @@ std::optional<ByteRanges> parentFrameReads(MedFunc &Callback, Arch TheArch,
       }
     }
   }
-  ByteRanges Reads;
+  FrameByteRuns Reads;
   std::set<const MedOp *> Kept;
   for (const MedBlock &Block : Callback.Blocks)
     for (const MedOp &Op : Block.Ops)
@@ -1154,25 +1248,50 @@ std::optional<ByteRanges> parentFrameReads(MedFunc &Callback, Arch TheArch,
       }))
     return std::nullopt;
   // What it keeps of the address in its own frame must rest there.
-  if (!Kept.empty() &&
-      unreadFrameStores(Callback, TheArch, Format, {}, [&](const MedOp &Op) {
-        return Kept.count(&Op) != 0;
-      }) != Kept)
-    return std::nullopt;
+  if (!Kept.empty()) {
+    const auto Readers = frameStoreReaders(Callback, TheArch, Format, {});
+    if (llvm::any_of(Kept, [&](const MedOp *Store) {
+          const auto Own = Readers.find(Store);
+          return Own == Readers.end() || !Own->second.empty();
+        }))
+      return std::nullopt;
+  }
+  return Reads;
+}
+} // namespace
+
+std::map<va_t, FrameByteRuns> callbackFrameReads(std::vector<MedFunc> &Funcs,
+                                                 const BinaryImage &Image) {
+  std::set<va_t> Callbacks;
+  for (const MedFunc &Func : Funcs)
+    if (Func.ExceptionMetadata && Func.ExceptionMetadata->SEH)
+      for (const SEHScopeRecord &Scope : Func.ExceptionMetadata->SEH->Scopes)
+        if (Scope.Kind != SEHScopeKind::CatchAll)
+          Callbacks.insert(Scope.FilterOrFinallyVA);
+  std::map<va_t, FrameByteRuns> Reads;
+  for (MedFunc &Func : Funcs)
+    if (Callbacks.count(Func.Entry))
+      if (auto Read = parentFrameReads(Func, Image.Arch, Image.abiFormat()))
+        Reads.emplace(Func.Entry, std::move(*Read));
   return Reads;
 }
 
-/// The bytes of \p Func's frame its filters and handlers read, from the stack
-/// pointer at its entry, or no answer.
-std::optional<ByteRanges>
-callbackFrameReads(const MedFunc &Func,
-                   const std::map<va_t, ByteRanges> &CallbackReads) {
-  ByteRanges Reads;
+std::optional<FrameByteRuns>
+frameReadsByCallbacks(const MedFunc &Func, BinaryFormat Format,
+                      const std::map<va_t, FrameByteRuns> &CallbackReads) {
+  FrameByteRuns Reads;
   const auto &EH = Func.ExceptionMetadata;
-  if (!EH)
+  // A landing pad is code of the function itself.
+  if (!EH || Format != BinaryFormat::COFF || EH->Itanium)
     return Reads;
-  if (!EH->SEH || EH->Cxx)
+  if (EH->Cxx)
     return std::nullopt;
+  // __GSHandlerCheck only tests the stack guard.
+  if (!EH->SEH)
+    return EH->Personality == ExceptionPersonality::None ||
+                   EH->Personality == ExceptionPersonality::GSHandlerCheck
+               ? std::optional(Reads)
+               : std::nullopt;
   for (const SEHScopeRecord &Scope : EH->SEH->Scopes) {
     if (Scope.Kind == SEHScopeKind::CatchAll)
       continue;
@@ -1192,9 +1311,102 @@ callbackFrameReads(const MedFunc &Func,
   return Reads;
 }
 
+bool readsInputsForEffect(const MedFunc &Func, const TargetRegInfo &TRI,
+                          const MedOp &Op) {
+  return isEssential(Op) &&
+         (Op.Opcode != NdOp::RETURN ||
+          (TRI.ReturnOperandIsValue && !Func.ReturnsNoValue));
+}
+
+bool mayReturnFloating(const MedFunc &Func) {
+  return !Func.ReturnType || (Func.ReturnType->Kind != NdTypeKind::Void &&
+                              Func.ReturnType->Kind != NdTypeKind::Int &&
+                              Func.ReturnType->Kind != NdTypeKind::Ptr);
+}
+
+namespace {
+/// Whether \p V stands in a register the function returns a floating or a
+/// divided result in.
+bool leavesInRegister(const MedFunc &Func, const TargetRegInfo &TRI,
+                      const MedVar &V) {
+  if (V.Kind != MedVar::Reg)
+    return false;
+  return (mayReturnFloating(Func) &&
+          (TRI.isX87ReturnReg(V.RegOff) ||
+           (TRI.hasFPReturnReg() && V.RegOff == TRI.FPReturnReg))) ||
+         llvm::any_of(Func.MultiReturn, [&](const MedReturnReg &Field) {
+           return Field.RegOff == V.RegOff;
+         });
+}
+
+/// Calls \p Visit with each write of \p Register that may still stand in it
+/// where \p Func returns.
+void visitLastWrites(const MedFunc &Func, const TargetRegInfo &TRI,
+                     uint64_t Register,
+                     llvm::function_ref<void(const MedVar &)> Visit) {
+  // Visits the writes that may still stand behind the first End operations of
+  // a block; returns whether one replaces all of the register.
+  const auto VisitNewest = [&](const MedBlock &Block, size_t End) {
+    const auto Writes = [&](const MedVar &V) {
+      if (V.Kind != MedVar::Reg || !V.Size || V.RegOff != Register)
+        return false;
+      Visit(V);
+      return V.Size >= TRI.PointerSize;
+    };
+    while (End-- > 0)
+      if (Writes(Block.Ops[End].Output))
+        return true;
+    bool Replaced = false;
+    for (const PhiNode &Phi : Block.Phis)
+      Replaced |= Writes(Phi.Output);
+    return Replaced;
+  };
+  llvm::DenseMap<int64_t, const MedBlock *> BlockById;
+  for (const MedBlock &Block : Func.Blocks)
+    BlockById.try_emplace(Block.Id, &Block);
+  llvm::SmallVector<const MedBlock *> Worklist;
+  llvm::DenseSet<const MedBlock *> Passed;
+  const auto GoBack = [&](const MedBlock &Block) {
+    for (const int Id : Block.Preds)
+      if (const MedBlock *Pred = BlockById.lookup(Id);
+          Pred && Passed.insert(Pred).second)
+        Worklist.push_back(Pred);
+  };
+  for (const MedBlock &Block : Func.Blocks)
+    for (size_t I = 0; I < Block.Ops.size(); ++I)
+      if (Block.Ops[I].Opcode == NdOp::RETURN && !VisitNewest(Block, I))
+        GoBack(Block);
+  while (!Worklist.empty())
+    if (const MedBlock *Block = Worklist.pop_back_val();
+        !VisitNewest(*Block, Block->Ops.size()))
+      GoBack(*Block);
+}
+} // namespace
+
+void visitReturnedRegisters(const MedFunc &Func, const TargetRegInfo &TRI,
+                            llvm::function_ref<void(const MedVar &)> Visit) {
+  if (Func.ReturnsNoValue)
+    return;
+  for (const MedBlock &Block : Func.Blocks) {
+    for (const PhiNode &Phi : Block.Phis)
+      if (leavesInRegister(Func, TRI, Phi.Output))
+        Visit(Phi.Output);
+    for (const MedOp &Op : Block.Ops)
+      if (leavesInRegister(Func, TRI, Op.Output))
+        Visit(Op.Output);
+  }
+  if (!TRI.ReturnOperandIsValue)
+    visitLastWrites(Func, TRI, TRI.IntReturnReg, Visit);
+  if (TRI.IntReturnReg2 &&
+      (!Func.ReturnType ||
+       Func.ReturnType->Size > TRI.integerReturnWordBytes()))
+    visitLastWrites(Func, TRI, TRI.IntReturnReg2, Visit);
+}
+
+namespace {
 /// markProbingLoads for one settled function.
 void markUnreadLoads(MedFunc &Func, const BinaryImage &Image,
-                     const std::map<va_t, ByteRanges> &CallbackReads,
+                     const std::map<va_t, FrameByteRuns> &CallbackReads,
                      const DispatcherArguments *Called) {
   const Arch TheArch = Image.Arch;
   const BinaryFormat Format = Image.abiFormat();
@@ -1205,18 +1417,12 @@ void markUnreadLoads(MedFunc &Func, const BinaryImage &Image,
     for (MedOp &Op : Block.Ops)
       if (Op.Opcode == NdOp::LOAD)
         Op.SourceObserved = false;
-  const TargetRegInfo &TRI = getTargetRegInfo(TheArch);
   llvm::DenseMap<ValueId, llvm::SmallVector<MedOp *, 1>, DCEValueKeyInfo>
       OpDefs;
-  llvm::DenseMap<ValueId, const PhiNode *, DCEValueKeyInfo> PhiDefs;
-  for (MedBlock &Block : Func.Blocks) {
-    for (const PhiNode &Phi : Block.Phis)
-      if (Phi.Output.Id >= 0)
-        PhiDefs.try_emplace(idOf(Phi.Output), &Phi);
+  for (MedBlock &Block : Func.Blocks)
     for (MedOp &Op : Block.Ops)
       if (Op.Output.Id >= 0)
         OpDefs[idOf(Op.Output)].push_back(&Op);
-  }
   // The load a value is a copy or a part of.
   const auto LoadOf = [&](MedVar V) -> MedOp * {
     for (int Depth = 0; Depth < limits::kMaxStackPtrTraceDepth; ++Depth) {
@@ -1241,130 +1447,17 @@ void markUnreadLoads(MedFunc &Func, const BinaryImage &Image,
         if (const MedOp *Load = LoadOf(Op.Inputs[1]);
             Load && Probes.isTouch(Block, I, *Load))
           Op.SourceObserved = true;
-  std::set<const MedOp *> Unread;
-  if (const auto Reads = callbackFrameReads(Func, CallbackReads))
-    Unread =
-        unreadFrameStores(Func, TheArch, Format, *Reads, [&](const MedOp &Op) {
-          return LoadOf(Op.Inputs[1]) != nullptr;
-        });
-  llvm::DenseSet<ValueId, DCEValueKeyInfo> Read;
-  std::vector<ValueId> Worklist;
-  const auto MarkRead = [&](const MedVar &V) {
-    if (V.Id >= 0 && Read.insert(idOf(V)).second)
-      Worklist.push_back(idOf(V));
-  };
-  const auto MarkInputs = [&](const MedOp &Op) {
-    for (uint8_t I = 0; I < Op.NumInputs; ++I)
-      MarkRead(Op.Inputs[I]);
-  };
-  // The emitters find these results by their register, not by an operand. A
-  // result of an integer type stands in no floating-point one.
-  const bool ReturnsInteger =
-      Func.ReturnType && (Func.ReturnType->Kind == NdTypeKind::Void ||
-                          Func.ReturnType->Kind == NdTypeKind::Int ||
-                          Func.ReturnType->Kind == NdTypeKind::Ptr);
-  const auto LeavesInRegister = [&](const MedVar &V) {
-    return !Func.ReturnsNoValue && V.Kind == MedVar::Reg &&
-           ((!ReturnsInteger &&
-             (TRI.isX87ReturnReg(V.RegOff) ||
-              (TRI.hasFPReturnReg() && V.RegOff == TRI.FPReturnReg))) ||
-            llvm::any_of(Func.MultiReturn, [&](const MedReturnReg &Field) {
-              return Field.RegOff == V.RegOff;
-            }));
-  };
-  for (const MedBlock &Block : Func.Blocks) {
-    for (const PhiNode &Phi : Block.Phis)
-      if (LeavesInRegister(Phi.Output))
-        MarkRead(Phi.Output);
-    for (const MedOp &Op : Block.Ops) {
-      if (LeavesInRegister(Op.Output))
-        MarkRead(Op.Output);
-      if (Unread.count(&Op))
-        MarkRead(Op.Inputs[0]);
-      else if (isEssential(Op) &&
-               !(Op.Opcode == NdOp::RETURN && Func.ReturnsNoValue))
-        MarkInputs(Op);
-    }
-  }
-  // A return's operand does not name the integer result on every
-  // architecture, and never the second word of a pair.
-  llvm::DenseMap<int64_t, const MedBlock *> BlockById;
-  for (const MedBlock &Block : Func.Blocks)
-    BlockById.try_emplace(Block.Id, &Block);
-  const auto MarkWhatReturnsLeaveIn = [&](uint64_t Register) {
-    // Marks the writes of the register that may still stand in it behind the
-    // first End operations of a block; whether one replaces all of it.
-    const auto MarkNewest = [&](const MedBlock &Block, size_t End) {
-      const auto MarkWrite = [&](const MedVar &V) {
-        if (V.Kind != MedVar::Reg || !V.Size || V.RegOff != Register)
-          return false;
-        MarkRead(V);
-        return V.Size >= TRI.PointerSize;
-      };
-      while (End-- > 0)
-        if (MarkWrite(Block.Ops[End].Output))
-          return true;
-      bool Replaced = false;
-      for (const PhiNode &Phi : Block.Phis)
-        Replaced |= MarkWrite(Phi.Output);
-      return Replaced;
-    };
-    llvm::SmallVector<const MedBlock *> Worklist;
-    llvm::DenseSet<const MedBlock *> Passed;
-    const auto GoBack = [&](const MedBlock &Block) {
-      for (const int Id : Block.Preds)
-        if (const MedBlock *Pred = BlockById.lookup(Id);
-            Pred && Passed.insert(Pred).second)
-          Worklist.push_back(Pred);
-    };
-    for (const MedBlock &Block : Func.Blocks)
-      for (size_t I = 0; I < Block.Ops.size(); ++I)
-        if (Block.Ops[I].Opcode == NdOp::RETURN && !MarkNewest(Block, I))
-          GoBack(Block);
-    while (!Worklist.empty())
-      if (const MedBlock *Block = Worklist.pop_back_val();
-          !MarkNewest(*Block, Block->Ops.size()))
-        GoBack(*Block);
-  };
-  if (!Func.ReturnsNoValue) {
-    if (!TRI.ReturnOperandIsValue)
-      MarkWhatReturnsLeaveIn(TRI.IntReturnReg);
-    if (TRI.IntReturnReg2 &&
-        (!Func.ReturnType ||
-         Func.ReturnType->Size > TRI.integerReturnWordBytes()))
-      MarkWhatReturnsLeaveIn(TRI.IntReturnReg2);
-  }
-  for (const MedCallInfo &Call : Func.CallInfos)
-    for (const MedVar &Argument : Call.Args)
-      MarkRead(Argument);
-  for (const MedCallClobber &Clobber : Func.CallClobbers)
-    if (Clobber.PreservedPrefixSize > 0)
-      MarkRead(Clobber.PreservedInput);
-  const auto Propagate = [&] {
-    while (!Worklist.empty()) {
-      const ValueId Key = Worklist.back();
-      Worklist.pop_back();
-      if (const auto Phi = PhiDefs.find(Key); Phi != PhiDefs.end()) {
-        for (const auto &Incoming : Phi->second->Args)
-          MarkRead(Incoming.second);
-        if (Phi->second->ExceptionalEntry)
-          MarkRead(*Phi->second->ExceptionalEntry);
-      }
-      if (const auto Ops = OpDefs.find(Key); Ops != OpDefs.end())
-        for (const MedOp *Op : Ops->second)
-          MarkInputs(*Op);
-    }
-  };
-  Propagate();
+  const std::optional<FrameByteRuns> Reads =
+      frameReadsByCallbacks(Func, Format, CallbackReads);
+  LiveValues Live(Func, TheArch, Format, Reads ? &*Reads : nullptr);
   for (MedBlock &Block : llvm::reverse(Func.Blocks))
     for (size_t I = Block.Ops.size(); I-- > 0;) {
       MedOp &Op = Block.Ops[I];
       if (Op.Opcode != NdOp::LOAD || isEssential(Op) ||
-          Read.count(idOf(Op.Output)) || !Probes.mayFault(Block, I))
+          Live.contains(Op.Output) || !Probes.mayFault(Block, I))
         continue;
       Op.SourceObserved = true;
-      MarkInputs(Op);
-      Propagate();
+      Live.keep(Block, Op);
     }
 }
 } // namespace
@@ -1373,12 +1466,6 @@ void markProbingLoads(std::vector<MedFunc> &Funcs, const BinaryImage &Image) {
   if (Image.abiFormat() != BinaryFormat::COFF ||
       Image.ExceptionMetadata.GoModule)
     return;
-  std::set<va_t> Callbacks;
-  for (const MedFunc &Func : Funcs)
-    if (Func.ExceptionMetadata && Func.ExceptionMetadata->SEH)
-      for (const SEHScopeRecord &Scope : Func.ExceptionMetadata->SEH->Scopes)
-        if (Scope.Kind != SEHScopeKind::CatchAll)
-          Callbacks.insert(Scope.FilterOrFinallyVA);
   // The tables name a callback whose parent is not among the functions too.
   std::map<va_t, DispatcherArguments> Called;
   if (const llvm::ArrayRef<uint64_t> Arguments =
@@ -1414,16 +1501,14 @@ void markProbingLoads(std::vector<MedFunc> &Funcs, const BinaryImage &Image) {
       for (const auto &[Register, Value] : Registers)
         if (Value.ValueKind == SEHFuncletRegisterValue::Kind::EntryStackOffset)
           Called[Callback].Frame.insert(Register);
-  std::map<va_t, ByteRanges> CallbackReads;
+  const std::map<va_t, FrameByteRuns> CallbackReads =
+      callbackFrameReads(Funcs, Image);
   std::vector<uint64_t> Weights;
   for (MedFunc &Func : Funcs) {
     uint64_t Weight = 1;
     for (const MedBlock &Block : Func.Blocks)
       Weight += Block.Ops.size();
     Weights.push_back(Weight);
-    if (Callbacks.count(Func.Entry))
-      if (auto Reads = parentFrameReads(Func, Image.Arch, Image.abiFormat()))
-        CallbackReads.emplace(Func.Entry, std::move(*Reads));
   }
   const auto CalledWith =
       [&](const MedFunc &Func) -> const DispatcherArguments * {

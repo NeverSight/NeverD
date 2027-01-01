@@ -1138,6 +1138,61 @@ TEST_F(DataSymbolBindingTest, DataWordsStartAtTheSymbolsTheyAreBoundTo) {
   }
 }
 
+// The loader moves a shared library, so its code computes the addresses it
+// uses, and a plain number stands for a size or a flag. Here it is the offset
+// of a string, returned and added to a pointer: neither names the string.
+TEST_F(DataSymbolBindingTest, NumbersOfAMovedLibraryAreNumbers) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "requires cross-target Clang and ld.lld";
+  auto Loaded = loadBinary(assembledLibrary(
+      "x86_64-linux-gnu", "numbers",
+      ".text\n.globl flags, name, tenth, after\n"
+      ".type flags,@function\nflags: movl $0x5000, %eax\n ret\n"
+      ".size flags, .-flags\n"
+      ".type name,@function\nname: leaq text(%rip), %rax\n ret\n"
+      ".size name, .-name\n"
+      ".type tenth,@function\ntenth: movzbl 0x5000(%rdi), %eax\n ret\n"
+      ".size tenth, .-tenth\n"
+      ".type after,@function\nafter: leaq 0x5000(%rdi), %rax\n ret\n"
+      ".size after, .-after\n"
+      ".section .names,\"a\",@progbits\ntext: .asciz \"named\"\n",
+      {"--section-start=.names=0x5000"}));
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  ASSERT_FALSE(Loaded->LoadsAtLinkAddress);
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const auto C = source(*Loaded, LLVM, {"flags", "name", "tenth", "after"});
+    for (const char *Name : {"flags", "tenth", "after"}) {
+      const std::string Body = functionBody(C, Name);
+      EXPECT_TRUE(llvm::StringRef(Body).contains("20480") ||
+                  llvm::StringRef(Body).contains_insensitive("0x5000"))
+          << C;
+      EXPECT_FALSE(llvm::StringRef(Body).contains("named")) << C;
+    }
+    if (!CanRunX64ELF)
+      continue;
+    const auto Output = tmpFile(LLVM ? "numbers-l.c" : "numbers-h.c");
+    std::ofstream(Output) << C;
+    const auto Harness = tmpFile("numbers-main.c");
+    std::ofstream(Harness)
+        << "static unsigned char room[0x5001];\n"
+           "long flags(void); long name(void);\n"
+           "long tenth(void *); long after(void *);\n"
+           "int main(void) {\n"
+           "  room[0x5000] = 10;\n"
+           "  if ((int)flags() != 0x5000 || (int)tenth(room) != 10) return 1;\n"
+           "  if (after(room) != (long)room + 0x5000) return 2;\n"
+           "  return __builtin_strcmp((const char *)name(), \"named\") != 0;\n"
+           "}\n";
+    const auto Program = tmpFile(LLVM ? "numbers-l" : "numbers-h");
+    const auto Compile =
+        exec(NEVERD_TEST_CLANG, {"-O2", "-fno-strict-aliasing", Output.string(),
+                                 Harness.string(), "-o", Program.string()});
+    ASSERT_TRUE(Compile.ok()) << Compile.err << C;
+    EXPECT_TRUE(exec(Program.string(), {}).ok()) << C;
+  }
+}
+
 // A type_info begins with the address of its kind's virtual table, which the
 // C++ runtime defines: an absolute relocation, `vtable for
 // __cxxabiv1::__class_type_info + 16`, over a word the file leaves zero. A
@@ -2714,6 +2769,103 @@ TEST(DataSymbolBindings, PartialUnitsLinkABIIdentitiesAndCopiedObjects) {
   EXPECT_TRUE(collectLinkedDataObjects(Image).empty());
 }
 
+// The linked objects are the image's, so a caller that writes one function's
+// unit after another keeps them, and both writers take the ones it keeps. A
+// unit without such a caller finds the same. An object a C library header
+// declares, as `stdout` the loader copied, is the header's either way.
+TEST(DataSymbolBindings, AFunctionsUnitTakesTheLinkedObjectsItsCallerKeeps) {
+  constexpr va_t Counter = 0x4010, Stream = 0x4020;
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::MIPS64EL;
+  Image.Bits = Bitness::Bits64;
+  Segment Data;
+  Data.VA = 0x4000;
+  Data.Size = 0x40;
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Data.Data.assign(Data.Size, 0);
+  Image.Segments.push_back(Data);
+  const auto Copied = [&](const char *Name, va_t Addr, uint64_t Bytes) {
+    RelocationEntry Copy;
+    Copy.Address = Addr;
+    Copy.Type = llvm::ELF::R_MIPS_COPY;
+    auto &Object = Copy.ELF.emplace().Symbol.emplace();
+    Object.Name = Name;
+    Object.Binding = llvm::ELF::STB_GLOBAL;
+    Object.Type = llvm::ELF::STT_OBJECT;
+    Image.Relocations.push_back(std::move(Copy));
+    Image.ExactDataObjects.push_back(ExactDataObjectExtent{
+        Addr, Bytes, ExactDataObjectEvidence::ELFObjectSymbol,
+        ExactDataObjectPrecision::Storage});
+  };
+  Copied("shared_counter", Counter, 4);
+  Copied("stdout", Stream, 8);
+  using Objects = std::map<va_t, LinkedDataObject>;
+  const Objects Kept = collectLinkedDataObjects(Image);
+  ASSERT_EQ(Kept.size(), 2u);
+
+  HighFunc High;
+  High.Name = "reads";
+  High.Entry = 0x1000;
+  High.ReturnType = NdType::makeInt(8, false);
+  HighStmt Return;
+  Return.Kind = StmtKind::Return;
+  Return.RetVal =
+      HighExpr::makeBinop(NdOp::INT_ADD,
+                          HighExpr::makeLoad(HighExpr::makeConst(Counter, 8),
+                                             NdType::makeInt(8, false)),
+                          HighExpr::makeLoad(HighExpr::makeConst(Stream, 8),
+                                             NdType::makeInt(8, false)));
+  High.Body.push_back(std::move(Return));
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  const auto Module = llvm::parseAssemblyString(R"(
+@__nd_data_4000.image = external global [64 x i8], !neverd.source.image-storage !0
+define i64 @reads() {
+  %counter = load i64, ptr getelementptr (i8, ptr @__nd_data_4000.image, i64 16)
+  %stream = load i64, ptr getelementptr (i8, ptr @__nd_data_4000.image, i64 32)
+  %sum = add i64 %counter, %stream
+  ret i64 %sum
+}
+!0 = !{}
+)",
+                                                Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM ? "LLVM C" : "HighC");
+    unsigned Asked = 0;
+    const auto Unit = [&](const Objects *Lent) {
+      CEmitterOptions Options;
+      Options.TheArch = Image.Arch;
+      Options.Format = Image.Format;
+      Options.Image = &Image;
+      if (Lent)
+        Options.ReadLinkedObjects = [&Asked, Lent]() -> const Objects & {
+          ++Asked;
+          return *Lent;
+        };
+      std::string Source;
+      llvm::raw_string_ostream OS(Source);
+      EXPECT_TRUE(LLVM ? LLVMCEmitter().emit(*Module, OS, Options, nullptr,
+                                             &Image,
+                                             Module->getFunction("reads"))
+                       : HighCEmitter().emit({High}, OS, Options));
+      return Source;
+    };
+    const std::string Found = Unit(nullptr);
+    EXPECT_NE(Found.find("neverd_data_shared_counter"), std::string::npos)
+        << Found;
+    EXPECT_EQ(Found.find("neverd_data_stdout"), std::string::npos) << Found;
+    EXPECT_EQ(Unit(&Kept), Found);
+    EXPECT_NE(Asked, 0u);
+    const Objects None;
+    const std::string Without = Unit(&None);
+    EXPECT_EQ(Without.find("neverd_data_shared_counter"), std::string::npos)
+        << Without;
+  }
+}
+
 // A GOT slot that a RELATIVE relocation starts at a function the library
 // defines, which the linker leaves for an unrelaxed `call *f@GOTPCREL(%rip)`
 // (as Rust's and -fno-plt calls of their own routines are), is read-only once
@@ -2834,6 +2986,115 @@ nests:
       const auto Run = exec(Program.string(), {});
       EXPECT_TRUE(Run.ok()) << Run.err << C;
     }
+  }
+}
+
+// `static const struct ops` holds the library's own routines, and the code
+// loads each into a register before it calls it.  Nothing changes the slots
+// once the loader is done, so each call is one of its routine and returns what
+// that does: a struct in two registers, of either kind or one of each, or in
+// memory, an `__int128`, a double and a float.  Called as a pointer nothing
+// describes, all of them returned RAX.
+TEST_F(DataSymbolBindingTest, CallsThroughConstantPointersReturnTheirResults) {
+  if (!CanRunX64ELF)
+    GTEST_SKIP() << "ELF execution requires a Linux x64 host";
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "requires cross-target Clang and ld.lld";
+  static constexpr const char *Code = R"(
+#define NI static __attribute__((noinline))
+typedef struct { long a, b; } pair_t;
+typedef struct { double a, b; } reals_t;
+typedef struct { long a; double b; } mixed_t;
+typedef struct { long a, b, c; } big_t;
+NI pair_t pair(long v) { return (pair_t){v + 1, v * 5}; }
+NI reals_t reals(double v) { return (reals_t){v + 1, v * 5}; }
+NI mixed_t mixed(long v) { return (mixed_t){v + 1, (double)v * 2}; }
+NI big_t big(long v) { return (big_t){v + 1, v * 5, v - 9}; }
+NI __int128 wide(long v) { return ((__int128)v << 70) + 7; }
+NI double half(double v) { return v / 2; }
+NI float times(float v, int k) { return v * k; }
+static const struct {
+  pair_t (*volatile pair)(long);
+  reals_t (*volatile reals)(double);
+  mixed_t (*volatile mixed)(long);
+  big_t (*volatile big)(long);
+  __int128 (*volatile wide)(long);
+  double (*volatile half)(double);
+  float (*volatile times)(float, int);
+} ops = {pair, reals, mixed, big, wide, half, times};
+long do_pair(long v) { pair_t p = ops.pair(v); return p.a * 100 + p.b; }
+double do_reals(double v) { reals_t p = ops.reals(v); return p.a * 100 + p.b; }
+double do_mixed(long v) { mixed_t p = ops.mixed(v); return p.a * 100 + p.b; }
+long do_big(long v) { big_t p = ops.big(v); return p.a * 100 + p.b * 10 + p.c; }
+long do_wide(long v) { __int128 p = ops.wide(v); return (long)(p >> 64) + (long)p; }
+double do_half(double v) { return ops.half(v) + 1; }
+float do_times(float v, int k) { return ops.times(v, k) + 1; }
+long tail_first(long v) { return ops.pair(v).a; }
+double tail_half(double v) { return ops.half(v); }
+)";
+  const auto Harness = tmpFile("constptr-main.c");
+  std::ofstream(Harness) << R"(
+#include <stdio.h>
+long do_pair(long);
+double do_reals(double);
+double do_mixed(long);
+long do_big(long);
+long do_wide(long);
+double do_half(double);
+float do_times(float, int);
+long tail_first(long);
+double tail_half(double);
+int main(void) {
+  printf("%ld %.2f %.2f %ld %ld\n", do_pair(3), do_reals(2.5), do_mixed(6),
+         do_big(4), do_wide(3));
+  printf("%.2f %.2f %ld %.2f\n", do_half(5), do_times(1.5f, 3), tail_first(4),
+         tail_half(9));
+}
+)";
+  static constexpr std::pair<const char *, const char *> Calls[] = {
+      {"do_pair", "pair("},   {"do_reals", "reals("},  {"do_mixed", "mixed("},
+      {"do_big", "big("},     {"do_wide", "wide("},    {"do_half", "half("},
+      {"do_times", "times("}, {"tail_first", "pair("}, {"tail_half", "half("}};
+  const auto Library = sharedLibrary("x86_64-linux-gnu", "constptr", Code);
+  auto Loaded = loadBinary(Library);
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  const auto Build = [&](const std::string &Input, const std::string &Name) {
+    const auto Program = tmpFile(Name);
+    auto Compile =
+        exec(NEVERD_TEST_CLANG, {"-O2", "-fno-strict-aliasing", Input,
+                                 Harness.string(), "-o", Program.string()});
+    EXPECT_TRUE(Compile.ok()) << Compile.err;
+    const auto Run = exec(Program.string(), {});
+    EXPECT_TRUE(Run.ok()) << Name << Run.err;
+    return Run.out;
+  };
+  const auto Original = tmpFile("constptr-original.c");
+  std::ofstream(Original) << Code;
+  const std::string Expected = Build(Original.string(), "constptr-original");
+  EXPECT_FALSE(Expected.empty());
+  for (const bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const auto C =
+        source(*Loaded, LLVM,
+               {"pair", "reals", "mixed", "big", "wide", "half", "times",
+                "do_pair", "do_reals", "do_mixed", "do_big", "do_wide",
+                "do_half", "do_times", "tail_first", "tail_half"});
+    for (const auto &[Caller, Routine] : Calls) {
+      // A vector type of a parameter has parentheses of its own.
+      const std::string Name = " " + std::string(Caller) + "(";
+      size_t At = C.find(Name), Open;
+      while (At != std::string::npos &&
+             C[(Open = C.find_first_of("{;", At))] == ';')
+        At = C.find(Name, Open);
+      ASSERT_NE(At, std::string::npos) << Caller << C;
+      EXPECT_NE(C.substr(Open, C.find("\n}", Open) - Open).find(Routine),
+                std::string::npos)
+          << Caller << C;
+    }
+    const std::string Name = LLVM ? "constptr-llvm" : "constptr-high";
+    const auto Output = tmpFile(Name + ".c");
+    std::ofstream(Output) << C;
+    EXPECT_EQ(Build(Output.string(), Name), Expected) << C;
   }
 }
 

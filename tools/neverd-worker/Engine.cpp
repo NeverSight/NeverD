@@ -13,6 +13,7 @@
 #include "OperandFormat.h"
 #include "PageCodec.h"
 #include "PageDelta.h"
+#include "ProcessorPlugins.h"
 #include "ProjectHistory.h"
 #include "ResourceLimits.h"
 #include "TablePage.h"
@@ -22,6 +23,7 @@
 #include "common/binary/Tools.h"
 
 #include "neverd/loader/COFF/HybridView.h"
+#include "neverd/sdk/AssemblyView.h"
 #include "neverd/sdk/Limits.h"
 #include "neverd/sdk/NeverDCAPICSupport.h"
 #include "neverd/sdk/NeverDCAPIDisasm.h"
@@ -1026,8 +1028,10 @@ private:
   neverd::ProjectWriteLock guard_;
 };
 
-Engine::Engine()
-    : session_(neverd_session_create()),
+Engine::Engine() : Engine(CacheLimits{}) {}
+
+Engine::Engine(CacheLimits limits)
+    : cacheLimits_(limits), session_(neverd_session_create()),
       contributions_(std::make_unique<Contributions>()) {
   if (!session_)
     throw Error("engine_unavailable", "Cannot create NeverD session");
@@ -1683,7 +1687,8 @@ void Engine::namedViewsTakeRevision(bool storesStand) {
 
 void Engine::archiveNamedView(
     const std::shared_ptr<const NamedView> &document) {
-  if (archivedViewsBySource_.contains(document->sourceKey))
+  if (!cacheLimits_.archiveEvictedViews ||
+      archivedViewsBySource_.contains(document->sourceKey))
     return;
   if (!archivedViewStorage_)
     archivedViewStorage_ = std::make_shared<ViewStorage>();
@@ -2503,10 +2508,8 @@ Engine::keepNamedView(std::shared_ptr<NamedView> document, Json full,
     std::size_t originalBytes = document->original.capacity();
     for (const auto &page : document->enginePages)
       originalBytes += page.capacity();
-    if (jsonBytes > ::neverd::limits::worker::kEngineMaxNamedViewCacheBytes ||
-        originalBytes >
-            ::neverd::limits::worker::kEngineMaxNamedViewCacheBytes -
-                jsonBytes) {
+    if (jsonBytes > cacheLimits_.namedViewBytes ||
+        originalBytes > cacheLimits_.namedViewBytes - jsonBytes) {
       document->spill();
       jsonBytes = namedViewJsonBytes(document->value);
     }
@@ -2552,22 +2555,18 @@ Engine::keepNamedView(std::shared_ptr<NamedView> document, Json full,
     for (const auto *bounds :
          {&document->rowBounds, &document->referenceBounds,
           &document->sourceNameBounds, &document->codeNameBounds}) {
-      if (overhead > ::neverd::limits::worker::kEngineMaxNamedViewCacheBytes ||
-          bounds->capacity() >
-              (::neverd::limits::worker::kEngineMaxNamedViewCacheBytes -
-               overhead) /
-                  sizeof(ViewBounds::value_type)) {
+      if (overhead > cacheLimits_.namedViewBytes ||
+          bounds->capacity() > (cacheLimits_.namedViewBytes - overhead) /
+                                   sizeof(ViewBounds::value_type)) {
         archiveNamedView(document);
         return document;
       }
       overhead += bounds->capacity() * sizeof(ViewBounds::value_type);
     }
-    if (jsonBytes <= ::neverd::limits::worker::kEngineMaxNamedViewCacheBytes &&
-        overhead <= ::neverd::limits::worker::kEngineMaxNamedViewCacheBytes -
-                        jsonBytes &&
+    if (jsonBytes <= cacheLimits_.namedViewBytes &&
+        overhead <= cacheLimits_.namedViewBytes - jsonBytes &&
         document->lines.capacity() <=
-            (::neverd::limits::worker::kEngineMaxNamedViewCacheBytes -
-             jsonBytes - overhead) /
+            (cacheLimits_.namedViewBytes - jsonBytes - overhead) /
                 sizeof(std::size_t)) {
       document->bytes = jsonBytes + overhead +
                         document->lines.capacity() * sizeof(std::size_t);
@@ -2580,12 +2579,11 @@ Engine::keepNamedView(std::shared_ptr<NamedView> document, Json full,
         keepPreviousView(std::move(*it));
         namedViews_.erase(it);
       }
-      while (!namedViews_.empty() &&
-             (namedViews_.size() >=
-                  ::neverd::limits::worker::kEngineMaxNamedViews ||
-              document->bytes >
-                  ::neverd::limits::worker::kEngineMaxNamedViewCacheBytes -
-                      namedViewBytes_)) {
+      while (
+          !namedViews_.empty() &&
+          (namedViews_.size() >=
+               ::neverd::limits::worker::kEngineMaxNamedViews ||
+           document->bytes > cacheLimits_.namedViewBytes - namedViewBytes_)) {
         archiveNamedView(namedViews_.back());
         unindexNamedView(std::prev(namedViews_.end()));
         namedViewBytes_ -= namedViews_.back()->bytes;
@@ -2596,8 +2594,7 @@ Engine::keepNamedView(std::shared_ptr<NamedView> document, Json full,
       // Keep completed documents ahead of optional encoded pages. Loading a
       // document may retire pages, but cannot exceed the shared byte limit.
       if (encodedPageBytes_ >
-          ::neverd::limits::worker::kEngineMaxNamedViewCacheBytes -
-              namedViewBytes_ - document->bytes)
+          cacheLimits_.namedViewBytes - namedViewBytes_ - document->bytes)
         forgetEncodedPages();
       namedViews_.push_front(document);
       namedViewsByKey_[document->key] = namedViews_.begin();
@@ -2935,13 +2932,11 @@ Engine::namedViewPage(std::uint64_t address, const std::string &representation,
     if (codePageFitsFrame(**encoded) && !namedViews_.empty() &&
         namedViews_.front() == document &&
         bytes <= ::neverd::limits::worker::kEngineMaxEncodedBytes &&
-        bytes <= ::neverd::limits::worker::kEngineMaxNamedViewCacheBytes -
-                     namedViewBytes_) {
+        bytes <= cacheLimits_.namedViewBytes - namedViewBytes_) {
       if (encodedPageBytes_ >
               ::neverd::limits::worker::kEngineMaxEncodedBytes - bytes ||
           encodedPageBytes_ >
-              ::neverd::limits::worker::kEngineMaxNamedViewCacheBytes -
-                  namedViewBytes_ - bytes)
+              cacheLimits_.namedViewBytes - namedViewBytes_ - bytes)
         forgetEncodedPages();
       if (document->pages.size() >=
           ::neverd::limits::worker::kEngineMaxEncodedPages) {
@@ -3056,12 +3051,31 @@ Listing &Engine::newListing() {
   return *listing_;
 }
 
+void Engine::resetDebugAnalysis() {
+  analyzed_ = false;
+  preparedFunction_.reset();
+  // The owner must have an idle discovery job before it replies. A large
+  // workbench waits for that job before issuing its first listing read.
+  // Replicas and manual sessions keep their lazy listing.
+  if (backgroundAnalysis_)
+    newListing();
+  else
+    listing_.reset();
+}
+
 Listing &Engine::listing() {
   requireLoaded();
   if (!listing_)
     newListing();
   return *listing_;
 }
+
+void Engine::discoverFunctions() { listing().discoverFunctions(); }
+
+const char *Engine::functionInventory() const {
+  return listing_ ? listing_->functionInventory() : "initial";
+}
+
 bool Engine::hasIdleWork() const {
   if ((summaryWorkPending() || prefillPending() || renderAheadPending() ||
        localTypeNamesPending_) &&
@@ -3074,7 +3088,7 @@ bool Engine::hasIdleWork() const {
           (listing_->hasIdleWork() || warmState_ == WarmState::Pending ||
            warmState_ == WarmState::Running));
 }
-bool Engine::idleStep() {
+bool Engine::idleStep(std::function<bool()> requestWaiting) {
   writeStoreKeeps();
   // What background work changes no answer read before it holds for.
   forgetPreparedViews();
@@ -3098,11 +3112,30 @@ bool Engine::idleStep() {
   // only shortens later decompiles.
   if (listing_ && backgroundAnalysis_) {
     if (listing_->hasIdleWork())
-      return listing_->idleStep();
+      return listing_->idleStep(std::move(requestWaiting));
     if (warmState_ == WarmState::Pending || warmState_ == WarmState::Running) {
       warmStep();
       return true;
     }
+  }
+  if (openingListingPreparation_) {
+    // A stepped SDK job would briefly own another copy of the large image.
+    // Let requests interrupt discovery instead and build the aliases only
+    // after the catalog stops changing.
+    static const auto discover =
+        engineSymbol<decltype(&neverd_session_discover_functions_cancellable)>(
+            "neverd_session_discover_functions_cancellable");
+    if (!summaryDiscovered_ && discover) {
+      const int status =
+          discover(session_, cancellationRequested, &requestWaiting);
+      if (status == -2)
+        return false;
+      summaryDiscovered_ = true;
+      return true;
+    }
+    openingListingPreparation_ = false;
+    (void)listing().functionAliases();
+    return true;
   }
   return summaryStep();
 }
@@ -3551,10 +3584,13 @@ Json Engine::metadata() const {
     if (formatDisplay.empty())
       formatDisplay = "UEFI (" + std::string(peDisplayProcessor(arch)) + ")";
   }
+  auto reports = headers.value("processor_reports", Json::object());
   return {{"path", ownedString(neverd_session_file_path(session_))},
           {"architecture", arch},
           {"format", format},
           {"format_display", std::move(formatDisplay)},
+          {"processor_plugin", headers.value("processor_plugin", "")},
+          {"processor_reports", std::move(reports)},
           {"bitness", neverd_session_bitness(session_)},
           {"file_size", std::to_string(neverd_session_file_size(session_))},
           // The input's identity, which links name it by.
@@ -3603,6 +3639,7 @@ Json Engine::metadata() const {
           {"named_view_documents_taken", documentsTaken_},
           {"store_keeps_settled", storeKeepsSettled_},
           {"named_view_renders", namedViewRenders_},
+          {"declared_render_hits", declaredRenderHits_},
           {"view_store_name_reads", viewStoreNameReads_},
           {"local_type_names_prepared", localTypeNamesPrepared_},
           {"names_prepared", namesPrepared_},
@@ -3819,9 +3856,9 @@ Json Engine::analysisSnapshot(Json state, const Json *declared) {
     if (actual.contains(::neverd::coff_loader::kHybridViewKey))
       options[::neverd::coff_loader::kHybridViewKey] =
           actual.at(::neverd::coff_loader::kHybridViewKey);
-    if (loader == "binary" || loader == "evm")
-      for (const char *key : {"loader", "processor", "base", "offset", "size",
-                              "entry", "platform"})
+    if (loader == "binary" || loader == "evm" || loader == "plugin")
+      for (const char *key : {"loader", "plugin", "processor", "base", "offset",
+                              "size", "entry", "platform"})
         if (actual.contains(key))
           options[key] = actual.at(key);
   }
@@ -3920,6 +3957,180 @@ Json Engine::browseCacheIdentity(
   return identity;
 }
 
+namespace {
+// A verified selection can be applied during the initial PE load. Only the
+// displayed name count is reusable. Never substitute a cache hit for the
+// loader's own image, machine, layout and PDB identity checks.
+Json openWithPdb(neverd_session_t next, const std::string &input,
+                 const Json &selection, bool writable, bool useCache) {
+  const auto select = engineSymbol<decltype(&neverd_session_set_pdb_path)>(
+      "neverd_session_set_pdb_path");
+  const auto inspect = engineSymbol<decltype(&neverd_session_inspect_pdb_json)>(
+      "neverd_session_inspect_pdb_json");
+  const auto kind =
+      engineSymbol<SessionJsonFunction>("neverd_session_debug_info_kind");
+  const auto loadedPath =
+      engineSymbol<SessionJsonFunction>("neverd_session_debug_info_path");
+  if (!select || !inspect || !kind || !loadedPath ||
+      selection.contains("download") ||
+      selection.value("mode", Json("verified")) != "verified")
+    return nullptr;
+  const auto path = stringField(
+      selection, "path", {},
+      ::neverd::limits::worker::
+          kEngineExecuteImplPdbLoadPdbInspectPathPathStringFieldMax);
+  const auto file = utf8Path(path);
+  if (path.empty() || !fs::is_regular_file(file))
+    return nullptr;
+  const auto stamp = signatureStamp(file);
+  if (stamp.is_null())
+    return nullptr;
+  select(next, path.c_str());
+  if (!neverd_session_load(next, input.c_str()) ||
+      ownedString(kind(next)) != "pdb" ||
+      utf8Path(ownedString(loadedPath(next))) != file)
+    return nullptr;
+  BrowseCache cache;
+  const auto hash =
+      engineSymbol<SessionJsonFunction>("neverd_session_input_sha256");
+  if (useCache && hash) {
+    const auto digest = ownedString(hash(next));
+    if (!digest.empty())
+      cache.configure(
+          project_files::folder(utf8Path(input)),
+          [digest, stamp] { return Json{{"input", digest}, {"pdb", stamp}}; },
+          writable, atomicWrite);
+  }
+  const auto count = cache.query(
+      "verified-pdb-name-count",
+      [&]() -> Json {
+        const auto details = Json::parse(
+            ownedString(inspect(next, path.c_str())), nullptr, false);
+        if (!details.is_object() || !details.value("verified", false) ||
+            !details.contains("name_count"))
+          return nullptr;
+        return details.at("name_count");
+      },
+      [](const Json &value) {
+        return value.is_number_unsigned() && value != 0;
+      });
+  if (!count.is_number_unsigned() || count == 0 ||
+      signatureStamp(file) != stamp)
+    return nullptr;
+  cache.flush();
+  return {{"path", path},
+          {"mode", "verified"},
+          {"verified", true},
+          {"name_count", count},
+          {"stamp", stamp}};
+}
+} // namespace
+
+Json Engine::pdbFile(const Json &p, PdbAction action) {
+  if (action != PdbAction::Inspect && p.contains("download")) {
+    if (!p.at("download").is_object() ||
+        p.value("mode", "verified") != "verified")
+      throw Error("invalid_request",
+                  "Downloaded PDBs require strict verification");
+    // Another client may have loaded a PDB while the HTTP request was in
+    // flight. Do not replace its selection with the downloaded file.
+    if (metadata().at("pdb_download") != p.at("download"))
+      throw Error("input_changed",
+                  "This symbol download no longer applies to the loaded file");
+  }
+  using Inspect = const char *(*)(neverd_session_t, const char *);
+  using Load = int (*)(neverd_session_t, const char *);
+  using LoadEx = int (*)(neverd_session_t, const char *, int);
+  const auto inspect = engineSymbol<Inspect>("neverd_session_inspect_pdb_json");
+  const auto load = engineSymbol<Load>("neverd_session_load_pdb");
+  const auto loadEx = engineSymbol<LoadEx>("neverd_session_load_pdb_ex");
+  if (!inspect || !load)
+    throw Error("unsupported", "This engine cannot load a selected PDB");
+  const auto path = stringField(
+      p, "path", {},
+      ::neverd::limits::worker::
+          kEngineExecuteImplPdbLoadPdbInspectPathPathStringFieldMax);
+  if (path.empty())
+    throw Error("invalid_request", "Select a PDB file first");
+  if (!fs::is_regular_file(utf8Path(path)))
+    throw Error("pdb_load_failed", "The selected PDB is not a regular file");
+  const auto stamp = signatureStamp(utf8Path(path));
+  if (p.contains("stamp") && p.at("stamp") != stamp)
+    throw Error("input_changed", "The selected PDB changed; select it again");
+  // The stamped owner already counted the names. This count is for
+  // display only. The SDK's strict load below still validates the PDB
+  // against this PE and its machine and section layout.
+  const bool replay =
+      action == PdbAction::Restore && p.value("mode", "") == "verified" &&
+      p.value("verified", false) && p.contains("stamp") &&
+      p.contains("name_count") && p.at("name_count").is_number_unsigned();
+  Json symbols;
+  bool verified = false;
+  std::size_t count = 0;
+  if (replay) {
+    verified = true;
+    count = p.at("name_count").get<std::size_t>();
+  } else {
+    const auto text = ownedString(inspect(session_, path.c_str()));
+    if (text.empty())
+      throw Error("pdb_load_failed", error());
+    symbols = Json::parse(text, nullptr, false);
+    if (!symbols.is_object() || !symbols.contains("names"))
+      throw Error("pdb_load_failed", "Invalid PDB inspection result");
+    verified = symbols.value("verified", false);
+    count = symbols.value("name_count", symbols.at("names").size());
+    if (signatureStamp(utf8Path(path)) != stamp)
+      throw Error("input_changed", "The selected PDB changed while reading it");
+  }
+  Json result{{"path", path},
+              {"verified", verified},
+              {"supports_unverified_analysis", loadEx != nullptr},
+              {"name_count", count},
+              {"stamp", stamp}};
+  if (action == PdbAction::Inspect)
+    return result;
+  const auto mode = stringField(
+      p, "mode", "verified",
+      ::neverd::limits::worker::
+          kEngineExecuteImplPdbLoadPdbInspectModeModeStringFieldMax);
+  if (mode != "verified" && mode != "analysis" && mode != "display")
+    throw Error("invalid_request", "PDB mode is verified, analysis or display");
+  if (!verified && mode == "verified")
+    throw Error(
+        "pdb_identity_missing",
+        "The PE has no PDB identity; confirm using this PDB for analysis");
+  const bool forAnalysis = verified || mode == "analysis";
+  if (forAnalysis) {
+    if (!verified && !loadEx)
+      throw Error("unsupported",
+                  "This engine cannot use an unverified PDB for analysis");
+    const bool loaded = verified ? load(session_, path.c_str()) != 0
+                                 : loadEx(session_, path.c_str(), 1) != 0;
+    if (!loaded)
+      throw Error("pdb_load_failed", error());
+    if (replay && signatureStamp(utf8Path(path)) != stamp)
+      throw Error("input_changed", "The selected PDB changed while loading it");
+    pdbDisplayNames_ = Json::array();
+    resetDebugAnalysis();
+  } else {
+    pdbDisplayNames_ = std::move(symbols.at("names"));
+    if (listing_)
+      listing_->setPdbDisplayNames(pdbDisplayNames_);
+  }
+  pdbInput_ = {{"path", path},
+               {"mode", verified ? "verified" : mode},
+               {"verified", verified},
+               {"name_count", count},
+               {"stamp", stamp}};
+  invalidate();
+  ++revision_;
+  result["function_count"] = neverd_func_count(session_);
+  result["mode"] = pdbInput_.at("mode");
+  result["analysis"] = forAnalysis;
+  result["loaded"] = true;
+  return result;
+}
+
 Json Engine::restoreAnalysis(const Json &snapshot) {
   // This operation only initializes a fresh process. It cannot replace the
   // writable owner's project or commit anything to its sidecars/history.
@@ -3939,19 +4150,21 @@ Json Engine::restoreAnalysis(const Json &snapshot) {
   options["analysis"] = false;
   // Restored edits and chosen debug inputs must precede eager preparation.
   options["prepare_views"] = false;
-  // The owner left the PDB it declined unloaded; so does its replica.
+  // Do not search for a companion before replaying the owner's explicit
+  // selection. The replica loads it after checking the committed edits.
   const auto pdb = snapshot.value("pdb", Json());
   const bool pdbDeclined =
       pdb.is_object() && pdb.value("mode", Json("")) == "none";
-  if (pdbDeclined)
-    options["pdb"] = pdb;
+  if (!pdb.is_null())
+    options["pdb"] = {{"mode", "none"}};
   // And the DWARF, the MAP and the symbol table it declined; the files it
   // chose load below, once the project's edits are checked.
   for (const char *input : {"dwarf", "map", "symbols"})
     if (const auto answer = snapshot.value(input, Json());
         answer.is_object() && answer.value("mode", Json("")) == "none")
       options[input] = answer;
-  execute("open", options);
+  const bool processorImage =
+      execute("open", options).value("format", "") == "Plugin";
   if (inputHash() != snapshot.at("input_sha256").get<std::string>())
     throw Error("input_changed",
                 "The analysis input differs from the open project");
@@ -4009,7 +4222,7 @@ Json Engine::restoreAnalysis(const Json &snapshot) {
         session_, parseAddress(row.at("addr").get<std::string>()),
         row.at("text").get_ref<const std::string &>().c_str());
   if (!pdb.is_null() && !pdbDeclined)
-    execute("pdb_load", pdb);
+    pdbFile(pdb, PdbAction::Restore);
   // The DWARF and MAP files the owner loaded by choice load here the same
   // way, after its PDB, which outranks a MAP.
   for (const char *input : {"dwarf", "map"})
@@ -4049,13 +4262,18 @@ Json Engine::restoreAnalysis(const Json &snapshot) {
   restoredSnapshot_.erase("render_store");
   restoredSnapshot_.erase("prepare_views");
   restoredSnapshot_.erase("defer_view_preparation");
-  summaryJob_ = snapshot.value("call_summaries", false);
-  renderAheadRequested_ = snapshot.value("render_ahead", false);
-  renderStoreMode_ = snapshot.value("render_store", std::string());
+  // A processor supplies neither native call summaries nor an identity for
+  // on-disk native render caches. Its file may change between registrations.
+  summaryJob_ = !processorImage && snapshot.value("call_summaries", false);
+  renderAheadRequested_ =
+      !processorImage && snapshot.value("render_ahead", false);
+  renderStoreMode_ = processorImage
+                         ? std::string()
+                         : snapshot.value("render_store", std::string());
   openRenderStore(renderStoreMode_);
   restartSummaries();
   restartRenderAhead();
-  if (snapshot.value("prepare_views", false)) {
+  if (!processorImage && snapshot.value("prepare_views", false)) {
     openingViewWarmup_ =
         summariesDeferred_ && snapshot.value("defer_view_preparation", false);
     if (!openingViewWarmup_)
@@ -4108,10 +4326,15 @@ void Engine::prepareViews(std::function<bool()> requestWaiting) {
   if (page) {
     const int index = neverd_func_find_by_addr(session_, *page);
     const int size = index >= 0 ? neverd_func_size(session_, index) : 0;
-    if (size > 0 && static_cast<std::uint64_t>(size) <=
-                        ::neverd::limits::worker::kRenderAheadMaxFunctionBytes)
+    if (index >= 0 && neverd_func_entry(session_, index) == *page && size > 0 &&
+        static_cast<std::uint64_t>(size) <=
+            ::neverd::limits::worker::kRenderAheadMaxFunctionBytes)
       openingSourcePreparation_ = *page;
   }
+  // Avoid blocking an unrelated F5 with a speculative lift of the PE entry.
+  openingListingPreparation_ = !page && summaryJob_ && renderAheadRequested_ &&
+                               pdbInput_.is_object() &&
+                               pdbInput_.value("verified", false);
   if (loadProgress_)
     loadProgress_("prepare_views", 1, 1, "Shared view indexes ready");
 }
@@ -5384,6 +5607,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       if (!displayName.empty())
         row["format_display"] = std::move(displayName);
     }
+    identifyProcessors(utf8Path(path), result["rows"]);
     return result;
   }
   if (operation == "pdb_reference") {
@@ -5573,13 +5797,17 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
         stringField(p, "signature_directory", {},
                     ::neverd::limits::worker::
                         kEngineExecuteImplSignaturesLoadPathPathStringFieldMax);
+    if (p.contains("plugin_path"))
+      throw Error("invalid_request",
+                  "choose a registered processor by name, not by path");
     std::error_code ec;
     const auto path = fs::canonical(utf8Path(pathText), ec);
     if (ec || !fs::is_regular_file(path, ec))
       throw Error("load_failed", "Input is not an accessible regular file");
-    for (const char *flag : {"read_only", "debug_info", "analysis", "warm",
-                             "step_discovery", "browse_cache", "write_behind",
-                             "check_view_changes", "initial_render_snapshot"})
+    for (const char *flag :
+         {"read_only", "debug_info", "analysis", "warm", "step_discovery",
+          "browse_cache", "write_behind", "check_view_changes",
+          "initial_render_snapshot", "initial_analysis_snapshot"})
       if (p.contains(flag) && !p[flag].is_boolean())
         throw Error("invalid_request", std::string(flag) + " must be boolean");
     if (p.contains("pdb") && !p.at("pdb").is_object())
@@ -5633,12 +5861,26 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       const std::string loader = stringField(
           p, "loader", {},
           ::neverd::limits::worker::kEngineExecuteImplOpenLoaderStringFieldMax);
-      if (loader != "binary" && loader != "evm")
+      if (loader != "binary" && loader != "evm" && loader != "plugin")
         throw Error("invalid_request",
-                    "loader is \"binary\", \"evm\" or absent");
+                    "loader is \"binary\", \"evm\", \"plugin\" or absent");
       if (!loadOptions())
         throw Error("unsupported", "This engine cannot choose a file's loader");
       Json options{{"loader", loader}};
+      if (loader == "plugin") {
+        options["plugin"] = stringField(p, "plugin", {});
+        options["processor"] = stringField(p, "processor", {});
+        for (const char *field : {"offset", "entry"})
+          if (p.contains(field))
+            options[field] = hexAddress(parseAddress(stringField(
+                p, field, {},
+                ::neverd::limits::worker::
+                    kEngineExecuteImplOpenOptionsFieldStringFieldMax)));
+        for (const char *field : {"base", "size", "platform"})
+          if (p.contains(field))
+            throw Error("invalid_request",
+                        "processor plugins own their image layout");
+      }
       if (loader == "binary") {
         options["processor"] = stringField(
             p, "processor", {},
@@ -5709,6 +5951,16 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
         neverd_session_create(), neverd_session_destroy);
     if (!next)
       throw Error("engine_unavailable", "Cannot create NeverD session");
+    if (cacheLimits_.analysisBytes) {
+      const auto set =
+          engineSymbol<decltype(&neverd_session_set_analysis_cache_limit)>(
+              "neverd_session_set_analysis_cache_limit");
+      if (!set)
+        throw Error("unsupported", "This engine cannot limit analysis caches");
+      if (!set(next.get(), cacheLimits_.analysisBytes))
+        throw Error("invalid_request",
+                    ownedString(neverd_last_error(next.get())));
+    }
     const auto utf8 = path.u8string();
     const std::string loadPath(utf8.begin(), utf8.end());
     const auto fileSize = fs::file_size(path);
@@ -5776,17 +6028,55 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
                     "table");
       read(next.get(), 0);
     }
+    bool loadProcessors = p.value("loader", "") == "plugin";
+    if (chosenLoader.empty()) {
+      const auto settings =
+          project_files::path(path, project_files::File::Load);
+      if (path.extension() == ".nddb")
+        loadProcessors = true; // The engine reads the packed selection.
+      else if (fs::exists(settings, ec))
+        loadProcessors = hasProcessorSelection(settings);
+      else if (identifyFunction() && loadOptions()) {
+        chosenLoader = automaticProcessor(path, [&] {
+          return backendJson(identifyFunction()(loadPath.c_str())).at("rows");
+        });
+        loadProcessors = !chosenLoader.empty();
+      }
+    }
     if (!chosenLoader.empty() &&
         loadOptions().set(next.get(), chosenLoader.c_str()) != 0)
       throw Error("invalid_request",
                   ownedString(neverd_last_error(next.get())));
-    if (!neverd_session_load(next.get(), loadPath.c_str()))
+    // A persisted choice only names an ID. It cannot supply a path. Analysis
+    // replicas open through this same path, using their own plugin instance.
+    if (loadProcessors)
+      registerProcessors(next.get());
+    Json openingPdb;
+    if (p.contains("pdb") && !pdbDeclined && p.value("debug_info", true) &&
+        p.value("step_discovery", false)) {
+      try {
+        openingPdb = openWithPdb(next.get(), loadPath, p.at("pdb"), !readOnly,
+                                 p.value("browse_cache", true));
+      } catch (const std::exception &) {
+        // The normal selection path below reports a stale or invalid PDB
+        // while keeping the binary available for browsing.
+      }
+      if (openingPdb.is_null())
+        if (const auto clear =
+                engineSymbol<decltype(&neverd_session_set_pdb_path)>(
+                    "neverd_session_set_pdb_path"))
+          clear(next.get(), nullptr);
+    }
+    if (openingPdb.is_null() &&
+        !neverd_session_load(next.get(), loadPath.c_str()))
       throw Error("load_failed", ownedString(neverd_last_error(next.get())));
     // Compact EFI images can put their headers and code in the same page.
     // Read the file headers before the input stamp check so the label belongs
     // to the same image as this session.
     std::string efiDisplay;
-    if (ownedString(neverd_session_format_name(next.get())) == "PE")
+    const auto format = ownedString(neverd_session_format_name(next.get()));
+    const bool processorImage = format == "Plugin";
+    if (format == "PE")
       efiDisplay = efiImageDisplayName(
           ownedString(neverd_session_arch_name(next.get())), path);
     if (fs::file_size(path) != fileSize ||
@@ -5794,7 +6084,8 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       throw Error(
           "input_changed",
           "Input changed while loading; retry after the writer finishes");
-    loadAnalysisSections(next.get(), path);
+    if (!processorImage)
+      loadAnalysisSections(next.get(), path);
     auto nextCodeEdits =
         readCodeEdits(ownedString(neverd_session_file_path(next.get())));
     neverd_session_destroy(session_);
@@ -5811,10 +6102,11 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     if (!reuseLock)
       lock_ = std::move(nextLock);
     readOnly_ = readOnly;
-    browseCacheEnabled_ = p.value("browse_cache", true);
+    browseCacheEnabled_ = !processorImage && p.value("browse_cache", true);
     openOptions_ = p;
-    for (const char *input : {"pdb", "dwarf", "map", "symbols",
-                              "initial_render_snapshot", "signature_directory"})
+    for (const char *input :
+         {"pdb", "dwarf", "map", "symbols", "initial_render_snapshot",
+          "initial_analysis_snapshot", "signature_directory"})
       openOptions_.erase(input);
     signatureInputs_ = Json::array();
     pdbInput_ = nullptr;
@@ -5822,7 +6114,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     mapInput_ = mapDeclined ? Json{{"mode", "none"}} : Json(nullptr);
     symbolsInput_ = symbolsDeclined ? Json{{"mode", "none"}} : Json(nullptr);
     pdbDisplayNames_ = Json::array();
-    backgroundAnalysis_ = p.value("analysis", true);
+    backgroundAnalysis_ = !processorImage && p.value("analysis", true);
     writeBehind_ = p.value("write_behind", false);
     checkViewChanges_ = p.value("check_view_changes", false);
     steppedDiscovery_ = backgroundAnalysis_ && p.value("step_discovery", false);
@@ -5831,6 +6123,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     restartWarming();
     // A replica's restore asks for the image's call summaries afterwards.
     summaryJob_ = false;
+    openingListingPreparation_ = false;
     restartSummaries();
     dirty_ = false;
     sectionsDirty_ = false;
@@ -5880,6 +6173,9 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     }
     if (pdbDeclined) {
       pdbInput_ = {{"mode", "none"}};
+    } else if (!openingPdb.is_null()) {
+      pdbInput_ = std::move(openingPdb);
+      ++revision_;
     } else if (p.contains("pdb")) {
       // A saved selection names a file outside the project: one that no
       // longer loads leaves the project open without it, and says why.  A
@@ -5928,7 +6224,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
                            signatureDirectory + ": " + failure.what());
       }
     }
-    if (p.value("prepare_views", false))
+    if (!processorImage && p.value("prepare_views", false))
       prepareViews();
     auto result = metadata();
     if (!signatures.is_null())
@@ -5938,14 +6234,23 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     result["warnings"] = warnings;
     // Opening a fully rendered project can start its next source replica while
     // the GUI restores its desktop. A miss takes the usual snapshot read.
-    if (p.value("initial_render_snapshot", false) && backgroundAnalysis_ &&
-        !readOnly_ && (!history_ || !history_->writesPending())) {
+    const bool early =
+        p.value("initial_analysis_snapshot", false) && steppedDiscovery_;
+    if ((early || p.value("initial_render_snapshot", false)) &&
+        backgroundAnalysis_ && !readOnly_ &&
+        (!history_ || !history_->writesPending())) {
       try {
-        if (hasOpeningWarmPage()) {
+        if (early || hasOpeningWarmPage()) {
           auto snapshot = analysisSnapshot();
           const auto limit = ::neverd::limits::worker::kOpeningSnapshotMaxBytes;
-          if (snapshot.dump().size() <= limit && result.dump().size() <= limit)
-            result["initial_render_snapshot"] = std::move(snapshot);
+          if (snapshot.dump().size() <= limit &&
+              result.dump().size() <= limit) {
+            // Overlap replica startup with browsing without retaining a
+            // third image in a stepped SDK discovery job.
+            if (!early || (listing_ && listing_->enableInPlaceDiscovery()))
+              result[early ? "initial_analysis_snapshot"
+                           : "initial_render_snapshot"] = std::move(snapshot);
+          }
         }
       } catch (const std::exception &) {
         // Optional preparation must leave a successful open usable. An
@@ -6029,98 +6334,9 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     // adapter only canonicalizes hexadecimal spelling for the wire protocol.
     return backendJson(Query(session_, Address), false);
   }
-  if (operation == "pdb_inspect" || operation == "pdb_load") {
-    if (operation == "pdb_load" && p.contains("download")) {
-      if (!p.at("download").is_object() ||
-          p.value("mode", "verified") != "verified")
-        throw Error("invalid_request",
-                    "Downloaded PDBs require strict verification");
-      // Another client may have loaded a PDB while the HTTP request was in
-      // flight. Do not replace its selection with the downloaded file.
-      if (metadata().at("pdb_download") != p.at("download"))
-        throw Error(
-            "input_changed",
-            "This symbol download no longer applies to the loaded file");
-    }
-    using Inspect = const char *(*)(neverd_session_t, const char *);
-    using Load = int (*)(neverd_session_t, const char *);
-    using LoadEx = int (*)(neverd_session_t, const char *, int);
-    const auto inspect =
-        engineSymbol<Inspect>("neverd_session_inspect_pdb_json");
-    const auto load = engineSymbol<Load>("neverd_session_load_pdb");
-    const auto loadEx = engineSymbol<LoadEx>("neverd_session_load_pdb_ex");
-    if (!inspect || !load)
-      throw Error("unsupported", "This engine cannot load a selected PDB");
-    const auto path = stringField(
-        p, "path", {},
-        ::neverd::limits::worker::
-            kEngineExecuteImplPdbLoadPdbInspectPathPathStringFieldMax);
-    if (path.empty())
-      throw Error("invalid_request", "Select a PDB file first");
-    if (!fs::is_regular_file(utf8Path(path)))
-      throw Error("pdb_load_failed", "The selected PDB is not a regular file");
-    const auto stamp = signatureStamp(utf8Path(path));
-    if (p.contains("stamp") && p.at("stamp") != stamp)
-      throw Error("input_changed", "The selected PDB changed; select it again");
-    const auto text = ownedString(inspect(session_, path.c_str()));
-    if (text.empty())
-      throw Error("pdb_load_failed", error());
-    auto symbols = Json::parse(text, nullptr, false);
-    if (!symbols.is_object() || !symbols.contains("names"))
-      throw Error("pdb_load_failed", "Invalid PDB inspection result");
-    const bool verified = symbols.value("verified", false);
-    const auto count = symbols.value("name_count", symbols.at("names").size());
-    if (signatureStamp(utf8Path(path)) != stamp)
-      throw Error("input_changed", "The selected PDB changed while reading it");
-    Json result{{"path", path},
-                {"verified", verified},
-                {"supports_unverified_analysis", loadEx != nullptr},
-                {"name_count", count},
-                {"stamp", stamp}};
-    if (operation == "pdb_inspect")
-      return result;
-    const auto mode = stringField(
-        p, "mode", "verified",
-        ::neverd::limits::worker::
-            kEngineExecuteImplPdbLoadPdbInspectModeModeStringFieldMax);
-    if (mode != "verified" && mode != "analysis" && mode != "display")
-      throw Error("invalid_request",
-                  "PDB mode is verified, analysis or display");
-    if (!verified && mode == "verified")
-      throw Error(
-          "pdb_identity_missing",
-          "The PE has no PDB identity; confirm using this PDB for analysis");
-    const bool forAnalysis = verified || mode == "analysis";
-    if (forAnalysis) {
-      if (!verified && !loadEx)
-        throw Error("unsupported",
-                    "This engine cannot use an unverified PDB for analysis");
-      const bool loaded = verified ? load(session_, path.c_str()) != 0
-                                   : loadEx(session_, path.c_str(), 1) != 0;
-      if (!loaded)
-        throw Error("pdb_load_failed", error());
-      pdbDisplayNames_ = Json::array();
-      analyzed_ = false;
-      preparedFunction_.reset();
-      listing_.reset();
-    } else {
-      pdbDisplayNames_ = std::move(symbols.at("names"));
-      if (listing_)
-        listing_->setPdbDisplayNames(pdbDisplayNames_);
-    }
-    pdbInput_ = {{"path", path},
-                 {"mode", verified ? "verified" : mode},
-                 {"verified", verified},
-                 {"name_count", count},
-                 {"stamp", stamp}};
-    invalidate();
-    ++revision_;
-    result["function_count"] = neverd_func_count(session_);
-    result["mode"] = pdbInput_.at("mode");
-    result["analysis"] = forAnalysis;
-    result["loaded"] = true;
-    return result;
-  }
+  if (operation == "pdb_inspect" || operation == "pdb_load")
+    return pdbFile(p, operation == "pdb_inspect" ? PdbAction::Inspect
+                                                 : PdbAction::Load);
   if (operation == "map_inspect" || operation == "map_load") {
     const auto inspect =
         engineSymbol<MapInspectFunction>("neverd_session_inspect_map_json");
@@ -6164,9 +6380,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       throw Error("input_changed",
                   "The selected MAP file changed while reading it");
     mapInput_ = {{"path", path}, {"mode", mode}, {"stamp", stamp}};
-    analyzed_ = false;
-    preparedFunction_.reset();
-    listing_.reset();
+    resetDebugAnalysis();
     invalidate();
     ++revision_;
     result["mode"] = mode;
@@ -6200,9 +6414,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     if (!load(session_, path.c_str()))
       throw Error("dwarf_load_failed", error());
     dwarfInput_ = {{"path", path}, {"stamp", stamp}};
-    analyzed_ = false;
-    preparedFunction_.reset();
-    listing_.reset();
+    resetDebugAnalysis();
     invalidate();
     ++revision_;
     return {{"path", path},
@@ -6681,8 +6893,13 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
         sizeField(p, "offset", 0, std::numeric_limits<std::size_t>::max());
     request.limit = limit;
     Listing::FunctionWindow window;
-    const auto windowStatus = listingView.functionWindow(
-        request, window, {loadProgress_, cancelled_});
+    // Address windows cover an unfiltered catalog. Keep size and category
+    // predicates on the row-filtering path, including the opening request.
+    const auto windowStatus =
+        minSize || maxSize != MaxSize || !category.empty()
+            ? Listing::FunctionWindowStatus::FitsIndex
+            : listingView.functionWindow(request, window,
+                                         {loadProgress_, cancelled_});
     if (windowStatus == Listing::FunctionWindowStatus::Served) {
       Json items = Json::array();
       for (const auto &row : window.rows)
@@ -6798,18 +7015,14 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     const auto query = stringField(p, "query");
     if (query.empty())
       throw Error("invalid_request", "query is required");
+    if (p.contains("address_only") && !p.at("address_only").is_boolean())
+      throw Error("invalid_request", "address_only must be a boolean");
     int index = -1;
     std::uint64_t address = 0;
     if (query.starts_with("0x") || query.starts_with("0X")) {
       address = parseAddress(query);
-      index = functionIndex(address);
     } else if (const auto named = resolvedName(query)) {
       std::tie(index, address) = *named;
-      // A listing symbol can precede discovery of its function. Use the
-      // same ownership lookup as the numeric query before reporting the
-      // reviewed name; a later reread must not discover a different owner.
-      if (index < 0)
-        index = functionIndex(address);
     } else {
       // Digits alone are a name here. Say so, because a caller who meant an
       // address would otherwise look for the fault in the address.
@@ -6821,6 +7034,13 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
                            "address starts with 0x."
                          : "No function or name matches that symbol");
     }
+    if (p.value("address_only", false))
+      return {{"address", hexAddress(address)}};
+    // A listing symbol can precede discovery of its function. Use the
+    // same ownership lookup as the numeric query before reporting the
+    // reviewed name; a later reread must not discover a different owner.
+    if (index < 0)
+      index = functionIndex(address);
     auto result =
         index < 0
             ? Json::object()
@@ -8999,13 +9219,31 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     const bool spelled = representation == "source" ||
                          representation == "cpp" || representation == "rust" ||
                          representation == "go";
+    const bool assembly = sdk::isAssemblyView(representation);
     // `fast` is the fast decompile route's text, which no analysis of the
     // function precedes.
     if (representation != "c" && representation != "llvmc" &&
         representation != "low" && representation != "med" &&
         representation != "high" && representation != "llvm" &&
-        representation != "fast" && !spelled)
+        representation != "fast" && !spelled && !assembly)
       throw Error("unsupported", "Unknown code representation");
+    const auto fastFlag = [&](const char *key) {
+      const auto it = p.find(key);
+      if (it == p.end())
+        return false;
+      if (!it->is_boolean())
+        throw Error("invalid_request",
+                    std::string(key) + " must be true or false");
+      return it->get<bool>();
+    };
+    const bool preview = fastFlag("fast_preview");
+    const bool fastLocal =
+        representation == "fast" && fastFlag("function_only");
+    const bool boundedFast =
+        representation == "fast" && fastFlag("bounded_fast");
+    if (preview && (representation != "fast" || boundedFast || fastLocal))
+      throw Error("invalid_request",
+                  "fast_preview requires a separate fast read");
     const auto options = p.value("source_options", Json::object());
     if (!options.is_object() ||
         options.dump().size() >
@@ -9078,7 +9316,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     if (representation == "low" || representation == "med" ||
         representation == "high" || representation == "llvm" ||
         representation == "c" || representation == "llvmc" ||
-        representation == "fast" || spelled) {
+        representation == "fast" || spelled || assembly) {
       // A client that keeps pages names the one it has (if_none_match), and
       // is answered without the encoded page another client reads.
       const auto etags = p.contains("if_none_match");
@@ -9089,8 +9327,9 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       // A client that applies what changed to the page it keeps asks for
       // that (page_delta).
       const bool deltas = etags && p.value("page_delta", false);
-      // The SDK caches and pages FAST text.
-      if (representation != "fast")
+      // The SDK pages FAST and assembly. Neither is an editable source
+      // document: in particular never apply C aliases to register names.
+      if (representation != "fast" && !assembly)
         if (auto named = namedViewPage(entry, representation, offset, limit,
                                        wholeDocumentLimit, options,
                                        etags ? nullptr : encoded,
@@ -9103,20 +9342,21 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
                     error().empty() ? "Source transformation failed" : error());
       prepareFunction(entry, representation);
       if (const auto view = irViewFunction()) {
-        const bool fastLocal =
-            representation == "fast" && p.value("function_only", false);
-        const bool boundedFast =
-            representation == "fast" && p.value("bounded_fast", false);
-        const char *stage = boundedFast ? "fast-bounded"
-                            : fastLocal ? "fast-local"
-                                        : representation.c_str();
+        const char *stage = preview       ? "fast-preview"
+                            : boundedFast ? "fast-bounded"
+                            : fastLocal   ? "fast-local"
+                                          : representation.c_str();
         const char *raw = view(session_, entry, stage, offset, limit);
-        if (!raw && boundedFast)
+        if (!raw && boundedFast && error().empty())
           throw Error("needs_full_fast_analysis",
                       "This engine needs its ordinary FAST reader");
         auto result = backendJson(raw, true);
         mappingStatus =
             result.value("mapping_status", std::string("unavailable"));
+        // An older engine may not recognize this optional request. No
+        // ordinary FAST read, even a cached one, is a local preview.
+        if (preview && !result.value("function_only", false))
+          throw Error("unavailable", "No bounded function preview available");
         if (boundedFast && (mappingStatus == "needs_full_fast_analysis" ||
                             mappingStatus == "unsupported_representation"))
           throw Error("needs_full_fast_analysis",
@@ -9131,9 +9371,10 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
               result["rows"].size() > limit)
             throw Error("invalid_engine_result",
                         "Invalid bounded IR view page");
-          if (representation == "fast") {
-            // The listing gives display aliases to dummy engine names. Load
-            // the aliases only when one of those identifiers occurs here.
+          // Keep the SDK spelling on a preview. Building the listing just
+          // to look up a display alias can delay the analysis snapshot.
+          if (representation == "fast" && !preview) {
+            // Load the aliases only for a dummy identifier in the text.
             const CodeEdits::FunctionAliases *aliases = nullptr;
             std::vector<std::pair<std::size_t, std::ptrdiff_t>> shift;
             auto renamed = renameIdentifiers(
@@ -9167,7 +9408,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       } else
         mappingStatus = "unavailable_engine_api";
     }
-    if (spelled)
+    if (spelled || assembly)
       throw Error("unavailable", !reason.empty() ? reason
                                  : error().empty()
                                      ? "This representation is unavailable"
@@ -9329,7 +9570,7 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     if (stringField(p, "source", "direct",
                     ::neverd::limits::worker::
                         kEngineExecuteImplXrefsSourceStringFieldMax) != "ir")
-      return listing().references(address, p);
+      return listing().references(address, p, cacheLimits_.reuseEntryScans);
     analyze();
     const auto arch = folded(ownedString(neverd_session_arch_name(session_)));
     if (arch == "evm" || arch == "sbf")

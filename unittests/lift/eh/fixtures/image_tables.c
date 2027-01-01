@@ -20,9 +20,34 @@ unsigned short_at(unsigned Index);
 unsigned sum_words(unsigned From, unsigned Count);
 unsigned guarded_word(const unsigned *Where, unsigned Index);
 unsigned arm_of(unsigned Case);
+void copy_at_distances(void);
+unsigned *destination(unsigned *Bits);
+extern const unsigned DestinationRVA;
+extern const unsigned AlternateRVA;
+unsigned *chosen_destination(unsigned Which, unsigned *Bits);
 
 int main(void) {
   unsigned Total = 0;
+  copy_at_distances();
+  if (Counts[5] != Words[5])
+    return 1;
+  unsigned Bits = 0;
+  unsigned *Slot = destination(&Bits);
+  if (Slot != &Counts[5] || Bits != DestinationRVA)
+    return 2;
+  *Slot = 0;
+  if (Counts[5])
+    return 3;
+  for (unsigned Which = 0; Which < 2; ++Which) {
+    unsigned *At = chosen_destination(Which, &Bits);
+    if (At != &Counts[Which ? 9 : 5] ||
+        Bits != (Which ? AlternateRVA : DestinationRVA))
+      return 4;
+    *At = Which + 3;
+  }
+  if (Counts[5] != 3 || Counts[9] != 4)
+    return 5;
+  Counts[5] = Counts[9] = 0;
   for (unsigned I = 0; I < 64; ++I)
     Bytes[I] = (unsigned char)(I * 7 + 1);
   for (unsigned I = 0; I < 40; ++I) {

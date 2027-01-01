@@ -397,8 +397,9 @@ TEST_P(AndroidFormatting, FortifyRetainsOutputBeforePostFormatFailure) {
       unsupported(R, Mode, "checked sprintf terminator count overflows int",
                   {' ', ' ', ' ', 0});
     }
-    for (const char *Format : {"prefix:%f", "prefix:%ls", "prefix:%n",
-                               "prefix:%2$d", "prefix:%2147483648d"}) {
+    for (const char *Format :
+         {"prefix:%e", "prefix:%Lf", "prefix:%llf", "prefix:%ls", "prefix:%n",
+          "prefix:%2$d", "prefix:%2147483648d"}) {
       put(512, Format);
       R = run("format_fortify_supplied",
               {Buffer, Mode, 64, 64, Buffer + 512, Buffer, 0, 0});

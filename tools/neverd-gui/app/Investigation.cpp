@@ -105,6 +105,29 @@ void MainWindow::handleHandoff(QLocalSocket *socket,
   };
   const auto stale = tr("The project, build or revision changed, or there are "
                         "unsaved edits. Refresh the evidence.");
+  if (kind == "document") {
+    // A document is an immutable reader, not an edit target. A single
+    // reveal never starts an observation channel or grants a writer.
+    const auto reader = info["reader"].toObject();
+    if (reader.isEmpty() || !peer ||
+        peer->state() != QLocalSocket::ConnectedState ||
+        reader["generation"].toString().isEmpty() ||
+        request["generation"] != reader["generation"] ||
+        request["project"] != reader["project"] ||
+        request["revision"] != reader["revision"] ||
+        request["sha256"] != reader["sha256"])
+      return answer(peer, "rejected", stale);
+    locateDocument(request["position"].toObject())
+        .then(this, [peer, stale](bool shown) {
+          if (!peer || peer->state() != QLocalSocket::ConnectedState)
+            return;
+          if (!shown)
+            return answer(peer, "rejected", stale);
+          // The verified destination may be floating over the main window.
+          answer(peer, "revealed");
+        });
+    return;
+  }
   if (!current() || revision.isEmpty() || request["revision"] != revision ||
       request["generation"] != info["generation"] ||
       request["project"] != info["project"] || inputSha256().size() != 64 ||

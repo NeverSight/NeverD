@@ -179,8 +179,9 @@ Radio-tag rewriting precedes clipping. Matched results remain explicit; the
 model does not derive success or a return byte count from the clipped length.
 
 `__android_log_print`, `__android_log_vprint` and `__android_log_buf_print`
-reuse Bionic's shared scalar formatter and AAPCS64 argument reader, including
-register/stack overflow slots and guest-owned `va_list` save areas. API 28 uses
+reuse Bionic's [scalar formatter](android-native-emulation.md#string-formatting)
+for integers, bytes and fixed-decimal doubles. The guest ABI selects AAPCS64
+or System V AMD64 registers, stack slots and `va_list` save areas. API 28 uses
 a 1024-byte formatting buffer including NUL: at most 1023 bytes reach the
 subsequent C-string write, and an embedded NUL ends that message. Formatting
 still reads all required arguments before the tag and log write. The return

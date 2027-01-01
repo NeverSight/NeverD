@@ -138,3 +138,41 @@ pair_kept_junk:
         popl %esi
         ret
         .size pair_kept_junk, .-pair_kept_junk
+
+// A step called for its effect, on one way around a loop. Its results come
+// around in eax and edx. Nothing takes eax, and the code does not say whether
+// the next call, through a pointer, takes edx.
+        .globl effect_step
+        .type effect_step, @function
+effect_step:
+        movl 4(%esp), %edx
+        xorl %eax, %eax
+        movl %eax, (%edx)
+        ret
+        .size effect_step, .-effect_step
+
+        .globl effect_loop
+        .type effect_loop, @function
+effect_loop:
+        pushl %esi
+        pushl %edi
+        movl 12(%esp), %esi
+        movl 16(%esp), %edi
+.Leffect_call:
+        movl (%esi), %eax
+        pushl %eax
+        call *%edi
+        addl $4, %esp
+        testl %eax, %eax
+        je .Leffect_next
+        pushl %esi
+        call effect_step
+        addl $4, %esp
+.Leffect_next:
+        subl $4, %esi
+        jne .Leffect_call
+        xorl %eax, %eax
+        popl %edi
+        popl %esi
+        ret
+        .size effect_loop, .-effect_loop

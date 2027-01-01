@@ -18,6 +18,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/NeverDProfileGuided.cmake)
 # archive is unnecessary (our archive is produced during the build).
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/NeverDZlib.cmake)
 set(HAVE_ZLIB 1)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/NeverDZstd.cmake)
 
 # --- LLVM ---
 # Keep the diagnostic cache field accurate when reconfiguring an old build.
@@ -45,6 +46,13 @@ set(LLVM_BUILD_LLVM_DYLIB  OFF CACHE BOOL "" FORCE)
 set(LLVM_LINK_LLVM_DYLIB   OFF CACHE BOOL "" FORCE)
 set(BUILD_SHARED_LIBS       OFF CACHE BOOL "" FORCE)
 add_subdirectory(third_party/llvm-project/llvm EXCLUDE_FROM_ALL)
+
+# Swift's demangler includes source locations in Release diagnostics. Keep
+# absolute checkout paths out of the signed desktop engine.
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  target_compile_options(LLVMSwiftDemangle PRIVATE
+    "-fmacro-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/third_party/llvm-project=llvm-project")
+endif()
 
 # DXContainerInfo.cpp consumes the generated revision header.  Keep this
 # ordering edge in the integrating project so a clean Ninja build cannot
@@ -197,6 +205,9 @@ endif()
 
 if(NEVERD_BUILD_SHARED)
     add_subdirectory(lib/sdk)
+    if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
+        add_subdirectory(plugins/architectures/zenella)
+    endif()
 endif()
 
 # --- Tools ---

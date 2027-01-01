@@ -7,8 +7,8 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Sequence, TextIO
+from pathlib import Path
+from typing import Any, Callable, Iterator, Sequence, TextIO
 
 
 SOURCE_ROOTS = (
@@ -37,6 +37,7 @@ SOURCE_SUFFIXES = frozenset(
 )
 PINNED_CLANG_FORMAT_VERSION = "22.1.2"
 FORMAT_BATCH_SIZE = 64
+WINDOWS_COMMAND_LINE_LIMIT = 32767
 
 
 @dataclass(frozen=True)
@@ -48,12 +49,15 @@ class ExecutionContext:
 
 
 def is_first_party_source(path: str) -> bool:
-    candidate = PurePosixPath(path)
-    return (
-        len(candidate.parts) > 1
-        and candidate.parts[0] in SOURCE_ROOTS
-        and candidate.suffix.lower() in SOURCE_SUFFIXES
-    )
+    # Git outputs slash-separated paths. Keep PurePosixPath's treatment
+    # of empty and dot components without allocating an object per filename.
+    if path.startswith("/"):
+        return False
+    parts = [part for part in path.split("/") if part and part != "."]
+    if len(parts) < 2 or parts[0] not in SOURCE_ROOTS:
+        return False
+    name, separator, suffix = parts[-1].rpartition(".")
+    return bool(name and separator and "." + suffix.lower() in SOURCE_SUFFIXES)
 
 
 def parse_paths(output: bytes) -> list[str]:
@@ -195,15 +199,51 @@ def check_batch(paths: list[str], context: ExecutionContext) -> int:
     return 1
 
 
+def _windows_command_units(arguments: list[str]) -> int:
+    return len(subprocess.list2cmdline(arguments).encode(
+        "utf-16-le", errors="surrogatepass"
+    )) // 2
+
+
+def format_batches(paths: list[str], formatter: str) -> Iterator[list[str]]:
+    if sys.platform != "win32":
+        for offset in range(0, len(paths), FORMAT_BATCH_SIZE):
+            yield paths[offset : offset + FORMAT_BATCH_SIZE]
+        return
+
+    # CreateProcessW limits the complete quoted UTF-16 command line, including
+    # the terminating NUL. Count the executable, flags, separators and quoting.
+    overhead = _windows_command_units([formatter, "--dry-run", "--Werror"]) + 1
+    used = overhead
+    batch: list[str] = []
+    for path in paths:
+        units = 1 + _windows_command_units([path])
+        if overhead + units > WINDOWS_COMMAND_LINE_LIMIT:
+            raise ValueError(
+                "single formatter path exceeds Windows command-line limit: " + repr(path)
+            )
+        if (len(batch) == FORMAT_BATCH_SIZE
+                or used + units > WINDOWS_COMMAND_LINE_LIMIT):
+            yield batch
+            batch = []
+            used = overhead
+        batch.append(path)
+        used += units
+    if batch:
+        yield batch
+
+
 def check_paths(paths: list[str], context: ExecutionContext) -> int:
     result = 0
-    for offset in range(0, len(paths), FORMAT_BATCH_SIZE):
-        batch_result = check_batch(
-            paths[offset : offset + FORMAT_BATCH_SIZE], context
-        )
-        if batch_result == 2:
-            return 2
-        result = max(result, batch_result)
+    try:
+        for batch in format_batches(paths, context.formatter):
+            batch_result = check_batch(batch, context)
+            if batch_result == 2:
+                return 2
+            result = max(result, batch_result)
+    except ValueError as error:
+        print(f"clang-format check: {error}", file=context.stderr)
+        return 2
     return result
 
 

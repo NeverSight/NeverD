@@ -235,7 +235,16 @@ TEST_F(RAMReservations, InitializationRequiresCommittedPhysicalBytes) {
     stop();
     Uninitialized();
   }
+  auto R = reserve();
+  start();
+  const auto Physical = Memory->mappings().at(Data).Physical + 5;
+  Memory->recordRAMWrite(Physical, 0);
+  Memory->recordRAMInitialization(Physical, 0);
+  stop();
+  EXPECT_TRUE(matches(R));
+  Uninitialized();
   llvm::cantFail(Space->writeInteger(Alias + 5, 0, 4));
+  EXPECT_FALSE(matches(R));
   for (uint64_t I = 0; I < 16; ++I)
     EXPECT_EQ(Mark->initialized(I), I >= 2 && I < 6) << I;
   start();

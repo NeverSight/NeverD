@@ -18,9 +18,9 @@
 #ifndef NEVERD_IR_HIGH_STRUCTURE_HIGHCFSIMPLIFYDETAIL_H
 #define NEVERD_IR_HIGH_STRUCTURE_HIGHCFSIMPLIFYDETAIL_H
 
-#include "neverd/ir/high/HighIR.h"
+#include "../HighFaults.h"
 
-#include "llvm/ADT/STLFunctionalExtras.h"
+#include "neverd/ir/high/HighIR.h"
 
 #include <algorithm>
 #include <set>
@@ -28,6 +28,45 @@
 #include <vector>
 
 namespace neverd {
+
+/// The first child of a statement can share its parent's instruction. The C
+/// label then belongs to the parent, just as adjacent statements at one
+/// address share the label on the first one.
+inline bool beginsAddressGroup(const std::vector<HighStmt> &L, size_t I,
+                               va_t Parent) {
+  const va_t Addr = L[I].Addr;
+  return Addr != 0 && Addr != InvalidVA &&
+         Addr != (I == 0 ? Parent : L[I - 1].Addr);
+}
+
+/// Visit every statement and whether it starts an address group. Only the
+/// first body continues the parent's instruction. Other arms start afresh.
+template <typename F>
+void walkAddressGroups(const std::vector<HighStmt> &L, const F &Visit,
+                       va_t Parent = 0) {
+  for (size_t I = 0; I < L.size(); ++I) {
+    const HighStmt &S = L[I];
+    Visit(S, beginsAddressGroup(L, I, Parent));
+    walkAddressGroups(S.Body, Visit, S.Addr);
+    walkAddressGroups(S.ElseBody, Visit);
+    for (const auto &C : S.Cases)
+      walkAddressGroups(C.Body, Visit);
+    walkAddressGroups(S.DefaultBody, Visit);
+    for (const auto &ClauseBody : S.EHClauseBodies)
+      walkAddressGroups(ClauseBody, Visit);
+  }
+}
+
+using StatementStarts = std::unordered_map<va_t, unsigned>;
+
+inline StatementStarts statementStarts(const std::vector<HighStmt> &Body) {
+  StatementStarts Starts;
+  walkAddressGroups(Body, [&](const HighStmt &S, bool StartsGroup) {
+    if (StartsGroup)
+      ++Starts[S.Addr];
+  });
+  return Starts;
+}
 
 /// Address-to-statement-index map used by multiple CF simplification passes.
 struct AddrMap {
@@ -92,18 +131,16 @@ void recoverSwitchStatements(HighFunc &Func,
 /// True when control never reaches the statement after \p S: a return,
 /// jump, noreturn call or endless loop.
 bool highStmtEndsItsBlock(const HighStmt &S);
-/// Whether \p Size bytes at \p Address are always there to read, or with
-/// \p Write to write, so that the access raises nothing.
-using HighQuietAccess = llvm::function_ref<bool(const HighExpr &Address,
-                                                uint64_t Size, bool Write)>;
-/// Whether running \p S itself, not the statements nested in it, may raise
-/// an exception: only integer and boolean work on registers cannot, and with
-/// \p Quiet a plain access it names.
-bool highStmtMayFault(const HighStmt &S, HighQuietAccess Quiet = nullptr);
+/// Whether control never runs past \p S, a switch recovered from a jump table:
+/// every value that reaches the table's jump has a case, and each case leaves.
+bool leavesByItsTable(const HighFunc &Func, const HighStmt &S);
 void cleanupGuardBeforeSwitch(HighFunc &Func);
 
 /// Fold if(cond){goto} patterns into if/else trees, up to \p MaxPasses
-/// iterations.  Defined in HighCFSimplifyIfElse.cpp.
+/// iterations.  Something other than a jump, such as the unwinder, enters
+/// \p DispatcherEntries.  Defined in HighCFSimplifyIfElse.cpp.
+void structureIfElse(HighFunc &Func, int MaxPasses, const MedFunc *Med,
+                     const std::set<va_t> &DispatcherEntries);
 void structureIfElse(HighFunc &Func, int MaxPasses,
                      const MedFunc *Med = nullptr);
 

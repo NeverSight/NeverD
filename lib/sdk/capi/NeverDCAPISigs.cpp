@@ -9,7 +9,9 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "ImageFunctions.h"
 #include "JSONText.h"
+#include "ProgramMain.h"
 #include "SessionImpl.h"
 
 #include "neverd/decode/Decoder.h"
@@ -28,6 +30,13 @@
 
 using namespace neverd;
 using namespace neverd::sdk;
+
+std::optional<va_t> Session::programMain() {
+  if (!ProgramMainFound)
+    ProgramMainFound =
+        Loaded && !Processor ? findProgramMain(Img) : std::nullopt;
+  return *ProgramMainFound;
+}
 
 void Session::refreshFunctionNames() {
   refreshFunctionNames(SigDB.buildNameMap());
@@ -59,9 +68,8 @@ void Session::refreshFunctionNames(
           I != Names.end() && !I->second.empty()) {
         F.Name = I->second;
         F.Origin = NameOrigin::Analysis;
-      } else if (F.Entry == Main && isSynthesizedFuncName(F.Name)) {
-        // The function the start routine runs as main, as C names it.
-        F.Name = "main";
+      } else if (F.Entry == Main && unnamedInImage(F.Name, F.Origin)) {
+        F.Name = kProgramMainName.str();
         F.Origin = NameOrigin::Analysis;
       }
     }

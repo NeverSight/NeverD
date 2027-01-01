@@ -7,7 +7,7 @@
 
 #include "neverd/emulation/CPU.h"
 
-#include <limits>
+#include <algorithm>
 
 namespace neverd::emulation {
 namespace {
@@ -25,20 +25,20 @@ using enum CPURegister;
   constexpr CPURegister Name##Arguments[] = {__VA_ARGS__};
 #include "neverd/emulation/IntegerABI.def"
 #undef NEVERD_INTEGER_ARGUMENTS
-#define NEVERD_INTEGER_ABI(Name, ISA, Bank, SP, Result, Link, Word, Alignment, \
-                           Shadow, RedZone)                                    \
+#define NEVERD_INTEGER_ABI(Name, ISA, Bank, SP, Result, Link, HighResult,      \
+                           Word, Alignment, Shadow, RedZone)                   \
   constexpr IntegerABIInfo Name##Info{GuestArchitecture::ISA,                  \
                                       Bank##Arguments,                         \
                                       SP,                                      \
                                       Result,                                  \
                                       Link,                                    \
+                                      HighResult,                              \
                                       Word,                                    \
                                       Alignment,                               \
                                       Shadow,                                  \
                                       RedZone};
 #include "neverd/emulation/IntegerABI.def"
 #undef NEVERD_INTEGER_ABI
-constexpr uint64_t MaxAddress = std::numeric_limits<uint64_t>::max();
 } // namespace
 
 llvm::Expected<IntegerABI>
@@ -59,7 +59,34 @@ llvm::Error IntegerABI::validateCPU(const ExecutionBackend &CPU) const {
   return llvm::Error::success();
 }
 
+llvm::SmallVector<uint64_t, 3> IntegerABI::u64Words(size_t Occupied,
+                                                    uint64_t Value) const {
+  if (Info->WordSize == 8)
+    return {Value};
+  const auto Registers = Info->Arguments.size();
+  if (Occupied < Registers && Registers - Occupied == 1)
+    return {0, uint32_t(Value), Value >> 32};
+  return {uint32_t(Value), Value >> 32};
+}
+
+llvm::Expected<uint64_t> IntegerABI::readResult(ExecutionBackend &CPU,
+                                                bool U64) const {
+  if (auto E = validateCPU(CPU))
+    return std::move(E);
+  auto Low = CPU.readRegister(Info->Result);
+  if (!Low)
+    return Low.takeError();
+  if (!U64 || Info->WordSize == 8)
+    return (*Low)[0];
+  auto High = CPU.readRegister(Info->HighResult);
+  if (!High)
+    return High.takeError();
+  return ((*High)[0] << 32) | uint32_t((*Low)[0]);
+}
+
 llvm::Error IntegerABI::validateStackPointer(uint64_t SP) const {
+  if (SP > Info->wordMax())
+    return failure(StackRange);
   if (SP % Info->StackAlignment !=
       (Info->StackAlignment - Info->returnAddressSize()) % Info->StackAlignment)
     return failure(StackAlignment);
@@ -69,7 +96,9 @@ llvm::Error IntegerABI::validateStackPointer(uint64_t SP) const {
 llvm::Expected<IntegerCallLayout>
 IntegerABI::layoutCall(uint64_t StackBase, uint64_t StackSize,
                        uint64_t ArgumentCount, uint64_t PayloadSize) const {
-  if (!StackSize || StackSize > MaxAddress - StackBase)
+  const uint64_t MaxAddress = Info->wordMax();
+  if (!StackSize || StackBase > MaxAddress ||
+      StackSize > MaxAddress - StackBase)
     return failure(StackRange);
   const uint64_t Top = StackBase + StackSize;
   if (Top % Info->StackAlignment || PayloadSize % Info->StackAlignment)
@@ -103,6 +132,7 @@ IntegerABI::argumentLocation(uint64_t SP, uint64_t Index) const {
     return std::move(E);
   if (Index < Info->Arguments.size())
     return IntegerArgumentLocation{Info->Arguments[Index], 0};
+  const uint64_t MaxAddress = Info->wordMax();
   if (SP > MaxAddress - Info->stackArgumentOffset())
     return failure(StackRange);
   const uint64_t Base = SP + Info->stackArgumentOffset();
@@ -122,6 +152,12 @@ IntegerABI::prepareCall(ExecutionBackend &CPU, uint64_t StackBase,
                         uint64_t PayloadSize) const {
   if (auto E = validateCPU(CPU))
     return std::move(E);
+  if (Info->WordSize < sizeof(uint64_t) &&
+      (ReturnPC > Info->wordMax() ||
+       std::any_of(
+           Arguments.begin(), Arguments.end(),
+           [&](uint64_t Arg) { return Arg > Info->wordMax(); })))
+    return failure(WordRange);
   auto Layout = layoutCall(StackBase, StackSize, Arguments.size(), PayloadSize);
   if (!Layout)
     return Layout.takeError();
@@ -179,7 +215,7 @@ llvm::Expected<uint64_t> IntegerABI::readArgument(ExecutionBackend &CPU,
 llvm::Expected<uint64_t> IntegerABI::returnStackPointer(uint64_t SP) const {
   if (auto E = validateStackPointer(SP))
     return std::move(E);
-  if (SP > MaxAddress - Info->returnAddressSize())
+  if (SP > Info->wordMax() - Info->returnAddressSize())
     return failure(StackRange);
   return SP + Info->returnAddressSize();
 }

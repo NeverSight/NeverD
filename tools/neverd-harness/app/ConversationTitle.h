@@ -19,6 +19,7 @@ namespace neverd::harness {
 struct ModelProfile;
 class ResearchRuntime;
 
+QString questionExcerpt(const QString &text);
 QString conversationTitle(const QJsonObject &conversation);
 void requestConversationTitle(ResearchRuntime &owner, ModelProfile profile,
                               const QString &key, const QString &question,

@@ -1,6 +1,6 @@
 **اللغات**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](README.md)
 
-<!-- i18n-source: 6a8d3d9582a72542ea8954e4181bc7878fe1140440e5fa15ca3962d0c3fcce4d -->
+<!-- i18n-source: f871d2af72ddf34a8ad81733e376b47f918cd7c4c1d4f72f6806e99e245e1bae -->
 
 [← مشروع NeverD](project.md)
 
@@ -42,6 +42,7 @@
 | [تنفيذ المعالج وبيئات الضيف](emulation.md) | اختيار المحرك وبيئات الضيف والتحقق الأصلي والقيود الحالية |
 | [تنفيذ CPU](cpu-execution.md) | إعدادات CPU واستعلامات القدرات ونتائج التنفيذ وحدودها |
 | [براهين bitvector](solver.md) | Z3 الاختياري، وتوليف مشروط بالإثبات، وفحوص مستقلة وتصدير الاستعلامات |
+| [صور نواة Linux وAndroid ووحداتها](../linux-kernel.md) | تنسيقات الإقلاع واستعادة الرموز وتوفير الرموز من النواة وربط الوحدات واستدعاءات محدودة على x86-64 وarm64 |
 | [محاكاة عمليات الضيف](process-emulation.md) | ملف Linux ELF، وتهيئة العملية والخدمات والحدود والاختبارات |
 | [بيئات عمليات macOS/iOS](darwin-emulation.md) | بدء Mach-O ومنصات الأجهزة والمحاكي وخدمات Darwin وقواعد الصفحات |
 | [macOS HVF](macos-hvf.md) | تنفيذ عتادي بمعمارية المضيف وصلاحيات التوقيع والتحزيم والتحقق |
@@ -55,6 +56,7 @@
 | [استعادة ملفات Java](jvm-recovery.md) | إصدارات ملفات JVM class واختيار JAR والتمثيل الوسيط المنمّط واستعادة طرق Java |
 | [استعادة ملفات Python](python-recovery.md) | إصدارات CPython ومكوّنات PyInstaller وتحليل الشيفرة الأصلية والتحقق من الشيفرة المصدرية |
 | [إضافات Python](python-plugins.md) | تأليف الإضافات، وواجهة الجلسة والأحداث، والعزل، والاختبارات، والنشر |
+| [إضافات المعماريات](architecture-plugins.md) | افتح ملفًا بإضافة Zenella المرفقة أو سجّل Tiny8 لعرض التفكيك ومخطط تدفق التحكم والشيفرة شبه البرمجية باستخدام F5 |
 | [نظرة عامة على mobile](mobile.md) | واجهة سطر الأوامر التجريبية لـAndroid وiOS، والمدخلات والمخرجات والتقارير والقيود |
 | [استعادة Java من Android](android.md) | APK (بما فيه multidex) وDEX وملفات/مجلدات smali → Java؛ المحرك الأصلي المدمج بلغة C++20، وواجهة سطر الأوامر، وتقارير JSON، والقيود والتحقق |
 | [استعادة مصادر iOS](ios.md) | IPA/.app/Mach-O ‏(arm64/x86_64) → شيفرة C أصلية ومصادر Objective-C/Swift المدعومة؛ التخطيطات وCLI/export وتغطية JSON والقيود والتحقق بالتنفيذ |

@@ -9,10 +9,8 @@
 #include <algorithm>
 
 namespace neverd::emulation {
-void PhysicalMemory::Impl::invalidateReservations(uint64_t Physical,
-                                                  uint64_t Size) {
-  if (!Size)
-    return;
+void PhysicalMemory::Impl::invalidateOverlappingReservations(uint64_t Physical,
+                                                             uint64_t Size) {
   std::erase_if(Reservations, [&](const auto &Weak) {
     auto R = Weak.lock();
     if (!R)

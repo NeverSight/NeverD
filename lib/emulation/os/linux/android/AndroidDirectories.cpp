@@ -27,13 +27,15 @@ BionicResult Bionic::openDirectory(const NativeCallEvent &Call) {
     if (!std::get<linux_model::LinuxFiles::DescriptorStatus>(*S).Directory)
       return streamError(linux_model::NotDirectory, 0);
   } else {
-    ProcessServiceEvent Event{
-        0,
-        0,
-        {Call.Arguments[0],
-         linux_model::OpenDirectoryARM64 | linux_model::OpenCloseOnExec, 0, 0,
-         0, 0},
-        std::nullopt};
+    ProcessServiceEvent Event{0,
+                              0,
+                              {Call.Arguments[0],
+                               (CPU.architecture() == GuestArchitecture::X64
+                                    ? linux_model::OpenDirectoryX64
+                                    : linux_model::OpenDirectoryARM64) |
+                                   linux_model::OpenCloseOnExec,
+                               0, 0, 0, 0},
+                              std::nullopt};
     auto Open = kernelService(linux_model::ServiceKind::Open, Event);
     if (!Open)
       return Open.takeError();
@@ -43,7 +45,7 @@ BionicResult Bionic::openDirectory(const NativeCallEvent &Call) {
       return streamError(uint64_t(0) - **Open, 0);
     FD = **Open;
   }
-  auto Token = allocate(3 * PageSize);
+  auto Token = allocate(3 * Layout.PageSize);
   if (!Token)
     return Token.takeError();
   if (!*Token) {
@@ -51,7 +53,7 @@ BionicResult Bionic::openDirectory(const NativeCallEvent &Call) {
     return value(0);
   }
   ProcessServiceEvent Protect{
-      0, 0, {*Token, PageSize, 0, 0, 0, 0}, std::nullopt};
+      0, 0, {*Token, Layout.PageSize, 0, 0, 0, 0}, std::nullopt};
   auto P = kernelService(linux_model::ServiceKind::Mprotect, Protect);
   if (!P)
     return P.takeError();
@@ -103,7 +105,7 @@ BionicResult Bionic::directoryCall(const NativeCallEvent &Call) {
   }
   if (D.Begin == D.End) {
     auto R = streamService(linux_model::ServiceKind::Getdents64, D.FD,
-                           D.Token + PageSize, DirectoryBufferSize);
+                           D.Token + Layout.PageSize, DirectoryBufferSize);
     if (!R)
       return R.takeError();
     if (!*R)
@@ -113,7 +115,7 @@ BionicResult Bionic::directoryCall(const NativeCallEvent &Call) {
     D.Begin = 0;
     D.End = **R;
   }
-  const auto Entry = D.Token + PageSize + D.Begin;
+  const auto Entry = D.Token + Layout.PageSize + D.Begin;
   if (auto E = access(Entry, 19, Read))
     return std::move(E);
   uint8_t Header[19];

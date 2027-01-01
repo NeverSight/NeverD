@@ -12,23 +12,29 @@
 #include "neverd/decode/Decoder.h"
 
 #include "DecoderDetail.h"
+#include "M68K/M68KDecoder.h"
 #include "MipsSingle.h"
+#include "SPU/SPUDecoder.h"
 #include "X86ScanAdapter.h"
 
 #include "neverd/ArchSupport.h"
+#include "neverd/decode/SPU/Instruction.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/MIPS/MIPSHistoricalISA.h"
 #include "neverd/ir/intrinsics/MIPS/MIPSR5900.h"
+#include "neverd/ir/intrinsics/MIPS/MIPSScalar.h"
 #include "neverd/lift/AArch64/AArch64Lifter.h"
 #include "neverd/lift/ARM/ARMLifter.h"
 #include "neverd/lift/AVR/AVRLifter.h"
 #include "neverd/lift/AVR/AVRRegisters.h"
+#include "neverd/lift/M68K/M68KLifter.h"
 #include "neverd/lift/MIPS/MIPSLifter.h"
 #include "neverd/lift/PowerPC/PowerPCLifter.h"
 #include "neverd/lift/PowerPC/PowerPCPrefixed.h"
 #include "neverd/lift/RISCV/RISCVLifter.h"
 #include "neverd/lift/SPARC/SPARCLifter.h"
+#include "neverd/lift/SPU/SPULifter.h"
 #include "neverd/lift/X86/X86Lifter.h"
 #include "neverd/lift/Xtensa/XtensaLifter.h"
 #include "neverd/support/ARM/ARMTrap.h"
@@ -38,6 +44,7 @@
 
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Support/Compiler.h"
+#include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -51,6 +58,19 @@
 namespace neverd {
 
 namespace {
+m68k::Core m68kCore(InstructionMode Mode) {
+  switch (Mode) {
+  case InstructionMode::Default:
+    return m68k::Core::M68000;
+  case InstructionMode::M68010:
+    return m68k::Core::M68010;
+  case InstructionMode::M68020:
+    return m68k::Core::M68020;
+  default:
+    llvm_unreachable("invalid 68000 family mode");
+  }
+}
+
 va_t mipsInvalidAddressBits(Arch Target, InstructionMode Mode) {
   if (!isMIPS(Target))
     return 0;
@@ -59,7 +79,10 @@ va_t mipsInvalidAddressBits(Arch Target, InstructionMode Mode) {
 }
 
 va_t integerInvalidAddressBits(Arch Target, const RISCVProfile &RV) {
-  const bool HalfwordAligned = isRISCV(Target) && RV.hasCompressed();
+  if (Target == Arch::SPU)
+    return ~va_t(spu::kInstructionMask);
+  const bool HalfwordAligned =
+      Target == Arch::M68K || (isRISCV(Target) && RV.hasCompressed());
   // Xtensa's instructions of two and three bytes start at any byte.
   const va_t Alignment = isXtensa(Target)  ? 1
                          : HalfwordAligned ? sizeof(uint16_t)
@@ -95,6 +118,10 @@ IntegerControl integerControl(Arch A, const RISCVProfile &RV,
     return sparc::control(A, I);
   if (isXtensa(A))
     return xtensa::control(A, I);
+  if (A == Arch::M68K)
+    return m68k::control(I);
+  if (A == Arch::SPU)
+    return spu::control(I);
   return {};
 }
 
@@ -181,9 +208,11 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
                         : "unknown instruction mode for decoder\n");
     return false;
   }
-  // No Capstone module reads AVR code; the decoder's own table does.
-  if (isAVR(TheArch))
-    return Mode == InstructionMode::Default && initAVR();
+  if (isLaterM68KMode(Mode) && TheArch != Arch::M68K)
+    return false;
+  if (isAVR(TheArch) || TheArch == Arch::M68K || TheArch == Arch::SPU)
+    return (Mode == InstructionMode::Default || isLaterM68KMode(Mode)) &&
+           initBuiltinInteger(TheArch, Mode);
   cs_arch CsArch;
   cs_mode CsMode;
   std::unique_ptr<X86Lifter> NewX86;
@@ -269,8 +298,7 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
         (Historical ? (Historical > 5 || Revision ||
                        isMIPS64(TheArch) != (Historical >= 3) ||
                        isMIPSCompressedMode(Mode))
-                    : (Revision != 1 && Revision != 2 && Revision != 3 &&
-                       Revision != 5 && Revision != 6)) ||
+                    : (!mips::isPreR6Release(Revision) && Revision != 6)) ||
         (Revision == 1 && Mode == InstructionMode::MicroMIPS) ||
         (Revision > 2 && Mode == InstructionMode::MIPS16)) {
       syncError() << "unsupported MIPS instruction mode\n";
@@ -364,7 +392,7 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
   return true;
 }
 
-bool Decoder::initAVR() {
+bool Decoder::initBuiltinInteger(Arch TheArch, InstructionMode Mode) {
   // Capstone frees the buffer with the C allocator it took it from.
   auto *NewInsnBuf = static_cast<cs_insn *>(std::calloc(1, sizeof(cs_insn)));
   if (!NewInsnBuf)
@@ -386,8 +414,8 @@ bool Decoder::initAVR() {
   X86Code32Start = X86Code64Start = InvalidVA;
   Handle = 0;
   InsnBuf = NewInsnBuf;
-  TargetArch = Arch::AVR;
-  CurrentMode = InstructionMode::Default;
+  TargetArch = TheArch;
+  CurrentMode = Mode;
   ThumbIT = false;
   ThumbState.resetHandle();
   MIPSISARevision = 0;
@@ -401,11 +429,26 @@ bool Decoder::initAVR() {
   AArch64.reset();
   MIPS.reset();
   RISCV = {};
-  AVRCore = *avr::profileOf(llvm::ELF::EF_AVR_ARCH_AVR6);
-  // Instructions are words, and flash ends below the data space.
-  InvalidInstructionAddressBits = 1 | ~va_t(avr::reg::DataSpace - 1);
+  if (isAVR(TheArch)) {
+    AVRCore = *avr::profileOf(llvm::ELF::EF_AVR_ARCH_AVR6);
+    // Instructions are words, and flash ends below the data space.
+    InvalidInstructionAddressBits = 1 | ~va_t(avr::reg::DataSpace - 1);
+  } else {
+    InvalidInstructionAddressBits = integerInvalidAddressBits(TheArch, RISCV);
+  }
   GoModule = nullptr;
   return true;
+}
+
+void Decoder::setMIPSTimingMarks(bool On) {
+  MIPSTimingMarks = KeepMIPSTimingMarks = On;
+  if (MIPS)
+    MIPS->setTimingMarks(On);
+}
+
+void Decoder::readsWholeFunctions() {
+  if (!KeepMIPSTimingMarks && MIPSTimingMarks)
+    setMIPSTimingMarks(false);
 }
 
 void Decoder::configureFor(const BinaryImage &Img) {
@@ -428,6 +471,7 @@ void Decoder::configureFor(const BinaryImage &Img) {
       MIPSR5900 = R5900;
     }
     MIPS->setR5900Enabled(R5900);
+    MIPS->setTimingMarks(MIPSTimingMarks);
     MIPS->setMIPS16Enabled(Img.MIPS && Img.MIPS->HasMIPS16);
     MIPS->setMTEnabled(Img.MIPS && Img.MIPS->HasMT);
     MIPS->setMIPS16E2Enabled(Img.MIPS && Img.MIPS->HasMIPS16 &&
@@ -490,6 +534,9 @@ bool Decoder::selectMode(const BinaryImage &Img, va_t Addr,
   if (Img.Arch == Arch::ARM &&
       !decoder_detail::isARMInstructionAligned(Addr, *Mode))
     return false;
+  if ((Img.Arch == Arch::M68K || Img.Arch == Arch::SPU) &&
+      (Addr & integerInvalidAddressBits(Img.Arch, RISCV)))
+    return false;
   if (Addr & mipsInvalidAddressBits(Img.Arch, *Mode))
     return false;
   const uint8_t Revision = Img.MIPS ? Img.MIPS->ISARevision : 2;
@@ -498,10 +545,11 @@ bool Decoder::selectMode(const BinaryImage &Img, va_t Addr,
       Img.Arch == Arch::ARM && Img.ARMMicrocontrollerProfile;
   const bool SameProfile = ARMMicrocontroller == Microcontroller;
   ARMMicrocontroller = Microcontroller;
-  if (Handle && TargetArch == Img.Arch && CurrentMode == *Mode && SameProfile &&
+  if (InsnBuf && TargetArch == Img.Arch && CurrentMode == *Mode &&
+      SameProfile &&
       (!MIPS ||
        (MIPSISARevision == Revision && MIPSHistoricalISA == Historical))) {
-    if (AArch64 || MIPS || isRISCV(Img.Arch))
+    if (AArch64 || MIPS || isRISCV(Img.Arch) || isAVR(Img.Arch))
       configureFor(Img);
     return true;
   }
@@ -511,7 +559,7 @@ bool Decoder::selectMode(const BinaryImage &Img, va_t Addr,
     return false;
   setDetail(WasDetail);
   setText(WasText);
-  if (AArch64 || MIPS || isRISCV(Img.Arch))
+  if (AArch64 || MIPS || isRISCV(Img.Arch) || isAVR(Img.Arch))
     configureFor(Img);
   return true;
 }
@@ -549,9 +597,8 @@ LLVM_ATTRIBUTE_NOINLINE bool historicalMIPSWordAvailable(const uint8_t *Bytes,
 }
 } // namespace
 
-// RISC-V and PowerPC consume the physical instruction directly in every
-// decode mode. The handle and instruction buffer were acquired together when
-// the target was installed.
+// ELF integer targets consume the physical instruction directly in every
+// decode mode.
 int Decoder::decodeIntegerOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                               DecodedInsn &Out) {
   clearDecodeEvidence(Out);
@@ -559,6 +606,20 @@ int Decoder::decodeIntegerOne(const uint8_t *Bytes, size_t Len, va_t Addr,
     return 0;
   if (isAVR(TargetArch))
     return decodeAVROne(Bytes, Len, Addr, Out);
+
+  if (TargetArch == Arch::SPU) {
+    if (!spu::decode({Bytes, Len}, Addr, *InsnBuf, Text))
+      return 0;
+    recordPhysicalInsn(InsnBuf, Out);
+    return Out.Size;
+  }
+  if (TargetArch == Arch::M68K) {
+    if (!m68k::decode({Bytes, Len}, uint32_t(Addr), *InsnBuf, Text,
+                      m68kCore(CurrentMode)))
+      return 0;
+    recordPhysicalInsn(InsnBuf, Out);
+    return Out.Size;
+  }
 
   InsnBuf->illegal = false;
   uint64_t PC = Addr;
@@ -582,10 +643,6 @@ Decoder::decodeOtherPhysical(const uint8_t *Bytes, size_t Len, va_t Addr) {
   const uint8_t *Code = Bytes;
   size_t Remaining = Len;
   uint64_t PC = Addr;
-  if (Addr >= X86Code32Start && Addr < X86Code64Start) {
-    Remaining = std::min<uint64_t>(Remaining, X86Code64Start - Addr);
-    return cs_disasm_iter(X86Code32->Handle, &Code, &Remaining, &PC, InsnBuf);
-  }
   const bool Decoded =
       X86 && Text ? X86_disasmIterText(Handle, &Code, &Remaining, &PC, InsnBuf)
                   : cs_disasm_iter(Handle, &Code, &Remaining, &PC, InsnBuf);
@@ -713,10 +770,15 @@ template <bool X64Lift>
 int Decoder::decodePhysicalOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                                DecodedInsn &Out) {
   if constexpr (!X64Lift) {
-    if (isRISCV(TargetArch) || isPowerPC(TargetArch) || isSPARC(TargetArch) ||
-        isXtensa(TargetArch) || isAVR(TargetArch))
+    if (isELFIntegerTarget(TargetArch))
       return decodeIntegerOne(Bytes, Len, Addr, Out);
   }
+  // Use the decoder that proved this entry, including NeverD's own
+  // instruction forms. The long-mode fallbacks do not apply there.
+  const auto Span = x86ModeSpan(Addr, Len);
+  if (Span.Code32) [[unlikely]]
+    return X86Code32->decodeOne(Bytes, Span.Size, Addr, Out);
+  Len = Span.Size;
   const Arch A = X64Lift ? Arch::X64 : TargetArch;
   if (!beginDecode(Out) || !Handle || !InsnBuf ||
       !decodeOtherPhysical(Bytes, Len, Addr)) {
@@ -757,15 +819,18 @@ int Decoder::decodeOneLight(const uint8_t *Bytes, size_t Len, va_t Addr,
                             DecodedInsn &Out) {
   if (MIPS)
     return decodeMIPSOne(Bytes, Len, Addr, Out);
-  if (isRISCV(TargetArch) || isPowerPC(TargetArch) || isSPARC(TargetArch) ||
-      isXtensa(TargetArch) || isAVR(TargetArch))
+  if (isELFIntegerTarget(TargetArch))
     return decodeIntegerOne(Bytes, Len, Addr, Out);
+  const auto Span = x86ModeSpan(Addr, Len);
+  if (Span.Code32) [[unlikely]]
+    return X86Code32->decodeOneLight(Bytes, Span.Size, Addr, Out);
+  Len = Span.Size;
   if (!beginDecode(Out) || !Handle || !InsnBuf)
     return 0;
   if (!decodeOtherPhysical(Bytes, Len, Addr))
     return 0;
 
-  if (X86)
+  if (X86 && decoder_detail::isX86MpxInstruction(InsnBuf->id))
     fixupX86MpxDetail(InsnBuf);
   recordPhysicalInsn(InsnBuf, Out);
   if (TargetArch == Arch::X64 && Out.Id == X86_INS_UD0)
@@ -787,6 +852,10 @@ void Decoder::setDetail(bool On) {
 }
 
 void Decoder::setText(bool On) {
+  if (TargetArch == Arch::M68K || TargetArch == Arch::SPU) {
+    Text = On;
+    return;
+  }
   if (On == Text || Handle == 0)
     return;
   if (X86Code32)
@@ -814,21 +883,19 @@ void Decoder::liftToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
     throw UnliftedInstruction(Insn.Addr, aarch64_decode::kInvalidOccurrence,
                               nullptr);
   if (X86) {
-    const auto &L = Insn.Addr >= X86Code32Start && Insn.Addr < X86Code64Start
-                        ? X86Code32->X86
-                        : X86;
+    const auto &L = inX86Code32(Insn.Addr) ? X86Code32->X86 : X86;
     L->lift(Insn.Raw, Ops, Relocs, ScalarRelocs, UndefinedEffects,
             PreservedState, Insn.UD0Tail);
   } else if (AArch64) {
     liftAArch64ToLow(Insn, Ops, ScalarRelocs);
   } else if (ARM) {
-    liftARMToLow(Insn, Ops, ScalarRelocs);
+    liftARMToLow(Insn, Ops, Relocs, ScalarRelocs);
   } else if (MIPS) {
     MIPS->lift(*Insn.Raw, Ops, Insn.MIPSForbiddenFollower);
   } else if (isRISCV(TargetArch) && Insn.Raw) {
     riscv::lift(TargetArch, RISCV, *Insn.Raw, Ops);
   } else if (isPowerPC(TargetArch) && Insn.Raw) {
-    ppc::lift(TargetArch, *Insn.Raw, Ops, UndefinedEffects);
+    ppc::lift(TargetArch, *Insn.Raw, Ops, UndefinedEffects, Relocs);
   } else if (isSPARC(TargetArch) && Insn.Raw) {
     if (!sparc::lift(TargetArch, *Insn.Raw, Ops))
       throw UnliftedInstruction(Insn.Addr, Insn.Raw->mnemonic,
@@ -857,6 +924,11 @@ void Decoder::liftToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
       if (!New && It->second != Loop->first)
         It->second = InvalidVA;
     }
+  } else if (TargetArch == Arch::SPU && Insn.Raw) {
+    spu::lift(*Insn.Raw, Ops);
+  } else if (TargetArch == Arch::M68K && Insn.Raw) {
+    m68k::lift(*Insn.Raw, Ops, UndefinedEffects, m68kCore(CurrentMode),
+               ScalarRelocs);
   } else {
     throw UnliftedInstruction(Insn.Addr, "no active native lifter", nullptr);
   }
@@ -870,14 +942,19 @@ void Decoder::liftWithUndefinedTransfer(
     llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs,
     LowUndefinedTransfer &Transfer) {
   if (X86 && !Insn.AArch64Occurrence) {
-    const auto &L = Insn.Addr >= X86Code32Start && Insn.Addr < X86Code64Start
-                        ? X86Code32->X86
-                        : X86;
+    const auto &L = inX86Code32(Insn.Addr) ? X86Code32->X86 : X86;
     L->liftWithUndefinedTransfer(Insn.Raw, Ops, Relocs, ScalarRelocs, Transfer,
                                  Insn.UD0Tail);
     return;
   }
   Transfer = {};
+  if (TargetArch == Arch::M68K) {
+    LowInstructionUndefinedEffects Effects;
+    liftToLow(Insn, Ops, Relocs, ScalarRelocs, &Effects);
+    Transfer.Complete = Effects.Coverage == LowUndefinedCoverage::Complete;
+    Transfer.Effects = std::move(Effects.Effects);
+    return;
+  }
   liftToLow(Insn, Ops, Relocs, ScalarRelocs);
 }
 
@@ -885,7 +962,8 @@ void Decoder::fixupDecodedInsn(cs_insn *I) const {
   if (!I)
     return;
   if (X86) {
-    fixupX86MpxDetail(I);
+    if (decoder_detail::isX86MpxInstruction(I->id))
+      fixupX86MpxDetail(I);
     X86Lifter::fixupDecodedInsn(I);
   } else if (AArch64)
     AArch64Lifter::fixupDecodedInsn(I);
@@ -922,6 +1000,9 @@ bool Decoder::isAlignmentNop(const DecodedInsn &Insn) const {
 }
 
 bool Decoder::isTerminalStateTransfer(const DecodedInsn &Insn) const {
+  if (TargetArch == Arch::M68K && Insn.Raw)
+    return Insn.Raw->id == M68K_INS_RTE &&
+           m68k::control(*Insn.Raw).Opcode == NdOp::INDIR_BR;
   return X86 && Insn.Raw && X86Lifter::isTerminalStateTransfer(Insn.Raw);
 }
 
@@ -937,8 +1018,7 @@ std::optional<bool> Decoder::returnsToCaller(const DecodedInsn &Insn) const {
     return ARMLifter::isReturn(Insn.Raw);
   if (MIPS)
     return MIPS->isReturn(*Insn.Raw);
-  if (isRISCV(TargetArch) || isPowerPC(TargetArch) || isSPARC(TargetArch) ||
-      isXtensa(TargetArch) || isAVR(TargetArch))
+  if (isELFIntegerTarget(TargetArch))
     return integerControl(TargetArch, RISCV, AVRCore, *Insn.Raw).Opcode ==
            NdOp::RETURN;
   return std::nullopt;
@@ -955,16 +1035,22 @@ bool Decoder::isResumableTrap(const DecodedInsn &Insn) const {
   return ARM && ARMLifter::isResumableTrap(Insn.Raw);
 }
 
-bool Decoder::isWindowsARMFastFail(const BinaryImage &Img,
-                                   const DecodedInsn &Insn) const {
+bool Decoder::isFatalARMTrap(const BinaryImage &Img,
+                             const DecodedInsn &Insn) const {
+  if (!ARM || Img.Arch != Arch::ARM || !Insn.Raw || !Insn.Raw->detail ||
+      !isARMUndefinedInstruction(Insn.Id) ||
+      Insn.Size != (ThumbIT ? sizeof(uint16_t) : sizeof(uint32_t)))
+    return false;
+  const std::optional<uint64_t> Code =
+      armExceptionCode(*Insn.Raw, Insn.Raw->detail->arm);
+  if (!Code || (Img.isCOFF() ? !ThumbIT || Img.IsRelocatable ||
+                                   *Code != kWindowsARMFastFailCode
+                             : !isARMBuiltinTrapCode(*Code, ThumbIT)))
+    return false;
   // Capstone can report an unconditional sentinel for UDF even within IT.
   // Preserve the resumable edge unless both the encoding and execution
   // condition are known. Wide UDF and ordinary faults keep their SEH edges.
-  return ThumbIT && Img.Arch == Arch::ARM && Img.isCOFF() &&
-         !Img.IsRelocatable && Insn.Size == sizeof(uint16_t) && Insn.Raw &&
-         Insn.Raw->detail && isARMUndefinedInstruction(Insn.Id) &&
-         Insn.Raw->bytes[0] == kWindowsARMFastFailCode &&
-         Insn.Raw->bytes[1] == 0xDE && !ThumbState.mayBePredicated(Insn.Addr) &&
+  return !(ThumbIT && ThumbState.mayBePredicated(Insn.Addr)) &&
          isFunctionTerminator(Insn);
 }
 

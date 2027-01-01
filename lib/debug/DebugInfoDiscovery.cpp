@@ -24,6 +24,7 @@
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/support/FilePath.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/CRC.h"
@@ -34,9 +35,10 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <map>
+#include <set>
 #include <span>
 #include <system_error>
+#include <utility>
 
 #define DEBUG_TYPE "neverd-debug-discovery"
 
@@ -44,14 +46,19 @@ namespace neverd {
 
 namespace {
 
+// Only exact lookups use this index. A separate tag leaves every address
+// available, even the integer keys DenseMap can reserve for itself.
+using AddressKey = std::pair<va_t, unsigned>;
+using SymbolIndex = llvm::DenseMap<AddressKey, size_t>;
+
 /// Record as pointers to data the relocated pointers that the image took for
 /// pointers to code but whose targets \p Dbg places in data: at a data
 /// symbol, the image's own among them (\p DataByAddr), or after one that no
 /// function follows.
 void recordDebugDataPointerTargets(BinaryImage &Img, const DebugContext &Dbg,
-                                   const std::map<va_t, size_t> &DataByAddr) {
+                                   const SymbolIndex &DataByAddr) {
   recordDataPointerTargets(Img, [&](va_t Addr) {
-    if (DataByAddr.count(Addr) != 0)
+    if (DataByAddr.contains({Addr, 0}))
       return true;
     return (Dbg.resolveDataObject(Addr) || Dbg.precedingDataSymbol(Addr)) &&
            !Dbg.resolveFunction(Addr);
@@ -63,7 +70,7 @@ void recordDebugDataPointerTargets(BinaryImage &Img, const DebugContext &Dbg,
 /// them: a string literal that an executable section keeps begins no
 /// function, however its first bytes read as a prologue.
 void dropDebugDataBoundaryGuesses(BinaryImage &Img, const DebugContext &Dbg,
-                                  const std::map<va_t, size_t> &DataByAddr) {
+                                  const SymbolIndex &DataByAddr) {
   const auto IsGuess = [](const Symbol &Sym) {
     return Sym.IsFunc && Sym.IsBoundaryGuess && isSynthesizedFuncName(Sym.Name);
   };
@@ -71,7 +78,7 @@ void dropDebugDataBoundaryGuesses(BinaryImage &Img, const DebugContext &Dbg,
   std::set<va_t> Refuted;
   for (const Symbol &Sym : Img.Symbols)
     if (IsGuess(Sym) &&
-        (DataByAddr.count(Sym.Addr) != 0 ||
+        (DataByAddr.contains({Sym.Addr, 0}) ||
          (Dbg.resolveDataObject(Sym.Addr) && !Dbg.resolveFunction(Sym.Addr))))
       Refuted.insert(Sym.Addr);
   if (Refuted.empty())
@@ -189,18 +196,35 @@ struct CompanionIdentity {
   std::optional<DebugLink> Link;
 };
 
+CompanionIdentity companionIdentity(const llvm::object::ObjectFile &Object) {
+  return {recordedBuildIdentity(Object), elfDebugLink(Object)};
+}
+
 CompanionIdentity companionIdentity(const std::filesystem::path &BinaryPath) {
-  CompanionIdentity Identity;
   auto Opened = openObjectFile(BinaryPath);
   if (!Opened) {
     llvm::consumeError(Opened.takeError());
-    return Identity;
+    return {};
   }
-  if (!Opened->Object)
-    return Identity;
-  Identity.BuildID = recordedBuildIdentity(*Opened->Object);
-  Identity.Link = elfDebugLink(*Opened->Object);
-  return Identity;
+  return Opened->Object ? companionIdentity(*Opened->Object)
+                        : CompanionIdentity();
+}
+
+/// The ELF object that the bytes \p Img was read from hold; null where it no
+/// longer keeps them, or they are of another format.
+std::unique_ptr<llvm::object::ObjectFile>
+loadedELF(std::span<const uint8_t> Bytes) {
+  if (Bytes.empty())
+    return nullptr;
+  auto Object =
+      llvm::object::ObjectFile::createObjectFile(llvm::MemoryBufferRef(
+          llvm::toStringRef(llvm::ArrayRef(Bytes.data(), Bytes.size())),
+          "image"));
+  if (!Object) {
+    llvm::consumeError(Object.takeError());
+    return nullptr;
+  }
+  return (*Object)->isELF() ? std::move(*Object) : nullptr;
 }
 
 /// The companion files of the ELF image at \p BinaryPath in the order GDB
@@ -220,10 +244,11 @@ companionCandidates(const std::filesystem::path &BinaryPath,
   const std::vector<std::filesystem::path> Directories = debugFileDirectories();
   if (Identity.BuildID.size() >= 2) {
     const std::string Hex = buildIdentityHex(Identity.BuildID);
+    // Joined once: a path takes itself apart each time a part is added.
+    const std::string File =
+        ".build-id/" + Hex.substr(0, 2) + "/" + Hex.substr(2) + ".debug";
     for (const std::filesystem::path &Directory : Directories)
-      add(Directory / ".build-id" / Hex.substr(0, 2) /
-              (Hex.substr(2) + ".debug"),
-          DWARFLocation::BuildID);
+      add((Directory / File).make_preferred(), DWARFLocation::BuildID);
   }
   if (Identity.Link) {
     const std::filesystem::path Name =
@@ -266,11 +291,11 @@ bool companionMatches(const DWARFCandidate &Candidate,
   return true;
 }
 
-/// The companion files of the ELF image at \p BinaryPath that may hold its
-/// DWARF, in the order they are tried.
+/// The companion files of the ELF image at \p BinaryPath, which \p Identity
+/// describes, that may hold its DWARF, in the order they are tried.
 std::vector<DWARFCandidate>
-matchingCompanions(const std::filesystem::path &BinaryPath) {
-  const CompanionIdentity Identity = companionIdentity(BinaryPath);
+matchingCompanions(const std::filesystem::path &BinaryPath,
+                   const CompanionIdentity &Identity) {
   std::vector<DWARFCandidate> Out;
   for (DWARFCandidate &Candidate : companionCandidates(BinaryPath, Identity)) {
     if (companionMatches(Candidate, Identity)) {
@@ -286,8 +311,6 @@ matchingCompanions(const std::filesystem::path &BinaryPath) {
 std::vector<std::filesystem::path>
 mapCandidates(const std::filesystem::path &BinaryPath) {
   std::vector<std::filesystem::path> Out;
-  const std::filesystem::path Dir = BinaryPath.parent_path();
-
   auto Companion = BinaryPath;
   Companion.replace_extension(".map");
   addCandidate(Out, std::move(Companion));
@@ -320,14 +343,18 @@ DebugInfoResult loadPDB(const std::filesystem::path &P, const BinaryImage &Img,
 }
 
 DebugInfoResult
-loadDWARF(const std::filesystem::path &P, BinaryFormat Format,
-          DWARFLoadTrust Trust,
+loadDWARF(const std::filesystem::path &P, const BinaryImage &Img,
+          const DebugInfoRequest &Req, DWARFLoadTrust Trust,
           std::span<const uint8_t> ExpectedImageBytes = {},
           std::optional<llvm::Triple::ArchType> RequiredArch = std::nullopt) {
   DebugInfoResult R;
-  auto Ctx = DWARFDebugContext::load(P, Format, Trust, ExpectedImageBytes,
-                                     RequiredArch);
+  auto Ctx = Trust == DWARFLoadTrust::InImage && !RequiredArch
+                 ? DWARFDebugContext::loadImage(P, Img)
+                 : DWARFDebugContext::load(P, Img.Format, Trust,
+                                           ExpectedImageBytes, RequiredArch);
   if (Ctx && Ctx->hasInfo()) {
+    if (Req.FrameVariables)
+      Ctx->readFrameRegisters(Img);
     R.Context = std::move(Ctx);
     R.Kind = DebugInfoKind::DWARF;
     R.Path = P;
@@ -360,11 +387,12 @@ void adoptMap(MapRead Map, const std::filesystem::path &P,
   Result.Path = P;
 }
 
-/// Load the DWARF file \p Named the caller chose for \p Img: a companion
+/// Load the DWARF file the caller chose for \p Img in \p Req: a companion
 /// file, an unstripped copy of the image, or a .dSYM bundle.
-DebugInfoResult loadNamedDWARF(const std::filesystem::path &Named,
+DebugInfoResult loadNamedDWARF(const DebugInfoRequest &Req,
                                const std::filesystem::path &BinaryPath,
                                const BinaryImage &Img) {
+  const std::filesystem::path &Named = Req.DWARFPath;
   DebugInfoResult R;
   const std::string Shown = pathToUTF8(Named);
   if (Img.Format != BinaryFormat::ELF && Img.Format != BinaryFormat::MachO) {
@@ -417,7 +445,7 @@ DebugInfoResult loadNamedDWARF(const std::filesystem::path &Named,
               buildIdentityHex(Expected);
     return R;
   }
-  R = loadDWARF(File, Img.Format, DWARFLoadTrust::UnauthenticatedCompanion, {},
+  R = loadDWARF(File, Img, Req, DWARFLoadTrust::UnauthenticatedCompanion, {},
                 Companion->Object->getArch());
   if (!R)
     R.Error = "no DWARF debug information in " + pathToUTF8(File);
@@ -449,27 +477,36 @@ DebugInfoResult discoverNativeDebugInfo(const std::filesystem::path &BinaryPath,
     break;
 
   case BinaryFormat::ELF:
-  case BinaryFormat::MachO:
+  case BinaryFormat::MachO: {
     if (!Req.SearchDWARF)
       break;
+    // The bytes of an ELF image say whether it holds DWARF and what it
+    // records of its companion: its file is not read again for either.
+    const auto Loaded =
+        Img.Format == BinaryFormat::ELF ? loadedELF(Img.Raw) : nullptr;
     // Covers in-image .debug_info and, for Mach-O, an adjacent .dSYM bundle,
     // in the order findDWARF reports.
-    Result =
-        loadDWARF(BinaryPath, Img.Format, DWARFLoadTrust::InImage, Img.Raw);
-    if (Result)
-      return Result;
-    for (const DWARFCandidate &C : matchingCompanions(BinaryPath)) {
+    if (!Loaded || hasDWARFUnitSection(*Loaded)) {
+      Result =
+          loadDWARF(BinaryPath, Img, Req, DWARFLoadTrust::InImage, Img.Raw);
+      if (Result)
+        return Result;
+    }
+    for (const DWARFCandidate &C : matchingCompanions(
+             BinaryPath, Loaded ? companionIdentity(*Loaded)
+                                : companionIdentity(BinaryPath))) {
       // Split ELF/Mach-O candidates remain useful for names and lines, but
       // cannot publish object extents: a build ID or CRC that matches says
       // which build they are of, not that their extents are this image's.
       // dSYM discovery from the primary Mach-O is handled by DWARFDebugContext
       // and separately verifies LC_UUID.
-      Result = loadDWARF(C.Path, Img.Format,
-                         DWARFLoadTrust::UnauthenticatedCompanion);
+      Result =
+          loadDWARF(C.Path, Img, Req, DWARFLoadTrust::UnauthenticatedCompanion);
       if (Result)
         return Result;
     }
     break;
+  }
 
   default:
     break;
@@ -508,17 +545,24 @@ const char *dwarfLocationName(DWARFLocation Location) {
 }
 
 std::optional<DWARFSource> findDWARF(const std::filesystem::path &BinaryPath,
-                                     BinaryFormat Format) {
+                                     BinaryFormat Format,
+                                     std::span<const uint8_t> DecodedELF) {
   if (Format != BinaryFormat::ELF && Format != BinaryFormat::MachO)
     return std::nullopt;
-  if (hasDWARFUnits(BinaryPath))
+  if (DecodedELF.empty() ? hasDWARFUnits(BinaryPath)
+                         : hasELFDWARFUnits(DecodedELF))
     return DWARFSource{BinaryPath, DWARFLocation::Input};
   // DWARFDebugContext::load turns to the bundle when the image has none.
   if (Format == BinaryFormat::MachO)
     if (auto Bundle = findDSYMFile(BinaryPath);
         !Bundle.empty() && hasDWARFUnits(Bundle))
       return DWARFSource{std::move(Bundle), DWARFLocation::DSYM};
-  for (DWARFCandidate &C : matchingCompanions(BinaryPath))
+  const auto Object = loadedELF(DecodedELF);
+  if (!DecodedELF.empty() && !Object)
+    return std::nullopt;
+  for (DWARFCandidate &C :
+       matchingCompanions(BinaryPath, Object ? companionIdentity(*Object)
+                                             : companionIdentity(BinaryPath)))
     if (hasDWARFUnits(C.Path))
       return DWARFSource{std::move(C.Path), C.Location};
   return std::nullopt;
@@ -584,7 +628,7 @@ loadDebugInfoImpl(const std::filesystem::path &BinaryPath,
       return Result;
     }
   } else if (!Req.DWARFPath.empty()) {
-    Result = loadNamedDWARF(Req.DWARFPath, BinaryPath, Img);
+    Result = loadNamedDWARF(Req, BinaryPath, Img);
     if (!Result.Error.empty())
       return Result;
   } else if (Searches) {
@@ -679,52 +723,51 @@ DebugInfoResult loadDebugInfo(const std::filesystem::path &BinaryPath,
 }
 
 unsigned applyDebugSymbols(BinaryImage &Img, const DebugContext &Dbg) {
-  const std::vector<FunctionSym> DbgFuncs = Dbg.allFunctions();
-  if (Dbg.hasAuthenticatedObjectExtents()) {
-    for (const DataObjectSym &Object : Dbg.allDataObjects()) {
-      if (Object.Addr == InvalidVA || Object.Size == 0 ||
-          Object.Size > InvalidVA - Object.Addr)
-        continue;
-      Img.ExactDataObjects.push_back(ExactDataObjectExtent{
-          Object.Addr, Object.Size, ExactDataObjectEvidence::AuthenticatedDebug,
-          Object.IsBuffer ? ExactDataObjectPrecision::TypedBuffer
-                          : ExactDataObjectPrecision::TypedNonBuffer});
-    }
-  }
-
   // Names-only data publics (Phase A PDB / MAP) must still name image
   // objects.  Size 0 is intentional: extents stay unauthenticated.
   // Index once: a large MAP can carry tens of thousands of data publics.
-  std::map<va_t, size_t> DataByAddr;
+  SymbolIndex DataByAddr;
   for (size_t I = 0; I < Img.Symbols.size(); ++I) {
     if (!Img.Symbols[I].IsFunc)
-      DataByAddr.try_emplace(Img.Symbols[I].Addr, I);
+      DataByAddr.try_emplace(AddressKey{Img.Symbols[I].Addr, 0}, I);
   }
   // The objects that may lie among code.  A literal, which its symbol names
   // by its text, reads as that text rather than as an object.
   std::vector<va_t> DataObjects;
-  for (const DataObjectSym &Object : Dbg.allDataObjects()) {
+  const bool Authenticated = Dbg.hasAuthenticatedObjectExtents();
+  for (DataObjectSym &Object : Dbg.allDataObjects()) {
+    // Names and extents come from the same list. An unnamed object or
+    // another object at an address already named can still supply an extent.
+    if (Authenticated && Object.Size && Object.Size <= InvalidVA - Object.Addr)
+      Img.ExactDataObjects.push_back(ExactDataObjectExtent{
+          Object.Addr, Object.Size, ExactDataObjectEvidence::AuthenticatedDebug,
+          Object.IsBuffer ? ExactDataObjectPrecision::TypedBuffer
+                          : ExactDataObjectPrecision::TypedNonBuffer});
     if (Object.Name.empty() || Object.Addr == InvalidVA)
       continue;
     if (!isStringLiteralName(Object.Name))
       DataObjects.push_back(Object.Addr);
-    auto It = DataByAddr.find(Object.Addr);
-    if (It != DataByAddr.end()) {
+    const auto [It, Inserted] =
+        DataByAddr.try_emplace(AddressKey{Object.Addr, 0}, Img.Symbols.size());
+    if (!Inserted) {
       Symbol &Existing = Img.Symbols[It->second];
       if (Existing.Name.empty() || Existing.Origin < NameOrigin::Stated) {
-        Existing.Name = Object.Name;
+        Existing.Name = std::move(Object.Name);
         Existing.Origin = NameOrigin::Stated;
       }
       continue;
     }
     Symbol New;
-    New.Name = Object.Name;
+    New.Name = std::move(Object.Name);
     New.Addr = Object.Addr;
     New.Size = Object.Size;
     New.IsFunc = false;
-    DataByAddr.emplace(Object.Addr, Img.Symbols.size());
     Img.Symbols.push_back(std::move(New));
   }
+
+  // Both lists own their strings and types. Let the object list go before
+  // asking the same reader for the functions.
+  std::vector<FunctionSym> DbgFuncs = Dbg.allFunctions();
 
   // A guessed function that a data object refutes claims no pointer to it
   // as one to code, so the guesses go first.
@@ -737,12 +780,13 @@ unsigned applyDebugSymbols(BinaryImage &Img, const DebugContext &Dbg) {
 
   // Index the function symbols once rather than scanning the table per debug
   // entry; both sides run to tens of thousands of entries on a real image.
-  std::map<va_t, size_t> ByAddr;
+  SymbolIndex ByAddr;
+  ByAddr.reserve(DbgFuncs.size());
   for (size_t I = 0; I < Img.Symbols.size(); ++I) {
     const Symbol &S = Img.Symbols[I];
     if (!S.IsFunc)
       continue;
-    auto [It, Inserted] = ByAddr.try_emplace(S.Addr, I);
+    auto [It, Inserted] = ByAddr.try_emplace(AddressKey{S.Addr, 0}, I);
     // One address can carry both a stated name and a placeholder, when a
     // discovery pass minted `sub_` for code the symbol table also describes.
     // The stated one is what decides whether debug info may speak here.
@@ -751,20 +795,20 @@ unsigned applyDebugSymbols(BinaryImage &Img, const DebugContext &Dbg) {
   }
 
   unsigned Applied = 0;
-  for (const FunctionSym &FS : DbgFuncs) {
+  for (FunctionSym &FS : DbgFuncs) {
     if (FS.Name.empty() || FS.Addr == 0)
       continue;
 
-    auto It = ByAddr.find(FS.Addr);
-    if (It == ByAddr.end()) {
+    const auto [It, Inserted] =
+        ByAddr.try_emplace(AddressKey{FS.Addr, 0}, Img.Symbols.size());
+    if (Inserted) {
       Symbol New;
-      New.Name = FS.Name;
+      New.Name = std::move(FS.Name);
       New.Origin = FS.Origin;
       New.Addr = FS.Addr;
       New.Size = FS.Size;
       New.IsFunc = true;
       Img.Symbols.push_back(std::move(New));
-      ByAddr.emplace(FS.Addr, Img.Symbols.size() - 1);
       ++Applied;
       continue;
     }
@@ -774,7 +818,7 @@ unsigned applyDebugSymbols(BinaryImage &Img, const DebugContext &Dbg) {
     Symbol &Existing = Img.Symbols[It->second];
     if (Existing.Origin >= FS.Origin && !Existing.Name.empty())
       continue;
-    Existing.Name = FS.Name;
+    Existing.Name = std::move(FS.Name);
     Existing.Origin = FS.Origin;
     if (Existing.Size == 0)
       Existing.Size = FS.Size;

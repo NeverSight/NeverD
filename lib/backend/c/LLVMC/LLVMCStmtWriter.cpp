@@ -12,7 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../CLogicalCondition.h"
-#include "../COFFArm64Break.h"
+#include "../COFFArmTrap.h"
 #include "../CRecordCall.h"
 #include "../CVaList.h"
 #include "../HeaderPrototype.h"
@@ -103,6 +103,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedSyscallConvention.h"
 #include "neverd/libc/LibCRecordArguments.h"
 #include "neverd/libc/LibCResult.h"
@@ -119,6 +120,7 @@
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/IR/IntrinsicsAArch64.h"
+#include "llvm/IR/IntrinsicsARM.h"
 #include "llvm/IR/IntrinsicsX86.h"
 #include "llvm/IR/Operator.h"
 #include "llvm/Support/ErrorHandling.h"
@@ -173,20 +175,47 @@ constexpr uint32_t kCxxCatchVolatile = 0x2u;
 constexpr uint32_t kCxxCatchReference = 0x8u;
 constexpr uint32_t kCxxCatchAll = 0x40u;
 
+// The constrained integer conversions printed below all follow the current
+// rounding mode. Their last two arguments describe that environment, not
+// values the C expression evaluates.
+const llvm::Value *dynamicIntegerOperand(const llvm::CallBase &Call) {
+  if (Call.arg_size() != 3)
+    return nullptr;
+  const auto MetadataText = [&](unsigned Index) -> llvm::StringRef {
+    const auto *Value =
+        llvm::dyn_cast<llvm::MetadataAsValue>(Call.getArgOperand(Index));
+    const auto *String =
+        Value ? llvm::dyn_cast<llvm::MDString>(Value->getMetadata()) : nullptr;
+    return String ? String->getString() : llvm::StringRef();
+  };
+  const auto *Input = Call.getArgOperand(0);
+  if ((!Input->getType()->isIntegerTy(32) &&
+       !Input->getType()->isIntegerTy(64)) ||
+      MetadataText(1) != "round.dynamic" ||
+      (MetadataText(2) != "fpexcept.strict" &&
+       MetadataText(2) != "fpexcept.ignore"))
+    return nullptr;
+  return Input;
+}
+
 // LLVM's definedness query deliberately stops at short expression depths and
 // at unconstrained loads. C nevertheless has a total bitvector projection for
 // this small integer sublanguage. Using that value for freeze is a valid
 // refinement: it equals the LLVM value when defined, and chooses one stable
 // value when poison-producing flags would make the LLVM result poison. This
 // does not introduce C undefined behavior on an LLVM-defined execution.
-// Shifts use bounded C counts, including on LLVM poison executions. Unsafe
-// division, FP conversion and uninitialized PHI cycles remain unsupported.
+// Shifts use bounded C counts, including on LLVM poison executions. A float
+// or a double has a value under every comparison, arithmetic operation and
+// conversion but the one to an integer it does not fit, which stays
+// unsupported, as do unsafe division and uninitialized PHI cycles.
 // Memory/call results are reused, never evaluated again.
 bool freezeHasDefinedCProjection(const llvm::Value *Root,
                                  const llvm::DataLayout &Layout,
                                  const llvm::Instruction *Context,
                                  const llvm::DominatorTree &Dominators,
-                                 Arch Architecture) {
+                                 const CEmitterOptions &Options,
+                                 const auto &VectorGathers) {
+  const Arch Architecture = Options.TheArch;
   std::vector<const llvm::Value *> Work{Root}, Anchors;
   std::set<const llvm::Value *> Seen, Defined;
   std::map<const llvm::Value *, std::vector<const llvm::Value *>> Users;
@@ -212,8 +241,23 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
       }
       continue;
     }
+    // A complete gather is printed as one C vector literal. Prove the
+    // scalar expressions it actually reads, even for overwritten seeds.
+    // A partial assembly has no such projection.
+    if (const auto *Insert = llvm::dyn_cast<llvm::InsertElementInst>(Value)) {
+      const auto Gather = VectorGathers.find(Insert);
+      if (Gather == VectorGathers.end() || Work.size() > Budget ||
+          Gather->second.size() > Budget - Work.size())
+        return false;
+      for (const auto *Lane : Gather->second) {
+        Users[Lane].push_back(Value);
+        Work.push_back(Lane);
+      }
+      continue;
+    }
     auto *Type = llvm::dyn_cast<llvm::IntegerType>(Value->getType());
-    if ((!Type && !Value->getType()->isPointerTy()) ||
+    if ((!Type && !Value->getType()->isPointerTy() &&
+         !Value->getType()->isFloatTy() && !Value->getType()->isDoubleTy()) ||
         (Type && Type->getBitWidth() > 128) ||
         llvm::isa<llvm::UndefValue, llvm::PoisonValue>(Value))
       return false;
@@ -274,28 +318,40 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
       Anchors.push_back(Value);
       continue;
     }
-    if (const auto *Call = llvm::dyn_cast<llvm::CallInst>(Value)) {
+    if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(Value)) {
       const auto *Callee = Call->getCalledFunction();
+      // A direct call to an ordinary Win64 function on its native target
+      // captures its scalar result just like a C call. The operands still
+      // need their own proofs below.
+      const bool NativeWin64 =
+          Architecture == Arch::X64 && Options.Format == BinaryFormat::COFF &&
+          Call->getCallingConv() == llvm::CallingConv::Win64 &&
+          llvm::isa<llvm::CallInst>(Call) && Callee && !Callee->isIntrinsic() &&
+          Callee->getCallingConv() == Call->getCallingConv();
       if (Call->hasOperandBundles() ||
-          Call->getCallingConv() != llvm::CallingConv::C)
+          (Call->getCallingConv() != llvm::CallingConv::C && !NativeWin64))
         return false;
-      // The exact supervisor-call lowering has a scalar C helper that
-      // captures the returned register once. Other assembly has no such
-      // contract and cannot acquire a defined result through this proof.
-      const bool Supervisor = modeledSyscallInlineAsm(Architecture, *Call);
-      // An AArch64 address-mode load writes its result register with the
-      // bytes it loads, which C reads as a load instruction's.
-      const bool AddressLoad =
-          !Call->getType()->isVoidTy() &&
-          validateAArch64AddressMemoryCall(Architecture, *Call);
-      if (Call->isInlineAsm() && !Supervisor && !AddressLoad &&
-          !isAArch64SystemRegisterRead(Architecture, *Call) &&
-          !x86LinuxEntryRegister(Architecture, *Call))
+      // An invoke defines its scalar result only along its normal edge.
+      // writeInvokedCall assigns it there just as for an ordinary call.
+      // The intrinsic and assembly projections below are for calls only.
+      if (!llvm::isa<llvm::CallInst>(Call) &&
+          (!llvm::isa<llvm::InvokeInst>(Call) || Call->isInlineAsm() ||
+           (Callee && Callee->isIntrinsic())))
         return false;
+      if (Call->isInlineAsm()) {
+        const auto &Asm = llvm::cast<llvm::CallInst>(*Call);
+        // Only modeled assembly captures a register or loaded value once.
+        if (!modeledSyscallInlineAsm(Architecture, Asm) &&
+            !validateAArch64AddressMemoryCall(Architecture, Asm) &&
+            !x86AtomicRmwCallPlan(Architecture, Asm) &&
+            !isAArch64SystemRegisterRead(Architecture, Asm) &&
+            !x86LinuxEntryRegister(Architecture, Asm))
+          return false;
+      }
       if (Callee && Callee->isIntrinsic()) {
-        // These integer intrinsics have total scalar C projections. Their
-        // operands still need the same definedness proof as ordinary integer
-        // arithmetic; accepting the intrinsic alone would hide poison inputs.
+        // These intrinsics have total scalar C projections. Their operands
+        // still need the same definedness proof as ordinary arithmetic;
+        // accepting the intrinsic alone would hide poison inputs.
         switch (Callee->getIntrinsicID()) {
         case llvm::Intrinsic::smin:
         case llvm::Intrinsic::smax:
@@ -317,6 +373,16 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
           if (!Type || Type->getBitWidth() > 64)
             return false;
           break;
+        // A conversion from an integer, and one to an integer by the helper
+        // that saturates, has a value for every input.
+        case llvm::Intrinsic::experimental_constrained_sitofp:
+        case llvm::Intrinsic::experimental_constrained_uitofp:
+        case llvm::Intrinsic::fptosi_sat:
+        case llvm::Intrinsic::fptoui_sat:
+        case llvm::Intrinsic::fabs:
+        case llvm::Intrinsic::copysign:
+        case llvm::Intrinsic::sqrt:
+          break;
         default:
           return false;
         }
@@ -328,12 +394,15 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
       // cannot be hidden behind the call's otherwise ordinary C result.
       Anchors.push_back(Value);
       for (const auto &Argument : Call->args()) {
+        // The rounding mode a constrained operation states is no value.
+        if (Argument->getType()->isMetadataTy())
+          continue;
         Users[Argument].push_back(Value);
         Work.push_back(Argument);
       }
       // A called pointer is an operand like any other; assembly text is not
       // a value.
-      if (!Callee && !Supervisor && !Call->isInlineAsm()) {
+      if (!Callee && !Call->isInlineAsm()) {
         Users[Call->getCalledOperand()].push_back(Value);
         Work.push_back(Call->getCalledOperand());
       }
@@ -373,9 +442,16 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
     // One member of a call's result is part of the bit pattern the call
     // returned. As for a scalar result, the arguments need their own proof.
     if (llvm::isa<llvm::ExtractValueInst, llvm::ExtractElementInst>(Inst)) {
-      if (const auto *Index = llvm::dyn_cast<llvm::ExtractElementInst>(Inst);
-          Index && !llvm::isa<llvm::ConstantInt>(Index->getIndexOperand()))
-        return false;
+      if (const auto *Extract =
+              llvm::dyn_cast<llvm::ExtractElementInst>(Inst)) {
+        const auto *Vector = llvm::dyn_cast<llvm::FixedVectorType>(
+            Extract->getVectorOperandType());
+        const auto *Index =
+            llvm::dyn_cast<llvm::ConstantInt>(Extract->getIndexOperand());
+        if (!Vector || !Index ||
+            Index->getValue().uge(Vector->getNumElements()))
+          return false;
+      }
       const auto AddResult = [&](const llvm::Value *Producer) {
         const auto *Call = llvm::dyn_cast<llvm::CallInst>(Producer);
         if (!Call || Call->hasOperandBundles() ||
@@ -488,6 +564,19 @@ bool freezeHasDefinedCProjection(const llvm::Value *Root,
     case llvm::Instruction::IntToPtr:
     case llvm::Instruction::ICmp:
     case llvm::Instruction::Select:
+      break;
+    case llvm::Instruction::FCmp:
+    case llvm::Instruction::FNeg:
+    case llvm::Instruction::FAdd:
+    case llvm::Instruction::FSub:
+    case llvm::Instruction::FMul:
+    case llvm::Instruction::FDiv:
+    case llvm::Instruction::FRem:
+    case llvm::Instruction::FPExt:
+    case llvm::Instruction::FPTrunc:
+    case llvm::Instruction::SIToFP:
+    case llvm::Instruction::UIToFP:
+    case llvm::Instruction::BitCast:
       break;
     case llvm::Instruction::Shl:
     case llvm::Instruction::LShr:
@@ -1283,14 +1372,18 @@ bool LLVMCWriter::priorUnknownStoreTo(const llvm::Instruction *SI,
 
 const llvm::CallBase *
 LLVMCWriter::leftoverPackedSiblingFill(const llvm::StoreInst &SI) const {
+  // Ordinary stores cannot fill an argument-list sibling. Check their
+  // destination before walking the predecessor chain for a matching call.
+  if (FrameSlots.empty())
+    return nullptr;
+  auto DestOff = syntheticFrameOwnerOff(SI.getPointerOperand());
+  if (!DestOff || !isLeftoverArgListSibling(*DestOff))
+    return nullptr;
   const llvm::CallBase *Call = leftoverPackedCallResult(SI.getParent());
   if (!Call)
     return nullptr;
   const llvm::Value *Stored = SI.getValueOperand();
   const uint16_t Size = llvmAccessSize(Stored->getType());
-  auto DestOff = syntheticFrameOwnerOff(SI.getPointerOperand());
-  if (!DestOff || !isLeftoverArgListSibling(*DestOff))
-    return nullptr;
   if (isUnknownPlaceholder(Stored) || peelsToUnknown(Stored))
     return Call;
   if (Size < 16)
@@ -1304,12 +1397,10 @@ LLVMCWriter::leftoverPackedSiblingFill(const llvm::StoreInst &SI) const {
 }
 
 bool LLVMCWriter::storeIsLeftoverHomeUndef(const llvm::StoreInst &SI) const {
-  if (!peelsToUnknown(SI.getValueOperand()))
-    return false;
-  if (!leftoverPackedCallResult(SI.getParent()))
+  if (FrameSlots.empty() || !peelsToUnknown(SI.getValueOperand()))
     return false;
   auto Home = syntheticFrameOwnerOff(SI.getPointerOperand());
-  if (!Home)
+  if (!Home || !leftoverPackedCallResult(SI.getParent()))
     return false;
   unsigned Looked = 0;
   for (const llvm::Instruction *Next = SI.getNextNode();
@@ -1778,7 +1869,8 @@ bool LLVMCWriter::deadNullAssignBlocks(
   return false;
 }
 
-void LLVMCWriter::writeInstruction(llvm::Instruction &Inst, int Indent) {
+void LLVMCWriter::writeInstruction(llvm::Instruction &Inst, int Indent,
+                                   const llvm::ExtractValueInst *SuccessOnly) {
   // A block laid out inside another's region prints no label of its own; one
   // whose address is taken keeps the place its code starts at.
   noteLabelPlace(Inst.getParent());
@@ -1797,7 +1889,7 @@ void LLVMCWriter::writeInstruction(llvm::Instruction &Inst, int Indent) {
   const auto *Load =
       Opts.EmitComments ? llvm::dyn_cast<llvm::LoadInst>(&Inst) : nullptr;
   const auto Begin = Load ? OS.stream().tell() : 0;
-  writeInstructionImpl(Inst, Indent);
+  writeInstructionImpl(Inst, Indent, SuccessOnly);
   if (llvm::isa<llvm::CallBase>(Inst))
     LastObservedStore = nullptr;
   // Annotate only a read that emitted code. Forwarded or inlined reads must
@@ -1919,7 +2011,9 @@ bool LLVMCWriter::isDiscardedRead(const llvm::LoadInst &Load) const {
          isThroughPointer(Load.getPointerOperand());
 }
 
-void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
+void LLVMCWriter::writeInstructionImpl(
+    llvm::Instruction &Inst, int Indent,
+    const llvm::ExtractValueInst *SuccessOnly) {
   if (llvm_source_unknown::isValue(&Inst))
     return;
   if (writeDeferredUnknownCopy(Inst, Indent))
@@ -1930,6 +2024,8 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
     return;
   // A named import call already represents the machine's read of its slot.
   // Decide before image-byte, volatile and scalar load rendering diverge.
+  if (isImportCalleeOnlyCast(Inst))
+    return;
   if (const auto *Load = llvm::dyn_cast<llvm::LoadInst>(&Inst);
       Load && isImportCalleeOnlyLoad(Load))
     return;
@@ -1983,7 +2079,7 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
           llvm::isGuaranteedNotToBeUndefOrPoison(Value, nullptr, Freeze,
                                                  &Dominators) ||
           freezeHasDefinedCProjection(Value, CurMod->getDataLayout(), Freeze,
-                                      Dominators, Opts.TheArch)) {
+                                      Dominators, Opts, VectorGathers)) {
         emitIndent(Indent);
         OS << Name << " = " << (ChooseZero ? "0" : valueStr(Value)) << ";\n";
         return;
@@ -2240,7 +2336,7 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
     const uint64_t Bytes =
         CurMod->getDataLayout().getTypeStoreSize(Load->getType());
     if (!Load->isAtomic() && !Declared && c_memory::assumesAlignment(Bytes) &&
-        Load->getAlign().value() < Bytes) {
+        !holdsAlignment(*Address, Bytes, Load->getAlign())) {
       emitIndent(Indent);
       if (isDiscardedRead(*Load))
         OS << "(void)";
@@ -2356,7 +2452,9 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
                    ? argumentOperand(Inst, Inst.getOperand(1))
                    : valueStr(Inst.getOperand(1));
     emitIndent(Indent);
-    OS << Name << " = " << binopStr(Inst.getOpcode(), LHS, RHS, Inst.getType())
+    OS << Name << " = "
+       << binopStr(Inst.getOpcode(), LHS, RHS, Inst.getType(),
+                   Inst.getOperand(1))
        << ";\n";
     return;
   }
@@ -2614,9 +2712,11 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
         return;
       if (auto Member = typedStoreAccess(*SI)) {
         emitIndent(Indent);
-        if (std::string Up =
-                inplaceIntegerUpdate(*SI, Member->Text, SI->getValueOperand());
-            !Up.empty())
+        if (const auto Number = storedNumber(*Member, SI->getValueOperand()))
+          OS << *Number << ";\n";
+        else if (std::string Up = inplaceIntegerUpdate(*SI, Member->Text,
+                                                       SI->getValueOperand());
+                 !Up.empty())
           OS << Up << ";\n";
         else {
           // A pointer parameter stored whole is the address it holds.
@@ -2742,54 +2842,6 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
             Stored, FrameRecord || (Member->Type &&
                                     Member->Type->Kind == NdTypeKind::Int));
         const std::string IntegerText = StoredText;
-        const TypeRef StoredPrinted = typeOfValue(Stored);
-        if (Size >= 16 && Member->Type &&
-            Member->Type->Kind == NdTypeKind::Struct &&
-            !Member->Type->SourceName.empty()) {
-          const std::string PlainText = StoredText;
-          const llvm::Value *Source = Stored;
-          while (const auto *Cast = llvm::dyn_cast<llvm::CastInst>(Source))
-            Source = Cast->getOperand(0);
-          if (const auto *Load = llvm::dyn_cast<llvm::LoadInst>(Source)) {
-            auto SourceRecord = frameSlotAccess(
-                Load->getPointerOperand(), Size, /*AddressOf=*/false,
-                /*Synthesize=*/false, /*Overlay=*/false, Load->getType());
-            auto SourceAddress = frameSlotAccess(Load->getPointerOperand(), 0,
-                                                 /*AddressOf=*/true);
-            const bool SameRecord =
-                SourceRecord && SourceRecord->Type &&
-                SourceRecord->Type->Kind == NdTypeKind::Struct &&
-                SourceRecord->Type->Size == Size &&
-                cNamedTypeSpelling(SourceRecord->Type->SourceName) ==
-                    cNamedTypeSpelling(Member->Type->SourceName);
-            if (SourceAddress && Member->Type->Size == Size && !SameRecord) {
-              StoredText = "*((" +
-                           cNamedTypeSpelling(Member->Type->SourceName) +
-                           " *)" + SourceAddress->Text + ")";
-            }
-          }
-          if (StoredText == PlainText) {
-            const NamedFrameSlot *SourceSlot = nullptr;
-            bool Ambiguous = false;
-            for (const auto &[_, Slot] : FrameSlots) {
-              if (Slot.Name.empty() || slotText(Slot) != PlainText)
-                continue;
-              if (SourceSlot)
-                Ambiguous = true;
-              SourceSlot = &Slot;
-            }
-            if (!Ambiguous && SourceSlot && SourceSlot->Type &&
-                Member->Type->Size == Size &&
-                (SourceSlot->Type->Kind != NdTypeKind::Struct ||
-                 SourceSlot->Type->Size != Size ||
-                 cNamedTypeSpelling(SourceSlot->Type->SourceName) !=
-                     cNamedTypeSpelling(Member->Type->SourceName))) {
-              StoredText = "*((" +
-                           cNamedTypeSpelling(Member->Type->SourceName) +
-                           " *)&" + SourceSlot->Name + ")";
-            }
-          }
-        }
         // The printed call prototype can be narrower or a pointer even when
         // the lifted store carries i64 machine bits. Keep the call expression
         // readable, but make the field assignment's conversion explicit.
@@ -2836,8 +2888,7 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
               ReturnType = FS->ReturnType;
             if (!ReturnType)
               if (const MsvcCallee *Msvc =
-                      msvcCallee(printedCalleeName(*Call), Opts.Format,
-                                 Opts.ItaniumCxxABI)) {
+                      msvcMember(printedCalleeName(*Call))) {
                 if (Msvc->ReturnKind == MsvcReturnKind::WCharPtr)
                   ReturnType = NdType::makePtr(NdType::makeInt(2, false));
                 else if (Msvc->ReturnKind == MsvcReturnKind::VoidPtr)
@@ -2854,7 +2905,7 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
                 Stored->getType()->isIntegerTy()) {
               // Preserve all LLVM truncation and extension in StoredText;
               // the final field conversion must not bypass those operations.
-              StoredText = "(" + typeToC(Member->Type) + ")(uintptr_t)(" +
+              StoredText = "(" + castTypeOf(*Member) + ")(uintptr_t)(" +
                            StoredText + ")";
             } else if (ReturnType) {
               if (Member->Type->Kind == NdTypeKind::Int &&
@@ -2872,30 +2923,23 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
           // integer.
           if (Member->Type->Kind == NdTypeKind::Ptr &&
               Stored->getType()->isIntegerTy())
-            StoredText = "(" + typeToC(Member->Type) + ")(uintptr_t)(" +
-                         StoredText + ")";
+            StoredText =
+                "(" + castTypeOf(*Member) + ")(uintptr_t)(" + StoredText + ")";
           else if (Member->Type->Kind == NdTypeKind::Int &&
                    Stored->getType()->isPointerTy())
             StoredText = "(uintptr_t)(" + StoredText + ")";
           // A record the store writes whole from an integer, as the two
-          // words a 16-byte move carries into Go's funcInfo, takes its bits;
-          // a value printed as a record already, as a copy of another local
-          // of the record, is itself.
-          else if (Member->Type->Kind == NdTypeKind::Struct &&
-                   !Member->Type->IsEnum && !Member->Type->SourceName.empty() &&
-                   Stored->getType()->isIntegerTy() &&
-                   StoredText == IntegerText &&
-                   !(StoredPrinted &&
-                     StoredPrinted->Kind == NdTypeKind::Struct &&
-                     !StoredPrinted->IsEnum))
-            StoredText = "__builtin_bit_cast(" +
-                         cNamedTypeSpelling(Member->Type->SourceName) + ", (" +
-                         typeToCLLVM(Stored->getType()) + ")(" + StoredText +
-                         "))";
+          // words a 16-byte move carries into Go's funcInfo, takes its bits.
+          else if (StoredText == IntegerText)
+            StoredText =
+                storedInRecord(*Member, *Stored, std::move(StoredText));
         }
         emitIndent(Indent);
-        if (std::string Up = inplaceIntegerUpdate(*SI, Member->Text, Stored);
-            !Up.empty())
+        if (const auto Number = storedNumber(*Member, Stored))
+          OS << *Number << ";\n";
+        else if (std::string Up =
+                     inplaceIntegerUpdate(*SI, Member->Text, Stored);
+                 !Up.empty())
           OS << Up << ";\n";
         else
           OS << Member->Text << " = " << StoredText << ";\n";
@@ -2914,8 +2958,10 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
                                 /*Synthesize=*/true,
                                 /*Overlay=*/false, Stored->getType())) {
           emitIndent(Indent);
-          OS << Member->Text << " = "
-             << integerCallStoredText(Stored, /*AsInteger=*/FrameRecord)
+          OS << storedNumber(*Member, Stored)
+                    .value_or(Member->Text + " = " +
+                              integerCallStoredText(Stored,
+                                                    /*AsInteger=*/FrameRecord))
              << ";\n";
           return;
         }
@@ -2959,7 +3005,7 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
             CurMod->getDataLayout().getTypeStoreSize(Stored->getType());
         emitIndent(Indent);
         if (SI->isVolatile() && c_memory::assumesAlignment(Bytes) &&
-            SI->getAlign().value() < Bytes)
+            !holdsAlignment(*SI->getPointerOperand(), Bytes, SI->getAlign()))
           OS << c_memory::packedObject(Type, "volatile", "(" + Pointer + ")");
         else
           OS << "*(" << Type << "*)" << Pointer;
@@ -4208,14 +4254,7 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
 
   if (auto *SW = llvm::dyn_cast<llvm::SwitchInst>(&Inst)) {
     const llvm::BasicBlock *From = Inst.getParent();
-    auto *SelectorType = SW->getCondition()->getType();
-    // LLVM switch compares bit patterns. Normalize the condition through the
-    // existing unsigned width owner before C's integer promotions, and keep
-    // labels in that same domain: sign-extending i2 2 to -2 cannot match a
-    // masked uint8_t selector whose values are 0..3.
-    const std::string Selector =
-        castStr(llvm::Instruction::Trunc, valueStr(SW->getCondition()),
-                SelectorType, SelectorType);
+    const std::string Selector = switchSelector(*SW);
     emitIndent(Indent);
     OS << "switch (" << Selector << ") {\n";
     for (auto &C : SW->cases()) {
@@ -4315,12 +4354,17 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
                                  : 0;
     const auto Success = Exchange->getSuccessOrdering();
     const auto Failure = Exchange->getFailureOrdering();
-    // The C builtin requires native, naturally aligned objects in ordinary
-    // memory: 1, 2, 4 or 8 bytes, or 16 where C has a native 128-bit integer,
-    // as on the 64-bit targets whose pair compare-exchange (CASP, CMPXCHG16B)
-    // lifts to one. Atomic min/max already carries that width through the
-    // same builtin. Do not discard an address space or approximate a wider
-    // CAS.
+    // MC68020 word and long CAS use an explicitly byte-aligned type.
+    const bool ByteAligned =
+        !PointerType &&
+        c_memory::byteAlignedCompareExchange(Opts.TheArch, Bits / 8) &&
+        Exchange->getAlign().value() < Bits / 8;
+    // Otherwise the builtin requires native, naturally aligned objects in
+    // ordinary memory: 1, 2, 4 or 8 bytes, or 16 where C has a native 128-bit
+    // integer, as on the 64-bit targets whose pair compare-exchange (CASP,
+    // CMPXCHG16B) lifts to one. Atomic min/max already carries that width
+    // through the same builtin. Do not discard an address space or approximate
+    // a wider CAS.
     const bool NativeWidth =
         Bits == 8 || Bits == 16 || Bits == 32 || Bits == 64 ||
         (Bits == 128 && !PointerType && Layout.getPointerSizeInBits() == 64);
@@ -4328,7 +4372,7 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
         Exchange->getPointerAddressSpace() != 0 ||
         (PointerType && (PointerType->getAddressSpace() != 0 ||
                          Layout.isNonIntegralPointerType(PointerType))) ||
-        Exchange->getAlign().value() < Bits / 8 ||
+        (!ByteAligned && Exchange->getAlign().value() < Bits / 8) ||
         Exchange->getSyncScopeID() != llvm::SyncScope::System)
       throw std::runtime_error("unsupported LLVM C cmpxchg shape");
     // LLVM allows some failure orders that the C builtin cannot express.
@@ -4341,22 +4385,43 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
         !llvm::isAtLeastOrStrongerThan(Success, Failure))
       throw std::runtime_error("unsupported LLVM C cmpxchg ordering pair");
     const std::string Type = typeToCLLVM(ValueType);
-    const std::string Old =
-        Name + aggregateMemberPath(Exchange->getType(), {0});
-    const std::string Succeeded =
-        Name + aggregateMemberPath(Exchange->getType(), {1});
-    // On failure the builtin replaces expected with the observed old value;
-    // on success expected already equals that value. Both LLVM result fields
-    // therefore describe this one operation, even across a later observer.
+    const auto Expected =
+        integerPointerOperandStr(Exchange->getCompareOperand());
+    std::string Succeeded, Slot;
+    if (SuccessOnly) {
+      // A retry that only tests success needs a private expected word,
+      // not an aggregate followed by a separate read of its second field.
+      FoldedLocalNames.push_back(Name);
+      Succeeded = getName(SuccessOnly);
+      // The extract used to be its own statement. Keep that instruction
+      // on the result name as well as the exchange on the whole assignment.
+      if (SourceRecorder)
+        if (auto Event = SourceRecorder->instruction(*SuccessOnly))
+          Succeeded = SourceRecorder->begin(*Event) + Succeeded +
+                      SourceRecorder->end(*Event);
+      Slot = "&(" + Type + "){" + Expected + "}";
+    } else {
+      // On failure the builtin replaces expected with the observed old
+      // value; on success expected already equals it. Both result fields
+      // therefore describe this one operation even across a later observer.
+      const auto Old = Name + aggregateMemberPath(Exchange->getType(), {0});
+      Succeeded = Name + aggregateMemberPath(Exchange->getType(), {1});
+      emitIndent(Indent);
+      OS << Old << " = (" << Type << ")(" << Expected << ");\n";
+      Slot = "&" + Old;
+    }
     emitIndent(Indent);
-    OS << Old << " = (" << Type << ")("
-       << integerPointerOperandStr(Exchange->getCompareOperand()) << ");\n";
-    emitIndent(Indent);
-    OS << Succeeded << " = __atomic_compare_exchange_n((" << Type
-       << (Exchange->isVolatile() ? " volatile" : "") << " *)("
-       << valueStr(Exchange->getPointerOperand()) << "), &" << Old << ", ("
-       << Type << ")(" << integerPointerOperandStr(Exchange->getNewValOperand())
-       << "), " << (Exchange->isWeak() ? 1 : 0) << ", "
+    const auto Pointer = valueStr(Exchange->getPointerOperand());
+    OS << Succeeded << " = __atomic_compare_exchange_n(";
+    if (ByteAligned)
+      OS << c_memory::byteAlignedAtomicPointer(Type, Pointer,
+                                               Exchange->isVolatile());
+    else
+      OS << "(" << Type << (Exchange->isVolatile() ? " volatile" : "") << " *)("
+         << Pointer << ")";
+    OS << ", " << Slot << ", (" << Type << ")("
+       << integerPointerOperandStr(Exchange->getNewValOperand()) << "), "
+       << (Exchange->isWeak() ? 1 : 0) << ", "
        << llvmCAtomicOrderingToken(Success) << ", "
        << llvmCAtomicOrderingToken(Failure) << ");\n";
     HasCIntrinsics = true;
@@ -4423,6 +4488,8 @@ bool LLVMCWriter::writeRawMemoryCopy(llvm::Instruction &Inst, int Indent) {
   std::string Pointer = valueStr(Address);
   if (std::string Image = imageDataCName(Address); !Image.empty())
     Pointer = "&" + Image;
+  else if (llvm::isa<llvm::ConstantPointerNull>(Address))
+    Pointer = c_memory::ZeroAddress.str();
   else if (const auto *Global = llvm::dyn_cast<llvm::GlobalVariable>(Address)) {
     // Named globals denote C objects, not addresses. An exact type match
     // permits direct access; differently typed views still copy object bytes.
@@ -4588,6 +4655,19 @@ bool LLVMCWriter::isInlineFrameFill(const llvm::CallBase &Call) const {
   return Size && !Size->isScalable() &&
          uint64_t(Offset) <= Size->getFixedValue() &&
          Count->getZExtValue() <= Size->getFixedValue() - uint64_t(Offset);
+}
+
+llvm::StringRef LLVMCWriter::memoryRoutine(const llvm::CallBase &Call) const {
+  switch (Call.getIntrinsicID()) {
+  case llvm::Intrinsic::memcpy:
+    return "memcpy";
+  case llvm::Intrinsic::memmove:
+    return "memmove";
+  case llvm::Intrinsic::memset:
+    return isInlineFrameFill(Call) ? "__builtin_memset_inline" : "memset";
+  default:
+    return {};
+  }
 }
 
 bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
@@ -5136,21 +5216,8 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
       Call.getType()->isX86_FP80Ty()) {
     if (Call.arg_size() != 3)
       throw std::runtime_error("invalid constrained x87 integer conversion");
-    auto MetadataText = [&](unsigned Index) -> llvm::StringRef {
-      const auto *Value =
-          llvm::dyn_cast<llvm::MetadataAsValue>(Call.getArgOperand(Index));
-      const auto *String =
-          Value ? llvm::dyn_cast<llvm::MDString>(Value->getMetadata())
-                : nullptr;
-      return String ? String->getString() : llvm::StringRef();
-    };
-    const auto *Input = Call.getArgOperand(0);
-    if ((Opts.TheArch != Arch::X86 && Opts.TheArch != Arch::X64) ||
-        (!Input->getType()->isIntegerTy(32) &&
-         !Input->getType()->isIntegerTy(64)) ||
-        MetadataText(1) != "round.dynamic" ||
-        (MetadataText(2) != "fpexcept.strict" &&
-         MetadataText(2) != "fpexcept.ignore"))
+    const auto *Input = dynamicIntegerOperand(Call);
+    if (!Input || (Opts.TheArch != Arch::X86 && Opts.TheArch != Arch::X64))
       throw std::runtime_error(
           "unsupported constrained x87 integer conversion");
     const unsigned Bits = Input->getType()->getIntegerBitWidth();
@@ -5173,21 +5240,8 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
   if ((IID == llvm::Intrinsic::experimental_constrained_sitofp ||
        IID == llvm::Intrinsic::experimental_constrained_uitofp) &&
       (Call.getType()->isFloatTy() || Call.getType()->isDoubleTy())) {
-    const auto MetadataText = [&](unsigned Index) -> llvm::StringRef {
-      const auto *Value =
-          llvm::dyn_cast<llvm::MetadataAsValue>(Call.getArgOperand(Index));
-      const auto *String =
-          Value ? llvm::dyn_cast<llvm::MDString>(Value->getMetadata())
-                : nullptr;
-      return String ? String->getString() : llvm::StringRef();
-    };
-    const auto *Input = Call.arg_size() == 3 ? Call.getArgOperand(0) : nullptr;
-    if (!Input || !Input->getType()->isIntegerTy() ||
-        (Input->getType()->getIntegerBitWidth() != 32 &&
-         Input->getType()->getIntegerBitWidth() != 64) ||
-        MetadataText(1) != "round.dynamic" ||
-        (MetadataText(2) != "fpexcept.strict" &&
-         MetadataText(2) != "fpexcept.ignore"))
+    const auto *Input = dynamicIntegerOperand(Call);
+    if (!Input)
       throw std::runtime_error("unsupported constrained integer conversion");
     const bool Signed = IID == llvm::Intrinsic::experimental_constrained_sitofp;
     emitIndent(Indent);
@@ -5299,20 +5353,40 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
     }
     return true;
   }
-  if (IID == llvm::Intrinsic::memcpy || IID == llvm::Intrinsic::memmove) {
+  if (const auto Routine = memoryRoutine(Call); !Routine.empty()) {
     emitIndent(Indent);
-    OS << (IID == llvm::Intrinsic::memmove ? "memmove(" : "memcpy(")
-       << valueStr(Call.getArgOperand(0)) << ", "
+    // The two C spellings of a real call and of a synthesized fill can
+    // be identical. Only the intrinsic can supply reading-view evidence.
+    std::optional<size_t> Zero;
+    if (Routine == "memset" && SourceRecorder && FunctionEntry && FrameRecord &&
+        !IndirectFrameRecord && SyntheticFrame) {
+      const auto &Fill = llvm::cast<llvm::MemSetInst>(Call);
+      const auto *Length = llvm::dyn_cast<llvm::ConstantInt>(Fill.getLength());
+      const auto *Value = llvm::dyn_cast<llvm::ConstantInt>(Fill.getValue());
+      if (!Fill.isVolatile() && Value && Value->isZero() && Length &&
+          !Length->isZero() && Length->getBitWidth() <= 64) {
+        int64_t At = 0;
+        const auto *Base = llvm::GetPointerBaseWithConstantOffset(
+            Fill.getRawDest(), At, Call.getModule()->getDataLayout());
+        const auto Begin = frameRecordBegin();
+        const auto End =
+            FrameRecordBounds ? FrameRecordBounds->second : frameBytesFrom(0);
+        const auto Bytes = Length->getZExtValue();
+        if (Base == SyntheticFrame && At >= 0 && uint64_t(At) >= Begin &&
+            uint64_t(At) < End && Bytes <= End - At &&
+            Bytes <= frameBytesFrom(At))
+          Zero = SourceRecorder->frameZero(*FunctionEntry, End - Begin,
+                                           At - Begin, Bytes);
+      }
+    }
+    if (Zero)
+      OS << SourceRecorder->begin(*Zero);
+    OS << Routine << "(" << valueStr(Call.getArgOperand(0)) << ", "
        << valueStr(Call.getArgOperand(1)) << ", "
-       << valueStr(Call.getArgOperand(2)) << ");\n";
-    return true;
-  }
-  if (IID == llvm::Intrinsic::memset) {
-    emitIndent(Indent);
-    OS << (isInlineFrameFill(Call) ? "__builtin_memset_inline(" : "memset(")
-       << valueStr(Call.getArgOperand(0)) << ", "
-       << valueStr(Call.getArgOperand(1)) << ", "
-       << valueStr(Call.getArgOperand(2)) << ");\n";
+       << valueStr(Call.getArgOperand(2)) << ");";
+    if (Zero)
+      OS << SourceRecorder->end(*Zero);
+    OS << "\n";
     return true;
   }
   if ((Opts.TheArch == Arch::X64 || Opts.TheArch == Arch::X86) &&
@@ -5393,13 +5467,17 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
       return true;
     emitIndent(Indent);
     OS << "__builtin_trap();";
-    if (const auto Site = llvm_control_flow_failure::get(Call))
-      OS << " /* "
-         << (Site->Why == llvm_control_flow_failure::Reason::IndirectTargets
-                 ? "indirect targets not proved"
-                 : "jump-table default outside proved cases")
-         << " at 0x" << llvm::utohexstr(Site->Address) << " */";
-    else
+    if (const auto Site = llvm_control_flow_failure::get(Call)) {
+      if (Site->ResumeAt)
+        OS << " /* 0x" << llvm::utohexstr(Site->Address) << " resumes at 0x"
+           << llvm::utohexstr(*Site->ResumeAt) << ", outside this function */";
+      else
+        OS << " /* "
+           << (Site->Why == llvm_control_flow_failure::Reason::IndirectTargets
+                   ? "indirect targets not proved"
+                   : "jump-table default outside proved cases")
+           << " at 0x" << llvm::utohexstr(Site->Address) << " */";
+    } else
       // Preserve the listing for other machine traps with an encoded operand.
       OS << instructionComment(Call);
     OS << "\n";
@@ -5421,31 +5499,39 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
   // An exclusive load or store is the builtin HighC writes for it. A load
   // still sets the monitor, and a store's status still reports, where
   // nothing reads the result.
-  if (IID == llvm::Intrinsic::aarch64_ldxr ||
+  const bool ArmLoad =
+      IID == llvm::Intrinsic::arm_ldrex || IID == llvm::Intrinsic::arm_ldaex;
+  const bool ArmStore =
+      IID == llvm::Intrinsic::arm_strex || IID == llvm::Intrinsic::arm_stlex;
+  if (ArmLoad || ArmStore || IID == llvm::Intrinsic::aarch64_ldxr ||
       IID == llvm::Intrinsic::aarch64_ldaxr ||
       IID == llvm::Intrinsic::aarch64_stxr ||
       IID == llvm::Intrinsic::aarch64_stlxr) {
-    const bool Load = IID == llvm::Intrinsic::aarch64_ldxr ||
+    const bool Arm = ArmLoad || ArmStore;
+    const bool Load = ArmLoad || IID == llvm::Intrinsic::aarch64_ldxr ||
                       IID == llvm::Intrinsic::aarch64_ldaxr;
     const unsigned AddressArgument = Load ? 0 : 1;
-    llvm::Type *Element = Call.getParamElementType(AddressArgument);
-    const char *Type = Element && Element->isIntegerTy()
-                           ? aarch64ExclusiveAccessType(
-                                 Element->getIntegerBitWidth() / 8, nullptr)
-                           : nullptr;
-    if (Opts.TheArch != Arch::AArch64 || !Type ||
+    if (Opts.TheArch != (Arm ? Arch::ARM : Arch::AArch64) ||
         Call.arg_size() != AddressArgument + 1)
       throw std::runtime_error("unsupported LLVM C exclusive access shape");
+    llvm::Type *Element = Call.getParamElementType(AddressArgument);
+    const unsigned Bits =
+        Element && Element->isIntegerTy() ? Element->getIntegerBitWidth() : 0;
+    const char *Type = aarch64ExclusiveAccessType(Bits / 8, nullptr);
+    if (!Type || Bits % 8 || (Arm && Bits > 32))
+      throw std::runtime_error("unsupported LLVM C exclusive access shape");
     const std::string Address = valueStr(Call.getArgOperand(AddressArgument));
+    const bool Acquire = IID == llvm::Intrinsic::arm_ldaex ||
+                         IID == llvm::Intrinsic::aarch64_ldaxr;
+    const bool Release = IID == llvm::Intrinsic::arm_stlex ||
+                         IID == llvm::Intrinsic::aarch64_stlxr;
     emitIndent(Indent);
     OS << (Call.use_empty()
                ? "(void)"
                : getName(&Call) + " = (" + typeToCLLVM(Call.getType()) + ")")
-       << (Load ? aarch64ExclusiveLoadC(IID == llvm::Intrinsic::aarch64_ldaxr,
-                                        Type, Address)
-                : aarch64ExclusiveStoreC(IID == llvm::Intrinsic::aarch64_stlxr,
-                                         Type, valueStr(Call.getArgOperand(0)),
-                                         Address))
+       << (Load ? aarch64ExclusiveLoadC(Acquire, Type, Address)
+                : aarch64ExclusiveStoreC(
+                      Release, Type, valueStr(Call.getArgOperand(0)), Address))
        << ";\n";
     HasCIntrinsics = true;
     return true;
@@ -6168,6 +6254,14 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
   }
 
   std::string AsmStr = IA->getAsmString().str();
+  if (Opts.TheArch == Arch::ARM && IA->hasSideEffects() && Call.arg_empty() &&
+      Call.getType()->isVoidTy() && Call.doesNotReturn())
+    if (auto Failure =
+            arm32CookieFailureC(Img, FunctionEntry.value_or(0), AsmStr)) {
+      emitIndent(Indent);
+      OS << *Failure << ";\n";
+      return true;
+    }
   if (llvm::StringRef(AsmStr).contains("rdssp"))
     llvm::report_fatal_error("unowned shadow stack read C projection");
   if (llvm::StringRef(AsmStr).contains("rcpss ") ||
@@ -7094,11 +7188,19 @@ void LLVMCWriter::writeCallLike(llvm::CallBase &Call, const std::string &Name,
   // it reads as C++ spells it.
   const auto StatedThrow = [&] {
     const llvm::Function *Caller = Call.getFunction();
-    if (Caller->hasFnAttribute(windows_eh_md::MsvcSourceLowered) ||
+    if (!Opts.StructuredExceptionSyntax ||
+        Caller->hasFnAttribute(windows_eh_md::MsvcSourceLowered) ||
         Caller->hasFnAttribute(LLVMSourceBody))
       return true;
     if (Call.arg_size() < 2)
       return false;
+    // The Win32 runtime takes the address of an object and its ThrowInfo.
+    // Throwing that address as C++ would throw a pointer of a different
+    // type. A closed C++ frame has already emitted its typed throw, so
+    // preserve both arguments of a remaining runtime call.
+    if (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF &&
+        Call.arg_size() == 2 && libraryCallee(Call).Prototype)
+      return true;
     const llvm::Value *Info = Call.getArgOperand(1)->stripPointerCasts();
     if (const auto *Cast = llvm::dyn_cast<llvm::PtrToIntInst>(Info))
       Info = Cast->getOperand(0);
@@ -7595,11 +7697,15 @@ LLVMCWriter::printfArguments(const llvm::CallBase &Call, llvm::StringRef Name,
         if (const auto *Cast = llvm::dyn_cast<llvm::Operator>(Arg);
             Pointer && Cast && Cast->getOpcode() == llvm::Instruction::IntToPtr)
           Bits = Cast->getOperand(0);
-        const unsigned Bytes = T->isIntegerTy(32) ? 4 : 8;
+        const unsigned Bytes =
+            Pointer ? Img->getPointerSize() : (T->isIntegerTy(32) ? 4 : 8);
         std::optional<va_t> Immediate;
         if (const auto *CI = llvm::dyn_cast<llvm::ConstantInt>(Bits);
             CI && CI->getBitWidth() == Bytes * 8)
           Immediate = CI->getZExtValue();
+        else if (llvm::isa<llvm::Constant>(Arg) &&
+                 Bytes == Img->getPointerSize())
+          Immediate = imageDataVA(Arg);
         return {Bytes, Pointer, Immediate};
       });
 }
@@ -7969,7 +8075,7 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
   const MsvcCallee *Synthetic =
       !Opts.PreserveLLVMFunctionTypes && DirectCallee &&
               DirectCallee->isDeclaration() && !Library && !SourceImport
-          ? msvcCallee(CalleeName, Opts.Format, Opts.ItaniumCxxABI)
+          ? msvcMember(CalleeName)
           : nullptr;
   llvm::ArrayRef<SourcePointerType> SourceParameters;
   if (!Opts.PreserveLLVMFunctionTypes && DirectCallee &&
@@ -7981,6 +8087,16 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
   const auto *Function = SourceImport    ? SourceImport
                          : DebugFunction ? &*DebugFunction
                                          : nullptr;
+  // An external source prototype can put the ellipsis before the last
+  // concrete machine operand. The call-site type owns indirect calls.
+  const auto *CallType = Call.getFunctionType();
+  unsigned VariadicFrom =
+      CallType->isVarArg() ? CallType->getNumParams() : Call.arg_size();
+  if (DirectCallee && DebugFunction && DebugFunction->IsVariadic && !Library &&
+      !Synthetic && !needsCallSiteCType(Call))
+    if (const auto Params = prototypeParameters(*DirectCallee);
+        Params && Params->Variadic)
+      VariadicFrom = Params->Fixed;
   const bool SourceRecord =
       Function &&
       ((Library && Function->Name == Library.Name) || SourceImport ||
@@ -8090,6 +8206,16 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
     }
     if (const auto *Expected = Printf.argument(ArgIdx)) {
       const auto *Value = printfValue(Operand, *Expected);
+      // Only the proved text argument can end at its terminator. A %p
+      // passed beside it still names the original storage.
+      if (Expected->Type == "const char *" && llvm::isa<llvm::Constant>(Value))
+        if (const auto Address = imageDataVA(Value))
+          if (const auto Literal = imageStringLiteral(
+                  Img, *Address, /*AllowEmpty=*/true, /*Narrow=*/true,
+                  Relocations, &SymbolSizes)) {
+            Expr += *Literal;
+            continue;
+          }
       bool Pointer = false;
       const auto Text = callArgStr(Value, Call, ArgIdx, &Pointer);
       if (auto View = PrintfLoadTypes.find(Value);
@@ -8127,10 +8253,8 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
         throw std::runtime_error("invalid source scalar argument");
       Argument = "(" + Spelling.str() + ")(" + Argument + ")";
     } else if (Operand->getType()->isIntegerTy(64) &&
-               llvm::isa<llvm::ConstantInt>(Operand) &&
-               Source >= Call.getFunctionType()->getNumParams() &&
-               Call.getFunctionType()->isVarArg() && !BoundedVarargs &&
-               !PointerSpelling) {
+               llvm::isa<llvm::ConstantInt>(Operand) && !BoundedVarargs &&
+               !PointerSpelling && Source >= VariadicFrom) {
       // No parameter converts a literal at an ellipsis. A small or negative
       // i64 otherwise becomes an int, losing the high word or a stack slot.
       Argument = "(uint64_t)(" + Argument + ")";
@@ -8251,15 +8375,21 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
       Argument = Null && Integer
                      ? "0"
                      : "(" + Param + ")(uintptr_t)(" + Argument + ")";
-    // A synthetic member declaration takes an object pointer even if the
-    // address came from integer arithmetic on an establisher frame, or is
-    // that of bytes of the frame, whose own pointer type C converts to no
-    // other.
+    // A synthetic member's fixed object parameters name the class.
+    // A frame address can travel in an integer register yet print as
+    // &record.field. Convert the address the text actually names.
     else if (Synthetic && msvcTypesCallArgAsPointer(*Synthetic, ArgIdx) &&
-             (PointerSpelling ? spellsFrameBytes(*Operand, Argument) : Integer))
-      Argument = Null              ? "0"
-                 : PointerSpelling ? "(void *)" + Argument
-                                   : "(void *)(uintptr_t)(" + Argument + ")";
+             (PointerSpelling || Integer)) {
+      if (!PointerSpelling)
+        Argument = Null ? "0" : "(void *)(uintptr_t)(" + Argument + ")";
+      else if (spellsFrameBytes(*Operand, Argument))
+        Argument = "(void *)" + Argument;
+      else if (llvm::StringRef(Argument).starts_with("&"))
+        Argument =
+            objectAddressArgument(*Operand, std::move(Argument),
+                                  msvcSyntheticThis(CalleeName, *Synthetic),
+                                  /*Header=*/false);
+    }
     // An address, such as a string literal, passed where the callee is
     // declared to take an integer converts to it.
     else if (PointerSpelling &&
@@ -8268,9 +8398,15 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
                  Argument + ")";
     else if (Library && !Library.Prototype && !Integer &&
              libc::isObjectPointerParameter(Library.Name, ArgIdx,
-                                            libcVariant()))
-      Argument =
-          headerFrameArgument(*Operand, std::move(Argument), DeclaredParameter);
+                                            libcVariant())) {
+      // A byte offset in the backing array has type char *, which C cannot
+      // pass directly to a header's object pointer such as sigset_t *.
+      if (spellsFrameBytes(*Operand, Argument))
+        Argument = "(void *)" + Argument;
+      else
+        Argument = objectAddressArgument(*Operand, std::move(Argument),
+                                         DeclaredParameter);
+    }
     const bool PointerArgument =
         Prototype       ? libc::isPointerType(Param)
         : HeaderInteger ? libc::isObjectPointerParameter(Library.Name, ArgIdx,
@@ -8291,8 +8427,7 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
   // reads none of the others, and each takes zero, as HighC passes it. A
   // destructor whose code reads no `this` is called with none.
   if (!RecordCall && DirectCallee && DirectCallee->isDeclaration() && !Library)
-    if (const MsvcCallee *Msvc =
-            msvcCallee(CalleeName, Opts.Format, Opts.ItaniumCxxABI))
+    if (const MsvcCallee *Msvc = msvcMember(CalleeName))
       for (size_t I = Printed; I < msvcSyntheticFixedParameters(*Msvc); ++I)
         Expr += I ? ", 0" : "0";
   Expr += ")";
@@ -8335,7 +8470,7 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
   if (returnsIntegerRegisterPair(Call))
     return "__builtin_bit_cast(" + typeToCLLVM(Call.getType()) + ", " + Expr +
            ")";
-  return Statement ? Expr : callResult(Call, std::move(Expr));
+  return Statement ? Expr : callResult(Call, std::move(Expr), Synthetic);
 }
 
 namespace {
@@ -8886,6 +9021,25 @@ std::string LLVMCWriter::testConstant(const llvm::Value *Value, uint64_t Bits) {
       Masked ? c_detail::ConstantUse::BitOperand : c_detail::ConstantUse::Test);
 }
 
+std::string LLVMCWriter::switchSelector(const llvm::SwitchInst &Switch) {
+  auto *SelectorType = Switch.getCondition()->getType();
+  // LLVM switch compares bit patterns. Normalize the condition through the
+  // existing unsigned width owner before C's integer promotions, and keep
+  // labels in that same domain: sign-extending i2 2 to -2 cannot match a
+  // masked uint8_t selector whose values are 0..3.
+  return castStr(llvm::Instruction::Trunc, valueStr(Switch.getCondition()),
+                 SelectorType, SelectorType);
+}
+
+std::string LLVMCWriter::invertCondition(const llvm::Value *V,
+                                         std::string Cond) {
+  if (std::optional<std::string> Swapped = invertedRelationalText(V))
+    return std::move(*Swapped);
+  if (std::optional<std::string> Peeled = peelWrappedNot(Cond))
+    return std::move(*Peeled);
+  return "!(" + Cond + ")";
+}
+
 std::string LLVMCWriter::switchLabel(const llvm::SwitchInst &Switch,
                                      const llvm::ConstantInt *Value,
                                      bool Normalize) {
@@ -9146,9 +9300,9 @@ const X86LinuxPatchSites::Logger *linkedLogger(const BinaryImage &Img,
 std::optional<std::string>
 kernelLogLiteral(const BinaryImage &Img, va_t Address,
                  const RelocationProvenanceIndex *Relocations,
-                 llvm::StringRef *Bytes = nullptr) {
+                 CDataSymbolSizes &Sizes, llvm::StringRef *Bytes = nullptr) {
   auto Literal = imageStringLiteral(&Img, Address, /*AllowEmpty=*/true,
-                                    /*Narrow=*/true, Relocations);
+                                    /*Narrow=*/true, Relocations, &Sizes);
   if (!Literal)
     return std::nullopt;
   const auto *Seg = Img.getSegmentFor(Address);
@@ -9215,9 +9369,9 @@ bool storesFormatArgument(const llvm::StoreInst &Push,
 // address on its incoming edge. %p observes the address; a scanner
 // writes through its conversion operands.
 std::optional<std::string> mergedStringLiteral(
-    const BinaryImage &Img, const llvm::Instruction &Merge,
-    const llvm::ConstantInt &Incoming, const LLVMCAnalysisState &Analysis,
-    FrameOffset Offset, const RelocationProvenanceIndex *Relocations,
+    const BinaryImage &Img, const llvm::Instruction &Merge, va_t Incoming,
+    const LLVMCAnalysisState &Analysis, FrameOffset Offset,
+    const RelocationProvenanceIndex *Relocations, CDataSymbolSizes &Sizes,
     llvm::function_ref<std::optional<va_t>(const llvm::Value *)> AddressOf) {
   // A loop-carried PHI can feed itself on the edge that skips the
   // logger. Require a single observable consumer of the merged value.
@@ -9270,12 +9424,12 @@ std::optional<std::string> mergedStringLiteral(
                !storesFormatArgument(*Push, *Call, Index, Offset)))
     return std::nullopt;
   if (Index == Log->formatIndex())
-    return kernelLogLiteral(Img, Incoming.getZExtValue(), Relocations);
+    return kernelLogLiteral(Img, Incoming, Relocations, Sizes);
   if (Log->Scan || Index < Log->FixedCount)
     return std::nullopt;
   const auto Format = AddressOf(Call->getArgOperand(Log->formatIndex()));
   llvm::StringRef Text;
-  if (!Format || !kernelLogLiteral(Img, *Format, Relocations, &Text))
+  if (!Format || !kernelLogLiteral(Img, *Format, Relocations, Sizes, &Text))
     return std::nullopt;
   llvm::SmallVector<uint16_t, 64> Units(Text.bytes_begin(), Text.bytes_end());
   const auto Types =
@@ -9286,7 +9440,7 @@ std::optional<std::string> mergedStringLiteral(
   if (Type->Kind != NdTypeKind::Ptr || !Type->Pointee ||
       Type->Pointee->Kind != NdTypeKind::Int || Type->Pointee->Size != 1)
     return std::nullopt;
-  return kernelLogLiteral(Img, Incoming.getZExtValue(), Relocations);
+  return kernelLogLiteral(Img, Incoming, Relocations, Sizes);
 }
 
 // A full-width integer merge may select the table installed into an
@@ -9352,23 +9506,60 @@ bool kernelStringSlot(const BinaryImage &Img, const llvm::CallBase &Call,
 }
 } // namespace
 
+bool LLVMCWriter::forwardsPrintFormat(const llvm::CallBase &Call) const {
+  if (!Img || Opts.Format != BinaryFormat::COFF || !Call.getCalledFunction() ||
+      Call.arg_empty() || Call.getMetadata("neverd.source.analyst-call") ||
+      userDeclaresRoutine(printedCalleeName(Call)))
+    return false;
+  const auto *Type = Call.getArgOperand(0)->getType();
+  if (!Type->isIntegerTy(Img->getPointerSize() * 8) &&
+      !(Type->isPointerTy() && !Type->getPointerAddressSpace()))
+    return false;
+  const auto Entry = linkedCalleeAddress(Call);
+  return Entry && med_calling_conv_detail::windowsPrintForwarder(*Img, *Entry);
+}
+
 std::string LLVMCWriter::mergeOperandStr(const llvm::Instruction &Merge,
                                          const llvm::Value *Operand) {
+  // Preserve each arm of a conditional format choice. A second use,
+  // including a pointer comparison, still needs the original address.
+  if (Opts.Format == BinaryFormat::COFF && Merge.hasOneUse() &&
+      Merge.getType()->isIntegerTy() && llvm::isa<llvm::Constant>(Operand))
+    if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(*Merge.user_begin());
+        Call && !Call->arg_empty() && Call->getArgOperand(0) == &Merge &&
+        forwardsPrintFormat(*Call))
+      if (const auto Address = imageDataVA(Operand))
+        if (auto Literal =
+                imageStringLiteral(Img, *Address,
+                                   /*AllowEmpty=*/true,
+                                   /*Narrow=*/true, Relocations, &SymbolSizes))
+          return "(" + typeToCLLVM(Merge.getType()) + ")(uintptr_t)(" +
+                 *Literal + ")";
   const auto *Number = llvm::dyn_cast<llvm::ConstantInt>(Operand);
-  if (Img && Img->X86LinuxSites && Number &&
-      Number->getBitWidth() == Img->getPointerSize() * 8) {
-    if (auto Literal = mergedStringLiteral(
-            *Img, Merge, *Number, Analysis,
-            [&](const llvm::Value *V) -> std::optional<uint64_t> {
-              if (auto Slot = peelPointerOffset(V);
-                  Slot && Slot->first == SyntheticFrame)
-                return Slot->second;
-              return std::nullopt;
-            },
-            Relocations, [&](const llvm::Value *V) { return imageDataVA(V); }))
-      return "(" + typeToCLLVM(Merge.getType()) + ")(uintptr_t)(" + *Literal +
-             ")";
-    if (!Img->IsRelocatable && storedDispatchTable(Merge)) {
+  if (Img && Img->X86LinuxSites &&
+      Operand->getType()->isIntegerTy(Img->getPointerSize() * 8)) {
+    // The same literal can arrive as a link-time word or as the address
+    // of bytes in the lifted image. Keep the single-consumer check for both.
+    const auto *Expr = llvm::dyn_cast<llvm::ConstantExpr>(Operand);
+    std::optional<va_t> Incoming;
+    if (Number)
+      Incoming = Number->getZExtValue();
+    else if (Expr && Expr->getOpcode() == llvm::Instruction::PtrToInt)
+      Incoming = imageDataVA(Expr);
+    if (Incoming)
+      if (auto Literal = mergedStringLiteral(
+              *Img, Merge, *Incoming, Analysis,
+              [&](const llvm::Value *V) -> std::optional<uint64_t> {
+                if (auto Slot = peelPointerOffset(V);
+                    Slot && Slot->first == SyntheticFrame)
+                  return Slot->second;
+                return std::nullopt;
+              },
+              Relocations, SymbolSizes,
+              [&](const llvm::Value *V) { return imageDataVA(V); }))
+        return "(" + typeToCLLVM(Merge.getType()) + ")(uintptr_t)(" + *Literal +
+               ")";
+    if (Number && !Img->IsRelocatable && storedDispatchTable(Merge)) {
       const auto *S = Img->findSymbolAt(Number->getZExtValue());
       if (S && !S->IsFunc && !S->IsSection && !S->IsBoundaryGuess &&
           S->Origin == NameOrigin::Stated && S->Size >= Img->getPointerSize() &&
@@ -9403,7 +9594,8 @@ std::string LLVMCWriter::callArgStr(const llvm::Value *Arg,
        Arg->getType()->isIntegerTy(Img->getPointerSize() * 8)) &&
       kernelStringSlot(*Img, Call, ArgIdx))
     if (const auto Address = imageDataVA(Arg))
-      if (auto Literal = kernelLogLiteral(*Img, *Address, Relocations)) {
+      if (auto Literal =
+              kernelLogLiteral(*Img, *Address, Relocations, SymbolSizes)) {
         if (Arg->getType()->isIntegerTy())
           return "(" + typeToCLLVM(Arg->getType()) + ")(uintptr_t)(" +
                  *Literal + ")";
@@ -9414,12 +9606,15 @@ std::string LLVMCWriter::callArgStr(const llvm::Value *Arg,
   // A declared C string parameter fixes the byte width, including a short
   // literal whose following bytes would fail a generic wide-string probe.
   if (const llvm::Function *Callee = Call.getCalledFunction();
-      Callee && Callee->isDeclaration() &&
-      libc::isCStringParameter(printedCalleeName(Call), ArgIdx))
+      Callee && ((Callee->isDeclaration() &&
+                  libc::isCStringParameter(printedCalleeName(Call), ArgIdx)) ||
+                 (ArgIdx == 0 && llvm::isa<llvm::Constant>(Arg) &&
+                  forwardsPrintFormat(Call))))
     if (const auto Address = imageDataVA(Arg))
-      if (const auto Literal = imageStringLiteral(Img, *Address,
-                                                  /*AllowEmpty=*/true,
-                                                  /*Narrow=*/true)) {
+      if (const auto Literal =
+              imageStringLiteral(Img, *Address,
+                                 /*AllowEmpty=*/true,
+                                 /*Narrow=*/true, Relocations, &SymbolSizes)) {
         if (PointerSpelling)
           *PointerSpelling = true;
         return *Literal;
@@ -9437,13 +9632,15 @@ std::string LLVMCWriter::callArgStr(const llvm::Value *Arg,
   }
   if (const llvm::AllocaInst *Slot = joinAllocaForCallArg(Arg, Call)) {
     if (auto Fwd = ForwardedFieldArgs.find(Slot);
-        Fwd != ForwardedFieldArgs.end())
-      return Fwd->second;
+        Fwd != ForwardedFieldArgs.end()) {
+      if (PointerSpelling)
+        *PointerSpelling = Fwd->second.Pointer;
+      return Fwd->second.Text;
+    }
     if (Slot != PhiTailSlot)
       return getName(Slot);
   }
-  if (const MsvcCallee *Msvc = msvcCallee(printedCalleeName(Call), Opts.Format,
-                                          Opts.ItaniumCxxABI)) {
+  if (const MsvcCallee *Msvc = msvcMember(printedCalleeName(Call))) {
     const TypeRef Expected = msvcExpectedCallArgType(*Msvc, ArgIdx);
     if (Expected && Expected->Kind == NdTypeKind::Int) {
       const llvm::Value *Inner = peelIntegerView(Arg);
@@ -9527,7 +9724,7 @@ bool LLVMCWriter::declaredParameterIsInteger(const llvm::CallBase &Call,
         !resolveImportCalleeName(Call.getCalledOperand()).empty())
       return false;
   } else if (Callee->isIntrinsic() || libc::isKnownFunction(CalleeName) ||
-             msvcCallee(CalleeName, Opts.Format, Opts.ItaniumCxxABI)) {
+             msvcMember(CalleeName)) {
     return false;
   } else if (!Callee->isDeclaration() && !OnlyFunction) {
     const auto &Source = definitionSourceTypes(*Callee).Parameters;
@@ -9551,16 +9748,27 @@ bool LLVMCWriter::spellsFrameBytes(const llvm::Value &Address,
   return Text == Name || Text.starts_with("((char*)" + Name + " ");
 }
 
-std::string LLVMCWriter::headerFrameArgument(const llvm::Value &Pointer,
-                                             std::string Text,
-                                             const TypeRef &Declared) const {
-  if (!Pointer.getType()->isPointerTy())
+std::string LLVMCWriter::objectAddressArgument(const llvm::Value &Pointer,
+                                               std::string Text,
+                                               const TypeRef &Declared,
+                                               bool Header) const {
+  if (Header && !Pointer.getType()->isPointerTy())
     return Text;
   // The address of a frame slot, as valueStr spells it.
   std::optional<TypedAccess> Address =
       frameSlotAccess(&Pointer, 0, /*AddressOf=*/true);
   if (!Address)
     Address = frameSlotAccess(&Pointer, 8, /*AddressOf=*/true);
+  const bool InFrame = Address.has_value();
+  // The first member has the address of the enclosing record but its
+  // pointer type can be different. Check the exact spelling valueStr chose.
+  if (!InFrame && llvm::StringRef(Text).starts_with("&") &&
+      !llvm::isa<llvm::LoadInst>(Pointer)) {
+    if (auto Member = addressedRecordMember(&Pointer);
+        Member && Member->Type &&
+        llvm::StringRef(Text).drop_front() == Member->Text)
+      Address = TypedAccess{Text, NdType::makePtr(Member->Type), {}};
+  }
   if (!Address || Address->Text != Text || !Address->Type ||
       Address->Type->Kind != NdTypeKind::Ptr || !Address->Type->Pointee ||
       Address->Type->Pointee->Kind == NdTypeKind::Void)
@@ -9569,18 +9777,19 @@ std::string LLVMCWriter::headerFrameArgument(const llvm::Value &Pointer,
   // buffer. Even through void *, a checked header sees only the word's
   // size. Take the address in the actual backing record instead. Keep
   // declared objects and analyst-provided views at their stated bounds.
-  if (FrameRecord && !FrameRecordBounds &&
+  if (InFrame && Header && FrameRecord && !FrameRecordBounds &&
       (!Opts.FrameVariables || Opts.FrameVariables->empty())) {
     const auto Location = peelPointerOffset(&Pointer);
     const auto Slot = FrameSlots.find(Location->second);
-    if (Slot != FrameSlots.end() && !Slot->second.DebugType)
-      return "(void *)" + frameRecordByteAddress(Slot->first);
+    if (Slot == FrameSlots.end() || !Slot->second.DebugType)
+      return "(void *)" + frameRecordByteAddress(Location->second);
   }
   // A void * parameter takes any object pointer, and one of the member's own
   // type takes its address as it is.
   if (!Declared || Declared->Kind != NdTypeKind::Ptr ||
       (Declared->Pointee && Declared->Pointee->Kind != NdTypeKind::Void &&
-       typeToC(Declared) != typeToC(Address->Type)))
+       (!hasCSpelling(Declared) ||
+        typeToC(Declared) != typeToC(Address->Type))))
     return "(void *)" + Text;
   return Text;
 }
@@ -9621,13 +9830,6 @@ bool LLVMCWriter::writeExclusiveSkip(
   if (CondTotal != FlatConds.size() || CondTotal != FlatTaken.size())
     return false;
   (void)ArmOnTrue;
-  auto Invert = [&](const llvm::Value *V, std::string Cond) {
-    if (std::optional<std::string> Swapped = invertedRelationalText(V))
-      return std::move(*Swapped);
-    if (std::optional<std::string> Peeled = peelWrappedNot(Cond))
-      return std::move(*Peeled);
-    return "!(" + Cond + ")";
-  };
   auto Group = [](std::string Text) {
     if (Text.find("&&") != std::string::npos ||
         Text.find("||") != std::string::npos)
@@ -9646,9 +9848,10 @@ bool LLVMCWriter::writeExclusiveSkip(
                             ->getCondition())
               : nestedConditionText(Header);
       if (!FlatTaken[Base + J])
-        Part = Invert(llvm::cast<llvm::CondBrInst>(Header->getTerminator())
-                          ->getCondition(),
-                      std::move(Part));
+        Part = invertCondition(
+            llvm::cast<llvm::CondBrInst>(Header->getTerminator())
+                ->getCondition(),
+            std::move(Part));
       if (Part.empty())
         return false;
       if (!Cond.empty())
@@ -9944,12 +10147,7 @@ void LLVMCWriter::writeExclusiveArm(
     writeExclusiveArm(Dest, Tail, Owned, Merge ? Merge : Stop, Seen, Depth);
   };
   auto Inverted = [&](std::string Text) {
-    if (std::optional<std::string> Swapped =
-            invertedRelationalText(Br->getCondition()))
-      return std::move(*Swapped);
-    if (std::optional<std::string> Peeled = peelWrappedNot(Text))
-      return std::move(*Peeled);
-    return "!(" + Text + ")";
+    return invertCondition(Br->getCondition(), std::move(Text));
   };
   if (const llvm::BasicBlock *Taken = impliedPointerSuccessor(Br)) {
     const llvm::BasicBlock *Other = Taken == Br->getSuccessor(0)
@@ -10405,10 +10603,18 @@ bool LLVMCWriter::phiPrintedAsJoinCallArg(const llvm::PHINode *Phi) {
   return false;
 }
 
+// A planner predicting edge work and the parallel-copy writer must agree:
+// even a PHI with SSA users may feed only a suppressed frame store.
+bool LLVMCWriter::phiNeedsEdgeValue(const llvm::PHINode *Phi) {
+  return !Analysis.Inlinable.count(Phi) &&
+         !Analysis.DeadFrameStores.count(Phi) &&
+         (!Phi->use_empty() || phiPrintedAsJoinCallArg(Phi));
+}
+
 bool LLVMCWriter::phiIncomingIsPrinted(const llvm::PHINode *Phi,
                                        llvm::Value *Incoming,
                                        bool ForceMaterialized) {
-  if (!Phi || !Incoming || Analysis.Inlinable.count(Phi))
+  if (!Phi || !Incoming || !phiNeedsEdgeValue(Phi))
     return false;
   if (DeferredUnknownFlags.count(Phi))
     return true;
@@ -10522,9 +10728,7 @@ void LLVMCWriter::writePhiCopies(const llvm::BasicBlock *From,
     const auto *Phi = llvm::dyn_cast<llvm::PHINode>(&Inst);
     if (!Phi)
       break;
-    if (Phi == Deferred ||
-        (Phi->use_empty() && !phiPrintedAsJoinCallArg(Phi)) ||
-        Analysis.Inlinable.count(Phi) || Analysis.DeadFrameStores.count(Phi))
+    if (Phi == Deferred || !phiNeedsEdgeValue(Phi))
       continue;
     const int IncomingIndex = Phi->getBasicBlockIndex(From);
     if (IncomingIndex < 0)
@@ -10705,6 +10909,12 @@ LLVMCWriter::n32ExtendedCalleeLoad(const llvm::Value *Callee) const {
 std::string LLVMCWriter::importCalleeCName(const llvm::Value *Callee) const {
   if (!Callee)
     return {};
+  const auto Spelled = [this](llvm::StringRef Symbol) {
+    std::string Identifier =
+        canonicalizeCProjectionIdentifier(Symbol, "nd_import");
+    noteFunctionSymbol(Identifier, Symbol);
+    return Identifier;
+  };
   const llvm::Value *Op = Callee->stripPointerCasts();
   if (const auto *Load = n32ExtendedCalleeLoad(Callee))
     Op = Load;
@@ -10715,8 +10925,7 @@ std::string LLVMCWriter::importCalleeCName(const llvm::Value *Callee) const {
     if (const auto It = CallableImportIdentifiers.find(GV);
         It != CallableImportIdentifiers.end())
       return It->second;
-    return canonicalizeCProjectionIdentifier(cNameOfGlobal(GV->getName(), true),
-                                             "nd_import");
+    return Spelled(cNameOfGlobal(GV->getName(), true));
   }
   for (unsigned Depth = 0;
        Op && Depth < ::neverd::limits::backend::
@@ -10765,14 +10974,14 @@ std::string LLVMCWriter::importCalleeCName(const llvm::Value *Callee) const {
     }
     if (Dbg) {
       if (auto Data = Dbg->resolveDataObject(Slot); Data && !Data->Name.empty())
-        return canonicalizeCProjectionIdentifier(Data->Name, "nd_import");
+        return Spelled(Data->Name);
       if (auto FS = Dbg->resolveFunction(Slot); FS && !FS->Name.empty())
-        return canonicalizeCProjectionIdentifier(FS->Name, "nd_import");
+        return Spelled(FS->Name);
     }
     if (!Img)
       return {};
     if (const Import *Imp = Img->findImportAt(Slot); Imp && !Imp->Name.empty())
-      return canonicalizeCProjectionIdentifier(Imp->Name, "nd_import");
+      return Spelled(Imp->Name);
     // A slot the loader binds to one import, such as an ELF GOT entry, names
     // it while the call still loads the slot.  An identifier spelled from
     // the symbol could merge two symbols, such as C++ overloads, so such an
@@ -10783,8 +10992,8 @@ std::string LLVMCWriter::importCalleeCName(const llvm::Value *Callee) const {
         Bound->second.Addend == 0 && !Bound->second.Name.empty()) {
       const llvm::StringRef Name =
           cNameOfSymbol(Bound->second.Name, Opts.Format, Opts.TheArch);
-      if (!identifierSpelledFromSymbol(Name) && !hasMsvcStem(Name))
-        return canonicalizeCProjectionIdentifier(Name, "nd_import");
+      if (!identifierSpelledFromSymbol(Name))
+        return Spelled(Name);
     }
     return {};
   };
@@ -10799,12 +11008,8 @@ std::string LLVMCWriter::importCalleeCName(const llvm::Value *Callee) const {
     return {};
   const llvm::StringRef Raw = GV->getName();
   if (Raw.starts_with("__imp_") || Raw.starts_with("_imp_") ||
-      Raw.starts_with("??") || Raw.starts_with("ord_")) {
-    const std::string Canon =
-        canonicalizeCProjectionIdentifier(Raw, "nd_import");
-    if (!Canon.empty())
-      return Canon;
-  }
+      Raw.starts_with("??") || Raw.starts_with("ord_"))
+    return Spelled(Raw);
   if (auto Slot = parseNdCodePtrSymbol(Raw)) {
     if (std::string Name = nameFromSlot(*Slot); !Name.empty())
       return Name;
@@ -10816,22 +11021,34 @@ std::string LLVMCWriter::importCalleeCName(const llvm::Value *Callee) const {
   return {};
 }
 
+bool LLVMCWriter::isNamedImportCalleeUse(const llvm::Use &U) const {
+  const auto *Call = llvm::dyn_cast<llvm::CallBase>(U.getUser());
+  return Call && Call->isCallee(&U) &&
+         !resolveImportCalleeName(Call->getCalledOperand()).empty();
+}
+
+// A pointer used by two named calls need not be inlinable. Materializing
+// its cast would read a temporary whose defining load neither call prints.
+bool LLVMCWriter::isImportCalleeOnlyCast(const llvm::Instruction &Inst) const {
+  const auto *Cast = llvm::dyn_cast<llvm::CastInst>(&Inst);
+  if (!Cast || Cast->use_empty())
+    return false;
+  const auto *Load = llvm::dyn_cast<llvm::LoadInst>(Cast->getOperand(0));
+  return Load && !Load->isAtomic() && !Load->getPointerAddressSpace() &&
+         llvm::all_of(Cast->uses(), [&](const llvm::Use &U) {
+           return isNamedImportCalleeUse(U);
+         });
+}
+
 bool LLVMCWriter::isImportCalleeOnlyLoad(const llvm::LoadInst *LI) const {
   // An atomic load orders other accesses, which C keeps only by printing it.
   if (!LI || LI->use_empty() || LI->isAtomic() || LI->getPointerAddressSpace())
     return false;
-  const auto NamedCalleeUse = [&](const llvm::Use &U) {
-    const auto *Call = llvm::dyn_cast<llvm::CallBase>(U.getUser());
-    return Call && Call->isCallee(&U) &&
-           !resolveImportCalleeName(Call->getCalledOperand()).empty();
-  };
   for (const llvm::Use &U : LI->uses()) {
     if (const auto *Cast = llvm::dyn_cast<llvm::CastInst>(U.getUser())) {
-      if (Cast->user_empty())
+      if (!isImportCalleeOnlyCast(*Cast))
         return false;
-      if (!llvm::all_of(Cast->uses(), NamedCalleeUse))
-        return false;
-    } else if (!NamedCalleeUse(U))
+    } else if (!isNamedImportCalleeUse(U))
       return false;
   }
   return true;
@@ -11133,7 +11350,8 @@ void LLVMCWriter::writeCleanupRet(llvm::CleanupReturnInst &CR, int Indent) {
     OS << "goto " << blockLabel(Dest) << "; /* __finally */\n";
 }
 
-void LLVMCWriter::writeReturn(llvm::ReturnInst &Ret, int Indent) {
+void LLVMCWriter::writeReturn(llvm::ReturnInst &Ret, int Indent,
+                              std::string EdgeResult) {
   if (!WrappedFinallyNormalExit.empty()) {
     emitIndent(Indent);
     OS << WrappedFinallyNormalExit << " = 1;\n";
@@ -11160,7 +11378,10 @@ void LLVMCWriter::writeReturn(llvm::ReturnInst &Ret, int Indent) {
       OS << "return " << integerPointerOperandStr(Collapsed) << ";\n";
     } else {
       auto *FnRetTy = Ret.getFunction()->getReturnType();
-      std::string RetExpr = integerPointerOperandStr(RV);
+      // A final PHI can return its selected operand directly. It belongs
+      // only to this edge, never to the expression cache for the join.
+      std::string RetExpr = EdgeResult.empty() ? integerPointerOperandStr(RV)
+                                               : std::move(EdgeResult);
       if (RV->getType() != FnRetTy && FnRetTy->isIntegerTy() &&
           RV->getType()->isIntegerTy() &&
           FnRetTy->getIntegerBitWidth() < RV->getType()->getIntegerBitWidth())

@@ -40,6 +40,9 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/X86/X64Syscall.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
+#include "neverd/ir/med/M68K/FieldByte.h"
+#include "neverd/ir/med/M68K/IntegerTrap.h"
+#include "neverd/ir/med/M68K/TestAndSet.h"
 #include "neverd/ir/med/MedRawEnvironment.h"
 #include "neverd/ir/med/MedSyscallConvention.h"
 #include "neverd/ir/med/X86/X86RegistrationSEHRegisters.h"
@@ -64,9 +67,13 @@ MedLLVMEmitter::atomicIntrinsicAddressInput(const MedOp &Op) const {
 
   using I = Intrinsic;
   const auto IC = static_cast<I>(Op.Inputs[0].ConstVal);
+  if (IC == I::M68KTestAndSet && m68k::validTestAndSet(Op, TargetArch))
+    return intrinsicMemoryAccessRoles(IC)->Address;
   if (isX86AtomicIntrinsic(IC) &&
       intrinsicApxAtomicShapeIsValid(IC, apxAtomicMedShape(Op, TargetArch)))
     return 1;
+  if (TargetArch == Arch::ARM && armExclusiveMedShapeIsValid(Op))
+    return intrinsicMemoryAccessRoles(IC)->Address;
   if (TargetArch != Arch::AArch64)
     return std::nullopt;
   switch (IC) {
@@ -369,6 +376,50 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
     }
     return Call;
   }
+  if (const auto E = spu::effect(IC)) {
+    if (!spuEffectMedShapeIsValid(Op, TargetArch, *E))
+      return refuseUnhandled();
+    // There is no native SPU TargetMachine. Keep device and FPSCR
+    // updates visible as one runtime call, even for a dead result.
+    llvm::SmallVector<llvm::Type *, 2> Types;
+    llvm::SmallVector<llvm::Value *, 2> Args;
+    if (E->Selector)
+      Args.push_back(Builder.getInt32(Op.Inputs[1].ConstVal));
+    // The effect shape already checked each operand's width. Preserve
+    // computed word predicates as well as whole register inputs.
+    for (unsigned I = 1 + E->Selector; I < Op.NumInputs; ++I) {
+      const auto &Data = Op.Inputs[I];
+      rejectEscapingAddressFragment(Data, "SPU state");
+      auto *V = getVar(Data, Builder);
+      if (!V->getType()->isIntegerTy(Data.Size * 8))
+        return refuseUnhandled();
+      Args.push_back(V);
+    }
+    for (auto *V : Args)
+      Types.push_back(V->getType());
+    llvm::Type *Result = Builder.getVoidTy();
+    if (E->ResultBytes)
+      Result = Builder.getIntNTy(E->ResultBytes * 8);
+    auto *Ty = llvm::FunctionType::get(Result, Types, false);
+    auto *M = Builder.GetInsertBlock()->getModule();
+    const auto *Name = intrinsicCName(IC);
+    // Never route this operation through a function from the image.
+    constexpr auto Marker = "neverd.spu.effect";
+    auto *Existing = M->getNamedValue(Name);
+    auto *Helper = llvm::dyn_cast_or_null<llvm::Function>(Existing);
+    if (Existing) {
+      if (!Helper || !Helper->isDeclaration() ||
+          Helper->getFunctionType() != Ty || !Helper->hasFnAttribute(Marker))
+        return refuseUnhandled();
+    } else {
+      Helper = llvm::Function::Create(Ty, llvm::GlobalValue::ExternalLinkage,
+                                      Name, M);
+      Helper->addFnAttr(Marker);
+      if (E->terminates())
+        Helper->setDoesNotReturn();
+    }
+    return Builder.CreateCall(Helper, Args);
+  }
   if (integer_memory::owns(IC)) {
     if (Op.NumInputs < 2 || !Op.Inputs[1].isConst())
       return refuseUnhandled();
@@ -503,6 +554,54 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
           "segmented-memory intrinsic has an invalid operand/output shape");
   }
 
+  if (m68k::isFieldByte(IC)) {
+    if (!m68k::validFieldByte(Op, TargetArch))
+      llvm::report_fatal_error(m68k::MalformedFieldByte);
+    auto *Active = getVar(Op.Inputs[2], Builder);
+    if (!Active->getType()->isIntegerTy())
+      llvm::report_fatal_error(m68k::MalformedFieldByte);
+    auto *Before = Builder.GetInsertBlock();
+    auto *Function = Before->getParent();
+    auto *Access = llvm::BasicBlock::Create(*Ctx, "m68k.field.byte", Function);
+    auto *Continue =
+        llvm::BasicBlock::Create(*Ctx, "m68k.field.next", Function);
+    Builder.CreateCondBr(Builder.CreateIsNotNull(Active), Access, Continue);
+    Builder.SetInsertPoint(Access);
+    // The address can be unmapped on the inactive arm. A load followed
+    // by select would already have accessed the byte.
+    auto *Address =
+        resolveAtomicMemoryPtr(Op.Inputs[1], 1, Builder.getInt8Ty(), Builder);
+    llvm::Value *Byte = nullptr;
+    if (IC == I::M68KLoadFieldByte) {
+      Byte = Builder.CreateLoad(Builder.getInt8Ty(), Address);
+    } else {
+      auto *Value = getVar(Op.Inputs[3], Builder);
+      if (!Value->getType()->isIntegerTy())
+        llvm::report_fatal_error(m68k::MalformedFieldByte);
+      Builder.CreateStore(Builder.CreateZExtOrTrunc(Value, Builder.getInt8Ty()),
+                          Address);
+    }
+    auto *After = Builder.GetInsertBlock();
+    Builder.CreateBr(Continue);
+    Builder.SetInsertPoint(Continue);
+    if (!Byte)
+      return nullptr;
+    auto *Result = Builder.CreatePHI(Builder.getInt8Ty(), 2);
+    Result->addIncoming(Builder.getInt8(0), Before);
+    Result->addIncoming(Byte, After);
+    return Result;
+  }
+
+  if (IC == I::M68KTestAndSet) {
+    if (!m68k::validTestAndSet(Op, TargetArch))
+      llvm::report_fatal_error(m68k::MalformedTestAndSet);
+    auto *Address = resolveAtomicMemoryPtr(Op.Inputs[2], Op.Output.Size,
+                                           Builder.getInt8Ty(), Builder);
+    return Builder.CreateAtomicRMW(
+        llvm::AtomicRMWInst::Or, Address,
+        Builder.getInt8(m68k::kTestAndSetMask), llvm::Align(1),
+        llvm::AtomicOrdering::SequentiallyConsistent);
+  }
   if (emitSideeffectIntrinsic(Op, IC, Builder))
     return nullptr;
 
@@ -715,6 +814,27 @@ void MedLLVMEmitter::emitVoidInlineAsm(const char *Mnemonic, const MedOp &Op,
 
 bool MedLLVMEmitter::emitSideeffectIntrinsic(const MedOp &Op, Intrinsic IC,
                                              llvm::IRBuilder<> &Builder) {
+  const auto TrapWhen = [&](llvm::Value *Predicate, llvm::StringRef Label) {
+    auto *Function = Builder.GetInsertBlock()->getParent();
+    auto *Trap = llvm::BasicBlock::Create(*Ctx, Label + ".trap", Function);
+    auto *Continue = llvm::BasicBlock::Create(*Ctx, Label + ".ok", Function);
+    Builder.CreateCondBr(Predicate, Trap, Continue);
+    Builder.SetInsertPoint(Trap);
+    llvm::Function *TrapFn =
+        llvm::Intrinsic::getOrInsertDeclaration(Mod, llvm::Intrinsic::trap);
+    Builder.CreateCall(TrapFn, {});
+    Builder.CreateUnreachable();
+    Builder.SetInsertPoint(Continue);
+  };
+  if (m68k::isIntegerTrap(IC)) {
+    if (!m68k::validTrap(Op, TargetArch))
+      llvm::report_fatal_error(m68k::MalformedTrap);
+    auto *Predicate = getVar(Op.Inputs[1], Builder);
+    if (!Predicate->getType()->isIntegerTy())
+      llvm::report_fatal_error(m68k::MalformedTrap);
+    TrapWhen(Builder.CreateIsNotNull(Predicate), "m68k.exception");
+    return true;
+  }
   if (IC == Intrinsic::RequireAligned) {
     if ((Op.NumInputs != 3 && Op.NumInputs != 4) || Op.Output.Size != 0 ||
         Op.Inputs[1].Size != 8 || Op.Inputs[2].Size != 8 ||
@@ -746,18 +866,7 @@ bool MedLLVMEmitter::emitSideeffectIntrinsic(const MedOp &Op, Intrinsic IC,
       Misaligned =
           Builder.CreateAnd(Active, Misaligned, "active.and.misaligned");
     }
-    llvm::Function *Function = Builder.GetInsertBlock()->getParent();
-    llvm::BasicBlock *Trap =
-        llvm::BasicBlock::Create(*Ctx, "alignment.trap", Function);
-    llvm::BasicBlock *Continue =
-        llvm::BasicBlock::Create(*Ctx, "alignment.ok", Function);
-    Builder.CreateCondBr(Misaligned, Trap, Continue);
-    Builder.SetInsertPoint(Trap);
-    llvm::Function *TrapFn =
-        llvm::Intrinsic::getOrInsertDeclaration(Mod, llvm::Intrinsic::trap);
-    Builder.CreateCall(TrapFn, {});
-    Builder.CreateUnreachable();
-    Builder.SetInsertPoint(Continue);
+    TrapWhen(Misaligned, "alignment");
     return true;
   }
   // An SMC or HVC #0 runs under the SMC Calling Convention with its registers
@@ -799,6 +908,10 @@ bool MedLLVMEmitter::emitSideeffectIntrinsic(const MedOp &Op, Intrinsic IC,
                Builder);
       return true;
     }
+  if (IC == Intrinsic::PPCTrap) {
+    Builder.CreateIntrinsic(Builder.getVoidTy(), llvm::Intrinsic::trap, {});
+    return true;
+  }
   bool Matched = false;
   switch (TargetArch) {
   case Arch::X86:

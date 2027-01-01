@@ -50,7 +50,8 @@ struct NativeMemorySnapshot {
 };
 
 /// Resolve a read from the stopped register state at each observation. Register
-/// is the AArch64Register index of X0..X30, SP or TPIDR_EL0.
+/// is the selected guest's architecture-local index. AArch64 permits
+/// X0..X30, SP and TPIDR_EL0. X64 permits AX..R15, FSBase and GSBase.
 /// Offset is signed and address arithmetic must not wrap. No entry-time mapping
 /// or pointer lifetime is inferred.
 struct NativeRegisterMemoryRead {
@@ -87,8 +88,10 @@ struct NativeExecutionObservationOptions {
 };
 struct NativeExecutionObservation {
   uint64_t PC = 0, ThreadID = 0, Instructions = 0, SP = 0, NZCV = 0;
+  /// X0..X30 on arm64 or the first 16 entries in X64Register order on x64.
   std::array<uint64_t, 31> Registers{};
   std::vector<NativeMemorySnapshot> Memory;
+  uint64_t RFlags = 0;
 };
 /// Complete modeled registers observed from a CPU or saved thread context.
 /// Memory and backend-private state are not captured.

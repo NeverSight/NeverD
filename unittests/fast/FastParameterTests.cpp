@@ -13,10 +13,13 @@
 
 #include "FastTestImage.h"
 
+#include "neverd/fast/Limits.h"
+
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <string>
@@ -1794,6 +1797,56 @@ const std::vector<std::pair<va_t, std::string>> PagedToldAt = {
     {Base + 0x110, "hands_chooses"},
 };
 
+// Functions that keep what they are given and do nothing else with it, and
+// functions that call them.
+//
+//   remember:     mov %rdi, (%rdx); mov %rsi, 8(%rdx); mov $16, %edi;
+//                 jmp *malloc
+//   names_first:  sub $8, %rsp; mov %rdi, %rdx; lea one, %rdi; mov $5, %esi;
+//                 call remember; add $8, %rsp; ret
+//   names_second: sub $8, %rsp; mov %rdi, %rdx; lea home, %rsi;
+//                 xor %edi, %edi; call remember; add $8, %rsp; ret
+//   places:       mov %rdi, (%rsi); mov 8(%rsi), %rax; ret
+//   places_one:   sub $8, %rsp; mov %rdi, %rsi; lea home, %rdi; call places;
+//                 add $1, %rax; add $8, %rsp; ret
+constexpr uint8_t GivenStrings[] = {
+    0x48, 0x89, 0x3a, 0x48, 0x89, 0x72, 0x08, 0xbf, 0x10, 0x00, 0x00, 0x00,
+    0xff, 0x25, 0x06, 0x30, 0x00, 0x00, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+    0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x48, 0x83, 0xec, 0x08,
+    0x48, 0x89, 0xfa, 0x48, 0x8d, 0x3d, 0xf6, 0x0f, 0x00, 0x00, 0xbe, 0x05,
+    0x00, 0x00, 0x00, 0xe8, 0xc8, 0xff, 0xff, 0xff, 0x48, 0x83, 0xc4, 0x08,
+    0xc3, 0x90, 0x90, 0x90, 0x48, 0x83, 0xec, 0x08, 0x48, 0x89, 0xfa, 0x48,
+    0x8d, 0x35, 0xf3, 0x0f, 0x00, 0x00, 0x31, 0xff, 0xe8, 0xab, 0xff, 0xff,
+    0xff, 0x48, 0x83, 0xc4, 0x08, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+    0x48, 0x89, 0x3e, 0x48, 0x8b, 0x46, 0x08, 0xc3, 0x90, 0x90, 0x90, 0x90,
+    0x90, 0x90, 0x90, 0x90, 0x48, 0x83, 0xec, 0x08, 0x48, 0x89, 0xfe, 0x48,
+    0x8d, 0x3d, 0xc3, 0x0f, 0x00, 0x00, 0xe8, 0xdd, 0xff, 0xff, 0xff, 0x48,
+    0x83, 0xc0, 0x01, 0x48, 0x83, 0xc4, 0x08, 0xc3,
+};
+
+const std::vector<std::pair<va_t, std::string>> GivenStringsAt = {
+    {Base + 0x0, "remember"},      {Base + 0x20, "names_first"},
+    {Base + 0x40, "names_second"}, {Base + 0x60, "places"},
+    {Base + 0x70, "places_one"},
+};
+
+// The last two on AArch64.
+//
+//   places:     str x0, [x1]; ldr w0, [x1, #8]; ret
+//   places_one: stp x29, x30, [sp, #-16]!; mov x1, x0; adr x0, home;
+//               bl places; add w0, w0, #1; ldp x29, x30, [sp], #16; ret
+constexpr uint8_t PagedStrings[] = {
+    0x20, 0x00, 0x00, 0xf9, 0x20, 0x08, 0x40, 0xb9, 0xc0, 0x03, 0x5f,
+    0xd6, 0x1f, 0x20, 0x03, 0xd5, 0xfd, 0x7b, 0xbf, 0xa9, 0xe1, 0x03,
+    0x00, 0xaa, 0x40, 0x81, 0x00, 0x30, 0xf9, 0xff, 0xff, 0x97, 0x00,
+    0x04, 0x00, 0x11, 0xfd, 0x7b, 0xc1, 0xa8, 0xc0, 0x03, 0x5f, 0xd6,
+};
+
+const std::vector<std::pair<va_t, std::string>> PagedStringsAt = {
+    {Base + 0x0, "places"},
+    {Base + 0x10, "places_one"},
+};
+
 /// The text of \p Functions in \p Bytes, x86-64 code that may call the
 /// routines and read the strings of mapRoutines().
 std::string
@@ -1944,6 +1997,56 @@ TEST(FastParameters, AnAlignedAddressIsNoNumber) {
   EXPECT_EQ(parameterType(Text, "aligns", 1), "uint64_t") << Text;
 }
 
+// Each intermediate value is used as an index or address. Equal shifts
+// round the original value, even when that value was itself scaled.
+TEST(FastParameters, RepeatedAlignmentKeepsTheOriginalKindOfTheOperand) {
+  for (bool Scaled : {false, true}) {
+    SCOPED_TRACE(Scaled);
+    std::vector<uint8_t> Code{0x48, 0x8b, 0x07}; // mov rax, [rdi]
+    if (Scaled)
+      Code.insert(Code.end(), {0x48, 0xc1, 0xe8, 4,   // shr rax, 4
+                               0x48, 0xc1, 0xe0, 3}); // shl rax, 3
+    for (unsigned I = 0; I != 137; ++I)
+      Code.insert(Code.end(), {0x48, 0xc1, 0xe8, 4,   // shr rax, 4
+                               0x48, 0xc1, 0xe0, 4,   // shl rax, 4
+                               0xc6, 0x04, 0x30, 0}); // mov byte [rax + rsi], 0
+    Code.push_back(0xc3);
+    const auto Text = decompileCode(Code, {{Base, "round_each"}});
+    EXPECT_EQ(parameterType(Text, "round_each", 1),
+              Scaled ? "uint8_t *" : "uint64_t")
+        << Text;
+  }
+}
+
+// One value reaches three different slots. The first two have their own
+// access widths. The third uses the first slot's type, even when there
+// are enough repeated stores to index the values.
+TEST(FastParameters, ASharedPointerKeepsTheFirstSlotsType) {
+  for (const auto Copies :
+       {size_t{1}, fast::limits::kMaxLinearFrameSlots + 1}) {
+    SCOPED_TRACE(Copies);
+    std::vector<uint8_t> Code{
+        0x48, 0x8b, 0x07,             // mov rax, [rdi]
+        0x48, 0x89, 0x44, 0x24, 0xf0, // mov [rsp - 16], rax
+        0x48, 0x89, 0x44, 0x24, 0xf8, // mov [rsp - 8], rax
+        0x48, 0x89, 0x44, 0x24, 0xe8, // mov [rsp - 24], rax
+    };
+    for (size_t I = 0; I != Copies; ++I)
+      Code.insert(Code.end(), {0x48, 0x89, 0x44, 0x24, 0xf0});
+    Code.insert(Code.end(),
+                {0x4c, 0x8b, 0x54, 0x24, 0xf0,    // mov r10, [rsp - 16]
+                 0x41, 0xc6, 0x02, 1,             // mov byte [r10], 1
+                 0x48, 0x8b, 0x4c, 0x24, 0xf8,    // mov rcx, [rsp - 8]
+                 0xc7, 1,    5,    0,    0,    0, // mov dword [rcx], 5
+                 0x48, 0x8b, 0x44, 0x24, 0xe8,    // mov rax, [rsp - 24]
+                 0xc3});
+    const auto Text = decompileCode(Code, {{Base, "share_address"}});
+    EXPECT_NE(Text.find("uint8_t *local_10;"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("uint32_t *local_8;"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("uint8_t *local_18;"), std::string::npos) << Text;
+  }
+}
+
 // An array of bytes, by what the function itself does with it, or a string to
 // a routine it is passed to, stays one where it is also passed to code that
 // reaches a record through it.
@@ -2042,6 +2145,16 @@ TEST(FastParameters, WhatALengthIsAddedToIsTheArray) {
   EXPECT_EQ(parameterType(Text, "indexes", 1), "uint64_t") << Text;
 }
 
+// A function that only keeps a parameter shows nothing of it. Its callers do
+// where they give it strings, and none another number but a null pointer.
+TEST(FastParameters, WhatItsCallersGiveStringsPointsToCharacters) {
+  const std::string Text = decompileCalling(GivenStrings, GivenStringsAt);
+  EXPECT_EQ(parameterType(Text, "remember"), "uint8_t *") << Text;
+  EXPECT_EQ(parameterType(Text, "remember", 1), "uint64_t") << Text;
+  // The text of a function that calls nothing is that of its own code.
+  EXPECT_EQ(parameterType(Text, "places"), "uint64_t") << Text;
+}
+
 // What a function tells its callers does not depend on which are written.
 TEST(FastParameters, OneFunctionsPageReadsAsTheWholeListing) {
   const std::string Text = decompileListed(Listed);
@@ -2085,6 +2198,12 @@ TEST(FastParameters, OneFunctionsPageReadsAsTheWholeListing) {
   // Of these only one calls nothing: a slot it gives a written string.
   EXPECT_EQ(Pages(Described, DescribedAt, Arch::X64, /*Calls=*/true),
             "labels ");
+  // What callers show of a parameter needs them all, so it is asked of none
+  // on AArch64, and elsewhere no function that calls nothing takes it.
+  EXPECT_EQ(Pages(GivenStrings, GivenStringsAt, Arch::X64, /*Calls=*/true),
+            "places ");
+  EXPECT_EQ(Pages(PagedStrings, PagedStringsAt, Arch::AArch64, /*Calls=*/true),
+            "places places_one ");
   EXPECT_EQ(Pages(Narrowed, NarrowedAt, Arch::X64, /*Calls=*/true),
             "ninefold lower keeps_whole upper_half product masked negated "
             "deep quotient ");

@@ -243,6 +243,9 @@ struct Function {
   bool library = false, exported = false;
   /// An executable veneer forwarding to an import (ELF PLT entry, stub).
   bool thunk = false;
+  /// Only the entry instruction, not its embedded or virtual references.
+  /// Rebuilding the function inventory discards the proof with its entry.
+  bool entryWithoutRefs = false;
   /// For a part of a function's code apart from its body, a chunk, the
   /// entry of the function it belongs to.  A chunk has no name of its own.
   std::optional<std::uint64_t> chunkOf;
@@ -355,6 +358,17 @@ public:
     rows_ = 0;
   }
   std::size_t size() const { return rows_; }
+
+  /// Sources are grouped by page, not sorted within it. Match the exact
+  /// instruction or data address without decoding a containing function.
+  template <typename Each>
+  void forSource(std::uint64_t address, Each each) const {
+    const auto block = sources_.find(blockOf(address));
+    if (block != sources_.end())
+      for (const auto &row : block->second)
+        if (row.from == address)
+          each(row);
+  }
 
   /// The rows that refer to \p address.
   std::pair<Rows::const_iterator, Rows::const_iterator>
@@ -725,6 +739,8 @@ struct Listing::Impl {
   FunctionPresentationFunction functionPresentation = nullptr;
   DiscoverFunctionsFunction discoverFunctions = nullptr;
   DiscoverFunctionsFunction discoverFunctionsStep = nullptr;
+  decltype(&neverd_session_discover_functions_cancellable) discoverInPlace =
+      nullptr;
   PointerAtFunction pointerAtQuery = nullptr;
   DataSymbolsFunction dataSymbols = nullptr;
   DataSymbolPageFunction dataSymbolPage = nullptr;
@@ -774,11 +790,12 @@ struct Listing::Impl {
   std::unordered_map<std::string, EncodingInfo> stringEncodings;
   /// Whether the engine's function detector has run for this image.
   bool discovered = false;
+  bool discoveryFailed = false;
   bool allowSteppedDiscovery = false;
   bool discoveryListingPending = false;
   OperandDialect dialect = OperandDialect::Generic;
   bool wide = true, elf = false, macho = false;
-  bool native = false;
+  bool processorImage = false, functionRecovery = false;
   unsigned addressDigits = 16, pointerSize = 8;
   std::uint64_t imageEntry = 0;
   /// Code the loader runs on its own besides the entry (DT_INIT, DT_FINI).
@@ -799,6 +816,7 @@ struct Listing::Impl {
   Listing::KeptFacts keptFacts;
   Listing::KeepFact keepFact;
   std::uint64_t functionNameGenerations = 0, nameBuilds = 0;
+  std::uint64_t entryReferenceScans = 0;
   /// What the last full build read that names and the user's items do not
   /// change: the string scan, and the import, import slot and export rows.
   std::vector<StringItem> scannedStrings;
@@ -1052,6 +1070,7 @@ struct Listing::Impl {
       return;
     discovered = true;
     if (discoverFunctions && discoverFunctions(session) < 0) {
+      discoveryFailed = true;
       indexState = IndexState::Unavailable;
       indexError = takeString(neverd_last_error(session));
     }
@@ -1071,13 +1090,14 @@ struct Listing::Impl {
     builtFunctionCount = count;
     ++generation;
     const auto arch = takeString(neverd_session_arch_name(session));
-    native = arch != "evm" && arch != "sbf";
-    dialect = operandDialect(arch);
+    const auto format = takeString(neverd_session_format_name(session));
+    processorImage = format == "Plugin";
+    functionRecovery = processorImage || (arch != "evm" && arch != "sbf");
+    dialect = processorImage ? OperandDialect::Generic : operandDialect(arch);
     const int bits = neverd_session_bitness(session);
     wide = bits != 32 && bits != 16;
     addressDigits = wide ? 16 : 8;
     pointerSize = wide ? 8 : 4;
-    const auto format = takeString(neverd_session_format_name(session));
     elf = format.find("ELF") != std::string::npos;
     macho = format.find("Mach") != std::string::npos;
     buildRegions();
@@ -1099,14 +1119,22 @@ struct Listing::Impl {
     // functions operation pages listedFunctions instead, so the cache must
     // not build that table in the background.
     if (initialFunctions && cache.writable() &&
-        listedFunctions.size() <=
-            ::neverd::limits::worker::kEngineMaxFunctionRows)
+        cacheWholeTable(listedFunctions.size()))
       cache.defer("initial-functions-" + std::to_string(count),
                   [this, catalog = functions] {
                     const auto bytes = Json::to_cbor(functionTable(catalog));
                     return std::string(bytes.begin(), bytes.end());
                   });
     discoveryListingPending = false;
+  }
+
+  bool cacheWholeTable(std::size_t count) const {
+    // Stepped discovery replaces the opening catalog. Building and copying
+    // every demangled row for a single viewport can cost more than discovery.
+    using namespace ::neverd::limits::worker;
+    return count <= kEngineMaxFunctionRows &&
+           (!allowSteppedDiscovery ||
+            count <= kEngineExecuteImplFunctionsLimitSizeFieldMax);
   }
 
   void buildInventoryKey() {
@@ -2605,6 +2633,55 @@ struct Listing::Impl {
     return instructionRows(takeJson(raw));
   }
 
+  /// A declared entry is already an instruction boundary. For an ordinary
+  /// fall-through, check both sources of the SDK's recovered disassembly:
+  /// the instruction's own lift and the entry's reference scan. If either
+  /// has evidence, keep the normal owner/CFG path to resolve it.
+  bool entryWithoutInstructionRefs(std::uint64_t address, bool reuse) {
+    // A processor's linear listing need not have flow until CFG recovery.
+    if (processorImage || !functionRecovery || !disasmEx || !codeRefs ||
+        !functionDisasm || discoveryFailed || decoded.contains(address))
+      return false;
+    auto *function = functionAtEntry(address);
+    // A discovered entry can have no recorded body size. Only consume
+    // the first complete instruction, bounded by the next entry or region.
+    if (!function || function->thunk)
+      return false;
+    if (reuse && function->entryWithoutRefs)
+      return true;
+    const int r = regionIndex(address);
+    if (r < 0 || !regions[r].exec || address >= regions[r].initializedEnd)
+      return false;
+    const auto rows =
+        takeJson(disasmEx(session, address, 1, NEVERD_DISASM_FLOW));
+    if (!rows.is_array() || rows.size() != 1)
+      return false;
+    const auto &first = rows.front();
+    // "unlifted" is also a flow. Never infer an empty answer from a
+    // missing decode, an unsupported instruction or a partial boundary.
+    if (first.contains("flow") || first.contains("target") ||
+        first.contains("refs") || jsonAddress(first.at("addr")) != address)
+      return false;
+    const auto size = jsonCount(first.at("size"));
+    if (!size || size > function->end - address ||
+        size > regions[r].initializedEnd - address ||
+        userItemOverlapping(address, size))
+      return false;
+    // The SDK limit counts functions, not instructions. Avoid repeating
+    // this entire scan, but never memoize ambiguous or positive evidence.
+    if (reuse)
+      ++entryReferenceScans;
+    const auto page = takeJson(codeRefs(session, address, 1));
+    if (!page.is_object() || !page.contains("refs") ||
+        !page.at("refs").is_array())
+      return false;
+    for (const auto &ref : page.at("refs"))
+      if (jsonAddress(ref.at(0)) == address)
+        return false;
+    function->entryWithoutRefs = reuse;
+    return true;
+  }
+
   static bool validDisasmPage(const Json &value) {
     return value.is_object() && value.value("lift_complete", false) &&
            value.contains("instructions") &&
@@ -2948,6 +3025,8 @@ struct Listing::Impl {
     auto &function = functions[index];
     if (auto it = decoded.find(function.entry); it != decoded.end())
       return it->second;
+    // The recovered body can change boundaries and outlive decode eviction.
+    function.entryWithoutRefs = false;
     readPresentation(function);
     DecodedFunction body;
     body.entry = function.entry;
@@ -2958,7 +3037,7 @@ struct Listing::Impl {
     // callee's CFG just to trim it back to this instruction delays browsing
     // and cannot contribute a frame to the forwarding entry.
     const bool forwarding = function.thunk && !function.chunkOf;
-    bool recovered = functionDisasm && native && !forwarding;
+    bool recovered = functionDisasm && functionRecovery && !forwarding;
     bool complete = true;
     RecoveredReferences recoveredRows;
     if (recovered) {
@@ -3122,7 +3201,8 @@ struct Listing::Impl {
     if (!function.size)
       function.end =
           std::max(function.entry + 1, std::min(function.end, body.end));
-    else if (body.instructionIndex.size() <= body.instructions.size() &&
+    else if (!processorImage &&
+             body.instructionIndex.size() <= body.instructions.size() &&
              trimPadding(body)) {
       function.end = body.end;
       const auto padding = [&](std::uint64_t address) {
@@ -4180,6 +4260,15 @@ struct Listing::Impl {
     access.append(permissions.empty() ? "None" : permissions,
                   ListingRole::AutoComment);
     addLine(out, item, item.start, "comment", std::move(access));
+    // A registered ISA has logical PCs and a code region, not a native
+    // segment model, pointer width or assembler calling convention.
+    if (processorImage) {
+      StyledText processor;
+      processor.append("; Processor: ", ListingRole::AutoComment);
+      processor.append(region.name, ListingRole::SegmentName);
+      addLine(out, item, item.start, "comment", std::move(processor));
+      return;
+    }
     StyledText directive;
     directive.append(segmentDirectiveName(region), ListingRole::SegmentName);
     directive.padTo(::neverd::limits::worker_config::kListingNameColumnWidth);
@@ -4516,8 +4605,9 @@ struct Listing::Impl {
         addLine(out, item, item.start, "comment", std::move(line));
       }
       // The entry point is public like every export.
-      if (function.exported || function.entry == imageEntry ||
-          runtimeEntries.contains(function.entry)) {
+      if (!processorImage &&
+          (function.exported || function.entry == imageEntry ||
+           runtimeEntries.contains(function.entry))) {
         StyledText publicLine = lead(base);
         publicLine.append("public ", ListingRole::Directive);
         publicLine.append(function.name, ListingRole::CodeName, function.entry);
@@ -4529,8 +4619,12 @@ struct Listing::Impl {
                   function.library ? ListingRole::LibraryName
                                    : ListingRole::CodeName,
                   function.entry);
-      head.padTo(base);
-      head.append("proc near", ListingRole::Directive);
+      if (processorImage)
+        head.append(":", ListingRole::Punctuation);
+      else {
+        head.padTo(base);
+        head.append("proc near", ListingRole::Directive);
+      }
       addNamedLine(out, item,
                    base -
                        ::neverd::limits::worker_config::kListingNameColumnWidth,
@@ -4678,7 +4772,7 @@ struct Listing::Impl {
         end.append(ChunkEndLead, ListingRole::AutoComment);
         end.append(owner.name, ListingRole::CodeName, owner.entry);
         addLine(out, item, item.start, "footer", std::move(end));
-      } else {
+      } else if (!processorImage) {
         end.append(function.name, ListingRole::CodeName, function.entry);
         end.padTo(base);
         end.append("endp", ListingRole::Directive);
@@ -5047,7 +5141,7 @@ struct Listing::Impl {
       instructionLines(lines, item, base);
     else
       dataLines(lines, item, base);
-    if (item.start + item.size >= regions[item.region].end) {
+    if (!processorImage && item.start + item.size >= regions[item.region].end) {
       StyledText ends =
           lead(base - ::neverd::limits::worker_config::kListingNameColumnWidth);
       ends.append(segmentDirectiveName(regions[item.region]),
@@ -5844,7 +5938,12 @@ void Listing::configureCache(std::filesystem::path folder,
 bool Listing::cachePending() const { return impl_->cache.pending(); }
 void Listing::flushCacheOne() { impl_->cache.flushOne(); }
 void Listing::flushCache() { impl_->cache.flush(); }
-Json Listing::cacheStats() const { return impl_->cache.stats(); }
+Json Listing::cacheStats() const {
+  auto stats = impl_->cache.stats();
+  if (impl_->entryReferenceScans)
+    stats["entry_reference_scans"] = impl_->entryReferenceScans;
+  return stats;
+}
 
 std::uint64_t Listing::nameBuilds() const { return impl_->nameBuilds; }
 
@@ -5867,7 +5966,7 @@ Listing::factsToKeep(std::uint64_t entry,
   if (!function || function->chunkOf)
     return facts;
   d.readPresentation(*function);
-  if (d.functionDisasm && d.native && !function->thunk &&
+  if (d.functionDisasm && d.functionRecovery && !function->thunk &&
       wanted(Impl::disasmFactsKey(entry))) {
     std::vector<std::string> pages;
     std::uint64_t cursor = 0;
@@ -6292,6 +6391,26 @@ void Listing::setSteppedDiscovery(bool enabled) {
   impl_->allowSteppedDiscovery = enabled;
 }
 
+bool Listing::enableInPlaceDiscovery() {
+  impl_->discoverInPlace = engineSymbol<decltype(impl_->discoverInPlace)>(
+      "neverd_session_discover_functions_cancellable");
+  return impl_->discoverInPlace != nullptr;
+}
+
+void Listing::discoverFunctions() {
+  impl_->discover();
+  // A separate failure while indexing references must not hide a valid list.
+  if (impl_->discoveryFailed)
+    throw Error("analysis_failed", impl_->indexError);
+}
+
+const char *Listing::functionInventory() const {
+  if (impl_->discoveryFailed)
+    return "failed";
+  return impl_->discoverFunctions && impl_->discovered ? "discovered"
+                                                       : "initial";
+}
+
 bool Listing::hasIdleWork() const {
   return (impl_->discoverFunctions && !impl_->discovered) ||
          impl_->discoveryListingPending ||
@@ -6304,16 +6423,28 @@ bool Listing::indexing() const {
          impl_->indexState == Impl::IndexState::Building;
 }
 
-bool Listing::idleStep() {
+bool Listing::idleStep(std::function<bool()> requestWaiting) {
   // Function discovery comes first, so the reference index covers its
   // functions.
   if (!impl_->discovered) {
-    if (impl_->allowSteppedDiscovery && impl_->discoverFunctionsStep) {
-      const auto status = impl_->discoverFunctionsStep(impl_->session);
-      if (!status)
+    if (impl_->discoverInPlace ||
+        (impl_->allowSteppedDiscovery && impl_->discoverFunctionsStep)) {
+      const auto waiting = [](void *context) -> int {
+        const auto &probe =
+            *static_cast<const std::function<bool()> *>(context);
+        return probe && probe();
+      };
+      const auto status =
+          impl_->discoverInPlace
+              ? impl_->discoverInPlace(impl_->session, waiting, &requestWaiting)
+              : impl_->discoverFunctionsStep(impl_->session);
+      // The cancellable call returns a count (including zero) or -2 on
+      // cancellation. The stepped API returns zero while its job runs.
+      if (impl_->discoverInPlace ? status == -2 : status == 0)
         return false;
       impl_->discovered = true;
       if (status < 0) {
+        impl_->discoveryFailed = true;
         impl_->indexState = Impl::IndexState::Unavailable;
         impl_->indexError = takeString(neverd_last_error(impl_->session));
         return true;
@@ -6503,7 +6634,8 @@ bool Listing::pageWindow(const Json &payload, PageWindow &window) {
     throw Error("invalid_address", "Address is outside the mapped image");
   // A jump or an invalidated cursor may be in an unvisited fragment, or
   // inside a decoy instruction. Paging stays a presentation-only query.
-  if (payload.contains("recover_address") && d.native && d.functionDisasm) {
+  if (payload.contains("recover_address") && d.functionRecovery &&
+      d.functionDisasm) {
     const auto target = parseAddress(stringField(payload, "recover_address"));
     const auto item = target == address ? anchor : d.itemAt(target);
     // A saved code item fixes its instruction bytes, not its function owner.
@@ -6702,9 +6834,14 @@ Json Listing::uncachedOverview(const Json &payload) {
           {"generation", std::to_string(d.generation)}};
 }
 
-Json Listing::references(std::uint64_t address, const Json &payload) {
+Json Listing::references(std::uint64_t address, const Json &payload,
+                         bool reuseEntryScans) {
   auto &d = *impl_;
-  d.discover();
+  const bool indexed = payload.value("source", "") == "index";
+  if (indexed)
+    discoverFunctions();
+  else
+    d.discover();
   d.build();
   d.buildEmbeddedReferences();
   const auto direction = stringField(
@@ -6719,6 +6856,11 @@ Json Listing::references(std::uint64_t address, const Json &payload) {
              ::neverd::limits::worker::kListingMaxReferencePage));
   Json items = Json::array();
   std::size_t total = 0;
+  // A printable-prefix alias enables reverse lookup by the text address;
+  // it is not another outgoing relocation. Filter it before pagination.
+  const auto embeddedAlias = [](std::uint64_t target, const Json &detail) {
+    return target != jsonAddress(detail.at("to"));
+  };
   const auto row = [&](std::uint64_t from, std::uint64_t to, RefKind kind) {
     const auto location = direction == "to" ? from : to;
     if (kind == RefKind::EmbeddedOffset) {
@@ -6746,11 +6888,11 @@ Json Listing::references(std::uint64_t address, const Json &payload) {
     }
     return item;
   };
-  if (direction == "to") {
+  if (direction == "to" || indexed) {
     // A computed target can be queried before its function was ever displayed.
     // Decode that owner first, so its recovered references supersede the raw
     // background scan regardless of navigation order.
-    if (d.functionDisasm && d.native)
+    if (!indexed && d.functionDisasm && d.functionRecovery)
       (void)d.functionIndex(address);
     // An explicit request finishes the background index now; it is a
     // parallel decode of every function and completes quickly.
@@ -6761,11 +6903,21 @@ Json Listing::references(std::uint64_t address, const Json &payload) {
       throw Error("unsupported", d.indexError.empty()
                                      ? "References are unavailable"
                                      : d.indexError);
+  }
+  if (direction == "to") {
     auto [begin, end] = d.referencesTo(address);
     total = static_cast<std::size_t>(end - begin);
     for (auto it = begin + std::min(offset, total);
          it != end && items.size() < limit; ++it)
       items.push_back(row(it->from, it->to, it->kind));
+  } else if (direction == "from" && indexed) {
+    d.referenceIndex.forSource(address, [&](const Reference &ref) {
+      if (ref.kind == RefKind::EmbeddedOffset &&
+          embeddedAlias(ref.to, d.embeddedDetails.at({ref.from, ref.to})))
+        return;
+      if (total++ >= offset && items.size() < limit)
+        items.push_back(row(ref.from, ref.to, ref.kind));
+    });
   } else if (direction == "from") {
     if (const auto *record = d.metadataAt(address)) {
       total = record->fields.size();
@@ -6775,7 +6927,7 @@ Json Listing::references(std::uint64_t address, const Json &payload) {
         items.push_back(
             row(record->address + field.offset, field.target, RefKind::Offset));
       }
-    } else {
+    } else if (!d.entryWithoutInstructionRefs(address, reuseEntryScans)) {
       std::vector<std::pair<std::uint64_t, RefKind>> refs;
       if (auto item = d.itemAt(address);
           item && item->kind == ItemKind::Instruction) {
@@ -6808,8 +6960,7 @@ Json Listing::references(std::uint64_t address, const Json &payload) {
     }
     for (auto it = d.embeddedDetails.lower_bound({address, 0});
          it != d.embeddedDetails.end() && it->first.first == address; ++it) {
-      // A printable-prefix alias is another lookup for the same record.
-      if (it->first.second != jsonAddress(it->second.at("to")))
+      if (embeddedAlias(it->first.second, it->second))
         continue;
       if (total >= offset && items.size() < limit)
         items.push_back(
@@ -6841,7 +6992,7 @@ Json Listing::references(std::uint64_t address, const Json &payload) {
           {"offset", offset},
           {"next_offset", complete ? Json(nullptr) : Json(offset + limit)},
           {"complete", complete},
-          {"source", "direct_references"},
+          {"source", indexed ? "index" : "direct_references"},
           {"virtual_reference_coverage", "rendered_functions"}};
 }
 
@@ -7049,10 +7200,10 @@ std::optional<std::uint64_t> Listing::chunkOwner(std::uint64_t address) {
         return *found >= 0 ? std::optional(d.ownerOf(*found).entry)
                            : std::nullopt;
     // Bytecode and older engines retain their ordinary extent lookup.
-    if (!d.functionDisasm || !d.native)
+    if (!d.functionDisasm || !d.functionRecovery)
       return d.ownerOf(f).entry;
   }
-  if (!d.functionDisasm || !d.native || d.regionIndex(address) < 0)
+  if (!d.functionDisasm || !d.functionRecovery || d.regionIndex(address) < 0)
     return std::nullopt;
   const auto middle = std::lower_bound(
       d.functions.begin(), d.functions.end(), address,
@@ -7193,7 +7344,10 @@ Json Listing::blockLines(std::uint64_t start, std::uint64_t end) {
                 function.library ? ListingRole::LibraryName
                                  : ListingRole::CodeName,
                 function.entry);
-    head.append(" proc near", ListingRole::Directive);
+    if (d.processorImage)
+      head.append(":", ListingRole::Punctuation);
+    else
+      head.append(" proc near", ListingRole::Directive);
     emit(start, head, "header");
   } else if (body.labels.contains(start) || start == function.entry) {
     StyledText label;
@@ -7279,20 +7433,53 @@ Listing::FunctionWindowStatus
 Listing::functionWindow(const FunctionWindowRequest &request,
                         FunctionWindow &window, const QueryControl &control) {
   auto &d = *impl_;
-  // Before discovery or the first listing, functionRows() can read a saved
-  // table without building the index.
+  // Before discovery, use the saved table when one is expected. On larger
+  // interactive opens, go straight to the bounded address window below.
   const auto counted = neverd_func_count(d.session);
   if (!d.built && !d.discovered && counted >= 0 &&
-      static_cast<std::size_t>(counted) <=
-          ::neverd::limits::worker::kEngineMaxFunctionRows)
+      d.cacheWholeTable(static_cast<std::size_t>(counted)))
     return FunctionWindowStatus::FitsIndex;
+  const bool addressWindow =
+      request.filter.empty() &&
+      (request.sort.empty() || request.sort == "address");
+  // A warm overview and first viewport can be answered without building
+  // the listing. Preserve that property for the function pane between them.
+  if (d.allowSteppedDiscovery && !d.discovered && d.initialPage &&
+      counted > ::neverd::limits::worker::
+                    kEngineExecuteImplFunctionsLimitSizeFieldMax &&
+      addressWindow && !request.descending && !request.offset &&
+      !request.hasSeek && !request.hasFrom) {
+    const auto page = d.cache.query(
+        "initial-function-window-" + std::to_string(counted) + "-" +
+            std::to_string(request.limit),
+        [&] {
+          d.build();
+          Json rows = Json::array();
+          for (const auto index : d.listedFunctions) {
+            if (rows.size() == request.limit)
+              break;
+            rows.push_back(d.functionRow(d.functions[index]));
+          }
+          return Json{{"total", d.listedFunctions.size()},
+                      {"rows", std::move(rows)}};
+        },
+        [&](const Json &value) {
+          if (!value.is_object() || !value.at("total").is_number_unsigned() ||
+              !value.at("rows").is_array())
+            return false;
+          const auto total = value.at("total").get<std::size_t>();
+          return total <= static_cast<std::size_t>(counted) &&
+                 value.at("rows").size() == std::min(total, request.limit);
+        });
+    window.rows = page.at("rows");
+    window.total = page.at("total").get<std::size_t>();
+    window.offset = 0;
+    return FunctionWindowStatus::Served;
+  }
   d.build();
   const auto &listed = d.listedFunctions;
   // The resident index already has every entry in address order. Demangle
   // and publish just the requested rows, even when the full table would fit.
-  const bool addressWindow =
-      request.filter.empty() &&
-      (request.sort.empty() || request.sort == "address");
   if (!addressWindow &&
       listed.size() <= ::neverd::limits::worker::kEngineMaxFunctionRows)
     return FunctionWindowStatus::FitsIndex;

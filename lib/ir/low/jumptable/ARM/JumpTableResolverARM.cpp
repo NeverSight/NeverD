@@ -8,7 +8,8 @@
 /// ARM-family architecture-gated jump-table detectors:
 ///
 ///   - tryARMTableBranch      — ARM32 TBB/TBH table-branch pattern.
-///   - tryAArch64CompactTable — AArch64 compact and word-relative tables.
+///   - tryCompactTable        — AArch64 compact and word-relative tables, and
+///                              the compact tables of ARM code.
 ///
 /// These are the only architecture-specific table recognizers; the generic
 /// resolver framework and every pattern-based (architecture-neutral) strategy
@@ -23,6 +24,9 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/lift/ARM/ARMRegs.h"
+#include "neverd/support/ISAEncoding.h"
+
+#include "llvm/Support/MathExtras.h"
 
 #include <optional>
 
@@ -161,6 +165,12 @@ bool CFGBuilder::tryARMTableBranch(const BinaryImage &Img,
     int UseSeq = -1;
     std::optional<va_t> Folded;
   } Candidate[2];
+  // Where the instruction reads the table behind itself, the other input is
+  // the selector, whatever it holds.
+  const bool TableAtPC = llvm::any_of(
+      llvm::ArrayRef(Ops[AddrAddIdx].Inputs, 2), [&](const NdVar &V) {
+        return traceToRegister(Ops, AddrAddIdx - 1, V) == armreg::PC;
+      });
   ResolverQueryScope AddressScope(*this);
   for (int Side = 0; Side < 2; ++Side) {
     const NdVar &V = Ops[AddrAddIdx].Inputs[Side];
@@ -176,7 +186,7 @@ bool CFGBuilder::tryARMTableBranch(const BinaryImage &Img,
     }
     // For a dispatch by value, both bases must be the instruction's PC.
     // No reaching register constant or index domain is needed in this case.
-    if (InlinePCOnly && Candidate[Side].Reg != armreg::PC)
+    if ((InlinePCOnly || TableAtPC) && Candidate[Side].Reg != armreg::PC)
       continue;
     if (Candidate[Side].Reg != InvalidVA) {
       bool Complete = true;
@@ -239,7 +249,7 @@ bool CFGBuilder::tryARMTableBranch(const BinaryImage &Img,
 }
 
 //===----------------------------------------------------------------------===//
-// tryAArch64CompactTable — AArch64 byte/halfword compact jump table
+// tryCompactTable — byte/halfword compact jump table
 //===----------------------------------------------------------------------===//
 
 /// Recognize the AArch64 compact-table dispatch clang emits for medium switch
@@ -253,11 +263,15 @@ bool CFGBuilder::tryARMTableBranch(const BinaryImage &Img,
 ///
 /// Unlike the PIC word table the entry base (Xt) and the relative base (Xa)
 /// differ and the entry is scaled, so it needs TargetBase + entry*EntryScale.
-bool CFGBuilder::tryAArch64CompactTable(const BinaryImage &Img,
-                                        const InsnRecord &Rec,
-                                        JumpTableInfo &Info,
-                                        size_t *CandidateEvidenceBudget) const {
-  if (!CurrentImg || CurrentImg->Arch != Arch::AArch64)
+/// GCC's ARM code counts instructions from the one it reads PC in:
+///
+///   ldrb Rn, [Rt, Rk]             ; entry = table[k]
+///   add  pc, pc, Rn, lsl #2       ; target = PC + entry << 2
+bool CFGBuilder::tryCompactTable(const BinaryImage &Img, const InsnRecord &Rec,
+                                 JumpTableInfo &Info,
+                                 size_t *CandidateEvidenceBudget) const {
+  if (!CurrentImg ||
+      (CurrentImg->Arch != Arch::AArch64 && CurrentImg->Arch != Arch::ARM))
     return false;
 
   uint64_t TargetReg = InvalidVA;
@@ -640,7 +654,18 @@ bool CFGBuilder::tryAArch64CompactTable(const BinaryImage &Img,
   // Compact byte/halfword offsets use a code anchor. Word-relative offsets
   // may instead be relative to the data table itself; every decoded target
   // still passes the common exact code-owner and target-role proofs.
-  if (LoadWidth != kAddressMemoryWordBytes &&
+  // On A32 a byte table can begin immediately after ADD pc, pc, Rn,
+  // lsl #2. The instruction's PC then names the second word of storage.
+  // Only the sums need to be code. readTableEntries also excludes sums
+  // that would land inside the recovered byte range.
+  const bool InlineARMBytes =
+      Img.Arch == Arch::ARM && Rec.Mode == InstructionMode::ARM &&
+      LoadWidth == sizeof(uint8_t) && !Signed &&
+      Shift == llvm::Log2_32(arm::kInsnSize) && TargetReg == armreg::PC &&
+      AnchorValue.isReg() && AnchorValue.Offset == armreg::PC &&
+      Ops[AddIdx].Addr == Rec.Addr && *TableBase == Rec.Addr + arm::kInsnSize &&
+      *Anchor == Rec.Addr + branch::ArmPCOffset;
+  if (LoadWidth != kAddressMemoryWordBytes && !InlineARMBytes &&
       !Img.hasExecutableCodeOwnerAt(*Anchor, ExecutableCodeOwners))
     return false;
 

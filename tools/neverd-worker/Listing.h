@@ -84,7 +84,8 @@ public:
   /// `overview`: address classes in equal linear buckets.
   Json overview(const Json &payload);
   /// `xrefs` from the reference index or, for "from", the instruction's lift.
-  Json references(std::uint64_t address, const Json &payload);
+  Json references(std::uint64_t address, const Json &payload,
+                  bool reuseEntryScans = false);
   /// `string_references`: every instruction that refers to a string, directly
   /// or through a pointer slot, as a filtered and sorted table page.
   Json stringReferences(const Json &payload);
@@ -257,11 +258,16 @@ public:
 
   /// Opt in only when the client coordinates the snapshot's memory lifetime.
   void setSteppedDiscovery(bool enabled);
+  /// Use the owner's image directly and yield discovery to foreground reads.
+  bool enableInPlaceDiscovery();
+  /// Synchronous, once per inventory. Does not build the reference index.
+  void discoverFunctions();
+  const char *functionInventory() const;
   bool hasIdleWork() const;
   /// Advance discovery/reference indexing. False while an owned discovery
   /// snapshot is computing, so the executor can wait for interactive reads.
   /// Completion is a separate step from rebuilding the derived listing.
-  bool idleStep();
+  bool idleStep(std::function<bool()> requestWaiting = {});
   /// {state, done, total, generation} of the reference index.
   Json indexState() const;
   /// Changes whenever published listing text can change.

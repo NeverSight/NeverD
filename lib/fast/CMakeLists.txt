@@ -3,19 +3,28 @@ neverd_add_item_packing()
 
 add_neverd_component_library(NeverDFast
   FastBytecode.cpp
+  FastCodeLabels.cpp
   FastDecompile.cpp
   FastElements.cpp
   FastEvaluate.cpp
   FastExplore.cpp
+  FastFixedAddresses.cpp
   FastFlow.cpp
+  FastGivenArguments.cpp
   FastGraph.cpp
   FastImageBytes.cpp
+  FastImageNames.cpp
   FastJumps.cpp
   FastKept.cpp
+  FastLibraryRecords.cpp
   FastLoopTests.cpp
+  FastOpenTables.cpp
   FastParameters.cpp
   FastPrint.cpp
+  FastPropagation.cpp
   FastPrototype.cpp
+  FastPrintRegions.cpp
+  FastPrintReturnSwitch.cpp
   FastRegisters.cpp
   FastResultBytes.cpp
   FastStructure.cpp
@@ -29,6 +38,8 @@ add_neverd_component_library(NeverDFast
   ARM/FastARMRegisters.cpp
   MIPS/FastMIPSIntrinsics.cpp
   MIPS/FastMIPSJumpTables.cpp
+  M68K/FastM68KRegisters.cpp
+  SPU/FastSPURegisters.cpp
   MIPS/FastMIPSRegisters.cpp
   PowerPC/FastPowerPCJumpTables.cpp
   PowerPC/FastPowerPCRegisters.cpp
@@ -56,27 +67,45 @@ add_neverd_component_library(NeverDFast
   LINK_LIBS neverd_item_packing
 )
 
-# Derive i386 import adjustments and Win64 kernel arguments from the
-# configured headers. Cross builds cannot necessarily run a target executable.
-if(NOT CMAKE_CROSSCOMPILING)
-  add_executable(NeverDFastImportGenerator EXCLUDE_FROM_ALL
-    X86/GenerateX86ImportPops.cpp)
-  target_link_libraries(NeverDFastImportGenerator PRIVATE NeverDTypes)
-  set_target_properties(NeverDFastImportGenerator PROPERTIES
+# Tables derived from the configured headers when NeverD is built: each by a
+# program of its own, for one source to include. Cross builds cannot
+# necessarily run a target executable; there the source reads the headers.
+function(neverd_fast_table Generator Directory Table)
+  cmake_parse_arguments(PARSE_ARGV 3 TABLE "" "FOR;DEFINITION;COMMENT"
+    "SOURCES")
+  add_executable(${Generator} EXCLUDE_FROM_ALL ${TABLE_SOURCES})
+  target_link_libraries(${Generator} PRIVATE NeverDTypes)
+  set_target_properties(${Generator} PROPERTIES
     FOLDER "NeverD/Generators"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generators")
-  set(ImportIndexDir "${CMAKE_CURRENT_BINARY_DIR}/imports/$<CONFIG>")
-  set(ImportIndex "${ImportIndexDir}/FastX86ImportPops.inc")
+  set(TableDir "${CMAKE_CURRENT_BINARY_DIR}/${Directory}/$<CONFIG>")
+  set(TablePath "${TableDir}/${Table}")
   add_custom_command(
-    OUTPUT "${ImportIndex}"
-    COMMAND "${CMAKE_COMMAND}" -E make_directory "${ImportIndexDir}"
-    COMMAND NeverDFastImportGenerator "${ImportIndex}.tmp"
-    COMMAND "${CMAKE_COMMAND}" -E rename "${ImportIndex}.tmp" "${ImportIndex}"
-    DEPENDS NeverDFastImportGenerator
-    COMMENT "Indexing Windows declarations for FAST"
+    OUTPUT "${TablePath}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${TableDir}"
+    COMMAND ${Generator} "${TablePath}.tmp"
+    COMMAND "${CMAKE_COMMAND}" -E rename "${TablePath}.tmp" "${TablePath}"
+    DEPENDS ${Generator}
+    COMMENT "${TABLE_COMMENT}"
     VERBATIM)
-  target_sources(NeverDFast PRIVATE "${ImportIndex}")
-  set_source_files_properties(X86/FastX86WindowsImports.cpp PROPERTIES
-    COMPILE_DEFINITIONS NEVERD_FAST_X86_IMPORT_INDEX
-    INCLUDE_DIRECTORIES "${ImportIndexDir}")
+  target_sources(NeverDFast PRIVATE "${TablePath}")
+  set_source_files_properties(${TABLE_FOR} PROPERTIES
+    COMPILE_DEFINITIONS ${TABLE_DEFINITION}
+    INCLUDE_DIRECTORIES "${TableDir}")
+endfunction()
+if(NOT CMAKE_CROSSCOMPILING)
+  # The i386 import adjustments and Win64 kernel arguments.
+  neverd_fast_table(NeverDFastImportGenerator imports FastX86ImportPops.inc
+    SOURCES X86/GenerateX86ImportPops.cpp
+    FOR X86/FastX86WindowsImports.cpp
+    DEFINITION NEVERD_FAST_X86_IMPORT_INDEX
+    COMMENT "Indexing Windows declarations for FAST")
+  # The records library routines take and return pointers to.
+  neverd_fast_table(NeverDFastRecordGenerator records FastLibraryRecords.inc
+    SOURCES GenerateLibraryRecords.cpp FastRecordRows.cpp
+    FOR FastLibraryRecords.cpp
+    DEFINITION NEVERD_FAST_LIBRARY_RECORDS
+    COMMENT "Indexing the records of library routines for FAST")
+else()
+  target_sources(NeverDFast PRIVATE FastRecordRows.cpp)
 endif()

@@ -111,16 +111,22 @@ bool isX86AlignmentNop(const DecodedInsn &Insn) {
 size_t
 Decoder::classifyX86Prefix(llvm::ArrayRef<uint8_t> Bytes, va_t Addr,
                            llvm::MutableArrayRef<uint32_t> Output) const {
-  return X86_scanNativeBatch(Handle, Bytes.data(), Bytes.size(), Addr,
-                             Output.data(), Output.size())
+  const auto Span = x86ModeSpan(Addr, Bytes.size());
+  const csh Scan = Span.Code32 ? X86Code32->Handle : Handle;
+  return X86_scanNativeBatch(Scan, Bytes.data(), Span.Size, Addr, Output.data(),
+                             Output.size())
       .count;
 }
 
 va_t Decoder::directX86CallTarget(llvm::ArrayRef<uint8_t> Bytes,
                                   va_t Addr) const {
+  const auto Span = x86ModeSpan(Addr, Bytes.size());
+  if (Span.Size != Bytes.size())
+    return InvalidVA;
+  const csh Scan = Span.Code32 ? X86Code32->Handle : Handle;
   va_t Target;
   const uint16_t Length =
-      X86_scanCallTarget(Handle, Bytes.data(), Bytes.size(), Addr, &Target);
+      X86_scanCallTarget(Scan, Bytes.data(), Bytes.size(), Addr, &Target);
   return Length && Length == Bytes.size() ? Target : InvalidVA;
 }
 

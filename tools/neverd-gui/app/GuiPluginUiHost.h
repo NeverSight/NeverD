@@ -8,9 +8,11 @@
 #define NEVERD_TOOLS_NEVERD_GUI_APP_GUIPLUGINUIHOST_H
 
 #include <QCoreApplication>
+#include <QFuture>
 #include <QList>
 #include <QObject>
 #include <QRect>
+#include <QSet>
 #include <functional>
 
 class QAction;
@@ -31,6 +33,7 @@ public:
                   std::function<QRect()> available, Navigate navigate);
   ~GuiPluginUiHost() override;
   std::function<void(QWidget *, const QString &)> previewObservation;
+  std::function<QFuture<bool>(const QJsonObject &)> locateDocument;
   bool contains(const QWidget *widget) const;
   QList<QAction *> menuActions(const QString &pluginId) const;
   /// Moves every view onto \p surface, another window the person works in,
@@ -40,6 +43,9 @@ public:
   /// themselves when the surface is destroyed.
   void lendViews(QWidget &surface, std::function<QRect()> available);
   void returnViews();
+  /// Default launchers must leave page actions accessible. A manually
+  /// positioned view stays where it was placed.
+  void keepClear(QWidget &control);
 
 private:
   class Binding;
@@ -47,6 +53,7 @@ private:
   void moveViews(QWidget &surface, std::function<QRect()> available);
   void scheduleLayout();
   void layoutViews();
+  void clearActions(QRect &geometry, int gap, int top) const;
 
   QWidget &Workbench;
   QWidget *Surface;
@@ -57,6 +64,7 @@ private:
   QMetaObject::Connection SurfaceGone;
   Navigate Jump;
   QList<Binding *> Bindings;
+  QSet<QWidget *> Controls;
   bool LayoutQueued = false;
 };
 } // namespace neverd::gui

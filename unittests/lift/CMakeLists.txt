@@ -1,12 +1,19 @@
 add_neverd_unittest(NeverDELFIntegerTargetTests
   AVRTests.cpp
   ELFIntegerTargetTests.cpp
+  m68k/M68KDecoderTests.cpp
+  m68k/M68KImageTests.cpp
+  m68k/M68KInstructionTests.cpp
+  spu/SPUDecoderTests.cpp
+  spu/SPUImageTests.cpp
+  spu/SPUInstructionTests.cpp
   PPC32PLTTests.cpp
   PPC64ELFv1Tests.cpp
   PPC64ELFv2Tests.cpp
   RISCVPLTTests.cpp
   RPXModulePipelineTests.cpp
   SPARCTests.cpp
+  VitaModulePipelineTests.cpp
   XtensaTests.cpp
   LINK_COMPONENTS Pipeline BackendLLVM BackendC
   LINK_LIBS LLVMObjectYAML)
@@ -40,6 +47,7 @@ add_neverd_unittest(NeverDMIPSFlowTests
   mips/MIPS16FlowTests.cpp
   mips/MicroMIPSFlowTests.cpp
   mips/MIPSControlFlowTests.cpp
+  mips/MIPSTimingCheckTests.cpp
   LINK_COMPONENTS IRMed IRLow Lift Decode)
 
 add_neverd_unittest(NeverDMIPSTests
@@ -51,6 +59,7 @@ add_neverd_unittest(NeverDMIPSIntegerTests
   mips/MIPS16MemoryTests.cpp
   mips/MIPS16FrameTests.cpp
   mips/MIPS16E2Tests.cpp
+  mips/MIPSClassicSystemTests.cpp
   mips/MIPSHistoricalTests.cpp
   mips/MIPSHistoricalScheduleTests.cpp
   mips/MIPSDSPTests.cpp
@@ -211,6 +220,11 @@ add_neverd_unittest(NeverDDirectTailCallMetadataTests
   LINK_COMPONENTS IRLow Lift
 )
 
+add_neverd_unittest(NeverDAdversarialELFTests
+  format/AdversarialELFTests.cpp
+  LINK_COMPONENTS Pipeline Fast Support
+)
+
 add_neverd_unittest(NeverDConstantBranchTests
   core/ConstantBranchTests.cpp
   LINK_COMPONENTS IRLow Lift
@@ -229,6 +243,7 @@ add_neverd_unittest(NeverDLowRunTimeBytesTests
 add_neverd_unittest(NeverDCallStackRangeTests
   core/CallStackRangeTests.cpp
   x86_64/X64CallArgumentSetupTests.cpp
+  x86_64/X64FrameGuardTests.cpp
   x86_64/X64HandlerArgumentsTests.cpp
   x86_64/X64HomeSlotsTests.cpp
   LINK_COMPONENTS IRLow Lift
@@ -360,10 +375,15 @@ add_neverd_unittest(NeverDMedConstantDivisionTests
   core/MedConstantDivisionTests.cpp
   LINK_COMPONENTS IRMed)
 
+add_neverd_unittest(NeverDX86ScalarSignsTests
+  x86_64/X86ScalarSignsTests.cpp
+  LINK_COMPONENTS IRMed)
+
 add_neverd_unittest(NeverDMedPhiRecompositionTests
   core/MedPhiRecompositionTests.cpp
   core/MedConstantPropagationTests.cpp
   core/MedDominatedSelectsTests.cpp
+  core/MedFlagConditionsTests.cpp
   LINK_COMPONENTS IRMed)
 
 add_neverd_unittest(NeverDFPParameterMaskTests
@@ -519,6 +539,7 @@ add_neverd_unittest(NeverDLiftTests
   arm32/ARM32_CoprocessorTests.cpp
   arm32/ARM32_StatusRegisterTests.cpp
   arm32/ARM32_ThreadPointerTests.cpp
+  arm32/ARM32_APCSFrameTests.cpp
   arm32/ARM32_ExtendTests.cpp
   arm32/ARM32_IntrinsicsTests.cpp
   arm32/ARM32_LiteralPoolTests.cpp
@@ -528,8 +549,10 @@ add_neverd_unittest(NeverDLiftTests
   arm32/ARM32_ObjectImmediateTests.cpp
   arm32/ARM32_PipelineE2ETests.cpp
   arm32/ARM32_PredicatedStackTests.cpp
+  arm32/ARM32_PredicationTests.cpp
   arm32/ARM32_ShiftTests.cpp
   arm32/ARM32_ThumbPCTests.cpp
+  x86/X86NEWordTests.cpp
   x86_32/X86_32_ArithTests.cpp
   x86_32/X86_32_BitOpsTests.cpp
   x86_32/X86_32_CallAbiTests.cpp
@@ -560,6 +583,7 @@ add_neverd_unittest(NeverDLiftTests
   x86_32/X86_32_DebugHighCTests.cpp
   x86_32/X86_32_DebugParamTests.cpp
   x86_32/X86_32_FunctionDiscoveryTests.cpp
+  x86_64/Win64FloatCallTests.cpp
   x86_64/X86_64_AdxMiscTests.cpp
   x86_64/X86_64_ArithTests.cpp
   x86_64/X86_64_BitOpsTests.cpp
@@ -593,6 +617,7 @@ add_neverd_unittest(NeverDLiftTests
   x86_64/X86_64_MiscTests.cpp
   x86_64/X86_64_MulDivTests.cpp
   x86_64/X86_64_ObjectImmediateTests.cpp
+  x86_64/X86_64_PartialRegisterTests.cpp
   x86_64/X86_64_PipelineE2ETests.cpp
   x86_64/X86_64_RclRcrTests.cpp
   x86_64/X86_64_RotateShiftTests.cpp
@@ -626,6 +651,7 @@ add_neverd_unittest(NeverDLiftTests
   core/LiftCommonTests.cpp
   core/LinuxSyscallTests.cpp
   core/SmcccCallTests.cpp
+  core/FlagConditionTextTests.cpp
   core/RegisterPairCallTests.cpp
   core/TargetRegInfoSubRegTests.cpp
   core/MedSSACallClobberTests.cpp
@@ -648,6 +674,7 @@ add_neverd_unittest(NeverDLiftTests
   x86_32/HighX86CallSetupTests.cpp
   core/HalfFMAHostTests.cpp
   core/HighControlFlowSemanticsTests.cpp
+  core/SourceRegionsTests.cpp
   core/LowZeroIdiomTests.cpp
   ../backend/HighSwiftEmitterTests.cpp
   ../loader/SwiftMetadataTests.cpp
@@ -657,6 +684,7 @@ add_neverd_unittest(NeverDLiftTests
   core/IntegerCallArgumentsTests.cpp
   core/HighCIntegerWidthTests.cpp
   core/HighCDemandedBytesTests.cpp
+  core/HighCArgumentValueTests.cpp
   core/HighCMemberValueTests.cpp
   core/CSourceDefinitionTests.cpp
   core/CStringCommentTests.cpp
@@ -685,9 +713,12 @@ add_neverd_unittest(NeverDLiftTests
   format/ELFARM32ModeTests.cpp
   core/PathLeavesImageTests.cpp
   format/ELFObjectBranchRelocationTests.cpp
+  format/DWARFCallTests.cpp
   format/ELFObjectDebugInfoTests.cpp
   format/COFFFunctionListingTests.cpp
+  format/ImageStorageViewTests.cpp
   format/PDBCallTests.cpp
+  format/PDBObjectTests.cpp
   format/PDBTypeTests.cpp
   format/RegistrationFunctionSelectionTests.cpp
   format/MachOLLVMNameBoundaryTests.cpp
@@ -734,6 +765,7 @@ add_neverd_unittest(NeverDLiftTests
   eh/MachOExceptionPatchTests.cpp
   core/HighSymSimplifyTests.cpp
   core/HighFrameStoreForwardingTests.cpp
+  core/HighDispatcherEntryTests.cpp
   core/HighSwitchFollowTests.cpp
   core/MedNoReturnTests.cpp
   core/InternalNoReturnTests.cpp
@@ -1753,6 +1785,7 @@ add_neverd_unittest(NeverDJumpTableTests
   core/JumpTableAddressTests.cpp
   core/JumpTableCOFFBaseTests.cpp
   core/JumpTableCOFFNarrowGuardTests.cpp
+  core/JumpTableCOFFThreadedSwitchTests.cpp
   core/JumpTableCOFFJoinedTwoLevelTests.cpp
   core/GuardExpressionTests.cpp
   core/AffineFrameStateTests.cpp
@@ -1763,7 +1796,9 @@ add_neverd_unittest(NeverDJumpTableTests
   core/ResolverPendingWalksTests.cpp
   core/ResolverLaneViewTests.cpp
   core/ResolverPointLookupTests.cpp
+  core/ResolverValueSourcesTests.cpp
   core/JumpTableCountLaneTests.cpp
+  core/IndirectJumpScopeTests.cpp
   core/IndirectTailFrameTests.cpp
   core/JumpTableEnhancedTests.cpp
   core/JumpTableFiniteSelectorTests.cpp
@@ -1917,6 +1952,10 @@ target_include_directories(NeverDSysVCallContractTests PRIVATE
   "${CMAKE_SOURCE_DIR}/lib/sdk/capi")
 target_compile_definitions(NeverDSysVCallContractTests PRIVATE
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
+if(APPLE OR WIN32)
+  target_compile_definitions(NeverDSysVCallContractTests PRIVATE
+    NEVERD_TEST_GETTEXT_INCLUDE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/host-gettext")
+endif()
 
 add_neverd_unittest(NeverDIntegerCallArgumentsTests
   core/IntegerCallArgumentsTests.cpp
@@ -2043,7 +2082,9 @@ add_neverd_unittest(NeverDHighExprUseCountsTests
 add_neverd_unittest(NeverDHighControlFlowTests
   core/CProjectionIdentifierTests.cpp
   core/HighControlFlowSemanticsTests.cpp
+  core/SourceRegionsTests.cpp
   core/HighFrameStoreForwardingTests.cpp
+  core/HighDispatcherEntryTests.cpp
   core/HighSwitchFollowTests.cpp
   core/HighIntegerSignednessTests.cpp
   core/HighNarrowLocalsTests.cpp
@@ -2470,12 +2511,15 @@ target_compile_definitions(NeverDCOFFExceptionIRTests PRIVATE
 # bodies the C routes print from them.
 add_neverd_unittest(NeverDSEHTerminationHandlerTests
   eh/SEHTerminationHandlerTests.cpp
+  eh/SEHFilterValueTests.cpp
+  eh/SEHCallbackMemoryTests.cpp
   eh/SEHExitRoutingTests.cpp
   eh/ARMSEHFinallyBodyTests.cpp
   eh/ARM64SEHLocalUnwindTests.cpp
   eh/ARMSEHLocalUnwindTests.cpp
   eh/SEHDefinitionOrderTests.cpp
   eh/SEHFaultCareTests.cpp
+  eh/SEHHoldTests.cpp
   eh/ExceptionPadValueTests.cpp
   eh/SEHRangeExitTests.cpp
   eh/SEHSharedTryLayoutTests.cpp
@@ -2543,6 +2587,7 @@ add_neverd_unittest(NeverDMsvcSourceEHTests
 )
 target_compile_definitions(NeverDMsvcSourceEHTests PRIVATE
   NEVERD_BINARY="$<TARGET_FILE:neverd>"
+  NEVERD_C_SUPPORT_DIR="${CMAKE_SOURCE_DIR}/resources/c-support"
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
 add_dependencies(NeverDMsvcSourceEHTests neverd)
 
@@ -3142,6 +3187,27 @@ add_neverd_unittest(NeverDMedProbingLoadsTests
   core/MedProbingLoadsTests.cpp
   LINK_COMPONENTS IRMed
 )
+add_neverd_unittest(NeverDMedFrameRegionsTests
+  core/MedFrameRegionsTests.cpp
+  LINK_COMPONENTS IRMed
+)
+add_neverd_unittest(NeverDFrameSizeTests
+  core/DebugFrameNameTests.cpp
+  core/FrameSizeTests.cpp
+  LINK_COMPONENTS Support
+)
+target_include_directories(NeverDFrameSizeTests PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(NeverDFrameSizeTests PRIVATE
+  TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+  NEVERD_BINARY="$<TARGET_FILE:neverd>"
+  NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
+add_dependencies(NeverDFrameSizeTests neverd)
+add_neverd_unittest(NeverDLLVMFrameRegionsTests
+  core/LLVMPrivateFrameRegionsTests.cpp
+  LINK_COMPONENTS BackendC LLVMMemoryAnalysis
+  LINK_LIBS LLVMAsmParser
+)
 add_neverd_unittest(NeverDAArch64ReturnProtectionTests
   aarch64/AArch64ReturnProtectionTests.cpp
   LINK_COMPONENTS BackendC BackendLLVM CodeGen IRHigh IRMed IRLow Decode Lift Loader
@@ -3208,6 +3274,16 @@ target_compile_definitions(NeverDByteCellScalarizationTests PRIVATE
   TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
   NEVERD_BINARY="$<TARGET_FILE:neverd>"
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}"
+)
+
+# Values a source view computes where their ways meet.
+add_neverd_unittest(NeverDEqualMergePassTests
+  pipeline/EqualMergePassTests.cpp
+  LINK_COMPONENTS Pipeline
+)
+target_include_directories(NeverDEqualMergePassTests PRIVATE
+  ${CMAKE_SOURCE_DIR}/include
+  ${LLVM_INCLUDE_DIRS}
 )
 
 # The exact word identities a source view folds after InstCombine.
@@ -3929,6 +4005,7 @@ set(ARM32_TEST_SOURCES
   arm32/test_register_pair_callback_arm.s
   arm32/test_thread_pointer_import_arm.s
   arm32/test_thread_pointer_defined_arm.s
+  arm32/test_apcs_frame_arm.s
   arm32/test_thumb_pc_reads.s
   arm32/test_module_predicated_escape_arm.s
   format/test_elf_pointer_reloc_arm32.s
@@ -5188,11 +5265,12 @@ if(LLD_EXEC)
                               ${gcc_cold_x64_stripped})
 
   # A frameless function's isolated trap part, whose FDE begins with the
-  # entry rule, entry-like parts that stay functions, and a part only a
-  # switch's table enters; linked with their symbols and stripped.
+  # entry rule, entry-like parts that stay functions, a part only a switch's
+  # table enters, and one that begins with a landing pad; linked with their
+  # symbols and stripped.
   foreach(entry_like_fixture test_gcc_frameless_cold_x64
                              test_entry_like_parts_x64
-                             test_gcc_cold_case_x64)
+                             test_gcc_cold_case_x64 test_gcc_cold_pad_x64)
     set(entry_like_src
         "${CMAKE_CURRENT_SOURCE_DIR}/x86_64/${entry_like_fixture}.s")
     set(entry_like_obj "${CMAKE_CURRENT_BINARY_DIR}/${entry_like_fixture}.o")
@@ -6093,6 +6171,18 @@ add_neverd_unittest(NeverDDebugCallReceiverTests
   core/DebugCallReceiverTests.cpp LINK_COMPONENTS Pipeline)
 add_neverd_unittest(NeverDCDisplayFrameRecordTests
   core/CDisplayFrameRecordTests.cpp LINK_COMPONENTS BackendC)
+add_neverd_unittest(NeverDHighCFrameStorageTests
+  core/CFrameRecordTests.cpp
+  core/HighCFrameStorageTests.cpp
+  core/HighCResultNamesTests.cpp
+  LINK_COMPONENTS BackendC)
+add_neverd_unittest(NeverDHighCObservedReadTests
+  core/HighCObservedReadTests.cpp
+  LINK_COMPONENTS BackendC IRHigh IRMed)
+add_neverd_unittest(NeverDCMemberCallTests
+  core/CMemberCallTests.cpp
+  LINK_COMPONENTS BackendC
+  LINK_LIBS LLVMAsmParser)
 
 add_neverd_unittest(NeverDCOFFOrdinalImportTests
   format/COFFOrdinalImportTests.cpp

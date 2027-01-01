@@ -9,8 +9,8 @@
 #include "ChooserView.h"
 #include "CodeView.h"
 #include "CommandInput.h"
-#include "ComparisonDialog.h"
 #include "ConnectionsDialog.h"
+#include "DevicePixels.h"
 #include "DiagnosticText.h"
 #include "DialogReturnKey.h"
 #include "DisassemblyView.h"
@@ -41,7 +41,6 @@
 #include "JumpDialog.h"
 #include "KeepTranslated.h"
 #include "Language.h"
-#include "LineageDialog.h"
 #include "LinkDispatch.h"
 #include "ListingView.h"
 #include "LoadFileDialog.h"
@@ -86,7 +85,6 @@
 #include "X87CapabilitiesDialog.h"
 #include "mcp/GuiSessionBroker.h"
 #include "mcp/McpConnectionManager.h"
-#include "web/PackageReviewDialog.h"
 
 #include "neverd/ReleaseIdentity.h"
 #include "neverd/sdk/Limits.h"
@@ -94,6 +92,7 @@
 #include "neverd/support/NumericInput.h"
 #include "neverd/update/Update.h"
 
+#include <QAbstractButton>
 #include <QAbstractItemView>
 #include <QAbstractTableModel>
 #include <QAction>
@@ -113,11 +112,13 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFont>
 #include <QFormLayout>
 #include <QFutureWatcher>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QHelpEvent>
 #include <QIcon>
 #include <QInputDialog>
 #include <QItemSelectionModel>
@@ -180,6 +181,7 @@
 #include <kddockwidgets/core/DockWidget.h>
 #include <kddockwidgets/core/DropArea.h>
 #include <kddockwidgets/core/FloatingWindow.h>
+#include <kddockwidgets/core/Group.h>
 #include <kddockwidgets/core/Layout.h>
 #include <kddockwidgets/core/MainWindow.h>
 #include <kddockwidgets/qtcommon/View.h>
@@ -201,6 +203,14 @@ ActionId lockColorAction(int slot) {
 
 constexpr char LayoutFileName[] = "desktop.json";
 enum class DesktopFrame { Keep, Restore };
+
+QWidget *raiseWorkbenchWindow(QWidget *owner) {
+  if (owner->isMinimized())
+    owner->setWindowState(owner->windowState() & ~Qt::WindowMinimized);
+  owner->raise();
+  owner->activateWindow();
+  return owner;
+}
 
 QJsonObject layoutRect(const QRect &rect) {
   return {{"x", rect.x()},
@@ -327,7 +337,6 @@ constexpr char ExtensionsDock[] = "extensions";
 constexpr char LocalTypesDock[] = "local-types";
 constexpr char TypeLibrariesDock[] = "type-libraries";
 constexpr char PathfinderDock[] = "pathfinder";
-constexpr char ObjectInspectorDock[] = "object-inspector";
 
 QString chooserDockId(ChooserKind kind) {
   return QStringLiteral("chooser-%1").arg(int(kind));
@@ -823,16 +832,32 @@ class ShortcutDelegate final : public QStyledItemDelegate {
 public:
   static constexpr int UnassignedRole = Qt::UserRole + 1;
   static constexpr int SourceTitleRole = Qt::UserRole + 2;
+  static constexpr int LabelsRole = Qt::UserRole + 3;
   using QStyledItemDelegate::QStyledItemDelegate;
 
   QSize sizeHint(const QStyleOptionViewItem &option,
                  const QModelIndex &index) const override {
     auto size = QStyledItemDelegate::sizeHint(option, index);
     if (index.column() == 1 && !index.data(UnassignedRole).toBool())
-      size = size.expandedTo(
-          keyHintSize(option.fontMetrics, index.data().toString()) +
-          QSize(2 * margin, 0));
+      size =
+          size.expandedTo(keyHintsSize(option.fontMetrics,
+                                       index.data(LabelsRole).toStringList()) +
+                          QSize(2 * margin, 0));
     return size;
+  }
+
+  bool helpEvent(QHelpEvent *event, QAbstractItemView *view,
+                 const QStyleOptionViewItem &option,
+                 const QModelIndex &index) override {
+    if (event->type() == QEvent::ToolTip && index.column() == 1 &&
+        !index.data(UnassignedRole).toBool()) {
+      // Scrolling can hide a binding even in a column wide enough for both.
+      const auto hint =
+          keyBounds(option, index.data(LabelsRole).toStringList());
+      if (!hint.isEmpty() && view->viewport()->rect().contains(hint))
+        return false;
+    }
+    return QStyledItemDelegate::helpEvent(event, view, option, index);
   }
 
   void paint(QPainter *painter, const QStyleOptionViewItem &option,
@@ -841,29 +866,37 @@ public:
       return QStyledItemDelegate::paint(painter, option, index);
     QStyleOptionViewItem item = option;
     initStyleOption(&item, index);
-    const auto keys = item.text;
-    const auto bounds = item.rect.adjusted(margin, 0, -margin, 0);
-    const auto size = keyHintSize(item.fontMetrics, keys);
-    if (size.width() > bounds.width())
+    const auto keys = index.data(LabelsRole).toStringList();
+    const auto hint = keyBounds(item, keys);
+    if (hint.isEmpty())
       return QStyledItemDelegate::paint(painter, option, index);
     // Let the view paint selection and focus; the cap is just the label.
     item.text.clear();
     const auto *style =
         item.widget ? item.widget->style() : QApplication::style();
     style->drawControl(QStyle::CE_ItemViewItem, &item, painter, item.widget);
-    const auto hint = QStyle::alignedRect(
-        item.direction, Qt::AlignLeading | Qt::AlignVCenter, size, bounds);
     const auto role = item.state & QStyle::State_Selected
                           ? QPalette::HighlightedText
                           : QPalette::Text;
     painter->save();
     painter->setFont(item.font);
-    paintKeyHint(*painter, hint, keys, item.palette.color(role));
+    paintKeyHints(*painter, hint, keys, item.direction,
+                  item.palette.color(role));
     painter->restore();
   }
 
 private:
   static constexpr int margin = ::neverd::limits::gui_config::kKeyHintInset;
+
+  static QRect keyBounds(const QStyleOptionViewItem &item,
+                         const QStringList &keys) {
+    const auto bounds = item.rect.adjusted(margin, 0, -margin, 0);
+    const auto size = keyHintsSize(item.fontMetrics, keys);
+    if (size.width() > bounds.width())
+      return {};
+    return QStyle::alignedRect(
+        item.direction, Qt::AlignLeading | Qt::AlignVCenter, size, bounds);
+  }
 
 protected:
   void initStyleOption(QStyleOptionViewItem *option,
@@ -876,6 +909,9 @@ protected:
       option->text = QStringLiteral("—");
       option->palette.setColor(
           QPalette::Text, option->palette.color(QPalette::PlaceholderText));
+    } else if (index.column() == 1) {
+      // Preserve key order when a narrow column falls back to plain text.
+      option->text = leftToRight(option->text);
     }
   }
 };
@@ -960,6 +996,59 @@ MainWindow::MainWindow(Session &session, McpConnectionManager &mcp,
   connect(plugins_, &AnalysisPlugins::navigateRequested, this,
           &MainWindow::navigate);
   connect(plugins_, &AnalysisPlugins::message, output_, &OutputWindow::append);
+  // Reports belong to the current processor mapping, not to a background
+  // task or a separately opened document. Never interpret plugin text as HTML.
+  auto *reports = new QMenu(plugins_);
+  reports->setObjectName(QStringLiteral("processorReports"));
+  connect(plugins_->menu(), &QMenu::aboutToShow, this, [this, reports] {
+    reports->clear();
+    const auto &metadata = session_.metadata();
+    const auto items = metadata.value("processor_reports").toObject();
+    const auto title = metadata.value("processor_plugin").toString();
+    reports->setTitle(title);
+    reports->menuAction()->setVisible(!items.isEmpty() && !hasBytecode());
+    if (!plugins_->menu()->actions().contains(reports->menuAction()))
+      plugins_->menu()->addMenu(reports);
+    for (const auto &key : items.keys()) {
+      auto *action = reports->addAction(key);
+      connect(action, &QAction::triggered, this,
+              [this, key, title, epoch = session_.epoch()] {
+                if (epoch != session_.epoch() || !session_.loaded() ||
+                    hasBytecode())
+                  return;
+                const auto id = QStringLiteral("processorReport");
+                auto *dock = docks_.value(id);
+                if (!dock) {
+                  auto *text = new QPlainTextEdit;
+                  text->setObjectName(id);
+                  text->setReadOnly(true);
+                  text->setLineWrapMode(QPlainTextEdit::NoWrap);
+                  dock =
+                      makeDock(id, nullptr, QStringLiteral("text_view"), text);
+                  connect(&session_, &Session::stateChanged, text,
+                          [this, dock, text] {
+                            if (!session_.loaded() ||
+                                text->property("epoch").toULongLong() !=
+                                    session_.epoch()) {
+                              text->clear();
+                              dock->forceClose();
+                            }
+                          });
+                }
+                auto *text = qobject_cast<QPlainTextEdit *>(dock->widget());
+                text->setProperty("epoch", QVariant::fromValue(epoch));
+                text->setFont(Theme::instance().codeFont());
+                text->setPlainText(session_.metadata()
+                                       .value("processor_reports")
+                                       .toObject()
+                                       .value(key)
+                                       .toString());
+                dock->setTitle(title + QStringLiteral(" — ") + key);
+                openDock(dock);
+                text->setFocus();
+              });
+    }
+  });
   buildStatusBar();
   connectSession();
   microsoftSymbols_ = new MicrosoftSymbols(session_, this);
@@ -1012,11 +1101,15 @@ MainWindow::MainWindow(Session &session, McpConnectionManager &mcp,
   instances_.setInfo([this] { return instanceInfo(); });
   // The workbench owns navigation, edit approval and receipts. The optional
   // chat plugin only supplies the command to send an observation back.
-  instances_.setHandoffHandler({"location", "rename", "undo", "receipt"},
-                               [this](auto *peer, const auto &request) {
-                                 handleHandoff(peer, request);
-                               });
+  instances_.setHandoffHandler(
+      {"location", "document", "rename", "undo", "receipt"},
+      [this](auto *peer, const auto &request) {
+        handleHandoff(peer, request);
+      });
   if (!bundledHarnessManifest.isEmpty()) {
+    pluginUi_->locateDocument = [this](const QJsonObject &position) {
+      return locateDocument(position);
+    };
     pluginUi_->previewObservation = [this](QWidget *owner,
                                            const QString &question) {
       previewObservation(owner, question);
@@ -1140,39 +1233,10 @@ bool MainWindow::eventFilter(QObject *object, QEvent *event) {
     auto *modal = QApplication::activeModalWidget();
     if (workbench && (!modal || (quickStart && modal == quickStart_)) &&
         drop->mimeData()->hasUrls()) {
-      const auto urls = drop->mimeData()->urls();
-      const auto path = urls.size() == 1 && urls.first().isLocalFile()
-                            ? urls.first().toLocalFile()
-                            : QString();
-      // One session holds one file. Opening must never tell the source to
-      // move/delete it, including when Shift proposes a move operation.
-      if (!QFileInfo(path).isAbsolute() || !QFileInfo(path).isFile() ||
-          !(drop->possibleActions() & (Qt::CopyAction | Qt::LinkAction))) {
-        drop->ignore();
-        return true;
-      }
-      drop->setDropAction(drop->possibleActions() & Qt::CopyAction
-                              ? Qt::CopyAction
-                              : Qt::LinkAction);
-      drop->accept();
-      if (event->type() != QEvent::Drop && quickStart)
-        if (auto *start = qobject_cast<QuickStartDialog *>(quickStart_.data()))
-          start->showDropTarget(true);
-      if (event->type() == QEvent::Drop) {
-        startupQuickStartPending_ = false;
-        // Leave the native drop callback before opening or asking about
-        // unsaved changes. The window owns the queued callback's lifetime.
-        // A file dropped on the quick start starts as New does.
-        const QPointer<QuickStartDialog> start =
-            quickStart ? qobject_cast<QuickStartDialog *>(quickStart_.data())
-                       : nullptr;
-        QTimer::singleShot(0, this, [this, path, start] {
-          if (start)
-            start->startNew(path);
-          else if (!openElsewhere(path, true))
-            chooseLoader(path);
-        });
-      }
+      handleFileDrop(widget, drop,
+                     quickStart
+                         ? qobject_cast<QuickStartDialog *>(quickStart_.data())
+                         : nullptr);
       return true;
     }
   }
@@ -1188,10 +1252,16 @@ bool MainWindow::eventFilter(QObject *object, QEvent *event) {
       return true;
     }
   }
-  if (event->type() == QEvent::Show)
+  if (event->type() == QEvent::Show) {
     if (auto *input = qobject_cast<QInputDialog *>(object))
       input->setMinimumWidth(
           ::neverd::limits::gui_config::kMainWindowInputDialogWidth);
+    // Review pages replace Output and can add their own controls later
+    // (for example, an edit bar or a nested comparison review).
+    if (auto *button = qobject_cast<QAbstractButton *>(object);
+        pluginUi_ && button && inReview(button))
+      pluginUi_->keepClear(*button);
+  }
   if (auto *code = qobject_cast<CodeView *>(object)) {
     // Reopening rejoins this pane's analysis or reads its completed result,
     // independently of the assembly cursor.
@@ -1208,11 +1278,6 @@ bool MainWindow::eventFilter(QObject *object, QEvent *event) {
     if (event->type() == QEvent::Hide && code->text()->loading())
       code->text()->cancel(true);
   }
-  if (updateLabel_ && object->objectName() == QLatin1String("updateStatus") &&
-      event->type() == QEvent::MouseButtonRelease) {
-    showCheckUpdates(true);
-    return true;
-  }
   return KDDockWidgets::QtWidgets::MainWindow::eventFilter(object, event);
 }
 
@@ -1222,6 +1287,7 @@ MainWindow::~MainWindow() {
   // context and outlive them. View teardown releases queries, whose session
   // notifications refresh that context: it must not reach a view being
   // destroyed.
+  session_.pluginServices().setDocumentProvider({});
   plugins_->setSelectionProvider({});
   delete std::exchange(pluginUi_, nullptr);
   qApp->removeEventFilter(this);
@@ -1461,19 +1527,6 @@ MainWindow::Dock *MainWindow::dockNamed(const QString &name) {
     return makeDock(name, QT_TR_NOOP("Type Libraries"),
                     QStringLiteral("type_libraries"), typeLibraries_);
   }
-  if (name == QLatin1String(ObjectInspectorDock)) {
-    objectInspector_ = new ObjectInspectorView(session_.workerPath());
-    objectInspector_->setDisassemblyInput(session_.filePath());
-    const auto updateInput = [this] {
-      objectInspector_->setDisassemblyInput(session_.filePath());
-    };
-    connect(&session_, &Session::opened, objectInspector_, updateInput);
-    connect(&session_, &Session::unloaded, objectInspector_, updateInput);
-    connect(objectInspector_, &ObjectInspectorView::disassemblyRequested, this,
-            [this](Address address) { navigate(address); });
-    return makeDock(name, QT_TR_NOOP("Object Inspector"),
-                    QStringLiteral("view_details"), objectInspector_);
-  }
   if (name == QLatin1String(PathfinderDock)) {
     pathfinder_ = new PathfinderView(session_, space_);
     connect(pathfinder_, &PathfinderView::activated, this,
@@ -1487,7 +1540,16 @@ MainWindow::Dock *MainWindow::dockNamed(const QString &name) {
   for (int kind = 0; kind < int(ChooserKind::Count); ++kind)
     if (name == chooserDockId(ChooserKind(kind)))
       return chooserDock(ChooserKind(kind));
-  return nullptr;
+  auto *review = makeReviewDock(name);
+  if (review) {
+    // Wait until the new current tab and the old one agree. Switching
+    // directly between reviews must not reopen and close the side panes.
+    for (auto changed : {&Dock::isCurrentTabChanged, &Dock::isOpenChanged,
+                         &Dock::isFloatingChanged})
+      connect(review, changed, this, &MainWindow::fitReviewSpace,
+              Qt::QueuedConnection);
+  }
+  return review;
 }
 
 bool MainWindow::isToolPane(const QWidget *view) const {
@@ -1603,6 +1665,63 @@ void MainWindow::openDock(Dock *dock, KDDockWidgets::Location edge,
   dock->open();
   if (!option.preservesCurrentTab())
     dock->raise();
+}
+
+void MainWindow::revealReviewDock(Dock *dock) {
+  leaveFocusMode();
+  openDock(dock);
+  fitReviewSpace();
+  // Selecting the current tab doesn't activate its window. The command
+  // can come from a comparison detail window or the other side of a split.
+  auto *content = dock->widget();
+  auto *owner = raiseWorkbenchWindow(content->window());
+  auto *last = content->focusWidget();
+  if (!last || last->window() != owner || !last->isEnabled() ||
+      !last->isVisibleTo(content))
+    last = content;
+  last->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::fitReviewSpace() {
+  // A review opened from Quick Start has no native program to navigate.
+  // Use the whole document area. Never disturb a loaded program, a
+  // detached tool or a pane grouped with other tabs by the user.
+  const auto here = [this](QWidget *page) {
+    return page && page->window() == this && page->isVisibleTo(this);
+  };
+  if (!isVisible() || session_.loaded() || hasBytecode() ||
+      !reviewInWorkbench()) {
+    restoreReviewSpace();
+    return;
+  }
+  if (reviewSpace_)
+    return;
+  auto &space = reviewSpace_.emplace();
+  space.band = here(navigationToolbar_);
+  if (space.band)
+    navigationToolbar_->hide();
+  for (auto *dock : {docks_.value(FunctionsDock), docks_.value(OutputDock)})
+    if (here(dock->widget()) && dock->group() &&
+        dock->group()->dockWidgetCount() == 1) {
+      space.panes.append(dock);
+      dock->forceClose();
+    }
+}
+
+void MainWindow::restoreReviewSpace() {
+  if (!reviewSpace_)
+    return;
+  // KDDockWidgets keeps the old split positions, including custom sizes.
+  // Reopen only what we parked, not what the user had already closed.
+  if (reviewSpace_->band)
+    navigationToolbar_->show();
+  for (auto *dock : reviewSpace_->panes)
+    if (!dock->isOpen())
+      openDock(dock,
+               dock->widget() == functions_ ? KDDockWidgets::Location_OnLeft
+                                            : KDDockWidgets::Location_OnBottom,
+               KDDockWidgets::InitialVisibilityOption::PreserveCurrentTab);
+  reviewSpace_.reset();
 }
 
 void MainWindow::buildDocks() {
@@ -2004,12 +2123,42 @@ void MainWindow::showOverview() {
 // label for accessibility, even when only the two ends fit on screen.
 class MainWindow::StatusLabel final : public QLabel {
 public:
-  StatusLabel(QStatusBar *bar, const QString &name, const QString &glyph,
-              bool summary = false)
-      : QLabel(bar), glyph_(rowIcon(glyph)), summary_(summary) {
-    setObjectName(name);
+  enum class Role { Direction, Disk, File };
+
+  StatusLabel(QStatusBar *bar, Role role) : QLabel(bar), role_(role) {
     setTextFormat(Qt::PlainText);
-    setProperty("statusLine", !summary);
+    switch (role_) {
+    case Role::Direction: {
+      setObjectName(QStringLiteral("searchDirectionStatus"));
+      // Emphasize the current mode without pinning the UI size or family.
+      QFont active;
+      active.setWeight(std::max(font().weight(), QFont::Medium));
+      setFont(active);
+      break;
+    }
+    case Role::Disk:
+      setObjectName(QStringLiteral("diskStatus"));
+      setProperty("statusLine", true);
+      glyph_ = rowIcon(QStringLiteral("drive"));
+      break;
+    case Role::File:
+      setObjectName(QStringLiteral("fileStatus"));
+      glyph_ = rowIcon(QStringLiteral("bytes"));
+      break;
+    }
+  }
+
+  void setFile(const QString &summary, const QString &path) {
+    // Opening a different file with the same format must refresh the path.
+    // Query replies also update this bar; build the tooltip only on change.
+    if (text() == summary && file_ == path)
+      return;
+    file_ = path;
+    setText(summary);
+    setToolTip(summary.isEmpty()
+                   ? QString()
+                   : Qt::convertFromPlainText(summary + '\n' +
+                                              QDir::toNativeSeparators(path)));
   }
 
   void setDirection(bool down) {
@@ -2022,42 +2171,65 @@ public:
 
   QSize sizeHint() const override {
     auto size = QLabel::sizeHint();
-    size.setWidth(text().isEmpty() ? 0 : size.width() + IconRoom);
+    size.setWidth(text().isEmpty() ? 0
+                                   : size.width() + leadingInset() + IconRoom);
     return size;
   }
 
   QSize minimumSizeHint() const override {
     auto size = QLabel::minimumSizeHint();
-    size.setWidth(summary_ || text().isEmpty() ? 0 : size.width() + IconRoom);
+    size.setWidth(role_ == Role::File || text().isEmpty()
+                      ? 0
+                      : size.width() + leadingInset() + IconRoom);
     return size;
   }
 
 protected:
   void paintEvent(QPaintEvent *) override {
     auto room = contentsRect();
-    if (text().isEmpty() || room.width() <= IconRoom)
+    if (text().isEmpty() || room.isEmpty())
       return;
     QPainter painter(this);
-    auto symbol = room;
-    symbol.setWidth(IconSize);
-    glyph_.paint(&painter,
-                 QStyle::visualRect(layoutDirection(), contentsRect(), symbol));
-    room.setLeft(room.left() + IconRoom);
+    const auto visual = [this](const QRect &area) {
+      return QStyle::visualRect(layoutDirection(), rect(), area);
+    };
+    if (role_ == Role::Disk) {
+      // The divider leaves with the disk label during a temporary message.
+      const int inset = room.height() / 4;
+      const QRect rule(0, room.top() + inset, 1, room.height() - 2 * inset);
+      fillDeviceLine(painter, visual(rule), Qt::Vertical,
+                     Theme::instance().chrome("Separator"));
+    }
+    // Keep the summary against the trailing edge as it sheds its glyph,
+    // then its middle. At large type the glyphs stay square.
+    const bool showGlyph = role_ != Role::File || width() >= sizeHint().width();
+    if (showGlyph) {
+      const int side = std::min(IconSize, room.height());
+      const QRect symbol(room.left() + leadingInset() + (IconSize - side) / 2,
+                         room.top() + (room.height() - side) / 2, side, side);
+      glyph_.paint(&painter, visual(symbol));
+      room.setLeft(room.left() + leadingInset() + IconRoom);
+    }
     const auto caption =
         fontMetrics().elidedText(text(), Qt::ElideMiddle, room.width());
-    style()->drawItemText(
-        &painter, QStyle::visualRect(layoutDirection(), contentsRect(), room),
-        Qt::AlignLeading | Qt::AlignVCenter | Qt::TextSingleLine, palette(),
-        isEnabled(), caption, foregroundRole());
+    const auto alignment = QStyle::visualAlignment(
+        layoutDirection(), showGlyph ? Qt::AlignLeading : Qt::AlignTrailing);
+    style()->drawItemText(&painter, visual(room),
+                          alignment | Qt::AlignVCenter | Qt::TextSingleLine,
+                          palette(), isEnabled(), caption, foregroundRole());
   }
 
 private:
+  // Balance the status bar's inter-item gap across the divider.
+  int leadingInset() const { return role_ == Role::Disk ? IconGap : 0; }
+
   static constexpr int IconSize =
       ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
-  static constexpr int IconRoom =
-      IconSize + ::neverd::limits::gui_config::kStatusGlyphGap;
+  static constexpr int IconGap = ::neverd::limits::gui_config::kStatusGlyphGap;
+  static constexpr int IconRoom = IconSize + IconGap;
   QIcon glyph_;
-  bool summary_;
+  QString file_;
+  Role role_;
 };
 
 void MainWindow::buildStatusBar() {
@@ -2066,17 +2238,26 @@ void MainWindow::buildStatusBar() {
   bar->setSizeGripEnabled(false);
   progress_ = new AnalysisProgress(this);
   analysisIndicator_ = new AnalysisIndicator(*progress_, bar);
-  directionLabel_ = new StatusLabel(
-      bar, QStringLiteral("searchDirectionStatus"), QStringLiteral("down"));
-  diskLabel_ = new StatusLabel(bar, QStringLiteral("diskStatus"),
-                               QStringLiteral("drive"));
-  fileLabel_ = new StatusLabel(bar, QStringLiteral("fileStatus"),
-                               QStringLiteral("bytes"), true);
-  updateLabel_ = new StatusLabel(bar, QStringLiteral("updateStatus"),
-                                 QStringLiteral("sync"));
-  updateLabel_->setCursor(Qt::PointingHandCursor);
-  updateLabel_->hide();
-  updateLabel_->installEventFilter(this);
+  directionLabel_ = new StatusLabel(bar, StatusLabel::Role::Direction);
+  diskLabel_ = new StatusLabel(bar, StatusLabel::Role::Disk);
+  fileLabel_ = new StatusLabel(bar, StatusLabel::Role::File);
+  // Unlike the adjacent status labels this is an action. Use a real button
+  // so keyboard activation and cancelling a press behave like other tools.
+  updateButton_ = new QToolButton(bar);
+  updateButton_->setObjectName(QStringLiteral("updateStatus"));
+  updateButton_->setAutoRaise(true);
+  updateButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  constexpr int side =
+      ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
+  updateButton_->setIconSize(QSize(side, side));
+  updateButton_->setIcon(rowIcon(QStringLiteral("sync")));
+  updateButton_->setCursor(Qt::PointingHandCursor);
+  updateButton_->setFocusPolicy(Qt::TabFocus);
+  keepTranslated(*updateButton_,
+                 [this] { updateButton_->setText(tr("Update available")); });
+  updateButton_->hide();
+  connect(updateButton_, &QToolButton::clicked, this,
+          [this] { showCheckUpdates(true); });
   analysisIndicator_->setIdleToolTip(
       tr("Background analysis: references and labels are indexed while you "
          "browse"));
@@ -2090,7 +2271,7 @@ void MainWindow::buildStatusBar() {
           [this](const QString &text) { output_->append(text, 0); });
   bar->addWidget(directionLabel_);
   bar->addWidget(diskLabel_);
-  bar->addPermanentWidget(updateLabel_);
+  bar->addPermanentWidget(updateButton_);
   bar->addPermanentWidget(fileLabel_);
 }
 
@@ -2108,6 +2289,8 @@ void MainWindow::connectSession() {
 
   connect(&session_, &Session::bytecodeOpened, this, &MainWindow::showBytecode);
   connect(&session_, &Session::opened, this, [this] {
+    restoreReviewSpace();
+    updateObjectInspector(true);
     closeBytecode();
     pseudocodeAfterJump_.reset();
     disassembly_ = primaryDisassembly_;
@@ -2141,12 +2324,14 @@ void MainWindow::connectSession() {
   // What waited for a file that did not open is not for the next one. A link
   // waiting with a program open waits for that program's addresses.
   connect(&session_, &Session::openFailed, this, [this] {
+    updateObjectInspector();
     pendingCommands_.clear();
     if (!session_.loaded())
       pendingLink_.reset();
   });
   session_.setStateProvider([this] { return projectState(); });
   connect(&session_, &Session::unloaded, this, [this] {
+    updateObjectInspector();
     pseudocodeAfterJump_.reset();
     closeTransientDocks();
     ++searchSerial_;
@@ -2639,8 +2824,20 @@ QJsonObject MainWindow::instanceInfo() const {
       {QStringLiteral("version"), QCoreApplication::applicationVersion()},
       {QStringLiteral("loaded"), session_.loaded()}};
   if (!session_.loaded()) {
-    if (session_.opening())
+    if (session_.opening()) {
       info.insert(QStringLiteral("opening"), session_.openingFile());
+    } else if (hasBytecode()) {
+      // Keep "loaded" reserved for native projects. Never publish a path,
+      // draft or cursor as part of document discovery.
+      auto document = bytecode_->identity();
+      if (!document.isEmpty()) {
+        document["generation"] =
+            session_.pluginServices().currentContext()["project_id"];
+        document["revision"] = QStringLiteral("1");
+        document["project"] = QFileInfo(bytecode_->path()).fileName();
+        info["reader"] = document;
+      }
+    }
     return info;
   }
   info.insert("generation",
@@ -2792,6 +2989,10 @@ void MainWindow::navigateExpression(const QString &text) {
 }
 
 void MainWindow::navigateHistory(bool forward, std::size_t steps) {
+  if (hasBytecode()) {
+    bytecode_->navigateHistory(forward, steps);
+    return;
+  }
   const auto serial = ++codeNavigationSerial_;
   hexFollower_.clear();
   if (forward ? !disassembly_->canGoForward() : !disassembly_->canGoBack())
@@ -2851,6 +3052,28 @@ void MainWindow::addHistoryLists(QToolBar &toolbar) {
 
 void MainWindow::showHistoryList(QMenu &menu, bool forward) {
   menu.clear();
+  if (hasBytecode()) {
+    const auto version = bytecode_->code()->text()->documentVersion();
+    std::size_t steps = 0;
+    for (auto title : bytecode_->stops(forward)) {
+      // Keep a long member's line or PC visible. A tab in its name
+      // isn't a menu shortcut.
+      title.replace(u'\t', u' ');
+      auto label = menu.fontMetrics().elidedText(
+          title, Qt::ElideMiddle,
+          ::neverd::limits::gui_config::kMenuLabelWidth);
+      auto *item = menu.addAction(label.replace(u'&', QStringLiteral("&&")));
+      item->setToolTip(Qt::convertFromPlainText(title));
+      item->setStatusTip(title);
+      connect(item, &QAction::triggered, this,
+              [this, forward, steps = ++steps, version] {
+                if (hasBytecode() && !session_.opening() &&
+                    bytecode_->code()->text()->documentVersion() == version)
+                  bytecode_->navigateHistory(forward, steps);
+              });
+    }
+    return;
+  }
   const auto stops = disassembly_->stops(forward);
   const int digits = session_.bitness() == 64 ? 16 : 8;
   // The code in focus goes back along: a stop it left names the line it
@@ -2948,40 +3171,7 @@ void MainWindow::connectActions() {
       output_->append(tr("Cannot start a new instance: %1").arg(error), 2);
   });
   on(ActionId::FileOpen, [this] { openDialog(); });
-  const auto openObjectInspector = [this](const QString &Path) {
-    auto *dock = dockNamed(QString::fromLatin1(ObjectInspectorDock));
-    objectInspector_->setInput(Path);
-    openDock(dock);
-  };
-  on(ActionId::FileObjectInspector, [this, openObjectInspector] {
-    const auto Path = QFileDialog::getOpenFileName(commandWindow(),
-                                                   tr("Inspect an artifact"));
-    if (!Path.isEmpty())
-      openObjectInspector(Path);
-  });
-  on(ActionId::FileObjectInspectorDirectory, [this, openObjectInspector] {
-    const auto Path = QFileDialog::getExistingDirectory(
-        commandWindow(), tr("Inspect an artifact folder"));
-    if (!Path.isEmpty())
-      openObjectInspector(Path);
-  });
-  on(ActionId::ViewObjectInspector,
-     [this, openObjectInspector] { openObjectInspector(session_.filePath()); });
-  on(ActionId::FileLineage, [this] {
-    if (!lineage_)
-      lineage_ = new LineageDialog(session_.workerPath(), this);
-    lineage_->show();
-    lineage_->raise();
-    lineage_->activateWindow();
-  });
-  on(ActionId::FileCompare, [this] {
-    if (!comparison_)
-      comparison_ = new ComparisonDialog(session_.workerPath(),
-                                         session_.filePath(), this);
-    comparison_->show();
-    comparison_->raise();
-    comparison_->activateWindow();
-  });
+  connectReviewActions();
   on(ActionId::FileJVMRecovery, [this] {
     if (!jvmRecovery_)
       jvmRecovery_ = new JVMRecoveryDialog(session_.workerPath(), this);
@@ -3006,14 +3196,6 @@ void MainWindow::connectActions() {
     luaRecovery_->show();
     luaRecovery_->raise();
     luaRecovery_->activateWindow();
-  });
-  on(ActionId::FilePackageReview, [this] {
-    if (!packageReview_)
-      packageReview_ =
-          new web::PackageReviewDialog(session_.workerPath(), this);
-    packageReview_->show();
-    packageReview_->raise();
-    packageReview_->activateWindow();
   });
   on(ActionId::FileReload, [this] {
     if (hasBytecode())
@@ -3050,11 +3232,16 @@ void MainWindow::connectActions() {
   on(ActionId::FileSave, [this] { session_.save(); });
   on(ActionId::FilePackDatabase, [this] { packDatabase(); });
   on(ActionId::FileClose, [this] {
+    if (objectInspector_ &&
+        !objectInspector_->requestTargetChange(
+            this, [this] { actions_.action(ActionId::FileClose)->trigger(); }))
+      return;
     if (!hasBytecode()) {
       session_.closeFile();
       return;
     }
     closeBytecode();
+    updateObjectInspector();
     updateTitle();
     updateStatusBar();
     updateActions();
@@ -3184,8 +3371,15 @@ void MainWindow::connectActions() {
   on(ActionId::EditCallType, [this] { editCallType(); });
   on(ActionId::EditResetCallTypes, [this] { editCallType(true); });
   on(ActionId::EditConvertToStruct, [this] { convertToStruct(); });
-  on(ActionId::JumpBack, [this] { navigateHistory(false); });
-  on(ActionId::JumpForward, [this] { navigateHistory(true); });
+  for (const bool forward : {false, true})
+    on(forward ? ActionId::JumpForward : ActionId::JumpBack, [this, forward] {
+      if (auto *view = focusedCodeView();
+          view && view->text()->navigateHelper(forward)) {
+        ++codeNavigationSerial_;
+        return;
+      }
+      navigateHistory(forward);
+    });
   on(ActionId::JumpNextFunction, [this] { stepFunction(true); });
   on(ActionId::JumpPreviousFunction, [this] { stepFunction(false); });
   on(ActionId::JumpPseudocode, [this] {
@@ -3217,6 +3411,11 @@ void MainWindow::connectActions() {
   on(ActionId::JumpByName,
      [this] { chooseLocation(ChooserKind::Names, ActionId::JumpByName); });
   on(ActionId::JumpFunction, [this] {
+    if (hasBytecode()) {
+      openDock(docks_.value(FunctionsDock), KDDockWidgets::Location_OnLeft);
+      bytecode_->focusFilter();
+      return;
+    }
     chooseLocation(ChooserKind::Functions, ActionId::JumpFunction);
   });
   on(ActionId::JumpSegment,
@@ -3293,7 +3492,12 @@ void MainWindow::connectActions() {
     auto *source = browserView();
     if (!FindDialog)
       FindDialog = new FindInViewDialog(source);
-    FindDialog->search(code ? code->text() : nullptr, disassembly_->listing());
+    using Content = FindInViewDialog::Content;
+    const auto kind = !hasBytecode()             ? Content::Native
+                      : bytecode_->webDocument() ? Content::Web
+                                                 : Content::Bytecode;
+    FindDialog->search(code ? code->text() : nullptr, disassembly_->listing(),
+                       kind);
     showModelessDialog(FindDialog, source, &session_);
   });
 
@@ -3705,13 +3909,13 @@ void MainWindow::updateActions() {
                         name.startsWith(QStringLiteral("Help")) ||
                         name == QLatin1String("FileNewInstance") ||
                         name == QLatin1String("FileOpen") ||
-                        name == QLatin1String("FileObjectInspector") ||
-                        name == QLatin1String("FileObjectInspectorDirectory") ||
                         name == QLatin1String("FilePackageReview") ||
                         name == QLatin1String("FileLuaRecovery") ||
                         name == QLatin1String("FileJVMRecovery") ||
                         name == QLatin1String("FilePythonRecovery") ||
                         name == QLatin1String("FileCompare") ||
+                        name == QLatin1String("FileLineage") ||
+                        name == QLatin1String("ViewObjectInspector") ||
                         name == QLatin1String("FileExit") ||
                         name == QLatin1String("FileQuickStart") ||
                         name.startsWith(QStringLiteral("ViewZoom")) ||
@@ -3721,6 +3925,11 @@ void MainWindow::updateActions() {
                         name == QLatin1String("ViewConnections");
     states[index] = always || loaded;
   }
+  // Keep the standalone commands and any assigned shortcuts, but never
+  // let them replace the target of the workbench's inspector.
+  const bool standalone = canInspectOtherFiles();
+  enable(ActionId::FileObjectInspector, standalone);
+  enable(ActionId::FileObjectInspectorDirectory, standalone);
   enable(ActionId::WindowsLayoutTypes, loaded);
   enable(ActionId::WindowsLayoutCompare, loaded);
   enable(ActionId::WindowsLayoutPrevious, !previousWorkspace_.panes.isEmpty());
@@ -3731,10 +3940,18 @@ void MainWindow::updateActions() {
          loaded && !focusedCodeView() &&
              (hexActive_ ? hex_->byteSelection().has_value()
                          : !disassembly_->graphMode() && location));
-  enable(ActionId::JumpBack, loaded && disassembly_->canGoBack());
-  enable(ActionId::JumpForward, loaded && disassembly_->canGoForward());
-  enable(ActionId::EditUndo, loaded && session_.canUndo());
-  enable(ActionId::EditRedo, loaded && session_.canRedo());
+  CodeView *code = focusedCodeView();
+  enable(ActionId::JumpBack,
+         loaded && (disassembly_->canGoBack() ||
+                    (code && code->text()->canNavigateHelper(false))));
+  enable(ActionId::JumpForward,
+         loaded && (disassembly_->canGoForward() ||
+                    (code && code->text()->canNavigateHelper(true))));
+  // Review tabs own independent edit histories. A window shortcut must
+  // never undo a native rename behind the active comparison or plan.
+  const bool nativeHistory = loaded && !inReview(commandFocusWidget());
+  enable(ActionId::EditUndo, nativeHistory && session_.canUndo());
+  enable(ActionId::EditRedo, nativeHistory && session_.canRedo());
   // Edits other than comments, and the debug files chosen, are kept as they
   // are made; a database the user opened is written back by Save.
   enable(ActionId::FileSave, loaded && session_.dirty());
@@ -3822,7 +4039,6 @@ void MainWindow::updateActions() {
   enable(ActionId::EditDefineCode, dataItems && !focusedCodeView());
   const bool operandFormats =
       location && !session_.readOnly() && session_.keepsOperandFormats();
-  CodeView *code = focusedCodeView();
   // A pseudocode window's numbers take the bases; offsets, signs and
   // complements are the disassembly's.
   const bool codeNumbers = code && loaded && !session_.readOnly() &&
@@ -3890,7 +4106,11 @@ void MainWindow::updateActions() {
   for (const auto id :
        {ActionId::PathfinderNewPath, ActionId::PathfinderAddWaypoint})
     enable(id, callPaths && pathfinderTarget().has_value());
-  if (hasBytecode() && !session_.opening())
+  if (hasBytecode() && !session_.opening()) {
+    enable(ActionId::JumpAnywhere, bytecode_->canJump());
+    enable(ActionId::JumpFunction, bytecode_->hasFunctions());
+    enable(ActionId::JumpBack, bytecode_->canGoBack());
+    enable(ActionId::JumpForward, bytecode_->canGoForward());
     for (const auto id :
          {ActionId::FileReload, ActionId::FileClose, ActionId::EditCopy,
           ActionId::SearchInView, ActionId::JumpPseudocode,
@@ -3898,6 +4118,7 @@ void MainWindow::updateActions() {
           ActionId::ViewDisassembly, ActionId::ViewPseudocode,
           ActionId::ViewFunctions})
       enable(id, true);
+  }
   for (size_t index = 0; index < states.size(); ++index)
     if (states[index])
       actions_.action(static_cast<ActionId>(index))->setEnabled(*states[index]);
@@ -3939,7 +4160,11 @@ void MainWindow::updateStatusBar() {
   // the periodic refresh, not every queued query and reply on the UI thread.
   if (diskStatusPath_ != path || !diskStatusAge_.isValid() ||
       diskStatusAge_.hasExpired(StatusRefreshMs)) {
-    diskStatusPath_ = path;
+    if (diskStatusPath_ != path) {
+      diskStatusPath_ = path;
+      diskLabel_->setToolTip(
+          Qt::convertFromPlainText(QDir::toNativeSeparators(path)));
+    }
     diskStatusAge_.start();
     // Volume enumeration can wait on a drive. Only its result belongs on the
     // UI thread; opening a file must not wait for the capacity label.
@@ -3956,13 +4181,12 @@ void MainWindow::updateStatusBar() {
         [path] { return QStorageInfo(path).bytesAvailable(); }));
   }
   if (hasBytecode()) {
-    fileLabel_->setText(bytecode_->dialect() + tr(" · read-only"));
-    fileLabel_->setToolTip(Qt::convertFromPlainText(bytecode_->path()));
+    fileLabel_->setFile(bytecode_->dialect() + tr(" · read-only"),
+                        bytecode_->path());
     return;
   }
   if (!session_.loaded()) {
-    fileLabel_->clear();
-    fileLabel_->setToolTip({});
+    fileLabel_->setFile({}, {});
     return;
   }
   QString displayName = session_.formatDisplayName();
@@ -3974,10 +4198,7 @@ void MainWindow::updateStatusBar() {
       displayName,
       platform.isEmpty() ? QString() : QStringLiteral(" · ") + platform,
       session_.readOnly() ? tr(" · read-only") : QString());
-  if (fileLabel_->text() != summary) {
-    fileLabel_->setText(summary);
-    fileLabel_->setToolTip(Qt::convertFromPlainText(summary));
-  }
+  fileLabel_->setFile(summary, session_.filePath());
 }
 
 //===----------------------------------------------------------------------===//
@@ -3991,6 +4212,8 @@ void MainWindow::openFile(const QString &path) {
 }
 
 bool MainWindow::openKnownInput(const QString &path) {
+  if (openSavedReview(path))
+    return true;
   if (ProjectDatabase::hasState(path)) {
     openNow(path, {});
     return true;
@@ -3999,6 +4222,11 @@ bool MainWindow::openKnownInput(const QString &path) {
   options.bytecode = inputFormat(path).Bytecode;
   if (options.bytecode == BytecodeKind::None)
     return false;
+  // A document goes straight to the session. An earlier file waiting for
+  // a startup prompt must not take its place when the worker says hello.
+  debugPromptPending_.reset();
+  loaderPromptPending_.reset();
+  closesWithoutFile_ = false;
   openNow(path, options);
   return true;
 }
@@ -4008,12 +4236,18 @@ bool MainWindow::hasBytecode() const {
 }
 
 void MainWindow::showBytecode(const QString &path, const QJsonObject &report) {
+  restoreReviewSpace();
+  // Replacing one document with another reuses the panes without unloading
+  // a native session. Retire the old query before showing the new text.
+  if (hasBytecode() && FindDialog)
+    FindDialog->reject();
   pendingCommands_.clear();
   pendingLink_.reset();
   pseudocodeAfterJump_.reset();
   disassembly_ = primaryDisassembly_;
   const bool first = !hasBytecode();
   if (first) {
+    actions_.setDocumentNavigation(true);
     closeTransientDocks();
     bandWasVisible_ = !navigationToolbar_->isHidden();
     navigationToolbar_->hide();
@@ -4023,21 +4257,57 @@ void MainWindow::showBytecode(const QString &path, const QJsonObject &report) {
   if (!bytecode_) {
     auto *view = codeView(CodeView::pseudocodeRepresentation());
     bytecode_ = new BytecodeView(session_, *functions_, *disassembly_, *view);
+    bytecode_->addAction(actions_.action(ActionId::SearchInView));
     bytecode_->setSynchronized(synchronizeCode_);
     connect(bytecode_, &BytecodeView::notice, output_, &OutputWindow::append);
+    connect(bytecode_, &BytecodeView::positionChanged,
+            &session_.pluginServices(), &PluginServices::contextChanged);
+    connect(
+        bytecode_, &BytecodeView::paneRequested, this, [this](bool listing) {
+          // A jump should not move a reader into the other reader's
+          // floating window. Reopen only a genuinely closed pane.
+          auto *dock = docks_.value(listing ? DisassemblyDock : PseudocodeDock);
+          if (dock->isOpen())
+            dock->setAsCurrentTab();
+          else if (listing)
+            openDock(dock);
+          else
+            openCodeDock(dock);
+          auto *target =
+              listing ? static_cast<QWidget *>(disassembly_->listing())
+                      : static_cast<QWidget *>(bytecode_->code()->text());
+          // A fast Return can close the jump dialog before its queued
+          // activation arrives. Make this reader the last requested owner
+          // even when Qt still reports it as the active window.
+          raiseWorkbenchWindow(target->window());
+          target->setFocus();
+        });
+    connect(bytecode_, &BytecodeView::historyChanged, this,
+            &MainWindow::updateActions);
     connect(bytecode_, &BytecodeView::functionChanged, this, [this] {
-      docks_.value(DisassemblyDock)
-          ->setTitle(tr("Bytecode") + QStringLiteral(" · ") +
-                     bytecode_->dialect());
+      docks_.value(DisassemblyDock)->setTitle(bytecode_->listingTitle());
+      updateActions();
       updateStatusBar();
+      emit session_.pluginServices().contextChanged();
       emit codeDocumentOpened(bytecode_->code());
     });
   }
   bytecode_->showDocument(path, report);
+  updateObjectInspector(true);
+  session_.pluginServices().setDocumentProvider(
+      [this] { return bytecode_->context(); });
   showBytecodePanes();
   updateTitle();
   updateActions();
   bytecode_->code()->text()->setFocus();
+}
+
+QFuture<bool> MainWindow::locateDocument(const QJsonObject &position) {
+  if (!hasBytecode() || session_.opening())
+    return QtFuture::makeReadyValueFuture(false);
+  // A verified jump activates just its own tab or floating window. Reusing
+  // the opening layout here would reopen Functions and raise source last.
+  return bytecode_->locate(position);
 }
 
 void MainWindow::showBytecodePanes() {
@@ -4076,7 +4346,9 @@ void MainWindow::showBytecodePanes() {
 void MainWindow::closeBytecode() {
   if (!hasBytecode())
     return;
+  session_.pluginServices().setDocumentProvider({});
   bytecode_->closeDocument();
+  actions_.setDocumentNavigation(false);
   resetWorkspaceHistory();
   primaryDisassembly_->addressSpaceChanged();
   docks_.value(DisassemblyDock)->setTitle(tr("NeverD View-A"));
@@ -4094,6 +4366,10 @@ void MainWindow::setAsksForDebugInfo(bool asks) {
 }
 
 void MainWindow::openNow(const QString &path, const LoadOptions &options) {
+  if (objectInspector_ &&
+      !objectInspector_->requestTargetChange(
+          this, [this, path, options] { openNow(path, options); }))
+    return;
   // A cached project restores its debug choices. Missing symbols in an old
   // project are loaded explicitly through File -> Load file, not offered again.
   microsoftSymbols_->setOffers(asksForDebugInfo_ &&
@@ -4120,7 +4396,8 @@ void MainWindow::openAskingForDebugInfo(const QString &path,
   }
   asksBeforeShowing_ = !isVisible();
   // IDA asks as it makes a database, so a project keeps the answers.
-  if (!asksForDebugInfo_ || ProjectDatabase::hasState(path)) {
+  if (!asksForDebugInfo_ || options.loader == QLatin1String("plugin") ||
+      ProjectDatabase::hasState(path)) {
     openNow(path, options);
     return;
   }
@@ -4313,6 +4590,8 @@ void MainWindow::askHowToLoad(const QString &path) {
 }
 
 bool MainWindow::openElsewhere(const QString &path, bool askLoader) {
+  if (openSavedReview(path))
+    return true;
   if ((!session_.loaded() && !session_.opening() && !hasBytecode()) ||
       !QSettings().value(settings::OpenInNewInstance, true).toBool() ||
       !QFileInfo(path).isFile())
@@ -4367,7 +4646,7 @@ QString MainWindow::askForFile(QWidget *parent) const {
       QFileInfo(hasBytecode() ? bytecode_->path() : session_.projectPath())
           .absolutePath();
   return QFileDialog::getOpenFileName(
-      parent, tr("Open binary or database"),
+      parent, tr("Open file or database"),
       start.isEmpty() ? QDir::homePath() : start,
       tr("All files (*);;NeverD databases (*.nddb)"));
 }
@@ -4412,6 +4691,7 @@ void MainWindow::chooseLoader(const QString &path) {
         QSettings().setValue(AnalysisIndicatorKey, dialog.indicator());
         // The processor the user picked, not one the bytes named.
         if (const auto processor = dialog.options().processor;
+            dialog.options().loader == QLatin1String("binary") &&
             !processor.isEmpty() && processor != QLatin1String("auto"))
           QSettings().setValue(BinaryProcessorKey, processor);
         applyIndicator();
@@ -4433,6 +4713,7 @@ void MainWindow::reloadInput() {
   // starting from the choice the file was loaded with.
   const QJsonObject load = session_.loadOptionsJson();
   if ((load.value("loader").toString() != QLatin1String("binary") &&
+       load.value("loader").toString() != QLatin1String("plugin") &&
        session_.architecture() != QLatin1String("arm")) ||
       !session_.identifiesFiles()) {
     session_.reload();
@@ -4787,6 +5068,10 @@ void MainWindow::comment() {
 }
 
 void MainWindow::jumpAnywhere() {
+  if (hasBytecode()) {
+    bytecode_->jumpAnywhere(browserView());
+    return;
+  }
   if (!session_.loaded())
     return;
   const auto epoch = session_.epoch();
@@ -5065,7 +5350,8 @@ void MainWindow::showPseudocode(const QString &representation, CodeOpen mode) {
   auto *origin = mode == CodeOpen::Generate ? focusedCodeView() : nullptr;
   // A jump still loading decides the function, as it does for the graph:
   // decompile once it lands, not the function the cursor is leaving.
-  if (!origin && disassembly_ && disassembly_->listing()->jumpPending()) {
+  if (!origin && disassembly_ &&
+      (initialAddress_ || disassembly_->listing()->jumpPending())) {
     if (!pseudocodeAfterJump_)
       connect(
           disassembly_->listing(), &ListingView::jumpSettled, this,
@@ -5180,6 +5466,12 @@ void MainWindow::openCodeDock(Dock *dock) {
 }
 
 void MainWindow::toggleGraph() {
+  // The initial jump waits for the address space. An immediate Space or
+  // startup command belongs to that location, not the empty listing.
+  if (initialAddress_) {
+    restoreGraph_ = !restoreGraph_;
+    return;
+  }
   disassembly_->setGraphMode(!disassembly_->graphMode());
 }
 
@@ -5465,7 +5757,7 @@ void MainWindow::stepFunction(bool forward) {
 }
 
 void MainWindow::showAbout() {
-  auto *dialog = new QDialog(commandView());
+  auto *dialog = new QDialog(this);
   dialog->setObjectName(QStringLiteral("aboutDialog"));
   auto *layout = new QVBoxLayout(dialog);
   layout->setSpacing(16);
@@ -5587,7 +5879,7 @@ void MainWindow::showAbout() {
   ok->setDefault(true);
   ok->setFocus();
 
-  showModelessDialog(dialog, dialog->parentWidget());
+  showModelessDialog(dialog, this);
 }
 
 void MainWindow::maybeCheckUpdatesAtStartup() {
@@ -5603,20 +5895,11 @@ void MainWindow::showCheckUpdates(bool manual) {
     updateDialog_ = new SoftwareUpdateDialog(this);
     connect(updateDialog_, &SoftwareUpdateDialog::updateAvailable, this,
             [this](const QString &releaseId) {
-              if (!updateLabel_)
-                return;
-              if (releaseId.isEmpty()) {
-                updateLabel_->hide();
-                return;
-              }
-              updateLabel_->setText(tr("Update available"));
-              updateLabel_->setToolTip(releaseId);
-              updateLabel_->show();
+              updateButton_->setToolTip(releaseId);
+              updateButton_->setVisible(!releaseId.isEmpty());
             });
-    connect(updateDialog_, &SoftwareUpdateDialog::upToDate, this, [this] {
-      if (updateLabel_)
-        updateLabel_->hide();
-    });
+    connect(updateDialog_, &SoftwareUpdateDialog::upToDate, updateButton_,
+            &QWidget::hide);
     connect(updateDialog_, &SoftwareUpdateDialog::installRequested, this,
             &MainWindow::applyAvailableUpdate);
   }
@@ -5918,12 +6201,7 @@ QWidget *MainWindow::browserView() const {
 QWidget *MainWindow::raiseWorkspace() {
   // External requests have no focused command widget. In focus mode the
   // workbench surface is the workspace that covers the original window.
-  auto *owner = focusSidebar_ ? focusSidebar_->window() : this;
-  if (owner->isMinimized())
-    owner->setWindowState(owner->windowState() & ~Qt::WindowMinimized);
-  owner->raise();
-  owner->activateWindow();
-  return owner;
+  return raiseWorkbenchWindow(focusSidebar_ ? focusSidebar_->window() : this);
 }
 
 QWidget *MainWindow::commandWindow() const {
@@ -6084,12 +6362,16 @@ void MainWindow::showShortcuts() {
     item->setIcon(0, icon.isNull() ? noIcon : icon);
     item->setText(0, withoutMnemonic(text));
     item->setData(0, ShortcutDelegate::SourceTitleRole, sourceTitle);
-    const auto hint = shortcutHint(keys);
-    item->setText(1, hint.isEmpty() ? tr("Unassigned") : hint);
-    if (hint.isEmpty()) {
-      item->setToolTip(1, item->text(1));
+    const auto labels = shortcutLabels(keys);
+    item->setText(1, labels.isEmpty() ? tr("Unassigned")
+                                      : labels.join(QStringLiteral(", ")));
+    if (labels.isEmpty())
       item->setData(1, ShortcutDelegate::UnassignedRole, true);
-    }
+    else
+      item->setData(1, ShortcutDelegate::LabelsRole, labels);
+    // Keep all alternatives available even after narrowing the column.
+    item->setToolTip(1, labels.isEmpty() ? item->text(1)
+                                         : leftToRight(item->text(1)));
     item->setText(2, scope);
     item->setData(1, Qt::UserRole,
                   QStringList{item->text(0), sourceTitle, item->text(1),
@@ -6210,9 +6492,10 @@ void MainWindow::showCommandPalette() {
   // A click on the title bar's command center drops the palette from it, as
   // Visual Studio Code's does.  A key opens it over the pane its commands act
   // on, which also serves focus mode, whose caption has no command center.
-  QWidget *center = titleBar_ ? titleBar_->clickedCommandCenter() : nullptr;
   auto *dialog =
       new CommandPaletteDialog(owner, Qt::Popup | Qt::FramelessWindowHint);
+  QWidget *center =
+      titleBar_ ? titleBar_->commandPaletteAnchor(*dialog) : nullptr;
   dialog->setObjectName(QStringLiteral("commandPalette"));
   dialog->setAttribute(Qt::WA_TranslucentBackground);
   dialog->setWindowTitle(tr("Command palette"));
@@ -6258,7 +6541,8 @@ void MainWindow::showCommandPalette() {
           });
   auto *empty = emptyStateLabel(*list, ChooserView::tr("No results"),
                                 icon(QStringLiteral("search_text")));
-  const auto populate = [this, list, titles, empty](const QString &text) {
+  list->viewport()->layout()->setContentsMargins(0, 0, 0, 0);
+  const auto populate = [=, this](const QString &text) {
     list->clear();
     const auto query = text.simplified();
     const auto words = query.split(QLatin1Char(' '), Qt::SkipEmptyParts);
@@ -6268,12 +6552,12 @@ void MainWindow::showCommandPalette() {
       if (!action->isEnabled())
         continue;
       const QString label = withoutMnemonic(action->text());
-      const auto hint = shortcutHint(action->shortcuts());
+      const auto keys = action->shortcuts();
+      const auto labels = shortcutLabels(keys);
       const auto source = action->property("sourceTitle").toString();
       if (!words.isEmpty()) {
-        QStringList fields{
-            label, source, hint,
-            shortcutHint(action->shortcuts(), QKeySequence::PortableText)};
+        QStringList fields{label, source, labels.join(QStringLiteral(", ")),
+                           shortcutHint(keys, QKeySequence::PortableText)};
         // A tab and its command need not have the same title: "Hex view"
         // is opened by "Hex dump". Search descriptions for phrases, but
         // don't flood a one-word search with incidental matches.
@@ -6287,14 +6571,19 @@ void MainWindow::showCommandPalette() {
       }
       auto *item = new QListWidgetItem(action->icon(), label, list);
       item->setStatusTip(action->statusTip());
-      item->setData(SecondaryTextDelegate::SecondaryTextRole, hint);
+      item->setData(SecondaryTextDelegate::SecondaryTextRole, labels);
       item->setData(SecondaryTextDelegate::SearchAliasRole,
                     commandAlias(words, label, source));
       item->setData(Qt::UserRole, action->objectName());
     }
-    if (list->count())
+    const bool found = list->count() > 0;
+    if (found)
       list->setCurrentRow(std::max(0, exact));
-    empty->setVisible(!list->count());
+    // Center the empty state in all the space below the field, including
+    // the area normally reserved for the selected command's status.
+    description->setVisible(found);
+    position->setVisible(found);
+    empty->setVisible(!found);
   };
   // Apply the row padding before selecting the first result. Otherwise
   // the list can cache the unstyled row positions until the next query.
@@ -6305,6 +6594,10 @@ void MainWindow::showCommandPalette() {
   // document below the popup, without resizing the Shortcuts window.
   const int row = list->sizeHintForRow(0);
   const int full = dialog->height();
+  // The scroll area's default minimum (several scrollbar extents) leaves
+  // an empty band after a single hit. One full row also fits "No results".
+  if (row > 0)
+    list->setMinimumHeight(row);
   connect(filter, &QLineEdit::textChanged, dialog, [=](const QString &text) {
     populate(text);
     if (row > 0)
@@ -6586,6 +6879,8 @@ void MainWindow::contextMenu(const QPoint &globalPosition) {
     menu.addAction(actions_.action(ActionId::EditCopy));
     menu.addAction(actions_.action(ActionId::SearchInView));
     menu.addSeparator();
+    menu.addAction(actions_.action(ActionId::JumpAnywhere));
+    menu.addAction(actions_.action(ActionId::JumpFunction));
     menu.addAction(actions_.action(ActionId::JumpPseudocode));
     addSynchronization(&menu);
     menu.exec(globalPosition);
@@ -7908,6 +8203,7 @@ void MainWindow::resetWorkspaceHistory() {
 }
 
 void MainWindow::closeDesktopPanes() {
+  restoreReviewSpace();
   restoredDocks_.clear();
   defaultSizesPending_ = false;
   // Keep the views (and their documents) alive. A pane made after the target
@@ -7979,11 +8275,14 @@ void MainWindow::restoreWorkspace(Workspace target) {
 }
 
 void MainWindow::saveDesktop() {
+  restoreReviewSpace();
   KDDockWidgets::LayoutSaver().saveToFile(layoutPath());
+  fitReviewSpace();
   output_->append(tr("Desktop saved"), 0);
 }
 
 void MainWindow::restoreDesktop() {
+  restoreReviewSpace();
   leaveFocusMode();
   resetWorkspaceHistory();
   // A document not mentioned in the saved desktop would otherwise float
@@ -8099,7 +8398,7 @@ void MainWindow::showQuickStart() {
   const bool greeting = !isVisible();
   auto *dialog = new QuickStartDialog(
       [this](QWidget *parent) { return askForFile(parent); },
-      greeting ? nullptr : this);
+      greeting ? nullptr : this, actions_.menu(QStringLiteral("ReviewTools")));
   // Qt would quit when the greeting closes as the last window, even once
   // the user chose how to start; closing it quits below instead.
   dialog->setAttribute(Qt::WA_QuitOnClose, false);
@@ -8300,6 +8599,8 @@ void MainWindow::changeEvent(QEvent *event) {
 
 void MainWindow::retranslateUi() {
   actions_.retranslate();
+  if (hasBytecode())
+    actions_.setDocumentNavigation(true);
   if (bytecode_)
     bytecode_->retranslate();
   for (auto it = docks_.cbegin(); it != docks_.cend(); ++it) {
@@ -8310,9 +8611,7 @@ void MainWindow::retranslateUi() {
   }
   retitleCodeDocks();
   if (hasBytecode())
-    docks_.value(DisassemblyDock)
-        ->setTitle(tr("Bytecode") + QStringLiteral(" · ") +
-                   bytecode_->dialect());
+    docks_.value(DisassemblyDock)->setTitle(bytecode_->listingTitle());
   disassembly_->setSyncName(tr("Hex View-1"));
   // The Toolbars menu names the band by its title.
   navigationToolbar_->setWindowTitle(tr("Navigation band"));
@@ -8327,15 +8626,15 @@ void MainWindow::retranslateUi() {
 }
 
 void MainWindow::closeEvent(QCloseEvent *event) {
-  if (packageReview_ && !packageReview_->close()) {
-    event->ignore();
-    return;
-  }
-  if (!quitting_ && !session_.requestQuit()) {
+  // The session's queued quitApproved resumes this same close. A second
+  // discard prompt then would let the user cancel after the project has
+  // already committed to quitting.
+  if (!quitting_ && (!canCloseReviews() || !session_.requestQuit())) {
     event->ignore();
     return;
   }
   leaveFocusMode();
+  restoreReviewSpace();
   closeBytecode();
   // The project remembers where the user was, like the desktop does.
   if (session_.loaded())

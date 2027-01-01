@@ -40,7 +40,16 @@ class GraphSnapshot;
 class Listing;
 class Engine {
 public:
+  struct CacheLimits {
+    std::size_t analysisBytes = 0; // SDK default
+    std::size_t namedViewBytes =
+        ::neverd::limits::worker::kEngineMaxNamedViewCacheBytes;
+    bool archiveEvictedViews = true;
+    /// Immutable file sessions may retain negative instruction evidence.
+    bool reuseEntryScans = false;
+  };
   Engine();
+  explicit Engine(CacheLimits limits);
   ~Engine();
   Engine(const Engine &) = delete;
   Engine &operator=(const Engine &) = delete;
@@ -62,6 +71,7 @@ public:
   void setCancellationProbe(std::function<bool()> Probe) {
     cancelled_ = std::move(Probe);
   }
+  const std::function<bool()> &cancellationProbe() const { return cancelled_; }
   static bool comparesBinaries();
   /// Process-local revision counters cannot identify a saved project in
   /// another worker. Only requested for explicit desktop handoffs.
@@ -96,9 +106,12 @@ public:
   /// A read that followed a request was answered in its reply
   /// (metadata.following_reads).
   void noteFollowingRead() { ++followingReads_; }
+  /// Settle the function inventory without scheduling the reference index.
+  void discoverFunctions();
+  const char *functionInventory() const;
   /// Background work (the reference index) runs between requests.
   bool hasIdleWork() const;
-  bool idleStep();
+  bool idleStep(std::function<bool()> requestWaiting = {});
   /// {state, done, total, generation} for heartbeats; null before a load.
   Json backgroundState() const;
   static std::string version();
@@ -186,6 +199,7 @@ private:
   std::unique_ptr<ComparisonService> comparison_;
   std::unique_ptr<LineageService> lineage_;
   std::function<bool()> cancelled_;
+  const CacheLimits cacheLimits_;
   neverd_session_t session_ = nullptr;
   std::unique_ptr<ProjectLock> lock_;
   std::unique_ptr<ProjectHistory> history_;
@@ -247,6 +261,8 @@ private:
   Json browseCacheIdentity(Json identity,
                            const std::vector<project_files::File> &unread);
   Json restoreAnalysis(const Json &snapshot);
+  enum class PdbAction { Inspect, Load, Restore };
+  Json pdbFile(const Json &selection, PdbAction action);
   void prepareViews(std::function<bool()> requestWaiting = {});
   Json updateAnalysisNames(const Json &snapshot);
   /// Whether the project's files hold \p snapshot's user state.
@@ -331,6 +347,9 @@ private:
   std::optional<std::uint64_t> slowWarmPage_;
   /// A completed store can warm shared indexes after acknowledging restore.
   bool openingViewWarmup_ = false;
+  /// Prepare the shared listing against the final catalog when the engine
+  /// did not identify a particular opening view.
+  bool openingListingPreparation_ = false;
   /// One completed store's listed entry, consumed after its restore reply.
   std::optional<std::uint64_t> openingSourcePreparation_;
   std::chrono::steady_clock::duration slowWarmDuration_{};
@@ -667,6 +686,7 @@ private:
   /// workbench preference that outlives the open file.
   std::string stringOptions_;
   Listing &newListing();
+  void resetDebugAnalysis();
   std::string textKey_, textCache_;
   std::vector<std::size_t> textLines_;
   /// A completed, self-contained view. It borrows no Session or IR state, so

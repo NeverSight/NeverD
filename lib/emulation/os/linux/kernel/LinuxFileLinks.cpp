@@ -32,13 +32,14 @@ LinuxFiles::readLink(uint32_t Directory, uint64_t PathAddress, uint64_t Address,
     auto I = Descriptors.find(Directory);
     if (I == Descriptors.end())
       return std::optional<uint64_t>(uint64_t(0) - BadDescriptor);
-    if (std::holds_alternative<OpenFile>(*I->second))
+    if (std::holds_alternative<OpenFile>(*I->second) ||
+        std::holds_alternative<OpenDirectory>(*I->second))
       return std::optional<uint64_t>(uint64_t(0) - NoEntry);
     return unsupported(Result, FileLinkDescriptor);
   }
-  auto Path = resolvePath(Name, Directory);
+  auto [Path, Error] = walkPath(Name, Directory, Result);
   if (!Path)
-    return unsupported(Result, FilePathForm);
+    return Error;
   // Absolute paths ignore dirfd; targets are copied, never resolved.
   switch (lookupPath(Path->Name, Path->RequiresDirectory)) {
   case PathKind::UnmodeledProc:

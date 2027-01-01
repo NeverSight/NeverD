@@ -77,16 +77,22 @@ inline bool x64FarMemoryJump(const DecodedInsn &DI) {
          X.op_count == 1 && X.operands[0].type == X86_OP_MEM;
 }
 
+/// Byte width of an immediate at the very end of a store.
+inline unsigned x64StoreImmediateBytes(const DecodedInsn &DI) {
+  if (DI.Id != X86_INS_MOV || !DI.Raw || !DI.Raw->detail || DI.Raw->illegal)
+    return 0;
+  const cs_x86 &X = DI.Raw->detail->x86;
+  if (X.op_count != 2 || X.operands[0].type != X86_OP_MEM ||
+      X.operands[1].type != X86_OP_IMM || !X.encoding.imm_offset ||
+      X.encoding.imm_offset + X.encoding.imm_size != DI.Size)
+    return 0;
+  return X.encoding.imm_size;
+}
+
 /// Whether the other entry starts strictly inside the trailing literal of
 /// a decoded store. The address calculation and operation are already fixed.
 inline bool x64StoreLiteral(const DecodedInsn &DI, uint64_t Offset) {
-  if (DI.Id != X86_INS_MOV || !DI.Raw || !DI.Raw->detail || DI.Raw->illegal)
-    return false;
-  const cs_x86 &X = DI.Raw->detail->x86;
-  return X.op_count == 2 && X.operands[0].type == X86_OP_MEM &&
-         X.operands[1].type == X86_OP_IMM && X.encoding.imm_offset &&
-         X.encoding.imm_offset < Offset &&
-         X.encoding.imm_offset + X.encoding.imm_size == DI.Size;
+  return Offset < DI.Size && DI.Size - Offset < x64StoreImmediateBytes(DI);
 }
 
 /// Only data instructions with a known fallthrough and a single explicit

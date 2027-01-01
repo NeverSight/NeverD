@@ -4,19 +4,88 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/ir/med/LowToMed.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
+#include "neverd/loader/ARM/LiteralPool.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/IR/LLVMContext.h"
+#include "llvm/Support/Endian.h"
 
 #include <algorithm>
 #include <atomic>
 #include <initializer_list>
+#include <iterator>
+#include <memory>
 #include <set>
 #include <thread>
+#include <utility>
 
 using namespace neverd;
+
+TEST(ExecutableCodeOwnerIndex, FirstSymbolUsesRawAddressesAndInputOrder) {
+  using Lookup = ExecutableCodeOwnerIndex::SymbolLookup;
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Mode = InstructionMode::Thumb;
+  Image.addSymbol(".text", 0x3001, 0, false).IsSection = true;
+  Image.addSymbol("memcpy", 0x3001, 0, false);
+  Image.addSymbol("other", 0x1000, 8, true);
+  Image.addSymbol("memset", 0x3001, 8, true);
+  Image.addSymbol("even", 0x3000, 8, true);
+  Image.addSymbol(".data", 0x5000, 0, false).IsSection = true;
+  Image.addSymbol("", 0, 0, false);
+  Image.addSymbol("later", 0, 0, true);
+  Image.addSymbol("high", InvalidVA, 0, false);
+
+  const ExecutableCodeOwnerIndex Indexed(Image, Lookup::Indexed);
+  const ExecutableCodeOwnerIndex Linear(Image);
+  BinaryImage Other;
+  Other.addSymbol("foreign", 0x3001, 0, true);
+  const ExecutableCodeOwnerIndex Foreign(Other, Lookup::Indexed);
+  for (va_t Addr : {va_t{0}, va_t{0x1000}, va_t{0x1001}, va_t{0x3000},
+                    va_t{0x3001}, va_t{0x4000}, va_t{0x5000}, InvalidVA}) {
+    SCOPED_TRACE(Addr);
+    const Symbol *Live = Image.findSymbolAt(Addr);
+    EXPECT_EQ(indexedSymbolAt(Image, Addr, &Indexed), Live);
+    EXPECT_EQ(indexedSymbolAt(Image, Addr, &Linear), Live);
+    EXPECT_EQ(indexedSymbolAt(Image, Addr, &Foreign), Live);
+    EXPECT_EQ(indexedSymbolAt(Image, Addr, nullptr), Live);
+  }
+  EXPECT_EQ(indexedSymbolAt(Image, 0x3001, &Indexed), &Image.Symbols[1]);
+}
+
+TEST(ExecutableCodeOwnerIndex, KernelRunsKeepFirstAliasAndShortestExtent) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Format = BinaryFormat::Raw;
+  Image.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Image.KnownCodeRanges = {{0x400, 0x408}, {0x100, 0x120}};
+  Image.addSymbol("early", 0x300, 0x30, true);
+  Image.addSymbol("one", 0x100, 0x40, true);
+  Image.addSymbol("two", 0x200, 0x20, true);
+  Image.addSymbol("three", 0x300, 0x10, true);
+  Image.addSymbol("four", 0x400, 0x20, true);
+  Image.addSymbol("late", 0x200, 4, true);
+  const ExecutableCodeOwnerIndex Index(
+      Image, ExecutableCodeOwnerIndex::SymbolLookup::Indexed);
+  EXPECT_EQ(indexedSymbolAt(Image, 0x300, &Index), &Image.Symbols[0]);
+  EXPECT_EQ(indexedSymbolAt(Image, 0x200, &Index), &Image.Symbols[2]);
+  EXPECT_EQ(Image.getFunctionMetadataEnd(0x100, &Index), 0x120u);
+  EXPECT_EQ(Image.getFunctionMetadataEnd(0x200, &Index), 0x204u);
+  EXPECT_EQ(Image.getFunctionMetadataEnd(0x300, &Index), 0x310u);
+  EXPECT_EQ(Image.getFunctionMetadataEnd(0x400, &Index), 0x408u);
+  for (va_t At = 0xf0; At < 0x430; At += 4) {
+    EXPECT_EQ(Image.hasExecutableCodeOwnerAt(At, &Index),
+              Image.hasExecutableCodeOwnerAt(At))
+        << At;
+    EXPECT_EQ(Image.hasFunctionSymbolAt(At, &Index),
+              Image.hasFunctionSymbolAt(At))
+        << At;
+  }
+}
 
 TEST(ExecutableCodeOwnerIndex, DenseAddressSetsMatchLiveMetadata) {
   for (const auto Format :
@@ -68,6 +137,84 @@ TEST(ExecutableCodeOwnerIndex, DenseAddressSetsMatchLiveMetadata) {
       }
     }
   }
+}
+
+TEST(ExecutableCodeOwnerIndex, ConversionKeepsFunctionRelativeArithmetic) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Segment Text;
+  Text.VA = 0x1000;
+  Text.Size = 0x400;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.resize(Text.Size);
+  Image.Segments.push_back(std::move(Text));
+  Image.Symbols.push_back(Symbol::makeFunc(0x1100, 8));
+  Image.Symbols.push_back(Symbol::makeFunc(0x1120, 8));
+
+  // The new address has its own symbol, but the original expression
+  // still follows the first function if the functions move apart.
+  LowFunc Func;
+  Func.Entry = 0x1000;
+  LowBlock Block;
+  Block.StartAddr = Func.Entry;
+  Block.EndAddr = Func.Entry + 4;
+  LowOp Add;
+  Add.Addr = Func.Entry;
+  Add.Opcode = NdOp::INT_ADD;
+  Add.Output = NdVar::tmp(1, 8);
+  Add.addInput(NdVar::address(0x1100, 8));
+  Add.addInput(NdVar::scalar(0x20, 8));
+  Block.Ops.push_back(Add);
+  LowOp Store;
+  Store.Addr = Func.Entry;
+  Store.Opcode = NdOp::STORE;
+  Store.addInput(NdVar::address(0x3000, 8));
+  Store.addInput(Add.Output);
+  Block.Ops.push_back(Store);
+  Func.Blocks.push_back(std::move(Block));
+
+  LowToMedConverter Converter;
+  const auto Check = [&](bool Folded) {
+    const MedFunc Med = Converter.convert(Func, Image.Arch, Image.Format);
+    ASSERT_EQ(Med.Blocks.size(), 1u);
+    const auto &Ops = Med.Blocks.front().Ops;
+    const auto It = std::find_if(Ops.begin(), Ops.end(), [](const MedOp &O) {
+      return O.Opcode == NdOp::STORE;
+    });
+    ASSERT_NE(It, Ops.end());
+    ASSERT_EQ(It->NumInputs, 2u);
+    const MedVar *Value = &It->Inputs[1];
+    if (!Value->isConst()) {
+      const auto Def =
+          std::find_if(Ops.begin(), Ops.end(),
+                       [&](const MedOp &O) { return O.Output == *Value; });
+      ASSERT_NE(Def, Ops.end());
+      if (!Folded) {
+        EXPECT_EQ(Def->Opcode, NdOp::INT_ADD);
+        return;
+      }
+      ASSERT_EQ(Def->Opcode, NdOp::COPY);
+      ASSERT_EQ(Def->NumInputs, 1u);
+      Value = &Def->Inputs[0];
+    }
+    ASSERT_TRUE(Folded);
+    ASSERT_TRUE(Value->isConst());
+    EXPECT_EQ(Value->ConstVal, 0x1120u);
+  };
+  Converter.setBinaryImage(&Image);
+  Check(false);
+  const ExecutableCodeOwnerIndex Index(Image);
+  Converter.setBinaryImage(&Image, nullptr, &Index);
+  Check(false);
+  // A new binding of the same image must drop the borrowed index.
+  Image.Symbols.erase(Image.Symbols.begin());
+  Converter.setBinaryImage(&Image);
+  Check(true);
+  const ExecutableCodeOwnerIndex Updated(Image);
+  Converter.setBinaryImage(&Image, nullptr, &Updated);
+  Check(true);
 }
 
 namespace {
@@ -169,6 +316,36 @@ TEST(ExecutableCodeOwnerIndex, FindsWhereAKnownRangeStartsOutsideTheOthers) {
   for (const va_t Addr :
        {0x4ff, 0x501, 0x510, 0x520, 0x5f0, 0x600, 0x620, 0x660, 0x698})
     EXPECT_FALSE(Image.startsKnownCodeRange(Addr, &Index)) << Addr;
+}
+
+// The ranges and sized symbols that hold one byte.  A live lookup asks the
+// range that begins last before the byte and so misses one around that.
+TEST(ExecutableCodeOwnerIndex, FindsTheExtentThatHoldsAByte) {
+  constexpr std::pair<va_t, va_t> Owned[] = {
+      {0x100, 0x148}, {0x160, 0x168}, {0x220, 0x24e},
+      {0x311, 0x318}, {0x320, 0x322},
+  };
+  for (const BinaryFormat Format : {BinaryFormat::ELF, BinaryFormat::COFF}) {
+    const BinaryImage Image = makeMetadataImage(Format);
+    const BinaryImage Other;
+    const ExecutableCodeOwnerIndex Index(Image), Foreign(Other);
+    for (va_t Addr = 0; Addr < 0x400; ++Addr) {
+      SCOPED_TRACE(Addr);
+      const bool Expected =
+          std::any_of(std::begin(Owned), std::end(Owned), [&](const auto &R) {
+            return R.first <= Addr && Addr < R.second;
+          });
+      EXPECT_EQ(hasExecutableCodeOwnerRange(Image, Addr, 1, &Index), Expected);
+      // Wider extents and foreign indexes are left to the image.
+      EXPECT_EQ(hasExecutableCodeOwnerRange(Image, Addr, 2, &Index),
+                Image.hasExecutableCodeOwnerRange(Addr, 2));
+      EXPECT_EQ(hasExecutableCodeOwnerRange(Image, Addr, 1, &Foreign),
+                Image.hasExecutableCodeOwnerRange(Addr, 1));
+    }
+    // Neither writable data nor an unmapped address holds code.
+    EXPECT_FALSE(hasExecutableCodeOwnerRange(Image, 0x2000, 1, &Index));
+    EXPECT_FALSE(hasExecutableCodeOwnerRange(Image, 0x3000, 1, &Index));
+  }
 }
 
 TEST(ExecutableCodeOwnerIndex, COFFCodeContentsDoNotRequireExecutePermission) {
@@ -448,6 +625,119 @@ TEST(ExecutableCodeOwnerIndex,
     EXPECT_EQ(Image.mappedObjectOwnerEnd(Addr), 0x160u);
   }
   EXPECT_TRUE(Image.hasExecutableCodeOwnerAt(0x160, &Index));
+}
+
+// A linked file without mapping symbols says nowhere which bytes among its code
+// are data. Whoever loads some gets what the file holds, save what a relocation
+// may write.
+TEST(ExecutableCodeOwnerIndex, ArmLiteralsNeedNoMappingSymbols) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::ARM;
+  Image.Mode = InstructionMode::MixedARMThumb;
+  Segment Text;
+  Text.VA = 0x100;
+  Text.Size = 0x80;
+  Text.Data.resize(0x80);
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Image.Segments.push_back(Text);
+  Image.addSection(".text", Text.VA, Text.Size, Text.Flags);
+  const uint8_t Word[] = {0x78, 0x56, 0x34, 0x12};
+  std::copy(std::begin(Word), std::end(Word),
+            Image.Segments[0].Data.begin() + 0x40);
+
+  const auto Reads = [&](va_t At, uint16_t Size) {
+    indexARMRelocations(Image);
+    return Image.readImmutableARMLiteral(At, Size);
+  };
+  EXPECT_EQ(Reads(0x140, 4), 0x12345678u);
+  EXPECT_EQ(Reads(0x141, 2), 0x3456u);
+  // A relocation writes a word, or in a PE image both moves of an address.
+  for (const auto &[Format, Before] :
+       {std::pair(BinaryFormat::ELF, 4u), std::pair(BinaryFormat::COFF, 8u)}) {
+    Image.Format = Format;
+    for (va_t Field = 0x140 - Before; Field <= 0x144; ++Field) {
+      SCOPED_TRACE(Field);
+      Image.Relocations = {RelocationEntry{.Address = Field}};
+      EXPECT_EQ(Reads(0x140, 4).has_value(),
+                Field == 0x140 - Before || Field == 0x144);
+    }
+    Image.Relocations.clear();
+  }
+  // Nor are the bytes behind a word that holds an address a pair of moves.
+  llvm::support::endian::write32le(Image.Segments[0].Data.data() + 0x3C, 0x120);
+  Image.BaseRelocations = {{0x13C, 0}};
+  EXPECT_FALSE(Reads(0x140, 4));
+  Image.DataPtrRelocSlots.insert(0x13C);
+  Image.DataPtrRelocTargetOwners[0x13C] = Text.VA;
+  EXPECT_EQ(Reads(0x140, 4), 0x12345678u);
+  EXPECT_FALSE(Reads(0x13C, 4));
+  Image.BaseRelocations.clear();
+  Image.DataPtrRelocSlots.clear();
+  Image.DataPtrRelocTargetOwners.clear();
+  Image.Format = BinaryFormat::ELF;
+  // Its relocations say of an object file what a linker has yet to do.
+  Image.IsRelocatable = true;
+  EXPECT_FALSE(Reads(0x140, 4));
+  Image.IsRelocatable = false;
+  // Nor does a word last that the program may write.
+  Image.Segments[0].Flags = Text.Flags | SegmentFlags::Writable;
+  EXPECT_FALSE(Reads(0x140, 4));
+}
+
+// The word a relocation makes an address is that one for good, and what it
+// names has to lie in the image.
+TEST(ExecutableCodeOwnerIndex, ArmLiteralsThatAreAddressesNameTheirOwner) {
+  constexpr va_t Code = 0x100, Data = 0x200, Pool = 0x140;
+  const auto Make = [&](uint32_t Word) {
+    BinaryImage Image;
+    Image.Format = BinaryFormat::ELF;
+    Image.Arch = Arch::ARM;
+    Image.Bits = Bitness::Bits32;
+    Image.Mode = InstructionMode::MixedARMThumb;
+    for (const va_t VA : {Code, Data}) {
+      Segment Seg;
+      Seg.VA = VA;
+      Seg.Size = 0x80;
+      Seg.Data.resize(0x80);
+      Seg.Flags = VA == Code ? SegmentFlags::Readable | SegmentFlags::Executable
+                             : SegmentFlags::Readable | SegmentFlags::Writable;
+      Image.Segments.push_back(Seg);
+      Image.addSection(VA == Code ? ".text" : ".data", VA, 0x80, Seg.Flags);
+    }
+    llvm::support::endian::write32le(
+        Image.Segments[0].Data.data() + (Pool - Code), Word);
+    return Image;
+  };
+
+  // A variable, and the end of all of them.
+  for (const uint32_t Word : {0x204u, 0x280u}) {
+    BinaryImage Image = Make(Word);
+    Image.DataPtrRelocSlots.insert(Pool);
+    Image.DataPtrRelocTargetOwners[Pool] = Data;
+    const auto Literal = readARMAddressLiteral(Image, Pool);
+    ASSERT_TRUE(Literal);
+    EXPECT_EQ(Literal->Word, Word);
+    EXPECT_EQ(Literal->OwnerVA, Data);
+    EXPECT_FALSE(Literal->IsCode);
+    // The loader calls it both only where the file contradicts itself.
+    Image.CodePtrRelocSlots.insert(Pool);
+    EXPECT_FALSE(readARMAddressLiteral(Image, Pool));
+  }
+
+  // A Thumb function, with the bit that says so.
+  BinaryImage Image = Make(0x121);
+  EXPECT_FALSE(readARMAddressLiteral(Image, Pool));
+  Image.CodePtrRelocSlots.insert(Pool);
+  const auto Literal = readARMAddressLiteral(Image, Pool);
+  ASSERT_TRUE(Literal);
+  EXPECT_EQ(Literal->Word, 0x121u);
+  EXPECT_EQ(Literal->OwnerVA, Code);
+  EXPECT_TRUE(Literal->IsCode);
+
+  // The program may write another address there.
+  Image.Segments[0].Flags = Image.Segments[1].Flags;
+  EXPECT_FALSE(readARMAddressLiteral(Image, Pool));
 }
 
 TEST(ExecutableCodeOwnerIndex, FunctionEndsKeepExactRawEntriesAndSmallestEnd) {

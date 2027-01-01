@@ -60,6 +60,8 @@ private:
     Failed
   };
 
+  void changeEvent(QEvent *event) override;
+  void alignSummary();
   void setState(State state);
   void fetchManifest();
   void fetchReleases();

@@ -28,10 +28,12 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ShadowCallStack.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64WritebackMemory.h"
+#include "neverd/ir/intrinsics/ARM/ARMExclusive.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/PowerPC/PowerPCDivision.h"
+#include "neverd/ir/intrinsics/SPU/Effects.h"
 #include "neverd/ir/intrinsics/X86/X64CallRCX.h"
 #include "neverd/ir/intrinsics/X86/X86AmxState.h"
 #include "neverd/ir/intrinsics/X86/X86AtomicMemory.h"
@@ -39,6 +41,7 @@
 #include "neverd/ir/intrinsics/X86/X86BoundedLeaf.h"
 #include "neverd/ir/intrinsics/X86/X86DescriptorState.h"
 #include "neverd/ir/intrinsics/X86/X86Hle.h"
+#include "neverd/ir/intrinsics/X86/X86RegisterShuffle.h"
 #include "neverd/ir/intrinsics/X86/X86RepState.h"
 #include "neverd/ir/intrinsics/X86/X86Sgx.h"
 #include "neverd/ir/intrinsics/X86/X86SystemState.h"
@@ -66,6 +69,12 @@ inline bool hasTerminalTrapShape(const MedOp &Op) {
   return Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
          canMarkTerminalTrap(static_cast<Intrinsic>(Op.Inputs[0].ConstVal),
                              Op.Inputs[1].ConstVal);
+}
+
+inline bool spuEffectMedShapeIsValid(const MedOp &Op, Arch A,
+                                     const spu::Effect &Effect) {
+  return hasValidMedIntrinsicId(Op) && Op.IntrinsicOutputs.empty() &&
+         Effect.matches(A, Op, [](const MedVar &V) { return V.ConstVal; });
 }
 
 inline bool powerPCFixedPointMedShapeIsValid(const MedOp &Op, Arch A,
@@ -123,6 +132,28 @@ inline bool aarch64SVECPAMedShapeIsValid(const MedOp &Op) {
          aarch64_sve::cpaOperation(
              static_cast<Intrinsic>(Op.Inputs[0].ConstVal))
              .has_value();
+}
+
+/// A narrow exclusive load defines just the bytes the lift then extends.
+/// A store consumes exactly those bytes and defines a word of status.
+inline bool armExclusiveMedShapeIsValid(const MedOp &Op) {
+  if (!hasValidMedIntrinsicId(Op) || !Op.IntrinsicOutputs.empty() ||
+      Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Op.Inputs[0].ConstVal >= static_cast<uint64_t>(Intrinsic::_Count) ||
+      (Op.Output.Kind != MedVar::Reg && Op.Output.Kind != MedVar::Temp))
+    return false;
+  const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
+  const auto Access = armExclusiveAccess(Id);
+  const auto Roles = intrinsicMemoryAccessRoles(Id);
+  if (!Access || !Roles || Op.NumInputs != Roles->NumInputs ||
+      Op.MemoryOrdering != Access->Ordering ||
+      Op.Inputs[Roles->Address].Size != 4)
+    return false;
+  const auto &Size = Op.Inputs[Roles->AccessSize];
+  return Size.isConst() && Size.ConstVal == Access->Bytes &&
+         Op.Output.Size == Access->resultBytes() &&
+         (!Access->Store ||
+          Op.Inputs[Roles->StoredValue].Size == Access->Bytes);
 }
 
 inline bool aarch64LSUIMedShapeIsValid(const MedOp &Op) {
@@ -762,6 +793,24 @@ inline bool endsCallArgumentSetup(const MedOp &Op, bool RegistersOnly = false) {
   const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
   if (static_cast<uint64_t>(Id) != Op.Inputs[0].ConstVal)
     return true;
+  // A shuffle defines just its vector result. A load for a memory operand
+  // appears separately, as does any store of the shuffled value.
+  if (const auto Shuffle = x86RegisterShuffle(Id)) {
+    const auto A = Op.Output.TheArch;
+    const auto Vector = [A](const MedVar &V) {
+      // Propagated temporaries can lack a register bank. An explicit
+      // bank, including that of the destination, must still agree.
+      if (V.Kind == MedVar::Temp)
+        return V.TheArch == Arch::Unknown || V.TheArch == A;
+      return V.Kind == MedVar::Reg && V.TheArch == A;
+    };
+    return Op.DoesNotReturn || !Op.IntrinsicOutputs.empty() ||
+           !Shuffle->matches(Op, A, Vector,
+                             [](const MedVar &V) { return V.ConstVal; });
+  }
+  if (const auto Effect = spu::effect(Id))
+    return Op.DoesNotReturn || !Effect->preservesCallSetup(RegistersOnly) ||
+           !spuEffectMedShapeIsValid(Op, Arch::SPU, *Effect);
   // The memory form of a selector or descriptor-table store may
   // overwrite a stack argument, but leaves the prepared GPRs alone.
   // A register destination, a load or a malformed store is not this case.

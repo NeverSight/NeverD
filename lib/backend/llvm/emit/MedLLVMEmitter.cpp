@@ -37,6 +37,7 @@
 #include "neverd/backend/llvm/AArch64/LLVMEntryABI.h"
 #include "neverd/backend/llvm/AArch64/LLVMIndirectResult.h"
 #include "neverd/backend/llvm/LLVMCallContract.h"
+#include "neverd/backend/llvm/LLVMFloatingCall.h"
 #include "neverd/backend/llvm/LLVMName.h"
 #include "neverd/backend/llvm/LLVMSourceCallValue.h"
 #include "neverd/backend/llvm/LLVMSourceMap.h"
@@ -77,10 +78,12 @@
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/Diagnostic.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/StringMap.h"
 #include "llvm/BinaryFormat/COFF.h"
 #include "llvm/IR/CFG.h"
 #include "llvm/IR/Constants.h"
@@ -111,17 +114,39 @@ namespace neverd {
 
 namespace {
 
-bool hasObjectFunctionNameAt(const BinaryImage *Img, BinaryFormat Format,
-                             va_t Address, llvm::StringRef Name) {
+/// Only the exact address and spelling prove that a leading underscore
+/// belongs to the object format. Index only the queries for this emission so
+/// memory stays bounded by the functions under consideration.
+using ObjectFunctionNames =
+    llvm::DenseMap<std::pair<va_t, llvm::StringRef>, bool>;
+
+ObjectFunctionNames
+collectObjectFunctionNames(const BinaryImage *Img, BinaryFormat Format,
+                           llvm::ArrayRef<MedFunc> Funcs,
+                           llvm::ArrayRef<MedFunc> Declarations) {
+  ObjectFunctionNames Names;
   if (!Img || Format != BinaryFormat::MachO)
-    return false;
-  for (const Symbol &Sym : Img->Symbols)
-    if (Sym.Addr == Address && Sym.Name == Name)
-      return true;
-  for (const Export &Exp : Img->Exports)
-    if (Exp.Addr == Address && Exp.Name == Name)
-      return true;
-  return false;
+    return Names;
+  for (auto Functions : {Funcs, Declarations})
+    for (const MedFunc &Func : Functions)
+      if (llvm_name::fromObjectSymbol(Func.Name, Format) != Func.Name)
+        Names.try_emplace({Func.Entry, Func.Name}, false);
+
+  size_t Missing = Names.size();
+  auto Match = [&](const auto &Symbols) {
+    for (const auto &Symbol : Symbols) {
+      if (!Missing)
+        return;
+      auto It = Names.find({Symbol.Addr, Symbol.Name});
+      if (It != Names.end() && !It->second) {
+        It->second = true;
+        --Missing;
+      }
+    }
+  };
+  Match(Img->Symbols);
+  Match(Img->Exports);
+  return Names;
 }
 
 /// Records on \p Func's function the blocks a termination handler's local
@@ -218,10 +243,14 @@ bool MedLLVMEmitter::sameCxxContinuationReturnValue(const MedVar &Left,
 
 void MedLLVMEmitter::initializeCxxContinuationPlans(
     const std::vector<MedFunc> &Funcs, const std::vector<char> *BodyMask) {
-  CxxContinuationPlans.clear();
+  // Only a unit with catch metadata or return evidence needs target
+  // arbitration. Once needed, every entry counts, even in another shard.
+  if (llvm::none_of(Funcs, [](const MedFunc &Func) {
+        return (Func.ExceptionMetadata && Func.ExceptionMetadata->Cxx) ||
+               !Func.CxxContinuationExits.empty();
+      }))
+    return;
   CxxContinuationPlans.resize(Funcs.size());
-  CxxContinuationFunctionEntries.clear();
-  ActiveCxxContinuationPlan.reset();
 
   for (size_t I = 0; I < Funcs.size(); ++I) {
     const MedFunc &Func = Funcs[I];
@@ -345,6 +374,8 @@ void MedLLVMEmitter::initializeCxxContinuationPlans(
 }
 
 void MedLLVMEmitter::finalizeCxxContinuationPlans() {
+  if (CxxContinuationPlans.empty())
+    return;
   std::vector<bool> Invalid(CxxContinuationPlans.size(), false);
   for (size_t I = 0; I < CxxContinuationPlans.size(); ++I) {
     CxxContinuationFunctionPlan &Plan = CxxContinuationPlans[I];
@@ -754,6 +785,15 @@ llvm::Function *MedLLVMEmitter::declareFunc(const MedFunc &Func) {
         continue;
       }
       const auto Scalar = Func.FPParamScalarBytes.find(P.RegOff);
+      // A declared Win64 placeholder has no physical vector read. Pass its
+      // scalar unchanged, including when a wrapper merely forwards it.
+      if (TargetArch == Arch::X64 && TargetFormat == BinaryFormat::COFF &&
+          P.Id == -1 && Scalar != Func.FPParamScalarBytes.end() &&
+          Scalar->second == P.Size &&
+          (P.Size == sizeof(float) || P.Size == sizeof(double))) {
+        ParamTypes.push_back(floatingCallElementType(*Ctx, P.Size));
+        continue;
+      }
       ParamTypes.push_back(
           fpAbiType((TargetArch == Arch::AArch64 || isMIPS(TargetArch)) &&
                             Scalar != Func.FPParamScalarBytes.end()
@@ -1062,6 +1102,12 @@ std::pair<bool, bool> MedLLVMEmitter::checkBodies(
               throw std::invalid_argument(mips::kMalformedScalar);
             PreserveDSPControl = true;
           }
+          if (mips::requiresSystemState(Id)) {
+            if (!mipsScalarMedShapeIsValid(Op, TheArch))
+              throw std::runtime_error(mips::kMalformedScalar);
+            if (ChecksBody)
+              Refuse(mips::kStatefulSourceUnsupported);
+          }
           if ((Id == Intrinsic::Eret && TheArch != Arch::AArch64) ||
               !aarch64ExceptionReturnShapeIsValid(
                   Id, Op.NumInputs, Op.Output.Size, Op.IntrinsicOutputs.size()))
@@ -1239,7 +1285,22 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
                      const BinaryImage *Img_, BinaryFormat Fmt,
                      bool MergeableGlobals_,
                      const std::vector<char> *BodyMask) {
+  return emitImpl(Funcs, LCtx, ModName, TheArch, Imports, Img_, Fmt,
+                  MergeableGlobals_, BodyMask, Verification::Emitter);
+}
 
+std::unique_ptr<llvm::Module> MedLLVMEmitter::emitImpl(
+    const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
+    const std::string &ModName, Arch TheArch,
+    const std::vector<std::pair<va_t, std::string>> &Imports,
+    const BinaryImage *Img_, BinaryFormat Fmt, bool MergeableGlobals_,
+    const std::vector<char> *BodyMask, Verification Owner) {
+
+  // A rejected generation must not expose RETURN bindings into an
+  // earlier module, including when input validation throws.
+  CxxContinuationPlans.clear();
+  CxxContinuationFunctionEntries.clear();
+  ActiveCxxContinuationPlan.reset();
   RefusedBodies.clear();
   if (AnalysisRecoveryForSource)
     for (const auto &F : Funcs)
@@ -1266,15 +1327,8 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   EmittingMutableBody = false;
   MutableValueBlock = nullptr;
   MutableBlockValues.clear();
-  if (BodyMask && BodyMask->size() != Funcs.size()) {
-    // A rejected generation must not leave a reusable emitter exposing the
-    // previous module's transient RETURN bindings or entry arbitration set.
-    // Those pointers belong to the prior LLVMContext/module generation.
-    CxxContinuationPlans.clear();
-    CxxContinuationFunctionEntries.clear();
-    ActiveCxxContinuationPlan.reset();
+  if (BodyMask && BodyMask->size() != Funcs.size())
     return nullptr;
-  }
 
   // A unit whose shards share its checks is this unit only when every input
   // matches the one it checked.
@@ -1303,6 +1357,10 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   if (PortableBody) {
     Mod_->setTargetTriple(llvm::Triple(PortableOutputTriple));
     Mod_->setDataLayout(Mod_->getTargetTriple().computeDataLayout());
+  } else if (TheArch == Arch::SPU) {
+    // LLVM has no SPU TargetMachine. Keep the ABI layout during IR
+    // analysis without borrowing another processor's instruction set.
+    Mod_->setDataLayout("E-p:32:32-i64:64-i128:128-v128:128-n32-S128");
   } else if (const char *Triple = llvmEmitTriple(TheArch, Fmt)) {
     Mod_->setTargetTriple(llvm::Triple(Triple));
     // Address folding, aggregate layout and C projection run before native
@@ -1321,7 +1379,7 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
                                 ? (isRISCV32(TheArch) ? "ilp32d" : "lp64d")
                                 : (isRISCV32(TheArch) ? "ilp32" : "lp64")));
   Img = Img_;
-  RelocatedEntryProofs.reset();
+  ImageFunctions.reset();
   ImportStorageSnapshotImage = nullptr;
   EffectiveImportStorageSlots.clear();
   ConflictingImportStorageSlots.clear();
@@ -1455,8 +1513,6 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   EmittedFuncCodeRanges.clear();
   SEHCallbackKinds.clear();
   ConflictingLiftedCodeBlocks.clear();
-  CxxContinuationPlans.clear();
-  ActiveCxxContinuationPlan.reset();
 
   // Every lazy analysis cache below is keyed by the current MedFunc pointer.
   // A caller may reuse one emitter and place a new function vector at the same
@@ -1536,18 +1592,9 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   StringDataAddrs.clear();
   GlobalStrCounter = 0;
 
-  // Suppression preflight invokes the same address/provenance resolvers as
-  // body emission. Establish the complete function/import key domain before
-  // that first query so a cached proof cannot observe names left by a prior
-  // emit or a smaller domain than the later body phase. Exact emitted names
-  // are rebuilt below once native-personality conflicts have been resolved.
   EmittedFuncNames.clear();
   PEImportCNames.clear();
   FuncNames.clear();
-  for (const MedFunc &Func : Funcs)
-    FuncNames.try_emplace(Func.Entry, Func.Name);
-  for (const auto &[Addr, Name] : Imports)
-    FuncNames.try_emplace(Addr, Name);
 
   // LowIR ownership establishes which relocation slots a recovered table may
   // suppress, but the backend can actually omit those mirror bytes only when
@@ -1562,6 +1609,15 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
     // Only a recovered table asks for its loads.
     if (Func.JumpTables.empty())
       continue;
+    // Suppression and emission share cached address proofs. Populate the
+    // complete function and import domain before the first table query,
+    // even for bodies in other shards. Exact spellings come later.
+    if (FuncNames.empty()) {
+      for (const MedFunc &Other : Funcs)
+        FuncNames.try_emplace(Other.Entry, Other.Name);
+      for (const auto &[Addr, Name] : Imports)
+        FuncNames.try_emplace(Addr, Name);
+    }
     using LoadOccurrenceKey = std::tuple<va_t, int, uint16_t>;
     std::map<LoadOccurrenceKey, std::vector<const MedOp *>> LoadsByOccurrence;
     for (const MedBlock &Block : Func.Blocks)
@@ -1667,7 +1723,9 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   // named keeps the name, and a later one takes its entry address after it,
   // as an import's namesake does. Every shard names the same functions in
   // the same order, so all agree.
-  std::map<std::string, va_t, std::less<>> NameOwners;
+  const ObjectFunctionNames ObjectNames =
+      collectObjectFunctionNames(Img, Fmt, Funcs, Declarations);
+  llvm::StringMap<va_t> NameOwners;
   const auto NameFunction = [&](const MedFunc &F) {
     std::string EmittedName = F.Name;
     auto Personality = NativePersonalityNames.find(F.Entry);
@@ -1685,7 +1743,7 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
          (!PersonalityObjectName.empty() &&
           SourceName == PersonalityObjectName)))
       EmittedName = (kAutoFuncPrefix + llvm::utohexstr(F.Entry)).str();
-    else if (hasObjectFunctionNameAt(Img, Fmt, F.Entry, F.Name))
+    else if (!ObjectNames.empty() && ObjectNames.lookup({F.Entry, F.Name}))
       EmittedName = llvm_name::fromObjectSymbol(F.Name, Fmt).str();
     // A function lifted under an import's name is not that import, which
     // keeps the name for its external declaration.  An import's stub
@@ -1695,9 +1753,11 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
     const auto NamedLike = [&](const Import *Imp) {
       return Imp && llvm_name::fromObjectSymbol(Imp->Name, Fmt) == EmittedName;
     };
-    const Import *Stub = Img ? Img->findImportAt(F.Entry) : nullptr;
-    if ((NamedLike(Stub) && Stub->IATAddr != F.Entry) ||
-        (Img && NamedLike(Img->findImportStubAt(F.Entry))))
+    // An ordinary IAT lookup can only find this same address or fall back
+    // to the veneer lookup. Only an auxiliary IAT can name a different slot.
+    if (Img && (NamedLike(Img->findImportStubAt(F.Entry)) ||
+                (Img->hybridImportSlot(F.Entry) != F.Entry &&
+                 NamedLike(Img->findImportAt(F.Entry)))))
       EmittedName += "_" + llvm::utohexstr(F.Entry);
     else if (auto Shadow = Img ? peImportShadowName(PEImportCNames, *Img,
                                                     F.Entry, EmittedName)
@@ -1781,9 +1841,11 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   // Import function declarations are deferred to the CALL handler so
   // they get the correct parameter types from the actual call site.
 
+  bool HasSEH = false;
   for (const MedFunc &Func : Funcs) {
     if (!Func.ExceptionMetadata || !Func.ExceptionMetadata->SEH)
       continue;
+    HasSEH = true;
     for (const SEHScopeRecord &Scope : Func.ExceptionMetadata->SEH->Scopes) {
       if (Scope.FilterOrFinallyVA == 0)
         continue;
@@ -1794,8 +1856,9 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   }
 
   SEHCallbackBodies.clear();
-  for (const MedFunc &Func : Funcs)
-    SEHCallbackBodies.emplace(Func.Entry, &Func);
+  if (HasSEH)
+    for (const MedFunc &Func : Funcs)
+      SEHCallbackBodies.emplace(Func.Entry, &Func);
 
   // Pre-declare every function before emitting any body so a body can reference
   // a sibling that is emitted later — e.g. a function-pointer dispatch table
@@ -1918,6 +1981,8 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
     FatalCodePointerResolution |= CodeRefused;
     FatalDataPointerResolution |= DataRefused;
   }
+  if (!finalizeImageFunctionDeclarations())
+    return nullptr;
   ActiveCxxContinuationPlan.reset();
   finalizeCxxContinuationPlans();
   finalizeSourceMsvcCxx();
@@ -2107,7 +2172,6 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
     }
   }
 
-  std::string VerifyErr;
   // The module is one DSP state context, including ordinary sibling bodies
   // and declarations whose state operations belong to another source shard.
   // The hart can return into a sibling with C disabled. Prevent automatic
@@ -2132,9 +2196,14 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
         if (AvoidMSA)
           mips::applyNoMSASourceAttributes(Function);
       }
-  llvm::raw_string_ostream VES(VerifyErr);
-  if (llvm::verifyModule(*Mod_, &VES))
-    syncWarning() << "med_llvm_emitter: verification: " << VerifyErr << "\n";
+  // Retain the diagnostic before a final frame proof can reject a module.
+  // Otherwise the shard pipeline verifies it on receipt.
+  if (Owner == Verification::Emitter || !FinalRegistrationFrameProofs.empty()) {
+    std::string VerifyErr;
+    llvm::raw_string_ostream VES(VerifyErr);
+    if (llvm::verifyModule(*Mod_, &VES))
+      syncWarning() << "med_llvm_emitter: verification: " << VerifyErr << "\n";
+  }
 
   for (const auto &Proof : FinalRegistrationFrameProofs)
     if (auto Error = Proof()) {

@@ -194,7 +194,8 @@ llvm::Expected<MethodSig> calleeSignature(const Metadata &M, uint32_t Token) {
   return Sig;
 }
 
-llvm::Expected<MethodCode> readMethodCode(const Metadata &M, uint32_t Method) {
+llvm::Expected<MethodCode> readMethodCode(const Metadata &M, uint32_t Method,
+                                          VMInstructionBudget *Budget) {
   if (!Method || Method > M.rows(Table::MethodDef))
     return fail(Method, 0, "no such method");
   MethodCode Code;
@@ -220,6 +221,7 @@ llvm::Expected<MethodCode> readMethodCode(const Metadata &M, uint32_t Method) {
   if (!Body)
     return Body.takeError();
   Code.MaxStack = Body->MaxStack;
+  Code.CodeOffset = Body->CodeOffset;
   Code.CodeSize = uint32_t(Body->Code.size());
   Code.InitLocals = Body->InitLocals;
   Code.Clauses = Body->Clauses;
@@ -254,12 +256,18 @@ llvm::Expected<MethodCode> readMethodCode(const Metadata &M, uint32_t Method) {
                       " bytes");
     return llvm::Error::success();
   };
+  const size_t Limit =
+      Budget ? std::min(Budget->Remaining, limits::loader::kMaxCILInstructions)
+             : limits::loader::kMaxCILInstructions;
   while (Pos < IL.size()) {
-    if (Code.Instructions.size() >= limits::loader::kMaxCILInstructions)
+    if (Code.Instructions.size() >= Limit) {
+      if (Budget && Limit == Budget->Remaining) {
+        Budget->Exceeded = true;
+        return fail(Method, Pos, "document instruction budget exceeded");
+      }
       return fail(Method, Pos,
-                  "more than " +
-                      llvm::Twine(limits::loader::kMaxCILInstructions) +
-                      " instructions");
+                  "more than " + llvm::Twine(Limit) + " instructions");
+    }
     if (!Prefixed) {
       Next = Instruction();
       Next.Offset = uint32_t(Pos);
@@ -525,6 +533,8 @@ llvm::Expected<MethodCode> readMethodCode(const Metadata &M, uint32_t Method) {
     Code.Instructions[I].Dead = Height[I] < 0;
     Code.Instructions[I].Height = Height[I] < 0 ? 0 : uint32_t(Height[I]);
   }
+  if (Budget)
+    Budget->Remaining -= Code.Instructions.size();
   return std::move(Code);
 }
 

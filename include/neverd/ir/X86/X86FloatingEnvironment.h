@@ -32,12 +32,15 @@
 #include "neverd/ir/X86/X86FPState.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/libc/LibCFenv.h"
+#include "neverd/support/ConstantNames.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringRef.h"
 
+#include <array>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 
 namespace neverd {
 
@@ -111,25 +114,29 @@ constexpr uint8_t x86FloatingEnvironmentUse(Intrinsic Id,
   }
 }
 
+/// The routines that read or set the floating environment, as C names them:
+/// <fenv.h>'s, MSVC's <float.h> control and status routines, and the
+/// <ieeefp.h> ones.
+inline constexpr auto kFloatingEnvironmentRoutines =
+    joinedRows(libc::kFenvFunctions,
+               std::to_array<const char *>(
+                   {// MSVC's <float.h>.
+                    "_controlfp", "_controlfp_s", "_control87", "__control87_2",
+                    "_clearfp", "_clear87", "_statusfp", "_statusfp2",
+                    "_status87", "_fpreset", "fpreset", "_set_controlfp",
+                    // <ieeefp.h>.
+                    "fpgetround", "fpsetround", "fpgetmask", "fpsetmask",
+                    "fpgetsticky", "fpsetsticky"}));
+
 /// Whether the routine C names \p Name reads or sets the floating
-/// environment. That covers <fenv.h>'s routines (libc::kFenvFunctions),
-/// MSVC's <float.h> control and status routines, and the <ieeefp.h> ones. A
-/// function that calls one observes its floating operations' flags and rounding
-/// in their order, as one with STMXCSR does.
+/// environment (kFloatingEnvironmentRoutines). A function that calls one
+/// observes its floating operations' flags and rounding in their order, as
+/// one with STMXCSR does.
 inline bool isFloatingEnvironmentRoutine(llvm::StringRef Name) {
-  static constexpr llvm::StringLiteral Others[] = {
-      // MSVC's <float.h>.
-      "_controlfp", "_controlfp_s", "_control87", "__control87_2", "_clearfp",
-      "_clear87", "_statusfp", "_statusfp2", "_status87", "_fpreset", "fpreset",
-      "_set_controlfp",
-      // <ieeefp.h>.
-      "fpgetround", "fpsetround", "fpgetmask", "fpsetmask", "fpgetsticky",
-      "fpsetsticky"};
   // A versioned ELF name reads as its routine's.
-  Name = Name.take_until([](char C) { return C == '@'; });
-  return llvm::is_contained(Others, Name) ||
-         llvm::any_of(libc::kFenvFunctions,
-                      [&](const char *Fenv) { return Name == Fenv; });
+  return constantNames<kFloatingEnvironmentRoutines>(
+             [](const char *Routine) { return std::string_view(Routine); })
+      .contains(Name.take_until([](char C) { return C == '@'; }));
 }
 
 /// The C operation a scalar SSE instruction is in a function that leaves

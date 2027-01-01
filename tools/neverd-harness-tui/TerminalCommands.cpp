@@ -41,10 +41,38 @@ QVariantList WorkspaceScreen::pending() const {
 bool WorkspaceScreen::paused() const {
   return isSide() ? side()->queuePaused() : Client.queuePaused();
 }
+bool WorkspaceScreen::stopping() const {
+  return !StoppingRun.isEmpty() && running() &&
+         field(usage().value("run").toMap(), "id") == StoppingRun;
+}
+
+void WorkspaceScreen::chooseResume(QString label) {
+  choose(std::move(label), [this, key = chatKey(), inputs = pending()] {
+    chat();
+    auto resume = [this, key, inputs] {
+      if (!Client.connected() || key != chatKey() || !paused() ||
+          inputs.isEmpty() || inputs != pending())
+        return;
+      if (auto *target = side())
+        target->resumeQueue();
+      else
+        Client.resumeInputQueue();
+    };
+    // F7 pauses the queue before the model finishes cancelling. Its final
+    // snapshot pauses it again. Honor an explicit Resume only after that
+    // snapshot, without forwarding it to another chat or a changed queue.
+    if (stopping())
+      ResumeAfterStop = std::move(resume);
+    else
+      resume();
+  });
+}
 int WorkspaceScreen::stashed() const {
   return isSide() ? side()->stashedCursor() : Client.stashedCursor();
 }
 void WorkspaceScreen::stop() {
+  ResumeAfterStop = {};
+  StoppingRun = field(usage().value("run").toMap(), "id");
   if (auto *target = side())
     target->cancel();
   else
@@ -52,8 +80,24 @@ void WorkspaceScreen::stop() {
 }
 
 void WorkspaceScreen::refreshMessages() {
-  Messages = isSide() ? side()->messages() : Client.messages();
+  // Keep the shared JSON rows. A streaming update usually changes only
+  // the last reply, so converting the whole history to maps would redo
+  // work for every unchanged message on each frame.
+  const auto rows = isSide() ? side()->messageRows() : Client.messageRows();
+  Messages.clear();
+  Messages.reserve(rows.size());
+  for (const auto &entry : rows) {
+    const auto row = entry.toObject();
+    const auto i = Messages.size();
+    Messages.append(row);
+    // Storage appends updates after their reply. Show them above it in
+    // delivery order, as in the desktop transcript.
+    if (i && row.value(QLatin1String("inputKind")) == "steer" &&
+        Messages.at(i - 1)["role"] == "assistant")
+      Messages.swapItemsAt(i - 1, i);
+  }
   TranscriptDirty = true;
+  OutputRateDirty = true;
   if (Current == Page::Search)
     SearchDirty = true;
 }
@@ -97,7 +141,11 @@ void WorkspaceScreen::switchChat(bool useSide) {
   SaveDraft.stop();
   syncSession();
   watchSide();
-  SideId = useSide && Client.sideChat() ? Client.sideChat()->id() : QString{};
+  const auto id =
+      useSide && Client.sideChat() ? Client.sideChat()->id() : QString{};
+  if (SideId != id)
+    LastOutputRate.clear();
+  SideId = id;
   Located.reset();
   Follow = true;
   Feedback.clear();
@@ -116,11 +164,19 @@ void WorkspaceScreen::switchChat(bool useSide) {
 }
 
 void WorkspaceScreen::resetActions() {
+  RefreshSharing = {};
+  SharedSnapshot.clear();
+  if (std::exchange(SecretField, false)) {
+    FieldValue.clear();
+    FieldCursor = 0;
+  }
+  ResumeAfterStop = {};
   snapshotFile();
   PendingModes.clear();
   if (!PendingInspection.isEmpty())
     Client.dismissPendingViews();
   PendingInspection.clear();
+  PendingParent = {};
   EvidenceId.clear();
   PendingReview = false;
   if (ToolRequest && GatewayTest && Client.connected())
@@ -138,6 +194,8 @@ void WorkspaceScreen::resetActions() {
   ReaderSelection.reset();
   Passage.reset();
   Preview.reset();
+  Picture.reset();
+  PasteImage = {};
   Mark.reset();
   ReaderBoxes.clear();
   ReaderAnchor.reset();
@@ -151,6 +209,8 @@ void WorkspaceScreen::resetActions() {
   if (CheckingConnection && Client.connected() && Client.testingConnection())
     Client.cancelConnectionTest();
   CheckingConnection = false;
+  if (std::exchange(CheckingSubscription, false) && Client.connected())
+    Client.cancelSubscriptionLogin();
   if (!AdvisorRequest.isEmpty()) {
     const auto id = std::exchange(AdvisorRequest, {});
     if (Client.connected())
@@ -162,6 +222,7 @@ void WorkspaceScreen::resetActions() {
   MoreLabel.clear();
   Slash = false;
   AcceptField = {};
+  FilterPaste.reset();
   FieldPath = PathKind::None;
   FieldBase.clear();
   Browsing = false;
@@ -217,6 +278,7 @@ void WorkspaceScreen::addCommands() {
   modelCommands();
   if (!ProjectId.isEmpty()) {
     sessionCommands();
+    sharingCommands();
     contextCommands();
     projectCommands();
     researchCommands();
@@ -251,16 +313,16 @@ void WorkspaceScreen::buildSections() {
     common.prepend("approvals");
   section(TerminalText::tr("Quick access"), common, true);
   section(guiText("SidePanel", "Chat"),
-          {"resume",  "new",      "next",      "previous", "back",
-           "forward", "find",     "messages",  "outline",  "links",
-           "copy",    "edit",     "rewind",    "branch",   "fork",
-           "side",    "main",     "inherited", "history",  "prompts",
-           "stash",   "progress", "queue",     "",         "stop",
-           "pin",     "rename",   "export",    "archived", "archive",
-           "delete"});
+          {"resume",  "new",          "next",      "previous", "back",
+           "forward", "find",         "messages",  "outline",  "links",
+           "copy",    "edit",         "rewind",    "branch",   "fork",
+           "side",    "main",         "inherited", "history",  "prompts",
+           "stash",   "progress",     "queue",     "",         "stop",
+           "pin",     "rename",       "export",    "archived", "archive",
+           "delete",  "coordination", "collab"});
   section(guiText("ContextMeter", "Context"),
-          {"evidence", "context", "attachments", "detach", "preview", "compact",
-           "transfer", "usage", "execution"});
+          {"evidence", "context", "image", "attachments", "detach", "preview",
+           "compact", "transfer", "usage", "execution"});
   section(guiText("PromptSettings", "Project"),
           {"workspace", "project", "files", "tabs", "open", "create", "git",
            "objects", "inspect", "review", "approvals"});
@@ -395,7 +457,9 @@ void WorkspaceScreen::help() {
   const auto enter =
       BracketedPasteConfirmed
           ? TerminalText::tr(
-                "Enter    Send or queue in chat; select in lists\n")
+                "Enter    Send (during a task: %1); select in lists\n")
+                .arg(State.steerOnEnter ? guiText("InputQueue", "Add now")
+                                        : guiText("InputQueue", "Queue"))
           : TerminalText::tr("Enter    New line in chat; select in lists\n");
   ClickTargets.clear();
   GuidePage guide;
@@ -426,11 +490,17 @@ void WorkspaceScreen::help() {
       guiText("ModelSettings", "Advanced run settings") + "\n" + "Ctrl-O   " +
       guiText("EditorWorkspace", "Code editor") + "\n\n" + "/files   " +
       guiText("Main", "Project files") + "\n" + "@ /context " +
-      guiText("ContextPicker", "Add analysis context") + "\n" + "/preview " +
-      guiText("ContextMeter", "Next message context") + "\n" + "/links   " +
-      TerminalText::tr("Links and file locations") + "\n" + "/git     " +
-      guiText("EditorWorkspace", "Source control") + "\n" + "/settings " +
-      guiText("WorkspaceSettings", "Workspace settings");
+      guiText("ContextPicker", "Add analysis context") + "\n" +
+      (Client.activeProject().contains("imageRoot")
+           ? "/image   " + guiText("AttachmentButton", "Add images…") + "\n"
+           : QString{}) +
+      "/preview " + guiText("ContextMeter", "Next message context") + "\n" +
+      "/links   " + TerminalText::tr("Links and file locations") + "\n" +
+      "/git     " + guiText("EditorWorkspace", "Source control") + "\n" +
+      "/settings " + guiText("WorkspaceSettings", "Workspace settings") +
+      " · " + guiText("WorkspaceSettings", "Enter while a task is running") +
+      "\n/queue   " + guiText("InputQueue", "Queue") + " · F6 " +
+      guiText("InputQueue", "Steer");
   guide.Groups.emplace_back(guiText("ShortcutGuide", "Workspace"),
                             conversation.split('\n', Qt::SkipEmptyParts));
   guide.Groups.emplace_back(
@@ -439,6 +509,9 @@ void WorkspaceScreen::help() {
                   TerminalText::tr("N Next"), TerminalText::tr("P Previous"),
                   TerminalText::tr("R First"),
                   "R   " + guiText("EvidenceView", "Show raw data"),
+                  "Ctrl-Y   " + guiText("ChatTranscript", "Copy"),
+                  "F   " + guiText("ChatFindBar", "Find in file") + " · " +
+                      guiText("EvidenceView", "Source"),
                   TerminalText::tr("Esc Chat")});
   guide.Groups.emplace_back(
       guiText("EditorWorkspace", "Code editor"),
@@ -598,17 +671,31 @@ void WorkspaceScreen::showOptions(int focus) {
   picker(Sheet.Title);
   Current = Page::Options;
   Back = Sheet.Back;
-  Selected = focus;
   for (int i = 0; i < Sheet.Rows.size(); ++i) {
     const auto &row = Sheet.Rows[i];
+    if (!row.VisibleIf.isEmpty() && !Sheet.Data.value(row.VisibleIf).toBool())
+      continue;
+    if (i == focus)
+      Selected = static_cast<int>(Choices.size());
     auto value = Sheet.Data.value(row.Key);
     QString text = value.toString();
     if (value.typeId() == QMetaType::Bool)
       text = value.toBool() ? "[✓]" : "[ ]";
     else if (const auto index = row.Values.indexOf(text); index >= 0)
       text = row.Names.value(index, text);
-    choose(row.Label + "   ·   " + (text.isEmpty() ? "—" : text.simplified()),
+    // Keep switches and choices lined up. Searching still accepts the value,
+    // even if the terminal is too narrow for both columns.
+    const auto display =
+        text.isEmpty() ? QStringLiteral("—") : text.simplified();
+    const bool choice =
+        value.typeId() == QMetaType::Bool || !row.Values.isEmpty();
+    choose(choice ? row.Label : row.Label + "   ·   " + display,
            [this, i] { editOption(i); });
+    if (choice) {
+      Choices.back().Trailing = display;
+      Choices.back().Aliases = display;
+    } else if (row.Path == PathKind::File)
+      Choices.back().FullTitle = text.simplified();
   }
   choose("F5   " + Sheet.ApplyLabel, [this] { applyOptions(); });
 }
@@ -625,6 +712,7 @@ void WorkspaceScreen::editOption(int index) {
   const auto value = Sheet.Data.value(row.Key);
   if (value.typeId() == QMetaType::Bool) {
     Sheet.Data[row.Key] = !value.toBool();
+    Feedback.clear();
     showOptions(index);
     return;
   }

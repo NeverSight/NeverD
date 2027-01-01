@@ -10,10 +10,11 @@
 ///
 //===----------------------------------------------------------------------===//
 
-#include "../lower/RISCV/IndexedLoads.h"
+#include "../lower/IndexedMemory.h"
 #include "AVR/MedAVRDataAddress.h"
 #include "MedCarryChains.h"
 
+#include "neverd/ArchSupport.h"
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -24,6 +25,7 @@
 #include "neverd/ir/med/MedPhiRecomposition.h"
 #include "neverd/ir/med/MedScalarShapes.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ReadOnlyBytes.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
@@ -35,6 +37,24 @@
 #include <tuple>
 
 namespace neverd {
+
+/// Whether \p Address is what code holds of a Thumb function to call it, its
+/// entry with bit 0 set. The halves an address is put together from do not
+/// say what stands there.
+static bool isThumbFunctionPointer(const BinaryImage &Image, va_t Address,
+                                   const ExecutableCodeOwnerIndex *Owners) {
+  if (Image.Arch != Arch::ARM || clearThumbBit(Address) == Address)
+    return false;
+  const auto Mode = Image.instructionModeAt(clearThumbBit(Address));
+  return Mode.value_or(Image.Mode) == InstructionMode::Thumb &&
+         Image.hasAuthenticatedFunctionEntryAt(Address, Owners);
+}
+
+/// Whether \p Address is what the instruction of \p Op reads as the PC, which
+/// names no function that happens to begin there.
+static bool isOwnPC(const MedOp &Op, Arch A, va_t Address) {
+  return A == Arch::ARM && (Address == Op.Addr + 4 || Address == Op.Addr + 8);
+}
 
 void LowToMedConverter::propagate(MedFunc &Func) {
   propagateInvariantConstants(Func);
@@ -55,6 +75,11 @@ void LowToMedConverter::propagate(MedFunc &Func) {
   llvm::DenseMap<DefKey, MedOp *> Defs;
 
   const unsigned PointerSize = getTargetRegInfo(TargetArch).PointerSize;
+  // PowerPC and RISC-V clear the lowest bits of a register that they branch
+  // to. On other machines these can say which instruction set a function has.
+  const unsigned BranchAlign = isPowerPC(TargetArch) || isRISCV(TargetArch)
+                                   ? getTargetRegInfo(TargetArch).MinInsnAlign
+                                   : 1;
   const bool MIPSWordAddresses =
       Image && Image->isELF() && hasMIPS32BitAddressIn64BitGPR(TargetArch);
   auto HasExactLoaderProvenance = [&](uint64_t Value) {
@@ -94,27 +119,26 @@ void LowToMedConverter::propagate(MedFunc &Func) {
     }
   }
 
-  // Complement and modular negation are distinct involutions at one unchanged
-  // bit width. Look through named SSA producers, never through a truncate or
-  // a new register definition. Producers and observed flag calculations stay
-  // for the normal DCE owner.
-  const auto PlainInvolution = [](const MedOp &Op) {
-    return (Op.Opcode == NdOp::INT_NOT || Op.Opcode == NdOp::INT_NEGATE ||
-            Op.Opcode == NdOp::INT_NEG2) &&
-           Op.NumInputs == 1 && Op.Output.Size &&
-           Op.Inputs[0].Size == Op.Output.Size && !Op.Dead &&
+  const auto Plain = [](const MedOp &Op) {
+    return Op.Output.Size && !Op.Dead &&
            Op.RegistrationRoot == MedOp::RegistrationRootKind::None &&
            !Op.SourceCallHint && Op.IntrinsicOutputs.empty() &&
            Op.MemoryOrdering == NdMemoryOrdering::None &&
            Op.MemoryAddressSpace == NdMemoryAddressSpace::Default;
   };
-  const auto PlainProjection = [](const MedOp &Op) {
+  // Complement and modular negation are distinct involutions at one unchanged
+  // bit width. Look through named SSA producers, never through a truncate or
+  // a new register definition. Producers and observed flag calculations stay
+  // for the normal DCE owner.
+  const auto PlainInvolution = [&](const MedOp &Op) {
+    return (Op.Opcode == NdOp::INT_NOT || Op.Opcode == NdOp::INT_NEGATE ||
+            Op.Opcode == NdOp::INT_NEG2) &&
+           Op.NumInputs == 1 && Op.Inputs[0].Size == Op.Output.Size &&
+           Plain(Op);
+  };
+  const auto PlainProjection = [&](const MedOp &Op) {
     return (Op.Opcode == NdOp::SUBBYTES || Op.Opcode == NdOp::CONCAT) &&
-           medScalarByteProjectionIsValid(Op) && Op.Output.Size && !Op.Dead &&
-           Op.RegistrationRoot == MedOp::RegistrationRootKind::None &&
-           !Op.SourceCallHint && Op.IntrinsicOutputs.empty() &&
-           Op.MemoryOrdering == NdMemoryOrdering::None &&
-           Op.MemoryAddressSpace == NdMemoryAddressSpace::Default;
+           medScalarByteProjectionIsValid(Op) && Plain(Op);
   };
 
   // Copy propagation: if def is COPY from another var, replace uses
@@ -397,43 +421,58 @@ void LowToMedConverter::propagate(MedFunc &Func) {
            (C.Size == 0 || PointerSize == 0 || C.Size >= PointerSize) &&
            C.ConstVal == Image->Base;
   };
-  // Whether the function has that base in hand at all. The folds below ask
-  // the solver about no other constant, and about none where it is absent.
-  bool ImageBaseInHand = false;
+  // A PE exception handler can restore the page from ADRP and meet an
+  // ordinary path holding that same page. The page by itself is incomplete.
+  const auto IsPage = [&](const MedVar &C) {
+    return TargetArch == Arch::AArch64 && Image->Arch == TargetArch &&
+           Image->isCOFF() && Image->is64Bit() && !Image->IsRelocatable &&
+           C.isConst() && C.Size == PointerSize &&
+           C.Provenance == ConstantAddressProvenance::AddressFragment &&
+           C.ConstVal % kPageSize4K == 0;
+  };
+  const auto IsBase = [&](const MedVar &C) {
+    return IsImageBase(C) || IsPage(C);
+  };
+  // Only ask about bases the function can hold.
+  bool BaseInHand = false;
   if (Image && Image->PEHeaderBytes)
     for (const auto &Blk : Func.Blocks) {
       for (const PhiNode &Phi : Blk.Phis)
         for (const auto &Arm : Phi.Args)
-          ImageBaseInHand |= IsImageBase(Arm.second);
+          BaseInHand |= IsBase(Arm.second);
       for (const auto &Op : Blk.Ops)
         for (uint8_t I = 0; I < Op.NumInputs; ++I)
-          ImageBaseInHand |= IsImageBase(Op.Inputs[I]);
+          BaseInHand |= IsBase(Op.Inputs[I]);
     }
   // The values that hold it on every path, each with the constant it holds:
   // the invariant constants of the function as one round of the folds below
   // finds it. A fold makes the constant an instruction forms, so the solver
   // that ran before them has not seen it, and a join that carries it around
   // a loop is no copy of it.
-  llvm::DenseMap<DefKey, MedVar> ImageBaseHolders;
-  int ImageBaseRound = -1;
-  const auto imageBaseHeldBy = [&](const MedVar &V) -> const MedVar * {
-    if (!ImageBaseInHand || V.isConst() || V.Size != PointerSize)
+  llvm::DenseMap<DefKey, MedVar> BaseHolders;
+  int BaseRound = -1;
+  const auto baseHeldBy = [&](const MedVar &V) -> const MedVar * {
+    if (!BaseInHand || V.isConst() || V.Size != PointerSize)
       return nullptr;
-    if (ImageBaseRound != Iters) {
-      ImageBaseRound = Iters;
-      ImageBaseHolders.clear();
+    if (BaseRound != Iters) {
+      BaseRound = Iters;
+      BaseHolders.clear();
       forEachInvariantConstant(
           Func, [&](const MedVar &Value, const MedVar &Constant) {
-            if (Value.Size == PointerSize && IsImageBase(Constant))
-              ImageBaseHolders.try_emplace(keyOf(Value), Constant);
+            if (Value.Size == PointerSize && IsBase(Constant))
+              BaseHolders.try_emplace(keyOf(Value), Constant);
           });
     }
-    const auto Held = ImageBaseHolders.find(keyOf(V));
-    return Held == ImageBaseHolders.end() ? nullptr : &Held->second;
+    const auto Held = BaseHolders.find(keyOf(V));
+    return Held == BaseHolders.end() ? nullptr : &Held->second;
+  };
+  const auto holdsImageBase = [&](const MedVar &V) {
+    const auto *Held = baseHeldBy(V);
+    return Held && IsImageBase(*Held);
   };
   // Whether \p Address lies in a table one of the function's own dispatches
   // reads. The switch stands for those reads, and names them as they are.
-  const auto inDispatchTable = [&](uint64_t Address) {
+  const auto inDispatchTable = [&](uint64_t Address, uint64_t Width = 1) {
     return llvm::any_of(Func.JumpTables, [&](const JumpTable &Table) {
       return llvm::any_of(
           Table.StorageRanges, [&](const JumpTableStorageRange &Range) {
@@ -442,10 +481,54 @@ void LowToMedConverter::propagate(MedFunc &Func) {
             bool Overflowed = false;
             const uint64_t Bytes = llvm::SaturatingMultiply(
                 Stride, Range.PhysicalSlotCount, &Overflowed);
-            return Address >= Range.BaseAddr &&
-                   (Overflowed || Address - Range.BaseAddr < Bytes);
+            if (Address < Range.BaseAddr)
+              return (Overflowed || Bytes) && Range.BaseAddr - Address < Width;
+            return Overflowed || Address - Range.BaseAddr < Bytes;
           });
     });
+  };
+  // A PE32+ data address can take its distance from a read-only DWORD.
+  // Prove just that operand of the addition. Other uses of the load still
+  // observe the original number, and the load itself remains for DCE.
+  const auto imageDefinition = [&](const MedVar &V, NdOp Code,
+                                   unsigned Count) -> const MedOp * {
+    if (V.isConst() || V.Id < 0)
+      return nullptr;
+    const auto It = Defs.find(keyOf(V));
+    if (It == Defs.end())
+      return nullptr;
+    const auto &Def = *It->second;
+    if (Def.Opcode != Code || Def.NumInputs != Count ||
+        Def.Output.Size != V.Size || !Plain(Def) || Def.SourceObserved ||
+        Def.ReturnAddressRead || Def.SourceReturnSlotOffset)
+      return nullptr;
+    return &Def;
+  };
+  const auto imageDistanceSlot = [&](const MedVar &V) -> const MedVar * {
+    const auto *Extend = imageDefinition(V, NdOp::INT_ZEXT, 1);
+    if (!Extend || Extend->Inputs[0].Size != sizeof(uint32_t))
+      return nullptr;
+    const auto *Load = imageDefinition(Extend->Inputs[0], NdOp::LOAD, 1);
+    return Load && Load->Inputs[0].Size == PointerSize ? &Load->Inputs[0]
+                                                       : nullptr;
+  };
+  const auto imageDistance =
+      [&](const MedVar &Location) -> std::optional<uint32_t> {
+    // A PC-relative address can become a constant after the copy pass.
+    // Look through that definition with its original address provenance.
+    const auto *Copy = imageDefinition(Location, NdOp::COPY, 1);
+    const auto &Slot = Copy ? Copy->Inputs[0] : Location;
+    if (!Slot.isConst() || Slot.Size != PointerSize ||
+        Location.Size != PointerSize ||
+        !isExactAddressProvenance(Slot.Provenance) ||
+        isCodeAddressProvenance(Slot.Provenance) ||
+        Slot.AddressOwnerVA != InvalidVA ||
+        inDispatchTable(Slot.ConstVal, sizeof(uint32_t)))
+      return std::nullopt;
+    auto RVA = readImmutablePEDataRVA(*Image, Slot.ConstVal);
+    if (!RVA || inDispatchTable(Image->Base + *RVA))
+      return std::nullopt;
+    return RVA;
   };
   // Whether an operation other than \p Reader observes \p V. A temporary
   // that copies it and that nothing reads observes nothing. A register that
@@ -555,7 +638,8 @@ void LowToMedConverter::propagate(MedFunc &Func) {
             }
           }
         }
-        if (Op.NumInputs < 2)
+        const bool Extends = Op.Opcode == NdOp::INT_SEXT && Op.NumInputs == 1;
+        if (Op.NumInputs < 2 && !Extends)
           continue;
         // Some lifters emit the boolean flag directly, without passing
         // through MedFlags' compound-condition rewrite. Both routes use the
@@ -595,6 +679,8 @@ void LowToMedConverter::propagate(MedFunc &Func) {
         case NdOp::INT_LESSEQUAL:
         case NdOp::INT_SLESSEQUAL:
         case NdOp::SELECT:
+        case NdOp::INT_SEXT:
+        case NdOp::SUBBYTES:
           break;
         default:
           continue;
@@ -633,19 +719,45 @@ void LowToMedConverter::propagate(MedFunc &Func) {
                               Fragment,        StableScalar, C.Provenance,
                               C.AddressOwnerVA};
         };
-        auto ResolveConst =
-            [&](const MedVar &V) -> std::optional<ConstantInfo> {
+        const auto Literal = [&](const MedVar &V) -> const MedVar * {
           if (V.isConst())
-            return Describe(V);
+            return &V;
           auto It = Defs.find(keyOf(V));
           if (It != Defs.end() && It->second->Opcode == NdOp::COPY &&
               It->second->NumInputs == 1 && It->second->Inputs[0].isConst() &&
               It->second->Output.Size == V.Size &&
               It->second->Inputs[0].Size == V.Size)
-            return Describe(It->second->Inputs[0]);
-          return std::nullopt;
+            return &It->second->Inputs[0];
+          return nullptr;
         };
 
+        // A word computed here, after invariant propagation, may be widened
+        // by its sign and read back in parts. SUBBYTES transports bits and
+        // does not by itself establish that an untagged word is a number.
+        if (Op.Opcode == NdOp::INT_SEXT || Op.Opcode == NdOp::SUBBYTES) {
+          const auto *Input = Literal(Op.Inputs[0]);
+          if (!Input)
+            continue;
+          const bool Numeric =
+              Extends ? Describe(*Input).IsStableScalar
+                      : Input->Provenance == ConstantAddressProvenance::Scalar;
+          if (!Numeric)
+            continue;
+          if (auto Value = medConstantView(Op, *Input)) {
+            Value->Provenance = ConstantAddressProvenance::Scalar;
+            Op.Opcode = NdOp::COPY;
+            Op.Inputs[0] = *Value;
+            Op.NumInputs = 1;
+            Changed = true;
+          }
+          continue;
+        }
+        const auto ResolveConst =
+            [&](const MedVar &V) -> std::optional<ConstantInfo> {
+          if (const auto *Input = Literal(V))
+            return Describe(*Input);
+          return std::nullopt;
+        };
         auto A = ResolveConst(Op.Inputs[0]);
         if (Op.Opcode == NdOp::SELECT) {
           // A scalar constant chooses one SSA value. Preserve the chosen
@@ -671,14 +783,23 @@ void LowToMedConverter::propagate(MedFunc &Func) {
           continue;
         }
         auto B = ResolveConst(Op.Inputs[1]);
-        // A register that holds the base of the image through copies and
-        // joins adds to a number as the base written out does: the address
-        // at that distance, by the canonical adjustment below.
+        // Complete a page only at the adjustment to a mapped data address.
+        // Neither a separate use of the page nor the image-relative table
+        // logic below may treat the fragment as an image base.
         if (Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
             A.has_value() != B.has_value() && (A ? A : B)->IsStableScalar)
-          if (const MedVar *Held = imageBaseHeldBy(Op.Inputs[A ? 1 : 0]);
-              Held && !inDispatchTable(Held->ConstVal + (A ? A : B)->Value))
-            (A ? B : A) = Describe(*Held);
+          if (const MedVar *Held = baseHeldBy(Op.Inputs[A ? 1 : 0])) {
+            const auto Offset = (A ? A : B)->Value;
+            const auto Address = Held->ConstVal + Offset;
+            const auto *Data = IsPage(*Held) && Offset < kPageSize4K &&
+                                       Op.Output.Size == PointerSize
+                                   ? Image->getSegmentFor(Address)
+                                   : nullptr;
+            if ((IsImageBase(*Held) ||
+                 (Data && Data->isReadable() && !Data->isExecutable())) &&
+                !inDispatchTable(Address))
+              (A ? B : A) = Describe(*Held);
+          }
         // An absorbing scalar mask observes none of the other operand's bits.
         // Keep that operand's producer and memory effects for ordinary DCE;
         // only this pure value operation becomes a constant. An address
@@ -782,8 +903,7 @@ void LowToMedConverter::propagate(MedFunc &Func) {
             } else {
               // A register may hold the base through copies and joins.
               for (int T = 0; T < 3; ++T) {
-                if (T == Distance || !Addresses(T) ||
-                    !imageBaseHeldBy(Terms[T]))
+                if (T == Distance || !Addresses(T) || !holdsImageBase(Terms[T]))
                   continue;
                 Base = Base < 0 ? T : 3;
               }
@@ -821,6 +941,59 @@ void LowToMedConverter::propagate(MedFunc &Func) {
             Changed = true;
             continue;
           }
+        }
+        // Reuse the ordinary address adjustment below, with the same
+        // relocation and owner checks as an immediate distance.
+        if (BaseInHand && !Func.SkippedSSA && Image->isCOFF() &&
+            Image->is64Bit() && !Image->IsRelocatable &&
+            TargetArch == Image->Arch && Op.Opcode == NdOp::INT_ADD &&
+            Op.NumInputs == 2 && Plain(Op) && Op.Output.Size == PointerSize &&
+            Op.Inputs[0].Size == PointerSize &&
+            Op.Inputs[1].Size == PointerSize && (!A || !B)) {
+          for (unsigned I = 0; I < 2; ++I) {
+            const auto *Slot = imageDistanceSlot(Op.Inputs[1 - I]);
+            if (!Slot)
+              continue;
+            const auto &Value = Op.Inputs[I];
+            const auto *Held = Value.isConst() ? &Value : baseHeldBy(Value);
+            if (!Held || !IsImageBase(*Held) ||
+                isCodeAddressProvenance(Held->Provenance) ||
+                Held->AddressOwnerVA != InvalidVA)
+              continue;
+            // A conditional move can choose which DWORD to load. Keep
+            // the choice and the scalar load for their other readers.
+            if (const auto *Choice = imageDefinition(*Slot, NdOp::SELECT, 3)) {
+              const auto &Test = Choice->Inputs[0];
+              if (Test.Size != 1 || Test.Id < 0 || Test.isConst() ||
+                  Test.Kind == MedVar::Stack ||
+                  Image->hasAuthenticatedFunctionEntryAt(Image->Base))
+                continue;
+              const auto Yes = imageDistance(Choice->Inputs[1]);
+              const auto No = imageDistance(Choice->Inputs[2]);
+              if (!Yes || !No)
+                continue;
+              const auto Address = [&](uint32_t RVA) {
+                return MedVar::makeConst(
+                    Image->Base + RVA, PointerSize,
+                    ConstantAddressProvenance::DataAddress);
+              };
+              Op.Opcode = NdOp::SELECT;
+              Op.Inputs[0] = Test;
+              Op.Inputs[1] = Address(*Yes);
+              Op.addInput(Address(*No));
+              Changed = true;
+              break;
+            }
+            const auto Offset = imageDistance(*Slot);
+            if (!Offset)
+              continue;
+            (I ? B : A) = Describe(*Held);
+            (I ? A : B) = Describe(MedVar::makeConst(
+                *Offset, PointerSize, ConstantAddressProvenance::Scalar));
+            break;
+          }
+          if (Op.Opcode == NdOp::SELECT)
+            continue;
         }
         if (!A || !B)
           continue;
@@ -933,7 +1106,20 @@ void LowToMedConverter::propagate(MedFunc &Func) {
                 B->IsStableScalar)) &&
               OutputIsPointerWidth && Image &&
               Image->isPotentiallyRelocatableAddress(Result);
-          if (!CanonicalAddressAdjustment)
+          // The bits that a branch clears are clear in the address of a
+          // function already, wherever a rebuilt image places it.
+          const auto KeepsFunction = [&](const ConstantInfo &Address,
+                                         const ConstantInfo &Mask) {
+            return Op.Opcode == NdOp::INT_AND && Address.HasAddressOrigin &&
+                   Mask.IsStableScalar && Unsigned(~Mask.Value) < BranchAlign &&
+                   Result == Unsigned(Address.Value) && OutputIsPointerWidth &&
+                   Image &&
+                   (Image->findImportAt(Result) ||
+                    Image->hasAuthenticatedFunctionEntryAt(Result,
+                                                           SharedCodeOwners));
+          };
+          if (!CanonicalAddressAdjustment && !KeepsFunction(*A, *B) &&
+              !KeepsFunction(*B, *A))
             continue;
           // A function plus a numeric displacement observes that function's
           // rebuilt address. Even if the old sum lies inside another code
@@ -945,7 +1131,9 @@ void LowToMedConverter::propagate(MedFunc &Func) {
           if (Result != Base.Value &&
               (Base.Provenance == ConstantAddressProvenance::CodeAddress ||
                (Base.Provenance == ConstantAddressProvenance::Address &&
-                Image->hasAuthenticatedFunctionEntryAt(Base.Value))))
+                !isOwnPC(Op, TargetArch, Base.Value) &&
+                Image->hasAuthenticatedFunctionEntryAt(Base.Value,
+                                                       SharedCodeOwners))))
             continue;
           ResultHasAddressOrigin = true;
         }
@@ -961,7 +1149,8 @@ void LowToMedConverter::propagate(MedFunc &Func) {
           ResultOwnerVA = Base.AddressOwnerVA;
           if (Base.Provenance == ConstantAddressProvenance::DataAddress)
             ResultProvenance = ConstantAddressProvenance::DataAddress;
-          else if (Base.Provenance == ConstantAddressProvenance::CodeAddress)
+          else if (Base.Provenance == ConstantAddressProvenance::CodeAddress ||
+                   isThumbFunctionPointer(*Image, Result, SharedCodeOwners))
             ResultProvenance = ConstantAddressProvenance::CodeAddress;
           else
             ResultProvenance = ConstantAddressProvenance::Address;
@@ -972,17 +1161,18 @@ void LowToMedConverter::propagate(MedFunc &Func) {
         Op.Inputs[0] = MedVar::makeConst(Result, ConstantSize, ResultProvenance,
                                          ResultOwnerVA);
         Op.NumInputs = 1;
-        if (Image && Image->PEHeaderBytes && IsImageBase(Op.Inputs[0]))
-          ImageBaseInHand = true;
+        if (Image && Image->PEHeaderBytes && IsBase(Op.Inputs[0]))
+          BaseInHand = true;
         Changed = true;
       }
     }
   }
 
-  if (isRISCV(TargetArch) && Image && Image->isELF() && !Image->IsRelocatable)
-    riscv::recoverIndexedLoads(
+  if (!isAVR(TargetArch) && Image && Image->isELF())
+    recoverIndexedMemory(
         Func, *Image, SharedELFIndexedData, NextVarId,
-        [&](const MedVar &V) { return Defs.lookup(keyOf(V)); });
+        [&](const MedVar &V) { return Defs.lookup(keyOf(V)); },
+        inDispatchTable);
   // An AVR data address indexed by a value too small to wrap.
   if (isAVR(TargetArch))
     foldAVRIndexedDataAddresses(

@@ -225,6 +225,39 @@ pair_upper_loop:
         pop {r4, r5, r6, pc}
         .size pair_upper_loop, .-pair_upper_loop
 
+// A step called for its effect, on one way around a loop. Its results come
+// around in r0 and r1. Nothing takes r0, and the code does not say whether the
+// next call, through a pointer, takes r1.
+        .globl effect_step
+        .type effect_step, %function
+        .thumb_func
+effect_step:
+        mov r1, r0
+        movs r0, #0
+        str r0, [r1]
+        bx lr
+        .size effect_step, .-effect_step
+
+        .globl effect_loop
+        .type effect_loop, %function
+        .thumb_func
+effect_loop:
+        push {r4, r5, r6, lr}
+        mov r4, r0
+        mov r5, r1
+.Leffect_call:
+        mov r0, r4
+        blx r5
+        cbz r0, .Leffect_next
+        mov r0, r4
+        bl effect_step
+.Leffect_next:
+        subs r4, r4, #4
+        bne .Leffect_call
+        movs r0, #0
+        pop {r4, r5, r6, pc}
+        .size effect_loop, .-effect_loop
+
 // Only its caller's caller stores the two-word result.
         .globl stored_pair_leaf
         .type stored_pair_leaf, %function

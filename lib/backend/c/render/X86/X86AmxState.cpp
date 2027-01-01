@@ -23,7 +23,6 @@
 #include "llvm/IR/Intrinsics.h"
 
 #include <algorithm>
-#include <functional>
 #include <set>
 #include <stdexcept>
 namespace neverd {
@@ -403,21 +402,12 @@ bool isX86AmxNativeRowCall(const llvm::CallInst &Call, Arch A) {
   return A == Arch::X64 && Plan &&
          x86AmxIsRow(x86AmxOperation(Plan->Descriptor));
 }
-std::set<std::string> x86AmxFunctionFeatures(const HighFunc &Function) {
-  std::set<std::string> Features;
-  std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
-    if (!E)
-      return;
-    if (E->IntrinsicId == Intrinsic::X86AMXState && E->Operands.size() >= 2 &&
-        E->Operands[1] && E->Operands[1]->Kind == ExprKind::Const &&
-        E->Operands[1]->ConstVal <= UINT32_MAX &&
-        x86AmxDescriptorIsValid(E->Operands[1]->ConstVal))
-      addFeatures(Features, E->Operands[1]->ConstVal);
-    for (const auto &Operand : E->Operands)
-      Visit(Operand);
-  };
-  walkStmts(Function.Body, [&](const HighStmt &S) { forEachExpr(S, Visit); });
-  return Features;
+void collectX86AmxFeatures(const HighExpr &E, std::set<std::string> &Features) {
+  if (E.IntrinsicId == Intrinsic::X86AMXState && E.Operands.size() >= 2 &&
+      E.Operands[1] && E.Operands[1]->Kind == ExprKind::Const &&
+      E.Operands[1]->ConstVal <= UINT32_MAX &&
+      x86AmxDescriptorIsValid(E.Operands[1]->ConstVal))
+    addFeatures(Features, E.Operands[1]->ConstVal);
 }
 std::set<std::string> x86AmxFunctionFeatures(const llvm::Function &Function) {
   std::set<std::string> Features;

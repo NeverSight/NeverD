@@ -98,7 +98,6 @@ Item {
             objectName: "pickerPathEdit"
             groupedTool: true
             glyph: "edit"
-            glyphColor: Theme.activityInk
             hint: qsTranslate("PathDialog", "Folder path")
             onClicked: trail.editPath()
         }

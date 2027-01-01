@@ -35,11 +35,22 @@ linuxTimeOptionsFromJSON(const llvm::json::Value &Value) {
   LinuxTimeOptions Out;
   for (const auto &[Key, V] : *Object) {
     llvm::StringRef Name = Key;
-    if (Name == field::AdvanceOnIdle) {
+    if (Name == field::AdvanceOnIdle || Name == field::AlarmRTC) {
       auto Enabled = V.getAsBoolean();
       if (!Enabled)
         return invalid(Name);
-      Out.AdvanceOnIdle = *Enabled;
+      if (Name == field::AdvanceOnIdle)
+        Out.AdvanceOnIdle = *Enabled;
+      else
+        Out.AlarmRTC = *Enabled;
+    } else if (Name == field::HRTimerResolutionNS || Name == field::TickHz) {
+      auto Number = process_json::integer<uint32_t>(V);
+      if (!Number)
+        return invalid(Name);
+      if (Name == field::HRTimerResolutionNS)
+        Out.HRTimerResolutionNS = *Number;
+      else
+        Out.TickHz = *Number;
     } else if (Name == field::NanosecondsPerInstruction) {
       auto Rate = process_json::integer<uint64_t>(V);
       if (!Rate)

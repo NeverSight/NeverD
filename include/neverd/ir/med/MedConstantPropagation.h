@@ -27,6 +27,10 @@ struct PhiNode;
 struct BinaryImage;
 struct MedVar;
 
+/// Evaluate a scalar extension or byte slice of a known constant. Keep its
+/// provenance and decline views of addresses or values wider than a word.
+std::optional<MedVar> medConstantView(const MedOp &View, const MedVar &Input);
+
 /// A boolean fixed by comparing the same, equally sized SSA observation.
 /// Unspecified values and distinct occurrences remain input-dependent.
 std::optional<bool> selfComparisonConstant(NdOp Opcode, const MedVar &A,

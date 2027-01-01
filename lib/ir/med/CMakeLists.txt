@@ -4,6 +4,7 @@ add_neverd_component_library(NeverDIRMed
   AArch64/AArch64ReturnProtection.cpp
   AArch64/AArch64SVEContextRestore.cpp
   AArch64/AArch64SVEState.cpp
+  AArch64/ARM64CxxFrame.cpp
   X86/X86CpuidSubleaf.cpp
   X86/WindowsStartup.cpp
   X86/X64GuestEntry.cpp
@@ -13,6 +14,9 @@ add_neverd_component_library(NeverDIRMed
   X86/X86PlainFloating.cpp
   X86/X86AddressIndex.cpp
   X86/X86ReturnSlot.cpp
+  X86/X64FrameLayout.cpp
+  X86/X64LandingPadReads.cpp
+  X86/X86ScalarSigns.cpp
   X86/PortableX87Function.cpp
   X86/PortableX87Validation.cpp
   MedLibraryRecognition.cpp
@@ -93,13 +97,20 @@ add_neverd_component_library(NeverDIRMed
   abi/ARM/MedSavedArgumentRegisters.cpp
   abi/AArch64/MedVariadicDarwin.cpp
   abi/X86/MedVariadicX86.cpp
+  abi/SPU/Arguments.cpp
+  abi/X86/PushedCallWords.cpp
+  abi/X86/ReservedPushes.cpp
+  abi/X86/StackArgumentReach.cpp
   flags/MedFlags.cpp
+  flags/MedFlagConditions.cpp
   flags/ARM/MedFlagsARM.cpp
   flags/X86/MedFlagsX86.cpp
   lower/LowToMed.cpp
+  lower/SPU/Frame.cpp
+  lower/SPU/Insertions.cpp
   lower/PowerPC/ELFCalls.cpp
   lower/PowerPC/ELF32Calls.cpp
-  lower/RISCV/IndexedLoads.cpp
+  lower/IndexedMemory.cpp
   lower/MIPS/LowToMedMIPSRelocations.cpp
   lower/LowToMedScalarSelectors.cpp
   lower/LowToMedSourceCalls.cpp
@@ -120,6 +131,7 @@ add_neverd_component_library(NeverDIRMed
   lower/X86/LowToMedX86.cpp
   lower/X86/LowToMedX86CrossBlock.cpp
   lower/LowToMedMachineFlags.cpp
+  pass/MedArgumentReach.cpp
   pass/MedBoundCallStackArguments.cpp
   pass/MedCallReturnReads.cpp
   pass/MedByteDemand.cpp
@@ -131,9 +143,13 @@ add_neverd_component_library(NeverDIRMed
   pass/MedImmutableTableScans.cpp
   pass/MedDCE.cpp
   pass/MedHandlerResumes.cpp
+  pass/MedLiveValues.cpp
   pass/MedProbingLoads.cpp
   pass/MedDominatedSelects.cpp
+  pass/MedFrameRegions.cpp
+  pass/MedFrameSuffix.cpp
   pass/MedShiftedReturnPaths.cpp
+  pass/MIPS/MedMIPSAllocatedResult.cpp
   pass/MIPS/MedMIPSMergeValues.cpp
   pass/MIPS/MedMIPSGuardedCalls.cpp
   pass/MIPS/MedMIPSRecordFrame.cpp

@@ -13,6 +13,8 @@
 
 #include "llvm/Support/Endian.h"
 
+#include <algorithm>
+
 namespace neverd::emulation {
 namespace {
 using linux_model::ServiceKind;
@@ -179,7 +181,7 @@ TEST_P(LinuxProc, PrctlRequiresExplicitContractAndDoesNotGuessOtherOperations) {
   EXPECT_EQ(Report.Stop, ProcessStopReason::UnsupportedService);
   EXPECT_NE(Report.Diagnostic.find("anonymous_vma_names"), std::string::npos);
   enableVMANames();
-  EXPECT_FALSE(prctl(Base, 4096, 0, 0, 15));
+  EXPECT_FALSE(prctl(Base, 4096, 0, 0, 0x7ffffffe));
   EXPECT_EQ(Report.Diagnostic, "prctl operation is unmodeled");
   EXPECT_EQ(prctl(Base + 1, 0, 0), uint64_t(-22));
   EXPECT_EQ(prctl(Base, UINT64_MAX, 0), uint64_t(-22));
@@ -587,6 +589,130 @@ TEST_P(LinuxProc, HeapGrowthAndShrinkChangeMapsAndVirtualSizeTogether) {
   EXPECT_EQ(read(FD).find("[heap]"), std::string::npos);
   ASSERT_EQ(call(ServiceKind::Lseek, S, 0), 0u);
   EXPECT_NE(read(S).find("VmSize:\t       8 kB\n"), std::string::npos);
+}
+
+TEST_P(LinuxProc, TaskNamesAreCopiedTruncatedAndEscapedOnlyInStatus) {
+  const uint64_t End = Base + 8192;
+  EXPECT_EQ(call(ServiceKind::GetPPID), 12u);
+  const auto Dir = entries(open("/proc/self"));
+  EXPECT_EQ(std::count(Dir.begin(), Dir.end(), "comm"), 1);
+  EXPECT_EQ(open("/proc/self/comm/child"), uint64_t(-20));
+  const auto FD = open("/proc/thread-self/comm");
+  EXPECT_EQ(read(FD, 3), "fix");
+  // Fifteen bytes on the final page are enough even with no NUL.
+  std::vector<uint8_t> Full(15, 'x');
+  llvm::cantFail(cpu().write(End - Full.size(), Full));
+  EXPECT_EQ(call(ServiceKind::Prctl, 0x800000000000000fULL, End - 15), 0u);
+  EXPECT_EQ(call(ServiceKind::Prctl, 15, End - 14), uint64_t(-14));
+  EXPECT_EQ(call(ServiceKind::Prctl, 15, UINT64_MAX), uint64_t(-14));
+  EXPECT_EQ(read(FD), "ture\n");
+  ASSERT_EQ(call(ServiceKind::Lseek, FD, 0), 0u);
+  EXPECT_EQ(read(FD), std::string(15, 'x') + "\n");
+  // procfs has retained its own record, and the kernel owns the name.
+  llvm::cantFail(cpu().write(End - 15, std::vector<uint8_t>(15, 0)));
+  EXPECT_EQ(call(ServiceKind::Prctl, 16, End - 16), 0u);
+  Full.push_back(0);
+  EXPECT_EQ(bytes(End - 16, 16), Full);
+  EXPECT_EQ(call(ServiceKind::Prctl, 16, End), uint64_t(-14));
+  path("ab\nc\\d");
+  EXPECT_EQ(call(ServiceKind::Prctl, 15, Base), 0u);
+  EXPECT_EQ(read(open("/proc/1000/task/1000/comm")), "ab\nc\\d\n");
+  auto Text = read(open("/proc/self/status"));
+  EXPECT_EQ(Text.find("Name:\tab\\nc\\\\d\n"), 0u);
+  EXPECT_NE(Text.find("PPid:\t12\n"), std::string::npos);
+  EXPECT_EQ(call(ServiceKind::Prctl, 15, End - 1), 0u);
+  EXPECT_EQ(read(open("/proc/self/comm")), "\n");
+  EXPECT_EQ(call(ServiceKind::Prctl, 16, Base), 0u);
+  EXPECT_EQ(bytes(Base, 16), std::vector<uint8_t>(16, 0));
+}
+
+TEST_P(LinuxProc, MissingIdentityDoesNotImportHostNamesOrParent) {
+  Options.LinuxFiles->DynamicProc.reset();
+  reset();
+  EXPECT_FALSE(call(ServiceKind::GetPPID));
+  EXPECT_EQ(Report.Stop, ProcessStopReason::UnsupportedService);
+  EXPECT_NE(Report.Diagnostic.find("parent_pid"), std::string::npos);
+  EXPECT_FALSE(call(ServiceKind::Prctl, 16, Base));
+  EXPECT_NE(Report.Diagnostic.find("PR_GET_NAME"), std::string::npos);
+  path("local");
+  EXPECT_EQ(call(ServiceKind::Prctl, 15, Base), 0u);
+  EXPECT_EQ(call(ServiceKind::Prctl, 16, Base + 512), 0u);
+  EXPECT_EQ(bytes(Base + 512, 6), bytes(Base, 6));
+  EXPECT_FALSE(call(ServiceKind::Prctl, 16, Base + 8192 - 8));
+  EXPECT_NE(Report.Diagnostic.find("partly writable"), std::string::npos);
+}
+
+TEST_P(LinuxProc, GuestGroupsDistinguishMissingAndEmptyObservations) {
+  EXPECT_EQ(read(open("/proc/self/status")).find("Groups:"), std::string::npos);
+  EXPECT_EQ(call(ServiceKind::GetGroups, UINT32_MAX, 0), uint64_t(-22));
+  EXPECT_FALSE(call(ServiceKind::GetGroups, 0, 0));
+  EXPECT_NE(Report.Diagnostic.find("dynamic_proc.groups"), std::string::npos);
+  EXPECT_FALSE(call(ServiceKind::GetPGID, 0));
+  EXPECT_NE(Report.Diagnostic.find("process_group_id"), std::string::npos);
+  EXPECT_FALSE(call(ServiceKind::GetSID, 0));
+  EXPECT_NE(Report.Diagnostic.find("session_id"), std::string::npos);
+  auto &Proc = *Options.LinuxFiles->DynamicProc;
+  Proc.Groups.emplace();
+  Proc.ProcessGroupID = 42;
+  reset();
+  EXPECT_EQ(call(ServiceKind::GetGroups, 13, 0), 0u);
+  EXPECT_EQ(call(ServiceKind::GetGroups, 0, 0), 0u);
+  EXPECT_NE(read(open("/proc/self/status")).find("\nGroups:\t \n"),
+            std::string::npos);
+  EXPECT_EQ(call(ServiceKind::GetPgrp, UINT32_MAX), 42u);
+  EXPECT_FALSE(call(ServiceKind::GetSID, 1000));
+  Options.LinuxKernel.emplace().Tasks.emplace().emplace(2000,
+                                                        LinuxKernelTask{true});
+  EXPECT_FALSE(call(ServiceKind::GetPGID, 2000));
+  EXPECT_NE(Report.Diagnostic.find("foreign task"), std::string::npos);
+  EXPECT_EQ(call(ServiceKind::GetPGID, 3000), uint64_t(-3));
+}
+
+TEST_P(LinuxProc, GuestGroupsPreserveOrderAndEarlierWritesOnFault) {
+  auto &Groups = Options.LinuxFiles->DynamicProc->Groups.emplace();
+  Groups = {123, 70001, 70001, 0xfffffffe};
+  reset();
+  EXPECT_NE(read(open("/proc/thread-self/status"))
+                .find("\nGroups:\t123 70001 70001 4294967294 \n"),
+            std::string::npos);
+  EXPECT_EQ(call(ServiceKind::GetGroups, 0, 0), 4u);
+  const auto End = Base + 8192;
+  EXPECT_EQ(call(ServiceKind::GetGroups, 3, 0), uint64_t(-22));
+  EXPECT_EQ(call(ServiceKind::GetGroups, 4, End - 8), uint64_t(-14));
+  EXPECT_EQ(bytes(End - 8, 8),
+            (std::vector<uint8_t>{123, 0, 0, 0, 0x71, 0x11, 1, 0}));
+  EXPECT_EQ(call(ServiceKind::GetGroups, 4, End - 16), 4u);
+  EXPECT_EQ(bytes(End - 4, 4), (std::vector<uint8_t>{0xfe, 0xff, 0xff, 0xff}));
+  EXPECT_FALSE(call(ServiceKind::GetGroups, 4, End - 2));
+  EXPECT_EQ(Report.Stop, ProcessStopReason::UnsupportedService);
+  EXPECT_NE(Report.Diagnostic.find("partly writable"), std::string::npos);
+  EXPECT_FALSE(call(ServiceKind::GetResUID, Base, End - 2, Base + 8));
+  EXPECT_EQ(bytes(Base, 4), (std::vector<uint8_t>{0xe8, 3, 0, 0}));
+}
+
+TEST_P(LinuxProc, RobustQueryLooksUpLocalTaskAndWritesLengthFirst) {
+  const auto Head = Base + 8;
+  const auto Length = Base + 40;
+  auto Word = [&](uint64_t At) {
+    return llvm::support::endian::read64le(bytes(At, 8).data());
+  };
+  EXPECT_EQ(call(ServiceKind::SetRobustList, 0xaaaaaaaa55555555ULL, 24), 0u);
+  EXPECT_EQ(call(ServiceKind::GetRobustList, 1234, Head, Length), uint64_t(-3));
+  EXPECT_EQ(Word(Length), 0u);
+  EXPECT_EQ(call(ServiceKind::GetRobustList, 0, 0, Length), uint64_t(-14));
+  EXPECT_EQ(Word(Length), 24u);
+  EXPECT_EQ(call(ServiceKind::GetRobustList, 1000, Head, 0), uint64_t(-14));
+  EXPECT_EQ(Word(Head), 0u);
+  EXPECT_EQ(call(ServiceKind::GetRobustList, 0, Head, Head), 0u);
+  EXPECT_EQ(Word(Head), 0xaaaaaaaa55555555ULL);
+  EXPECT_EQ(call(ServiceKind::GetRobustList, 0, Base + 8192 - 4, Length),
+            std::nullopt);
+  EXPECT_EQ(Report.Stop, ProcessStopReason::UnsupportedService);
+  EXPECT_EQ(Word(Length), 24u);
+  Options.LinuxKernel.emplace().Tasks.emplace().emplace(2000,
+                                                        LinuxKernelTask{true});
+  EXPECT_FALSE(call(ServiceKind::GetRobustList, 2000, Head, Length));
+  EXPECT_NE(Report.Diagnostic.find("foreign task"), std::string::npos);
 }
 
 TEST_P(LinuxProc, StatusAndTaskDirectoryObserveLiveSchedulerOwners) {

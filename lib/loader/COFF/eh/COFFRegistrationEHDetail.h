@@ -57,7 +57,8 @@ std::optional<va_t> addSignedOffset(va_t Base, int64_t Displacement);
 /// Disprove a heuristic boundary using decoded callback instructions.
 /// A separately checked physical entry call returns to its own fallthrough.
 /// After other control transfers, only instruction-interior guesses can go,
-/// plus a guess created from an operand whose last byte is trap padding.
+/// plus a guess created from an operand whose last byte is trap padding
+/// or a conditional skip over a decoded breakpoint on the fallthrough.
 /// A bounded absolute jump table is followed like a direct jump: a slot that
 /// names the boundary keeps it, and an in-range case can show that a later
 /// guess sits inside an instruction. Independent entries, ambiguous decoding
@@ -445,6 +446,11 @@ decodeFixedCxxRegistrationLayout(const BinaryImage &Img,
 std::optional<RegistrationInstallation>
 decodeRealignedCxxRegistrationLayout(const BinaryImage &Img,
                                      const InstallSite &Site);
+
+/// Check the full clang-cl EH3 installation, including both image operands.
+std::optional<RegistrationInstallation>
+decodeRealignedEH3RegistrationLayout(const BinaryImage &Img,
+                                     const InstallSite &Site, size_t &Work);
 
 std::vector<InstallSite> findInstallSites(const BinaryImage &Img,
                                           const FunctionRangeMap &Functions,

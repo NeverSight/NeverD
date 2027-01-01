@@ -13,6 +13,7 @@
 
 #include "neverd/Common.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/StringRef.h"
 
 #include <capstone/capstone.h>
@@ -40,8 +41,13 @@ public:
   std::optional<AssemblySpelling> spell(Session &S, va_t Address,
                                         llvm::StringRef Line, bool Partial);
 
+  /// Same instruction in AT&T syntax, borrowed until the next call.
+  const cs_insn *att(Arch Target, va_t Address, llvm::ArrayRef<uint8_t> Bytes,
+                     unsigned Id);
+
 private:
   csh ATT = 0;
+  cs_insn *Other = nullptr;
 };
 
 } // namespace x86

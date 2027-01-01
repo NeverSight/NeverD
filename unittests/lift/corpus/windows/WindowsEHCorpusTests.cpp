@@ -10,6 +10,8 @@
 #include "neverd/backend/llvm/WindowsEHMetadata.h"
 #include "neverd/backend/llvm/WindowsEHMetadataEncoder.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/ARM64CxxCatch.h"
+#include "neverd/loader/COFF/ARMFH3Frame.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -36,6 +38,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace llvm;
@@ -332,9 +335,10 @@ void decompileStrippedCxx(const std::string &Input, StringRef Entry, bool LLVM,
   ASSERT_FALSE(
       sys::fs::createTemporaryFile("neverd-fh4-callbacks", "c", Output));
   FileRemover RemoveOutput(Output);
-  SmallVector<StringRef> Args = {NEVERD_BINARY, "decompile", "--language=c",
-                                 "--func",      Entry,       "-o",
-                                 Output,        Input};
+  SmallVector<StringRef> Args = {NEVERD_BINARY, "decompile", "--language=c"};
+  if (!Entry.empty())
+    Args.append({"--func", Entry});
+  Args.append({"-o", Output, Input});
   if (LLVM)
     Args.push_back("--llvm");
   std::string Error;
@@ -345,6 +349,27 @@ void decompileStrippedCxx(const std::string &Input, StringRef Entry, bool LLVM,
   auto Text = MemoryBuffer::getFile(Output);
   ASSERT_TRUE(static_cast<bool>(Text)) << Text.getError().message();
   Source = (*Text)->getBuffer().str();
+}
+
+TEST(WindowsEHCorpus, LLVMCReusesTheCallRecordAfterEachMSVCInvoke) {
+  // The four calls need 32, 32, 16 and 8 bytes. Each invoke has finished
+  // with its record before another starts, even on a catch continuation.
+  std::string Source;
+  ASSERT_NO_FATAL_FAILURE(
+      decompileStrippedCxx(strippedCxxProbe().string(), {}, true, Source));
+  const StringRef Body = StringRef(Source)
+                             .split("sub_1400010F0(uint32_t arg0) {")
+                             .second.split("\n}")
+                             .first;
+  ASSERT_EQ(Body.count("neverd_eh_msvc_invoke_gs(sub_1400010F0_eh_call_"), 4U)
+      << Body.str();
+  const StringRef Prefix = "_Alignas(8) uint8_t neverd_eh_call";
+  ASSERT_EQ(Body.count(Prefix), 1U) << Body.str();
+  const auto [Number, Tail] = Body.split(Prefix).second.split('[');
+  ASSERT_TRUE(Tail.starts_with("32];")) << Body.str();
+  const std::string Argument =
+      (", &neverd_eh_call" + Number + ", &sub_1400010F0_eh,").str();
+  EXPECT_EQ(Body.count(Argument), 4U) << Body.str();
 }
 
 TEST(WindowsEHCorpus, SelectedFH4CatchReturnsItsParentsNumericContinuation) {
@@ -509,6 +534,94 @@ TEST(WindowsEHCorpus, AnArm64CatchRestoresTheParentsStackAndFramePointers) {
   }
 }
 
+TEST(WindowsEHCorpus, Arm64SharedImportUsesOnlyTheNamedCallsInLLVMC) {
+  const auto Probe =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+      "corpus/windows-eh/clang-cl/aarch64/native/gs/o2/"
+      "windows-seh-tests/nested_collided-clang-cl-aarch64-native-gs-o2.exe";
+  // The two success paths reuse a single IAT load. Emitting its cast after
+  // both calls have been named would read an uninitialized load temporary.
+  std::string Source;
+  ASSERT_NO_FATAL_FAILURE(
+      decompileStrippedCxx(Probe.string(), {}, true, Source));
+  const auto Body =
+      StringRef(Source).split("sub_140001190() {").second.split("\n}").first;
+  ASSERT_EQ(Body.count(" = puts("), 2u) << Body.str();
+  EXPECT_FALSE(Body.contains(" = (void*)ld")) << Body.str();
+}
+
+TEST(WindowsEHCorpus, Arm64CatchResumesInWholeImageLLVMC) {
+  const auto Probe = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/clang-cl/aarch64/native/gs/o2/"
+                     "abi-probe/cxx_eh_probe-clang-cl-aarch64-native-gs-o2.exe";
+  // Whole-image LLVMC runs the lift pipeline with source projection enabled.
+  // Both the rethrow and the ordinary catch need their original parent frame
+  // and a reachable continuation, even without a selected function.
+  std::string Source;
+  ASSERT_NO_FATAL_FAILURE(
+      decompileStrippedCxx(Probe.string(), {}, true, Source));
+  const StringRef C(Source);
+  EXPECT_FALSE(C.contains("requires an ARM64 funclet bridge"));
+  EXPECT_TRUE(C.contains("neverd_eh_msvc_invoke(sub_1400011C8_eh_call_"));
+  EXPECT_TRUE(C.contains("return 0x1400011F8;"));
+  EXPECT_TRUE(C.contains("sub_14000123C() {"));
+  EXPECT_TRUE(C.contains("neverd_eh_msvc_invoke(sub_14000123C_eh_call_"));
+  EXPECT_TRUE(C.contains("return 0x1400012A4;"));
+}
+
+TEST(WindowsEHCorpus, Arm64CatchAfterTheLastSynchronousStateReturnsX0) {
+  const auto Probe = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/aarch64/native/no-gs/o2/"
+                     "abi-probe/cxx_eh_probe-msvc-aarch64-native-no-gs-o2.exe";
+  // The only IP-map entry is at the throw in the parent. The catch itself
+  // makes no call. An edge back to its own entry would make the address
+  // formed in X0 appear to have an exceptional predecessor.
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    std::string Source;
+    ASSERT_NO_FATAL_FAILURE(
+        decompileStrippedCxx(Probe.string(), "0x1400010D0", LLVM, Source));
+    const StringRef C(Source);
+    EXPECT_FALSE(C.contains("neverd.analysis-only"));
+    EXPECT_FALSE(C.contains("#error"));
+    EXPECT_TRUE(C.contains("neverd_eh_msvc_invoke(sub_1400010D0_eh_call_"));
+    EXPECT_TRUE(C.contains("return 0x140001138;"));
+  }
+}
+
+TEST(WindowsEHCorpus, Arm64RethrowUsesTheCallStatesAndTheOuterCatchResult) {
+  const auto Root = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/vs2019/aarch64/native/no-gs";
+  struct Rethrow {
+    const char *File;
+    StringRef Entry;
+    StringRef Invoke;
+    StringRef Resume;
+  };
+  // /Od records states around the catch prologue and epilogue. /O2 only
+  // lists the throw and rethrow. The outer catch calls nobody in either.
+  for (const auto &Probe :
+       {Rethrow{"o0/abi-probe/cxx_eh_probe-msvc-aarch64-native-no-gs-o0.exe",
+                "0x1400012D8", "neverd_eh_msvc_invoke(sub_140002970_eh_call_",
+                "return 0x140001310;"},
+        Rethrow{"o2/abi-probe/cxx_eh_probe-msvc-aarch64-native-no-gs-o2.exe",
+                "0x1400011F8", "neverd_eh_msvc_invoke(sub_140001F98_eh_call_",
+                "return 0x140001228;"}}) {
+    SCOPED_TRACE(Probe.File);
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      std::string Source;
+      ASSERT_NO_FATAL_FAILURE(decompileStrippedCxx((Root / Probe.File).string(),
+                                                   Probe.Entry, LLVM, Source));
+      const StringRef C(Source);
+      EXPECT_FALSE(C.contains("neverd.analysis-only"));
+      EXPECT_FALSE(C.contains("#error"));
+      EXPECT_TRUE(C.contains(Probe.Invoke));
+      EXPECT_TRUE(C.contains(Probe.Resume));
+    }
+  }
+}
+
 TEST(WindowsEHCorpus, Arm64CatchThrowsFromParentAndResumesInsideCatch) {
   const auto Root = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
                     "corpus/windows-eh/clang-cl/aarch64/native";
@@ -577,24 +690,594 @@ TEST(WindowsEHCorpus, Arm64CatchRejectsClobberedObjectRegister) {
     EXPECT_FALSE(
         StringRef(Source).contains("neverd_eh_msvc_invoke(sub_140001128"));
   }
+  std::string Whole;
+  ASSERT_NO_FATAL_FAILURE(
+      decompileStrippedCxx(Path.str().str(), {}, true, Whole));
+  EXPECT_FALSE(
+      StringRef(Whole).contains("neverd_eh_msvc_invoke(sub_140001128"));
+  EXPECT_TRUE(StringRef(Whole).contains("neverd_eh_msvc_invoke(sub_14000123C"));
 }
 
-TEST(WindowsEHCorpus, NestedArm64CxxRangesStillRequireAnArm64Bridge) {
-  const auto Probe = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
-                     "corpus/windows-eh/msvc/vs2019/aarch64/native/no-gs/o0/"
-                     "abi-probe/cxx_eh_probe-msvc-aarch64-native-no-gs-o0.exe";
+// MSVC's optimized __local_stdio_printf_options returns the address whose
+// two halves a MOV32T fixes up. Recompilation moves the options object.
+TEST(WindowsEHCorpus, ThumbStdioOptionsFollowTheirDataObject) {
+  const auto Path = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/arm/native/gs/o2/abi-probe/"
+                    "seh_probe-msvc-arm-native-gs-o2.exe";
   for (bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM);
     std::string Source;
     ASSERT_NO_FATAL_FAILURE(
-        decompileStrippedCxx(Probe.string(), "0x140001208", LLVM, Source));
+        decompileStrippedCxx(Path.string(), {}, LLVM, Source));
     const StringRef C(Source);
-    EXPECT_TRUE(C.contains("encoding=arm64-unpacked"));
+    const auto Body = C.split(LLVM ? "sub_401000() {" : "sub_401000(void) {")
+                          .second.split('}')
+                          .first;
+    ASSERT_TRUE(Body.contains("return ")) << Body.str();
+    EXPECT_FALSE(Body.contains_insensitive("0x4030c8")) << Body.str();
+    if (LLVM) {
+      EXPECT_TRUE(Body.contains("unk_403000")) << Body.str();
+      EXPECT_TRUE(Body.contains_insensitive("+ 0xc8")) << Body.str();
+    } else {
+      EXPECT_TRUE(Body.contains("&g_403000_bytes[200]")) << Body.str();
+    }
+  }
+}
+
+// The Thumb linker already tags &function. A second +1 made a CRT
+// initializer land in the second halfword of its prologue.
+TEST(WindowsEHCorpus, ThumbInitializersUseTheCompilersCallablePointer) {
+  const auto Path = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/arm/native/gs/o2/abi-probe/"
+                    "seh_probe-msvc-arm-native-gs-o2.exe";
+  std::string Source;
+  ASSERT_NO_FATAL_FAILURE(
+      decompileStrippedCxx(Path.string(), {}, false, Source));
+  const StringRef C(Source);
+  EXPECT_TRUE(C.contains("(uintptr_t)&sub_401188,"));
+  EXPECT_TRUE(C.contains("(uintptr_t)&sub_401210,"));
+  EXPECT_FALSE(C.contains("(uintptr_t)&sub_401188 + 1"));
+  EXPECT_FALSE(C.contains("(uintptr_t)&sub_401210 + 1"));
+}
+
+// This callback has neither a direct caller nor its own unwind directory
+// entry. The program assigns the global it dispatches through at runtime.
+TEST(WindowsEHCorpus, ThumbCrossModuleCallbackLoadsItsRuntimeDestination) {
+  const auto Path = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/arm/native/gs/o2/windows-seh-tests/"
+                    "xframe_eh_exe-msvc-arm-native-gs-o2.exe";
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    std::string Source;
+    ASSERT_NO_FATAL_FAILURE(
+        decompileStrippedCxx(Path.string(), {}, LLVM, Source));
+    const StringRef C(Source);
+    EXPECT_FALSE(C.contains("neverd.not-decompiled"));
+    EXPECT_FALSE(C.contains_insensitive("0x4017e1"));
+    EXPECT_TRUE(
+        C.contains(LLVM ? "(void*)sub_4017E0," : "(uintptr_t)sub_4017E0,"));
+    const auto Body = C.split(LLVM ? "sub_4017E0() {" : "sub_4017E0(void) {")
+                          .second.split("\n}")
+                          .first;
+    ASSERT_TRUE(Body.contains("return ")) << Body.str();
+    EXPECT_TRUE(Body.contains(LLVM ? "+ 0xE0U" : ".b[224]")) << Body.str();
+    EXPECT_TRUE(Body.contains("(*)(")) << Body.str();
+  }
+}
+
+TEST(WindowsEHCorpus, ThumbFH3DisplacementsAreRelativeToIncomingSP) {
+  const auto Root = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/arm/native/gs";
+  struct Layout {
+    va_t Entry;
+    unsigned Stack;
+    unsigned Local;
+    bool Guard = false;
+  };
+  for (bool Opt : {false, true}) {
+    const auto Input =
+        Root / (Opt ? "o2/abi-probe/cxx_eh_probe-msvc-arm-native-gs-o2.exe"
+                    : "o0/abi-probe/cxx_eh_probe-msvc-arm-native-gs-o0.exe");
+    auto Reader = Loader::create(Input);
+    ASSERT_TRUE(Reader);
+    auto Image = Reader->load(Input);
+    ASSERT_TRUE(static_cast<bool>(Image)) << toString(Image.takeError());
+    const auto &Info = Image->ExceptionMetadata;
+    const std::vector<Layout> Frames =
+        Opt ? std::vector<Layout>{{0x4010bc, 104, 88},
+                                  {0x401124, 48, 40},
+                                  {0x4011a0, 32, 24}}
+            : std::vector<Layout>{{0x40122c, 88, 68},
+                                  {0x4012d0, 40, 28},
+                                  {0x401308, 120, 96, true}};
+    for (const auto &Layout : Frames) {
+      SCOPED_TRACE(Layout.Entry);
+      const auto *F = Info.findFunction(Layout.Entry);
+      ASSERT_TRUE(F && F->Cxx);
+      const auto Frame = coff_loader::thumbFH3Frame(*Image, *F);
+      ASSERT_TRUE(Frame);
+      ASSERT_TRUE(coff_loader::thumbFH3SourceFrame(*Image, *F));
+      EXPECT_EQ(Frame->StackBytes, Layout.Stack);
+      EXPECT_EQ(Frame->LocalBytes, Layout.Local);
+      EXPECT_EQ(Frame->SaveGuard != 0, Layout.Guard);
+      EXPECT_EQ(Frame->CheckGuard != 0, Layout.Guard);
+      for (const auto &Try : F->Cxx->TryBlocks)
+        for (const auto &Handler : Try.Handlers) {
+          const auto *H =
+              coff_loader::armFH3Catch(*Image, *F, Handler.HandlerVA);
+          ASSERT_TRUE(H);
+          EXPECT_EQ(coff_loader::armFH3Parent(*Image, *H), F);
+          EXPECT_FALSE(coff_loader::thumbFH3Frame(*Image, *H));
+          if (Handler.CatchObjectOffset) {
+            const auto Offset =
+                int64_t(Layout.Stack) + Handler.CatchObjectOffset;
+            EXPECT_GE(Offset, 0);
+            EXPECT_LE(Offset + 4, Layout.Local);
+          }
+          auto Foreign = *H;
+          Foreign.Cxx->NativeFuncInfoVA += sizeof(uint32_t);
+          EXPECT_FALSE(coff_loader::armFH3Parent(*Image, Foreign));
+        }
+      auto Wrong = *F;
+      Wrong.Cxx->UnwindHelpOffset += sizeof(uint32_t);
+      EXPECT_FALSE(coff_loader::thumbFH3Frame(*Image, Wrong));
+      Wrong = *F;
+      ASSERT_GE(Wrong.UnwindOperations.size(), 2u);
+      Wrong.UnwindOperations[0].RegisterMask = 1u << 6;
+      EXPECT_FALSE(coff_loader::thumbFH3Frame(*Image, Wrong));
+      Wrong = *F;
+      Wrong.UnwindOperations[1].StackOffset += sizeof(uint32_t);
+      EXPECT_FALSE(coff_loader::thumbFH3Frame(*Image, Wrong));
+      Wrong = *F;
+      auto &Handler = Wrong.Cxx->TryBlocks.front().Handlers.front();
+      Handler.CatchObjectOffset = Wrong.Cxx->UnwindHelpOffset;
+      EXPECT_FALSE(coff_loader::thumbFH3SourceFrame(*Image, Wrong));
+      if (Layout.Guard) {
+        Wrong = *F;
+        ASSERT_TRUE(Wrong.GSCookie);
+        Wrong.GSCookie->CookieOffset -= sizeof(uint32_t);
+        EXPECT_FALSE(coff_loader::thumbFH3Frame(*Image, Wrong));
+      }
+    }
+    const auto *Parent = Info.findFunction(Opt ? 0x401124 : 0x40122c);
+    const auto *Catch = Info.findFunction(Opt ? 0x401b3e : 0x402570);
+    const auto *Inner = Info.findFunction(Opt ? 0x401b28 : 0x402550);
+    ASSERT_TRUE(Parent && Catch && Inner);
+    const va_t LocalResume = Opt ? 0x401b64 : 0x402590;
+    const va_t Exit = Opt ? 0x40116c : 0x4012a2;
+    EXPECT_TRUE(
+        coff_loader::thumbFH3Continuation(*Image, *Catch, *Inner, LocalResume));
+    EXPECT_TRUE(
+        coff_loader::thumbFH3Continuation(*Image, *Parent, *Catch, Exit));
+    EXPECT_FALSE(
+        coff_loader::thumbFH3Continuation(*Image, *Parent, *Inner, Exit));
+    EXPECT_FALSE(
+        coff_loader::thumbFH3Continuation(*Image, *Parent, *Catch, Exit + 4));
+    EXPECT_FALSE(coff_loader::thumbFH3Continuation(*Image, *Catch, *Inner,
+                                                   LocalResume + 1));
+    // An IP-state fence may name the end of a range. The dispatcher
+    // cannot resume there.
+    EXPECT_FALSE(coff_loader::thumbFH3Continuation(*Image, *Parent, *Catch,
+                                                   Parent->CodeRange.End));
+    const auto Throw =
+        coff_loader::readMsvcThrowInfo(*Image, Opt ? 0x402a70 : 0x403d70);
+    ASSERT_TRUE(Throw);
+    ASSERT_EQ(Throw->CatchableTypes.size(), 2u);
+    EXPECT_TRUE(Throw->CatchableTypes[0].DecoratedName.starts_with(
+        ".?AUProbeDerived@"));
+    EXPECT_TRUE(
+        Throw->CatchableTypes[1].DecoratedName.starts_with(".?AUProbeBase@"));
+    EXPECT_EQ(Throw->Destructor, Opt ? 0x4010a0 : 0x4011b8);
+    EXPECT_EQ(Throw->CatchableTypes[0].CopyFunction, Opt ? 0x401050 : 0x4011d0);
+    EXPECT_EQ(Throw->CatchableTypes[1].CopyFunction, Opt ? 0x401020 : 0x40112c);
+  }
+}
+
+TEST(WindowsEHCorpus, ThumbFH3StateChangesNeedBoundariesInTheirOwnGroup) {
+  const auto Input = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/arm/native/gs/o2/abi-probe/"
+                     "cxx_eh_probe-msvc-arm-native-gs-o2.exe";
+  auto Reader = Loader::create(Input);
+  ASSERT_TRUE(Reader);
+  auto Image = Reader->load(Input);
+  ASSERT_TRUE(bool(Image)) << toString(Image.takeError());
+  auto &Table = Image->ExceptionMetadata;
+  const auto *Parent = Table.findFunctionEntry(0x401124);
+  ASSERT_TRUE(Parent && Parent->Cxx);
+  const auto Group = Parent->Cxx->NativeFuncInfoVA;
+  ASSERT_NE(Group, 0u);
+  const auto Valid = [&] {
+    return coff_loader::thumbFH3SourceFrame(*Image, *Parent).has_value();
+  };
+  ASSERT_TRUE(Valid());
+  // Mutate every copy of the same FuncInfo. A comparison against the
+  // catch's copy alone cannot rule out these malformed records.
+  auto Move = [&](size_t I, va_t From, va_t To) {
+    unsigned Count = 0;
+    for (auto &F : Table.Functions) {
+      if (!F.Cxx || F.Cxx->NativeFuncInfoVA != Group)
+        continue;
+      ASSERT_LT(I, F.Cxx->IPMap.size());
+      auto &IP = F.Cxx->IPMap[I].IP;
+      ASSERT_EQ(IP, From);
+      IP = To;
+      ASSERT_TRUE(F.Cxx->hasValidStateGraph());
+      ++Count;
+    }
+    EXPECT_EQ(Count, 4u);
+  };
+  Move(1, 0x401140, 0x401146); // the second half of a BL
+  EXPECT_FALSE(Valid());
+  Move(1, 0x401146, 0x401140);
+  Move(9, 0x401b28, 0x4011a0); // start of an unrelated function
+  EXPECT_FALSE(Valid());
+  Move(9, 0x4011a0, 0x401b28);
+  EXPECT_TRUE(Valid());
+}
+
+TEST(WindowsEHCorpus, ThumbCxxCatchesResumeAtEvenAddressesInTheOwningFrame) {
+  const auto Directory = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                         "corpus/windows-eh/msvc/arm/native/gs/o0/abi-probe";
+  const auto Cxx = Directory / "cxx_eh_probe-msvc-arm-native-gs-o0.exe";
+  const auto Seh = Directory / "seh_probe-msvc-arm-native-gs-o0.exe";
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    std::string Source;
+    ASSERT_NO_FATAL_FAILURE(
+        decompileStrippedCxx(Cxx.string(), {}, LLVM, Source));
+    const StringRef C(Source);
+    EXPECT_TRUE(C.contains("encoding=arm32-unpacked"));
     EXPECT_TRUE(C.contains("cxx.format=fh3, states=8, try_blocks=3"));
-    EXPECT_TRUE(C.contains("neverd.analysis-only"));
-    EXPECT_TRUE(C.contains("#error \"Microsoft C++ exception dispatch requires "
-                           "an ARM64 funclet bridge\""));
-    EXPECT_FALSE(C.contains("neverd_eh_msvc_invoke"));
+    EXPECT_FALSE(C.contains("#error"));
+    EXPECT_TRUE(C.contains("neverd_eh_msvc_invoke(sub_40122C_"));
+    EXPECT_TRUE(C.contains("neverd_eh_msvc_invoke(sub_402570_"));
+    EXPECT_TRUE(C.contains("return 0x402590;"));
+    EXPECT_FALSE(C.contains("return 0x402591;"));
+    EXPECT_TRUE(C.contains("neverd_eh_msvc_invoke_gs(sub_401308_"));
+    EXPECT_TRUE(C.contains("sub_40263C, -120}"));
+    EXPECT_TRUE(C.contains("sub_401308(0xD, 0)"));
+    EXPECT_FALSE(C.contains("no recovered"));
+    ASSERT_NO_FATAL_FAILURE(
+        decompileStrippedCxx(Seh.string(), "0x4010D8", LLVM, Source));
+    const StringRef Plain(Source);
+    EXPECT_TRUE(Plain.contains("__try {"));
+    EXPECT_TRUE(Plain.contains("} __except ("));
+    EXPECT_FALSE(Plain.contains("#error"));
+  }
+}
+
+// A restricted projection needs the direct leaf's register effects, even
+// when its definition is outside the requested unit. The constructor is
+// just STR R1,[R0] and BX LR. The caller keeps its first parameter in R2
+// across two calls, then compares it with 7.
+TEST(WindowsEHCorpus, ThumbCxxSelectionChecksAnOmittedLeafBeforeKeepingR2) {
+  const auto Probe = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/arm/native/gs/o2/abi-probe/"
+                     "cxx_eh_probe-msvc-arm-native-gs-o2.exe";
+  auto Reader = Loader::create(Probe);
+  ASSERT_TRUE(Reader);
+  auto Image = Reader->load(Probe);
+  ASSERT_TRUE(bool(Image)) << toString(Image.takeError());
+  auto File = MemoryBuffer::getFile(Probe.string());
+  ASSERT_TRUE(File);
+  auto Bytes = (*File)->getBuffer().str();
+  const auto Offset = Image->vaToFileOffset(0x401000);
+  ASSERT_GE(Bytes.size(), 2u);
+  ASSERT_LE(Offset, Bytes.size() - 2);
+  ASSERT_EQ(Bytes[Offset], 1);
+  ASSERT_EQ(Bytes[Offset + 1], 0x60);
+  Bytes[Offset] = 0;
+  Bytes[Offset + 1] = 0x22; // MOVS R2,#0
+  SmallString<128> Changed;
+  int FD;
+  ASSERT_FALSE(
+      sys::fs::createTemporaryFile("neverd-thumb-leaf", "exe", FD, Changed));
+  FileRemover Remove(Changed);
+  raw_fd_ostream OS(FD, true);
+  OS << Bytes;
+  OS.close();
+  ASSERT_FALSE(OS.has_error());
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    std::string Source;
+    ASSERT_NO_FATAL_FAILURE(
+        decompileStrippedCxx(Probe.string(), "0x401124", LLVM, Source));
+    const auto Comparison = LLVM ? "arg0 == 7" : "arg0 != 7";
+    EXPECT_TRUE(StringRef(Source).contains(Comparison));
+    // Both the parent and the catch hold the descriptor in a copy of R1.
+    // The nested throw also needs three otherwise unselected callbacks.
+    EXPECT_TRUE(StringRef(Source).contains("sub_4010A0("));
+    EXPECT_EQ(StringRef(Source).count("neverd_eh_msvc_throw_info(&"), 2u);
+    EXPECT_TRUE(StringRef(Source).contains("_eh_throw_402A70"));
+    EXPECT_TRUE(StringRef(Source).contains("return 0x401B64;"));
+    EXPECT_FALSE(StringRef(Source).contains("#error"));
+    EXPECT_FALSE(StringRef(Source).contains("no recovered"));
+    ASSERT_NO_FATAL_FAILURE(
+        decompileStrippedCxx(Changed.str().str(), "0x401124", LLVM, Source));
+    EXPECT_TRUE(StringRef(Source).contains("return 0x401B64;"));
+    EXPECT_FALSE(StringRef(Source).contains(Comparison));
+  }
+}
+
+TEST(WindowsEHCorpus, ThumbCxxDoesNotAssumeAnUnreadHomeOrAFrameBase) {
+  const auto Probe = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/arm/native/gs/o0/abi-probe/"
+                     "cxx_eh_probe-msvc-arm-native-gs-o0.exe";
+  auto Reader = Loader::create(Probe);
+  ASSERT_TRUE(Reader);
+  auto Image = Reader->load(Probe);
+  ASSERT_TRUE(bool(Image)) << toString(Image.takeError());
+  auto File = MemoryBuffer::getFile(Probe.string());
+  ASSERT_TRUE(File);
+  // LDR R2,[R7,#112] now reads the saved R1 at +116. Separately, put
+  // SP in R6 instead of R7 in the prologue, leaving stale unwind data.
+  for (bool ReadHome : {true, false}) {
+    SCOPED_TRACE(ReadHome);
+    auto Bytes = (*File)->getBuffer().str();
+    const auto Offset = Image->vaToFileOffset(ReadHome ? 0x402614 : 0x401318);
+    ASSERT_LT(Offset, Bytes.size());
+    ASSERT_EQ(Bytes[Offset], ReadHome ? 0x3a : 0x6f);
+    Bytes[Offset] ^= ReadHome ? 0x40 : 1;
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(
+        sys::fs::createTemporaryFile("neverd-thumb-cxx", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Bytes;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      std::string Source;
+      ASSERT_NO_FATAL_FAILURE(
+          decompileStrippedCxx(Path.str().str(), {}, LLVM, Source));
+      const StringRef C(Source);
+      if (ReadHome) {
+        EXPECT_FALSE(C.contains("sub_401308(0xD, 0)"));
+        EXPECT_TRUE(C.contains("sub_401308(0xD, (__builtin_trap()"));
+      } else {
+        EXPECT_TRUE(C.contains("neverd.analysis-only"));
+        EXPECT_TRUE(
+            C.contains("#error \"Microsoft C++ exception dispatch requires "
+                       "an ARM32 funclet bridge\""));
+        EXPECT_FALSE(C.contains("neverd_eh_msvc_invoke_gs(sub_401308_"));
+      }
+    }
+  }
+}
+
+// The optimized prologue pushes R0 and R1 as a pair. The caller only
+// supplies R0. Check the saved index, its byte offset and the catch's
+// reload before treating the other incoming word as padding.
+TEST(WindowsEHCorpus, ThumbCxxOptimizedGuardedIndexStaysBelowTheLastHome) {
+  const auto Probe = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/arm/native/gs/o2/abi-probe/"
+                     "cxx_eh_probe-msvc-arm-native-gs-o2.exe";
+  auto Reader = Loader::create(Probe);
+  ASSERT_TRUE(Reader);
+  auto Image = Reader->load(Probe);
+  ASSERT_TRUE(bool(Image)) << toString(Image.takeError());
+  auto File = MemoryBuffer::getFile(Probe.string());
+  ASSERT_TRUE(File);
+  const auto Mask = Image->vaToFileOffset(0x401198);
+  const auto Reload = Image->vaToFileOffset(0x401C00);
+  const auto Original = (*File)->getBuffer();
+  ASSERT_LT(Mask, Original.size());
+  ASSERT_LT(Reload, Original.size());
+  ASSERT_EQ(uint8_t(Original[Mask]), 0x3F);
+  ASSERT_EQ(uint8_t(Original[Reload]), 0xBB);
+  for (auto [Limit, ReadsHome] :
+       {std::pair{0x3F, false}, std::pair{0x1F, false}, std::pair{0x7F, false},
+        std::pair{0x3F, true}}) {
+    SCOPED_TRACE(Limit);
+    SCOPED_TRACE(ReadsHome);
+    auto Bytes = Original.str();
+    Bytes[Mask] = char(Limit);
+    if (ReadsHome)
+      Bytes[Reload] ^= 0x40; // ldr r3, [r7, #108] in place of #104
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(
+        sys::fs::createTemporaryFile("neverd-guarded-index", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Bytes;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      std::string Source;
+      ASSERT_NO_FATAL_FAILURE(
+          decompileStrippedCxx(Path.str().str(), {}, LLVM, Source));
+      const StringRef C(Source);
+      const bool Padding = !ReadsHome && Limit <= 0x3F;
+      EXPECT_TRUE(C.contains("neverd_eh_msvc_invoke_gs(sub_40115C_"));
+      EXPECT_FALSE(C.contains("#error"));
+      EXPECT_EQ(C.contains("sub_40115C(0xD, 0)"), Padding);
+      EXPECT_EQ(C.contains("sub_40115C(0xD, (__builtin_trap()"), !Padding);
+    }
+  }
+}
+
+TEST(WindowsEHCorpus, Arm64NestedThrowsReloadTheirObjectsFromTheParent) {
+  const auto Probe =
+      std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+      "corpus/windows-eh/clang-cl/aarch64/native/no-gs/o0/"
+      "abi-probe/cxx_eh_probe-clang-cl-aarch64-native-no-gs-o0.exe";
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    std::string Source;
+    ASSERT_NO_FATAL_FAILURE(
+        decompileStrippedCxx(Probe.string(), "0x140001104", LLVM, Source));
+    const StringRef C(Source);
+    EXPECT_FALSE(C.contains("neverd.analysis-only"));
+    EXPECT_FALSE(C.contains("#error"));
+    EXPECT_TRUE(C.contains("neverd_eh_msvc_invoke(sub_140001104_"));
+    EXPECT_TRUE(C.contains("neverd_eh_msvc_invoke(sub_1400011DC_"));
+    EXPECT_TRUE(C.contains("return 0x140001218;"));
+    EXPECT_TRUE(C.contains("return 0x140001190;"));
+    EXPECT_TRUE(C.contains("return 0x1400011B0;"));
+  }
+
+  auto Reader = Loader::create(Probe);
+  ASSERT_NE(Reader, nullptr);
+  auto Image = Reader->load(Probe);
+  ASSERT_TRUE(static_cast<bool>(Image)) << toString(Image.takeError());
+  const auto *Owner = Image->ExceptionMetadata.findFunction(0x140001104);
+  ASSERT_NE(Owner, nullptr);
+  ASSERT_TRUE(coff_loader::arm64ExplicitNestedCatch(*Image, *Owner));
+  // Retarget both halves of the STUR/LDUR pair from FP - 72 to FP - 32.
+  // They still agree, but now overwrite the outer catch reference.
+  for (va_t IP : {0x1400011F8ULL, 0x140001204ULL}) {
+    unsigned Changed = 0;
+    for (auto &Segment : Image->Segments)
+      if (Segment.contains(IP)) {
+        const auto Offset = IP - Segment.VA;
+        ASSERT_GT(Segment.Data.size(), Offset + 2);
+        Segment.Data[Offset + 1] ^= 0x80;
+        Segment.Data[Offset + 2] ^= 0x05;
+        ++Changed;
+      }
+    ASSERT_EQ(Changed, 1u);
+  }
+  EXPECT_FALSE(coff_loader::arm64ExplicitNestedCatch(*Image, *Owner));
+}
+
+TEST(WindowsEHCorpus, Arm64CatchReturningThroughOneEpilogueKeepsBothPaths) {
+  const auto Root = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/vs2019/aarch64/native/no-gs";
+  for (bool Opt : {false, true}) {
+    SCOPED_TRACE(Opt);
+    const auto Probe =
+        Root /
+        (Opt ? "o2/abi-probe/cxx_eh_probe-msvc-aarch64-native-no-gs-o2.exe"
+             : "o0/abi-probe/cxx_eh_probe-msvc-aarch64-native-no-gs-o0.exe");
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      std::string Source;
+      ASSERT_NO_FATAL_FAILURE(decompileStrippedCxx(
+          Probe.string(), Opt ? "0x140001148" : "0x140001208", LLVM, Source));
+      const StringRef C(Source);
+      EXPECT_TRUE(C.contains("encoding=arm64-unpacked"));
+      EXPECT_TRUE(C.contains("cxx.format=fh3, states=8, try_blocks=3"));
+      EXPECT_FALSE(C.contains("neverd.analysis-only"));
+      EXPECT_FALSE(C.contains("#error"));
+      EXPECT_TRUE(C.contains(Opt ? "neverd_eh_msvc_invoke(sub_140001EE8_"
+                                 : "neverd_eh_msvc_invoke(sub_140002898_"));
+      EXPECT_TRUE(
+          C.contains(Opt ? "return 0x140001F1C;" : "return 0x1400028D0;"));
+      // The ordinary arm and the inner catch return different addresses
+      // from one RET. Never substitute one of these for the other.
+      EXPECT_TRUE(C.contains_insensitive(Opt ? "0x140001190" : "0x1400012AC"));
+      EXPECT_TRUE(C.contains_insensitive(Opt ? "0x1400011A0" : "0x140001298"));
+    }
+  }
+}
+
+TEST(WindowsEHCorpus, Arm64SharedCleanupReceivesItsOwnParentsFramePointer) {
+  const auto Probe = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/aarch64/native/no-gs/o2/"
+                     "abi-probe/cxx_eh_probe-msvc-aarch64-native-no-gs-o2.exe";
+  auto Reader = Loader::create(Probe);
+  ASSERT_NE(Reader, nullptr);
+  auto Image = Reader->load(Probe);
+  ASSERT_TRUE(static_cast<bool>(Image)) << toString(Image.takeError());
+  const auto &Info = Image->ExceptionMetadata;
+  const auto *First = Info.findFunction(0x1400010D0);
+  const auto *Second = Info.findFunction(0x140001148);
+  const auto *Catch = Info.findFunction(0x140001EE8);
+  ASSERT_TRUE(First && Second && Catch && Catch->Cxx);
+  const auto Offset = [&](const ExceptionFunction &EH) {
+    return coff_loader::msvcCxxFuncletOffset(EH, &*Image);
+  };
+  EXPECT_EQ(Offset(*First), -112);
+  EXPECT_EQ(Offset(*Second), -80);
+  EXPECT_EQ(Offset(*Catch), -80);
+  EXPECT_FALSE(coff_loader::msvcCxxFuncletOffset(*Catch, nullptr));
+  auto Wrong = *Catch;
+  ASSERT_FALSE(Wrong.Cxx->IPMap.empty());
+  Wrong.Cxx->IPMap.front().IP = First->CodeRange.Begin;
+  EXPECT_FALSE(Offset(Wrong));
+  Wrong = *Catch;
+  Wrong.Cxx->TryBlocks.clear();
+  EXPECT_FALSE(Offset(Wrong));
+  Wrong = *Second;
+  Wrong.UnwindOperations.clear();
+  EXPECT_FALSE(Offset(Wrong));
+  Wrong = *Catch;
+  auto Duplicate = *Second;
+  Image->ExceptionMetadata.Functions.push_back(std::move(Duplicate));
+  Image->ExceptionMetadata.rebuildIndex();
+  EXPECT_FALSE(Offset(Wrong));
+
+  // Both parents call sub_140001ED4, which uses X29 + 24. The catch
+  // shares only the second parent's unwind table.
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    std::string Source;
+    ASSERT_NO_FATAL_FAILURE(
+        decompileStrippedCxx(Probe.string(), {}, LLVM, Source));
+    const StringRef C(Source);
+    EXPECT_FALSE(C.contains("#error"));
+    const auto Actions = [&](StringRef Start) {
+      return C.split(Start).second.split(';').first;
+    };
+    EXPECT_TRUE(
+        Actions("sub_1400010D0_eh_unwind[").contains("sub_140001ED4, -112}"));
+    EXPECT_TRUE(
+        Actions("sub_140001148_eh_unwind[").contains("sub_140001ED4, -80}"));
+    EXPECT_TRUE(
+        Actions("sub_140001EE8_eh_unwind[").contains("sub_140001ED4, -80}"));
+  }
+}
+
+TEST(WindowsEHCorpus, Arm64NestedCatchRefusesIncompleteAddressEvidence) {
+  const auto Probe = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                     "corpus/windows-eh/msvc/vs2019/aarch64/native/no-gs/o0/"
+                     "abi-probe/cxx_eh_probe-msvc-aarch64-native-no-gs-o0.exe";
+  auto Reader = Loader::create(Probe);
+  ASSERT_NE(Reader, nullptr);
+  auto Image = Reader->load(Probe);
+  ASSERT_TRUE(static_cast<bool>(Image)) << toString(Image.takeError());
+  auto File = MemoryBuffer::getFile(Probe.string());
+  ASSERT_TRUE(File);
+  // Select a different object after the constructor, make one of two
+  // returning branches assign X1, or skip the page materialization when
+  // returning from the inner catch.
+  struct Change {
+    va_t Address;
+    unsigned Byte;
+    unsigned Mask;
+  };
+  for (const auto [Address, Byte, Mask] :
+       {Change{0x1400028C0, 1, 0x20}, Change{0x1400028E8, 0, 1},
+        Change{0x140002928, 1, 0x10}}) {
+    SCOPED_TRACE(Address);
+    auto Bytes = (*File)->getBuffer().str();
+    const auto Offset = Image->vaToFileOffset(Address);
+    ASSERT_GE(Bytes.size(), 4u);
+    ASSERT_LE(Offset, Bytes.size() - 4);
+    Bytes[Offset + Byte] ^= Mask;
+    SmallString<128> Path;
+    int FD;
+    ASSERT_FALSE(
+        sys::fs::createTemporaryFile("neverd-arm64-catch", "exe", FD, Path));
+    FileRemover Remove(Path);
+    raw_fd_ostream OS(FD, true);
+    OS << Bytes;
+    OS.close();
+    ASSERT_FALSE(OS.has_error());
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      std::string Source;
+      ASSERT_NO_FATAL_FAILURE(
+          decompileStrippedCxx(Path.str().str(), "0x140001208", LLVM, Source));
+      const StringRef C(Source);
+      EXPECT_TRUE(C.contains("neverd.analysis-only"));
+      EXPECT_TRUE(C.contains("#error"));
+      EXPECT_FALSE(C.contains("neverd_eh_msvc_invoke(sub_140002898_"));
+    }
   }
 }
 

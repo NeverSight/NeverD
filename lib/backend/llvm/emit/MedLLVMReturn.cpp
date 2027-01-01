@@ -24,6 +24,7 @@
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/ir/med/X86/X86RegistrationCallback.h"
+#include "neverd/ir/med/X86/X86RegistrationFrame.h"
 
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/IR/Constants.h"
@@ -84,18 +85,119 @@ void MedLLVMEmitter::markCxxContinuationReturn(const MedOp &Op, int BlockId,
 
 void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
                                   int BlockId) {
+  auto *RetTy = CurFunc->getReturnType();
+  // An immutable table can share a run with unrelated arrays. Its
+  // original addresses survive until a consumer proves which storage
+  // they name. A return can be that consumer, even behind a copy.
+  const auto ReadOnlyReturn = [&](MedVar &Returned) -> llvm::Value * {
+    if (!Img || !CurMedFunc || CurMedFunc->SkippedSSA ||
+        usesOriginalImageStorage() || Returned.Size != Img->getPointerSize() ||
+        !(RetTy->isIntegerTy(Returned.Size * 8) || RetTy->isPointerTy()))
+      return nullptr;
+    using Model = ConstantProvenanceSummary::ValueModel;
+    const auto Source = summarizeConstantProvenance(Returned);
+    if (Source.Model != Model::Address) {
+      // A runtime pointer selected against a static default has mixed
+      // provenance. The runtime word can stay as it is.
+      // Arithmetic on it may already carry an address bias.
+      if (Source.Model != Model::Mixed || Source.SawAddressFragment)
+        return nullptr;
+      const auto *Choice = returnedWordSource(Returned);
+      if (!Choice)
+        return nullptr;
+      if (lookupPhi(*Choice)) {
+        // Let planReturnedDataPhi see the return load of the original
+        // join. Copies used for arithmetic still read the raw integer.
+        if (RetTy->isIntegerTy())
+          Returned = *Choice;
+        return nullptr;
+      }
+      const MedOp *Select = lookupDef(*Choice);
+      if (!Select || Select->NumInputs != 3 ||
+          !selectPreservesPointerValues(*Select) ||
+          addressProvenanceVarKey(Select->Output) !=
+              addressProvenanceVarKey(*Choice))
+        return nullptr;
+      const auto &L = Select->Inputs[1];
+      const auto &R = Select->Inputs[2];
+      const auto FromRuntime = [&](const MedVar &Arm) {
+        const auto *Word = returnedWordSource(Arm);
+        return Word && isRuntimeReturnWord(*Word);
+      };
+      if ((FromRuntime(L) &&
+           summarizeConstantProvenance(R).Model == Model::Address) ||
+          (FromRuntime(R) &&
+           summarizeConstantProvenance(L).Model == Model::Address))
+        return tryResolveSelectMergeTable(*Choice, /*SizeHint=*/0,
+                                          /*FailClosed=*/false, Builder);
+      return nullptr;
+    }
+    MedVar V = Returned;
+    std::set<const MedOp *> Seen;
+    while (!V.isConst()) {
+      const auto *Def = lookupDef(V);
+      if (!Def || Def->Opcode == NdOp::SELECT) {
+        if (Def ? selectPreservesPointerValues(*Def) : lookupPhi(V) != nullptr)
+          return tryResolveSelectMergeTable(Returned, /*SizeHint=*/0,
+                                            /*FailClosed=*/false, Builder);
+        return nullptr;
+      }
+      if (addressProvenanceVarKey(Def->Output) != addressProvenanceVarKey(V) ||
+          !Seen.insert(Def).second)
+        return nullptr;
+      if ((Def->Opcode == NdOp::INT_ADD || Def->Opcode == NdOp::INT_SUB) &&
+          Def->NumInputs == 2 && V.Size == Returned.Size) {
+        // The address can be on either side of an addition. Require the
+        // same deferred base as for a direct return, then let the table
+        // resolver check the index and keep its sign and scale.
+        const auto Deferred = [&](const MedVar &Base) {
+          const auto Source = summarizeConstantProvenance(Base);
+          if (Source.SawAddressFragment ||
+              Source.Model != ConstantProvenanceSummary::ValueModel::Address)
+            return false;
+          const auto ID = pureReadOnlyBaseIdentity(Base, false);
+          return ID && !ID->Symbolized && !Img->isCodeAddress(ID->VA) &&
+                 addrInCodePtrMirrorRun(ID->VA);
+        };
+        if (Deferred(Def->Inputs[0]) ||
+            (Def->Opcode == NdOp::INT_ADD && Deferred(Def->Inputs[1])))
+          return tryResolveIndexedGlobalPtr(V, /*SizeHint=*/0,
+                                            /*FailClosed=*/false, Builder);
+        // A row address or a choice of arrays need not itself have a
+        // constant identity. Audit the full expression so that every base
+        // and the direction of each offset survive relocation together.
+        if (Def->Inputs[0].Size != V.Size || Def->Inputs[1].Size != V.Size ||
+            summarizeConstantProvenance(V).SawAddressFragment)
+          return nullptr;
+        return tryResolveSelectMergeTable(V, /*SizeHint=*/0,
+                                          /*FailClosed=*/false, Builder);
+      }
+      const auto From = pointerPreservingInput(*Def);
+      if (!From)
+        return nullptr;
+      V = *From;
+    }
+    if (V.Provenance != ConstantAddressProvenance::Address ||
+        V.Size != Returned.Size || Img->isCodeAddress(V.ConstVal) ||
+        !addrInCodePtrMirrorRun(V.ConstVal))
+      return nullptr;
+    return tryResolveReadOnlyDataOccurrence(Returned, V.ConstVal,
+                                            /*SizeHint=*/0);
+  };
   auto GetReturnValue = [&](const MedVar &V) -> llvm::Value * {
     if (llvm::Value *Code =
             tryResolveCodeAddressValue(V, /*RequireCodeRole=*/false, Builder))
       return Code;
-    return getVar(V, Builder);
+    MedVar Returned = V;
+    if (llvm::Value *Sym = ReadOnlyReturn(Returned))
+      return RetTy->isPointerTy() ? Sym : Builder.CreatePtrToInt(Sym, RetTy);
+    return getVar(Returned, Builder);
   };
   auto GetInput = [&](uint8_t Idx) -> llvm::Value * {
     if (Idx >= Op.NumInputs)
       return llvm::ConstantInt::get(llvm::Type::getInt64Ty(*Ctx), 0);
     return GetReturnValue(Op.Inputs[Idx]);
   };
-  auto *RetTy = CurFunc->getReturnType();
   // A scalar floating return carried in a vector register is the register's
   // low lane.  A scalar operation merges its result into the register it
   // found (`cvtsi2sd`, `movsd xmm, xmm`), so the bytes above the lane can be
@@ -441,7 +543,17 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     return;
   }
 
-  llvm::Value *RetVal = nullptr;
+  // The temporary parent signature also covers the filter blocks until
+  // SEH recovery splits them out. No part of EDX belongs to a filter.
+  llvm::Value *RetVal = FilterResult && RetTy->isIntegerTy(64)
+                            ? Builder.CreateZExt(FilterResult, RetTy)
+                            : nullptr;
+  // A Thumb catch returns a mode-tagged address in R0. Its source bridge
+  // dispatches on the numeric continuation proved for this particular
+  // return. A surviving MOVW/MOVT pair must not override that projection.
+  if (TargetArch == Arch::ARM && RetTy->isIntegerTy(32) && Op.NumInputs == 1 &&
+      Op.Inputs[0].isConst() && isSourceMsvcContinuation(Op.Inputs[0].ConstVal))
+    RetVal = llvm::ConstantInt::get(RetTy, Op.Inputs[0].ConstVal);
   if (CurMedFunc && CurMedFunc->FPReturnViaX87 &&
       CurMedFunc->ExplicitX87ReturnValue && Op.NumInputs == 1)
     RetVal = GetInput(0);
@@ -521,9 +633,20 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       }
       const bool I386Pair = WantPair && TargetArch == Arch::X86 &&
                             TargetFormat == BinaryFormat::ELF;
-      const bool FollowPair =
-          I386Pair || (WantPair && TargetArch == Arch::ARM &&
-                       TargetFormat == BinaryFormat::ELF);
+      // Removing a Win32 registration record can separate a pair from
+      // its return. Follow the reaching words through that epilogue only
+      // for the parent. A filter has its own scalar result in EAX.
+      const bool ParentPair =
+          WantPair && TargetArch == Arch::X86 &&
+          TargetFormat == BinaryFormat::COFF && !CurMedFunc->SkippedSSA &&
+          CurMedFunc->ExceptionMetadata &&
+          CurMedFunc->ExceptionMetadata->Registration &&
+          CurMedFunc->RegistrationStates &&
+          CurMedFunc->RegistrationStates->Display &&
+          !isRegistrationDisplayRuntimeReturn(*CurMedFunc, Op.Addr);
+      const bool FollowPair = I386Pair || ParentPair ||
+                              (WantPair && TargetArch == Arch::ARM &&
+                               TargetFormat == BinaryFormat::ELF);
       bool CanInheritPair = FollowPair;
       std::set<int> Seen;
       size_t End = RetVar           ? 0
@@ -653,8 +776,8 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       // A shared exit can join just EDX. EAX is then the single SSA
       // operand of RETURN, not a local write or a second PHI. Recover it
       // before combining the pair, not in the later scalar fallback.
-      if (I386Pair && HiVar && !SawReturnView && !RetVar && CanInheritPair &&
-          !CurMedFunc->SkippedSSA &&
+      if ((I386Pair || ParentPair) && HiVar && !SawReturnView && !RetVar &&
+          CanInheritPair && !CurMedFunc->SkippedSSA &&
           hasExplicitIntegerReturnValue(Op, TargetArch, WordBytes)) {
         const MedVar &Low = Op.Inputs[0];
         if (hasPropagatedIntegerReturnWord(Op, TargetArch) ||
@@ -667,25 +790,18 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         RetVal = ReturnRegisterValue(*RetVar);
         const ConstantProvenanceSummary ReturnOccurrence =
             summarizeConstantProvenance(*RetVar);
-        // A returned address into a WRITABLE global (`return &g[index]` /
-        // `return cond?A:B`) must be symbolized — otherwise the value is a
-        // raw inttoptr(baseVA+index) and the caller, dereferencing the
-        // returned pointer, hits a stale absolute VA.  Only the writable-data
-        // resolver is used here (not the full pointer-arg chain): every
-        // integer return flows through this path, and the heuristic
-        // rodata-table resolvers would false-positive on a computed integer
-        // result that merely traces to a read-only base (e.g. a NEON kernel
-        // folding a rodata vector).
         const bool ReturnAddressRelation =
             ReturnOccurrence.Model ==
             ConstantProvenanceSummary::ValueModel::Address;
         if (!WantFloat && !WantPair && RetTy->isIntegerTy() && RetVal &&
             RetVal->getType()->isIntegerTy() &&
             (!ReturnOccurrence.hasExplicitProvenance() ||
-             ReturnAddressRelation))
-          if (llvm::Value *Sym = tryResolveWritableData(
-                  *RetVar, RetVar->Size, Builder, /*IsValueOperand=*/true))
+             ReturnAddressRelation)) {
+          llvm::Value *Sym = tryResolveWritableData(
+              *RetVar, RetVar->Size, Builder, /*IsValueOperand=*/true);
+          if (Sym)
             RetVal = Builder.CreatePtrToInt(Sym, RetTy);
+        }
       }
       llvm::Value *SecondWord = nullptr;
       if (WantPair && RetVal && HiVar) {

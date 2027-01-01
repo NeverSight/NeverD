@@ -95,8 +95,8 @@
         <translation>&amp;Открыть...</translation>
     </message>
     <message>
-        <source>Open a binary for analysis</source>
-        <translation>Открыть двоичный файл для анализа</translation>
+        <source>Open a file for analysis</source>
+        <translation>Открыть файл для анализа</translation>
     </message>
     <message>
         <source>&amp;Reload the input file</source>
@@ -167,8 +167,8 @@
         <translation>За&amp;крыть</translation>
     </message>
     <message>
-        <source>Close the current binary</source>
-        <translation>Закрыть текущий двоичный файл</translation>
+        <source>Close the current file</source>
+        <translation>Закрыть текущий файл</translation>
     </message>
     <message>
         <source>&amp;Quick start</source>
@@ -1011,10 +1011,6 @@
         <translation>Определить инструкции, начиная с текущего адреса</translation>
     </message>
     <message>
-        <source>Offline package &amp;review...</source>
-        <translation>&amp;Проверка пакетов офлайн...</translation>
-    </message>
-    <message>
         <source>Inspect local package evidence and analyst reviews</source>
         <translation>Просмотреть локальные свидетельства о пакетах и заключения аналитиков</translation>
     </message>
@@ -1243,10 +1239,6 @@
         <translation>Статическое значение регистра...</translation>
     </message>
     <message>
-        <source>Compare &amp;binaries…</source>
-        <translation>Сравнить б&amp;инарные файлы…</translation>
-    </message>
-    <message>
         <source>Compare two binaries, inspect changes and review function correspondence</source>
         <translation>Сравнить два бинарных файла, изучить изменения и соответствие функций</translation>
     </message>
@@ -1399,10 +1391,6 @@
         <translation>Прослеживать функции и изучать противоречивые свидетельства в сохранённых сравнениях</translation>
     </message>
     <message>
-        <source>Version comparison &amp;graph…</source>
-        <translation>&amp;Граф сравнения версий…</translation>
-    </message>
-    <message>
         <source>Add analysis section...</source>
         <translation>Добавить секцию анализа...</translation>
     </message>
@@ -1487,12 +1475,28 @@
         <translation>Исследовать объектный файл…</translation>
     </message>
     <message>
-        <source>Inspect the open file on disk</source>
-        <translation>Исследовать открытый файл на диске</translation>
-    </message>
-    <message>
         <source>Object Inspector</source>
         <translation>Инспектор объектов</translation>
+    </message>
+    <message>
+        <source>Jump to a line or instruction PC</source>
+        <translation>Перейти к строке или PC инструкции</translation>
+    </message>
+    <message>
+        <source>Compare &amp;binaries</source>
+        <translation>Сравнить б&amp;инарные файлы</translation>
+    </message>
+    <message>
+        <source>Inspect an object file or artifact folder</source>
+        <translation>Проверить объектный файл или папку артефактов</translation>
+    </message>
+    <message>
+        <source>Offline package &amp;review</source>
+        <translation>&amp;Проверка пакетов офлайн</translation>
+    </message>
+    <message>
+        <source>Version comparison &amp;graph</source>
+        <translation>&amp;Граф сравнения версий</translation>
     </message>
 </context>
 <context>
@@ -1921,6 +1925,10 @@
     <message>
         <source>Patch</source>
         <translation>Исправление</translation>
+    </message>
+    <message>
+        <source>Review tools</source>
+        <translation>Инструменты проверки</translation>
     </message>
 </context>
 <context>
@@ -5523,6 +5531,22 @@ Double-click to go to the declaration.</source>
         <translation>Анализ продолжается в фоновом режиме</translation>
     </message>
     <message>
+        <source>Fast preview · current function only</source>
+        <translation>Быстрый просмотр · только текущая функция</translation>
+    </message>
+    <message>
+        <source>Fast skipped this function (%1). Turn off Fast for full decompilation.</source>
+        <translation>Быстрый режим пропустил эту функцию (%1). Для полной декомпиляции отключите быстрый режим.</translation>
+    </message>
+    <message>
+        <source>Inline assembly · read-only</source>
+        <translation>Ассемблерная вставка · только чтение</translation>
+    </message>
+    <message>
+        <source>Partial assembly · read-only</source>
+        <translation>Неполный ассемблерный код · только чтение</translation>
+    </message>
+    <message>
         <source>Fast pseudocode, for reading</source>
         <translation>Быстрый псевдокод, для чтения</translation>
     </message>
@@ -5535,6 +5559,14 @@ Double-click to go to the declaration.</source>
 </context>
 <context>
     <name>neverd::gui::CodeView</name>
+    <message>
+        <source>Stack layout</source>
+        <translation>Разметка стека</translation>
+    </message>
+    <message>
+        <source>Show stack storage and padding. Copy and export keep the full code.</source>
+        <translation>Показать хранилище стека и заполнители. При копировании и экспорте сохраняется полный код.</translation>
+    </message>
     <message>
         <source>Fold library code</source>
         <translation>Сворачивать библиотечный код</translation>
@@ -5617,12 +5649,16 @@ Double-click to go to the declaration.</source>
         <translation>Вернуться к обычному исходному коду</translation>
     </message>
     <message>
-        <source>Fast</source>
-        <translation>Быстро</translation>
+        <source>Assembly only</source>
+        <translation>Только ассемблер</translation>
     </message>
     <message>
-        <source>Fast pseudocode leaves this function out: %1. Showing the full decompilation.</source>
-        <translation>Быстрый псевдокод пропускает эту функцию: %1. Показана полная декомпиляция.</translation>
+        <source>Show the function's original instructions as inline assembly, or as a comment block in Go. For reading only.</source>
+        <translation>Показать исходные инструкции функции в виде ассемблерной вставки, а в Go — в блоке комментария. Только для чтения.</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>Быстро</translation>
     </message>
     <message>
         <source>Fast pseudocode for reading, ready for every function at once but less exact than the full decompilation, which recovers types and names and takes edits.</source>
@@ -5789,6 +5825,10 @@ Double-click to go to the declaration.</source>
     <message>
         <source> · Offset %1</source>
         <translation> · Смещение %1</translation>
+    </message>
+    <message>
+        <source>Line %1</source>
+        <translation>Строка %1</translation>
     </message>
     <message>
         <source> · Original line %1</source>
@@ -6339,8 +6379,8 @@ Signed: %4</source>
         <translation>Нет сохранённого рабочего стола</translation>
     </message>
     <message>
-        <source>Open binary or database</source>
-        <translation>Открыть двоичный файл или базу данных</translation>
+        <source>Open file or database</source>
+        <translation>Открыть файл или базу данных</translation>
     </message>
     <message>
         <source>All files (*);;NeverD databases (*.nddb)</source>
@@ -7216,6 +7256,38 @@ After:
         <source>Bytecode</source>
         <translation>Байт-код</translation>
     </message>
+    <message>
+        <source>Binary comparison</source>
+        <translation>Сравнение бинарных файлов</translation>
+    </message>
+    <message>
+        <source>Drop to compare these files</source>
+        <translation>Отпустите, чтобы сравнить файлы</translation>
+    </message>
+    <message>
+        <source>Drop to inspect this folder</source>
+        <translation>Отпустите, чтобы проверить папку</translation>
+    </message>
+    <message>
+        <source>Drop to inspect this object</source>
+        <translation>Отпустите, чтобы проверить объект</translation>
+    </message>
+    <message>
+        <source>Drop to open offline package review</source>
+        <translation>Отпустите, чтобы открыть проверку пакета офлайн</translation>
+    </message>
+    <message>
+        <source>Drop to open the version graph</source>
+        <translation>Отпустите, чтобы открыть граф версий</translation>
+    </message>
+    <message>
+        <source>Offline package review</source>
+        <translation>Проверка пакетов офлайн</translation>
+    </message>
+    <message>
+        <source>Version comparison graph</source>
+        <translation>Граф сравнения версий</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::ObjectInspectorView</name>
@@ -7224,12 +7296,6 @@ After:
 Byte order: %1</source>
         <translation>
 Порядок байтов: %1</translation>
-    </message>
-    <message>
-        <source>
-Field %1</source>
-        <translation>
-Поле %1</translation>
     </message>
     <message>
         <source>
@@ -7244,10 +7310,8 @@ Raw bytes: %1</source>
 Необработанные байты: %1</translation>
     </message>
     <message>
-        <source>
-Target %1</source>
-        <translation>
-Цель %1</translation>
+        <source>%1 bytes</source>
+        <translation>%1 байт</translation>
     </message>
     <message>
         <source>%1–%2 of %3</source>
@@ -7270,12 +7334,12 @@ Target %1</source>
         <translation>Отменено</translation>
     </message>
     <message>
-        <source>Choose a file to inspect from the File menu.</source>
-        <translation>Выберите файл для исследования в меню «Файл».</translation>
+        <source>Changes may invalidate the signature on the copy. The original file will not change.</source>
+        <translation>Изменения могут сделать подпись копии недействительной. Исходный файл останется без изменений.</translation>
     </message>
     <message>
-        <source>Clear staged plan</source>
-        <translation>Очистить подготовленный план</translation>
+        <source>Compare with original</source>
+        <translation>Сравнить с оригиналом</translation>
     </message>
     <message>
         <source>Copy original bytes</source>
@@ -7298,18 +7362,6 @@ Target %1</source>
         <translation>Хардфорк EVM</translation>
     </message>
     <message>
-        <source>Edit Plan</source>
-        <translation>План изменений</translation>
-    </message>
-    <message>
-        <source>Edit Preview</source>
-        <translation>Предпросмотр изменений</translation>
-    </message>
-    <message>
-        <source>Edit plan ready.</source>
-        <translation>План изменений готов.</translation>
-    </message>
-    <message>
         <source>Editable</source>
         <translation>Доступно для правки</translation>
     </message>
@@ -7318,12 +7370,12 @@ Target %1</source>
         <translation>Введите шестнадцатеричные пары. Количество: %1.</translation>
     </message>
     <message>
-        <source>Entry %1</source>
-        <translation>Запись %1</translation>
+        <source>Enter 0 to %1 in decimal or hexadecimal (0x…).</source>
+        <translation>Введите число от 0 до %1 в десятичном или шестнадцатеричном формате (0x…).</translation>
     </message>
     <message>
-        <source>Expected a version 1 object edit plan.</source>
-        <translation>Ожидался план изменений объекта версии 1.</translation>
+        <source>Entry %1</source>
+        <translation>Запись %1</translation>
     </message>
     <message>
         <source>Export Artifacts to a New Directory</source>
@@ -7332,18 +7384,6 @@ Target %1</source>
     <message>
         <source>Export Artifacts…</source>
         <translation>Экспортировать артефакты…</translation>
-    </message>
-    <message>
-        <source>Export Edited Copy</source>
-        <translation>Экспортировать изменённую копию</translation>
-    </message>
-    <message>
-        <source>Export copy…</source>
-        <translation>Экспортировать копию…</translation>
-    </message>
-    <message>
-        <source>Exported a validated copy.</source>
-        <translation>Проверенная копия экспортирована.</translation>
     </message>
     <message>
         <source>Exported validated artifacts.</source>
@@ -7390,18 +7430,6 @@ Target %1</source>
         <translation>Фильтровать таблицы</translation>
     </message>
     <message>
-        <source>Import Object Edit Plan</source>
-        <translation>Импортировать план изменений объекта</translation>
-    </message>
-    <message>
-        <source>Import plan…</source>
-        <translation>Импортировать план…</translation>
-    </message>
-    <message>
-        <source>Input %1 bytes · Output %2 bytes</source>
-        <translation>Вход: %1 байт · Выход: %2 байт</translation>
-    </message>
-    <message>
         <source>Input kind</source>
         <translation>Тип входных данных</translation>
     </message>
@@ -7410,16 +7438,8 @@ Target %1</source>
         <translation>Параметры ввода…</translation>
     </message>
     <message>
-        <source>Input range %1</source>
-        <translation>Диапазон входных данных %1</translation>
-    </message>
-    <message>
         <source>Inspector worker stopped.</source>
         <translation>Процесс инспектора остановлен.</translation>
-    </message>
-    <message>
-        <source>JSON files (*.json)</source>
-        <translation>Файлы JSON (*.json)</translation>
     </message>
     <message>
         <source>Location</source>
@@ -7430,32 +7450,12 @@ Target %1</source>
         <translation>Элемент или пакет</translation>
     </message>
     <message>
-        <source>New GGUF edit plan</source>
-        <translation>Новый план изменений GGUF</translation>
-    </message>
-    <message>
-        <source>New Web edit plan</source>
-        <translation>Новый план изменений Web</translation>
-    </message>
-    <message>
-        <source>New edit plan…</source>
-        <translation>Новый план изменений…</translation>
-    </message>
-    <message>
-        <source>New hexadecimal bytes for %1</source>
-        <translation>Новые шестнадцатеричные байты для %1</translation>
-    </message>
-    <message>
         <source>New template text</source>
         <translation>Новый текст шаблона</translation>
     </message>
     <message>
         <source>Next</source>
         <translation>Далее</translation>
-    </message>
-    <message>
-        <source>No bytes change.</source>
-        <translation>Байты остаются без изменений.</translation>
     </message>
     <message>
         <source>No items</source>
@@ -7488,22 +7488,6 @@ Target %1</source>
     <message>
         <source>Operation</source>
         <translation>Операция</translation>
-    </message>
-    <message>
-        <source>Output range %1</source>
-        <translation>Диапазон выходных данных %1</translation>
-    </message>
-    <message>
-        <source>Output zero padding</source>
-        <translation>Заполнение выхода нулями</translation>
-    </message>
-    <message>
-        <source>Preview plan</source>
-        <translation>Показать предпросмотр плана</translation>
-    </message>
-    <message>
-        <source>Preview ready.</source>
-        <translation>Предпросмотр готов.</translation>
     </message>
     <message>
         <source>Previous</source>
@@ -7542,10 +7526,6 @@ Target %1</source>
         <translation>Пересобрать с сохранением шаблонов</translation>
     </message>
     <message>
-        <source>Redo staged edit</source>
-        <translation>Повторить подготовленное изменение</translation>
-    </message>
-    <message>
         <source>Remove chat template</source>
         <translation>Удалить шаблон чата</translation>
     </message>
@@ -7558,18 +7538,6 @@ Target %1</source>
         <translation>Проход перезаписи</translation>
     </message>
     <message>
-        <source>Save Object Edit Plan</source>
-        <translation>Сохранить план изменений объекта</translation>
-    </message>
-    <message>
-        <source>Save plan…</source>
-        <translation>Сохранить план…</translation>
-    </message>
-    <message>
-        <source>Saved edit plan.</source>
-        <translation>План изменений сохранён.</translation>
-    </message>
-    <message>
         <source>Show bytes encoding the field on disk</source>
         <translation>Показать байты, кодирующие поле в файле</translation>
     </message>
@@ -7578,28 +7546,12 @@ Target %1</source>
         <translation>Показать физические байты, на которые ссылается поле</translation>
     </message>
     <message>
-        <source>Signature impact %1</source>
-        <translation>Влияние на подпись %1</translation>
-    </message>
-    <message>
         <source>Signature present, unverified</source>
         <translation>Подпись есть, проверка не выполнена</translation>
     </message>
     <message>
         <source>Slice %1 (%2)</source>
         <translation>Срез %1 (%2)</translation>
-    </message>
-    <message>
-        <source>Stage field edit</source>
-        <translation>Подготовить изменение поля</translation>
-    </message>
-    <message>
-        <source>Stage field edit…</source>
-        <translation>Подготовить изменение поля…</translation>
-    </message>
-    <message>
-        <source>Staged %1 field edit(s).</source>
-        <translation>Подготовлено изменений полей: %1.</translation>
     </message>
     <message>
         <source>Starting inspector worker…</source>
@@ -7622,32 +7574,230 @@ Target %1</source>
         <translation>Виртуальный адрес инициализатора Tauri</translation>
     </message>
     <message>
-        <source>The plan names a missing slice.</source>
-        <translation>В плане указан отсутствующий срез.</translation>
-    </message>
-    <message>
-        <source>This field exceeds the structured editor's byte limit.</source>
-        <translation>Поле превышает ограничение редактора структур на размер в байтах.</translation>
-    </message>
-    <message>
         <source>This field has no mapped instruction destination</source>
         <translation>У этого поля нет соответствующей позиции инструкции</translation>
-    </message>
-    <message>
-        <source>Undo staged edit</source>
-        <translation>Отменить подготовленное изменение</translation>
-    </message>
-    <message>
-        <source>Unreferenced input ranges omitted during reconstruction</source>
-        <translation>Диапазоны входных данных без ссылок, пропущенные при пересборке</translation>
     </message>
     <message>
         <source>Value</source>
         <translation>Значение</translation>
     </message>
     <message>
-        <source>Verified tensor payloads %1</source>
-        <translation>Проверено наборов данных тензоров: %1</translation>
+        <source>Back to folder</source>
+        <translation>Вернуться в папку</translation>
+    </message>
+    <message>
+        <source>Double-click or press Enter to open</source>
+        <translation>Чтобы открыть, дважды щёлкните или нажмите Enter</translation>
+    </message>
+    <message>
+        <source>Filter files and folders</source>
+        <translation>Фильтр файлов и папок</translation>
+    </message>
+    <message>
+        <source>Folder unavailable</source>
+        <translation>Папка недоступна</translation>
+    </message>
+    <message>
+        <source>Modified</source>
+        <translation>Изменено</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>Имя</translation>
+    </message>
+    <message>
+        <source>No files or folders</source>
+        <translation>Нет файлов и папок</translation>
+    </message>
+    <message>
+        <source>No matching files or folders</source>
+        <translation>Нет подходящих файлов и папок</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>Размер</translation>
+    </message>
+    <message>
+        <source>Find editable field</source>
+        <translation>Найти изменяемое поле</translation>
+    </message>
+    <message>
+        <source>No editable fields on the pages checked.</source>
+        <translation>На проверенных страницах нет изменяемых полей.</translation>
+    </message>
+    <message>
+        <source>Search this page and the first page of each visible table.</source>
+        <translation>Искать на этой странице и на первой странице каждой видимой таблицы.</translation>
+    </message>
+    <message>
+        <source>
+Field: %1</source>
+        <translation>
+Поле: %1</translation>
+    </message>
+    <message>
+        <source>
+Target: %1</source>
+        <translation>
+Цель: %1</translation>
+    </message>
+    <message>
+        <source>Damaged</source>
+        <translation>Повреждено</translation>
+    </message>
+    <message>
+        <source>Decoded offset</source>
+        <translation>Смещение после декодирования</translation>
+    </message>
+    <message>
+        <source>Directory</source>
+        <translation>Папка</translation>
+    </message>
+    <message>
+        <source>External</source>
+        <translation>Внешний</translation>
+    </message>
+    <message>
+        <source>File offset</source>
+        <translation>Смещение в файле</translation>
+    </message>
+    <message>
+        <source>Link</source>
+        <translation>Ссылка</translation>
+    </message>
+    <message>
+        <source>Member offset</source>
+        <translation>Смещение в элементе</translation>
+    </message>
+    <message>
+        <source>Slice offset</source>
+        <translation>Смещение в срезе</translation>
+    </message>
+    <message>
+        <source>big-endian</source>
+        <translation>от старшего к младшему</translation>
+    </message>
+    <message>
+        <source>little-endian</source>
+        <translation>от младшего к старшему</translation>
+    </message>
+    <message>
+        <source>Apply value</source>
+        <translation>Применить значение</translation>
+    </message>
+    <message>
+        <source>Choose a new filename. Existing files are not replaced.</source>
+        <translation>Выберите другое имя файла. Существующие файлы не перезаписываются.</translation>
+    </message>
+    <message>
+        <source>Copy value</source>
+        <translation>Копировать значение</translation>
+    </message>
+    <message>
+        <source>Edit as hex</source>
+        <translation>Изменить в HEX</translation>
+    </message>
+    <message>
+        <source>Edit value</source>
+        <translation>Изменить значение</translation>
+    </message>
+    <message>
+        <source>Edited</source>
+        <translation>Изменено</translation>
+    </message>
+    <message>
+        <source>Enter %1 printable ASCII characters.</source>
+        <translation>Введите печатные символы ASCII. Количество: %1.</translation>
+    </message>
+    <message>
+        <source>Modified fields: %1</source>
+        <translation>Изменено полей: %1</translation>
+    </message>
+    <message>
+        <source>Object Inspector</source>
+        <translation>Инспектор объектов</translation>
+    </message>
+    <message>
+        <source>Open a file in the workbench to see its structure.</source>
+        <translation>Откройте файл в рабочей области, чтобы увидеть его структуру.</translation>
+    </message>
+    <message>
+        <source>Original values restored.</source>
+        <translation>Исходные значения восстановлены.</translation>
+    </message>
+    <message>
+        <source>Redo</source>
+        <translation>Повторить</translation>
+    </message>
+    <message>
+        <source>Restore original value</source>
+        <translation>Вернуть исходное значение</translation>
+    </message>
+    <message>
+        <source>Save As…</source>
+        <translation>Сохранить как…</translation>
+    </message>
+    <message>
+        <source>Save a new file without changing the original</source>
+        <translation>Сохранить в новом файле, не изменяя оригинал</translation>
+    </message>
+    <message>
+        <source>Save changes to %1 as a new file?</source>
+        <translation>Сохранить изменённый файл %1 под новым именем?</translation>
+    </message>
+    <message>
+        <source>Saved %1 · Signature may be invalid</source>
+        <translation>Сохранено: %1 · Подпись может быть недействительна</translation>
+    </message>
+    <message>
+        <source>Saved a validated copy: %1</source>
+        <translation>Проверенная копия сохранена: %1</translation>
+    </message>
+    <message>
+        <source>Saving…</source>
+        <translation>Сохранение…</translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <translation>Отменить</translation>
+    </message>
+    <message>
+        <source>Use four numbers from 0 to 65535, e.g. 1.0.0.0.</source>
+        <translation>Введите четыре числа от 0 до 65535, например 1.0.0.0.</translation>
+    </message>
+    <message>
+        <source>Use printable ASCII without quotes or backslashes.</source>
+        <translation>Используйте печатные символы ASCII без кавычек и обратных косых черт.</translation>
+    </message>
+    <message>
+        <source>Address</source>
+        <translation>Адрес</translation>
+    </message>
+    <message>
+        <source>Edit address</source>
+        <translation>Изменить адрес</translation>
+    </message>
+    <message>
+        <source>Edit size</source>
+        <translation>Изменить размер</translation>
+    </message>
+    <message>
+        <source>Edit all %1 bytes</source>
+        <translation>Изменить все %1 байт</translation>
+    </message>
+    <message>
+        <source>Restore original entry</source>
+        <translation>Восстановить исходную запись</translation>
+    </message>
+    <message>
+        <source>%1 · Size: %2 (%3 bytes)</source>
+        <translation>%1 · Размер: %2 (%3 байт)</translation>
+    </message>
+    <message>
+        <source>
+Original target: %1</source>
+        <translation>
+Исходная цель: %1</translation>
     </message>
 </context>
 <context>
@@ -7748,8 +7898,8 @@ Target %1</source>
         <translation>&amp;Новый</translation>
     </message>
     <message>
-        <source>Disassemble a new file</source>
-        <translation>Дизассемблировать новый файл</translation>
+        <source>Analyze a new file</source>
+        <translation>Проанализировать новый файл</translation>
     </message>
     <message>
         <source>&amp;Go</source>
@@ -8261,6 +8411,34 @@ Target %1</source>
         <source>Choose a format to load this file.</source>
         <translation>Выберите формат для загрузки этого файла.</translation>
     </message>
+    <message>
+        <source> [disassembly only]</source>
+        <translation> [только дизассемблирование]</translation>
+    </message>
+    <message>
+        <source> [processor plugin]</source>
+        <translation> [модуль процессора]</translation>
+    </message>
+    <message>
+        <source>Processor options</source>
+        <translation>Параметры процессора</translation>
+    </message>
+    <message>
+        <source>Open the control flow graph with Space. Pseudocode is unavailable.</source>
+        <translation>Нажмите пробел, чтобы открыть граф потока управления. Псевдокод недоступен.</translation>
+    </message>
+    <message>
+        <source>Processor default</source>
+        <translation>По умолчанию для процессора</translation>
+    </message>
+    <message>
+        <source>Processor plugin: open the graph with Space and pseudocode with F5.</source>
+        <translation>Модуль процессора: пробел открывает граф потока управления, F5 — псевдокод.</translation>
+    </message>
+    <message>
+        <source>This processor provides disassembly only, without a graph or pseudocode.</source>
+        <translation>Этот процессор поддерживает только дизассемблирование, без графа и псевдокода.</translation>
+    </message>
 </context>
 <context>
     <name>Processors</name>
@@ -8618,6 +8796,18 @@ Target %1</source>
             <numerusform>%n совпадений</numerusform>
         </translation>
     </message>
+    <message>
+        <source>Bytecode: current function, including visible PCs</source>
+        <translation>Байт-код: текущая функция и видимые PC</translation>
+    </message>
+    <message>
+        <source>Original source: including visible line numbers</source>
+        <translation>Исходный текст с видимыми номерами строк</translation>
+    </message>
+    <message>
+        <source>Source: displayed text</source>
+        <translation>Исходный код: отображаемый текст</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::FunctionEditDialog</name>
@@ -8942,10 +9132,6 @@ Target %1</source>
         <translation>Чтение офлайн-свидетельств в установленных пределах…</translation>
     </message>
     <message>
-        <source>Preview: %1 artifacts, %2 bytes. Capture reads local bytes; source and names remain private.</source>
-        <translation>Предпросмотр: артефактов — %1, байтов — %2. При захвате читаются локальные байты; исходный код и имена не раскрываются.</translation>
-    </message>
-    <message>
         <source>%1 findings · %2 analyst decisions · partial coverage · head %3</source>
         <translation>Результатов: %1 · решений аналитика: %2 · охват неполный · вершина %3</translation>
     </message>
@@ -8988,6 +9174,158 @@ Target %1</source>
     <message>
         <source>Discard unsaved analyst assertions and continue?</source>
         <translation>Отбросить несохранённые утверждения аналитика и продолжить?</translation>
+    </message>
+    <message>
+        <source>Drop a package, manifest or folder here</source>
+        <translation>Перетащите сюда пакет, манифест или папку</translation>
+    </message>
+    <message>
+        <source>Preview: %1. The review below stays unchanged until capture.</source>
+        <translation>Предпросмотр: %1. Результаты проверки ниже не изменятся до сбора данных.</translation>
+    </message>
+    <message>
+        <source>Advisory</source>
+        <translation>Бюллетень</translation>
+    </message>
+    <message>
+        <source>Advisory matching</source>
+        <translation>Сопоставление бюллетеней</translation>
+    </message>
+    <message>
+        <source>Analyst assertion</source>
+        <translation>Утверждение аналитика</translation>
+    </message>
+    <message>
+        <source>Assess the selected evidence to see findings here.</source>
+        <translation>Оцените выбранные свидетельства, чтобы увидеть результаты.</translation>
+    </message>
+    <message>
+        <source>Attestation</source>
+        <translation>Подтверждение</translation>
+    </message>
+    <message>
+        <source>Attestation metadata</source>
+        <translation>Метаданные подтверждения</translation>
+    </message>
+    <message>
+        <source>Behavior</source>
+        <translation>Поведение</translation>
+    </message>
+    <message>
+        <source>Behavior comparison</source>
+        <translation>Сравнение поведения</translation>
+    </message>
+    <message>
+        <source>Comparison</source>
+        <translation>Сравнение</translation>
+    </message>
+    <message>
+        <source>Conflicting identity</source>
+        <translation>Конфликт идентификаторов</translation>
+    </message>
+    <message>
+        <source>Coverage</source>
+        <translation>Охват</translation>
+    </message>
+    <message>
+        <source>Declaration only</source>
+        <translation>Только декларация</translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation>Подробности</translation>
+    </message>
+    <message>
+        <source>Identity declared</source>
+        <translation>Идентификатор указан</translation>
+    </message>
+    <message>
+        <source>Incomplete identity</source>
+        <translation>Неполный идентификатор</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>Входные данные</translation>
+    </message>
+    <message>
+        <source>Inspect the archive, then select a manifest.</source>
+        <translation>Проверьте архив, затем выберите манифест.</translation>
+    </message>
+    <message>
+        <source>Installation</source>
+        <translation>Установка</translation>
+    </message>
+    <message>
+        <source>Installation traces</source>
+        <translation>Следы установки</translation>
+    </message>
+    <message>
+        <source>Integrity</source>
+        <translation>Целостность</translation>
+    </message>
+    <message>
+        <source>Inventory</source>
+        <translation>Состав</translation>
+    </message>
+    <message>
+        <source>Inventory comparison</source>
+        <translation>Сравнение составов</translation>
+    </message>
+    <message>
+        <source>Inventory entry</source>
+        <translation>Элемент состава</translation>
+    </message>
+    <message>
+        <source>Not reviewed</source>
+        <translation>Не проверено</translation>
+    </message>
+    <message>
+        <source>Original digest in attestation</source>
+        <translation>Исходный хеш в подтверждении</translation>
+    </message>
+    <message>
+        <source>Original file integrity</source>
+        <translation>Целостность оригинала</translation>
+    </message>
+    <message>
+        <source>Partial evidence</source>
+        <translation>Частичные данные</translation>
+    </message>
+    <message>
+        <source>Selection only</source>
+        <translation>Только выбор</translation>
+    </message>
+    <message>
+        <source>Source behavior</source>
+        <translation>Поведение исходного кода</translation>
+    </message>
+    <message>
+        <source>Unmatched advisories</source>
+        <translation>Бюллетени без совпадений</translation>
+    </message>
+    <message>
+        <source>Artifacts: %1 · Bytes: %2</source>
+        <translation>Артефакты: %1 · Байт: %2</translation>
+    </message>
+    <message>
+        <source>Capture reads local bytes; source and names remain private.</source>
+        <translation>При сборе читаются локальные данные. Исходный код и имена не раскрываются.</translation>
+    </message>
+    <message>
+        <source>Archive member</source>
+        <translation>Элемент архива</translation>
+    </message>
+    <message>
+        <source>Captured file</source>
+        <translation>Собранный файл</translation>
+    </message>
+    <message>
+        <source>npm lockfile</source>
+        <translation>Файл блокировки npm</translation>
+    </message>
+    <message>
+        <source>Disposition</source>
+        <translation>Решение</translation>
     </message>
 </context>
 <context>
@@ -10658,10 +10996,6 @@ This records your chosen correspondence. Undo restores previous pairs.</source>
 Записывает выбранное соответствие. Отмена восстанавливает предыдущие пары.</translation>
     </message>
     <message>
-        <source>%1 functions · Select a row to review its current pairing.</source>
-        <translation>Функций: %1 · Выберите строку, чтобы проверить текущую пару.</translation>
-    </message>
-    <message>
         <source>%1 is already paired with this function.</source>
         <translation>%1 уже образует пару с этой функцией.</translation>
     </message>
@@ -10772,14 +11106,6 @@ This records your chosen correspondence. Undo restores previous pairs.</source>
         <translation>Сортировка функций</translation>
     </message>
     <message>
-        <source>The comparison changed. Close this window and choose the function again.</source>
-        <translation>Сравнение изменилось. Закройте это окно и выберите функцию снова.</translation>
-    </message>
-    <message>
-        <source>The comparison worker is unavailable. Close this window and retry the comparison.</source>
-        <translation>Рабочий процесс сравнения недоступен. Закройте это окно и повторите сравнение.</translation>
-    </message>
-    <message>
         <source>This function has no retained ambiguity group. Choose All functions to select a counterpart.</source>
         <translation>У этой функции нет сохранённой группы неоднозначности. Выберите «Все функции» для выбора соответствия.</translation>
     </message>
@@ -10790,6 +11116,18 @@ This records your chosen correspondence. Undo restores previous pairs.</source>
     <message>
         <source>secondary</source>
         <translation>дополнительный</translation>
+    </message>
+    <message>
+        <source>The comparison changed. Choose the function again.</source>
+        <translation>Сравнение изменилось. Выберите функцию заново.</translation>
+    </message>
+    <message>
+        <source>The comparison worker is unavailable. Retry the comparison.</source>
+        <translation>Рабочий процесс сравнения недоступен. Повторите сравнение.</translation>
+    </message>
+    <message>
+        <source>Functions: %1 · Select a row to review its current pairing.</source>
+        <translation>Функции: %1 · Выберите строку, чтобы проверить текущее соответствие.</translation>
     </message>
 </context>
 <context>
@@ -10839,6 +11177,10 @@ Structural correspondence does not establish semantic equivalence or patch prese
     <message>
         <source>%1 matched  ·  %2 changed  ·  %3 ambiguous  ·  %4 / %5 unmatched  ·  %6 / %7 incomplete  ·  %8 uncertain</source>
         <translation>Совпадений: %1  ·  изменённых: %2  ·  неоднозначных: %3  ·  без соответствия: %4 / %5  ·  неполных: %6 / %7  ·  %8 неопределённых</translation>
+    </message>
+    <message>
+        <source>Add to version graph</source>
+        <translation>Добавить в граф версий</translation>
     </message>
     <message>
         <source>All functions</source>
@@ -11051,6 +11393,10 @@ Coverage: %7</source>
         <translation>Сравнение NeverD (*.nddiff);;JSON (*.json)</translation>
     </message>
     <message>
+        <source>Next change</source>
+        <translation>Следующее изменение</translation>
+    </message>
+    <message>
         <source>No accepted counterpart. Inspect ambiguity candidates or choose a pair manually.</source>
         <translation>Принятого соответствия нет. Изучите неоднозначных кандидатов или выберите пару вручную.</translation>
     </message>
@@ -11061,6 +11407,10 @@ Coverage: %7</source>
     <message>
         <source>Pair with…</source>
         <translation>Образовать пару с…</translation>
+    </message>
+    <message>
+        <source>Previous change</source>
+        <translation>Предыдущее изменение</translation>
     </message>
     <message>
         <source>Primary</source>
@@ -11165,6 +11515,10 @@ Coverage: %7</source>
     <message>
         <source>Starting comparison worker…</source>
         <translation>Запуск рабочего процесса сравнения…</translation>
+    </message>
+    <message>
+        <source>Swap sides</source>
+        <translation>Поменять стороны</translation>
     </message>
     <message>
         <source>The binaries are identical (matching SHA-256). Confidence and coverage describe the analysis, not file differences.</source>
@@ -11325,6 +11679,38 @@ Reference identities: unresolved. Some call or data targets cannot be compared. 
     <message>
         <source>Extend shared regions across direct calls whose targets are paired. Results depend on the current function pairs and are recomputed when pairs change. This does not validate call behavior.</source>
         <translation>Расширять общие области через прямые вызовы с сопоставленными целями. Результаты зависят от текущих пар функций и пересчитываются при их изменении. Поведение вызовов при этом не проверяется.</translation>
+    </message>
+    <message>
+        <source>Discard unsaved changes to this comparison?</source>
+        <translation>Отменить несохранённые изменения в этом сравнении?</translation>
+    </message>
+    <message>
+        <source>Save the current comparison before replacing it.</source>
+        <translation>Сохраните текущее сравнение, прежде чем заменять его.</translation>
+    </message>
+    <message>
+        <source>Copy primary instruction</source>
+        <translation>Копировать инструкцию из основного файла</translation>
+    </message>
+    <message>
+        <source>Copy secondary instruction</source>
+        <translation>Копировать инструкцию из второго файла</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>Входные данные</translation>
+    </message>
+    <message>
+        <source>Pairing</source>
+        <translation>Сопоставление</translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation>Проверка</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>Назад</translation>
     </message>
 </context>
 <context>
@@ -12511,6 +12897,162 @@ Every use of a projected parameter reads the same low bits. Whole-function behav
     <message>
         <source>The same call position in unique complete blocks of independently matched callers</source>
         <translation>Совпадает позиция вызова в уникальных полных базовых блоках независимо сопоставленных вызывающих функций</translation>
+    </message>
+    <message>
+        <source>%1: %2</source>
+        <translation>%1: %2</translation>
+    </message>
+    <message>
+        <source>Address-taking site</source>
+        <translation>Место взятия адреса</translation>
+    </message>
+    <message>
+        <source>Bottom-up graph</source>
+        <translation>Граф снизу вверх</translation>
+    </message>
+    <message>
+        <source>Branch inversion</source>
+        <translation>Инверсия ветвления</translation>
+    </message>
+    <message>
+        <source>Call graph position</source>
+        <translation>Позиция в графе вызовов</translation>
+    </message>
+    <message>
+        <source>Call site</source>
+        <translation>Место вызова</translation>
+    </message>
+    <message>
+        <source>Call site in block</source>
+        <translation>Место вызова в блоке</translation>
+    </message>
+    <message>
+        <source>Caller and callee roles</source>
+        <translation>Роли вызывающей и вызываемой функций</translation>
+    </message>
+    <message>
+        <source>Calls</source>
+        <translation>Вызовы</translation>
+    </message>
+    <message>
+        <source>Calls to imports</source>
+        <translation>Вызовы импортированных функций</translation>
+    </message>
+    <message>
+        <source>Constant changed</source>
+        <translation>Изменена константа</translation>
+    </message>
+    <message>
+        <source>Constants</source>
+        <translation>Константы</translation>
+    </message>
+    <message>
+        <source>Control-flow edges</source>
+        <translation>Рёбра потока управления</translation>
+    </message>
+    <message>
+        <source>Data initializer</source>
+        <translation>Инициализатор данных</translation>
+    </message>
+    <message>
+        <source>Data references</source>
+        <translation>Ссылки на данные</translation>
+    </message>
+    <message>
+        <source>Deleted</source>
+        <translation>Удалена</translation>
+    </message>
+    <message>
+        <source>Entry block</source>
+        <translation>Входной блок</translation>
+    </message>
+    <message>
+        <source>Graph neighborhood</source>
+        <translation>Окрестность графа</translation>
+    </message>
+    <message>
+        <source>Identical</source>
+        <translation>Совпадает</translation>
+    </message>
+    <message>
+        <source>Identical bytes</source>
+        <translation>Совпадение байтов</translation>
+    </message>
+    <message>
+        <source>Import name</source>
+        <translation>Имя импорта</translation>
+    </message>
+    <message>
+        <source>Initializer context</source>
+        <translation>Контекст инициализации</translation>
+    </message>
+    <message>
+        <source>Inlined tail call</source>
+        <translation>Встроенный хвостовой вызов</translation>
+    </message>
+    <message>
+        <source>Inserted</source>
+        <translation>Вставлена</translation>
+    </message>
+    <message>
+        <source>Loops</source>
+        <translation>Циклы</translation>
+    </message>
+    <message>
+        <source>Manual</source>
+        <translation>Вручную</translation>
+    </message>
+    <message>
+        <source>Mnemonic counts</source>
+        <translation>Частоты мнемоник</translation>
+    </message>
+    <message>
+        <source>Mnemonics and graph</source>
+        <translation>Мнемоники и граф</translation>
+    </message>
+    <message>
+        <source>Moved</source>
+        <translation>Перемещена</translation>
+    </message>
+    <message>
+        <source>Normalized body</source>
+        <translation>Нормализованное тело функции</translation>
+    </message>
+    <message>
+        <source>Operand changed</source>
+        <translation>Изменён операнд</translation>
+    </message>
+    <message>
+        <source>Operands</source>
+        <translation>Операнды</translation>
+    </message>
+    <message>
+        <source>References</source>
+        <translation>Ссылки</translation>
+    </message>
+    <message>
+        <source>Relocation</source>
+        <translation>Релокация</translation>
+    </message>
+    <message>
+        <source>Replaced</source>
+        <translation>Заменена</translation>
+    </message>
+    <message>
+        <source>Stack roles</source>
+        <translation>Роли в стеке</translation>
+    </message>
+    <message>
+        <source>String references</source>
+        <translation>Ссылки на строки</translation>
+    </message>
+    <message>
+        <source>Symbol name</source>
+        <translation>Имя символа</translation>
+    </message>
+    <message>
+        <source>Top-down graph</source>
+        <translation>Граф сверху вниз</translation>
     </message>
 </context>
 <context>
@@ -13869,10 +14411,6 @@ Secondary SHA-256: %3
         <translation> · не сохранено</translation>
     </message>
     <message>
-        <source>%1 snapshots · %2 source comparisons · %3 functions · %4 conflict groups · %5 incomplete reports%6</source>
-        <translation>Снимки: %1 · исходные сравнения: %2 · функции: %3 · группы конфликтов: %4 · неполные отчёты: %5%6</translation>
-    </message>
-    <message>
         <source>&amp;Add comparisons…</source>
         <translation>&amp;Добавить сравнения…</translation>
     </message>
@@ -13999,6 +14537,10 @@ Secondary SHA-256: %3
     <message>
         <source>Diagram of the current source-report page; layout does not indicate release order.</source>
         <translation>Диаграмма текущей страницы исходных отчётов; расположение не обозначает порядок версий.</translation>
+    </message>
+    <message>
+        <source>Differences only</source>
+        <translation>Только различия</translation>
     </message>
     <message>
         <source>Direct evidence</source>
@@ -14435,6 +14977,42 @@ Ambiguities and manual decisions remain report-local. Region hypotheses retain t
     <message>
         <source>All SSA spans</source>
         <translation>Все фрагменты SSA</translation>
+    </message>
+    <message>
+        <source>Analysis revision</source>
+        <translation>Редакция анализа</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Закрыть</translation>
+    </message>
+    <message>
+        <source>Compare snapshots</source>
+        <translation>Сравнить снимки</translation>
+    </message>
+    <message>
+        <source>No matches in this report.</source>
+        <translation>В этом отчёте совпадений нет.</translation>
+    </message>
+    <message>
+        <source>Path</source>
+        <translation>Путь</translation>
+    </message>
+    <message>
+        <source>The saved pair could not be located.</source>
+        <translation>Не удалось найти сохранённую пару.</translation>
+    </message>
+    <message>
+        <source>Function count</source>
+        <translation>Количество функций</translation>
+    </message>
+    <message>
+        <source>, </source>
+        <translation>, </translation>
+    </message>
+    <message>
+        <source>Snapshots: %1 · Source reports: %2 · Functions: %3 · Conflict groups: %4 · Incomplete reports: %5%6</source>
+        <translation>Снимки: %1 · Исходные отчёты: %2 · Функции: %3 · Группы конфликтов: %4 · Неполные отчёты: %5%6</translation>
     </message>
 </context>
 <context>
@@ -15405,10 +15983,6 @@ Your previous graph is still available.</source>
         <translation>Внешний процесс</translation>
     </message>
     <message>
-        <source>Import a plugin manifest to add workbench commands or views.</source>
-        <translation>Импортируйте манифест плагина, чтобы добавить команды или представления в рабочую область.</translation>
-    </message>
-    <message>
         <source>Installed plugins</source>
         <translation>Установленные плагины</translation>
     </message>
@@ -15431,6 +16005,58 @@ Your previous graph is still available.</source>
     <message>
         <source>Unknown</source>
         <translation>Неизвестно</translation>
+    </message>
+    <message>
+        <source>Cannot read processor settings: %1</source>
+        <translation>Не удалось прочитать настройки процессора: %1</translation>
+    </message>
+    <message>
+        <source>Cannot write processor settings: %1</source>
+        <translation>Не удалось записать настройки процессора: %1</translation>
+    </message>
+    <message>
+        <source>Choose an existing Python processor file.</source>
+        <translation>Выберите существующий файл процессора на Python.</translation>
+    </message>
+    <message>
+        <source>Import a workbench manifest or register a trusted Python processor for Open file.</source>
+        <translation>Импортируйте манифест или зарегистрируйте доверенный процессор на Python для открытия файлов.</translation>
+    </message>
+    <message>
+        <source>NeverD will run this Python file in analysis workers when identifying and opening files. It can read and write files with your permissions. Only register code and locations you trust.</source>
+        <translation>При распознавании и открытии файлов NeverD запускает этот файл Python в процессах анализа. Он может читать и записывать файлы с вашими правами. Регистрируйте только код из источников и каталогов, которым вы доверяете.</translation>
+    </message>
+    <message>
+        <source>On file open</source>
+        <translation>При открытии файла</translation>
+    </message>
+    <message>
+        <source>Processor settings saved. They apply the next time you open a file.</source>
+        <translation>Настройки процессора сохранены и вступят в силу при следующем открытии файла.</translation>
+    </message>
+    <message>
+        <source>Python processors (*.py)</source>
+        <translation>Процессоры на Python (*.py)</translation>
+    </message>
+    <message>
+        <source>Register processor</source>
+        <translation>Зарегистрировать процессор</translation>
+    </message>
+    <message>
+        <source>Register processor…</source>
+        <translation>Зарегистрировать процессор…</translation>
+    </message>
+    <message>
+        <source>Trust this processor?</source>
+        <translation>Доверять этому процессору?</translation>
+    </message>
+    <message>
+        <source>Type: Python processor
+File: %1
+Registered architectures appear in Open file. The processor supplies disassembly and, when supported, the graph and F5 pseudocode.</source>
+        <translation>Тип: процессор на Python
+Файл: %1
+Зарегистрированные архитектуры появятся в окне открытия файла. Процессор предоставляет дизассемблирование и, при наличии поддержки, граф и псевдокод по F5.</translation>
     </message>
 </context>
 <context>
@@ -16617,6 +17243,13 @@ Install with: %2</source><translation>Загруженный пакет: %1
     </message>
 </context>
 <context>
+    <name>neverd::gui::CopyFeedback</name>
+    <message>
+        <source>Copied</source>
+        <translation>Скопировано</translation>
+    </message>
+</context>
+<context>
     <name>neverd::gui::BytecodeView</name>
     <message>
         <source>Component</source>
@@ -16699,6 +17332,10 @@ Install with: %2</source><translation>Загруженный пакет: %1
         <translation>Выберите другой файл, чтобы не изменить входной файл.</translation>
     </message>
     <message>
+        <source>Copy original source</source>
+        <translation>Копировать исходный код файла</translation>
+    </message>
+    <message>
         <source>Copy disassembly</source>
         <translation>Копировать дизассемблированный код</translation>
     </message>
@@ -16710,6 +17347,26 @@ Install with: %2</source><translation>Загруженный пакет: %1
         <source>Instructions: %1</source>
         <translation>Инструкций: %1</translation>
     </message>
+    <message>
+        <source>Enter a line from %1 to %2</source>
+        <translation>Введите номер строки от %1 до %2</translation>
+    </message>
+    <message>
+        <source>Instruction PC:</source>
+        <translation>PC инструкции:</translation>
+    </message>
+    <message>
+        <source>No instruction at this PC</source>
+        <translation>По этому PC нет инструкции</translation>
+    </message>
+    <message>
+        <source>Original line:</source>
+        <translation>Строка в оригинале:</translation>
+    </message>
+    <message>
+        <source>Source line:</source>
+        <translation>Строка исходного кода:</translation>
+    </message>
 </context>
 <context>
     <name>BytecodeReader</name>
@@ -16720,6 +17377,257 @@ Install with: %2</source><translation>Загруженный пакет: %1
     <message>
         <source>The file changed. Reload it before choosing another component.</source>
         <translation>Файл изменился. Загрузите его заново, прежде чем выбрать другой компонент.</translation>
+    </message>
+</context>
+<context>
+    <name>ObjectStructure</name>
+    <message>
+        <source>Accelerators</source>
+        <translation>Горячие клавиши</translation>
+    </message>
+    <message>
+        <source>Audio Channels</source>
+        <translation>Аудиоканалы</translation>
+    </message>
+    <message>
+        <source>Bundle Storage Regions</source>
+        <translation>Области хранения пакета</translation>
+    </message>
+    <message>
+        <source>Bytecode Regions</source>
+        <translation>Области байт-кода</translation>
+    </message>
+    <message>
+        <source>Cache Mappings</source>
+        <translation>Отображения кэша</translation>
+    </message>
+    <message>
+        <source>Cached Images</source>
+        <translation>Образы в кэше</translation>
+    </message>
+    <message>
+        <source>Classes</source>
+        <translation>Классы</translation>
+    </message>
+    <message>
+        <source>Code Ranges</source>
+        <translation>Диапазоны кода</translation>
+    </message>
+    <message>
+        <source>Components</source>
+        <translation>Компоненты</translation>
+    </message>
+    <message>
+        <source>Data Directories</source>
+        <translation>Каталоги данных</translation>
+    </message>
+    <message>
+        <source>Declared Mapping</source>
+        <translation>Объявленное отображение</translation>
+    </message>
+    <message>
+        <source>Dialogs</source>
+        <translation>Диалоги</translation>
+    </message>
+    <message>
+        <source>Dynamic Entries</source>
+        <translation>Динамические записи</translation>
+    </message>
+    <message>
+        <source>Dynamic Libraries</source>
+        <translation>Динамические библиотеки</translation>
+    </message>
+    <message>
+        <source>Entries</source>
+        <translation>Записи</translation>
+    </message>
+    <message>
+        <source>Exports</source>
+        <translation>Экспорт</translation>
+    </message>
+    <message>
+        <source>File Overlay</source>
+        <translation>Оверлей файла</translation>
+    </message>
+    <message>
+        <source>File Set Images</source>
+        <translation>Образы набора файлов</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>Файлы</translation>
+    </message>
+    <message>
+        <source>Findings</source>
+        <translation>Результаты</translation>
+    </message>
+    <message>
+        <source>Headers</source>
+        <translation>Заголовки</translation>
+    </message>
+    <message>
+        <source>Hybrid Code</source>
+        <translation>Гибридный код</translation>
+    </message>
+    <message>
+        <source>Imports</source>
+        <translation>Импорт</translation>
+    </message>
+    <message>
+        <source>Instructions</source>
+        <translation>Инструкции</translation>
+    </message>
+    <message>
+        <source>Keybags</source>
+        <translation>Наборы ключей</translation>
+    </message>
+    <message>
+        <source>Load Commands</source>
+        <translation>Команды загрузки</translation>
+    </message>
+    <message>
+        <source>Local Annotations</source>
+        <translation>Локальные аннотации</translation>
+    </message>
+    <message>
+        <source>Local Artifacts</source>
+        <translation>Локальные артефакты</translation>
+    </message>
+    <message>
+        <source>Manifest</source>
+        <translation>Манифест</translation>
+    </message>
+    <message>
+        <source>Manifests</source>
+        <translation>Манифесты</translation>
+    </message>
+    <message>
+        <source>Members</source>
+        <translation>Поля</translation>
+    </message>
+    <message>
+        <source>Menus</source>
+        <translation>Меню</translation>
+    </message>
+    <message>
+        <source>Message Tables</source>
+        <translation>Таблицы сообщений</translation>
+    </message>
+    <message>
+        <source>Metadata</source>
+        <translation>Метаданные</translation>
+    </message>
+    <message>
+        <source>Metadata Trailers</source>
+        <translation>Концевые метаданные</translation>
+    </message>
+    <message>
+        <source>Notes</source>
+        <translation>Примечания</translation>
+    </message>
+    <message>
+        <source>ONNX Graphs</source>
+        <translation>Графы ONNX</translation>
+    </message>
+    <message>
+        <source>Packages</source>
+        <translation>Пакеты</translation>
+    </message>
+    <message>
+        <source>Parameters</source>
+        <translation>Параметры</translation>
+    </message>
+    <message>
+        <source>Payload</source>
+        <translation>Полезная нагрузка</translation>
+    </message>
+    <message>
+        <source>Pictures</source>
+        <translation>Изображения</translation>
+    </message>
+    <message>
+        <source>PlayStation Media</source>
+        <translation>Медиафайлы PlayStation</translation>
+    </message>
+    <message>
+        <source>Program Headers</source>
+        <translation>Программные заголовки</translation>
+    </message>
+    <message>
+        <source>Relocations</source>
+        <translation>Релокации</translation>
+    </message>
+    <message>
+        <source>Resources</source>
+        <translation>Ресурсы</translation>
+    </message>
+    <message>
+        <source>Restore Info</source>
+        <translation>Сведения о восстановлении</translation>
+    </message>
+    <message>
+        <source>SBF Instructions</source>
+        <translation>Инструкции SBF</translation>
+    </message>
+    <message>
+        <source>SBF Loader Relocations</source>
+        <translation>Релокации загрузчика SBF</translation>
+    </message>
+    <message>
+        <source>SBF VM Regions</source>
+        <translation>Области ВМ SBF</translation>
+    </message>
+    <message>
+        <source>Section Headers</source>
+        <translation>Заголовки секций</translation>
+    </message>
+    <message>
+        <source>Sections</source>
+        <translation>Секции</translation>
+    </message>
+    <message>
+        <source>Segments</source>
+        <translation>Сегменты</translation>
+    </message>
+    <message>
+        <source>Selected Image Sections</source>
+        <translation>Секции выбранного образа</translation>
+    </message>
+    <message>
+        <source>Selected Image Segments</source>
+        <translation>Сегменты выбранного образа</translation>
+    </message>
+    <message>
+        <source>Sounds</source>
+        <translation>Звуки</translation>
+    </message>
+    <message>
+        <source>String Tables</source>
+        <translation>Таблицы строк</translation>
+    </message>
+    <message>
+        <source>Structure Records</source>
+        <translation>Записи структур</translation>
+    </message>
+    <message>
+        <source>Symbols</source>
+        <translation>Символы</translation>
+    </message>
+    <message>
+        <source>Tensors</source>
+        <translation>Тензоры</translation>
+    </message>
+    <message>
+        <source>Universal Slices</source>
+        <translation>Срезы универсального файла</translation>
+    </message>
+    <message>
+        <source>User Metadata</source>
+        <translation>Метаданные пользователя</translation>
+    </message>
+    <message>
+        <source>Version Information</source>
+        <translation>Сведения о версии</translation>
     </message>
 </context>
 </TS>

@@ -18,15 +18,19 @@
 
 #include "HighDCEDetail.h"
 #include "HighFrameAddress.h"
+#include "HighRuntimeEntries.h"
 #include "HighSemanticSimplifier.h"
 
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/high/HighExprEvaluation.h"
+#include "neverd/ir/high/HighExprVisits.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/support/Diagnostic.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/raw_ostream.h"
@@ -142,18 +146,24 @@ class PrivateFrameReads {
   // temporaries: the first register any expression names gives the target.
   void findArchitecture() {
     HighExprSet Seen;
+    llvm::SmallVector<const ExprPtr *> Pending;
     walkStmts(Func->Body, [&](const HighStmt &S) {
+      if (Architecture != Arch::Unknown)
+        return;
       forEachExpr(S, [&](const ExprPtr &Root) {
-        std::vector<const HighExpr *> Pending{Root.get()};
-        while (!Pending.empty() && Architecture == Arch::Unknown) {
-          const HighExpr *E = Pending.back();
-          Pending.pop_back();
-          if (!E || !Seen.insert(E).second)
+        if (Architecture != Arch::Unknown)
+          return;
+        Pending.push_back(&Root);
+        while (!Pending.empty()) {
+          const ExprPtr &E = *Pending.pop_back_val();
+          if (!firstVisitThroughOwner(E, Seen))
             continue;
-          if (E->Kind == ExprKind::Var)
+          if (E->Kind == ExprKind::Var && E->Var.TheArch != Arch::Unknown) {
             Architecture = E->Var.TheArch;
+            return;
+          }
           E->forEachChildExpr(
-              [&](const ExprPtr &Child) { Pending.push_back(Child.get()); });
+              [&](const ExprPtr &Child) { Pending.push_back(&Child); });
         }
       });
     });
@@ -204,6 +214,16 @@ public:
 };
 
 class AssignmentEffects {
+  // A plain value has no children to propagate effects from. Do not
+  // allocate reverse edges for operands with a known empty effect.
+  static bool plainValue(const HighExpr &E) {
+    return (E.Kind == ExprKind::Const || E.Kind == ExprKind::Var ||
+            E.Kind == ExprKind::Undef) &&
+           E.Operands.empty() && !E.IndirectTarget &&
+           E.MemoryOrdering == NdMemoryOrdering::None &&
+           E.MemoryAddressSpace == NdMemoryAddressSpace::Default;
+  }
+
   struct Node {
     const HighExpr *Expr;
     llvm::SmallVector<size_t, 2> Parents;
@@ -211,6 +231,7 @@ class AssignmentEffects {
   };
   llvm::DenseMap<const HighExpr *, size_t> Indices;
   std::vector<Node> Nodes;
+  bool HasAssignments = false;
 
   size_t intern(const HighExpr *Expr) {
     auto [It, Inserted] = Indices.try_emplace(Expr, Nodes.size());
@@ -224,9 +245,10 @@ public:
                              const HighFunc *Func = nullptr) {
     PrivateFrameReads FrameReads(Func);
     walkStmts(Stmts, [&](const HighStmt &S) {
+      HasAssignments |= S.Kind == StmtKind::Assign;
       // Deleting the last child can make a parent assignment removable in a
       // later iteration. Its RHS is immutable too and needs a classification.
-      if (isLocalValueAssignment(S))
+      if (isLocalValueAssignment(S) && !plainValue(*S.Val))
         intern(S.Val.get());
     });
     std::vector<size_t> Work;
@@ -252,7 +274,7 @@ public:
         continue;
       }
       E->forEachChildExpr([&](const ExprPtr &Child) {
-        if (Child) {
+        if (Child && !plainValue(*Child)) {
           const size_t Index = intern(Child.get());
           Nodes[Index].Parents.push_back(I);
         }
@@ -266,16 +288,22 @@ public:
         }
   }
 
+  bool hasAssignments() const { return HasAssignments; }
+
   bool removable(const HighStmt &S) const {
     if (!assignmentCanBeRemoved(S))
       return false;
+    if (plainValue(*S.Val))
+      return true;
     const auto It = Indices.find(S.Val.get());
     return It != Indices.end() && !Nodes[It->second].Observable;
   }
 };
 } // namespace
 
-static void collectLiveRefs(const std::vector<HighStmt> &Stmts, VarKeySet &Live,
+using LiveKeys = llvm::SmallDenseSet<DenseVarKey, 16>;
+
+static void collectLiveRefs(const std::vector<HighStmt> &Stmts, LiveKeys &Live,
                             const AssignmentEffects &Effects,
                             const MedVar *SourceCapture = nullptr) {
   // Swift's logical error slot is captured at entry even if the machine body
@@ -288,45 +316,41 @@ static void collectLiveRefs(const std::vector<HighStmt> &Stmts, VarKeySet &Live,
   // this combined variable/expression graph visits a shared live node once.
   // A scalar SSA name usually has one definition. Joined PHI copies retain
   // all their incoming definitions, including repeated expression roots.
-  VarKeyMap<llvm::SmallVector<const HighExpr *, 1>> Definitions;
-  std::vector<const HighExpr *> Expressions;
+  llvm::SmallDenseMap<DenseVarKey, llvm::SmallVector<const ExprPtr *, 1>, 8>
+      Definitions;
+  llvm::SmallVector<const ExprPtr *, 16> Expressions;
   walkStmts(Stmts, [&](const HighStmt &S) {
     if (Effects.removable(S)) {
       // PHI edge copies may define the same local on several paths. Union all
       // dependencies instead of selecting a traversal-dependent definition.
-      Definitions[VK(S.Dst->Var)].push_back(S.Val.get());
+      Definitions[VK(S.Dst->Var)].push_back(&S.Val);
     } else {
       // Calls, memory effects and control-flow expressions are observable
       // roots. A variable referenced only by other dead assignments is not.
-      forEachExpr(S, [&](const ExprPtr &E) {
-        if (E)
-          Expressions.push_back(E.get());
-      });
+      forEachExpr(S, [&](const ExprPtr &E) { Expressions.push_back(&E); });
     }
   });
-  auto FollowDefinitions = [&](VarKey Key) {
+  auto FollowDefinitions = [&](DenseVarKey Key) {
     if (auto It = Definitions.find(Key); It != Definitions.end())
       Expressions.insert(Expressions.end(), It->second.begin(),
                          It->second.end());
   };
-  for (VarKey Key : Live)
+  for (DenseVarKey Key : Live)
     FollowDefinitions(Key);
   HighExprSet Seen;
   while (!Expressions.empty()) {
-    const HighExpr *E = Expressions.back();
+    const ExprPtr &E = *Expressions.back();
     Expressions.pop_back();
-    if (!Seen.insert(E).second)
+    if (!firstVisitThroughOwner(E, Seen))
       continue;
     if (isLocalExpr(*E) && Live.insert(VK(E->Var)).second)
       FollowDefinitions(VK(E->Var));
-    E->forEachChildExpr([&](const ExprPtr &Child) {
-      if (Child)
-        Expressions.push_back(Child.get());
-    });
+    E->forEachChildExpr(
+        [&](const ExprPtr &Child) { Expressions.push_back(&Child); });
   }
 }
 
-static bool isDeadAssign(const HighStmt &S, const VarKeySet &Refs,
+static bool isDeadAssign(const HighStmt &S, const LiveKeys &Refs,
                          const AssignmentEffects &Effects) {
   return Effects.removable(S) && Refs.count(VK(S.Dst->Var)) == 0;
 }
@@ -339,24 +363,28 @@ static bool isSelfAssign(const HighStmt &S) {
   return VK(S.Dst->Var) == VK(S.Val->Var);
 }
 
-/// Whether \p E reads the local \p Key.
-static bool readsLocal(const HighExpr &E, const VarKey &Key, unsigned Depth) {
-  if (Depth > ::neverd::limits::ir::kMaxHighDCEReadDepth)
-    return true;
-  if (isLocalExpr(E) && VK(E.Var) == Key)
-    return true;
-  bool Reads = false;
-  E.forEachChildExpr([&](const ExprPtr &Child) {
-    Reads = Reads || (Child && readsLocal(*Child, Key, Depth + 1));
-  });
-  return Reads;
+/// The two address evaluations must agree even after the load defines Key.
+/// Count expanded visits as structuralEq below compares a tree, including
+/// both occurrences of a shared operand.
+static bool repeatableAddress(const HighExpr &E, const VarKey &Key,
+                              unsigned Depth, size_t &Remaining) {
+  if (!Remaining || Depth > ::neverd::limits::ir::kMaxHighDCEReadDepth ||
+      E.Kind == ExprKind::Undef || E.Kind == ExprKind::Phi ||
+      E.IndirectTarget ||
+      (E.Kind == ExprKind::Var &&
+       (E.Var.Kind == MedVar::Unspecified || VK(E.Var) == Key)))
+    return false;
+  --Remaining;
+  for (const auto &Child : E.Operands)
+    if (!Child || !repeatableAddress(*Child, Key, Depth + 1, Remaining))
+      return false;
+  return true;
 }
 
 /// Whether \p Store writes back, unchanged, the bytes \p Load, the statement
 /// before it, read from the same address: `t = *(A); *(A) = t;`, as a stack
-/// probe (`or [rsp], 0`) lifts.  The address names the same bytes at both
-/// unless it reads t.  Atomic and non-default memory keeps the access, and so
-/// does a write that asks whether the page can be written.
+/// probe (`or [rsp], 0`) lifts. Preserve atomic and non-default memory
+/// accesses, and any write that tests whether the page is writable.
 static bool restoresLoadedBytes(const HighStmt &Load, const HighStmt &Store) {
   if (Load.Kind != StmtKind::Assign || !Load.Dst || !Load.Val ||
       !isLocalExpr(*Load.Dst) || !Load.Dst->Type || Store.ObservedStore ||
@@ -370,25 +398,36 @@ static bool restoresLoadedBytes(const HighStmt &Load, const HighStmt &Store) {
       Read.MemoryOrdering != NdMemoryOrdering::None ||
       Read.MemoryAddressSpace != NdMemoryAddressSpace::Default)
     return false;
-  const HighExpr *Address = nullptr, *Value = nullptr, *Written = nullptr;
-  if (Store.Kind == StmtKind::Store) {
-    Address = Store.StoreAddr.get();
-    Value = Written = Store.StoreVal.get();
-  } else if (Store.Kind == StmtKind::Assign && Store.Dst && Store.Val &&
-             Store.Dst->Kind == ExprKind::Load &&
-             Store.Dst->Operands.size() == 1 &&
-             Store.Dst->MemoryOrdering == NdMemoryOrdering::None &&
-             Store.Dst->MemoryAddressSpace == NdMemoryAddressSpace::Default) {
-    // An assignment to memory names its destination as a load of it.
-    Address = Store.Dst->Operands[0].get();
-    Value = Store.Val.get();
-    Written = Store.Dst.get();
+  // A memory assignment names the destination as a load of that cell.
+  const bool Assignment = Store.Kind == StmtKind::Assign;
+  if (Assignment) {
+    if (!Store.Dst || Store.Dst->Kind != ExprKind::Load ||
+        Store.Dst->Operands.size() != 1 ||
+        Store.Dst->MemoryOrdering != NdMemoryOrdering::None ||
+        Store.Dst->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      return false;
+  } else if (Store.Kind != StmtKind::Store) {
+    return false;
   }
+
+  const ExprPtr &Address =
+      Assignment ? Store.Dst->Operands.front() : Store.StoreAddr;
+  const ExprPtr &Value = Assignment ? Store.Val : Store.StoreVal;
+  const ExprPtr &Written = Assignment ? Store.Dst : Store.StoreVal;
   const VarKey Loaded = VK(Load.Dst->Var);
-  return Address && Value && Written && Written->Type &&
-         Written->Type->Size == Read.Type->Size && isLocalExpr(*Value) &&
-         VK(Value->Var) == Loaded && !readsLocal(*Address, Loaded, 0) &&
-         Read.Operands[0]->structuralEq(*Address);
+  if (!Address || !Value || !Value->Type || !Written || !Written->Type ||
+      !Read.Type->Size || Written->Type->Size != Read.Type->Size ||
+      Value->Type->Size != Read.Type->Size || !isLocalExpr(*Value) ||
+      VK(Value->Var) != Loaded)
+    return false;
+  const auto Stable = [&](const ExprPtr &E) {
+    size_t Remaining = ::neverd::limits::ir::kHighDCEStoreBackAddressVisits;
+    return repeatableAddress(*E, Loaded, 0, Remaining) &&
+           !containsNonMovableEffect(E);
+  };
+  const auto &From = Read.Operands.front();
+  return Stable(From) &&
+         (From == Address || (Stable(Address) && From->structuralEq(*Address)));
 }
 
 static std::unordered_set<va_t>
@@ -411,28 +450,33 @@ referencedStatementEntries(const std::vector<HighStmt> &Stmts) {
   return Entries;
 }
 
+/// The addresses in \p Func that a jump or the exception runtime enters.
+static std::unordered_set<va_t> statementEntries(const HighFunc &Func) {
+  std::unordered_set<va_t> Entries = referencedStatementEntries(Func.Body);
+  const std::set<va_t> Runtime = runtimeEntries(Func);
+  Entries.insert(Runtime.begin(), Runtime.end());
+  return Entries;
+}
+
 static bool eliminateDeadAssigns(std::vector<HighStmt> &Stmts,
-                                 const VarKeySet &Refs,
+                                 const LiveKeys &Refs,
                                  const std::unordered_set<va_t> &Entries,
                                  const AssignmentEffects &Effects) {
-  bool Changed = false;
-  // A store of what the statement before it read leaves memory as it was.
-  // The load holds the instruction's place; a store at its own branch entry
-  // leaves an empty block there.  The load is dead once nothing else reads
-  // its value.
-  for (size_t I = 1; I < Stmts.size(); ++I) {
-    if (!restoresLoadedBytes(Stmts[I - 1], Stmts[I]))
+  // A jump or exception dispatch directly to the write can bypass the
+  // load. In that case the local can hold a different value on entry.
+  // Compact in place so a run of redundant stores compares against the
+  // last surviving load without shifting the suffix after every store.
+  size_t Kept = 0;
+  for (auto &S : Stmts) {
+    if (Kept && restoresLoadedBytes(Stmts[Kept - 1], S) &&
+        (S.Addr == Stmts[Kept - 1].Addr || !Entries.count(S.Addr)))
       continue;
-    const va_t Entry = Stmts[I].Addr;
-    if (Entry != Stmts[I - 1].Addr && Entries.count(Entry)) {
-      Stmts[I] = HighStmt{};
-      Stmts[I].Kind = StmtKind::Block;
-      Stmts[I].Addr = Entry;
-    } else {
-      Stmts.erase(Stmts.begin() + I--);
-    }
-    Changed = true;
+    if (&S != &Stmts[Kept])
+      Stmts[Kept] = std::move(S);
+    ++Kept;
   }
+  bool Changed = Kept != Stmts.size();
+  Stmts.resize(Kept);
   if (!Entries.empty()) {
     for (size_t I = 0; I < Stmts.size();) {
       const size_t First = I++;
@@ -496,14 +540,25 @@ static bool eliminateDeadAssigns(std::vector<HighStmt> &Stmts,
 // Phase 0: Remove unreachable code after terminators
 //===----------------------------------------------------------------------===//
 
+// A jump to the original test enters the while even when recovery
+// gave its enclosing statement a different address.
+template <typename Predicate>
+static bool hasStatementEntry(const HighStmt &S, Predicate Matches) {
+  return Matches(S.Addr) ||
+         (S.Kind == StmtKind::While && Matches(S.LoopHeaderAddr));
+}
+
 static bool removeUnreachableCode(std::vector<HighStmt> &Stmts,
                                   const std::unordered_set<va_t> &Entries) {
+  auto Entered = [&](const HighStmt &S) {
+    return hasStatementEntry(S, [&](va_t Addr) { return Entries.count(Addr); });
+  };
   bool HasEntries = false;
   bool FallsThrough = true;
   size_t Kept = 0;
   for (size_t I = 0; I < Stmts.size(); ++I) {
     auto &S = Stmts[I];
-    bool HasEntry = Entries.count(S.Addr) != 0;
+    bool HasEntry = Entered(S);
     HasEntry |= removeUnreachableCode(S.Body, Entries);
     HasEntry |= removeUnreachableCode(S.ElseBody, Entries);
     for (auto &C : S.Cases)
@@ -512,9 +567,8 @@ static bool removeUnreachableCode(std::vector<HighStmt> &Stmts,
     // Exception bodies retain their existing cleanup policy, but an entry
     // inside one still makes the containing statement reachable.
     for (const auto &Clause : S.EHClauseBodies)
-      walkStmts(Clause, [&](const HighStmt &Nested) {
-        HasEntry |= Entries.count(Nested.Addr) != 0;
-      });
+      walkStmts(Clause,
+                [&](const HighStmt &Nested) { HasEntry |= Entered(Nested); });
     HasEntries |= HasEntry;
 
     // A terminator ends fallthrough, not incoming branches. Resume at the
@@ -580,8 +634,10 @@ static void removeClosedBranches(std::vector<HighStmt> &Stmts) {
     auto &Root = Stmts[I];
     bool External = false;
     walkStmt(Root, [&](const HighStmt &S) {
-      auto It = Owner.find(S.Addr);
-      External |= It != Owner.end() && It->second != &Root;
+      External |= hasStatementEntry(S, [&](va_t Addr) {
+        auto It = Owner.find(Addr);
+        return It != Owner.end() && It->second != &Root;
+      });
     });
     if (!External)
       Closed.push_back(I);
@@ -614,9 +670,11 @@ static void preDCE(std::vector<HighStmt> &Stmts,
                    const HighFunc *Func = nullptr) {
   size_t Before = Stmts.size();
   const AssignmentEffects Effects(Stmts, Func);
+  if (!Effects.hasAssignments())
+    return;
   for (int PreIter = 0;
        PreIter < ::neverd::limits::ir::kHighDCEPreDCEPreIterLimit; ++PreIter) {
-    VarKeySet Refs;
+    LiveKeys Refs;
     collectLiveRefs(Stmts, Refs, Effects, SourceCapture);
     if (!eliminateDeadAssigns(Stmts, Refs, Entries, Effects))
       break;
@@ -633,7 +691,7 @@ void eliminateUnusedValues(std::vector<HighStmt> &Stmts) {
 
 void eliminateUnusedValues(HighFunc &Func) {
   coalesceBranchEntryStatements(Func.Body);
-  preDCE(Func.Body, referencedStatementEntries(Func.Body),
+  preDCE(Func.Body, statementEntries(Func),
          Func.SwiftErrorEntry ? &Func.SwiftErrorEntry->Input : nullptr, &Func);
 }
 
@@ -652,34 +710,39 @@ static bool entersLoopAsFallthrough(const HighStmt &Loop, va_t Target) {
 }
 
 void eliminateGotoToLoop(std::vector<HighStmt> &Stmts) {
-  auto TryRemoveTrailingGoto = [](std::vector<HighStmt> &Body) {
-    for (size_t I = 0; I + 1 < Body.size(); ++I) {
-      if (Body[I].Kind != StmtKind::Goto)
-        continue;
-      if (Body[I + 1].Kind != StmtKind::While)
-        continue;
-      va_t Target = Body[I].GotoTarget;
-      if (Target == 0 || Target == InvalidVA)
-        continue;
-      if (entersLoopAsFallthrough(Body[I + 1], Target)) {
-        Body.erase(Body.begin() + static_cast<long>(I));
-        --I;
+  // Drops the jump at \p Index of \p Body.  One that another jump enters
+  // leaves an empty block behind, so the label keeps its place.
+  std::optional<std::unordered_set<va_t>> Entries;
+  const auto DropJump = [&](std::vector<HighStmt> &Body, size_t Index) {
+    const va_t Addr = Body[Index].Addr;
+    if (Addr != 0 && Addr != InvalidVA) {
+      if (!Entries)
+        Entries = referencedStatementEntries(Stmts);
+      if (Entries->count(Addr)) {
+        Body[Index] = HighStmt{};
+        Body[Index].Kind = StmtKind::Block;
+        Body[Index].Addr = Addr;
+        return;
       }
     }
+    Body.erase(Body.begin() + static_cast<long>(Index));
   };
-  TryRemoveTrailingGoto(Stmts);
+  const auto FallsInto = [](const HighStmt &Jump, const HighStmt &Loop) {
+    return Jump.Kind == StmtKind::Goto && Jump.GotoTarget != 0 &&
+           Jump.GotoTarget != InvalidVA &&
+           entersLoopAsFallthrough(Loop, Jump.GotoTarget);
+  };
+  for (size_t I = 0; I + 1 < Stmts.size(); ++I)
+    if (Stmts[I + 1].Kind == StmtKind::While &&
+        FallsInto(Stmts[I], Stmts[I + 1]))
+      DropJump(Stmts, I);
   for (size_t I = 0; I + 1 < Stmts.size(); ++I) {
     if (Stmts[I + 1].Kind != StmtKind::While)
       continue;
-    auto &Loop = Stmts[I + 1];
+    const HighStmt &Loop = Stmts[I + 1];
     auto StripBodyGoto = [&](std::vector<HighStmt> &Body) {
-      if (Body.empty() || Body.back().Kind != StmtKind::Goto)
-        return;
-      va_t GotoDest = Body.back().GotoTarget;
-      if (GotoDest == 0 || GotoDest == InvalidVA)
-        return;
-      if (entersLoopAsFallthrough(Loop, GotoDest))
-        Body.pop_back();
+      if (!Body.empty() && FallsInto(Body.back(), Loop))
+        DropJump(Body, Body.size() - 1);
     };
     if (Stmts[I].Kind == StmtKind::If || Stmts[I].Kind == StmtKind::IfElse) {
       StripBodyGoto(Stmts[I].Body);
@@ -765,7 +828,8 @@ static void eliminateDeadConditions(std::vector<HighStmt> &Stmts,
   for (size_t I = 0; I < Stmts.size();) {
     auto &S = Stmts[I];
     if ((S.Kind == StmtKind::If || S.Kind == StmtKind::IfElse) &&
-        S.Body.empty() && S.ElseBody.empty() && !containsCall(S.Cond.get())) {
+        S.Body.empty() && S.ElseBody.empty() &&
+        !(S.Cond && highEvaluationActs(*S.Cond))) {
       // A skip-goto that lost its `goto` is `if (c) {} work;`. Erasing it
       // leaves `work` unconditional. invertSkipGotos still owns that shape.
       if (!followingHasObservableWork(Stmts, I)) {
@@ -833,9 +897,15 @@ static void iterativeDCE(HighFunc &Func,
       // Copy propagation can expose a private-frame address after pre-DCE.
       // Every phase must classify that read with the same frame contract.
       const AssignmentEffects Effects(Func.Body, &Func);
+      if (!Effects.hasAssignments()) {
+        // No definition can be removed or inlined. Keep the expression
+        // simplification of the last iteration, including calls and returns.
+        simplifyAllExprs(Func.Body);
+        return;
+      }
       for (int Iter = 0;
            Iter < ::neverd::limits::ir::kHighDCEIterativeDCEIterLimit; ++Iter) {
-        VarKeySet Refs;
+        LiveKeys Refs;
         collectLiveRefs(Func.Body, Refs, Effects,
                         Func.SwiftErrorEntry ? &Func.SwiftErrorEntry->Input
                                              : nullptr);
@@ -845,8 +915,8 @@ static void iterativeDCE(HighFunc &Func,
       }
     }
     VarKeyMap<ExprPtr> InlineDefs;
-    VarKeyMap<int> InlineDefCount;
-    VarKeyMap<int> InlineUseCount;
+    HighVarCounts InlineDefCount;
+    HighVarCounts InlineUseCount;
     HighExprUseVisits Visits;
     walkStmts(Func.Body, [&](const HighStmt &S) {
       if (S.Kind == StmtKind::Assign && S.Dst && S.Val &&
@@ -863,7 +933,8 @@ static void iterativeDCE(HighFunc &Func,
     for (auto It = InlineDefs.begin(); It != InlineDefs.end();) {
       // Prove effects only for candidates whose counts permit inlining.
       // containsNonMovableEffect also owns ordered-memory admission.
-      if (InlineDefCount[It->first] != 1 || InlineUseCount[It->first] != 1 ||
+      if (InlineDefCount.lookup(It->first) != 1 ||
+          InlineUseCount.lookup(It->first) != 1 ||
           containsNonMovableEffect(It->second))
         It = InlineDefs.erase(It);
       else
@@ -895,7 +966,7 @@ void MedToHighConverter::eliminateDeadStmts(
   ExprRecurseDepth = 0;
   breakStmtCycles(Func.Body);
   coalesceBranchEntryStatements(Func.Body);
-  auto Entries = referencedStatementEntries(Func.Body);
+  auto Entries = statementEntries(Func);
   bool HasAlternateEntry = false;
   // A block no branch reaches is still entered from outside the CFG: an
   // __except handler or landing pad runs from the exception dispatcher.  It
@@ -914,10 +985,14 @@ void MedToHighConverter::eliminateDeadStmts(
         HasAlternateEntry = true;
         Entries.insert(sehResumeEntry(Target));
       }
+    bool SharedEntryMissing = false;
     std::optional<std::unordered_set<va_t>> AnchoredEntries;
     for (size_t B = 1; B < CurMed->Blocks.size(); ++B) {
       const MedBlock &Block = CurMed->Blocks[B];
-      if (CurMed->hasOwnPredecessor(Block) || Block.StartAddr == 0 ||
+      // The dispatcher can also enter a block that ordinary code
+      // reaches. Keep the incoming values on each of those edges.
+      const bool Shared = CurMed->hasOwnPredecessor(Block);
+      if ((Shared && Block.ExceptionalPreds.empty()) || Block.StartAddr == 0 ||
           Block.StartAddr == InvalidVA || Block.EndAddr <= Block.StartAddr)
         continue;
       HasAlternateEntry = true;
@@ -934,6 +1009,12 @@ void MedToHighConverter::eliminateDeadStmts(
       }
       if (AnchoredEntries->count(Block.StartAddr))
         continue;
+      // A shared pad can be nested in its ordinary predecessor's arm.
+      // Use the same boundary check as for the final printed entry.
+      if (Shared) {
+        SharedEntryMissing = true;
+        continue;
+      }
       auto First = std::find_if(
           Func.Body.begin(), Func.Body.end(), [&](const HighStmt &S) {
             return S.Addr >= Block.StartAddr && S.Addr < Block.EndAddr;
@@ -946,6 +1027,8 @@ void MedToHighConverter::eliminateDeadStmts(
       Func.Body.insert(First, std::move(Anchor));
       AnchoredEntries->insert(Block.StartAddr);
     }
+    if (SharedEntryMissing)
+      anchorDispatcherEntries(Func);
   }
 
   LLVM_DEBUG(llvm::dbgs() << "    dce phase 0: unreachable (" << Func.Name
@@ -994,7 +1077,7 @@ void MedToHighConverter::eliminateDeadStmts(
   if (Semantics.SSANames)
     foldWordIdentities(Func.Body, HighSSAWords(Func.Body));
 
-  eliminateDeadConditions(Func.Body, referencedStatementEntries(Func.Body));
+  eliminateDeadConditions(Func.Body, statementEntries(Func));
 
   // A call argument equal to a stored value does not make the memory write
   // dead: the callee or a later load may still observe the frame slot.
@@ -1057,7 +1140,7 @@ void MedToHighConverter::eliminateDeadStmts(
                            /*AcrossJoins=*/ForwardedAcrossJoins);
   const bool Simplified = simplifyAllExprs(Func.Body);
   if (SymbolicSimplification)
-    Semantics.simplify(Func.Body, SemanticThreadLimit);
+    Semantics.simplify(Func.Body, SemanticThreadLimit, runtimeEntries(Func));
   const bool CyclesBroken = breakStmtCycles(Func.Body);
   // Symbolic word arithmetic may publish a negated sum for a difference.
   // Restore source comparisons without substituting any local definitions
@@ -1068,22 +1151,22 @@ void MedToHighConverter::eliminateDeadStmts(
   // Semantic rewriting can make the scalar definitions that held an MBA
   // expansion dead. Remove them without feeding the shared result back through
   // copy propagation, which could create a cycle in the expression DAG.
-  {
-    const AssignmentEffects Effects(Func.Body, &Func);
+  if (const AssignmentEffects Effects(Func.Body, &Func);
+      Effects.hasAssignments()) {
     for (int Iter = 0;
          Iter < ::neverd::limits::ir::
                     kHighDCEMedToHighConverterEliminateDeadStmtsIterLimit;
          ++Iter) {
-      VarKeySet Refs;
+      LiveKeys Refs;
       collectLiveRefs(Func.Body, Refs, Effects,
                       Func.SwiftErrorEntry ? &Func.SwiftErrorEntry->Input
                                            : nullptr);
-      if (!eliminateDeadAssigns(Func.Body, Refs,
-                                referencedStatementEntries(Func.Body), Effects))
+      if (!eliminateDeadAssigns(Func.Body, Refs, statementEntries(Func),
+                                Effects))
         break;
     }
   }
-  eliminateDeadConditions(Func.Body, referencedStatementEntries(Func.Body));
+  eliminateDeadConditions(Func.Body, statementEntries(Func));
   // The last liveness pass can delete a frame read that still kept its
   // initialization live during the earlier private-store cleanup.
   elimUnreadPrivateFrameStores(Func, TargetArch);
