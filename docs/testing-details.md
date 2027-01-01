@@ -27633,6 +27633,17 @@ conditional move and a common spill with either predecessor order. It
 requires both sets of byte writes and rejects stale flags, a missing or
 partial definition, an overlapping access and an escaping address.
 
+`X86SEHDisplay.AProtectedCallKeepsThePositionOfImmediateWords` places
+an integer before or between the addresses. The leaf saves and restores
+EBX, ESI or EDI. A handler must not read a private address still in a
+register at a fault, even if the leaf clears the register before it
+returns. `X86SEHDisplay.ADirectArgumentIsPrivateEvenBeforeTheLeafReturns`
+checks an address passed directly without a saved pointer, including a
+possible high return word in EDX on the exception path.
+The source test passes four integers and two addresses, writes
+one byte on either side of the replacement and checks the selected
+object on success and after a fault.
+
 `X86SEHDisplay.AParentComparisonCanReadTheWordInMemory` covers either
 operand order of a memory comparison and a subtraction into ECX. A branch
 can use CL after SETE, but a read of CH on even one path, a stale high

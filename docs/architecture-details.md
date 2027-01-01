@@ -33526,7 +33526,13 @@ reserved slots. The caller must reclaim exactly those words immediately
 after the call. The leaf may read only those argument slots, follow fixed
 displacements inside the private area and return a scalar. The same
 bounds apply when the protected body passes several local addresses to
-a leaf. The caller must immediately undo its pushes with no live flags.
+a leaf. An immediate word occupies its own argument position. The leaf
+can consume it only as a scalar. A frameless body callee may use a
+saved EBX, ESI or EDI for a full private address if it restores the
+register on return. At handler entry check every register that held a
+private address in the caller or callee. This includes direct arguments
+and values overwritten before the normal return.
+The caller must immediately undo its pushes with no live flags.
 A reserved outgoing area must remain disjoint from reads in the body,
 filters, handlers and borrowed accesses. ECX cannot carry a pointer
 into a later use.

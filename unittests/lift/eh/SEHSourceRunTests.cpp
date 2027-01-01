@@ -418,7 +418,9 @@ TEST(SEHSourceRuns, AHandlerFollowsTheReplacedPointer) {
          "select before 11a5334400000000\n"
          "select after a500ab00000001\n"
          "same 556677881122cd44\nnext 5566cd8811223344\n"
-         "same fault 5566778811a53344\nnext fault 55a5778811223344",
+         "same fault 5566778811a53344\nnext fault 55a5778811223344\n"
+         "mixed first 556677883322cd18\nmixed second 3366cd1811223344\n"
+         "mixed fault 33a5771811223344",
          Level,
          Machine::X86});
   }

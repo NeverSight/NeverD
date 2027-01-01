@@ -132,7 +132,7 @@ public:
     emit32(Text, static_cast<uint32_t>(Value));
   }
 
-  va_t alignedPrologue() {
+  va_t alignedPrologue(bool InstallWithAX = false) {
     // EBP still addresses the arguments. ESI names the aligned allocation,
     // with the parent EBP at +24, saved ESP at +28 and record at +36.
     bytes({0x55, 0x89, 0xe5, 0x53, 0x57, 0x56, 0x83, 0xe4, 0xf8, 0x83, 0xec,
@@ -142,10 +142,10 @@ public:
     alignedLevel(-1);
     bytes({0xc7, 0x46, 44});
     emit32(Text, kRData);
-    bytes({0x8d, 0x56, 36, 0xc7, 0x46, 40});
+    bytes({0x8d, uint8_t(InstallWithAX ? 0x46 : 0x56), 36, 0xc7, 0x46, 40});
     emit32(Text, kPersonality);
-    bytes({0x64, 0x8b, 0x3d, 0, 0, 0, 0, 0x89, 0x7e, 36, 0x64, 0x89, 0x15, 0, 0,
-           0, 0});
+    bytes({0x64, 0x8b, 0x3d, 0, 0, 0, 0, 0x89, 0x7e, 36, 0x64, 0x89,
+           uint8_t(InstallWithAX ? 0x05 : 0x15), 0, 0, 0, 0});
     return Definition;
   }
 
@@ -1431,6 +1431,150 @@ TEST(X86SEHDisplay, AReplacementMayKeepTheOriginalTarget) {
       EXPECT_TRUE(llvm::is_contained(Writes.at(Target + 1), Call));
       ASSERT_TRUE(Writes.count(Target + 3));
       EXPECT_TRUE(llvm::is_contained(Writes.at(Target + 3), Handler + 12));
+    }
+  }
+}
+
+TEST(X86SEHDisplay, AProtectedCallKeepsThePositionOfImmediateWords) {
+  enum Change {
+    Between,
+    Prefix,
+    SaveDI,
+    SaveBX,
+    DeadDX,
+    ReadSaved,
+    BadPop,
+    ReadIncoming,
+    Partial,
+    WrongSlot,
+    AddressAsByte,
+    ScalarAsAddress,
+    StoreScalar,
+    Missing,
+    HandlerDI,
+    HandlerDX,
+    ShortCleanup,
+    Count
+  };
+  for (int I = Between; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    // EDX must be independent of the register used to install the chain.
+    F.alignedPrologue(/*InstallWithAX=*/true);
+    F.bytes({0x8d, 0x46, 8, 0x89, 0x46, 4});
+    F.alignedLevel(0);
+    F.bytes({0x8d, 0x46, 16, 0x8d, 0x4e, 4, 0x50}); // push &second
+    if (Edit == Prefix)
+      F.bytes({0x51, 0x6a, 7});
+    else {
+      if (Edit != Missing)
+        F.bytes({0x6a, 7});
+      F.bytes({0x51});
+    }
+    const auto Call = F.here();
+    const auto Leaf = F.callForward();
+    F.bytes({0x83, 0xc4,
+             uint8_t(Edit == ShortCleanup || Edit == Missing ? 8 : 12)});
+    F.bytes({0x8b, 0x46, 4, 0xc6, 0x40, 2, 11});
+    va_t Handler;
+    if (Edit == HandlerDI)
+      Handler = F.alignedEpilogue(24, {0x89, 0x7e, 12});
+    else if (Edit == HandlerDX)
+      Handler = F.alignedEpilogue(24, {0x89, 0x56, 12});
+    else if (Edit == DeadDX)
+      Handler = F.alignedEpilogue(24, {0xba, 1, 0, 0, 0, 0x89, 0x56, 12});
+    else
+      Handler = F.alignedEpilogue(24);
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5, 0xb8, 1, 0, 0, 0, 0x5d, 0xc3});
+    F.landCall(Leaf);
+    const unsigned Reg = Edit == SaveBX                        ? 3
+                         : Edit == SaveDI || Edit == HandlerDI ? 7
+                                                               : 6;
+    F.bytes({uint8_t(0x50 + Reg)});
+    if (Edit == ReadIncoming)
+      F.bytes({0x89, 0xf0});
+    if (Edit == ReadSaved)
+      F.bytes({0x8b, 0x04, 0x24});
+    if (Edit == Partial)
+      F.bytes({0x66});
+    F.bytes({0x8b, 0x54, 0x24, uint8_t(Edit == Prefix ? 8 : 12)});
+    F.bytes({0x8b, 0x4c, 0x24,
+             uint8_t(Edit == Prefix || Edit == WrongSlot ? 12 : 8)});
+    F.bytes({0x8b, uint8_t(0x44 + 8 * Reg), 0x24, 16});
+    if (Edit == ScalarAsAddress)
+      F.bytes({0xc6, 0x02, 9});
+    F.bytes({0x88, uint8_t(0x40 + (Edit == AddressAsByte ? 8 : 16) + Reg), 1});
+    F.bytes({0x89, uint8_t(1 + 8 * (Edit == StoreScalar ? 2 : Reg))});
+    if (Edit == HandlerDX || Edit == DeadDX)
+      F.bytes({0x89, 0xf2, 0xc6, 0x42, 2, 9, 0xba, 0, 0, 0, 0});
+    if (Edit == HandlerDI)
+      F.bytes({0xbf, 0, 0, 0, 0});
+    F.bytes(
+        {0xb8, 1, 0, 0, 0, uint8_t(Edit == BadPop ? 0x5f : 0x58 + Reg), 0xc3});
+    F.scope(-1, Filter, Handler);
+    auto Image = F.build();
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(), Edit <= DeadDX);
+    if (!View)
+      continue;
+    const auto &Writes = View->FrameWrites;
+    for (int At : {-64, -63, -62, -61, -51}) {
+      ASSERT_TRUE(Writes.count(At));
+      EXPECT_TRUE(llvm::is_contained(Writes.at(At), Call));
+    }
+  }
+}
+
+TEST(X86SEHDisplay, ADirectArgumentIsPrivateEvenBeforeTheLeafReturns) {
+  enum Change { Dead, KilledDX, SlotDX, ReturnDX, SlotAX };
+  for (auto Edit : {Dead, KilledDX, SlotDX, ReturnDX, SlotAX}) {
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.alignedPrologue(/*InstallWithAX=*/Edit != SlotAX);
+    F.alignedLevel(0);
+    F.bytes({0x8d, 0x46, 16, 0x50, 0x6a, 7}); // call leaf(7, &second)
+    const auto Call = F.here();
+    const auto Leaf = F.callForward();
+    F.bytes({0x83, 0xc4, 8});
+    va_t Handler;
+    if (Edit == SlotAX)
+      Handler = F.alignedEpilogue(24, {0xba, 1, 0, 0, 0, 0x89, 0x46, 12});
+    else if (Edit == SlotDX)
+      Handler = F.alignedEpilogue(24, {0x89, 0x56, 12});
+    else if (Edit == KilledDX)
+      Handler = F.alignedEpilogue(24, {0xba, 1, 0, 0, 0, 0x89, 0x56, 12});
+    else if (Edit == Dead)
+      Handler = F.alignedEpilogue(24, {0xba, 1, 0, 0, 0});
+    else
+      Handler = F.alignedEpilogue(24);
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5, 0xb8, 1, 0, 0, 0, 0x5d, 0xc3});
+    F.landCall(Leaf);
+    // EAX holds &second before the first load. EDX holds it on the
+    // store, then a full overwrite kills it on the ordinary path.
+    F.bytes({0x8b, 0x54, 0x24, 8, 0x8b, 0x44, 0x24, 4, 0x88, 0x42, 1});
+    F.bytes({0xba, 0, 0, 0, 0, 0xc3});
+    F.scope(-1, Filter, Handler);
+    auto Image = F.build();
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(), Edit == Dead || Edit == KilledDX);
+    if (View) {
+      ASSERT_TRUE(View->FrameWrites.count(-51));
+      EXPECT_TRUE(llvm::is_contained(View->FrameWrites.at(-51), Call));
     }
   }
 }
