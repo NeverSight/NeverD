@@ -1077,6 +1077,43 @@ conflicting settings. To use a [linked kernel](#bind-a-bus-driver-to-a-linked-ke
 pass `--kernel-id` and omit standalone layouts and synthetic imports.
 The command supplies no missing functions, packet contents or devices.
 
+### Select images from an Android ZIP
+
+For a local build ZIP containing `.img` files, first inspect the directory.
+An [Android target-files build](https://android.googlesource.com/platform/build/+/refs/heads/main/core/Makefile#6748)
+can put images under `IMAGES/`. Use the exact names in the listing, including
+the directory when present.
+
+```sh
+python3 scripts/prepare_linux_modules.py --package target-files.zip --list-images
+python3 scripts/prepare_linux_modules.py --package target-files.zip \
+  --image IMAGES/vendor_boot.img --list-ramdisks
+python3 scripts/prepare_linux_modules.py --package target-files.zip \
+  --image IMAGES/system_dlkm.img --list-loads
+python3 scripts/prepare_linux_modules.py --package target-files.zip \
+  --image IMAGES/system_dlkm.img --kernel-image IMAGES/boot.img \
+  --load-index 0 --stage-dir selected-modules --check-symbols
+```
+
+`--list-images` reads the ZIP directory without expanding members. It reports
+names, sizes, compressed sizes, ZIP methods and recorded CRC32 values.
+For a catalogue, the first `--image` is the primary package. Further images
+supply dependencies from `lib/modules` like `--provider-package`. Use one
+image for a listing. A selected `super.img` still needs `--partition`
+for module selection. Use `--ramdisk-index` as usual for `vendor_boot`.
+
+`--kernel-image` keeps the selected kernel in `linux.core.img` alongside
+the staged modules. You can select the same member for the kernel and its
+ramdisk, or pass an external `--kernel` instead. A failed dependency or
+symbol check rolls back the kernel and modules together.
+
+Use regular stored or deflated entries. The reader checks their CRC32
+during expansion and never turns member names into host paths. The ZIP
+directory read is limited to 16 MiB, the index to 256 images and the
+selected images together to 1 GiB after expansion. The kernel and modules
+share the existing 512 MiB staging budget. ZIP signatures are outside
+this check. A `payload.bin` update or nested ZIP needs a separate reader.
+
 ### Inspect an Android modules.load file
 
 To see which modules a boot ramdisk or DLKM package requests, read its

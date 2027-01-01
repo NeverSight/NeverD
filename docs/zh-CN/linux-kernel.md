@@ -4294,6 +4294,34 @@ python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
 
 支持 [Linux 初始内存盘](https://docs.kernel.org/driver-api/early-userspace/buffer-format.html)开头的零填充、早期未压缩 CPIO 与后续压缩归档的组合。gzip、bzip2、旧式 LZMA 和 XZ 使用标准库，Zstd 需要 Python 3.14 或 `backports.zstd`，旧式 LZ4 需要 Python `lz4` 包且须位于片段末尾。所选片段合计最多占 512 MiB，解压后合计最多 512 MiB，最多包含 128 个压缩成员与 65,536 个 CPIO 条目。只提取普通单链接文件，遇到校验不符或截断时停止。
 
+### 从 Android ZIP 中选择镜像
+
+先列出本地构建包中的 `.img` 文件。[Android target-files 构建](https://android.googlesource.com/platform/build/+/refs/heads/main/core/Makefile#6748)
+可将镜像放在 `IMAGES/` 目录里。按清单中的完整名称选择，保留目录前缀。
+
+```sh
+python3 scripts/prepare_linux_modules.py --package target-files.zip --list-images
+python3 scripts/prepare_linux_modules.py --package target-files.zip \
+  --image IMAGES/vendor_boot.img --list-ramdisks
+python3 scripts/prepare_linux_modules.py --package target-files.zip \
+  --image IMAGES/system_dlkm.img --list-loads
+python3 scripts/prepare_linux_modules.py --package target-files.zip \
+  --image IMAGES/system_dlkm.img --kernel-image IMAGES/boot.img \
+  --load-index 0 --stage-dir selected-modules --check-symbols
+```
+
+`--list-images` 仅读取 ZIP 目录，返回名称、原始大小、压缩大小、压缩方法和记录的 CRC32。
+列清单时只选一个镜像。生成模块目录时，第一个 `--image` 提供目标模块，后续镜像和
+`--provider-package` 一样从 `lib/modules` 提供依赖。选择 `super.img` 中的模块时仍需指定
+`--partition`，`vendor_boot` 仍可用 `--ramdisk-index` 指定片段。
+
+`--kernel-image` 会将内核保存在输出目录的 `linux.core.img`。内核与内存盘可取自同一个成员，
+也可用 `--kernel` 指定外部内核。依赖或符号校验失败时，已写入的内核和模块一起回滚。
+
+仅展开选中的普通文件，支持存储和 Deflate，解压时核对 CRC32，不将包内名称用作宿主路径。
+ZIP 目录读取上限为 16 MiB，最多列出 256 个镜像，所选镜像解压后合计不超过 1 GiB。
+保留的内核与模块共用原有的 512 MiB 上限。此处不验证签名，`payload.bin` 更新包与嵌套 ZIP 需另行处理。
+
 ### 查看 Android 的 modules.load 清单
 
 先查看启动内存盘或 DLKM 包里的 [Android 加载清单](https://source.android.com/docs/core/architecture/kernel/kernel-module-support)。这一步无需暂存模块。
