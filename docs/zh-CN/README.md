@@ -19,7 +19,7 @@ Linux 和 Windows 的完整桌面包仍然内置签名数据库。
 
 **Windows 安装。** 请根据电脑选择 `<arch>` 为 `x64` 或 `arm64`。两种桌面包都内置签名数据库。
 
-- **安装程序（推荐）：** 运行 `neverd-<version>-windows-<arch>-setup.exe`。默认会请求管理员权限，并为所有用户安装到 `%ProgramFiles%\NeverD`；也可以选择仅为当前用户安装到 `%LOCALAPPDATA%\Programs\NeverD`。安装程序会为 NeverD 和 NeverD Harness 创建开始菜单快捷方式，并默认创建桌面快捷方式、将命令行工具加入 PATH。运行新版安装程序即可原地升级。要卸载，请打开 Windows 设置 → 应用；AppData 中的用户数据会保留。
+- **安装程序（推荐）：** 运行 `neverd-<version>-windows-<arch>-setup.exe`。默认会请求管理员权限，并为所有用户安装到 `%ProgramFiles%\NeverD`；也可以选择仅为当前用户安装到 `%LOCALAPPDATA%\Programs\NeverD`。安装程序会为 NeverD 和 NeverD Harness 创建开始菜单快捷方式，并默认创建桌面快捷方式、将命令行工具加入 PATH。内置更新程序会使用新版安装程序自动升级，也可以手动运行新版安装程序进行原地升级。要卸载，请打开 Windows 设置 → 应用；AppData 中的用户数据会保留。
 - **便携版 ZIP：** 将整个 `neverd-<version>-windows-<arch>.zip` 解压到一个空文件夹，然后运行 `bin\neverd-gui.exe` 或 `bin\neverd-harness-gui.exe`。ZIP 版不会创建快捷方式。
 - **PowerShell CLI：** 使用 `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex` 仅安装独立的命令行工具，其中包括终端工作区。
 

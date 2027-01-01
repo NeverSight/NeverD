@@ -34,6 +34,7 @@ enum class InstallMode {
   LinuxCliTar,
   LinuxDeb,
   LinuxArch,
+  WindowsInstaller,
   Unknown
 };
 
@@ -141,6 +142,8 @@ std::string sha256Hex(std::string_view Bytes);
 std::optional<std::string> sha256File(std::string_view Path);
 
 InstallMode detectInstallMode(const InstallProbe &Probe);
+/// Windows layout detection, independent of the host running the caller.
+InstallMode detectWindowsInstallMode(const InstallProbe &Probe);
 InstallMode detectInstallMode();
 /// Absolute path of the running executable, or empty when it cannot be read.
 std::string currentExecutablePath();
@@ -150,6 +153,21 @@ bool installModeCanDownload(InstallMode Mode);
 bool installModeIsSystemPackage(InstallMode Mode);
 bool installModeIsPortable(InstallMode Mode);
 bool installModeIsCli(InstallMode Mode);
+/// Modes applied by the out-of-process helper after NeverD exits.
+bool installModeUsesUpdateHelper(InstallMode Mode);
+
+enum class WindowsInstallScope { Machine, User };
+
+/// NSIS arguments for a silent upgrade. /D is unquoted and always last.
+std::optional<std::string>
+windowsInstallerArguments(const PortableApplyRequest &Request,
+                          WindowsInstallScope Scope,
+                          std::string *Error = nullptr);
+
+/// Generate the Windows installer helper on any host, for applying and testing.
+std::optional<std::string>
+windowsInstallerUpdateScript(const PortableApplyRequest &Request,
+                             std::string *Error = nullptr);
 
 /// Host CPU family of this binary (`x86_64`, `arm64`, or unknown).
 HostArch compiledHostArch();

@@ -5910,6 +5910,23 @@ void MainWindow::showCheckUpdates(bool manual) {
 }
 
 void MainWindow::applyAvailableUpdate(const QString &packagePath) {
+  if (update::detectInstallMode() == update::InstallMode::WindowsInstaller) {
+    pendingUpdateInstallerDigest_ =
+        updateDialog_ ? updateDialog_->verifiedDownloadDigest() : QString();
+    const auto actual = update::sha256File(packagePath.toStdString());
+    if (pendingUpdateInstallerDigest_.isEmpty() || !actual ||
+        pendingUpdateInstallerDigest_.compare(QString::fromStdString(*actual),
+                                              Qt::CaseInsensitive) != 0) {
+      QMessageBox::warning(
+          this, tr("NeverD Update"),
+          tr("The downloaded installer does not match the expected SHA-256. "
+             "The update was cancelled and the current installation was not "
+             "changed."));
+      pendingUpdatePackage_.clear();
+      pendingUpdateInstallerDigest_.clear();
+      return;
+    }
+  }
   pendingUpdatePackage_ = packagePath;
   close();
   if (isVisible())
@@ -5940,12 +5957,17 @@ void MainWindow::finishAvailableUpdate() {
     QApplication::quit();
     return;
   }
-  if (update::installModeIsPortable(mode)) {
+  if (update::installModeUsesUpdateHelper(mode)) {
     update::PortableApplyRequest request;
     request.Mode = mode;
     request.ArchivePath = packagePath.toStdString();
-    request.ArchiveSha256 =
-        update::sha256File(request.ArchivePath).value_or(std::string());
+    if (mode == update::InstallMode::WindowsInstaller) {
+      request.ArchiveSha256 = pendingUpdateInstallerDigest_.toStdString();
+      pendingUpdateInstallerDigest_.clear();
+    } else {
+      request.ArchiveSha256 =
+          update::sha256File(request.ArchivePath).value_or(std::string());
+    }
     request.InstallRoot = update::portableInstallRoot(
         QCoreApplication::applicationFilePath().toStdString());
     request.HelperDirectory = update::defaultUpdateCacheDirectory();
@@ -5963,15 +5985,24 @@ void MainWindow::finishAvailableUpdate() {
 #endif
     std::string error;
     const auto helper = update::writePortableApplyHelper(request, &error);
+    bool started = false;
     if (helper) {
       const auto plan = update::planPortableApply(request, &error);
       if (plan && !plan->LaunchCommand.empty()) {
         QStringList arguments;
         for (std::size_t i = 1; i < plan->LaunchCommand.size(); ++i)
           arguments.append(QString::fromStdString(plan->LaunchCommand[i]));
-        QProcess::startDetached(
+        started = QProcess::startDetached(
             QString::fromStdString(plan->LaunchCommand.front()), arguments);
       }
+    }
+    if (mode == update::InstallMode::WindowsInstaller && !started) {
+      QMessageBox::warning(
+          nullptr, tr("NeverD Update"),
+          tr("Could not start the NeverD update: %1\nThe current installation "
+             "was not changed.")
+              .arg(QString::fromStdString(
+                  error.empty() ? "cannot launch the update helper" : error)));
     }
   }
   QApplication::quit();

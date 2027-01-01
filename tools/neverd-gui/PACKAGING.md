@@ -358,7 +358,7 @@ On Windows, `neverd-desktop-archive` builds both the portable ZIP and
 The installer uses NSIS 3 because the same script builds on Windows and Linux.
 It reuses the audited CPack staging tree, so its contents match the desktop ZIP
 and include `bin/signature/`. The ZIP remains available for portable installations
-and automatic updates. Set `-DNEVERD_RELEASE_ID=<release-id>` when configuring a
+and their automatic updates. Set `-DNEVERD_RELEASE_ID=<release-id>` when configuring a
 nightly or stable release; the installer filename uses this full release ID.
 
 NSIS is found on PATH and in its standard Windows installation directories.
@@ -389,13 +389,26 @@ scope, `/NoDesktopShortcuts` to skip desktop shortcuts, and `/NoModifyPath` to
 leave PATH unchanged.
 
 The packager adds or replaces the installer's entry in `SHA256SUMS` beside the
-installer. Publish both architectures' setup executables alongside the ZIPs and
-include the final setup executables in the published `SHA256SUMS`. If they are
-listed in `update-manifest.json`, leave their inferred `install_modes` empty:
-the updater continues to select the Windows portable ZIP. The built-in updater
-replaces the entire Windows installation directory with ZIP contents, which
-removes the installer metadata; update an installed copy by running the newer
-setup executable.
+installer. Publish both architectures' setup executables alongside the ZIPs,
+include the final setup executables in the published `SHA256SUMS`, and pass them
+to `scripts/generate_update_manifest.py`. The generator assigns setup executables
+`install_modes: ["WindowsInstaller"]` for the matching architecture's updater.
+
+The installer writes `neverd-installer.ini` in the installation root. The built-in
+updater recognizes this marker, or the uninstaller and file manifest of an
+earlier installer, and downloads the setup executable for that architecture.
+It verifies SHA-256 before closing and again after NeverD exits, then runs the
+installer with `/S /AutoUpdate`, the registered scope (`/AllUsers` or
+`/CurrentUser`), and `/D=<installation directory>` as the last argument.
+Only per-machine upgrades request administrator permission; per-user upgrades
+run without elevation. The installer retains the registered directory and the
+saved desktop shortcut and PATH choices. When initiated by NeverD or NeverD
+Harness, `/RelaunchGUI` or `/RelaunchHarness` starts that application again after
+a successful upgrade; CLI updates do not relaunch a GUI. If verification fails
+or UAC is declined, the updater reports the error and leaves the current
+installation unchanged. Installer update failures are also recorded in
+`windows-installer-update.log` in the update cache.
+Portable ZIP copies continue to update with the portable ZIP.
 
 On Linux, install the `nsis` package to build the same installer. These tests use
 a small payload and do not build the project:

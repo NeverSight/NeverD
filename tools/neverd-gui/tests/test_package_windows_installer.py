@@ -137,7 +137,7 @@ class WindowsInstaller(unittest.TestCase):
         shutil.copyfile(installer, named)
         extra = generate_update_manifest.parse_asset(str(named), "")
         portable = generate_update_manifest.parse_asset(str(archive), "")
-        self.assertEqual(extra["install_modes"], [])
+        self.assertEqual(extra["install_modes"], ["WindowsInstaller"])
         self.assertEqual(extra["sha256"], digest)
         self.assertEqual(portable["install_modes"], ["WindowsPortableZip"])
 
