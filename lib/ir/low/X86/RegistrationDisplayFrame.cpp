@@ -38,6 +38,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
+#include "neverd/ir/low/LowMaskedMerges.h"
 #include "neverd/ir/low/RegistrationABI.h"
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 #include "neverd/ir/low/SourceFrameAnalysis.h"
@@ -655,6 +656,20 @@ private:
     std::vector<OutlinedFilterUse> &Uses;
     PrivatePointer *Pointer = nullptr;
     bool Filter = false;
+    bool LeavesCX = false;
+
+    /// Compare the pointer itself with a complete argument naming one
+    /// of its possible targets. No relation between addresses other
+    /// than equality survives choosing a different layout for the frame.
+    bool canCompare(int64_t Loaded, int64_t Other) const {
+      if (!Filter || !Pointer || Offsets.size() != 2 ||
+          Loaded + Bias != Pointer->Target ||
+          !llvm::is_contained(Offsets, Other))
+        return false;
+      const auto At = Other + Bias;
+      return At == Pointer->Target ||
+             (Pointer->Replacement && At == Pointer->Replacement->Target);
+    }
   };
 
   /// A filter or the protected body passed local addresses on the stack.
@@ -664,9 +679,9 @@ private:
   /// store one argument into the private pointer named by the other.
   /// An unbound register could still point at the installation.
   bool leafBorrow(const LowBlock &Body, va_t Begin, va_t Past, bool Framed,
-                  const LowOp &Call, BorrowedLocal Local, size_t &Work) const {
+                  const LowOp &Call, BorrowedLocal &Local, size_t &Work) const {
     constexpr uint16_t Word = sizeof(uint32_t);
-    enum Origin { Scalar, Stack, Parent, ThroughPointer };
+    enum Origin { Scalar, Stack, Parent, ThroughPointer, Difference };
     struct Value {
       Origin Base;
       uint16_t Width;
@@ -688,9 +703,11 @@ private:
       return Found && Found->Base == Scalar;
     };
     const auto First = Local.Uses.size();
-    bool Reloaded = false, Followed = false;
-    va_t Instruction = InvalidVA;
-    for (const LowOp &Op : Body.Ops) {
+    bool Reloaded = false, Followed = false, Compared = false;
+    va_t Instruction = InvalidVA, Comparison = InvalidVA;
+    std::map<size_t, uint8_t> PartialWrites;
+    std::set<size_t> Preserved;
+    for (const auto &[Index, Op] : llvm::enumerate(Body.Ops)) {
       if (Op.Addr < Begin || Op.Addr >= Past)
         continue;
       if (!registration_abi::chargeCalleeWork(Work, 1) ||
@@ -712,6 +729,27 @@ private:
             (Out.Offset == x86reg::RAX || Out.Offset == x86reg::RCX ||
              Out.Offset == x86reg::RDX)))
         return false;
+      if (Op.Addr == Comparison) {
+        // The lifter also computes carry, overflow, sign, parity and
+        // auxiliary carry from the addresses. Leave all those results
+        // unbound. Only ZF from the exact difference is scalar.
+        if ((!Out.isTemp() && !isFlag(Out)) ||
+            !isSourceFrameScalarTransfer(Op.Opcode))
+          return false;
+        if (Out == NdVar::reg(x86reg::ZF, 1)) {
+          if (Compared || Op.Opcode != NdOp::INT_EQUAL || Op.NumInputs != 2 ||
+              !Op.Inputs[1].isConst() || Op.Inputs[1].Size != Word ||
+              Op.Inputs[1].Offset)
+            return false;
+          const auto Test = Read(Op.Inputs[0]);
+          if (!Test || Test->Base != Difference)
+            return false;
+          Compared = true;
+          Known.insert_or_assign(locationOf(Out), Value{Scalar, Out.Size});
+        } else
+          Known.erase(locationOf(Out));
+        continue;
+      }
       const auto V = Op.NumInputs ? Read(Op.Inputs[0]) : std::nullopt;
       if (!V)
         return false;
@@ -736,8 +774,8 @@ private:
                    V->Offset + Local.Bias == Local.Pointer->Slot) {
           // Reading the private word in a filter yields an address,
           // never a scalar. Keep that distinction until the access.
-          if (Store || Bytes != Word || Reloaded || Local.Offsets.size() != 1 ||
-              Local.Offsets.front() != V->Offset)
+          if (Store || Bytes != Word || Reloaded ||
+              !llvm::is_contained(Local.Offsets, V->Offset))
             return false;
           Reloaded = true;
           Next.Base = ThroughPointer;
@@ -779,6 +817,30 @@ private:
           if (Store)
             continue;
         }
+      } else if (V->Base == Difference) {
+        // SUB EAX,ECX followed by SETE AL preserves the upper bytes of
+        // the difference. They must not become a scalar or an address.
+        if (!Compared || !Preserved.count(Index))
+          return false;
+      } else if (V->Base != Scalar && Op.Opcode == NdOp::INT_SUB &&
+                 Op.NumInputs == 2 && !Op.Inputs[1].isConst()) {
+        const auto Other = Read(Op.Inputs[1]);
+        if (Comparison != InvalidVA || !Reloaded || !Other ||
+            V->Width != Word || Other->Width != Word || Out.Size != Word ||
+            (!Out.isTemp() && Out != NdVar::reg(x86reg::RAX, Word)))
+          return false;
+        const auto &Loaded = V->Base == ThroughPointer ? *V : *Other;
+        const auto &Address = V->Base == ThroughPointer ? *Other : *V;
+        if (Loaded.Base != ThroughPointer || Address.Base != Parent ||
+            !Local.canCompare(Loaded.Offset, Address.Offset))
+          return false;
+        Comparison = Op.Addr;
+        Next.Base = Difference;
+        if (Out.isReg()) {
+          if (!registration_abi::chargeCalleeWork(Work, Body.Ops.size()))
+            return false;
+          findMaskedMerges(Body, PartialWrites, Preserved);
+        }
       } else if (V->Base != Scalar) {
         if ((Out.Size != Word && Out.Size != sizeof(va_t)) ||
             (V->Base == Stack && !Out.isTemp()))
@@ -810,22 +872,30 @@ private:
         if (It != Known.end() && It->second.Base != Scalar)
           return false;
       }
+      if (const auto It = PartialWrites.find(Index);
+          It != PartialWrites.end()) {
+        const auto Old = Known.find(locationOf(Out));
+        if (Old != Known.end() && Old->second.Base == Difference)
+          Next.Width = It->second;
+      }
       Known.insert_or_assign(locationOf(Out), Next);
     }
     if (Reloaded) {
-      if (!Followed)
+      if (!Compared && (!Followed || Local.Offsets.size() != 1))
         return false;
       Local.Pointer->FilterReads.push_back(Call.Addr);
     }
     const bool Changed = Local.Pointer && Local.Pointer->changedBy(Call.Addr);
-    return (Local.Uses.size() != First || Changed || Followed) &&
-           IsScalar(NdVar::reg(x86reg::RAX, Word)) &&
-           llvm::none_of(Known, [&](const auto &Entry) {
-             return Entry.first.first == VnodeSpace::REG &&
-                    (Entry.second.Base == Parent ||
-                     Entry.second.Base == ThroughPointer) &&
-                    (!Changed || Entry.first.second != x86reg::RCX);
-           });
+    for (const auto &[Place, V] : Known) {
+      if (Place.first != VnodeSpace::REG ||
+          (V.Base != Parent && V.Base != ThroughPointer))
+        continue;
+      if (Place.second != x86reg::RCX || (!Changed && !Compared))
+        return false;
+      Local.LeavesCX = true;
+    }
+    return (Local.Uses.size() != First || Changed || Followed || Compared) &&
+           IsScalar(NdVar::reg(x86reg::RAX, Word));
   }
 
   enum class LeafInput { ECX, StackWord, FilterWords };
@@ -835,7 +905,7 @@ private:
   /// A borrowed pointer needs its own slot and bounds proof. Otherwise
   /// check ECX, the outgoing word or the filter's two scalar words.
   bool ignoresLocalBase(const LowOp &Call, LeafInput Input, size_t &Work,
-                        const BorrowedLocal *Local = nullptr) const {
+                        BorrowedLocal *Local = nullptr) const {
     if (Call.Opcode != NdOp::CALL || Call.NumInputs != 1 ||
         !Call.Inputs[0].isConst())
       return false;
@@ -1378,7 +1448,7 @@ private:
     const auto TouchesPointer = [&](const OutlinedFilterUse &Use) {
       return Pointer.touches(Use.FromFrame + Bias, Use.Size);
     };
-    if (Pointer.Accesses.empty() ||
+    if ((Pointer.Accesses.empty() && Pointer.FilterReads.empty()) ||
         llvm::any_of(IndirectUses, TouchesPointer) ||
         llvm::any_of(Borrowed, TouchesPointer))
       return false;
@@ -1440,7 +1510,7 @@ private:
       if (FilterBlocks.count(Block->Id)) {
         if (Start == Func.Entry || Arms.count(Start))
           return false;
-        for (const auto &Op : Block->Ops) {
+        for (const auto &[Index, Op] : llvm::enumerate(Block->Ops)) {
           if (Op.Opcode == NdOp::INTRINSIC)
             return false;
           if (!isCall(Op))
@@ -1455,6 +1525,14 @@ private:
                               Calls.Pointer ? &*Calls.Pointer : nullptr, true};
           if (!ignoresLocalBase(Op, LeafInput::StackWord, Work, &Local))
             return false;
+          if (Local.LeavesCX) {
+            // A comparison can leave the other private address in ECX.
+            // As for a replacement, check the caller and every handler.
+            const auto CX = NdVar::reg(x86reg::RCX, sizeof(uint32_t));
+            if (isReadPast(*Block, Index + 1, CX, &Work, true))
+              return false;
+            Local.Pointer->UsesCX = true;
+          }
           Arguments.erase(Arg);
         }
         continue;

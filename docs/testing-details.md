@@ -27567,6 +27567,14 @@ checks the bytes read for the pointer and the destination of each access.
 A partial, misaligned or unused pointer load fails, as does an access
 that fits only one possible target.
 
+A third filter compares the saved pointer with the second address.
+It records zero before the update and one after it. The handler uses
+a fixed local so the comparison is the only observer of the pointer.
+`X86SEHDisplay.AFilterCanTestTheIdentityOfAPrivatePointer` checks the
+four bytes of the read, both operand orders, equality and inequality.
+Returning or storing the difference, using the other flags, accepting
+stale high bytes or leaking the pointer prevents recovery.
+
 `X86SEHDisplay.ALeafMayRecordTheByteButNotItsAddress` checks both
 absolute store encodings. An ambiguous or incomplete destination,
 read-only storage, an import slot, an indirect store or a surviving

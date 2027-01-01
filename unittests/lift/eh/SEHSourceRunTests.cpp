@@ -410,7 +410,9 @@ TEST(SEHSourceRuns, AHandlerFollowsTheReplacedPointer) {
                                 "normal 5566cd88112233ab\nbefore "
                                 "5566778811a53344\nafter 55a57788112233ab\n"
                                 "filtered cd000000ab\nfirst 55667788e1a53344\n"
-                                "second a5a57788000000ab",
+                                "second a5a57788000000ab\n"
+                                "compare 5566778811a53344\nchosen 0\n"
+                                "compare 5566778800a500ab\nchosen 1",
                                 Level,
                                 Machine::X86});
   }

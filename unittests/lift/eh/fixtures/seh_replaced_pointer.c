@@ -58,6 +58,31 @@ __declspec(noinline) Word filtered(volatile unsigned *Early,
   return ((Word)Second.Low << 32) | First.Low;
 }
 
+static volatile unsigned ChoseSecond;
+
+__declspec(noinline) int choose(volatile Parts *volatile *Slot,
+                                volatile Parts *Second) {
+  ChoseSecond = *Slot == Second;
+  return 1;
+}
+
+__declspec(noinline) Word compared(volatile unsigned *Early,
+                                   volatile unsigned *Late) {
+  __declspec(align(8)) volatile Parts First;
+  __declspec(align(8)) volatile Parts Second;
+  First.Low = 0x11223344;
+  Second.Low = 0x55667788;
+  volatile Parts *volatile Current = &First;
+  __try {
+    First.Low = read_word(Early);
+    replace(&Current, &Second);
+    Second.Low = read_word(Late);
+  } __except (choose(&Current, &Second)) {
+    ((volatile unsigned char *)&First)[2] = 0xa5;
+  }
+  return ((Word)Second.Low << 32) | First.Low;
+}
+
 int main(void) {
   unsigned A = 0xab;
   unsigned B = 0xcd;
@@ -68,6 +93,12 @@ int main(void) {
   printf("filtered %llx\n", filtered(&A, &B));
   printf("first %llx\n", filtered(Bad, &B));
   printf("second %llx\n", filtered(&A, Bad));
+  ChoseSecond = 2;
+  printf("compare %llx\n", compared(Bad, &B));
+  printf("chosen %u\n", ChoseSecond);
+  ChoseSecond = 2;
+  printf("compare %llx\n", compared(&A, Bad));
+  printf("chosen %u\n", ChoseSecond);
   return 0;
 }
 

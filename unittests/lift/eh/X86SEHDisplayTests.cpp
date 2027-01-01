@@ -1422,6 +1422,109 @@ TEST(X86SEHDisplay, AFilterFollowsAWordHeldByItsInstaller) {
   }
 }
 
+TEST(X86SEHDisplay, AFilterCanTestTheIdentityOfAPrivatePointer) {
+  enum Change {
+    Equal,
+    NotEqual,
+    Reversed,
+    Subtract,
+    Truncated,
+    Offset,
+    Order,
+    Sign,
+    Parity,
+    Arithmetic,
+    Difference,
+    HighBytes,
+    Escapes,
+    CallerCX,
+    HandlerCX,
+    NoSlot,
+    Unrelated,
+    StoredDifference,
+    Count
+  };
+  for (int I = Equal; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.alignedPrologue();
+    F.bytes({0x8d, 0x46, 8, 0x89, 0x46, 4}); // save &local
+    F.alignedLevel(0);
+    F.bytes({0xb8, 1, 0, 0, 0});
+    const auto Body = F.callForward();
+    const auto Handler = Edit == HandlerCX
+                             ? F.alignedEpilogue(24, {0x89, 0x4e, 12})
+                             : F.alignedEpilogue(24);
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5, 0x8b, 0x4d, 0});
+    F.bytes({0x8d, 0x41, uint8_t((Edit == NoSlot ? 12 : 4) - 52)});
+    F.bytes({0x8d, 0x51, uint8_t((Edit == Unrelated ? 12 : 8) - 52)});
+    F.bytes({0x52, 0x50});
+    const auto Call = F.here();
+    const auto Leaf = F.callForward();
+    F.bytes({0x83, 0xc4, 8});
+    if (Edit == CallerCX)
+      F.bytes({0x89, 0xc8}); // mov eax,ecx
+    F.bytes({0x5d, 0xc3});
+    F.landCall(Body);
+    F.bytes({0xb8, 1, 0, 0, 0, 0xc3});
+    F.landCall(Leaf);
+    F.bytes(
+        {0x8b, 0x44, 0x24, 4, 0x8b, 0x00}); // mov eax,[esp+4]; mov eax,[eax]
+    F.bytes({0x8b, 0x4c, 0x24, 8});         // mov ecx,[esp+8]
+    if (Edit == Offset)
+      F.bytes({0x8d, 0x40, 4});
+    if (Edit == Truncated)
+      F.bytes({0x66});
+    if (Edit == Arithmetic)
+      F.bytes({0x01, 0xc8}); // add eax,ecx
+    else if (Edit == Subtract || Edit == Difference || Edit == HighBytes ||
+             Edit == StoredDifference)
+      F.bytes({0x29, 0xc8}); // sub eax,ecx
+    else
+      F.bytes({0x39, uint8_t(Edit == Reversed ? 0xc1 : 0xc8)});
+    if (Edit == StoredDifference)
+      F.bytes({0x89, 0x01}); // mov [ecx],eax
+    if (Edit == Escapes) {
+      F.bytes({0x89, 0xc2, 0xb8, 1, 0, 0, 0}); // retain the pointer in EDX
+    } else if (Edit != Difference) {
+      const uint8_t Set = Edit == Order      ? 0x92
+                          : Edit == Sign     ? 0x98
+                          : Edit == Parity   ? 0x9a
+                          : Edit == NotEqual ? 0x95
+                                             : 0x94;
+      // Write AL over the subtraction result, or use a fresh DL.
+      const bool InAX = Edit == Subtract || Edit == HighBytes;
+      if (!InAX)
+        F.bytes({0xba, 0, 0, 0, 0});
+      F.bytes({0x0f, Set, uint8_t(InAX ? 0xc0 : 0xc2)});
+      if (Edit != HighBytes)
+        F.bytes({0x0f, 0xb6, uint8_t(InAX ? 0xc0 : 0xc2)});
+    }
+    F.bytes({0xc3});
+    F.scope(-1, Filter, Handler);
+    auto Image = F.build();
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(), Edit == Equal || Edit == NotEqual ||
+                                    Edit == Reversed || Edit == Subtract);
+    if (!View)
+      continue;
+    for (int Offset = -64; Offset != -60; ++Offset) {
+      ASSERT_TRUE(View->FrameReads.count(Offset));
+      EXPECT_TRUE(llvm::is_contained(View->FrameReads.at(Offset), Call));
+    }
+    for (const auto &Entry : View->FrameWrites)
+      EXPECT_FALSE(llvm::is_contained(Entry.second, Call));
+  }
+}
+
 TEST(X86SEHDisplay, ALeafMayRecordTheByteButNotItsAddress) {
   enum Change {
     Record,
