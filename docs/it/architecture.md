@@ -1,6 +1,6 @@
 **Lingue**: [English](../architecture.md) | [简体中文](../zh-CN/architecture.md) | [繁體中文](../zh-TW/architecture.md) | [日本語](../ja/architecture.md) | [한국어](../ko/architecture.md) | [Français](../fr/architecture.md) | [Deutsch](../de/architecture.md) | [Español](../es/architecture.md) | [Italiano](architecture.md) | [Русский](../ru/architecture.md) | [العربية](../ar/architecture.md)
 
-<!-- i18n-source: b0646283fb8311a92b0e0576fed8b9a0c6f648d09c5b99a4ecefebed510ef11f -->
+<!-- i18n-source: 80284fbf9a1150bbe9079d0721542a6f9f02c799824c4e35e381a77b448f251c -->
 
 [← Indice della documentazione](README.md)
 
@@ -73,6 +73,10 @@ La policy di compilazione si colloca al confine dell’eseguibile:
 - `lift`, `decompile --llvm` e `patch` usano `MedIR -> LLVM IR` e omettono HighIR. `lib/backend/c/LLVMC` stampa C a partire da LLVM IR.
 - `neverd fast-decompile` è un percorso separato in `lib/fast`. Riusa il loader, il decoder e i lifter ma non costruisce MedIR né HighIR. L’output è destinato solo alla lettura.
 - Lo stadio sperimentale di [recupero sorgente dell’interprete](interpreter-recovery.md) specializza il LowIR ottenuto con lifting stretto prima di MedIR. Le sue evidenze restano separate dalle istruzioni native e dai certificati di patch.
+
+Una ricerca di traduzione può inoltrare la stringa ricevuta come formato di una chiamata variadica. Nel recupero dei parametri del sorgente si assegna alla stringa il ruolo di messaggio definito dalla funzione importata. Si deduce un tipo distinto per l’argomento di sostituzione solo nel punto di chiamata corrispondente, se i chiamanti diretti forniscono formati di sola lettura coerenti e non vi sono usi in conflitto. Se il valore viene salvato temporaneamente in una posizione privata dello stack, i suoi usi sono attribuiti al parametro originale, senza trasferirgli la proprietà della memoria. Queste osservazioni non confermano l’ABI nativa né modificano la dichiarazione variadica.
+
+Se il chiamante potrebbe non aver esteso il byte meno significativo, HighIR di norma conserva all’ingresso l’intero dopo la promozione. Per una funzione ELF x86-64 non esportata, un confronto di uguaglianza limitato a quel byte e argomenti distinti estesi in modo uniforme nelle chiamate dirette consentono di precisare il tipo del parametro nel sorgente. Una variabile locale di un byte può anche riflettere il risultato di un caricamento esteso con segno o con zeri. Solo una verifica completa della vitalità consente ai confronti di leggere al suo posto la variabile locale più ampia. La lettura originale della memoria viene conservata senza aggiungerne altre.
 
 `PipelineOptions::allowsAnalysisRecovery` separa il recupero per la visualizzazione dall’output binario. I percorsi di visualizzazione possono conservare corpi tentativi, che LowIR, MedIR e HighIR marcano `AnalysisOnly`. Patching, lifting LLVM e specializzazione dell’interprete restano stretti, quindi una visualizzazione riuscita non qualifica una funzione per il patching o per la gestione nativa delle eccezioni.
 
