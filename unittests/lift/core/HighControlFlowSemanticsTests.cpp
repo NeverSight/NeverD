@@ -3530,6 +3530,28 @@ TEST(HighControlFlowSemantics, WordAbsorptionSeesThroughSameWidthCasts) {
           }
 }
 
+TEST(HighControlFlowSemantics, WordAbsorptionChecksTheUnmatchedOperand) {
+  // Matching x in (x & y) | x is not enough. Even if y cannot affect the
+  // result, evaluating it can trap. No cast precedes the nested match here.
+  for (NdOp Op : {NdOp::INT_MULT, NdOp::INT_DIV}) {
+    SCOPED_TRACE(static_cast<unsigned>(Op));
+    auto X = local(0), A = local(1), B = local(2);
+    X->Type = A->Type = B->Type = NdType::makeInt(8, false);
+    auto Y = HighExpr::makeBinop(Op, A, B);
+    auto Inner = HighExpr::makeBinop(NdOp::INT_AND, X, Y);
+    auto Root = HighExpr::makeBinop(NdOp::INT_OR, Inner, X);
+    Y->Type = Inner->Type = Root->Type = X->Type;
+    HighFunc F;
+    F.Body = {result(0, Root)};
+    simplifyAllExprs(F.Body);
+    EXPECT_EQ(F.Body[0].RetVal, Op == NdOp::INT_MULT ? X : Root);
+    if (Op == NdOp::INT_DIV) {
+      EXPECT_EQ(Root->Operands.at(0), Inner);
+      EXPECT_EQ(Inner->Operands.at(1), Y);
+    }
+  }
+}
+
 TEST(HighControlFlowSemantics, CastAbsorptionKeepsWidthChangesAndObservations) {
   for (unsigned Mode = 0; Mode < 6; ++Mode) {
     SCOPED_TRACE(Mode);

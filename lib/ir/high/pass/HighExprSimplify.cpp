@@ -1200,9 +1200,21 @@ static ExprPtr foldWordIdentity(const ExprPtr &E, const HighSSAWords *Words) {
            V->Type->Size == E->Type->Size;
   };
   const auto &A = E->Operands[0], &B = E->Operands[1];
-  if (!Word(A) || !Word(B) ||
-      !canCompareIntegerTree(
-          E, ::neverd::limits::ir::kHighExprSimplifyIsEffectFreeBudget))
+  if (!Word(A) || !Word(B))
+    return nullptr;
+
+  // Most arithmetic has no matching identity. Check the two input shapes
+  // first, but prove the full expanded tree safe before looking through a
+  // cast or SSA name, comparing recursively, or dropping an operand.
+  std::optional<bool> Comparable;
+  const auto CanCompare = [&] {
+    if (!Comparable)
+      Comparable = canCompareIntegerTree(
+          E, ::neverd::limits::ir::kHighExprSimplifyIsEffectFreeBudget);
+    return *Comparable;
+  };
+  if ((Words || A->Kind == ExprKind::Cast || B->Kind == ExprKind::Cast) &&
+      !CanCompare())
     return nullptr;
   // The value without conversions between integers of the word's width.
   const auto Plain = [&](ExprPtr V) {
@@ -1256,13 +1268,22 @@ static ExprPtr foldWordIdentity(const ExprPtr &E, const HighSSAWords *Words) {
     }
     return V;
   };
+  // A nested match may then compare operands, follow their casts, or
+  // combine offsets. Admit the pair only after the whole tree is safe.
+  const auto Pair = [&](const ExprPtr &V, NdOp Op) {
+    return Word(V) && V->Kind == ExprKind::BinOp && V->Op == Op &&
+           V->Operands.size() == 2 && Word(V->Operands[0]) &&
+           Word(V->Operands[1]) && CanCompare();
+  };
   const auto Same = [&](const ExprPtr &A, const ExprPtr &B) {
     return Word(A) && Word(B) && Bits(A)->structuralEq(*Bits(B));
   };
   // Resolve each input through same-width casts and SSA names once.
   // A successful rule still returns the original spelling of a kept value.
   const ExprPtr Inputs[] = {Bits(A), Bits(B)};
-  if (E->Op != NdOp::INT_ADD && Inputs[0]->structuralEq(*Inputs[1])) {
+  if (E->Op != NdOp::INT_ADD && Inputs[0]->Kind == Inputs[1]->Kind &&
+      Inputs[0]->Op == Inputs[1]->Op && CanCompare() &&
+      Inputs[0]->structuralEq(*Inputs[1])) {
     if (E->Op == NdOp::INT_OR || E->Op == NdOp::INT_AND)
       return asIntegerType(A, E->Type);
     if (E->Op == NdOp::INT_XOR || E->Op == NdOp::INT_SUB) {
@@ -1277,19 +1298,11 @@ static ExprPtr foldWordIdentity(const ExprPtr &E, const HighSSAWords *Words) {
     for (unsigned I = 0; I < 2; ++I) {
       const auto &Nested = Inputs[I];
       const auto &Value = E->Operands[1 - I];
-      if (Nested->Kind == ExprKind::BinOp && Nested->Op == Inner &&
-          Nested->Operands.size() == 2 &&
-          (Same(Nested->Operands[0], Value) ||
-           Same(Nested->Operands[1], Value)) &&
-          Word(Nested->Operands[0]) && Word(Nested->Operands[1]))
+      if (Pair(Nested, Inner) && (Same(Nested->Operands[0], Value) ||
+                                  Same(Nested->Operands[1], Value)))
         return asIntegerType(Value, E->Type);
     }
   }
-  const auto Pair = [&](const ExprPtr &V, NdOp Op) {
-    return Word(V) && V->Kind == ExprKind::BinOp && V->Op == Op &&
-           V->Operands.size() == 2 && Word(V->Operands[0]) &&
-           Word(V->Operands[1]);
-  };
   const auto SamePair = [&](const ExprPtr &L, const ExprPtr &R) {
     return (Same(L->Operands[0], R->Operands[0]) &&
             Same(L->Operands[1], R->Operands[1])) ||
@@ -2666,13 +2679,18 @@ public:
   explicit SimplificationEffects(const std::vector<HighStmt> &Stmts)
       : Statements(Stmts) {}
 
-  bool enter(const HighExpr &E, bool &ParentOrdered) {
+  bool enter(const ExprPtr &Node, bool &ParentOrdered) {
+    const HighExpr &E = *Node;
     if (E.IndirectTarget && !Ancestors)
       checkTarget(E.IndirectTarget.get());
     if (E.Operands.empty()) {
       ParentOrdered |= high_detail::hasOwnMemoryBoundary(E);
       return false;
     }
+    // A repeated path or a cycle first enters a node with several owners.
+    // Keep earlier marks visible even after a rewrite dropped an edge.
+    if (Node.use_count() == 1 && (Visits.empty() || !Visits.contains(&E)))
+      return true;
     const auto [It, Added] = Visits.try_emplace(&E, State::Visiting);
     if (!Added) {
       if (It->second == State::Visiting)
@@ -2686,7 +2704,9 @@ public:
     const bool Ordered =
         Ancestors ? Ancestors->contains(&E)
                   : OrderedChild || high_detail::hasOwnMemoryBoundary(E);
-    Visits.find(&E)->second = Ordered ? State::Ordered : State::Plain;
+    if (!Visits.empty())
+      if (const auto It = Visits.find(&E); It != Visits.end())
+        It->second = Ordered ? State::Ordered : State::Plain;
     return Ordered;
   }
 };
@@ -2705,7 +2725,7 @@ simplifyExprGraph(ExprPtr &Root, SimplificationEffects &Effects,
   auto Enter = [&](ExprPtr &E, bool &ParentOrdered) {
     if (!E)
       return false;
-    if (Effects.enter(*E, ParentOrdered))
+    if (Effects.enter(E, ParentOrdered))
       return true;
     if (!E->Operands.empty() && !Replacements.empty())
       if (const auto It = Replacements.find(E); It != Replacements.end()) {
@@ -2719,29 +2739,28 @@ simplifyExprGraph(ExprPtr &Root, SimplificationEffects &Effects,
     return;
   struct Frame {
     ExprPtr *Slot;
-    ExprPtr Original;
     size_t NextOperand;
     bool OrderedChild = false;
   };
-  llvm::SmallVector<Frame, 16> Work{{&Root, Root, 0}};
+  llvm::SmallVector<Frame, 16> Work{{&Root, 0}};
   while (!Work.empty()) {
     auto &Current = Work.back();
     auto &Expr = *Current.Slot;
     if (Current.NextOperand < Expr->Operands.size()) {
       auto &Child = Expr->Operands[Current.NextOperand++];
       if (Enter(Child, Current.OrderedChild))
-        Work.push_back({&Child, Child, 0});
+        Work.push_back({&Child, 0});
       continue;
     }
     auto *Slot = Current.Slot;
-    auto Original = std::move(Current.Original);
-    const bool Ordered = Effects.finish(*Original, Current.OrderedChild);
+    const bool Ordered = Effects.finish(*Expr, Current.OrderedChild);
     Work.pop_back();
     if (Ordered) {
       if (!Work.empty())
         Work.back().OrderedChild = true;
       continue;
     }
+    auto Original = *Slot;
     if (!Words)
       simplifyExprNode(*Slot, Discardability, Changed);
     else
