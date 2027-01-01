@@ -867,6 +867,17 @@ TEST(ARM32_DirectCalls, AJoinConsultsAnUnnamedThumbCallee) {
     // A fresh definition of r0 after the join ends this query.
     Finish(true);
     Check(true, true, 0, 3);
+
+    // Instead join r2 (e.g. a timeout or a sampled flag), then set
+    // r0 at the head of the call block. The callee does not read r2.
+    Code[11] = Code[15] = 0x22; // movs r2,#7 or movs r2,#8
+    // Do not discard an explicit r0 setup on evidence about r2 alone.
+    Check(true, true, 0, ReadsR0 ? 1u : 3u);
+    Check(true, true, Caller + Join + 2, 3);
+    Check(false, true, 0, 3);
+    Code[Callee - Caller] = 0x80; // adds r0,r0,r2
+    Code[Callee - Caller + 1] = 0x18;
+    Check(true, true, 0, 3);
   }
 }
 

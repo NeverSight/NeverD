@@ -2547,11 +2547,35 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
                Load->Operands.size() == 1 && Load->Operands[0] &&
                Load->Operands[0]->Kind != ExprKind::Const;
       };
+      // A polling loop can capture the sample before testing the limit.
+      // The timeout and the masked status are still separate exits.
+      auto LimitAndStatus = [&](const ExprPtr &Bound, const ExprPtr &Flag) {
+        const auto *Limit = unwrapIntegerView(Bound.get());
+        if (Limit && Limit->Op == NdOp::BOOL_NOT && Limit->Operands.size() == 1)
+          Limit = Limit->Operands.front().get();
+        if (!Limit ||
+            (Limit->Op != NdOp::INT_LESS && Limit->Op != NdOp::INT_LESSEQUAL) ||
+            Limit->Operands.size() != 2 ||
+            Limit->Operands[1]->Kind != ExprKind::Const ||
+            (Flag->Op != NdOp::INT_EQUAL && Flag->Op != NdOp::INT_NOTEQUAL) ||
+            Flag->Operands.size() != 2 ||
+            Flag->Operands[1]->Kind != ExprKind::Const ||
+            Flag->Operands[1]->ConstVal)
+          return false;
+        const auto *Mask = unwrapIntegerView(Flag->Operands.front().get());
+        if (!Mask || Mask->Op != NdOp::INT_AND || Mask->Operands.size() != 2 ||
+            Mask->Operands[1]->Kind != ExprKind::Const ||
+            !Mask->Operands[1]->ConstVal)
+          return false;
+        const auto *Sample = unwrapIntegerView(Mask->Operands[0].get());
+        return Sample && Sample->Kind == ExprKind::Var;
+      };
       if (Test && Test->Op == (Negated ? NdOp::BOOL_AND : NdOp::BOOL_OR) &&
           highOperandMayBeSkipped(*Test, 1) && Test->Operands.size() == 2 &&
           Test->Operands[0] && Test->Operands[1] &&
           (IndirectRead(Test->Operands[1]) ||
-           llvm::any_of(Test->Operands[1]->Operands, IndirectRead))) {
+           llvm::any_of(Test->Operands[1]->Operands, IndirectRead) ||
+           LimitAndStatus(Test->Operands[0], Test->Operands[1]))) {
         auto ExitIf = [&](const HighExpr &C) {
           OS << "if (" << (Negated ? invertCondStr(C) : condStr(C)) << ") {\n";
           writeBracedBody(Stmt.Body, Indent + 1);

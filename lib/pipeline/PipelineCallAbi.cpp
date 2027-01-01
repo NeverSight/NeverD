@@ -1352,26 +1352,41 @@ regparmForwardingTarget(const MedFunc &F, llvm::ArrayRef<uint64_t> Order) {
   return std::nullopt;
 }
 
-// The primary result register is also the first argument register on ARM.
-// Across a join it can still hold the last trip's result. Only ask for a
-// callee read if the joined version reaches a call without another write.
-// A candidate says nothing about arity until the normal analysis succeeds.
-static std::set<const MedOp *> callsAfterResultJoins(const MedFunc &F,
-                                                     uint64_t ResultReg) {
+// A join can carry the last trip's result in r0, or the loop's state in
+// another argument register. This only selects calls for a callee read;
+// no join by itself says anything about arity. Preserve an explicitly
+// prepared first argument as a lower bound for the extra query.
+static llvm::DenseMap<const MedOp *, unsigned>
+callsAfterArgumentJoins(const MedFunc &F, const IntegerArgumentLayout &Layout) {
+  const auto ResultReg = Layout.Registers.front();
+  llvm::DenseMap<const MedOp *, unsigned> Calls;
   llvm::SmallVector<int, 8> Pending;
-  for (const auto &B : F.Blocks)
-    if (llvm::any_of(B.Phis, [&](const PhiNode &Phi) {
-          return !Phi.ExceptionalEntry && Phi.Args.size() > 1 &&
-                 Phi.Output.Kind == MedVar::Reg &&
-                 Phi.Output.RegOff == ResultReg;
-        }))
-      Pending.push_back(B.Id);
+  for (const auto &B : F.Blocks) {
+    if (B.Phis.empty())
+      continue;
+    // A join followed immediately by "set r0 to a literal; bl" can
+    // leave a secondary argument register holding either predecessor's
+    // scratch data. Do not trace that register through any other setup.
+    const bool SetsFirst = B.Ops.size() >= 2 && B.Ops[0].Opcode == NdOp::COPY &&
+                           B.Ops[0].Output.Kind == MedVar::Reg &&
+                           B.Ops[0].Output.RegOff == ResultReg &&
+                           B.Ops[0].Inputs[0].isConst() &&
+                           B.Ops[1].Opcode == NdOp::CALL;
+    for (const auto &Phi : B.Phis) {
+      if (Phi.ExceptionalEntry || Phi.Args.size() < 2 ||
+          Phi.Output.Kind != MedVar::Reg)
+        continue;
+      if (Phi.Output.RegOff == ResultReg)
+        Pending.push_back(B.Id);
+      else if (SetsFirst && Layout.registerIndex(Phi.Output.RegOff) > 0)
+        Calls.try_emplace(&B.Ops[1], 1);
+    }
+  }
   if (Pending.empty())
-    return {};
+    return Calls;
   llvm::DenseMap<int, const MedBlock *> Unseen;
   for (const auto &B : F.Blocks)
     Unseen.try_emplace(B.Id, &B);
-  std::set<const MedOp *> Calls;
   while (!Pending.empty()) {
     auto It = Unseen.find(Pending.pop_back_val());
     if (It == Unseen.end())
@@ -1385,7 +1400,7 @@ static std::set<const MedOp *> callsAfterResultJoins(const MedFunc &F,
     if (First == B.Ops.end())
       llvm::append_range(Pending, B.Succs);
     else if (First->Opcode == NdOp::CALL)
-      Calls.insert(&*First);
+      Calls.try_emplace(&*First, 0);
   }
   return Calls;
 }
@@ -1500,24 +1515,33 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
   // record at the destination of BL. The original direct call and its
   // executable Thumb target suffice for a bounded argument read, not for
   // adding a new function to the image or following an indirect call.
-  std::set<va_t> ResultJoinReads;
+  llvm::DenseMap<va_t, unsigned> ArgumentJoinReads;
   if (SourceParameterReads && Img.Arch == Arch::ARM &&
       Img.ARMMicrocontrollerProfile) {
     const size_t Width = getDirectBranchLength(Arch::ARM);
-    const auto ResultReg = getTargetRegInfo(Img.Arch).IntReturnReg;
+    const auto Layout =
+        getTargetRegInfo(Img.Arch).sourceIntegerArgumentLayout(Img.abiFormat());
     for (const auto &F : Result.MedFuncs) {
       if (Img.functionHasBytePatch(F.Entry))
         continue;
-      auto AfterJoin = callsAfterResultJoins(F, ResultReg);
+      auto AfterJoin = callsAfterArgumentJoins(F, Layout);
       if (AfterJoin.empty())
         continue;
       for (const auto &Block : F.Blocks)
         for (const auto &Op : Block.Ops) {
           if (Op.Opcode != NdOp::CALL || !Op.NumInputs ||
               !Op.Inputs[0].isConst() || Op.SourceCallHint || Op.IsTailCall ||
-              Op.ExactArguments || !AfterJoin.count(&Op))
+              Op.ExactArguments)
+            continue;
+          const auto Request = AfterJoin.find(&Op);
+          if (Request == AfterJoin.end())
             continue;
           const auto Target = Op.Inputs[0].ConstVal;
+          if (auto Prior = ArgumentJoinReads.find(Target);
+              Prior != ArgumentJoinReads.end()) {
+            Prior->second = std::max(Prior->second, Request->second);
+            continue;
+          }
           if (Present.count(Target) || Queued.count(Target) ||
               Result.CallPrototypeArguments.count(Target) ||
               Result.CallUserPrototypes.count(Target) ||
@@ -1536,7 +1560,7 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
           if (Branch && Branch->TargetIsThumb && Branch->target() == Target &&
               Queued.insert(Target).second) {
             Pending.push_back(Target);
-            ResultJoinReads.insert(Target);
+            ArgumentJoinReads.try_emplace(Target, Request->second);
           }
         }
     }
@@ -1659,13 +1683,14 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
           Reader.conversion(Target, Read, &Read != &Local, Low, Ahead);
       if (!Conversion.Body)
         continue;
-      // This extra query asks only whether the joined result is read.
+      // This extra query checks for no inputs or just the first one.
       // Do not turn an unproved higher live-in into additional arguments
       // at every call to a previously unnamed entry.
-      if (ResultJoinReads.contains(Target)) {
+      if (auto Join = ArgumentJoinReads.find(Target);
+          Join != ArgumentJoinReads.end()) {
         const auto &Callee = *Conversion.Body;
         if (Callee.IsVariadic || Callee.SkippedSSA ||
-            Callee.Params.size() > 1 ||
+            Callee.Params.size() < Join->second || Callee.Params.size() > 1 ||
             (!Callee.Params.empty() &&
              Callee.Params.front().RegOff !=
                  getTargetRegInfo(Img.Arch).IntReturnReg))

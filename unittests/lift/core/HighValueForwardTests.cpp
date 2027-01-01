@@ -1057,6 +1057,38 @@ int main(void) {
   }
 }
 
+TEST(HighValueForward, ALoopLimitAndASampledBitKeepSeparateExits) {
+  HighStmt Break;
+  Break.Kind = StmtKind::Break;
+  auto Count = local(1, NdType::makeInt(8, false));
+  auto Sample = local(2, NdType::makeInt(8, false));
+  auto Read = HighExpr::makeLoad(input(), Sample->Type);
+  auto Limit = op(NdOp::INT_LESSEQUAL, Count, constant(3), true);
+  auto View = std::make_shared<HighExpr>();
+  View->Kind = ExprKind::Cast;
+  View->CastTo = View->Type = NdType::makeInt(8, true);
+  View->Operands = {Sample};
+  auto Busy = op(NdOp::INT_NOTEQUAL, op(NdOp::INT_AND, View, constant(8)),
+                 constant(0), true);
+  auto Exit = HighExpr::makeUnary(NdOp::BOOL_NOT,
+                                  op(NdOp::BOOL_AND, Limit, Busy, true));
+  auto F = function(
+      "wait_bit",
+      {assign(Count, constant(0)),
+       loop(constant(1), {assign(Sample, Read),
+                          assign(Count, op(NdOp::INT_ADD, Count, constant(1))),
+                          when(Exit, {Break})}),
+       result(Count)});
+  const auto C = emit({F});
+  EXPECT_EQ(llvm::StringRef(C).count("break;"), 2u) << C;
+  compileAndRun(C + R"(
+int main(void) {
+  uint64_t done = 1, busy = 9;
+  return wait_bit((uintptr_t)&done) != 1 || wait_bit((uintptr_t)&busy) != 4;
+}
+)");
+}
+
 TEST(HighValueForward, ADirectFlagOrAnEagerOperatorIsNotACursorGuard) {
   HighStmt Break;
   Break.Kind = StmtKind::Break;

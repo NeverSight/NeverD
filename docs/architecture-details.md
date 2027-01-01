@@ -1636,6 +1636,10 @@ call on each path. For a direct BL from original Thumb code into executable
 Thumb code, the bounded reader may check an unnamed callee for zero inputs
 or a single R0 input. This extra query does not establish a wider signature,
 add a root, replace an explicit prototype or cross a byte patch.
+When a secondary argument register joins at a block that immediately sets
+R0 to a literal and calls, check whether the callee reads only R0. The
+explicit setup is a lower bound for this query, including when different
+join sites call the same entry. A missing callee input cannot erase it.
 
 HighIR consumes a direct call's recovered argument list as a whole, including
 empty lists and unavailable interior slots. Its local setup scan cannot append
@@ -26198,6 +26202,8 @@ continuation, the default returns, and each case keeps the address of
 its own comparison. A repeated load or an intervening write is not such
 a test. For a loop exit, keep a short-circuited indirect read in its
 own guard: a cursor check must still precede its sentinel read.
+Likewise, show a timeout separately from a masked status test on an
+already captured sample. Keep the read in place, even on the timeout path.
 Never split an eager bitwise operator this way.
 
 At the end of a void function a single predicated word store can show
