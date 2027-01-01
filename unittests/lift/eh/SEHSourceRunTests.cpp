@@ -461,7 +461,8 @@ TEST(SEHSourceRuns, AFilterReturnsOneWordAndItsParentReturnsTwo) {
          "normal b 0 0\n"
          "high 55667788 1122ee44 1122ee44 55667788 4433ee11 4433ee11",
          Level,
-         Machine::X86});
+         Machine::X86,
+         /*CheckFormat=*/true});
   }
 }
 
@@ -693,7 +694,8 @@ TEST(SEHSourceRuns, AFilterReadsTheSlotTheCallbackReplaced) {
                                   "24 42 0 11d3184455a57788 99aabbccddeeff00\n"
                                   "51 42 0 11d3334455a57788 99aabbccddeeff00",
                                   Level,
-                                  For});
+                                  For,
+                                  /*CheckFormat=*/true});
     }
 }
 

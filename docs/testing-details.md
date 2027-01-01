@@ -31393,6 +31393,16 @@ word when the caller overwrites the slot, changes the target or uses an
 outgoing word to supply it. Check argument counts in the emitted C as
 well as offsets in MedIR. `AReloadedTargetCanHaveAnIndependentReceiver`
 runs a separate push and an ECX receiver through the same register call.
+
+`I386CallContract.AFormatArgumentCanBeReloadedFromAnAdjacentLocal`
+covers a Win32 call through an import slot or its jump stub. Realign
+ESP and fill the second argument from the word immediately above it.
+Check the positions in both pipelines. Keep a real extra word, a
+partially read or overwritten word, a word consumed by a wide integer
+or a dynamic width, and the whole tail when the format or import is
+uncertain. In `SEHSourceRuns.AFilterReturnsOneWordAndItsParentReturnsTwo`
+the unoptimized caller spills three values above six `%x` arguments.
+The format check must see exactly six conversions and six values.
 `I386CallContract.AStoreWiderThanASlotFillsEachSlotItCovers` checks both C
 routes with optimization enabled and disabled. An independent 32-bit provider
 observes both words of a wide outgoing store and later overwrites of either

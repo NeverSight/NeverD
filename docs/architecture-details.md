@@ -34896,6 +34896,16 @@ incompatible word invalidates the whole mapping. Never fold the
 following string into the pair or discard additional Win32 arguments
 on the strength of the format alone.
 
+The call pass uses the same complete format from `libc::windowsFormatText`
+for an eager Win32 CRT import. A realigned frame can lose its distance
+from the entry stack pointer while slots relative to the call remain
+exact. In a reserved area, require a whole store for every recovered word
+at a fixed ESP. Above the last required word each candidate must be an
+earlier store that feeds an argument through a full reload. Verify that
+exact load result at the later store. An extra value, a different import
+or an intervening overwrite preserves the entire suffix. Keep each local
+access in the graph independently of the argument count.
+
 Attribute each borrowed read and write to its call so the filter and
 handler observe the changed bytes. Escaping pointers, a partial
 use of a saved register or a call outside the checked leaf contracts

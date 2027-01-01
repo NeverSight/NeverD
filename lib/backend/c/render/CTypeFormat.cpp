@@ -25,7 +25,6 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
-#include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/loader/RelocationProvenance.h"
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
@@ -722,68 +721,6 @@ std::optional<std::string> imageStringComment(const BinaryImage *Img,
   return Bytes ? bytesStringComment(*Bytes) : std::nullopt;
 }
 
-/// The complete format, not the escaped and possibly shortened preview.
-static std::optional<strings::FoundString>
-windowsFormatText(const BinaryImage &Image, va_t Addr,
-                  const libc::LibCVariadicForward &Routine, bool CodeOnly) {
-  const Section *Sec = Image.getSectionFor(Addr);
-  if (!Sec || (CodeOnly && !Sec->isExecutable()) || Sec->isWritable())
-    return std::nullopt;
-  const uint64_t Offset = Addr - Sec->VA;
-  if (Offset >= Sec->FileSz)
-    return std::nullopt;
-  const size_t Window =
-      std::min<uint64_t>(std::min(Sec->Size, Sec->FileSz) - Offset,
-                         limits::backend::kCTypeFormatStringWindow);
-  const auto *Bytes = Image.readVA(Addr, Window);
-  if (!Bytes)
-    return std::nullopt;
-
-  // This is a typed read, not string discovery. Even L"%d" is a complete
-  // format, though it has too few letters for the wide-text heuristic.
-  const auto Type = libc::forwardFixedType(Routine, Routine.FixedCount - 1,
-                                           libc::LibCVariant::Windows);
-  const bool Wide = Type == "const wchar_t *";
-  if (!Wide && Type != "const char *")
-    return std::nullopt;
-  const unsigned Unit = Wide ? 2 : 1;
-  size_t Length = 0;
-  while (Length + Unit <= Window &&
-         (Bytes[Length] || (Wide && Bytes[Length + 1])))
-    Length += Unit;
-  if (!Length || Length + Unit > Window)
-    return std::nullopt;
-  // Check exactly the text and terminator, not unrelated fixups later in
-  // the scan window. A code section proves storage, not literal identity.
-  const auto Storage =
-      Sec->isExecutable() ? readImmutableCodeBytes(Image, Addr, Length + Unit)
-                          : readImmutableImageBytes(Image, Addr, Length + Unit);
-  if (!Storage)
-    return std::nullopt;
-  strings::FoundString Text;
-  Text.Kind = Wide ? strings::Encoding::UTF16LE : strings::Encoding::UTF8;
-  Text.Bytes = Length;
-  bool Valid = true;
-  strings::decode(llvm::ArrayRef(*Storage).take_front(Length), Text.Kind,
-                  [&](const strings::DecodedCharacter &C) {
-                    const auto Code = C.Code[0];
-                    if (!C.Codes ||
-                        (!strings::isShownCharacter(Code) && Code != '\t' &&
-                         Code != '\n' && Code != '\r')) {
-                      Valid = false;
-                      return;
-                    }
-                    char Buffer[UNI_MAX_UTF8_BYTES_PER_CODE_POINT];
-                    char *End = Buffer;
-                    llvm::ConvertCodePointToUTF8(Code, End);
-                    Text.Text.append(Buffer, End);
-                    ++Text.Chars;
-                  });
-  if (!Valid)
-    return std::nullopt;
-  return Text;
-}
-
 std::optional<std::string> codeFormatStringComment(const BinaryImage &Image,
                                                    va_t Addr,
                                                    llvm::StringRef Callee,
@@ -794,7 +731,7 @@ std::optional<std::string> codeFormatStringComment(const BinaryImage &Image,
       libc::libcFormatRoutine(Callee, libc::LibCVariant::Windows);
   if (!Routine || Index + 1 != Routine->FixedCount)
     return std::nullopt;
-  const auto Text = windowsFormatText(Image, Addr, *Routine, true);
+  const auto Text = libc::windowsFormatText(Image, Addr, *Routine, true);
   if (!Text)
     return std::nullopt;
   return quotedStringText(Text->Kind, Text->Text);
@@ -829,7 +766,7 @@ c_detail::windowsPrintfCall(const BinaryImage *Image, llvm::StringRef Callee,
   if (!Format.Immediate || Format.Bytes != Image->getPointerSize())
     return Call;
   const auto Text =
-      windowsFormatText(*Image, *Format.Immediate, *Routine, false);
+      libc::windowsFormatText(*Image, *Format.Immediate, *Routine, false);
   if (!Text)
     return Call;
   const auto Tail = libc::windowsPrintfArguments(
