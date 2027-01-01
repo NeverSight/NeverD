@@ -32,6 +32,10 @@ if(NEVERD_BUILD_WEB_MCP)
   add_subdirectory(neverd-web-mcp)
 endif()
 if(NEVERD_HARNESS_ENABLED)
+  # Find Qt6 Core and Qml in this parent scope so QtDeploySupport.cmake sees
+  # Qt6QmlDeploySupport.cmake from the shared Qt6::Core target instead of
+  # inheriting only neverd-harness's sibling-scoped Qt6::Core.
+  find_package(Qt6 6.12 REQUIRED COMPONENTS Core Qml)
   add_subdirectory(neverd-harness)
   add_subdirectory(neverd-harness-gui)
   add_subdirectory(neverd-harness-tui)

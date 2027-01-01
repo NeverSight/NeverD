@@ -653,6 +653,23 @@ class PackageCliTests(unittest.TestCase):
                 pack.verify_standalone(payload, "linux-x86_64")
 
 
+    def test_verify_skips_running_cross_built_linux_binaries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            payload = Path(directory) / "payload"
+            (payload / "bin").mkdir(parents=True)
+            for name in ("neverd", "neverd-cli"):
+                write_elf(payload / "bin" / name, machine=183)
+                (payload / "bin" / name).chmod(0o755)
+            with mock.patch.object(pack, "elf_host_machine", return_value=62), \
+                    mock.patch.object(pack.subprocess, "run") as run:
+                pack.verify_standalone(payload, "linux-arm64")
+            run.assert_not_called()
+            with mock.patch.object(pack, "elf_host_machine", return_value=183), \
+                    mock.patch.object(pack.subprocess, "run",
+                                      return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+                pack.verify_standalone(payload, "linux-arm64")
+            run.assert_called_once()
+
 def write_elf(path: Path, machine: int = 62) -> None:
     """Write a minimal ELF64 little-endian header with the given e_machine."""
     header = bytearray(64)

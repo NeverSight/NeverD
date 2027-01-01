@@ -147,7 +147,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
     execute_process(COMMAND \"${Python3_EXECUTABLE}\" -I -S
       \"${CMAKE_CURRENT_LIST_DIR}/../tools/neverd-gui/stage_linux_python.py\"
       \"${_neverd_python_version}\" \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\"
-      \"${_neverd_resource_dir}\" COMMAND_ERROR_IS_FATAL ANY)
+      \"${_neverd_resource_dir}\" \"${CMAKE_SYSTEM_PROCESSOR}\" COMMAND_ERROR_IS_FATAL ANY)
   ")
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
