@@ -17,6 +17,8 @@ enum {
   Ftruncate = 77,
   UnlinkAt = 263,
   RenameAt2 = 316,
+  CopyRange = 326,
+  Sendfile = 40,
   ReadlinkAt = 267,
   Stat = 5,
   Exit = 60
@@ -33,6 +35,8 @@ enum {
   Ftruncate = 46,
   UnlinkAt = 35,
   RenameAt2 = 276,
+  CopyRange = 285,
+  Sendfile = 71,
   ReadlinkAt = 78,
   Stat = 80,
   Exit = 93
@@ -283,12 +287,73 @@ U rename_replace(U Route) {
   return 0;
 }
 
+static long send_bytes(U Route, int Out, int In, long *Offset, U Count) {
+#ifdef __ANDROID__
+  if (Route >= 2) {
+    extern int *__errno(void);
+    extern long sendfile(int, int, long *, U), sendfile64(int, int, long *, U);
+    *__errno() = 74;
+    long R = Route == 2 ? sendfile(Out, In, Offset, Count)
+                        : sendfile64(Out, In, Offset, Count);
+    if (R == -1)
+      return -*__errno();
+    return *__errno() == 74 ? R : -4096;
+  }
+#endif
+  return checkedCall(Route, Sendfile, Out, In, (U)Offset, Count, 0, 0);
+}
+
+U file_transfer(U Route) {
+  const U A = (U) "/fixture/data", B = (U) "/fixture/moved";
+  long From = 1, To = 5;
+  if (call6(OpenAt, -100, A, 2, 0, 0, 0) != 3 ||
+      call6(OpenAt, -100, B, 2, 0, 0, 0) != 4 ||
+      call6(Dup, 3, 0, 0, 0, 0, 0) != 5 ||
+      call6(OpenAt, -100, B, 1 | 02000, 0, 0, 0) != 6 ||
+      call6(OpenAt, -100, B, 0, 0, 0, 0) != 7)
+    return 1;
+  if (checkedCall(Route, CopyRange, 3, (U)&From, 4, (U)&To, 9, 0) != 5 ||
+      From != 6 || To != 10 || call6(Seek, 5, 0, 1, 0, 0, 0) ||
+      call6(Seek, 4, 0, 1, 0, 0, 0) || send_bytes(Route, 4, 3, &From, 1) ||
+      From != 6)
+    return 2;
+  From = 2;
+  if (send_bytes(Route, 4, 5, &From, 2) != 2 || From != 4 ||
+      send_bytes(Route, 4, 3, 0, 2) != 2 ||
+      checkedCall(Route, CopyRange, 5, 0, 4, 0, 2, 0) != 2 ||
+      call6(Seek, 3, 0, 1, 0, 0, 0) != 4 || call6(Seek, 4, 0, 1, 0, 0, 0) != 6)
+    return 3;
+  From = 8;
+  if (checkedCall(Route, CopyRange, 4, (U)&From, 4, (U)&To, 4, 0) != 2 ||
+      From != 10 || To != 12)
+    return 4;
+  From = 1;
+  To = 2;
+  if (checkedCall(Route, CopyRange, 3, (U)&From, 5, (U)&To, 2, 0) != -22 ||
+      checkedCall(Route, CopyRange, 3, (U)&From, 4, (U)&To, 1, 1) != -22 ||
+      checkedCall(Route, CopyRange, 3, (U)&From, 6, (U)&To, 1, 0) != -9 ||
+      checkedCall(Route, CopyRange, 3, 0, 7, 0, 1, 0) != -9 ||
+      send_bytes(Route, 6, 3, &From, 1) != -22 ||
+      send_bytes(Route, 7, 3, &From, 1) != -9 || From != 1 || To != 2)
+    return 5;
+  unsigned char Buf[16];
+  const unsigned char Expected[] = {0x41, 10, 0,   255,  0x41, 10,
+                                    0x41, 10, 128, 0x5a, 128,  0x5a};
+  if (call6(ReadAt, 7, (U)Buf, sizeof(Buf), 0, 0, 0) != sizeof(Expected))
+    return 6;
+  for (U I = 0; I < sizeof(Expected); ++I)
+    if (Buf[I] != Expected[I])
+      return 7;
+  return 0;
+}
+
 #ifndef __ANDROID__
 void process_main(U *Stack) {
   U Mode = Stack[0] > 1 ? *(char *)Stack[2] : 0;
   U Status = Mode == 's'   ? seek_extents(0)
              : Mode == 'u' ? unlink_open(0)
              : Mode == 'r' ? rename_replace(0)
+             : Mode == 'c' ? file_transfer(0)
                            : truncate_io(0);
   call6(Exit, Status, 0, 0, 0, 0, 0);
   __builtin_trap();

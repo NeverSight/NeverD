@@ -175,6 +175,73 @@ TEST_P(LinuxFileNamespace, StatxRejectsMixedPermissionsWithoutWritingAPrefix) {
   EXPECT_EQ(bytes(Base + 8192 - 128, 128), Before);
 }
 
+TEST_P(LinuxFileNamespace, FileTransferPublishesBothOffsetsAfterLateFault) {
+  trackWrites();
+  const auto In = open("/files/data"), Out = open("/files/data", 2);
+  constexpr uint64_t Src = Base + 4096, Dst = Base + 512;
+  llvm::cantFail(cpu().writeInteger(Src, 0, 8));
+  llvm::cantFail(cpu().writeInteger(Dst, 4, 8));
+  llvm::cantFail(
+      cpu().addressSpace()->protect(Src, 4096, Read | UserAccessible));
+
+  // The copy succeeds before the failed offset store. The second explicit
+  // cursor still advances, while the open descriptions retain their offsets.
+  EXPECT_EQ(call(ServiceKind::CopyFileRange, In, Src, Out, Dst, 2),
+            uint64_t(-14));
+  EXPECT_EQ(llvm::support::endian::read64le(bytes(Dst, 8).data()), 6u);
+  EXPECT_EQ(call(ServiceKind::Lseek, In, 0, 1), 0u);
+  EXPECT_EQ(call(ServiceKind::Lseek, Out, 0, 1), 0u);
+  EXPECT_EQ(call(ServiceKind::PRead, In, Base + 64, 8, 0), 6u);
+  EXPECT_EQ(bytes(Base + 64, 6),
+            (std::vector<uint8_t>{'a', 'b', 'c', 0, 'a', 'b'}));
+
+  ASSERT_EQ(call(ServiceKind::Lseek, Out, 6, 0), 6u);
+  EXPECT_EQ(call(ServiceKind::Sendfile, Out, In, Src, 1), uint64_t(-14));
+  EXPECT_EQ(call(ServiceKind::Lseek, Out, 0, 1), 7u);
+  EXPECT_EQ(call(ServiceKind::Lseek, In, 0, 1), 0u);
+  EXPECT_EQ(call(ServiceKind::PRead, In, Base + 64, 1, 6), 1u);
+  EXPECT_EQ(bytes(Base + 64, 1)[0], 'a');
+
+  // Only sendfile writes an explicit offset back after a zero result or
+  // descriptor error. Both services must reject a failed input fetch.
+  EXPECT_EQ(call(ServiceKind::Sendfile, Out, In, Src, 0), uint64_t(-14));
+  EXPECT_EQ(call(ServiceKind::Sendfile, Out, 99, Src, 1), uint64_t(-14));
+  EXPECT_EQ(call(ServiceKind::CopyFileRange, In, Src, Out, 0, 0), 0u);
+  EXPECT_EQ(call(ServiceKind::CopyFileRange, 99, 1, Out, 0, 1), uint64_t(-9));
+  EXPECT_EQ(call(ServiceKind::CopyFileRange, In, 1, Out, 0, 1), uint64_t(-14));
+  EXPECT_EQ(call(ServiceKind::Sendfile, Out, 99, 1, 1), uint64_t(-14));
+}
+
+TEST_P(LinuxFileNamespace, FileTransferChecksOverlapAndReservationBeforeWrite) {
+  const auto In = open("/files/data"), Out = open("/files/data", 2);
+  ASSERT_EQ(call(ServiceKind::Lseek, Out, 1, 0), 1u);
+  EXPECT_EQ(call(ServiceKind::CopyFileRange, In, 0, Out, 0, 2), uint64_t(-22));
+  EXPECT_EQ(call(ServiceKind::Lseek, Out, 0, 1), 1u);
+  EXPECT_EQ(call(ServiceKind::Lseek, In, 0, 1), 0u);
+
+  ASSERT_EQ(call(ServiceKind::Lseek, Out, 8191, 0), 8191u);
+  EXPECT_FALSE(call(ServiceKind::CopyFileRange, In, 0, Out, 0, 2));
+  EXPECT_NE(Report.Diagnostic.find("reservation"), std::string::npos);
+  EXPECT_EQ(call(ServiceKind::Lseek, Out, 0, 1), 8191u);
+  EXPECT_EQ(call(ServiceKind::Lseek, In, 0, 1), 0u);
+  EXPECT_EQ(call(ServiceKind::PRead, In, Base + 64, 8, 0), 3u);
+  EXPECT_EQ(bytes(Base + 64, 3), (std::vector<uint8_t>{'a', 'b', 'c'}));
+}
+
+TEST_P(LinuxFileNamespace, FileTransferTreatsCrossDeviceCopiesSeparately) {
+  Options.LinuxFiles->Files["/files/input"] = {'x', 'y'};
+  auto M = Options.LinuxFiles->Metadata.at("/files/data");
+  ++M.Device;
+  ++M.Inode;
+  M.Size = 2;
+  Options.LinuxFiles->Metadata["/files/input"] = M;
+  const auto In = open("/files/input"), Out = open("/files/data", 2);
+  EXPECT_EQ(call(ServiceKind::CopyFileRange, In, 0, Out, 0, 2), uint64_t(-18));
+  EXPECT_EQ(call(ServiceKind::Sendfile, Out, In, 0, 2), 2u);
+  EXPECT_EQ(call(ServiceKind::PRead, Out, Base + 64, 8, 0), 3u);
+  EXPECT_EQ(bytes(Base + 64, 3), (std::vector<uint8_t>{'x', 'y', 'c'}));
+}
+
 TEST_P(LinuxFileNamespace, RenamePreservesOpenObjectIdentityAndLiveNamespace) {
   enableFileRename(Options);
   auto Valid = linux_model::validateFileOptions(*Options.LinuxFiles);
