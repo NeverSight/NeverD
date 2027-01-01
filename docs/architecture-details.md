@@ -26494,6 +26494,11 @@ call and the second comparison in order on the right of `&&`. A visible
 integer capture stays an assignment there, with its own source span.
 An intervening store, a nonlocal entry or a protected call keeps the
 nested branches. HighIR never evaluates the guarded operand eagerly.
+When both arms of a logical AND or OR merely assign the complementary
+constants zero and one to the same integer temporary, HighC assigns the
+truth value directly. The load on the right stays conditional and both
+definitions remain navigable. A different constant or destination keeps
+the decision explicit.
 
 HighC can put a short exit before nested work instead of enclosing the
 work in an `else`. A write on the exit path stays before the transfer.

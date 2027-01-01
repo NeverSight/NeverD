@@ -2568,6 +2568,40 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     };
     if (ElseIf != &Stmt)
       emitIndent(Indent);
+    // C's logical operators already produce precisely zero or one. A
+    // materialized truth value needs neither another branch nor a ternary.
+    // Keep both edge definitions mapped to the resulting assignment.
+    if (HasElse && ElseIf != &Stmt && PlainArm(Stmt.Body) &&
+        PlainArm(Stmt.ElseBody) && GotoTargets.empty() &&
+        GotoTargetUses.empty() && ItaniumInvokes.empty() &&
+        MsvcInvokes.empty() && Stmt.Cond->Kind == ExprKind::BinOp &&
+        (Stmt.Cond->Op == NdOp::BOOL_AND || Stmt.Cond->Op == NdOp::BOOL_OR)) {
+      auto SetsBit = [&](const HighStmt &S) {
+        return S.Kind == StmtKind::Assign && S.Dst && S.Val && S.Val->Type &&
+               S.Val->Kind == ExprKind::Const && S.Val->ConstVal <= 1 &&
+               S.Val->Type->Kind == NdTypeKind::Int && !S.KeepsName &&
+               !S.LeavesTry && !S.AbnormalExit && !stmtHiddenFromC(S) &&
+               !stmtSuppressedAsDead(S) &&
+               plainIntegerCarrier(*this, *S.Dst, S.Val->Type->Size);
+      };
+      const auto &Yes = Stmt.Body.front();
+      const auto &No = Stmt.ElseBody.front();
+      if (SetsBit(Yes) && SetsBit(No) &&
+          Yes.Val->ConstVal != No.Val->ConstVal &&
+          highSourceLocalIdentity(Yes.Dst->Var) ==
+              highSourceLocalIdentity(No.Dst->Var) &&
+          varName(Yes.Dst->Var) == varName(No.Dst->Var)) {
+        const auto Predicate = condStr(*Stmt.Cond);
+        writeObserved(Yes, [&] {
+          writeObserved(No, [&] {
+            OS << varName(Yes.Dst->Var) << " = "
+               << (Yes.Val->ConstVal ? Predicate : "!(" + Predicate + ")")
+               << ";\n";
+          });
+        });
+        break;
+      }
+    }
     if (Stmt.Kind == StmtKind::If && ElseIf != &Stmt &&
         Stmt.Cond->Op == NdOp::INT_NOTEQUAL && !GoLowered &&
         GotoTargets.empty() && GotoTargetUses.empty() && !FinallyTest &&
