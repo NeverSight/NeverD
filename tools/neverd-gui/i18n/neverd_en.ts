@@ -1522,6 +1522,10 @@
         <translation>Length</translation>
     </message>
     <message>
+        <source>Size</source>
+        <translation>Size</translation>
+    </message>
+    <message>
         <source>Names</source>
         <translation>Names</translation>
     </message>
@@ -6059,6 +6063,10 @@ Double-click to go to the declaration.</translation>
         <translation>Automatically apply bundled signatures when opening a file</translation>
     </message>
     <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>No bundled signature folder at %1</translation>
+    </message>
+    <message>
         <source>Match signatures from the signature folder beside the executable.</source>
         <translation>Match signatures from the signature folder beside the executable.</translation>
     </message>
@@ -8051,6 +8059,18 @@ Original target: %1</translation>
     <message>
         <source>No bundled signature folder at %1</source>
         <translation>No bundled signature folder at %1</translation>
+    </message>
+    <message>
+        <source>Could not open %1: %2</source>
+        <translation>Could not open %1: %2</translation>
+    </message>
+    <message>
+        <source>Open a file before applying bundled signatures</source>
+        <translation>Open a file before applying bundled signatures</translation>
+    </message>
+    <message>
+        <source>unknown error</source>
+        <translation>unknown error</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>
@@ -17257,6 +17277,10 @@ Install with: %2</translation></message></context>
     <message>
         <source>No signature library was found. Download it here?</source>
         <translation>No signature library was found. Download it here?</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it here? (%1)</source>
+        <translation>No signature library was found. Download it here? (%1)</translation>
     </message>
     <message>
         <source>Extracting and installing signatures…</source>

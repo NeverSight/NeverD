@@ -1522,6 +1522,10 @@
         <translation>Lunghezza</translation>
     </message>
     <message>
+        <source>Size</source>
+        <translation>Dimensione</translation>
+    </message>
+    <message>
         <source>Names</source>
         <translation>Nomi</translation>
     </message>
@@ -6059,6 +6063,10 @@ Fai doppio clic per andare alla dichiarazione.</translation>
         <translation>Applica automaticamente le firme incluse quando apri un file</translation>
     </message>
     <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>Nessuna cartella di firme incluse in %1</translation>
+    </message>
+    <message>
         <source>Match signatures from the signature folder beside the executable.</source>
         <translation>Cerca le firme nella cartella signature accanto al file eseguibile.</translation>
     </message>
@@ -8051,6 +8059,18 @@ Destinazione originale: %1</translation>
     <message>
         <source>No bundled signature folder at %1</source>
         <translation>Nessuna cartella di firme incluse in %1</translation>
+    </message>
+    <message>
+        <source>Could not open %1: %2</source>
+        <translation>Impossibile aprire %1: %2</translation>
+    </message>
+    <message>
+        <source>Open a file before applying bundled signatures</source>
+        <translation>Apri un file prima di applicare le firme incluse</translation>
+    </message>
+    <message>
+        <source>unknown error</source>
+        <translation>errore sconosciuto</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>
@@ -17257,6 +17277,10 @@ Installa con: %2</translation></message></context>
     <message>
         <source>No signature library was found. Download it here?</source>
         <translation>Nessuna libreria di firme trovata. Scaricarla qui?</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it here? (%1)</source>
+        <translation>Nessuna libreria di firme trovata. Scaricarla qui? (%1)</translation>
     </message>
     <message>
         <source>Extracting and installing signatures…</source>

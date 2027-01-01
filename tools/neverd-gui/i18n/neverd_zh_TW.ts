@@ -1522,6 +1522,10 @@
         <translation>長度</translation>
     </message>
     <message>
+        <source>Size</source>
+        <translation>大小</translation>
+    </message>
+    <message>
         <source>Names</source>
         <translation>名稱</translation>
     </message>
@@ -6053,6 +6057,10 @@ Double-click to go to the declaration.</source>
         <translation>開啟檔案時自動套用內建簽章</translation>
     </message>
     <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>%1 中沒有內建簽章庫</translation>
+    </message>
+    <message>
         <source>Match signatures from the signature folder beside the executable.</source>
         <translation>從執行檔旁的 signature 資料夾比對簽章。</translation>
     </message>
@@ -8045,6 +8053,18 @@ Original target: %1</source>
     <message>
         <source>No bundled signature folder at %1</source>
         <translation>%1 中沒有內建簽章庫</translation>
+    </message>
+    <message>
+        <source>Could not open %1: %2</source>
+        <translation>無法開啟 %1：%2</translation>
+    </message>
+    <message>
+        <source>Open a file before applying bundled signatures</source>
+        <translation>請先開啟檔案，再套用內建簽章</translation>
+    </message>
+    <message>
+        <source>unknown error</source>
+        <translation>未知錯誤</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>
@@ -17220,6 +17240,10 @@ Install with: %2</source><translation>已下載的軟體包：%1
     <message>
         <source>No signature library was found. Download it here?</source>
         <translation>找不到簽名庫。要下載到下列位置嗎？</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it here? (%1)</source>
+        <translation>找不到簽名庫。要下載到下列位置嗎？（%1）</translation>
     </message>
     <message>
         <source>Extracting and installing signatures…</source>

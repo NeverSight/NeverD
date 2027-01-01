@@ -1522,6 +1522,10 @@
         <translation>長さ</translation>
     </message>
     <message>
+        <source>Size</source>
+        <translation>サイズ</translation>
+    </message>
+    <message>
         <source>Names</source>
         <translation>名前</translation>
     </message>
@@ -6053,6 +6057,10 @@ Double-click to go to the declaration.</source>
         <translation>ファイルを開くときに付属のシグネチャを自動適用</translation>
     </message>
     <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>%1 に付属のシグネチャフォルダーがありません</translation>
+    </message>
+    <message>
         <source>Match signatures from the signature folder beside the executable.</source>
         <translation>実行ファイルと同じ場所にある signature フォルダーからシグネチャを照合します。</translation>
     </message>
@@ -8045,6 +8053,18 @@ Original target: %1</source>
     <message>
         <source>No bundled signature folder at %1</source>
         <translation>%1 に付属のシグネチャフォルダーがありません</translation>
+    </message>
+    <message>
+        <source>Could not open %1: %2</source>
+        <translation>%1 を開けませんでした: %2</translation>
+    </message>
+    <message>
+        <source>Open a file before applying bundled signatures</source>
+        <translation>付属のシグネチャを適用する前にファイルを開いてください</translation>
+    </message>
+    <message>
+        <source>unknown error</source>
+        <translation>不明なエラー</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>
@@ -17220,6 +17240,10 @@ Install with: %2</source><translation>ダウンロードしたパッケージ: %
     <message>
         <source>No signature library was found. Download it here?</source>
         <translation>シグネチャライブラリが見つかりません。以下の場所にダウンロードしますか？</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it here? (%1)</source>
+        <translation>シグネチャライブラリが見つかりません。以下の場所にダウンロードしますか？（%1）</translation>
     </message>
     <message>
         <source>Extracting and installing signatures…</source>
