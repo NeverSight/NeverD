@@ -88,6 +88,21 @@ writable RAM alone cannot identify a device. Each read is a separate statement,
 even if its result is unused. The target environment supplies the device
 behavior.
 
+## BIOS division
+
+In a cartridge or multiboot image, the service number is the top byte of
+an ARM SWI operand or the entire Thumb immediate. Div (06h) divides the
+signed value in r0 by r1. DivArm (07h) exchanges the operands. Both set r0
+to the quotient truncated toward zero, r1 to the signed remainder and r3
+to the unsigned magnitude of the quotient. The Fast listing names the
+two services separately. High C shares one signed division helper.
+
+The C outputs widen the signed division to represent the quotient of
+INT32_MIN and -1 before narrowing to the low 32 bits. Division by zero
+has no reliable returning BIOS result. The outputs trap on that path,
+even if the caller discards all results. See [GBATEK, BIOS arithmetic
+functions](https://rust-console.github.io/gbatek-gbaonly/#bios-arithmetic-functions).
+
 ## Multiboot programs in work RAM
 
 Use the binary loader to place a downloaded image at the start of external
@@ -151,5 +166,5 @@ strings. The inspector creates no save memory from this evidence.
 This is static analysis of linear cartridges and explicitly placed
 multiboot images. Header recognition alone does not verify that a file
 boots. Code copied from ROM into RAM, hardware registers, external save
-storage and BIOS services require additional information. A flat ARM
+storage and other BIOS services require additional information. A flat ARM
 mapping outside these layouts keeps the supplied placement.

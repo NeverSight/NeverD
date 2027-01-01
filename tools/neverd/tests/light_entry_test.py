@@ -299,6 +299,60 @@ class LightEntry(unittest.TestCase):
                     if name:
                         self.assertEqual(text.count(name), count, text)
 
+    def test_cartridge_bios_division_preserves_all_results(self):
+        image = self.root / "bios.gba"
+        for number, name in ((6, b"gba_swi_div"), (7, b"gba_swi_divarm")):
+            for thumb in (False, True):
+                for result, arm_op, thumb_op in [
+                    ("quotient", "", ""),
+                    ("remainder", "0100a0e1", "0846"),
+                    ("absolute", "0300a0e1", "1846"),
+                    ("all", "010080e0 030080e0", "4018 c018"),
+                ]:
+                    # r1 = 3. The instruction replaces it with the remainder.
+                    if thumb:
+                        code = f"01208fe2 12ff2fe1 0321 {number:02x}df {thumb_op} 7047"
+                    else:
+                        code = f"0310a0e3 0000{number:02x}ef {arm_op} 1eff2fe1"
+                    image.write_bytes(cartridge(bytes.fromhex(code)))
+                    for args in (("decompile", "--language=c"),
+                                 ("decompile", "--language=c", "--llvm"),
+                                 ("fast-decompile",)):
+                        with self.subTest(number=number, thumb=thumb, result=result, args=args):
+                            status, text, _, _ = self.both(*args, image)
+                            self.assertEqual(status, 0, text)
+                            self.assertNotIn(b"not-decompiled", text)
+                            self.assertNotIn(b"left out:", text)
+                            self.assertNotIn(b"<arm_acle.h>", text)
+                            self.assertNotIn(b"__svc(", text)
+                            self.assertNotIn(b'"svc', text)
+                            self.assertNotIn(b"return 3;", text)
+                            self.assertNotIn(b"return arg3;", text)
+                            self.assertIn(b"return ", text)
+                            if args == ("fast-decompile",):
+                                self.assertIn(name + b"(", text)
+
+    def test_cartridge_bios_division_unused_quotient_can_still_trap(self):
+        image = self.root / "div.gba"
+        # swi 6 with both operands unknown, then set r0 to a constant.
+        image.write_bytes(cartridge(bytes.fromhex("000006ef 6400a0e3 1eff2fe1")))
+        for args in (("decompile", "--language=c"),
+                     ("decompile", "--language=c", "--llvm"),
+                     ("fast-decompile",)):
+            with self.subTest(args=args):
+                status, text, _, _ = self.both(*args, image)
+                self.assertEqual(status, 0, text)
+                self.assertNotIn(b"not-decompiled", text)
+                self.assertNotIn(b"left out:", text)
+                self.assertIn(b"return ", text)
+                if args == ("fast-decompile",):
+                    self.assertIn(b"__gba_swi_div(r0, r1);", text)
+                else:
+                    self.assertIn(b"__builtin_trap()", text)
+                    if "--llvm" not in args:
+                        self.assertIn(b"gba_swi_div(arg0, arg1);", text)
+                        self.assertIn(b"(int64_t)numerator / denominator", text)
+
     def test_cartridge_signed_halfword_access(self):
         image = self.root / "signed.gba"
         for args in (("decompile", "--language=c"),

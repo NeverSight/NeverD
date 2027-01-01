@@ -32,6 +32,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64SystemHint.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64WritebackMemory.h"
 #include "neverd/ir/intrinsics/ARM/ARMExclusive.h"
+#include "neverd/ir/intrinsics/ARM/GameBoyAdvanceBIOS.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
@@ -146,6 +147,20 @@ inline bool aarch64SVECPAMedShapeIsValid(const MedOp &Op) {
          aarch64_sve::cpaOperation(
              static_cast<Intrinsic>(Op.Inputs[0].ConstVal))
              .has_value();
+}
+
+/// Div and DivArm read two machine words and define one quotient. The
+/// remaining results are explicit arithmetic in the lift.
+inline bool gbaDivisionMedShapeIsValid(const MedOp &Op) {
+  return hasValidMedIntrinsicId(Op) && Op.NumInputs == 3 &&
+         gba::isDivision(static_cast<Intrinsic>(Op.Inputs[0].ConstVal)) &&
+         Op.Inputs[1].Size == sizeof(uint32_t) &&
+         Op.Inputs[2].Size == sizeof(uint32_t) &&
+         Op.Output.Size == sizeof(uint32_t) &&
+         (Op.Output.Kind == MedVar::Reg || Op.Output.Kind == MedVar::Temp) &&
+         Op.IntrinsicOutputs.empty() &&
+         Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+         Op.MemoryOrdering == NdMemoryOrdering::None;
 }
 
 /// ARM7TDMI LDRSH takes an address and writes a full register even when

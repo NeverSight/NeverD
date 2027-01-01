@@ -7,6 +7,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/ARM/IndexedDispatch.h"
@@ -98,6 +99,44 @@ TEST(GameBoyAdvancePipeline, IndexedPCNeedsEverySlotAndAnUnbrokenGuard) {
     Put(0xe4, Branches ? 0xe1a00000 : Base + 0xed);
     Check(false); // One non-branch slot or one misaligned destination.
   }
+}
+
+TEST(GameBoyAdvancePipeline, BIOSDivisionUsesTheServiceByteOfTheCurrentImage) {
+  auto Image = loadCartridge(exchange(0xe59f3000));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  const auto Check = [&](uint32_t Word, Intrinsic Expected) {
+    SCOPED_TRACE(Word);
+    uint8_t Bytes[sizeof(Word)];
+    llvm::support::endian::write32le(Bytes, Word);
+    DecodedInsn Insn{};
+    ASSERT_EQ(Dec.decodeOne(Bytes, sizeof(Bytes), Image->Entry, Insn), 4);
+    std::vector<LowOp> Ops;
+    Dec.liftToLow(Insn, Ops);
+    unsigned Calls = 0;
+    for (const auto &Op : Ops) {
+      if (Op.Opcode != NdOp::INTRINSIC)
+        continue;
+      ++Calls;
+      ASSERT_GE(Op.NumInputs, 1);
+      EXPECT_EQ(Op.Inputs[0].Offset, static_cast<unsigned>(Expected));
+      if (Expected != Intrinsic::ArmSvc) {
+        ASSERT_EQ(Op.NumInputs, 3);
+        EXPECT_TRUE(Op.Inputs[1].isReg());
+        EXPECT_TRUE(Op.Inputs[2].isReg());
+        EXPECT_EQ(Op.Inputs[1].Size, sizeof(uint32_t));
+        EXPECT_EQ(Op.Inputs[2].Size, sizeof(uint32_t));
+      }
+    }
+    EXPECT_EQ(Calls, 1u);
+  };
+  Check(0xef060001, Intrinsic::ArmGBADiv);
+  Check(0xef07ffff, Intrinsic::ArmGBADivArm);
+  Check(0xef000006, Intrinsic::ArmSvc);
+  Image->ARMGameBoyAdvance = false;
+  ASSERT_TRUE(Dec.selectMode(*Image, Image->Entry));
+  Check(0xef060000, Intrinsic::ArmSvc);
 }
 
 TEST(GameBoyAdvancePipeline, MemoryProfileFollowsTheSelectedImage) {

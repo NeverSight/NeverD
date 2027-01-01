@@ -27,3 +27,6 @@ SIDEEFFECT(Intrinsic::ArmClrex);
 SIDEEFFECT(Intrinsic::ArmLinuxSyscall);
 // An address can name a device, even if the result is unused.
 SIDEEFFECT(Intrinsic::Arm7Ldrsh);
+// Zero divisors cannot be dropped even when no result is used.
+SIDEEFFECT(Intrinsic::ArmGBADiv);
+SIDEEFFECT(Intrinsic::ArmGBADivArm);

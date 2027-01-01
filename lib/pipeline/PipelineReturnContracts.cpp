@@ -72,6 +72,7 @@
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64CPA.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
+#include "neverd/ir/intrinsics/ARM/GameBoyAdvanceBIOS.h"
 #include "neverd/ir/intrinsics/IntegerMemory.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
@@ -4122,6 +4123,10 @@ private:
                           ? ReturnedValue::Other
                           : ReturnedValue::Undefined);
       }
+      if (gba::isDivision(Id))
+        return Record(Img.ARMGameBoyAdvance && gbaDivisionMedShapeIsValid(Op)
+                          ? ReturnedValue::Other
+                          : ReturnedValue::Undefined);
       if (Id == Intrinsic::Arm7Ldrsh)
         return Record(Img.Arch == Arch::ARM && arm7LdrshMedShapeIsValid(Op)
                           ? ReturnedValue::Other

@@ -88,6 +88,7 @@
 #include "neverd/ir/high/X86/X87GuardedValueShape.h"
 #include "neverd/ir/high/X86/X87ValueShape.h"
 #include "neverd/ir/intrinsics/ARM/ARM7Memory.h"
+#include "neverd/ir/intrinsics/ARM/GameBoyAdvanceBIOS.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/M68K/Memory.h"
 #include "neverd/ir/intrinsics/M68K/TestAndSet.h"
@@ -138,6 +139,7 @@
 #include <iterator>
 #include <limits>
 #include <optional>
+#include <stdexcept>
 #include <unordered_map>
 
 namespace neverd {
@@ -3957,6 +3959,15 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
                            .str();
         }
       }
+    }
+    if (gba::isDivision(E.IntrinsicId)) {
+      if (Opts.TheArch != Arch::ARM || GBADivisionHelper.empty() ||
+          OpStrs.size() != 2 || OpBytes.size() != 2 ||
+          OpBytes[0] != sizeof(uint32_t) || OpBytes[1] != sizeof(uint32_t) ||
+          (E.Type && E.Type->Size && E.Type->Size != sizeof(uint32_t)))
+        throw std::invalid_argument("invalid GBA BIOS division");
+      return GBADivisionHelper + "(" + OpStrs[gba::numerator(E.IntrinsicId)] +
+             ", " + OpStrs[gba::denominator(E.IntrinsicId)] + ")";
     }
     if (Rendered.empty())
       Rendered = renderIntrinsicCall(

@@ -2339,6 +2339,8 @@ public:
   std::map<std::pair<Intrinsic, unsigned>, std::string> X86FPStateHelpers;
   /// Raises a Windows program's divide error; empty where no division needs it.
   std::string X86DivideErrorHelper;
+  /// The two GBA division services differ only in the order of the inputs.
+  std::string GBADivisionHelper;
   std::map<std::pair<Intrinsic, unsigned>, std::string> MIPSScalarHelpers;
   bool UsesX87Extended = false;
   /// Checked addition of the dynamic frame's outgoing call storage.

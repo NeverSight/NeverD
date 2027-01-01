@@ -460,7 +460,7 @@ void Decoder::configureFor(const BinaryImage &Img) {
         integerInvalidAddressBits(TargetArch, RISCV);
   configureX86For(Img);
   if (ARM)
-    ARM->setARM7DataAccesses(Img.ARMGameBoyAdvance);
+    ARM->setGameBoyAdvance(Img.ARMGameBoyAdvance);
   if (MIPS) {
     // The R5900 executes MIPS IV's conditional moves and prefetch, which the
     // MIPS III decoder does not read; its own availability admits each word.
@@ -527,7 +527,7 @@ bool Decoder::init(const BinaryImage &Img) {
   }
   if (!initARMImageMode(Img))
     return false;
-  ARM->setARM7DataAccesses(Img.ARMGameBoyAdvance);
+  ARM->setGameBoyAdvance(Img.ARMGameBoyAdvance);
   return true;
 }
 
@@ -555,7 +555,7 @@ bool Decoder::selectMode(const BinaryImage &Img, va_t Addr,
       (!MIPS ||
        (MIPSISARevision == Revision && MIPSHistoricalISA == Historical))) {
     if (ARM)
-      ARM->setARM7DataAccesses(Img.ARMGameBoyAdvance);
+      ARM->setGameBoyAdvance(Img.ARMGameBoyAdvance);
     else if (AArch64 || MIPS || isRISCV(Img.Arch) || isAVR(Img.Arch))
       configureFor(Img);
     return true;
@@ -567,7 +567,7 @@ bool Decoder::selectMode(const BinaryImage &Img, va_t Addr,
   setDetail(WasDetail);
   setText(WasText);
   if (ARM)
-    ARM->setARM7DataAccesses(Img.ARMGameBoyAdvance);
+    ARM->setGameBoyAdvance(Img.ARMGameBoyAdvance);
   else if (AArch64 || MIPS || isRISCV(Img.Arch) || isAVR(Img.Arch))
     configureFor(Img);
   return true;
