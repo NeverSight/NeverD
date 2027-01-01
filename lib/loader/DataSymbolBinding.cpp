@@ -5,6 +5,8 @@
 //===----------------------------------------------------------------------===//
 #include "neverd/loader/DataSymbolBinding.h"
 
+#include "MachO/DarwinRuntimeImport.h"
+
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/RTTI.h"
@@ -101,7 +103,7 @@ uint64_t itaniumIdentityExtent(const BinaryImage &Image, const Symbol &Sym,
     return Word && Image.readVA(Sym.Addr, kItaniumTypeInfoWords * Word)
                ? kItaniumTypeInfoWords * Word
                : 0;
-  if (Name.starts_with("_ZTV") || Name.starts_with("_ZTT")) {
+  if (isItaniumTableSymbol(Name)) {
     // Within its section, or its segment where the image names no section.
     va_t Begin = 0;
     uint64_t Size = 0;
@@ -164,7 +166,7 @@ collectDataSymbolBindings(const BinaryImage &Image) {
   // function the code or the unwind information takes the address of, as the
   // personality routine, and an imported symbol carries no type: only objects
   // known as data bind, the C++ ABI's type_info, its name, vtables and VTTs,
-  // and the objects a C library header declares.
+  // the objects a C library header declares and the runtime's stack guard.
   if (Image.isMachO()) {
     const auto KnownData = [](llvm::StringRef Symbol) {
       llvm::StringRef Name = Symbol;
@@ -175,10 +177,15 @@ collectDataSymbolBindings(const BinaryImage &Image) {
     };
     for (const Import &Imp : Image.Imports) {
       const auto Slot = Image.ImportPtrSlots.find(Imp.IATAddr);
-      if (Imp.IATAddr == 0 || Imp.Name.empty() || !KnownData(Imp.Name) ||
+      if (Imp.IATAddr == 0 || Imp.Name.empty() ||
           Slot == Image.ImportPtrSlots.end() || Slot->second != Imp.Name ||
           Image.isCodeAddress(Imp.IATAddr) ||
           !Image.readVA(Imp.IATAddr, Image.getPointerSize()))
+        continue;
+      // Keep both loads of the guard. Its non-lazy pointer holds the
+      // address dyld binds, not the file's chained fixup encoding.
+      if (!KnownData(Imp.Name) && !(Imp.Name == kDarwinStackGuardSymbol &&
+                                    darwinRuntimeImport(Image, Imp.IATAddr)))
         continue;
       DataSymbolBinding Binding;
       Binding.Name = Imp.Name;
@@ -379,12 +386,18 @@ std::map<va_t, std::string> collectCopiedDataObjects(const BinaryImage &Image) {
   return Objects;
 }
 
+bool isItaniumTableSymbol(llvm::StringRef Name) {
+  if (Name.starts_with("__Z"))
+    Name = Name.drop_front();
+  return Name.starts_with("_ZTV") || Name.starts_with("_ZTT");
+}
+
 bool isExternalItaniumIdentitySymbol(llvm::StringRef Name) {
   // Mach-O prefixes each symbol with an underscore.
   if (Name.starts_with("__Z"))
     Name = Name.drop_front();
   if (!Name.starts_with("_ZTI") && !Name.starts_with("_ZTS") &&
-      !Name.starts_with("_ZTV") && !Name.starts_with("_ZTT"))
+      !isItaniumTableSymbol(Name))
     return false;
   // `Z<function>E<entity>` is a local entity, `_GLOBAL__N` an anonymous
   // namespace: internal linkage.

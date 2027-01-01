@@ -1396,6 +1396,13 @@ std::vector<uint8_t> makeELFDWARFOriginFixture(
   declare(13, DW_TAG_lexical_block, true,
           {{DW_AT_low_pc, DW_FORM_addr}, {DW_AT_high_pc, DW_FORM_data4}});
   declare(14, DW_TAG_type_unit, false, {});
+  if (ConflictingGlobals)
+    declare(15, DW_TAG_variable, false,
+            {{DW_AT_name, DW_FORM_string},
+             {DW_AT_linkage_name, DW_FORM_string},
+             {DW_AT_type, DW_FORM_ref4},
+             {DW_AT_artificial, DW_FORM_flag_present},
+             {DW_AT_declaration, DW_FORM_flag_present}});
   appendULEB(Abbrev, 0);
 
   std::vector<uint8_t> Info;
@@ -1500,6 +1507,23 @@ std::vector<uint8_t> makeELFDWARFOriginFixture(
       appendU32LE(Info, GlobalDeclaration);
       expression({DW_OP_addr, 0x10, 0x20, 0, 0, 0, 0, 0, 0});
     }
+    // The location is on the definition, but the type, linker name and
+    // artificial flag are all on its declaration.
+    const auto Artificial = [&](llvm::StringRef Linkage, uint32_t Type,
+                                uint8_t Offset) {
+      const uint32_t Decl = here();
+      appendULEB(Info, 15);
+      name("generated");
+      name(Linkage);
+      appendU32LE(Info, Type);
+      appendULEB(Info, 12);
+      appendU32LE(Info, Decl);
+      expression({DW_OP_addr, Offset, 0x20, 0, 0, 0, 0, 0, 0});
+    };
+    Artificial("_ZTV4Pair", PairPointer, 0x20);
+    Artificial("__ZTT4Pair", PairPointer, 0x40);
+    Artificial("_ZL4root", PairPointer, 0x60);
+    Artificial("_ZTV5Other", Pair, 0x80);
   }
   Info.push_back(0);
   Info.insert(Info.end(), Padding, 0);
@@ -3877,6 +3901,22 @@ TEST(DWARFSourceTypes, OriginsAndSpecificationsDeclareTheTypes) {
   EXPECT_FALSE(NamedAt(0x1).has_value());
   EXPECT_EQ(Context->dataSymbolsAround(0x2000), Around(0x2000));
   EXPECT_EQ(Context->dataSymbolsAround(0x1fff), Around(0x1fff));
+}
+
+TEST(DWARFSourceTypes, AnArtificialPointerDoesNotSizeAVirtualTable) {
+  ScratchDir Dir;
+  const auto Bytes = makeELFDWARFOriginFixture(false);
+  const auto Path = Dir.writeBytes("tables.elf", Bytes);
+  auto Context = DWARFDebugContext::load(Path, BinaryFormat::ELF,
+                                         DWARFLoadTrust::InImage, Bytes);
+  ASSERT_TRUE(Context);
+  EXPECT_FALSE(Context->resolveDataObject(0x2020));
+  EXPECT_FALSE(Context->resolveDataObject(0x2040));
+  const auto Pointer = Context->resolveDataObject(0x2060);
+  const auto Table = Context->resolveDataObject(0x2080);
+  ASSERT_TRUE(Pointer && Table);
+  EXPECT_EQ(Pointer->Size, 8);
+  EXPECT_EQ(Table->Size, 16);
 }
 
 TEST(DWARFSourceTypes, GlobalDeclarationsAtOneAddressMustAgree) {

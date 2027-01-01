@@ -477,10 +477,14 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function, Arch Target,
   // thunk leaves in the record.
   struct BridgedCall {
     llvm::Value *Landed = nullptr;
-    llvm::AllocaInst *Storage = nullptr;
     llvm::Type *Result = nullptr;
     uint64_t ResultOffset = 0;
   };
+  // The thunk borrows its context only during the call. On success we
+  // load the result before the next original instruction; on failure the
+  // pad reads only the separate exception and selector slots. One byte
+  // array per activation can therefore serve every bridge.
+  llvm::AllocaInst *Storage = nullptr;
   unsigned Index = 0;
   auto Bridge = [&](llvm::CallBase &Original, llvm::Constant *Pad) {
     ++Index;
@@ -547,13 +551,18 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function, Arch Target,
       Body.CreateStore(Call, FieldAt(Body, Frame, ResultField));
     Body.CreateRetVoid();
 
-    // The call site stores the arguments and calls through the support
-    // routine.
-    llvm::AllocaInst *Storage = Allocas.CreateAlloca(
-        llvm::ArrayType::get(llvm::Type::getInt8Ty(Context),
-                             Record->getSizeInBytes()),
-        nullptr, Base + "_arguments");
-    Storage->setAlignment(Record->getAlignment());
+    // All field addresses are byte offsets, independent of the array
+    // bound. The largest and the most aligned record need not coincide.
+    const uint64_t Size = Record->getSizeInBytes();
+    if (!Storage || Storage->getAllocatedType()->getArrayNumElements() < Size) {
+      auto *Bytes = llvm::ArrayType::get(llvm::Type::getInt8Ty(Context), Size);
+      if (Storage)
+        Storage->setAllocatedType(Bytes);
+      else
+        Storage = Allocas.CreateAlloca(Bytes, nullptr, "eh_arguments");
+    }
+    if (Storage->getAlign() < Record->getAlignment())
+      Storage->setAlignment(Record->getAlignment());
     llvm::IRBuilder<> Builder(&Original);
     for (unsigned I = 0; I < Original.arg_size(); ++I)
       if (FieldOf[I] >= 0)
@@ -566,17 +575,15 @@ ItaniumLowering lowerItaniumExceptions(llvm::Function &Function, Arch Target,
     Out.Landed = Builder.CreateCall(
         Invoker, {Thunk, Storage, Pad, ExceptionSlot, SelectorSlot},
         "eh_landed");
-    Out.Storage = Storage;
     Out.Result = Result;
     Out.ResultOffset = Record->getElementOffset(ResultField);
     return Out;
   };
   // What the bridged call returned, read from its record.
   auto Returned = [&](llvm::IRBuilder<> &Builder, const BridgedCall &Call) {
-    return Builder.CreateLoad(
-        Call.Result,
-        Builder.CreateConstInBoundsGEP1_64(llvm::Type::getInt8Ty(Context),
-                                           Call.Storage, Call.ResultOffset));
+    llvm::Value *Address = Builder.CreateConstInBoundsGEP1_64(
+        llvm::Type::getInt8Ty(Context), Storage, Call.ResultOffset);
+    return Builder.CreateLoad(Call.Result, Address);
   };
 
   for (llvm::InvokeInst *Invoke : Invokes) {
