@@ -926,6 +926,51 @@ TEST(LLVMCSourcePointers, AddressArithmeticCanWrapBeforeTheNullTest) {
         {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
 }
 
+TEST(LLVMCSourcePointers, TestTheComputedAddressBeforeReadingTheField) {
+  for (const char *Offset : {
+           "%address = getelementptr i8, ptr %node, i64 8",
+           "%bits = ptrtoint ptr %node to i64\n"
+           "      %sum = add i64 %bits, 8\n"
+           "      %address = inttoptr i64 %sum to ptr",
+       }) {
+    const std::string IR = std::string(R"(
+      target datalayout = "e-p:64:64"
+      define i64 @read_if_present(ptr %node) {
+        )") + Offset + R"(
+        %end = icmp eq ptr %address, null
+        br i1 %end, label %wrapped, label %check
+      wrapped:
+        ret i64 91
+      check:
+        %missing = icmp eq ptr %node, null
+        br i1 %missing, label %empty, label %read
+      empty:
+        ret i64 39
+      read:
+        %value = load i64, ptr %address
+        ret i64 %value
+      }
+    )";
+    NodeProgram Program(IR.c_str());
+    const std::string Text =
+        Program.print("read_if_present", "node", NdType::makePtr(Program.Node));
+    // Only the read needs a live object. The comparison can see a wrapped sum.
+    EXPECT_EQ(Text.find("&node->"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("node->value"), std::string::npos) << Text;
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Text + R"(
+        int main(void) {
+          Node item = {0, 17};
+          return read_if_present(0) != 39 || read_if_present(&item) != 17 ||
+                 (sizeof(uintptr_t) == 8 &&
+                  read_if_present((Node *)(UINTPTR_MAX - 7)) != 91);
+        }
+      )",
+          {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
+  }
+}
+
 // Behind a pointer to a record's pointer lies that pointer. It is no member
 // of the record, which would be read one pointer too early.
 TEST(LLVMCSourcePointers, ARecordsPointerIsReachedThroughItsOwn) {
