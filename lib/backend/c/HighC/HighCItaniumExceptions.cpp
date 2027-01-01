@@ -711,7 +711,9 @@ void HighCWriter::collectItaniumRunTargets() {
 // object, selects the common failure edge.
 bool HighCWriter::tryWriteItaniumRun(const std::vector<HighStmt> &Body,
                                      size_t &Index, size_t End, int Indent) {
-  if (GoLowered || Index >= End || !ItaniumInvokes.count(&Body[Index]))
+  const auto &First = Body[Index];
+  const bool Choice = First.Kind == StmtKind::IfElse;
+  if (GoLowered || (!Choice && !ItaniumInvokes.count(&First)))
     return false;
   llvm::SmallVector<ItaniumInvoke *, 4> Run;
   size_t Last = Index;
@@ -726,7 +728,11 @@ bool HighCWriter::tryWriteItaniumRun(const std::vector<HighStmt> &Body,
       return false;
     auto C = ItaniumInvokes.find(&T);
     if (C == ItaniumInvokes.end()) {
-      ++Steps;
+      // Distance is about the work the reader sees. Hidden anchors
+      // still take part in the single-entry check above.
+      if (!Choice && Steps <= limits::backend::kHighCItaniumPairGap &&
+          !stmtHiddenFromC(T) && !stmtSuppressedAsDead(T))
+        ++Steps;
       return true;
     }
     auto &Site = C->second;
@@ -738,6 +744,24 @@ bool HighCWriter::tryWriteItaniumRun(const std::vector<HighStmt> &Body,
     Run.push_back(&Site);
     return true;
   };
+  if (Choice) {
+    // Each path must reach exactly one call, with no work left on
+    // success except its own result. No break or initial status is
+    // necessary, and the choice keeps its original indentation.
+    auto EndsInCall = [&](const auto &Arm) {
+      const size_t Before = Run.size();
+      return !Arm.empty() && ItaniumInvokes.count(&Arm.back()) &&
+             llvm::all_of(Arm, Include) && Run.size() == Before + 1;
+    };
+    if (!First.Cond || ElseIf == &First || FinallyTest == &First ||
+        !MsvcInvokes.empty() || !SingleEntry(First) ||
+        BitFieldStatements.count(&First) || !EndsInCall(First.Body) ||
+        !EndsInCall(First.ElseBody))
+      return false;
+    writeItaniumRun(Run, Indent, Run.front()->Landing, ItaniumRun::Choice,
+                    [&] { writeStmt(First, Indent); });
+    return true;
+  }
   auto IncludeArm = [&](const auto &Arm) {
     const size_t Before = Run.size();
     // Keep ordinary work outside the extra scope. A nonempty arm
@@ -768,22 +792,75 @@ bool HighCWriter::tryWriteItaniumRun(const std::vector<HighStmt> &Body,
       Gap = Steps;
     }
   }
-  // For a pair, the extra test pays off only when both landing
-  // values are shared and the intervening work stays short.
+  // With one result to protect, the consumer can stay next
+  // to the copy in the success arm. A conditional consumer that
+  // ends its arm can fall straight into the common status test.
+  // A skipped consumer leaves the first call's success intact.
+  auto EndsPair = [&] {
+    const auto &End = Body[Last];
+    if (ItaniumInvokes.count(&End)) {
+      if (Run.front()->Result)
+        return !Run.back()->Result || !ItaniumSelector;
+      // A plain call needs no second result guard.
+      return End.Kind == StmtKind::Call ||
+             Analysis.OmittedCallResults.count(&End);
+    }
+    // Do not nest another result guard under a conditional call
+    // or run a suffix of that arm on failure.
+    return !Run.back()->Result && End.Kind == StmtKind::If &&
+           !End.Body.empty() && ItaniumInvokes.count(&End.Body.back());
+  };
+  if (Run.size() == 2 && ItaniumException &&
+      Gap <= limits::backend::kHighCItaniumPairGap && EndsPair()) {
+    ItaniumExit Next{Body, Index + 1, Last + 1, ItaniumExit::Neither};
+    writeItaniumRun(Run, Indent, Run.front()->Landing, ItaniumRun::Choice, [&] {
+      Next.Shared = Run.front()->NormalExit->Shared;
+      Run.front()->NormalExit = &Next;
+      writeStmts(Body, Indent, Index + 1, Index);
+    });
+    Index = Last;
+    return true;
+  }
+  // Otherwise a pair pays for a flat sequence only if both
+  // landing values are shared and the intervening work is short.
   if (Run.size() < 2 ||
       (Run.size() == 2 && (!ItaniumException || !ItaniumSelector ||
                            Gap > limits::backend::kHighCItaniumPairGap)))
     return false;
-  writeItaniumRun(Run, Indent, Run.front()->Landing, /*Returns=*/false,
-                  [&] { writeStmts(Body, Indent + 1, Last + 1, Index); });
+  // Normal control flow already reaches the common test from the
+  // final statement of each arm. Keep earlier failure edges and any
+  // failure edge needed to skip a result assignment.
+  ItaniumExit Tail{Body, 0, 0, ItaniumExit::BeforeResult};
+  auto Write = [&] {
+    Tail.Shared = Run.front()->NormalExit->Shared;
+    auto Finish = [&](const HighStmt &T) {
+      if (auto It = ItaniumInvokes.find(&T); It != ItaniumInvokes.end())
+        It->second.NormalExit = &Tail;
+    };
+    const auto &End = Body[Last];
+    if (End.Kind == StmtKind::If || End.Kind == StmtKind::IfElse) {
+      if (!End.Body.empty())
+        Finish(End.Body.back());
+      if (!End.ElseBody.empty())
+        Finish(End.ElseBody.back());
+    } else {
+      Finish(End);
+    }
+    writeStmts(Body, Indent + 1, Last + 1, Index);
+  };
+  writeItaniumRun(Run, Indent, Run.front()->Landing, ItaniumRun::Sequence,
+                  Write);
   Index = Last;
   return true;
 }
 
 void HighCWriter::writeItaniumRun(llvm::ArrayRef<ItaniumInvoke *> Run,
-                                  int Indent, va_t Target, bool Returns,
+                                  int Indent, va_t Target, ItaniumRun Kind,
                                   llvm::function_ref<void()> Write) {
-  ItaniumExit Exit{CurrentFunc->Body, 0, 0, ItaniumExit::OnFailure};
+  const bool Returns = Kind == ItaniumRun::Returns;
+  const bool Choice = Kind == ItaniumRun::Choice;
+  ItaniumExit Exit{CurrentFunc->Body, 0, 0,
+                   Choice ? ItaniumExit::Neither : ItaniumExit::OnFailure};
   const ItaniumLanding Landing{
       Returns ? "" : MemoryIdentifiers.allocate("eh_landed"),
       MemoryIdentifiers.allocate("eh_object"),
@@ -803,11 +880,15 @@ void HighCWriter::writeItaniumRun(llvm::ArrayRef<ItaniumInvoke *> Run,
   OS << "void *" << Landing.Object << ";\n";
   emitIndent(Indent);
   OS << "intptr_t " << Landing.Selector << ";\n";
-  emitIndent(Indent);
-  OS << "do {\n";
-  Write();
-  emitIndent(Indent);
-  OS << "} while (0);\n";
+  if (Choice) {
+    Write();
+  } else {
+    emitIndent(Indent);
+    OS << "do {\n";
+    Write();
+    emitIndent(Indent);
+    OS << "} while (0);\n";
+  }
   if (Returns)
     return writeItaniumLandingValues(Indent, Landing.Object, Landing.Selector);
   emitIndent(Indent);
@@ -1153,10 +1234,11 @@ bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
                        !ItaniumInvokes.count(&Body[Pad - 1]);
   if ((NormalPad || Returns) && !Leading && !isLabelAddress(S.Addr) &&
       (ItaniumException || ItaniumSelector)) {
-    writeItaniumRun(Calls, Indent, /*Target=*/0, Returns, [&] {
-      writeStmt(S, Indent + 1);
-      writeStmts(Body, Indent + 1, Pad, Index + 1);
-    });
+    writeItaniumRun(Calls, Indent, /*Target=*/0,
+                    Returns ? ItaniumRun::Returns : ItaniumRun::Sequence, [&] {
+                      writeStmt(S, Indent + 1);
+                      writeStmts(Body, Indent + 1, Pad, Index + 1);
+                    });
     Index = Pad - 1;
     return true;
   }
@@ -1272,6 +1354,7 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
     Copies = isEmittedParamName(Dest) || DeclaredCNames.count(Dest) ||
              DeclaredCNames.count(printedForwardedVar(Dest, 0));
   }
+  std::string SharedAssignment;
   bool NormalArm = false;
   if (MsvcInvokes.count(&Stmt)) {
     writeMsvcInvokeCall(Stmt, Invoke.Thunk, Indent + 1);
@@ -1292,7 +1375,7 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
     // outside the record's scope, available to every other incoming edge.
     auto *Exit = Invoke.NormalExit;
     const bool Leave = Exit && Exit->Leave == ItaniumExit::OnFailure;
-    if (Exit && !Leave) {
+    if (Exit && !Shared && !Leave) {
       // An empty continuation belongs to a guarded non-returning call.
       // The other arm already returned, so the pad now follows the call.
       NormalArm =
@@ -1326,8 +1409,19 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
       OS << ")) break;\n";
     else if (Shared) {
       OS << ");\n";
-      emitIndent(Indent + 1);
-      OS << "if (" << Shared->Status << ") break;\n";
+      if (VoidDestination)
+        SharedAssignment = voidCallDestinationText(Stmt);
+      const bool HasResult = Copies || !SharedAssignment.empty();
+      if (Leave || (HasResult && Exit->Leave == ItaniumExit::BeforeResult)) {
+        emitIndent(Indent + 1);
+        OS << "if (" << Shared->Status << ") break;\n";
+      } else if (HasResult || Exit->Begin != Exit->End) {
+        // Only a successful arm supplies a result. Its own record
+        // goes out of scope before the common failure test.
+        NormalArm = true;
+        emitIndent(Indent + 1);
+        OS << "if (!" << Shared->Status << ") {\n";
+      }
     } else
       OS << (Direct ? ");\n" : ")) {\n");
     if (!Shared && Invoke.Landing && !SuccessOnly) {
@@ -1347,8 +1441,12 @@ bool HighCWriter::writeItaniumInvoke(const HighStmt &Stmt, int Indent,
     }
   }
   const int Success = Indent + (NormalArm ? 2 : 1);
-  if (VoidDestination)
+  if (!SharedAssignment.empty()) {
+    emitIndent(Success);
+    OS << SharedAssignment;
+  } else if (VoidDestination && (!Shared || Shared->Status.empty())) {
     writeVoidCallDestination(Stmt, Success);
+  }
   if (Stmt.Kind == StmtKind::Return) {
     // The return, of the call's value when the call has one.
     HighStmt Copy = Stmt;

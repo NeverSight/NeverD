@@ -780,7 +780,14 @@ public:
     size_t Begin, End;
     // A successful call can skip a terminal cleanup. An unsuccessful
     // call can leave a whole group of calls for their common cleanup.
-    enum BreakEdge : uint8_t { Neither, OnFailure, OnSuccess } Leave;
+    // Just before the common failure test only a result needs
+    // protection: a call with no result has nothing left to skip.
+    enum BreakEdge : uint8_t {
+      Neither,
+      OnFailure,
+      OnSuccess,
+      BeforeResult
+    } Leave;
     bool Printed = false;
     const ItaniumLanding *Shared = nullptr;
   };
@@ -841,8 +848,9 @@ public:
                            size_t &NextGroup);
   bool tryWriteItaniumRun(const std::vector<HighStmt> &Body, size_t &Index,
                           size_t End, int Indent);
+  enum class ItaniumRun : uint8_t { Sequence, Returns, Choice };
   void writeItaniumRun(llvm::ArrayRef<ItaniumInvoke *> Run, int Indent,
-                       va_t Target, bool Returns,
+                       va_t Target, ItaniumRun Kind,
                        llvm::function_ref<void()> Write);
   bool tryWriteCursorForLoop(const std::vector<HighStmt> &Stmts, size_t I,
                              size_t End, int Indent, size_t &Last);
@@ -1577,6 +1585,9 @@ public:
   /// What the destination of \p Stmt, a call that returns nothing, holds
   /// after the call: its deferred availability flag clears, or a declared
   /// destination takes an unknown value.
+  /// Empty if no assignment survives. Like the ordinary statement
+  /// writer, records any change to a deferred flag exactly once.
+  std::string voidCallDestinationText(const HighStmt &Stmt);
   void writeVoidCallDestination(const HighStmt &Stmt, int Indent);
   /// A join cannot rely on the old value of a flag written in an arm.
   void forgetProvedFlagsWrittenIn(const std::vector<HighStmt> &Stmts);

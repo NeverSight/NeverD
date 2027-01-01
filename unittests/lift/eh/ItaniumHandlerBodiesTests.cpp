@@ -1148,7 +1148,10 @@ TEST(ItaniumHandlerBodies, AGuardedStepCanLeaveAStraightGroup) {
   const auto C = Source(Outer);
   const llvm::StringRef Code(C);
   EXPECT_EQ(Code.count("neverd_eh_invoke("), 3u) << C;
-  EXPECT_EQ(Code.count("if (eh_landed) break;"), 3u) << C;
+  EXPECT_EQ(Code.count("if (eh_landed) break;"), 2u) << C;
+  EXPECT_LT(C.rfind("if (eh_landed) break;"),
+            C.rfind("eh_landed = neverd_eh_invoke("))
+      << C;
   EXPECT_EQ(Code.count("goto L_401050;"), 1u) << C;
   EXPECT_EQ(Code.count("allowed("), 1u) << C;
   EXPECT_LT(C.find("if (eh_landed) break;"), C.find("allowed(")) << C;
@@ -1157,6 +1160,42 @@ TEST(ItaniumHandlerBodies, AGuardedStepCanLeaveAStraightGroup) {
   EXPECT_EQ(llvm::StringRef(Other).count("goto L_401040;"), 1u) << Other;
   EXPECT_EQ(llvm::StringRef(Other).count("goto L_401050;"), 2u) << Other;
   EXPECT_EQ(Other.find("eh_landed"), std::string::npos) << Other;
+}
+
+TEST(ItaniumHandlerBodies, OnlyTheFinishedArmOmitsItsLastBreak) {
+  constexpr va_t Outer = kPad + 16;
+  for (bool WorkOnLeft : {false, true}) {
+    SCOPED_TRACE(WorkOnLeft);
+    auto A = statement(callAt("first", kRisky, kCall, true), kCall);
+    auto B = statement(callAt("second", kRisky2, kOther, true), kOther);
+    auto C = statement(callAt("last", kRelease, kLater, true), kLater);
+    auto Choose = branch(call("take", kDtor, {}), {B});
+    Choose.Kind = StmtKind::IfElse;
+    Choose.ElseBody = {C};
+    auto &Work = WorkOnLeft ? Choose.Body : Choose.ElseBody;
+    Work.push_back(statement(call("save", kBeginCatch, {}, true)));
+    auto F = cleanupFunction(
+        cleanupSites({{kCall, Outer}, {kOther, Outer}, {kLater, Outer}}),
+        {assign(1, constant(1)), branch(use(1), {A, Choose}), ret(constant(0))},
+        {statement(call("cleanup", kDtor, {}, true)), anchor(Outer),
+         resume(exception())});
+    const auto Text = body(emit(located(F), /*Structured=*/false));
+    const llvm::StringRef Code(Text);
+    EXPECT_EQ(Code.count("eh_landed = neverd_eh_invoke("), 3u) << Text;
+    EXPECT_EQ(Code.count("if (eh_landed) break;"), 2u) << Text;
+    EXPECT_EQ(Code.count("goto L_401050;"), 1u) << Text;
+    const auto Choice = Text.find("take(");
+    const auto Split = Text.find("} else {", Choice);
+    const auto Stop = Text.rfind("if (eh_landed) break;");
+    const auto Save = Text.find("save(");
+    ASSERT_NE(Split, std::string::npos) << Text;
+    EXPECT_LT(Text.find("if (eh_landed) break;"), Choice) << Text;
+    EXPECT_LT(Choice, Stop) << Text;
+    EXPECT_EQ(Stop < Split, WorkOnLeft) << Text;
+    EXPECT_LT(Stop, Save) << Text;
+    EXPECT_LT(Save, Text.find("} while (0);")) << Text;
+    EXPECT_LT(Text.find("} while (0);"), Text.find("if (eh_landed) {")) << Text;
+  }
 }
 
 TEST(ItaniumHandlerBodies, BothArmsMustAgreeOnTheSharedLanding) {
@@ -1191,7 +1230,10 @@ TEST(ItaniumHandlerBodies, BothArmsMustAgreeOnTheSharedLanding) {
   const auto C = Source(Outer, false);
   const llvm::StringRef Code(C);
   EXPECT_EQ(Code.count("neverd_eh_invoke("), 3u) << C;
-  EXPECT_EQ(Code.count("if (eh_landed) break;"), 3u) << C;
+  EXPECT_EQ(Code.count("if (eh_landed) break;"), 1u) << C;
+  EXPECT_LT(C.rfind("if (eh_landed) break;"),
+            C.rfind("eh_landed = neverd_eh_invoke("))
+      << C;
   EXPECT_EQ(Code.count("goto L_401050;"), 1u) << C;
   EXPECT_EQ(Code.count("take("), 1u) << C;
   EXPECT_LT(C.find("if (eh_landed) break;"), C.find("take(")) << C;
@@ -1215,9 +1257,327 @@ TEST(ItaniumHandlerBodies, BothArmsMustAgreeOnTheSharedLanding) {
   }
 }
 
+TEST(ItaniumHandlerBodies, OnlyAPrintedFinalResultNeedsABreak) {
+  constexpr va_t Outer = 0x401050;
+  for (bool ReadKind : {false, true}) {
+    SCOPED_TRACE(ReadKind);
+    for (bool Used : {false, true}) {
+      SCOPED_TRACE(Used);
+      auto A = statement(callAt("first", kRisky, kCall, true), kCall);
+      auto B = assign(7, callAt("last", kRisky2, kOther, !Used), kOther);
+      auto End = ReadKind
+                     ? ret(call("recover", kRelease, {exception(), selector()}))
+                     : resume(exception());
+      auto F = cleanupFunction(
+          cleanupSites({{kCall, Outer}, {kOther, Outer}}),
+          {assign(1, constant(1)), assign(7, constant(0)),
+           branch(use(1), {A, B}),
+           ret(call("normal", kBeginCatch, {Used ? use(7) : constant(1)}))},
+          {statement(call("cleanup", kDtor, {}, true)), anchor(Outer), End});
+      const auto Text = body(emit(located(F), /*Structured=*/false));
+      const llvm::StringRef C(Text);
+      if (!Used) {
+        EXPECT_EQ(C.count("eh_landed = neverd_eh_invoke("), 2u) << Text;
+        EXPECT_EQ(C.count("if (!eh_landed) {"), 1u) << Text;
+        EXPECT_EQ(C.count("if (eh_landed) {"), 1u) << Text;
+        EXPECT_EQ(C.count("goto L_401050;"), 1u) << Text;
+        EXPECT_EQ(C.count(" = (intptr_t)eh_object;"), 1u) << Text;
+        EXPECT_EQ(C.count(" = eh_kind;"), ReadKind ? 1u : 0u) << Text;
+        EXPECT_FALSE(C.contains("break;")) << Text;
+        EXPECT_FALSE(C.contains("do {")) << Text;
+        EXPECT_FALSE(C.contains(".result")) << Text;
+        EXPECT_LT(C.find("eh_landed = neverd_eh_invoke("),
+                  C.find("if (!eh_landed) {"))
+            << Text;
+        EXPECT_LT(C.find("if (!eh_landed) {"),
+                  C.rfind("eh_landed = neverd_eh_invoke("))
+            << Text;
+        EXPECT_LT(C.rfind("eh_landed = neverd_eh_invoke("),
+                  C.find("if (eh_landed) {"))
+            << Text;
+        EXPECT_LT(C.find("if (eh_landed) {"), C.find(" = (intptr_t)eh_object;"))
+            << Text;
+        EXPECT_LT(C.find(" = (intptr_t)eh_object;"), C.find("goto L_401050;"))
+            << Text;
+        continue;
+      }
+      if (!ReadKind) {
+        EXPECT_EQ(C.count("neverd_eh_invoke("), 2u) << Text;
+        EXPECT_EQ(C.count("goto L_401050;"), 2u) << Text;
+        EXPECT_FALSE(C.contains("eh_landed")) << Text;
+        continue;
+      }
+      EXPECT_EQ(C.count("eh_landed = neverd_eh_invoke("), 2u) << Text;
+      EXPECT_EQ(C.count("if (eh_landed) break;"), 2u) << Text;
+      EXPECT_EQ(C.count("if (eh_landed) {"), 1u) << Text;
+      EXPECT_FALSE(C.contains("if (!eh_landed)")) << Text;
+      EXPECT_LT(C.find("if (eh_landed) break;"),
+                C.rfind("eh_landed = neverd_eh_invoke("))
+          << Text;
+      EXPECT_LT(C.rfind("eh_landed = neverd_eh_invoke("),
+                C.rfind("if (eh_landed) break;"))
+          << Text;
+      EXPECT_LT(C.rfind("if (eh_landed) break;"), C.rfind(".result")) << Text;
+      EXPECT_LT(C.rfind(".result"), C.find("} while (0);")) << Text;
+    }
+  }
+}
+
+TEST(ItaniumHandlerBodies, AChoiceHasOneFailureTestAndArmLocalResults) {
+  constexpr va_t Outer = kPad + 16;
+  enum Shape { Plain, Copy, Unused, Different, Entered, Tail, Guard };
+  auto Source = [&](Shape Mode) {
+    auto A = statement(callAt("left", kRisky, kCall, true), kCall);
+    auto B = statement(callAt("right", kRisky2, kOther, true), kOther);
+    if (Mode == Copy) {
+      A = assign(7, callAt("left", kRisky, kCall), kCall);
+      B = assign(7, callAt("right", kRisky2, kOther), kOther);
+    } else if (Mode == Unused) {
+      A = assign(7, callAt("left", kRisky, kCall, true), kCall);
+      B = assign(7, callAt("right", kRisky2, kOther, true), kOther);
+    }
+    auto Decide = branch(call("take", kDtor, {}), {A});
+    Decide.Kind = StmtKind::IfElse;
+    Decide.ElseBody = {B};
+    if (Mode == Tail)
+      Decide.ElseBody.push_back(
+          statement(call("after", kBeginCatch, {}, true)));
+    if (Mode == Guard)
+      Decide.ElseBody.clear();
+    std::vector<HighStmt> Body;
+    if (Mode == Entered) {
+      HighStmt Jump;
+      Jump.Kind = StmtKind::Goto;
+      Jump.GotoTarget = kOther;
+      Body.push_back(branch(call("skip", kRelease, {}), {Jump}));
+    }
+    Body.push_back(Decide);
+    Body.push_back(ret(
+        call("normal", kBeginCatch, {Mode == Copy ? use(7) : constant(1)})));
+    auto Sites = cleanupSites(
+        {{kCall, Outer}, {kOther, Mode == Different ? kPad : Outer}});
+    if (Mode == Guard)
+      Sites = cleanupSites({{kCall, Outer}});
+    auto F = cleanupFunction(std::move(Sites), std::move(Body),
+                             {statement(call("release", kEndCatch, {}, true)),
+                              anchor(Outer), resume(exception())});
+    return body(emit(located(F), /*Structured=*/false));
+  };
+  for (Shape Mode : {Plain, Copy, Unused}) {
+    SCOPED_TRACE(Mode);
+    const auto SourceText = Source(Mode);
+    llvm::StringRef C(SourceText);
+    EXPECT_EQ(C.count("take("), 1u) << SourceText;
+    EXPECT_EQ(C.count(" = neverd_eh_invoke("), 2u) << SourceText;
+    EXPECT_EQ(C.count("goto L_401050;"), 1u) << SourceText;
+    EXPECT_EQ(C.count("if (eh_landed) {"), 1u) << SourceText;
+    EXPECT_EQ(C.count("if (!eh_landed) {"), Mode == Copy ? 2u : 0u)
+        << SourceText;
+    EXPECT_FALSE(C.contains("break;")) << SourceText;
+    EXPECT_FALSE(C.contains("do {")) << SourceText;
+    EXPECT_LT(C.find("take("), C.find(" = neverd_eh_invoke(")) << SourceText;
+    EXPECT_LT(C.find(" = neverd_eh_invoke("), C.find("} else {")) << SourceText;
+    EXPECT_LT(C.find("} else {"), C.rfind(" = neverd_eh_invoke("))
+        << SourceText;
+    EXPECT_LT(C.rfind(" = neverd_eh_invoke("), C.find("goto L_401050;"))
+        << SourceText;
+    EXPECT_LT(C.find("goto L_401050;"), C.find("normal(")) << SourceText;
+    if (Mode == Copy) {
+      EXPECT_LT(C.find("if (!eh_landed) {"), C.find(".result")) << SourceText;
+      EXPECT_LT(C.find(".result"), C.find("} else {")) << SourceText;
+      EXPECT_LT(C.rfind("if (!eh_landed) {"), C.rfind(".result")) << SourceText;
+      EXPECT_LT(C.rfind(".result"), C.find("if (eh_landed) {")) << SourceText;
+    }
+  }
+  for (Shape Mode : {Different, Entered, Tail, Guard}) {
+    SCOPED_TRACE(Mode);
+    const auto SourceText = Source(Mode);
+    llvm::StringRef C(SourceText);
+    EXPECT_EQ(C.count("neverd_eh_invoke("), Mode == Guard ? 1u : 2u)
+        << SourceText;
+    EXPECT_FALSE(C.contains("eh_landed")) << SourceText;
+    if (Mode == Different)
+      EXPECT_TRUE(C.contains("goto L_401040;")) << SourceText;
+    if (Mode == Tail)
+      EXPECT_TRUE(C.contains("after(")) << SourceText;
+  }
+}
+
+TEST(ItaniumHandlerBodies,
+     AnObjectOnlyPairKeepsTheSecondCallWithTheFirstResult) {
+  constexpr va_t Outer = kPad + 16;
+  for (unsigned Gap : {0u, 3u, 4u}) {
+    for (bool Copy : {false, true}) {
+      SCOPED_TRACE(Gap);
+      SCOPED_TRACE(Copy);
+      auto Read = assign(6, callAt("read_part", kRisky, kCall), kCall);
+      auto Next = callAt("use_part", kRisky2, kOther, !Copy);
+      Next->Operands.push_back(use(6));
+      std::vector<HighStmt> Arm{Read};
+      for (unsigned I = 0; I < Gap; ++I)
+        Arm.push_back(statement(call("between", kBeginCatch, {use(6)}, true)));
+      Arm.push_back(Copy ? assign(7, Next, kOther) : statement(Next, kOther));
+      auto F = cleanupFunction(cleanupSites({{kCall, Outer}, {kOther, Outer}}),
+                               {assign(1, constant(1)), assign(7, constant(0)),
+                                branch(use(1), std::move(Arm)), ret(use(7))},
+                               {statement(call("cleanup", kDtor, {}, true)),
+                                anchor(Outer), resume(exception())});
+      const auto Text = body(emit(located(F), /*Structured=*/false));
+      const llvm::StringRef C(Text);
+      EXPECT_EQ(C.count("neverd_eh_invoke("), 2u) << Text;
+      EXPECT_EQ(C.count("between("), Gap) << Text;
+      if (Gap == 4) {
+        EXPECT_EQ(C.count("goto L_401050;"), 2u) << Text;
+        EXPECT_FALSE(C.contains("eh_landed")) << Text;
+        continue;
+      }
+      EXPECT_EQ(C.count("goto L_401050;"), 1u) << Text;
+      EXPECT_EQ(C.count("eh_landed = neverd_eh_invoke("), 2u) << Text;
+      EXPECT_EQ(C.count("if (eh_landed) {"), 1u) << Text;
+      EXPECT_EQ(C.count("if (!eh_landed) {"), Copy ? 2u : 1u) << Text;
+      EXPECT_FALSE(C.contains("break;")) << Text;
+      EXPECT_FALSE(C.contains("while (0)")) << Text;
+      const auto Last = C.rfind("neverd_eh_invoke(");
+      EXPECT_LT(C.find("neverd_eh_invoke("), C.find("if (!eh_landed)")) << Text;
+      EXPECT_LT(C.find("if (!eh_landed)"), C.find(".result")) << Text;
+      EXPECT_LT(C.find(".result"), Last) << Text;
+      if (Gap) {
+        EXPECT_LT(C.find(".result"), C.find("between(")) << Text;
+        EXPECT_LT(C.rfind("between("), Last) << Text;
+      }
+      if (Copy) {
+        EXPECT_LT(Last, C.rfind("if (!eh_landed)")) << Text;
+        EXPECT_LT(C.rfind("if (!eh_landed)"), C.rfind(".result")) << Text;
+      }
+      EXPECT_LT(C.rfind(".result"), C.find("if (eh_landed)")) << Text;
+      EXPECT_LT(Last, C.find("if (eh_landed)")) << Text;
+    }
+  }
+}
+
+TEST(ItaniumHandlerBodies, AConditionalConsumerCanEndTheSuccessArm) {
+  constexpr va_t Outer = kPad + 16;
+  for (bool ReadKind : {false, true}) {
+    for (bool Optional : {false, true}) {
+      for (bool Suffix : {false, true}) {
+        SCOPED_TRACE(ReadKind);
+        SCOPED_TRACE(Optional);
+        SCOPED_TRACE(Suffix);
+        auto Read = assign(6, callAt("produce", kRisky, kCall), kCall);
+        auto Next = callAt("consume", kRisky2, kOther, true);
+        Next->Operands.push_back(use(6));
+        std::vector<HighStmt> Tail{statement(Next, kOther)};
+        if (Suffix)
+          Tail.push_back(statement(call("after", kRelease, {use(6)}, true)));
+        std::vector<HighStmt> Arm{Read};
+        if (Optional)
+          Arm.push_back(branch(use(6), std::move(Tail)));
+        else
+          Arm.insert(Arm.end(), Tail.begin(), Tail.end());
+        auto End = ReadKind
+                       ? ret(call("recover", kDtor, {exception(), selector()}))
+                       : resume(exception());
+        auto F =
+            cleanupFunction(cleanupSites({{kCall, Outer}, {kOther, Outer}}),
+                            {assign(1, constant(1)),
+                             branch(use(1), std::move(Arm)), ret(constant(0))},
+                            {statement(call("cleanup", kBeginCatch, {}, true)),
+                             anchor(Outer), End});
+        const auto Text = body(emit(located(F), /*Structured=*/false));
+        const llvm::StringRef C(Text);
+        EXPECT_EQ(C.count("neverd_eh_invoke("), 2u) << Text;
+        EXPECT_EQ(C.count("after("), unsigned(Suffix)) << Text;
+        EXPECT_LT(C.find("neverd_eh_invoke("), C.find(".result;")) << Text;
+        EXPECT_LT(C.find(".result;"), C.rfind("neverd_eh_invoke(")) << Text;
+        if (Optional && Suffix) {
+          // Never reach the suffix on a failed conditional call.
+          EXPECT_FALSE(C.contains("if (!eh_landed)")) << Text;
+          const auto Barrier =
+              C.rfind(ReadKind ? "if (eh_landed) break;" : "goto L_401050;");
+          EXPECT_LT(C.rfind("neverd_eh_invoke("), Barrier) << Text;
+          EXPECT_LT(Barrier, C.find("after(")) << Text;
+          continue;
+        }
+        EXPECT_EQ(C.count("goto L_401050;"), 1u) << Text;
+        EXPECT_EQ(C.count("if (!eh_landed) {"), 1u) << Text;
+        EXPECT_FALSE(C.contains("break;")) << Text;
+        EXPECT_FALSE(C.contains("while (0)")) << Text;
+        EXPECT_LT(C.find("if (!eh_landed)"), C.find(".result;")) << Text;
+        if (Optional) {
+          const auto Choice = C.find("if (", C.find(".result;"));
+          EXPECT_LT(Choice, C.rfind("neverd_eh_invoke(")) << Text;
+        }
+        EXPECT_LT(C.rfind("neverd_eh_invoke("), C.find("if (eh_landed)"))
+            << Text;
+        EXPECT_LT(C.find("if (eh_landed)"), C.find("goto L_401050;")) << Text;
+        if (Suffix)
+          EXPECT_LT(C.find("goto L_401050;"), C.find("after(")) << Text;
+      }
+    }
+  }
+}
+
+TEST(ItaniumHandlerBodies, APlainSuccessCanSkipItsOptionalLastCall) {
+  constexpr va_t Outer = kPad + 16;
+  for (bool ReadKind : {false, true}) {
+    for (bool Suffix : {false, true}) {
+      SCOPED_TRACE(ReadKind);
+      SCOPED_TRACE(Suffix);
+      auto A = statement(callAt("first", kRisky, kCall, true), kCall);
+      auto B = statement(callAt("last", kRisky2, kOther, true), kOther);
+      std::vector<HighStmt> Tail{B};
+      if (Suffix)
+        Tail.push_back(statement(call("after", kRelease, {}, true)));
+      auto Optional = branch(call("allowed", kDtor, {}), std::move(Tail));
+      auto End = ReadKind
+                     ? ret(call("recover", kDtor, {exception(), selector()}))
+                     : resume(exception());
+      auto F =
+          cleanupFunction(cleanupSites({{kCall, Outer}, {kOther, Outer}}),
+                          {assign(1, constant(1)),
+                           branch(use(1), {A, Optional}), ret(constant(0))},
+                          {statement(call("cleanup", kBeginCatch, {}, true)),
+                           anchor(Outer), End});
+      const auto Text = body(emit(located(F), /*Structured=*/false));
+      const llvm::StringRef C(Text);
+      EXPECT_EQ(C.count("neverd_eh_invoke("), 2u) << Text;
+      EXPECT_EQ(C.count("allowed("), 1u) << Text;
+      EXPECT_EQ(C.count("after("), unsigned(Suffix)) << Text;
+      EXPECT_LT(C.find("neverd_eh_invoke("), C.find("allowed(")) << Text;
+      EXPECT_LT(C.find("allowed("), C.rfind("neverd_eh_invoke(")) << Text;
+      if (Suffix) {
+        EXPECT_FALSE(C.contains("if (!eh_landed)")) << Text;
+        if (ReadKind) {
+          EXPECT_EQ(C.count("if (eh_landed) break;"), 2u) << Text;
+          EXPECT_LT(C.rfind("if (eh_landed) break;"), C.find("after(")) << Text;
+        } else {
+          EXPECT_EQ(C.count("goto L_401050;"), 2u) << Text;
+          EXPECT_LT(C.rfind("goto L_401050;"), C.find("after(")) << Text;
+        }
+        continue;
+      }
+      EXPECT_FALSE(C.contains("break;")) << Text;
+      EXPECT_FALSE(C.contains("do {")) << Text;
+      EXPECT_EQ(C.count("eh_landed = neverd_eh_invoke("), 2u) << Text;
+      EXPECT_EQ(C.count("if (!eh_landed) {"), 1u) << Text;
+      EXPECT_EQ(C.count("if (eh_landed) {"), 1u) << Text;
+      EXPECT_EQ(C.count("goto L_401050;"), 1u) << Text;
+      EXPECT_LT(C.find("eh_landed = neverd_eh_invoke("),
+                C.find("if (!eh_landed)"))
+          << Text;
+      EXPECT_LT(C.find("if (!eh_landed)"), C.find("allowed(")) << Text;
+      EXPECT_LT(C.rfind("eh_landed = neverd_eh_invoke("),
+                C.find("if (eh_landed)"))
+          << Text;
+      EXPECT_LT(C.find("if (eh_landed)"), C.find("goto L_401050;")) << Text;
+    }
+  }
+}
+
 TEST(ItaniumHandlerBodies, TwoCallsCanShareBothLandingValues) {
   constexpr va_t Outer = kPad + 16;
-  auto Source = [&](bool ReadKind, unsigned Gap = 0) {
+  auto Source = [&](bool ReadKind, unsigned Gap = 0, bool Spare = false,
+                    bool Leaves = false) {
     auto A = statement(callAt("first", kRisky, kCall, true), kCall);
     auto B = statement(callAt("second", kRisky2, kOther, true), kOther);
     auto C = statement(callAt("last", kRelease, kLater, true), kLater);
@@ -1228,6 +1588,11 @@ TEST(ItaniumHandlerBodies, TwoCallsCanShareBothLandingValues) {
     std::vector<HighStmt> Arm{A};
     for (unsigned I = 0; I < Gap; ++I)
       Arm.push_back(statement(call("between", kBeginCatch, {}, true)));
+    if (Spare) {
+      auto Empty = anchor(kCall + 1);
+      Empty.LeavesTry = Leaves;
+      Arm.push_back(Empty);
+    }
     Arm.push_back(B);
     auto F =
         cleanupFunction(std::move(Sites),
@@ -1240,19 +1605,62 @@ TEST(ItaniumHandlerBodies, TwoCallsCanShareBothLandingValues) {
   const auto Both = Source(true);
   auto Prefix = llvm::StringRef(Both).split("goto L_401050;").first;
   EXPECT_EQ(Prefix.count("neverd_eh_invoke("), 2u) << Both;
-  EXPECT_EQ(Prefix.count("if (eh_landed) break;"), 2u) << Both;
+  EXPECT_FALSE(Prefix.contains("do {")) << Both;
+  EXPECT_FALSE(Prefix.contains("break;")) << Both;
+  EXPECT_EQ(Prefix.count("if (!eh_landed) {"), 1u) << Both;
+  EXPECT_EQ(Prefix.count("if (eh_landed) {"), 1u) << Both;
+  EXPECT_LT(Prefix.find("eh_landed = neverd_eh_invoke("),
+            Prefix.find("if (!eh_landed) {"))
+      << Both;
+  const auto Second = Prefix.rfind("eh_landed = neverd_eh_invoke(");
+  EXPECT_LT(Prefix.find("if (!eh_landed) {"), Second) << Both;
+  EXPECT_LT(Second, Prefix.find("if (eh_landed) {")) << Both;
+  EXPECT_LT(Prefix.find("if (eh_landed) {"),
+            Prefix.find(" = (intptr_t)eh_object;"))
+      << Both;
+  EXPECT_LT(Prefix.find("if (eh_landed) {"), Prefix.find(" = eh_kind;"))
+      << Both;
   EXPECT_EQ(Prefix.count(" = (intptr_t)eh_object;"), 1u) << Both;
   EXPECT_EQ(Prefix.count(" = eh_kind;"), 1u) << Both;
   EXPECT_EQ(llvm::StringRef(Both).count("goto L_401050;"), 1u) << Both;
   const auto Close = Source(true, 3);
   EXPECT_EQ(llvm::StringRef(Close).count("goto L_401050;"), 1u) << Close;
   EXPECT_EQ(llvm::StringRef(Close).count("between("), 3u) << Close;
+  EXPECT_LT(Close.find("if (!eh_landed) {"), Close.find("between(")) << Close;
+  EXPECT_LT(Close.rfind("between("),
+            Close.rfind("eh_landed = neverd_eh_invoke("))
+      << Close;
+  EXPECT_LT(Close.rfind("eh_landed = neverd_eh_invoke("),
+            Close.find("if (eh_landed) {"))
+      << Close;
+  const auto Hidden = Source(true, 3, true);
+  EXPECT_EQ(llvm::StringRef(Hidden).count("goto L_401050;"), 1u) << Hidden;
+  EXPECT_EQ(llvm::StringRef(Hidden).count("between("), 3u) << Hidden;
+  const auto Leave = Source(true, 3, true, true);
+  EXPECT_EQ(llvm::StringRef(Leave).count("goto L_401050;"), 2u) << Leave;
+  const auto TooFar = Source(true, 4, true);
+  EXPECT_EQ(llvm::StringRef(TooFar).count("goto L_401050;"), 2u) << TooFar;
   const auto Apart = Source(true, 4);
   EXPECT_EQ(llvm::StringRef(Apart).count("goto L_401050;"), 2u) << Apart;
   EXPECT_EQ(Apart.find("eh_landed"), std::string::npos) << Apart;
   const auto Object = Source(false);
-  EXPECT_EQ(llvm::StringRef(Object).count("goto L_401050;"), 2u) << Object;
-  EXPECT_EQ(Object.find("eh_landed"), std::string::npos) << Object;
+  const llvm::StringRef Single(Object);
+  EXPECT_EQ(Single.count("goto L_401050;"), 1u) << Object;
+  EXPECT_EQ(Single.count("if (!eh_landed) {"), 1u) << Object;
+  EXPECT_EQ(Single.count("if (eh_landed) {"), 1u) << Object;
+  EXPECT_FALSE(Single.contains("break;")) << Object;
+  EXPECT_FALSE(Single.contains(" = eh_kind;")) << Object;
+  EXPECT_LT(Single.find("if (!eh_landed) {"),
+            Single.rfind("eh_landed = neverd_eh_invoke("))
+      << Object;
+  EXPECT_LT(Single.rfind("eh_landed = neverd_eh_invoke("),
+            Single.find("if (eh_landed) {"))
+      << Object;
+  EXPECT_LT(Single.find("if (eh_landed) {"), Single.find("goto L_401050;"))
+      << Object;
+  const auto Long = Source(false, 4);
+  EXPECT_EQ(llvm::StringRef(Long).count("goto L_401050;"), 2u) << Long;
+  EXPECT_EQ(Long.find("eh_landed"), std::string::npos) << Long;
 }
 
 TEST(ItaniumHandlerBodies, TheLastCallCanAlsoNeedTheFarLanding) {
@@ -1276,6 +1684,9 @@ TEST(ItaniumHandlerBodies, TheLastCallCanAlsoNeedTheFarLanding) {
   const llvm::StringRef Code(Far);
   EXPECT_EQ(Code.count("neverd_eh_invoke("), 3u) << Far;
   EXPECT_EQ(Code.count("if (eh_landed) break;"), 2u) << Far;
+  EXPECT_LT(Far.rfind("neverd_eh_invoke("), Far.rfind("if (eh_landed) break;"))
+      << Far;
+  EXPECT_LT(Far.rfind("if (eh_landed) break;"), Far.rfind(".result;")) << Far;
   EXPECT_EQ(Code.count("goto L_401050;"), 1u) << Far;
   EXPECT_LT(Far.rfind("neverd_eh_invoke("), Far.find("goto L_401050;")) << Far;
   EXPECT_LT(Far.find("goto L_401050;"), Far.find("clean_first(")) << Far;
@@ -1302,7 +1713,10 @@ TEST(ItaniumHandlerBodies, ALoopAfterTheCallsIsOutsideTheirFailureExit) {
   const llvm::StringRef Text(Source);
   EXPECT_EQ(Text.count("neverd_eh_invoke("), 3u) << Source;
   EXPECT_EQ(Text.count("goto L_401040;"), 1u) << Source;
-  EXPECT_EQ(Text.count("if (eh_landed) break;"), 3u) << Source;
+  EXPECT_EQ(Text.count("if (eh_landed) break;"), 2u) << Source;
+  EXPECT_LT(Source.rfind("if (eh_landed) break;"),
+            Source.rfind("eh_landed = neverd_eh_invoke("))
+      << Source;
   const auto Again = Source.find("again(");
   EXPECT_LT(Source.rfind("neverd_eh_invoke("), Source.find("goto L_401040;"))
       << Source;
@@ -1470,7 +1884,7 @@ TEST(ItaniumHandlerBodies, DistinctPadNamesCanShareADistantFailureEdge) {
     EXPECT_EQ(Code.count("neverd_eh_invoke("), 4u) << C;
     EXPECT_EQ(Code.count("&guarded_eh_pad_401048,"), 2u) << C;
     EXPECT_EQ(Code.count("&guarded_eh_pad_401050,"), 1u) << C;
-    EXPECT_EQ(Code.count("if (eh_landed) break;"), 3u) << C;
+    EXPECT_EQ(Code.count("if (eh_landed) break;"), 2u) << C;
     EXPECT_EQ(Code.count("goto L_401048;"), 1u) << C;
     EXPECT_EQ(Code.count("goto L_401050;"), 0u) << C;
     EXPECT_LT(C.find("L_401048:"), C.find("L_401050:")) << C;
@@ -1896,8 +2310,9 @@ TEST(ItaniumHandlerBodies, ADetachedPadKeepsItsLabelAtTheCleanup) {
   constexpr va_t LastCall = kEntry + 0x30;
   constexpr va_t Relay = kPad + 0x10, Other = kPad + 0x20, Shared = kPad + 0x30;
   enum class Check { None, BeforeLabel, AfterLabel, Action, NestedEntry };
+  enum class Scope { Function, Arm, Loop, Outside };
   auto Source = [&](bool FallsThrough, bool Marked, bool EmptyFirst = false,
-                    Check Place = Check::None) {
+                    Check Place = Check::None, Scope List = Scope::Function) {
     auto Sites = cleanupSites(
         {{kCall, kPad}, {kOther, Relay}, {kLater, Other}, {LastCall, Shared}});
     auto First = statement(callAt("first", kRisky, kCall, true), kCall);
@@ -1911,6 +2326,7 @@ TEST(ItaniumHandlerBodies, ADetachedPadKeepsItsLabelAtTheCleanup) {
     auto F = cleanupFunction(std::move(Sites),
                              {First, Second, Third, Fourth, ret(use(1))},
                              {statement(call("handle", kDtor, {}, true))});
+    const size_t Start = F.Body.size();
     if (EmptyFirst) {
       F.Body.pop_back();
       auto &ToRelay = F.Body.back();
@@ -1936,13 +2352,48 @@ TEST(ItaniumHandlerBodies, ADetachedPadKeepsItsLabelAtTheCleanup) {
         Guard.Body.insert(Guard.Body.begin(), anchor(Shared));
       F.Body.push_back(Guard);
     }
+    const size_t AtCleanup = F.Body.size();
     F.Body.push_back(anchor(Shared));
     if (Place == Check::AfterLabel)
       F.Body.push_back(Decide);
     F.Body.push_back(resume(exception()));
+    if (List != Scope::Function) {
+      auto Guard = branch(call("again", kDtor, {}), {});
+      if (List == Scope::Loop)
+        Guard.Kind = StmtKind::While;
+      const size_t End = List == Scope::Outside ? AtCleanup : F.Body.size();
+      Guard.Body.assign(F.Body.begin() + Start, F.Body.begin() + End);
+      F.Body.erase(F.Body.begin() + Start, F.Body.begin() + End);
+      F.Body.insert(F.Body.begin() + Start, std::move(Guard));
+    }
     return body(emit(located(F), /*Structured=*/false));
   };
   for (bool Marker : {false, true}) {
+    for (auto List : {Scope::Arm, Scope::Loop, Scope::Outside}) {
+      for (bool Falls : {true, false}) {
+        SCOPED_TRACE(static_cast<int>(List));
+        SCOPED_TRACE(Marker);
+        SCOPED_TRACE(Falls);
+        const auto Nested = Source(Falls, Marker, false, Check::None, List);
+        const llvm::StringRef Text(Nested);
+        EXPECT_EQ(Text.count("L_401050:"), 1u) << Nested;
+        EXPECT_EQ(Text.count("L_401070:"), 1u) << Nested;
+        EXPECT_EQ(Text.count("neverd_eh_invoke("), 4u) << Nested;
+        EXPECT_LT(Text.find("again("), Text.find("L_401050:")) << Nested;
+        EXPECT_LT(Text.find("release_other("), Text.find("L_401070:"))
+            << Nested;
+        if (!Falls && List != Scope::Outside) {
+          EXPECT_TRUE(Text.contains("L_401050:\nL_401070:")) << Nested;
+          EXPECT_LT(Text.find("release_other("), Text.find("L_401050:"))
+              << Nested;
+        } else {
+          EXPECT_LT(Text.find("L_401050:"), Text.rfind("goto L_401070;"))
+              << Nested;
+          EXPECT_LT(Text.rfind("goto L_401070;"), Text.find("release_other("))
+              << Nested;
+        }
+      }
+    }
     const auto C = Source(false, Marker);
     const llvm::StringRef Text(C);
     EXPECT_EQ(Text.count("L_401050:"), 1u) << C;

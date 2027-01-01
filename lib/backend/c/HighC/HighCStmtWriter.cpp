@@ -827,14 +827,12 @@ void HighCWriter::writeObserved(const HighStmt &Stmt,
     OS << SourceRecorder->end(*Event);
 }
 
-void HighCWriter::writeVoidCallDestination(const HighStmt &Stmt, int Indent) {
+std::string HighCWriter::voidCallDestinationText(const HighStmt &Stmt) {
   const std::string Dest = varName(Stmt.Dst->Var);
   if (const auto Flag = DeferredUnknownFlags.find(Dest);
       Flag != DeferredUnknownFlags.end()) {
-    emitIndent(Indent);
-    OS << Flag->second << " = 0;\n";
     DeferredFlagConstants[Flag->second] = false;
-    return;
+    return Flag->second + " = 0;\n";
   }
   const std::string Printed = printedForwardedVar(Dest, 0);
   if (!UnknownOnlyNames.count(Dest) &&
@@ -846,8 +844,15 @@ void HighCWriter::writeVoidCallDestination(const HighStmt &Stmt, int Indent) {
     std::string Unknown = unknownValueText(*Stmt.Dst, "value");
     if (const TypeRef Declared = declaredTypeOf(*Stmt.Dst, Printed))
       Unknown = assignedText(Declared, *Stmt.Dst, std::move(Unknown));
+    return Printed + " = " + Unknown + ";\n";
+  }
+  return {};
+}
+
+void HighCWriter::writeVoidCallDestination(const HighStmt &Stmt, int Indent) {
+  if (auto Text = voidCallDestinationText(Stmt); !Text.empty()) {
     emitIndent(Indent);
-    OS << Printed << " = " << Unknown << ";\n";
+    OS << Text;
   }
 }
 
@@ -5955,8 +5960,8 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
     // no-op at the same address marks the entry. Adjacent pads can share a
     // transfer in place. A detached one can also name a later
     // cleanup or a jump to that cleanup in this same list.
-    // Within a loop the same rule holds for two entries in this
-    // exact list. Never look through the loop header or into an arm.
+    // A complete arm or loop body can have its own detached pads.
+    // Never look through its closing brace, a loop header or into an arm.
     if ((S.Kind == StmtKind::Goto || S.Kind == StmtKind::Nop) &&
         (FunctionBody || First == 0) && End == Stmts.size() && I + 1 < End &&
         !ItaniumInvokes.empty() && !GoLowered &&
@@ -5983,7 +5988,7 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
           Closed = Detached;
           continue;
         }
-        if (Detached && FunctionBody && First == 0 && S.GotoTarget != S.Addr &&
+        if (Detached && First == 0 && S.GotoTarget != S.Addr &&
             Stmts[I + 1].Addr != S.Addr && IsGotoTarget(Stmts[I + 1].Addr) &&
             !EmittedLabels.count(S.GotoTarget)) {
           CollectNames(I, PadJump);
@@ -6271,12 +6276,15 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
     if (!ItaniumInvokes.empty()) {
       if (FunctionBody)
         Printed = tryWriteItaniumExit(I, End, Indent, NextItaniumGroup);
-      // Don't consume the start of a group that may already be able
-      // to fall through to its landing pad.
-      if (!Printed && (!FunctionBody || I < NextItaniumGroup))
-        Printed = tryWriteItaniumRun(
-            Stmts, I, FunctionBody ? std::min(End, NextItaniumGroup) : End,
-            Indent);
+      // Keep a later fallthrough opportunity. A choice with a call
+      // at the end of each arm uses only the current statement.
+      if (!Printed) {
+        const auto Limit = !FunctionBody || S.Kind == StmtKind::IfElse
+                               ? End
+                               : std::min(End, NextItaniumGroup);
+        if (I < Limit)
+          Printed = tryWriteItaniumRun(Stmts, I, Limit, Indent);
+      }
     }
     if (!Printed && FunctionBody && S.Kind == StmtKind::SEHTry &&
         End == Stmts.size())
