@@ -7223,6 +7223,20 @@ Nachher:
         <translation>Update verfügbar</translation>
     </message>
     <message>
+        <source>NeverD Update</source>
+        <translation>NeverD-Update</translation>
+    </message>
+    <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>Die SHA-256-Prüfsumme des heruntergeladenen Installationsprogramms stimmt nicht mit dem erwarteten Wert überein. Das Update wurde abgebrochen. Die aktuelle Installation blieb unverändert.</translation>
+    </message>
+    <message>
+        <source>Could not start the NeverD update: %1
+The current installation was not changed.</source>
+        <translation>Das NeverD-Update konnte nicht gestartet werden: %1
+Die aktuelle Installation blieb unverändert.</translation>
+    </message>
+    <message>
         <source>Updates</source>
         <translation>Updates</translation>
     </message>
@@ -17129,6 +17143,10 @@ Registrierte Architekturen erscheinen unter „Datei öffnen“. Der Prozessor l
         <translation>Die heruntergeladene Datei stimmt nicht mit SHA256SUMS überein.</translation>
     </message>
     <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>Die SHA-256-Prüfsumme des heruntergeladenen Installationsprogramms stimmt nicht mit dem erwarteten Wert überein. Das Update wurde abgebrochen. Die aktuelle Installation blieb unverändert.</translation>
+    </message>
+    <message>
         <source>The package signature could not be verified: %1</source>
         <translation>Die Paketsignatur konnte nicht geprüft werden: %1</translation>
     </message>
@@ -17159,6 +17177,10 @@ Registrierte Architekturen erscheinen unter „Datei öffnen“. Der Prozessor l
     <message>
         <source>Windows portable archive</source>
         <translation>Portables Windows-Archiv</translation>
+    </message>
+    <message>
+        <source>Windows installed package</source>
+        <translation>Windows-Installationspaket</translation>
     </message>
     <message>
         <source>Linux portable archive</source>

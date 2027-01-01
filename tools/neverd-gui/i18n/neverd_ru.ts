@@ -7229,6 +7229,20 @@ After:
         <translation>Доступно обновление</translation>
     </message>
     <message>
+        <source>NeverD Update</source>
+        <translation>Обновление NeverD</translation>
+    </message>
+    <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>Контрольная сумма SHA-256 загруженного установщика не совпадает с ожидаемой. Обновление отменено. Текущая установка осталась без изменений.</translation>
+    </message>
+    <message>
+        <source>Could not start the NeverD update: %1
+The current installation was not changed.</source>
+        <translation>Не удалось запустить обновление NeverD: %1
+Текущая установка осталась без изменений.</translation>
+    </message>
+    <message>
         <source>Updates</source>
         <translation>Обновления</translation>
     </message>
@@ -17166,6 +17180,10 @@ Registered architectures appear in Open file. The processor supplies disassembly
         <translation>Скачанный файл не совпадает с SHA256SUMS.</translation>
     </message>
     <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>Контрольная сумма SHA-256 загруженного установщика не совпадает с ожидаемой. Обновление отменено. Текущая установка осталась без изменений.</translation>
+    </message>
+    <message>
         <source>The package signature could not be verified: %1</source>
         <translation>Не удалось проверить подпись пакета: %1</translation>
     </message>
@@ -17196,6 +17214,10 @@ Registered architectures appear in Open file. The processor supplies disassembly
     <message>
         <source>Windows portable archive</source>
         <translation>Переносимый архив Windows</translation>
+    </message>
+    <message>
+        <source>Windows installed package</source>
+        <translation>Установочный пакет для Windows</translation>
     </message>
     <message>
         <source>Linux portable archive</source>

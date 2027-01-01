@@ -7223,6 +7223,20 @@ Dopo:
         <translation>Aggiornamento disponibile</translation>
     </message>
     <message>
+        <source>NeverD Update</source>
+        <translation>Aggiornamento di NeverD</translation>
+    </message>
+    <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>Il valore SHA-256 del programma di installazione scaricato non corrisponde a quello previsto. L’aggiornamento è stato annullato e l’installazione attuale non è stata modificata.</translation>
+    </message>
+    <message>
+        <source>Could not start the NeverD update: %1
+The current installation was not changed.</source>
+        <translation>Impossibile avviare l’aggiornamento di NeverD: %1
+L’installazione attuale non è stata modificata.</translation>
+    </message>
+    <message>
         <source>Updates</source>
         <translation>Aggiornamenti</translation>
     </message>
@@ -17129,6 +17143,10 @@ Le architetture registrate compaiono in «Apri file». Il processore fornisce il
         <translation>Il file scaricato non corrisponde a SHA256SUMS.</translation>
     </message>
     <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>Il valore SHA-256 del programma di installazione scaricato non corrisponde a quello previsto. L’aggiornamento è stato annullato e l’installazione attuale non è stata modificata.</translation>
+    </message>
+    <message>
         <source>The package signature could not be verified: %1</source>
         <translation>Impossibile verificare la firma del pacchetto: %1</translation>
     </message>
@@ -17159,6 +17177,10 @@ Le architetture registrate compaiono in «Apri file». Il processore fornisce il
     <message>
         <source>Windows portable archive</source>
         <translation>Archivio portatile Windows</translation>
+    </message>
+    <message>
+        <source>Windows installed package</source>
+        <translation>Pacchetto di installazione per Windows</translation>
     </message>
     <message>
         <source>Linux portable archive</source>

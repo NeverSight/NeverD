@@ -8396,6 +8396,10 @@ Notes, scripts and reports appear here.</source>
         <translation>Проверка обновлений…</translation>
     </message>
     <message>
+        <source>Could not start the NeverD update. The current installation was not changed.</source>
+        <translation>Не удалось запустить обновление NeverD. Текущая установка осталась без изменений.</translation>
+    </message>
+    <message>
         <source>Downloaded package: %1
 Install with: %2</source>
         <translation>Загруженный пакет: %1

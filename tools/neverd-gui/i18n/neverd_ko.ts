@@ -7217,6 +7217,20 @@ After:
         <translation>업데이트 있음</translation>
     </message>
     <message>
+        <source>NeverD Update</source>
+        <translation>NeverD 업데이트</translation>
+    </message>
+    <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>다운로드한 설치 프로그램의 SHA-256 값이 예상 값과 일치하지 않습니다. 업데이트가 취소되었으며 기존 설치는 변경되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Could not start the NeverD update: %1
+The current installation was not changed.</source>
+        <translation>NeverD 업데이트를 시작할 수 없습니다: %1
+기존 설치는 변경되지 않았습니다.</translation>
+    </message>
+    <message>
         <source>Updates</source>
         <translation>업데이트</translation>
     </message>
@@ -17092,6 +17106,10 @@ Registered architectures appear in Open file. The processor supplies disassembly
         <translation>다운로드한 파일이 SHA256SUMS와 일치하지 않습니다.</translation>
     </message>
     <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>다운로드한 설치 프로그램의 SHA-256 값이 예상 값과 일치하지 않습니다. 업데이트가 취소되었으며 기존 설치는 변경되지 않았습니다.</translation>
+    </message>
+    <message>
         <source>The package signature could not be verified: %1</source>
         <translation>패키지 서명을 확인할 수 없습니다: %1</translation>
     </message>
@@ -17122,6 +17140,10 @@ Registered architectures appear in Open file. The processor supplies disassembly
     <message>
         <source>Windows portable archive</source>
         <translation>Windows 포터블 아카이브</translation>
+    </message>
+    <message>
+        <source>Windows installed package</source>
+        <translation>Windows 설치 패키지</translation>
     </message>
     <message>
         <source>Linux portable archive</source>
