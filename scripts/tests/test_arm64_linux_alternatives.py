@@ -9952,11 +9952,18 @@ def check_kernel_absolute_zero(neverd, folder):
         (0x780, "write_zero", (BTI, 0xAA1F03E8, 0xB9000100, RET)),
         (0x800, "write_through", (BTI, 0xB900001F, RET)),
         (0x880, "read_through", (BTI, 0xB9400000, RET)),
+        # LDAR W0,[X8] and STLR W0,[X8] use the ordered access path.
+        (0x900, "acquire_zero", (BTI, 0xAA1F03E8, 0x88DFFD00, RET)),
+        (0x980, "release_zero", (BTI, 0xAA1F03E8, 0x889FFD00, RET)),
     ]
     for opts, base in kernel_body_pairs(folder, "absolute-zero", bodies):
         for pc, name, _ in bodies:
             for text in kernel_sources(neverd, opts, base + pc, folder / "zero.c"):
                 assert "__builtin_trap" not in text and "__builtin_unreachable" not in text, text
+                assert text.count("(volatile uintptr_t[]){0}") == int(name.endswith("_zero")), text
+                if name in ("acquire_zero", "release_zero"):
+                    assert ("__ATOMIC_ACQUIRE" if name == "acquire_zero" else "__ATOMIC_RELEASE") in text, text
+                    continue
                 access = re.search(r"\*\((?:u?int32_t)( volatile)? \*\)", text)
                 assert access and bool(access[1]) == name.endswith("_zero"), text
                 if name.startswith("write_"):

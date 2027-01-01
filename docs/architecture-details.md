@@ -31654,12 +31654,15 @@ accesses retain their dedicated semantics; their helpers have type-based names.
 The explicit `--unaligned-pointers` option retains its alias-qualified pointer
 spelling in both backends.
 
-For a scalar pointer access at a proved absolute address of zero, HighC and
-LLVMC use a volatile lvalue so the target compiler retains the machine read
-or write, including a possible fault. Test this with the target compiler;
-it is not a portable C guarantee. The address must be in the default address
-space and must not name image storage. A stored zero, a segmented offset
-of zero or a pointer that could be null at run time is not such evidence.
+For a proved absolute address of zero, HighC and LLVMC read the machine
+address from a volatile array element. A literal null address can let
+the compiler discard even a release store or the result of an acquire load.
+Preserve the ordering of atomic accesses; ordinary scalar pointer accesses
+also use a volatile lvalue to retain the read or write and its possible
+fault. Check the result with the target compiler; this is not a portable C
+guarantee. The address must be in the default address space and must not
+name image storage. A stored null, a segmented offset of zero or a pointer
+that could be null at run time is not such evidence.
 
 Swift Boolean qualification combines the current Objective-C entry ABI, immutable direct-call bytes, exact strong runtime import and complete LowIR consumer proof. Other calls require freshly catalogued runtime ABIs, a fixed object-returning SDK message with only pointer arguments, a complete eight-instruction class-accessor proof, or an exact strongly imported super call whose complete scalar ABI is revalidated by the shared selector or receiver declaration owner. Native dependencies and super receiver/frame checks remain mandatory at publication. Unproved native or dynamic calls and duplicate occurrences are rejected; these facts alone never publish source or declare a runtime byte-return ABI.
 

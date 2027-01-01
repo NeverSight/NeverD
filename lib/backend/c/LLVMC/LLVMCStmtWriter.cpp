@@ -2218,7 +2218,7 @@ void LLVMCWriter::writeInstructionImpl(
     if (Load->isAtomic())
       llvm::report_fatal_error("unsupported atomic binary80 C projection");
     const llvm::Value *Address = Load->getPointerOperand();
-    std::string Pointer = valueStr(Address);
+    std::string Pointer = accessPointerStr(Address);
     if (std::string Image = imageDataCName(Address); !Image.empty())
       Pointer = "&" + Image;
     const std::string Name = getName(Load);
@@ -2246,7 +2246,7 @@ void LLVMCWriter::writeInstructionImpl(
     if (Store->isAtomic())
       llvm::report_fatal_error("unsupported atomic binary80 C projection");
     const llvm::Value *Address = Store->getPointerOperand();
-    std::string Pointer = valueStr(Address);
+    std::string Pointer = accessPointerStr(Address);
     if (std::string Image = imageDataCName(Address); !Image.empty())
       Pointer = "&" + Image;
     const std::string Bits = freshVar("x87_bits");
@@ -2295,7 +2295,7 @@ void LLVMCWriter::writeInstructionImpl(
     else if (const auto *Slot = asAllocaPointer(Address))
       AddressText = "&" + getName(Slot);
     else
-      AddressText = valueStr(Address);
+      AddressText = accessPointerStr(Address);
     if (!SI->isAtomic()) {
       // Keep the full scalar access, including through a pointer-valued slot.
       emitIndent(Indent);
@@ -2354,7 +2354,7 @@ void LLVMCWriter::writeInstructionImpl(
     else if (const auto *Slot = asAllocaPointer(Address))
       AddressText = "&" + getName(Slot);
     else {
-      AddressText = valueStr(Address);
+      AddressText = accessPointerStr(Address);
       Declared = false;
     }
     if (!OnlyFunction && !Load->isAtomic())
@@ -2603,10 +2603,10 @@ void LLVMCWriter::writeInstructionImpl(
         OS << Name << " = " << Image << ";\n";
       else
         OS << Name << " = *(" << typeToCLLVM(LI->getType()) << "*)"
-           << valueStr(LI->getPointerOperand()) << ";\n";
+           << accessPointerStr(LI->getPointerOperand()) << ";\n";
     } else
       OS << Name << " = *(" << typeToCLLVM(LI->getType()) << "*)"
-         << valueStr(LI->getPointerOperand()) << ";\n";
+         << accessPointerStr(LI->getPointerOperand()) << ";\n";
     return;
   }
 
@@ -3012,7 +3012,7 @@ void LLVMCWriter::writeInstructionImpl(
           return;
         emitIndent(Indent);
         OS << "*(" << typeToCLLVM(SI->getValueOperand()->getType()) << "*)"
-           << valueStr(SI->getPointerOperand()) << " = "
+           << accessPointerStr(SI->getPointerOperand()) << " = "
            << integerPointerOperandStr(SI->getValueOperand()) << ";\n";
         if (DeferredUnknownFlags.count(Stored) &&
             !ObservedKnownBits.count(Stored) && !ReadingDeferredPayload)
@@ -3032,7 +3032,7 @@ void LLVMCWriter::writeInstructionImpl(
         if (writeRawMemoryCopy(Inst, Indent))
           return;
         const std::string Type = typeToCLLVM(Stored->getType());
-        const std::string Pointer = valueStr(SI->getPointerOperand());
+        const std::string Pointer = accessPointerStr(SI->getPointerOperand());
         const uint64_t Bytes =
             CurMod->getDataLayout().getTypeStoreSize(Stored->getType());
         emitIndent(Indent);
@@ -4448,7 +4448,7 @@ void LLVMCWriter::writeInstructionImpl(
       Slot = "&" + Old;
     }
     emitIndent(Indent);
-    const auto Pointer = valueStr(Exchange->getPointerOperand());
+    const auto Pointer = accessPointerStr(Exchange->getPointerOperand());
     OS << Succeeded << " = __atomic_compare_exchange_n(";
     if (ByteAligned)
       OS << c_memory::byteAlignedAtomicPointer(Type, Pointer,
@@ -4522,12 +4522,10 @@ bool LLVMCWriter::writeRawMemoryCopy(llvm::Instruction &Inst, int Indent) {
     if (auto VA = imageDataVA(Address))
       if (foldReadonlyScalar(*VA, Size.getFixedValue()))
         return false;
-  std::string Pointer = valueStr(Address);
+  std::string Pointer = accessPointerStr(Address);
   const std::string Image = imageDataCName(Address);
   if (!Image.empty())
     Pointer = "&" + Image;
-  else if (llvm::isa<llvm::ConstantPointerNull>(Address))
-    Pointer = c_memory::ZeroAddress.str();
   else if (const auto *Global = llvm::dyn_cast<llvm::GlobalVariable>(Address)) {
     // Named globals denote C objects, not addresses. An exact type match
     // permits direct access; differently typed views still copy object bytes.

@@ -4094,6 +4094,16 @@ std::string LLVMCWriter::deferredValueText(const llvm::Value *V) {
          Missing + ")";
 }
 
+std::string LLVMCWriter::accessPointerStr(const llvm::Value *Address) {
+  // A literal null operand lets the C compiler drop even a release store
+  // or ignore the result of an acquire load. Preserve the address without
+  // changing the ordering, qualifying the target or affecting null data.
+  if (llvm::isa<llvm::ConstantPointerNull>(Address) &&
+      Address->getType()->getPointerAddressSpace() == 0)
+    return c_memory::ZeroAddress.str();
+  return valueStr(Address);
+}
+
 std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
   if (PointerSpelling)
     *PointerSpelling = false;
@@ -5457,7 +5467,7 @@ std::string LLVMCWriter::atomicRMWText(const llvm::AtomicRMWInst &AI) {
   }
   const char *Ord = llvmCAtomicOrderingToken(AI.getOrdering());
   HasCIntrinsics = true;
-  std::string Ptr = valueStr(AI.getPointerOperand());
+  std::string Ptr = accessPointerStr(AI.getPointerOperand());
   bool TypedPointer = false;
   if (AI.getType()->isIntegerTy()) {
     const uint16_t Width =

@@ -173,6 +173,53 @@ define i64 @plain_zero() {
     }
 }
 
+TEST(CMemoryCopy, ZeroAsAnAtomicAddressIsNotANullPointerValue) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+target datalayout = "e-p:64:64-i64:64"
+define i32 @read_zero() null_pointer_is_valid {
+  %v = load atomic i32, ptr null acquire, align 4
+  ret i32 %v
+}
+define void @publish_zero(i32 %v) null_pointer_is_valid {
+  store atomic i32 %v, ptr null release, align 4
+  ret void
+}
+define i32 @increment_zero() null_pointer_is_valid {
+  %v = atomicrmw add ptr null, i32 1 monotonic, align 4
+  ret i32 %v
+}
+define i32 @replace_zero(i32 %v) null_pointer_is_valid {
+  %pair = cmpxchg ptr null, i32 1, i32 %v acq_rel acquire, align 4
+  %old = extractvalue { i32, i1 } %pair, 0
+  ret i32 %old
+}
+define void @clear_slot(ptr %slot) {
+  store atomic ptr null, ptr %slot release, align 8
+  ret void
+}
+)",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module);
+  CEmitterOptions Opts;
+  Opts.TheArch = Arch::X64;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Opts));
+  EXPECT_EQ(llvm::StringRef(Source).count("(volatile uintptr_t[]){0}"), 4u)
+      << Source;
+  // Only execute the ordinary slot. The other functions name a physical
+  // machine address which the host running this test need not map.
+  compileAndRun(Source + R"(
+int main(void) {
+  void *p = &p;
+  clear_slot(&p);
+  return p != 0;
+}
+)");
+}
+
 TEST(CMemoryCopy, HighCExecutesCopiesAtTheirOriginalEvaluationPoint) {
   const auto U64 = NdType::makeInt(8, false);
   const auto I64 = NdType::makeInt(8, true);

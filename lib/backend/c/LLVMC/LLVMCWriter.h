@@ -1132,6 +1132,8 @@ public:
   std::map<const llvm::Value *, std::string> SourceValueIds;
   std::string freshVar(const std::string &Hint = "v");
   std::string valueStr(const llvm::Value *V, bool *PointerSpelling = nullptr);
+  /// Fallback for a dereferenced machine address, not a pointer value.
+  std::string accessPointerStr(const llvm::Value *Address);
   /// valueStr as a value `__builtin_bit_cast` may take: Clang 21-23 read a
   /// vector's first element for the element lvalue `(v)[i]`.
   std::string bitCastSourceStr(const llvm::Value *V);
