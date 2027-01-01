@@ -619,9 +619,9 @@ TEST(SEHSourceRuns, ACallbackCanReplaceThePointerInItsCallersFrame) {
     }
 }
 
-/// A Win64 callback faults either before or after it replaces a stack
-/// argument's pointee. The filter and handler must see the same slot.
-TEST(SEHSourceRuns, AWin64FilterSeesTheSlotAtTheFaultingLoad) {
+/// A callback faults either before or after it replaces the pointee
+/// of a stack argument. The filter and handler must see the same slot.
+static void checkCallbackFilter(Machine For) {
   for (const char *Level : {"-O0", "-O1", "-O2"}) {
     SCOPED_TRACE(Level);
     expectExportsRunAsOriginal({{"callback_filter.c", "callback_slot.c"},
@@ -631,8 +631,16 @@ TEST(SEHSourceRuns, AWin64FilterSeesTheSlotAtTheFaultingLoad) {
                                 "24 42 0 11d3184455a57788 99aabbccddeeff00\n"
                                 "51 42 0 11d3334455a57788 99aabbccddeeff00",
                                 Level,
-                                Machine::X64});
+                                For});
   }
+}
+
+TEST(SEHSourceRuns, AWin64FilterSeesTheSlotAtTheFaultingLoad) {
+  checkCallbackFilter(Machine::X64);
+}
+
+TEST(SEHSourceRuns, AnAlignedFilterSeesTheSlotAtTheFaultingLoad) {
+  checkCallbackFilter(Machine::X86);
 }
 
 TEST(SEHSourceRuns, TheFifthArgumentCanBeANullCallback) {

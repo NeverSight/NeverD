@@ -34841,6 +34841,24 @@ write and reload of the same word and a matching stack restore. Check
 for surviving address bytes in EDX and for live cleanup flags when the
 caller has reserved the argument area.
 
+A protected call can also pass a relocated code address. In that case
+`RegistrationBorrowedCall` checks the wrapper and the callback for
+this invocation only. Both bodies must be straight-line code with an
+immutable instruction stream, balanced stack and restored nonvolatile
+registers. The wrapper must forward every other word in order. Track
+each activation's stack separately. The callback reads the slot, writes
+its replacement and returns the old pointer. A read through an image
+input may fault on either side of the update. No parent or activation
+address may escape to that input.
+
+Record byte accesses through the old, returned and reloaded pointers at
+the outer call. Check both argument lists if the caller can keep the
+first object or select another. Only equality of object addresses may
+contribute to the scalar return. A fault can precede the restoring pop
+of any saved register. Recheck the carriers in the handler, accounting
+for the verified EBP setup by the runtime. These observations grant no
+independent calling convention to the wrapper.
+
 After a reset to the outer level, a Win32 parent can pass integer
 results to an eager CRT `printf` import. Check the immutable call and
 thunk bytes, the import slot and the complete, read-only format.

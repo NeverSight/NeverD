@@ -28224,6 +28224,21 @@ through that address across the replacement and check the exact bytes
 attributed to the call. Reject a second load, a retry, a partial spill,
 a read of the stale register or an observed stack adjustment flag.
 
+`X86SEHDisplay.AWrapperCallsOnlyTheCallbackGivenAtThisSite` checks a
+call through a stack word and through its full register copy. Verify
+the exact byte reads and writes and a saved EBP used as a pointer.
+Break relocation evidence, change the target or argument order, read
+an expired stack word, use carry from a pointer comparison
+or let the handler observe an address before a restoring pop. Each
+change must keep the original registration frame.
+
+`SEHSourceRuns.AnAlignedFilterSeesTheSlotAtTheFaultingLoad` runs the
+same two translation units on Win32 as the Win64 filter case. Expect
+3 and 15 for distinct and shared objects on normal return. The filter
+observes 124 or 24 after replacement and 51 on a fault before the
+first write. Compare both objects, the selected pointer and the tag in
+each line of both relocated C exports.
+
 `X86SEHDisplay.ALeafMayRecordTheByteButNotItsAddress` checks both
 absolute store encodings. An ambiguous or incomplete destination,
 read-only storage, an import slot, an indirect store or a surviving

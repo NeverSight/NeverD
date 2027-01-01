@@ -32,6 +32,7 @@
 #include "OutlinedFilterFrame.h"
 #include "RegistrationABIPrivate.h"
 #include "RegistrationAddress.h"
+#include "RegistrationBorrowedCall.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/RegistrationDisplay.h"
@@ -1197,10 +1198,44 @@ private:
     return false;
   }
 
+  bool protectedBorrow(const LowOp &Call, BorrowedLocal &Local,
+                       const std::optional<CallbackArgument> &Callback,
+                       size_t &Work) const {
+    if (!Callback)
+      return ignoresLocalBase(Call, LeafInput::StackWord, Work, &Local);
+    auto *P = Local.Pointer;
+    if (!P || P->Replacement || !llvm::isInt<32>(P->Slot - Local.Bias) ||
+        !llvm::isInt<32>(P->Target - Local.Bias))
+      return false;
+    const auto Effects =
+        checkedBorrowedCall(*Image, Call, *Callback, Local.Offsets,
+                            P->Slot - Local.Bias, P->Target - Local.Bias, Work);
+    if (!Effects)
+      return false;
+    const auto Target = Effects->Replacement + Local.Bias;
+    if (!privateBytes(Target, 1) || P->touches(Target, 1))
+      return false;
+    for (const auto &Use : Effects->Uses) {
+      if (!privateBytes(Use.FromFrame + Local.Bias, Use.Size))
+        return false;
+      Local.Uses.push_back(Use);
+    }
+    // The runtime supplies EBP at every arm. readOutlinedEntries has
+    // already checked its relation to the saved parent frame.
+    for (auto Reg : Effects->FaultRegisters)
+      if (Reg != FP.Offset)
+        Local.FaultRegisters.insert(Reg);
+    Local.Carriers.insert(x86reg::RDX);
+    P->CalleeReads.push_back(Call.Addr);
+    P->Replacement = PrivatePointer::Update{Target, Call.Addr};
+    return true;
+  }
+
   /// A conditional argument can keep the original target or name a new
   /// one. Prove the call with each argument list. Either execution must
   /// update the same slot, and both sets of accesses belong to the call.
   bool checkSelection(const LowOp &Call, std::vector<BorrowedOffset> Arguments,
+                      const std::optional<CallbackArgument> &Callback,
                       int64_t Offset, LocalCalls &Calls, size_t &Work) const {
     const auto &P = *Calls.Pointer;
     const int32_t Other = Offset - Calls.Bias;
@@ -1214,7 +1249,7 @@ private:
     PrivatePointer Kept{P.Slot, P.Target};
     BorrowedLocal First{Arguments, Calls.Bias, Calls.Uses, Calls.FaultRegisters,
                         &Kept};
-    return ignoresLocalBase(Call, LeafInput::StackWord, Work, &First) &&
+    return protectedBorrow(Call, First, Callback, Work) &&
            Kept.changedBy(Call.Addr) && Kept.Replacement->Target == P.Target;
   }
 
@@ -1245,6 +1280,8 @@ private:
     bool PassedCX = false;
     std::map<Location, int32_t> Pending;
     std::map<int64_t, BorrowedOffset> Slots;
+    const LowOp *Code = nullptr;
+    int64_t CodeOffset = 0;
     const auto Take = [&](const LowOp &Op, int64_t At) {
       if (!privateBytes(At, 1) || !llvm::isInt<32>(At - Calls.Bias))
         return false;
@@ -1296,6 +1333,12 @@ private:
           Store.Inputs[1].Size != Word || Slots.size() >= limits::kMaxCallArgs)
         return false;
       if (Store.Inputs[1].isConst()) {
+        if (isCodeAddressProvenance(Store.Inputs[1].Provenance)) {
+          if (Code)
+            return false;
+          Code = &Store;
+          CodeOffset = At;
+        }
         if (!Slots.emplace(At, std::nullopt).second)
           return false;
         continue;
@@ -1307,8 +1350,11 @@ private:
     }
     if (Next == Ops.size() || Slots.empty() || !Pending.empty())
       return false;
+    std::optional<CallbackArgument> Callback;
     std::vector<BorrowedOffset> Arguments;
     for (const auto &[At, Value] : Slots) {
+      if (Code && At == CodeOffset)
+        Callback.emplace(Block, *Code, Arguments.size());
       if (At != Stack)
         return false;
       Arguments.push_back(Value);
@@ -1316,11 +1362,12 @@ private:
     }
     const int64_t Bytes = static_cast<int64_t>(Arguments.size()) * Word;
     const auto &Call = Ops[Next++];
-    if (Selected && !checkSelection(Call, Arguments, Offset, Calls, Work))
+    if (Selected &&
+        !checkSelection(Call, Arguments, Callback, Offset, Calls, Work))
       return false;
     BorrowedLocal Local{Arguments, Calls.Bias, Calls.Uses, Calls.FaultRegisters,
                         Calls.Pointer ? &*Calls.Pointer : nullptr};
-    if (!ignoresLocalBase(Call, LeafInput::StackWord, Work, &Local))
+    if (!protectedBorrow(Call, Local, Callback, Work))
       return false;
     if (Selected && (!Local.Pointer->changedBy(Call.Addr) ||
                      Local.Pointer->Replacement->Target != Offset))
@@ -2110,6 +2157,9 @@ private:
                             Calls, UnboundCX, Work) ||
                 Block.Ops[Index].Addr >= End)
               return false;
+            // The checked call returns a full scalar in EAX. It has
+            // overwritten any address left by the installation.
+            Aliases.erase(x86reg::RAX);
             Initializing = false;
             continue;
           }
@@ -2185,6 +2235,8 @@ private:
                 !reloadSelection(Block, Index, Calls, UnboundCX, Work) ||
                 Block.Ops[Index].Addr >= End)
               return false;
+            // reloadSelection also consumed the checked call.
+            Aliases.erase(x86reg::RAX);
             Initializing = false;
             continue;
           }

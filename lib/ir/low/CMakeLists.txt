@@ -126,6 +126,7 @@ add_neverd_component_library(NeverDIRLow
   X86/X64HomeSlots.cpp
   X86/X64ProbedAllocations.cpp
   X86/RegistrationCxxState.cpp
+  X86/RegistrationBorrowedCall.cpp
   X86/RegistrationDisplayFrame.cpp
   CFGBuilderBlocks.cpp
   X86/CFGBuilderX86BoundedLeaf.cpp
