@@ -11,6 +11,7 @@
 #define NEVERD_TOOLS_NEVERD_GUI_APP_LOADHEADING_H
 
 #include "../Config.h"
+#include "DesktopFonts.h"
 #include "IconLabel.h"
 #include "Icons.h"
 
@@ -34,9 +35,7 @@ inline QVBoxLayout *addLoadHeading(QVBoxLayout &layout, QLabel &title,
   auto *lines = new QVBoxLayout;
   lines->setSpacing(
       ::neverd::limits::gui_config::kLoadQuestionDialogLineSpacing);
-  auto font = title.font();
-  font.setWeight(QFont::DemiBold);
-  title.setFont(font);
+  title.setFont(fonts::emphasized(title.font()));
   // A Latin file name still starts next to its glyph in an RTL window.
   title.setAlignment(QStyle::visualAlignment(
       title.layoutDirection(), Qt::AlignLeading | Qt::AlignVCenter));
