@@ -634,6 +634,33 @@ TEST(PDBProcedureSignatures, RepeatedValueTypesAcrossIndexWords) {
   EXPECT_EQ(Read.Undescribed, 0u);
 }
 
+TEST(PDBProcedureSignatures, SharedArgumentListsAcrossIndexWords) {
+  Program P;
+  // Each function follows its argument list. Put the second list at the
+  // end of the first word and the third in the next one.
+  const TypeIndex First = P.function(Int32, {Float32});
+  for (unsigned I = 2; I < 63; ++I)
+    P.constant(Int32);
+  const TypeIndex Second = P.function(Int64, {Int32, Float64});
+  const TypeIndex Third = P.function(Void, {Int64});
+  ASSERT_EQ(Second.getIndex() - First.getIndex(), 63u);
+  ASSERT_EQ(Third.getIndex() - First.getIndex(), 65u);
+
+  P.add({{0x000, First}, {0x010, Second}, {0x020, Third}});
+  P.Modules.back().Calls = {{0x004, P.pointer(Third)},
+                            {0x014, P.pointer(First)},
+                            {0x024, P.pointer(Second)}};
+  const auto Read = P.signatures();
+  ASSERT_EQ(Read.Procedures.size(), 3u);
+  ASSERT_EQ(Read.CallSites.size(), 3u);
+  EXPECT_EQ(at(Read, 0x000), Stated{"i32 (f32)"});
+  EXPECT_EQ(at(Read, 0x010), Stated{"i64 (i32, f64)"});
+  EXPECT_EQ(at(Read, 0x020), Stated{"void (i64)"});
+  EXPECT_EQ(Read.CallSites[0].Signature, Read.Procedures[2].Signature);
+  EXPECT_EQ(Read.CallSites[1].Signature, Read.Procedures[0].Signature);
+  EXPECT_EQ(Read.CallSites[2].Signature, Read.Procedures[1].Signature);
+}
+
 TEST(PDBProcedureSignatures, RepeatedUsesKeepTheirModuleAndAddress) {
   Program P;
   // Cross a byte boundary in the type index. Each type occurs both at
