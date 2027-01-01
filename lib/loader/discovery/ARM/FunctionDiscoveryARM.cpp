@@ -481,6 +481,24 @@ std::optional<va_t> linkedExchange(const BinaryImage &Img, va_t At) {
 
 } // namespace
 
+// Mode discovery keeps every known side entrance to raw code at a span
+// boundary. A proof over adjacent instructions may not cross one.
+static const ARMCodeRegion *rawARMSpan(const BinaryImage &Img, va_t Begin,
+                                       ARMCodeRegionKind Kind) {
+  if (Img.Arch != Arch::ARM || Img.Format != BinaryFormat::Raw ||
+      !Img.ARMReachabilityConstrained)
+    return nullptr;
+  const auto &Regions = Img.ARMReachableCodeRegions;
+  const auto It = llvm::upper_bound(
+      Regions, Begin, [](va_t Address, const ARMCodeRegion &Region) {
+        return Address < Region.Start;
+      });
+  if (It == Regions.begin())
+    return nullptr;
+  const auto &Region = *std::prev(It);
+  return Region.Kind == Kind && Begin < Region.End ? &Region : nullptr;
+}
+
 std::optional<va_t> armLinkedExchangeTarget(const BinaryImage &Img, va_t Entry,
                                             va_t At) {
   if (Img.Arch != Arch::ARM || Img.Format != BinaryFormat::Raw ||
@@ -490,15 +508,8 @@ std::optional<va_t> armLinkedExchangeTarget(const BinaryImage &Img, va_t Entry,
   const va_t Begin = At - branch::ArmPCOffset;
   if (Begin < Entry && Entry <= At)
     return std::nullopt;
-  const auto &Regions = Img.ARMReachableCodeRegions;
-  const auto It = llvm::upper_bound(
-      Regions, Begin, [](va_t Address, const ARMCodeRegion &Region) {
-        return Address < Region.Start;
-      });
-  if (It == Regions.begin())
-    return std::nullopt;
-  const auto &Region = *std::prev(It);
-  if (Region.Kind != ARMCodeRegionKind::ARM || Region.End < At + arm::kInsnSize)
+  const auto *Span = rawARMSpan(Img, Begin, ARMCodeRegionKind::ARM);
+  if (!Span || Span->End - Begin < branch::ArmPCOffset + arm::kInsnSize)
     return std::nullopt;
   const auto Target = linkedExchange(Img, At);
   if (!Target || !Img.ARMVeneerTargets.count(*Target))
@@ -506,6 +517,90 @@ std::optional<va_t> armLinkedExchangeTarget(const BinaryImage &Img, va_t Entry,
   return Target;
 }
 
+namespace {
+
+// Thumb-1 arithmetic cannot store through an alias, adjust SP, write LR
+// or transfer control. ADD r7,sp,#imm likewise only defines r7.
+bool thumbFrameSafe(uint16_t Word) {
+  return branch::ThumbLowImmediate.matches(Word) ||
+         branch::ThumbLowALU.matches(Word) ||
+         branch::ThumbFrameBase.matches(Word);
+}
+
+// Prove a return at BX. When checking a BL destination, require the
+// entire destination span to be a leaf. This bounds the depth to one
+// and rules out callees that overwrite the caller's saved link.
+bool checkThumbLink(const BinaryImage &Img, va_t Entry, std::optional<va_t> BX,
+                    size_t &Budget) {
+  constexpr size_t Half = arm::kThumbInsnSize;
+  const auto *Span = rawARMSpan(Img, Entry, ARMCodeRegionKind::Thumb);
+  if (!Span || Entry % Half || Span->End - Entry < Half)
+    return false;
+  const va_t At = BX.value_or(Span->End - Half);
+  if (At < Entry || At > Span->End - Half || At % Half ||
+      (At - Entry) / Half >= Budget)
+    return false;
+  const size_t Length = At - Entry;
+  Budget -= Length / Half + 1;
+  const auto *Bytes = Img.readVA(Entry, Length + Half);
+  if (!Bytes)
+    return false;
+  const auto Read = [&](size_t I) { return readLE<uint16_t>(Bytes + I); };
+  const auto Jump = Read(Length);
+  const auto Save = Read(0);
+  if (!branch::ThumbPushWithLink.matches(Save)) {
+    if (BX || !branch::ThumbReturnLR.matches(Jump))
+      return false;
+    for (size_t I = 0; I < Length; I += Half)
+      if (!thumbFrameSafe(Read(I)))
+        return false;
+    return true;
+  }
+  const auto Reg = branch::ThumbExchangeSource.extract(Jump);
+  if (Length < 2 * Half || !branch::ThumbBranchExchangeRegister.matches(Jump) ||
+      Reg >= branch::ThumbStackRegisters.Width)
+    return false;
+  const auto Pop = Read(Length - Half);
+  if (!branch::ThumbPopLow.matches(Pop) ||
+      branch::ThumbStackRegisters.extract(Pop) != (1u << Reg))
+    return false;
+  // The saved LR is above the saved low registers. Require the matching
+  // restore before the single-register POP that feeds BX.
+  size_t End = Length - Half;
+  const auto Low = branch::ThumbStackRegisters.extract(Save);
+  if (Low) {
+    if (End < 2 * Half)
+      return false;
+    End -= Half;
+    const auto Restore = Read(End);
+    if (!branch::ThumbPopLow.matches(Restore) ||
+        branch::ThumbStackRegisters.extract(Restore) != Low)
+      return false;
+  }
+  for (size_t I = Half; I < End; I += Half) {
+    if (thumbFrameSafe(Read(I)))
+      continue;
+    if (!BX || End - I < 2 * Half ||
+        !branch::ThumbWideBranchHigh.matches(Read(I)) ||
+        !branch::Thumb1LinkLow.matches(Read(I + Half)))
+      return false;
+    const auto BL =
+        decodeDirectBranch(Arch::ARM, InstructionMode::Thumb, Bytes + I,
+                           End - I, Entry + I, {.Calls = true});
+    if (!BL || BL->Length != 2 * Half || !BL->TargetIsThumb || !BL->target() ||
+        !checkThumbLink(Img, *BL->target(), std::nullopt, Budget))
+      return false;
+    I += Half;
+  }
+  return true;
+}
+
+} // namespace
+
+bool thumbPopsSavedLink(const BinaryImage &Img, va_t Entry, va_t At) {
+  size_t Budget = limits::loader::kThumbSavedLinkHalfwords;
+  return checkThumbLink(Img, Entry, At, Budget);
+}
 void recordARMCodePointerMode(BinaryImage &Img, uint64_t Pointer,
                               ARMCodePointerUse Use) {
   if (Img.Arch != Arch::ARM || Img.IsRelocatable || Pointer > UINT32_MAX)

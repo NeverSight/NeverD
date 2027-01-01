@@ -79,6 +79,104 @@ TEST(GameBoyAdvancePipeline, ExchangeNeedsASameBlockConstant) {
   }
 }
 
+llvm::Expected<BinaryImage> loadThumbProgram(llvm::ArrayRef<uint16_t> Code) {
+  auto Bytes = exchange(0xe59f3000);
+  unsigned At = 0xe0;
+  Bytes.resize(At + 2 * Code.size());
+  for (const uint16_t Half : Code) {
+    llvm::support::endian::write16le(Bytes.data() + At, Half);
+    At += 2;
+  }
+  return loadCartridge(Bytes);
+}
+
+void expectThumbExchange(const BinaryImage &Image, Decoder &Dec, unsigned Entry,
+                         unsigned BX, bool IsReturn) {
+  SCOPED_TRACE(Entry);
+  const auto F = CFGBuilder().build(Image, Dec, Base + Entry);
+  bool Reached = false, Returned = false, Calls = false;
+  for (const auto &Block : F.Blocks)
+    for (const auto &Op : Block.Ops)
+      if (Op.Addr == Base + BX) {
+        Reached = true;
+        Returned |= Op.Opcode == NdOp::RETURN;
+        Calls |= Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL;
+      }
+  EXPECT_TRUE(Reached);
+  EXPECT_EQ(Returned && !Calls, IsReturn);
+}
+
+TEST(GameBoyAdvancePipeline, ThumbLinkOnlyPushRequiresOneUnbrokenPath) {
+  // The stub calls 0xe8. An additional branch to 0xec would bypass PUSH.
+  for (uint16_t Before : {0x3000, 0xd104}) {
+    SCOPED_TRACE(Before);
+    const uint16_t Code[] = {
+        Before, 0xf000, 0xf801, 0x4770,  // bl 0x080000e8; bx lr
+        0xb500, 0x3007, 0xbc02, 0x4708}; // push lr; adds; pop r1; bx r1
+    auto Image = loadThumbProgram(Code);
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(*Image));
+    expectThumbExchange(*Image, Dec, 0xe8, 0xee, Before == 0x3000);
+  }
+}
+
+TEST(GameBoyAdvancePipeline,
+     ThumbChecksTheFramedCalleeBeforeTrustingItsCaller) {
+  // Both functions save r7 and LR and set r7 to SP. The second can
+  // overwrite the first one's saved LR with a store to [sp,#12].
+  for (uint16_t Body : {0x1dc0, 0x9003, 0xbc01}) {
+    SCOPED_TRACE(Body);
+    const uint16_t Code[] = {
+        0xb580, 0xaf00, 0xf000, 0xf804, // push; frame pointer; bl 0x080000f0
+        0x1cc0, 0xbc80, 0xbc02, 0x4708, // adds r0,#3; pop r7; pop r1; bx r1
+        0xb580, 0xaf00, Body,   0xbc80, 0xbc02, 0x4708};
+    auto Image = loadThumbProgram(Code);
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(*Image));
+    expectThumbExchange(*Image, Dec, 0xe0, 0xee, Body == 0x1dc0);
+    expectThumbExchange(*Image, Dec, 0xf0, 0xfa, Body == 0x1dc0);
+  }
+}
+
+TEST(GameBoyAdvancePipeline, ThumbReturnNeedsTheSavedLinkWord) {
+  struct Case {
+    uint16_t Save;
+    uint16_t Body;
+    uint16_t Restore;
+    uint16_t Pop;
+    uint16_t BX;
+    bool Returns;
+    uint16_t Helper = 0x3007;
+  };
+  const Case Cases[] = {
+      {0xb510, 0x3003, 0xbc10, 0xbc02, 0x4708, true}, // pop r1; bx r1
+      {0xb570, 0x3003, 0xbc70, 0xbc08, 0x4718,
+       true}, // three saved low registers
+      {0xb410, 0x3003, 0xbc10, 0xbc02, 0x4708, false}, // no saved LR
+      {0xb510, 0x3003, 0xbc10, 0xbc02, 0x4710, false}, // bx r2
+      {0xb530, 0x3003, 0xbc10, 0xbc02, 0x4708, false}, // pop r1 reads saved r5
+      {0xb510, 0x9001, 0xbc10, 0xbc02, 0x4708, false}, // str r0,[sp,#4]
+      {0xb510, 0xd100, 0xbc10, 0xbc02, 0x4708, false}, // branch past first pop
+      {0xb510, 0xb001, 0xbc10, 0xbc02, 0x4708, false}, // add sp,#4
+      {0xb510, 0x3003, 0xbc10, 0xbc02, 0x4708, false,
+       0x9001}, // callee overwrites link
+  };
+  for (const auto &C : Cases) {
+    SCOPED_TRACE(C.Save);
+    SCOPED_TRACE(C.Body);
+    SCOPED_TRACE(C.BX);
+    auto Image =
+        loadThumbProgram({C.Save, 0xf000, 0xf804, // bl helper
+                          C.Body, C.Restore, C.Pop, C.BX, C.Helper, 0x4770});
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(*Image));
+    expectThumbExchange(*Image, Dec, 0xe0, 0xec, C.Returns);
+  }
+}
+
 TEST(GameBoyAdvancePipeline, ArmLinkedExchangeRequiresUnbrokenDefinitions) {
   struct Case {
     uint32_t Prior;

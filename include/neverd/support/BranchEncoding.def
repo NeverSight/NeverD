@@ -121,6 +121,17 @@ NEVERD_BRANCH_FIELD(ThumbMoveI, 10, 1)
 NEVERD_BRANCH_FIELD(ThumbMoveImm3, 12, 3)
 NEVERD_BRANCH_FIELD(ThumbMoveImm8, 0, 8)
 NEVERD_BRANCH_FORM(ThumbAddIPPC, 0xFFFF, 0x44FC)
+// Thumb-1 non-interworking POP and the register-only instructions a
+// saved-link proof can cross without assuming anything about memory.
+NEVERD_BRANCH_FORM(ThumbPushWithLink, 0xFF00, 0xB500)
+NEVERD_BRANCH_FORM(ThumbPopLow, 0xFF00, 0xBC00)
+NEVERD_BRANCH_FIELD(ThumbStackRegisters, 0, 8)
+NEVERD_BRANCH_FORM(ThumbLowImmediate, 0xC000, 0x0000)
+NEVERD_BRANCH_FORM(ThumbLowALU, 0xFC00, 0x4000)
+NEVERD_BRANCH_FORM(ThumbFrameBase, 0xFF00, 0xAF00)
+NEVERD_BRANCH_FORM(Thumb1LinkLow, 0xF800, 0xF800)
+NEVERD_BRANCH_FORM(ThumbReturnLR, 0xFFFF, 0x4770)
+NEVERD_BRANCH_FIELD(ThumbExchangeSource, 3, 4)
 NEVERD_BRANCH_FORM(ThumbBranchExchangeRegister, 0xFF87, 0x4700)
 NEVERD_BRANCH_FORM(ThumbBranchExchangeIP, 0xFFFF, 0x4760)
 

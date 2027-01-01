@@ -30,6 +30,11 @@ refineARMExchange(const BinaryImage &Img, va_t Entry, va_t Addr,
   if (Ops.size() != 1 || Ops[0].Opcode != NdOp::INDIR_BR ||
       Ops[0].NumInputs != 1 || !Ops[0].Inputs[0].isReg())
     return std::nullopt;
+  if (Img.instructionModeAt(Addr) == InstructionMode::Thumb) {
+    if (thumbPopsSavedLink(Img, Entry, Addr))
+      Ops[0].Opcode = NdOp::RETURN;
+    return std::nullopt;
+  }
   if (const auto Target = armLinkedExchangeTarget(Img, Entry, Addr)) {
     LowOp &Jump = Ops[0];
     Jump.Opcode = NdOp::CALL;
