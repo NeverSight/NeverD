@@ -451,6 +451,12 @@ find() { return 0; }
             )
             self.assert_link_configuration(root)
 
+    def workflow_job(self, source: str, name: str) -> str:
+        marker = f"\n  {name}:\n"
+        self.assertEqual(source.count(marker), 1, name)
+        body = source.split(marker, 1)[1]
+        return re.split(r"(?m)^  [\w-]+:", body, maxsplit=1)[0]
+
     def workflow_step_containing(self, source: str, needle: str) -> str:
         command_index = source.index(needle)
         step_start = source.rfind("      - name:", 0, command_index)
@@ -610,9 +616,7 @@ find() { return 0; }
 
     def test_source_provenance_reports_without_holding_back_the_native_matrix(self):
         source = WORKFLOW.read_text(encoding="utf-8")
-        job = source.split("\n  source-provenance:\n", 1)[1].split(
-            "\n  build-and-test:\n", 1
-        )[0]
+        job = self.workflow_job(source, "source-provenance")
         build = source.split("\n  build-and-test:\n", 1)[1].split("\n  native-cpu:\n", 1)[0]
         # The audit runs once and reads the newest 16 commits.
         self.assertEqual(source.count("scripts/check_source_provenance.py --"), 1)
@@ -1287,15 +1291,17 @@ find() { return 0; }
 
     def test_macos_unicorn_runs_in_full_ci_and_on_its_own(self):
         source = WORKFLOW.read_text(encoding="utf-8")
-        dispatch = source.split("      macos_unicorn_only:\n", 1)[1].split("      native_source_eh_only:", 1)[0]
+        dispatch = source.split("      macos_unicorn_only:\n", 1)[1].split(
+            "\n      native_source_eh_only:\n", 1
+        )[0]
         self.assertIn("default: false", dispatch)
         self.assertIn("inputs.macos_unicorn_only && '-macos-unicorn'", source)
         for name in ("repository-checks", "source-provenance", "build-and-test",
                      "test-profiles", "windows-context-oracle"):
-            header = source.split(f"  {name}:\n", 1)[1].split("    runs-on:", 1)[0]
+            header = self.workflow_job(source, name).split("    runs-on:", 1)[0]
             self.assertIn("!inputs.macos_unicorn_only", header, name)
 
-        job = re.split(r"(?m)^  [\w-]+:", source.split("  macos-unicorn:\n", 1)[1], maxsplit=1)[0]
+        job = self.workflow_job(source, "macos-unicorn")
         self.assertIn("needs: repository-checks", job)
         self.assertIn("inputs.macos_unicorn_only || needs.repository-checks.result == 'success'", job)
         self.assertIn("runs-on: macos-15", job)
