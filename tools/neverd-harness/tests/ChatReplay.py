@@ -150,6 +150,9 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         server.requests.append(body)
         server.times.append(time.monotonic())
+        gate = getattr(server, "reply_gate", None)
+        if gate is not None:
+            assert gate.wait(10), "queued input was not submitted"
         reply = server.plan[index] if index < len(server.plan) else (400, "unexpected_request")
         try:
             if isinstance(reply, str) and reply != "malformed":
