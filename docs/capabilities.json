@@ -1520,6 +1520,7 @@
           "neverd sigs --sig-file",
           "neverd sigs --symbol-path",
           "neverd sigs --v",
+          "neverd sigs --yes",
           "neverd simplify --allow-growth",
           "neverd simplify --exhaustive",
           "neverd simplify --f",
