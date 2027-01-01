@@ -20,14 +20,14 @@ if __package__:
     from .linux_driver_callbacks import DRIVER_OBJECTS, PERNET, infer_genl, prepare_driver_objects
     from .linux_netdevice import check_layout as check_net_device_layout, net_device_layout
     from .linux_module_providers import import_rows, merge_external_imports, provider_paths
-    from .linux_device_tree import add_node_arguments, selected_node
+    from .linux_device_tree import add_node_arguments, has_tree, kernel_inputs, selected_node
     from .linux_image import (guest_unsigned, image_bytes, image_headers, image_table, kernel_exports,
                               kernel_parameters, module_imports, unique_object)
 else:
     from linux_driver_callbacks import DRIVER_OBJECTS, PERNET, infer_genl, prepare_driver_objects
     from linux_netdevice import check_layout as check_net_device_layout, net_device_layout
     from linux_module_providers import import_rows, merge_external_imports, provider_paths
-    from linux_device_tree import add_node_arguments, selected_node
+    from linux_device_tree import add_node_arguments, has_tree, kernel_inputs, selected_node
     from linux_image import (guest_unsigned, image_bytes, image_headers, image_table, kernel_exports,
                              kernel_parameters, module_imports, unique_object)
 
@@ -3572,7 +3572,8 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--neverd", default="neverd", help="NeverD CLI path")
-    parser.add_argument("--kernel", required=True, type=Path, help="matching image or boot wrapper")
+    parser.add_argument("--kernel", required=True, type=Path, help="matching image or boot wrapper or Android package")
+    parser.add_argument("--kernel-image", metavar="NAME", help="exact kernel .img from the ZIP or full OTA")
     parser.add_argument("--dtb", type=Path, help="bind one node from a DTB, DT table, boot v2 or vendor_boot")
     add_node_arguments(parser)
     parser.add_argument("--module-id", help="target catalogue ID, default linux.target")
@@ -3623,8 +3624,8 @@ def main():
     binding = any(v is not None for v in (args.device, args.of_node, args.fwnode))
     if (args.dtb or args.dtb_index is not None or args.dtb_image is not None or
             args.overlays or args.node is not None or binding):
-        if not (args.dtb and args.node and binding) or args.image_only or args.kernel_id:
-            parser.error("use --dtb, --node and a guest handle with a standalone module")
+        if not (has_tree(args) and args.node and binding) or args.image_only or args.kernel_id:
+            parser.error("use --dtb or --dtb-image, --node and a guest handle with a standalone module")
     if args.import_provider and (args.image_only or not args.import_addresses):
         parser.error("--import-provider requires a module and --import-addresses")
     if args.xarray_root:
@@ -3638,16 +3639,24 @@ def main():
             args.completion, args.current_task))):
         parser.error("--module-btf requires a module and a layout query")
     try:
+        return prepare(args, cli)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
+        print(error, file=sys.stderr)
+        return 1
+
+
+def prepare(args, cli):
+    with kernel_inputs(args) as (kernel_path, tree):
         base = (json.loads(args.options.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
                 if args.options else {})
-        if args.dtb:
+        if tree is not None:
             if not isinstance(base, dict) or not isinstance(base.setdefault("environment", {}), dict):
                 raise ValueError("--dtb requires an environment object")
             nodes = base["environment"].setdefault("device_tree", [])
             if not isinstance(nodes, list):
                 raise ValueError("device_tree requires a list of nodes")
-            nodes.append(selected_node(args))
-        kernel = image_headers(cli, args.kernel, args.timeout)
+            nodes.append(selected_node(args, tree))
+        kernel = image_headers(cli, kernel_path, args.timeout)
         module = None if args.image_only else image_headers(cli, args.module, args.timeout)
         has_idr = False
         if args.xarray_root:
@@ -3701,7 +3710,7 @@ def main():
             if args.driver_layouts:
                 names.extend(driver_type_names())
             standalone = args.module_btf and module.get("linux_module", {}).get("btf_kind") == "standalone"
-            source = args.module if standalone else args.kernel
+            source = args.module if standalone else kernel_path
             paired = args.module if args.module_btf and not standalone else None
             records = read_kernel_types(cli, source, args.timeout,
                                         list(dict.fromkeys(names)), paired)
@@ -3739,10 +3748,10 @@ def main():
 
         @cache
         def exports():
-            return kernel_exports(cli, args.kernel, args.timeout)
+            return kernel_exports(cli, kernel_path, args.timeout)
 
         def read(address, size):
-            return image_bytes(cli, args.kernel, args.timeout, address, size)
+            return image_bytes(cli, kernel_path, args.timeout, address, size)
 
         def termios(table):
             return tty_termios(kernel["arch"], table if table is not None else imports(), exports(), read)
@@ -3813,9 +3822,6 @@ def main():
                                 per_cpu_reader=per_cpu if args.per_cpu else None)
         print(json.dumps(result, indent=2, allow_nan=False))
         return 0
-    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
-        print(error, file=sys.stderr)
-        return 1
 
 
 if __name__ == "__main__":

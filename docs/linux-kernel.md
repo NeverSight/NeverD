@@ -691,7 +691,35 @@ python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
 For module selection, `--package` supplies the archive. Use `--dtb-image`
 with `--image` and omit `--dtb`. A shared image such as `vendor_boot.img`
 is extracted and counted once. Supply the matching `modules.alias` as a
-local file. The other commands take the archive in place of the base DTB.
+local file. To read only the tree from a package in the other commands,
+supply the archive in place of the base DTB.
+
+To prepare a module or process with a kernel from a package, pass the
+archive as `--kernel` and select `--kernel-image`. With `--dtb-image`
+and no separate `--dtb`, the kernel, tree and packaged overlays share
+one selection and a combined 1 GiB limit. The module or user executable
+remains a local file.
+
+```sh
+python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
+  --kernel /images/ota.zip --kernel-image payload.bin/boot.img \
+  --dtb-image payload.bin/vendor_boot.img --dtb-index 1 \
+  --dtbo-image payload.bin/dtbo.img --dtbo-index 2 \
+  --node /soc/sensor@48 --device 0x5a00 /modules/sensor.ko
+python3 scripts/prepare_linux_process.py --neverd build/bin/neverd \
+  --kernel /images/ota.zip --kernel-image payload.bin/boot.img \
+  --dtb-image payload.bin/vendor_boot.img --dtb-index 1 \
+  --dt-property /proc/device-tree/model /bin/guest
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --edge-cases --kernel-image payload.bin/boot.img /images/ota.zip
+```
+
+For `verify_linux_kernel.py` the selector applies to every input archive.
+Its output records the archive path as `image`, the selected name as
+`kernel_image` and the SHA-256 of the selected image bytes as `sha256`.
+Preparation and verification discard temporary images on exit. To keep
+a kernel in a module catalogue, use `prepare_linux_modules.py` with
+`--stage-dir`.
 
 Each input must pass the FDT checks. An overlay must include a fragment
 with a target. There can be up to 256 selected overlays and 64 MiB of

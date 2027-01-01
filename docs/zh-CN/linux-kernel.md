@@ -314,7 +314,25 @@ python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
   --node /soc/sensor@48 --modules-alias modules.alias --stage-dir selected
 ```
 
-选择模块时，通过 `--package` 指定归档，配合 `--image` 和 `--dtb-image` 使用，省略 `--dtb`。同时作为模块和设备树来源的 `vendor_boot.img` 只提取一次，大小也只计一次。另行提供匹配的本地 `modules.alias`。其他命令在基础设备树文件的位置传入归档路径。
+选择模块时，通过 `--package` 指定归档，配合 `--image` 和 `--dtb-image` 使用，省略 `--dtb`。同时作为模块和设备树来源的 `vendor_boot.img` 只提取一次，大小也只计一次。另行提供匹配的本地 `modules.alias`。其他命令如果只从包里取设备树，在基础设备树文件的位置传入归档路径。
+
+为模块或进程准备环境时，可以把归档路径传给 `--kernel`，用 `--kernel-image` 指定内核镜像。给出 `--dtb-image` 并省略 `--dtb` 时，从同一份归档读取内核、设备树和包内覆盖层，合计上限 1 GiB。模块或用户程序仍从本地文件读取。
+
+```sh
+python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
+  --kernel /images/ota.zip --kernel-image payload.bin/boot.img \
+  --dtb-image payload.bin/vendor_boot.img --dtb-index 1 \
+  --dtbo-image payload.bin/dtbo.img --dtbo-index 2 \
+  --node /soc/sensor@48 --device 0x5a00 /modules/sensor.ko
+python3 scripts/prepare_linux_process.py --neverd build/bin/neverd \
+  --kernel /images/ota.zip --kernel-image payload.bin/boot.img \
+  --dtb-image payload.bin/vendor_boot.img --dtb-index 1 \
+  --dt-property /proc/device-tree/model /bin/guest
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --edge-cases --kernel-image payload.bin/boot.img /images/ota.zip
+```
+
+`verify_linux_kernel.py` 对每个输入归档使用相同的镜像名称。输出的 `image` 是归档路径，`kernel_image` 是选中的名称，`sha256` 按所选镜像的完整字节计算。准备和验证结束后会清理临时文件。如果需要在模块目录中保留内核，使用 `prepare_linux_modules.py` 和 `--stage-dir`。
 
 每份输入都要通过 FDT 检查。覆盖层至少包含一个指定目标的片段。最多选择 256 个覆盖层，解压后合计不超过 64 MiB。合并结果必须是 16 MiB 以内的完整设备树。目标缺失、输出格式有误或合并工具失败时停止准备。传给 [`fdtoverlay`](https://github.com/dgibson/dtc/blob/v1.7.2/fdtoverlay.c) 的文件均为临时副本。
 

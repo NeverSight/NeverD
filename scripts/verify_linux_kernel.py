@@ -722,6 +722,8 @@ def check_image(cli, path, options):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--neverd", default="neverd", help="CLI path")
+    parser.add_argument("--kernel-image", metavar="NAME",
+                        help="exact kernel .img from each Android ZIP or full OTA")
     parser.add_argument("--decompile", action="store_true",
                         help="check int_sqrt graphs by name and address, then normal, LLVM and Fast output")
     parser.add_argument("--backend", choices=("unicorn", "kvm", "hvf", "whp"),
@@ -767,13 +769,26 @@ def main():
     cli = shutil.which(args.neverd)
     if not cli or args.timeout < 1:
         parser.error("provide an executable CLI and a positive timeout")
+    cli = str(Path(cli).resolve())
+    if args.kernel_image is not None:
+        if __package__:
+            from .linux_image_zip import selected_images
+        else:
+            from linux_image_zip import selected_images
     failed = False
     for path in args.images:
         try:
-            result = check_image(str(Path(cli).resolve()), path, args)
+            if args.kernel_image is None:
+                result = check_image(cli, path, args)
+            else:
+                with selected_images(path, [args.kernel_image]) as files:
+                    result = check_image(cli, files[args.kernel_image], args)
+                result["image"] = str(path)
         except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
             result = {"image": str(path), "error": str(error)}
             failed = True
+        if args.kernel_image is not None:
+            result["kernel_image"] = args.kernel_image
         print(json.dumps(result), flush=True)
     return int(failed)
 

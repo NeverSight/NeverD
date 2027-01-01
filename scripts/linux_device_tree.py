@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import shutil
@@ -14,8 +15,10 @@ from typing import NamedTuple
 import zlib
 
 if __package__:
+    from .linux_image_zip import selected_images
     from .linux_initramfs import ANDROID_BOOT, VENDOR_BOOT, android_dtb_extent, vendor_dtb_extent
 else:
+    from linux_image_zip import selected_images
     from linux_initramfs import ANDROID_BOOT, VENDOR_BOOT, android_dtb_extent, vendor_dtb_extent
 
 MAGIC = 0xD00DFEED
@@ -462,11 +465,6 @@ def selected_tree(args, *, files=None, listing=False):
     """Read from ordinary files or a shared, bounded package selection."""
     names = tree_image_names(args)
     if names and files is None:
-        # Import the package reader only for ZIP and OTA input.
-        if __package__:
-            from .linux_image_zip import selected_images
-        else:
-            from linux_image_zip import selected_images
         with selected_images(args.dtb, names) as images:
             return selected_tree(args, files=images, listing=listing)
     base = files[args.dtb_image] if names else args.dtb
@@ -478,9 +476,26 @@ def selected_tree(args, *, files=None, listing=False):
         return read_tree(source, args.dtb_index, overlays=overlays)
 
 
-def selected_node(args):
+def has_tree(args):
+    """A packaged kernel can also supply the archive for --dtb-image."""
+    return args.dtb is not None or (args.kernel_image is not None and args.dtb_image is not None)
+
+
+@contextmanager
+def kernel_inputs(args):
+    """Keep temporary kernel bytes available for all loader and type queries."""
+    if args.kernel_image is None:
+        yield args.kernel, selected_tree(args) if args.dtb else None
+        return
+    shared = args.dtb_image is not None and (args.dtb is None or args.dtb == args.kernel)
+    names = tree_image_names(args) if shared else []
+    with selected_images(args.kernel, [args.kernel_image, *names]) as files:
+        tree = selected_tree(args, files=files if shared else None) if has_tree(args) else None
+        yield files[args.kernel_image], tree
+
+
+def selected_node(args, tree):
     """Bind a node after applying any chosen overlays."""
-    tree = selected_tree(args)
     return device_tree_node(tree, args.node, device=args.device, of_node=args.of_node,
                             fwnode=args.fwnode)
 
@@ -501,7 +516,7 @@ def main():
         if args.list_dtbs:
             print(json.dumps(selected_tree(args, listing=True), indent=2))
             return 0
-        node = selected_node(args)
+        node = selected_node(args, selected_tree(args))
         print(json.dumps({"device_tree": [node]}, indent=2))
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)

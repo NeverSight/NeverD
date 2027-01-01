@@ -11,9 +11,14 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+import zipfile
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import linux_image_zip
+import prepare_linux_kernel as kernel_cli
+import prepare_linux_process as process_cli
+import verify_linux_kernel as verify_cli
 from prepare_linux_process import process_options, unique_object
 from linux_driver_callbacks import pointer_symbol, prepare_driver_objects
 from linux_module_providers import provider_paths
@@ -72,6 +77,68 @@ def tree_overlay(value=55, target=b"/sensor@a\0"):
     header = struct.pack(">10I", 0xd00dfeed, 56 + len(data) + len(names), 56, 56 + len(data),
                          40, 17, 16, 0, len(names), len(data))
     return header + bytes(16) + data + names
+
+
+class PackagedKernelTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.archive = Path(folder.name) / "target.zip"
+        with zipfile.ZipFile(self.archive, "x") as package:
+            package.writestr("IMAGES/boot.img", b"kernel")
+            package.writestr("IMAGES/dtb.img", device_tree())
+        self.base = ["--kernel", self.archive, "--kernel-image", "IMAGES/boot.img"]
+        self.tree = ["--dtb-image", "IMAGES/dtb.img"]
+
+    def command(self, program, *args, status=0):
+        out, err = io.StringIO(), io.StringIO()
+        argv = ["tool", "--neverd", sys.executable, *map(str, args)]
+        with mock.patch.object(sys, "argv", argv), mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
+            self.assertEqual(program.main(), status, err.getvalue())
+        return out.getvalue(), err.getvalue()
+
+    def test_kernel_and_properties_share_the_package_budget(self):
+        kernel, guest = images()
+        args = [*self.base, *self.tree, "--dt-property", "/proc/device-tree/model", "app"]
+        budget = len(b"kernel") + len(device_tree())
+        with mock.patch.object(linux_image_zip, "MAX_IMAGE_BYTES", budget - 1):
+            out, err = self.command(process_cli, *args, status=1)
+            self.assertFalse(out)
+            self.assertIn("oversized", err)
+
+        def headers(cli, path, timeout):
+            if path == Path("app"):
+                return guest
+            self.assertEqual(path.read_bytes(), b"kernel")
+            return kernel
+
+        with (mock.patch.object(linux_image_zip, "MAX_IMAGE_BYTES", budget),
+              mock.patch.object(process_cli, "image_headers", headers)):
+            out, _ = self.command(process_cli, *args)
+            self.assertEqual(json.loads(out)["linux_files"]["files"][0]["bytes_hex"], b"demo\0".hex())
+            again, _ = self.command(process_cli, "--dtb", self.archive, *args)
+            self.assertEqual(again, out)
+
+    def test_verifier_identifies_each_package_and_reports_missing_images(self):
+        missing = self.archive.parent / "other.zip"
+        with zipfile.ZipFile(missing, "x") as package:
+            package.writestr("other.img", b"other")
+        selected = []
+
+        def check(cli, path, options):
+            self.assertEqual(path.read_bytes(), b"kernel")
+            selected.append(path)
+            return {"image": str(path), "arch": "aarch64"}
+
+        with mock.patch.object(verify_cli, "check_image", check):
+            out, _ = self.command(verify_cli, *self.base[2:], missing, self.archive, status=1)
+        failure, success = map(json.loads, out.splitlines())
+        self.assertIn("missing Android", failure["error"])
+        self.assertEqual(failure["image"], str(missing))
+        self.assertEqual(failure["kernel_image"], "IMAGES/boot.img")
+        self.assertEqual(success, {"image": str(self.archive), "arch": "aarch64",
+                                   "kernel_image": "IMAGES/boot.img"})
+        self.assertFalse(selected[0].exists())
 
 
 class DeviceTreeTests(unittest.TestCase):
@@ -1108,6 +1175,32 @@ class ModuleImageTests(unittest.TestCase):
                                     size=8 if k in ("head", "data") else 4,
                                     type="uint8_t *" if k in ("head", "data") else "uint32_t")
                                for k, v in self.fields.items()])
+
+    def test_packaged_kernel_stays_available_for_module_type_queries(self):
+        with tempfile.TemporaryDirectory() as folder:
+            archive = Path(folder) / "test.zip"
+            with zipfile.ZipFile(archive, "x") as package:
+                package.writestr("kernel.img", b"kernel")
+                package.writestr("board.img", device_tree())
+            seen = []
+
+            def types(cli, path, timeout, names, module):
+                self.assertEqual(path.read_bytes(), b"kernel")
+                self.assertEqual(names, ["sk_buff"])
+                seen.append(path)
+                return [self.record]
+
+            argv = ["tool", "--neverd", sys.executable, "--kernel", str(archive),
+                    "--kernel-image", "kernel.img", "--sk-buff", "--dtb-image", "board.img",
+                    "--node", "/sensor@a", "--device", "0x1000", "driver.ko"]
+            out, err = io.StringIO(), io.StringIO()
+            with (mock.patch.object(sys, "argv", argv), mock.patch("sys.stdout", out),
+                  mock.patch("sys.stderr", err), mock.patch.object(kernel_cli, "read_kernel_types", types),
+                  mock.patch.object(kernel_cli, "image_headers", side_effect=[self.kernel, self.module])):
+                self.assertEqual(kernel_cli.main(), 0, err.getvalue())
+            env = json.loads(out.getvalue())["environment"]
+            self.assertEqual(env["device_tree"][0]["properties"]["gain"], "0000002a12345678")
+            self.assertFalse(seen[0].exists())
 
     def test_import_provider_order_and_shared_types(self):
         def row(name, kind="unspecified", calls=0, addresses=1, other=0):
