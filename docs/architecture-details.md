@@ -33192,6 +33192,8 @@ Widening a value for the trace alone does not widen the signature.
 Fast tracks an incoming value separately from later writes to its
 register. A full word copy of a byte flag can cross a block boundary.
 Follow the copy through joins and low slices up to a fixed work limit.
+An AND with a zero-extended value clears bits above its original width
+even for a mask read from memory. A signed load offers no such guarantee.
 Track the bits that could change after truncation. A carry or borrow
 can affect every more significant bit. A shift can move a high bit
 into the low byte. Both arms of a selection must fit, and its condition
