@@ -60,6 +60,16 @@ neverd objdump weights.gguf --table=tensors --limit=20 --json
 neverd objdump --capabilities
 ```
 
+The version 1 inspection API accepts `tables` in place of `table`.
+For example, `{"tables":["headers","segments"],"limit":10}` returns a
+`pages` array in request order, with the first table's summary and table
+list at the top level. Use 1 to 32 distinct, nonempty table names.
+Sorting, filters, offset and limit apply to each page. An error in any
+page fails the request. The single-table response is unchanged.
+
+Native multi-table inspection opens the file once. When inspecting a
+GBA cartridge, the pages share the save library scan for that request.
+
 The summary lists the tables available for the selected input. Use
 `--section` or `--segment` to filter a structural table and
 `--range=KIND:START:SIZE` to match its stored or target ranges.

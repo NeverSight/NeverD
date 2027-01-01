@@ -17,6 +17,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/loader/ELF/SBFELFLoader.h"
+#include "neverd/object/Limits.h"
 #include "neverd/object/ObjectInspector.h"
 #include "neverd/object/PEChecksum.h"
 #include "neverd/support/FilePath.h"
@@ -1049,6 +1050,99 @@ TEST_F(ObjectInspector, CartridgeMarkersCrossBlocksAndEndAtEOF) {
   EXPECT_EQ(row(Saves, 1).getString("value"), "FLASH512_V133");
   EXPECT_EQ(row(Saves, 2).getString("value"), "FLASH1M_V103");
   EXPECT_EQ(row(Saves, 3).getString("value"), "SRAM_V110");
+}
+
+TEST_F(ObjectInspector, CartridgePagesScanTheProgramOnlyOnce) {
+  // Count the extra cancellation probes for a larger program. This
+  // leaves the number of probes for setup and individual rows free
+  // to change independently.
+  const auto Count = [&](size_t Extra, const json::Object &Request) {
+    auto Bytes = cartridgeBytes();
+    Bytes.resize(Bytes.size() + Extra);
+    write("cart.gba", Bytes);
+    size_t Probes = 0;
+    const auto Result = query("cart.gba", Request, [&] {
+      ++Probes;
+      return false;
+    });
+    EXPECT_EQ(Result.getString("status"), "ok");
+    return Probes;
+  };
+  const json::Object Single{{"table", "headers"}};
+  const json::Object Batch{
+      {"tables", json::Array{"headers", "save_libraries", "segments"}}};
+  constexpr size_t Extra = 512 * 1024;
+  const auto One = Count(Extra, Single) - Count(0, Single);
+  EXPECT_GT(One, 0u);
+  EXPECT_EQ(Count(Extra, Batch) - Count(0, Batch), One);
+}
+
+TEST_F(ObjectInspector, TablePagesMatchIndividualCartridgeQueries) {
+  auto Bytes = cartridgeBytes("EEPROM_V110");
+  Bytes.resize(0x100c0);
+  Bytes += "FLASH512_V121";
+  write("cart.gba", Bytes);
+  json::Object Options{
+      {"sort", "name"}, {"descending", true}, {"limit", 2}, {"offset", 1}};
+  auto Request = Options;
+  Request["tables"] = json::Array{"segments", "save_libraries", "headers"};
+  const auto Batch = query("cart.gba", Request);
+  ASSERT_EQ(Batch.getString("status"), "ok");
+  const auto *Pages = Batch.getArray("pages");
+  ASSERT_NE(Pages, nullptr);
+  ASSERT_EQ(Pages->size(), 3u);
+  size_t Index = 0;
+  for (StringRef ID : {"segments", "save_libraries", "headers"}) {
+    Options["table"] = ID;
+    auto Single = query("cart.gba", Options);
+    ASSERT_EQ(Single.getString("status"), "ok");
+    ASSERT_NE(Batch.get("summary"), nullptr);
+    ASSERT_NE(Batch.get("tables"), nullptr);
+    EXPECT_EQ(*Batch.get("summary"), *Single.get("summary"));
+    EXPECT_EQ(*Batch.get("tables"), *Single.get("tables"));
+    Single.erase("summary");
+    Single.erase("tables");
+    EXPECT_EQ((*Pages)[Index++], json::Value(std::move(Single)));
+  }
+
+  // A second request for the same path must use the new bytes.
+  write("cart.gba", cartridgeBytes("SRAM_V110"));
+  const auto Replaced = query("cart.gba", Request);
+  ASSERT_NE(Replaced.getObject("summary"), nullptr);
+  EXPECT_EQ(Replaced.getObject("summary")->getString("save_type"), "sram");
+}
+
+TEST_F(ObjectInspector, TablePagesRejectInvalidSelectionsWithoutPartialOutput) {
+  write("cart.gba", cartridgeBytes());
+  const auto Check = [&](json::Object Request, StringRef Expected) {
+    const auto Result = query("cart.gba", Request);
+    EXPECT_EQ(code(Result), Expected);
+    EXPECT_FALSE(Result.get("pages"));
+  };
+  Check(json::Object{{"tables", json::Array{}}}, "invalid_request");
+  Check(json::Object{{"tables", "headers"}}, "invalid_request");
+  Check(json::Object{{"tables", json::Array{"headers", 12}}},
+        "invalid_request");
+  Check(json::Object{{"tables", json::Array{"headers", ""}}},
+        "invalid_request");
+  Check(json::Object{{"tables", json::Array{"headers", "headers"}}},
+        "invalid_request");
+  Check(json::Object{{"tables", json::Array{"headers"}}, {"table", "segments"}},
+        "invalid_request");
+  Check(json::Object{{"tables", json::Array{"headers", "bogus"}}},
+        "unsupported_table");
+  Check(json::Object{{"tables", json::Array{"headers"}}, {"action", "prepare"}},
+        "invalid_request");
+  json::Array IDs;
+  for (unsigned I = 0; I <= neverd::object::limits::kMaxTablePages; ++I)
+    IDs.push_back(std::to_string(I));
+  Check(json::Object{{"tables", std::move(IDs)}}, "invalid_request");
+  unsigned Probes = 0;
+  const auto Cancelled = query(
+      "cart.gba", json::Object{{"tables", json::Array{"segments", "headers"}}},
+      [&] { return ++Probes >= 3; });
+  EXPECT_EQ(code(Cancelled), "cancelled");
+  EXPECT_FALSE(Cancelled.get("pages"));
 }
 
 TEST_F(ObjectInspector, CartridgeBranchCanStartWithACoffMachineNumber) {

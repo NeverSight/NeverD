@@ -177,6 +177,29 @@ class ObjectInspector(unittest.TestCase):
                          [{"kind": "file", "start": "0x94", "size": "0x8"}])
         self.assertEqual(cli["rows"][0]["bytes"], b"Original".hex())
 
+    def test_table_pages_agree_across_entry_points(self):
+        for name, data, tables in [
+            ("tables.o", object_file(), ["notes", "sections", "headers"]),
+            ("weights.gguf", gguf_with_trailer(), ["packages", "tensors"]),
+        ]:
+            with self.subTest(name=name):
+                source = self.root / name
+                source.write_bytes(data)
+                options = {"tables": tables, "limit": 1}
+                report = self.sdk(source, options)
+                self.assertEqual(report["status"], "ok")
+                flags = [f"--table={table}" for table in tables]
+                self.assertEqual(self.cli("objdump", source, *flags, "--limit=1",
+                                          "--json"), report)
+                if WORKERS:
+                    self.assertEqual(self.worker(source, options), report)
+                self.assertEqual([p["table"] for p in report["pages"]], tables)
+                for page in report["pages"]:
+                    single = self.sdk(source, {"table": page["table"], "limit": 1})
+                    single.pop("summary")
+                    single.pop("tables")
+                    self.assertEqual(page, single)
+
     def test_unreal_prefix_evidence_is_shared_and_read_only(self):
         source = self.root / "versions.uasset"
         for words, expected in [
