@@ -3374,6 +3374,94 @@ TEST(MIPSScalarCalls, FramedDirectTailNeedsTheRestoredLinkAndStack) {
     }
 }
 
+TEST(MIPSScalarCalls, LocalGOTInitialCallbackForwardsAnUntouchedArgument) {
+  enum class Case { Forward, More, NoAddress, OtherOwner, TLS, Patched };
+  for (Arch Target : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                      Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
+    for (Case C : {Case::Forward, Case::More, Case::NoAddress, Case::OtherOwner,
+                   Case::TLS, Case::Patched}) {
+      SCOPED_TRACE(int(C));
+      SCOPED_TRACE(getArchName(Target));
+      mips_test::ELFBytes File(
+          isMIPSN32(Target)
+              ? (archLittleEndian(Target) ? Arch::MIPS32EL : Arch::MIPS32)
+              : Target);
+      if (isMIPSN32(Target))
+        File.put(36, 0x80000020, 4);
+      File.runtimeRelocation(llvm::ELF::R_MIPS_REL32, false);
+      const unsigned Width = File.Is64 ? 8 : 4;
+      File.put(0x180 + 13 * Width, 3, Width); // One local GOT word.
+      File.put(0x180 + 15 * Width, 2, Width); // No global suffix.
+      const va_t Cell = 0x10380 + 2 * Width;
+      File.put(Cell - 0x10000, 0x103c0, Width);
+      if (File.Is64) {
+        File.put(0x3a8, 0, 4);
+        File.Bytes[0x3ae] = llvm::ELF::R_MIPS_64;
+      } else {
+        File.put(0x3a4, llvm::ELF::R_MIPS_REL32, 4);
+      }
+      File.put(0x3c0, 0x10140, Width);
+      const bool Wide = isMIPS64(Target);
+      File.put(0x100, Wide ? 0x67bdffe0 : 0x27bdffe0, 4); // allocate 32
+      File.put(0x104, Wide ? 0xffbf0018 : 0xafbf0018, 4); // save ra
+      File.put(0x108, 0x3c020001, 4);                     // lui v0,1
+      File.put(0x10c, (File.Is64 ? 0xdc420000 : 0x8c420000) | (Cell & 0xffff),
+               4);
+      File.put(0x110, File.Is64 ? 0xdc590000 : 0x8c590000, 4); // load t9,0(v0)
+      File.put(0x114, 0x0320f809, 4);                          // jalr t9
+      // A replacement callback can read an extra argument.
+      File.put(0x118, C == Case::More ? 0x24050009 : 0, 4); // li a1,9
+      File.put(0x11c, 0x2442000d, 4);                       // addiu v0,v0,13
+      File.put(0x120, Wide ? 0xdfbf0018 : 0x8fbf0018, 4);
+      File.put(0x124, 0x03e00008, 4);
+      File.put(0x128, Wide ? 0x67bd0020 : 0x27bd0020, 4);
+      File.put(0x140, 0x03e00008, 4);
+      File.put(0x144, 0x24820007, 4); // addiu v0,a0,7
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      ASSERT_TRUE(Image->DataPtrRelocSlots.contains(Cell));
+      ASSERT_TRUE(Image->CodePtrRelocSlots.contains(0x103c0));
+      ASSERT_FALSE(Image->BoundObjectCells.contains(Cell));
+      Section GOT;
+      GOT.Name = ".got";
+      GOT.VA = 0x10380;
+      GOT.Size = GOT.FileSz = 3 * Width;
+      GOT.Type = llvm::ELF::SHT_PROGBITS;
+      GOT.Flags = Image->getSegmentFor(Cell)->Flags;
+      Image->Sections.push_back(GOT);
+      Image->Symbols.push_back({"forward", Image->Entry, 44, true});
+      Image->Symbols.push_back({"first", 0x10140, 8, true});
+      if (C == Case::NoAddress)
+        Image->DataPtrRelocSlots.erase(Cell);
+      if (C == Case::OtherOwner)
+        Image->DataPtrRelocTargetOwners[Cell] = 0x10140;
+      if (C == Case::TLS)
+        ASSERT_TRUE(Image->recordRuntimeCallablePointerSlot(
+            Cell, RuntimeCallablePointerSlotKind::ELFTLSDescriptor));
+      if (C == Case::Patched)
+        Image->BytePatchRanges.push_back({Cell + Width - 1, 1});
+      const bool Known = C == Case::Forward || C == Case::More;
+      llvm::LLVMContext Context;
+      PipelineOptions Options;
+      Options.EmitDumpOutput = false;
+      auto Result = Pipeline().run(*Image, Context, Options);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      unsigned Seen = 0;
+      for (const auto &Body : Result.MedFuncs)
+        if (Body.Entry == Image->Entry) {
+          ++Seen;
+          ASSERT_EQ(Body.CallInfos.size(), 1u);
+          const auto &Call = Body.CallInfos.front();
+          EXPECT_TRUE(Call.IsIndirect);
+          EXPECT_NE(Call.TargetAddr, 0x10140u);
+          EXPECT_NE(Call.TargetName, "first");
+          EXPECT_EQ(Call.Args.size(), C == Case::More ? 2u : unsigned(Known));
+          EXPECT_EQ(Body.Params.size(), unsigned(Known));
+        }
+      EXPECT_EQ(Seen, 1u);
+    }
+}
+
 TEST(MIPSScalarCalls, CallerKeepsTheEntryReadsOfARefusedBody) {
   // The last XOR pair restores the original link. Keep the callee's body
   // refused until that transport is proved. Its entry can still read a0 and

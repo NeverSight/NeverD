@@ -1522,6 +1522,13 @@ remains the default for r19 and r20 inputs.
   supplies argument evidence for calls through the object or its fields.
   The call still uses the pointer loaded at run time. On n32 the address
   calculation applies the field displacement to the sign-extended word.
+  A writable local word in the primary dynamic GOT can initially point
+  to a relocated callback variable. A call loading that exact word and
+  then the variable passes at least the initial local routine's integer
+  arguments. Extra arguments prepared for a replacement routine survive.
+  Both loads remain in the program. A complete C unit can define local
+  GOT words beside the dynamic resolver when all accesses stay within
+  the separately identified objects.
   Without a binding or a prototype, an indirect call through a mutable
   pointer can lose a forwarded incoming integer argument in High or LLVM
   source. Retaining the DWARF caller and function-pointer types preserves

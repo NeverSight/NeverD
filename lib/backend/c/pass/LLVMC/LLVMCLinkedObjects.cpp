@@ -520,36 +520,24 @@ bool localAddressUsesFit(llvm::LoadInst &Load, const llvm::DataLayout &Layout,
 
 // Unlike a symbol lookup, each local entry has one image-relative
 // initializer. Keep the word itself and every load from it in the C unit.
-bool localGOTInitializer(const BinaryImage &Image, va_t Slot,
-                         ObjectDefinition &Word, ObjectDefinitions &Objects,
+bool localGOTInitializer(const BinaryImage &Image, const MIPSLocalGOT &Local,
+                         va_t Slot, ObjectDefinition &Word,
+                         ObjectDefinitions &Objects,
                          const llvm::DataLayout &Layout,
                          const RelocationProvenanceIndex &Relocations) {
   const unsigned Width = Image.getPointerSize();
   if (Image.hasBytePatchIn(Slot, Width) ||
-      Image.readOnlyAfterRelocations(Slot, Width) ||
-      overlapsRuntimeCallablePointerSlot(Image, Slot, Width, &Relocations) ||
-      Image.findImportAt(Slot))
-    return false;
-  const bool Code = Image.CodePtrRelocSlots.contains(Slot);
-  if (Code == Image.DataPtrRelocSlots.contains(Slot))
+      Image.readOnlyAfterRelocations(Slot, Width))
     return false;
   va_t Address = 0;
-  if (!Code) {
-    const auto *Bytes = Image.readVA(Slot, Width);
-    if (!Bytes || Image.RelDataPtrRelocSlots.contains(Slot) ||
-        Image.RelCodeRelocSlots.contains(Slot) ||
-        hasRelocationProvenanceIn(Image, Slot - (Width - 1), Slot,
-                                  &Relocations) ||
-        hasRelocationProvenanceIn(Image, Slot + 1, Slot + Width, &Relocations))
+  if (!Image.CodePtrRelocSlots.contains(Slot)) {
+    const auto Initial = Local.initialDataAddress(Image, Slot, &Relocations);
+    if (!Initial)
       return false;
-    Address = readPtr(Bytes, Width == 8, archLittleEndian(Image.Arch));
+    Address = *Initial;
     const auto Target = Objects.find(Address);
-    const auto Owner = Image.DataPtrRelocTargetOwners.find(Slot);
-    const auto *Section = Image.getSectionFor(Address);
-    if (Target == Objects.end() || Target->second.GOT || !Section ||
-        Image.hasBytePatchIn(Address, Target->second.Size) ||
-        Owner == Image.DataPtrRelocTargetOwners.end() ||
-        !Section->contains(Owner->second))
+    if (Target == Objects.end() || Target->second.GOT ||
+        Image.hasBytePatchIn(Address, Target->second.Size))
       return false;
     Word.Pointee = &Target->second;
     Word.Pointee->Required = true;
@@ -596,8 +584,8 @@ void separateObjects(llvm::GlobalVariable &Storage, va_t Base,
       return;
     Object.Size = Extent.Size;
   }
-  if (auto Local = mipsLocalGOT(Image);
-      Local && Local->Begin >= Base && Local->End <= End) {
+  const auto Local = mipsLocalGOT(Image);
+  if (Local && Local->Begin >= Base && Local->End <= End) {
     const unsigned Width = Image.getPointerSize();
     for (const auto *Slots :
          {&Image.CodePtrRelocSlots, &Image.DataPtrRelocSlots})
@@ -624,10 +612,12 @@ void separateObjects(llvm::GlobalVariable &Storage, va_t Base,
   if (!collectObjectUses(Storage, Base, Bytes.getFixedValue(), Addresses,
                          Objects))
     return;
-  for (auto &[Addr, Object] : Objects)
-    if (Object.GOT && !Object.Uses.empty() &&
-        !localGOTInitializer(Image, Addr, Object, Objects, Layout, Relocations))
-      return;
+  if (Local)
+    for (auto &[Addr, Object] : Objects)
+      if (Object.GOT && !Object.Uses.empty() &&
+          !localGOTInitializer(Image, *Local, Addr, Object, Objects, Layout,
+                               Relocations))
+        return;
   for (auto &[Addr, Object] : Objects) {
     if (Object.Uses.empty() && !Object.Required)
       continue;

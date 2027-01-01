@@ -17,7 +17,10 @@
 #include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/ELF/MIPSGPAnchor.h"
 #include "neverd/loader/PointerRelocation.h"
+#include "neverd/loader/RelocationProvenance.h"
+#include "neverd/support/BinaryEncoding.h"
 
+#include <algorithm>
 #include <cstring>
 #include <map>
 #include <type_traits>
@@ -62,6 +65,35 @@ std::optional<MIPSLocalGOT> mipsLocalGOT(const BinaryImage &Image) {
       GOT->Type != llvm::ELF::SHT_PROGBITS)
     return std::nullopt;
   return MIPSLocalGOT{*Base + ReservedGOTWords * Width, *Base + *Count * Width};
+}
+
+std::optional<va_t> MIPSLocalGOT::initialDataAddress(
+    const BinaryImage &Image, va_t Slot,
+    const RelocationProvenanceIndex *Relocations) const {
+  const unsigned Width = Image.getPointerSize();
+  if (!Width || Slot < Begin || Slot >= End || Width > End - Slot ||
+      Slot % Width || !Image.DataPtrRelocSlots.contains(Slot) ||
+      Image.CodePtrRelocSlots.contains(Slot) ||
+      Image.RelDataPtrRelocSlots.contains(Slot) ||
+      Image.RelCodeRelocSlots.contains(Slot) ||
+      Image.hasBytePatchIn(Slot, Width) || Image.findImportAt(Slot) ||
+      overlapsRuntimeCallablePointerSlot(Image, Slot, Width, Relocations) ||
+      hasRelocationProvenanceIn(Image, Slot - std::min<va_t>(Slot, Width - 1),
+                                Slot, Relocations) ||
+      hasRelocationProvenanceIn(Image, Slot + 1, Slot + Width, Relocations))
+    return std::nullopt;
+  const auto *Bytes = Image.readVA(Slot, Width);
+  const auto Owner = Image.DataPtrRelocTargetOwners.find(Slot);
+  if (!Bytes || Owner == Image.DataPtrRelocTargetOwners.end())
+    return std::nullopt;
+  const auto Address = readPtr(Bytes, Width == 8, archLittleEndian(Image.Arch));
+  // A one-past pointer can have the value of the next section's start.
+  const auto *Segment = Image.getSegmentFor(Address);
+  const auto *Section = Image.getSectionFor(Address);
+  if (!Segment || !Segment->contains(Owner->second) ||
+      (Section && !Section->contains(Owner->second)))
+    return std::nullopt;
+  return Address;
 }
 
 } // namespace neverd

@@ -34,7 +34,9 @@
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/RuntimeProviders.h"
+#include "neverd/loader/ELF/MIPSGPAnchor.h"
 #include "neverd/loader/ReadOnlyBytes.h"
+#include "neverd/loader/RelocationProvenance.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
 
 #include "llvm/ADT/APInt.h"
@@ -1259,11 +1261,10 @@ completedAddressProvenance(const MedVar &Base) {
              : Base.Provenance;
 }
 
-static std::optional<MedCallTarget>
-resolveMedCallTargetImpl(const MedBlock &Block, size_t Before,
-                         const MedVar &Value, size_t *WorkRemaining,
-                         Arch Architecture, const BinaryImage *Image,
-                         unsigned Depth) {
+static std::optional<MedCallTarget> resolveMedCallTargetImpl(
+    const MedBlock &Block, size_t Before, const MedVar &Value,
+    size_t *WorkRemaining, Arch Architecture, const BinaryImage *Image,
+    unsigned Depth, std::optional<va_t> *InitialCell = nullptr) {
   if (Before > Block.Ops.size() || !Value.Size || Value.Size > 8)
     return std::nullopt;
   MedVar Current = Value;
@@ -1303,7 +1304,7 @@ resolveMedCallTargetImpl(const MedBlock &Block, size_t Before,
         Def.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
       auto Slot =
           resolveMedCallTargetImpl(Block, Before, Def.Inputs[0], WorkRemaining,
-                                   Architecture, Image, Depth + 1);
+                                   Architecture, Image, Depth + 1, InitialCell);
       if (Slot && Slot->ThroughSlot) {
         if (llvm::isInt<32>(int64_t(Slot->Address)))
           Slot->Address = uint32_t(Slot->Address);
@@ -1377,6 +1378,10 @@ resolveMedCallTargetImpl(const MedBlock &Block, size_t Before,
         if (const auto Cell = Image->BoundObjectCells.find(Base->Address);
             Cell != Image->BoundObjectCells.end())
           Pointer = Cell->second;
+      if (!Pointer && InitialCell && Address->Offset.isZero() &&
+          isMIPS(Architecture) &&
+          Image->DataPtrRelocSlots.contains(Base->Address))
+        *InitialCell = Base->Address;
       if (Pointer) {
         if (WideBase && *Pointer > UINT32_MAX)
           return std::nullopt;
@@ -1402,10 +1407,34 @@ std::optional<MedCallTarget>
 resolveMedCallTarget(const MedBlock &Block, size_t Before, const MedVar &Value,
                      size_t *WorkRemaining, Arch Architecture,
                      const BinaryImage *Image) {
+  return resolveABICallTarget(Block, Before, Value, WorkRemaining, Architecture,
+                              Image, nullptr);
+}
+
+std::optional<MedCallTarget>
+resolveABICallTarget(const MedBlock &Block, size_t Before, const MedVar &Value,
+                     size_t *WorkRemaining, Arch Architecture,
+                     const BinaryImage *Image,
+                     std::optional<va_t> *InitialCallback) {
   size_t OwnWork = limits::ir::kSourceFrameAnalysisRemaining;
+  std::optional<va_t> Cell;
   auto Target = resolveMedCallTargetImpl(
       Block, Before, Value, WorkRemaining ? WorkRemaining : &OwnWork,
-      Architecture, Image, 0);
+      Architecture, Image, 0, InitialCallback ? &Cell : nullptr);
+  // A local GOT entry can start at &hook. Both the cell and hook can
+  // change. Use the original routine's arguments as a lower bound and
+  // leave import resolution and the call operand untouched.
+  if (InitialCallback) {
+    InitialCallback->reset();
+    if (!Target && Cell && Image)
+      if (const auto Local = mipsLocalGOT(*Image))
+        if (const auto Slot = Local->initialDataAddress(*Image, *Cell);
+            Slot && Image->CodePtrRelocSlots.contains(*Slot) &&
+            !Image->hasBytePatchIn(*Slot, Image->getPointerSize()) &&
+            !overlapsRuntimeCallablePointerSlot(*Image, *Slot,
+                                                Image->getPointerSize()))
+          *InitialCallback = *Slot;
+  }
   // A wide JALR carrier can hold a signed ELF32 pointer. Both SSA and
   // pre-SSA callers need the original word read and the exact slot key.
   if (Target && Target->ThroughSlot &&
