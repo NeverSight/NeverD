@@ -3599,6 +3599,152 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
   }
 }
 
+// A postincrement walk can leave the value of the last element in the
+// result register. A nonzero constant byte span divisible by the stride
+// gives the exact trip count, even across address zero.
+static bool writeFixedWalk(HighCWriter &W, const HighStmt &Init,
+                           const HighStmt &Loop, int Indent) {
+  if (Init.Kind != StmtKind::Assign || Loop.Kind != StmtKind::While ||
+      (Loop.Cond &&
+       (Loop.Cond->Kind != ExprKind::Const || !Loop.Cond->ConstVal)) ||
+      !Init.Dst || !Init.Val || !Init.Val->Type || W.InferredVoid ||
+      W.GoLowered || W.FinallyTest || W.InCxxCleanupBody || W.InEHClauseBody ||
+      !W.GotoTargets.empty() || !W.GotoTargetUses.empty() ||
+      !W.SEHLandings.empty() || !W.SEHLandingsBehind.empty() ||
+      !W.LeaveTargets.empty() || !W.ItaniumInvokes.empty() ||
+      !W.MsvcInvokes.empty() || !W.DeferredUnknownFlags.empty())
+    return false;
+  llvm::SmallVector<const HighStmt *, 5> S;
+  for (const auto &Op : Loop.Body) {
+    if (Op.Kind == StmtKind::Nop ||
+        (Op.Kind == StmtKind::Block && Op.Body.empty()))
+      continue;
+    S.push_back(&Op);
+    if (S.size() > 5)
+      return false;
+  }
+  if (S.size() != 5 || S[0]->Kind != StmtKind::Assign ||
+      S[1]->Kind != StmtKind::Assign ||
+      (S[2]->Kind != StmtKind::If && S[2]->Kind != StmtKind::IfElse) ||
+      S[3]->Kind != StmtKind::If || S[4]->Kind != StmtKind::Assign)
+    return false;
+  const auto &Advance = *S[0], &Read = *S[1], &Action = *S[2];
+  const auto &Test = *S[3], &Back = *S[4];
+  if (Test.Body.size() != 1 || Test.Body.front().Kind != StmtKind::Return ||
+      !Test.Body.front().RetVal)
+    return false;
+  const auto &Ret = Test.Body.front();
+  const auto Bytes = Init.Val->Type->Size;
+  const auto &Base = Init.Val, &Cursor = Init.Dst, &Next = Advance.Dst,
+             &Item = Read.Dst;
+  if ((Bytes != 4 && Bytes != 8) || !Next || !Item || !Read.Val ||
+      !Read.Val->Type || !plainScalarCarrier(W, *Base, Bytes) ||
+      !plainScalarCarrier(W, *Cursor, Bytes) ||
+      !plainScalarCarrier(W, *Next, Bytes) ||
+      !plainScalarCarrier(W, *Item, Read.Val->Type->Size) ||
+      W.declaredTypeNamed("i"))
+    return false;
+  for (const auto *Stmt :
+       {&Init, &Loop, &Advance, &Read, &Action, &Test, &Back, &Ret})
+    if (Stmt->KeepsName || Stmt->LeavesTry || Stmt->AbnormalExit ||
+        W.BitFieldStatements.count(Stmt) || W.stmtHiddenFromC(*Stmt) ||
+        W.stmtSuppressedAsDead(*Stmt))
+      return false;
+  auto Same = [&](const ExprPtr &A, const ExprPtr &B) {
+    return A && A->Kind == ExprKind::Var && A->Type &&
+           A->Type->Size == B->Type->Size &&
+           highSourceLocalIdentity(A->Var) == highSourceLocalIdentity(B->Var) &&
+           W.varName(A->Var) == W.varName(B->Var);
+  };
+  auto Offset = [&](const ExprPtr &Expr, const ExprPtr &Start) -> uint64_t {
+    if (!Expr || Expr->Kind != ExprKind::BinOp || Expr->Op != NdOp::INT_ADD ||
+        !Expr->Type || Expr->Type->Size != Bytes ||
+        !Same(Expr->Operands[0], Start))
+      return 0;
+    const auto &K = *Expr->Operands[1];
+    if (K.Kind != ExprKind::Const ||
+        (K.ConstProvenance != ConstantAddressProvenance::Unknown &&
+         K.ConstProvenance != ConstantAddressProvenance::Scalar) ||
+        (Bytes == 4 && K.ConstVal > UINT32_MAX))
+      return 0;
+    return K.ConstVal;
+  };
+  if (!Same(Back.Dst, Cursor) || !Same(Back.Val, Next) ||
+      !Same(Ret.RetVal, Item) || Read.Val->Kind != ExprKind::Load ||
+      !Same(Read.Val->Operands[0], Cursor) || !Test.Cond ||
+      Test.Cond->Kind != ExprKind::BinOp || Test.Cond->Op != NdOp::INT_EQUAL ||
+      !Same(Test.Cond->Operands[0], Next))
+    return false;
+  uint64_t Stride = Offset(Advance.Val, Cursor),
+           Span = Offset(Test.Cond->Operands[1], Base);
+  if (!Stride || Stride != Read.Val->Type->Size || !Span || Span % Stride ||
+      Span / Stride > INT32_MAX)
+    return false;
+  const auto Name = W.varName(Cursor->Var), Root = W.varName(Base->Var);
+  if (std::set<std::string>{Name, Root, W.varName(Next->Var),
+                            W.varName(Item->Var)}
+          .size() != 4)
+    return false;
+  // The header owns an ordinary, scoped loop index. In addition to
+  // declarations, check identifiers supplied by the calls in its body.
+  // Keep the original loop for an indirect or more complex action.
+  auto Simple = [&](const HighStmt &Op) {
+    if (Op.Kind == StmtKind::Nop ||
+        (Op.Kind == StmtKind::Block && Op.Body.empty()))
+      return true;
+    if (Op.Kind == StmtKind::Store)
+      return Op.StoreVal && Op.StoreVal->Kind == ExprKind::Const &&
+             !Op.StoreVal->ConstVal &&
+             (Same(Op.StoreAddr, Cursor) ||
+              (Op.StoreAddr && Op.StoreAddr->Kind == ExprKind::BinOp &&
+               Op.StoreAddr->Op == NdOp::INT_SUB &&
+               Same(Op.StoreAddr->Operands[0], Next) &&
+               Op.StoreAddr->Operands[1]->Kind == ExprKind::Const &&
+               Op.StoreAddr->Operands[1]->ConstVal == Stride));
+    if (Op.Kind != StmtKind::Assign || !Same(Op.Dst, Item) || !Op.Val)
+      return false;
+    const auto &V = *Op.Val;
+    if (V.Kind == ExprKind::Call)
+      return !V.IsIndirectCall && V.IntrinsicId == Intrinsic::None &&
+             W.callIdentifier(V) != "i" && V.Operands.size() == 1 &&
+             Same(V.Operands.front(), Item);
+    return V.Kind == ExprKind::BinOp && Same(V.Operands[0], Item) &&
+           V.Operands[1]->Kind == ExprKind::Const;
+  };
+  if (!Action.Cond || Action.Cond->Kind != ExprKind::BinOp ||
+      (Action.Cond->Op != NdOp::INT_EQUAL &&
+       Action.Cond->Op != NdOp::INT_NOTEQUAL) ||
+      !Same(Action.Cond->Operands[0], Item) ||
+      Action.Cond->Operands[1]->Kind != ExprKind::Const ||
+      !llvm::all_of(Action.Body, Simple) ||
+      !llvm::all_of(Action.ElseBody, Simple))
+    return false;
+  // Compute every address in the original word width. The counter
+  // itself runs only to the proven, representable positive bound.
+  auto &OS = W.OS;
+  W.writeMappedStmt(Loop, [&] {
+    W.emitIndent(Indent);
+    W.writeMappedStmt(Test, [&] {
+      OS << "for (int32_t i = 0; i < " << (Span / Stride) << "; ++i) {\n";
+    });
+    W.writeMappedStmt(Init, [&] {
+      W.writeObserved(Back, [&] {
+        W.emitIndent(Indent + 1);
+        const auto *T = Bytes == 4 ? "uint32_t" : "uint64_t";
+        OS << Name << " = (" << T << ")" << Root << " + (" << T << ")i * "
+           << Stride << ";\n";
+      });
+    });
+    W.writeStmt(Advance, Indent + 1);
+    W.writeStmt(Read, Indent + 1);
+    W.writeStmt(Action, Indent + 1);
+    W.emitIndent(Indent);
+    OS << "}\n";
+  });
+  W.writeStmt(Ret, Indent);
+  return true;
+}
+
 bool HighCWriter::tryWriteCursorForLoop(const std::vector<HighStmt> &Stmts,
                                         size_t I, size_t End, int Indent,
                                         size_t &Last) {
@@ -4952,6 +5098,12 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
           continue;
         }
       }
+    }
+    if (!EmittedLabel && I + 2 == End &&
+        writeFixedWalk(*this, S, Stmts[I + 1], Indent)) {
+      ++I;
+      AfterNoReturn = Closed = true;
+      continue;
     }
     size_t ForLast = I;
     if (tryWriteCursorForLoop(Stmts, I, End, Indent, ForLast)) {
