@@ -803,6 +803,73 @@ std::vector<uint8_t> thumbBL(va_t From, va_t To) {
 }
 } // namespace
 
+TEST(ARM32_DirectCalls, AJoinConsultsAnUnnamedThumbCallee) {
+  constexpr va_t Caller = 0x401000, Callee = 0x401020;
+  for (bool ReadsR0 : {false, true}) {
+    // Set r1-r2, choose r0 along two paths and join at BL. Looking
+    // only at reaching definitions makes all three look like arguments.
+    std::vector<uint8_t> Code = {
+        0x08, 0xB5, 2, 0x21, 3, 0x22, // push {r3,lr}; movs r1,#2; movs r2,#3
+        0,    0x28, 1, 0xD0,          // cmp r0,#0; beq right
+        7,    0x20, 0, 0xE0,          // movs r0,#7; b join
+        8,    0x20};                  // right: movs r0,#8
+    const size_t Join = Code.size();
+    auto Finish = [&](bool Overwrite) {
+      Code.resize(Join);
+      if (Overwrite)
+        Code.insert(Code.end(), {9, 0x20}); // movs r0,#9
+      for (uint8_t Byte : thumbBL(Caller + Code.size(), Callee))
+        Code.push_back(Byte);
+      Code.insert(Code.end(), {0x08, 0xBD});
+      Code.resize(Callee - Caller);
+      // ADDS r0, #1 or MOVS r0, #1; BX lr.
+      Code.insert(Code.end(),
+                  {1, static_cast<uint8_t>(ReadsR0 ? 0x30 : 0x20), 0x70, 0x47});
+    };
+    Finish(false);
+    auto Check = [&](bool MProfile, bool Source, va_t Patch, size_t Expected) {
+      SCOPED_TRACE(::testing::Message()
+                   << MProfile << " " << Source << " " << Patch);
+      auto Img = thumbImage(Code, {{Caller, "caller"}});
+      Img.Format = BinaryFormat::ELF;
+      Img.ARMMicrocontrollerProfile = MProfile;
+      if (Patch)
+        Img.BytePatchRanges.emplace_back(Patch, 2);
+      ASSERT_FALSE(Img.hasFunctionSymbolAt(Callee));
+      llvm::LLVMContext Context;
+      PipelineOptions Options;
+      Options.EmitDumpOutput = false;
+      Options.SourceProjection = Source;
+      Options.MedAnalysisOnly = !Source;
+      Options.OnlyFunctionEntries = {Caller};
+      const auto Result = Pipeline().run(Img, Context, Options);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      ASSERT_EQ(Result.MedFuncs.size(), 1u);
+      const auto &Calls = Result.MedFuncs.front().CallInfos;
+      auto Call = llvm::find_if(Calls, [](const MedCallInfo &C) {
+        return !C.IsIndirect && C.TargetAddr == Callee;
+      });
+      ASSERT_NE(Call, Calls.end());
+      EXPECT_EQ(Call->Args.size(), Expected);
+      EXPECT_FALSE(Img.hasFunctionSymbolAt(Callee));
+    };
+    Check(true, true, 0, ReadsR0 ? 1u : 0u);
+    Check(false, true, 0, 3);
+    Check(true, false, 0, 3);
+    Check(true, true, Caller + Join, 3);
+    Check(true, true, Callee, 3);
+
+    // This extra query cannot establish a wider signature.
+    Code[Callee - Caller] = 0x40; // adds r0,r0,r1
+    Code[Callee - Caller + 1] = 0x18;
+    Check(true, true, 0, 3);
+
+    // A fresh definition of r0 after the join ends this query.
+    Finish(true);
+    Check(true, true, 0, 3);
+  }
+}
+
 // h takes three arguments; g, f and e pass r0 to r2 on to the next link
 // unread, and no ARM call has a register summary to give them their
 // callee's: forwarder propagation does, one link after another.  The workers

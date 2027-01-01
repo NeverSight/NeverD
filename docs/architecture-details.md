@@ -1630,6 +1630,13 @@ represented fixed-frame objects.
 The omitted-callee reader also visits scalar direct calls carrying a proven
 private-frame address. Existing operation and extra-lift budgets still bound
 those bodies; an arity-only summary cannot stand in for their pointer effects.
+On ARM M-profile, a join can carry the last iteration's return register
+into the next call. Follow that register only up to the first write or
+call on each path. For a direct BL from original Thumb code into executable
+Thumb code, the bounded reader may check an unnamed callee for zero inputs
+or a single R0 input. This extra query does not establish a wider signature,
+add a root, replace an explicit prototype or cross a byte patch.
+
 HighIR consumes a direct call's recovered argument list as a whole, including
 empty lists and unavailable interior slots. Its local setup scan cannot append
 adjacent frame variables or replace those unknown operands with stale stores.

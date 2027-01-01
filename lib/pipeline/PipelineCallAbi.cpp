@@ -44,6 +44,7 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/DirectBranch.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
@@ -1351,6 +1352,44 @@ regparmForwardingTarget(const MedFunc &F, llvm::ArrayRef<uint64_t> Order) {
   return std::nullopt;
 }
 
+// The primary result register is also the first argument register on ARM.
+// Across a join it can still hold the last trip's result. Only ask for a
+// callee read if the joined version reaches a call without another write.
+// A candidate says nothing about arity until the normal analysis succeeds.
+static std::set<const MedOp *> callsAfterResultJoins(const MedFunc &F,
+                                                     uint64_t ResultReg) {
+  llvm::SmallVector<int, 8> Pending;
+  for (const auto &B : F.Blocks)
+    if (llvm::any_of(B.Phis, [&](const PhiNode &Phi) {
+          return !Phi.ExceptionalEntry && Phi.Args.size() > 1 &&
+                 Phi.Output.Kind == MedVar::Reg &&
+                 Phi.Output.RegOff == ResultReg;
+        }))
+      Pending.push_back(B.Id);
+  if (Pending.empty())
+    return {};
+  llvm::DenseMap<int, const MedBlock *> Unseen;
+  for (const auto &B : F.Blocks)
+    Unseen.try_emplace(B.Id, &B);
+  std::set<const MedOp *> Calls;
+  while (!Pending.empty()) {
+    auto It = Unseen.find(Pending.pop_back_val());
+    if (It == Unseen.end())
+      continue;
+    const MedBlock &B = *It->second;
+    Unseen.erase(It);
+    auto First = llvm::find_if(B.Ops, [&](const MedOp &Op) {
+      return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+             (Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == ResultReg);
+    });
+    if (First == B.Ops.end())
+      llvm::append_range(Pending, B.Succs);
+    else if (First->Opcode == NdOp::CALL)
+      Calls.insert(&*First);
+  }
+  return Calls;
+}
+
 std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
     const BinaryImage &Img, const PipelineResult &Result,
     bool SourceDeclarations, bool SourceParameterReads,
@@ -1456,6 +1495,51 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
         if (!Result.CallPrototypeArguments.count(Target) &&
             !Result.CallUserPrototypes.count(Target))
           enqueue(Target);
+  }
+  // A stripped M-profile image can have neither a symbol nor an unwind
+  // record at the destination of BL. The original direct call and its
+  // executable Thumb target suffice for a bounded argument read, not for
+  // adding a new function to the image or following an indirect call.
+  std::set<va_t> ResultJoinReads;
+  if (SourceParameterReads && Img.Arch == Arch::ARM &&
+      Img.ARMMicrocontrollerProfile) {
+    const size_t Width = getDirectBranchLength(Arch::ARM);
+    const auto ResultReg = getTargetRegInfo(Img.Arch).IntReturnReg;
+    for (const auto &F : Result.MedFuncs) {
+      if (Img.functionHasBytePatch(F.Entry))
+        continue;
+      auto AfterJoin = callsAfterResultJoins(F, ResultReg);
+      if (AfterJoin.empty())
+        continue;
+      for (const auto &Block : F.Blocks)
+        for (const auto &Op : Block.Ops) {
+          if (Op.Opcode != NdOp::CALL || !Op.NumInputs ||
+              !Op.Inputs[0].isConst() || Op.SourceCallHint || Op.IsTailCall ||
+              Op.ExactArguments || !AfterJoin.count(&Op))
+            continue;
+          const auto Target = Op.Inputs[0].ConstVal;
+          if (Present.count(Target) || Queued.count(Target) ||
+              Result.CallPrototypeArguments.count(Target) ||
+              Result.CallUserPrototypes.count(Target) ||
+              !Reader.entersOwnCode(Target) ||
+              Img.functionHasBytePatch(Target) ||
+              Img.instructionModeAt(Op.Addr) != InstructionMode::Thumb ||
+              Img.instructionModeAt(Target) != InstructionMode::Thumb ||
+              !Img.hasExecutableCodeOwnerRange(Op.Addr, Width))
+            continue;
+          const auto *Code = Img.readVA(Op.Addr, Width);
+          if (!Code)
+            continue;
+          const auto Branch =
+              decodeDirectBranch(Arch::ARM, InstructionMode::Thumb, Code, Width,
+                                 Op.Addr, {.Calls = true});
+          if (Branch && Branch->TargetIsThumb && Branch->target() == Target &&
+              Queued.insert(Target).second) {
+            Pending.push_back(Target);
+            ResultJoinReads.insert(Target);
+          }
+        }
+    }
   }
   // For a caller-only EH4 startup selection, the image's inventory may
   // lack the local functions behind the startup calls. An original E8
@@ -1575,6 +1659,18 @@ std::vector<std::shared_ptr<const MedFunc>> omittedDirectCalleeSignatures(
           Reader.conversion(Target, Read, &Read != &Local, Low, Ahead);
       if (!Conversion.Body)
         continue;
+      // This extra query asks only whether the joined result is read.
+      // Do not turn an unproved higher live-in into additional arguments
+      // at every call to a previously unnamed entry.
+      if (ResultJoinReads.contains(Target)) {
+        const auto &Callee = *Conversion.Body;
+        if (Callee.IsVariadic || Callee.SkippedSSA ||
+            Callee.Params.size() > 1 ||
+            (!Callee.Params.empty() &&
+             Callee.Params.front().RegOff !=
+                 getTargetRegInfo(Img.Arch).IntReturnReg))
+          continue;
+      }
       if (Inspected <= MaxReads) {
         if (Conversion.Summary)
           enqueueCallees(Conversion.CalleesRead);
