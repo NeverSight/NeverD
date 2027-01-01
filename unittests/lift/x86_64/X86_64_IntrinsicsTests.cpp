@@ -145,6 +145,24 @@ static void stub_clflush(uintptr_t address) {
 #define _mm_clflush(address) stub_clflush((uintptr_t)(address))
 )C";
 
+constexpr const char *ClflushDriver = R"C(
+int main(void) {
+    unsigned char memory[65] = {0};
+    const unsigned offsets[] = {0, 1, 31, 32, 63, 64};
+    for (unsigned i = 0; i < sizeof(offsets)/sizeof(offsets[0]); ++i) {
+        unsigned char *address = memory + offsets[i];
+        stub_calls = 0;
+        stub_address = 0;
+        (void)test_clflush_intrinsic(address);
+        if (stub_calls != 1 || stub_address != (uintptr_t)address) {
+            fprintf(stderr, "CLFLUSH pointer offset=%u calls=%u\n", offsets[i], stub_calls);
+            return 1;
+        }
+    }
+    return 0;
+}
+)C";
+
 } // namespace
 
 class X86_64_Intrinsics : public NeverDLiftTest {
@@ -302,14 +320,24 @@ TEST_F(X86_64_Intrinsics, LlvmC_ClflushRetainsAddressAndMemoryClobber) {
   auto r = decompileToC(obj("test_intrinsics_system.o"));
   ASSERT_EQ(r.exitCode, 0) << "LLVM C decompile failed: " << r.err;
   auto content = readDecompiledFile("decompiled.c");
-  const auto Body = generatedFunction(content, "test_clflush_intrinsic");
+  auto Body = generatedFunction(content, "test_clflush_intrinsic");
   ASSERT_FALSE(Body.empty());
-  EXPECT_NE(
-      Body.find(
-          R"C(__asm__ volatile("clflush (%0)" : : "r"((uintptr_t)(arg0)) : "memory");)C"),
-      std::string::npos)
-      << Body;
-  EXPECT_EQ(Body.find("_mm_clflush"), std::string::npos) << Body;
+  ASSERT_EQ(Body.find("_mm_clflush"), std::string::npos) << Body;
+
+  // A reload may put the pointer in a temporary. Replace only the assembly
+  // wrapper so the stub observes the actual register operand.
+  constexpr std::string_view Flush =
+      R"C(__asm__ volatile("clflush (%0)" : : "r")C";
+  constexpr std::string_view Memory = R"C( : "memory");)C";
+  const auto Start = Body.find(Flush);
+  ASSERT_NE(Start, std::string::npos) << Body;
+  const auto End = Body.find(Memory, Start + Flush.size());
+  ASSERT_NE(End, std::string::npos) << Body;
+  Body.replace(End, Memory.size(), ";");
+  Body.replace(Start, Flush.size(), "stub_clflush");
+  ASSERT_EQ(Body.find("__asm__"), std::string::npos) << Body;
+  expectGeneratedIntrinsicRuns(Body, "test_clflush_intrinsic", ClflushStub,
+                               ClflushDriver);
 }
 
 TEST_F(X86_64_Intrinsics, LlvmC_XgetbvRetainsOrderedRegisterContract) {
@@ -520,23 +548,7 @@ TEST_F(X86_64_Intrinsics, Decompile_ClflushPreservesPointerArgument) {
   ASSERT_EQ(r.exitCode, 0) << "Decompile failed: " << r.err;
   const auto content = readDecompiledFile("decompiled_high.c");
   expectGeneratedIntrinsicRuns(content, "test_clflush_intrinsic", ClflushStub,
-                               R"C(
-int main(void) {
-    unsigned char memory[65] = {0};
-    const unsigned offsets[] = {0, 1, 31, 32, 63, 64};
-    for (unsigned i = 0; i < sizeof(offsets)/sizeof(offsets[0]); ++i) {
-        uintptr_t address = (uintptr_t)(memory + offsets[i]);
-        stub_calls = 0;
-        stub_address = 0;
-        (void)test_clflush_intrinsic((int64_t)address);
-        if (stub_calls != 1 || stub_address != address) {
-            fprintf(stderr, "CLFLUSH pointer offset=%u calls=%u\n", offsets[i], stub_calls);
-            return 1;
-        }
-    }
-    return 0;
-}
-)C");
+                               ClflushDriver);
 }
 
 TEST_F(X86_64_Intrinsics, Decompile_NoStaleMultiOutputDstVars) {
@@ -591,9 +603,9 @@ int main(void) {
     memcpy(original, memory, sizeof(memory));
     stub_calls = 0;
     for (unsigned i = 0; i < 17; ++i) {
-        uintptr_t address = (uintptr_t)(memory + i * 7);
-        (void)test_clflush_intrinsic((int64_t)address);
-        if (stub_calls != i + 1 || stub_address != address ||
+        unsigned char *address = memory + i * 7;
+        (void)test_clflush_intrinsic(address);
+        if (stub_calls != i + 1 || stub_address != (uintptr_t)address ||
             memcmp(memory, original, sizeof(memory)) != 0) {
             fprintf(stderr, "CLFLUSH effect or caller memory changed at call %u\n", i);
             return 1;
