@@ -2565,6 +2565,72 @@ TEST(MIPSScalarCalls, N32BufferAndReadUseOneFrameLocation) {
   }
 }
 
+TEST(MIPSScalarCalls, N32BoundBufferNamesTheWordReadAfterTheCall) {
+  for (Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL}) {
+    SCOPED_TRACE(getArchName(A));
+    const uint32_t Caller[] = {
+        0x27bdffc0, 0xffbf0038, // addiu sp,sp,-64; sd ra,56(sp)
+        0xffbc0030, 0xffb00028, // save gp and s0
+        0x273c00f0, 0x00048000, // gp = t9 + 240; sll s0,a0,0
+        0x27a40014,             // addiu a0,sp,20
+        0x8f99ff80, 0x02002825, // lw t9,-128(gp); move a1,s0
+        0x0320f809, 0x64060004, // jalr t9; li a2,4
+        0x27a4000c, 0x26050004, // addiu a0,sp,12; addiu a1,s0,4
+        0x8f99ff80, 0x0320f809, 0x64060004,
+        0x8fa10014, 0x8fa2000c, // lw at,20(sp); lw v0,12(sp)
+        0x00411026,             // xor v0,v0,at
+        0xdfb00028, 0xdfbc0030, // restore s0 and gp
+        0xdfbf0038, 0x03e00008, 0x27bd0040};
+    auto Image = scalarImportImage(A, "memcpy", Caller);
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    Image->MIPS->FPABI = 1;
+    const va_t GP = Image->Entry + 240;
+    Image->MIPS->PICGP = GP;
+    Image->ImportStubIndices.clear();
+    Image->Imports.front().IATAddr = GP - 128;
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.OnlyFunctionEntries = {Image->Entry};
+    Options.EmitDumpOutput = false;
+    auto Result = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    // A narrow SP can give the same C spelling but is not a frame proof.
+    ASSERT_EQ(Result.HighFuncs.size(), 1u);
+    unsigned Copies = 0;
+    walkStmts(Result.HighFuncs.front().Body, [&](const HighStmt &S) {
+      forEachExpr(S, [&](const ExprPtr &E) {
+        if (!E || E->Kind != ExprKind::Call || E->CallTarget != "memcpy")
+          return;
+        ++Copies;
+        ASSERT_EQ(E->Operands.size(), 3u);
+        const auto &Dest = E->Operands.front();
+        ASSERT_EQ(Dest->Op, NdOp::SUBBYTES);
+        EXPECT_EQ(Dest->Type->Size, 4u);
+        ASSERT_EQ(Dest->Operands.size(), 2u);
+        EXPECT_EQ(Dest->Operands.front()->Type->Size, 8u);
+      });
+    });
+    EXPECT_EQ(Copies, 2u);
+
+    CEmitterOptions Emit;
+    Emit.TheArch = A;
+    Emit.Format = BinaryFormat::ELF;
+    Emit.Image = &*Image;
+    std::string Text;
+    llvm::raw_string_ostream Out(Text);
+    ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, Emit));
+    size_t Pos = 0;
+    for (const auto *Slot : {"var_m2C", "var_m34"}) {
+      const auto Call = Text.find("memcpy(", Pos);
+      ASSERT_NE(Call, std::string::npos) << Text;
+      EXPECT_LT(Text.find(Slot, Call), Text.find(',', Call)) << Text;
+      Pos = Text.find(';', Call);
+      EXPECT_NE(Text.find(Slot, Pos), std::string::npos) << Text;
+    }
+    EXPECT_EQ(Text.find("var_m40"), std::string::npos) << Text;
+  }
+}
+
 TEST(MIPSScalarCalls, MaskCallsCheckBothBufferExtentsAtTheCall) {
   enum class Placement {
     Both,
@@ -3698,8 +3764,8 @@ TEST(MIPSScalarCalls, LocalGOTInitialCallbackForwardsAnUntouchedArgument) {
       File.put(0x10c, (File.Is64 ? 0xdc420000 : 0x8c420000) | (Cell & 0xffff),
                4);
       File.put(0x110, (File.Is64 ? 0xdc590000 : 0x8c590000) | Offset,
-               4); // load t9,field(v0)
-      File.put(0x114, 0x0320f809, 4);                          // jalr t9
+               4);                    // load t9,field(v0)
+      File.put(0x114, 0x0320f809, 4); // jalr t9
       // A replacement callback can read an extra argument.
       File.put(0x118, C == Case::More ? 0x24050009 : 0, 4); // li a1,9
       File.put(0x11c, 0x2442000d, 4);                       // addiu v0,v0,13

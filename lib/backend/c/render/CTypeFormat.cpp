@@ -1353,6 +1353,10 @@ bool hasCSpelling(const TypeRef &Ty) {
 }
 
 bool hasCValueLayout(const TypeRef &Ty) {
+  // A rejected debug type still has a display spelling, but no width.
+  // It cannot replace a recovered value (in particular a pointer result).
+  if (Ty && Ty->Kind == NdTypeKind::Unknown && !Ty->Size)
+    return false;
   if (Ty && Ty->Kind == NdTypeKind::Struct && !Ty->IsEnum &&
       sourceAggregateMembers(Ty).empty())
     return false;

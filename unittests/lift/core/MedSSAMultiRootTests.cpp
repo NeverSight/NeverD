@@ -5,6 +5,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../../lib/ir/low/PrologueStackAllocation.h"
+#include "SourceCallExecution.h"
 #include "gtest/gtest.h"
 
 #include "neverd/Limits.h"
@@ -4022,28 +4023,45 @@ BinaryImage makeMaskedFrameSelectImage() {
 } // namespace
 
 TEST(Win64Forwarder, SelectOfAFrameAddressUsesItsIntegerValue) {
-  // `cmovne` over a frame address selects between an integer and `&slot`;
-  // the arms of a C conditional need one type, so the address is an integer.
-  auto Img = makeMaskedFrameSelectImage();
-  llvm::LLVMContext Ctx;
-  PipelineOptions Opts;
-  Opts.EmitDumpOutput = false;
-  auto Result = Pipeline().run(Img, Ctx, Opts);
-  ASSERT_TRUE(Result.Success) << Result.Error;
-  ASSERT_FALSE(Result.HighFuncs.empty());
-  std::string Source;
-  llvm::raw_string_ostream Stream(Source);
-  CEmitterOptions Options;
-  Options.EmitIncludes = false;
-  Options.TheArch = Arch::X64;
-  Options.Format = BinaryFormat::COFF;
-  Options.Image = &Img;
-  ASSERT_TRUE(HighCEmitter().emit({Result.HighFuncs.front()}, Stream, Options));
-  Stream.flush();
-  // The condition prints as a truth value however it is spelled; the arms
-  // are what this checks.
-  EXPECT_NE(Source.find(" ? arg1 : (int64_t)(&var_"), std::string::npos)
-      << Source;
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    auto Img = makeMaskedFrameSelectImage();
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    Opts.LiftMode = LLVM;
+    Opts.SourceProjection = LLVM;
+    auto Result = Pipeline().run(Img, Ctx, Opts);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    std::string Source;
+    llvm::raw_string_ostream Stream(Source);
+    CEmitterOptions Options;
+    Options.TheArch = Img.Arch;
+    Options.Format = Img.Format;
+    Options.Image = &Img;
+    if (LLVM) {
+      ASSERT_TRUE(Result.LlvmModule);
+      ASSERT_TRUE(LLVMCEmitter().emit(*Result.LlvmModule, Stream, Options));
+    } else {
+      ASSERT_FALSE(Result.HighFuncs.empty());
+      ASSERT_TRUE(
+          HighCEmitter().emit({Result.HighFuncs.front()}, Stream, Options));
+    }
+    Stream.flush();
+    // A home can be a record member, not just a standalone local. Reject
+    // mixed pointer/integer arms and check the selected address and width.
+    Source += R"C(
+int main(void) {
+    uint16_t words[] = {0x1234, 0xABCD, 0x5678};
+    if (sub_140001000(0, 0) != 0x14)
+        return 1;
+    if (sub_140001000(0, (uintptr_t)&words[1]) != 0x14)
+        return 2;
+    return words[0] != 0x1234 || words[1] != 0x14 || words[2] != 0x5678;
+}
+)C";
+    source_call_execution_test::compileAndRun(Source, {"-Werror"});
+  }
 }
 
 namespace {

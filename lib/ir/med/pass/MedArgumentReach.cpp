@@ -79,7 +79,7 @@ public:
         OtherRegisters.push_back(Registers[Other]);
   }
 
-  std::optional<std::pair<int64_t, int64_t>> find() {
+  std::optional<ArgumentAccess> find() {
     if (Position >= Registers.size() || Callee.Blocks.empty() ||
         Callee.SkippedSSA || Callee.AnalystStackFrame ||
         Callee.SourceParametersBound ||
@@ -315,18 +315,26 @@ private:
 
   /// The bytes loaded and stored at a constant distance, unless some use of
   /// the address may lead to others.
-  std::optional<std::pair<int64_t, int64_t>> accesses() {
+  std::optional<ArgumentAccess> accesses() {
     int64_t Begin = 0, End = 0;
+    bool ReadsNumber = false;
     for (const MedBlock &Block : Callee.Blocks)
       for (size_t I = 0; I < Block.Ops.size(); ++I) {
         if (!spend())
           return std::nullopt;
         const MedOp &Op = Block.Ops[I];
-        if (isSeed(Block, I) || comparesIntegers(Op.Opcode))
+        if (isSeed(Block, I))
           continue;
         for (unsigned K = 0; K < Op.NumInputs; ++K) {
           const auto H = heldBy(Op.Inputs[K]);
-          if (!H || formed(Op) || (K == 0 && H->Counts && countsElements(Op)))
+          if (!H)
+            continue;
+          if (comparesIntegers(Op.Opcode) ||
+              (K == 0 && H->Counts && countsElements(Op))) {
+            ReadsNumber = true;
+            continue;
+          }
+          if (formed(Op))
             continue;
           const bool Loads = Op.Opcode == NdOp::LOAD && Op.NumInputs == 1;
           const bool Stores =
@@ -349,7 +357,7 @@ private:
             return heldBy(Arg).has_value();
           }))
         return std::nullopt;
-    return std::pair{Begin, End};
+    return ArgumentAccess{{Begin, End}, ReadsNumber};
   }
 
   /// Whether something that takes over from the body, for good or as a call,
@@ -441,10 +449,11 @@ private:
 
 } // namespace
 
-std::optional<std::pair<int64_t, int64_t>>
-argumentReach(const MedFunc &Callee, const TargetRegInfo &TRI,
-              unsigned Position, llvm::ArrayRef<unsigned> Addresses,
-              size_t &Budget) {
+std::optional<ArgumentAccess> argumentReach(const MedFunc &Callee,
+                                            const TargetRegInfo &TRI,
+                                            unsigned Position,
+                                            llvm::ArrayRef<unsigned> Addresses,
+                                            size_t &Budget) {
   return ArgumentReach(Callee, TRI, Position, Addresses, Budget).find();
 }
 

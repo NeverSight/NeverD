@@ -2562,6 +2562,17 @@ TEST(DataSymbolBindings, AMachODataImportBindsItsNonLazyPointerSlot) {
   Image.ImportPtrSlots[Got.VA] = "_stderr";
   Image.Imports[0].Name = "_stderr";
   EXPECT_EQ(collectDataSymbolBindings(Image).at(Got.VA).Name, "_stderr");
+  // The guard is external storage even when no C header declares it. The
+  // failure routine is code, and an ambiguous slot proves neither.
+  Image.ImportPtrSlots[Got.VA] = Image.Imports[0].Name = "___stack_chk_fail";
+  EXPECT_TRUE(collectDataSymbolBindings(Image).empty());
+  Image.ImportPtrSlots[Got.VA] = Image.Imports[0].Name = "___stack_chk_guard";
+  const auto Guard = collectDataSymbolBindings(Image);
+  ASSERT_TRUE(Guard.contains(Got.VA));
+  EXPECT_EQ(Guard.at(Got.VA).Name, "___stack_chk_guard");
+  EXPECT_FALSE(Guard.at(Got.VA).Definition);
+  Image.ConflictingImportStorageSlots.insert(Got.VA);
+  EXPECT_TRUE(collectDataSymbolBindings(Image).empty());
 }
 
 TEST(DataSymbolBindings, ExternalFunctionPointersNeedAnExactAbsoluteSymbol) {

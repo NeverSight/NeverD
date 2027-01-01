@@ -14,6 +14,7 @@
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallReturnReads.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
+#include "neverd/ir/med/MedFrameRegions.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/ReadUnknownArgument.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
@@ -37,6 +38,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -7126,6 +7128,134 @@ TEST(SourceFrameBorrows, OnlyImmutableWideFormatsBoundOutgoingWords) {
     EXPECT_EQ(Call.IntegerRegisterArgCount, 4);
     if (S == Shape::Width || S == Shape::Word)
       EXPECT_EQ(Call.Args.at(4), Word(19));
+  }
+}
+
+TEST(SourceFrameBorrows, AccountForEveryViewOfABorrowedArgument) {
+  enum class Case {
+    Seed,
+    Unseeded,
+    Narrow,
+    Negative,
+    Double,
+    Join,
+    Stack,
+    RawReload,
+    Unbound,
+    MissingBody,
+    Indirect,
+    Moving,
+    ImportSlot,
+    DataAsCode
+  };
+  const auto Word = [](uint64_t N) { return MedVar::makeConst(N, 8); };
+  for (const auto Which :
+       {Case::Seed, Case::Unseeded, Case::Narrow, Case::Negative, Case::Double,
+        Case::Join, Case::Stack, Case::RawReload, Case::Unbound,
+        Case::MissingBody, Case::Indirect, Case::Moving, Case::ImportSlot,
+        Case::DataAsCode}) {
+    SCOPED_TRACE(int(Which));
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Format = BinaryFormat::COFF;
+    Image.Bits = Bitness::Bits64;
+    MedFunc F, Body;
+    F.Entry = 0x1000;
+    Body.Entry = 0x2000;
+    F.CC = Body.CC = CallingConv::Win64;
+    F.FrameSize = 88;
+    const auto Slot = temp(11), Object = temp(12);
+    const bool Stack = Which == Case::Stack || Which == Case::RawReload ||
+                       Which == Case::Unbound;
+    auto &B = F.Blocks.emplace_back();
+    B.StartAddr = F.Entry;
+    B.Id = 0;
+    auto &C = F.CallInfos.emplace_back();
+    C.BlockId = B.Id;
+    C.TargetAddr = Body.Entry;
+    C.Args = {Stack ? Word(9) : Object, Word(2), Word(3), Word(4),
+              Stack ? Object : Word(5)};
+    B.Ops = {op(NdOp::INT_SUB, sp(1), {sp(0), Word(F.FrameSize)}),
+             op(NdOp::INT_ADD, Slot, {sp(1), Word(32)}),
+             op(NdOp::INT_ADD, Object, {sp(1), Word(48)}),
+             op(NdOp::STORE, none(), {Slot, C.Args.back()})};
+    C.OpIdx = B.Ops.size();
+    auto Call =
+        op(NdOp::CALL, none(),
+           {Word(Body.Entry), C.Args[0], C.Args[1], C.Args[2], C.Args[3]});
+    Call.CalleeRegisterArgs = 4;
+    Call.CalleeStackArgs = 5;
+    Call.CalleeVectorArgs = 0;
+    if (Which == Case::ImportSlot) {
+      C.IsIndirect = true;
+      Call.Opcode = NdOp::INDIR_CALL;
+    } else if (Which == Case::Indirect) {
+      C.IsIndirect = true;
+      C.TargetAddr = 0;
+      Call.Opcode = NdOp::INDIR_CALL;
+      Call.Inputs[0] = rbx(0);
+    }
+    // Even a forward read can hit the argument if the caller moves the
+    // base. The other cases place the borrowed object strictly above it.
+    if (Which == Case::Moving)
+      B.Ops[2].Inputs[1] = rcx(0);
+    B.Ops.push_back(Call);
+    B.Ops.push_back(op(NdOp::RETURN, none(), {}));
+
+    auto &Entry = Body.Blocks.emplace_back();
+    Entry.StartAddr = Body.Entry;
+    Entry.Id = 0;
+    Body.Params.resize(C.Args.size());
+    auto &P = Body.Params[Stack ? 4 : 0];
+    P = rcx(0);
+    P.Kind = MedVar::Param;
+    if (Stack) {
+      P.Id = 4;
+      P.RegOff = kNoParamReg;
+    } else if (Which != Case::Unseeded) {
+      Entry.Ops.push_back(op(NdOp::COPY, rcx(1), {rcx(0)}));
+    }
+    auto Base = Stack ? P : rcx(1);
+    if (Which == Case::Narrow)
+      Base.Size = 4;
+    if (Which == Case::Unbound)
+      ++Base.Id;
+    const auto Offset = Word(Which == Case::Negative ? uint64_t(-16) : 1);
+    Entry.Ops.push_back(op(NdOp::INT_ADD, temp(20), {Offset, Base}));
+    Entry.Ops.push_back(op(NdOp::LOAD, temp(21), {temp(20)}));
+    if (Which == Case::Double)
+      Entry.Ops.push_back(op(NdOp::INT_ADD, temp(22), {Base, Base}));
+    if (Which == Case::Join) {
+      auto &Phi = Entry.Phis.emplace_back();
+      Phi.Output = temp(23);
+      Phi.Args.emplace_back(0, Base);
+    }
+    if (Which == Case::RawReload) {
+      // An independent, unprojected reload can recover the same pointer.
+      const auto Layout =
+          getTargetRegInfo(Image.Arch).integerArgumentLayout(Image.Format);
+      Entry.Ops.push_back(
+          op(NdOp::INT_ADD, temp(24), {sp(0), Word(Layout.EntryStackBase)}));
+      Entry.Ops.push_back(op(NdOp::LOAD, temp(25), {temp(24)}));
+      Entry.Ops.push_back(op(NdOp::INT_SUB, temp(26), {temp(25), Word(16)}));
+      Entry.Ops.push_back(op(NdOp::LOAD, temp(27), {temp(26)}));
+    }
+    Entry.Ops.push_back(op(NdOp::RETURN, none(), {temp(21)}));
+    C.StackArgumentsCounted = true;
+    std::map<va_t, const MedFunc *> Callees;
+    if (Which == Case::ImportSlot || Which == Case::DataAsCode)
+      Image.Imports = {{"example.dll", "consume", 0, Body.Entry}};
+    else if (Which != Case::MissingBody && Which != Case::Indirect)
+      Callees.emplace(Body.Entry, &Body);
+    const auto Borrows = collectFrameBorrows(F, Image, Callees);
+    const bool Forward = Which == Case::Seed || Which == Case::Stack ||
+                         Which == Case::ImportSlot;
+    ASSERT_EQ(Borrows.size(), 1u);
+    EXPECT_EQ(Borrows.front() == FrameBorrow::Forward ||
+                  Borrows.front() == FrameBorrow::Import,
+              Forward);
+    ASSERT_TRUE(settleFrameRegions(F, {}, Image, {}, Borrows));
+    EXPECT_EQ(B.Ops[3].PrologueSave, Forward);
   }
 }
 
