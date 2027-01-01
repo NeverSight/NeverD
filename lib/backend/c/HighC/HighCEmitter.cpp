@@ -103,6 +103,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/RuntimeProviders.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
+#include "neverd/loader/ELF/MIPSGPAnchor.h"
 #include "neverd/loader/MachO/DarwinRuntimeCalls.h"
 #include "neverd/loader/RelocationProvenance.h"
 #include "neverd/loader/StringLiteralSymbols.h"
@@ -5977,8 +5978,13 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         UsedDataBindings.insert(*Slot);
         Obj.HoldsPointers = true;
         if (Binding->second.Definition) {
-          NoteWhole(*Binding->second.Definition, nullptr, false);
-          noteImageAddress(*Binding->second.Definition);
+          const va_t Base = *Binding->second.Definition;
+          NoteWhole(Base, nullptr, false);
+          noteImageAddress(Base);
+          if (const auto Page = mipsGOTPageBinding(*Opts.Image, *Slot)) {
+            ImageObject &Storage = ImageObjects[Base];
+            Storage.IndexedBytes = std::max(Storage.IndexedBytes, Page->Size);
+          }
         }
         continue;
       }

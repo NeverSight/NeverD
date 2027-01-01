@@ -10,6 +10,7 @@
 #include "neverd/loader/BinaryImageModel.h"
 #include "neverd/object/SectionNames.h"
 
+#include <cstdint>
 #include <optional>
 
 namespace neverd {
@@ -29,6 +30,18 @@ struct MIPSLocalGOT {
 };
 
 std::optional<MIPSLocalGOT> mipsLocalGOT(const BinaryImage &Image);
+
+/// A rounded local page whose entire signed displacement range intersects
+/// only its own writable data mapping. Keep the leading data section together
+/// and initialize the GOT word to Base + Addend. The word stays mutable.
+struct MIPSGOTPageBinding {
+  va_t Base;
+  uint64_t Size;
+  int64_t Addend;
+};
+
+std::optional<MIPSGOTPageBinding> mipsGOTPageBinding(const BinaryImage &Image,
+                                                     va_t Slot);
 
 /// GP may lie beyond the last mapped byte. Its signed GOT displacements
 /// still address the same table after the linked image moves.

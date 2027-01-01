@@ -1540,8 +1540,14 @@ remains the default for r19 and r20 inputs.
   A local GOT cell in a static or dynamically linked image can also hold
   a rounded 64 KiB page address outside the mapped image. After the two
   reserved words a dynamic GOT's local range ends at `DT_MIPS_LOCAL_GOTNO`.
-  Source conversion reports a proved load of such a cell when the page
-  and its displacement lack relocatable storage identity.
+  If the signed 16-bit displacement window overlaps only the GOT's own
+  writable load segment, the leading data section can supply the storage
+  for the page. Source conversion checks the full width of each access
+  in the block, including masked array indices. Both C views initialize
+  the writable GOT word relative to the section and keep subsequent loads
+  live. Direct references to objects inside the section share its bytes.
+  A partial load, a competing mapping or an unproved use of the page
+  still prevents conversion.
   Scoped GP records cannot supply the image-wide GP proof.
 - On n32, a load or store through a sign-extended ELF32 symbol uses that
   symbol's 32-bit address when the program is relinked. Other uses of the

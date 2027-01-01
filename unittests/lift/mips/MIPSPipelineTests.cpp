@@ -14,6 +14,7 @@
 
 #include "neverd/ArchSupport.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
+#include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/debug/UserPrototype.h"
 #include "neverd/decode/Decoder.h"
@@ -35,6 +36,7 @@
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/libc/LibCArityPrototype.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
+#include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ELF/ELFLoader.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/pipeline/Pipeline.h"
@@ -965,6 +967,232 @@ TEST(MIPSEntryGP, AnUnmappedDynamicLocalGOTPageNeedsStorageToo) {
                      LowToMedConversionError);
       else
         EXPECT_NO_THROW(Convert.convert(Low, A, BinaryFormat::ELF));
+    }
+  }
+}
+
+static mips_test::ELFBytes pageInWritableData(Arch A, va_t Base) {
+  using namespace llvm::ELF;
+  const bool Wide = isMIPSN64(A);
+  const unsigned W = Wide ? 8 : 4;
+  mips_test::ELFBytes File(
+      isMIPSN32(A) ? (archLittleEndian(A) ? Arch::MIPS32EL : Arch::MIPS32) : A);
+  const unsigned ABI = isMIPSN32(A) ? EF_MIPS_ABI2 : Wide ? 0 : EF_MIPS_ABI_O32;
+  File.put(Wide ? 48 : 36,
+           (isMIPS64(A) ? EF_MIPS_ARCH_64R2 : EF_MIPS_ARCH_32R2) | ABI |
+               EF_MIPS_CPIC,
+           4);
+  const va_t GP = Base + 0x8010;
+  File.globalPointer(GP);
+  File.Bytes.resize(0x500);
+  const unsigned P = Wide ? 64 : 52, Step = Wide ? 56 : 32;
+  // Move the ABI record past the third program header.
+  std::copy_n(File.Bytes.begin() + 0xb8, Wide ? 48 : 24,
+              File.Bytes.begin() + 0x180);
+  std::fill(File.Bytes.begin() + 0xb8, File.Bytes.begin() + 0x100, 0);
+  File.put(P + Step + W, 0x180, W);
+  File.put(P + Step + 2 * W, 0x10180, W);
+  File.put(Wide ? 56 : 44, 3, 2);
+  File.put(P + (Wide ? 4 : 24), PF_R | PF_X, 4);
+  File.put(P + 4 * W, 0x200, W);
+  File.put(P + 5 * W, 0x200, W);
+  const unsigned R = P + 2 * Step;
+  File.put(R, PT_LOAD, 4);
+  File.put(R + (Wide ? 4 : 24), PF_R | PF_W, 4);
+  File.put(R + W, 0x200, W);
+  File.put(R + 2 * W, Base, W);
+  File.put(R + 3 * W, Base, W);
+  File.put(R + 4 * W, 0x40, W);
+  File.put(R + 5 * W, 0x40, W);
+  File.put(R + (Wide ? 48 : 28), 16, W);
+
+  const char Names[] = "\0.text\0.data\0.got\0.shstrtab";
+  std::copy(std::begin(Names), std::end(Names), File.Bytes.begin() + 0x240);
+  File.put(Wide ? 40 : 32, 0x300, W);
+  File.put(Wide ? 60 : 48, 5, 2);
+  File.put(Wide ? 62 : 50, 4, 2);
+  const auto Section = [&](unsigned Index, unsigned Name, unsigned Flags,
+                           va_t Address, unsigned Offset, unsigned Size) {
+    const unsigned S = 0x300 + Index * (Wide ? 64 : 40);
+    File.put(S, Name, 4);
+    File.put(S + 4, Flags ? SHT_PROGBITS : SHT_STRTAB, 4);
+    File.put(S + 8, Flags, W);
+    File.put(S + 8 + W, Address, W);
+    File.put(S + 8 + 2 * W, Offset, W);
+    File.put(S + 8 + 3 * W, Size, W);
+  };
+  Section(1, 1, SHF_ALLOC | SHF_EXECINSTR, 0x10100, 0x100, 24);
+  Section(2, 7, SHF_ALLOC | SHF_WRITE, Base, 0x200, 0x20);
+  Section(3, 13, SHF_ALLOC | SHF_WRITE, Base + 0x20, 0x220, 4 * W);
+  Section(4, 18, 0, 0, 0x240, sizeof(Names));
+  File.put(0x204, 47, 4);
+  File.put(0x220 + W, uint64_t{1} << (8 * W - 1), W);
+  File.put(0x220 + 2 * W, 0x20000, W);
+
+  // gp = t9 + (gp - entry); v0 = *GOT; return *(v0 + signed_lo).
+  const unsigned D = GP - 0x10100;
+  File.put(0x100, 0x3c080000 | ((D + 0x8000) >> 16), 4);
+  File.put(0x104, (Wide ? 0x65080000 : 0x25080000) | (D & 0xffff), 4);
+  File.put(0x108, Wide ? 0x0119402d : 0x01194021, 4);
+  File.put(0x10c, (Wide ? 0xdd028010 : 0x8d028010) + 2 * W, 4);
+  File.put(0x110, 0x03e00008, 4);
+  File.put(0x114, 0x8c420000 | ((Base + 4) & 0xffff), 4);
+  return File;
+}
+
+TEST(MIPSEntryGP, ALocalPageRetainsTheWritableWordAndItsStorage) {
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                 Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
+    for (va_t Base : {0x1fe00, 0x20200}) {
+      SCOPED_TRACE(testing::Message() << getArchName(A) << '/' << Base);
+      auto File = pageInWritableData(A, Base);
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      const auto W = Image->getPointerSize();
+      const va_t Slot = Base + 0x20 + 2 * W;
+      ASSERT_EQ(Image->MIPS->UnmappedGOTPageSlots, std::vector<va_t>{Slot});
+      EXPECT_FALSE(readImmutableMIPSGOTPage(*Image, Slot));
+      const auto Bindings = collectDataSymbolBindings(*Image);
+      ASSERT_TRUE(Bindings.count(Slot));
+      const auto &Binding = Bindings.at(Slot);
+      EXPECT_EQ(Binding.Definition, Base);
+      EXPECT_EQ(Binding.Addend, 0x20000 - static_cast<int64_t>(Base));
+      EXPECT_FALSE(Binding.Immutable);
+      EXPECT_FALSE(Image->BoundObjectCells.count(Slot));
+
+      Decoder Decode;
+      ASSERT_TRUE(Decode.init(*Image));
+      const auto Low = CFGBuilder().build(*Image, Decode, Image->Entry, "peek");
+      ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+      LowToMedConverter Convert;
+      Convert.setBinaryImage(&*Image);
+      EXPECT_NO_THROW(Convert.convert(Low, A, BinaryFormat::ELF));
+
+      const auto Refused = [&] {
+        EXPECT_FALSE(collectDataSymbolBindings(*Image).count(Slot));
+        EXPECT_THROW(Convert.convert(Low, A, BinaryFormat::ELF),
+                     LowToMedConversionError);
+      };
+      Image->BytePatchRanges.emplace_back(Slot + W - 1, 1);
+      Refused();
+      Image->BytePatchRanges.clear();
+      Image->BytePatchRanges.emplace_back(Base + 3, 1);
+      Refused();
+      Image->BytePatchRanges.clear();
+      Image->CodePtrRelocSlots.insert(Slot);
+      Refused();
+      Image->CodePtrRelocSlots.erase(Slot);
+      Segment Other;
+      Other.VA = 0x21000;
+      Other.Size = W;
+      Image->Segments.push_back(std::move(Other));
+      Refused();
+    }
+}
+
+TEST(MIPSEntryGP, RebasedPageHasAnInitializerInEachSourceView) {
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                 Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    const bool Wide = isMIPSN64(A);
+    const unsigned W = Wide ? 8 : 4;
+    for (bool Dynamic : {false, true}) {
+      SCOPED_TRACE(testing::Message() << getArchName(A) << '/' << Dynamic);
+      auto File = pageInWritableData(A, 0x20200);
+      if (Dynamic) {
+        // A second local word points directly at the page-relative datum.
+        // Both paths must address the same bytes after splitting the GOT.
+        File.put(0x220 + 3 * W, 0x20204, W);
+        File.put(0x300 + (Wide ? 64 : 40) + 8 + 3 * W, 36, W);
+        File.put(0x110, 0x8c490204, 4); // lw t1,0x204(v0)
+        File.put(0x114, (Wide ? 0xdd028010 : 0x8d028010) + 3 * W, 4);
+        File.put(0x118, 0x8c420000, 4); // lw v0,0(v0)
+        File.put(0x11c, 0x03e00008, 4); // jr ra
+        File.put(0x120, 0x00491021, 4); // addu v0,v0,t1
+
+        // Replace the ABI record with a dynamic table for four local words.
+        const unsigned H = Wide ? 120 : 84;
+        File.put(16, llvm::ELF::ET_DYN, 2);
+        File.put(H, llvm::ELF::PT_DYNAMIC, 4);
+        File.put(H + (Wide ? 4 : 24), llvm::ELF::PF_R, 4);
+        File.put(H + W, 0x130, W);
+        File.put(H + 2 * W, 0x10130, W);
+        File.put(H + 3 * W, 0x10130, W);
+        File.put(H + 4 * W, 10 * W, W);
+        File.put(H + 5 * W, 10 * W, W);
+        File.put(H + (Wide ? 48 : 28), W, W);
+        const uint64_t Tags[] = {llvm::ELF::DT_PLTGOT,
+                                 0x20220,
+                                 llvm::ELF::DT_MIPS_LOCAL_GOTNO,
+                                 4,
+                                 llvm::ELF::DT_MIPS_GOTSYM,
+                                 1,
+                                 llvm::ELF::DT_MIPS_SYMTABNO,
+                                 1,
+                                 llvm::ELF::DT_NULL,
+                                 0};
+        for (size_t I = 0; I < std::size(Tags); ++I)
+          File.put(0x130 + I * W, Tags[I], W);
+      }
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      if (Dynamic)
+        Image->MIPS->PICGP = 0x28210;
+      Image->Symbols.push_back(
+          Symbol::makeFunc(Image->Entry, Dynamic ? 36 : 24));
+      Image->Symbols.back().Name = "peek";
+      Image->ExactDataObjects = {{0x20200, 4}, {0x20204, 4}};
+      for (bool LLVM : {false, true}) {
+        SCOPED_TRACE(LLVM);
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        Options.OnlyFunctionEntries = {Image->Entry};
+        Options.LiftMode = LLVM;
+        Options.SourceProjection = true;
+        Options.EmitDumpOutput = false;
+        auto Result = Pipeline().run(*Image, Context, Options);
+        ASSERT_TRUE(Result.Success) << Result.Error;
+        CEmitterOptions C;
+        C.TheArch = A;
+        C.Format = BinaryFormat::ELF;
+        C.Image = &*Image;
+        C.WholeProgram = true;
+        std::string Text;
+        llvm::raw_string_ostream Out(Text);
+        if (LLVM) {
+          ASSERT_TRUE(Result.LlvmModule);
+          ASSERT_FALSE(llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
+          ASSERT_TRUE(LLVMCEmitter().emit(*Result.LlvmModule, Out, C));
+          EXPECT_NE(Text.find("volatile"), std::string::npos) << Text;
+        } else {
+          ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, C));
+        }
+        if (Dynamic) {
+          EXPECT_NE(Text.find("[32]"), std::string::npos) << Text;
+          EXPECT_EQ(Text.find("unk_20204"), std::string::npos) << Text;
+        }
+        EXPECT_NE(Text.find("peek("), std::string::npos) << Text;
+        EXPECT_NE(Text.find("-512"), std::string::npos) << Text;
+      }
+      // Neither the resolver nor the raw page may become a local
+      // constant. An unknown displacement has no proved storage either.
+      File.put(0x110, 0x03e00008, 4); // jr ra
+      for (uint32_t Bad : {0x8c420220u, 0u, Wide ? 0x0044102du : 0x00441021u}) {
+        SCOPED_TRACE(Bad);
+        File.put(0x114, Bad, 4);
+        auto Other = ELFLoader().loadBuffer(File.buffer());
+        ASSERT_TRUE(bool(Other)) << llvm::toString(Other.takeError());
+        if (Dynamic)
+          Other->MIPS->PICGP = 0x28210;
+        Decoder Decode;
+        ASSERT_TRUE(Decode.init(*Other));
+        const auto Low =
+            CFGBuilder().build(*Other, Decode, Other->Entry, "bad");
+        ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+        LowToMedConverter Convert;
+        Convert.setBinaryImage(&*Other);
+        EXPECT_THROW(Convert.convert(Low, A, BinaryFormat::ELF),
+                     LowToMedConversionError);
+      }
     }
   }
 }
