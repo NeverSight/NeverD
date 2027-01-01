@@ -3671,6 +3671,11 @@ NeverC ABI or descriptor faults. Pair this target with the APX semantic/source,
 legacy source and compact/four-source segment targets.
 
 `NeverDHighCIntegerWidthTests` runs the integer projection suite independently.
+`SignedWordArithmeticNeedsOnlyIntegerTypes` compares a wrapped sum with
+zero at the signed limits of 32 and 64 bits. The arithmetic must remain
+unsigned; the comparison must see the signed word, without depending on a
+bit-cast prelude. It runs at O0 and O2 with Clang and, when present, gcc.
+Floating, aggregate and nonstandard-width bit views are separate cases.
 `SegmentOffsetsPreserveIntegerExtensions` sets a Linux x64 subprocess's GS base
 so a specified 16/32-bit signed/unsigned parameter, after zero/sign extension,
 must address one known volatile word. Constant operands, wrapping addition,
