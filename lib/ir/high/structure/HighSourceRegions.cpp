@@ -891,6 +891,124 @@ bool recoverGuardedCounts(HighFunc &Function,
   return Changed;
 }
 
+// A loop tests the first item before entering and the next one at its
+// latch. Keep both reads, including the final read of the sentinel. Only
+// a private counter initialization may also run on the zero-trip path.
+bool recoverSentinelWalk(HighFunc &Function,
+                         const MovingBranchObserver &BeforeMove) {
+  auto Exit = [](const HighStmt &S) {
+    return S.Kind == StmtKind::Return && !S.RetVal;
+  };
+  auto Anchor = [](const HighStmt &S) {
+    return S.Kind == StmtKind::Nop ||
+           (S.Kind == StmtKind::Block && S.Body.empty());
+  };
+  auto Test = [](const HighStmt &S) {
+    return S.Kind == StmtKind::If && S.Cond && S.ElseBody.empty();
+  };
+  // Follow the success arms down to the last test. Every alternative
+  // must return. Falling through the last test must do nothing but return
+  // too; otherwise the initial zero and the final zero differ.
+  auto Part = llvm::ArrayRef(Function.Body);
+  llvm::SmallVector<size_t, 4> Guards;
+  while (!Part.empty() && Exit(Part.back())) {
+    size_t I = Part.size() - 1;
+    bool HasWork = false;
+    while (I && !Test(Part[I - 1])) {
+      const auto &S = Part[--I];
+      if (Anchor(S))
+        continue;
+      if (S.Kind != StmtKind::Assign && S.Kind != StmtKind::Store &&
+          S.Kind != StmtKind::ExprStmt && S.Kind != StmtKind::Call)
+        return false;
+      HasWork = true;
+    }
+    if (!I || Part[I - 1].Body.empty())
+      return false;
+    Guards.push_back(--I);
+    Part = Part[I].Body;
+    if (HasWork && !Exit(Part.back()))
+      return false;
+  }
+  if (Guards.empty() || Part.empty() || !Test(Part.back()))
+    return false;
+  const auto &Guard = Part.back();
+  const auto &Arm = Guard.Body;
+  if (Arm.size() < 3 || !Exit(Arm.back()) || Arm.back().Addr ||
+      !llvm::all_of(llvm::ArrayRef(Arm).drop_front().drop_back(2), Anchor))
+    return false;
+  const auto &Init = Arm.front();
+  const auto &Loop = Arm[Arm.size() - 2];
+  auto Local = [](const ExprPtr &E) {
+    return E && E->Kind == ExprKind::Var &&
+           (E->Var.Kind == MedVar::Temp || E->Var.Kind == MedVar::Reg) &&
+           E->Type && E->Type->Kind == NdTypeKind::Int &&
+           E->Type->Size == E->Var.Size;
+  };
+  auto Nonzero = [&](ExprPtr E) -> ExprPtr {
+    auto Op = NdOp::INT_NOTEQUAL;
+    if (E && E->Kind == ExprKind::UnaryOp && E->Op == NdOp::BOOL_NOT) {
+      E = E->Operands[0];
+      Op = NdOp::INT_EQUAL;
+    }
+    if (!E || E->Kind != ExprKind::BinOp || E->Op != Op ||
+        !Local(E->Operands[0]) || E->Operands[1]->Kind != ExprKind::Const ||
+        E->Operands[1]->ConstVal)
+      return {};
+    return E->Operands[0];
+  };
+  if (Init.Kind != StmtKind::Assign || !Init.IsPhiCopy || Init.KeepsName ||
+      !Local(Init.Dst) || !Init.Val || Init.Val->Kind != ExprKind::Const ||
+      Init.Val->ConstVal || Loop.Kind != StmtKind::DoWhile || Loop.Addr ||
+      Loop.Body.empty())
+    return false;
+  const auto First = Nonzero(Guard.Cond);
+  const auto Next = Nonzero(Loop.Cond);
+  const auto &Copy = Loop.Body.back();
+  if (!First || !Next || First->Var.Size != Next->Var.Size ||
+      highSourceLocalIdentity(First->Var) ==
+          highSourceLocalIdentity(Init.Dst->Var) ||
+      Copy.Kind != StmtKind::Assign || !Local(Copy.Dst) || !Local(Copy.Val) ||
+      Copy.Dst->Var.Size != First->Var.Size ||
+      highSourceLocalIdentity(Copy.Dst->Var) !=
+          highSourceLocalIdentity(First->Var) ||
+      !Copy.Val->structuralEq(*Next))
+    return false;
+  // A continue could reach the old test without making the copy.
+  bool Bypasses = false;
+  walkStmts(Loop.Body, [&](const HighStmt &S) {
+    Bypasses |= S.Kind == StmtKind::Continue;
+  });
+  if (Bypasses)
+    return false;
+
+  auto &Body = Function.Body;
+  std::vector<HighStmt> Flat;
+  for (size_t At : Guards) {
+    for (size_t I = 0; I < At; ++I)
+      Flat.push_back(std::move(Body[I]));
+    auto &Early = Flat.emplace_back(std::move(Body[At]));
+    Early.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Early.Cond);
+    auto Success = std::exchange(Early.Body, {});
+    for (size_t I = At + 1; I < Body.size(); ++I)
+      Early.Body.push_back(std::move(Body[I]));
+    Body = std::move(Success);
+  }
+  auto &Head = Body.back();
+  auto &While = Head.Body[Head.Body.size() - 2];
+  While.Kind = StmtKind::While;
+  While.Cond = Head.Cond;
+  While.NonEntryInstruction = Head.sourceAddress();
+  if (BeforeMove)
+    BeforeMove(Head, While);
+  for (auto &S : llvm::MutableArrayRef(Body).drop_back())
+    Flat.push_back(std::move(S));
+  for (auto &S : Head.Body)
+    Flat.push_back(std::move(S));
+  Body = std::move(Flat);
+  return true;
+}
+
 // if (n <= 0) { *base = 0; return k; }
 // end = base + n * size; p = base;
 // do { ...; p += size; ...; } while (p != end); *end = 0; return k;
@@ -1215,6 +1333,8 @@ bool recoverHighSourceRegions(HighFunc &Function,
       Changed |= recoverGuardedCounts(Function, BeforeMove);
     if (HasCopies && !HasJump)
       Changed |= recoverTerminatedSpan(Function, BeforeMove);
+    if (HasCopies && !HasJump && Plain && Function.ReturnsNoValue)
+      Changed |= recoverSentinelWalk(Function, BeforeMove);
     Changed |= flattenHighFailureGuards(Function);
     if (HasCopies && !Function.ReturnsNoValue)
       Changed |= foldHighExitCopies(Function);
