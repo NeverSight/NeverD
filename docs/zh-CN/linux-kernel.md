@@ -4818,6 +4818,13 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   --backend unicorn --seq-file /images/kernel
 ```
 
+同时指定 `--backend` 和 `--tty-baud`，脚本会调用镜像中的 [`tty_termios_encode_baud_rate`](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_baudrate.c)。镜像必须能解析这个符号。结果中的 `tty_baud` 分别统计从 B0 到 B4000000 的 31 种标准速率和 15 个边界用例，覆盖收发速率不同、输出速率为零、近似匹配、BOTHER 精确匹配和 32 位无符号整数边界。每次调用都核对 [44 字节 `ktermios`](https://github.com/torvalds/linux/blob/v6.12/include/uapi/asm-generic/termbits.h) 的控制标志、输入和输出速率，并检查其余字段和两侧的保护字节是否保持原值。
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --tty-baud /images/kernel
+```
+
 同时指定 `--backend` 和 `--calendar`，脚本会调用镜像中的 [`mktime64`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/time.c) 和 [`time64_to_tm`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/timeconv.c)。两个符号都必须能解析。16 个时间点包括 1970 年前的日期、闰年、2038 年和 2106 年的 32 位边界。每个时间点使用三种偏移，逐字段核对[来宾结构](https://github.com/torvalds/linux/blob/v6.12/include/linux/time.h)及其前后的字节。i386 的 `struct tm` 年份字段为 32 位，x86-64 和 arm64 为 64 位。
 
 `calendar` 对象按符号列出实测调用次数。对 1970 年及以后的日期，还会检查镜像可解析的 [RTC 函数](https://github.com/torvalds/linux/blob/v6.12/drivers/rtc/lib.c)。`rtc_time` 的年内天数从 1 开始。若能解析 `rtc_valid_tm`，则另测七组无效日期或时间。校验使用固定输入和独立的日期计算。

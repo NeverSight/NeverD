@@ -141,6 +141,51 @@ class PackagedKernelTests(unittest.TestCase):
         self.assertFalse(selected[0].exists())
 
 
+class TTYBaudTests(unittest.TestCase):
+    def test_requires_a_backend_and_the_kernel_encoder(self):
+        with (mock.patch.object(sys, "argv", ["verify", "--tty-baud", "kernel"]),
+              mock.patch("sys.stderr", new_callable=io.StringIO) as errors,
+              self.assertRaises(SystemExit) as exit_code):
+            verify_cli.main()
+        self.assertEqual(exit_code.exception.code, 2)
+        self.assertIn("--tty-baud requires --backend", errors.getvalue())
+        with self.assertRaisesRegex(ValueError, "missing tty_termios_encode_baud_rate"):
+            verify_cli.check_tty_baud(lambda *a, **kw: {"found": False}, "x86")
+
+    def test_checks_guest_layout_and_returned_bytes(self):
+        def request(op, **kw):
+            if op == "lookup":
+                self.assertEqual(kw, {"instance_id": "core", "symbol": "tty_termios_encode_baud_rate"})
+                return {"found": True, "address": "0x2000"}
+            if op == "invoke":
+                args = kw["invocation"]
+                self.assertEqual((args["abi"], args["entry"]), (abi, "0x2000"))
+                self.assertEqual(args["arguments"], [{"buffer": 0, "offset": 8},
+                                                     {"value": 0}, {"value": 0}])
+                buf, = args["buffers"]
+                self.assertTrue(buf["capture"])
+                data[:] = bytes.fromhex(buf["input_hex"])
+                self.assertEqual((buf["size"], len(data)), (60, 60))
+                self.assertEqual(struct.unpack_from("<I", data, 16), (0x4b0,))
+                return
+            self.assertEqual(op, "run")
+            if index is None:
+                return {"reason": "timeout"}
+            struct.pack_into("<II", data, 44, 0, 0)
+            data[index] ^= 1
+            return {"reason": "invocation_complete",
+                    "invocation": {"buffers": [{"bytes_hex": data.hex()}]}}
+
+        for arch, abi in (("x86", "linux_kernel_i386"), ("x86_64", "sysv_amd64"),
+                          ("aarch64", "aapcs64")):
+            for index in (None, 7, 8, 16, 43, 44, 48, 52):
+                with self.subTest(arch=arch, index=index):
+                    data = bytearray()
+                    reason = "stopped" if index is None else "wrong ktermios or guard"
+                    with self.assertRaisesRegex(ValueError, reason):
+                        verify_cli.check_tty_baud(request, arch)
+
+
 class DeviceTreeTests(unittest.TestCase):
     def test_tree_manifest_tracks_wrapped_offsets_and_root_names(self):
         first, second = device_tree(), tree_overlay()

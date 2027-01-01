@@ -8101,6 +8101,20 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   --backend unicorn --seq-file /images/kernel
 ```
 
+Use `--tty-baud` with `--backend` to call the image's
+[`tty_termios_encode_baud_rate`](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_baudrate.c).
+The image must provide this symbol. The `tty_baud` result counts 31 standard
+rates from B0 through B4000000 and 15 edge cases. The checks cover separate
+input and output rates, zero output speed, rounding, exact speeds with BOTHER
+and unsigned 32-bit values. Each call compares the control flags and both
+numeric speeds in the [44-byte `ktermios`](https://github.com/torvalds/linux/blob/v6.12/include/uapi/asm-generic/termbits.h),
+and checks that all other bytes and both guards stay intact.
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --tty-baud /images/kernel
+```
+
 Use `--calendar` with `--backend` to call the kernel's
 [`mktime64`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/time.c)
 and [`time64_to_tm`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/timeconv.c).
