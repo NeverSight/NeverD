@@ -7664,6 +7664,13 @@ as showing the function means no value. The guard is found at `%fs:0x28` on
 x86-64 and `%gs:0x14` on i386, where the C libraries of Linux and Android
 keep it.
 
+HighC uses the same thread-word description for a direct ELF stack check.
+When the mismatch path only calls the non-returning library routine
+`__stack_chk_fail`, the C spells that test as `neverd_check_stack_guard`.
+The comparison still reloads the thread word at the check, and the inline
+helper calls the original routine on failure. A separate entry into that
+path or additional work before failure keeps the branch explicit.
+
 A Win32 function that links an exception registration reads the head of the
 thread's list at `fs:[0]` on entry and restores it on exit. A complete
 pointer load or store can leave the link in EAX. The return analysis treats
