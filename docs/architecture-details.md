@@ -7349,6 +7349,15 @@ unpatched entry with no known callers and no stronger declaration. A
 different handler or a Thumb entry alone does not establish the contract.
 The return instruction and any calls on the path still execute.
 
+On x86-64 ELF, clearing all call-used registers can include RAX. Only a
+complete register scrub ending at every return, in its returning block,
+distinguishes this zero from a result. A declaration, a caller or a byte
+patch takes precedence. In a single-exit void function HighC can express
+the matching x87 effects with `zero_call_used_regs("all")`, which also
+preserves the integer and vector clears. A zero calculated before the
+scrub, a partial sequence or an ordinary floating-point computation does
+not establish this contract.
+
 The return contracts settle that from each function's return paths, its
 callees and its callers together (`PipelineReturnContracts.cpp`). A path that
 never wrote the result register, where no parameter arrives in it, shows the

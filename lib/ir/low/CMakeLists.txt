@@ -150,6 +150,7 @@ add_neverd_component_library(NeverDIRLow
   X86/CFGBuilderX86GuardDispatch.cpp
   X86/CFGBuilderX86PLT.cpp
   X86/CFGBuilderX86PushedReturn.cpp
+  X86/X64CallRegisterScrub.cpp
   ArgumentRegisterOrigins.cpp
   CallArgumentSetup.cpp
   ConstantSlotCalls.cpp
