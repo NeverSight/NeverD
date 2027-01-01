@@ -1496,6 +1496,12 @@ remains the default for r19 and r20 inputs.
   upper half of the n32 address space retain their ELF32 storage identity
   when generated code is relinked. Each later register write takes effect
   normally.
+- In a fixed-address ELF, the address used by a load or store can be a
+  constant plus a bounded index or a choice between two constants. Each
+  possible access must fit its data section without crossing a known
+  object boundary. Only the memory operand uses the relocated storage.
+  A separate integer use keeps the original value. An n32 address in a
+  wide register must have the sign extension of the ELF32 address.
 - In linked MIPS o32, n32 and n64 PIC and CPIC code, the ordinary entry can
   establish GP from its incoming `$t9` and a linker displacement. A
   microMIPS function receives its tagged entry address in `$t9`. The
