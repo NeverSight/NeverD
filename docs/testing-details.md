@@ -19020,6 +19020,10 @@ cmake --build build-release --target NeverDFastDecompileTests
 ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|AVR|Float|M68K|MIPS|PowerPC|RISCV|SPARC|SPU|X86|X86Windows|Xtensa)\.' --output-on-failure
 ```
 
+`FastM68K.ArithmeticFlagsKeepTheWidthOfALiteralFirstOperand` checks that
+adding one carries at the byte or word maximum after narrowing the input.
+Signed overflow still uses width-specific operands in the flag helpers.
+
 `FastM68K` compares ELF with raw System V code. Check both ends of a
 big-endian stack argument, a partial result write, a direct call with a
 frame and a tail jump. A word read at an odd stack offset keeps its
