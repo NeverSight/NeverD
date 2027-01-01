@@ -10,26 +10,261 @@
 //===----------------------------------------------------------------------===//
 
 #include "PipelineCallAbiDetail.h"
+#include "PipelineLowIRDetail.h"
 
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/ImportCallee.h"
+#include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedSourceParameterUses.h"
+#include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/libc/LibCArityPrototype.h"
 #include "neverd/libc/LibCFixedIntegerArguments.h"
+#include "neverd/libc/LibCLibintl.h"
+#include "neverd/libc/LibCNames.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
 namespace neverd {
+namespace {
+using pipeline_detail::ConstantArguments;
+using pipeline_detail::ObservedArguments;
+
+struct MessageCalls {
+  // Fixed message index of a singular translation, and fixed prefix
+  // (including format) of a printf-like receiver.
+  std::map<va_t, unsigned> Lookups;
+  std::map<va_t, unsigned> Receivers;
+};
+
+using Bindings = std::map<const MedOp *, const MedCallInfo *>;
+
+// Prove copies through private whole-word slots of a conventional frame.
+// A spill must dominate every reload, including the check before a call.
+// Follow only the entry and its single-predecessor successors. Reject a
+// partial access, another writer, an escaped frame or unknown call. These
+// edges transfer uses, never move or eliminate a memory operation.
+std::map<const MedOp *, const MedOp *>
+privateMessageSpills(const BinaryImage &Img, const MedFunc &F,
+                     const Bindings &Calls, const MessageCalls &Imports) {
+  const auto &Entry = F.Blocks.front();
+  if (!Entry.Preds.empty())
+    return {};
+  const auto &TRI = getTargetRegInfo(Img.Arch);
+  const int64_t Word = TRI.PointerSize;
+  EntryStackOffsetProof Frame(F, Img.Arch, Img.abiFormat(), F.EntryKind);
+  std::map<int64_t, const MedOp *> Stores;
+  std::map<const MedOp *, const MedOp *> Loads;
+  int64_t Bottom = 0;
+  for (const auto &B : F.Blocks) {
+    if (!B.ExceptionalPreds.empty())
+      return {};
+    const bool Direct =
+        &B == &Entry || (B.Preds.size() == 1 && B.Preds.front() == Entry.Id);
+    bool Restored = false;
+    for (const auto &Op : B.Ops) {
+      if (Op.Output.Kind == MedVar::Reg &&
+          Op.Output.RegOff == TRI.StackPointer &&
+          !(Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+            Op.Output == Op.Inputs[0])) {
+        auto SP = Frame.offset(Op.Output);
+        if (!SP)
+          return {};
+        if (*SP > Bottom)
+          Restored = true;
+        else if (&B != &Entry || Restored)
+          return {};
+        else
+          Bottom = *SP;
+      }
+      if (Op.Opcode == NdOp::CALL) {
+        auto At = Calls.find(&Op);
+        if (At == Calls.end())
+          return {};
+        const auto &C = *At->second;
+        if (!Imports.Lookups.count(C.TargetAddr) &&
+            !Imports.Receivers.count(C.TargetAddr))
+          return {};
+        for (const auto &Arg : C.Args)
+          if (Frame.offset(Arg))
+            return {};
+        continue;
+      }
+      if (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) {
+        if (Op.MemoryOrdering != NdMemoryOrdering::None ||
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+            Op.NumInputs != (Op.Opcode == NdOp::LOAD ? 1 : 2))
+          return {};
+        if (Op.Opcode == NdOp::LOAD && Op.Inputs[0].isConst())
+          continue;
+        auto Offset = Frame.offset(Op.Inputs[0]);
+        if (!Offset || *Offset % Word)
+          return {};
+        if (Op.Opcode == NdOp::STORE) {
+          if (&B != &Entry || Restored || *Offset < Bottom || *Offset > -Word ||
+              Op.Inputs[1].Size != Word || Frame.offset(Op.Inputs[1]) ||
+              !Stores.emplace(*Offset, &Op).second)
+            return {};
+        } else {
+          if (Op.Output.Size != Word)
+            return {};
+          auto At = Stores.find(*Offset);
+          if (At == Stores.end())
+            continue;
+          const auto &V = At->second->Inputs[1];
+          if (!llvm::any_of(F.Params, [&](const MedVar &P) {
+                return P.RegOff != kNoParamReg && P.RegOff == V.RegOff &&
+                       V.SSAVer == 0 &&
+                       (V.Kind == MedVar::Reg || V.Kind == MedVar::Param);
+              }))
+            continue;
+          if (Restored || !Direct || Op.Output.Kind != MedVar::Temp)
+            return {};
+          Loads.emplace(&Op, At->second);
+        }
+        continue;
+      }
+      if (Op.Opcode != NdOp::INT_ADD && Op.Opcode != NdOp::INT_SUB &&
+          Op.Opcode != NdOp::COPY && Op.Opcode != NdOp::INT_EQUAL &&
+          Op.Opcode != NdOp::INT_NOTEQUAL && Op.Opcode != NdOp::INT_AND &&
+          Op.Opcode != NdOp::COND_BR && Op.Opcode != NdOp::BRANCH &&
+          Op.Opcode != NdOp::RETURN)
+        return {};
+    }
+  }
+  return Loads;
+}
+
+// One known string conversion is positive evidence. A literal with no
+// conversions (or no message) is neutral only with a known null item at
+// that same site. A missing value, another role or a writable format vetoes.
+TypeRef forwardedString(const std::vector<ConstantArguments> &Observations,
+                        const BinaryImage &Img, uint64_t Message,
+                        uint64_t Item) {
+  TypeRef Proven;
+  for (const auto &Inputs : Observations) {
+    auto Fmt = Inputs.find(Message);
+    if (Fmt == Inputs.end())
+      return {};
+    auto Types = Fmt->second
+                     ? pipeline_detail::staticPrintfArguments(Img, Fmt->second)
+                     : std::optional<std::vector<TypeRef>>(std::in_place);
+    if (!Types)
+      return {};
+    if (Types->empty()) {
+      auto Value = Inputs.find(Item);
+      if (Value == Inputs.end() || Value->second)
+        return {};
+      continue;
+    }
+    const auto &Type = Types->front();
+    if (Types->size() != 1 || !Type || Type->Kind != NdTypeKind::Ptr ||
+        !Type->Pointee || Type->Pointee->Kind != NdTypeKind::Int ||
+        Type->Pointee->Size != 1)
+      return {};
+    Proven = Type;
+  }
+  return Proven;
+}
+
+MedSourcePointerEvidence forwardedMessages(const BinaryImage &Img,
+                                           const MedFunc &F,
+                                           const MessageCalls &Imports,
+                                           const ObservedArguments &Observed) {
+  MedSourcePointerEvidence Sites;
+  auto Where = Observed.find(F.Entry);
+  if (Where == Observed.end() || F.SkippedSSA || F.Blocks.empty())
+    return Sites;
+  const auto &TRI = getTargetRegInfo(Img.Arch);
+  std::map<int, const MedBlock *> Blocks;
+  std::set<MedValueKey> Defined;
+  for (const auto &B : F.Blocks) {
+    Blocks.emplace(B.Id, &B);
+    for (const auto &Phi : B.Phis)
+      Defined.insert(medValueKey(Phi.Output));
+    for (const auto &Op : B.Ops)
+      if (Op.Output.Kind == MedVar::Reg &&
+          !(Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+            Op.Output == Op.Inputs[0] && Op.Output.Size == Op.Inputs[0].Size))
+        Defined.insert(medValueKey(Op.Output));
+  }
+  for (const auto &C : F.CallClobbers)
+    Defined.insert(medValueKey(C.Value));
+  Bindings Calls;
+  for (const auto &C : F.CallInfos) {
+    if (C.IsIndirect || C.ArgumentsInCalleeRegisterOrder || C.SourceCallHint ||
+        C.Args.size() > TRI.IntParamRegs.size())
+      continue;
+    auto B = Blocks.find(C.BlockId);
+    if (B == Blocks.end() || C.OpIdx < 0 ||
+        size_t(C.OpIdx) >= B->second->Ops.size())
+      return {};
+    const auto &Op = B->second->Ops[C.OpIdx];
+    if (Op.Opcode == NdOp::CALL && !Op.SourceCallHint && Op.NumInputs &&
+        Op.Inputs[0].isConst() && Op.Inputs[0].ConstVal == C.TargetAddr)
+      Calls.emplace(&Op, &C);
+  }
+  Sites.Reloads = privateMessageSpills(Img, F, Calls, Imports);
+  std::map<MedValueKey, const MedVar *> Reloaded;
+  for (const auto &[Load, Store] : Sites.Reloads)
+    if (!Reloaded.emplace(medValueKey(Load->Output), &Store->Inputs[1]).second)
+      return {};
+  auto Source = [&](const MedVar &Value) -> std::optional<uint64_t> {
+    const MedVar *V = &Value;
+    if (auto It = Reloaded.find(medValueKey(Value)); It != Reloaded.end())
+      V = It->second;
+    if ((V->Kind != MedVar::Reg && V->Kind != MedVar::Param) ||
+        V->SSAVer != 0 || V->Size != TRI.PointerSize ||
+        Defined.count(medValueKey(*V)))
+      return std::nullopt;
+    for (const auto &P : F.Params)
+      if (P.RegOff == V->RegOff && P.Size == V->Size && P.RegOff != kNoParamReg)
+        return V->RegOff;
+    return std::nullopt;
+  };
+  // Follow the very result passed as format, not just two calls to the
+  // right imports. No inference changes the variadic import declaration.
+  std::map<MedValueKey, uint64_t> Translations;
+  for (const auto &[Op, C] : Calls) {
+    auto It = Imports.Lookups.find(C->TargetAddr);
+    if (It != Imports.Lookups.end() && It->second < C->Args.size() &&
+        Op->Output.Size == TRI.PointerSize)
+      if (auto Reg = Source(C->Args[It->second]))
+        Translations.emplace(medValueKey(Op->Output), *Reg);
+  }
+  for (const auto &[Op, C] : Calls) {
+    auto Receiver = Imports.Receivers.find(C->TargetAddr);
+    if (Receiver == Imports.Receivers.end() ||
+        C->Args.size() != Receiver->second + 1)
+      continue;
+    unsigned Index = Receiver->second;
+    auto I = Translations.find(medValueKey(C->Args[Index - 1]));
+    auto Item = Source(C->Args[Index]);
+    if (I == Translations.end() || !Item || *Item == I->second)
+      continue;
+    if (auto Type = forwardedString(Where->second, Img, I->second, *Item)) {
+      auto &List = Sites.CallParameters[C];
+      List.resize(C->Args.size());
+      List[Index] = Type;
+    }
+  }
+  return Sites;
+}
+} // namespace
+
 void refineSourcePointerParameters(const BinaryImage &Image,
                                    PipelineResult &Result,
                                    const DebugContext *Debug) {
@@ -38,6 +273,8 @@ void refineSourcePointerParameters(const BinaryImage &Image,
   std::map<va_t, std::vector<TypeRef>> Parameters;
   std::map<va_t, std::vector<TypeRef>> RegisterParameters;
   llvm::DenseSet<va_t> Examined;
+  MessageCalls Imports;
+  std::set<va_t> Wrappers;
   struct Candidate {
     size_t Index;
     bool HasDeclaredImport;
@@ -60,8 +297,32 @@ void refineSourcePointerParameters(const BinaryImage &Image,
     if (!Examined.insert(Target).second)
       return;
     const auto Name = importCalleeCName(Image, Target);
-    const auto Declared =
-        Name.empty() ? std::nullopt : Debug->resolvePrototype(Name);
+    auto Declared = Name.empty() ? std::nullopt : Debug->resolvePrototype(Name);
+    // GCC format_arg identifies the translated message, not arbitrary
+    // pointer positions. Keep explicit declarations and plural choices.
+    if (!Name.empty() && Image.Arch == Arch::X64 && Image.isELF() &&
+        !Result.CallUserPrototypes.count(Target)) {
+      if (auto Mask = libc::libintlFormatArguments(Name); Mask && !Declared) {
+        Declared = libc::gnuImportPrototype(Name, libc::libcVariantOf(Image),
+                                            Image.Arch);
+        if (Declared)
+          for (unsigned I = 0; I < Declared->Params.size(); ++I)
+            if ((Mask >> I) & 1) {
+              Declared->Params[I].second = NdType::makePtr(NdType::makeInt(1));
+              if ((Mask & (Mask - 1)) == 0)
+                Imports.Lookups.emplace(Target, I);
+            }
+      } else if (const auto *Print = libc::libcPrintfFormat(Name);
+                 Print && Print->ParamCount &&
+                 (!Declared ||
+                  ((Declared->PrototypeFromHeader ||
+                    Declared->PrototypeFromCLibrary) &&
+                   Declared->IsVariadic &&
+                   Declared->Params.size() == Print->ParamCount &&
+                   Declared->Params.back().second &&
+                   Declared->Params.back().second->Kind == NdTypeKind::Ptr)))
+        Imports.Receivers.emplace(Target, Print->ParamCount);
+    }
     // Source placement, rather than a name or argument count alone,
     // establishes a dense fixed scalar argument list for this ABI.
     if (Declared && libc::fixedIntegerCallArguments(*Declared, Image.Arch,
@@ -120,12 +381,27 @@ void refineSourcePointerParameters(const BinaryImage &Image,
         Declared && Declared->enteredAt(Function.Entry) &&
         !Declared->Params.empty())
       continue;
+    if (!Imports.Lookups.empty() && !Function.SkippedSSA &&
+        !Result.CallUserPrototypes.count(Function.Entry) &&
+        llvm::any_of(Function.CallInfos,
+                     [&](const auto &C) {
+                       auto It = Imports.Lookups.find(C.TargetAddr);
+                       return It != Imports.Lookups.end() &&
+                              It->second < C.Args.size() &&
+                              !C.Args[It->second].isConst();
+                     }) &&
+        llvm::any_of(Function.CallInfos, [&](const auto &C) {
+          return Imports.Receivers.count(C.TargetAddr);
+        }))
+      Wrappers.insert(Function.Entry);
     Candidates.push_back({I, HasDeclaredImport, {}});
     uint64_t Weight = 0;
     for (const auto &Block : Function.Blocks)
       Weight += Block.Ops.size() + Block.Phis.size();
     Weights.push_back(Weight);
   }
+  const auto Observed =
+      pipeline_detail::observeDirectArguments(Image, Result.LowFuncs, Wrappers);
   std::map<va_t, size_t> ByEntry;
   for (size_t I = 0; I < Candidates.size(); ++I)
     ByEntry.emplace(Result.MedFuncs[Candidates[I].Index].Entry, I);
@@ -196,7 +472,8 @@ void refineSourcePointerParameters(const BinaryImage &Image,
         auto &Function = Result.MedFuncs[Candidates[Batch[I]].Index];
         auto &Pointers = Inferred[I];
         Pointers = inferMedSourcePointerParameterTypes(
-            Function, Image.Arch, Parameters, RegisterParameters);
+            Function, Image.Arch, Parameters, RegisterParameters,
+            forwardedMessages(Image, Function, Imports, Observed));
         for (size_t P = 0; P < Pointers.size(); ++P)
           if (Pointers[P] && NeedsRefinement(Function.TypedParams[P].Type))
             Function.TypedParams[P].Type = Pointers[P];
