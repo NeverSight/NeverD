@@ -28202,6 +28202,20 @@ return word or a write back to the pointer slot prevents recovery.
 two faults with the parent's pointer decision in the low word. This
 checks the comparison separately from the two object values.
 
+`X86SEHDisplay.AnOuterPrintUsesOnlyCheckedIntegerWords` covers pushes
+and an area reserved at entry. Check gaps, a partial register definition,
+a private address, a reused outgoing slot, cleanup flags, delay imports
+and a mutable or incomplete format.
+`MedSourceStackAccesses.APrivateCallConsumesEveryRecordedWord` accepts
+two equal arguments stored separately. Check the addresses of both
+pushes and reserved words relative to ESP at the call. Reusing one store
+twice, moving a destination, inserting a call or replacing an argument
+with an unspecified value must keep the writes.
+The `joined` runs of `AFilterCanInspectAndUpdateTheSelectedWord` print
+the comparison and both 64-bit objects after normal return or a fault,
+with and without a change of pointer. Check both C exports at the new
+base address, including the format argument.
+
 `X86SEHDisplay.ALeafMayRecordTheByteButNotItsAddress` checks both
 absolute store encodings. An ambiguous or incomplete destination,
 read-only storage, an import slot, an indirect store or a surviving

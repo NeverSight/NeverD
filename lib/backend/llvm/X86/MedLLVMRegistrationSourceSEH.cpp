@@ -253,6 +253,17 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
   // A rewritten or removed instruction no longer identifies the proven store.
   using Origin = std::pair<va_t, int>;
   llvm::SmallVector<std::pair<Origin, llvm::WeakVH>> SourceSaves;
+  // A checked call may also own its outgoing words. Keep its stores
+  // separate from the fixed group of incoming register saves.
+  std::map<Origin, llvm::WeakVH> Arguments;
+  std::map<va_t, llvm::WeakVH> Consumers;
+  if (Func.AnalysisOnly && !EH4 && !Facts.PrivateStackCalls.empty()) {
+    for (const auto &[Site, Out] : Facts.PrivateStackCalls) {
+      Consumers.try_emplace(Site.first);
+      for (const auto &Key : Out.Stores)
+        Arguments.try_emplace(Key);
+    }
+  }
   if (Func.AnalysisOnly && !EH4)
     for (const MedBlock &Block : Func.Blocks)
       for (const MedOp &Op : Block.Ops) {
@@ -260,6 +271,12 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
             Op.Inputs[1].Kind == MedVar::Unspecified)
           continue;
         const auto It = RegistrationMemoryIR.find({Op.Addr, Op.OriginSeq});
+        if (auto Arg = Arguments.find({Op.Addr, Op.OriginSeq});
+            Arg != Arguments.end()) {
+          if (It != RegistrationMemoryIR.end())
+            Arg->second = It->second;
+          continue;
+        }
         SourceSaves.emplace_back(Origin{Op.Addr, Op.OriginSeq},
                                  It == RegistrationMemoryIR.end() ? nullptr
                                                                   : It->second);
@@ -306,9 +323,14 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
       ++EmittedBlocks[Id];
 
   std::map<va_t, llvm::CallInst *> CallAt;
-  for (const auto &[Call, Address] : CallSiteAddrs)
-    if (Call->getFunction() == &Parent)
-      CallAt.emplace(Address, const_cast<llvm::CallInst *>(Call));
+  for (const auto &[Call, Address] : CallSiteAddrs) {
+    if (Call->getFunction() != &Parent)
+      continue;
+    auto [It, Inserted] =
+        CallAt.emplace(Address, const_cast<llvm::CallInst *>(Call));
+    if (auto Consumer = Consumers.find(Address); Consumer != Consumers.end())
+      Consumer->second = Inserted ? It->second : nullptr;
+  }
 
   // What each Med block runs at.  The normal path's call of a `__finally` body
   // and a local unwind can change the level inside a block: the code after
@@ -1618,6 +1640,33 @@ bool MedLLVMEmitter::emitSourceX86RegistrationSEH(
       RegistrationMemoryIR.erase(Key);
       llvm::cast<llvm::StoreInst>(V)->eraseFromParent();
     }
+
+  // Only a surviving ordinary call takes the place of its physical
+  // argument writes. A protected, moved or partially rewritten group
+  // keeps every remaining store.
+  for (const auto &[Site, Out] : Facts.PrivateStackCalls) {
+    const auto It = Consumers.find(Site.first);
+    if (It == Consumers.end())
+      continue;
+    llvm::Value *V = It->second;
+    auto *Call = llvm::dyn_cast_or_null<llvm::CallInst>(V);
+    if (!Call || Call->getFunction() != &Parent ||
+        Call->arg_size() != Out.Stores.size())
+      continue;
+    std::set<llvm::StoreInst *> Seen;
+    if (llvm::all_of(Out.Stores, [&](const Origin &Key) {
+          llvm::Value *Value = Arguments.at(Key);
+          auto *Store = llvm::dyn_cast_or_null<llvm::StoreInst>(Value);
+          return Store && Seen.insert(Store).second && Store->isSimple() &&
+                 Store->getParent() == Call->getParent() &&
+                 Store->comesBefore(Call) && !RegistrationIncomingIR.count(Key);
+        }))
+      for (const auto &Key : Out.Stores) {
+        llvm::Value *Value = Arguments.at(Key);
+        RegistrationMemoryIR.erase(Key);
+        llvm::cast<llvm::StoreInst>(Value)->eraseFromParent();
+      }
+  }
 
   // Installing and removing the registration record is what `__try` says.
   for (llvm::BasicBlock &Block : Parent)

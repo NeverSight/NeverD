@@ -1113,6 +1113,8 @@ private:
     const LowOp *Selection = nullptr;
     std::map<int, PointerSite> Reloads = {};
     std::optional<PointerSite> Test = std::nullopt;
+    const LowBlock *Exit = nullptr;
+    decltype(RegistrationDisplayFacts::PrivateStackCalls) Outgoing = {};
     std::optional<SelectionSpill> Spill = std::nullopt;
     std::vector<std::pair<int64_t, uint16_t>> Direct = {};
 
@@ -1175,6 +1177,13 @@ private:
            Kept.changedBy(Call.Addr) && Kept.Replacement->Target == P.Target;
   }
 
+  bool changesSP(const LowOp &Op, NdOp Code, uint64_t Bytes) const {
+    return Op.Opcode == Code && Op.Output == SP && Op.NumInputs == 2 &&
+           Op.Inputs[0] == SP && Op.Inputs[1].isConst() &&
+           Op.Inputs[1].Size == sizeof(uint32_t) &&
+           Op.Inputs[1].Offset == Bytes;
+  }
+
   enum class ArgumentSetup { Push, Reserved, ConditionalMove, Spill };
 
   /// Collect whole, consecutive arguments passed to a checked leaf.
@@ -1192,11 +1201,6 @@ private:
     const auto &Layout = *Chain.RealignedFrame;
     const auto AX = NdVar::reg(x86reg::RAX, Word);
     const auto CX = NdVar::reg(x86reg::RCX, Word);
-    const auto ChangeSP = [&](const LowOp &Op, NdOp Code, uint64_t Bytes) {
-      return Op.Opcode == Code && Op.Output == SP && Op.NumInputs == 2 &&
-             Op.Inputs[0] == SP && Op.Inputs[1].isConst() &&
-             Op.Inputs[1].Size == Word && Op.Inputs[1].Offset == Bytes;
-    };
     bool PassedCX = false;
     std::map<Location, int32_t> Pending;
     std::map<int64_t, BorrowedOffset> Slots;
@@ -1220,7 +1224,7 @@ private:
     int64_t Stack = 0;
     while (Next < Ops.size() && !isCall(Ops[Next])) {
       int64_t At = 0;
-      if (!Reserved && ChangeSP(Ops[Next], NdOp::INT_SUB, Word)) {
+      if (!Reserved && changesSP(Ops[Next], NdOp::INT_SUB, Word)) {
         const va_t Push = Ops[Next++].Addr;
         if (Next == Ops.size() || Ops[Next].Addr != Push ||
             Ops[Next].NumInputs != 2 || Ops[Next].Inputs[0] != SP)
@@ -1292,6 +1296,14 @@ private:
       Index = Next - 1;
       return true;
     }
+    Index = Next - 1;
+    return restoreArguments(Block, Index, Bytes, Work);
+  }
+
+  bool restoreArguments(const LowBlock &Block, size_t &Index, int64_t Bytes,
+                        size_t &Work) const {
+    const auto &Ops = Block.Ops;
+    size_t Next = Index + 1;
     if (Next >= Ops.size())
       return false;
     // The add restoring ESP can set flags derived from the alignment.
@@ -1303,7 +1315,7 @@ private:
     bool Restored = false;
     for (size_t I = First; I != Next; ++I) {
       const auto &Op = Ops[I];
-      if (ChangeSP(Op, NdOp::INT_ADD, Bytes) && !Restored) {
+      if (changesSP(Op, NdOp::INT_ADD, Bytes) && !Restored) {
         Restored = true;
         continue;
       }
@@ -1776,6 +1788,152 @@ private:
     return true;
   }
 
+  /// A register argument must be defined after installation on each
+  /// incoming path. The ordinary body walk independently rules out uses
+  /// of private addresses as scalars.
+  bool definesPrintWord(const LowBlock &Exit, const NdVar &Reg,
+                        size_t &Work) const {
+    std::vector<const LowBlock *> Pending{&Exit};
+    std::set<int> Seen;
+    while (!Pending.empty()) {
+      const auto *Block = Pending.back();
+      Pending.pop_back();
+      if (!Seen.insert(Block->Id).second ||
+          !registration_abi::chargeCalleeWork(Work, 1 + Block->Ops.size() +
+                                                        Block->Preds.size()))
+        return false;
+      bool Defined = false;
+      for (const auto &Op : llvm::reverse(Block->Ops)) {
+        if (Op.Addr <= Chain.ChainInstallVA)
+          return false;
+        if (Op.Output == Reg) {
+          if (Op.Opcode == NdOp::COPY && Op.NumInputs && Op.Inputs[0] == SP)
+            return false;
+          Defined = true;
+          break;
+        }
+        if (isCall(Op) && isScratch(Reg))
+          return false;
+      }
+      if (Defined)
+        continue;
+      if (Block->Preds.empty() || !Block->ExceptionalPreds.empty())
+        return false;
+      for (int Id : Block->Preds) {
+        const auto Pred = ById.find(Id);
+        if (Pred == ById.end() || FilterBlocks.count(Id))
+          return false;
+        Pending.push_back(Pred->second);
+      }
+    }
+    return true;
+  }
+
+  /// After a reset to the outer level the caller can print integer
+  /// results. Accept either a consecutive run of pushes or complete
+  /// stores through a copy of ESP. All local reads are still charged to
+  /// the parent and checked against the private pointer and spill.
+  bool printArguments(const LowBlock &Block, size_t &Index, LocalCalls &Calls,
+                      size_t &Work) const {
+    constexpr int64_t Word = sizeof(uint32_t);
+    const auto &Ops = Block.Ops;
+    const auto AX = NdVar::reg(x86reg::RAX, Word);
+    const auto &First = Ops.front();
+    const bool Reserved = First.Opcode == NdOp::COPY && First.Output == AX &&
+                          First.NumInputs == 1 && First.Inputs[0] == SP;
+    const auto CanPass = [&](const NdVar &V) {
+      return V.isReg() && V.Size == Word && V.Offset <= x86reg::RDI &&
+             !(V.Offset % x86reg::GeneralRegStride) && V != SP && V != FP &&
+             V != LocalBase && !(Reserved && V == AX);
+    };
+    std::set<uint64_t> Defined;
+    std::map<int64_t, const LowOp *> Words;
+    const auto Base = Chain.RealignedFrame->BaseOffset;
+    int64_t Stack = 0;
+    size_t Next = Reserved ? 1 : 0;
+    while (Next < Index) {
+      const auto Addr = Ops[Next].Addr;
+      std::optional<NdVar> Loaded;
+      int64_t At = 0;
+      if (Ops[Next].NumInputs && Ops[Next].Inputs[0] == LocalBase) {
+        if (!localAddress(Ops, Next, LocalBase, At) || Next >= Index)
+          return false;
+        const auto &Read = Ops[Next++];
+        At += Base;
+        if (Read.Opcode != NdOp::LOAD || Read.NumInputs != 1 ||
+            !Read.Output.isTemp() || Read.Output.Size != Word ||
+            !privateBytes(At, Word) ||
+            (Calls.Pointer && Calls.Pointer->touches(At, Word)) ||
+            Next >= Index || Ops[Next].Addr != Addr)
+          return false;
+        Calls.noteRead(At);
+        Calls.Direct.emplace_back(At, Word);
+        if (Reserved) {
+          const auto &Copy = Ops[Next++];
+          if (Copy.Opcode != NdOp::COPY || Copy.NumInputs != 1 ||
+              Copy.Inputs[0] != Read.Output || !CanPass(Copy.Output))
+            return false;
+          Defined.insert(Copy.Output.Offset);
+          continue;
+        }
+        Loaded = Read.Output;
+      }
+      if (Reserved) {
+        if (!localAddress(Ops, Next, AX, At) || At < 0 || At % Word ||
+            !privateBytes(Base + At, Word))
+          return false;
+      } else {
+        if (!changesSP(Ops[Next++], NdOp::INT_SUB, Word))
+          return false;
+        At = Stack -= Word;
+      }
+      if (Next >= Index || Words.size() >= limits::kMaxCallArgs)
+        return false;
+      const auto &Store = Ops[Next++];
+      if (Store.Addr != Addr || Store.Opcode != NdOp::STORE ||
+          Store.NumInputs != 2 || (!Reserved && Store.Inputs[0] != SP) ||
+          Store.MemoryOrdering != NdMemoryOrdering::None ||
+          Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          !Words.emplace(At, &Store).second)
+        return false;
+      const auto &Value = Store.Inputs[1];
+      if (Value.Size != Word || (Loaded && Value != *Loaded))
+        return false;
+      if (!Loaded && !Value.isConst()) {
+        if (!CanPass(Value) || (!Defined.count(Value.Offset) &&
+                                !definesPrintWord(*Calls.Exit, Value, Work)))
+          return false;
+        Defined.insert(Value.Offset);
+      }
+    }
+    const auto &Call = Ops[Index];
+    if (Words.empty() || Call.Seq < 0 ||
+        !registration_abi::isCheckedRegistrationPrint(
+            *Image, Call, *Words.begin()->second, Words.size(), Work))
+      return false;
+    RegistrationDisplayFacts::PrivateStackCall Out{Call.Inputs[0].Offset, {}};
+    for (const auto &[At, Store] : Words) {
+      if (At != Stack || Store->Seq < 0)
+        return false;
+      Out.Stores.emplace_back(Store->Addr, Store->Seq);
+      Stack += Word;
+    }
+    if (!Calls.Outgoing.emplace(std::pair{Call.Addr, Call.Seq}, std::move(Out))
+             .second)
+      return false;
+    for (const auto Reg : {x86reg::RCX, x86reg::RDX})
+      if (isReadPast(Block, Index + 1, NdVar::reg(Reg, Word), &Work))
+        return false;
+    for (auto Flag = x86reg::CF; Flag <= x86reg::OF; ++Flag)
+      if (isReadPast(Block, Index + 1, NdVar::reg(Flag, 1), &Work))
+        return false;
+    const int64_t Bytes = int64_t(Words.size()) * Word;
+    if (!Reserved)
+      return restoreArguments(Block, Index, Bytes, Work);
+    Calls.ReservedBytes = std::max(Calls.ReservedBytes, Bytes);
+    return true;
+  }
+
   /// Once the record is installed, every use of ESI must be a bounded
   /// reference to this allocation. EBP-relative accesses must stay in
   /// the separate incoming argument area. In particular, an offset that
@@ -1807,7 +1965,26 @@ private:
     auto Aliases = InstallerAliases;
     const auto CX = NdVar::reg(x86reg::RCX, Word);
     bool UnboundCX = true;
-    for (size_t Index = 0; Index < Block.Ops.size(); ++Index) {
+    size_t Begin = 0;
+    if (const auto *Exit = Calls.Exit;
+        Exit && !Arm && Exit->EndAddr == Block.StartAddr &&
+        Exit->Succs.size() == 1 && Exit->Succs.front() == Block.Id &&
+        Block.Preds.size() == 1 && Block.Preds.front() == Exit->Id &&
+        Block.ExceptionalPreds.empty()) {
+      const auto Call = llvm::find_if(Block.Ops, isCall);
+      if (Call != Block.Ops.end() && Call->Opcode == NdOp::CALL &&
+          Call->NumInputs == 1 && Call->Inputs[0].isConst() &&
+          Image->findImportStubAt(Call->Inputs[0].Offset)) {
+        size_t Last = Call - Block.Ops.begin();
+        if (!printArguments(Block, Last, Calls, Work) ||
+            Block.Ops[Last].Addr >= End)
+          return false;
+        Begin = Last + 1;
+        Aliases.erase(x86reg::RAX);
+        Initializing = false;
+      }
+    }
+    for (size_t Index = Begin; Index < Block.Ops.size(); ++Index) {
       const auto &Op = Block.Ops[Index];
       if (Op.Addr <= Chain.ChainInstallVA || Op.Addr >= End ||
           (Arm && Op.Addr < Block.StartAddr + 9))
@@ -1940,8 +2117,13 @@ private:
           const int64_t Offset = It->second;
           if (!Store)
             Calls.noteRead(Offset);
-          if (Store && Offset == -Word)
+          if (Store && Offset == -Word) {
             Initializing = false;
+            if (Size == Word && Op.Inputs[1].isConst() &&
+                signedValue(Op.Inputs[1]) == -1 &&
+                Index + 1 == Block.Ops.size())
+              Calls.Exit = &Block;
+          }
           if (Calls.Spill && Calls.Spill->touches(Offset, Size)) {
             if (Store || StackArgument || Arm || Size != Word ||
                 Offset != Calls.Spill->Slot ||
@@ -2146,6 +2328,7 @@ private:
       if (Use.What != OutlinedFilterUse::Kind::Address &&
           !chargeAccess(Use.Size))
         return false;
+    Facts.PrivateStackCalls = std::move(Calls.Outgoing);
     IndirectUses.insert(IndirectUses.end(), Borrowed.begin(), Borrowed.end());
     return true;
   }

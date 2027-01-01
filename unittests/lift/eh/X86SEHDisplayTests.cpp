@@ -2253,6 +2253,152 @@ static void addRecordWord(BinaryImage &Image, va_t Data, bool Backed) {
   Image.Sections.push_back(std::move(Storage));
 }
 
+TEST(X86SEHDisplay, AnOuterPrintUsesOnlyCheckedIntegerWords) {
+  enum Change {
+    Push,
+    Reserved,
+    MissingWord,
+    SpareWord,
+    WrongCleanup,
+    Pointer,
+    Float,
+    Dynamic,
+    Writable,
+    WrongProvider,
+    Delayed,
+    DelayedAlias,
+    DelayedFirst,
+    MissingSlot,
+    WrongThunk,
+    WrongImport,
+    PrivateBase,
+    CopyBase,
+    Undefined,
+    LowByteOnly,
+    Gap,
+    InsideTry,
+    CleanupFlags,
+    CallFlags,
+    ReadScratch,
+    ReadArea,
+    RelocatedText,
+    MissingEnd,
+    EmptyFormat,
+    Lengths,
+    Count
+  };
+  constexpr va_t Data = 0x403000;
+  for (int I = Push; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.alignedPrologue(true);
+    F.alignedLevel(0);
+    F.bytes({0xc7, 0x46, 16, 42, 0, 0, 0}); // mov dword ptr [esi+16],42
+    if (Edit == LowByteOnly)
+      F.bytes({0xb2, 42}); // mov dl,42
+    else if (Edit == CopyBase)
+      F.bytes({0x89, 0xf2}); // mov edx,esi
+    else if (Edit != Undefined)
+      F.bytes({0x8b, 0x56, 16}); // mov edx,[esi+16]
+    if (Edit != InsideTry)
+      F.alignedLevel(-1);
+
+    const bool Area = Edit == Reserved || Edit == Gap || Edit == CallFlags ||
+                      Edit == ReadArea;
+    const auto Read = F.here();
+    if (Area)
+      F.bytes({0x89, 0xe0, 0x89, 0x50, uint8_t(Edit == Gap ? 8 : 4), 0xc7,
+               0x00}); // mov eax,esp; mov [eax+4],edx; mov [eax],format
+    else {
+      if (Edit != MissingWord)
+        F.bytes({0xff, 0x76, 16}); // push dword ptr [esi+16]
+      F.bytes({uint8_t(Edit == PrivateBase ? 0x56 : 0x52), 0x68});
+    }
+    emit32(F.Text, kRData + 16);
+    const auto Call = F.here();
+    const auto Thunk = F.callForward();
+    if (!Area)
+      F.bytes({0x83, 0xc4,
+               uint8_t(Edit == WrongCleanup || Edit == MissingWord ? 8 : 12)});
+    if (Edit == CallFlags || Edit == CleanupFlags)
+      F.bytes({0x0f, 0x94, 0xc1}); // sete cl
+    if (Edit == ReadScratch)
+      F.bytes({0x89, 0x56, 8}); // mov [esi+8],edx
+    if (Edit == ReadArea)
+      F.bytes({0x8b, 0x56, 4}); // mov edx,[esi+4]
+    const auto Handler = F.alignedEpilogue(24);
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5, 0xb8, 1, 0, 0, 0, 0x5d, 0xc3});
+    F.landCall(Thunk);
+    const auto Site = F.here();
+    F.bytes({0xff, 0x25}); // jmp dword ptr [Data]
+    emit32(F.Text, Edit == WrongThunk ? Data + 4 : Data);
+    F.scope(-1, Filter, Handler);
+    F.RData.resize(16);
+    std::string Format = Area || Edit == SpareWord ? "%u" : "%% %016llx";
+    if (Edit == Pointer)
+      Format = "%u%n";
+    if (Edit == Float)
+      Format = "%f";
+    if (Edit == Dynamic)
+      Format = "%*u";
+    if (Edit == EmptyFormat)
+      Format.clear();
+    if (Edit == Lengths)
+      Format = "%hu %ld";
+    F.RData.insert(F.RData.end(), Format.begin(), Format.end());
+    auto Image = F.build();
+    if (Edit == RelocatedText)
+      Image.DataPtrRelocSlots.insert(kRData + 20);
+    if (Edit == MissingEnd)
+      Image.Segments.back().Data.resize(16 + Format.size());
+    if (Edit == Writable) {
+      Image.Segments.back().Flags =
+          SegmentFlags::Readable | SegmentFlags::Writable;
+      Image.Sections.back().Flags = Image.Segments.back().Flags;
+    }
+    addRecordWord(Image, Data, Edit != MissingSlot);
+    Image.Sections.back().FileSz = Image.Segments.back().FileSz =
+        Image.Segments.back().Data.size();
+    auto &Callee = Image.Imports.emplace_back();
+    Callee.IATAddr = Data;
+    Callee.Name = Edit == WrongImport ? "scanf" : "printf";
+    Callee.Module = Edit == WrongProvider ? "other.dll" : "msvcrt.dll";
+    Callee.IsDelayImport = Edit == Delayed;
+    if (Edit != MissingSlot)
+      ASSERT_TRUE(Image.recordImportStorageSlot(
+          Data, Callee.Name, 0, ImportStorageEvidence::ImportDirectory));
+    if (Edit == DelayedAlias || Edit == DelayedFirst) {
+      Image.Imports.push_back(Callee);
+      Image.Imports[Edit == DelayedFirst ? 0 : 1].IsDelayImport = true;
+    }
+    Image.ImportStubIndices[Site] = Edit == DelayedFirst ? 1 : 0;
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(),
+              Edit == Push || Edit == Reserved || Edit == Lengths);
+    if (!View)
+      continue;
+    ASSERT_EQ(View->PrivateStackCalls.size(), 1u);
+    const auto &[Key, Out] = *View->PrivateStackCalls.begin();
+    EXPECT_EQ(Key.first, Call);
+    EXPECT_EQ(Out.Target, Site);
+    ASSERT_EQ(Out.Stores.size(), Area ? 2u : 3u);
+    EXPECT_EQ(Out.Stores.front().first, Call - (Area ? 6 : 5));
+    if (!Area) {
+      EXPECT_EQ(Out.Stores.back().first, Read);
+      ASSERT_TRUE(View->FrameReads.count(-52));
+      EXPECT_TRUE(llvm::is_contained(View->FrameReads.at(-52), Read));
+    }
+  }
+}
+
 TEST(X86SEHDisplay, AParentCanReadAScalarFromImageStorage) {
   enum Change {
     Read,

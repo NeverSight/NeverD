@@ -34833,6 +34833,23 @@ and check all normal successors for a read of the preserved high bytes.
 A handler can start before that write, so check the complete address
 registers there. Include possible return bytes in both checks.
 
+After a reset to the outer level, a Win32 parent can pass integer
+results to an eager CRT `printf` import. Check the immutable call and
+thunk bytes, the import slot and the complete, read-only format.
+Count whole stack words with the Windows scalar grammar. The format
+has its own word and each `ll` or `j` integer needs two. A push sequence
+must restore ESP. A reserved area must be private even on handler
+paths. Record the instruction and operation sequence of each store in
+argument order.
+
+Before omitting the writes in source, match the direct call and every
+stack argument to a distinct live store in the same block. Trace each
+store destination relative to ESP at the call. That offset can be exact
+even at a join with no known distance from the entry stack pointer.
+LLVM keeps the stores through exception reconstruction. Only
+an intact group followed by the same ordinary call in the same block
+can lose its physical writes.
+
 Attribute each borrowed read and write to its call so the filter and
 handler observe the changed bytes. Escaping pointers, a partial
 use of a saved register or a call outside the checked leaf contracts
