@@ -133,17 +133,32 @@ chooseUniversalSlice(const llvm::object::MachOUniversalBinary &Universal,
     return std::nullopt;
   }
   // The first slice for the host architecture, as getObjectForArch finds it.
+  // Apple silicon runs arm64e code, while the process triple names it arm64,
+  // so an arm64 host also takes an arm64e slice, preferring an exact arm64
+  // slice when the file has both.
   const std::string Host =
       llvm::Triple(llvm::sys::getProcessTriple()).getArchName().str();
+  const auto hostSlice = [&](llvm::StringRef Name) {
+    if (Name == Host)
+      return true;
+    const bool HostARM = Host == "arm64" || Host == "aarch64";
+    return HostARM && (Name == "arm64" || Name == "arm64e");
+  };
+  std::optional<size_t> Compatible;
   size_t Index = 0;
   for (const auto &Slice : Universal.objects()) {
-    if (Slice.getArchFlagName() == Host) {
+    const llvm::StringRef Name = Slice.getArchFlagName();
+    if (Name == Host) {
       if (reads(Slice))
         return Index;
       break;
     }
+    if (!Compatible && hostSlice(Name) && reads(Slice))
+      Compatible = Index;
     ++Index;
   }
+  if (Compatible)
+    return Compatible;
   Index = 0;
   for (const auto &Slice : Universal.objects()) {
     if (reads(Slice))

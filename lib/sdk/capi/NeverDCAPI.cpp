@@ -150,6 +150,19 @@ std::optional<size_t> Session::functionIndexNamed(llvm::StringRef Name) {
   };
   if (const auto Exact = Lookup(Name))
     return Exact;
+  // A function the user renamed is still found by the name it had before,
+  // as the linkage name or the name analysis gave it.
+  if (!Name.empty())
+    for (size_t I = 0; I < Functions.size(); ++I) {
+      const FuncInfo &F = Functions[I];
+      if (!Renames.count(F.Entry))
+        continue;
+      if (F.LinkageName == Name)
+        return I;
+      if (const auto It = OriginalNames.find(F.Entry);
+          It != OriginalNames.end() && It->second == Name)
+        return I;
+    }
   // Keep the image's spelling and exact-name precedence. A Mach-O caller may
   // also name a function by the C spelling before its one ABI underscore.
   if (Img.isMachO() && !Name.empty())
@@ -734,6 +747,8 @@ const char *neverd_identify_json(const char *Path) {
     // The slice of a universal file, which load options name to read it.
     if (!Row.MachOSlice.empty())
       Entry[macho_loader::kSliceKey] = jsonSafeText(Row.MachOSlice);
+    if (Row.PreferredSlice)
+      Entry["preferred"] = true;
     // The member of a static library, which load options name to read it.
     if (!Row.ArchiveMember.empty())
       Entry[archive::kMemberKey] = jsonSafeText(Row.ArchiveMember);
