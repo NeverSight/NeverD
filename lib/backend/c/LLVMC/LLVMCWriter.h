@@ -1132,6 +1132,8 @@ public:
   std::map<const llvm::Value *, std::string> SourceValueIds;
   std::string freshVar(const std::string &Hint = "v");
   std::string valueStr(const llvm::Value *V, bool *PointerSpelling = nullptr);
+  /// Fallback for a dereferenced machine address, not a pointer value.
+  std::string accessPointerStr(const llvm::Value *Address);
   /// valueStr as a value `__builtin_bit_cast` may take: Clang 21-23 read a
   /// vector's first element for the element lvalue `(v)[i]`.
   std::string bitCastSourceStr(const llvm::Value *V);
@@ -1734,6 +1736,9 @@ public:
   /// full access, not the pointer, transfer length or a narrow update. A word
   /// beside the objects whose addresses leave the frame is one too.
   std::map<uint64_t, uint16_t> FrameScalarWidths;
+  /// An access at offset zero need not span the entire scalar alloca.
+  /// All views of such a slot share storage, not a scalar SSA home.
+  llvm::SmallPtrSet<const llvm::AllocaInst *, 4> PartialAllocas;
   /// Different overlapping memory extents cannot become independent scalar
   /// locals. Keep unnamed views of those bytes in the shared backing frame.
   std::set<uint64_t> OverlappingFrameAccessOffsets;
@@ -1758,6 +1763,7 @@ public:
   /// remains true when the client preserves its non-void LLVM signature.
   bool ReturnsNoValue = false;
   bool InferredVoid = false;
+  bool HasInterruptedEntry = false;
   int EHTryDepth = 0;
   bool InCxxCleanup = false;
   /// Blocks whose terminator is `llvm.seh.try.begin` or `llvm.seh.try.end`.

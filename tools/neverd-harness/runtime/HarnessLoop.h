@@ -91,6 +91,9 @@ public:
   // A new delegate receives public history as data, never a parent's
   // provider continuation, pending effects, or usage measurements.
   QJsonObject subagentContext(bool inherit);
+  /// Workspace opt-in only; preparing Qt defaults must not start a request.
+  static bool shouldPrepareReadTls(const ModelProfile &profile,
+                                   ToolAccess access);
   static QJsonObject subagentSeed(const ModelProfile &profile,
                                   const QString &checkpoint,
                                   const QJsonArray &past,

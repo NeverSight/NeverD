@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
+<!-- i18n-source: faac074c926667f452823577d0fa3021b940aed8d8d3f0be191ad06e7820f0a4 -->
 
 <div align="center" dir="rtl">
 
@@ -160,7 +160,9 @@ irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 
 القناة الافتراضية هي nightly. ثبّت القناة أو وسمًا منشورًا عبر `NEVERD_CHANNEL=stable` أو `NEVERD_VERSION=v3389.0.1`. بعد التثبيت ينزّل `neverd update` أرشيف CLI المطابق لهذا التثبيت.
 
-حزمة CLI لنظام macOS غير موقّعة حاليًا. إذا منع Gatekeeper تشغيل `neverd`، فامسح سمة الحجر بالأمر `xattr -dr com.apple.quarantine ~/.neverd` أو استخدم مسار المجلد المستخرج. يشغّل `install.sh` أمر `xattr` نفسه على macOS عندما يتوفر `xattr`.
+بدءًا من الإصدار الليلي `v3389.0.1-nightly.20270101`، أصبحت واجهة CLI المستقلة لنظام macOS موقّعة باستخدام Developer ID وموثّقة من Apple. يستخدم المثبّت `curl ... | sh` الحزمة `neverd-<version>-cli-macos-arm64.tar.xz`، ويمكن تنزيل `neverd-<version>-cli-macos-arm64.zip` يدويًا. تعمل عمليات التثبيت باستخدام `curl ... | sh` مباشرةً. إذا نزّلت ملف ZIP يدويًا عبر متصفح، فلم تعد بحاجة إلى تشغيل `xattr`، لأن macOS يتحقق من التوثيق عبر الإنترنت عند التشغيل الأول.
+
+لا تتضمن حزم CLI قاعدة بيانات التوقيعات على أي منصة؛ بل تُنزّل عند الحاجة.
 
 **استخدام مساعد الذكاء الاصطناعي:** انسخ المسار الذي يظهر بعد `AI skill:` والصقه في طلب مثل هذا:
 
@@ -204,6 +206,8 @@ cmake --build build --target check-neverd
 | `BUILD_TESTING` | `OFF` | بناء اختبارات الوحدات |
 | `NEVERD_ENABLE_SEMANTIC_TESTS` | `ON` | الاختبارات الدلالية المعتمدة على Unicorn (عند `BUILD_TESTING=ON`) |
 
+إذا منع Gatekeeper تشغيل إصدار macOS قمت بتجميعه بنفسك بسبب الحجر، فشغّل `xattr -dr com.apple.quarantine <path>` على ذلك الإصدار قبل تشغيله.
+
 <!-- i18n-section: desktop-workbench -->
 
 ## بيئة العمل المكتبية
@@ -211,6 +215,13 @@ cmake --build build --target check-neverd
 تتبع [بيئة العمل المكتبية](gui.md) الاختيارية تخطيط أدوات التفكيك التفاعلية الكلاسيكية واختصاراتها، مع عروض التفكيك والمخطط والشيفرة الزائفة وIR وhex والقوائم، وسمة بأسلوب Visual Studio Code، و11 لغة للواجهة، وقواعد بيانات المشاريع `.nddb`. يعمل التحليل في عملية عامل (worker) منفصلة لا تعتمد على Qt، فتظل عمليات البناء المقتصرة على CLI مستقلة عنها. ويسرد [سجل التحقق](gui-qualification.md) مسارات العمل المدعومة والتحقق من المنصات المطلوب قبل الإصدار.
 
 ![بيئة العمل المكتبية في NeverD بالسمة الداكنة: قائمة الدوال وتفكيك AArch64 والشيفرة الزائفة ونافذة المخرجات](../assets/neverd-workbench.jpg)
+
+**تثبيت إصدار سطح المكتب.** نزّل حزم سطح المكتب من [GitHub Releases](https://github.com/NeverSight/NeverD/releases). بدءًا من الإصدار الليلي `v3389.0.1-nightly.20270101`، تتوفر لنظام macOS حزمتان لسطح المكتب:
+
+- **موقّعة وموثّقة (موصى بها):** الحزمة `neverd-<version>-macos-arm64.pkg` موقّعة باستخدام Developer ID وموثّقة من Apple. ثبّتها مباشرةً دون تحذير من Gatekeeper ودون خطوة `xattr`. لا تتضمن هذه الحزمة قاعدة بيانات التوقيعات الكبيرة. عند تطبيق التوقيعات لأول مرة، تقترح بيئة العمل المكتبية تنزيل قاعدة البيانات من GitHub إلى `~/Library/Application Support/NeverD/signature`، ويتطلب ذلك اتصالًا بالإنترنت. إذا كان `NEVERD_SIGNATURE_DIR` يشير إلى مجلد يحتوي على قاعدة بيانات توقيعات موجودة، فيمكن لـ NeverD قراءتها من هناك.
+- **غير موقّعة:** الحزمة `neverd-<version>-macos-arm64.tar.xz` غير موقّعة، لكنها تتضمن قاعدة بيانات التوقيعات، لذا تعمل دون اتصال بالإنترنت. قبل تشغيلها لأول مرة، شغّل `xattr -dr com.apple.quarantine <path>`.
+
+على Linux وWindows، لا تزال حزم سطح المكتب الكاملة تتضمن قاعدة بيانات التوقيعات.
 
 <!-- i18n-section: cli -->
 
@@ -238,6 +249,7 @@ neverd <command> [options] <binary>
 | `decompile --check-all` | أعداد | معالجة كل دالة محمّلة بصيغة C الافتراضية؛ يُهمل متن كل دالة بعد فحصه |
 | `decompile --llvm` | `.c` | عبر LLVM IR والمحسِّن |
 | `decompile --stack-layout` | `.c` | عرض التخطيط الكامل للمكدس بدلاً من العرض المختصر للمتغيرات المحلية في نص C، ويعمل أيضاً مع `--llvm` |
+| `decompile --func ADDR --stack-offset-names` | `.c` | تسمية المتغيرات المحلية المستقلة بحسب [الإزاحة عن مؤشر المكدس (SP) عند دخول الدالة](../gui-stack-frame.md)، مثل `local_C` عند SP − 12 |
 | `decompile --devirtualize` | `.c` + JSON اختياري | استعادة تجريبية لمفسّرات x64؛ تتطلب `--func`؛ راجع [المواصفة والأمثلة](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | شيفرة زائفة سريعة للقراءة؛ غير قابلة لإعادة الترجمة |
 | `wasm` | `.c` / JSON | [وحدات WebAssembly الثنائية](../wasm.md) |

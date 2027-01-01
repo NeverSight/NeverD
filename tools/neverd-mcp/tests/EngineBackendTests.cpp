@@ -19,9 +19,7 @@
 namespace neverd::binmcp::test {
 namespace {
 using namespace neverd::binary_tools;
-const auto Input = std::filesystem::path(__FILE__).parent_path() / ".." / ".." /
-                   ".." / "unittests" / "symbolic" / "fixtures" /
-                   "entry_notype_elf_x64";
+const std::filesystem::path Input = TEST_ENTRY_FIXTURE;
 
 void expectQuiescent(Backend &Session) {
   // The worker may refresh local names once after a request. It must not

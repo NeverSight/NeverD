@@ -27,6 +27,8 @@
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/loader/ObjC/ObjCBlockCallHints.h"
 
+#include "llvm/Support/Error.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -51,6 +53,16 @@ struct X64HandlerArguments;
 struct X86LinuxCall;
 struct X86LinuxCalls;
 
+/// Selection-local facts from unique Linux definitions and checked bodies.
+/// Observing an access does not, by itself, bind a call or its return type.
+struct AArch64BTFEvidence {
+  using LoadSites =
+      std::set<std::pair<va_t, int>>; // LowOp address and sequence
+  std::set<va_t> CallTargets;
+  std::set<va_t> WideRecordResults;
+  std::map<va_t, LoadSites> ObservedLoads;
+};
+
 class LowToMedConverter {
 public:
   MedFunc convert(const LowFunc &Low, Arch TheArch,
@@ -59,6 +71,15 @@ public:
   /// the caller. Ordinary machine conversion uses the three-argument form.
   MedFunc convert(const LowFunc &Low, Arch TheArch, BinaryFormat Fmt,
                   const FixedIntegerCallArguments *BoundEntry);
+  /// Selection-local Linux callbacks proved at their physical occurrences.
+  /// The source projection retains the register target and call clobbers.
+  using LinuxCallbackSites = std::map<SourceCallOccurrenceKey, X86LinuxCall>;
+  /// Report an unsupported semantic contract to the pipeline without
+  /// publishing a partial body. MIPS return proofs may need a second pass.
+  llvm::Expected<MedFunc>
+  tryConvert(const LowFunc &Low, Arch TheArch, BinaryFormat Fmt,
+             const FixedIntegerCallArguments *BoundEntry,
+             const LinuxCallbackSites *Callbacks = nullptr);
   /// Inspect a callee omitted from the unit. The temporary body is used
   /// only to infer its signature and must never be emitted.
   MedFunc convertCallSignature(const LowFunc &Low, Arch TheArch,
@@ -130,6 +151,13 @@ public:
   void
   setSourceCalleeFunctions(const std::map<va_t, const LowFunc *> *Functions) {
     SourceCalleeFunctions = Functions;
+  }
+  /// Source calls proved to define the entire register via W0 or EAX.
+  void setZeroExtendedWordResults(const std::set<va_t> *Targets) {
+    ZeroExtendedWordResults = Targets;
+  }
+  void setAArch64BTFEvidence(const AArch64BTFEvidence *Evidence) {
+    AArch64BTF = Evidence;
   }
   /// Whether the run reads all the calls of those functions together after
   /// conversion, to settle in which register banks each returns its result
@@ -418,6 +446,9 @@ private:
   /// x86/x86-64: merge a more-recent narrow partial write (AL/AH/AX/...) into a
   /// subsequent wider read of the parent register (LowToMedX86.cpp, Phase B2).
   void fixupPartialWritesX86(MedFunc &Func);
+  /// The ordered incoming words a linked i386 kernel source projection
+  /// can pass on even before a call names its register arguments.
+  llvm::ArrayRef<uint64_t> i386LinuxRegparmRegisters() const;
   /// Replace one byte region of an x86 register value without assuming the
   /// containing register fits in a uint64_t.  SUBBYTES keeps the unaffected
   /// prefix/suffix and CONCAT rebuilds the full value, so this is equally valid
@@ -546,12 +577,13 @@ private:
                       const FloatingCallArguments &Signature, bool TailCall);
   void bindIntegerCall(MedBlock &Block, MedOp &MOp, const LowOp &LOp,
                        const FixedIntegerCallArguments &Signature,
-                       bool TailCall);
+                       bool TailCall, bool RetainWordSetup = false);
   /// Bind the register arguments of a call to a variadic routine that names
   /// parameters of the widths \p Named: these, and what the call sets behind.
   void bindVariadicCall(MedOp &MOp, llvm::ArrayRef<uint16_t> Named);
   void applyCallRegisterEffect(MedBlock &Block, MedOp &MOp, const LowOp &LOp,
-                               bool TailCall);
+                               bool TailCall, va_t Caller = InvalidVA,
+                               uint8_t LeftByCall = 0);
   /// The fixed parameters of the variadic C library routine the import a
   /// call at \p Key reaches is, where no prototype counts what it reads
   /// (`open(path, flags, ...)`: 2); 0 for any other callee.
@@ -644,19 +676,24 @@ private:
   const std::map<va_t, SourceFunctionTypeHint> *SourceEntryTypeHints = nullptr;
   const std::map<va_t, SourceFunctionTypeHint> *SourceCalleeTypeHints = nullptr;
   const std::map<va_t, const LowFunc *> *SourceCalleeFunctions = nullptr;
+  const std::set<va_t> *ZeroExtendedWordResults = nullptr;
+  const AArch64BTFEvidence *AArch64BTF = nullptr;
   const std::map<va_t, const LowFunc *> *SEHFrameCallees = nullptr;
   /// A proof over the decoded frame that refuses the local unwinds modeled as
   /// jumps leaves them runtime calls: the conversion runs again without them.
   bool SEHLocalUnwindExitsEnabled = true;
   bool ModeledSEHLocalUnwindExits = false;
-  MedFunc convertWithUnwindFallback(const LowFunc &SourceLow, Arch TheArch,
-                                    BinaryFormat Fmt,
-                                    const FixedIntegerCallArguments *BoundEntry,
-                                    bool ForCallSignature);
-  MedFunc convertFunction(const LowFunc &SourceLow, Arch TheArch,
-                          BinaryFormat Fmt,
-                          const FixedIntegerCallArguments *BoundEntry,
-                          bool ForCallSignature);
+  struct ConversionInputs {
+    const FixedIntegerCallArguments *Entry = nullptr;
+    const LinuxCallbackSites *Callbacks = nullptr;
+    bool ForCallSignature = false;
+  };
+  llvm::Expected<MedFunc>
+  convertWithUnwindFallback(const LowFunc &SourceLow, Arch TheArch,
+                            BinaryFormat Fmt, const ConversionInputs &Bindings);
+  llvm::Expected<MedFunc> convertFunction(const LowFunc &SourceLow,
+                                          Arch TheArch, BinaryFormat Fmt,
+                                          const ConversionInputs &Bindings);
   const LowSEHRuntimeMemory *SEHRuntimeMemory = nullptr;
   const std::map<va_t, ObjCBlockCaptureCallFields> *ObjCBlockCaptureFields =
       nullptr;

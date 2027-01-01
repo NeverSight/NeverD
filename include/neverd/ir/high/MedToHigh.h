@@ -177,9 +177,9 @@ bool moveLoopTailsToTheirBreak(std::vector<HighStmt> &Body,
 bool moveSwitchTailsToTheirExit(std::vector<HighStmt> &Body,
                                 const std::set<va_t> &DispatcherEntries = {});
 /// `if (c) { switch (x) {..} } D...` where every case label passes c and the
-/// default runs D (a jump to it or a copy of it): a value that fails c
-/// matches no case and reaches D through the default anyway, so the switch
-/// alone does the same.  This drops the range check a jump table needs.
+/// default reaches D (falling out, breaking, jumping to it or running a
+/// copy): a value that fails c matches no case and reaches D through the
+/// default anyway. This drops the range check a jump table needs.
 bool absorbSwitchRangeGuards(std::vector<HighStmt> &Body,
                              const std::set<va_t> &DispatcherEntries = {});
 /// `t = e; S...; x = t;` where t has no other use and S neither touches x

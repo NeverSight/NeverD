@@ -27,6 +27,7 @@
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedCallTarget.h"
+#include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedGoResults.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedStackAlignment.h"
@@ -760,6 +761,14 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
         if (*Offset >= Slot + Word || StoreEnd <= Slot ||
             Overwritten.count(Slot))
           continue;
+        // The local byte scan owns a subword store in the call block.
+        // Only the Linux fixed-tail proof requests direct AArch64 joins.
+        // Retain the carrier for bytes the subword did not overwrite.
+        if (!Depth && Joins && C.TheArch == Arch::AArch64 && !C.CI.IsIndirect &&
+            *Offset >= Slot && StoreEnd <= Slot + Word &&
+            Op.Inputs[1].Size < Word && !FrameLocal &&
+            !isIncomingRegisterSave(C.TRI, C.Format, Op.Inputs[1], &C.Func))
+          continue;
         // An interior write can update a previously initialized argument.
         // Keep looking for its full store. An aligned narrow scalar starts
         // a new argument and always kills the earlier value.
@@ -955,6 +964,20 @@ callSetupStackStores(const AbiCallContext &C, CallSetupStackJoins *Joins,
       Joins->Slots.emplace(Offset, std::get<size_t>(Value.Value));
   }
   return Result;
+}
+
+std::map<int64_t, MedVar> reachingDirectCallStores(
+    const MedFunc &Func, const MedBlock &Block, int CallIdx,
+    const BinaryImage &Image, int Words,
+    llvm::function_ref<std::optional<int64_t>(const MedVar &)> CallOffset) {
+  const auto &TRI = getTargetRegInfo(Image.Arch);
+  const auto Format = Image.abiFormat();
+  const auto Layout = TRI.integerArgumentLayout(Format);
+  MedCallInfo Direct;
+  std::vector<bool> Found, FromStack;
+  return callSetupStackStores({Func, Block, CallIdx, Direct, TRI, Image.Arch,
+                               Format, Layout, Direct.Args, Found, FromStack,
+                               Words, CallOffset});
 }
 
 // Address = Base + Offset modulo the original address width. Offset owns the
@@ -2018,6 +2041,52 @@ static bool isFoldedConstantEdge(const MedFunc &F, size_t Index) {
   });
 }
 
+bool med_calling_conv_detail::frameLocalLeaf(const MedFunc &F,
+                                             const TargetRegInfo &TRI) {
+  if (F.Blocks.empty())
+    return false;
+  // This summary never changes F. Share its definition index across all
+  // store-address chains, including definitions after the stores themselves.
+  MedDefSiteIndex DefSites(F);
+  std::set<va_t> BlockEntries;
+  for (const auto &B : F.Blocks)
+    BlockEntries.insert(B.StartAddr);
+  for (size_t I = 0; I < F.Blocks.size(); ++I) {
+    const auto &B = F.Blocks[I];
+    if (B.Ops.empty() && TRI.TheArch == Arch::X64 && isFoldedConstantEdge(F, I))
+      continue;
+    if (B.Ops.empty() ||
+        (B.Succs.empty() && B.Ops.back().Opcode != NdOp::RETURN)) {
+      return false;
+    }
+    for (const auto &Op : B.Ops) {
+      if (isAbiRecoveryBarrier(Op) || Op.Opcode == NdOp::INDIR_BR ||
+          Op.Opcode >= NdOp::_COUNT ||
+          safety::detail::isAtomicMemoryAccess(Op.Opcode)) {
+        return false;
+      }
+      if ((Op.Opcode == NdOp::BRANCH || Op.Opcode == NdOp::COND_BR) &&
+          (Op.NumInputs == 0 || !Op.Inputs[0].isConst() ||
+           !BlockEntries.count(Op.Inputs[0].ConstVal))) {
+        return false;
+      }
+      if (Op.Opcode != NdOp::STORE)
+        continue;
+      const auto *Address = safety::detail::memoryAddress(Op);
+      const auto *Value = safety::detail::storedValue(Op);
+      auto Offset =
+          Address ? authenticatedStackOffset(F, TRI, *Address, 0, &DefSites)
+                  : std::nullopt;
+      if (!Offset || !Value || Value->Size == 0 ||
+          Op.MemoryOrdering != NdMemoryOrdering::None ||
+          *Offset > -static_cast<int64_t>(Value->Size)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 std::set<va_t> findFrameLocalLeafCallees(const std::vector<MedFunc> &Funcs,
                                          Arch TheArch) {
   const auto &TRI = getTargetRegInfo(TheArch);
@@ -2025,53 +2094,7 @@ std::set<va_t> findFrameLocalLeafCallees(const std::vector<MedFunc> &Funcs,
   for (const auto &F : Funcs) {
     if (!Seen.insert(F.Entry).second)
       Duplicates.insert(F.Entry);
-    bool Safe = !F.Blocks.empty();
-    // This summary never changes F. Share its definition index across all
-    // store-address chains, including definitions after the stores themselves.
-    MedDefSiteIndex DefSites(F);
-    std::set<va_t> BlockEntries;
-    for (const auto &B : F.Blocks)
-      BlockEntries.insert(B.StartAddr);
-    for (size_t I = 0; I < F.Blocks.size(); ++I) {
-      const auto &B = F.Blocks[I];
-      if (B.Ops.empty() && TheArch == Arch::X64 && isFoldedConstantEdge(F, I))
-        continue;
-      if (B.Ops.empty() ||
-          (B.Succs.empty() && B.Ops.back().Opcode != NdOp::RETURN)) {
-        Safe = false;
-        break;
-      }
-      for (const auto &Op : B.Ops) {
-        if (isAbiRecoveryBarrier(Op) || Op.Opcode == NdOp::INDIR_BR ||
-            Op.Opcode >= NdOp::_COUNT ||
-            safety::detail::isAtomicMemoryAccess(Op.Opcode)) {
-          Safe = false;
-          break;
-        }
-        if ((Op.Opcode == NdOp::BRANCH || Op.Opcode == NdOp::COND_BR) &&
-            (Op.NumInputs == 0 || !Op.Inputs[0].isConst() ||
-             !BlockEntries.count(Op.Inputs[0].ConstVal))) {
-          Safe = false;
-          break;
-        }
-        if (Op.Opcode != NdOp::STORE)
-          continue;
-        const auto *Address = safety::detail::memoryAddress(Op);
-        const auto *Value = safety::detail::storedValue(Op);
-        auto Offset =
-            Address ? authenticatedStackOffset(F, TRI, *Address, 0, &DefSites)
-                    : std::nullopt;
-        if (!Offset || !Value || Value->Size == 0 ||
-            Op.MemoryOrdering != NdMemoryOrdering::None ||
-            *Offset > -static_cast<int64_t>(Value->Size)) {
-          Safe = false;
-          break;
-        }
-      }
-      if (!Safe)
-        break;
-    }
-    if (Safe)
+    if (med_calling_conv_detail::frameLocalLeaf(F, TRI))
       Result.insert(F.Entry);
   }
   for (va_t Entry : Duplicates)
@@ -2615,6 +2638,25 @@ int wholeArgRegWriteInBlock(const MedBlock &Blk, int J,
                             const TargetRegInfo &TRI,
                             const IntegerArgumentLayout &Layout) {
   const MedOp &Op = Blk.Ops[J];
+  // SSA may seed both Xn and Wn when different paths consume different
+  // widths. Their order is not a sequence of architectural writes. Keep
+  // the full incoming value, but never look past an actual Wn definition
+  // (including MOV Wn, Wn, which clears the upper half).
+  const auto IsEntryView = [](const MedOp &View) {
+    return View.OriginSeq < 0 && View.Output.SSAVer == 0 &&
+           View.NumInputs == 1 &&
+           med_calling_conv_detail::isEntryLiveInCopy(View, View.Output.RegOff);
+  };
+  if (Op.Output.TheArch == Arch::AArch64 && Op.Output.Size == 4 &&
+      IsEntryView(Op) && Layout.registerIndex(Op.Output.RegOff) >= 0) {
+    for (int K = J - 1; K >= 0; --K) {
+      const MedOp &Seed = Blk.Ops[K];
+      if (!IsEntryView(Seed))
+        break;
+      if (Seed.Output.RegOff == Op.Output.RegOff && Seed.Output.Size == 8)
+        return K;
+    }
+  }
   // A synthetic low view can already be folded to COPY DL, imm8.
   // Only the defining instruction and its own constant views may
   // intervene. An actual byte write, even of the same low bits, is

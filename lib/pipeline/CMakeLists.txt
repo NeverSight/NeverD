@@ -50,6 +50,7 @@ add_neverd_component_library(NeverDPipeline
   PipelineSEHRuntimeMemory.cpp
   Windows/SEHRuntimeFormat.cpp
   PipelineMedIR.cpp
+  AArch64LinuxCallProbes.cpp
   PipelineIncomingStack.cpp
   PipelineRegisterCalls.cpp
   OptimizationGuards.cpp

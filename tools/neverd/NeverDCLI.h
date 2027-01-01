@@ -523,6 +523,7 @@ extern llvm::cl::opt<std::string> X86LegacySource;
 extern llvm::cl::opt<std::string> ContinuationReport;
 extern llvm::cl::opt<bool> SourceSymbolic;
 extern llvm::cl::opt<bool> StackLayout;
+extern llvm::cl::opt<bool> StackOffsetNames;
 extern llvm::cl::opt<bool> StackFrameInfo;
 extern llvm::cl::opt<std::string> StackFrameFile;
 extern llvm::cl::opt<bool> SourceLLVMControlFlow;

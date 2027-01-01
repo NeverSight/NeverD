@@ -335,6 +335,8 @@ NEVERD_API const char *neverd_dashboard_json(neverd_session_t Sess);
 // CFG graph (returns JSON: nodes + edges)
 // ===--------------------------------------------------------------------===//
 
+/// Native edge types are "unconditional", "true", "false" and "exception".
+/// An exception edge identifies a fixup, not a normal branch successor.
 NEVERD_API const char *neverd_cfg_json(neverd_session_t Sess,
                                        neverd_va_t FuncEntry);
 

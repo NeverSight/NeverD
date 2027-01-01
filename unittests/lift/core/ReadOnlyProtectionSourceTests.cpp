@@ -13,6 +13,7 @@
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/pipeline/Pipeline.h"
 
@@ -26,7 +27,10 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <cstdint>
+#include <iterator>
+#include <memory>
 #include <string>
+#include <utility>
 
 namespace {
 using namespace neverd;
@@ -93,6 +97,89 @@ BinaryImage writableImage(Arch Architecture, BinaryFormat Format,
   Global.Size = Data.Size;
   Image.Symbols.push_back(Global);
   return Image;
+}
+
+TEST(ReadOnlyProtectionSource, KernelFormatReadsOnlyItsTerminatedLiteral) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = Image.Entry = 0x1000;
+  Segment Text;
+  Text.VA = Image.Entry;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data = {
+      0xfd, 0x7b, 0xbf, 0xa9, // stp x29, x30, [sp, #-16]!
+      0x00, 0x02, 0x00, 0x10, // adr x0, 0x1044
+      0xe1, 0x00, 0x80, 0x52, // mov w1, #7
+      0x05, 0x00, 0x00, 0x94, // bl 0x1020
+      0x00, 0x00, 0x80, 0x52, // mov w0, #0 (no address escapes)
+      0xfd, 0x7b, 0xc1, 0xa8, // ldp x29, x30, [sp], #16
+      0xc0, 0x03, 0x5f, 0xd6  // ret
+  };
+  Text.Data.resize(32);
+  Text.Data.insert(Text.Data.end(), {0xc0, 0x03, 0x5f, 0xd6});
+  Text.Data.resize(64);
+  constexpr char Pool[] = "one\0ready \"%d\"\n\0next";
+  Text.Data.insert(Text.Data.end(), std::begin(Pool), std::end(Pool));
+  Text.Size = Text.FileSz = Text.Data.size();
+  Section Code;
+  Code.Name = Text.Name = ".text";
+  Code.VA = Text.VA;
+  Code.Size = Code.FileSz = Text.Size;
+  Code.Flags = Text.Flags;
+  Image.Segments.push_back(std::move(Text));
+  Image.Sections.push_back(std::move(Code));
+  Image.addSymbol("report", 0x1000, 28, true);
+  Image.addSymbol("__warn_printk", 0x1020, 4, true);
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Kernel->RoutineABIs.emplace(0x1020, AArch64LinuxRoutineABI::WarnPrintk);
+  Kernel->EmbeddedData.emplace_back(0x1040, sizeof(Pool));
+  Image.AArch64LinuxKernel = Kernel;
+
+  llvm::LLVMContext Context;
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  Options.OnlyFunctionEntries = {Image.Entry};
+  auto Result = Pipeline().run(Image, Context, Options);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  const auto Emit = [&](const auto &Functions) {
+    std::string Source;
+    llvm::raw_string_ostream Output(Source);
+    CEmitterOptions COptions;
+    COptions.TheArch = Image.Arch;
+    COptions.Format = Image.Format;
+    COptions.Image = &Image;
+    EXPECT_TRUE(HighCEmitter().emit(Functions, Output, COptions));
+    Output.flush();
+    return Source;
+  };
+  const auto Source = Emit(Result.HighFuncs);
+  EXPECT_NE(Source.find("void __warn_printk("), std::string::npos) << Source;
+  EXPECT_NE(Source.find(R"("ready \"%d\"\n")"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("g_1040_bytes"), std::string::npos) << Source;
+  Kernel->ReadOnlyAfterInit = {0x1044, 0x1045};
+  const auto Changed = Emit(Result.HighFuncs);
+  EXPECT_EQ(Changed.find(R"("ready \"%d\"\n")"), std::string::npos) << Changed;
+  EXPECT_NE(Changed.find("g_1040_bytes"), std::string::npos) << Changed;
+
+  // The format argument also points into a pool that can escape by
+  // another use. Replacing the argument must not remove the pool.
+  Kernel->ReadOnlyAfterInit = {};
+  auto &Bytes = Image.Segments.front().Data;
+  Bytes[16] = 0xa0; // adr x0, 0x1044
+  Bytes[17] = 0x01;
+  Bytes[18] = 0x00;
+  Bytes[19] = 0x10;
+  auto Escaped = Pipeline().run(Image, Context, Options);
+  ASSERT_TRUE(Escaped.Success) << Escaped.Error;
+  const auto Both = Emit(Escaped.HighFuncs);
+  EXPECT_NE(Both.find(R"("ready \"%d\"\n")"), std::string::npos) << Both;
+  EXPECT_NE(Both.find("const unsigned char g_1040_bytes[21] = "),
+            std::string::npos)
+      << Both;
+  EXPECT_NE(Both.find("return (uintptr_t)&g_1040_bytes[4];"), std::string::npos)
+      << Both;
 }
 
 TEST(ReadOnlyProtectionSource, WritableValuesSurviveBothSourceRoutes) {

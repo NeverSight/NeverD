@@ -64,9 +64,14 @@ struct HighCImageNameIndex {
   std::unordered_map<va_t, const Export *> FirstExports;
   std::unordered_map<va_t, const Symbol *> FunctionNameSymbols;
   std::unordered_map<va_t, const Symbol *> FirstSymbols;
+  /// Only for naming storage. Do not change label or call target lookup.
+  std::unordered_map<va_t, const Symbol *> SizedELFAliases;
   std::unordered_map<va_t, std::vector<const Symbol *>> ImportSlotSymbols;
   std::unordered_map<std::string_view, const Symbol *> ImportSlotNamed;
   ItaniumVTableIndex VirtualTables;
+  /// In a prepared image of named functions only, FirstSymbols also
+  /// indexes functions. FunctionNameSymbols then holds only better names.
+  bool NamedFunctionsOnly = false;
 
   /// \p Image.getFunctionNameAt(\p Addr), \p Image the image the index was
   /// read from.

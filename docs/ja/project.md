@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
+<!-- i18n-source: faac074c926667f452823577d0fa3021b940aed8d8d3f0be191ad06e7820f0a4 -->
 
 <div align="center">
 
@@ -160,7 +160,9 @@ Windows の CLI 版とデスクトップ版の ZIP では、直下に `bin/` が
 
 既定のチャネルは nightly です。`NEVERD_CHANNEL=stable` または `NEVERD_VERSION=v3389.0.1` でチャネルや公開タグを固定できます。インストール後は `neverd update` がこのインストール向けの CLI アーカイブを取得します。
 
-macOS の CLI パッケージは現在署名されていません。Gatekeeper が `neverd` の実行を止める場合は、`xattr -dr com.apple.quarantine ~/.neverd` で隔離属性を解除するか、展開したディレクトリのパスを指定してください。`xattr` がある macOS では `install.sh` も同じ `xattr` コマンドを実行します。
+nightly `v3389.0.1-nightly.20270101` 以降、macOS 用のスタンドアロン CLI は Developer ID で署名され、Apple の公証を受けています。`curl ... | sh` インストーラーは `neverd-<version>-cli-macos-arm64.tar.xz` を使用し、`neverd-<version>-cli-macos-arm64.zip` は手動でダウンロードできます。`curl ... | sh` でインストールした場合は、そのまま使用できます。ブラウザーで ZIP を手動ダウンロードした場合も、`xattr` を実行する必要はありません。初回実行時に macOS がオンラインで公証を確認します。
+
+CLI パッケージには、どのプラットフォームでもシグネチャデータベースは含まれておらず、必要に応じてダウンロードされます。
 
 **AI アシスタントを使う場合：** インストール完了時に `AI skill:` の後に表示されるパスを、次のようなプロンプトに貼り付けます。
 
@@ -204,6 +206,8 @@ cmake --build build --target check-neverd
 | `BUILD_TESTING` | `OFF` | ユニットテストをビルドする |
 | `NEVERD_ENABLE_SEMANTIC_TESTS` | `ON` | Unicorn に依存するセマンティクステスト（`BUILD_TESTING=ON` のとき） |
 
+自分でコンパイルした macOS 版が隔離属性のために Gatekeeper にブロックされた場合は、起動前にそのビルドに対して `xattr -dr com.apple.quarantine <path>` を実行してください。
+
 <!-- i18n-section: desktop-workbench -->
 
 ## デスクトップワークベンチ
@@ -211,6 +215,13 @@ cmake --build build --target check-neverd
 オプションの[デスクトップワークベンチ](gui.md)は、定番のインタラクティブ逆アセンブラのレイアウトとショートカットを踏襲し、逆アセンブル、グラフ、擬似コード、IR、16 進、リストの各ビュー、Visual Studio Code 風のテーマ、11 の UI 言語、`.nddb` プロジェクトデータベースを備えています。解析は Qt に依存しない別プロセスのワーカーで実行されるため、CLI のみのビルドに Qt は不要です。[検証記録](gui-qualification.md)には、サポート対象のワークフローと、リリース前に必要なプラットフォーム検証をまとめています。
 
 ![NeverD デスクトップワークベンチ（ダークテーマ）: 関数リスト、AArch64 の逆アセンブル、擬似コード、出力ウィンドウ](../assets/neverd-workbench.jpg)
+
+**デスクトップ版のインストール。** デスクトップ版パッケージは [GitHub Releases](https://github.com/NeverSight/NeverD/releases) からダウンロードできます。nightly `v3389.0.1-nightly.20270101` 以降、macOS では 2 種類のデスクトップ版パッケージを提供しています。
+
+- **署名・公証済み（推奨）：** `neverd-<version>-macos-arm64.pkg` は Developer ID で署名され、Apple の公証を受けています。Gatekeeper の警告は表示されず、`xattr` を実行せずにそのままインストールできます。サイズの大きいシグネチャデータベースは含まれていません。初めてシグネチャを適用するときに、デスクトップワークベンチが GitHub からデータベースをダウンロードして `~/Library/Application Support/NeverD/signature` に保存するかどうかを確認します。このダウンロードにはインターネット接続が必要です。`NEVERD_SIGNATURE_DIR` に既存のシグネチャデータベースがあるディレクトリを設定すると、NeverD はそこから読み込むこともできます。
+- **未署名：** `neverd-<version>-macos-arm64.tar.xz` は署名されていませんが、シグネチャデータベースが同梱されているため、オフラインで使用できます。初回起動前に `xattr -dr com.apple.quarantine <path>` を実行してください。
+
+Linux と Windows の完全なデスクトップ版パッケージには、引き続きシグネチャデータベースが同梱されています。
 
 <!-- i18n-section: cli -->
 
@@ -238,6 +249,7 @@ neverd <command> [options] <binary>
 | `decompile --check-all` | 件数 | 読み込んだすべての関数を既定の C で処理。各関数の本体は検査後に破棄 |
 | `decompile --llvm` | `.c` | LLVM IR とオプティマイザー経由 |
 | `decompile --stack-layout` | `.c` | C 出力の簡潔なローカル変数表示を完全なスタック配置に切り替えます。`--llvm` でも使用できます |
+| `decompile --func ADDR --stack-offset-names` | `.c` | [関数入口のスタックポインター（SP）からのオフセット](../gui-stack-frame.md)に基づいて独立したローカル変数に名前を付けます。例えば SP − 12 の変数は `local_C` です |
 | `decompile --devirtualize` | `.c` + 任意の JSON | 実験的な x64 インタープリター復元。`--func` が必要。[仕様と例](interpreter-recovery.md)を参照 |
 | `fast-decompile` | `.c` | 読解用の高速な擬似コード。再コンパイル不可 |
 | `wasm` | `.c` / JSON | [WebAssembly バイナリモジュール](../wasm.md) |

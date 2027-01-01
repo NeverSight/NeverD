@@ -25,6 +25,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/MathExtras.h"
@@ -1348,20 +1349,30 @@ bool CFGBuilder::aarch64IndexIsZeroExtendedAtUse(
         Op.Inputs[0].isReg() && Op.Inputs[0].Offset == Index.Offset &&
         Op.Inputs[0].Size == kAddressMemoryNarrowIndexBytes)
       return Op.Addr;
-    if (Op.Opcode != NdOp::INT_AND || Op.NumInputs != 2)
+    if ((Op.Opcode != NdOp::INT_AND && Op.Opcode != NdOp::INT_RIGHT) ||
+        Op.NumInputs != 2)
       return std::nullopt;
     const bool LeftConstant = Op.Inputs[0].isConst();
     const bool RightConstant = Op.Inputs[1].isConst();
     if (LeftConstant == RightConstant)
       return std::nullopt;
-    const NdVar &Mask = Op.Inputs[LeftConstant ? 0 : 1];
-    if (Mask.Size == 0 || Mask.Size > 8 || Mask.AddressOwnerVA != InvalidVA ||
-        (Mask.Provenance != ConstantAddressProvenance::Unknown &&
-         Mask.Provenance != ConstantAddressProvenance::Scalar))
+    const NdVar &Constant = Op.Inputs[LeftConstant ? 0 : 1];
+    if (Constant.Size == 0 || Constant.Size > 8 ||
+        Constant.AddressOwnerVA != InvalidVA ||
+        (Constant.Provenance != ConstantAddressProvenance::Unknown &&
+         Constant.Provenance != ConstantAddressProvenance::Scalar))
       return std::nullopt;
-    uint64_t Bits = Mask.Offset;
-    if (Mask.Size < 8)
-      Bits &= (uint64_t{1} << (Mask.Size * 8)) - 1;
+    uint64_t Bits = Constant.Offset;
+    if (Constant.Size < 8)
+      Bits &= (uint64_t{1} << (Constant.Size * 8)) - 1;
+    // A logical shift selecting the upper word (or less) leaves a zero
+    // high lane. It does not establish which values pass the W comparison.
+    if (Op.Opcode == NdOp::INT_RIGHT) {
+      if (!RightConstant || Op.Inputs[0].Size != Index.Size ||
+          Bits < kAddressMemoryNarrowIndexBytes * 8 || Bits >= Index.Size * 8)
+        return std::nullopt;
+      return Op.Addr;
+    }
     // Any mask contained in the 32-bit lane clears the bits a full-width
     // index would add. A tighter mask does not choose the case domain.
     if (Bits == 0 || (Bits & ~kAddressMemoryNarrowMask) != 0)
@@ -1584,7 +1595,17 @@ bool CFGBuilder::aarch64OriginalTableLoadMatches(
   // lies inside it. Target and runtime-domain certification remain mandatory.
   const uint64_t LastIndex =
       Instruction->index() == kAddressMemoryRegisterMask ? 0 : Capacity - 1;
-  for (const va_t Base : Role.AllowedBases)
+  for (const va_t Base : Role.AllowedBases) {
+    // The register scale above is exactly the access width. A monotone,
+    // control-independent range therefore proves the same address for every
+    // index. Keep the per-slot evidence cost. A range crossing a preserved
+    // region can still pass individually, so retain the exact fallback and
+    // its first failing charge.
+    if (Instruction->controlIndependentAddressRange(Base, LastIndex)) {
+      if (!Charge(LastIndex + 1))
+        return false;
+      continue;
+    }
     for (uint64_t Index = 0; Index <= LastIndex; ++Index) {
       if (!Charge(1))
         return false;
@@ -1592,6 +1613,7 @@ bool CFGBuilder::aarch64OriginalTableLoadMatches(
       if (!Address || *Address != Base + Index * Instruction->accessBytes())
         return false;
     }
+  }
   const auto EveryBaseCoversIndices = [&](uint64_t MaximumIndex) {
     return std::all_of(Role.AllowedBases.begin(), Role.AllowedBases.end(),
                        [&](va_t Base) {
@@ -2256,6 +2278,55 @@ bool CFGBuilder::aarch64OriginalTableLoadMatches(
       return false;
     return reloadedCellStaysPrivate(*Source);
   };
+  // A native-width guard can bound an index even when its origin is
+  // loop-carried or exceeds the resolver depth. The nearby comparison
+  // is only a candidate: prove all incoming edges for the exact load
+  // operand, without borrowing the proposed selector or its bound.
+  auto nativeGuardBoundsAddress = [&]() {
+    const NdVar &Index = IndexQuery.Candidate;
+    if (!SyntacticIndexIdentity || !Index.isReg() ||
+        Index.Size != kAddressMemoryPointerBytes || !AggregateEvidenceBudget ||
+        Role.HasBaseSelect || GuardedGroupProofContext ||
+        (CertifiedEdgeOverrides && !CertifiedEdgeOverrides->empty()))
+      return false;
+    auto Block = BlockStarts.upper_bound(Load.Addr);
+    if (Block == BlockStarts.begin())
+      return false;
+    const va_t LoadStart = *--Block;
+    if (Block == BlockStarts.begin())
+      return false;
+    auto It = Insns.lower_bound(LoadStart);
+    if (It == Insns.begin())
+      return false;
+    const InsnRecord &Branch = std::prev(It)->second;
+    if (!Branch.IsBranch || !Branch.IsCond || Branch.IsIndirect ||
+        Branch.IsCall || Branch.IsRet || Branch.Size != LoadStart - Branch.Addr)
+      return false;
+    const va_t GuardStart = *std::prev(Block);
+    while (It != Insns.begin()) {
+      const InsnRecord &Insn = (--It)->second;
+      if (Insn.Addr < GuardStart || !Charge(1 + Insn.Ops.size()))
+        return false;
+      for (const LowOp &Op : Insn.Ops) {
+        if ((Op.Opcode != NdOp::INT_SUB && Op.Opcode != NdOp::INT_LESS &&
+             Op.Opcode != NdOp::INT_LESSEQUAL) ||
+            Op.NumInputs != 2 || Op.Inputs[0] != Index ||
+            !Op.Inputs[1].isConst())
+          continue;
+        JumpTableInfo Probe;
+        Probe.IndexUseAddr = Probe.TableLoadAddr = Load.Addr;
+        Probe.IndexUseSeq = Probe.TableLoadSeq = Load.Seq;
+        Probe.IndexValueAtUse = Index;
+        return inferBoundsFromPreciseGuards(
+                   Branch, Probe, AggregateEvidenceBudget,
+                   /*UseDefinedAlternativesAsRoots=*/false, nullptr) &&
+               Probe.HasControllingGuard && !Probe.IncompleteGuardDomain &&
+               !Probe.SemanticGuardDomainAmbiguous && Probe.MaxEntries &&
+               Probe.MaxEntries <= IndexQuery.UnsignedUpperBound;
+      }
+    }
+    return false;
+  };
   if (EveryBaseCoversIndices(kAddressMemoryNarrowMask)) {
     if (!Instruction->usesFullWidthIndex())
       return true;
@@ -2270,6 +2341,10 @@ bool CFGBuilder::aarch64OriginalTableLoadMatches(
     if (!AnalysisComplete)
       return false;
     if (loadBlockReloadsIndex(IndexQuery.Candidate))
+      return true;
+    if (!AnalysisComplete)
+      return false;
+    if (nativeGuardBoundsAddress())
       return true;
     if (!AnalysisComplete)
       return false;
@@ -2327,6 +2402,16 @@ bool CFGBuilder::tryConstBaseAbsoluteTable(
     // The frozen group owns its other members. Replay this member's exact
     // load and selector; a lexical sibling is not an alternative lifetime of
     // this branch's index.
+    ScanExactGroup = false;
+    RequireCurrentBranchLoad = true;
+  }
+  // Retained section relocations to Linux local labels are not global
+  // callback entries. Bind them only to the exact register-thunk reader
+  // observed by this CFG, never to another consumer in a sibling block.
+  const auto *Labels = Rec.IsTableBranch && Img.X86LinuxSites
+                           ? x86LinuxLabelTable(Img, CurrentFuncEntry)
+                           : nullptr;
+  if (Labels) {
     ScanExactGroup = false;
     RequireCurrentBranchLoad = true;
   }
@@ -3650,20 +3735,29 @@ bool CFGBuilder::tryConstBaseAbsoluteTable(
       // full physical-run and whole-image next-anchor audits: either audit may
       // exhaust on unrelated loader inventory, but that must not turn this
       // table-shaped jump into a callback-shaped tail call.
-      const size_t PrefixLookup =
-          orderedLookupWork(Img.CodePtrRelocSlots.size());
-      if (!consumeProducts({{limits::kMinJumpTableEntries, PrefixLookup + 2}}))
-        return false;
-      bool HasMinimumRelocationPrefix = true;
-      for (size_t Slot = 0; Slot < limits::kMinJumpTableEntries; ++Slot) {
-        if (Slot > (std::numeric_limits<va_t>::max() - ResolvedBase) / W ||
-            !Img.CodePtrRelocSlots.count(ResolvedBase + Slot * W)) {
-          HasMinimumRelocationPrefix = false;
-          break;
+      if (Labels) {
+        if (BranchLocalPointerLoadAddr != L.Addr ||
+            !CurrentLabelPart.contains(Labels->Cold) ||
+            ResolvedBase != Labels->Base || W != Img.getPointerSize() ||
+            Labels->Bytes / W > limits::kMaxJumpTableEntries)
+          continue;
+      } else {
+        const size_t PrefixLookup =
+            orderedLookupWork(Img.CodePtrRelocSlots.size());
+        if (!consumeProducts(
+                {{limits::kMinJumpTableEntries, PrefixLookup + 2}}))
+          return false;
+        bool HasMinimumRelocationPrefix = true;
+        for (size_t Slot = 0; Slot < limits::kMinJumpTableEntries; ++Slot) {
+          if (Slot > (std::numeric_limits<va_t>::max() - ResolvedBase) / W ||
+              !Img.CodePtrRelocSlots.count(ResolvedBase + Slot * W)) {
+            HasMinimumRelocationPrefix = false;
+            break;
+          }
         }
+        if (!HasMinimumRelocationPrefix)
+          continue;
       }
-      if (!HasMinimumRelocationPrefix)
-        continue;
       if (ShapeClaimed)
         *ShapeClaimed = true;
       if (!consumeProducts(
@@ -3672,10 +3766,13 @@ bool CFGBuilder::tryConstBaseAbsoluteTable(
       const auto *Seg = Img.getSegmentFor(ResolvedBase);
       if (!Seg || Seg->Data.empty())
         continue;
-      const auto BoundedRun = boundedRelocationRun(
-          ResolvedBase, W,
-          !ExactI386GOTOFFBase ||
-              (ExactI386GOTOFFOwner && *ExactI386GOTOFFOwner == ResolvedBase));
+      const auto BoundedRun =
+          Labels ? std::optional<uint32_t>(Labels->Bytes / W)
+                 : boundedRelocationRun(
+                       ResolvedBase, W,
+                       !ExactI386GOTOFFBase ||
+                           (ExactI386GOTOFFOwner &&
+                            *ExactI386GOTOFFOwner == ResolvedBase));
       if (!BoundedRun)
         return false;
       const uint32_t Run = *BoundedRun;

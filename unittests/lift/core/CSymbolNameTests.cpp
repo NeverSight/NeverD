@@ -11,6 +11,7 @@
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
+#include "neverd/backend/llvm/LLVMSourceTypeHints.h"
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/HighIR.h"
@@ -92,6 +93,28 @@ std::vector<HighFunc> cxxCaller(const char *Prefix) {
        callStatement(P + "_ZN3BarC2Ei", 0x2010, {HighExpr::makeConst(7, 4)}),
        callStatement(P + "_ZdlPv", 0x2020, {HighExpr::makeConst(0, 8)}),
        callStatement(P + "__nd_probe_hook", 0x2030)})};
+}
+
+TEST(CSymbolNames, SignalSetCallsKeepTheirFunctionIdentity) {
+  MedVar Set;
+  Set.Kind = MedVar::Param;
+  Set.TheArch = Arch::X64;
+  Set.Id = 0;
+  Set.Size = 8;
+  const auto Pointer = NdType::makePtr(NdType::makeVoid());
+  auto Caller = function("add_signal", 0x1000,
+                         {callStatement("sigaddset", 0x2000,
+                                        {HighExpr::makeVar(Set, Pointer),
+                                         HighExpr::makeConst(2, 4)})});
+  Caller.Params = {{"arg0", Pointer}};
+  const auto Source = emitHighC({Caller}, BinaryFormat::ELF, Arch::X64);
+  const auto Header = Source.find("#include <signal.h>");
+  const auto Undef = Source.find("#undef sigaddset\n");
+  const auto Call = Source.find("sigaddset(");
+  ASSERT_NE(Call, NotFound) << Source;
+  EXPECT_LT(Header, Undef) << Source;
+  EXPECT_LT(Undef, Call) << Source;
+  source_call_execution_test::checkSyntax(Source, {"-std=gnu11"});
 }
 
 TEST(CSymbolNames, EveryMsvcInstanceKeepsItsOwnName) {
@@ -579,6 +602,91 @@ TEST(CSymbolNames, ANumberedDefinitionNamesItsSymbolAndItsCallsReachIt) {
   EXPECT_EQ(Source.find("helper_1200"), NotFound) << Source;
 }
 
+TEST(CSymbolNames, AParameterMustNotHideATypeInTheSameSignature) {
+  // The three parameters have one typedef. The second one's source name
+  // shadows it before the third declaration, and the first suffix is taken.
+  const auto Pointer = NdType::makePtr(NdType::makeNamedRecord("parcel"));
+  const auto Word = NdType::makeInt(8, false);
+  class Names : public NullDebugContext {
+  public:
+    FunctionSym Signature;
+    std::optional<FunctionSym> resolveFunction(va_t Address) const override {
+      return Address == Signature.Addr ? std::optional(Signature)
+                                       : std::nullopt;
+    }
+    bool hasInfo() const override { return true; }
+  } Debug;
+  Debug.Signature.Name = "pick_payload";
+  Debug.Signature.Addr = 0x1000;
+  Debug.Signature.ReturnType = Word;
+  Debug.Signature.Params = {
+      {"parcel_2", Pointer}, {"parcel", Pointer}, {"other", Pointer}};
+
+  for (bool FromDebug : {false, true}) {
+    SCOPED_TRACE(FromDebug);
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::ELF;
+    auto *Context = FromDebug ? &Debug : nullptr;
+    HighFunc Pick = function("pick_payload", 0x1000, {});
+    if (!FromDebug) {
+      Pick.SourceTypeHint.emplace();
+      Pick.SourceTypeHint->ReturnType = Word;
+    }
+    const auto Registers =
+        getTargetRegInfo(Arch::X64).integerParamRegs(BinaryFormat::ELF);
+    for (const auto &[Name, Type] : Debug.Signature.Params) {
+      const int I = static_cast<int>(Pick.Params.size());
+      Pick.Params.push_back({FromDebug ? "arg" + std::to_string(I) : Name, Type,
+                             Registers[I], I});
+      if (!FromDebug)
+        Pick.SourceTypeHint->Parameters.push_back({Name, Type});
+    }
+    MedVar Param;
+    Param.Kind = MedVar::Param;
+    Param.Id = 1;
+    Param.Size = 8;
+    Pick.Body.back().RetVal = HighExpr::makeVar(Param, Pointer);
+    std::string High;
+    llvm::raw_string_ostream HighOS(High);
+    ASSERT_TRUE(HighCEmitter().emit({Pick}, HighOS, Options, Context));
+
+    llvm::LLVMContext C;
+    llvm::SMDiagnostic Diagnostic;
+    auto Module = llvm::parseAssemblyString(R"(
+target datalayout = "e-p:64:64"
+define i64 @pick_payload(ptr %parcel_2, ptr %parcel, ptr %other) {
+  %result = ptrtoint ptr %parcel to i64
+  ret i64 %result
+}
+)",
+                                            Diagnostic, C);
+    ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+    auto &Function = *Module->getFunction("pick_payload");
+    rewrite_source::setOriginalVA(Function, 0x1000);
+    if (!FromDebug)
+      for (auto &Arg : Function.args())
+        writeLLVMSourcePointerParameter(Arg, Pointer);
+    std::string LLVM;
+    llvm::raw_string_ostream LLVMOS(LLVM);
+    ASSERT_TRUE(LLVMCEmitter().emit(*Module, LLVMOS, Options, Context));
+
+    for (const auto *Source : {&High, &LLVM}) {
+      EXPECT_NE(
+          Source->find("parcel* parcel_2, parcel* parcel_3, parcel* other"),
+          NotFound)
+          << *Source;
+      source_call_execution_test::compileAndRun(*Source + R"(
+struct parcel { int value; };
+int main(void) {
+  struct parcel values[3];
+  return pick_payload(values, values+1, values+2) != (uintptr_t)(values+1);
+}
+)");
+    }
+  }
+}
+
 TEST(CSymbolNames, ACallToTheFirstOfSameNamedDefinitionsTakesItsPrototype) {
   // The first static helper takes one argument, though its call collected
   // three operands; the second helper holds the name's other definition.
@@ -809,6 +917,103 @@ TEST(CSymbolNames, FunctionAddressesReadAsTheirFunctions) {
       << Source;
   EXPECT_NE(Source.find("register_hook((uint64_t)0x1180);"), NotFound)
       << Source;
+}
+
+TEST(CSymbolNames, AddressOfOmittedCallbackDoesNotLinkToItsNamesake) {
+  BinaryImage Image = startupImage();
+  for (auto &Sym : Image.Symbols)
+    Sym.Name = "helper";
+  for (Arch Target : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<int>(Target));
+    Image.Arch = Target;
+    Image.Bits = Target == Arch::X86 ? Bitness::Bits32 : Bitness::Bits64;
+    CEmitterOptions Options;
+    Options.TheArch = Target;
+    Options.Format = Image.Format;
+    Options.Image = &Image;
+    auto Pointer = [&](va_t Entry) {
+      return HighExpr::makeConst(Entry, Target == Arch::X86 ? 4 : 8,
+                                 ConstantAddressProvenance::Address);
+    };
+    // Both callbacks can also be external to this unit.
+    const auto Both =
+        function("install", 0x1000,
+                 {callStatement("set_hooks", 0x2000,
+                                {Pointer(0x1150), Pointer(0x1180)})});
+    std::string BothSource;
+    llvm::raw_string_ostream BothOS(BothSource);
+    ASSERT_TRUE(HighCEmitter().emit({Both}, BothOS, Options));
+    EXPECT_NE(BothSource.find("__asm__(\"helper_1150\");"), NotFound)
+        << BothSource;
+    EXPECT_NE(BothSource.find("__asm__(\"helper_1180\");"), NotFound)
+        << BothSource;
+    EXPECT_EQ(BothSource.find("__asm__(\"helper\");"), NotFound) << BothSource;
+    for (bool First : {false, true}) {
+      SCOPED_TRACE(First);
+      // The omitted function can occur on either side of the selected one.
+      const va_t Local = First ? 0x1150 : 0x1180;
+      const va_t Remote = First ? 0x1180 : 0x1150;
+      const std::string Link = First ? "helper_1180" : "helper_1150";
+      const auto Set =
+          function("install", 0x1000,
+                   {callStatement("set_hooks", 0x2000,
+                                  {Pointer(Local), Pointer(Remote)})});
+      const auto Defined = function("helper", Local, {});
+      std::string Source;
+      llvm::raw_string_ostream OS(Source);
+      ASSERT_TRUE(HighCEmitter().emit({Set, Defined}, OS, Options));
+      EXPECT_NE(Source.find("set_hooks(helper, neverd_code_" + Link + ");"),
+                NotFound)
+          << Source;
+      EXPECT_NE(Source.find("__asm__(\"" + Link + "\");"), NotFound) << Source;
+      EXPECT_EQ(Source.find("__asm__(\"helper\");"), NotFound) << Source;
+    }
+  }
+}
+
+TEST(CSymbolNames, OmittedCallbackDoesNotLinkToAFileLocalObject) {
+  BinaryImage Image = startupImage();
+  // Another file's static object can share the callback's linker spelling.
+  Image.Symbols.push_back({"on_exit_hook", 0x2200, 8});
+  const auto Install =
+      function("install", 0x1000,
+               {callStatement("register_hook", 0x2000, {address(0x1180)})});
+  const std::string Source = emitWithImage({Install}, Image);
+  EXPECT_NE(Source.find("__asm__(\"on_exit_hook_1180\");"), NotFound) << Source;
+  EXPECT_EQ(Source.find("__asm__(\"on_exit_hook\");"), NotFound) << Source;
+  EXPECT_NE(Source.find("register_hook(neverd_code_on_exit_hook_1180);"),
+            NotFound)
+      << Source;
+}
+
+TEST(CSymbolNames, AResolvedImportCellNamesTheCalleeNotAnotherDefinition) {
+  BinaryImage Image = startupImage();
+  Segment Data;
+  Data.Name = ".got";
+  Data.VA = 0x2000;
+  Data.Size = 8;
+  Data.Flags = SegmentFlags::Readable;
+  Data.Data.resize(Data.Size);
+  Image.Segments.push_back(std::move(Data));
+  // The symbol is at the function, not the address of the loaded pointer.
+  const auto Invoke =
+      function("invoke", 0x1000, {callStatement("on_exit_hook", 0x2000)});
+  const auto Check = [&](llvm::StringRef Name) {
+    const std::string Source = emitWithImage({Invoke}, Image);
+    EXPECT_NE(Source.find("    " + Name.str() + "();"), NotFound) << Source;
+  };
+  ASSERT_TRUE(Image.recordImportStorageSlot(0x2000, "on_exit_hook", 0,
+                                            ImportStorageEvidence::LoaderBind));
+  Check("on_exit_hook");
+  auto &Slot = Image.ImportStorageSlots.at(0x2000);
+  Slot.Addend = 1;
+  Check("on_exit_hook_2000");
+  Slot.Addend = 0;
+  Slot.Name = "other_hook";
+  Check("on_exit_hook_2000");
+  Slot.Name = "on_exit_hook";
+  Image.ConflictingImportStorageSlots.insert(0x2000);
+  Check("on_exit_hook_2000");
 }
 
 TEST(CSymbolNames, AFunctionWhoseAddressIsTakenIsDeclaredBeforeTheUse) {
@@ -1775,6 +1980,88 @@ llvm::Expected<std::string> assemblyForTarget(const std::string &Source,
   return (*Assembly)->getBuffer().str();
 }
 
+TEST(CSymbolNames, LLVMCDistinguishesImageCalleesByEntry) {
+  // Only one file's static helper is in the unit. Calling another file's
+  // two-argument helper by a numbered C name but the first one's assembler
+  // label would still bind the call to the one-argument definition.
+  for (Arch Target : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<int>(Target));
+    BinaryImage Image = startupImage();
+    Image.Arch = Target;
+    Image.Bits = Target == Arch::X86 ? Bitness::Bits32 : Bitness::Bits64;
+    for (auto &Sym : Image.Symbols)
+      Sym.Name = "helper";
+    Import Imported;
+    Imported.Name = "read_item";
+    Imported.IATAddr = 0x3000;
+    Image.Imports.push_back(std::move(Imported));
+    ASSERT_TRUE(Image.recordImportStub(0x1190, 0));
+    CEmitterOptions Options;
+    Options.TheArch = Target;
+    Options.Format = Image.Format;
+    Options.Image = &Image;
+    for (bool DeclarationFirst : {false, true}) {
+      SCOPED_TRACE(DeclarationFirst);
+      llvm::LLVMContext Context;
+      llvm::SMDiagnostic Diagnostic;
+      const std::string Body = "define i32 @helper(i32 %x) { ret i32 %x }\n";
+      const std::string Decl = "declare i32 @sub_1180(i32, i32)\n";
+      const std::string IR =
+          (DeclarationFirst ? Decl + Body : Body + Decl) + R"(
+declare i32 @same_entry(i32)
+declare i32 @sub_1190(i32)
+define i32 @caller() {
+  %a = call i32 @same_entry(i32 5)
+  %b = call i32 @sub_1180(i32 7, i32 3)
+  %c = call i32 @sub_1190(i32 %a)
+  %r = add i32 %c, %b
+  ret i32 %r
+}
+)";
+      auto Module = llvm::parseAssemblyString(IR, Diagnostic, Context);
+      ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+      rewrite_source::setOriginalVA(*Module->getFunction("helper"), 0x1150);
+      rewrite_source::setOriginalVA(*Module->getFunction("same_entry"), 0x1150);
+      if (DeclarationFirst) {
+        auto *Callee = Module->getFunction("sub_1180");
+        Callee->setName("other_helper");
+        rewrite_source::setOriginalVA(*Callee, 0x1180);
+      }
+      std::string Source;
+      llvm::raw_string_ostream OS(Source);
+      ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, nullptr, &Image));
+      EXPECT_NE(Source.find("helper_1180(uint32_t, uint32_t);"), NotFound)
+          << Source;
+      EXPECT_NE(Source.find("helper_1180(7, 3)"), NotFound) << Source;
+      EXPECT_NE(Source.find("helper_2(uint32_t) __asm__(\"helper\");"),
+                NotFound)
+          << Source;
+      EXPECT_NE(Source.find("helper_2(5)"), NotFound) << Source;
+      EXPECT_NE(Source.find("read_item(uint32_t);"), NotFound) << Source;
+      if (DeclarationFirst)
+        continue;
+      if (!llvm::StringRef(NEVERD_TEST_CLANG).empty()) {
+        auto Assembly =
+            assemblyForTarget(Source, Target == Arch::X86 ? "i386-linux-gnu"
+                                                          : "x86_64-linux-gnu");
+        ASSERT_TRUE(static_cast<bool>(Assembly))
+            << llvm::toString(Assembly.takeError()) << Source;
+        EXPECT_NE(Assembly->find("helper_1180"), NotFound) << *Assembly;
+      }
+
+      // With both bodies omitted the shared label identifies neither target.
+      Module->getFunction("helper")->eraseFromParent();
+      std::string Omitted;
+      llvm::raw_string_ostream OtherOS(Omitted);
+      ASSERT_TRUE(
+          LLVMCEmitter().emit(*Module, OtherOS, Options, nullptr, &Image));
+      EXPECT_NE(Omitted.find("helper_1150(5)"), NotFound) << Omitted;
+      EXPECT_NE(Omitted.find("helper_1180(7, 3)"), NotFound) << Omitted;
+      EXPECT_EQ(Omitted.find("__asm__(\"helper\")"), NotFound) << Omitted;
+    }
+  }
+}
+
 TEST(CSymbolNames, MicrosoftImportsLinkByTheirDecoratedNames) {
   if (llvm::StringRef(NEVERD_TEST_CLANG).empty())
     GTEST_SKIP() << "needs clang";
@@ -2368,12 +2655,14 @@ TEST(CSymbolNames, SelectedRustUnitsShareStorageAndBindVtableEntries) {
       Opts.StructuredExceptionSyntax = false;
       std::string Source;
       llvm::raw_string_ostream Out(Source);
+      // The base and an interior pointer expose the same relocation.
       const auto Func = function(
-          Name, Entry, {callStatement("_use", 0x3000, {address(0x2000)})});
+          Name, Entry,
+          {callStatement("_use", 0x3000, {address(0x2000), address(0x2008)})});
       ASSERT_TRUE(HighCEmitter().emit({Func}, Out, Opts));
       EXPECT_NE(Source.find("extern uint8_t unk_1000[4160]"), NotFound)
           << Source;
-      EXPECT_NE(Source.find("neverd.image-code: 0x2008=_method"), NotFound)
+      EXPECT_NE(Source.find("neverd.image-code: 0x2008=_method */"), NotFound)
           << Source;
       EXPECT_NE(Source.find("&unk_1000[0x1000]"), NotFound) << Source;
       EXPECT_EQ(Source.find("0x2010=_method"), NotFound) << Source;

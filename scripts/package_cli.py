@@ -973,6 +973,20 @@ def stage_payload(prefix: Path, payload: Path, platform_id: str,
                     extensions = list(dest_bin.glob("python/lib/python3.*/lib-dynload/*.so"))
                     break
 
+    if windows_machine is not None:
+        # The embedded CPython DLL and its extension modules are copied from
+        # the build directory, which can hold the host x64 pythonXY.dll after
+        # an ARM64 cross build. Refuse a runtime the target cannot load.
+        for path in sorted(dest_bin.iterdir()):
+            if not path.is_file() or path.is_symlink():
+                continue
+            if not (is_python_runtime_library(path.name) or path.suffix.lower() == ".pyd"):
+                continue
+            python_machine = pe_machine(path)
+            if python_machine is not None and python_machine != windows_machine:
+                raise SystemExit(
+                    f"{path.name} has PE machine 0x{python_machine:04x}, "
+                    f"expected 0x{windows_machine:04x} for {platform_id}")
     staged = [path for path in dest_bin.iterdir() if path.is_file() and not path.is_symlink()]
     staged.extend(extensions)
     if windows_machine is not None:

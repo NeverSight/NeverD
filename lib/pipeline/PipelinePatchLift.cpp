@@ -318,12 +318,13 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
 
   propagateStructReturnForwarderShapes(Img, Result);
 
-  recoverStructReturnFromBody(Img, Result,
-                              StructReturnEvidence::CallersAndBody);
+  recoverStructReturnFromBody(Img, Result, StructReturnEvidence::CallersAndBody,
+                              Opts.SourceProjection ? Dbg : nullptr);
 
   recoverVectorReturnFromCallers(Img, Result);
 
-  materializeKnownStructReturnCallSites(Img, Result);
+  std::vector<DeferredPairTail> PairTails;
+  materializeKnownStructReturnCallSites(Img, Result, &PairTails);
 
   const bool SourceView = Opts.SourceProjection && !Opts.PatchMode;
   bindFloatCallResults(Img, Result, Opts.SourceProjection ? Dbg : nullptr,
@@ -338,14 +339,14 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
   settleReturnContracts(Img, Result, Opts.SourceProjection ? Dbg : nullptr,
                         medStackProjection(Opts));
 
-  recoverModuleCallAbi(Img, Result, AllFuncNames,
-                       Opts.SourceProjection && !Opts.PatchMode,
-                       Opts.SourceProjection && !Opts.PatchMode, Dbg);
+  recoverModuleCallAbi(
+      Img, Result, AllFuncNames, Opts.SourceProjection && !Opts.PatchMode,
+      Opts.SourceProjection && !Opts.PatchMode, Dbg, PairTails);
 
   if (Opts.SourceProjection && !Opts.PatchMode)
     refineSourcePointerParameters(Img, Result, Dbg);
 
-  remodelStructReturnForwarderCalls(Img, Result);
+  remodelStructReturnForwarderCalls(Img, Result, PairTails);
   unifyRegisterRecordCalls(Img, Result);
 
   // Variadic callees: size each one's overflow stack-parameter list from its

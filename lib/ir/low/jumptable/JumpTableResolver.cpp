@@ -62,6 +62,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../AArch64/UnsignedGuard.h"
 #include "JumpTableResolverDetail.h"
 
 #include "neverd/Limits.h"
@@ -71,8 +72,10 @@
 #include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/MachO/EmbeddedRead.h"
 #include "neverd/loader/RelocationProvenance.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/symbolic/SymDispatch.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -2139,7 +2142,12 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
   // a preceding instruction (x86 `lea table(%rip),%reg` / ARM32 ADR).  The
   // per-record slice above cannot see the base, so fold it across
   // instructions by emulating the dominating prefix.
-  if (!Recovered)
+  // A linked Linux register thunk is bound to the parent's absolute
+  // label array. The generic cross-instruction slice can also recover
+  // its base, but does not carry the slot relocations or the cold part.
+  // Leave this reader to the exact constant-base proof below.
+  const bool RetainedLabels = Rec.IsTableBranch && Img.X86LinuxSites;
+  if (!Recovered && !RetainedLabels)
     Recovered =
         tryCrossInstrRelativeTable(Img, Rec, Info, &CandidateEvidenceBudget);
   if (Info.IncompleteGuardDomain) {
@@ -2672,8 +2680,7 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
     // Prepay the candidate target read/copy, checked copy, sanity walk, final
     // target validation, and authoritative-owner walk before any of those
     // vectors are materialized.
-    if (!PrepayPhysicalTargetInventory(ExpectedTargets,
-                                       /*ValidationPasses=*/4))
+    if (!PrepayPhysicalTargetInventory(ExpectedTargets, /*ValidationPasses=*/4))
       return false;
     std::vector<va_t> CandidateTargets = Candidate.ExplicitTargets;
     if (CandidateTargets.empty())
@@ -2736,8 +2743,7 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
     // for every decoded slot.  Prepay all attacker-shaped inventories before
     // scanning any of them; a failed charge is resource incompleteness and is
     // handled transactionally by the candidate outcome.
-    if (!PrepayPhysicalTargetInventory(ExpectedTargets,
-                                       /*ValidationPasses=*/1))
+    if (!PrepayPhysicalTargetInventory(ExpectedTargets, /*ValidationPasses=*/1))
       return std::nullopt;
     std::vector<va_t> Targets =
         readTableEntries(Img, Candidate, nullptr,
@@ -2762,8 +2768,7 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
           AuthoritativeCurrentFuncRange &&
           Target > AuthoritativeCurrentFuncRange->first &&
           Target < AuthoritativeCurrentFuncRange->second;
-      const bool IsOwnedFragment = isExplicitlyOwnedFunctionFragment(
-          Img, CurrentFuncEntry, Target, ExecutableCodeOwners);
+      const bool IsOwnedFragment = isCurrentOwnedFragment(Target);
       const bool IsCallableEntry =
           Target == CurrentFuncEntry || isKnownFunctionEntry(Target) ||
           Img.hasFunctionSymbolAt(Target, ExecutableCodeOwners);
@@ -3793,6 +3798,57 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
     Info.MaxEntries = JointAbsoluteCoordinates->back() + 1;
     Info.IndexDomainAuthenticated = true;
   }
+  // A precise guard and the independent mask fallback must agree on
+  // the physical definition. A data-only alternative is not a CFG edge.
+  if (Img.Arch == Arch::AArch64 && Img.AArch64LinuxKernel &&
+      Info.TableLoadAddr != InvalidVA && Info.IndexValueAtUse.isReg()) {
+    const auto Block = BlockStarts.upper_bound(Rec.Addr);
+    using Spans = llvm::SmallVector<std::pair<va_t, va_t>, 2>;
+    std::optional<llvm::DenseMap<va_t, Spans>> Inputs;
+    auto Incoming = [&](va_t At) -> llvm::ArrayRef<std::pair<va_t, va_t>> {
+      // Build once, only when a potentially patched selector is live-in.
+      if (!Inputs) {
+        if (!consumeCandidateProducts(
+                {{Insns.size(), 2}, {BlockStarts.size(), 1}}))
+          return {};
+        Inputs.emplace();
+        auto Next = BlockStarts.begin();
+        va_t Start = InvalidVA;
+        for (const auto &[PC, Term] : Insns) {
+          while (Next != BlockStarts.end() && *Next <= PC)
+            Start = *Next++;
+          if (Start != InvalidVA && Term.Size == 4 && Term.IsBranch &&
+              !Term.IsIndirect && !Term.IsRet && !Term.IsCond && !Term.IsCall &&
+              Term.BranchTarget != InvalidVA)
+            (*Inputs)[Term.BranchTarget].emplace_back(Start, PC + 4);
+        }
+      }
+      auto P = Inputs->find(At);
+      if (P == Inputs->end())
+        return {};
+      return P->second;
+    };
+    auto It = Insns.end();
+    auto Previous = [&](va_t PC) -> llvm::ArrayRef<LowOp> {
+      if (It == Insns.begin() || std::prev(It)->first != PC) {
+        if (!consumeCandidateEvidence(orderedLookupWork(Insns.size())))
+          return {};
+        It = Insns.upper_bound(PC);
+        if (It == Insns.begin() || std::prev(It)->first != PC)
+          return {};
+      }
+      return (--It)->second.Ops;
+    };
+    if (Block != BlockStarts.begin() && !Insns.empty() &&
+        !aarch64::stableMaskedDispatch(
+            Img, *std::prev(Block), Info.TableLoadAddr, Rec.Addr,
+            Info.IndexValueAtUse,
+            {Insns.begin()->first, Insns.rbegin()->first + 4}, Previous,
+            Incoming, CandidateEvidenceBudget)) {
+      CandidateEvidenceAnalysisIncomplete = true;
+      return {};
+    }
+  }
   bool GuardFound = Info.IndexDomainAuthenticated;
   bool AuthenticatedGuardUsesDefinedOccurrenceRoots = false;
   if (!GuardFound && (!GuardedGroupProofContext || FiniteJointGOTOFF)) {
@@ -3971,6 +4027,19 @@ std::vector<va_t> CFGBuilder::resolveJumpTable(const BinaryImage &Img,
   }
   if (AbsCodePtrRun >= limits::kMinJumpTableEntries)
     Info.PhysicalCapacity = std::max(Info.PhysicalCapacity, AbsCodePtrRun);
+
+  // Retained Linux labels have an exact physical extent, not an implicit
+  // selector bound. The regular all-path domain and alias proofs still apply.
+  if (RetainedLabels) {
+    const auto *Table = x86LinuxLabelTable(Img, CurrentFuncEntry);
+    if (!Table || !CurrentLabelPart.contains(Table->Cold) ||
+        !InspectAbsoluteRun || Info.BaseAddr != Table->Base ||
+        Info.EntrySize != Img.getPointerSize() ||
+        PhysicalEntryStride != Info.EntrySize || !Info.RelocAbsolute ||
+        Info.IsRelative || Info.IsSigned ||
+        Info.PhysicalCapacity != Table->Bytes / Info.EntrySize)
+      return {};
+  }
 
   // A physical pointer table whose exact LOAD/address roles include a local
   // basic-block destination is still an indirect dispatch when its selector-

@@ -23,6 +23,7 @@
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 
 #include "../../AArch64ImmediateMemoryBase.h"
+#include "../AArch64/LinuxCallDeclaration.h"
 #include "../MIPS/LLVMRecordABI.h"
 #include "../eh/SEHHandlerResume.h"
 
@@ -60,8 +61,10 @@
 #include "neverd/ir/med/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/MedCodeIdentity.h"
 #include "neverd/ir/med/MedRawEnvironment.h"
+#include "neverd/ir/med/MedTypePass.h"
 #include "neverd/ir/med/X86/X86CompactShape.h"
 #include "neverd/ir/med/X86/X86FourSourceShape.h"
+#include "neverd/ir/med/X86/X86LinuxNativeFrame.h"
 #include "neverd/ir/med/X86/X86RegistrationEntry.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
@@ -754,12 +757,14 @@ llvm::Function *MedLLVMEmitter::declareFunc(const MedFunc &Func) {
   // Widen to the GPR width so the return is explicitly zero-extended.  (x86-64
   // needs no such fix: its 32-bit writes auto-zero the upper EAX→RAX bits.)
   // A source projection can also expose the low bytes proved by type
-  // inference when the rest of the register has no recovered value.
+  // inference when the rest of the register has no recovered value, or
+  // forward a typed W0 result without widening the source declaration.
   if (TargetArch == Arch::AArch64 && RetType->isIntegerTy() &&
       RetType->getIntegerBitWidth() < 64 &&
       !(PreserveUnknownSourceValues &&
         ((Func.SourceParametersBound && Func.SourceTypeHint) ||
-         Func.DefinedReturnBytes * 8 >= RetType->getIntegerBitWidth())))
+         Func.DefinedReturnBytes * 8 >= RetType->getIntegerBitWidth() ||
+         (RetType->isIntegerTy(32) && forwardedAArch64WordResult(Func)))))
     RetType = llvm::Type::getInt64Ty(*Ctx);
 
   auto ParamIRType = [&](uint16_t Size) -> llvm::Type * {
@@ -896,6 +901,12 @@ llvm::Function *MedLLVMEmitter::declareFunc(const MedFunc &Func) {
       ParamTypes.size() == Func.Params.size())
     LLVMFunc->addFnAttr(LLVMSourceI386Regparm,
                         std::to_string(*Func.I386Regparm));
+  else if (TargetArch == Arch::X86 && PreserveUnknownSourceValues && Img &&
+           !Func.SourceTypeHint && !Func.AnalystStackFrame &&
+           !Func.IsVariadic && ParamTypes.size() == 1 &&
+           ParamTypes.front()->isIntegerTy(32) &&
+           !i386LinuxECXFrame(*Img, Func.Entry, Func.Name).empty())
+    LLVMFunc->addFnAttr(LLVMSourceI386ECXArgument);
   if (PreserveUnknownSourceValues && Func.SourceParametersBound &&
       Func.SourceTypeHint && Func.ReturnType &&
       Func.ReturnType->Kind == NdTypeKind::Int && Func.ReturnType->IsSigned &&
@@ -1223,6 +1234,7 @@ std::pair<bool, bool> MedLLVMEmitter::checkBodies(
 static std::shared_ptr<const MedLLVMEmitter::DirectCalls>
 directCallShapes(const std::vector<MedFunc> &Funcs, const BinaryImage *Image) {
   auto Calls = std::make_shared<MedLLVMEmitter::DirectCalls>();
+  const bool ArmKernel = Image && Image->AArch64LinuxKernel;
   const bool Kernel32 = Image && Image->Arch == Arch::X86 && Image->isELF() &&
                         isLinuxKernelTypeImage(*Image);
   for (const auto &Func : Funcs)
@@ -1235,6 +1247,16 @@ directCallShapes(const std::vector<MedFunc> &Funcs, const BinaryImage *Image) {
       if (!Inserted) {
         It->second.Minimum = std::min(It->second.Minimum, Count);
         It->second.Maximum = std::max(It->second.Maximum, Count);
+      }
+      if (ArmKernel && (Inserted || It->second.LinuxDeclaration)) {
+        const auto *Signature =
+            aarch64LinuxDirectDeclaration(CI, CI.TargetAddr);
+        auto &Known = It->second.LinuxDeclaration;
+        if (Inserted)
+          Known = Signature;
+        else if (Signature != Known &&
+                 (!Signature || !equalSourceABIs(*Known, *Signature)))
+          Known = nullptr;
       }
     }
   if (Kernel32)
@@ -1594,6 +1616,7 @@ std::unique_ptr<llvm::Module> MedLLVMEmitter::emitImpl(
 
   EmittedFuncNames.clear();
   PEImportCNames.clear();
+  ELFLinkOwners.reset();
   FuncNames.clear();
 
   // LowIR ownership establishes which relocation slots a recovered table may

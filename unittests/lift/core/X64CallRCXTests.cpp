@@ -168,6 +168,7 @@ TEST(X64CallRCX, PreservesTheX87EnvironmentAcrossTheOriginalCall) {
 TEST(X64CallRCX, FocusedHighCLinksOnlyTheExactDebugTarget) {
   class Names : public NullDebugContext {
   public:
+    bool HasSignature = false;
     std::optional<FunctionSym> resolveFunction(va_t VA) const override {
       if (VA < 0x2000 || VA >= 0x2010)
         return std::nullopt;
@@ -175,6 +176,15 @@ TEST(X64CallRCX, FocusedHighCLinksOnlyTheExactDebugTarget) {
       S.Addr = 0x2000;
       S.Size = 16;
       S.Name = "named_callee";
+      return S;
+    }
+
+    std::optional<FunctionSym> resolveCallSignature(va_t VA) const override {
+      if (!HasSignature || VA != 0x2000)
+        return std::nullopt;
+      auto S = *resolveFunction(VA);
+      S.ReturnType = NdType::makeInt(4, true);
+      S.Params.emplace_back("value", NdType::makeInt(4, true));
       return S;
     }
   } Debug;
@@ -213,6 +223,18 @@ TEST(X64CallRCX, FocusedHighCLinksOnlyTheExactDebugTarget) {
       << C;
   EXPECT_NE(C.find("(uintptr_t)neverd_code_named_callee"), std::string::npos)
       << C;
+
+  // The same omitted entry now has a stated call signature. Its address
+  // must link under the C name of the separately emitted definition.
+  Debug.HasSignature = true;
+  std::string Typed;
+  llvm::raw_string_ostream TypedOS(Typed);
+  ASSERT_TRUE(HighCEmitter().emit({F}, TypedOS, Options, &Debug));
+  EXPECT_NE(Typed.find("extern int32_t named_callee(int32_t"),
+            std::string::npos)
+      << Typed;
+  EXPECT_NE(Typed.find("(uintptr_t)named_callee"), std::string::npos) << Typed;
+  EXPECT_EQ(Typed.find("neverd_code_named_callee"), std::string::npos) << Typed;
 }
 
 TEST(X64CallRCX, MissingRegisterSlotsRequireIndependentUnreadProof) {

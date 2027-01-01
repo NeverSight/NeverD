@@ -27,6 +27,7 @@
 #include "neverd/support/ARM/ARMTrap.h"
 #include "neverd/support/ARM/ThumbITState.h"
 #include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/BranchEncoding.h"
 #include "neverd/support/ISAEncoding.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -423,6 +424,183 @@ std::optional<va_t> armExchangeTarget(const BinaryImage &Img, va_t Pointer,
   return Target;
 }
 
+namespace {
+
+// ARMv4T lacks BLX. In ARM state MOV lr,pc immediately before BX
+// writes the address of the instruction following BX into lr.
+std::optional<va_t> linkedExchange(const BinaryImage &Img, va_t At) {
+  constexpr auto Width = branch::ArmInstructionBytes;
+  constexpr auto Prefix = 2 * Width;
+  if (At < Prefix || At % Width)
+    return std::nullopt;
+  const auto *Bytes = Img.readVA(At - Prefix, Prefix + Width);
+  if (!Bytes ||
+      !branch::ArmSetLinkFromPC.matches(readLE<uint32_t>(Bytes + Width)))
+    return std::nullopt;
+  const auto Jump = readLE<uint32_t>(Bytes + Prefix);
+  if (!branch::ArmBranchExchangeRegister.matches(Jump))
+    return std::nullopt;
+  const auto Register = branch::ArmExchangeRegister.extract(Jump);
+  const auto Producer = readLE<uint32_t>(Bytes);
+  if (Register > (armreg::R12 - armreg::R0) / sizeof(uint32_t) ||
+      branch::ArmAddressRegister.extract(Producer) != Register)
+    return std::nullopt;
+
+  // The PC read by the producer is exactly the address of BX.
+  const uint32_t PC = static_cast<uint32_t>(At);
+  uint32_t Pointer;
+  if (branch::ArmLoadLiteralWord.matches(Producer)) {
+    const auto Delta = branch::ArmLoadImm12.extract(Producer);
+    const uint32_t Literal =
+        branch::ArmPositiveOffset.extract(Producer) ? PC + Delta : PC - Delta;
+    if (Literal % sizeof(uint32_t) ||
+        !Img.readOnlyAfterRelocations(Literal, sizeof(uint32_t)))
+      return std::nullopt;
+    const auto *Word = Img.readVA(Literal, sizeof(uint32_t));
+    if (!Word)
+      return std::nullopt;
+    Pointer = readLE<uint32_t>(Word);
+  } else if (branch::ArmAddPCImmediate.matches(Producer) ||
+             branch::ArmSubtractPCImmediate.matches(Producer)) {
+    const uint32_t Delta =
+        llvm::rotr(branch::ArmModifiedImm8.extract(Producer),
+                   2 * branch::ArmModifiedRotation.extract(Producer));
+    Pointer =
+        branch::ArmAddPCImmediate.matches(Producer) ? PC + Delta : PC - Delta;
+  } else {
+    return std::nullopt;
+  }
+  const auto State =
+      (Pointer & 1u) ? InstructionMode::Thumb : InstructionMode::ARM;
+  if (auto Target = armExchangeTarget(Img, Pointer, State))
+    if (Img.isCodeRange(*Target,
+                        (Pointer & 1u) ? arm::kThumbInsnSize : arm::kInsnSize))
+      return Target;
+  return std::nullopt;
+}
+
+} // namespace
+
+// Mode discovery keeps every known side entrance to raw code at a span
+// boundary. A proof over adjacent instructions may not cross one.
+static const ARMCodeRegion *rawARMSpan(const BinaryImage &Img, va_t Begin,
+                                       ARMCodeRegionKind Kind) {
+  if (Img.Arch != Arch::ARM || Img.Format != BinaryFormat::Raw ||
+      !Img.ARMReachabilityConstrained)
+    return nullptr;
+  const auto &Regions = Img.ARMReachableCodeRegions;
+  const auto It = llvm::upper_bound(
+      Regions, Begin, [](va_t Address, const ARMCodeRegion &Region) {
+        return Address < Region.Start;
+      });
+  if (It == Regions.begin())
+    return nullptr;
+  const auto &Region = *std::prev(It);
+  return Region.Kind == Kind && Begin < Region.End ? &Region : nullptr;
+}
+
+std::optional<va_t> armLinkedExchangeTarget(const BinaryImage &Img, va_t Entry,
+                                            va_t At) {
+  if (Img.Arch != Arch::ARM || Img.Format != BinaryFormat::Raw ||
+      !Img.ARMReachabilityConstrained || At < branch::ArmPCOffset ||
+      Img.instructionModeAt(At + arm::kInsnSize) != InstructionMode::ARM)
+    return std::nullopt;
+  const va_t Begin = At - branch::ArmPCOffset;
+  if (Begin < Entry && Entry <= At)
+    return std::nullopt;
+  const auto *Span = rawARMSpan(Img, Begin, ARMCodeRegionKind::ARM);
+  if (!Span || Span->End - Begin < branch::ArmPCOffset + arm::kInsnSize)
+    return std::nullopt;
+  const auto Target = linkedExchange(Img, At);
+  if (!Target || !Img.ARMVeneerTargets.count(*Target))
+    return std::nullopt;
+  return Target;
+}
+
+namespace {
+
+// Thumb-1 arithmetic cannot store through an alias, adjust SP, write LR
+// or transfer control. ADD r7,sp,#imm likewise only defines r7.
+bool thumbFrameSafe(uint16_t Word) {
+  return branch::ThumbLowImmediate.matches(Word) ||
+         branch::ThumbLowALU.matches(Word) ||
+         branch::ThumbFrameBase.matches(Word);
+}
+
+// Prove a return at BX. When checking a BL destination, require the
+// entire destination span to be a leaf. This bounds the depth to one
+// and rules out callees that overwrite the caller's saved link.
+bool checkThumbLink(const BinaryImage &Img, va_t Entry, std::optional<va_t> BX,
+                    size_t &Budget) {
+  constexpr size_t Half = arm::kThumbInsnSize;
+  const auto *Span = rawARMSpan(Img, Entry, ARMCodeRegionKind::Thumb);
+  if (!Span || Entry % Half || Span->End - Entry < Half)
+    return false;
+  const va_t At = BX.value_or(Span->End - Half);
+  if (At < Entry || At > Span->End - Half || At % Half ||
+      (At - Entry) / Half >= Budget)
+    return false;
+  const size_t Length = At - Entry;
+  Budget -= Length / Half + 1;
+  const auto *Bytes = Img.readVA(Entry, Length + Half);
+  if (!Bytes)
+    return false;
+  const auto Read = [&](size_t I) { return readLE<uint16_t>(Bytes + I); };
+  const auto Jump = Read(Length);
+  const auto Save = Read(0);
+  if (!branch::ThumbPushWithLink.matches(Save)) {
+    if (BX || !branch::ThumbReturnLR.matches(Jump))
+      return false;
+    for (size_t I = 0; I < Length; I += Half)
+      if (!thumbFrameSafe(Read(I)))
+        return false;
+    return true;
+  }
+  const auto Reg = branch::ThumbExchangeSource.extract(Jump);
+  if (Length < 2 * Half || !branch::ThumbBranchExchangeRegister.matches(Jump) ||
+      Reg >= branch::ThumbStackRegisters.Width)
+    return false;
+  const auto Pop = Read(Length - Half);
+  if (!branch::ThumbPopLow.matches(Pop) ||
+      branch::ThumbStackRegisters.extract(Pop) != (1u << Reg))
+    return false;
+  // The saved LR is above the saved low registers. Require the matching
+  // restore before the single-register POP that feeds BX.
+  size_t End = Length - Half;
+  const auto Low = branch::ThumbStackRegisters.extract(Save);
+  if (Low) {
+    if (End < 2 * Half)
+      return false;
+    End -= Half;
+    const auto Restore = Read(End);
+    if (!branch::ThumbPopLow.matches(Restore) ||
+        branch::ThumbStackRegisters.extract(Restore) != Low)
+      return false;
+  }
+  for (size_t I = Half; I < End; I += Half) {
+    if (thumbFrameSafe(Read(I)))
+      continue;
+    if (!BX || End - I < 2 * Half ||
+        !branch::ThumbWideBranchHigh.matches(Read(I)) ||
+        !branch::Thumb1LinkLow.matches(Read(I + Half)))
+      return false;
+    const auto BL =
+        decodeDirectBranch(Arch::ARM, InstructionMode::Thumb, Bytes + I,
+                           End - I, Entry + I, {.Calls = true});
+    if (!BL || BL->Length != 2 * Half || !BL->TargetIsThumb || !BL->target() ||
+        !checkThumbLink(Img, *BL->target(), std::nullopt, Budget))
+      return false;
+    I += Half;
+  }
+  return true;
+}
+
+} // namespace
+
+bool thumbPopsSavedLink(const BinaryImage &Img, va_t Entry, va_t At) {
+  size_t Budget = limits::loader::kThumbSavedLinkHalfwords;
+  return checkThumbLink(Img, Entry, At, Budget);
+}
 void recordARMCodePointerMode(BinaryImage &Img, uint64_t Pointer,
                               ARMCodePointerUse Use) {
   if (Img.Arch != Arch::ARM || Img.IsRelocatable || Pointer > UINT32_MAX)
@@ -692,7 +870,7 @@ struct InstructionFacts {
     // `blx #imm`: the target runs in the other instruction set.
     SwitchesMode = 1u << 4,
     Trap = 1u << 5,
-    // `svc #0`: a system call, which may end the program.
+    // A supervisor call may clobber registers. Linux svc #0 may exit.
     SupervisorCall = 1u << 6,
     WritesR7 = 1u << 7,
     // The value it gives r7, in R7, is known.
@@ -702,13 +880,14 @@ struct InstructionFacts {
     AddsPC = 1u << 11,
     PopsPC = 1u << 12,
     UnknownWrites = 1u << 13,
+    TakesAddress = 1u << 14,
   };
   /// The first non-negative immediate of a call or jump: its target.
   va_t Target = InvalidVA;
   /// Where the literal a PC-relative load reads starts, from the instruction.
   int32_t LiteralOffset = 0;
   uint32_t R7 = 0;
-  /// The word a PC-relative load gives LoadedRegister.
+  /// The word a PC-relative load or ADR gives LoadedRegister.
   uint32_t LoadedWord = 0;
   uint16_t Flags = 0;
   /// The general-purpose registers it writes, as gprBit.
@@ -721,6 +900,7 @@ struct InstructionFacts {
   uint8_t LoadedRegister = kNoRegister;
   uint8_t AddedRegister = kNoRegister;
   uint8_t CalledRegister = kNoRegister;
+  uint8_t ExchangeRegister = kNoRegister;
 
   bool has(uint16_t Flag) const { return (Flags & Flag) != 0; }
 };
@@ -1893,6 +2073,11 @@ struct ARMModeDiscovery::State {
                                  regionKind(Reached)};
       if (!Img.ARMReachableCodeRegions.empty() &&
           Img.ARMReachableCodeRegions.back().End == Region.Start &&
+          // Keep side entrances visible to raw ARM sequence proofs. A
+          // branch directly to MOV or BX may bypass its producer.
+          (Img.Format != BinaryFormat::Raw ||
+           (!Origins.count({Address, Reached}) &&
+            !Entries.count({Address, Reached}))) &&
           Img.ARMReachableCodeRegions.back().Kind == Region.Kind)
         Img.ARMReachableCodeRegions.back().End = Region.End;
       else
@@ -1969,11 +2154,26 @@ InstructionFacts ARMModeDiscovery::State::decodeFacts(va_t Cur,
   if (IsCall && Insn->id == ARM_INS_BLX && Insn->detail->arm.op_count == 1 &&
       Insn->detail->arm.operands[0].type == ARM_OP_REG)
     F.CalledRegister = gprIndex(Insn->detail->arm.operands[0].reg);
+  if (Img.Format == BinaryFormat::Raw && Insn->id == ARM_INS_BX &&
+      Insn->detail->arm.op_count == 1 &&
+      Insn->detail->arm.operands[0].type == ARM_OP_REG) {
+    const unsigned Reg = Insn->detail->arm.operands[0].reg;
+    if (Reg == ARM_REG_PC && Mode == InstructionMode::Thumb &&
+        Cur % arm::kInsnSize == 0 && F.Size == arm::kThumbInsnSize &&
+        branch::ThumbBranchExchangePC.matches(readLE<uint16_t>(Insn->bytes))) {
+      F.Target = Cur + branch::ThumbPCOffset;
+      F.Flags |= InstructionFacts::SwitchesMode;
+    } else {
+      F.ExchangeRegister = gprIndex(Reg);
+    }
+  }
   if (isARMResumableTrapInstruction(Insn->id))
     F.Flags |= InstructionFacts::Trap;
-  if (Insn->id == ARM_INS_SVC && Insn->detail->arm.op_count == 1 &&
-      Insn->detail->arm.operands[0].type == ARM_OP_IMM &&
-      Insn->detail->arm.operands[0].imm == 0)
+  if (Insn->id == ARM_INS_SVC &&
+      (Img.Format == BinaryFormat::Raw ||
+       (Insn->detail->arm.op_count == 1 &&
+        Insn->detail->arm.operands[0].type == ARM_OP_IMM &&
+        Insn->detail->arm.operands[0].imm == 0)))
     F.Flags |= InstructionFacts::SupervisorCall;
   uint16_t Read[64], Written[64];
   uint8_t ReadCount = 0, WriteCount = 0;
@@ -2009,6 +2209,21 @@ InstructionFacts ARMModeDiscovery::State::decodeFacts(va_t Cur,
     F.Flags |= InstructionFacts::LoadsWord;
     F.LoadedRegister = gprIndex(Loaded->first);
     F.LoadedWord = Loaded->second;
+  }
+  if (Img.Format == BinaryFormat::Raw && Mode == InstructionMode::ARM &&
+      (Insn->id == ARM_INS_ADD || Insn->id == ARM_INS_SUB)) {
+    const auto &Arm = Insn->detail->arm;
+    if (Arm.cc == ARMCC_AL && !Arm.update_flags && Arm.op_count == 3 &&
+        Arm.operands[0].type == ARM_OP_REG &&
+        Arm.operands[1].type == ARM_OP_REG &&
+        Arm.operands[1].reg == ARM_REG_PC &&
+        Arm.operands[2].type == ARM_OP_IMM) {
+      const uint32_t PC = static_cast<uint32_t>(Cur + branch::ArmPCOffset);
+      const uint32_t Offset = static_cast<uint32_t>(Arm.operands[2].imm);
+      F.LoadedWord = Insn->id == ARM_INS_ADD ? PC + Offset : PC - Offset;
+      F.LoadedRegister = gprIndex(Arm.operands[0].reg);
+      F.Flags |= InstructionFacts::TakesAddress;
+    }
   }
   if (const auto Added = pcAddedRegister(*Insn)) {
     F.Flags |= InstructionFacts::AddsPC;
@@ -2304,7 +2519,8 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
       // instruction. Linked code and rewritten functions both use this
       // veneer, including when no section table survives.
       const size_t Offset = static_cast<size_t>(Cur - Seg->VA);
-      if (Mode == InstructionMode::ARM && F.Size == arm::kInsnSize &&
+      if (Img.Format != BinaryFormat::Raw && Mode == InstructionMode::ARM &&
+          F.Size == arm::kInsnSize &&
           Seg->Data.size() - Offset >= arm::kLdrPCTrampLen &&
           Img.isCodeRange(Cur, arm::kLdrPCTrampLen) &&
           readLE<uint32_t>(Seg->Data.data() + Offset) == arm::kLdrPC) {
@@ -2319,8 +2535,13 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
           LiteralTransferCandidates.emplace(Target, TargetMode);
         }
       }
-      const bool IsCall = F.has(InstructionFacts::Call);
-      const bool IsJump = F.has(InstructionFacts::Jump);
+      const bool LinkedBX = F.ExchangeRegister != kNoRegister &&
+                            Mode == InstructionMode::ARM &&
+                            Cur - Start >= branch::ArmPCOffset &&
+                            (KnownAddresses & (1u << F.ExchangeRegister)) &&
+                            linkedExchange(Img, Cur).has_value();
+      const bool IsCall = LinkedBX || F.has(InstructionFacts::Call);
+      const bool IsJump = !LinkedBX && F.has(InstructionFacts::Jump);
       const bool Conditional = F.has(InstructionFacts::Conditional);
       if (F.Target != InvalidVA && Img.isCodeAddress(F.Target)) {
         InstructionMode TargetMode = Mode;
@@ -2336,7 +2557,8 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
       // A trap does not go on, and neither does exit or exit_group: the
       // EABI passes the call number in r7 and ignores the immediate.
       bool Stops = F.has(InstructionFacts::Trap);
-      if (F.has(InstructionFacts::SupervisorCall) && R7 && isExitSyscall(*R7)) {
+      if (Img.Format != BinaryFormat::Raw &&
+          F.has(InstructionFacts::SupervisorCall) && R7 && isExitSyscall(*R7)) {
         Bits |= HalfwordMap::Exits;
         Stops = true;
       }
@@ -2357,6 +2579,23 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
         FollowARMAddress(Next, Cur);
         if (TakenAddresses.count({Next, InstructionMode::ARM}))
           LiteralTransferCandidates.emplace(Next, InstructionMode::ARM);
+      }
+      // A cartridge literal or ADR is code evidence only when BX
+      // consumes its result along this path.
+      if (F.ExchangeRegister != kNoRegister &&
+          (KnownAddresses & (1u << F.ExchangeRegister))) {
+        const uint32_t Pointer = Addresses[F.ExchangeRegister];
+        const auto State =
+            (Pointer & 1u) ? InstructionMode::Thumb : InstructionMode::ARM;
+        const auto Width =
+            (Pointer & 1u) ? arm::kThumbInsnSize : arm::kInsnSize;
+        if (const auto Target = armExchangeTarget(Img, Pointer, State);
+            Target && Img.isCodeRange(*Target, Width)) {
+          Pending.emplace_back(*Target, State);
+          Origins.try_emplace({*Target, State}, Cur);
+          Entries.emplace(*Target, State);
+          LiteralTransferCandidates.emplace(*Target, State);
+        }
       }
       if (F.CalledRegister != kNoRegister &&
           (KnownAddresses & (1u << F.CalledRegister))) {
@@ -2412,6 +2651,13 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
         }
       }
       KnownWords &= ~F.Written;
+      if (Img.Format == BinaryFormat::Raw &&
+          (IsCall || IsJump ||
+           F.has(InstructionFacts::UnknownWrites | InstructionFacts::Trap |
+                 InstructionFacts::SupervisorCall))) {
+        KnownWords = 0;
+        KnownAddresses = 0;
+      }
       if (IsCall || IsJump)
         IndexedCallback = InvalidVA;
       if (IsCall) {
@@ -2429,6 +2675,15 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
         LoadedWords[F.LoadedRegister] = F.LoadedWord;
         WordSources[F.LoadedRegister] =
             Cur + static_cast<va_t>(static_cast<int64_t>(F.LiteralOffset));
+      }
+      if (Img.Format == BinaryFormat::Raw && F.LoadedRegister != kNoRegister &&
+          !F.has(InstructionFacts::UnknownWrites) &&
+          (F.has(InstructionFacts::TakesAddress) ||
+           (F.has(InstructionFacts::LoadsWord) &&
+            WordSources[F.LoadedRegister] % sizeof(uint32_t) == 0 &&
+            fixedBytes(WordSources[F.LoadedRegister], sizeof(uint32_t))))) {
+        KnownAddresses |= uint16_t(1u << F.LoadedRegister);
+        Addresses[F.LoadedRegister] = F.LoadedWord;
       }
       if (Stops && !Conditional)
         break;

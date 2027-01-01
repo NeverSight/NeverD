@@ -22,6 +22,7 @@
 namespace llvm {
 class CallBase;
 class CallInst;
+class raw_ostream;
 } // namespace llvm
 
 namespace neverd {
@@ -42,6 +43,15 @@ struct X86EntryWord {
 /// Snapshot adjacent guest inputs before C can reuse any of their registers.
 std::optional<std::string>
 renderX86EntryWords(Arch A, llvm::ArrayRef<X86EntryWord> Inputs);
+
+/// Open a native entry and its private C body for a context save. The C
+/// signature must take only ordinary integer/pointer arguments, each one slot.
+/// On false nothing was written and the original entry still owns the body.
+bool writeX64InterruptedEntry(llvm::raw_ostream &OS, llvm::StringRef Signature,
+                              llvm::StringRef Name, llvm::StringRef Result,
+                              llvm::StringRef Declarator, unsigned Arguments,
+                              llvm::ArrayRef<uint64_t> Registers);
+std::string x64InterruptedValue(uint64_t Register);
 
 /// Read a guest input at function entry, not at its use.
 std::string renderX86LinuxEntry(Arch A, uint64_t Register, uint16_t Bytes);

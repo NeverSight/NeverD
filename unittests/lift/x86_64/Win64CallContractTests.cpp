@@ -7261,6 +7261,66 @@ int main(void) {
         {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
 }
 
+TEST(CallExitRegisters, DispatchPhiRetainsOnlyObservedTransport) {
+  // A large jump table can carry the same register around a loop on
+  // hundreds of edges. Its only incoming load must be defined whenever
+  // we print that transfer. Repeated loop edges are not observations.
+  for (bool Observed : {false, true}) {
+    SCOPED_TRACE(Observed);
+    llvm::LLVMContext Context;
+    llvm::Module Module("dispatch-phi", Context);
+    Module.setDataLayout("e-p:64:64");
+    auto *Word = llvm::Type::getInt32Ty(Context);
+    auto *Ptr = llvm::PointerType::getUnqual(Context);
+    auto *Function = llvm::Function::Create(
+        llvm::FunctionType::get(Word, {Word, Ptr}, false),
+        llvm::GlobalValue::ExternalLinkage, "dispatch_value", Module);
+    auto *Entry = llvm::BasicBlock::Create(Context, "entry", Function);
+    auto *Read = llvm::BasicBlock::Create(Context, "read", Function);
+    auto *Loop = llvm::BasicBlock::Create(Context, "loop", Function);
+    auto *Exit = llvm::BasicBlock::Create(Context, "exit", Function);
+    llvm::IRBuilder<> Builder(Entry);
+    auto *Index = Function->getArg(0);
+    auto *Unknown = llvm_source_unknown::create(Builder, Word);
+    Builder.CreateCondBr(Builder.CreateICmpEQ(Index, Builder.getInt32(0)), Loop,
+                         Read);
+    Builder.SetInsertPoint(Read);
+    auto *Input = Builder.CreateLoad(Word, Function->getArg(1), "payload");
+    Builder.CreateBr(Loop);
+    Builder.SetInsertPoint(Loop);
+    constexpr unsigned Cases = 128;
+    auto *Carrier = Builder.CreatePHI(Word, Cases + 2, "carrier");
+    Carrier->addIncoming(Unknown, Entry);
+    Carrier->addIncoming(Input, Read);
+    auto *Dispatch = Builder.CreateSwitch(Index, Exit, Cases);
+    for (unsigned I = 1; I <= Cases; ++I) {
+      Dispatch->addCase(Builder.getInt32(I), Loop);
+      Carrier->addIncoming(Carrier, Loop);
+    }
+    Builder.SetInsertPoint(Exit);
+    Builder.CreateRet(Observed ? static_cast<llvm::Value *>(Carrier) : Index);
+    ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+    std::string Source;
+    llvm::raw_string_ostream Output(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(Module, Output));
+    EXPECT_EQ(Source.find("__builtin_trap") != std::string::npos, Observed);
+    if (!Observed) {
+      EXPECT_EQ(Source.find("carrier"), std::string::npos);
+      EXPECT_EQ(Source.find("payload"), std::string::npos);
+    }
+    const std::string Oracle = R"(
+int main(void) {
+  uint32_t input = 173;
+  return dispatch_value(257, &input) != )" +
+                               std::string(Observed ? "173" : "257") + R"(;
+}
+)";
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Source + Oracle, {Level, "-Werror=uninitialized"});
+  }
+}
+
 TEST(CallExitRegisters, TypedMemberStoresRetainUnknownExpressions) {
   for (const TypeRef &Field :
        {NdType::makeInt(8, false), NdType::makePtr(NdType::makeVoid()),
@@ -10764,9 +10824,9 @@ TEST(Win64CallContract, AnArgumentSetInItsLowByteIsThatByte) {
 #define SYMBOL_PREFIX_(prefix) #prefix
 #define SYMBOL_PREFIX(prefix) SYMBOL_PREFIX_(prefix)
 static uint64_t value;
-uint64_t value_provider(void)
+uint64_t value_provider(uint64_t object)
     __asm__(SYMBOL_PREFIX(__USER_LABEL_PREFIX__) "value_of");
-uint64_t value_provider(void) { return value; }
+uint64_t value_provider(uint64_t object) { (void)object; return value; }
 static uint64_t callback(uint64_t first, uint8_t flag) { return first + flag; }
 static uint64_t second(uint64_t first, uint64_t flags) {
   (void)first;

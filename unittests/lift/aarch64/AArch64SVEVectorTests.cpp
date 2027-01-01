@@ -1082,6 +1082,27 @@ std::string llvmLeafSource(const MedFunc &F,
 
 } // namespace
 
+TEST(AArch64SVEVector, ConditionalUpperResetKeepsItsLocalFFRSource) {
+  for (bool GuardFFR : {false, true}) {
+    // cbz x2, .+8; mov v9.16b,v9.16b; pfalse p3.b; pfalse p15.b
+    std::vector<uint32_t> Words{0xb4000042, 0x4ea91d29, 0x2518e403, 0x2518e40f};
+    if (GuardFFR)
+      Words.push_back(0x36000040);                       // tbz w0,#0,ret
+    Words.insert(Words.end(), {0x25289060, kCPAReturn}); // wrffr p3.b; ret
+    const auto F = liftSVELeaf(sveLeafImage(Words));
+    ASSERT_TRUE(F.AArch64SVEContextRestore);
+    for (const auto &Source : {highSource(F), llvmLeafSource(F, Words)})
+      compileSource(Source, Words, /*ExactText=*/true);
+
+    // This edge skips the definition of P3. P15 cannot establish its value.
+    Words.front() = 0xb4000062;
+    expectStateRejected(liftSVELeaf(sveLeafImage(Words)));
+    Words.front() = 0xb4000042;
+    Words[1] = 0x94000020; // a real call, not an upper-vector reset
+    expectStateRejected(liftSVELeaf(sveLeafImage(Words)));
+  }
+}
+
 TEST(AArch64SVEVector, PhysicalPredicateAndUpperVectorClearsReachBothCSources) {
   constexpr uint32_t ClearZ9 = 0x4EA91D29; // mov v9.16b, v9.16b
   constexpr uint32_t ClearP3 = 0x2518E403;
@@ -1200,6 +1221,29 @@ TEST(AArch64SVEVector,
       Image.BaseRelocations.push_back({kEntry + 2 * sizeof(uint32_t), 0});
       EXPECT_FALSE(liftSVELeaf(Image).AArch64SVEContextRestore);
     }
+  }
+}
+
+TEST(AArch64SVEVector, BankTransferKeepsConditionalFirstFaultRegister) {
+  for (bool Load : {false, true}) {
+    std::vector<uint32_t> Words{0xd2800024}; // mov x4, #1
+    for (unsigned Reg = 0; Reg < 32; ++Reg)
+      Words.push_back((Load ? 0x85804000u : 0xe5804000u) | (Reg >> 3) << 16 |
+                      (Reg & 7) << 10 | (3u << 5) | Reg);
+    Words.push_back(0xb4000064); // cbz x4, .+12
+    if (Load)
+      Words.insert(Words.end(), {0x85800062, 0x25289040}); // ldr p2; wrffr
+    else
+      Words.insert(Words.end(), {0x2519f002, 0x14000002, 0x2518e402,
+                                 0xe5800062}); // rdffr or pfalse, then str
+    Words.insert(Words.end(), {0xd53b4401, kCPAReturn}); // mrs x1, fpcr; ret
+    const auto F = liftSVELeaf(sveLeafImage(Words));
+    ASSERT_TRUE(F.AArch64SVEContextRestore);
+    for (const auto &Source : {highSource(F), llvmLeafSource(F, Words)})
+      compileSource(Source, Words, /*ExactText=*/true);
+
+    Words[0] = 0xb4000044; // cbz x4 into the bank
+    EXPECT_FALSE(liftSVELeaf(sveLeafImage(Words)).AArch64SVEContextRestore);
   }
 }
 
@@ -1337,6 +1381,106 @@ TEST(AArch64SVEVector, CompleteUpperVectorResetKeepsPhysicalEntryAndReturn) {
         << Source;
     compileSource(Source, Words, /*ExactText=*/true);
   }
+}
+
+TEST(AArch64PhysicalContext, KernelFFRPathsKeepBothBanksAndRebaseBranches) {
+  for (bool Load : {false, true}) {
+    SCOPED_TRACE(Load);
+    std::vector<uint32_t> Words{0xd503245f}; // bti c
+    const auto Transfer = [&](unsigned Reg, bool Vector, int Offset) {
+      const uint32_t Imm = static_cast<uint32_t>(Offset) & 511;
+      // X3 holds the context. The offsets scale with Z or P width.
+      Words.push_back((Load ? 0x85800000u : 0xe5800000u) |
+                      (Vector ? 0x4000u : 0u) | ((Imm >> 3) << 16) |
+                      ((Imm & 7) << 10) | (3u << 5) | Reg);
+    };
+    for (int Z = 0; Z != 32; ++Z)
+      Transfer(Z, true, Z - 34);
+    if (Load)
+      Words.insert(Words.end(), {0xb4000062, 0x85800060, 0x25289000});
+    const auto Predicates = Words.size();
+    for (int P = 0; P != 16; ++P)
+      Transfer(P, false, P - 16);
+    if (!Load) {
+      // Save FFR or zero, then restore P0 from the saved P bank.
+      Words.insert(Words.end(), {0xb4000062, 0x2519f000, 0x14000002, 0x2518e400,
+                                 0xe5800060, 0x85be0060});
+    }
+    Words.push_back(kCPAReturn);
+    auto Image = sveLeafImage(Words);
+    auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+    Image.AArch64LinuxKernel = Kernel;
+    const auto F = liftSVELeaf(Image);
+    ASSERT_TRUE(F.AArch64SVEContextRestore);
+    for (const auto &Source : {highSource(F), llvmLeafSource(F, Words)}) {
+      EXPECT_NE(Source.find("cbz x2, .+12"), std::string::npos) << Source;
+      EXPECT_NE(Source.find(Load ? "wrffr p0" : "rdffr p0"), std::string::npos);
+      compileSource(Source, Words, /*ExactText=*/true);
+    }
+    const auto Accepted = [&] {
+      return bool(recoverAArch64LinuxSVEBank(Image, kEntry, Words.size()));
+    };
+    ASSERT_TRUE(Accepted());
+    auto *Data = Image.Segments.front().Data.data();
+    const auto Reject = [&](size_t At, uint32_t Bad) {
+      writeLE<uint32_t>(Data + 4 * At, Bad);
+      EXPECT_FALSE(Accepted()) << At << " " << Bad;
+      writeLE<uint32_t>(Data + 4 * At, Words[At]);
+    };
+    Reject(9, Words[9] ^ 0x40000000); // switch load/store
+    Reject(10, Words[10] ^ 0x20);     // different context base
+    Reject(Predicates + 6, Words[Predicates + 5]);
+    Reject(Words.size() - 1, 0xd65f0020); // ret x1
+    if (Load)
+      Reject(33, 0xb4000082); // skip the final P0 load
+    else {
+      Reject(49, 0x58000008); // literal load
+      Reject(49, 0xf940001e); // overwrite LR
+      Reject(49, 0xf84087e0); // change SP
+      Reject(49, 0x14000000); // backward edge
+    }
+    Image.DataInCode.insert(kEntry + 12);
+    EXPECT_FALSE(Accepted());
+    Image.DataInCode.clear();
+    Image.BytePatchRanges.emplace_back(kEntry + 7, 1);
+    EXPECT_FALSE(Accepted());
+    Image.BytePatchRanges.clear();
+    Image.UnappliedCodeRelocations[kEntry + 8] = 4;
+    EXPECT_FALSE(Accepted());
+    Image.UnappliedCodeRelocations.clear();
+    Kernel->JumpLabels.push_back({kEntry + 4, kEntry + 12, 0, 0, false});
+    EXPECT_FALSE(Accepted());
+    Kernel->JumpLabels.clear();
+    EXPECT_TRUE(Accepted());
+    Image.AArch64LinuxKernel.reset();
+    EXPECT_FALSE(Accepted());
+  }
+}
+
+TEST(AArch64PhysicalContext, KernelOptionalUpperClearJoinsAtFirstPredicate) {
+  std::vector<uint32_t> Words{0xd503245f, 0xb4000421}; // bti c; cbz x1, .+132
+  for (unsigned N = 0; N != 32; ++N)
+    Words.push_back(0x4ea01c00 | (N << 16) | (N << 5) | N);
+  for (unsigned N = 0; N != 16; ++N)
+    Words.push_back(0x2518e400 | N);
+  Words.insert(Words.end(), {0x36000040, 0x25289000, kCPAReturn});
+  auto Image = sveLeafImage(Words);
+  Image.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  const auto F = liftSVELeaf(Image);
+  ASSERT_TRUE(F.AArch64SVEContextRestore);
+  for (const auto &Source : {highSource(F), llvmLeafSource(F, Words)}) {
+    EXPECT_NE(Source.find("cbz x1, .+132"), std::string::npos);
+    EXPECT_NE(Source.find("tbz w0,"), std::string::npos);
+    compileSource(Source, Words, /*ExactText=*/true);
+  }
+  auto *Data = Image.Segments.front().Data.data();
+  for (uint32_t Bad : {0xb4000401u, 0xb4000441u, 0xb4000661u, 0xb4ffffe1u}) {
+    writeLE<uint32_t>(Data + 4, Bad);
+    EXPECT_FALSE(recoverAArch64LinuxSVEBank(Image, kEntry, Words.size()));
+  }
+  writeLE<uint32_t>(Data + 4, Words[1]);
+  writeLE<uint32_t>(Data + 4 * (Words.size() - 2), 0x25289020); // wrffr p1
+  EXPECT_FALSE(recoverAArch64LinuxSVEBank(Image, kEntry, Words.size()));
 }
 
 TEST(AArch64PhysicalContext, SavesAndRestoresGeneralRegistersAtMachineWidth) {

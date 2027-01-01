@@ -151,6 +151,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
+#include <QTextDocumentFragment>
 #include <QThread>
 #include <QTimer>
 #include <QToolBar>
@@ -205,6 +206,8 @@ struct InteractionMetricsTestAccess {
   }
 };
 } // namespace neverd::gui
+
+void checkOpenTypeView(QWidget &view, const QString &name, auto check);
 
 namespace {
 constexpr Address Base = 0xffff800012340000ULL;
@@ -546,6 +549,38 @@ int answerLayoutPrompts(
       QVERIFY(!input->isVisible());
     } else if (auto *box = qobject_cast<QMessageBox *>(modal)) {
       ++prompts;
+      if (reply == QMessageBox::Cancel) {
+        timer.stop();
+        const auto close = qScopeGuard([&] {
+          if (box->isVisible())
+            box->reject();
+        });
+        auto *confirm = box->button(QMessageBox::Yes);
+        auto *cancel = box->button(QMessageBox::Cancel);
+        QVERIFY(confirm && cancel);
+        QVERIFY(activateTestWindow(box));
+        QTRY_VERIFY(cancel->hasFocus());
+        const bool deleting = name.isEmpty();
+        const auto title =
+            deleting ? QCoreApplication::translate("Menus", "Delete layout")
+                     : MainWindow::tr("Save layout");
+        QCOMPARE(box->textFormat(), Qt::PlainText);
+        QVERIFY(
+            box->text().contains(deleting ? action->data().toString() : name));
+        checkOpenTypeView(*box, deleting ? "layout-delete" : "layout-replace",
+                          [&](const Theme &) {
+                            QCOMPARE(box->windowTitle(), title);
+                            QCOMPARE(confirm->text(), title);
+                            QVERIFY(confirm->width() >=
+                                    confirm->sizeHint().width());
+                            QCOMPARE(box->defaultButton(), cancel);
+                            QCOMPARE(box->escapeButton(), cancel);
+                            QCOMPARE(box->focusWidget(), cancel);
+                          });
+        QTest::keyClick(box, deleting ? Qt::Key_Escape : Qt::Key_Return);
+        QTRY_COMPARE(box->clickedButton(), cancel);
+        return;
+      }
       if (auto *button = box->button(reply))
         button->click();
       else
@@ -16242,23 +16277,16 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(bench.session.canRedo(), OpenTimeoutMs);
   }
 
-  void quickStartSharesWorkbenchReviewActions() {
+  void quickStartLeavesReviewToolsInView() {
     Workbench bench(QString::fromLocal8Bit(TEST_WORKER), false);
     Theme::instance().apply();
     bench.window->showQuickStart();
     QTRY_VERIFY(visibleQuickStart());
     auto *start = visibleQuickStart();
-    auto *button = start->findChild<QToolButton *>("quickStartReviews");
-    QVERIFY(button && button->isVisible() && !button->icon().isNull());
-    auto *menu = button->menu();
-    QVERIFY(menu && menu->parentWidget() == button);
-    QCOMPARE(menu->actions(),
-             bench.window->actions().menu("ReviewTools")->actions());
-    auto *source = bench.window->actions().menu("ReviewTools");
-    const auto title = source->title();
-    source->setTitle(QStringLiteral("Review files"));
-    QCOMPARE(button->accessibleName(), source->title());
-    source->setTitle(title);
+    QVERIFY(!start->findChild<QToolButton *>("quickStartReviews"));
+    auto *menu = bench.window->actions().menu("ReviewTools");
+    auto *view = bench.window->actions().menu("View");
+    QVERIFY(menu && view && view->actions().contains(menu->menuAction()));
     for (auto id : {ActionId::ViewObjectInspector, ActionId::FilePackageReview,
                     ActionId::FileCompare, ActionId::FileLineage}) {
       QVERIFY(menu->actions().contains(bench.action(id)));
@@ -16273,16 +16301,20 @@ private slots:
     }
     start->resize(start->minimumSize());
     QApplication::processEvents();
-    QVERIFY(button->parentWidget()->rect().contains(button->geometry()));
-    QVERIFY(!button->accessibleName().isEmpty());
+    auto *startup = start->findChild<QCheckBox *>("quickStartAtStartup");
+    QVERIFY(startup && startup->isVisible());
+    QVERIFY(startup->parentWidget()->rect().contains(startup->geometry()));
     if (!captures.isEmpty())
       QVERIFY(start->grab().save(captures + "/quick-review-narrow.png"));
-    menu->popup(button->mapToGlobal(button->rect().bottomLeft()));
+    QTest::keyClick(start, Qt::Key_Escape);
+    QTRY_VERIFY(!visibleQuickStart() && bench.window->isVisible());
+    menu->popup(bench.window->mapToGlobal(bench.window->rect().center()));
     QTRY_VERIFY(menu->isVisible());
+    if (!captures.isEmpty())
+      QVERIFY(menu->grab().save(captures + "/view-review.png"));
     auto *item = bench.action(ActionId::FileCompare);
     QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
                       menu->actionGeometry(item).center());
-    QTRY_VERIFY(!visibleQuickStart() && bench.window->isVisible());
     QTRY_VERIFY(bench.window->findChild<QWidget *>("binaryComparison"));
     QVERIFY(!visibleDialog("binaryComparison"));
   }
@@ -16872,6 +16904,53 @@ private slots:
     bench.action(ActionId::WindowsResetDesktop)->trigger();
     QTRY_VERIFY(output->isVisible() && functions->isVisible());
     QVERIFY(!previous->isEnabled());
+  }
+
+  void workspaceMenusRevealOnlyElidedNames() {
+    Workbench bench;
+    auto *save = bench.action(ActionId::WindowsLayoutSave);
+    const QString brief = QStringLiteral("A & B");
+    const QString full = QStringLiteral("<b>整理 & 阅读</b>/") +
+                         QStringLiteral("layout-").repeated(16) + "A";
+    QCOMPARE(answerLayoutPrompts(save, brief), 1);
+    QCOMPARE(answerLayoutPrompts(save, full), 1);
+
+    for (const auto *id :
+         {"WorkspaceLayouts", "LayoutRename", "LayoutDelete"}) {
+      auto *menu = bench.window->actions().menu(id);
+      QVERIFY(menu);
+      menu->popup(bench.window->mapToGlobal(QPoint(20, 20)));
+      const auto close = qScopeGuard([&] {
+        QToolTip::hideText();
+        menu->close();
+      });
+      QVERIFY(QTest::qWaitForWindowExposed(menu));
+      QAction *shortItem = nullptr;
+      QAction *longItem = nullptr;
+      for (auto *item : menu->actions()) {
+        if (item->data().toString() == brief)
+          shortItem = item;
+        if (item->data().toString() == full)
+          longItem = item;
+      }
+      QVERIFY(shortItem && longItem);
+      QVERIFY(longItem->text().size() < full.size());
+      QCOMPARE(longItem->statusTip(), full);
+      const auto hover = [menu](QAction *item) {
+        const auto at = menu->actionGeometry(item).center();
+        QHelpEvent help(QEvent::ToolTip, at, menu->mapToGlobal(at));
+        QApplication::sendEvent(menu, &help);
+      };
+      QToolTip::hideText();
+      QTRY_VERIFY(!QToolTip::isVisible());
+      hover(shortItem);
+      QVERIFY(!QToolTip::isVisible());
+      hover(longItem);
+      QCOMPARE(QTextDocumentFragment::fromHtml(QToolTip::text()).toPlainText(),
+               full);
+    }
+    auto *reading = bench.action(ActionId::WindowsLayoutReading);
+    QCOMPARE(reading->toolTip(), reading->statusTip());
   }
 
   void namedWorkspacesSurviveRestartWithoutReplacingTheDesktop() {
@@ -17817,8 +17896,11 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(answered, OpenTimeoutMs);
     QVERIFY(alone);
     QCOMPARE(cautious, map == "other build");
-    QVERIFY2(description.startsWith(QLatin1String("link.exe MAP, 3 names.")),
-             qPrintable(description));
+    if (cautious)
+      QCOMPARE(description, QStringLiteral("link.exe MAP · Names: 3"));
+    else
+      QVERIFY2(description.startsWith(QLatin1String("link.exe MAP, 3 names.")),
+               qPrintable(description));
     QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
     QVERIFY(bench.window->isVisible());
     const auto metadata = bench.session.metadata();

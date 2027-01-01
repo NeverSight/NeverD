@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
+<!-- i18n-source: faac074c926667f452823577d0fa3021b940aed8d8d3f0be191ad06e7820f0a4 -->
 
 <div align="center">
 
@@ -160,7 +160,9 @@ Die ZIP-Archive der CLI und der Desktopversion für Windows enthalten `bin/` dir
 
 Der Standardkanal ist nightly. Legen Sie Kanal oder veröffentlichtes Tag mit `NEVERD_CHANNEL=stable` oder `NEVERD_VERSION=v3389.0.1` fest. Nach der Installation lädt `neverd update` das passende CLI-Archiv für diese Installation.
 
-Das macOS-CLI-Paket ist derzeit unsigniert. Wenn Gatekeeper `neverd` blockiert, entfernen Sie das Quarantäne-Attribut mit `xattr -dr com.apple.quarantine ~/.neverd` oder verwenden Sie den entpackten Verzeichnispfad. `install.sh` führt denselben `xattr`-Befehl unter macOS aus, wenn `xattr` vorhanden ist.
+Ab dem Nightly `v3389.0.1-nightly.20270101` ist die eigenständige CLI für macOS mit Developer ID signiert und von Apple notarisiert. Das Installationsskript mit `curl ... | sh` verwendet `neverd-<version>-cli-macos-arm64.tar.xz`; `neverd-<version>-cli-macos-arm64.zip` steht zum manuellen Herunterladen bereit. Installationen mit `curl ... | sh` funktionieren direkt. Wenn Sie die ZIP-Datei manuell im Browser herunterladen, müssen Sie `xattr` nicht mehr ausführen: macOS prüft die Notarisierung beim ersten Start online.
+
+CLI-Pakete enthalten auf keiner Plattform die Signaturdatenbank; sie wird bei Bedarf heruntergeladen.
 
 **Mit einem KI-Assistenten:** Fügen Sie den Pfad, der nach `AI skill:` angezeigt wird, in eine Anfrage wie diese ein:
 
@@ -204,6 +206,8 @@ cmake --build build --target check-neverd
 | `BUILD_TESTING` | `OFF` | Die Unit-Tests bauen |
 | `NEVERD_ENABLE_SEMANTIC_TESTS` | `ON` | Von Unicorn abhängige semantische Tests (bei `BUILD_TESTING=ON`) |
 
+Wenn Gatekeeper einen selbst kompilierten macOS-Build wegen der Quarantäne blockiert, führen Sie vor dem Start `xattr -dr com.apple.quarantine <path>` für diesen Build aus.
+
 <!-- i18n-section: desktop-workbench -->
 
 ## Desktop-Arbeitsumgebung
@@ -211,6 +215,13 @@ cmake --build build --target check-neverd
 Die optionale [Desktop-Arbeitsumgebung](gui.md) folgt Layout und Tastenkürzeln klassischer interaktiver Disassembler und bietet Ansichten für Disassembly, Graph, Pseudocode, IR, Hex und Listen, ein Theme im Stil von Visual Studio Code, 11 Oberflächensprachen und `.nddb`-Projektdatenbanken. Die Analyse läuft in einem separaten Worker-Prozess ohne Qt-Abhängigkeit, sodass reine CLI-Builds unabhängig von Qt bleiben. Der [Validierungsnachweis](gui-qualification.md) listet die unterstützten Workflows und die vor einem Release noch nötigen Plattformprüfungen auf.
 
 ![Desktop-Arbeitsumgebung von NeverD im dunklen Theme: Funktionsliste, AArch64-Disassembly, Pseudocode und Ausgabefenster](../assets/neverd-workbench.jpg)
+
+**Installation der Desktop-Version.** Laden Sie die Desktop-Pakete von [GitHub Releases](https://github.com/NeverSight/NeverD/releases) herunter. Ab dem Nightly `v3389.0.1-nightly.20270101` gibt es für macOS zwei Desktop-Pakete:
+
+- **Signiert und notarisiert (empfohlen):** `neverd-<version>-macos-arm64.pkg` ist mit Developer ID signiert und von Apple notarisiert. Installieren Sie es direkt, ohne Gatekeeper-Warnung und ohne `xattr`-Schritt. Es enthält nicht die umfangreiche Signaturdatenbank. Wenn Sie zum ersten Mal Signaturen anwenden, bietet die Desktop-Arbeitsumgebung an, die Datenbank von GitHub nach `~/Library/Application Support/NeverD/signature` herunterzuladen; dafür ist eine Internetverbindung erforderlich. Wenn `NEVERD_SIGNATURE_DIR` auf ein Verzeichnis mit einer vorhandenen Signaturdatenbank verweist, kann NeverD die Datenbank stattdessen von dort lesen.
+- **Unsigniert:** `neverd-<version>-macos-arm64.tar.xz` ist nicht signiert, enthält aber die Signaturdatenbank und funktioniert daher offline. Führen Sie vor dem ersten Start `xattr -dr com.apple.quarantine <path>` aus.
+
+Unter Linux und Windows enthalten die vollständigen Desktop-Pakete weiterhin die Signaturdatenbank.
 
 <!-- i18n-section: cli -->
 
@@ -238,6 +249,7 @@ neverd <command> [options] <binary>
 | `decompile --check-all` | Zähler | Erzeugt für jede geladene Funktion Standard-C; jeder Rumpf wird nach der Prüfung verworfen |
 | `decompile --llvm` | `.c` | Über LLVM IR und den Optimierer |
 | `decompile --stack-layout` | `.c` | Im C-Text das vollständige Stacklayout statt der kompakten lokalen Variablen anzeigen, auch mit `--llvm` |
+| `decompile --func ADDR --stack-offset-names` | `.c` | Eigenständige lokale Variablen nach dem [Versatz zum Stackpointer (SP) beim Funktionseintritt](../gui-stack-frame.md) benennen, z. B. `local_C` für SP − 12 |
 | `decompile --devirtualize` | `.c` + optionales JSON | Experimentelle x64-Interpreter-Rekonstruktion; erfordert `--func`; siehe [Vertrag und Beispiele](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Schneller Pseudocode zum Lesen; nicht rekompilierbar |
 | `wasm` | `.c` / JSON | [WebAssembly-Binärmodule](../wasm.md) |

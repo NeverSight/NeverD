@@ -11,6 +11,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../AArch64LinuxKallsyms.h"
 #include "ELFIntegerProfile.h"
 #include "ELFLoaderDetail.h"
 #include "ELFSymbolCollector.h"
@@ -19,7 +20,10 @@
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/BranchEncoding.h"
+#include "neverd/support/ISAEncoding.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Object/ELF.h"
 #include "llvm/Object/ELFObjectFile.h"
@@ -65,6 +69,61 @@ bool retainSectionFileBytes(bool IsRelocatable, llvm::StringRef Name,
       return false;
   }
   return true;
+}
+
+// A local assembler label does not define the size or even the kind
+// of an object. For a boot-time synchronization word require the
+// enclosing $d/$x interval and a matching use in the adjacent function.
+// A KCFI type word can have the same layout but lacks the exclusive load.
+struct KernelWord {
+  size_t Label;
+  unsigned Section;
+  unsigned Prefix;
+  bool Data = false, Code = false, Function = false;
+};
+
+// LLD's Cortex-A53 erratum patch is a displaced load/store, not a callee.
+// Keep the local label, but don't let its synthetic STT_FUNC cut the caller
+// at the outbound B. Require the linked site, both edges and the same ADRP
+// base register. A real function alias retains its independent evidence.
+bool isAArch64MemoryPatch(const BinaryImage &Img, llvm::StringRef Name,
+                          va_t Patch, va_t Begin, uint64_t Size) {
+  va_t Site;
+  if (!Name.consume_front("__CortexA53843419_") ||
+      Name.getAsInteger(16, Site) || (Patch | Site) % 4 ||
+      Size > InvalidVA - Begin || Patch < Begin ||
+      !rangeInBounds(Patch - Begin, 8, Size) || Site < Begin ||
+      Site - Begin < 8 || !rangeInBounds(Site - Begin, 8, Size) ||
+      !(Patch + 8 <= Site - 8 || Site + 8 <= Patch))
+    return false;
+  const auto *Stub = Img.readVA(Patch, 8);
+  const auto *Branch = Img.readVA(Site, 4);
+  if (!Stub || !Branch)
+    return false;
+  const auto JumpsTo = [](uint32_t Word, va_t From, va_t To) {
+    return branch::A64Branch.matches(Word) &&
+           branch::a64BranchTarget(Word, From) == To;
+  };
+  if (!JumpsTo(readLE<uint32_t>(Branch), Site, Patch) ||
+      !JumpsTo(readLE<uint32_t>(Stub + 4), Patch + 4, Site + 4))
+    return false;
+  const uint32_t Access = readLE<uint32_t>(Stub);
+  const unsigned Base = (Access >> 5) & 31;
+  // Integer load/store, unsigned immediate; exclude PRFM and reserved forms.
+  const unsigned Op = (Access >> 22) & 3;
+  const unsigned Width = Access >> 30;
+  if ((Access & 0x3f000000u) != 0x39000000u || Base == 31 ||
+      (Op == 2 && Width == 3) || (Op == 3 && Width >= 2))
+    return false;
+  for (unsigned Back : {8u, 12u}) {
+    if (Site - Begin < Back)
+      break;
+    const auto *Page = Img.readVA(Site - Back, 4);
+    if (Page && (readLE<uint32_t>(Page) & aarch64::kADRP_FixedBits) ==
+                    (aarch64::kADRP_Op | Base))
+      return true;
+  }
+  return false;
 }
 
 } // namespace
@@ -168,6 +227,15 @@ llvm::Error collectSymbols(const llvm::object::ELFFile<ELFT> &ELF,
       return Error;
   }
 
+  const bool Kernel = [&] {
+    if (Img.Arch != Arch::AArch64 || IsRelocatable || Img.Base != Img.Entry)
+      return false;
+    const auto *Header = Img.readVA(Img.Base, 64);
+    return Header && linux_arm64::hasImageHeader({Header, 64}) &&
+           llvm::count_if(Sections, [](const Elf_Shdr &S) {
+             return S.sh_type == SHT_SYMTAB || S.sh_type == SHT_DYNSYM;
+           }) == 1;
+  }();
   // --- Symbol tables ---
   auto AddSymbolsFrom = [&](const Elf_Shdr &SH) -> llvm::Error {
     if (SH.sh_type != SHT_SYMTAB && SH.sh_type != SHT_DYNSYM)
@@ -188,6 +256,7 @@ llvm::Error collectSymbols(const llvm::object::ELFFile<ELFT> &ELF,
     if (StrTab.empty())
       return llvm::Error::success();
 
+    std::map<va_t, KernelWord> Words;
     for (size_t I = 1; I < SymsOr->size(); ++I) {
       const Elf_Sym &Sym = (*SymsOr)[I];
       if (Sym.st_shndx == SHN_UNDEF)
@@ -329,7 +398,32 @@ llvm::Error collectSymbols(const llvm::object::ELFFile<ELFT> &ELF,
         if (auto E =
                 recordPPC64ELFv2Entry(Img, Value, Sym.st_size, Sym.st_other))
           return E;
-      Symbols.add(*NameOr, Value, Sym.st_size, Type, IsFunction);
+      bool Callable = IsFunction;
+      if (Img.Arch == Arch::AArch64 && !IsRelocatable &&
+          SH.sh_type == SHT_SYMTAB && Bind == STB_LOCAL && Type == STT_FUNC &&
+          Sym.st_size == 8 && Sym.st_shndx < OwnerSections.size()) {
+        const auto &Owner = OwnerSections[Sym.st_shndx];
+        if (Owner.sh_type == SHT_PROGBITS &&
+            (Owner.sh_flags & (SHF_ALLOC | SHF_EXECINSTR)) ==
+                (SHF_ALLOC | SHF_EXECINSTR) &&
+            isAArch64MemoryPatch(Img, *NameOr, Value, Owner.sh_addr,
+                                 Owner.sh_size))
+          Callable = false;
+      }
+      const auto Index = Img.Symbols.size();
+      Symbols.add(*NameOr, Value, Sym.st_size, Type, Callable);
+      if (Kernel && SH.sh_type == SHT_SYMTAB && Bind == STB_LOCAL &&
+          Type == STT_NOTYPE && !Sym.st_size && Value % 4 == 0 &&
+          Sym.st_shndx < OwnerSections.size() && Index < Img.Symbols.size()) {
+        const auto &Owner = OwnerSections[Sym.st_shndx];
+        if (Owner.sh_type == SHT_PROGBITS &&
+            (Owner.sh_flags & (SHF_ALLOC | SHF_EXECINSTR)) ==
+                (SHF_ALLOC | SHF_EXECINSTR) &&
+            Value >= Owner.sh_addr &&
+            rangeInBounds(Value - Owner.sh_addr, 8, Owner.sh_size))
+          if (unsigned Prefix = linux_arm64::exclusiveWordUse(Img, Value))
+            Words.emplace(Value, KernelWord{Index, Sym.st_shndx, Prefix});
+      }
 
       // st_size is an object boundary only for a defined STT_OBJECT whose
       // complete range belongs to one allocated section.  STT_NOTYPE,
@@ -372,6 +466,60 @@ llvm::Error collectSymbols(const llvm::object::ELFFile<ELFT> &ELF,
           Img.Exports[Known->second].StaticOnly = false;
         }
       }
+    }
+    // The symbol table is unordered. Recheck just the candidate words in
+    // one pass, excluding aliases, nested code and overlapping objects.
+    if (!Words.empty()) {
+      for (const Elf_Sym &Sym : *SymsOr) {
+        if (Words.empty())
+          break;
+        const va_t At = Sym.st_value;
+        if (Sym.st_shndx == SHN_UNDEF || Sym.getType() == STT_SECTION ||
+            At > Words.rbegin()->first + 4 ||
+            (At < Words.begin()->first &&
+             Sym.st_size <= Words.begin()->first - At))
+          continue;
+        const auto Type = Sym.getType();
+        auto It = Words.lower_bound(At >= 4 ? At - 4 : 0);
+        while (It != Words.end()) {
+          const auto Position = It++;
+          auto &[Start, Slot] = *Position;
+          if (At < Start && Sym.st_size <= Start - At)
+            break;
+          if (Sym.st_shndx == Slot.Section && At == Start + 4 &&
+              Type == STT_FUNC && Sym.st_size >= Slot.Prefix &&
+              rangeInBounds(At - OwnerSections[Slot.Section].sh_addr,
+                            Sym.st_size, OwnerSections[Slot.Section].sh_size)) {
+            Slot.Function = true;
+            continue;
+          }
+          if (Sym.st_shndx == Slot.Section && Type == STT_NOTYPE &&
+              Sym.getBinding() == STB_LOCAL && !Sym.st_size) {
+            auto Name = Sym.getName(StrTab);
+            if (!Name)
+              llvm::consumeError(Name.takeError());
+            else if (At == Start && *Name == Img.Symbols[Slot.Label].Name)
+              continue;
+            else if (At == Start &&
+                     (*Name == "$d" || Name->starts_with("$d."))) {
+              Slot.Data = true;
+              continue;
+            } else if (At == Start + 4 &&
+                       (*Name == "$x" || Name->starts_with("$x."))) {
+              Slot.Code = true;
+              continue;
+            }
+          }
+          // Discard overlapping candidates as we visit them. Even a
+          // malformed table of intersecting functions stays bounded.
+          Words.erase(Position);
+        }
+      }
+      for (const auto &[Addr, Slot] : Words)
+        if (Slot.Data && Slot.Code && Slot.Function) {
+          Img.Symbols[Slot.Label].Size = 4;
+          Img.DataInCode.insert(Addr);
+        }
     }
     return llvm::Error::success();
   };

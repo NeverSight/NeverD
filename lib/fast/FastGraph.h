@@ -101,12 +101,21 @@ struct FunctionGraph {
     Visit(EvaluationOrder);
   }
 
+  /// Outcome of a conditional branch with a constant condition.
+  struct Choice {
+    uint32_t Id;
+    bool Taken;
+  };
+
   /// Cuts \p Function into blocks. \p CaseTargets lists, for each computed
   /// jump that has cases, its instruction address and the addresses its
   /// cases start at. A checker can isolate gaps to test the complete
   /// instructions on either side without executing the gap.
+  /// When rebuilding the same graph after evaluation, \p Selected
+  /// restricts edges without changing which instructions form each block.
   void build(const ExploredFunction &Function,
-             llvm::ArrayRef<JumpCases> CaseTargets, bool SplitGaps = false);
+             llvm::ArrayRef<JumpCases> CaseTargets, bool SplitGaps = false,
+             llvm::ArrayRef<Choice> Selected = {});
 
   /// Takes from \p Whole only the way to the end of its block \p Last: that
   /// block and those every path to it passes, back over \p Instructions of

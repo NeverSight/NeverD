@@ -10,6 +10,7 @@
 
 #include "neverd/backend/llvm/X86/LLVMX86DivRem.h"
 
+#include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/AsmParser/LLLexer.h"
 #include "llvm/IR/IRBuilder.h"
@@ -17,6 +18,7 @@
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/Format.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/SourceMgr.h"
 #include "llvm/Support/raw_ostream.h"
@@ -37,9 +39,29 @@ inline void printHostX87Literals(llvm::StringRef Text,
   Sources.AddNewSourceBuffer(std::move(Buffer), llvm::SMLoc());
   llvm::LLLexer Lexer(Bytes, Sources, Diagnostic, Context);
   size_t Copied = 0;
+  bool Binary80 = false;
   for (auto Kind = Lexer.Lex(); Kind != llvm::lltok::Eof; Kind = Lexer.Lex()) {
     if (Kind == llvm::lltok::Error)
       llvm::report_fatal_error("host compiler fixture has invalid LLVM tokens");
+    // Exact decimal spellings also need the old x87 bit representation.
+    // The type applies to all values in a PHI or a binary instruction.
+    if (Kind == llvm::lltok::Type) {
+      Binary80 = Lexer.getTyVal()->isX86_FP80Ty();
+      continue;
+    }
+    if (Binary80 && Kind == llvm::lltok::FloatLiteral) {
+      const auto &Literal = Lexer.getStrVal();
+      const llvm::APFloat Value(llvm::APFloat::x87DoubleExtended(), Literal);
+      const auto Bits = Value.bitcastToAPInt();
+      const size_t Start = Lexer.getLoc().getPointer() - Bytes.data();
+      Out << Text.slice(Copied, Start) << "0xK"
+          << llvm::format_hex_no_prefix(Bits.extractBitsAsZExtValue(16, 64), 4,
+                                        true)
+          << llvm::format_hex_no_prefix(Bits.extractBitsAsZExtValue(64, 0), 16,
+                                        true);
+      Copied = Start + Literal.size();
+      continue;
+    }
     if (Kind != llvm::lltok::FloatHexLiteral ||
         Lexer.getAPSIntVal().getBitWidth() != 80)
       continue;

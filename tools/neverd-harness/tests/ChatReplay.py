@@ -35,6 +35,8 @@ USAGE = dict(
     completion_tokens_details=dict(reasoning_tokens=13),
 )
 BUSY = (503, "busy")
+# Track the actual discarded fragment, not a word also used in instructions.
+PREFLIGHT_REASONING = "fixture-preflight-reasoning"
 OVERFLOW = (400, "context_length_exceeded")
 LEGACY = dict(model="text-fixture", completionTokenField="max_tokens")
 DATE = "Sat, 01 Jan 2000 00:00:00 GMT"
@@ -148,6 +150,9 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         server.requests.append(body)
         server.times.append(time.monotonic())
+        gate = getattr(server, "reply_gate", None)
+        if gate is not None:
+            assert gate.wait(10), "queued input was not submitted"
         reply = server.plan[index] if index < len(server.plan) else (400, "unexpected_request")
         try:
             if isinstance(reply, str) and reply != "malformed":
@@ -215,7 +220,8 @@ class Handler(BaseHTTPRequestHandler):
                 reply = parts[-1]
             for _ in range(6):
                 if mode == "busy_summary":
-                    emit(packet(choices=[dict(index=0, delta=dict(reasoning_content="working"))]))
+                    delta = dict(reasoning_content=PREFLIGHT_REASONING)
+                    emit(packet(choices=[dict(index=0, delta=delta)]))
                 elif mode == "wrong_comment":
                     emit(b": ping\n\n")
                 else:
@@ -2070,7 +2076,8 @@ def preflight_budget():
                 row = c.ask(QUESTION, side)
                 assert row["text"] == TAIL and c.context(side)["compactions"] == 0
                 assert sum(r["messages"][-1]["content"] == QUESTION for r in c.requests) == 1
-                assert NOTES[0].rstrip() in str(c.last) and "working" not in str(c.last)
+                assert NOTES[0].rstrip() in str(c.last)
+                assert PREFLIGHT_REASONING not in str(c.last)
                 # The preflight clock starts before the first POST. Time spent
                 # preparing it or waiting for the fixture to read it is still
                 # charged. Use the run's own clock, and bound user-visible wait

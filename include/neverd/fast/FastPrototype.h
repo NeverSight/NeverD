@@ -46,6 +46,11 @@ struct StatedArgument {
   uint32_t At = 0;
   /// Its name in the source, or empty.
   llvm::StringRef Name;
+  /// The source passes a pointer in this register. Its pointee and
+  /// any later value held in the same register remain unknown.
+  bool Pointer = false;
+  /// Signedness of the incoming integer, before any register reuse.
+  bool Signed = false;
 
   bool operator==(const StatedArgument &) const = default;
 };
@@ -69,6 +74,10 @@ struct StatedFunction {
   /// In the order of the source, the address of a result the caller keeps
   /// room for among them.
   llvm::SmallVector<StatedArgument, 4> Arguments;
+  /// The full integer result register carries a pointer on return.
+  bool ResultPointer = false;
+  /// A signed integer result describes only the stated low bytes.
+  bool ResultSigned = false;
 
   bool operator==(const StatedFunction &) const = default;
 };

@@ -12,6 +12,7 @@
 #include "../Config.h"
 #include "../ResourceLimits.h"
 #include "CodeView.h"
+#include "FlowLayout.h"
 #include "IconLabel.h"
 #include "Icons.h"
 #include "KeepTranslated.h"
@@ -21,6 +22,7 @@
 
 #include <QAbstractButton>
 #include <QCheckBox>
+#include <QFontMetrics>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -34,12 +36,24 @@
 #include <algorithm>
 
 namespace neverd::gui {
+namespace {
+// A wrapping QLabel can prefer two short lines even when the whole scope
+// fits beside its icon. Give it one line until the window really narrows.
+class ScopeLabel final : public QLabel {
+public:
+  using QLabel::QLabel;
+
+  QSize sizeHint() const override {
+    return fontMetrics().size(Qt::TextSingleLine, text());
+  }
+};
+} // namespace
 
 FindInViewDialog::FindInViewDialog(QWidget *parent)
-    : QDialog(parent), Input(new QLineEdit(this)),
+    : WrappingDialog(parent), Input(new QLineEdit(this)),
       MatchCase(new QCheckBox(this)), WholeWords(new QCheckBox(this)),
       Wrap(new QCheckBox(this)), ScopeIcon(new IconLabel({}, this)),
-      Scope(new QLabel(this)), Status(new QLabel(this)),
+      Scope(new ScopeLabel(this)), Status(new QLabel(this)),
       Boundary(new QLabel(this)),
       Relax(makeRowTool(this, rowIcon(QStringLiteral("undo")))),
       Previous(new QPushButton(this)), Next(new QPushButton(this)) {
@@ -64,6 +78,7 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   ScopeIcon->setObjectName(QStringLiteral("findInViewScopeIcon"));
   Scope->setObjectName(QStringLiteral("findInViewScope"));
   Scope->setTextFormat(Qt::PlainText);
+  Scope->setWordWrap(true);
   Scope->setProperty("statusLine", true);
   Previous->setObjectName(QStringLiteral("findInViewPrevious"));
   Next->setObjectName(QStringLiteral("findInViewNext"));
@@ -81,9 +96,9 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   Previous->setFlat(true);
 
   auto *layout = new QVBoxLayout(this);
-  layout->setSizeConstraint(QLayout::SetMinimumSize);
+  layout->setHorizontalSizeConstraint(QLayout::SetMinimumSize);
   auto *scope = new QHBoxLayout;
-  scope->addWidget(ScopeIcon);
+  scope->addWidget(ScopeIcon, 0, Qt::AlignTop);
   scope->addWidget(Scope, 1, Qt::AlignLeading);
   layout->addLayout(scope);
   auto *row = new QHBoxLayout;
@@ -92,12 +107,12 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   row->addWidget(label);
   row->addWidget(Input, 1);
   layout->addLayout(row);
-  auto *options = new QHBoxLayout;
-  options->setSpacing(2 * layout->spacing());
+  // Keep each option intact, not the width of all three translations.
+  auto *options = new FlowLayout;
+  options->setHorizontalSpacing(2 * layout->spacing());
   options->addWidget(MatchCase);
   options->addWidget(WholeWords);
   options->addWidget(Wrap);
-  options->addStretch();
   layout->addLayout(options);
 
   // A boundary and Clear filters are mutually exclusive. Share their slot
@@ -190,7 +205,7 @@ FindInViewDialog::~FindInViewDialog() { releaseTarget(); }
 
 QSize FindInViewDialog::sizeHint() const {
   // Start with room for a long query, but let a compact pane shrink to fit.
-  return QDialog::sizeHint().expandedTo(
+  return WrappingDialog::sizeHint().expandedTo(
       QSize(::neverd::limits::gui_config::kMainWindowInputDialogWidth, 0));
 }
 
@@ -263,12 +278,15 @@ void FindInViewDialog::search(CodeText *code, ListingView *listing,
 void FindInViewDialog::updateScope() {
   if (!target())
     return;
+  const auto describe = [this](const QString &text) {
+    setStatusMessage(*Scope, *ScopeIcon, text);
+  };
   if (Code) {
     ScopeIcon->setIcon(icon(CodeView::iconNameOf(Code->representation())));
-    Scope->setText(Kind == Content::Native
-                       ? tr("%1: current function, including folded code")
-                             .arg(CodeView::titleOf(Code->representation()))
-                       : tr("Source: displayed text"));
+    describe(Kind == Content::Native
+                 ? tr("%1: current function, including folded code")
+                       .arg(CodeView::titleOf(Code->representation()))
+                 : tr("Source: displayed text"));
     return;
   }
   ScopeIcon->setIcon(icon(Kind == Content::Bytecode
@@ -276,14 +294,13 @@ void FindInViewDialog::updateScope() {
                               : QStringLiteral("text_view")));
   switch (Kind) {
   case Content::Bytecode:
-    Scope->setText(tr("Bytecode: current function, including visible PCs"));
+    describe(tr("Bytecode: current function, including visible PCs"));
     break;
   case Content::Web:
-    Scope->setText(tr("Original source: including visible line numbers"));
+    describe(tr("Original source: including visible line numbers"));
     break;
   case Content::Native:
-    Scope->setText(
-        tr("Disassembly: loaded lines, including visible addresses"));
+    describe(tr("Disassembly: loaded lines, including visible addresses"));
     break;
   }
 }
@@ -432,14 +449,14 @@ bool FindInViewDialog::eventFilter(QObject *object, QEvent *event) {
       return true;
     }
   }
-  return QDialog::eventFilter(object, event);
+  return WrappingDialog::eventFilter(object, event);
 }
 
 void FindInViewDialog::done(int result) {
   const QPointer<QWidget> view = target();
   const bool returnFocus = isActiveWindow();
   releaseTarget();
-  QDialog::done(result);
+  WrappingDialog::done(result);
   if (returnFocus && view && view->isVisible()) {
     // A modeless search may belong to a floating reader. setFocus alone
     // only records which widget should receive input on future activation.

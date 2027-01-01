@@ -6,6 +6,9 @@
 /// \file
 /// Owns the bounded Windows scalar grammar used by image and frame formats.
 
+#include "SEHScalarFormat.h"
+
+#include "neverd/ir/Limits.h"
 #include "neverd/ir/low/SEHRuntimeMemory.h"
 
 #include <cstdint>
@@ -25,12 +28,11 @@ bool consumeDecimal(llvm::StringRef &Format) {
   return true;
 }
 
-} // namespace
-
-bool isWindowsSEHScalarFormat(llvm::StringRef Format) {
+bool checkFormat(llvm::StringRef Format, unsigned *IntegerWords) {
   if (Format.size() >= kMaxWindowsSEHFormatBytes)
     return false;
   unsigned Arguments = 0;
+  unsigned ExtraWords = 0;
   while (!Format.empty()) {
     const char Character = Format.front();
     Format = Format.drop_front();
@@ -60,9 +62,12 @@ bool isWindowsSEHScalarFormat(llvm::StringRef Format) {
     const char Conversion = Format.front();
     Format = Format.drop_front();
     if (llvm::StringRef("diouxX").contains(Conversion)) {
-      // Every admitted length denotes a scalar integer in the Windows CRT.
+      // On Win32 long, size_t and ptrdiff_t are each one word.
+      // Shorter integers undergo default argument promotion.
+      if (Length == "ll" || Length == "j")
+        ++ExtraWords;
     } else if (llvm::StringRef("aAeEfFgG").contains(Conversion)) {
-      if (!Length.empty() && Length != "l")
+      if (IntegerWords || (!Length.empty() && Length != "l"))
         return false;
     } else if (Conversion == 'c') {
       if (!Length.empty() || Precision)
@@ -72,10 +77,26 @@ bool isWindowsSEHScalarFormat(llvm::StringRef Format) {
       // widths need their own runtime argument and callback contracts.
       return false;
     }
-    if (++Arguments > 64)
+    if (++Arguments > limits::ir::kMaxSourceABIParameters)
       return false;
   }
+  if (IntegerWords)
+    *IntegerWords = Arguments + ExtraWords;
   return true;
+}
+
+} // namespace
+
+bool isWindowsSEHScalarFormat(llvm::StringRef Format) {
+  return checkFormat(Format, nullptr);
+}
+
+std::optional<unsigned>
+seh_frame::x86IntegerArgumentWords(llvm::StringRef Format) {
+  unsigned Words = 0;
+  if (!checkFormat(Format, &Words))
+    return std::nullopt;
+  return Words;
 }
 
 } // namespace neverd

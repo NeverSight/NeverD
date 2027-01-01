@@ -1152,7 +1152,10 @@ void WorkspaceScreen::activity() {
     const auto rate = outputRate(run);
     if (!rate.isEmpty())
       rows << rate;
-    if (!field(run, "tool").isEmpty())
+    if (!field(run, "waitingForExpert").isEmpty())
+      rows << guiText("ExecutionView", "Waiting for expert %1…")
+                  .arg(field(run, "waitingForExpert"));
+    else if (!field(run, "tool").isEmpty())
       rows << TerminalText::tr("Tool  %1   %2 active   %3 finished   %4 failed")
                   .arg(field(run, "tool"), field(run, "activeTools"),
                        field(run, "finishedTools"), field(run, "failedTools"));
@@ -2726,6 +2729,11 @@ Element WorkspaceScreen::render() {
   if (auto *target = side())
     heading = guiText("Main", "Side chat") + "  /  " + target->title() +
               "  ·  " + heading;
+  if (Current == Page::Chat && width >= 85) {
+    const auto experts = expertStatus();
+    if (!experts.isEmpty())
+      heading += "  ·  /experts  " + experts;
+  }
   bool hasDetails = false;
   const bool answering = FollowUp.value("busy").toBool();
   const bool setup = Client.connected() && needsSetup();

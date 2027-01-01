@@ -117,16 +117,24 @@ By default the caller waits for the result. With `background=true`, a named
 spawn or follow-up returns a **dispatch receipt**, not a result. For example:
 
 ```text
-spawn_subagent(task_name="rows", task="Check the row numbers", background=true)
+job = spawn_subagent(task_name="rows", task="Check the row numbers", background=true)
+read_subagent(task_name="rows")                         # snapshot, never blocks
+read_subagent(task_name="rows", job_id=job.job_id, wait=true)
 followup_subagent(task_name="rows", task="Now check the codes", background=true)
-read_subagent(task_name="rows")
 ```
 
 Send a follow-up only after the previous job finishes. The parent can finish
 its answer, take another question or switch chats while the team works.
-`list_subagents` includes queued names and recent job states; `read_subagent`
-returns the latest background receipt for one name in scope without polling
-or starting a model request. Each conversation reserves one foreground slot.
+`list_subagents` includes queued names and recent job states. If the parent
+needs a result, one `read_subagent` with `wait=true` waits for that job's
+receipt, not for the whole team. It does not poll or start another model
+request. A foreground correction interrupts the wait (`wait_interrupted`);
+stopping that turn also releases the wait. Neither stops the expert. To read
+a longer answer, pass the returned `next_offset` as `offset` with the same
+`task_name` and `job_id`. Do not calculate offsets from rendered text.
+An old ID never resolves to a newer job, and object scope still applies.
+
+Each conversation reserves one foreground slot.
 Other slots are shared with synchronous children. A retry goes behind peers
 already waiting. Each expert has its own run and token accounting; its use
 also contributes to the conversation total. Background dispatch is for
@@ -1617,6 +1625,26 @@ For [optional cross-machine work](#cross-machine-collaboration-optional)
 use `ndh collab listen`, `ndh collab assign`, `ndh collab divide`, or give
 a normal `ndh run` an explicit `--collab FILE`. No command connects by default.
 
+To ask a question without a checker, use a stable name. These commands
+operate on the project's selected main conversation. As with other
+one-shot runs, close any other Harness instance using the data directory.
+
+```sh
+ndh run --project /path/to/test-project --ask-expert rows \
+  --prompt 'Which rows have missing identifiers?' --expert-seconds 90 --expert-tokens 24000
+ndh run --project /path/to/test-project --list-experts
+ndh run --project /path/to/test-project --read-expert rows
+ndh run --project /path/to/test-project --ask-expert rows --prompt 'Explain the first one.'
+```
+
+`--ask-expert` returns a JSON receipt on stdout; exit 0 means `succeeded`,
+not acceptance of a file. Both limits default to 0 (unlimited). The clock
+starts at dispatch, including time in the queue. `--list-experts` prints a
+JSON array of active and recent receipts. `--read-expert` prints the latest
+receipt for that name, including the full answer if available. These two
+commands take no prompt and do not call the model. If the receipt or full
+answer is missing, `--read-expert` exits nonzero instead of starting over.
+
 For a direct, checked assignment from a repository checkout, use the
 [example script](examples/accept_rows.py) with a **test** project:
 
@@ -2843,11 +2871,39 @@ receipt includes `thread_id`, `source_thread_id`, `through_message_id`,
 desktop selection. Neither mode automatically sends a new prompt. This is
 different from `fork_turns`, which seeds a worker that starts work immediately.
 
+### Ask and redirect an expert
+
+In a standalone main or side chat, open **`/experts`**. As with a checked
+assignment, use Full access, at least two agents and delegation depth one
+or greater. Choose **New assignment** if the team is already visible,
+then enter a name and question and select **Ask an expert**. No script,
+file or separate parent turn is needed. A new expert starts with completed
+public chat history only. Reuse the name in that chat to continue the
+expert's own history, including after reopening the project. The same name
+in a side chat is independent. Drafts stay in the composer.
+
+The team distinguishes assignments from you and from the agent using the
+dispatch path, not the wording. Open a queued or running question and use
+**Send update** to change just that job. A queued expert gets the updates
+in order before its first request. A live expert can discard an in-flight
+model draft; a running tool finishes first. The team shows pending and
+applied updates separately. Updating does not change limits or redirect
+another job if the original has finished. A checked delivery still uses
+its original assignment and checker. Use **Read full answer** for a long
+answer; this reads the corresponding saved turn, not private tool exchanges.
+
+For clients of `neverd-harness serve --stdio` in workspace mode, invoke
+`askExpert(side, spec)` with `projectId`, `sessionId`, `taskName`, `task`
+and optional `timeLimitSeconds` and `tokenBudget`. Use the row's `task_name`
+and `job_id` for `steerExpert(side, name, job, text)`,
+`cancelExpert(side, name, job)` and `expertAnswer(side, name, job)`.
+Read `expertTeam` for receipts and `expertActivity[job]` for live state.
+
 ### Expert checks
 
 In standalone main or side chat, enter **`/experts`**. Use Full access,
-at least two agents and delegation depth one or greater. Select **New
-assignment** if there are existing jobs. Enter the expert name, assignment,
+at least two agents and delegation depth one or greater. Select **Deliver
+a file**. Enter the expert name, assignment,
 project-relative UTF-8 output and absolute path of a **trusted local checker**.
 Choose **Start expert** for direct dispatch, even during an ordinary foreground
 turn. A new direct expert receives only the chat's completed public text as
@@ -9940,6 +9996,167 @@ The low-effort variant did not preserve quality versus the preceding
 combination. The local index alone had the most strict file passes
 on this panel, but this does not qualify it as a new default.
 
+### Waiting for sequential file reads
+
+`--read-wait-study` is a **billable, opt-in** comparison. It keeps the
+previous sequential reader as the primary control. Neither ordinary Auto
+nor a manual level starts any preparation by default.
+
+```sh
+python3 -IB tools/neverd-harness/tests/ChatEffort.py build-harness/bin/neverd-harness \
+  --live morph --study --read-wait-study --paired-rounds 4 \
+  --samples read-wait.jsonl
+```
+
+**Why start with the first request?** In the preceding indexed-draft
+trial, the three slowest turns with overlapping IDs took 28697 ms in
+total. Model requests before the draft accounted for 22927 ms (79.89%).
+Of that, 17047 ms went into just the first request of each turn,
+including 16613 ms before the first observed progress. All subsequent
+read requests together took 5880 ms. Across that trial's direct reads,
+the median time to first progress was 4671.5 ms on a fresh CLI, 1231 ms
+on the next turn in the same CLI and 598 ms for later dependencies within
+a turn. These are client observations, not provider queue times.
+
+A separate macOS loopback test reproduced a long synchronous wait
+before the first observed socket connection attempt. On that
+busy host, the first call to Qt's `post()` returned after a median
+6088.5 ms across six fresh processes. A second call in each process,
+even with a new network manager, took a median 0 ms at millisecond
+resolution. Loading the default TLS configuration first also made
+`post()` return quickly, but the load itself took a median 4820 ms.
+The test server closed the connection without completing TLS. This
+isolates a local cost, not a successful model call or a predicted saving.
+
+**What changes.** The existing version-1 effort budget must opt in with
+both `serialRead` and `readPrepareTls` set to `true` and match the
+Responses model, route and output cap. At startup of an eligible read-only
+HTTPS workspace using Auto, the controller tries to load Qt's local TLS
+defaults on a spare worker while the workspace opens. If the pool lacks
+capacity, it skips preparation rather than queuing it. The worker takes
+no project data or credentials, opens no socket, makes no provider or
+tool call and changes no TLS, proxy, account or connection settings.
+It does not wait for a prompt, predict a file path or share a connection
+across projects. Score the assigned arm even when preparation is skipped
+or unfinished. This can only overlap existing work. A long-lived desktop
+process may already have paid that cost. Immediate submission may leave
+little to overlap. If you close the test workspace without asking a
+question, local initialization can still run and delay process exit.
+
+**What stays fixed.** In addition to `serial`, cross two existing
+evidence policies with and without local preparation:
+
+| Evidence policy | Normal startup | With preparation |
+| --- | --- | --- |
+| Directed one-pass citation prompt | `onePass` | `primed` |
+| Same prompt plus the full source-key index | `indexed` | `ready` (candidate) |
+
+Neither quick routing nor the lower draft effort is enabled. Preparation
+changes no request fields. Each dependent read still requires a distinct
+model step, its own call ID and the exact full result in the next
+request. There is no speculative read, merged step, inferred target,
+weaker citation rule or new judge. Only a proven conflict can trigger
+the existing blind recheck. A missing citation is not a verified one.
+
+Use four counterbalanced rounds. Each has 12 file turns (10 sessions
+including two follow-ups) across all five arms and two untreated text
+tasks across the two main arms. That is **256 user turns**, not 256
+distinct questions or 256 model requests. The main comparison is
+`serial` vs `ready`; isolate preparation with `indexed` vs `ready` and
+`onePass` vs `primed`. Keep the five overlapping lookups per round fixed
+regardless of whether a citation or index was actually offered.
+
+**Read the clocks separately.** Keep the original time from submission
+to terminal status. Also charge workspace setup, including credential
+waits, once on the first turn of each session. Recompute P90 on the sums;
+do not add percentiles. For serial reads, `readDispatch` records cumulative
+millisecond offsets from the existing request clock: synchronous return
+from the POST call (including encoding), first observed Qt
+`requestSent` signal and first observed stream progress. Absent signals
+stay null, not zero. The old `queueMs` fallback to elapsed request time
+when progress was not observed is not a progress signal. Report opening
+requests, follow-ups and subsequent dependencies separately. Never call
+time between these events pure network or model compute time.
+
+Keep failed attempts in the accuracy, strict-pass and nearest-rank P90
+denominators. Compare complete input plus output receipts on matched
+pairs and complete five-arm file blocks; do not add cached input or
+reasoning twice. Missing evidence, an incorrect record, paired quality
+losses or savings that only move the wait before submission veto
+promotion. A passing diagnostic alone never changes a saved profile.
+
+#### Measured outcome: keep preparation off
+
+On 2027-01-01 the study ran on macOS with `morph-dsv41flash-1214`,
+using the policy from `a8bcc969ac` and the experiment in `07ba2d8ccf`.
+Calibration used older tasks offline. On the old panel, the prepared
+and unprepared paths produced the same 226 model requests in a loopback
+replay. The live panel used 14 new questions in four rounds, not the
+calibration questions. All **256** assigned turns completed without
+replacement. They made 929 provider requests and consumed 876474 native
+tokens (677817 input and 198657 output), including recovery.
+
+**Primary comparison.** Arrows run from `serial` to `ready`. Exact counts
+the final answer; strict also requires the prescribed tool sequence,
+evidence, citation checks where applicable and a verifiable receipt.
+Times are nearest-rank P90 in milliseconds. Setup is charged once per
+session in the second timing column. The overlap slice is part of files.
+
+| Sample per arm | Exact | Strict | P90 | P90 with setup | Paired input + output |
+| --- | --- | --- | --- | --- | --- |
+| All | 41/56 → 50/56 | 40/56 → 48/56 | 27615 → 25960 | 27869 → 26176 | 173482 → 164940 |
+| Files | 37/48 → 45/48 | 36/48 → 43/48 | 12034 → 12621 | 12780 → 13561 | 158698 → 150112 |
+| Overlapping IDs | 15/20 → 18/20 | 15/20 → 17/20 | 10438 → 11219 | 10761 → 11364 | 65720 → 65492 |
+
+Seven untreated text turns reached the 8192-token output cap and used
+the client's recovery path. The extra answer fell outside the accepted
+request shape. Keep all seven final answers and times, give no strict
+credit and exclude both sides of the affected six pairs **only** from
+the paired token comparison. That leaves 50 pairs, including all 48 file
+pairs. Including recovery on all 56 turns per arm, provider totals were
+222999 → 211694 tokens. A lower pooled P90 does not show a faster reader:
+it moved in opposite directions across rounds, and the file (+4.88%)
+and overlap (+7.48%) tails both grew.
+
+**Isolate the preparation step.** File quality covers 48 turns per arm.
+Read P90 sums pre-draft read requests within each of 44 direct turns
+before ranking; it excludes four turns outside that path, not slow reads
+or bad answers. The overlap denominator is always 20. The last column
+counts locally confirmed citations out of 28 offers, not merely the
+presence of a marker.
+
+| Arm | File exact / strict counts | Overlap exact / strict counts | Read P90, direct / overlap (ms) | Confirmed citations |
+| --- | --- | --- | --- | --- |
+| `serial` | 37 / 36 | 15 / 15 | 10299 / 9307 | Not offered |
+| `onePass` | 47 / 42 | 20 / 17 | 10689 / 10689 | 23/28 |
+| `primed` | 46 / 41 | 19 / 18 | 9933 / 11799 | 23/28 |
+| `indexed` | 48 / 46 | 20 / 20 | 11180 / 11180 | 28/28 |
+| `ready` | 45 / 43 | 18 / 17 | 8781 / 7668 | 23/28 |
+
+- Compared with `serial`, `ready` saved just 17 ms of cumulative direct
+  read time (261019 → 261002 ms). Follow-up reads rose from 16774 to
+  18477 ms in total. The file strict score gained nine pairs but lost
+  two. The overlap P90 was higher in all four rounds.
+- Compared with `indexed`, `ready` reduced the file P90 from 14408 to
+  12621 ms but lost three strict overlap passes: two wrong answers and
+  one correct answer with a wrong record. All 20 directed role cues
+  were still offered. For first turns with direct reads, synchronous
+  POST return P90 rose from 3412 to 3735 ms. Without the index,
+  `onePass` → `primed` moved setup-inclusive file P90 from 13216 to
+  13220 ms. The two controls do not show a repeatable startup saving.
+- The three slowest overlap turns under `ready` all passed. Read requests
+  took 37271 of 48889 ms (76.24%): 23410 ms for the first requests
+  and 13861 ms for subsequent reads. Of the first requests, 9715 ms
+  elapsed before POST returned, 5885 ms more to observed send, 6158 ms
+  more to first progress and 1652 ms after it. Drafts took 11373 ms
+  and other work 245 ms. This is a different panel from the 79.89%
+  observation, not a paired improvement.
+
+The admission check failed as intended. Host load was high, the panel
+was small and the text controls received no intervention. Neither faster
+individual stages nor a net quality gain justifies trading away correct
+pairs. No default, reasoning level or verification rule changes.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with
@@ -10093,6 +10310,9 @@ settings, and preservation of completed tool results after interruption.
 The `NeverDHarness.subagent_threads` loopback test checks the history sent
 by all three protocols, separate main and side threads, and recovery across
 process exits both before the first reply and after a report write.
+`NeverDHarness.expert_questions` exercises direct questions, targeted updates,
+queue and running limits, result joins, interruption, answer paging, chat
+isolation and reopening through the real CLI with a loopback model.
 `NeverDHarness.expert_team` exercises the real CLI and local scripts, including
 parallel workers, foreground independence, queued cancellation, same-name
 rework, file conflicts, forged model claims and interrupted jobs.

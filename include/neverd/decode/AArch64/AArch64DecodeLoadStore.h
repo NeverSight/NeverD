@@ -584,7 +584,9 @@ inline bool decodeTagMemory(uint32_t Word, va_t Addr, cs_insn &Insn,
                                                        : CS_AC_READ;
   setMem(A.operands[1], gprSP((Word >> 5) & 31u, true),
          ((Imm ^ 0x100) - 0x100) * 16);
-  A.operands[1].access = Mode ? CS_AC_WRITE : CS_AC_READ;
+  A.operands[1].access =
+      Insn.id == AARCH64_INS_LDG || Insn.id == AARCH64_INS_LDGM ? CS_AC_READ
+                                                                : CS_AC_WRITE;
   return true;
 }
 

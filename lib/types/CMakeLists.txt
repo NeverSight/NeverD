@@ -132,6 +132,8 @@ add_neverd_component_library(NeverDTypes
   TypeRender.cpp
   ViewPlan.cpp
   ${NEVERD_HEADER_LIBRARY_SOURCES}
+
+  LINK_LIBS neverd_text_acceleration
 )
 
 target_include_directories(NeverDTypes PRIVATE

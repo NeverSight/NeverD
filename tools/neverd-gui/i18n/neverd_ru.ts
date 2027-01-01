@@ -9869,8 +9869,56 @@ Original target: %1</source>
         <translation>Найден файл MAP</translation>
     </message>
     <message>
-        <source>Load the MAP file anyway?</source>
-        <translation>Всё равно загрузить файл MAP?</translation>
+        <source>This MAP file is from a different build</source>
+        <translation>Этот MAP-файл относится к другой сборке</translation>
+    </message>
+    <message>
+        <source>Skip MAP</source>
+        <translation>Без MAP</translation>
+    </message>
+    <message>
+        <source>Load anyway</source>
+        <translation>Всё равно загрузить</translation>
+    </message>
+    <message>
+        <source>Load MAP</source>
+        <translation>Загрузить MAP</translation>
+    </message>
+    <message>
+        <source>%1 MAP · Names: %2</source>
+        <translation>%1 MAP · Имён: %2</translation>
+    </message>
+    <message>
+        <source>MAP build stamp</source>
+        <translation>Метка времени MAP</translation>
+    </message>
+    <message>
+        <source>Input build stamp</source>
+        <translation>Метка времени входного файла</translation>
+    </message>
+    <message>
+        <source>%1 · %2 B</source>
+        <translation>%1 · %2 Б</translation>
+    </message>
+    <message>
+        <source>Section</source>
+        <translation>Секция</translation>
+    </message>
+    <message>
+        <source>MAP file</source>
+        <translation>MAP-файл</translation>
+    </message>
+    <message>
+        <source>Input file</source>
+        <translation>Входной файл</translation>
+    </message>
+    <message>
+        <source>Functions outside the code</source>
+        <translation>Функции за пределами кода</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <translation>%1 из %2</translation>
     </message>
     <message>
         <source>Load the MAP file?</source>

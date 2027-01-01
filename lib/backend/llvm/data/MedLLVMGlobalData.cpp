@@ -19,6 +19,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../ELFLinkNames.h"
+
 #include "neverd/Common.h"
 #include "neverd/backend/DataSymbolMetadata.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
@@ -35,6 +37,7 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
@@ -219,11 +222,10 @@ bool MedLLVMEmitter::canResolveGlobalDataConstant(uint64_t Addr) const {
         return true;
     }
     for (const auto &S : Img->Segments) {
-      if (!isMutableDataSeg(&S))
-        continue;
-      uint64_t Size = S.Size ? S.Size : S.Data.size();
-      if (Size > std::numeric_limits<uint64_t>::max() - S.VA ||
-          Addr != S.VA + Size)
+      // Reject ordinary unmapped integers before querying the relocation
+      // tables of every writable segment in the image.
+      const uint64_t Size = S.Size ? S.Size : S.Data.size();
+      if (Addr < S.VA || Addr - S.VA != Size || !isMutableDataSeg(&S))
         continue;
       uint64_t RunStart = 0, RunEnd = 0;
       if (writableRunBounds(S.VA, RunStart, RunEnd))
@@ -255,6 +257,72 @@ bool MedLLVMEmitter::canResolveGlobalDataConstant(uint64_t Addr) const {
 }
 
 llvm::Constant *
+MedLLVMEmitter::resolveLinkedAssemblyStorage(const MedVar &Address) {
+  if (!Img || !Img->X86LinuxSites ||
+      Img->X86LinuxSites->AssemblyLabels.empty() || !CurMedFunc ||
+      CurMedFunc->SkippedSSA)
+    return nullptr;
+  // Do not infer a label from a numeric VA. Follow one displacement
+  // through full-pointer transports (including i386's widened temporaries).
+  const auto Word = Img->getPointerSize();
+  if (Address.Size < Word ||
+      (Address.isConst() && !isCodeAddressProvenance(Address.Provenance)))
+    return nullptr;
+  auto Base = Address;
+  std::optional<uint64_t> Offset;
+  llvm::SmallPtrSet<const MedOp *, 4> Seen;
+  while (!Base.isConst()) {
+    const auto *Def = lookupDef(Base);
+    if (!Def || Def->Output.Size < Word ||
+        addressProvenanceVarKey(Def->Output) != addressProvenanceVarKey(Base) ||
+        !Seen.insert(Def).second)
+      return nullptr;
+    if (!Offset && Def->NumInputs == 2 && Def->Output.Size == Word &&
+        (Def->Opcode == NdOp::INT_ADD || Def->Opcode == NdOp::INT_SUB) &&
+        Def->RegistrationRoot == MedOp::RegistrationRootKind::None) {
+      const auto IsOffset = [](const MedVar &V) {
+        return V.isConst() && V.Provenance == ConstantAddressProvenance::Scalar;
+      };
+      const bool Subtract = Def->Opcode == NdOp::INT_SUB;
+      const unsigned I = Subtract || IsOffset(Def->Inputs[1]) ? 1 : 0;
+      const auto &Delta = Def->Inputs[I];
+      if (!IsOffset(Delta) || Delta.Size != Word)
+        return nullptr;
+      Offset = Subtract ? -Delta.ConstVal : Delta.ConstVal;
+      Base = Def->Inputs[1 - I];
+      continue;
+    }
+    if (Def->Opcode != NdOp::COPY && Def->Opcode != NdOp::INT_ZEXT &&
+        Def->Opcode != NdOp::SUBBYTES)
+      return nullptr;
+    const auto Input = pointerPreservingInput(*Def);
+    if (!Input)
+      return nullptr;
+    Base = *Input;
+  }
+  if (Base.Size < Word || !isCodeAddressProvenance(Base.Provenance))
+    return nullptr;
+  const auto *Label =
+      linkedAssemblyLabel(Img, Base.ConstVal, Base.AddressOwnerVA);
+  if (!Label)
+    return nullptr;
+  // Explicitly selected functions already have a link identity. Otherwise
+  // an interior label denotes bytes, not an inferred function declaration.
+  llvm::Constant *Target = resolveLiftedFunctionEntry(Base.ConstVal);
+  if (!Target) {
+    std::string Name = Label->Name;
+    qualifyELFLinkName(ELFLinkOwners, *Img, Base.ConstVal, Name);
+    Target = externalDataDeclaration(
+        *Img, *Mod, *Ctx, ImportedSymbolPlaceholders, Name, /*Weak=*/false);
+  }
+  if (!Offset)
+    return Target;
+  return llvm::ConstantExpr::getGetElementPtr(
+      llvm::Type::getInt8Ty(*Ctx), Target,
+      llvm::ConstantInt::get(llvm::IntegerType::get(*Ctx, Word * 8), *Offset));
+}
+
+llvm::Constant *
 MedLLVMEmitter::tryResolveDirectGlobalDataAddress(const MedVar &Address,
                                                   uint16_t DataSizeHint) {
   if (!Img)
@@ -272,6 +340,12 @@ MedLLVMEmitter::tryResolveDirectGlobalDataAddress(const MedVar &Address,
       return Bytes;
     return tryResolveOwnedGlobalData(OwnedAddress, OwnerVA, DataSizeHint);
   }
+
+  // A numeric image fallback would detach this access from the label
+  // that supplies the same address to arithmetic and other consumers.
+  if (Img->X86LinuxSites)
+    if (auto *Label = resolveLinkedAssemblyStorage(Address))
+      return Label;
 
   // Mach-O/COFF i386 PIC commonly spells a direct data address as
   // `call $+5; pop reg; add displacement, reg; zext`.  The POP remains a real
@@ -525,7 +599,8 @@ llvm::Constant *MedLLVMEmitter::tryResolveGlobalData(uint64_t Addr,
     for (const auto &S : Img->Segments) {
       if (S.isExecutable() || S.isWritable() || S.Data.empty())
         continue;
-      if (Addr != S.VA + S.Data.size() || segHasPtrRelocSlots(&S))
+      if (Addr < S.VA || Addr - S.VA != S.Data.size() ||
+          segHasPtrRelocSlots(&S))
         continue;
       if (auto [RunGV, RunStart] = embedRodataRun(S.VA); RunGV) {
         int64_t Off =
@@ -548,10 +623,8 @@ llvm::Constant *MedLLVMEmitter::tryResolveGlobalData(uint64_t Addr,
   // interior accesses use.
   if (!Img->getSegmentFor(Addr)) {
     for (const auto &S : Img->Segments) {
-      if (!isMutableDataSeg(&S))
-        continue;
-      uint64_t End = S.VA + (S.Size ? S.Size : S.Data.size());
-      if (Addr != End)
+      const uint64_t Size = S.Size ? S.Size : S.Data.size();
+      if (Addr < S.VA || Addr - S.VA != Size || !isMutableDataSeg(&S))
         continue;
       if (auto [RunGV, RunStart] = embedWritableRun(S.VA); RunGV) {
         int64_t Off =

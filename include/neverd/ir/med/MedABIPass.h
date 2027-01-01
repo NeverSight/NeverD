@@ -22,6 +22,7 @@
 #include "neverd/loader/DataSymbolBinding.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/StringRef.h"
 
 #include <bitset>
@@ -46,6 +47,13 @@ boundedLibcArgumentCount(const BinaryImage *Image, llvm::StringRef Name,
 
 /// Validate the complete integer operand sequence retained from before SSA.
 bool hasBoundIntegerCallArguments(const MedOp &Op);
+
+/// Setup values proved identical on every path to a direct call, keyed by
+/// byte offset from the call SP. Never create a PHI during source projection.
+std::map<int64_t, MedVar> reachingDirectCallStores(
+    const MedFunc &Func, const MedBlock &Block, int CallIdx,
+    const BinaryImage &Image, int Words,
+    llvm::function_ref<std::optional<int64_t>(const MedVar &)> CallOffset);
 
 /// A complete source-ordered scalar call bound before SSA. Recheck its stored
 /// placement and the surviving operands/result; HighC does not need a second
@@ -115,10 +123,12 @@ std::set<va_t> findFrameLocalLeafCallees(const std::vector<MedFunc> &Funcs,
 // recovered as arguments (CalleeRegArgs + k) -- the same Darwin treatment
 // applied to the libc printf/scanf family -- instead of being mapped past the 8
 // register slots and dropped at the first gap.
-// \p FrameLocalLeafCallees is an immutable summary from
-// findFrameLocalLeafCallees for these same bodies, before ABI mutation. It lets
+// \p FrameLocalLeafCallees is an immutable summary of leaf callees that write
+// only below their own entry SP, checked before ABI mutation. It lets
 // Darwin indirect-target recovery preserve a caller-frame spill across a call
-// only when the caller slot and the callee writes are provably disjoint.
+// only when the caller slot and the callee writes are provably disjoint. On
+// arm64 Linux, only selected callers use it, to reload a partially overwritten
+// outgoing stack word. It does not authorize Darwin spill forwarding there.
 // \p CalleeIntRegs gives the integer argument registers, in order, of each
 // direct callee that takes them in another order than the convention's
 // (MedFunc::IntegerArgumentRegisters); a call to it passes them so.
@@ -255,9 +265,9 @@ MedVar argRegSourceValueInBlock(const MedBlock &Blk, int J,
                                 const TargetRegInfo &TRI,
                                 const IntegerArgumentLayout &Layout);
 
-/// The index in \p Blk of the whole argument-register write that the
-/// synthetic low-register sync at index \p J mirrors, or -1 where the op at
-/// \p J is no such sync (argRegSourceValueInBlock).
+/// The index in \p Blk of the whole argument-register write or live-in
+/// that the synthetic low view at index \p J mirrors, or -1 when no such
+/// whole value is proven (argRegSourceValueInBlock).
 int wholeArgRegWriteInBlock(const MedBlock &Blk, int J,
                             const TargetRegInfo &TRI,
                             const IntegerArgumentLayout &Layout);

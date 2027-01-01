@@ -388,9 +388,14 @@ inline bool isStrictPrologueWordAArch64(uint32_t W) {
   return false;
 }
 
+// Shared with the grouped scan for entry markers. PACIASP and PACIBSP
+// differ only in the key selector.
+inline constexpr InstructionForm AArch64SignLR{0xffffffbfu, 0xd503233fu};
+inline constexpr InstructionForm AArch64FramePush{0xffe07fffu, 0xa9a07bfdu};
+
 /// Whether \p W is the frame push `stp x29, x30, [sp, #negative]!`.
 inline bool isAArch64FramePushWord(uint32_t W) {
-  return (W & 0xFFE07FFF) == 0xA9A07BFD;
+  return AArch64FramePush.matches(W);
 }
 
 /// Whether \p W is a candidate function-entry marker: PACIASP or PACIBSP, which
@@ -398,9 +403,7 @@ inline bool isAArch64FramePushWord(uint32_t W) {
 /// call, or the frame push `stp x29, x30, [sp, #negative]!`. Shrink wrapping
 /// can also put these inside a function; the marker alone proves no boundary.
 inline bool isFunctionEntryMarkerWordAArch64(uint32_t W) {
-  return W == 0xD503233F || // paciasp
-         W == 0xD503237F || // pacibsp
-         W == 0xD503245F || // bti c
+  return AArch64SignLR.matches(W) || W == aarch64::kBTI_C ||
          isAArch64FramePushWord(W);
 }
 

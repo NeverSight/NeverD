@@ -188,7 +188,7 @@ llvm::Error decodeKernelImports(const llvm::json::Object &O,
   uint32_t PageOffset = 0;
   for (const auto &[Name, Value] : Ordered) {
     // A per-CPU symbol names a slice of existing storage. The guest
-    // supplies its base through GS or TPIDR_EL1.
+    // supplies its base through FS, GS or TPIDR_EL1.
     if (auto *D = Value->getAsObject(); D && D->get("per_cpu_offset")) {
       if (auto E = keys(*D, {"per_cpu_offset", "size"}))
         return E;

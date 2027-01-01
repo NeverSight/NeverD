@@ -273,6 +273,12 @@ Linux ELF64 和 Android API 28 共用两组可选的任务观测值。下面的�
 
 负长度先于路径或描述符检查返回 `EINVAL`。只读描述符返回 `EINVAL`，已关闭的描述符返回 `EBADF`，目录路径返回 `EISDIR`。缺少 `write_limit` 或新长度超过额度时，程序以 `unsupported_service` 停止，内容和元数据保持原样。启用 `track_write_metadata` 后，扩展形成的空洞不占块，缩短会释放完全移除的 4 KiB 页。修改时间和状态变更时间使用来宾实时时钟。
 
+LP64 [`fallocate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L231-L324) 支持已开启 `track_write_metadata` 的可写内存文件和工作负载中新建的文件。它沿用写入额度 `write_limit`、虚拟时钟和 4 KiB 分配页，即使扩展文件也不移动任何游标。API 28 的 Bionic 客户程序可按名称导入 `fallocate` 和 `fallocate64`。
+
+- 模式 `0` 预留页面，必要时扩展文件。`FALLOC_FL_KEEP_SIZE`（`1`）只预留页面。首次预留会增加 `st_blocks`，但 `SEEK_DATA` 仍视该页为空洞。写入或[再次预留](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L2214-L2231)时会初始化该页。截断到相同或更短的长度会释放文件末尾之外的整页。
+- `FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE`（`3`）将指定范围清零，仅释放完整覆盖的页，包括文件末尾之外的预留页。文件长度不变。
+- 关闭的描述符返回 `EBADF`。偏移为负或长度非正时返回 `EINVAL`，有符号区间溢出返回 `EFBIG`。已跟踪的可写文件对其他模式返回 `EOPNOTSUPP`。预留范围超出额度或可写文件缺少分配跟踪时，程序会在修改文件前以 `unsupported_service` 停止。
+
 [文件复制](https://github.com/torvalds/linux/blob/v6.12/fs/read_write.c#L1240-L1636)只在两个已打开的来宾普通文件之间进行。目标文件需要 `write_limit`，超出额度会在写入前停止。成功写入按现有规则更新稀疏页和元数据。
 
 - `sendfile(out, in, offset, count)` 总是使用目标游标。`offset` 为空时使用源游标，也可以传入有符号 64 位源偏移地址。以 `O_APPEND` 打开的目标返回 `EINVAL`。同一文件内的重叠传输暂不支持。

@@ -31,10 +31,17 @@ A(Intrinsic::Stzg,         "stzg");
 A(Intrinsic::St2g,         "st2g");
 A(Intrinsic::Stz2g,        "stz2g");
 A(Intrinsic::Ldg,          "ldg");
+A(Intrinsic::Stgm,         "stgm");
+A(Intrinsic::Stzgm,        "stzgm");
+A(Intrinsic::Ldgm,         "ldgm");
 A(Intrinsic::CntRead,      "mrs");
 
 // Advanced system
 A(Intrinsic::A64_Brb,      "brb");
+A(Intrinsic::A64_Psb,      "psb");
+A(Intrinsic::A64_Tsb,      "tsb");
+A(Intrinsic::A64_Sb,       "sb");
+A(Intrinsic::A64_Trcit,    "trcit");
 A(Intrinsic::A64_Gcssttr,  "gcssttr");
 A(Intrinsic::A64_Gcsstr,   "gcsstr");
 A(Intrinsic::A64_Genter,   "genter");

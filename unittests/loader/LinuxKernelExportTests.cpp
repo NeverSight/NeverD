@@ -296,32 +296,39 @@ TEST(LinuxKernelExports, Arm64TextNamesOwnTokensAndRespectExpansionLimits) {
     Symbols.Tokens[255] = "y";
     Symbols.ExtendedNameLengths = true;
     linux_arm64::KernelTextNames Names(Symbols);
-    Names.append(0x110, {3, 1, 2, 255});
-    Names.append(0x120, {4, 1, 2, 255, 255, 1, 3});
-    Names.append(0x130, {1, 4, 1, 5, 3, 1, 0, 255});
-    Names.append(0x140, {1, 1, 0x80});
+    Names.append(0x110, 0x118, {3, 1, 2, 255});
+    Names.append(0x120, InvalidVA, {4, 1, 2, 255, 255, 1, 3});
+    Names.append(0x130, InvalidVA, {1, 4, 1, 5, 3, 1, 0, 255});
+    Names.append(0x140, InvalidVA, {1, 1, 0x80});
     // A two-byte encoded length is independent of expansion length.
     std::vector<uint8_t> Group(130, 255);
     Group[0] = 0x80;
     Group[1] = Group[2] = 1;
-    Names.append(InvalidVA, Group);
+    Names.append(InvalidVA, InvalidVA, Group);
     return Names;
   };
   const auto Original = Make();
   const auto Names = Original;
   const std::string Full = std::string(510, 'x') + "y";
-  EXPECT_TRUE(Names.supports(0, 0x100, 16, Full));
-  EXPECT_FALSE(Names.supports(0, 0x100, 17, Full));
-  EXPECT_FALSE(Names.supports(1, 0x110, 1, Full));
-  EXPECT_FALSE(Names.supports(1, 0x110, 1, Full + "y"));
-  EXPECT_FALSE(Names.supports(1, 0x110, 1, Full + "z"));
-  EXPECT_FALSE(Names.supports(2, 0x120, 1, "b"));
-  EXPECT_TRUE(Names.supports(2, 0x120, 1, "side"));
-  EXPECT_TRUE(Names.supports(2, 0x120, 1, "y"));
-  EXPECT_FALSE(Names.supports(3, 0x130, 1, ""));
+  EXPECT_TRUE(Names.supports(0, 0x100, 16, Full, false));
+  EXPECT_FALSE(Names.supports(0, 0x100, 17, Full, false));
+  // An independently recovered extent can cross the next label but
+  // never a non-code boundary. The same dictionary backs all readers.
+  EXPECT_TRUE(Names.supports(0, 0x100, 24, Full, true));
+  EXPECT_FALSE(Names.supports(0, 0x100, 25, Full, true));
+  EXPECT_EQ(Names.textLabel(0, 0x100, 16, false), Full);
+  EXPECT_TRUE(Names.textLabel(0, 0x100, 17, false).empty());
+  EXPECT_TRUE(Names.textLabel(2, 0x120, 1, true).empty());
+  EXPECT_FALSE(Names.supports(1, 0x110, 1, Full, false));
+  EXPECT_FALSE(Names.supports(1, 0x110, 1, Full + "y", false));
+  EXPECT_FALSE(Names.supports(1, 0x110, 1, Full + "z", false));
+  EXPECT_FALSE(Names.supports(2, 0x120, 1, "b", false));
+  EXPECT_TRUE(Names.supports(2, 0x120, 1, "side", false));
+  EXPECT_TRUE(Names.supports(2, 0x120, 1, "y", false));
+  EXPECT_FALSE(Names.supports(3, 0x130, 1, "", false));
   const std::string Extended(127, 'y');
-  EXPECT_TRUE(Names.supports(4, 0x140, 0, Extended));
-  EXPECT_FALSE(Names.supports(4, 0x140, 1, Extended));
+  EXPECT_TRUE(Names.supports(4, 0x140, 0, Extended, false));
+  EXPECT_FALSE(Names.supports(4, 0x140, 1, Extended, false));
 }
 
 TEST(LinuxKernelExports, Arm64GlobalDefinitionNeedsBothTablesAndCode) {
@@ -343,8 +350,8 @@ TEST(LinuxKernelExports, Arm64GlobalDefinitionNeedsBothTablesAndCode) {
   Symbols.Tokens[5] = "Dguest";
   auto Labels = [&](uint8_t First, uint8_t Second, unsigned Length = 4) {
     auto Names = std::make_shared<linux_arm64::KernelTextNames>(Symbols);
-    Names->append(Entry + Length, {1, First});
-    Names->append(Entry + 12, {1, Second});
+    Names->append(Entry + Length, InvalidVA, {1, First});
+    Names->append(Entry + 12, InvalidVA, {1, Second});
     Meta->EmbeddedTextStarts = {Entry, Entry + 8};
     Meta->EmbeddedTextNames = Names;
   };
@@ -497,9 +504,9 @@ TEST(LinuxKernelExports, FlatArm64UsesExactBoundariesAndParallelVersions) {
   auto Names = std::make_shared<linux_arm64::KernelTextNames>(Symbols);
   Meta->EmbeddedTextStarts = {ARMBase + 0x100, ARMBase + 0x110,
                               ARMBase + 0x170};
-  Names->append(ARMBase + 0x110, {1, 1});
-  Names->append(ARMBase + 0x170, {1, 2});
-  Names->append(ARMBase + 0x180, {1, 3});
+  Names->append(ARMBase + 0x110, InvalidVA, {1, 1});
+  Names->append(ARMBase + 0x170, InvalidVA, {1, 2});
+  Names->append(ARMBase + 0x180, InvalidVA, {1, 3});
   Meta->EmbeddedTextNames = Names;
   auto Text = linuxArm64TextExports(Image);
   ASSERT_EQ(Text.size(), 1u);
@@ -559,7 +566,7 @@ TEST(LinuxKernelExports, TextOnlyArm64NeedsTwoProvenRunsAndOneWholePool) {
   auto Names = std::make_shared<linux_arm64::KernelTextNames>(Symbols);
   for (uint8_t I = 0; I < 4; ++I) {
     K->EmbeddedTextStarts.push_back(ARMBase + 0x100 + I * 16);
-    Names->append(ARMBase + 0x110 + I * 16, {1, I});
+    Names->append(ARMBase + 0x110 + I * 16, InvalidVA, {1, I});
   }
   K->EmbeddedTextNames = Names;
   std::string B(S.FileSz, 0);

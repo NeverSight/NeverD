@@ -25,6 +25,7 @@
 #include "neverd/libc/LibCUnwind.h"
 #include "neverd/loader/SymbolDecoration.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
@@ -387,6 +388,7 @@ void HighCWriter::collectItaniumInvokes(const HighFunc &Func) {
     ItaniumInvoke Invoke;
     Invoke.Pad = PadOf(*Site);
     Invoke.Landing = Site->LandingPadVA;
+    Invoke.RunTarget = Invoke.Landing;
     ItaniumInvokes.emplace(&S, std::move(Invoke));
     ItaniumCallSites.insert(Call->CallSiteAddr);
   });
@@ -553,6 +555,36 @@ static bool isItaniumStep(const HighStmt &T) {
          (T.Kind == StmtKind::Block && T.Body.empty());
 }
 
+// Only use braces that were actually printed. A guard can put the
+// other arm in the enclosing scope, alongside later call records.
+void HighCWriter::writeBracedBody(const std::vector<HighStmt> &Stmts,
+                                  int Indent) {
+  if (!ItaniumInvokes.empty() && MsvcInvokes.empty()) {
+    ItaniumInvoke *Last = nullptr;
+    for (const auto &S : Stmts) {
+      // A label may mark an empty anchor just before the record.
+      if (isLabelAddress(S.Addr)) {
+        Last = nullptr;
+        break;
+      }
+      // A flat suffix does not introduce a second entry or another
+      // record. Do not extend a bridge across a PHI transfer.
+      if (auto I = ItaniumInvokes.find(&S); I != ItaniumInvokes.end())
+        Last = &I->second;
+      else if (S.IsPhiCopy ||
+               (!isItaniumStep(S) && S.Kind != StmtKind::Return &&
+                S.Kind != StmtKind::Goto && S.Kind != StmtKind::Break &&
+                S.Kind != StmtKind::Continue))
+        Last = nullptr;
+    }
+    if (Last && !MemoryIdentifiers.holds("neverd_eh_call") &&
+        !MemoryIdentifiers.holds("neverd_eh_exception") &&
+        !MemoryIdentifiers.holds("neverd_eh_selector"))
+      Last->EndsBlock = true;
+  }
+  writeStmtsIsolated(Stmts, Indent);
+}
+
 // A call-site row can cover code in its own cleanup. Only an actual
 // failure edge to the label just defined retries the whole prefix.
 // Keep the label outside the loop and the success path after it.
@@ -615,6 +647,64 @@ void HighCWriter::writeItaniumLandingValues(int Indent, llvm::StringRef Object,
   }
 }
 
+// Distinct landing labels can denote the same cleanup. Establish that
+// once, on the statement list that owns them. This does not change the
+// action table, the actual pad passed to the runtime or the labels printed.
+void HighCWriter::collectItaniumRunTargets() {
+  if (ItaniumPads.size() < 2 || !MsvcInvokes.empty())
+    return;
+  struct Entry {
+    const HighStmt *First = nullptr;
+    va_t To = 0;
+  };
+  llvm::DenseMap<va_t, Entry> Entries;
+  Entries.reserve(ItaniumPads.size());
+  for (const auto &Pad : ItaniumPads)
+    if (Pad.Landing)
+      Entries.try_emplace(Pad.Landing);
+  if (Entries.size() < 2)
+    return;
+  const auto &Body = CurrentFunc->Body;
+  // A label belongs to its first occurrence. A nested entry, even an
+  // empty one, cannot be resolved by looking at the outer list.
+  auto Notice = [&](va_t A, const HighStmt &S) {
+    auto I = Entries.find(A);
+    if (I != Entries.end() && !I->second.First)
+      I->second.First = &S;
+  };
+  walkStmts(Body, [&](const HighStmt &S) {
+    Notice(S.Addr, S);
+    if (S.Kind == StmtKind::While)
+      Notice(S.LoopHeaderAddr, S);
+  });
+  va_t To = 0;
+  for (const auto &S : llvm::reverse(Body)) {
+    const bool Plain = !S.AbnormalExit && !S.LeavesTry &&
+                       !BitFieldStatements.count(&S) &&
+                       S.CxxContinuationReturnTargets.empty() &&
+                       !SEHLandings.count(&S) && !SEHLandingsBehind.count(&S);
+    if (Plain && S.Kind == StmtKind::Goto && isLabelAddress(S.GotoTarget) &&
+        !isFallthroughTryExit(S) && !stmtHiddenFromC(S) &&
+        !stmtSuppressedAsDead(S))
+      To = S.GotoTarget;
+    else if (!Plain || (S.Kind != StmtKind::Nop &&
+                        (S.Kind != StmtKind::Block || !S.Body.empty())))
+      To = 0;
+    auto I = Entries.find(S.Addr);
+    if (I == Entries.end() || I->second.First != &S)
+      continue;
+    if (!To)
+      To = S.Addr;
+    I->second.To = To;
+  }
+  for (auto &Pair : ItaniumInvokes) {
+    auto &Site = Pair.second;
+    auto I = Entries.find(Site.Landing);
+    if (I != Entries.end() && I->second.To)
+      Site.RunTarget = I->second.To;
+  }
+}
+
 // Calls to the same out-of-line pad need not repeat the transfer after
 // every record. Each record is reached only after the previous success.
 // The bridge's actual return, not an inferred property of the exception
@@ -630,40 +720,59 @@ bool HighCWriter::tryWriteItaniumRun(const std::vector<HighStmt> &Body,
            T.CxxContinuationReturnTargets.empty() && !SEHLandings.count(&T) &&
            !SEHLandingsBehind.count(&T);
   };
+  size_t Steps = 0, Gap = 0;
+  auto Include = [&](const HighStmt &T) {
+    if (!SingleEntry(T) || !isItaniumStep(T) || isNoReturnCallStmt(T))
+      return false;
+    auto C = ItaniumInvokes.find(&T);
+    if (C == ItaniumInvokes.end()) {
+      ++Steps;
+      return true;
+    }
+    auto &Site = C->second;
+    if (!Site.Landing || Site.NormalExit || MsvcInvokes.count(&T) ||
+        EmittedLabels.count(Site.Landing) || stmtHiddenFromC(T) ||
+        stmtSuppressedAsDead(T) ||
+        (!Run.empty() && Run.front()->RunTarget != Site.RunTarget))
+      return false;
+    Run.push_back(&Site);
+    return true;
+  };
+  auto IncludeArm = [&](const auto &Arm) {
+    const size_t Before = Run.size();
+    // Keep ordinary work outside the extra scope. A nonempty arm
+    // pays for it with its own protected call and a short gap.
+    return Arm.empty() || (llvm::all_of(Arm, Include) && Run.size() > Before &&
+                           (Arm.size() == 1 ||
+                            Steps <= limits::backend::kHighCItaniumPairGap));
+  };
   for (size_t I = Index; I < End; ++I) {
     const auto &T = Body[I];
-    if (!SingleEntry(T))
-      break;
-    // A single guarded bridge can leave the same group. On a bypass
-    // the first, unconditional bridge has already reported success.
-    const auto *Step = &T;
-    if (!Run.empty() && T.Kind == StmtKind::If && T.Cond &&
-        T.Body.size() == 1 && T.ElseBody.empty() &&
-        !BitFieldStatements.count(&T)) {
-      Step = &T.Body.front();
-      if (!SingleEntry(*Step) || !ItaniumInvokes.count(Step))
+    const size_t Before = Run.size();
+    // A branch can't capture a break. If it skips every call, the
+    // unconditional first one already reported success. Keep or
+    // reject both arms together: they share exactly one failure.
+    if (Before && (T.Kind == StmtKind::If || T.Kind == StmtKind::IfElse)) {
+      if (!T.Cond || !SingleEntry(T) || BitFieldStatements.count(&T) ||
+          (T.Kind == StmtKind::If && !T.ElseBody.empty()) ||
+          !IncludeArm(T.Body) || !IncludeArm(T.ElseBody) ||
+          Run.size() == Before) {
+        Run.resize(Before);
         break;
+      }
+    } else if (!Include(T)) {
+      break;
     }
-    if (!isItaniumStep(*Step) || isNoReturnCallStmt(*Step))
-      break;
-    auto C = ItaniumInvokes.find(Step);
-    if (C == ItaniumInvokes.end())
-      continue;
-    auto &Site = C->second;
-    if (!Site.Landing || Site.NormalExit || MsvcInvokes.count(Step) ||
-        EmittedLabels.count(Site.Landing) || stmtHiddenFromC(*Step) ||
-        stmtSuppressedAsDead(*Step) ||
-        (!Run.empty() && Run.front()->Landing != Site.Landing))
-      break;
-    Run.push_back(&Site);
-    Last = I;
+    if (Run.size() > Before) {
+      Last = I;
+      Gap = Steps;
+    }
   }
   // For a pair, the extra test pays off only when both landing
   // values are shared and the intervening work stays short.
   if (Run.size() < 2 ||
-      (Run.size() == 2 &&
-       (!ItaniumException || !ItaniumSelector ||
-        Last - Index - 1 > limits::backend::kHighCItaniumPairGap)))
+      (Run.size() == 2 && (!ItaniumException || !ItaniumSelector ||
+                           Gap > limits::backend::kHighCItaniumPairGap)))
     return false;
   writeItaniumRun(Run, Indent, Run.front()->Landing, /*Returns=*/false,
                   [&] { writeStmts(Body, Indent + 1, Last + 1, Index); });

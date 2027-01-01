@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../../../lib/ir/high/pass/HighDCEDetail.h"
 #include "gtest/gtest.h"
 
 #include "neverd/backend/c/HighC/HighCEmitter.h"
@@ -238,6 +239,48 @@ void compileAndRun(const std::string &Source) {
                                        Redirects, 30, 0, &Error);
     ASSERT_EQ(Result, 0) << Error << '\n' << Source;
   }
+}
+
+TEST(HighSwitchFollow, LoopTransfersStayInTheirOwnCase) {
+  HighStmt Again;
+  Again.Kind = StmtKind::Continue;
+  HighStmt Loop;
+  Loop.Kind = StmtKind::While;
+  Loop.Cond = bitSet(16);
+  Loop.Body = {when(0x114, 8, {Again}), leave(0x118)};
+
+  HighStmt Choice;
+  Choice.Kind = StmtKind::Switch;
+  Choice.SwitchExpr = input();
+  Choice.Cases = {{1, {Loop, result(0x11c, constant(1))}},
+                  {7, {result(0x120, constant(2))}}};
+  Choice.DefaultBody = {result(0x124, constant(3))};
+  const auto Follow = result(J, value());
+  std::vector<HighStmt> Body{Choice, Follow};
+  removeUnreachableCode(Body);
+  ASSERT_EQ(Body.size(), 1u);
+  ASSERT_EQ(Body.front().Cases.front().Body.size(), 2u);
+  EXPECT_EQ(Body.front().Cases.front().Body.front().Body.size(), 2u);
+
+  // A separate edge into the original epilogue must still work.
+  Body = {when(0x104, 32, {jump(0x108, J)}), Choice, Follow};
+  removeUnreachableCode(Body);
+  ASSERT_EQ(Body.size(), 3u);
+  EXPECT_EQ(Body.back().Addr, J);
+
+  // Neither a jump out of the loop nor a break from the case is local.
+  auto &Arm = Choice.Cases.front().Body;
+  Arm.front().Body.front().Body = {jump(0x116, J)};
+  EXPECT_FALSE(switchAlwaysReturns(Choice));
+  Arm.front() = when(0x114, 8, {leave(0x118)});
+  Body = {Choice, Follow};
+  removeUnreachableCode(Body);
+  EXPECT_EQ(Body.size(), 2u);
+  Arm.front().Body = {Again};
+  EXPECT_FALSE(switchAlwaysReturns(Choice));
+  Arm.front() = Loop;
+  Choice.DefaultBody.clear();
+  EXPECT_FALSE(switchAlwaysReturns(Choice));
 }
 
 TEST(HighSwitchFollow, BusiestExitFollowsTheSwitch) {

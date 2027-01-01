@@ -13,6 +13,7 @@
 
 #include "neverd/Common.h"
 
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <string>
@@ -22,6 +23,7 @@ struct BinaryImage;
 struct LowFunc;
 struct MedBlock;
 struct MedFunc;
+struct SourceFunctionTypeHint;
 enum class AArch64LinuxRoutineABI;
 
 inline constexpr uint32_t kAArch64ContextReturnLR = 0xd65f03c0;
@@ -38,12 +40,35 @@ recoverAArch64SVEContextRestore(const LowFunc &Low, const BinaryImage &Image,
                                 std::optional<va_t> PredicateClearReturn = {},
                                 std::optional<va_t> IsolatedUpperClears = {});
 
+/// A Linux context leaf with complete Z or Q and predicate banks. The
+/// caller must establish contiguous, complete instruction coverage.
+std::shared_ptr<const std::string>
+recoverAArch64LinuxSVEBank(const BinaryImage &Image, va_t Entry,
+                           size_t InstructionCount);
+
+/// Check the scalar interface of a recognized kernel bank leaf. Physical
+/// register effects remain implicit in the assembly body.
+std::optional<SourceFunctionTypeHint>
+linuxSVEBankSignature(const BinaryImage &Image, va_t Entry,
+                      AArch64LinuxRoutineABI ABI);
+
 /// Recover a physical AArch64 context which saves or restores the incoming
 /// stack and callee-saved registers, or restores the reserved platform
 /// register.
 std::shared_ptr<const std::string> recoverAArch64GeneralRegisterContext(
     const LowFunc &Low, const BinaryImage &Image,
     std::optional<AArch64LinuxRoutineABI> EntryABI);
+
+/// Early Linux calls before there is a C stack preserve their return link
+/// in a physical register. Only accept the CFG's proved non-LR RETURN.
+std::shared_ptr<const std::string>
+recoverAArch64StacklessLinkContext(const LowFunc &Low,
+                                   const BinaryImage &Image);
+
+/// A private register-only leaf consumes incoming scratch registers rather
+/// than an AAPCS64 return buffer. Never applies to memory or forwarding code.
+std::shared_ptr<const std::string>
+recoverAArch64RegisterLeaf(const LowFunc &Low, const BinaryImage &Image);
 
 inline constexpr char AArch64SVEContextRestoreAttribute[] =
     "neverd.aarch64.sve-context-restore";

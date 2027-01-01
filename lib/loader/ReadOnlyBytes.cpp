@@ -20,6 +20,7 @@
 #include "neverd/loader/ELF/ELFIndexedData.h"
 #include "neverd/loader/ELF/ELFOperatingSystem.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
+#include "neverd/loader/ELF/MIPSGPAnchor.h"
 #include "neverd/loader/Limits.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
@@ -252,7 +253,12 @@ bool BinaryImage::readOnlyAfterRelocations(va_t Addr, uint64_t Width) const {
       return false;
     // The raw loader has no separate write permissions for embedded kernel
     // data, including BSS already covered by a padded file.
-    if (Format == BinaryFormat::Raw && AArch64LinuxKernel->embeddedDataAt(Addr))
+    // ELF and EFI can also contain boot-time synchronization words
+    // inside executable sections. Only the doubly proved data islands
+    // are mutable there, not every data-in-code marker.
+    if (const auto Span = AArch64LinuxKernel->embeddedDataAt(Addr);
+        Span &&
+        (Format == BinaryFormat::Raw || DataInCode.contains(Span->first)))
       return false;
   }
   // The linked x86 kernel can pack boot-writable state (__ro_after_init)
@@ -673,6 +679,22 @@ std::optional<va_t> ELFIndexedData::readOnlyOwner(va_t Address,
   return Owner;
 }
 
+bool ELFIndexedData::hasTablePrefix(va_t Begin, va_t Table,
+                                    uint64_t Size) const {
+  if (!Image.isELF() || Image.IsRelocatable || Begin >= Table || !Size ||
+      Size > InvalidVA - Table)
+    return false;
+  // A non-executable data section may share a load segment with code.
+  // Check the mapping as a whole and object boundaries on either side
+  // of the known split. Do not treat the prefix as a pointer slot.
+  const auto Prefix = Table - Begin;
+  return mappedBytes(Image, Begin, Prefix + Size, /*Immutable=*/false) &&
+         !Image.hasBytePatchIn(Begin, Prefix) &&
+         !hasConflictingFixups(Image, Begin, Prefix, /*Pointer=*/false) &&
+         !crossesObjectBoundary(Begin, Prefix) &&
+         !crossesObjectBoundary(Table, Size);
+}
+
 std::optional<va_t> ELFIndexedData::sectionAnchorOwner(va_t Anchor,
                                                        va_t Address,
                                                        uint64_t Size,
@@ -1036,6 +1058,57 @@ std::optional<uint64_t> readImmutableBranchScalar(const BinaryImage &Image,
                                                   size_t *RemainingWork) {
   return readImmutableScalar(Image, Address, Size, RemainingWork,
                              Image.LoadsAtLinkAddress);
+}
+
+std::optional<MIPSGOTPageBinding> mipsGOTPageBinding(const BinaryImage &Image,
+                                                     va_t Slot) {
+  if (!mips::hasClassicProcedureMode(Image) || !Image.MIPS->PICGP ||
+      !std::binary_search(Image.MIPS->UnmappedGOTPageSlots.begin(),
+                          Image.MIPS->UnmappedGOTPageSlots.end(), Slot))
+    return std::nullopt;
+  const unsigned Width = Image.getPointerSize();
+  if ((Width != 4 && Width != 8) || Slot % Width)
+    return std::nullopt;
+  const auto *GOT = Image.getSectionFor(Slot);
+  if (!GOT || GOT->Name != section_names::elf::Got || !GOT->isWritable() ||
+      GOT->isExecutable() || GOT->Type != llvm::ELF::SHT_PROGBITS ||
+      Image.readOnlyAfterRelocations(Slot, Width) ||
+      Image.hasBytePatchIn(GOT->VA, GOT->Size))
+    return std::nullopt;
+  const auto *Raw = mappedBytes(Image, Slot, Width, /*Immutable=*/false);
+  if (!Raw)
+    return std::nullopt;
+  const va_t Page = readPtr(Raw, Width == 8, archLittleEndian(Image.Arch));
+  constexpr uint64_t HalfPage = uint64_t{1} << 15;
+  if (!Page || (Page & (2 * HalfPage - 1)) || Image.getSegmentFor(Page))
+    return std::nullopt;
+
+  // A signed low half can name several objects. Reject competing
+  // mappings and leave the GOT itself outside the data that a computed
+  // address may reach. A nonzero aligned page leaves room at both ends.
+  const va_t Begin = Page - HalfPage;
+  const auto *Storage = Image.getSegmentFor(Slot);
+  if (!Storage || Storage->isExecutable() || !Storage->isWritable() ||
+      !Storage->isReadable() || Storage->Data.size() != Storage->Size ||
+      Storage->VA < Begin ||
+      !rangeInBounds(Storage->VA - Begin, Storage->Size, 2 * HalfPage))
+    return std::nullopt;
+  for (const auto &Other : Image.Segments)
+    if (&Other != Storage &&
+        overlaps(Begin, 2 * HalfPage, Other.VA, Other.Size))
+      return std::nullopt;
+  const auto *Data = Image.getSectionFor(Storage->VA);
+  if (!Data || Data->VA != Storage->VA || !Data->isWritable() ||
+      Data->isExecutable() || Data->Size > GOT->VA - Storage->VA ||
+      Image.hasBytePatchIn(Data->VA, Data->Size) ||
+      Image.readOnlyAfterRelocations(Data->VA, Data->Size) ||
+      (Data->Type != llvm::ELF::SHT_PROGBITS &&
+       Data->Type != llvm::ELF::SHT_NOBITS) ||
+      hasConflictingFixups(Image, Slot, Width, false, false, false, false,
+                           RequiredBaseFixup::MIPSGOT))
+    return std::nullopt;
+  return MIPSGOTPageBinding{Data->VA, Data->Size,
+                            static_cast<int64_t>(Page - Data->VA)};
 }
 
 std::optional<va_t> readImmutableMIPSGOTPage(const BinaryImage &Image,

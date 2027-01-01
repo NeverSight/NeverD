@@ -18,12 +18,14 @@
 //===----------------------------------------------------------------------===//
 
 #include "../HighExprUseCounts.h"
+#include "../HighKernelSite.h"
 #include "HighCFSimplifyDetail.h"
 #include "HighSourceRegions.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/SourceABI.h"
+#include "neverd/ir/high/HighSourceFlow.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/med/X86/X86RegistrationFrame.h"
@@ -641,11 +643,8 @@ static bool isTailValue(const HighExpr &E, unsigned Depth = 0) {
   }
 }
 
-// A linked kernel site has a physical identity. In particular,
-// duplicating WARN_ONCE gives each incoming path a separate done bit.
 static bool requiresSingleOccurrence(const HighExpr &E) {
-  return E.IntrinsicId == Intrinsic::X86LinuxWarn ||
-         E.IntrinsicId == Intrinsic::X86LinuxJumpLabel ||
+  return isLinkedKernelSite(E.IntrinsicId) ||
          (E.SourceCallHint &&
           E.SourceCallHint->requiresUniqueSourceOccurrence());
 }
@@ -1213,6 +1212,30 @@ private:
 };
 } // namespace
 
+// A jump after publishing a result should still meet the fallthrough path
+// at its reload. Duplicating the load here can turn a loop break into a
+// second return and repeat the update expression in the C projection.
+static bool reloadsPublishedResult(const HighStmt &Store,
+                                   llvm::ArrayRef<HighStmt> Tail) {
+  if (Store.Kind != StmtKind::Store || !Store.StoreAddr || !Store.StoreVal ||
+      !Store.StoreVal->Type || Tail.empty() || Tail.size() > 2 ||
+      Tail.back().Kind != StmtKind::Return || !Tail.back().RetVal)
+    return false;
+  const auto *Read = Tail.back().RetVal.get();
+  if (Tail.size() == 2) {
+    const auto &Capture = Tail.front();
+    if (Capture.Kind != StmtKind::Assign || !Capture.Dst || !Capture.Val ||
+        Capture.Dst->Kind != ExprKind::Var || Read->Kind != ExprKind::Var ||
+        Capture.Dst->Var != Read->Var)
+      return false;
+    Read = Capture.Val.get();
+  }
+  return Read->Kind == ExprKind::Load && Read->Type &&
+         Read->Type->Size == Store.StoreVal->Type->Size &&
+         Read->Operands.size() == 1 &&
+         Store.StoreAddr->structuralEq(*Read->Operands[0]);
+}
+
 bool duplicateSmallReturnTails(std::vector<HighStmt> &Body, bool PrintedSize,
                                const std::set<va_t> &DispatcherEntries) {
   constexpr size_t kMaxTailAssigns = limits::kMaxReturnTailStatements;
@@ -1225,8 +1248,12 @@ bool duplicateSmallReturnTails(std::vector<HighStmt> &Body, bool PrintedSize,
   if (Targets.empty())
     return false;
   const LabelStarts Starts(Body);
-  std::map<va_t, std::vector<HighStmt>> Tails;
-  std::map<va_t, TryContext> TailContexts;
+  struct ReturnTail {
+    std::vector<HighStmt> Code;
+    TryContext Context;
+    bool HasFallthrough;
+  };
+  std::map<va_t, ReturnTail> Tails;
   // Built on first use for each list; nothing changes the lists until every
   // tail is collected.
   std::map<const std::vector<HighStmt> *, RunReads> ListReads;
@@ -1294,8 +1321,8 @@ bool duplicateSmallReturnTails(std::vector<HighStmt> &Body, bool PrintedSize,
       // Edge copies ahead of a jump to a shared return epilogue: the
       // tail is those copies followed by the epilogue's own tail.
       auto Target = Tails.find(Stmts[J].GotoTarget);
-      if (Target != Tails.end() && TailContexts.at(Target->first) == Ctx)
-        Rest = &Target->second;
+      if (Target != Tails.end() && Target->second.Context == Ctx)
+        Rest = &Target->second.Code;
     } else if (J == Stmts.size()) {
       Rest = Cont;
     }
@@ -1322,8 +1349,9 @@ bool duplicateSmallReturnTails(std::vector<HighStmt> &Body, bool PrintedSize,
               // The region planner can structure the jump over its setup.
               // A lone write, calls and distinct effects are still eligible
               // for early exits, as are detached tails without fallthrough.
+              const bool FallsIn = I && !endsItsBlock(Stmts[I - 1]);
               const bool JoinedStore =
-                  I && !endsItsBlock(Stmts[I - 1]) && Tail->size() > 2 &&
+                  FallsIn && Tail->size() > 2 &&
                   Tail->back().Kind == StmtKind::Return &&
                   !Tail->back().RetVal &&
                   (*Tail)[Tail->size() - 2].Kind == StmtKind::Store &&
@@ -1332,10 +1360,9 @@ bool duplicateSmallReturnTails(std::vector<HighStmt> &Body, bool PrintedSize,
                                 return S.Kind == StmtKind::Assign &&
                                        isTailValue(*S.Val);
                               });
-              if (!JoinedStore) {
-                Tails.emplace(Label, std::move(*Tail));
-                TailContexts.emplace(Label, Ctx);
-              }
+              if (!JoinedStore)
+                Tails.emplace(Label,
+                              ReturnTail{std::move(*Tail), Ctx, FallsIn});
             }
           // Falling off an if/else arm or block continues after it, and so
           // does falling off the protected body or a handler of a try with
@@ -1449,8 +1476,11 @@ bool duplicateSmallReturnTails(std::vector<HighStmt> &Body, bool PrintedSize,
           if (Stmts[I].Kind == StmtKind::Goto) {
             auto It = Tails.find(Stmts[I].GotoTarget);
             if (It != Tails.end() &&
-                SameProtection(TailContexts.at(It->first), Ctx, It->second)) {
-              std::vector<HighStmt> Copy = It->second;
+                SameProtection(It->second.Context, Ctx, It->second.Code)) {
+              if (I && It->second.HasFallthrough &&
+                  reloadsPublishedResult(Stmts[I - 1], It->second.Code))
+                continue;
+              std::vector<HighStmt> Copy = It->second.Code;
               // The copies are not jump targets; keep the label unique.
               const va_t Site = Stmts[I].Addr;
               for (HighStmt &C : Copy)
@@ -1499,39 +1529,6 @@ bool duplicateSmallReturnTails(std::vector<HighStmt> &Body, bool PrintedSize,
 ///  * a block entered only by one forward `if (c) goto X;`, placed after a
 ///    terminator and ending in `return`/`goto`, moves into that `if`.
 ///  * `if (c) { ...; goto Y; } S...; Y:`  ->  `if (c) { ... } else { S... }`.
-/// True when \p Stmts contains a break or continue that would bind to a loop
-/// wrapped around it.  A nested loop owns both; a switch owns only break.
-static bool hasLooseBreakOrContinue(llvm::ArrayRef<HighStmt> Stmts,
-                                    bool InSwitch = false) {
-  for (const HighStmt &S : Stmts) {
-    if (S.Kind == StmtKind::Continue ||
-        (S.Kind == StmtKind::Break && !InSwitch))
-      return true;
-    switch (S.Kind) {
-    case StmtKind::While:
-    case StmtKind::DoWhile:
-    case StmtKind::For:
-      break;
-    case StmtKind::Switch:
-      for (const auto &C : S.Cases)
-        if (hasLooseBreakOrContinue(C.Body, /*InSwitch=*/true))
-          return true;
-      if (hasLooseBreakOrContinue(S.DefaultBody, /*InSwitch=*/true))
-        return true;
-      break;
-    default:
-      if (hasLooseBreakOrContinue(S.Body, InSwitch) ||
-          hasLooseBreakOrContinue(S.ElseBody, InSwitch))
-        return true;
-      for (const auto &ClauseBody : S.EHClauseBodies)
-        if (hasLooseBreakOrContinue(ClauseBody, InSwitch))
-          return true;
-      break;
-    }
-  }
-  return false;
-}
-
 bool loopsForArmsJumpingBack(std::vector<HighStmt> &Body,
                              const std::set<va_t> &DispatcherEntries) {
   std::map<va_t, unsigned> Uses, Starts;
@@ -2070,11 +2067,35 @@ bool foldTempsInReturnTails(std::vector<HighStmt> &Body,
             return L[J].Addr && L[J].Addr != InvalidVA &&
                    Entered.count(L[J].Addr) && L[J - 1].Addr != L[J].Addr;
           };
+          // Each path can supply the same register phi immediately before
+          // its own return. Treat the copy as a temporary only for that
+          // direct use of a literal or computation. Keep a reload (even
+          // through a temporary) at its own exit: paths can read the same
+          // address at different points in time.
+          auto ReturnsCopy = [&](size_t I) {
+            const auto &Def = L[I];
+            const auto &Exit = L[R];
+            if (!Def.IsPhiCopy || Def.KeepsName ||
+                Def.Dst->Var.Kind != MedVar::Reg ||
+                Def.Val->Kind == ExprKind::Var ||
+                Def.Val->Kind == ExprKind::Phi ||
+                !Exit.CxxContinuationReturnTargets.empty() || !Exit.RetVal ||
+                !Def.Dst->structuralEq(*Exit.RetVal) ||
+                ReadsMemory(Def.Val.get()) ||
+                !llvm::all_of(llvm::ArrayRef(L).slice(I + 1, R - I - 1),
+                              isEmptyAnchor))
+              return false;
+            const auto Full = [&](const ExprPtr &V) {
+              return V->Type && V->Type->Kind == NdTypeKind::Int &&
+                     V->Type->Size == Def.Dst->Var.Size;
+            };
+            return Full(Def.Dst) && Full(Def.Val) && Full(Exit.RetVal);
+          };
           for (size_t I = Start; I < R;) {
             HighStmt &Def = L[I];
             if (Def.Kind != StmtKind::Assign || !Def.Dst || !Def.Val ||
                 Def.Dst->Kind != ExprKind::Var ||
-                Def.Dst->Var.Kind != MedVar::Temp ||
+                (Def.Dst->Var.Kind != MedVar::Temp && !ReturnsCopy(I)) ||
                 Defs[varKey(Def.Dst->Var)] < 2 ||
                 Covered[varKey(Def.Dst->Var)] != Reads_[varKey(Def.Dst->Var)] ||
                 Pinned(Def.Val.get()) ||
@@ -2777,10 +2798,63 @@ bool flattenHighReturnGuards(HighFunc &Function, bool Deep) {
            (Copy.Val->Kind == ExprKind::Var ||
             Copy.Val->Kind == ExprKind::Const);
   };
+  // Consecutive calls can reuse a status word. A failed step has
+  // cleanup of its own, possibly skipped by an early copy of this very
+  // return. No call or cleanup may move to a different path.
+  auto Status = [&](const ExprPtr &E) {
+    return E && Value->Kind == ExprKind::Var && E->Kind == ExprKind::Var &&
+           (Value->Var.Kind == MedVar::Reg ||
+            Value->Var.Kind == MedVar::Temp) &&
+           E->Var.Size == Value->Var.Size &&
+           highSourceLocalIdentity(E->Var) ==
+               highSourceLocalIdentity(Value->Var);
+  };
+  auto Cleanup = [&](llvm::ArrayRef<HighStmt> Part, size_t &Skip) {
+    if (Part.size() < 2)
+      return false;
+    const auto &Test = Part.back();
+    const auto &Call = Part[Part.size() - 2];
+    const auto &Cond = Test.Cond;
+    if (Test.Kind != StmtKind::IfElse || Cond->Kind != ExprKind::BinOp ||
+        Cond->Op != NdOp::INT_NOTEQUAL || !Status(Cond->Operands[0]) ||
+        Cond->Operands[1]->Kind != ExprKind::Const ||
+        Cond->Operands[1]->ConstVal || Call.Kind != StmtKind::Assign ||
+        !Status(Call.Dst) || !Call.Val || Call.Val->Kind != ExprKind::Call)
+      return false;
+    bool Action = false;
+    for (const auto &S : Test.ElseBody) {
+      if (isEmptyAnchor(S))
+        continue;
+      if (S.Kind == StmtKind::Call || S.Kind == StmtKind::Assign ||
+          S.Kind == StmtKind::Store || S.Kind == StmtKind::ExprStmt) {
+        if (endsItsBlock(S))
+          return false;
+        Action = true;
+        continue;
+      }
+      if (Skip != SIZE_MAX || S.Kind != StmtKind::If || !S.Cond ||
+          !S.ElseBody.empty() || S.Body.empty() ||
+          !llvm::all_of(llvm::ArrayRef(S.Body).drop_back(),
+                        [](const HighStmt &A) {
+                          return isEmptyAnchor(A) && !A.sourceAddress();
+                        }))
+        return false;
+      const auto &Early = S.Body.back();
+      if (Early.Kind != StmtKind::Return || Early.Addr ||
+          (Early.sourceAddress() &&
+           Early.sourceAddress() != Body.back().sourceAddress()) ||
+          !Early.RetVal || !Early.RetVal->structuralEq(*Value))
+        return false;
+      Skip = &S - Test.ElseBody.data();
+    }
+    return Action;
+  };
   struct Step {
     size_t Index;
     bool LeaveOnTrue;
+    size_t Skip;
   };
+  unsigned Checked = 0;
   llvm::SmallVector<Step, 8> Path;
   auto Part = llvm::ArrayRef<HighStmt>(Body).drop_back();
   while (!Part.empty()) {
@@ -2797,13 +2871,18 @@ bool flattenHighReturnGuards(HighFunc &Function, bool Deep) {
       Yes = SuppliesResult(S.Body);
       No = SuppliesResult(S.ElseBody);
     }
+    size_t Skip = SIZE_MAX;
+    if (!Yes && !No && Cleanup(Part, Skip)) {
+      ++Checked;
+      No = true;
+    }
     if (Yes == No)
       break;
-    Path.push_back({Part.size() - 1, Yes});
+    Path.push_back({Part.size() - 1, Yes, Skip});
     Part = Yes ? S.ElseBody : S.Body;
   }
-  if (Path.empty() ||
-      (!Deep && Path.size() < limits::ir::kSourceRegionGuardDepth))
+  if (Path.empty() || (!Deep && Checked < 2 &&
+                       Path.size() < limits::ir::kSourceRegionGuardDepth))
     return false;
 
   // Move each prefix once. The only native entry to the return stays
@@ -2811,7 +2890,7 @@ bool flattenHighReturnGuards(HighFunc &Function, bool Deep) {
   HighStmt Return = std::move(Body.back());
   Body.pop_back();
   std::vector<HighStmt> Flat, Anchors;
-  for (auto [At, LeaveOnTrue] : Path) {
+  for (auto [At, LeaveOnTrue, Skip] : Path) {
     for (size_t I = 0; I < At; ++I)
       Flat.push_back(std::move(Body[I]));
     for (size_t I = Body.size(); I > At + 1; --I)
@@ -2822,6 +2901,17 @@ bool flattenHighReturnGuards(HighFunc &Function, bool Deep) {
       Guard.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Guard.Cond);
     }
     Guard.Kind = StmtKind::If;
+    // if (skip) return status; restore(); return status;
+    // Only the restore is conditional. Keep the checked prefix outside.
+    if (Skip != SIZE_MAX) {
+      auto &Arm = Guard.Body;
+      auto &If = Arm[Skip];
+      If.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, If.Cond);
+      If.Body.pop_back();
+      for (size_t I = Skip + 1; I < Arm.size(); ++I)
+        If.Body.push_back(std::move(Arm[I]));
+      Arm.resize(Skip + 1);
+    }
     auto &Exit = Guard.Body.emplace_back(Return);
     Exit.NonEntryInstruction = Return.sourceAddress();
     Exit.Addr = 0;
@@ -2836,12 +2926,124 @@ bool flattenHighReturnGuards(HighFunc &Function, bool Deep) {
   return true;
 }
 
+// A scan can retry without consuming an item. A nonzero entry test and
+// an exit at one describe the same countdown if only the consuming edge
+// steps it. On a failed retry the only continuation must be a bare exit.
+static bool recoverRetryCountdown(HighFunc &Function,
+                                  const MovingBranchObserver &BeforeMove) {
+  auto &Body = Function.Body;
+  auto BareExit = [](const HighStmt &S) {
+    return S.Kind == StmtKind::Return && !S.RetVal &&
+           S.CxxContinuationReturnTargets.empty();
+  };
+  if (Body.size() < 2 || !BareExit(Body.back()))
+    return false;
+  auto &Guard = Body[Body.size() - 2];
+  if (Guard.Kind != StmtKind::If || !Guard.ElseBody.empty() ||
+      Guard.Body.size() != 2)
+    return false;
+  auto &Init = Guard.Body.front();
+  auto &Loop = Guard.Body.back();
+  auto Forever = [](const HighStmt &S) {
+    return S.Kind == StmtKind::While &&
+           (!S.Cond || (S.Cond->Kind == ExprKind::Const && S.Cond->ConstVal));
+  };
+  auto Copy = [](const HighStmt &S) {
+    return S.Kind == StmtKind::Assign && S.IsPhiCopy && S.Dst && S.Val &&
+           S.Dst->Kind == ExprKind::Var && S.Val->Kind == ExprKind::Var;
+  };
+  if (!Forever(Loop) || Loop.Body.size() < 4 || !Copy(Init) ||
+      (Init.Dst->Var.Kind != MedVar::Temp && Init.Dst->Var.Kind != MedVar::Reg))
+    return false;
+  auto &Scan = Loop.Body.front();
+  auto &Step = Loop.Body[Loop.Body.size() - 3];
+  auto &Stop = Loop.Body[Loop.Body.size() - 2];
+  auto &Latch = Loop.Body.back();
+  if (!Forever(Scan) || Scan.Body.size() < 2 ||
+      Scan.Body.back().Kind != StmtKind::Break ||
+      Step.Kind != StmtKind::Assign || !Step.Dst ||
+      Step.Dst->Kind != ExprKind::Var || Stop.Kind != StmtKind::If ||
+      Stop.Body.size() != 1 || Stop.Body.front().Kind != StmtKind::Break ||
+      !Copy(Latch))
+    return false;
+  const auto Count = highSourceLocalIdentity(Init.Dst->Var);
+  const auto Width = Init.Dst->Var.Size;
+  auto Word = [&](const ExprPtr &E) {
+    return E && E->Type && E->Type->Kind == NdTypeKind::Int &&
+           E->Type->Size == Width;
+  };
+  auto Binary = [&](const ExprPtr &E, NdOp Op, const ExprPtr &Name,
+                    uint64_t K) {
+    return E && E->Kind == ExprKind::BinOp && E->Op == Op &&
+           E->Operands[0]->structuralEq(*Name) && Word(E->Operands[0]) &&
+           E->Operands[1]->Kind == ExprKind::Const && Word(E->Operands[1]) &&
+           E->Operands[1]->ConstVal == K;
+  };
+  if (!Word(Init.Dst) || !Word(Init.Val) || !Word(Step.Dst) ||
+      !Word(Step.Val) || !Word(Latch.Dst) || !Word(Latch.Val) ||
+      !Latch.Dst->structuralEq(*Init.Dst) ||
+      !Latch.Val->structuralEq(*Step.Dst) ||
+      highSourceLocalIdentity(Step.Dst->Var) == Count ||
+      !Binary(Guard.Cond, NdOp::INT_NOTEQUAL, Init.Val, 0) ||
+      !Binary(Step.Val, NdOp::INT_SUB, Init.Dst, 1) ||
+      !Binary(Stop.Cond, NdOp::INT_EQUAL, Init.Dst, 1))
+    return false;
+  auto &Miss = Scan.Body[Scan.Body.size() - 2];
+  if (Miss.Kind != StmtKind::If || Miss.Body.size() < 2 ||
+      !BareExit(Miss.Body.back()))
+    return false;
+  auto &Retry = Miss.Body[Miss.Body.size() - 2];
+  if (Retry.Kind != StmtKind::If || !Retry.Cond || Retry.Body.size() != 1 ||
+      Retry.Body.front().Kind != StmtKind::Continue)
+    return false;
+  auto Straight = [&](const HighStmt &S) {
+    return isEmptyAnchor(S) || S.Kind == StmtKind::Store ||
+           S.Kind == StmtKind::Call ||
+           (S.Kind == StmtKind::Assign && S.Dst &&
+            S.Dst->Kind == ExprKind::Var &&
+            highSourceLocalIdentity(S.Dst->Var) != Count);
+  };
+  if (!llvm::all_of(llvm::ArrayRef(Scan.Body).drop_back(2), Straight) ||
+      !llvm::all_of(llvm::ArrayRef(Miss.Body).drop_back(2), Straight) ||
+      !llvm::all_of(llvm::ArrayRef(Loop.Body).drop_front().drop_back(3),
+                    Straight))
+    return false;
+
+  // Put the failed retry on the break and the consuming work on the
+  // opposite arm. No successful retry can reach the decrement.
+  Retry.Cond = invertHighCond(Retry.Cond);
+  Retry.Body.front() = std::move(Miss.Body.back());
+  Retry.Body.front().Kind = StmtKind::Break;
+  Miss.Body.pop_back();
+  Miss.Kind = StmtKind::IfElse;
+  for (size_t I = 1; I + 2 < Loop.Body.size(); ++I)
+    Miss.ElseBody.push_back(std::move(Loop.Body[I]));
+  Miss.ElseBody.push_back(std::move(Latch));
+  Loop.Cond = HighExpr::makeBinop(NdOp::INT_NOTEQUAL, Init.Dst,
+                                  Guard.Cond->Operands[1]);
+  Loop.NonEntryInstruction = Guard.sourceAddress();
+  if (BeforeMove) {
+    BeforeMove(Guard, Loop);
+    BeforeMove(Stop, Loop);
+  }
+  Scan.Body.pop_back();
+  auto Work = std::move(Scan.Body);
+  Loop.Body = std::move(Work);
+  // The copy and the header now live in the enclosing list. The only
+  // following statement is the exit both loops already reached.
+  auto Initial = std::move(Init);
+  auto Recovered = std::move(Loop);
+  Guard = std::move(Initial);
+  Body.insert(Body.end() - 1, std::move(Recovered));
+  return true;
+}
+
 // At the end of structuring a jump over the next iteration may already
 // have become a break. This no longer needs a post-loop goto. A continue
 // would skip that test in a while, but reach it in a do-while.
 bool recoverHighLoopTests(HighFunc &Function,
                           const MovingBranchObserver &BeforeMove) {
-  bool Changed = false;
+  bool Changed = recoverRetryCountdown(Function, BeforeMove);
   auto Recover = [&](HighStmt &Loop, std::vector<HighStmt> *Follow) {
     auto &Body = Loop.Body;
     size_t First = 0;
@@ -2895,10 +3097,50 @@ bool recoverHighLoopTests(HighFunc &Function,
       return;
     }
 
+    // if (in_range) { work; if (done) { finish; } else { step; continue; } }
+    // break;
+    // Only the arm falling out of the inner choice reaches the break.
+    // Keep the step on its own path when promoting the range test.
+    auto &Again = Body[End - 2];
+    if (Forever && End - First == 2 && Body[End - 1].Kind == StmtKind::Break &&
+        Again.Kind == StmtKind::If && Again.Cond && Again.ElseBody.empty() &&
+        !Again.Body.empty()) {
+      auto &Last = Again.Body.back();
+      auto Retries = [](const std::vector<HighStmt> &Arm) {
+        return !Arm.empty() && Arm.back().Kind == StmtKind::Continue;
+      };
+      if (Last.Kind == StmtKind::IfElse && Last.Cond && !Last.Body.empty() &&
+          !Last.ElseBody.empty() &&
+          Retries(Last.Body) != Retries(Last.ElseBody)) {
+        const bool Flip = Retries(Last.Body);
+        auto &Finish = Flip ? Last.ElseBody : Last.Body;
+        if (!endsItsBlock(Finish.back())) {
+          auto Step = std::move(Flip ? Last.Body : Last.ElseBody);
+          Step.pop_back();
+          if (Flip) {
+            Last.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Last.Cond);
+            Last.Body = std::move(Last.ElseBody);
+          }
+          Last.Kind = StmtKind::If;
+          Last.ElseBody.clear();
+          Last.Body.push_back(std::move(Body[End - 1]));
+          auto Work = std::move(Again.Body);
+          MoveTest(First, /*RetryOnTrue=*/true);
+          Body.erase(Body.begin() + First);
+          Body.insert(Body.begin() + First,
+                      std::make_move_iterator(Work.begin()),
+                      std::make_move_iterator(Work.end()));
+          Body.insert(Body.begin() + First + Work.size(),
+                      std::make_move_iterator(Step.begin()),
+                      std::make_move_iterator(Step.end()));
+          return;
+        }
+      }
+    }
+
     // if (again) { work; continue; } break;
     // A bare retry can itself be the latch. Only earlier continues
     // bypass that test, including those in a switch but not a nested loop.
-    auto &Again = Body[End - 2];
     if (Body[End - 1].Kind == StmtKind::Break && Again.Kind == StmtKind::If &&
         Again.Cond && Again.ElseBody.empty() && !Again.Body.empty() &&
         Again.Body.back().Kind == StmtKind::Continue) {
@@ -3397,7 +3639,7 @@ static bool sameStatements(const std::vector<HighStmt> &AllA,
 bool absorbSwitchRangeGuards(std::vector<HighStmt> &Body,
                              const std::set<va_t> &DispatcherEntries) {
   const std::set<va_t> Targets = collectEntryTargets(Body, DispatcherEntries);
-  auto Entered = [&](const std::vector<HighStmt> &L) {
+  auto Entered = [&](llvm::ArrayRef<HighStmt> L) {
     return std::any_of(L.begin(), L.end(), [&](const HighStmt &T) {
       return anyAddressEntered(T,
                                [&](va_t A) { return Targets.count(A) != 0; });
@@ -3411,16 +3653,20 @@ bool absorbSwitchRangeGuards(std::vector<HighStmt> &Body,
   bool Changed = false;
   std::function<void(std::vector<HighStmt> &)> Visit =
       [&](std::vector<HighStmt> &L) {
-        for (size_t K = 0; K + 1 < L.size(); ++K) {
+        for (size_t K = 0; K < L.size(); ++K) {
           HighStmt &Guard = L[K];
           if (Guard.Kind != StmtKind::If || !Guard.Cond ||
-              !Guard.ElseBody.empty() || Guard.Body.size() != 1 ||
-              Guard.Body[0].Kind != StmtKind::Switch ||
-              Targets.count(Guard.Body[0].Addr))
+              !Guard.ElseBody.empty() || Guard.Body.empty() ||
+              Guard.Body.back().Kind != StmtKind::Switch)
             continue;
-          HighStmt &Switch = Guard.Body[0];
-          if (!Switch.SwitchExpr || Switch.SwitchExpr->Kind != ExprKind::Var ||
-              !Switch.SwitchExpr->Type || Switch.DefaultBody.empty())
+          HighStmt &Switch = Guard.Body.back();
+          const auto Prefix = llvm::ArrayRef<HighStmt>(Guard.Body).drop_back();
+          if (Targets.count(Switch.Addr) ||
+              !llvm::all_of(Prefix, isEmptyAnchor) || Entered(Prefix) ||
+              !Switch.SwitchExpr || Switch.SwitchExpr->Kind != ExprKind::Var ||
+              !Switch.SwitchExpr->Type ||
+              Switch.SwitchExpr->Type->Kind != NdTypeKind::Int ||
+              Switch.SwitchExpr->MemoryOrdering != NdMemoryOrdering::None)
             continue;
           // Every case label must pass the guard: a value that fails it then
           // matches no case and takes the default.
@@ -3439,18 +3685,21 @@ bool absorbSwitchRangeGuards(std::vector<HighStmt> &Body,
           if (!Covered)
             continue;
           // A failing value continues after the guard at D; the default must
-          // run D too: by jumping to it, or by a copy of all of it.  A copy
+          // run D too: by leaving the switch, jumping to D or by a copy. A copy
           // stands for D only when D never falls out (the default would
           // then run D twice) and has no break (one in the default leaves
           // the switch instead).
           std::vector<HighStmt> &Default = Switch.DefaultBody;
-          const va_t RestLabel = L[K + 1].Addr;
+          const bool FallsOut =
+              Default.empty() ||
+              (Default.size() == 1 && Default.front().Kind == StmtKind::Break);
+          const va_t RestLabel = K + 1 < L.size() ? L[K + 1].Addr : InvalidVA;
           const bool JumpsToRest = Default.size() == 1 &&
                                    Default[0].Kind == StmtKind::Goto &&
                                    RestLabel != 0 && RestLabel != InvalidVA &&
                                    Default[0].GotoTarget == RestLabel;
           bool KeepDefault = false;
-          if (!JumpsToRest) {
+          if (!FallsOut && !JumpsToRest) {
             std::vector<HighStmt> Rest(L.begin() + K + 1, L.end());
             const HighStmt *RestLast = lastLeafStatement(Rest);
             if (!RestLast || !endsItsBlock(*RestLast) || hasLooseBreak(Rest) ||
@@ -3471,7 +3720,7 @@ bool absorbSwitchRangeGuards(std::vector<HighStmt> &Body,
           }
           HighStmt Absorbed = std::move(Switch);
           // Falling out of the switch reaches D, as a failing value did.
-          if (!KeepDefault)
+          if (!KeepDefault && !FallsOut)
             Absorbed.DefaultBody.clear();
           size_t After = K + 1;
           if (Guard.Addr != 0 && Guard.Addr != InvalidVA &&

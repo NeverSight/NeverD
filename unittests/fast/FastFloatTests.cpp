@@ -985,6 +985,46 @@ TEST(FastFloat, KeepsX86FloatingInstructionsOfAFunctionThatReadsMXCSR) {
              "__neverd_x86_fp_add_state(xmm0_0, xmm1_0, v1)"});
 }
 
+TEST(FastFloat, SingleBodyUsesFloatingEnvironmentCallsOutsideTheSelection) {
+  // push rax; addsd xmm0, xmm1; movsd [rsp], xmm0; call observe;
+  // movsd xmm0, [rsp]; pop rax; ret; observe: ret
+  constexpr uint8_t Code[] = {0x50, 0xF2, 0x0F, 0x58, 0xC1, 0xF2, 0x0F, 0x11,
+                              0x04, 0x24, 0xE8, 7,    0,    0,    0,    0xF2,
+                              0x0F, 0x10, 0x04, 0x24, 0x58, 0xC3, 0xC3};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = X86Add;
+  fasttest::mapBytes(Image, ".text", X86Add,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  for (const auto &[Name, Observes] :
+       {std::pair{"fegetround@@GLIBC_2.2.5", true},
+        {"fpgetround", true},
+        {"_statusfp", true},
+        {"fegetround_extra", false},
+        {"other", false}}) {
+    const fast::FastViewReader Reader(Image,
+                                      {{X86Add, "sum"}, {X86Add + 22, Name}});
+    for (unsigned I = 0; I != 2; ++I) {
+      fast::FastDecompileOutput Local;
+      auto LocalError = Reader.readLocal(X86Add, Local);
+      ASSERT_FALSE(bool(LocalError)) << llvm::toString(std::move(LocalError));
+      ASSERT_EQ(Local.Functions.size(), 1u);
+      const auto &Text = Local.Functions.front().Text;
+      EXPECT_EQ(Text.find("__neverd_x86_fp_add_state") != std::string::npos,
+                Observes)
+          << Name << "\n"
+          << Text;
+      EXPECT_EQ(Text.find("xmm0_0 + xmm1_0") != std::string::npos, !Observes)
+          << Name << "\n"
+          << Text;
+    }
+  }
+}
+
 TEST(FastFloat, ReadsRISCVFloatingInstructionsAsCOperations) {
   const std::string Text = riscvText();
   expectHas(functionText(Text, "f_add"),

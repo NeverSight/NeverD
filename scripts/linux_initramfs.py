@@ -278,7 +278,7 @@ def _legacy_lz4(source, end, output, budget):
         budget -= len(data)
 
 
-def _expand(source, end, magic, output, budget):
+def expand_member(source, end, magic, output, budget, *, label="ramdisk"):
     """Consume a single bounded member. Leave any following archive unread."""
     if magic.startswith(LZ4_LEGACY):
         return _legacy_lz4(source, end, output, budget)
@@ -298,7 +298,7 @@ def _expand(source, end, magic, output, budget):
             try:
                 from backports import zstd
             except ImportError as exc:
-                raise ValueError("Zstd ramdisks require Python 3.14 or backports.zstd") from exc
+                raise ValueError(f"Zstd {label} files require Python 3.14 or backports.zstd") from exc
         decoder = zstd.ZstdDecompressor(options={zstd.DecompressionParameter.window_log_max: 27})
         errors += (zstd.ZstdError,)
     else:
@@ -307,14 +307,14 @@ def _expand(source, end, magic, output, budget):
         chunk = getattr(decoder, "unconsumed_tail", b"")
         if not chunk and getattr(decoder, "needs_input", True):
             if source.tell() == end:
-                raise ValueError("truncated compressed ramdisk")
+                raise ValueError(f"truncated compressed {label}")
             chunk = _read(source, min(CHUNK, end - source.tell()), end)
         try:
             data = decoder.decompress(chunk, max_length=min(CHUNK, budget + 1))
         except errors as exc:
-            raise ValueError("invalid compressed ramdisk") from exc
+            raise ValueError(f"invalid compressed {label}") from exc
         if len(data) > budget:
-            raise ValueError("ramdisk byte limit exceeded")
+            raise ValueError(f"{label} byte limit exceeded")
         budget -= len(data)
         output.write(data)
     source.seek(-len(decoder.unused_data), 1)
@@ -394,7 +394,7 @@ def ramdisk_entries(source, extents, stack, max_bytes, max_entries):
             if stream is not source or members > MAX_MEMBERS:
                 raise ValueError("nested or excessive compressed ramdisk members")
             before = expanded.tell()
-            _expand(stream, end, magic, expanded, max_bytes - used)
+            expand_member(stream, end, magic, expanded, max_bytes - used)
             after = expanded.tell()
             if before == after:
                 raise ValueError("empty compressed ramdisk member")

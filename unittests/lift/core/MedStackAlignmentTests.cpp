@@ -2026,6 +2026,32 @@ TEST(MedStackAlignment, RealignmentRootsDoNotInventAnEntryDisplacement) {
       }
 }
 
+TEST(MedStackAlignment, PrivateSlotsShareAnOriginAndACompleteExtent) {
+  constexpr Arch A = Arch::X86;
+  MedFunc Func = frameWithEntrySP(A);
+  auto &Ops = Func.Blocks.front().Ops;
+  const auto Word = MedVar::makeConst(4, 4);
+  Ops.push_back(op(NdOp::INT_SUB, reg(1, A), reg(0, A), Word));
+  Ops.push_back(op(NdOp::INT_AND, reg(2, A), reg(1, A),
+                   MedVar::makeConst(0xfffffff0, 4)));
+  Ops.push_back(op(NdOp::INT_SUB, temp(1, A), reg(2, A), Word));
+  Ops.push_back(op(NdOp::INT_SUB, temp(2, A), reg(2, A), Word));
+  Ops.push_back(op(NdOp::INT_AND, reg(3, A), reg(2, A),
+                   MedVar::makeConst(0xffffffe0, 4)));
+  Ops.push_back(op(NdOp::INT_SUB, temp(3, A), reg(3, A), Word));
+
+  EntryStackOffsetProof Proof(Func, A, BinaryFormat::ELF);
+  EXPECT_FALSE(Proof.offset(temp(1, A)));
+  EXPECT_TRUE(Proof.samePrivateSlot(temp(1, A), temp(2, A), 4));
+  EXPECT_FALSE(Proof.samePrivateSlot(temp(1, A), temp(3, A), 4));
+  EXPECT_FALSE(Proof.samePrivateSlot(temp(1, A), reg(2, A), 4));
+  EXPECT_FALSE(Proof.samePrivateSlot(temp(1, A), temp(2, A), 16));
+  EXPECT_TRUE(Proof.samePrivateSlot(reg(1, A), reg(1, A), 4));
+  EXPECT_FALSE(Proof.samePrivateSlot(reg(1, A), reg(1, A), 5));
+  EXPECT_FALSE(Proof.samePrivateSlot(reg(1, A), reg(1, A), 0));
+  EXPECT_FALSE(Proof.samePrivateSlot(reg(0, A), reg(0, A), 4));
+}
+
 TEST(MedStackAlignment, RejectsUnownedOrMalformedRealignmentRoots) {
   for (unsigned Mutation = 0; Mutation != 20; ++Mutation) {
     SCOPED_TRACE(Mutation);

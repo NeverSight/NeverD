@@ -44,6 +44,7 @@ struct MedValueReads;
 struct BinaryImage;
 struct CalleeEntryRegisters;
 struct AnalysisCacheWarmup;
+struct DeferredPairTail;
 struct OmittedCalleeBodies;
 struct PipelineResult;
 struct CallArgumentConvention;
@@ -54,11 +55,17 @@ struct Symbol;
 /// callee signatures for either source of call arguments, identically in
 /// selected-function recovery and cache warmup.
 bool needsCallSignatureRecovery(const CallArgumentConvention *Convention);
+
+/// PrivateBL is only for direct BL targets from a verified arm64 Linux
+/// register-transfer candidate, not tail jumps or ordinary call summaries.
+enum class OmittedCalleeOrigin { KnownEntry, PrivateBL };
+
 /// Visit complete bounded lifts of omitted callees before source conversion.
 void visitOmittedCallSignatureBodies(
     const BinaryImage &Img, const PipelineResult &Result,
     llvm::ArrayRef<va_t> Entries,
-    llvm::function_ref<void(const LowFunc &)> Visit);
+    llvm::function_ref<void(const LowFunc &)> Visit,
+    OmittedCalleeOrigin Origin = OmittedCalleeOrigin::KnownEntry);
 
 /// Observe native n32/n64 direct targets in the same way for frame
 /// qualification and call recovery, including omitted original bodies.
@@ -88,11 +95,11 @@ namespace libc {
 class NoReturnTargetIndex;
 } // namespace libc
 // 融合双方的前向声明：上游需要 GlobalCalleeSolve 与 RelocationSymbolIndex，
-// 补丁新增的 NoReturnCalleeProver 同样被本文件引用（noReturnCallees 接口）。
+// 补丁新增的 InternalNoReturnIndex 同样被本文件引用（noReturnCallees 接口）。
 
 struct GlobalCalleeSolve;
 class RelocationSymbolIndex;
-class NoReturnCalleeProver;
+class InternalNoReturnIndex;
 
 /// Both the selected functions and their omitted callees read these maps
 /// from the same unchanged image. Build each at its first use, before the
@@ -172,6 +179,7 @@ struct OmittedCalleeMemo {
     int RecoveryTotalArity = 0;
     uint16_t FPReturnSize = 0;
     bool IsVariadic = false;
+    bool HasSret = false;
     std::vector<uint64_t> FPRegs;
     std::map<uint64_t, uint16_t> FPScalarBytes;
     std::vector<uint64_t> IntegerArgumentRegisters;
@@ -265,6 +273,7 @@ struct OmittedCalleeMemo {
     int RegArity = 0;
     int TotalArity = 0;
     bool IsVariadic = false;
+    bool HasSret = false;
     std::optional<std::vector<uint64_t>> IntRegs;
     int FPArity = 0;
     std::vector<uint64_t> FPRegs;
@@ -292,6 +301,9 @@ struct OmittedCalleeMemo {
     /// arguments or parameters from them, or Go's register ABI reads them.
     /// AArch64's publishes them for record proofs alone.
     bool EntryReads = true;
+    /// An arm64 kernel source conversion may bind a verified SMCCC
+    /// service. Its live-ins are not a machine call contract.
+    bool KernelServiceInputs = false;
     /// What Body, Probes and Recoveries count against the memo's bound.
     size_t Bytes = 0;
     /// The forwarder probes of Body under different summaries, the one used
@@ -335,7 +347,8 @@ struct OmittedCalleeMemo {
     /// the memo's Globals stamp does.
     std::shared_ptr<const GlobalSignature> Global;
     /// Whether \p Result's summaries read as they did for the conversion.
-    bool readsHold(const PipelineResult &Result) const;
+    bool readsHold(const PipelineResult &Result,
+                   bool UseKernelServices = false) const;
   };
   /// The probes kept of each conversion's body.  The selections around a
   /// forwarder hold different summaries of its callees, and a callee many
@@ -363,7 +376,8 @@ struct OmittedCalleeMemo {
     uint64_t LastUsed = 0;
     /// The conversion \p Result's summaries hold for, now the one used last;
     /// null where none does.
-    const Conversion *conversionFor(const PipelineResult &Result);
+    const Conversion *conversionFor(const PipelineResult &Result,
+                                    bool UseKernelServices = false);
   };
   /// The bodies the memo holds at most, counted by their blocks, operations
   /// and external operands (keep): bodies of a large image's every callee hold
@@ -378,7 +392,9 @@ struct OmittedCalleeMemo {
   size_t maxBytes() const;
   /// Read of \p Img with \p Result's function-pointer variables; starts
   /// again when this was read of another image or with other variables.
-  void adopt(const BinaryImage &Img, const PipelineResult &Result);
+  /// A selected kernel run can share its immutable code owner index.
+  void adopt(const BinaryImage &Img, const PipelineResult &Result,
+             std::shared_ptr<const ExecutableCodeOwnerIndex> Owners = {});
   /// A selection may create its inventory before or after this memo.
   /// Only the adopted image keeps a strong reference on the memo's behalf.
   std::weak_ptr<const ImageCallIndexes> InventoryCalls;
@@ -428,7 +444,7 @@ struct OmittedCalleeMemo {
   /// cache is reset.
   const ExecutableCodeOwnerIndex &codeOwners();
   const ExecutableCodeOwnerIndex *existingCodeOwners() const {
-    return CodeOwners ? &*CodeOwners : nullptr;
+    return CodeOwners.get();
   }
   /// The name of the function at each address an export or a symbol of the
   /// image the memo adopted names (imageFunctionNames), which the callee
@@ -453,7 +469,7 @@ struct OmittedCalleeMemo {
   /// and by proof, for the lifts of the callees read of it: a call to one
   /// ends the path it is on, as in a run's own lifts. Kept like codeOwners.
   // 注：noReturnTargets() 已在上方声明，此处仅补充 fork 的 prover 接口。
-  const NoReturnCalleeProver &noReturnCallees();
+  const InternalNoReturnIndex &noReturnCallees();
 
   std::map<va_t, Callee> Callees;
 
@@ -481,14 +497,14 @@ private:
   std::shared_ptr<const std::set<va_t>> KnownEntries;
   std::set<va_t> FunctionEntries;
   std::shared_ptr<const ImageCallIndexes> Calls;
-  std::optional<ExecutableCodeOwnerIndex> CodeOwners;
+  std::shared_ptr<const ExecutableCodeOwnerIndex> CodeOwners;
   std::shared_ptr<const detail::AbsoluteRelocationRootIndex>
       AbsoluteRelocationRoots;
   std::shared_ptr<const libc::NoReturnTargetIndex> NoReturnTargets;
   std::optional<std::map<va_t, Intrinsic>> RuntimeRoutineCalls;
   std::optional<std::vector<va_t>> CodePointerTargets;
   // 注：NoReturnTargets 成员已在上方声明；此处仅保留 fork 的 prover 成员。
-  std::shared_ptr<const NoReturnCalleeProver> NoReturnCallees;
+  std::shared_ptr<const InternalNoReturnIndex> NoReturnCallees;
   size_t Limit;
   size_t Bytes = 0;
   uint64_t Clock = 0;
@@ -531,7 +547,8 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
                           const std::map<va_t, std::string> &AllFuncNames,
                           bool SourceDeclarations = false,
                           bool SourceParameterReads = false,
-                          const DebugContext *Dbg = nullptr);
+                          const DebugContext *Dbg = nullptr,
+                          llvm::ArrayRef<DeferredPairTail> PairTails = {});
 
 /// The bodies of the callees a run of some functions leaves out, read for
 /// their signatures as recoverModuleCallAbi reads them

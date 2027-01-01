@@ -105,7 +105,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                      (Name == "msleep" || Name.starts_with("usleep_range") ||
                       Name.ends_with("delay"));
   const bool Probe = Name == "dev_err_probe" || Name == "dev_warn_probe";
-  const bool DeviceLog = Name.starts_with("_dev_") ||
+  const bool DeviceLog = Name.starts_with("_dev_") || netDeviceLog(Name) ||
                          Name == "__dynamic_pr_debug" ||
                          Name == "__dynamic_dev_dbg";
   const bool USB = Name == "usb_control_msg" ||
@@ -118,6 +118,15 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       (Name == "of_get_property" || Name.starts_with("of_property_") ||
        Name.starts_with("device_property_") ||
        Name.starts_with("fwnode_property_"));
+  const bool RegulatorAccess = !Regulators.Transactions.empty() &&
+                               (Name.starts_with("regulator_bulk_") ||
+                                Name.starts_with("devm_regulator_bulk_"));
+  const bool SupplyAccess =
+      !Supplies.Transactions.empty() && !Name.contains("regulator_bulk_") &&
+      (Name.starts_with("regulator_") || Name.starts_with("devm_regulator_"));
+  const bool ClockAccess =
+      !Clocks.Transactions.empty() &&
+      (Name.starts_with("clk_") || Name.starts_with("devm_clk_"));
   const bool GPIOAccess = !GPIO.empty() && (Name.starts_with("gpiod_") ||
                                             Name.starts_with("devm_gpiod_"));
   const bool RegisterAccess = !Regmap.empty() && Name.starts_with("regmap_");
@@ -171,8 +180,9 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   if (I386 && !Number && !BitmapCall && !Large && !USB && !RWSem && !Spin &&
       !Completion && !Queue && !Packet && !Enqueue && !Dequeue && !SeqText &&
       !KernelURBs::handles(Name) && Name != "seq_write" &&
-      Name != "skb_unlink" && !PropertyAccess && !GPIOAccess &&
-      !RegisterAccess && !I2CAccess && !SMBusAccess &&
+      Name != "skb_unlink" && !PropertyAccess && !RegulatorAccess &&
+      !SupplyAccess && !ClockAccess && !GPIOAccess && !RegisterAccess &&
+      !I2CAccess && !SMBusAccess &&
       BufferOp == KernelUserBuffer::Operation::None &&
       !llvm::StringSwitch<bool>(Name)
            .Cases({"memcpy",     "memmove",  "memset",         "__memcpy",
@@ -643,7 +653,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   if (Name == "release_firmware")
     return Firmware.release(CPU, Args[0]);
   if (!Firmware.Requests.empty() && KernelFirmware::isRequest(Name))
-    return Return(requestFirmware(CPU, Name, Args[0], Args[1], Args[2]));
+    return Return(requestFirmware(CPU, ABI, Name, Args[0], Args[1], Args[2]));
   if (PropertyAccess)
     return Return(propertyCall(CPU, ABI, Name, Args[0], Args[1], Args[2]));
   if (Delay)
@@ -666,8 +676,19 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return socketQueueCall(CPU, Name, Args[1], Args[0]).takeError();
   if (Dequeue)
     return Return(socketQueueCall(CPU, Name, Args[0], 0));
-  if (Completion)
+  if (Completion) {
+    auto &P = Firmware.Pending;
+    if (P && !P->ready() && P->Completion == Args[0] &&
+        isCompletionWait(Name)) {
+      if (auto E = Firmware.publish(CPU, Firmware.Requests[P->Index]))
+        return E;
+      // Preserve the wait arguments across a two-argument guest callback.
+      P->Wait = Name.str();
+      P->Timeout = Args[1];
+      return llvm::Error::success();
+    }
     return completionCall(CPU, ABI, Name, Args[0], Args[1]);
+  }
   if (Queue) {
     auto Result = waitQueueCall(CPU, Name, Args[0], Args[1], uint32_t(Args[2]));
     if (Name == "prepare_to_wait_event" ||
@@ -711,6 +732,12 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   }
   if (BufferOp != KernelUserBuffer::Operation::None)
     return Return(bufferCall(CPU, ABI, BufferOp, Args));
+  if (SupplyAccess)
+    return supplyCall(CPU, ABI, Name, Args);
+  if (RegulatorAccess)
+    return regulatorCall(CPU, ABI, Name, Args);
+  if (ClockAccess)
+    return clockCall(CPU, ABI, Name, Args);
   if (GPIOAccess)
     return gpioCall(CPU, ABI, Name, Args);
   if (RegisterAccess)

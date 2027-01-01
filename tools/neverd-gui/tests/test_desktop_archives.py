@@ -315,6 +315,104 @@ class DebianVersions(unittest.TestCase):
                                      expected_arch)
 
 
+@unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("dpkg-deb") and shutil.which("cmake"),
+                     "requires Linux, cmake and dpkg-deb")
+class DebianCommandsAndSize(unittest.TestCase):
+    def make_archive(self, root, full=True):
+        package = root / "neverd-test"
+        binary = package / "bin"
+        binary.mkdir(parents=True)
+        programs = ["neverd", "neverd-gui", "neverd-mcp"]
+        aliases = dict(ALIASES)
+        if full:
+            programs += ["neverd-cli", "neverd-harness", "neverd-harness-gui", "neverd-harness-tui",
+                         "neverd-harness-python", "neverd-worker", "neverd-plugin-host"]
+            aliases["ndh-tui"] = "neverd-harness-tui"
+        else:
+            aliases = {}
+        for name in programs:
+            program = binary / name
+            program.write_bytes(b"#!/bin/sh\necho test\n")
+            program.chmod(0o755)
+        for alias, command in aliases.items():
+            (binary / alias).symlink_to(command)
+        (binary / "qt.conf").write_text("[Paths]\n")
+        (binary / "libprivate.so").write_bytes(b"x" * 1024)
+        (binary / "libprivate.so").chmod(0o755)
+        (binary / "signature").mkdir()
+        (binary / "signature" / "empty").write_bytes(b"")
+        (binary / "signature" / "data").write_bytes(b"x" * 1025)
+        os.link(binary / "signature" / "data", binary / "signature" / "hardlink")
+        if full:
+            (binary / "signature-link").symlink_to("signature")
+        archive = root / "neverd-test.tar.xz"
+        with tarfile.open(archive, "w:gz") as output:
+            output.add(package, arcname=package.name)
+        return archive, sorted(programs + list(aliases))
+
+    def test_all_commands_and_installed_size_for_both_architectures(self):
+        for target, arch in (("x86_64", "amd64"), ("aarch64", "arm64")):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                archive, expected = self.make_archive(root)
+                subprocess.run([sys.executable, str(REPO / "tools/neverd-gui/package_linux.py"), "deb",
+                                str(archive), "--version", "1.2.3", "--arch", target],
+                               check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                deb = root / f"neverd_1.2.3-1_{arch}.deb"
+                stage = root / "installed"
+                subprocess.run(["dpkg-deb", "-x", deb, stage], check=True)
+                links = sorted((stage / "usr/bin").iterdir())
+                self.assertEqual([link.name for link in links], expected)
+                for link in links:
+                    self.assertEqual(os.readlink(link), f"../../opt/neverd/bin/{link.name}")
+                    self.assertTrue(link.is_file())
+
+                # Root, opt, neverd, bin, signature, usr and usr/bin are seven directories.
+                # 10 programs and their public links, and 5 aliases with their public links
+                # each occupy 1 KiB.
+                size = 7 + 10 * 2 + 5 * 2
+                size += 3  # qt.conf, private library, signature directory link.
+                size += 2  # 1025-byte data file; the hard link and empty file add nothing.
+                self.assertEqual(
+                    subprocess.check_output(["dpkg-deb", "-f", deb, "Installed-Size"], text=True).strip(),
+                    str(size))
+
+    def test_minimal_package_only_links_supplied_commands(self):
+        spec = importlib.util.spec_from_file_location(
+            "package_linux", REPO / "tools/neverd-gui/package_linux.py")
+        package_linux = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(package_linux)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive, expected = self.make_archive(root, full=False)
+            work = root / "work"
+            package_linux.system_layout(archive, work / "root")
+            self.assertEqual(sorted(p.name for p in (work / "root/usr/bin").iterdir()), expected)
+            deb = package_linux.build_deb(work, "1.2.3", "2.39", "amd64")
+            # Seven directories, three programs and their public links, two data files
+            # in bin, two KiB for the signature data.
+            self.assertEqual(
+                subprocess.check_output(["dpkg-deb", "-f", deb, "Installed-Size"], text=True).strip(),
+                str(7 + 6 + 2 + 2))
+
+
+class ArchTargetArchitecture(unittest.TestCase):
+    def test_makepkg_receives_target_carch(self):
+        spec = importlib.util.spec_from_file_location(
+            "package_linux", REPO / "tools/neverd-gui/package_linux.py")
+        package_linux = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(package_linux)
+        for arch, expected in (("aarch64", "aarch64"), ("arm64", "aarch64"),
+                               ("x86_64", "x86_64"), ("amd64", "x86_64")):
+            with self.subTest(arch=arch), tempfile.TemporaryDirectory() as directory:
+                work = Path(directory)
+                with unittest.mock.patch.object(package_linux.subprocess, "run") as run:
+                    output = package_linux.build_arch(work, "1.2.3", arch, "2.39")
+                env = run.call_args.kwargs["env"]
+                self.assertEqual(env["CARCH"], expected)
+                self.assertEqual(output.name, f"neverd-1.2.3-1-{arch}.pkg.tar.zst")
+                self.assertIn(f"arch=({arch})", (work / "PKGBUILD").read_text())
+
 @unittest.skipUnless(sys.platform == "darwin", "requires macOS application bundles")
 class MacBundleDistribution(unittest.TestCase):
     def test_installed_bundle_uses_product_name_and_private_qt_paths(self):

@@ -77,6 +77,15 @@ constexpr bool aarch64SveTransferIsVector(uint64_t Word) {
   return (Word & (1u << 14)) != 0;
 }
 
+/// Signed imm9h:imm9l displacement in units of the whole register.
+constexpr int aarch64SveTransferMultiple(uint64_t Word) {
+  int Multiple =
+      static_cast<int>(((Word >> 16) & 0x3F) << 3 | ((Word >> 10) & 0x7));
+  if (Multiple & 0x100)
+    Multiple -= 0x200;
+  return Multiple;
+}
+
 /// PFALSE Pd.B and MOV Vd.16B,Vd.16B (ORR Vd,Vd,Vd) independently clear
 /// the predicate or the portion of Zd above the fixed-width V register.
 constexpr bool isAArch64PfalseWord(uint64_t Word) {

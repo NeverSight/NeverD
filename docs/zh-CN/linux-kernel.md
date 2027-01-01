@@ -100,6 +100,8 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 
 此样例的模板从[地址零](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/vmlinux.lds.S#L309)开始，长 72 字节。`--per-cpu` 把它复制到 `environment.per_cpu.bytes_hex`，并将来宾分配大小向上取整到 4096 字节。对导入的 `kernel_ticks`，脚本在 `import_data` 中写入 `{"per_cpu_offset":64,"size":8}`。这块可写区域的初始值为 35。报告给出实际来宾地址 `address`、取值为 `per_cpu` 的 `kind` 以及相对 `per_cpu_base` 的偏移。直接按 CPU 偏移访问和按符号访问会读写同一份数据。
 
+在 i386 上，把同一条命令的文件名换成 `I386-percpu.elf` 和 `I386-percpu.ko`。这个模板从 `0xc1001000` 开始，长度 68 字节。`kernel_ticks` 位于偏移 64 处，占 4 字节。在 Unicorn 中用参数 7 调用 `add_ticks` 会返回 42。每次新建执行会话时都从原始模板开始。
+
 使用自己的模块时，请提供同次构建的内核。脚本会核对架构、可用的版本信息、导出地址、变量大小和模块要求的 CRC。若模板范围内的导入没有确切的类型大小，或声明互相冲突，脚本会报错。单个变量上不能再指定 `bytes_hex` 和 `writable`。初值不包含调度器或设备探测在运行时产生的变化。
 
 ### 运行前检查模块引用
@@ -181,9 +183,40 @@ python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
 
 第一条命令不需要 NeverD 可执行文件。输出的 `aliases` 按输入顺序保留全部候选。最多可指定 256 个不同的设备标识，必须包含总线前缀。也可以把 `--modules-alias` 换成最多 64 个 `--module` 文件，直接读取模块并列出固件声明。
 
+如果模块包自带 `modules.alias` 文本，使用 `--package-alias` 可以直接读取。下面的 USB 标识可以在匹配的 GKI 系统模块分区中选出 `ftdi_sio`。
+
+```sh
+python3 scripts/match_linux_drivers.py --package /images/system_dlkm.img \
+  --modalias 'usb:v0403p6001d0100dc00dsc00dp00icFFiscFFipFFin00'
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --package /images/system_dlkm.img --package-alias \
+  --modalias 'usb:v0403p6001d0100dc00dsc00dp00icFFiscFFipFFin00' \
+  --stage-dir selected > modules.json
+```
+
+第一条命令只预览索引，不提取模块。`package_alias` 是索引的相对路径，每个候选的 `package_matches` 是该版本目录中的同名模块文件数。零表示缺失，大于一表示文件有歧义。查询时可选一个 `--image` 和一个 `--partition`。如设备树也在同一归档中，可以同时传入 `--dtb-image` 和 `--node`。
+
+省略路径时，主包中必须只有一份 `modules.alias`。有多个发行版本时，可指定相对 `--package-root` 的完整路径，例如 `--package-alias 6.12.0-gki/modules.alias`。主包内仅从该索引所在目录及其子目录选择目标模块和依赖。显式指定的提供包仍可补充依赖。索引仅读入内存，最大 32 MiB。选中的模块还要通过 `.modinfo` 别名复核。这个选项也适用于带 `--node` 的设备树查询。
+
 匹配区分大小写，按 [kmod 的规则](https://github.com/kmod-project/kmod/blob/v34/shared/util.c#L65-L106)把字符组外的连字符转为下划线。除设备树别名外，[模块声明](https://github.com/torvalds/linux/blob/v6.12/scripts/mod/file2alias.c)可含 `*`、`?` 和 `[0-9A-E]` 一类的字母数字范围。不支持转义、POSIX 字符类和查询中的通配符。
 
 第二条命令要求唯一的模块名。它会先复核模块自身的 `.modinfo` 别名，再跟踪依赖。可以用 `--package` 和 `--stage-dir` 代替 `--module-dir`。需要检查节点是否启用时，单独用设备树和 `--node`。这两种方式均不探测设备、不应用宿主的 modprobe 规则，也不选择内建驱动。
+
+### 检查已记录的模块请求
+
+从[来宾的模块请求记录](#回放模块请求)中取出不带总线前缀的名称，可以在 GKI 系统模块分区中查询。
+
+```sh
+python3 scripts/match_linux_drivers.py --package /images/system_dlkm.img \
+  --request-name rtnl-link-can --request-name char-major-108-0
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --package /images/system_dlkm.img --package-alias --request-name rtnl-link-can \
+  --stage-dir selected > modules.json
+```
+
+`requests` 按输入顺序输出。每个 `name` 最多 59 个可打印 ASCII 字节，不能是路径或包含冒号、通配符。来宾 ABI 的限制可能更短。优先匹配同名模块，命中时 `by_name` 为真。`package_matches` 是包内匹配的文件数。第二条命令要求唯一的文件，会核对真实模块名，按别名命中时还会核对模块自身的 `.modinfo`。
+
+查询时只给 `--modules-alias` 只能看到声明的别名。加上 `--module-dir` 可以查询同名文件并查看 `directory_matches`。也可改用 `--module` 直接检查指定文件。查询不会应用宿主配置、选择内建驱动、加载模块或改变回放结果。带 `pci:` 等总线前缀的设备请求使用 `--modalias`。
 
 ### 从 Android super 镜像读取 DLKM 分区
 
@@ -279,7 +312,62 @@ python3 scripts/prepare_linux_process.py --kernel /images/boot.img \
   --dt-property /sys/firmware/devicetree/base/compatible libcheck.so > options.json
 ```
 
-输入可用版本 17、兼容版本 16 的[扁平设备树](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html)、[拼接的 DTB 或 Android DT 表](https://source.android.com/docs/core/architecture/bootloader/dtb-images)，也可使用 [boot v2](https://source.android.com/docs/core/architecture/bootloader/boot-image-header) 或 [vendor_boot v3/v4](https://source.android.com/docs/core/architecture/partitions/vendor-boot-partitions) 的 DTB 区域。DT 表 v0/v1 允许多个条目共享完全相同的范围。v1 还支持 zlib 和 gzip。单棵树在解压前后均限 16 MiB，每个容器最多 256 棵。多棵树需要显式选择从零开始的 `--dtb-index`。这个索引与内存盘分片无关。工具不会扫描内核尾部或应用覆盖层。
+输入可用版本 17、兼容版本 16 的[扁平设备树](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html)、[拼接的 DTB 或 Android DT 表](https://source.android.com/docs/core/architecture/bootloader/dtb-images)，也可使用 [boot v2](https://source.android.com/docs/core/architecture/bootloader/boot-image-header) 或 [vendor_boot v3/v4](https://source.android.com/docs/core/architecture/partitions/vendor-boot-partitions) 的 DTB 区域。DT 表 v0/v1 允许多个条目共享完全相同的范围。v1 还支持 zlib 和 gzip。单棵树在解压前后均限 16 MiB，每个容器最多 256 棵。独立 DTB 镜像可在最后一棵树之后补零到下一个块边界，块大小为 512 字节至 64 KiB 之间的 2 的幂。列表中的大小不计这段补零。树之间仍须紧密相连，启动镜像中声明的 DTB 区域仍须精确匹配。多棵树需要显式选择从零开始的 `--dtb-index`。这个索引与内存盘分片无关。工具不会扫描内核尾部。
+
+不应用覆盖层时，可以先查看可选索引。
+
+```sh
+python3 scripts/linux_device_tree.py /images/vendor_boot.img --list-dtbs
+python3 scripts/linux_device_tree.py /images/dtbo.img --list-dtbs
+```
+
+`entries` 中的每一行给出从零开始的 `index`、类型 `kind`（`base` 或 `overlay`）、文件绝对偏移 `offset`、存储大小 `size`、压缩方式 `compression` 和解压大小 `decoded_size`。偏移和大小均以字节为单位。覆盖层还列出片段数。[Android DT 表条目](https://source.android.com/docs/core/architecture/dto/partitions)保留 `table_version`、`id`、`rev` 和 `custom`。版本 1 另有 `flags`。共用数据时，`shares_payload_with` 指向最先使用这段数据的条目索引，板型元数据仍按条目记录。
+
+根节点有 `model` 和 `compatible` 时列出字符串。不能表示为相应字符串的原始值使用 `_hex` 后缀，超过 4096 字节的值改用 `_size` 后缀报告大小。列出清单时会检查每个条目，不需要合并工具，也不解析符号或选择板型。
+
+使用[设备树覆盖层](https://source.android.com/docs/core/architecture/dto/multiple)时，将设备树编译器提供的 `fdtoverlay` 放在 `PATH` 中。只有合并覆盖层时需要这个工具。先选基础设备树，再按应用顺序列出覆盖层文件和从零开始的条目索引。下面把 `dtbo.img` 中的第 2 号、第 0 号条目依次应用到 `vendor_boot.img` 中的第 1 号树。
+
+```sh
+python3 scripts/linux_device_tree.py /images/vendor_boot.img --dtb-index 1 \
+  --dtbo /images/dtbo.img --dtbo-index 2 --dtbo-index 0 \
+  --node /soc/sensor@48 --device 0x5a00
+```
+
+每个 `--dtbo-index` 属于前一个 `--dtbo` 或 `--dtbo-image`，重复相应选项可切换文件。只有单条目文件可以省略索引。`match_linux_drivers.py`、`prepare_linux_modules.py`、`prepare_linux_kernel.py` 和 `prepare_linux_process.py` 都支持相同的覆盖层参数。三个准备脚本通过 `--dtb` 指定基础镜像。驱动匹配、节点绑定和属性提取都使用合并后的树。工具不会根据硬件编号推断板型或自动选择覆盖层。
+
+从本地 Android ZIP 或全量 OTA 读取时，用 `--dtb-image` 指定镜像的完整名称。`--dtbo-image` 从同一个包中选择覆盖层，可以和本地 `--dtbo` 文件按命令行顺序混用。名称以 `--list-images` 的输出为准。`--list-dtbs` 中的偏移量相对于所选镜像。
+
+```sh
+python3 scripts/linux_device_tree.py /images/ota.zip \
+  --dtb-image payload.bin/dtbo.img --list-dtbs
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --package /images/ota.zip --image payload.bin/vendor_boot.img --ramdisk-index 0 \
+  --kernel-image payload.bin/boot.img --dtb-image payload.bin/vendor_boot.img \
+  --dtb-index 1 --dtbo-image payload.bin/dtbo.img --dtbo-index 2 \
+  --node /soc/sensor@48 --modules-alias modules.alias --stage-dir selected
+```
+
+选择模块时，通过 `--package` 指定归档，配合 `--image` 和 `--dtb-image` 使用，省略 `--dtb`。同时作为模块和设备树来源的 `vendor_boot.img` 只提取一次，大小也只计一次。可提供匹配的本地 `modules.alias`，或通过 `--package-alias` 使用模块树中的索引。其他命令如果只从包里取设备树，在基础设备树文件的位置传入归档路径。
+
+为模块或进程准备环境时，可以把归档路径传给 `--kernel`，用 `--kernel-image` 指定内核镜像。给出 `--dtb-image` 并省略 `--dtb` 时，从同一份归档读取内核、设备树和包内覆盖层，合计上限 1 GiB。模块或用户程序仍从本地文件读取。
+
+```sh
+python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
+  --kernel /images/ota.zip --kernel-image payload.bin/boot.img \
+  --dtb-image payload.bin/vendor_boot.img --dtb-index 1 \
+  --dtbo-image payload.bin/dtbo.img --dtbo-index 2 \
+  --node /soc/sensor@48 --device 0x5a00 /modules/sensor.ko
+python3 scripts/prepare_linux_process.py --neverd build/bin/neverd \
+  --kernel /images/ota.zip --kernel-image payload.bin/boot.img \
+  --dtb-image payload.bin/vendor_boot.img --dtb-index 1 \
+  --dt-property /proc/device-tree/model /bin/guest
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --edge-cases --kernel-image payload.bin/boot.img /images/ota.zip
+```
+
+`verify_linux_kernel.py` 对每个输入归档使用相同的镜像名称。输出的 `image` 是归档路径，`kernel_image` 是选中的名称，`sha256` 按所选镜像的完整字节计算。准备和验证结束后会清理临时文件。如果需要在模块目录中保留内核，使用 `prepare_linux_modules.py` 和 `--stage-dir`。
+
+每份输入都要通过 FDT 检查。覆盖层至少包含一个指定目标的片段。最多选择 256 个覆盖层，解压后合计不超过 64 MiB。合并结果必须是 16 MiB 以内的完整设备树。目标缺失、输出格式有误或合并工具失败时停止准备。传给 [`fdtoverlay`](https://github.com/dgibson/dtc/blob/v1.7.2/fdtoverlay.c) 的文件均为临时副本。
 
 `--dt-property` 每次只加入一个明确的文件路径。按程序打开的 [Linux 设备树路径](https://github.com/torvalds/linux/blob/v6.12/Documentation/ABI/testing/sysfs-firmware-ofw) 指定。仅读取属性原始字节，保留大端数值、字符串列表中的 NUL 和空属性。未重建 procfs 符号链接或完整的 sysfs 目录。`security-` 前缀、缺失的属性、路径冲突和已明确禁用的接口都会报错。若启动加载器会修改属性，请提供修改后的树。文件内容不用于推断 CPU 数量或授予设备访问权。
 
@@ -440,7 +528,7 @@ i386 的表头占 8 字节，两个 `at` 分别为 0 和 4。若表头位于 64 
 
 部分 x86-64 内核把 `.data..percpu` 放在虚拟地址从零开始的独立装载段中。如果其余装载段的虚拟地址与物理地址之差一致，NeverD 会把初始数据复制到内核映射中对应的空闲页，并让 GS 指向来宾副本。模块重定位保留节内偏移，执行会话按数据符号查询时返回来宾地址。例如，GS 加偏移 64 和读取 `per_cpu_base + 64` 访问同一份数据。报告中的 `per_cpu_base` 和 `per_cpu_size` 描述这块区域。每个会话从镜像初值开始，不模拟任务调度和 CPU 迁移。
 
-若单独调用 x86-64 或 arm64 模块且没有 `kernel_id`，可在 `environment` 中传入 `"per_cpu":{"size":4096,"bytes_hex":"000000000000000029"}`。GS 或 `TPIDR_EL1` 指向来宾私有内存的起点，偏移 8 处的字节初始值为 41。大小按 4 KiB 整页指定，最大 1 MiB，前缀之后清零。嵌套调用能看到已有写入。报告给出 `per_cpu_base`、`per_cpu_size`，`per_cpu_source` 为 `declared`。按名称导入变量时，在 `import_data` 中声明其范围。关联内核时沿用内核模板。
+若单独调用 i386、x86-64 或 arm64 模块且没有 `kernel_id`，可在 `environment` 中传入 `"per_cpu":{"size":4096,"bytes_hex":"000000000000000029"}`。[i386 的 FS 和 x86-64 的 GS](https://github.com/torvalds/linux/blob/v6.12/arch/x86/include/asm/percpu.h#L4-L9) 或 arm64 的 `TPIDR_EL1` 指向来宾私有内存的起点，偏移 8 处的字节初始值为 41。大小按 4 KiB 整页指定，最大 1 MiB，前缀之后清零。嵌套调用能看到已有写入。报告给出 `per_cpu_base`、`per_cpu_size`，`per_cpu_source` 为 `declared`。按名称导入变量时，在 `import_data` 中声明其范围。关联内核时沿用内核模板。
 
 [arm64 的 `memset`](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/lib/memset.S#L126-L196) 在大块清零时可能采用 `DC ZVA`。受检内核态通过 `DCZID_EL0` 报告 64 字节的块。该指令清零可写来宾内存中包含目标地址的整个对齐块。权限故障保留原始地址，观察器取消写入时整块保持原值。受检用户态报告禁止使用此指令。
 
@@ -656,6 +744,12 @@ i386 的 `devm_kmemdup` 从栈上读取第四个固定参数。使用可变参�
 - 使用无修饰的 `%p` 须将 `driver_policy.pointer_ids` 设为 `"pending"`，模拟[启动早期的占位符](https://github.com/torvalds/linux/blob/v6.12/lib/vsprintf.c#L763-L786)。i386 输出 `(ptrval)`，LP64 输出 `(____ptrval____)`，空指针与错误指针以完整宽度的十六进制输出。此过程不使用宿主指针，未支持的指针扩展仍会停止执行。
 
 [动态调试接口](https://github.com/torvalds/linux/blob/v6.1/lib/dynamic_debug.c) `__dynamic_pr_debug` 和 `__dynamic_dev_dbg` 会把正文记为 7 级，并保留调用方的非零 `debug_descriptor` 地址。设备接口还会记录 `device`，包括空设备。仅在来宾代码实际进入日志分支时记录，不修改静态键、不读取描述符标志，也不合成源文件、驱动或任务前缀。
+
+### 检查网络设备日志
+
+在 i386、x86-64 和 arm64 上将 `device-O2.ko` 绑定为 `core`，用 `arguments` 为 `["0x1230", 0]` 的配置执行 `guest_net_log`。该样例返回 42，记录 9 条消息。[网络设备日志接口](https://github.com/torvalds/linux/blob/v6.12/net/core/dev.c#L11087-L11143)在 `printk` 行中写入 `net_device`，保留原始 `struct net_device *`，包括空指针。`device` 字段仍用于 `struct device *`。消息只记录驱动提供的正文，省去未知的接口名称和注册状态。
+
+`netdev_emerg` 到 `netdev_info` 分别对应级别 0 到 6。`netdev_printk` 读取显式内核优先级字符串，首字节为 1，后跟字符 0 到 7。[`__dynamic_netdev_dbg`](https://github.com/torvalds/linux/blob/v6.12/lib/dynamic_debug.c#L860-L894) 记录级别 7 和来宾已选择的非零 `debug_descriptor`。无效级别、错误指针或缺失的调试描述符都会在写入日志前停止该次调用。
 
 ### 核对设备探测错误与延迟原因
 
@@ -1234,8 +1328,8 @@ python3 scripts/prepare_linux_kernel.py --kernel "$fixtures/X64-linked-bus.elf" 
 
 用 `drivers` 测试模块运行会返回 `0x2A`。分配与注册记录指向同一个来宾地址，总线记录对应传给 `bus_register` 的另一个对象。模块依次调用 `tty_unregister_driver`、`bus_unregister` 和 `tty_driver_kref_put`。改为 `"arguments": [11, 1]` 可以查看三个仍活动的记录和一块尚未释放的堆内存。
 
-* [分配](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_io.c#L3156-L3208)时检查线路数、`__this_module` 和标志，线路数范围为 1 到 4096。正的 `errno` 让分配返回错误指针。成功时需要在来宾堆中容纳 256 字节的驱动区以及四个指针数组，每条线路共需 32 字节。整块分配向上取整到 2 的幂。
-* `lp64-magic` 在引用计数前保留旧版魔数，`lp64-short` 去掉魔数，`lp64-enum` 使用更宽的类型和子类型字段。用配套内核和 `--driver-layouts` 填入或检查布局。测试模块的第二个参数分别取 0、1 或 2。旧包装函数可以先传零，再由调用方写入标志。
+* [分配](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_io.c#L3156-L3208)时检查线路数、`__this_module` 和标志，线路数范围为 1 到 4096。正的 `errno` 让分配返回错误指针。成功时需要在来宾堆中容纳 256 字节的驱动区以及四个指针数组，每条线路在 i386 上共需 16 字节，在 x86-64 和 arm64 上共需 32 字节。整块分配向上取整到 2 的幂。
+* `lp64-magic` 在引用计数前保留旧版魔数，`lp64-short` 去掉魔数，`lp64-enum` 使用更宽的类型和子类型字段。i386 上相应的布局是 `ilp32-magic`、`ilp32-short` 和 `ilp32-enum`。用配套内核和 `--driver-layouts` 填入或检查布局。使用 `--module-btf` 时，模块中须有 `tty_driver`、`kref` 和 `ktermios` 的定义。测试模块的第二个参数分别取 0、1 或 2。旧包装函数可以先传零，再由调用方写入标志。
 * [注册](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_io.c#L3252-L3290)支持普通串口类型，标志为 `REAL_RAW | DYNAMIC_DEV`（`0xC`），也可加上 `RESET_SAVED_TERMIOS`（`0x20C`）。会核对驱动名、设备名、操作表、所有者和设备号范围。申请主设备号零并预期成功时要给出 `assigned_major`。已安装标志保留到最后一次释放引用。这里不创建端口，不打开设备，也不执行串口 I/O。
 * 在注册前可以给已分配驱动的 `init_termios` [设置波特率](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_baudrate.c#L119-L183)。数值速率和控制标志里的编码分别保留。
 
@@ -1267,7 +1361,7 @@ python3 scripts/prepare_linux_kernel.py --kernel "$KERNEL" \
 }
 ```
 
-[USB 串口包装函数](https://github.com/torvalds/linux/blob/v6.12/include/linux/usb/serial.h)传入驱动指针数组、名称和 USB 设备 ID 表。`usb_serial` 填数组符号，`drivers` 按来宾顺序填写各个可写的驱动对象符号，省略末尾空指针。执行器支持旧版三个参数的调用和带 `__this_module` 的四个参数调用，报告列出重定位后的地址。模块用同一个数组注销后返回 `0x2A`。参数改成 1 可测试旧版调用。
+[USB 串口包装函数](https://github.com/torvalds/linux/blob/v6.12/include/linux/usb/serial.h)传入驱动指针数组、名称和 USB 设备 ID 表。`usb_serial` 填数组符号，`drivers` 按来宾顺序填写各个可写的驱动对象符号，省略末尾空指针。执行器支持旧版三个参数的调用和带 `__this_module` 的四个参数调用，报告列出重定位后的地址。i386 的第四个参数从栈中读取，设备 ID 表每项为 24 字节。x86-64 和 arm64 每项为 32 字节。模块用同一个数组注销后返回 `0x2A`。参数改成 1 可测试旧版调用。
 
 ### 跟踪来宾堆上的 USB 父驱动
 
@@ -1293,7 +1387,7 @@ python3 scripts/prepare_linux_kernel.py --kernel "$KERNEL" \
 }
 ```
 
-示例覆盖 [USB 串口核心](https://github.com/torvalds/linux/blob/v6.12/drivers/usb/serial/usb-serial.c#L1382-L1444)的嵌套注册。`usb_heap` 填堆上 `usb_driver` 首字段指向的名称。`size` 填申请的字节数，即使实际使用的 kmalloc 缓存更大。`driver_offset` 相对于各自的外层对象，子驱动在 `usb_driver_offset` 处保存父驱动指针。内嵌 `device_driver` 的前三个 LP64 指针依次指向名称、总线和所有者。可用 `remove_file` 指定来宾移除的属性对象，执行器记录调用，不操作宿主 sysfs。
+示例覆盖 [USB 串口核心](https://github.com/torvalds/linux/blob/v6.12/drivers/usb/serial/usb-serial.c#L1382-L1444)的嵌套注册。`usb_heap` 填堆上 `usb_driver` 首字段指向的名称。`size` 填申请的字节数，即使实际使用的 kmalloc 缓存更大。`driver_offset` 相对于各自的外层对象，子驱动在 `usb_driver_offset` 处保存父驱动指针。内嵌 `device_driver` 的前三个指针依次指向名称、总线和所有者，宽度由来宾架构决定。i386 测试模块仍申请 64 字节，父对象的 `driver_offset` 填 8，子对象的 `driver_offset` 填 12，`usb_driver_offset` 填 44，父指针恰好占据子对象的最后 4 字节。真实驱动可用 `--driver-layouts` 配合匹配的 BTF 提取大小和偏移。可用 `remove_file` 指定来宾移除的属性对象，执行器记录调用，不操作宿主 sysfs。
 
 `attach_empty: true` 表示总线上没有匹配设备，成功调用 `driver_attach` 后报告中的 `attached` 为真。子驱动必须在注销总线之前注销。来宾若已移除声明的属性，可以先注销父驱动。父、子驱动都注销后才能释放父对象。示例返回 `0x2A`，没有剩余分配。实际模块须使用自己的符号、对象大小和字段偏移，并按需提供缓存槽位和互斥锁所有者。`--driver-layouts` 会从 BTF 获取父对象的申请大小和两个内嵌驱动的偏移，兼容旧版 `usbdrv_wrap`，并检查子驱动的 `usb_driver_offset`。类型在模块的拆分类型表中时加上 `--module-btf`。
 
@@ -2411,6 +2505,110 @@ i386 都需要显式填写对象名。工具不会替换已给出的名字。
 每个不同的实例名对应一次 `trace_array_get_by_name`。使用[单参数接口](https://github.com/torvalds/linux/blob/v6.1/include/linux/trace.h#L36-L38)时省略 `systems`，本夹具传入参数 0。使用[双参数接口](https://github.com/torvalds/linux/blob/v6.12/include/linux/trace.h#L46-L48)时填写实际的系统列表字符串。第二个参数为空指针时填写 `null`，夹具传入参数 2。`instance` 是独立、未映射、按 8 字节对齐的句柄。填 0 表示获取失败，此时不能提供 `events`。
 
 可选的 `events` 按调用顺序列出 1 至 64 次 [`trace_array_set_clr_event`](https://github.com/torvalds/linux/blob/v6.1/kernel/trace/trace_events.c#L1063-L1085) 操作。省略 `event` 表示整个系统。匹配一次就消费一条并返回 `errno` 的相反数，`errno` 范围为 0 至 4095。未声明或参数不符时停止，不消费该条目。`trace_array_put` 只释放一次来宾引用。这些操作不采集跟踪缓冲区，也不配置宿主跟踪。
+
+### 回放单路供电调用
+
+将 `I386-supplies-O2.ko`、`X64-supplies-O2.ko` 或 `AArch64-supplies-O2.ko` 绑定为 `demo`。驱动先给 `vdd` 设置电压范围和负载，启用后读到 1.8 V，然后停用并释放句柄。样例完成七次调用，返回 `0x2A`，没有剩余引用。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_supplies",
+    "arguments": ["0x1230"],
+    "regulators": {
+      "transactions": [
+        {"op":"devm_regulator_get_optional","device":"0x1230","supply":"vdd","consumer":33},
+        {"op":"regulator_set_voltage","consumer":33,"min_uV":1780000,"max_uV":1820000},
+        {"op":"regulator_set_load","consumer":33,"load_uA":8000},
+        {"op":"regulator_enable","consumer":33},
+        {"op":"regulator_get_voltage","consumer":33,"value":1800000},
+        {"op":"regulator_disable","consumer":33},
+        {"op":"devm_regulator_put","consumer":33}
+      ]
+    }
+  }
+}
+```
+
+独立模块不填 `kernel_id`，用 `regulators` 依次记录 1 至 4096 次调用。[单路消费者](https://github.com/torvalds/linux/blob/v6.12/include/linux/regulator/consumer.h)和 `regulator_bulk` 各自记录调用顺序和引用。
+
+- `initial` 最多借入 4096 个句柄，例如 `[{"consumer":88,"enabled":1}]`。初始启用次数默认为零，最多 4096。模块不能释放借入的句柄。
+- `regulator_get`、`regulator_get_optional`、`regulator_get_exclusive` 及其 `devm_` 版本核对设备指针和电源名。只有非托管接口允许设备指针为零。成功时填唯一的非零 `consumer`，失败时填 1 至 4095 的 `errno`。独占获取成功时可以用 `"enabled":1` 继承一次启用引用。
+- `regulator_set_voltage` 使用 `min_uV` 和 `max_uV`。`regulator_set_current_limit` 使用 `min_uA` 和 `max_uA`。`regulator_set_load` 使用 `load_uA`。这些参数限非负的 32 位有符号数。`regulator_get_voltage`、`regulator_get_current_limit` 的 `value` 分别以微伏、微安为单位。`regulator_is_enabled` 单独记录设备状态 0 或 1。读取失败用 `errno` 代替 `value`。
+- `regulator_enable` 成功时增加一次引用，`regulator_disable` 成功时减一次。`regulator_put` 和 `devm_regulator_put` 要求获取方式匹配，且已归还所有启用引用。
+- [托管接口](https://github.com/torvalds/linux/blob/v6.12/drivers/regulator/devres.c) `devm_regulator_get_enable`、`devm_regulator_get_enable_optional` 和 `devm_regulator_get_enable_read_voltage` 不填写消费者指针。最后一个成功时还需指定电压读数 `value`。每次成功都保留一个已启用的消费者，计入报告的 `live` 和 `enabled`，直到会话结束。回放不改动宿主机供电状态。
+
+### 回放批量供电调用
+
+将 `I386-regulators-O2.ko`、`X64-regulators-O2.ko` 或 `AArch64-regulators-O2.ko` 绑定为 `demo`。这个独立模块一次申请两路电源。启用时两个 `ret` 分别写入 `-5` 和 `-22`，函数返回第一个错误。整组仍处于停用状态，驱动可以直接释放它。两个消费者指针清零后，样例返回 `0x2C`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_regulators",
+    "arguments": ["0x1230", 1, 0],
+    "regulator_bulk": {
+      "layout": "supply-consumer-load-ret",
+      "transactions": [
+        {"op":"regulator_bulk_get","group":"aux","device":"0x1230",
+         "supplies":[{"name":"vdd","consumer":33},
+                     {"name":"vcc","consumer":34,"init_load_uA":350}]},
+        {"op":"regulator_bulk_enable","group":"aux","errors":[5,22]},
+        {"op":"regulator_bulk_free","group":"aux"}
+      ]
+    }
+  }
+}
+```
+
+`prepare_linux_kernel.py --driver-layouts` 可以根据 BTF 补齐 [regulator_bulk_data](https://github.com/torvalds/linux/blob/v6.12/include/linux/regulator/consumer.h) 的布局。带类型信息的模块可加 `--module-btf`。手动填写时，三字段结构选 `supply-consumer-ret`。若 `init_load_uA` 位于消费者指针之前，选 `supply-load-consumer-ret`，位于之后则选 `supply-consumer-load-ret`。只有四字段结构可以填写初始负载，默认值为零。
+
+- 不填 `kernel_id`，按顺序记录 1 至 4096 次调用。每次 `regulator_bulk_get`、`devm_regulator_bulk_get` 或 `devm_regulator_bulk_get_exclusive` 给一组 1 至 64 路电源命名，累计最多 4096 路。设备、名称、顺序和非负初始负载必须与来宾一致。每个成功的位置都需要唯一的非零消费者句柄。
+- 申请失败时填入 1 至 4095 的 `errno`。`failed_index` 从零计数，默认零。只为此前成功的位置填写句柄。回滚后这些指针值仍可见，整组无有效引用。成功申请后，后续操作必须使用原数组和原消费者指针。
+- `regulator_bulk_enable` 的 `errors` 按顺序记录每路的非负错误码，默认全零。只有全部成功才增加整组的启用计数。`regulator_bulk_disable` 返回错误时计数不变。`regulator_bulk_free` 只接受已停用的非托管组。报告中的 `regulator_bulk.live` 是有效组数，`enabled` 是各组尚未配对的启用次数之和。托管句柄保留至会话结束。回放不操作真实电源，也不启动异步工作。
+
+### 回放时钟消费者调用
+
+独立模块可用 `clocks` 按顺序回放驱动调用的[时钟接口](https://github.com/torvalds/linux/blob/v6.12/include/linux/clk.h)。把 `I386-clocks-O2.ko`、`X64-clocks-O2.ko` 或 `AArch64-clocks-O2.ko` 作为模块 `demo`。下例让 `clk_enable` 返回 `-EIO`，驱动随后撤销准备操作并释放句柄。函数返回 `0x2E`，8 条记录全部消费，存活句柄和引用计数均为零。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_clocks",
+    "arguments": ["0x1230"],
+    "clocks": {
+      "transactions": [
+        {"op":"devm_clk_get_optional","device":"0x1230","connection":"bus","clock":33},
+        {"op":"clk_round_rate","clock":33,"rate":24000001,"result":24000000},
+        {"op":"clk_set_rate","clock":33,"rate":24000000},
+        {"op":"clk_get_rate","clock":33,"rate":24000000},
+        {"op":"clk_prepare","clock":33},
+        {"op":"clk_enable","clock":33,"errno":5},
+        {"op":"clk_unprepare","clock":33},
+        {"op":"devm_clk_put","device":"0x1230","clock":33}
+      ]
+    }
+  }
+}
+```
+
+`transactions` 接受 1 至 4096 条记录，`op` 使用实际导入的函数名。报告显示总数 `transactions`、已消费数 `consumed`、存活句柄数 `live`、准备引用数 `prepared` 和启用引用数 `enabled`。调用与记录不符时停止，保留当前记录。
+
+- `clk_get` 和 `clk_get_optional` 接受 `device` 和最多 256 字节的 `connection`。省略连接名表示传入空指针。[托管接口](https://github.com/torvalds/linux/blob/v6.12/drivers/clk/clk-devres.c) 使用 `devm_` 前缀且要求设备非零，还支持 `_prepared`、`_enabled` 和带有参数 `rate`（赫兹）的 `devm_clk_get_optional_enabled_with_rate`。若可选接口被内联，请记录实际导入名。成功时给出唯一的存活句柄 `clock`，可选时钟缺失时填零。失败时省略句柄，填写 1 至 4095 的 `errno`。
+- `clk_prepare`、`clk_enable` 和 `clk_set_rate` 可指定 `errno`。启用成功前必须已准备时钟。用 `clk_disable` 和 `clk_unprepare` 对应释放显式引用。`clk_put` 释放非托管句柄，`devm_clk_put` 要求 `device` 与获取时相同，并释放获取时自动增加的引用。
+- `clk_get_rate` 返回 `rate`。`clk_set_rate` 和 `clk_round_rate` 核对请求的 `rate`，其范围为客体的 `unsigned long`。取整成功时填非负的客体 `long` 值 `result`，失败时填 `errno`。每次读取的速率分别指定。
+- 调用者预先持有的句柄写入 `clocks.initial`，最多 4096 个，例如 `[{"clock":7,"prepared":1,"enabled":1}]`。两个引用计数默认均为零，上限均为 4096。借用句柄不能通过 `put` 释放。`clk_is_match` 比较 `clock` 和 `other`，不同句柄可用相同的正数 `core` 表示同一个时钟源，省略时默认使用句柄值。
+
+模型核对消费者的引用和实参，不操作宿主时钟，不运行提供方回调、频率传播或设备自动拆除。
 
 ### 回放 GPIO 消费者调用
 
@@ -3930,6 +4128,15 @@ python3 scripts/linux_device_tree.py /images/board.dtb \
 
 将输出的 `device_tree` 字段放入 `environment`。请使用镜像中真实存在的节点和驱动收到的来宾指针。输入格式和[进程属性](#读取指定的设备树属性)相同。`--device`、`--of-node`、`--fwnode` 分别声明 `struct device *`、`struct device_node *`、`struct fwnode_handle *`，同一节点可同时声明三种身份。这些地址只用于属性辅助函数，内联结构访问仍需实际来宾内存。
 
+也可通过 `--dtb`、`--node` 和至少一个句柄直接向独立模块配置追加节点。已有的 `--options` 条目会保留，同一类型的重复句柄会被拒绝。这些选项只绑定属性，不设置函数参数，也不分配设备。
+
+```sh
+python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
+  --kernel /images/boot.img --dtb /images/vendor_boot.img --dtb-index 1 \
+  --dtbo /images/dtbo.img --dtbo-index 2 --node /soc/sensor@48 \
+  --device 0x5a00 --options base.json /images/modules/sensor.ko > execution.json
+```
+
 每种句柄都必须符合来宾的指针宽度，避开零值和 Linux 错误指针区间。i386 的第四和第五个参数从栈读取，字符串指针各占 4 字节。数值属性保留声明的单元宽度，包括 64 位单元。
 
 将 `I386-of-O2.ko`、`X64-of-O2.ko` 或 `AArch64-of-O2.ko` 绑定为 `demo`。下面的函数检查空标志并读取大端增益值，三种架构都返回 `0x2A`。
@@ -4165,14 +4372,93 @@ request["bytes_hex"] = page.hex()
 }
 ```
 
-`firmware` 用于未指定 `kernel_id` 的模块。按顺序填写四种[同步请求](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c)中的一种。`device` 是来宾设备指针，空指针填零。名称是至多 4095 字节的非空 UTF-8 文本。操作、名称或设备不匹配时停止，不消耗当前记录。每条记录只选一种结果。
+`firmware` 用于未指定 `kernel_id` 的模块。下面的[驱动缓冲区](#把固件读入驱动缓冲区)也可以使用同一列表。此处按顺序填写四种[同步请求](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c)中的一种。`device` 是来宾设备指针，空指针填零。名称是至多 4095 字节的非空 UTF-8 文本。操作、名称或设备不匹配时停止，不消耗当前记录。每条记录只选一种结果。
 
 * `bytes_hex` 提供非空的已解码字节。成功时写入只读 [固件对象](https://github.com/torvalds/linux/blob/v6.12/include/linux/firmware.h) 指针并返回零。`size` 为实际字节数，`data` 指向只读来宾内存，加载器私有指针为空。这三个字段各占一个来宾字，i386 共 12 字节，LP64 共 24 字节。
 * `errno` 取 1 到 4095 的正整数。模拟器清空输出指针，返回对应的负错误码。
 
 `release_firmware` 不消耗请求记录。它会解除活动描述符和数据的映射。即使未提供 `firmware` 列表，[释放空指针](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L1092-L1099)也无影响。重复释放或传入其他非空指针会停止执行。嵌套调用共享请求进度和对象生命周期。报告包含 `requests`、`consumed`、`active`、`released` 和 `reserved_bytes`。每个成功请求预留一页 4 KiB 的描述符和整页取整的数据空间，计入 `memory_limit`。允许 1 到 256 条记录，数据合计至多 16 MiB，且受输入大小限制。
 
-来宾只会收到显式提供的字节。不搜索宿主或平台固件，不解压、不调用用户态回退程序，也不模拟共享缓存、异步完成和硬件传输。
+来宾只会收到显式提供的字节。执行时不搜索宿主或平台固件，不解压、不调用用户态回退程序，也不模拟共享缓存、后台工作线程和硬件传输。
+
+### 从目录准备固件
+
+要让[回调示例](#交付固件回调)读取本机文件，把示例配置存为 `request.json`，将请求的 `"bytes_hex":"00ff2a"` 改为 `"from_file":"raw"`。把这三个字节写入 `firmware/radio.bin`。选择与独立模块匹配的内核。以下测试模块对应 `X64-linked.elf`。
+
+```sh
+python3 scripts/prepare_linux_kernel.py --kernel X64-linked.elf \
+  --firmware-dir firmware --options request.json X64-fwasync-O2.ko > execution.json
+```
+
+准备脚本把文件内容转为 `bytes_hex`。执行时只需输出的配置与模块。每条记录指定一个来源，可以与其他行的内联内容和显式失败结果混用。
+
+| `from_file` | 当请求名为 `radio.bin` 时，指定目录下的相对路径 |
+| --- | --- |
+| `raw` | `radio.bin` |
+| `xz` | `radio.bin.xz` |
+| `zstd` | `radio.bin.zst` |
+
+宿主需要支持相对目录描述符打开文件和 `O_NOFOLLOW`。只能用相对路径指向普通文件。脚本拒绝符号链接、空文件、缺失文件、越出目录的路径及压缩流后的多余内容，不尝试其他后缀。Zstd 需要 Python 3.14 或 `backports.zstd`。压缩输入合计最多 32 MiB，包含十六进制数据的执行 JSON 不得超过 2 MiB。
+
+[分段读取](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L862-L873)只接受 `raw`。从 `offset` 起最多读取 `size` 字节，可在文件末尾提前结束。整份读入缓冲区时，解压后的文件必须全部放得下。要模拟缺少固件，改用 `errno` 或异步回调的 `missing`，不要填写 `from_file`。
+
+### 交付固件回调
+
+将 `I386-fwasync-O2.ko`、`X64-fwasync-O2.ko` 或 `AArch64-fwasync-O2.ko` 绑定为 `demo`。模块先提交[固件请求](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L1112-L1124)。等待时，`fw_received` 读取最后一个字节，释放固件并通知 `fw_done`。驱动恢复执行，返回 `0x2A`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_static_async",
+    "spinlock_layout": "qspinlock",
+    "firmware": [
+      {"op":"request_firmware_nowait","name":"radio.bin","device":"0x5a00",
+       "uevent":true,"gfp":"0xdc0","callback":"fw_received",
+       "delivery":"on_wait","completion_symbol":"fw_done","bytes_hex":"00ff2a"}
+    ]
+  }
+}
+```
+
+把 `request_firmware_nowait` 放在同一个 `firmware` 列表中。来宾传入的模块指针必须指向主模块的 `__this_module`。模拟器核对布尔值 `uevent`、名称、非零设备、32 位 `gfp` 标志及本地回调函数地址。可用 `context` 核对第六个参数。回调始终收到原始上下文指针。
+
+- `errno` 为正数表示提交失败，此时不填 `delivery` 和返回数据，不调用回调。
+- 提交成功时，`bytes_hex` 提供只读固件，`"missing":true` 表示回调收到空固件指针。两种情况提交函数都返回零。
+- `"delivery":"before_return"` 表示提交函数返回前执行回调。`"delivery":"on_wait"` 则等到驱动通过 `wait_for_completion` 系列函数等待对应对象时交付。此时要求 `spinlock_layout` 为 `qspinlock`，用 `completion` 指定地址，或用 `completion_symbol` 指定模块中的数据符号。回调结束后按原参数继续等待，保留原超时值。
+
+同一时刻只允许一个待交付的回调。回调共用调用者的栈、CPU 和执行预算，按指定顺序回放，不启动工作线程，不支持回调内嵌套提交异步请求。可以在一次会话的不同调用之间保留待交付请求。通过 `firmware` 报告中的 `async_requests`、`pending`、`callbacks`、`missing` 和 `rejected` 核对进度。
+
+### 把固件读入驱动缓冲区
+
+将 `I386-fwbuf-O2.ko`、`X64-fwbuf-O2.ko` 或 `AArch64-fwbuf-O2.ko` 绑定为 `demo`。样例中两次[缓冲区请求](https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c#L1044-L1087)写入的范围有重叠。驱动可以从两个描述符看到同一组字节。释放描述符后，缓冲区仍由驱动持有。第三次申请返回 `-ENOENT`。样例返回 `0x2A`，地址 `0x60000000` 处留下 `a500812a80a5a5a5`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_fwbuf",
+    "arguments": ["0x60000000"],
+    "heap": {"size":4096,"fill":165},
+    "firmware": [
+      {"op":"request_firmware_into_buf","device":"0x5a00","name":"eeprom",
+       "size":7,"bytes_hex":"0081ff"},
+      {"op":"request_partial_firmware_into_buf","device":"0x5a00","name":"rom",
+       "size":4,"offset":"0x12345678","bytes_hex":"0a80"},
+      {"op":"request_firmware_into_buf","device":"0x5a00","name":"absent",
+       "size":8,"errno":2}
+    ]
+  }
+}
+```
+
+两种接口共用 `firmware` 请求顺序和总数据上限。`size` 填驱动传入的缓冲区容量，范围从 1 字节到 16 MiB。只有 `request_partial_firmware_into_buf` 要求 `offset`，其宽度等于来宾字长。`bytes_hex` 填从该文件偏移开始的返回内容。模拟器核对偏移后直接复制这些字节。若返回内容短于容量，保留缓冲区其余字节。
+
+成功时整个容量范围必须可写，不能和保存输出指针的槽位重叠。只读描述符、输出指针和内容一次性写入。描述符的 `size` 是实际返回字节数，`data` 指向驱动的缓冲区。每次成功只额外预留 4 KiB 描述符页，`release_firmware` 仅解除该页的映射。记录加载失败时填 `errno`，输出指针清零，缓冲区不变。`firmware.buffer_requests` 是已配置的缓冲区请求数，`copied_bytes` 是已复制的累计字节数。
 
 ### 回放驱动寄存器访问
 
@@ -4713,6 +4999,13 @@ python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
 ```sh
 python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
   --backend unicorn --seq-file /images/kernel
+```
+
+同时指定 `--backend` 和 `--tty-baud`，脚本会调用镜像中的 [`tty_termios_encode_baud_rate`](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/tty_baudrate.c)。镜像必须能解析这个符号。结果中的 `tty_baud` 分别统计从 B0 到 B4000000 的 31 种标准速率和 15 个边界用例，覆盖收发速率不同、输出速率为零、近似匹配、BOTHER 精确匹配和 32 位无符号整数边界。每次调用都核对 [44 字节 `ktermios`](https://github.com/torvalds/linux/blob/v6.12/include/uapi/asm-generic/termbits.h) 的控制标志、输入和输出速率，并检查其余字段和两侧的保护字节是否保持原值。
+
+```sh
+python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
+  --backend unicorn --tty-baud /images/kernel
 ```
 
 同时指定 `--backend` 和 `--calendar`，脚本会调用镜像中的 [`mktime64`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/time.c) 和 [`time64_to_tm`](https://github.com/torvalds/linux/blob/v6.12/kernel/time/timeconv.c)。两个符号都必须能解析。16 个时间点包括 1970 年前的日期、闰年、2038 年和 2106 年的 32 位边界。每个时间点使用三种偏移，逐字段核对[来宾结构](https://github.com/torvalds/linux/blob/v6.12/include/linux/time.h)及其前后的字节。i386 的 `struct tm` 年份字段为 32 位，x86-64 和 arm64 为 64 位。

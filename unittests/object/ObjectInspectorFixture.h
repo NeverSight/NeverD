@@ -37,6 +37,46 @@ inline std::string certificatePE() {
   return Bytes;
 }
 
+inline std::string unrealImportPE() {
+  auto Bytes = web::test::nativePE();
+  constexpr unsigned Directories = 0x98 + 112;
+  nativePut(Bytes, Directories + 8, 0x1040, 4);
+  nativePut(Bytes, Directories + 12, 40, 4);
+  nativePut(Bytes, 0x190, 1024, 4); // .text virtual size
+  nativePut(Bytes, 0x240, 0x1100, 4); // import lookup table
+  nativePut(Bytes, 0x24c, 0x10a0, 4); // module name
+  nativePut(Bytes, 0x250, 0x1100, 4); // import address table
+  Bytes.replace(0x2a0, 11, "UE5Mock.dll");
+  nativePut(Bytes, 0x300, 0x1180, 8);
+  const std::string Symbol =
+      "?ProcessEvent@UObject@@UEAAXPEAVUFunction@@PEAX@Z";
+  Bytes.replace(0x382, Symbol.size(), Symbol);
+  return Bytes;
+}
+
+inline std::string unrealExportPE() {
+  auto Bytes = web::test::nativePE();
+  constexpr unsigned Directories = 0x98 + 112;
+  nativePut(Bytes, Directories, 0x1040, 4);
+  nativePut(Bytes, Directories + 4, 0x100, 4);
+  nativePut(Bytes, 0x190, 1024, 4); // .text virtual size
+  nativePut(Bytes, 0x240 + 12, 0x10a0, 4); // module name
+  nativePut(Bytes, 0x240 + 16, 1, 4);      // ordinal base
+  nativePut(Bytes, 0x240 + 20, 1, 4);      // address table entries
+  nativePut(Bytes, 0x240 + 24, 1, 4);      // names
+  nativePut(Bytes, 0x240 + 28, 0x1080, 4); // address table
+  nativePut(Bytes, 0x240 + 32, 0x1084, 4); // name pointers
+  nativePut(Bytes, 0x240 + 36, 0x1088, 4); // ordinals
+  Bytes.replace(0x2a0, 11, "UE5Mock.dll");
+  nativePut(Bytes, 0x280, 0x1000, 4);
+  nativePut(Bytes, 0x284, 0x1100, 4);
+  nativePut(Bytes, 0x288, 0, 2);
+  const std::string Symbol =
+      "?ProcessEvent@UObject@@UEAAXPEAVUFunction@@PEAX@Z";
+  Bytes.replace(0x300, Symbol.size(), Symbol);
+  return Bytes;
+}
+
 inline std::string elfUserNote() {
   std::string Bytes(0x200, '\0');
   Bytes.replace(0, 7, "\177ELF\2\1\1", 7);

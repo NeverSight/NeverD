@@ -20,9 +20,12 @@
 #include "neverd/loader/AArch64MemoryImage.h"
 
 #define DEBUG_TYPE "neverd-med-llvm-aarch64-value"
+#include "neverd/ir/intrinsics/AArch64/AArch64Atomic.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64CPA.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64LSUI.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64LinuxAlternative.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64LinuxFault.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64MemoryTag.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ShadowCallStack.h"
@@ -80,15 +83,124 @@ MedLLVMEmitter::emitAArch64IntrinsicValue(const MedOp &Op, Intrinsic IC,
     return Builder.CreateCall(Probe, {}, "lse.feature");
   }
 
+  if (IC == I::A64_LinuxFaultLoad || IC == I::A64_LinuxFaultStore) {
+    const bool Pair = IC == I::A64_LinuxFaultLoad;
+    if (Op.NumInputs < 4 || !Op.Inputs[1].isConst() ||
+        !Op.Inputs[2].isConst() || Op.Inputs[3].Size != 8 ||
+        Op.Output.Size != (Pair ? 16 : 4))
+      throw std::invalid_argument(aarch64_linux::BadAccess);
+    const auto Access = aarch64_linux::Access::get(Op.Inputs[1].ConstVal,
+                                                   Op.Inputs[2].ConstVal);
+    if (!Access || Pair != Access->Op.writesRegister() ||
+        Op.NumInputs != (Access->Op.takesValue() ? 5 : 4) ||
+        (Op.NumInputs == 5 && Op.Inputs[4].Size != 8))
+      throw std::invalid_argument(aarch64_linux::BadAccess);
+    auto *Word = Builder.getInt64Ty();
+    llvm::Type *Result = Builder.getInt32Ty();
+    if (Pair)
+      Result = llvm::StructType::get(Word, Word);
+    llvm::SmallVector<llvm::Value *, 2> Args{getVar(Op.Inputs[3], Builder)};
+    if (Op.NumInputs == 5)
+      Args.push_back(getVar(Op.Inputs[4], Builder));
+    llvm::Type *Types[] = {Word, Word};
+    auto *Type = llvm::FunctionType::get(
+        Result, llvm::ArrayRef(Types).take_front(Args.size()), false);
+    auto *Asm = llvm::InlineAsm::get(Type, Access->assembly(true),
+                                     Access->constraints(), true);
+    // Both paths set the entire status register and any result. Preserve
+    // that guarantee when LLVM freezes a value or merges it via a PHI.
+    auto *Call = Builder.CreateCall(Asm, Args, "access.fault");
+    Call->addRetAttr(llvm::Attribute::NoUndef);
+    if (!Pair)
+      return Call;
+    auto *Value = Builder.CreateExtractValue(Call, 0);
+    auto *Fault = Builder.CreateExtractValue(Call, 1);
+    auto *Wide = Builder.getInt128Ty();
+    return Builder.CreateOr(
+        Builder.CreateZExt(Value, Wide),
+        Builder.CreateShl(Builder.CreateZExt(Fault, Wide), 64));
+  }
+
+  if (IC == I::A64_LinuxKVMAT) {
+    const auto *Translation =
+        Op.NumInputs == 3 && Op.Inputs[1].isConst()
+            ? aarch64_linux::translation(Op.Inputs[1].ConstVal)
+            : nullptr;
+    if (!Translation || Op.Output.Size != 4 || Op.Inputs[2].Size != 8)
+      throw std::invalid_argument(aarch64_linux::BadTranslation);
+    auto *Type = llvm::FunctionType::get(Builder.getInt32Ty(),
+                                         {Builder.getInt64Ty()}, false);
+    auto *Asm =
+        llvm::InlineAsm::get(Type, Translation->assembly("${0:w}", "$1"),
+                             aarch64_linux::TranslationConstraints, true);
+    auto *Fault =
+        Builder.CreateCall(Asm, {getVar(Op.Inputs[2], Builder)}, "at.fault");
+    Fault->addRetAttr(llvm::Attribute::NoUndef);
+    return Fault;
+  }
+
+  if (IC == I::Mrs && Op.NumInputs == 3) {
+    if (Op.Output.Size != 8 || !Op.Inputs[1].isConst() ||
+        Op.Inputs[1].ConstVal != kAArch64LinuxPerCPUField ||
+        !Op.Inputs[2].isConst() ||
+        !isAArch64LinuxAlternativeCapability(Op.Inputs[2].ConstVal))
+      throw std::invalid_argument(kMalformedAArch64LinuxLoad);
+    auto *Type = llvm::FunctionType::get(Builder.getInt64Ty(),
+                                         {Builder.getInt32Ty()}, false);
+    auto *Asm = llvm::InlineAsm::get(Type, aarch64LinuxPerCPULLVMAsm(),
+                                     AArch64LinuxPerCPUConstraints, true);
+    return Builder.CreateCall(Asm, {Builder.getInt32(Op.Inputs[2].ConstVal)},
+                              "percpu.offset");
+  }
+  if (IC == I::A64_LinuxAlternativeLoad) {
+    if (Op.NumInputs != 5 || Op.Inputs[1].Size != 8 ||
+        !Op.Inputs[2].isConst() || Op.Inputs[2].ConstVal != Op.Output.Size ||
+        !Op.Inputs[3].isConst() || !Op.Inputs[4].isConst() ||
+        !isAArch64LinuxAlternativeCapability(Op.Inputs[3].ConstVal))
+      throw std::invalid_argument(kMalformedAArch64LinuxLoad);
+    const auto *Form =
+        aarch64LinuxLoadForm(Op.Output.Size, Op.Inputs[4].ConstVal);
+    if (!Form)
+      throw std::invalid_argument(kMalformedAArch64LinuxLoad);
+    auto *Word = Builder.getInt64Ty();
+    auto *Type = llvm::FunctionType::get(Builder.getIntNTy(Form->Bytes * 8),
+                                         {Word, Builder.getInt32Ty()}, false);
+    auto *Asm = llvm::InlineAsm::get(Type, Form->LLVMAssembly,
+                                     AArch64LinuxLoadConstraints, true);
+    auto *Address = getVar(Op.Inputs[1], Builder);
+    if (Address->getType()->isPointerTy())
+      Address = Builder.CreatePtrToInt(Address, Word);
+    return Builder.CreateCall(
+        Asm, {Address, Builder.getInt32(Op.Inputs[3].ConstVal)}, "alt.load");
+  }
   if (IC == I::A64_LinuxAlternativeApplied) {
-    if (Op.Output.Size != 4 || Op.NumInputs < 2 || !Op.Inputs[1].isConst())
+    if (Op.Output.Size == 8 && Op.NumInputs == 3 && Op.Inputs[1].Size == 8 &&
+        Op.Inputs[2].isConst() &&
+        isAArch64LinuxHypVACapability(Op.Inputs[2].ConstVal)) {
+      auto *Word = Builder.getInt64Ty();
+      auto *Type =
+          llvm::FunctionType::get(Word, {Word, Builder.getInt32Ty()}, false);
+      auto *Asm = llvm::InlineAsm::get(Type, aarch64LinuxHypVALLVMAsm(),
+                                       AArch64LinuxHypVAConstraints, true);
+      auto *Input = getVar(Op.Inputs[1], Builder);
+      if (Input->getType()->isPointerTy())
+        Input = Builder.CreatePtrToInt(Input, Word);
+      return Builder.CreateCall(
+          Asm, {Input, Builder.getInt32(Op.Inputs[2].ConstVal)}, "hyp.va");
+    }
+    const bool Offset = Op.Output.Size == 8 && Op.NumInputs == 2 &&
+                        Op.Inputs[1].isConst() &&
+                        Op.Inputs[1].ConstVal == kAArch64LinuxAlwaysCallback;
+    if ((!Offset && Op.Output.Size != 4) || Op.NumInputs < 2 ||
+        !Op.Inputs[1].isConst())
       throw std::invalid_argument(kMalformedAArch64LinuxAlternative);
     llvm::Value *Argument = nullptr;
     llvm::StringRef Assembly;
-    if (Op.NumInputs == 2 &&
-        isAArch64LinuxAlternativeCapability(Op.Inputs[1].ConstVal)) {
+    if (Op.NumInputs == 2 && (Offset || isAArch64LinuxAlternativeCapability(
+                                            Op.Inputs[1].ConstVal))) {
       Argument = Builder.getInt32(Op.Inputs[1].ConstVal);
-      Assembly = aarch64LinuxAlternativeLLVMAsm();
+      Assembly = Offset ? aarch64LinuxPhysvirtLLVMAsm()
+                        : aarch64LinuxAlternativeLLVMAsm();
     } else if (Op.NumInputs == 3 && Op.Inputs[1].Size == 8 &&
                isDataAddressProvenance(Op.Inputs[1].Provenance) &&
                Op.Inputs[2].isConst() && Op.Inputs[2].ConstVal <= 1) {
@@ -97,12 +209,13 @@ MedLLVMEmitter::emitAArch64IntrinsicValue(const MedOp &Op, Intrinsic IC,
     }
     if (!llvm::isa_and_nonnull<llvm::Constant>(Argument))
       throw std::invalid_argument(kMalformedAArch64LinuxAlternative);
-    auto *Type = llvm::FunctionType::get(Builder.getInt32Ty(),
+    auto *Type = llvm::FunctionType::get(Offset ? Builder.getInt64Ty()
+                                                : Builder.getInt32Ty(),
                                          {Argument->getType()}, false);
     return Builder.CreateCall(
         llvm::InlineAsm::get(Type, Assembly, AArch64LinuxAlternativeConstraints,
                              true),
-        {Argument}, "patch.selected");
+        {Argument}, Offset ? "physvirt.offset" : "patch.selected");
   }
 
   if (isAArch64ShadowCallStackAccess(IC)) {
@@ -851,29 +964,12 @@ MedLLVMEmitter::emitAArch64IntrinsicValue(const MedOp &Op, Intrinsic IC,
       IC == I::A64_AtomicSmin || IC == I::A64_AtomicUmax ||
       IC == I::A64_AtomicUmin;
   if (IsScalarAtomicRMW) {
-    auto builtinAtomicOrdering = [](NdMemoryOrdering Ordering) -> uint64_t {
-      switch (Ordering) {
-      case NdMemoryOrdering::Relaxed:
-        return 0;
-      case NdMemoryOrdering::Acquire:
-        return 2;
-      case NdMemoryOrdering::Release:
-        return 3;
-      case NdMemoryOrdering::AcquireRelease:
-        return 4;
-      case NdMemoryOrdering::SequentiallyConsistent:
-        return 5;
-      case NdMemoryOrdering::None:
-        break;
-      }
-      llvm_unreachable("scalar LSE RMW requires memory ordering");
-    };
     if (Op.NumInputs < 5 ||
         (Op.Output.Size != 1 && Op.Output.Size != 2 && Op.Output.Size != 4 &&
          Op.Output.Size != 8) ||
         !Op.Inputs[3].isConst() || Op.Inputs[3].ConstVal != Op.Output.Size ||
         !Op.Inputs[4].isConst() ||
-        Op.Inputs[4].ConstVal != builtinAtomicOrdering(Op.MemoryOrdering))
+        Op.Inputs[4].ConstVal != aarch64AtomicOrder(Op.MemoryOrdering))
       llvm::report_fatal_error("malformed scalar LSE atomic RMW");
 
     llvm::AtomicOrdering Ordering = llvm::AtomicOrdering::Monotonic;
@@ -1095,7 +1191,31 @@ MedLLVMEmitter::emitAArch64IntrinsicValue(const MedOp &Op, Intrinsic IC,
                : Builder.CreateZExtOrTrunc(Result, OutTy);
   }
 
-  if (IC == I::Ldg && Op.Output.Size > 0 && Op.NumInputs >= 3) {
+  if (IC == I::Ldgm) {
+    if (Op.Output.Size != 8 || Op.NumInputs != 2 || Op.Inputs[1].Size != 8)
+      throw std::invalid_argument(aarch64_mte::BadAccess);
+    constexpr auto *Tag = aarch64_mte::operation(I::Ldgm);
+    auto *I64 = Builder.getInt64Ty();
+    auto *Address = getVar(Op.Inputs[1], Builder);
+    if (Address->getType()->isPointerTy())
+      Address = Builder.CreatePtrToInt(Address, I64);
+    auto *Ty = llvm::FunctionType::get(I64, {I64}, false);
+    auto *Asm =
+        llvm::InlineAsm::get(Ty, Tag->MachineAsm, Tag->constraints(), true);
+    return Builder.CreateCall(Asm, {Address}, "mte.ldgm");
+  }
+
+  if (IC == I::Irg && Op.NumInputs == 1 && Op.Output.Size == 8) {
+    auto *Type = llvm::FunctionType::get(Builder.getInt64Ty(), false);
+    auto *Asm = llvm::InlineAsm::get(Type, aarch64_mte::RandomTagAsm,
+                                     aarch64_mte::RandomTagConstraints, true);
+    return Builder.CreateCall(Asm, {}, "mte.tag");
+  }
+
+  if (IC == I::Ldg || IC == I::Irg) {
+    if (Op.Output.Size != 8 || Op.NumInputs != 3 || Op.Inputs[1].Size != 8 ||
+        Op.Inputs[2].Size != 8)
+      throw std::invalid_argument(aarch64_mte::BadAccess);
     auto *PtrTy = llvm::PointerType::getUnqual(*Ctx);
     auto asPointer = [&](const MedVar &Input) -> llvm::Value * {
       llvm::Value *Value = getVar(Input, Builder);
@@ -1104,11 +1224,19 @@ MedLLVMEmitter::emitAArch64IntrinsicValue(const MedOp &Op, Intrinsic IC,
       return Builder.CreateIntToPtr(Value, PtrTy);
     };
     llvm::Value *ResultAddress = asPointer(Op.Inputs[1]);
-    llvm::Value *MemoryAddress = asPointer(Op.Inputs[2]);
+    llvm::Value *Second;
+    if (IC == I::Irg) {
+      Second = getVar(Op.Inputs[2], Builder);
+      if (Second->getType()->isPointerTy())
+        Second = Builder.CreatePtrToInt(Second, Builder.getInt64Ty());
+    } else {
+      Second = asPointer(Op.Inputs[2]);
+    }
     auto *Fn = llvm::Intrinsic::getOrInsertDeclaration(
-        Mod, llvm::Intrinsic::aarch64_ldg);
-    llvm::Value *Result =
-        Builder.CreateCall(Fn, {ResultAddress, MemoryAddress}, "mte.ldg");
+        Mod, IC == I::Irg ? llvm::Intrinsic::aarch64_irg
+                          : llvm::Intrinsic::aarch64_ldg);
+    llvm::Value *Result = Builder.CreateCall(
+        Fn, {ResultAddress, Second}, IC == I::Irg ? "mte.irg" : "mte.ldg");
     auto *OutTy = sizeToType(Op.Output.Size);
     if (OutTy->isPointerTy())
       return Result;

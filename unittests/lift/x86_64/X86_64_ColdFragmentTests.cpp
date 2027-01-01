@@ -59,7 +59,7 @@ std::optional<BinaryImage> loadFixture(llvm::StringRef File) {
 }
 
 /// The HighC source of every function of \p Img.
-std::string decompileAll(const BinaryImage &Img) {
+std::string decompileAll(const BinaryImage &Img, bool Structured = true) {
   llvm::LLVMContext Ctx;
   PipelineOptions Opts;
   Opts.EmitDumpOutput = false;
@@ -69,6 +69,7 @@ std::string decompileAll(const BinaryImage &Img) {
   std::string Source;
   llvm::raw_string_ostream OS(Source);
   CEmitterOptions Options;
+  Options.StructuredExceptionSyntax = Structured;
   Options.TheArch = Img.Arch;
   Options.Format = Img.Format;
   Options.Image = &Img;
@@ -285,6 +286,18 @@ TEST(X86_64ColdFragment, APartThatBeginsWithALandingPadIsItsFunctionsCode) {
       symbolStart("test_gcc_cold_pad_x64.so", "gcc_cold_pad.cold");
   if (!Img || !Cold)
     GTEST_SKIP() << "the fixture links with ld.lld";
+  {
+    SCOPED_TRACE("unstructured");
+    const std::string Source = decompileAll(*Img, false);
+    const std::string Parent = definitionOf(Source, "gcc_cold_pad");
+    ASSERT_FALSE(Parent.empty()) << Source;
+    EXPECT_NE(Parent.find("__cxa_begin_catch("), std::string::npos) << Source;
+    EXPECT_NE(Parent.find("__cxa_end_catch("), std::string::npos) << Source;
+    EXPECT_NE(Parent.find("_Unwind_Resume("), std::string::npos) << Source;
+    EXPECT_EQ(Parent.find("unknown"), std::string::npos) << Source;
+    EXPECT_TRUE(definitionOf(Source, "sub_" + llvm::utohexstr(*Cold)).empty())
+        << Source;
+  }
   const std::string Source = decompileAll(*Img);
   const std::string Parent = definitionOf(Source, "gcc_cold_pad");
   ASSERT_FALSE(Parent.empty()) << Source;

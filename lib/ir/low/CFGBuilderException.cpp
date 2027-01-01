@@ -18,6 +18,7 @@
 #include "neverd/ir/low/RegistrationABI.h"
 #include "neverd/ir/low/RegistrationCxxState.h"
 #include "neverd/ir/low/SEHLocalUnwindProtocol.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
@@ -220,6 +221,23 @@ void CFGBuilder::linkExceptionalSuccessors(LowFunc &Func) {
   for (LowBlock &Block : Func.Blocks) {
     Block.ExceptionalSuccs.clear();
     Block.ExceptionalPreds.clear();
+  }
+  if (!CurrentExceptionalEntries.empty() && CurrentImg &&
+      CurrentImg->AArch64LinuxKernel) {
+    const auto Paths = CurrentImg->AArch64LinuxKernel->assemblyExceptions(
+        *CurrentImg, Func.Entry);
+    for (auto Sites : {Paths.Main, Paths.Fragment})
+      for (const auto &Site : Sites) {
+        auto *From = Func.blockFor(Site.PC);
+        auto *To = Func.blockFor(Site.Fixup);
+        if (!From || !To)
+          continue;
+        ExceptionalEdge Edge(To->Id, Site.Fixup,
+                             ExceptionalEdgeKind::LinuxFixup, 0, -1, Site.PC);
+        From->ExceptionalSuccs.push_back(Edge);
+        Edge.BlockId = From->Id;
+        To->ExceptionalPreds.push_back(Edge);
+      }
   }
   if (!Func.ExceptionMetadata)
     return;

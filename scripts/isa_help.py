@@ -9,10 +9,10 @@ honest.
 
   check     Validate the schema, the languages, aliases, notes, placeholders
             and cross references, and for the EVM, SBF, bytecode, AVR, M68000,
-            SPARC and Xtensa families, that every opcode has an entry.
+            SPARC, Xtensa and Cell SPU families, that every opcode has an entry.
   run       Execute each example (assemble it, run it in an emulator, or in a
             small reference evaluator for the EVM, SBF, bytecode, AVR, M68000,
-            SPARC and Xtensa families)
+            SPARC, Xtensa and Cell SPU families)
             and compare the
             machine state it reaches with the `after` the entry shows;
             `--write` records what the run produced.
@@ -44,7 +44,7 @@ SBF_OPCODES = REPOSITORY / "include" / "neverd" / "sbf" / "runtime" / "SBFOpcode
 
 FAMILIES = ("x86", "arm64", "arm", "mips", "riscv", "ppc", "evm", "sbf",
             "jvm", "dex", "python", "lua", "luajit", "luau", "luastack",
-            "wasm", "cil", "avr", "m68k", "sparc", "xtensa")
+            "wasm", "cil", "avr", "m68k", "sparc", "xtensa", "spu")
 ENTRY_KEYS = {"group", "summary", "operation", "forms", "flags", "tips", "examples", "see", "kind"}
 EXAMPLE_KEYS = {"asm", "before", "after", "report", "note", "mode", "stop"}
 FLAG_KEYS = ("writes", "reads", "undefined")
@@ -1926,6 +1926,12 @@ try:
 except ImportError:
     from scripts.isa_help_cpu_run import RUNNERS as CPU_RUNNERS
 for _runner in CPU_RUNNERS.values():
+    register_runner(_runner)
+try:
+    from isa_help_spu_run import RUNNERS as SPU_RUNNERS
+except ImportError:
+    from scripts.isa_help_spu_run import RUNNERS as SPU_RUNNERS
+for _runner in SPU_RUNNERS.values():
     register_runner(_runner)
 
 

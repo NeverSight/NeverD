@@ -392,14 +392,24 @@ int neverd_rename_addr(neverd_session_t Sess, neverd_va_t Addr,
   return renameAddress(*S, Sess, Addr, Name ? Name : "", /*Persist=*/true);
 }
 
+// Unchanged kernel functions retain their pre-rename spelling in
+// the function list itself, including any disambiguating suffix.
+static std::string originalNameAt(neverd::sdk::Session &S, neverd_va_t Addr) {
+  if (const auto It = S.OriginalNames.find(Addr); It != S.OriginalNames.end())
+    return It->second;
+  if (S.Img.AArch64LinuxKernel)
+    if (const auto *F = S.listedFunctionAt(Addr))
+      return F->LinkageName;
+  return {};
+}
+
 const char *neverd_renames_json(neverd_session_t Sess) {
   auto *S = toSession(Sess);
   llvm::json::Array Arr;
   for (const auto &[Addr, NewName] : S->Renames) {
     llvm::json::Object Obj;
     Obj["addr"] = vaHex(Addr);
-    auto It = S->OriginalNames.find(Addr);
-    Obj["original"] = It != S->OriginalNames.end() ? It->second : "";
+    Obj["original"] = originalNameAt(*S, Addr);
     Obj["renamed"] = NewName;
     Arr.push_back(std::move(Obj));
   }
@@ -424,8 +434,7 @@ int neverd_renames_save(neverd_session_t Sess) {
   for (const auto &[Addr, NewName] : S->Renames) {
     llvm::json::Object Obj;
     Obj["addr"] = vaHex(Addr);
-    auto It = S->OriginalNames.find(Addr);
-    Obj["original"] = It != S->OriginalNames.end() ? It->second : "";
+    Obj["original"] = originalNameAt(*S, Addr);
     Obj["renamed"] = NewName;
     Arr.push_back(std::move(Obj));
   }
@@ -551,11 +560,10 @@ void takeRenames(Session &S, std::map<va_t, std::string> Renames) {
 } // namespace
 
 const char *neverd_rename_original(neverd_session_t Sess, neverd_va_t Addr) {
-  const auto *S = toSession(Sess);
+  auto *S = toSession(Sess);
   if (!S)
     return nullptr;
-  const auto Original = S->OriginalNames.find(Addr);
-  return dupStr(Original != S->OriginalNames.end() ? Original->second : "");
+  return dupStr(originalNameAt(*S, Addr));
 }
 
 int neverd_rename_take(neverd_session_t Sess, neverd_va_t Addr,

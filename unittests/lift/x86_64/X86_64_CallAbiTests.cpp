@@ -1131,23 +1131,32 @@ interrupted:
         exec(NEVERD_TEST_CLANG, {"-target", P.Target, "-c", Source.string(),
                                  "-o", Object.string()});
     ASSERT_EQ(Assembled.exitCode, 0) << Assembled.err;
-    for (const bool Route : {false, true}) {
-      SCOPED_TRACE(Route ? "LLVM C" : "HighC");
+    for (const std::string Route : {"HighC", "LLVMC", "LLVMC-O0"}) {
+      SCOPED_TRACE(Route);
+      const auto Output =
+          tmpFile(Route == "HighC" ? "decompiled_high.c" : "decompiled.c");
       const auto Decompiled =
-          Route ? decompileToC(Object) : decompileToHighC(Object);
+          Route == "HighC" ? decompileToHighC(Object)
+          : Route == "LLVMC"
+              ? decompileToC(Object)
+              : exec(ndBin(),
+                     {"decompile", "--llvm", "--func=interrupted",
+                      "--llvm-opt=O0", "-o", Output.string(), Object.string()});
       ASSERT_EQ(Decompiled.exitCode, 0) << Decompiled.err;
-      const auto Output = tmpFile(Route ? "decompiled.c" : "decompiled_high.c");
       std::ifstream Input(Output);
       const std::string C((std::istreambuf_iterator<char>(Input)),
                           std::istreambuf_iterator<char>());
       const std::string Body = definitionOf(C, "interrupted");
       ASSERT_FALSE(Body.empty()) << C;
-      for (const char *Register : {"rax", "r10", "r11", P.Vector})
-        EXPECT_NE(Body.find("%%" + std::string(Register) + ", %0"),
-                  std::string::npos)
-            << Register << "\n"
-            << Body;
+      const auto Invoke = Body.find("call ");
+      ASSERT_NE(Invoke, std::string::npos) << Body;
+      for (const std::string Register : {"rax", "r10", "r11", P.Vector}) {
+        EXPECT_LT(Body.find("%%" + Register + ", "), Invoke) << Body;
+        EXPECT_NE(C.find("__neverd_entry->" + Register), std::string::npos)
+            << C;
+      }
       EXPECT_EQ(Body.find("__builtin_trap()"), std::string::npos) << Body;
+      EXPECT_EQ(C.find("__builtin_trap()"), std::string::npos) << C;
       if (neverd::test::cannotRunX86C(C) && !hostRunsProgramsWith(HostFlags))
         continue;
       const auto Driver = tmpFile("driver.c");
@@ -1178,17 +1187,23 @@ int main(void) {
              : 1;
 }
 )C";
-      std::vector<std::string> HostArgs = HostFlags;
-      // Apple's implicit stack guard loads the canary into RAX before the
-      // first statement. This oracle needs the registers exactly as enter
-      // left them, without an instrumented prologue.
-      HostArgs.push_back("-fno-stack-protector");
-      HostArgs.insert(HostArgs.end(),
-                      {"-O1", "-w", "-fno-strict-aliasing", Output.string(),
-                       Driver.string(), "-o", Program.string()});
-      const auto Built = exec(NEVERD_TEST_CLANG, HostArgs);
-      ASSERT_EQ(Built.exitCode, 0) << Built.err << C;
-      EXPECT_EQ(exec(Program.string(), {}).exitCode, 0) << Body;
+      // Exercise the plain entry and keep the strong stack guard tests:
+      // even a compiler-generated canary load must not replace saved RAX.
+      const auto RunEntry = [&](const char *Level, const char *Guard) {
+        SCOPED_TRACE(Guard);
+        SCOPED_TRACE(Level);
+        std::vector<std::string> HostArgs = HostFlags;
+        HostArgs.insert(HostArgs.end(),
+                        {Level, "-w", "-fno-strict-aliasing", Guard,
+                         Output.string(), Driver.string(), "-o",
+                         Program.string()});
+        const auto Built = exec(NEVERD_TEST_CLANG, HostArgs);
+        ASSERT_EQ(Built.exitCode, 0) << Built.err << C;
+        EXPECT_EQ(exec(Program.string(), {}).exitCode, 0) << C;
+      };
+      RunEntry("-O1", "-fno-stack-protector");
+      for (const char *Level : {"-O0", "-O1", "-O2"})
+        RunEntry(Level, "-fstack-protector-all");
     }
   }
 }

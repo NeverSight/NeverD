@@ -1301,6 +1301,71 @@ TEST(MedFrameRegions, ASystemLibrarysGuardIsNoNeighbourEither) {
     EXPECT_EQ(Regions(OtherThreadWord, TheArch), "[-72,0)");
 }
 
+TEST(MedFrameRegions, AGuardReadThroughAJoinedBaseStaysWithItsObject) {
+  // Both incoming bases have the same displacement. A C projection can
+  // still carry the joined base at run time, e.g. after a loop.
+  enum Kind { Direct, Joined, Selected };
+  const auto Layout = [](Kind K) {
+    Frame F;
+    F.Func.CC = CallingConv::SysV_AMD64;
+    F.moveStack(-0x48);
+    const auto ThreadWord = [&] {
+      const MedVar Guard = F.load(number(0x28));
+      F.Func.Blocks[F.At].Ops.back().MemoryAddressSpace =
+          NdMemoryAddressSpace::X86FS;
+      return Guard;
+    };
+    F.store(F.place(-0x10), ThreadWord());
+    const auto First = F.place(-0x38);
+    const auto Second = F.place(-0x38);
+    MedVar Base;
+    if (K == Selected) {
+      const auto Test = F.add(NdOp::INT_EQUAL, F.value(1),
+                              {F.load(F.place(-0x20)), number(0)});
+      Base = F.add(NdOp::SELECT, F.value(), {Test, First, Second});
+    } else {
+      const auto L = F.block({0});
+      const auto R = F.block({0});
+      F.block({L, R});
+      Base = F.join({{L, First}, {R, Second}});
+    }
+    F.store(Base, number(1));
+    const auto Slot =
+        K != Direct ? F.add(NdOp::INT_ADD, F.value(), {Base, number(0x28)})
+                    : F.place(-0x10);
+    const auto Saved = F.load(Slot);
+    const auto Test = F.add(NdOp::INT_EQUAL, F.value(1), {ThreadWord(), Saved});
+    F.add(NdOp::COND_BR, none(), {number(0), Test});
+    const auto Branch = static_cast<int>(F.At);
+    F.block({Branch});
+    F.call("");
+    F.block({Branch});
+    return regions(F, importing("__stack_chk_fail"));
+  };
+  EXPECT_EQ(Layout(Direct), "[-72,-16)[-16,-8)");
+  EXPECT_EQ(Layout(Joined), "[-72,0)");
+  EXPECT_EQ(Layout(Selected), "[-72,0)");
+}
+
+TEST(MedFrameRegions, EqualBaseJoinsDoNotRepeatedlyWalkTheSuffix) {
+  // Each diamond can use the previous address or recompute it. Walking
+  // all remaining diamonds at each join would exhaust the frame budget.
+  Frame F;
+  F.Func.CC = CallingConv::SysV_AMD64;
+  F.moveStack(-0x48);
+  MedVar Base = F.place(-0x38);
+  for (unsigned I = 0; I < 768; ++I) {
+    const auto From = static_cast<int>(F.At);
+    const auto Left = F.block({From});
+    const auto Right = F.block({From});
+    const auto Again = F.place(-0x38);
+    F.block({Left, Right});
+    Base = F.join({{Left, Base}, {Right, Again}});
+    F.store(Base, number(I));
+  }
+  EXPECT_EQ(regions(F), "[-72,0)");
+}
+
 TEST(MedFrameRegions, AGuardOnlyStoredIsOneWhereNothingLeaves) {
   // A function that ends in a call that never returns compares no guard, and
   // a program's own copy of the thread's word looks the same where it returns.

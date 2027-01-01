@@ -10,6 +10,12 @@
 //===----------------------------------------------------------------------===//
 
 #ifdef NEVERD_OBJECT_PROFILE
+NEVERD_OBJECT_PROFILE("native", "unreal", "package-prefix", "none", "asset",
+                      true, false, false, false,
+                      "Little-endian version prefix and candidate series only")
+NEVERD_OBJECT_PROFILE("native", "unreal", "build-manifest", "none", "metadata",
+                      true, false, false, false,
+                      "Build.version declaration for this file only")
 NEVERD_OBJECT_PROFILE("native", "pe", "pe32", "i386,thumb", "image", true,
                       false, true, true,
                       "Unsigned images with a NeverD overlay metadata record")

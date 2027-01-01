@@ -17,15 +17,19 @@ import subprocess
 import sys
 
 if __package__:
+    from .linux_firmware import FirmwareFiles
     from .linux_driver_callbacks import DRIVER_OBJECTS, PERNET, infer_genl, prepare_driver_objects
     from .linux_netdevice import check_layout as check_net_device_layout, net_device_layout
     from .linux_module_providers import import_rows, merge_external_imports, provider_paths
+    from .linux_device_tree import add_node_arguments, has_tree, kernel_inputs, selected_node
     from .linux_image import (guest_unsigned, image_bytes, image_headers, image_table, kernel_exports,
                               kernel_parameters, module_imports, unique_object)
 else:
+    from linux_firmware import FirmwareFiles
     from linux_driver_callbacks import DRIVER_OBJECTS, PERNET, infer_genl, prepare_driver_objects
     from linux_netdevice import check_layout as check_net_device_layout, net_device_layout
     from linux_module_providers import import_rows, merge_external_imports, provider_paths
+    from linux_device_tree import add_node_arguments, has_tree, kernel_inputs, selected_node
     from linux_image import (guest_unsigned, image_bytes, image_headers, image_table, kernel_exports,
                              kernel_parameters, module_imports, unique_object)
 
@@ -629,6 +633,360 @@ def check_device_tree(arch, nodes):
             size += len(data) // 2
             if count > 4096 or size > 1 << 20 or not re.fullmatch(r"[a-fA-F0-9]*", data):
                 raise ValueError("device_tree requires up to 4096 hex properties within 1 MiB")
+
+
+REGULATOR_LAYOUTS = ("supply-consumer-ret", "supply-load-consumer-ret", "supply-consumer-load-ret")
+
+
+def check_regulator_bulk(arch, spec, *, infer=False):
+    """Verify ownership, error results and the reference depth for each live array."""
+    maximum = (1 << (32 if arch == "x86" else 64)) - 4096
+    if not isinstance(spec, dict) or spec.keys() - {"layout", "transactions"}:
+        raise ValueError("regulator_bulk requires a layout and transactions")
+    layout = spec.get("layout", REGULATOR_LAYOUTS[2] if infer else None)
+    if layout not in REGULATOR_LAYOUTS:
+        raise ValueError("unsupported regulator_bulk layout")
+    rows = spec.get("transactions")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 4096:
+        raise ValueError("regulator_bulk requires 1 to 4096 transactions")
+
+    def require(condition):
+        if not condition:
+            raise ValueError(f"invalid regulator_bulk.transactions[{i}] or group lifetime")
+
+    def number(value, high=4095, low=0):
+        value = guest_unsigned(value)
+        require(value is not None and low <= value <= high)
+        return value
+
+    acquisitions, handles, live = set(), set(), {}
+    total = 0
+    for i, row in enumerate(rows):
+        require(isinstance(row, dict))
+        op, group = row.get("op"), row.get("group")
+        require(kernel_name(group, 128))
+        error = number(row.get("errno", 0))
+        if op in ("regulator_bulk_get", "devm_regulator_bulk_get", "devm_regulator_bulk_get_exclusive"):
+            acquisitions.add(op)
+            require(group not in live and row.keys() <=
+                    {"op", "group", "device", "supplies", "errno", "failed_index"})
+            number(row.get("device"), maximum, 1)
+            supplies = row.get("supplies")
+            require(isinstance(supplies, list) and 1 <= len(supplies) <= 64)
+            total += len(supplies)
+            require(total <= 4096 and (error or "failed_index" not in row))
+            stop = number(row.get("failed_index", 0), len(supplies) - 1) if error else len(supplies)
+            members = set()
+            for j, supply in enumerate(supplies):
+                require(isinstance(supply, dict) and supply.keys() <= {"name", "consumer", "init_load_uA"}
+                        and kernel_name(supply.get("name"), 256))
+                if "init_load_uA" in supply:
+                    require(layout != REGULATOR_LAYOUTS[0])
+                    number(supply["init_load_uA"], 0x7fffffff)
+                if j < stop:
+                    handle = number(supply.get("consumer"), maximum, 1)
+                    require(handle not in members and handle not in handles)
+                    members.add(handle)
+                else:
+                    require("consumer" not in supply)
+            if not error:
+                live[group] = (members, op != "regulator_bulk_get", 0)
+                handles.update(members)
+            continue
+        require(group in live)
+        members, managed, depth = live[group]
+        if op == "regulator_bulk_enable":
+            require(row.keys() <= {"op", "group", "errors"})
+            errors = row.get("errors", [0] * len(members))
+            require(isinstance(errors, list) and len(errors) == len(members))
+            if not sum(number(n) for n in errors):
+                depth += 1
+        elif op == "regulator_bulk_disable":
+            require(depth and row.keys() <= {"op", "group", "errno"})
+            if not error:
+                depth -= 1
+        elif op == "regulator_bulk_free":
+            require(not managed and not depth and row.keys() == {"op", "group"})
+            handles.difference_update(members)
+            del live[group]
+            continue
+        else:
+            raise ValueError("unsupported regulator_bulk operation")
+        live[group] = (members, managed, depth)
+    return sorted(acquisitions)
+
+
+def check_firmware(arch, requests, *, spinlock=None, firmware_dir=None):
+    """Validate the response order and replace explicitly selected files in the options copy."""
+    files = FirmwareFiles(firmware_dir) if firmware_dir is not None else None
+    used_files = False
+    if not isinstance(requests, list) or not 1 <= len(requests) <= 256:
+        raise ValueError("firmware requires 1 to 256 requests")
+    maximum = (1 << (32 if arch == "x86" else 64)) - 1
+    remaining = 16 << 20
+
+    def require(condition):
+        if not condition:
+            raise ValueError(f"invalid firmware[{i}] request or data budget")
+
+    def number(key, minimum, limit):
+        value = guest_unsigned(row.get(key))
+        require(value is not None and minimum <= value <= limit)
+        return value
+
+    for i, row in enumerate(requests):
+        require(isinstance(row, dict) and kernel_name(row.get("name"), 4095))
+        device = number("device", 0, maximum - 4095)
+        op = row.get("op")
+        require(op in ("request_firmware", "request_firmware_direct", "firmware_request_nowarn",
+                       "firmware_request_platform", "request_firmware_into_buf",
+                       "request_partial_firmware_into_buf", "request_firmware_nowait"))
+        allowed = {"op", "name", "device"}
+        if op == "request_firmware_nowait":
+            require(device and type(row.get("uevent")) is bool and kernel_name(row.get("callback"), 512))
+            number("gfp", 0, 0xffffffff)
+            allowed.update(("uevent", "gfp", "callback"))
+            if "context" in row:
+                number("context", 0, maximum)
+                allowed.add("context")
+            if "errno" not in row:
+                require(row.get("delivery") in ("before_return", "on_wait"))
+                allowed.add("delivery")
+                if row["delivery"] == "on_wait":
+                    word = 4 if arch == "x86" else 8
+                    require(spinlock == "qspinlock")
+                    if "completion_symbol" in row:
+                        require(kernel_name(row["completion_symbol"], 512))
+                        allowed.add("completion_symbol")
+                    else:
+                        require(not number("completion", 1, maximum - 4 * word + 1) % word)
+                        allowed.add("completion")
+                if "missing" in row:
+                    require(row["missing"] is True and row.keys() == allowed | {"missing"})
+                    continue
+        size = remaining
+        offset = None
+        if op in ("request_firmware_into_buf", "request_partial_firmware_into_buf"):
+            allowed.add("size")
+            size = number("size", 1, 16 << 20)
+            if op == "request_partial_firmware_into_buf":
+                allowed.add("offset")
+                offset = number("offset", 0, maximum)
+        if "from_file" in row:
+            if files is None:
+                raise ValueError("firmware from_file requires --firmware-dir")
+            require(row.keys() == allowed | {"from_file"})
+            data = files.read(row["name"], row.pop("from_file"), size, offset, remaining)
+            row["bytes_hex"] = data.hex()
+            used_files = True
+        if "errno" in row:
+            number("errno", 1, 4095)
+            allowed.add("errno")
+        else:
+            data = row.get("bytes_hex")
+            require(isinstance(data, str) and 0 < len(data) <= 2 * min(size, remaining)
+                    and not len(data) % 2 and re.fullmatch("[0-9a-fA-F]+", data))
+            remaining -= len(data) // 2
+            allowed.add("bytes_hex")
+        require(row.keys() == allowed)
+    if files is not None and not used_files:
+        raise ValueError("--firmware-dir requires a firmware request with from_file")
+
+
+def check_regulators(arch, spec):
+    """Match the native regulator consumer rules before preparing a module."""
+    maximum = (1 << (32 if arch == "x86" else 64)) - 4096
+    if not isinstance(spec, dict) or spec.keys() - {"initial", "transactions"}:
+        raise ValueError("regulators requires transactions and optional initial consumers")
+    initial, rows = spec.get("initial", []), spec.get("transactions")
+    if not isinstance(initial, list) or len(initial) > 4096:
+        raise ValueError("regulators.initial accepts up to 4096 consumers")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 4096:
+        raise ValueError("regulators requires 1 to 4096 transactions")
+
+    def require(condition):
+        if not condition:
+            raise ValueError(f"invalid regulators.{section}[{i}] or consumer lifetime")
+
+    def number(key, high=0x7fffffff, low=0):
+        n = guest_unsigned(row.get(key))
+        require(n is not None and low <= n <= high)
+        return n
+
+    def bind(managed, limit):
+        handle = number("consumer", maximum, 1)
+        require(handle not in live and (limit or "enabled" not in row))
+        live[handle] = (managed, number("enabled", limit) if "enabled" in row else 0)
+
+    def reading(high=0x7fffffff):
+        if error:
+            require("value" not in row)
+        else:
+            number("value", high)
+
+    live = {}
+    section = "initial"
+    for i, row in enumerate(initial):
+        require(isinstance(row, dict) and row.keys() <= {"consumer", "enabled"})
+        bind(None, 4096)
+    section = "transactions"
+    for i, row in enumerate(rows):
+        require(isinstance(row, dict) and isinstance(row.get("op"), str))
+        managed = row["op"].startswith("devm_")
+        op = row["op"].removeprefix("devm_")
+        error = number("errno", 4095) if "errno" in row else 0
+        acquire = op in ("regulator_get", "regulator_get_optional", "regulator_get_exclusive")
+        if acquire or (managed and op in ("regulator_get_enable", "regulator_get_enable_optional",
+                                         "regulator_get_enable_read_voltage")):
+            number("device", maximum, 1 if managed else 0)
+            require(kernel_name(row.get("supply"), 256))
+            allowed = {"op", "device", "supply", "errno"}
+            if acquire and not error:
+                allowed.update(("consumer", "enabled"))
+                bind(managed, 1 if op == "regulator_get_exclusive" else 0)
+            elif op == "regulator_get_enable_read_voltage":
+                allowed.add("value")
+                reading()
+            require(row.keys() <= allowed)
+            continue
+
+        handle = number("consumer", maximum, 1)
+        require(handle in live)
+        owner, depth = live[handle]
+        if op == "regulator_put":
+            require(row.keys() == {"op", "consumer"} and not depth and owner == managed)
+            del live[handle]
+            continue
+        require(not managed)
+        allowed = {"op", "consumer", "errno"}
+        if op in ("regulator_enable", "regulator_disable"):
+            require(depth or op == "regulator_enable")
+            if not error:
+                live[handle] = (owner, depth + (1 if op == "regulator_enable" else -1))
+        elif op in ("regulator_get_voltage", "regulator_get_current_limit", "regulator_is_enabled"):
+            allowed.add("value")
+            reading(1 if op == "regulator_is_enabled" else 0x7fffffff)
+        elif op == "regulator_set_load":
+            allowed.add("load_uA")
+            number("load_uA")
+        elif op in ("regulator_set_voltage", "regulator_set_current_limit"):
+            low, high = ("min_uV", "max_uV") if op == "regulator_set_voltage" else ("min_uA", "max_uA")
+            allowed.update((low, high))
+            require(number(low) <= number(high))
+        else:
+            raise ValueError("unsupported regulators operation")
+        require(row.keys() <= allowed)
+
+
+def check_clocks(arch, spec):
+    maximum = (1 << (32 if arch == "x86" else 64)) - 1
+    address = maximum - 4095
+    if not isinstance(spec, dict) or spec.keys() - {"initial", "transactions"}:
+        raise ValueError("clocks requires initial handles and/or transactions")
+    initial, rows = spec.get("initial", []), spec.get("transactions")
+    if not isinstance(initial, list) or len(initial) > 4096:
+        raise ValueError("clocks.initial accepts up to 4096 handles")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 4096:
+        raise ValueError("clocks requires 1 to 4096 transactions")
+
+    def require(condition):
+        if not condition:
+            raise ValueError(f"invalid clocks.{section}[{i}] operation or handle lifetime")
+
+    def number(key, high=address, low=0):
+        n = guest_unsigned(row.get(key))
+        require(n is not None and low <= n <= high)
+        return n
+
+    # Owner is None for borrowed handles, zero for clk_get and the device
+    # for devm calls. Automatic references are released by devm_clk_put.
+    live = {}
+    section = "initial"
+    for i, row in enumerate(initial):
+        require(isinstance(row, dict) and row.keys() <= {"clock", "core", "prepared", "enabled"})
+        clock = number("clock", low=1)
+        if "core" in row:
+            number("core", low=1)
+        prepared = number("prepared", 4096) if "prepared" in row else 0
+        enabled = number("enabled", 4096) if "enabled" in row else 0
+        require(clock not in live and (not enabled or prepared))
+        live[clock] = None, prepared, enabled, 0, 0
+
+    section = "transactions"
+    for i, row in enumerate(rows):
+        require(isinstance(row, dict) and isinstance(row.get("op"), str))
+        op = row["op"]
+        error = number("errno", 4095) if "errno" in row else 0
+        if op in ("clk_get", "clk_get_optional", "devm_clk_get", "devm_clk_get_optional",
+                  "devm_clk_get_enabled", "devm_clk_get_optional_enabled", "devm_clk_get_prepared",
+                  "devm_clk_get_optional_prepared", "devm_clk_get_optional_enabled_with_rate"):
+            require(row.keys() <= {"op", "device", "connection", "rate", "clock", "core", "errno"})
+            managed = op.startswith("devm_")
+            device = number("device", low=int(managed))
+            if "connection" in row:
+                label = row["connection"]
+                require(isinstance(label, str) and "\0" not in label and
+                        len(label.encode("utf-8")) <= 256)
+            require(("rate" in row) == op.endswith("_with_rate"))
+            if "rate" in row:
+                number("rate", maximum)
+            if error:
+                require("clock" not in row and "core" not in row and
+                        not (op.endswith("_optional") and error == 2))
+                continue
+            clock = number("clock")
+            if not clock:
+                require("_optional" in op and "core" not in row)
+                continue
+            if "core" in row:
+                number("core", low=1)
+            require(clock not in live)
+            enabled = int("_enabled" in op)
+            prepared = int(enabled or op.endswith("_prepared"))
+            live[clock] = device if managed else 0, prepared, enabled, prepared, enabled
+            continue
+
+        clock = number("clock")
+        require(clock in live if clock else not error)
+        owner, prepared, enabled, auto_p, auto_e = live.get(clock, (None, 0, 0, 0, 0))
+        if op in ("clk_put", "devm_clk_put"):
+            managed = op == "devm_clk_put"
+            require(row.keys() == ({"op", "device", "clock"} if managed else {"op", "clock"}))
+            device = number("device", low=1) if managed else 0
+            if clock:
+                require(owner == device and (prepared, enabled) == (auto_p, auto_e))
+                del live[clock]
+        elif op == "clk_is_match":
+            require(row.keys() == {"op", "clock", "other"})
+            other = number("other")
+            require(not other or other in live)
+        elif op == "clk_get_rate":
+            require(row.keys() == {"op", "clock", "rate"})
+            require(number("rate", maximum) == 0 or clock)
+        elif op in ("clk_set_rate", "clk_round_rate"):
+            require(row.keys() <= {"op", "clock", "rate", "errno", "result"})
+            number("rate", maximum)
+            require(("result" in row) == (op == "clk_round_rate" and not error))
+            if "result" in row:
+                require(number("result", maximum // 2) == 0 or clock)
+        else:
+            require(op in ("clk_prepare", "clk_enable", "clk_disable", "clk_unprepare"))
+            require(row.keys() <= {"op", "clock", "errno"})
+            require("errno" not in row or op in ("clk_prepare", "clk_enable"))
+            if not clock or error:
+                continue
+            if op == "clk_prepare":
+                prepared += 1
+            elif op == "clk_enable":
+                require(prepared)
+                enabled += 1
+            elif op == "clk_disable":
+                require(enabled > auto_e)
+                enabled -= 1
+            else:
+                require(prepared > auto_p and (prepared > 1 or not enabled))
+                prepared -= 1
+            live[clock] = owner, prepared, enabled, auto_p, auto_e
 
 
 def check_gpio(arch, rows):
@@ -1365,9 +1723,72 @@ def i386_character(record, key):
             (not major and isinstance(record["devt"], str) and bool(record["devt"])))
 
 
+def i386_usb_serial(record, infer):
+    error = i386_word(record.get("errno"))
+    if error is None or error > 4095:
+        return False
+    if "usb_serial" in record:
+        drivers = record.get("drivers")
+        return (record.keys() == {"usb_serial", "driver_name", "ids", "drivers", "errno"} and
+                all(kernel_name(record[k]) for k in ("usb_serial", "driver_name", "ids")) and
+                isinstance(drivers, list) and 1 <= len(drivers) <= 64 and
+                all(map(kernel_name, drivers)) and len(set(drivers)) == len(drivers))
+    if "usb_heap" in record:
+        allowed = {"usb_heap", "module_name", "attach_empty", "size", "driver_offset", "errno"}
+        if (record.keys() - allowed or record.get("attach_empty") is not True or
+                not all(kernel_name(record.get(k)) for k in ("usb_heap", "module_name"))):
+            return False
+        end = "size"
+    else:
+        allowed = {"usb_serial_driver", "bus_type", "remove_file", "driver_offset", "usb_driver_offset", "errno"}
+        if (record.keys() - allowed or
+                not all(kernel_name(record.get(k)) for k in ("usb_serial_driver", "bus_type")) or
+                ("remove_file" in record and not kernel_name(record["remove_file"]))):
+            return False
+        end = "usb_driver_offset"
+    for key in ("driver_offset", end):
+        if infer and key not in record:
+            continue
+        value = i386_word(record.get(key))
+        if not value or value > 64 << 20 or value % 4:
+            return False
+    # The embedded device_driver starts with the name, bus and owner pointers.
+    return (end not in record or "driver_offset" not in record or
+            i386_word(record["driver_offset"]) + 12 <= i386_word(record[end]))
+
+
+def i386_tty(record, infer):
+    error = i386_word(record.get("errno"))
+    if error is None or error > 4095:
+        return False
+    if "tty_alloc" in record:
+        lines = i386_word(record["tty_alloc"])
+        return (not record.keys() - {"tty_alloc", "flags", "layout", "errno"} and
+                lines is not None and 1 <= lines <= 4096 and
+                i386_word(record.get("flags")) in (0, 12, 524) and
+                (("layout" not in record and infer) or
+                 record.get("layout") in ("ilp32-magic", "ilp32-short", "ilp32-enum")))
+    fields = {"tty", "driver_name", "ops", "major", "minor_start", "errno"}
+    major = i386_word(record.get("major"))
+    minor = i386_word(record.get("minor_start"))
+    if (major is None or major >= 512 or minor is None or minor >= 1 << 20 or
+            not all(kernel_name(record.get(k)) for k in ("tty", "driver_name", "ops"))):
+        return False
+    if not major and not error:
+        assigned = i386_word(record.get("assigned_major"))
+        if assigned is None or not 0 < assigned < 512:
+            return False
+        fields.add("assigned_major")
+    return record.keys() == fields
+
+
 def i386_registration(record, *, infer=False):
     if not isinstance(record, dict):
         return False
+    if record.keys() & {"usb_serial", "usb_heap", "usb_serial_driver"}:
+        return i386_usb_serial(record, infer)
+    if "tty_alloc" in record or "tty" in record:
+        return i386_tty(record, infer)
     if "trace_array" in record:
         return valid_trace_instance("x86", record)
     if "irq_action" in record:
@@ -1707,8 +2128,18 @@ def driver_btf_types(names, arch, *, module_btf=False, environment=None):
     fixed = {"ts_ops", "notifier_block", "work_struct", "list_head", "driver_attribute",
              "timer_list", "hlist_node", "delayed_work", "irq_domain_ops"}
     requested = list(MUTEX_TYPES) if "mutex" in names else []
+    if "regulator_bulk_data" in names:
+        requested.append("regulator_bulk_data")
     if "urb" in names:
         requested.extend(URB_TYPES)
+    if "usb_driver" in names:
+        requested.extend(("usb_driver", "device_driver"))
+        if "usb_serial_driver" in names:
+            requested.append("usb_serial_driver")
+    if "tty_driver" in names:
+        requested.extend(("tty_driver", "kref", "ktermios"))
+        if "idr" in names:
+            requested.append("idr")
     if module_btf:
         environment = environment or {}
         if "work_struct" in names:
@@ -1723,7 +2154,7 @@ def driver_btf_types(names, arch, *, module_btf=False, environment=None):
         if "rwlock_layout" in environment:
             requested.extend(RWLOCK_TYPES)
     if set(names).difference(fixed, requested) or (module_btf and not requested):
-        raise ValueError("i386 driver BTF supports locks, USB requests, timers and deferred work")
+        raise ValueError("i386 driver BTF supports locks, TTYs, USB requests, regulator groups, timers and deferred work")
     return list(dict.fromkeys(requested))
 
 
@@ -1797,6 +2228,7 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
     hotplug = any("cpuhp" in r for r in records)
     notifier = any("bus_notifier" in r for r in records)
     serial_driver = any("uart_driver" in r for r in records)
+    regulators = "regulator_bulk" in env
     urb = "usb_urb_size" in env
     generic_netlink = any("genl_family" in r for r in records)
     pv_query = has_pv_cpuid(env)
@@ -1862,11 +2294,11 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
     objects = [key for key in DRIVER_OBJECTS if any(key in r for r in records)]
     if not any((buses, direct_buses, hotplug, notifier, serial, usb_parent, created_class, heap_class,
                 character, objects, fixed_objects, cache_args, platform_calls, transport_calls, irq_calls,
-                generic_netlink, pv_query, serial_driver, urb,
+                generic_netlink, pv_query, serial_driver, urb, regulators,
                 "x86_cpu" in env, "rwsem_layout" in env, "mutex_layout" in env)):
         if not names and not i386_array and "rwlock_layout" not in env and not optional:
             raise ValueError("--driver-layouts requires deferred_work, module_timers, xarray_mark_shift, x86_cpu, "
-                             "pv_cpuid, genl_family, uart_driver, usb_urb_size, "
+                             "pv_cpuid, genl_family, uart_driver, usb_urb_size, regulator_bulk, "
                              "rwsem_layout, mutex_layout, rwlock_layout, "
                              "proc_mkdir, proc_net_mkdir, proc_create_net_single, kobject_create_and_add, "
                              "io_region, irq_action, rhashtable, net_device, "
@@ -1899,6 +2331,10 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
         direct(("uart_register_driver",), "expected one direct uart_register_driver import")
         if arch != "x86":
             names.append("uart_driver")
+    if regulators:
+        for op in check_regulator_bulk(arch, env["regulator_bulk"], infer=True):
+            direct((op,), f"expected a direct {op} import")
+        names.append("regulator_bulk_data")
     if urb:
         direct(("usb_alloc_urb",), "expected one direct usb_alloc_urb import")
         names.extend(URB_TYPES)
@@ -2023,7 +2459,7 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
     return names
 
 
-def tty_layout(records):
+def tty_layout(records, *, i386=False):
     """Identify the guest fields used by the serial driver lifecycle."""
     driver, ref, settings = (records[name] for name in ("tty_driver", "kref", "ktermios"))
     for record, size in ((ref, 4), (settings, 44)):
@@ -2040,24 +2476,30 @@ def tty_layout(records):
     members = driver["members"]
     magic = any(m["name"] == "magic" for m in members)
     wide = any(m["name"] == "type" and m["size"] == 4 for m in members)
-    extra = 8 if wide else 0
-    # Android KABI reserves extra space after the list head.
-    if not 184 + extra <= driver["size"] <= 256 or (wide and magic):
+    word = 4 if i386 else 8
+    # Removing magic shifts the i386 pointers. LP64 has padding after kref.
+    cdevs = 8 if magic else word
+    name_base = cdevs + 4 * word
+    kind = name_base + 16
+    termios = kind + (8 if wide else 4)
+    flags = (termios + 44 + word - 1) & -word
+    # Android KABI may reserve additional space after the list head.
+    if not flags + 10 * word <= driver["size"] <= 256 or (wide and magic):
         raise ValueError("unsupported tty_driver size or layout in kernel BTF")
     if magic:
         require_field(members, "magic", 0, 4, "int32_t")
     require_field(members, "kref", 4 if magic else 0, 4, "struct kref")
-    require_field(members, "cdevs", 8, 8, "struct cdev **")
-    require_field(members, "owner", 16, 8, "struct module *")
-    require_field(members, "driver_name", 24, 8, "const char *")
-    require_field(members, "name", 32, 8, "const char *")
-    require_field(members, "name_base", 40, 4, "int32_t")
-    require_field(members, "major", 44, 4, "int32_t")
-    require_field(members, "minor_start", 48, 4, "int32_t")
-    require_field(members, "num", 52, 4, "uint32_t")
+    require_field(members, "cdevs", cdevs, word, "struct cdev **")
+    require_field(members, "owner", cdevs + word, word, "struct module *")
+    require_field(members, "driver_name", cdevs + 2 * word, word, "const char *")
+    require_field(members, "name", cdevs + 3 * word, word, "const char *")
+    require_field(members, "name_base", name_base, 4, "int32_t")
+    require_field(members, "major", name_base + 4, 4, "int32_t")
+    require_field(members, "minor_start", name_base + 8, 4, "int32_t")
+    require_field(members, "num", name_base + 12, 4, "uint32_t")
     if wide:
-        for field, offset, enumerator, value in (("type", 56, "TTY_DRIVER_TYPE_SERIAL", 2),
-                                                  ("subtype", 60, "SERIAL_TYPE_NORMAL", 1)):
+        for field, offset, enumerator, value in (("type", kind, "TTY_DRIVER_TYPE_SERIAL", 2),
+                                                  ("subtype", kind + 4, "SERIAL_TYPE_NORMAL", 1)):
             name = "tty_driver_" + field
             require_field(members, field, offset, 4, "enum " + name)
             enum = records.get(name, {})
@@ -2065,16 +2507,16 @@ def tty_layout(records):
                     [x["value"] for x in enum.get("values", []) if x["name"] == enumerator] != [value]):
                 raise ValueError(f"unsupported {enumerator} in kernel BTF")
     else:
-        require_field(members, "type", 56, 2, "int16_t")
-        require_field(members, "subtype", 58, 2, "int16_t")
-    require_field(members, "init_termios", 64 if wide else 60, 44, "struct ktermios")
-    require_field(members, "flags", 104 + extra, 8, "uint64_t")
-    require_field(members, "ttys", 128 + extra, 8, "struct tty_struct **")
-    require_field(members, "ports", 136 + extra, 8, "struct tty_port **")
-    require_field(members, "termios", 144 + extra, 8, "struct ktermios **")
-    require_field(members, "ops", 160 + extra, 8, "const struct tty_operations *")
-    require_field(members, "tty_drivers", 168 + extra, 16, "struct list_head")
-    return "lp64-enum" if wide else "lp64-magic" if magic else "lp64-short"
+        require_field(members, "type", kind, 2, "int16_t")
+        require_field(members, "subtype", kind + 2, 2, "int16_t")
+    require_field(members, "init_termios", termios, 44, "struct ktermios")
+    require_field(members, "flags", flags, word, "uint32_t" if i386 else "uint64_t")
+    require_field(members, "ttys", flags + 3 * word, word, "struct tty_struct **")
+    require_field(members, "ports", flags + 4 * word, word, "struct tty_port **")
+    require_field(members, "termios", flags + 5 * word, word, "struct ktermios **")
+    require_field(members, "ops", flags + 7 * word, word, "const struct tty_operations *")
+    require_field(members, "tty_drivers", flags + 8 * word, 2 * word, "struct list_head")
+    return ("ilp32-" if i386 else "lp64-") + ("enum" if wide else "magic" if magic else "short")
 
 
 def matched_kernel_export(imports, exports, name):
@@ -2160,7 +2602,8 @@ def per_cpu_template(arch, imports, exports, read_bytes):
 def tty_termios(arch, imports, exports, read_bytes):
     """Copy the exact exported ktermios after checking import identity and version."""
     address = data_export_address(arch, imports, exports, "tty_std_termios")
-    if not 0 < address <= (1 << 64) - 44 or address % 4:
+    limit = 1 << (32 if arch == "x86" else 64)
+    if not 0 < address <= limit - 44 or address % 4:
         raise ValueError("invalid tty_std_termios export address")
     data = read_bytes(address, 44)
     if len(data) != 44:
@@ -2338,6 +2781,30 @@ def driver_layouts(types, names, *, i386=False, mutex_layout=None, pernet_member
         require_field(members, "cons", 40, 8, "struct console *")
         require_field(members, "state", 48, 8, "struct uart_state *")
         require_field(members, "tty_driver", 56, 8, "struct tty_driver *")
+
+    if "regulator_bulk_data" in names:
+        word = 4 if i386 else 8
+        bulk = struct("regulator_bulk_data", word)
+        # The CLI also emits interior and tail padding on LP64.
+        members = [m for m in bulk["members"] if m["kind"] != "padding"]
+        require_field(members, "supply", 0, word, "const char *")
+        # Older descriptors have no initial load. The two four-field ABIs
+        # share a size on i386, so check every field, including the order.
+        variants = ((3 * word, word, None, 2 * word),
+                    (4 * word, 2 * word, word, 3 * word),
+                    (2 * word + 8, word, 2 * word, 2 * word + 4))
+        consumer = offset(bulk, "consumer", word, "struct regulator *", word)
+        for layout, (size, pos, load, status) in zip(REGULATOR_LAYOUTS, variants):
+            if (bulk["size"] != size or consumer != pos or
+                    len(members) != (3 if load is None else 4)):
+                continue
+            require_field(members, "ret", status, 4, "int32_t")
+            if load is not None:
+                require_field(members, "init_load_uA", load, 4, "int32_t")
+            layouts["regulator_bulk"] = layout
+            break
+        else:
+            raise ValueError("unsupported regulator_bulk_data layout for the guest ABI")
 
     if "urb" in names:
         word = 4 if i386 else 8
@@ -2599,43 +3066,45 @@ def driver_layouts(types, names, *, i386=False, mutex_layout=None, pernet_member
         layouts["class_create"] = {"class_size": size}
 
     if "usb_driver" in names:
-        usb, device = struct("usb_driver"), struct("device_driver")
-        require_field(usb["members"], "name", 0, 8, "const char *")
-        require_field(device["members"], "name", 0, 8, "const char *")
+        word = 4 if i386 else 8
+        usb, device = struct("usb_driver", word), struct("device_driver", word)
+        require_field(usb["members"], "name", 0, word, "const char *")
+        require_field(device["members"], "name", 0, word, "const char *")
         bus_type = ("const struct bus_type *" if any(
             m["name"] == "bus" and m["type"] == "const struct bus_type *"
             for m in device["members"]) else "struct bus_type *")
-        require_field(device["members"], "bus", 8, 8, bus_type)
-        require_field(device["members"], "owner", 16, 8, "struct module *")
+        require_field(device["members"], "bus", word, word, bus_type)
+        require_field(device["members"], "owner", 2 * word, word, "struct module *")
         if any(m["name"] == "drvwrap" for m in usb["members"]):
             if "usbdrv_wrap" not in records:
                 raise ValueError("missing usbdrv_wrap in kernel BTF")
-            wrap = struct("usbdrv_wrap")
-            start = offset(usb, "drvwrap", wrap["size"], "struct usbdrv_wrap")
-            start += offset(wrap, "driver", device["size"], "struct device_driver")
+            wrap = struct("usbdrv_wrap", word)
+            start = offset(usb, "drvwrap", wrap["size"], "struct usbdrv_wrap", word)
+            start += offset(wrap, "driver", device["size"], "struct device_driver", word)
         else:
-            start = offset(usb, "driver", device["size"], "struct device_driver")
-        if start < 8 or device["size"] < 24:
+            start = offset(usb, "driver", device["size"], "struct device_driver", word)
+        if start < word or device["size"] < 3 * word:
             raise ValueError("unsupported USB device_driver prefix in kernel BTF")
         layouts["usb_heap"] = {"size": usb["size"], "driver_offset": start}
         if "usb_serial_driver" in names:
-            child = struct("usb_serial_driver")
-            embedded = offset(child, "driver", device["size"], "struct device_driver")
-            parent = offset(child, "usb_driver", 8, "struct usb_driver *")
+            child = struct("usb_serial_driver", word)
+            embedded = offset(child, "driver", device["size"], "struct device_driver", word)
+            parent = offset(child, "usb_driver", word, "struct usb_driver *", word)
             if not embedded or parent < embedded + device["size"]:
                 raise ValueError("unsupported USB serial driver links in kernel BTF")
             layouts["usb_serial_driver"] = {"driver_offset": embedded,
                                              "usb_driver_offset": parent}
     if "tty_driver" in names:
-        struct("tty_driver")
-        layouts["tty_driver"] = tty_layout(records)
+        struct("tty_driver", 4 if i386 else 8)
+        layouts["tty_driver"] = tty_layout(records, i386=i386)
     if "idr" in names:
-        idr = struct("idr")
-        if idr["size"] != 24:
-            raise ValueError("expected a 24-byte IDR with a four-byte lock")
-        require_field(idr["members"], "idr_rt", 0, 16, "struct xarray")
-        require_field(idr["members"], "idr_base", 16, 4, "uint32_t")
-        require_field(idr["members"], "idr_next", 20, 4, "uint32_t")
+        idr = struct("idr", 4 if i386 else 8)
+        tree_size = 12 if i386 else 16
+        if idr["size"] != tree_size + 8:
+            raise ValueError(f"expected a {tree_size + 8}-byte IDR with a four-byte lock")
+        require_field(idr["members"], "idr_rt", 0, tree_size, "struct xarray")
+        require_field(idr["members"], "idr_base", tree_size, 4, "uint32_t")
+        require_field(idr["members"], "idr_next", tree_size + 4, 4, "uint32_t")
     if "xarray" in names:
         array, ida = struct("xarray"), struct("ida")
         if array["size"] != 16 or ida["size"] != 16:
@@ -3034,7 +3503,7 @@ def check_linked_options(env, target, kernel_id):
     for key in ("kernel_page_size", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid", "rwsem_layout", "import_kinds", "import_data", "share_imports", "per_cpu",
                 "module_timers", "kernel_warnings",
                 "driver_policy", "deferred_work", "kernel_thread", "usb_urb_size", "dmi", "module_requests", "module_parameters",
-                "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "regmap", "gpio",
+                "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "regmap", "clocks", "regulators", "regulator_bulk", "gpio",
                 "i2c", "smbus", "usb_control", "sk_buff_layout", "spinlock_layout", "rwlock_layout", "waitqueue_abi", "xarray_mark_shift",
                 "mutex_layout", "mutex_owner", "rwsem_reader_release"):
         if key in env:
@@ -3085,7 +3554,7 @@ def prepare_softirqs(arch, env, task_types):
 def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_from_image=False,
                    layout_reader=None, queue_reader=None, task_reader=None, import_reader=None,
                    driver_reader=None, termios_reader=None, per_cpu_reader=None, driver_objects=None,
-                   provider_reader=None, bitmap_reader=None, wait_reader=None):
+                   provider_reader=None, bitmap_reader=None, wait_reader=None, firmware_dir=None):
     if provider_reader is not None and (module is None or import_reader is None):
         raise ValueError("--import-provider requires a module and --import-addresses")
     if driver_objects and not driver_reader:
@@ -3115,6 +3584,8 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             raise ValueError("heap.linked_imports requires --kernel-id")
         if "kmalloc_caches" in env["heap"] and module is None:
             raise ValueError("kmalloc_caches requires a module")
+    if firmware_dir is not None and (module is None or kernel_id is not None or "firmware" not in env):
+        raise ValueError("--firmware-dir requires firmware requests and a standalone module")
     if "wait_event" in env and (module is None or kernel_id is not None):
         raise ValueError("wait_event requires a standalone module")
     if kernel_id is None and "kernel_id" in env:
@@ -3150,7 +3621,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             raise ValueError("standalone helper options require a module")
         for name in ("gki", "kernel_page_size", "waitqueue_abi", "spinlock_layout", "xarray_mark_shift",
                      "module_timers", "kernel_warnings", "dependency_lifecycle",
-                     "usb_control", "i2c", "smbus", "regmap", "gpio", "device_tree",
+                     "usb_control", "i2c", "smbus", "regmap", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree",
                      "sk_buff_layout", "driver_registrations", "deferred_work", "kernel_thread", "usb_urb_size", "driver_policy", "dmi",
                      "import_kinds", "import_data", "user_buffer", "random_bytes_hex", "per_cpu", "module_requests", "module_parameters",
                      "share_imports", "firmware", "io_mappings", "port_io", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid",
@@ -3241,16 +3712,13 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             page = 4096
         if arch == "x86":
             registrations = env.get("driver_registrations", [])
-            if (gki_from_image or termios_reader or
-                    per_cpu_reader or (driver_reader and
-                                       (not driver_objects or
-                                        not registrations and "xarray_mark_shift" not in env and
-                                        "deferred_work" not in env and "x86_cpu" not in env and
-                                        "module_timers" not in env and "rwsem_layout" not in env and
-                                        "usb_urb_size" not in env and
-                                        "mutex_layout" not in env and "rwlock_layout" not in env))):
+            driver_fields = ("xarray_mark_shift", "deferred_work", "x86_cpu", "module_timers",
+                             "rwsem_layout", "usb_urb_size", "regulator_bulk", "mutex_layout", "rwlock_layout")
+            if (gki_from_image or
+                    (driver_reader and (not driver_objects or
+                                        not registrations and not any(k in env for k in driver_fields)))):
                 raise ValueError("i386 layout queries require a supported registration, "
-                                 "deferred work, module timers, usb_urb_size, x86_cpu, rwsem_layout, "
+                                 "deferred work, module timers, usb_urb_size, regulator_bulk, x86_cpu, rwsem_layout, "
                                  "mutex_layout, rwlock_layout or XArray")
             if "deferred_work" in env:
                 work = env["deferred_work"]
@@ -3292,7 +3760,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                 raise ValueError("i386 requires qspinlock for spinlock_layout")
             allowed = {"kind", "cpu", "module_id", "kernel_id", "dependency_ids",
                        "resolve_dependencies", "dependency_lifecycle",
-                       "memory_limit", "symbol", "arguments", "return_u64", "cleanup", "tick_hz",
+                       "memory_limit", "symbol", "arguments", "return_u64", "cleanup", "tick_hz", "per_cpu",
                        "monotonic_ns", "realtime_ns", "boottime_ns", "tai_ns", "raw_ns", "delays",
                        "kernel_page_size", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid", "rwsem_layout", "heap", "import_kinds", "import_data",
                        "driver_registrations", "module_requests", "module_parameters", "driver_policy",
@@ -3301,7 +3769,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                        "xarray_mark_shift", "share_imports", "sk_buff_layout",
                        "mutex_layout", "mutex_owner", "rwsem_reader_release",
                        "user_buffer", "kstrtobool", "match_number", "random_bytes_hex", "usb_control",
-                       "usb_urb_size", "i2c", "regmap", "smbus", "gpio", "device_tree"}
+                       "usb_urb_size", "i2c", "regmap", "smbus", "clocks", "regulators", "regulator_bulk", "gpio", "device_tree"}
             extra = env.keys() - allowed
             if extra:
                 raise ValueError("unsupported i386 module field " + min(extra))
@@ -3312,6 +3780,13 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
         check_transfer_handles(arch, env)
         if "device_tree" in env:
             check_device_tree(arch, env["device_tree"])
+        if "firmware" in env:
+            check_firmware(arch, env["firmware"], spinlock=env.get("spinlock_layout"),
+                           firmware_dir=firmware_dir)
+        if "regulators" in env:
+            check_regulators(arch, env["regulators"])
+        if "clocks" in env:
+            check_clocks(arch, env["clocks"])
         if "gpio" in env:
             check_gpio(arch, env["gpio"])
         if "port_io" in env:
@@ -3477,6 +3952,14 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             check_x86_cpu(env["x86_cpu"], arch, selected)
         if "x86_cpuid" in env:
             check_x86_cpuid(env, arch, selected)
+        if "regulator_bulk" in env:
+            bulk = env["regulator_bulk"]
+            if selected is not None:
+                expected = selected.get("regulator_bulk")
+                if not isinstance(bulk, dict) or not expected or bulk.get("layout", expected) != expected:
+                    raise ValueError("kernel BTF conflicts with regulator_bulk")
+                bulk["layout"] = expected
+            check_regulator_bulk(arch, bulk)
         if "usb_urb_size" in env:
             size = env["usb_urb_size"]
             if selected is not None:
@@ -3570,10 +4053,15 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--neverd", default="neverd", help="NeverD CLI path")
-    parser.add_argument("--kernel", required=True, type=Path, help="matching image or boot wrapper")
+    parser.add_argument("--kernel", required=True, type=Path, help="matching image or boot wrapper or Android package")
+    parser.add_argument("--kernel-image", metavar="NAME", help="exact kernel .img from the ZIP or full OTA")
+    parser.add_argument("--dtb", type=Path, help="bind one node from a DTB, DT table, boot v2 or vendor_boot")
+    add_node_arguments(parser)
     parser.add_argument("--module-id", help="target catalogue ID, default linux.target")
     parser.add_argument("--kernel-id", help="bind the matching --kernel as this execution catalogue ID")
     parser.add_argument("--options", type=Path, help="base execution JSON, preserved on agreement")
+    parser.add_argument("--firmware-dir", type=Path, metavar="DIR",
+                        help="read explicitly selected from_file firmware responses below DIR")
     parser.add_argument("--import-addresses", action="store_true",
                         help="declare exact external addresses, requiring data for other references")
     parser.add_argument("--import-provider", action="append", default=[], metavar="ID=MODULE",
@@ -3616,6 +4104,13 @@ def main():
     cli = shutil.which(args.neverd)
     if not cli or args.timeout < 1:
         parser.error("provide an executable CLI and a positive timeout")
+    binding = any(v is not None for v in (args.device, args.of_node, args.fwnode))
+    if (args.dtb or args.dtb_index is not None or args.dtb_image is not None or
+            args.overlays or args.node is not None or binding):
+        if not (has_tree(args) and args.node and binding) or args.image_only or args.kernel_id:
+            parser.error("use --dtb or --dtb-image, --node and a guest handle with a standalone module")
+    if args.firmware_dir is not None and (args.image_only or args.kernel_id or not args.options):
+        parser.error("--firmware-dir requires a module and --options without --kernel-id")
     if args.import_provider and (args.image_only or not args.import_addresses):
         parser.error("--import-provider requires a module and --import-addresses")
     if args.xarray_root:
@@ -3629,9 +4124,24 @@ def main():
             args.completion, args.current_task))):
         parser.error("--module-btf requires a module and a layout query")
     try:
+        return prepare(args, cli)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
+        print(error, file=sys.stderr)
+        return 1
+
+
+def prepare(args, cli):
+    with kernel_inputs(args) as (kernel_path, tree):
         base = (json.loads(args.options.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
                 if args.options else {})
-        kernel = image_headers(cli, args.kernel, args.timeout)
+        if tree is not None:
+            if not isinstance(base, dict) or not isinstance(base.setdefault("environment", {}), dict):
+                raise ValueError("--dtb requires an environment object")
+            nodes = base["environment"].setdefault("device_tree", [])
+            if not isinstance(nodes, list):
+                raise ValueError("device_tree requires a list of nodes")
+            nodes.append(selected_node(args, tree))
+        kernel = image_headers(cli, kernel_path, args.timeout)
         module = None if args.image_only else image_headers(cli, args.module, args.timeout)
         has_idr = False
         if args.xarray_root:
@@ -3685,7 +4195,7 @@ def main():
             if args.driver_layouts:
                 names.extend(driver_type_names())
             standalone = args.module_btf and module.get("linux_module", {}).get("btf_kind") == "standalone"
-            source = args.module if standalone else args.kernel
+            source = args.module if standalone else kernel_path
             paired = args.module if args.module_btf and not standalone else None
             records = read_kernel_types(cli, source, args.timeout,
                                         list(dict.fromkeys(names)), paired)
@@ -3723,10 +4233,10 @@ def main():
 
         @cache
         def exports():
-            return kernel_exports(cli, args.kernel, args.timeout)
+            return kernel_exports(cli, kernel_path, args.timeout)
 
         def read(address, size):
-            return image_bytes(cli, args.kernel, args.timeout, address, size)
+            return image_bytes(cli, kernel_path, args.timeout, address, size)
 
         def termios(table):
             return tty_termios(kernel["arch"], table if table is not None else imports(), exports(), read)
@@ -3782,7 +4292,7 @@ def main():
                         env["import_kinds"] = group["import_kinds"]
 
         result = module_options(kernel, module, base, module_id=args.module_id,
-                                kernel_id=args.kernel_id,
+                                kernel_id=args.kernel_id, firmware_dir=args.firmware_dir,
                                 gki_from_image=args.gki_from_image,
                                 layout_reader=layout if args.sk_buff else None,
                                 queue_reader=queue if queues else None,
@@ -3795,11 +4305,14 @@ def main():
                                 termios_reader=termios if args.tty_termios else None,
                                 bitmap_reader=bitmap if args.bitmap_abi else None,
                                 per_cpu_reader=per_cpu if args.per_cpu else None)
-        print(json.dumps(result, indent=2, allow_nan=False))
+        text = json.dumps(result, indent=2, allow_nan=False)
+        # ExecutionInputLimits.def counts the entire configuration, including hex data.
+        if args.firmware_dir is not None and len(text) + 1 > 2 << 20:
+            text = json.dumps(result, separators=(",", ":"), allow_nan=False)
+            if len(text) + 1 > 2 << 20:
+                raise ValueError("firmware configuration exceeds the 2 MiB execution JSON limit")
+        print(text)
         return 0
-    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
-        print(error, file=sys.stderr)
-        return 1
 
 
 if __name__ == "__main__":

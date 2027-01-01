@@ -20,13 +20,16 @@
 #include "neverd/ir/X86/X87PortableABI.h"
 #include "neverd/ir/X86/X87Value.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64AddressMemory.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64Atomic.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64CPA.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64LSUI.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64LinuxCFI.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuthLoad.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEPredicate.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64SVEVector.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ShadowCallStack.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64SystemHint.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64WritebackMemory.h"
 #include "neverd/ir/intrinsics/ARM/ARMExclusive.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
@@ -56,6 +59,17 @@ namespace neverd {
 inline bool hasValidMedIntrinsicId(const MedOp &Op) {
   return Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
          Op.NumInputs <= Op.Inputs.size() && Op.Inputs.front().isConst();
+}
+
+inline std::optional<aarch64_linux::CFIBreak>
+aarch64LinuxCFIBreak(const MedOp &Op) {
+  if (!hasValidMedIntrinsicId(Op) || Op.NumInputs != 4 ||
+      Op.Inputs[0].ConstVal != unsigned(Intrinsic::A64_LinuxCFIBreak) ||
+      Op.Output.Size || !Op.IntrinsicOutputs.empty() || Op.DoesNotReturn ||
+      !Op.Inputs[1].isConst() || Op.Inputs[1].Size != 2 ||
+      Op.Inputs[2].Size != 8 || Op.Inputs[3].Size != 8)
+    return std::nullopt;
+  return aarch64_linux::cfiBreak(Op.Inputs[1].ConstVal);
 }
 
 /// Shape of a trap carrying an explicit no-return proof. Do not infer
@@ -169,6 +183,44 @@ inline bool aarch64LSUIMedShapeIsValid(const MedOp &Op) {
                        Op.Inputs[2].Size, Op.Inputs[3].Size,
                        Op.NumInputs == 5 ? Op.Inputs[4].Size : 0) &&
          Form.ordering() == Op.MemoryOrdering;
+}
+
+/// The exclusive monitor and memory ordering do not introduce any
+/// additional GPR outputs. Only admit the shapes emitted by the lifter.
+inline bool aarch64MemoryMedShapeIsValid(const MedOp &Op, Intrinsic Id,
+                                         IntrinsicMemoryAccessRoles Roles) {
+  if (Op.NumInputs != Roles.NumInputs || Op.Inputs[Roles.Address].Size != 8 ||
+      (Op.Output.Kind != MedVar::Temp && Op.Output.Kind != MedVar::Reg))
+    return false;
+  const auto &Size = Op.Inputs[Roles.AccessSize];
+  if (!Size.isConst() || Size.Size != 2)
+    return false;
+  const uint64_t Bytes = Size.ConstVal;
+  const bool Pair = Id == Intrinsic::A64_Ldxp || Id == Intrinsic::A64_Ldaxp ||
+                    Id == Intrinsic::A64_Stxp || Id == Intrinsic::A64_Stlxp;
+  if (Pair ? Bytes != 8 && Bytes != 16
+           : Bytes != 1 && Bytes != 2 && Bytes != 4 && Bytes != 8)
+    return false;
+  if (Op.Output.Size != (Roles.ReturnsMemoryValue ? Bytes : 4) ||
+      (Roles.StoredValue && Op.Inputs[Roles.StoredValue].Size != Bytes))
+    return false;
+  // The ordering of this single read belongs to the selected instruction,
+  // not to an unconditional atomic ordering on the MedIR operation.
+  if (Id == Intrinsic::A64_LinuxAlternativeLoad)
+    return Op.MemoryOrdering == NdMemoryOrdering::None &&
+           Op.Inputs[3].isConst() && Op.Inputs[3].Size == 4 &&
+           Op.Inputs[4].isConst() && Op.Inputs[4].Size == 4 &&
+           Op.Inputs[4].ConstVal <= 1;
+  if (Roles.StoredValue && Roles.ReturnsMemoryValue) {
+    const auto &Order = Op.Inputs[4];
+    return Order.isConst() && Order.Size == 1 &&
+           aarch64AtomicOrder(Op.MemoryOrdering) == Order.ConstVal;
+  }
+  if (Id == Intrinsic::A64_Ldaxr || Id == Intrinsic::A64_Ldaxp)
+    return Op.MemoryOrdering == NdMemoryOrdering::Acquire;
+  if (Id == Intrinsic::A64_Stlxr || Id == Intrinsic::A64_Stlxp)
+    return Op.MemoryOrdering == NdMemoryOrdering::Release;
+  return Op.MemoryOrdering == NdMemoryOrdering::Relaxed;
 }
 
 inline bool aarch64AddressMemoryMedShapeIsValid(const MedOp &Op) {
@@ -635,6 +687,30 @@ inline bool isMedIntrinsicWritableScalar(const MedVar &Value) {
   return Value.Kind == MedVar::Reg || Value.Kind == MedVar::Temp;
 }
 
+/// RBIT is a scalar computation, including single-byte vector lanes.
+/// Check the concrete operation before letting a scan cross it.
+inline bool isArmBitReverseValue(const MedOp &Op) {
+  if (!hasValidMedIntrinsicId(Op) || Op.NumInputs != 2 ||
+      Op.Inputs[0].Size != 2 || Op.DoesNotReturn ||
+      !Op.IntrinsicOutputs.empty() ||
+      Op.MemoryOrdering != NdMemoryOrdering::None ||
+      Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return false;
+  const auto Raw = Op.Inputs[0].ConstVal;
+  if (Raw != unsigned(Intrinsic::A64_Rbit) &&
+      Raw != unsigned(Intrinsic::ArmRbit))
+    return false;
+  const auto Id = static_cast<Intrinsic>(Raw);
+  const Arch Target = Id == Intrinsic::A64_Rbit ? Arch::AArch64 : Arch::ARM;
+  const auto &Src = Op.Inputs[1];
+  return isMedIntrinsicWritableScalar(Op.Output) &&
+         (isMedIntrinsicScalarInput(Src) || Src.Kind == MedVar::Param) &&
+         (Op.Output.TheArch == Arch::Unknown || Op.Output.TheArch == Target) &&
+         (Src.TheArch == Arch::Unknown || Src.TheArch == Target) &&
+         intrinsicHasOnlyValueEffects(Id, Op.NumInputs, Op.Output.Size,
+                                      Src.Size);
+}
+
 inline X86ShadowStackReadShape
 x86ShadowStackReadMedShape(const MedOp &Op, Arch TargetArch = Arch::Unknown) {
   bool Matches = true;
@@ -853,8 +929,28 @@ inline bool endsCallArgumentSetup(const MedOp &Op, bool RegistersOnly = false) {
   // destination changes register setup.
   if (Id == Intrinsic::A64_LsuiAtomic)
     return !RegistersOnly || !aarch64LSUIMedShapeIsValid(Op);
-  // A resumed Linux WARN retains GPRs, but the handler may touch memory.
+  // The two arms of a kernel alternative may use an LSE RMW or an
+  // exclusive retry loop, and SB or DSB + ISB. Neither form implicitly
+  // clobbers a forwarded argument. Explicit destinations are still checked
+  // by the register walk; neither proves the contents of a stack slot.
+  if (RegistersOnly && !Op.DoesNotReturn && Op.IntrinsicOutputs.empty() &&
+      Op.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
+    if (const auto Roles = intrinsicMemoryAccessRoles(Id))
+      return !aarch64MemoryMedShapeIsValid(Op, Id, *Roles);
+    if (!Op.Output.Size && Op.MemoryOrdering == NdMemoryOrdering::None &&
+        (Op.NumInputs == 2 || (Op.NumInputs == 3 && Op.Inputs[2].Size == 8)) &&
+        Op.Inputs[1].isConst() && Op.Inputs[1].Size == 2 &&
+        aarch64SystemHint(Id, Op.Inputs[1].ConstVal, Op.NumInputs == 3))
+      return false;
+  }
+  // A resumed Linux warning retains GPRs, but the handler may touch memory.
+  if (Id == Intrinsic::A64_LinuxCFIBreak)
+    return !RegistersOnly || !aarch64LinuxCFIBreak(Op);
   if (Id == Intrinsic::X86LinuxWarn)
+    return !RegistersOnly;
+  if (Id == Intrinsic::A64_CounterOrdering || Id == Intrinsic::A64_LinuxKVMAT ||
+      Id == Intrinsic::A64_LinuxFaultLoad ||
+      Id == Intrinsic::A64_LinuxFaultStore)
     return !RegistersOnly;
   if (Id == Intrinsic::X86LinuxStackPointer)
     return false;
@@ -862,6 +958,9 @@ inline bool endsCallArgumentSetup(const MedOp &Op, bool RegistersOnly = false) {
   if (Id == Intrinsic::A64_LinuxAlternativeApplied ||
       Id == Intrinsic::X86LinuxJumpLabel)
     return false;
+  // The register walk still sees a write to the result register itself.
+  if (Id == Intrinsic::A64_Rbit || Id == Intrinsic::ArmRbit)
+    return !isArmBitReverseValue(Op);
   return !preservesCallSetup(Id) && !onlyChecksForAFault(Id) &&
          !(mipsScalarMedShapeIsValid(Op) &&
            (RegistersOnly || !mips::scalarMayWriteMemory(Id))) &&

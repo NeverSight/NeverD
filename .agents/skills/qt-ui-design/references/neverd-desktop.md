@@ -289,7 +289,8 @@ empty and populated drafts.
   member, then back to the first result. An inline Web excerpt is not a
   second occurrence. Keep Find in this pane distinct from document search.
 - Keep long-lived tools beside the document, with a single tab title and
-  one set of window controls. Quick Start and View should share actions.
+  one set of window controls. A drop on Quick Start should open the
+  same workbench tab as the command in View, not a separate dialog.
   Shrink the dock first, then its host. Wrap the input row before clipping
   a verb, leave space for the results and avoid nested vertical scrollbars.
   Prefer a quiet glyph and one line of guidance over a second header.
@@ -1838,8 +1839,11 @@ the snapshot. Test saving during focus mode and reopening after a restart.
 Show the last choice with the menu's trailing check, not a recolored glyph.
 Hide rename and delete when there are no saved names. Test long, non-Latin
 names with ampersands and slashes: keep the original name for lookup, elide
-only the visible label and never turn a name into a file path. Confirm
-replacement and deletion with Cancel as the default.
+only the visible label and never turn a name into a file path. On hover,
+reveal shortened names in full in the layout, rename and delete menus
+without repeating short labels. Show names literally in confirmations.
+Name the action on the button and keep Cancel as the default and escape
+action for both replacement and deletion.
 
 ### Output and the bottom status bar
 
@@ -1946,7 +1950,10 @@ replacement and deletion with Cancel as the default.
 ### Find and string settings
 
 - In Find in view, pair the scope with the originating tab's glyph, not
-  the active tab of another pane. Keep the result on a line of its own:
+  the active tab of another pane. Narrow it with a long translation:
+  wrap the scope beside its icon and move whole options to the next row.
+  Widen it again without losing the match, focus or keyboard order.
+  Keep the result on a line of its own:
   “End of search range” used to clip both the message and Previous. Compare
   empty, typing, waiting, a match, both ends with wrapping off, and a miss.
   Keep the count when showing the boundary. Share one trailing slot for
@@ -2005,10 +2012,13 @@ replacement and deletion with Cancel as the default.
   color for the surrounding page. In a centered empty hint, break between
   sentences only if that costs no additional line. Do not change the
   accessible text to fit one width or reading direction.
-- Keep commands independent of the selected file out of the recent
-  heading. Put Review tools with the sidebar's secondary controls. Check
-  icon and checkbox alignment with a version label, at minimum size and
-  after changing the language. Verify the menu still uses View's actions.
+- Quick Start answers one question: how to start. Keep New, Go and
+  Previous together and the startup preference alone at the foot. Check
+  its indicator against the action glyphs at minimum size, with the version
+  visible and in a mirrored window. Leave **Review tools** in **View**:
+  next to Recent files it looks like a command on that selection; next to
+  the checkbox it looks like another preference. Test Go, Esc and a direct
+  folder drop without adding another entry point.
 - Polish Quick Start before the desktop places its first native window.
   Check a screen smaller than the minimum dialog at 175% and 200% as
   well as a wide screen. The frame stays single even if the platform
@@ -2186,6 +2196,10 @@ replacement and deletion with Cancel as the default.
   contrast frame, never both. Check the interval between edits, not just
   the settled result: clear the gutter with the old preview and show the
   next resolved destination even if the list is still loading.
+  Check the count while moving through history with a narrow footer.
+  A pending address should not move the buttons. Drag the divider until
+  the empty prompt wraps. Its first and last lines should remain visible;
+  let the space go again as the pane widens.
 - Jump anywhere must preview what Return would use: an explicit selection,
   otherwise the text. A typed address need not match a name. Invalidate old
   responses before the typing delay, including on clear. Check ↓ then ↑,
@@ -2347,7 +2361,14 @@ replacement and deletion with Cancel as the default.
 - Use one small leading glyph and a medium-weight question, not a colored
   banner. Align supporting text with the question. Use the symbols, DWARF,
   MAP and PDB glyphs; reserve the warning triangle for a mismatch and keep
-  **No** as its default. Paths elide in the middle, sample names at the end.
+  the safe answer as its default. Paths elide in the middle, sample names
+  at the end. For MAP, name the actions: **Skip MAP** still opens the
+  input; **Load anyway** uses the mismatched file. Lead with the mismatch
+  and align the two build stamps or section placements by owner. A long
+  label may wrap in its own column. Shorten a long section name in the
+  middle with its full name on hover, never truncate the two numbers.
+  Use ordinary body ink for the values and secondary ink for their labels.
+  Keep the complete comparison before the example names in speech.
   Keep the symbol table name with the question, outside those samples.
   On either answer, check the accessible description for the complete
   detail and any mismatch. Never leave an empty path line in a PDB
@@ -2355,7 +2376,12 @@ replacement and deletion with Cancel as the default.
   Line up the recorded path and the matching copy in the same code face.
   Preserve the full paths in tooltips and accessible descriptions without
   the direction markers used for display.
-  Fit the height after polish. Check RTL, large text and narrow screens.
+  Fit the height after polish. Enlarge and then shrink a warning while
+  its question is open: it must fit at both sizes, without an empty strip
+  left behind. Check RTL, large text and narrow screens.
+  Show the actual dialog at its normal width and reading size first.
+  Keep whole-dialog zoom and the one-label stress case separate. Do not
+  shrink the warning to hide a wrapping error.
 - Switch the theme while the question is visible. Its `IconLabel` should
   match a fresh window. Check the focused button and what Return activates,
   not just the fill. Restyling a button box must not change the answer,
@@ -2383,10 +2409,14 @@ replacement and deletion with Cancel as the default.
   clear the icon in the collapsed style option. A zero-size icon alone
   can still clip the start of text in RTL. Compare the closed label with
   a plain item at the same width.
-  Resize across the wrap point in both directions. Qt's WrapLongRows
-  can leave a field short by the column gap. Include the gap in the
-  label's width hint rather than fixing the width of a translated field
-  or letting it extend into the outside margin.
+  Resize across the wrap point in both directions. Measure the widest
+  translated caption, the column gap and the widest preferred field.
+  When that width does not fit, put **all three** fields underneath
+  their captions, not just the longest one. Recheck after a language
+  change. Widening should restore the two columns and preserve focus.
+- Mirror a form with text in the opposite direction. The leading edge of
+  its captions belongs to the form, not to the script of the first word.
+  Keep the status beside its glyph, even for a Latin diagnostic in RTL.
 - In Export data, wait for range validation to finish before trying a
   longer Save caption and immediately dragging to the minimum. A pending
   status update can hide a stale width. Constrain the horizontal layout,
@@ -2459,6 +2489,11 @@ replacement and deletion with Cancel as the default.
   below the title bar, the bottom buttons inside the frame and the default
   answer. On macOS, Qt can restore the bare message margins when rebuilding
   the layout. Keep the title and shadow insets in `WindowFrame`, not QSS.
+- Record the focused answer before installing the base style, not just
+  before applying the style sheet. Either step can reorder the buttons.
+  Try Return with Cancel focused, then after tabbing to the other answer.
+  Check the actual click: `QMessageBox::defaultButton()` can still report
+  Cancel while another button handles Return.
 - In an error dialog, expand and collapse **Show Details**. Let the row fit
   both translated captions, not just the minimum for **OK**. Try German,
   Chinese at a larger font and a right-to-left locale. Never test width by

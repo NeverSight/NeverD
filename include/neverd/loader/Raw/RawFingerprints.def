@@ -14,6 +14,8 @@
 // NEVERD_CORTEX_M_LIMIT(Id, Value): the shape of the vector table, and how
 // the image's addresses place it (CortexM.h).
 // NEVERD_CORTEX_M_EXCEPTION(Number, Handler): the names of its handlers.
+// NEVERD_GBA_FIELD(Id, Value): Game Boy Advance cartridge layout.
+// NEVERD_GBA_SAVE_LIBRARY(Prefix, Type): backup library ID before its version.
 // NEVERD_MEGA_DRIVE_FIELD(Id, Value): linear cartridge offsets and bounds.
 // NEVERD_M68K_VECTOR_FIELD(Id, Value): system vectors, in bytes.
 // NEVERD_M68K_VECTOR_RANGE(First, Last, Minimum): assigned M68K handlers
@@ -23,6 +25,7 @@
 
 #ifdef NEVERD_RAW_FINGERPRINT
 NEVERD_RAW_FINGERPRINT(LinuxArm64Image, "Linux arm64 Image header", "aarch64")
+NEVERD_RAW_FINGERPRINT(GameBoyAdvance, "Game Boy Advance cartridge header and ARM branch", "arm")
 NEVERD_RAW_FINGERPRINT(MegaDriveROM, "Mega Drive ROM header and reset vector", "m68k")
 NEVERD_RAW_FINGERPRINT(CortexMVectorTable, "Cortex-M vector table", "thumb")
 #undef NEVERD_RAW_FINGERPRINT
@@ -43,6 +46,37 @@ NEVERD_M68K_VECTOR_RANGE(14, 14, M68010) // Format error.
 NEVERD_M68K_VECTOR_RANGE(15, 15, Default)
 NEVERD_M68K_VECTOR_RANGE(24, 47, Default)
 #undef NEVERD_M68K_VECTOR_RANGE
+#endif
+
+// GBATEK, GBA Cartridge Header and GBA Memory Map.
+#ifdef NEVERD_GBA_FIELD
+NEVERD_GBA_FIELD(Base, 0x08000000)
+NEVERD_GBA_FIELD(ROMBytes, 0x02000000)
+NEVERD_GBA_FIELD(HeaderBytes, 0xc0)
+NEVERD_GBA_FIELD(Title, 0xa0)
+NEVERD_GBA_FIELD(GameCode, 0xac)
+NEVERD_GBA_FIELD(MakerCode, 0xb0)
+NEVERD_GBA_FIELD(Fixed, 0xb2)
+NEVERD_GBA_FIELD(FixedValue, 0x96)
+NEVERD_GBA_FIELD(UnitCode, 0xb3)
+NEVERD_GBA_FIELD(DeviceType, 0xb4)
+NEVERD_GBA_FIELD(Version, 0xbc)
+NEVERD_GBA_FIELD(Complement, 0xbd)
+NEVERD_GBA_FIELD(CheckBias, 0x19)
+NEVERD_GBA_FIELD(LibraryVersionBytes, 3)
+NEVERD_GBA_FIELD(SaveScanPollBytes, 64 * 1024)
+#undef NEVERD_GBA_FIELD
+#endif
+
+// GBATEK, GBA GamePak Backup IDs. The two Flash IDs describe the same
+// capacity. An EEPROM ID alone does not state the chip's capacity.
+#ifdef NEVERD_GBA_SAVE_LIBRARY
+NEVERD_GBA_SAVE_LIBRARY("EEPROM_V", "eeprom")
+NEVERD_GBA_SAVE_LIBRARY("SRAM_V", "sram")
+NEVERD_GBA_SAVE_LIBRARY("FLASH_V", "flash64")
+NEVERD_GBA_SAVE_LIBRARY("FLASH512_V", "flash64")
+NEVERD_GBA_SAVE_LIBRARY("FLASH1M_V", "flash128")
+#undef NEVERD_GBA_SAVE_LIBRARY
 #endif
 
 #ifdef NEVERD_MEGA_DRIVE_FIELD

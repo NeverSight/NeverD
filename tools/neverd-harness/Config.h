@@ -53,6 +53,8 @@ inline constexpr int kExpertNoteCharacters = 4096;
 // Zero means no cumulative cap. Per-request and script timeouts still apply.
 inline constexpr int kDefaultExpertAttempts = 0;
 inline constexpr qint64 kDefaultExpertTokens = 0;
+// Optional wall clock for one answer, including time in the team queue.
+inline constexpr int kDefaultExpertSeconds = 0;
 inline constexpr int kToolNameDigestCharacters = 12;
 inline constexpr int kToolProcessPollMs = 20;
 // Claude and Copilot report pending while a stdio server starts.

@@ -74,10 +74,14 @@ class Evaluator {
     bool CompletePhi = false;
     uint64_t MemoGeneration = 0;
     MedVar Memo = {};
+    uint64_t FailedAt = 0;
   };
   llvm::DenseMap<Key, Node> Nodes;
   /// Forgetting what was evaluated starts a new generation.
   uint64_t Generation = 1;
+  // Successful results stand for the generation. A miss is weaker: a
+  // newly resolved branch can exclude an input that blocked a PHI.
+  uint64_t Revision = 1;
   llvm::DenseMap<int, const MedBlock *> Blocks;
   /// The values being evaluated, innermost last: a value its own evaluation
   /// reaches again has no value.  Evaluation nests at most
@@ -95,6 +99,15 @@ class Evaluator {
       return nullptr;
     const auto Found = Blocks.find(Id);
     return Found == Blocks.end() ? nullptr : Found->second;
+  }
+
+  bool tooDeep(unsigned Depth) {
+    if (Depth <=
+        ::neverd::limits::ir::kMedImmutableTableScansMaxEvaluationDepth)
+      return false;
+    // A shorter path may still resolve this value.
+    ++Revision;
+    return true;
   }
 
   bool spend(size_t Work = 1) {
@@ -141,6 +154,7 @@ public:
   /// evaluator is incomplete, as a new one would be.
   void renew() {
     ++Generation;
+    ++Revision;
     if (Built > Budget) {
       Budget = 0;
       Complete = false;
@@ -205,14 +219,11 @@ public:
     const auto It = Nodes.find(key(P.Output));
     return It != Nodes.end() && It->second.CompletePhi;
   }
-  void clearMemo() { ++Generation; }
+  void noteRewrite() { ++Revision; }
 
   std::optional<MedVar> value(const MedVar &V, const Values *Bindings = nullptr,
                               unsigned Depth = 0) {
-    if (!Complete || !Budget ||
-        Depth >
-            ::neverd::limits::ir::kMedImmutableTableScansMaxEvaluationDepth ||
-        !V.Size || V.Size > 8)
+    if (!Complete || !Budget || tooDeep(Depth) || !V.Size || V.Size > 8)
       return std::nullopt;
     --Budget;
     if (V.isConst()) {
@@ -229,11 +240,15 @@ public:
       if (auto It = Bindings->find(K); It != Bindings->end())
         return It->second;
     const auto Known = Nodes.find(K);
-    if (!Bindings && Known != Nodes.end() &&
-        Known->second.MemoGeneration == Generation)
-      return Known->second.Memo;
+    if (!Bindings && Known != Nodes.end()) {
+      if (Known->second.MemoGeneration == Generation)
+        return Known->second.Memo;
+      if (Known->second.FailedAt == Revision)
+        return std::nullopt;
+    }
     if (llvm::is_contained(Active, K))
       return std::nullopt;
+    const uint64_t Before = Revision;
     Active.push_back(K);
     // Memoizing an external input below adds its node, which can move the
     // others: keep what this one says.
@@ -291,6 +306,11 @@ public:
       Node &Memoized = Nodes[K];
       Memoized.MemoGeneration = Generation;
       Memoized.Memo = *Result;
+      ++Revision;
+    } else if (!Bindings && Active.empty() && Before == Revision && Budget) {
+      // Only a complete walk from the root can rule out the value.
+      // A nested walk may have found an ancestor still being evaluated.
+      Nodes[K].FailedAt = Revision;
     }
     return Result;
   }
@@ -320,11 +340,8 @@ public:
   std::optional<MedVar> operation(const MedOp &Op,
                                   const Values *Bindings = nullptr,
                                   unsigned Depth = 0) {
-    if (!Complete || !Budget ||
-        Depth >
-            ::neverd::limits::ir::kMedImmutableTableScansMaxEvaluationDepth ||
-        !Op.Output.Size || Op.Output.Size > 8 ||
-        Op.MemoryOrdering != NdMemoryOrdering::None ||
+    if (!Complete || !Budget || tooDeep(Depth) || !Op.Output.Size ||
+        Op.Output.Size > 8 || Op.MemoryOrdering != NdMemoryOrdering::None ||
         Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
         Op.SourceCallHint || !Op.IntrinsicOutputs.empty())
       return std::nullopt;
@@ -335,6 +352,9 @@ public:
     const unsigned Size = Op.Output.Size;
     if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 && A->Size == Size)
       return A;
+    // Only the copy above can carry the identity of an external input.
+    if (!A->isConst())
+      return std::nullopt;
     // LowIR uses a widened integer carrier for a 32-bit memory address.
     // Retain the exact pointer occurrence through lossless views instead of
     // erasing its owner or refusing the immutable load that consumes it.
@@ -654,6 +674,7 @@ bool foldImmutableTableScans(MedFunc &Func, const BinaryImage &Image) {
           if (Value && Value->isConst() && Value->Size == Arg.Size &&
               !Eval.exhausted()) {
             Arg = *Value;
+            Eval.noteRewrite();
             Progress = true;
           }
         }
@@ -668,6 +689,7 @@ bool foldImmutableTableScans(MedFunc &Func, const BinaryImage &Image) {
         Op.Opcode = NdOp::COPY;
         Op.NumInputs = 1;
         Op.Inputs[0] = *Value;
+        Eval.noteRewrite();
         Progress = true;
       }
     // An evaluator over the function as the scans tried so far left it.

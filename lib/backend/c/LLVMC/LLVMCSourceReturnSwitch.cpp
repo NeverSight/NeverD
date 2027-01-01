@@ -151,8 +151,25 @@ bool LLVMCWriter::tryWriteReturnSwitch(llvm::Function &Fn,
         FoldedLocalNames.push_back(It->second);
   auto Return = [&](Result R) {
     std::string Text = constStr(llvm::ConstantInt::get(Ty, R.Value));
-    if (R.Origin && SourceRecorder)
-      Text = SourceRecorder->expression(*R.Origin, std::move(Text));
+    // No statement remains for the decision which supplied this
+    // literal. If only an outer select survived with an address, the
+    // value still goes through it on this path. Follow data uses only;
+    // neither a shared use nor the condition tells us where it went.
+    if (SourceRecorder) {
+      for (auto *At = R.Origin; At;) {
+        if (auto Event = SourceRecorder->instruction(*At)) {
+          Text = SourceRecorder->begin(*Event) + Text +
+                 SourceRecorder->end(*Event);
+          break;
+        }
+        if (!llvm::isa<llvm::SelectInst>(At) || !At->hasOneUse())
+          break;
+        auto *Parent = llvm::dyn_cast<llvm::SelectInst>(*At->user_begin());
+        if (!Parent || Parent->getCondition() == At)
+          break;
+        At = Parent;
+      }
+    }
     OS << "return " << Text << ";\n";
   };
   emitIndent(Indent);

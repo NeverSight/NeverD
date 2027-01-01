@@ -1316,6 +1316,135 @@ TEST(CSourcePresentation, WindowsPrintfSeparatesTextFromPointerArguments) {
   }
 }
 
+TEST(CSourcePresentation, WindowsPrintfCanAlsoPrintTheFormatAddress) {
+  // A short format shares storage with other bytes. The first operand
+  // reads to NUL. The second one still observes the original address.
+  auto Image = windowsPrintfImage(std::u16string(u"%p\n") + u'\0' + u"more",
+                                  false, SegmentFlags::None);
+  auto Address = HighExpr::makeConst(
+      0x2000, 8, ConstantAddressProvenance::DataAddress, 0x2000);
+  HighFunc Function;
+  Function.Entry = 0x1000;
+  Function.Name = "render";
+  Function.ReturnType = NdType::makeVoid();
+  HighStmt Statement;
+  Statement.Kind = StmtKind::Call;
+  Statement.CallExpr = HighExpr::makeCall("printf", 0x5000, {Address, Address});
+  Function.Body.push_back(std::move(Statement));
+
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare i32 @printf(ptr, ...)
+    define void @render() {
+      call i32 (ptr, ...) @printf(ptr inttoptr (i64 8192 to ptr),
+                                  ptr inttoptr (i64 8192 to ptr))
+      ret void
+    })",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    CEmitterOptions Options;
+    Options.TheArch = Image.Arch;
+    Options.Format = Image.Format;
+    Options.Image = &Image;
+    Options.EmitComments = false;
+    Options.WholeProgram = true;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(
+        LLVM ? LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image)
+             : HighCEmitter().emit({Function}, Out, Options));
+    const auto Start = Source.rfind("printf(");
+    ASSERT_NE(Start, std::string::npos) << Source;
+    auto Call = llvm::StringRef(Source).drop_front(Start).split(';').first;
+    EXPECT_EQ(Call.split(',').first, "printf(\"%p\\n\"") << Call.str();
+    EXPECT_TRUE(Call.split(',').second.contains("g_2000_bytes")) << Call.str();
+    EXPECT_NE(Source.find("g_2000_bytes[9]"), std::string::npos) << Source;
+  }
+}
+
+TEST(CSourcePresentation, Win32PrintfConsumesBothWordsBeforeTheNextArgument) {
+  auto Check = [](std::u16string_view Format, llvm::ArrayRef<unsigned> Widths,
+                  unsigned Pairs, bool Typed,
+                  SegmentFlags Extra = SegmentFlags::None) {
+    auto Image = windowsPrintfImage(Format, false, Extra);
+    Image.Arch = Arch::X86;
+    Image.Bits = Bitness::Bits32;
+    HighFunc Function;
+    Function.Entry = 0x1000;
+    Function.Name = "render";
+    Function.ReturnType = NdType::makeVoid();
+    HighStmt Statement;
+    Statement.Kind = StmtKind::Call;
+    Statement.CallExpr = HighExpr::makeCall(
+        "printf", 0x5000,
+        {HighExpr::makeConst(0x2000, 4, ConstantAddressProvenance::DataAddress,
+                             0x2000)});
+    std::string IR = R"(
+      target datalayout = "e-p:32:32"
+      declare i32 @printf(ptr, ...)
+      define void @render() {
+        call i32 (ptr, ...) @printf(ptr inttoptr (i32 8192 to ptr))";
+    // A zero width denotes a pointer passed in place of a word.
+    for (const auto &[Index, Width] : llvm::enumerate(Widths)) {
+      const auto Value = Width && Index + 1 < Widths.size() ? Index + 1 : 0;
+      auto Arg = HighExpr::makeConst(Value, Width ? Width : 4);
+      if (!Width) {
+        Arg->Type = NdType::makePtr();
+        Arg->Type->Size = 4;
+        IR += ", ptr null";
+      } else
+        IR += ", i" + std::to_string(Width * 8) + " " + std::to_string(Value);
+      Statement.CallExpr->Operands.push_back(std::move(Arg));
+    }
+    IR += ")\n ret void\n}";
+    Function.Body.push_back(std::move(Statement));
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Diagnostic;
+    auto Module = llvm::parseAssemblyString(IR, Diagnostic, Context);
+    ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      CEmitterOptions Options;
+      Options.TheArch = Image.Arch;
+      Options.Format = Image.Format;
+      Options.Image = &Image;
+      Options.EmitComments = false;
+      std::string Source;
+      llvm::raw_string_ostream Out(Source);
+      ASSERT_TRUE(
+          LLVM ? LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image)
+               : HighCEmitter().emit({Function}, Out, Options));
+      const auto Start = Source.rfind("printf(");
+      ASSERT_NE(Start, std::string::npos);
+      const auto Call =
+          llvm::StringRef(Source).drop_front(Start).split(';').first;
+      SCOPED_TRACE(Call.str());
+      EXPECT_EQ(Call.count(','), Widths.size() - Pairs);
+      EXPECT_EQ(Call.count("<< 32"), Pairs);
+      EXPECT_EQ(Call.split(',').second.contains("(void *)"), Typed);
+      if (Pairs) {
+        EXPECT_TRUE(Call.contains("(int64_t)"));
+        EXPECT_TRUE(Call.contains("(uint64_t)"));
+      }
+    }
+  };
+  Check(u"%*lld %I64x %zu %p", {4, 4, 4, 4, 4, 4, 4}, 2, true);
+  // Even an extra zero remains in a Win32 call.
+  Check(u"%lld %p", {4, 4, 4, 4}, 1, true);
+  Check(u"%lld %p", {8, 4}, 0, true);
+  // Never project even the first conversion of an incomplete contract.
+  Check(u"%lld %p", {4, 4}, 0, false);
+  Check(u"%lld %p", {4, 2, 4}, 0, false);
+  Check(u"%lld %p", {4, 8, 4}, 0, false);
+  Check(u"%lld %p", {4, 0, 4}, 0, false);
+  Check(u"%lld %p %n", {4, 4, 4, 4}, 0, false);
+  Check(u"%lld %p", {4, 4, 4}, 0, false, SegmentFlags::Writable);
+}
+
 TEST(CSourcePresentation, WindowsPrintfRecoversOnlyTheConsumedScalarTail) {
   auto Check = [](std::u16string_view Format, llvm::ArrayRef<uint64_t> Tail,
                   unsigned Printed, llvm::ArrayRef<llvm::StringRef> Casts,
@@ -1388,6 +1517,8 @@ TEST(CSourcePresentation, WindowsPrintfRecoversOnlyTheConsumedScalarTail) {
         {"(int32_t)", "(int32_t)", "(const wchar_t *)"});
   Check(u"%s %S %p", {9, 8, 7}, 3,
         {"(const wchar_t *)", "(const char *)", "(void *)"});
+  Check(u"%ld %lx %lu", {9, 4, 7}, 3,
+        {"(long)", "(unsigned long)", "(unsigned long)"});
   Check(u"%ld %I64u %u", {9, 0, 0}, 3,
         {"(int32_t)", "(uint64_t)", "(uint32_t)"});
   Check(u"%d", {9, 7, 0}, 3, {"(int32_t)"});
@@ -1870,6 +2001,189 @@ TEST(CSourcePresentation, AHiddenChoiceStillSuppliesItsFrameAddress) {
   EXPECT_NE(Different.find("t12 ="), std::string::npos) << Different;
 }
 
+TEST(CSourcePresentation, ALoopLatchGuardKeepsTheWorkAtBodyDepth) {
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc F;
+  F.Name = "pump";
+  F.Entry = 0x1000;
+  F.ReturnType = Word;
+  F.Params = {{"finished", Word}, {"ready", Word}};
+  HighStmt Loop, Choose, Next, Work, Again, Stop, Done;
+  Loop.Kind = StmtKind::For;
+  Choose.Kind = Next.Kind = StmtKind::If;
+  Choose.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, flowWord(0, 8, true));
+  Choose.Addr = 0x1010;
+  Next.Cond = flowWord(1, 8, true);
+  Work.Kind = StmtKind::Call;
+  Work.CallExpr = HighExpr::makeCall("observe", 0x3000, {});
+  Next.Body = {Work};
+  Again.Kind = StmtKind::Continue;
+  Again.Addr = 0x1020;
+  Stop.Kind = StmtKind::Break;
+  Stop.Addr = 0x1030;
+  Done.Kind = StmtKind::Return;
+  Done.RetVal = HighExpr::makeConst(8, 8);
+  Choose.Body = {Work, Next, Again};
+  Loop.Body = {Choose, Stop};
+  F.Body = {Loop, Done};
+  auto Emit = [&](CSourceMap *Map = nullptr) {
+    CEmitterOptions Options;
+    Options.SourceMap = Map;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    return Text;
+  };
+  auto &Tail = F.Body.front().Body.front();
+  HighSourceMap Origins = {
+      observeHighStatement(F.Entry, {Again.Addr, 0}, Tail.Body.back())};
+  CSourceMap Map;
+  Map.HighSources = &Origins;
+  const auto Text = Emit(&Map);
+  EXPECT_EQ(Text, Emit());
+  const auto Head = Text.find("if (finished)");
+  const auto Exit = Text.find("break;");
+  const auto Nested = Text.find("if (ready)");
+  ASSERT_NE(Head, std::string::npos) << Text;
+  ASSERT_NE(Nested, std::string::npos) << Text;
+  EXPECT_LT(Head, Exit);
+  EXPECT_LT(Exit, Nested);
+  EXPECT_EQ(Text.find("continue;"), std::string::npos) << Text;
+  EXPECT_EQ(Head - Text.rfind('\n', Head), Nested - Text.rfind('\n', Nested));
+  ASSERT_EQ(Map.Anchors.size(), 1u);
+  const auto &Span = Map.Anchors.front().Span;
+  EXPECT_EQ(Text.find_first_not_of(" \t", Span.Begin), Head);
+
+  // A continue still has work to skip if this is not the actual latch.
+  F.Body.front().Body.back() = Work;
+  F.Body.front().Body.push_back(Stop);
+  const auto Interior = Emit();
+  EXPECT_LT(Interior.find("continue;"), Interior.find("break;")) << Interior;
+  // With no continue the exit must execute on either outcome.
+  F.Body = {Loop, Done};
+  F.Body.front().Body.front().Body.pop_back();
+  const auto Both = Emit();
+  EXPECT_LT(Both.find("if (ready)"), Both.find("break;")) << Both;
+}
+
+TEST(CSourcePresentation, ALeafReturnStaysWithItsGuardAndKeepsItsOwnSpan) {
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc F;
+  F.Entry = 0x7000;
+  F.Name = "take";
+  F.ReturnType = Word;
+  F.Params = {{"ready", Word}, {"result", Word}};
+  HighStmt Guard, Yes, No;
+  Yes.Addr = 0x7004;
+  Yes.Kind = No.Kind = StmtKind::Return;
+  Yes.RetVal = flowWord(1, 8, true);
+  No.RetVal = HighExpr::makeConst(0, 8);
+  Guard.Kind = StmtKind::If;
+  Guard.Cond = flowWord(0, 8, true);
+  Guard.Body = {Yes};
+  F.Body = {Guard, No};
+  auto Emit = [&](CSourceMap *Map = nullptr) {
+    CEmitterOptions Options;
+    Options.SourceMap = Map;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    return Text;
+  };
+  for (bool Wide : {false, true}) {
+    const std::string Name = Wide ? std::string(96, 'x') : "result";
+    F.Params[1].Name = Name;
+    HighSourceMap Origins = {observeHighStatement(F.Entry, {Yes.Addr, 0}, Yes)};
+    CSourceMap Map;
+    Map.HighSources = &Origins;
+    const auto C = Emit(&Map);
+    EXPECT_EQ(Emit(), C);
+    const std::string Ret = "return " + Name + ";";
+    EXPECT_NE(
+        C.find(Wide ? "if (ready) {\n        " + Ret : "if (ready) " + Ret),
+        std::string::npos)
+        << C;
+    ASSERT_EQ(Map.Anchors.size(), 1u) << C;
+    const auto &Span = Map.Anchors.front().Span;
+    EXPECT_EQ(Span.Begin, C.find(Ret)) << C;
+    EXPECT_GE(Span.End, Span.Begin + Ret.size());
+  }
+  F.Params[1].Name = "result";
+  F.Body.front().Body.front().RetVal = HighExpr::makeUndef(8);
+  const auto Unknown = Emit();
+  EXPECT_NE(Unknown.find("if (ready) {"), std::string::npos) << Unknown;
+  EXPECT_NE(Unknown.find("__builtin_trap()"), std::string::npos) << Unknown;
+  F.Body.front().Body.front() = Yes;
+  HighStmt Before;
+  Before.Kind = StmtKind::Call;
+  Before.CallExpr = HighExpr::makeCall("observe", 0x9000, {});
+  F.Body.front().Body.insert(F.Body.front().Body.begin(), Before);
+  const auto Busy = Emit();
+  EXPECT_NE(Busy.find("if (ready) {"), std::string::npos) << Busy;
+  EXPECT_LT(Busy.find("observe(", Busy.find("if (ready)")),
+            Busy.find("return result;"))
+      << Busy;
+}
+
+TEST(CSourcePresentation, ShortLoopTransfersKeepTheirOwnSourceSpans) {
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc F;
+  F.Name = "feed";
+  F.Entry = 0x1000;
+  F.ReturnType = Word;
+  F.Params = {{"finished", Word}, {"skip", Word}};
+  HighStmt Loop, IfDone, IfSkip, Work, Again, Stop, Done;
+  Loop.Kind = StmtKind::For;
+  IfDone.Kind = IfSkip.Kind = StmtKind::If;
+  IfDone.Cond = flowWord(0, 8, true);
+  IfSkip.Cond = flowWord(1, 8, true);
+  Again.Kind = StmtKind::Continue;
+  Stop.Kind = StmtKind::Break;
+  Stop.Addr = 0x1020;
+  IfDone.Body = {Stop};
+  IfSkip.Body = {Again};
+  Work.Kind = StmtKind::Call;
+  Work.CallExpr = HighExpr::makeCall("observe", 0x3000, {});
+  Done.Kind = StmtKind::Return;
+  Done.RetVal = HighExpr::makeConst(8, 8);
+  Loop.Body = {IfDone, IfSkip, Work};
+  F.Body = {Loop, Done};
+  auto Emit = [&](CSourceMap *Map = nullptr) {
+    CEmitterOptions Options;
+    Options.SourceMap = Map;
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    EXPECT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    return Text;
+  };
+  HighSourceMap Origins = {observeHighStatement(F.Entry, {Stop.Addr, 0}, Stop)};
+  CSourceMap Map;
+  Map.HighSources = &Origins;
+  const auto Text = Emit(&Map);
+  EXPECT_EQ(Emit(), Text);
+  EXPECT_NE(Text.find("if (finished) break;"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("if (skip) continue;"), std::string::npos) << Text;
+  ASSERT_EQ(Map.Anchors.size(), 1u);
+  const auto &Span = Map.Anchors.front().Span;
+  EXPECT_EQ(Span.Begin, Text.find("break;"));
+  EXPECT_GE(Span.End, Span.Begin + 6);
+
+  const std::string LongName(96, 'x');
+  F.Params.front().Name = LongName;
+  const auto Wide = Emit();
+  EXPECT_NE(Wide.find("if (" + LongName + ") {"), std::string::npos) << Wide;
+  EXPECT_NE(Wide.find("if (skip) continue;"), std::string::npos) << Wide;
+  F.Params.front().Name = "finished";
+
+  // Do not lose an assignment, call or a distinct entry on that edge.
+  F.Body.front().Body.front().Body = {Work, Stop};
+  const auto Busy = Emit();
+  EXPECT_NE(Busy.find("if (finished) {"), std::string::npos) << Busy;
+  EXPECT_LT(Busy.find("observe(", Busy.find("if (finished)")),
+            Busy.find("break;"))
+      << Busy;
+}
+
 TEST(CSourcePresentation, AShortExitGuardsTheNestedWorkButNotAnElseIf) {
   const auto Word = NdType::makeInt(8, false);
   HighFunc F;
@@ -2056,6 +2370,60 @@ TEST(CSourcePresentation, PairedGuardsKeepBothTestsOnTheHeader) {
             Join + llvm::StringRef("if (first && ").size());
   EXPECT_LT(Compare.find("second", Join), Compare.find('{', Join)) << Compare;
 
+  // Either test may bypass the action on its true edge. Keep
+  // the original order and the span of the short-circuited test.
+  for (bool SkipFirst : {false, true}) {
+    for (bool SkipSecond : {false, true}) {
+      auto Next = Outer.Body.front();
+      Next.Kind = StmtKind::IfElse;
+      if (SkipSecond)
+        Next.ElseBody.swap(Next.Body);
+      auto Choice = Outer;
+      Choice.Kind = StmtKind::IfElse;
+      Choice.Body = {Next};
+      if (SkipFirst)
+        Choice.ElseBody.swap(Choice.Body);
+      F.Body.front() = Choice;
+      HighSourceMap Tests = {
+          observeHighStatement(F.Entry, {Next.Addr, 0}, Next)};
+      CSourceMap Locations;
+      Locations.HighSources = &Tests;
+      const auto Code = Emit(&Locations);
+      EXPECT_EQ(Code, Emit());
+      const auto Start = Code.find("if (");
+      const auto And = Code.find(" && ", Start);
+      const auto End = Code.find(") {", And);
+      ASSERT_NE(End, std::string::npos) << Code;
+      EXPECT_LT(Code.find("first", Start), And);
+      EXPECT_LT(Code.find("second", And), End);
+      EXPECT_EQ(Code.find('!', Start) < And, SkipFirst);
+      EXPECT_EQ(Code.find('!', And) < End, SkipSecond);
+      EXPECT_NE(Code.find("observe(", End), std::string::npos);
+      EXPECT_EQ(Code.find("if (", Start + 1), std::string::npos) << Code;
+      ASSERT_EQ(Locations.Anchors.size(), 1u);
+      EXPECT_EQ(Locations.Anchors.front().Span.Begin, And + 4);
+      ASSERT_EQ(Locations.Anchors.front().Occurrences.size(), 1u);
+      EXPECT_EQ(Locations.Anchors.front().Occurrences.front().Address,
+                Next.Addr);
+    }
+  }
+
+  // If the inner true and false edges both do work, neither is
+  // a bypass, even if the outer test has an empty true arm.
+  auto Both = Outer.Body.front();
+  Both.Kind = StmtKind::IfElse;
+  Both.ElseBody = {Call};
+  Both.ElseBody.front().CallExpr = HighExpr::makeCall("other", 0x4000, {});
+  F.Body.front() = Outer;
+  F.Body.front().Kind = StmtKind::IfElse;
+  F.Body.front().Body.clear();
+  F.Body.front().ElseBody = {Both};
+  const auto Split = Emit();
+  EXPECT_EQ(Split.find(" && "), std::string::npos) << Split;
+  EXPECT_NE(Split.find("observe("), std::string::npos);
+  EXPECT_NE(Split.find("other("), std::string::npos);
+  F.Body.front() = Outer;
+  F.Body.front().Body.front() = Inner;
   // Both a real action and a jump into the second test require a new line.
   F.Body.front().Body.insert(F.Body.front().Body.begin(), Call);
   EXPECT_EQ(Emit().find(" && "), std::string::npos);
@@ -3664,8 +4032,10 @@ TEST(CSourcePresentation, AnUnsizedImageObjectNamesItsCodeSlots) {
       "define void @raise() {\n"
       "  call void @hook(ptr getelementptr (i8, ptr @__nd_data_100000000, "
       "i64 8256))\n"
-      // A second reference starts inside the same vtable. It reaches both
-      // methods again and must not duplicate their slot bindings.
+      // The second pointer covers the last three slots again.
+      "  call void @hook(ptr getelementptr (i8, ptr @__nd_data_100000000, "
+      "i64 8264))\n"
+      // A third reference starts at the next method. Do not duplicate slots.
       "  call void @hook(ptr getelementptr (i8, ptr @__nd_data_100000000, "
       "i64 8280))\n"
       "  ret void\n}\n",
@@ -3707,6 +4077,7 @@ TEST(CSourcePresentation, AnUnsizedImageObjectNamesItsCodeSlots) {
   Store(0x100002050, 0x8);
   Store(0x100002058, 0x100000900);
   Store(0x100002060, 0x100000980);
+  Store(0x100002068, 0x100000800); // Same target at a different slot.
   Store(0x100002080, 0x100000800);
   Img.Segments.push_back(std::move(Data));
   Section Const;
@@ -3715,7 +4086,8 @@ TEST(CSourcePresentation, AnUnsizedImageObjectNamesItsCodeSlots) {
   Const.Size = Const.FileSz = 0x100;
   Const.Flags = SegmentFlags::Readable;
   Img.Sections.push_back(std::move(Const));
-  Img.CodePtrRelocSlots = {0x100002040, 0x100002058, 0x100002060, 0x100002080};
+  Img.CodePtrRelocSlots = {0x100002040, 0x100002058, 0x100002060, 0x100002068,
+                           0x100002080};
   for (const auto &[Address, Name] :
        std::initializer_list<std::pair<va_t, const char *>>{
            {0x100000800, "_drop_in_place"},
@@ -3741,7 +4113,8 @@ TEST(CSourcePresentation, AnUnsizedImageObjectNamesItsCodeSlots) {
   ASSERT_TRUE(LLVMCEmitter().emit(*Module, Stream, Options, nullptr, &Img));
   Stream.flush();
   EXPECT_NE(Source.find("/* neverd.image-code: 0x100002040=_drop_in_place "
-                        "0x100002058=_take_box 0x100002060=_get */"),
+                        "0x100002058=_take_box 0x100002060=_get "
+                        "0x100002068=_drop_in_place */"),
             std::string::npos)
       << Source;
   EXPECT_EQ(Source.find("0x100002080="), std::string::npos) << Source;

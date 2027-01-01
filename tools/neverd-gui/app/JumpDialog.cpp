@@ -28,6 +28,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QMetaObject>
 #include <QPalette>
 #include <QPushButton>
 #include <QResizeEvent>
@@ -151,9 +152,10 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
   // A splitter can still collapse the list, but while visible it
   // needs room for one complete address even with a scrollbar.
   const auto sample = displayAddress(0, session.bitness() == 64 ? 16 : 8);
+  const QFontMetrics metrics(addresses);
+  const int addressWidth = metrics.horizontalAdvance(sample);
   matches_->setMinimumWidth(
-      QFontMetrics(addresses).horizontalAdvance(sample) + side +
-      config::kSecondaryTextDelegateSecondaryGap +
+      addressWidth + side + config::kSecondaryTextDelegateSecondaryGap +
       2 * config::kSecondaryTextDelegateSecondaryMargin +
       matches_->style()->pixelMetric(QStyle::PM_ScrollBarExtent));
   auto *names = new SecondaryTextDelegate(addresses, matches_,
@@ -170,6 +172,7 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
   // Only disassembly needs an arrow gutter and the zoomed code font.
   // Keep the prompt centered on one uninterrupted surface.
   preview_->viewport()->layout()->setContentsMargins(0, 0, 0, 0);
+  preview_->viewport()->installEventFilter(this);
   const int inset = config::kWorkbenchStyleDialogSpacing;
   previewHint_->setContentsMargins(inset, 0, inset, 0);
   previewHint_->setBackgroundRole(QPalette::Base);
@@ -192,6 +195,8 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
   auto *footer = new FlowLayout;
   auto *context = new QHBoxLayout;
   target_ = new JumpTarget(windowIcon(), session_.bitness(), this);
+  target_->setMinimumSize(addressWidth + side + target_->layout()->spacing(),
+                          qMax(side, metrics.height()));
   context->addWidget(target_);
   hint_->setObjectName(QStringLiteral("jumpStatus"));
   hint_->setProperty("statusLine", true);
@@ -374,6 +379,11 @@ void JumpDialog::updatePanes() {
     status = tr("%n matches", "", totalMatches_);
   else if (!namesError_.isEmpty())
     status = workerDiagnostic("names", namesError_);
+  // Let the count wrap above the buttons before the address arrives. Otherwise
+  // each new selection collapses and then restores that row in a narrow dialog.
+  auto policy = target_->sizePolicy();
+  policy.setRetainSizeWhenHidden(rows && !status.isEmpty());
+  target_->setSizePolicy(policy);
   hint_->setText(status);
   // A numeric position has no strong text direction. Anchor it to the
   // trailing edge of the dialog, not the direction of the digits.
@@ -419,6 +429,27 @@ void JumpDialog::updatePreview() {
 }
 
 bool JumpDialog::eventFilter(QObject *object, QEvent *event) {
+  // A splitter cannot see the wrapped prompt inside a scroll area. Fit the
+  // viewport after the resize, and release the space once the prompt is gone.
+  if ((event->type() == QEvent::Resize ||
+       event->type() == QEvent::LayoutRequest) &&
+      object == preview_->viewport()) {
+    QMetaObject::invokeMethod(
+        preview_,
+        [view = preview_] {
+          auto *viewport = view->viewport();
+          if (!viewport->isVisible())
+            return;
+          const int text =
+              viewport->layout()->totalHeightForWidth(viewport->width());
+          const int height = text + view->height() - viewport->height();
+          const int floor =
+              height > view->minimumSizeHint().height() ? height : 0;
+          if (view->minimumHeight() != floor)
+            view->setMinimumHeight(floor);
+        },
+        Qt::QueuedConnection);
+  }
   if (object == input_ && event->type() == QEvent::KeyPress) {
     const auto *key = static_cast<QKeyEvent *>(event);
     if (!(key->modifiers() & ~Qt::KeypadModifier)) {

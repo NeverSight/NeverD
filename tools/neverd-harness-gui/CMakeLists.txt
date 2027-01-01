@@ -159,6 +159,22 @@ else()
   qt_generate_deploy_qml_app_script(TARGET neverd-harness-gui OUTPUT_SCRIPT _harness_deploy_script
     NO_UNSUPPORTED_PLATFORM_ERROR)
 endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CROSSCOMPILING)
+  # Qt 6 skips Linux runtime deployment when cross-compiling, which leaves the
+  # Qt libraries and plugins out of the package. Use Qt's generic deploy path.
+  qt_generate_deploy_script(TARGET neverd-harness-gui OUTPUT_SCRIPT _harness_deploy_script
+    CONTENT "
+include(\"${CMAKE_BINARY_DIR}/.qt/QtDeploySupport.cmake\")
+include(\"\${CMAKE_CURRENT_LIST_DIR}/neverd-harness-gui-plugins.cmake\" OPTIONAL)
+include(\"${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDLinuxCrossDeploy.cmake\")
+qt6_deploy_qml_imports(TARGET neverd-harness-gui PLUGINS_FOUND plugins_found)
+qt6_deploy_runtime_dependencies(
+    EXECUTABLE \"$<TARGET_FILE:neverd-harness-gui>\"
+    ADDITIONAL_MODULES \${plugins_found}
+    GENERATE_QT_CONF
+)
+")
+endif()
 install(SCRIPT ${_harness_deploy_script})
 
 if(BUILD_TESTING)
@@ -193,7 +209,8 @@ if(BUILD_TESTING)
   if(APPLE)
     target_link_libraries(NeverDHarnessAppearanceTests PRIVATE "-framework AppKit")
   elseif(MSVC)
-    target_compile_options(NeverDHarnessAppearanceTests PRIVATE /utf-8)
+    # The appearance suite exceeds the standard COFF section limit.
+    target_compile_options(NeverDHarnessAppearanceTests PRIVATE /utf-8 /bigobj)
   endif()
   # On Windows the CTest output pipe can be empty even on assertion failure.
   add_test(NAME NeverDHarness.Appearance COMMAND NeverDHarnessAppearanceTests

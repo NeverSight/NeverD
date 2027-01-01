@@ -51,18 +51,28 @@ def load_mapping(path: Path) -> dict[str, str]:
 def iter_sources():
     for root in SEARCH_ROOTS:
         base = REPO / root
-        if not base.is_dir():
+        if base.is_symlink() or not base.is_dir():
             continue
-        # Prune excluded subtrees before visiting their contents.
-        for directory, subdirs, filenames in os.walk(base):
-            subdirs[:] = [name for name in subdirs
-                          if not name.startswith(SKIP_DIR_PREFIXES)]
-            for name in filenames:
-                if name.startswith(SKIP_DIR_PREFIXES):
-                    continue
-                path = Path(directory) / name
-                if path.suffix in SUFFIXES and path.is_file():
-                    yield path
+        pending = [base]
+        while pending:
+            directory = pending.pop()
+            try:
+                entries = os.scandir(directory)
+            except OSError:
+                # Match os.walk's default handling of unreadable directories.
+                continue
+            with entries:
+                for entry in entries:
+                    if entry.name.startswith(SKIP_DIR_PREFIXES):
+                        continue
+                    # Never select a symlink as a source or descend through it.
+                    # Reuse directory-entry type information rather than stat
+                    # each individual path again.
+                    if entry.is_dir(follow_symlinks=False):
+                        pending.append(Path(entry.path))
+                    elif (Path(entry.name).suffix in SUFFIXES and
+                          entry.is_file(follow_symlinks=False)):
+                        yield Path(entry.path)
 
 
 def build_pattern(mapping: dict[str, str]) -> re.Pattern[str]:

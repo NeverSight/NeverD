@@ -32,6 +32,10 @@ class MachOObjectFile;
 class MachOUniversalBinary;
 } // namespace llvm::object
 
+namespace neverd::coff_loader {
+struct VersionInfo;
+} // namespace neverd::coff_loader
+
 namespace neverd::object {
 
 enum class Coordinate { File, Slice, Member, Decoded, RVA, VA, VM, PC };
@@ -154,6 +158,13 @@ std::string hex(uint64_t Value);
 llvm::json::Object spanJSON(const Span &);
 llvm::json::Object failure(llvm::StringRef Code, llvm::StringRef Message);
 
+std::optional<llvm::json::Object>
+inspectUnreal(llvm::MemoryBufferRef, const llvm::json::Object &, Report &);
+void inspectUnrealFingerprint(Report &);
+std::optional<llvm::json::Object> unrealSymbolEvidence(llvm::StringRef Symbol,
+                                                        llvm::StringRef Lane);
+void inspectUnrealModule(Report &, const coff_loader::VersionInfo &);
+
 llvm::Error inspectCOFF(const llvm::object::COFFObjectFile &, Report &);
 llvm::Error inspectEVM(llvm::MemoryBufferRef, const llvm::json::Object &,
                        Report &);
@@ -209,6 +220,7 @@ extractRPXSection(llvm::StringRef File, const llvm::json::Value &Member);
 /// relocations, or the headers and segments of an encrypted one; and the bytes
 /// of the segment \p Member names by its index, expanded where the file
 /// compresses them.
+bool inspectGameBoyAdvance(llvm::StringRef File, Report &);
 llvm::Error inspectVita(llvm::StringRef File, Report &);
 llvm::Expected<std::vector<uint8_t>>
 extractVitaSegment(llvm::StringRef File, const llvm::json::Value &Member);

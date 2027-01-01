@@ -40,6 +40,15 @@ class PointerContext final : public NullDebugContext {
 public:
   std::map<va_t, FunctionSym> Functions;
   std::vector<va_t> BoundEntries;
+  std::map<va_t, AuthenticatedReturnValueState> Returns;
+  bool hasAuthenticatedFunctionSignatures() const override {
+    return !Returns.empty();
+  }
+  AuthenticatedReturnValueState
+  resolveAuthenticatedReturnValueState(va_t Entry) const override {
+    const auto It = Returns.find(Entry);
+    return It == Returns.end() ? AuthenticatedReturnValueState{} : It->second;
+  }
   llvm::ArrayRef<va_t> boundFunctionEntries() const override {
     return BoundEntries;
   }
@@ -297,6 +306,117 @@ int main(void) {
       Program, {"-O2", "-Werror=incompatible-pointer-types"});
 }
 
+TEST(LLVMCSourcePointers, OmittedVoidCalleeKeepsItsAuthenticatedPointer) {
+  // Only the caller is selected. Its machine call has an unused word result,
+  // while the omitted definition takes a pointer and returns nothing.
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare i64 @advance(i64)
+    define void @update(i64 %address) {
+      call i64 @advance(i64 %address)
+      ret void
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  constexpr va_t Entry = 0x2000;
+  rewrite_source::setOriginalVA(*Module->getFunction("advance"), Entry);
+  PointerContext Debug;
+  auto &Signature = Debug.Functions[Entry];
+  Signature.Addr = Entry;
+  Signature.Name = "advance";
+  Signature.Params = {{"cursor", NdType::makePtr(NdType::makeInt(8, false))}};
+  Signature.ReturnType = NdType::makeVoid();
+  CEmitterOptions Options;
+  Options.TheArch = Arch::AArch64;
+  Options.Format = BinaryFormat::ELF;
+  const auto Emit = [&] {
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    EXPECT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug));
+    return Source;
+  };
+  const auto ExpectMachine = [&] {
+    const auto Source = Emit();
+    EXPECT_NE(Source.find("uint64_t advance(uint64_t);"), std::string::npos)
+        << Source;
+  };
+  ExpectMachine();
+  Debug.Returns[Entry] = {AuthenticatedReturnKind::Integer, 8};
+  ExpectMachine();
+  Debug.Returns[Entry] = {AuthenticatedReturnKind::NoValue, 0};
+  Signature.Addr = Entry - 4;
+  Signature.Size = 8;
+  ExpectMachine();
+  Signature.Addr = Entry;
+  Signature.PlatformConvention = false;
+  ExpectMachine();
+  Signature.PlatformConvention = true;
+  Options.PreserveLLVMFunctionTypes = true;
+  ExpectMachine();
+  Options.PreserveLLVMFunctionTypes = false;
+  // An omitted definition cannot establish that it ignores the upper word.
+  const auto Cursor = Signature.Params.front().second;
+  Signature.Params.front().second = NdType::makeInt(4, false);
+  ExpectMachine();
+  Signature.Params.front().second = Cursor;
+  const auto Source = Emit();
+  ASSERT_NE(Source.find("void advance("), std::string::npos) << Source;
+  const std::string Program = Source + R"c(
+void advance(uint64_t *cursor) { ++*cursor; }
+int main(void) {
+  uint64_t value = UINT64_C(0x100000003);
+  update((uintptr_t)&value);
+  return value != UINT64_C(0x100000004);
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program, {Level});
+}
+
+TEST(LLVMCSourcePointers, OneLiveCallKeepsTheOmittedResultForAllCallers) {
+  constexpr va_t Entry = 0x2000;
+  PointerContext Debug;
+  auto &Signature = Debug.Functions[Entry];
+  Signature.Addr = Entry;
+  Signature.Name = "consume";
+  Signature.Params = {{"cursor", NdType::makePtr(NdType::makeInt(8, false))}};
+  Signature.ReturnType = NdType::makeVoid();
+  Debug.Returns[Entry] = {AuthenticatedReturnKind::NoValue, 0};
+  CEmitterOptions Options;
+  Options.TheArch = Arch::AArch64;
+  Options.Format = BinaryFormat::ELF;
+  // With opaque pointers a second call to the same declaration may have
+  // another function type. Its live result still rules out a void prototype.
+  for (unsigned Bits : {64u, 32u}) {
+    SCOPED_TRACE(Bits);
+    llvm::LLVMContext Context;
+    llvm::Module Module("calls", Context);
+    Module.setDataLayout("e-p:64:64");
+    llvm::IRBuilder<> IR(Context);
+    auto *Word = IR.getInt64Ty();
+    auto *Type = llvm::FunctionType::get(Word, {Word}, false);
+    auto *Consume = llvm::Function::Create(
+        Type, llvm::GlobalValue::ExternalLinkage, "consume", Module);
+    rewrite_source::setOriginalVA(*Consume, Entry);
+    auto *Observe = llvm::Function::Create(
+        Type, llvm::GlobalValue::ExternalLinkage, "observe", Module);
+    IR.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", Observe));
+    auto *Live = llvm::FunctionType::get(IR.getIntNTy(Bits), {Word}, false);
+    auto *Value = IR.CreateCall(Live, Consume, {Observe->getArg(0)});
+    IR.CreateCall(Consume, {Observe->getArg(0)});
+    IR.CreateRet(IR.CreateZExtOrTrunc(Value, Word));
+    ASSERT_FALSE(llvm::verifyModule(Module, &llvm::errs()));
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(Module, OS, Options, &Debug));
+    EXPECT_NE(Source.find("uint64_t consume(uint64_t);"), std::string::npos)
+        << Source;
+  }
+}
+
 TEST(LLVMCSourcePointers, LiveMachineResultOutranksASyntheticVoidMember) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;
@@ -489,6 +609,73 @@ int main(void) {
         source_call_execution_test::compileAndRun(Program, {Level});
     }
   }
+}
+
+TEST(LLVMCSourcePointers, AtomicWordsInsideARecordKeepTheirIntegerWidth) {
+  // One word is a complete wrapper record, the other an array of bytes.
+  // Neither enclosing type is an operand type for an integer atomic builtin.
+  auto Word = NdType::makeInt(4, false);
+  auto Counter = NdType::makeNamedRecord("Counter", 4);
+  Counter->FieldDisplayNames = {"value"};
+  Counter->FieldDisplayOffsets = {0};
+  Counter->FieldDisplayTypes = {Word};
+  auto Slot = NdType::makeNamedRecord("Slot", 12);
+  Slot->FieldDisplayNames = {"refs", "bytes", "guard"};
+  Slot->FieldDisplayOffsets = {0, 4, 8};
+  Slot->FieldDisplayTypes = {
+      Counter, NdType::makeArray(NdType::makeInt(1, false), 4, 4), Word};
+
+  PointerContext Debug;
+  auto &Signature = Debug.Functions[0x1000];
+  Signature.Addr = 0x1000;
+  Signature.Name = "update_words";
+  Signature.Params = {{"slot", NdType::makePtr(Slot)}, {"delta", Word}};
+  Signature.ReturnType = Word;
+  CEmitterOptions Options;
+  Options.TheArch = Arch::AArch64;
+  Options.Format = BinaryFormat::ELF;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions Definitions;
+    Definitions.Text = "struct Counter { uint32_t value; };\n"
+                       "struct Slot { struct Counter refs; "
+                       "uint8_t bytes[4]; uint32_t guard; };\n";
+    Definitions.Records =
+        Definitions.Tags = {{"Counter", false}, {"Slot", false}};
+    return Definitions;
+  };
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    define i32 @update_words(ptr %slot, i32 %delta) {
+      %old = atomicrmw add ptr %slot, i32 %delta monotonic, align 4
+      %next = getelementptr i8, ptr %slot, i64 4
+      %prior = atomicrmw xchg ptr %next, i32 %old acq_rel, align 4
+      ret i32 %prior
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  rewrite_source::setOriginalVA(*Module->getFunction("update_words"), 0x1000);
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug));
+  EXPECT_NE(Source.find("->refs.value"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("__ATOMIC_RELAXED"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("__ATOMIC_ACQ_REL"), std::string::npos) << Source;
+  const std::string Program = Source + R"c(
+int main(void) {
+  struct Slot slot = {{0xfffffffeu}, {0}, 0x11223344};
+  uint32_t before = 0x72836415, after;
+  __builtin_memcpy(slot.bytes, &before, sizeof(before));
+  uint32_t result = update_words(&slot, 7);
+  __builtin_memcpy(&after, slot.bytes, sizeof(after));
+  return result != before || slot.refs.value != 5 ||
+         after != 0xfffffffeu || slot.guard != 0x11223344;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program, {Level});
 }
 
 TEST(LLVMCSourcePointers, APrototypeParameterCannotHideALaterTypeName) {
@@ -894,6 +1081,83 @@ struct NodeProgram {
   }
 };
 
+TEST(LLVMCSourcePointers, AddressArithmeticCanWrapBeforeTheNullTest) {
+  NodeProgram Program(R"(
+    target datalayout = "e-p:64:64"
+    define i64 @next_address(ptr %node) {
+      %bits = ptrtoint ptr %node to i64
+      %next = add i64 %bits, 8
+      %wrapped = icmp eq i64 %next, 0
+      br i1 %wrapped, label %end, label %more
+    end:
+      ret i64 91
+    more:
+      ret i64 %next
+    }
+  )");
+  const std::string Text =
+      Program.print("next_address", "node", NdType::makePtr(Program.Node));
+  // Neither the addition nor the comparison reads a node.
+  EXPECT_EQ(Text.find("node->"), std::string::npos) << Text;
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(
+        Text + R"(
+      int main(void) {
+        Node item = {0, 43};
+        return next_address(0) != 8 ||
+               next_address(&item) != (uintptr_t)&item.value ||
+               (sizeof(uintptr_t) == 8 &&
+                next_address((Node *)(UINTPTR_MAX - 7)) != 91);
+      }
+    )",
+        {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
+}
+
+TEST(LLVMCSourcePointers, TestTheComputedAddressBeforeReadingTheField) {
+  for (const char *Offset : {
+           "%address = getelementptr i8, ptr %node, i64 8",
+           "%bits = ptrtoint ptr %node to i64\n"
+           "      %sum = add i64 %bits, 8\n"
+           "      %address = inttoptr i64 %sum to ptr",
+       }) {
+    const std::string IR = std::string(R"(
+      target datalayout = "e-p:64:64"
+      define i64 @read_if_present(ptr %node) {
+        )") + Offset + R"(
+        %end = icmp eq ptr %address, null
+        br i1 %end, label %wrapped, label %check
+      wrapped:
+        ret i64 91
+      check:
+        %missing = icmp eq ptr %node, null
+        br i1 %missing, label %empty, label %read
+      empty:
+        ret i64 39
+      read:
+        %value = load i64, ptr %address
+        ret i64 %value
+      }
+    )";
+    NodeProgram Program(IR.c_str());
+    const std::string Text =
+        Program.print("read_if_present", "node", NdType::makePtr(Program.Node));
+    // Only the read needs a live object. The comparison can see a wrapped sum.
+    EXPECT_EQ(Text.find("&node->"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("node->value"), std::string::npos) << Text;
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Text + R"(
+        int main(void) {
+          Node item = {0, 17};
+          return read_if_present(0) != 39 || read_if_present(&item) != 17 ||
+                 (sizeof(uintptr_t) == 8 &&
+                  read_if_present((Node *)(UINTPTR_MAX - 7)) != 91);
+        }
+      )",
+          {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
+  }
+}
+
 // Behind a pointer to a record's pointer lies that pointer. It is no member
 // of the record, which would be read one pointer too early.
 TEST(LLVMCSourcePointers, ARecordsPointerIsReachedThroughItsOwn) {
@@ -1083,6 +1347,72 @@ TEST(LLVMCSourcePointers, ComplexResultIdentitySurvivesCallsAndSerialization) {
         source_call_execution_test::compileAndRun(Source, {Optimization});
     }
   }
+}
+
+TEST(LLVMCSourcePointers, TableCallsKeepConvertedAddressesAndOverlappingBits) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+target datalayout = "e-p:64:64"
+define i64 @from_table(ptr %object, i64 %arg) {
+  %table = load i64, ptr %object
+  %entry = add i64 %table, 8
+  %at = inttoptr i64 %entry to ptr
+  %bits = load i64, ptr %at
+  %low = trunc i64 %bits to i63
+  %callee = inttoptr i63 %low to ptr
+  %result = call i64 %callee(i64 %arg)
+  ret i64 %result
+}
+define i64 @from_base(ptr %object, i64 %arg) {
+  %bits = load i64, ptr %object
+  %low = trunc i64 %bits to i63
+  %table = zext i63 %low to i64
+  %entry = add i64 %table, 8
+  %at = inttoptr i64 %entry to ptr
+  %word = load i64, ptr %at
+  %callee = inttoptr i64 %word to ptr
+  %result = call i64 %callee(i64 %arg)
+  ret i64 %result
+}
+define i64 @from_or(ptr %object, i64 %arg) {
+  %table = load i64, ptr %object
+  %entry = or i64 %table, 8
+  %at = inttoptr i64 %entry to ptr
+  %word = load i64, ptr %at
+  %callee = inttoptr i64 %word to ptr
+  %result = call i64 %callee(i64 %arg)
+  ret i64 %result
+}
+)",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, {}));
+  // Both table entries are callable. The address of the second already
+  // has bit 3 set, so OR selects it again while addition skips to the third.
+  // A tag in either loaded word must disappear before using the pointer.
+  Source += R"c(
+static uint64_t selected(uint64_t x) { return x + 7; }
+static uint64_t other(uint64_t x) { return x + 9; }
+int main(void) {
+    _Alignas(16) uint64_t slots[3] = { 0, (uintptr_t)selected, (uintptr_t)other };
+    uint64_t base = (uintptr_t)&slots[1];
+    if (from_or(&base, 1) != 8) return 1;
+    const uint64_t tag = UINT64_C(1) << 63;
+    base = (uintptr_t)slots;
+    if ((slots[1] | base) & tag) return 0;
+    slots[1] |= tag;
+    if (from_table(&base, 2) != 9) return 2;
+    slots[1] &= ~tag;
+    base |= tag;
+    if (from_base(&base, 3) != 10) return 3;
+    return 0;
+}
+)c";
+  for (auto Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Source, {Level});
 }
 
 TEST(LLVMCSourcePointers, ARM64ImageBackedImportLoadBelongsToItsCalleeUse) {
@@ -1349,6 +1679,8 @@ TEST(LLVMCSourcePointers, PassFrameBytesToAHeaderObjectPointer) {
   llvm::raw_string_ostream Stream(Source);
   ASSERT_TRUE(LLVMCEmitter().emit(*Module, Stream, Options));
   ASSERT_NE(Source.find("#include <signal.h>"), std::string::npos) << Source;
+  EXPECT_LT(Source.find("#undef sigemptyset\n"), Source.find("sigemptyset("))
+      << Source;
   EXPECT_NE(Source.find("sigemptyset((void *)"), std::string::npos) << Source;
   source_call_execution_test::checkSyntax(
       Source, {"-std=gnu11", "-Werror=incompatible-pointer-types"});

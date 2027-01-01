@@ -13,9 +13,16 @@
 #include "ComputedBranchScalars.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/support/BinaryEncoding.h"
+
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -24,6 +31,7 @@
 #include <optional>
 #include <set>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace neverd {
@@ -50,6 +58,74 @@ bool hasTotalBranchScalarShape(const MedOp &Op) {
 }
 
 namespace {
+// A writable mapping does not prove that slot i still selects target i.
+// It also does not change how the machine computes a PC from the bytes it
+// fetched. Keep the observed load, not the table index or a relocated PC.
+// The switch's ordinary value-dispatch default rejects every other value.
+bool kernelOffsetTable(const JumpTable &JT, const LowFunc &Low) {
+  const unsigned W = JT.EntrySize;
+  return JT.MutatedUnsafe && !JT.AnalysisOnly && !JT.ValueDispatch &&
+         Low.UnsafeIndirectBranchAddresses.contains(JT.InsnAddr) &&
+         JT.IndexDomainAuthenticated && JT.HasBaseAddr && JT.HasTargetBase &&
+         JT.IsRelative && JT.HasDispatchSlotMap && !JT.TwoLevelIndex &&
+         !JT.TwoTableSelect && !JT.PreScaledIndex &&
+         JT.SuppressibleRelocationSlots.empty() &&
+         (W == 1 || W == 2 || W == 4) && JT.IsSigned == (W == 4) &&
+         JT.EntryStride == W && JT.AuthenticatedTableLoads.size() == 1 &&
+         JT.AuthenticatedTableLoads.front().Size == W &&
+         JT.AuthenticatedTableLoads.front().Addr == JT.TableLoadAddr &&
+         JT.TableLoadAddr < JT.InsnAddr && JT.InsnAddr < InvalidVA - 4 &&
+         ((JT.TableLoadAddr | JT.InsnAddr | JT.TargetBase) & 3) == 0 &&
+         !JT.Targets.empty() &&
+         JT.Targets.size() <= limits::kMaxJumpTableEntries &&
+         JT.Targets.size() == JT.SlotIndices.size();
+}
+
+void dispatchOnOffset(JumpTable &JT, const LowOp &Read,
+                      const BinaryImage &Img) {
+  const unsigned W = JT.EntrySize;
+  const size_t N = JT.Targets.size();
+  if (Read.Output.Size != W ||
+      Read.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      (Read.Opcode != NdOp::LOAD && !lowAArch64AddressLoadShapeIsValid(Read)) ||
+      Img.AArch64LinuxKernel->mayPatchInstructions(Img, JT.TableLoadAddr,
+                                                   JT.InsnAddr + 4) ||
+      Img.hasBytePatchIn(JT.BaseAddr, W * N))
+    return;
+  const auto *Bytes = Img.readVA(JT.BaseAddr, W * N);
+  if (!Bytes)
+    return;
+
+  JumpTable Value;
+  Value.InsnAddr = JT.InsnAddr;
+  Value.ValueDispatch = true;
+  Value.MutatedUnsafe = true;
+  Value.SelectorUseRefs.push_back({Read.Addr, Read.Seq, Read.Opcode,
+                                   JumpTableSelectorUseRef::ValueRole::Output,
+                                   0, Read.Output.Size});
+  // Compact entries count instructions. A signed word counts bytes.
+  // Recheck each physical slot before replacing the copied MedIR record;
+  // repeated offsets have one case, in first occurrence order.
+  llvm::DenseSet<va_t> Seen;
+  Seen.reserve(N);
+  for (size_t I = 0; I < N; ++I, Bytes += W) {
+    const int64_t Label = W == 4   ? int64_t(readLE<int32_t>(Bytes))
+                          : W == 2 ? int64_t(readLE<uint16_t>(Bytes))
+                                   : int64_t(*Bytes);
+    const int64_t Offset = W == 4 ? Label : Label * 4;
+    if (JT.SlotIndices[I] != I || Offset % 4 ||
+        (Offset < 0 ? JT.TargetBase < uint64_t(-Offset)
+                    : JT.TargetBase >= InvalidVA - uint64_t(Offset)) ||
+        JT.TargetBase + Offset != JT.Targets[I])
+      return;
+    if (Seen.insert(JT.Targets[I]).second) {
+      Value.Targets.push_back(JT.Targets[I]);
+      Value.CaseLabels.push_back(Label);
+    }
+  }
+  JT = std::move(Value);
+}
+
 using Key = std::tuple<MedVar::VarKind, int, int, uint16_t>;
 Key key(const MedVar &V) { return {V.Kind, V.Id, V.SSAVer, V.Size}; }
 
@@ -71,6 +147,39 @@ bool physicalTargetSelector(const JumpTable &JT) {
   return true;
 }
 } // namespace
+
+void bindAArch64KernelOffsets(MedFunc &F, const LowFunc &Low,
+                              const BinaryImage &Image) {
+  if (Image.IsRelocatable || F.AnalysisOnly || !Low.hasCompleteLiftCoverage())
+    return;
+  // Arm64 register-indexed reads can be checked address intrinsics. Match
+  // the resolver's exact output occurrence, never another register lifetime.
+  using Occurrence = std::pair<va_t, int>;
+  llvm::SmallDenseMap<Occurrence, const LowOp *, 4> Loads;
+  for (const auto &JT : F.JumpTables)
+    if (kernelOffsetTable(JT, Low))
+      Loads.try_emplace(
+          Occurrence{JT.TableLoadAddr, JT.AuthenticatedTableLoads.front().Seq},
+          nullptr);
+  if (Loads.empty())
+    return;
+  for (const auto &Block : Low.Blocks)
+    for (const auto &Op : Block.Ops)
+      if (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::INTRINSIC) {
+        auto It = Loads.find({Op.Addr, Op.Seq});
+        if (It == Loads.end())
+          continue;
+        if (It->second)
+          Loads.erase(It);
+        else
+          It->second = &Op;
+      }
+  for (auto &JT : F.JumpTables)
+    if (kernelOffsetTable(JT, Low))
+      if (const auto *Read = Loads.lookup(
+              {JT.TableLoadAddr, JT.AuthenticatedTableLoads.front().Seq}))
+        dispatchOnOffset(JT, *Read, Image);
+}
 
 bool preserveComputedBranchScalars(MedFunc &F, const BinaryImage &Image) {
   std::map<va_t, std::pair<JumpTableSelectorUseRef, bool>> Selectors;

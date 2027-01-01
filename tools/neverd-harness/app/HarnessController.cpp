@@ -19,6 +19,7 @@
 #include "project/MemoryStore.h"
 #include "runtime/Collaboration.h"
 #include "runtime/CollaborationAgent.h"
+#include "runtime/HarnessLoop.h"
 #include "runtime/ProjectWork.h"
 
 #include <QCoreApplication>
@@ -33,8 +34,10 @@
 #include <QLockFile>
 #include <QMap>
 #include <QProcess>
+#include <QSslConfiguration>
 #include <QStandardPaths>
 #include <QStringDecoder>
+#include <QThreadPool>
 #include <QUrl>
 #include <QUuid>
 #include <QtConcurrentRun>
@@ -398,6 +401,15 @@ bool HarnessController::initialize(QString &error) {
       }
       if (!KnownDirectories.contains(entry.toString()))
         KnownDirectories.append(entry.toString());
+    }
+    if (HarnessLoop::shouldPrepareReadTls(Profile, Access)) {
+      // The first HTTPS post can synchronously initialize the TLS backend
+      // on the UI thread. Overlap only Qt's local defaults with opening the
+      // workspace. Never open a socket, retain a configuration or queue
+      // work behind another job. Leave a worker for credential loading.
+      auto *pool = QThreadPool::globalInstance();
+      if (pool->maxThreadCount() - pool->activeThreadCount() > 1)
+        pool->tryStart([] { (void)QSslConfiguration::defaultConfiguration(); });
     }
     // A listed folder that does not open stays listed, with the reason: a
     // drive may be away for a day, and the person removes what is gone.

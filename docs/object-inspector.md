@@ -8,6 +8,45 @@ Object Inspector reads the stored structure of a local artifact before NeverD
 starts program analysis. The CLI, the version 1 C API (`neverd_object_inspector_json_v1`), and the workbench use
 the same queries, field IDs, coordinates, diagnostics, and validation rules.
 
+## Unreal Engine version evidence
+
+Open an asset or `Build.version` in **Object Inspector → Headers**. For a
+Windows module, choose **Version Information**. The same rows are available
+in the CLI and through the object inspector C API.
+
+```sh
+neverd objdump example.uasset --headers --json
+neverd objdump Build.version --headers
+neverd objdump Example.dll --table=version --json
+```
+
+- `summary.unreal_file` identifies an exact SHA-256 file match in the
+  [fingerprint database](../signatures/engines/unreal/fingerprints.json).
+  UE1 and UE2 controls are marked `out_of_scope`. Matching a file never
+  identifies other files in its directory.
+- `summary.unreal_serialization` lists candidate series for a little-endian
+  package version prefix. A value shared by several releases or disputed
+  by source tables remains ambiguous. A tag alone cannot establish UDK
+  identity. This reader does not validate the rest of the asset.
+- `summary.unreal_build` records a manifest declaration. A zero changelist
+  appears as null. `summary.unreal_module` on the PE version page compares
+  the fixed file version with the release branch in a single version
+  resource. A disagreement is a conflict. Numeric product strings alone
+  cannot identify Unreal.
+- PE import rows can carry `evidence.unreal_symbol`, and export rows can
+  carry `evidence.unreal_symbols`, when a decorated name begins with a
+  catalogued MSVC class/name prefix from the Unreal symbol table. An
+  `import_prefix` match proves only that this module references the symbol
+  through its import table. An `export_prefix` match proves only that the
+  module publishes that name. Neither result locates an implementation in a
+  stripped binary, chooses an ABI, or creates a machine-code pattern.
+
+Initialize the pinned `signatures` submodule before configuring CMake to
+embed its tables in the inspector. Reconfigure after initializing a missing
+submodule. Without them, package and manifest reports show
+`unreal_database: false` and retain stored fields without inferring a series.
+These read-only results never choose an ABI or apply function names.
+
 ## Inspect an artifact
 
 ```sh

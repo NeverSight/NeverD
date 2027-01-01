@@ -260,6 +260,20 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
 else()
   qt_generate_deploy_app_script(TARGET neverd-gui OUTPUT_SCRIPT deploy_script
     NO_UNSUPPORTED_PLATFORM_ERROR)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CROSSCOMPILING)
+    # Qt 6 skips Linux runtime deployment when cross-compiling. Deploy the Qt
+    # libraries, plugins and translations with Qt's generic deploy path.
+    qt_generate_deploy_script(TARGET neverd-gui OUTPUT_SCRIPT deploy_script
+      CONTENT "
+include(\"${CMAKE_BINARY_DIR}/.qt/QtDeploySupport.cmake\")
+include(\"\${CMAKE_CURRENT_LIST_DIR}/neverd-gui-plugins.cmake\" OPTIONAL)
+include(\"${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDLinuxCrossDeploy.cmake\")
+qt6_deploy_runtime_dependencies(
+    EXECUTABLE \"$<TARGET_FILE:neverd-gui>\"
+    GENERATE_QT_CONF
+)
+")
+  endif()
 endif()
 install(SCRIPT ${deploy_script})
 # Applications remain independent executables, with one build/install entry

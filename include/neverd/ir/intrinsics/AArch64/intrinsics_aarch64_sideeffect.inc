@@ -8,14 +8,22 @@
 SIDEEFFECT(Intrinsic::Dmb);
 SIDEEFFECT(Intrinsic::Dsb);
 SIDEEFFECT(Intrinsic::Isb);
+SIDEEFFECT(Intrinsic::A64_Psb);
+SIDEEFFECT(Intrinsic::A64_Tsb);
+SIDEEFFECT(Intrinsic::A64_Sb);
+SIDEEFFECT(Intrinsic::A64_Brb);
+SIDEEFFECT(Intrinsic::A64_Trcit);
 // hints
 SIDEEFFECT(Intrinsic::Yield_A64);
 SIDEEFFECT(Intrinsic::Wfe);
 SIDEEFFECT(Intrinsic::Wfi);
+SIDEEFFECT(Intrinsic::A64_Wfet);
+SIDEEFFECT(Intrinsic::A64_Wfit);
 SIDEEFFECT(Intrinsic::Sev);
 SIDEEFFECT(Intrinsic::Sevl);
 // traps / system
 SIDEEFFECT(Intrinsic::Brk);
+SIDEEFFECT(Intrinsic::A64_LinuxCFIBreak);
 SIDEEFFECT(Intrinsic::Hlt_A64);
 SIDEEFFECT(Intrinsic::Udf_A64);
 SIDEEFFECT(Intrinsic::Svc);
@@ -23,6 +31,8 @@ SIDEEFFECT(Intrinsic::Hvc);
 SIDEEFFECT(Intrinsic::Smc);
 SIDEEFFECT(Intrinsic::Eret);
 SIDEEFFECT(Intrinsic::A64_Clrex);
+SIDEEFFECT(Intrinsic::A64_CounterOrdering);
+SIDEEFFECT(Intrinsic::A64_LinuxAlternativeLoad);
 SIDEEFFECT(Intrinsic::A64_SetFPSR);
 SIDEEFFECT(Intrinsic::A64_SetFPCR);
 // Predicated SVE stores mutate only their active memory lanes.
@@ -33,6 +43,11 @@ SIDEEFFECT(Intrinsic::A64_WspWrite);
 SIDEEFFECT(Intrinsic::A64_WspZeroExtend);
 // MTE allocation-tag stores mutate tag memory.
 SIDEEFFECT(Intrinsic::Stg);
+SIDEEFFECT(Intrinsic::Stzg);
+SIDEEFFECT(Intrinsic::St2g);
+SIDEEFFECT(Intrinsic::Stz2g);
+SIDEEFFECT(Intrinsic::Stgm);
+SIDEEFFECT(Intrinsic::Stzgm);
 // cache / TLB
 SIDEEFFECT(Intrinsic::Dc);
 SIDEEFFECT(Intrinsic::A64_SveRegisterTransfer);

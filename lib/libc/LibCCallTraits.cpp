@@ -14,7 +14,6 @@
 #include "neverd/Common.h"
 #include "neverd/libc/LibCFortify.h"
 #include "neverd/libc/LibCNames.h"
-#include "neverd/libc/LinuxKernelNoReturn.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
 #include "neverd/libc/StackProbeIndex.h"
 #include "neverd/libc/WindowsCRT.h"
@@ -646,6 +645,22 @@ bool isIndirectCallDispatchThunk(std::string_view Name) {
 }
 
 namespace {
+bool callsKernelPanic(const BinaryImage &Img, va_t Site) {
+  const auto *Bytes = Img.readVA(Site, 5);
+  if (!Bytes)
+    return false;
+  const auto Call =
+      decodeDirectBranch(Img.Arch, Img.Mode, Bytes, 5, Site, {.Calls = true});
+  if (!Call || !Call->target())
+    return false;
+  const auto *Panic = Img.findSymbolAt(*Call->target());
+  return Panic && Panic->Name == "panic" && Panic->IsFunc &&
+         Panic->Origin == NameOrigin::Stated && !Panic->IsBoundaryGuess &&
+         Panic->Size && Img.isCodeRange(Panic->Addr, Panic->Size) &&
+         !Img.functionHasBytePatch(Panic->Addr) &&
+         Img.userNoReturnAt(Panic->Addr).value_or(true);
+}
+
 // The MCE timeout loop has no normal exit. Its panic may be split into
 // a .cold symbol, so neither a loop nor a name alone proves this contract.
 bool waitsForKernelPanic(const BinaryImage &Img, const Symbol &Sym) {
@@ -668,42 +683,32 @@ bool waitsForKernelPanic(const BinaryImage &Img, const Symbol &Sym) {
       Img.functionHasBytePatch(ColdVA) ||
       !Img.userNoReturnAt(ColdVA).value_or(true))
     return false;
-  const va_t Site = ColdVA + Cold->Size - 5;
-  const auto *Bytes = Img.readVA(Site, 5);
-  if (!Bytes)
-    return false;
-  const auto Call =
-      decodeDirectBranch(Img.Arch, Img.Mode, Bytes, 5, Site, {.Calls = true});
-  if (!Call || !Call->target())
-    return false;
-  const auto *Panic = Img.findSymbolAt(*Call->target());
-  return Panic && Panic->Name == "panic" && Panic->IsFunc &&
-         Panic->Origin == NameOrigin::Stated && !Panic->IsBoundaryGuess &&
-         Panic->Size && Img.isCodeRange(Panic->Addr, Panic->Size) &&
-         !Img.functionHasBytePatch(Panic->Addr) &&
-         Img.userNoReturnAt(Panic->Addr).value_or(true);
+  return callsKernelPanic(Img, ColdVA + Cold->Size - 5);
 }
 
 bool isNoReturnKernelDefinition(const BinaryImage &Img, const Symbol &Sym) {
   if (!Sym.IsFunc || Sym.Origin != NameOrigin::Stated)
     return false;
-  if (Img.AArch64LinuxKernel)
-    return isLinuxKernelNoReturnName(Sym.Name);
+  if (const auto &Kernel = Img.AArch64LinuxKernel)
+    return Kernel->isNoReturnTextLabel(Sym.Addr, Sym.Name);
   // Match the linked Linux declarations, not an import or a user-space
   // homonym. The call remains observable. Only its impossible normal return
   // must not contribute clobbered flags and registers at the caller's join.
-  return (Img.Arch == Arch::X86 || Img.Arch == Arch::X64) &&
-         (Sym.Name == "panic" || Sym.Name == "fortify_panic" ||
-          Sym.Name == "__fortify_panic" || waitsForKernelPanic(Img, Sym)) &&
-         !Sym.IsBoundaryGuess && Sym.Size && Img.isELF() &&
-         isLinuxKernelTypeImage(Img) && Img.isCodeRange(Sym.Addr, Sym.Size);
-}
-
-bool isNoReturnKernelRoutine(AArch64LinuxRoutineABI ABI) {
-  return ABI == AArch64LinuxRoutineABI::NoReturnVoidFunction ||
-         ABI == AArch64LinuxRoutineABI::Panic ||
-         ABI == AArch64LinuxRoutineABI::FortifyPanic ||
-         ABI == AArch64LinuxRoutineABI::FortifyPanicSizes;
+  if ((Img.Arch != Arch::X86 && Img.Arch != Arch::X64) || Sym.IsBoundaryGuess ||
+      !Sym.Size)
+    return false;
+  const bool Overflow = Sym.Name == "handle_stack_overflow";
+  if (!Overflow && Sym.Name != "panic" && Sym.Name != "fortify_panic" &&
+      Sym.Name != "__fortify_panic" && !waitsForKernelPanic(Img, Sym))
+    return false;
+  if (!Img.isELF() || !isLinuxKernelTypeImage(Img) ||
+      !Img.isCodeRange(Sym.Addr, Sym.Size))
+    return false;
+  // arch/x86/kernel/traps.c: this __noreturn handler calls panic even
+  // if die returns. Require the linked terminal call, not the use of a
+  // separate exception stack at its call site.
+  return !Overflow ||
+         (Sym.Size >= 5 && callsKernelPanic(Img, Sym.Addr + Sym.Size - 5));
 }
 
 /// A routine \p Imp's module exports under a name a program may also give a
@@ -759,7 +764,7 @@ bool isNoReturnTarget(const BinaryImage &Img, va_t Target) {
   if (const auto &Kernel = Img.AArch64LinuxKernel)
     if (const auto ABI = Kernel->RoutineABIs.find(Target);
         ABI != Kernel->RoutineABIs.end() &&
-        isNoReturnKernelRoutine(ABI->second))
+        aarch64LinuxNoReturnRoutine(ABI->second))
       return true;
   // A Go runtime routine Go's compiler gives no continuation.
   if (const auto &Go = Img.ExceptionMetadata.GoModule;
@@ -896,7 +901,7 @@ NoReturnTargetIndex::NoReturnTargetIndex(QueryScope Scope,
                  Img.DynInfo.SecurityFailureVAs.end());
   if (const auto &Kernel = Img.AArch64LinuxKernel)
     for (const auto &[Entry, ABI] : Kernel->RoutineABIs)
-      if (isNoReturnKernelRoutine(ABI))
+      if (aarch64LinuxNoReturnRoutine(ABI))
         Targets.insert(Entry);
   Targets.erase(InvalidVA);
 }

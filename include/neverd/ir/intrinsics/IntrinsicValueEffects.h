@@ -170,8 +170,8 @@ constexpr bool intrinsicReturnsSystemCallResult(Intrinsic Id) {
 }
 
 /// SMC and HVC, whose outputs the lift binds under the SMC Calling
-/// Convention (SMC or HVC #0) are the call's results: like a system call's,
-/// a value where a caller reads it.
+/// Convention (SMC or HVC #0) are the call's results. Unlike the residual
+/// status, a secondary result must be moved into the integer return register.
 constexpr bool intrinsicReturnsSmcccResults(Intrinsic Id) {
   switch (Id) {
   case Intrinsic::Smc:
@@ -200,9 +200,9 @@ struct IntrinsicMemoryAccessRoles {
   bool ReturnsMemoryValue = false;
 };
 
-/// Roles of exclusive accesses and atomic read-modify-writes,
-/// in the shapes the lifters emit. Unknown IDs
-/// and unlisted operations retain conservative effect handling.
+/// Roles of exclusive accesses, patchable Linux loads and atomic
+/// read-modify-writes in the shapes the lifters emit. Unknown IDs and
+/// unlisted operations retain conservative effect handling.
 constexpr std::optional<IntrinsicMemoryAccessRoles>
 intrinsicMemoryAccessRoles(Intrinsic Id) {
   // [id, address, width] -> loaded value.
@@ -217,6 +217,11 @@ intrinsicMemoryAccessRoles(Intrinsic Id) {
   if (const auto Access = armExclusiveAccess(Id))
     return Access->Store ? ExclusiveStore : ExclusiveLoad;
   switch (Id) {
+  case Intrinsic::A64_LinuxAlternativeLoad:
+    return IntrinsicMemoryAccessRoles{.NumInputs = 5,
+                                      .Address = 1,
+                                      .AccessSize = 2,
+                                      .ReturnsMemoryValue = true};
   case Intrinsic::A64_Ldxr:
   case Intrinsic::A64_Ldaxr:
   case Intrinsic::A64_Ldxp:

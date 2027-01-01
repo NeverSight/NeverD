@@ -46,13 +46,14 @@ inline bool mayLinkX86ExceptionRegistration(Arch TheArch,
          (!Constant || Address == 0);
 }
 
-/// A complete graph may end exclusively in loops. On ARM even a proven
+/// A complete graph may end exclusively in loops. On ARM and AArch64 a proven
 /// terminator on one path needs complete control-flow coverage: the other
 /// edge of a conditional instruction can stop at an unread literal pool or
 /// have an unknown table target and thus have no block in the graph.
 inline bool hasNoReturnPathEvidence(Arch TheArch, bool SawTerminator,
                                     bool CompleteControlFlow) {
-  return CompleteControlFlow || (TheArch != Arch::ARM && SawTerminator);
+  return CompleteControlFlow ||
+         (SawTerminator && TheArch != Arch::ARM && TheArch != Arch::AArch64);
 }
 
 /// A far transfer stops local execution but can reach the near caller

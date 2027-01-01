@@ -10,6 +10,7 @@ from contextlib import contextmanager, ExitStack, nullcontext
 from typing import Callable, NamedTuple
 import gzip
 import hashlib
+import io
 import os
 from pathlib import Path
 import re
@@ -37,6 +38,41 @@ MAX_ENTRIES = 65536
 MAX_DIRECTORIES = 4096
 MAX_LISTING = 4 << 20
 MAX_PACKAGES = 4
+
+
+def add_package_options(parser, source=None, *, providers=False):
+    """Share input selectors between catalogue preparation and alias queries."""
+    source = parser if source is None else source
+    source.add_argument("--package", type=Path,
+                        help="local tar, tar.gz, raw or Android sparse ext4/EROFS, initramfs, "
+                             "UKI, boot, init_boot, vendor_boot, single-device super, Android ZIP or OTA payload.bin")
+    parser.add_argument("--image", action="append", default=[],
+                        help="exact .img name in a ZIP or OTA payload" +
+                             (", repeat for providers" if providers else ""))
+    parser.add_argument("--partition", action="append", default=[],
+                        help="exact super partition name" + (", repeat for dependency partitions" if providers else ""))
+    parser.add_argument("--metadata-slot", type=int,
+                        help="zero-based super metadata slot, default 0")
+    parser.add_argument("--backup-metadata", action="store_true",
+                        help="read the backup geometry and table of the selected super slot")
+    parser.add_argument("--ramdisk-index", type=int, action="append",
+                        help="zero-based vendor_boot v4 fragment index, repeat to share modules")
+    parser.add_argument("--package-root", help="relative module tree inside the package "
+                        "(default lib/modules, use unstripped for unstripped_modules.tar.gz)")
+
+
+def check_package_options(parser, args, *, list_partitions=False):
+    if args.partition and (not args.package or args.ramdisk_index):
+        parser.error("--partition requires --package without --ramdisk-index")
+    if args.metadata_slot is not None or args.backup_metadata:
+        if not (args.partition or list_partitions):
+            parser.error("super metadata options require a super partition selection")
+        if args.metadata_slot is not None and args.metadata_slot < 0:
+            parser.error("--metadata-slot must be nonnegative")
+    if args.package_root is not None and not args.package:
+        parser.error("--package-root requires --package")
+    if args.ramdisk_index and (not args.package or min(args.ramdisk_index) < 0):
+        parser.error("--ramdisk-index requires --package and a nonnegative index")
 
 
 def copy_bounded(source, output, limit):
@@ -170,6 +206,7 @@ class ModulePackage:
         self.index = {}
         self.primary = None
         self.load_files = {}
+        self.alias_files = {}
         self.stage = stage
         self.written = []
         self.remaining = MAX_BYTES
@@ -181,6 +218,8 @@ class ModulePackage:
             filename = relative.rsplit("/", 1)[-1]
             if primary and LOAD_FILE.fullmatch(filename):
                 self.load_files.setdefault(relative, []).append((source, write))
+            if primary and filename == "modules.alias":
+                self.alias_files.setdefault(relative, []).append((source, write))
             match = MODULE_FILE.fullmatch(filename)
             if match:
                 name = match[1].replace("-", "_")
@@ -189,8 +228,27 @@ class ModulePackage:
                 if primary:
                     self.primary.setdefault(name, []).append(entry)
 
+    @contextmanager
+    def alias_index(self, path, limit):
+        """Use one text index in the primary package and its release subtree."""
+        if path is None:
+            if len(self.alias_files) != 1:
+                raise ValueError("expected one modules.alias, select a path with --package-alias PATH")
+            path, = self.alias_files
+        choices = self.alias_files.get(path)
+        if not choices:
+            raise ValueError(f"missing modules.alias in primary package at {path!r}")
+        if len(choices) != 1:
+            raise ValueError(f"duplicate modules.alias at {path!r}")
+        member, write = choices[0]
+        with io.BytesIO() as stream:
+            write(member, limit, stream)
+            stream.seek(0)
+            self.load_tree(path, select=True)
+            yield path, stream
+
     def load_tree(self, path, *, select=False):
-        """Keep the list's own release directory and any explicit providers."""
+        """Keep the metadata file's own release directory and any explicit providers."""
         prefix = path[:path.rfind("/") + 1]
         if not prefix:
             return self.primary

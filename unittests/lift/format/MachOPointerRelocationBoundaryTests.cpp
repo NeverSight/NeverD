@@ -15047,6 +15047,83 @@ TEST(LLVMDataPointerInvariantBoundary,
 }
 
 TEST(MachOLLVMDataPointerBoundary,
+     FiniteControlUsesCompleteOperandProductsAndExactIdentities) {
+  constexpr size_t Limit =
+      ::neverd::limits::backend::kMaxFiniteControlCoverValues;
+  static_assert(Limit > 1 && (Limit & (Limit - 1)) == 0);
+  for (const auto Target : {Arch::X64, Arch::AArch64}) {
+    enum { Full, Overflow, Relocated, Repeated, Mixed };
+    for (unsigned Case : {Full, Overflow, Relocated, Repeated, Mixed}) {
+      SCOPED_TRACE(Case);
+      SCOPED_TRACE(static_cast<unsigned>(Target));
+      auto Image =
+          makeAbsoluteSlotOwnerCollisionImage(Target, BinaryFormat::ELF);
+      auto Func = makeConstantGuardedFrameReloadLookup();
+      Func.CompleteLiftCoverage = true;
+      auto &Ops = Func.Blocks.front().Ops;
+      const auto Branch = Ops.back();
+      Ops.clear();
+      int Next = 1000;
+      auto Temp = [&](uint16_t Size) {
+        MedVar V;
+        V.Id = Next++;
+        V.TheArch = Target;
+        V.Size = Size;
+        V.SSAVer = 1;
+        return V;
+      };
+      const auto Literal = [](uint64_t Bits) {
+        return MedVar::makeConst(Bits, 8, ConstantAddressProvenance::Scalar);
+      };
+      auto Add = [&](NdOp Code, std::initializer_list<MedVar> Args) {
+        MedOp Op;
+        Op.Opcode = Code;
+        Op.Addr = Func.Entry;
+        Op.Output = Temp(8);
+        for (const auto &Arg : Args)
+          Op.addInput(Arg);
+        Ops.push_back(Op);
+        return Op.Output;
+      };
+      // Each independent select doubles the cover. The full cover proves
+      // the bound, but no prefix of an oversized one may prove it.
+      const size_t Bound = Case == Overflow ? 2 * Limit : Limit;
+      auto Bits = Literal(0);
+      for (size_t Mask = 1; Mask < Bound; Mask *= 2) {
+        auto Bit = Literal(Mask);
+        if (Case == Relocated && Mask == 1)
+          Bit.Provenance = ConstantAddressProvenance::AddressFragment;
+        auto Choice = Add(NdOp::SELECT, {Temp(1), Bit, Literal(0)});
+        Bits = Add(NdOp::INT_OR, {Bits, Choice});
+        if (Case == Repeated || Case == Mixed) {
+          // Two occurrences of one SSA value have one binding. An
+          // independent select with identical alternatives does not.
+          auto Other = Case == Repeated
+                           ? Choice
+                           : Add(NdOp::SELECT, {Temp(1), Bit, Literal(0)});
+          Bits = Add(NdOp::INT_XOR, {Choice, Other});
+          break;
+        }
+      }
+      auto Test =
+          Add(NdOp::INT_LESS,
+              {Bits, Literal(Case == Repeated || Case == Mixed ? 1 : Bound)});
+      Ops.back().Output.Size = Test.Size = 1;
+      Ops.push_back(Branch);
+      Ops.back().Inputs[1] = Test;
+      MedLLVMEmitter Emitter;
+      MedLLVMProvenanceTestPeer::prepareFreshAnalysis(
+          Emitter, Func, Image, Target, BinaryFormat::ELF);
+      EXPECT_TRUE(
+          MedLLVMProvenanceTestPeer::feasibleEdgeIsPublished(Emitter, 0, 1));
+      EXPECT_EQ(
+          MedLLVMProvenanceTestPeer::feasibleEdgeIsPublished(Emitter, 0, 2),
+          Case != Full && Case != Repeated);
+    }
+  }
+}
+
+TEST(MachOLLVMDataPointerBoundary,
      EqualOriginalAddressesNeedMatchingObjectOwnersToProveDeadEdges) {
   for (Arch Target : {Arch::X64, Arch::AArch64})
     for (BinaryFormat Format :
@@ -25498,6 +25575,7 @@ TEST(LLVMCodePointerInvariantBoundary,
     Valid,
     UpdatedGuard,
     EqualExit,
+    UnrelatedCounter,
     BadStep,
     BadGuard,
     WrongSSA,
@@ -25518,11 +25596,11 @@ TEST(LLVMCodePointerInvariantBoundary,
            {std::pair{1u, false}, std::pair{4u, false}, std::pair{1u, true},
             std::pair{4u, true}})
         for (Case C :
-             {Case::Valid, Case::UpdatedGuard, Case::EqualExit, Case::BadStep,
-              Case::BadGuard, Case::WrongSSA, Case::Narrow, Case::Zero,
-              Case::AddressCount, Case::MissingArm, Case::Bypass,
-              Case::Exceptional, Case::Independent, Case::ImageRoot,
-              Case::IndependentIndex}) {
+             {Case::Valid, Case::UpdatedGuard, Case::EqualExit,
+              Case::UnrelatedCounter, Case::BadStep, Case::BadGuard,
+              Case::WrongSSA, Case::Narrow, Case::Zero, Case::AddressCount,
+              Case::MissingArm, Case::Bypass, Case::Exceptional,
+              Case::Independent, Case::ImageRoot, Case::IndependentIndex}) {
           SCOPED_TRACE(InRegister);
           SCOPED_TRACE(std::to_string(static_cast<int>(A)) + "/" +
                        formatTraceName(Format) + "/" + std::to_string(Count) +
@@ -25604,7 +25682,7 @@ TEST(LLVMCodePointerInvariantBoundary,
           };
           op(0, NdOp::BRANCH, {}, {n(0x140)});
           MedVar Index = v(0);
-          if (C == Case::IndependentIndex) {
+          if (C == Case::IndependentIndex || C == Case::UnrelatedCounter) {
             // The loop count does not constrain a separate caller-supplied
             // index. The loader still fixes the words of that table.
             Index = v(8);
@@ -25625,7 +25703,9 @@ TEST(LLVMCodePointerInvariantBoundary,
               v(2)});
           op(1, NdOp::LOAD, v(4), {Address});
           op(1, NdOp::INDIR_CALL, {}, {v(4)});
-          op(1, NdOp::INT_SUB, v(1), {v(0), n(C == Case::BadStep ? 2 : 1)});
+          const bool BadStep =
+              C == Case::BadStep || C == Case::UnrelatedCounter;
+          op(1, NdOp::INT_SUB, v(1), {v(0), n(BadStep ? 2 : 1)});
           MedVar Compared = C == Case::UpdatedGuard ? v(1) : v(0);
           if (C == Case::WrongSSA) {
             Compared = v(9);
@@ -25663,7 +25743,8 @@ TEST(LLVMCodePointerInvariantBoundary,
           const std::string Diagnostic = testing::internal::GetCapturedStderr();
           const bool Expected = C == Case::Valid || C == Case::UpdatedGuard ||
                                 C == Case::EqualExit ||
-                                C == Case::IndependentIndex;
+                                C == Case::IndependentIndex ||
+                                C == Case::UnrelatedCounter;
           EXPECT_EQ(M != nullptr, Expected) << Diagnostic;
           if (M)
             expectValidModule(*M);

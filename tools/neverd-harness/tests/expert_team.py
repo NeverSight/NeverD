@@ -344,10 +344,24 @@ def verified_delivery(workspace, server):
         assert workspace.invoke("armExpertCheck", False, grant), workspace.notices
         assert record(workspace, "format")["status"] == "armed"
         assert not workspace.invoke("armExpertCheck", False, grant)
+        assert not workspace.invoke(
+            "askExpert",
+            False,
+            dict(
+                projectId=grant["projectId"],
+                sessionId=grant["sessionId"],
+                taskName="format",
+                task="Do not consume the pending check.",
+            ),
+        )
         workspace.ask("Delegate FORMAT-33.")
         dispatched = result(receipts[0], "job")
         assert dispatched["background"] and dispatched["target"] == grant["target"]
         check = wait_for(workspace, "format", {"checking"})
+        assert check["source"] == "agent"
+        assert not workspace.invoke(
+            "steerExpert", False, "format", check["job_id"], "Change it."
+        )
         assert check["attempt"] == 1 and check["job_id"] == dispatched["job_id"]
         assert target.read_bytes() == b"original\n"
         assert workspace.ask("Do other work.")["text"] == "Not waiting."
@@ -523,6 +537,10 @@ def direct(workspace, server):
         args = policy(workspace, "direct", task="Prepare first.", attempts=0)
         assert workspace.invoke("startExpert", False, args), workspace.notices
         live = wait_for(workspace, "direct", {"working"})
+        assert live["source"] == "user"
+        assert not workspace.invoke(
+            "steerExpert", False, "direct", live["job_id"], "Change it."
+        )
         assert (
             not workspace.state["running"] and workspace.state["draft"] == "Keep draft"
         )

@@ -36,9 +36,11 @@
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/MapVector.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/BinaryFormat/ELF.h"
+#include "llvm/IR/ConstantRange.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/DerivedTypes.h"
@@ -296,7 +298,9 @@ struct ObjectDefinition {
   llvm::Constant *Initializer = nullptr;
   bool GOT = false;
   bool Required = false;
-  ObjectDefinition *Pointee = nullptr;
+  std::optional<va_t> Pointee;
+  int64_t Addend = 0;
+  std::optional<MIPSGOTPageBinding> Page;
   llvm::GlobalVariable *Global = nullptr;
 };
 
@@ -538,6 +542,109 @@ bool localAddressUsesFit(llvm::LoadInst &Load, const llvm::DataLayout &Layout,
   return true;
 }
 
+// The page points outside the mapping. Check the offsets of the actual
+// accesses, including masked array indices, before separating the data
+// section from the dynamic loader's GOT words.
+bool pageUsesFit(llvm::LoadInst &Load, const llvm::DataLayout &Layout,
+                 va_t Base, uint64_t Size, int64_t Addend) {
+  using Range = llvm::ConstantRange;
+  const unsigned Bits = Layout.getPointerSizeInBits();
+  const auto Alignment = llvm::commonAlignment(
+      llvm::Align(limits::kMaxEmbeddedDataAlignment), Base);
+  llvm::SmallVector<std::pair<llvm::Value *, Range>, 8> Work;
+  Work.emplace_back(&Load, Range(llvm::APInt(Bits, Addend)));
+  llvm::SmallPtrSet<llvm::Value *, 8> Seen;
+  while (!Work.empty()) {
+    auto [From, Offsets] = Work.pop_back_val();
+    if (!Seen.insert(From).second)
+      return false;
+    for (const auto &Use : From->uses()) {
+      auto *User = Use.getUser();
+      const auto Last = Offsets.getUnsignedMax().getZExtValue();
+      if (Last < Size && (accessFits(Use, Layout, Size - Last) ||
+                          llvm::isa<llvm::ReturnInst>(User)))
+        continue;
+      if (auto *Cast = llvm::dyn_cast<llvm::SExtInst>(User);
+          Cast && Last < Size && Bits == 32 &&
+          Cast->getType()->isIntegerTy(64) &&
+          llvm::all_of(Cast->users(), llvm::IsaPred<llvm::ReturnInst>))
+        continue;
+      if (auto *Cast = llvm::dyn_cast<llvm::IntToPtrInst>(User);
+          Cast && Cast->getAddressSpace() == 0) {
+        Work.emplace_back(Cast, Offsets);
+        continue;
+      }
+      if (llvm::isa<llvm::SelectInst>(User) && Use.getOperandNo() != 0) {
+        Work.emplace_back(User, Offsets);
+        continue;
+      }
+      const auto *Op = llvm::dyn_cast<llvm::BinaryOperator>(User);
+      if (!Op)
+        return false;
+      auto *Other = Op->getOperand(1 - Use.getOperandNo());
+      if (Op->getOpcode() == llvm::Instruction::And) {
+        const auto *Mask = llvm::dyn_cast<llvm::ConstantInt>(Other);
+        if (!Mask || Mask->getValue().uge(Alignment.value()))
+          return false;
+        continue;
+      }
+      if (Op->getOpcode() != llvm::Instruction::Add)
+        return false;
+      // Preserve the constant displacement separately: the carry from
+      // Index + Lo can obscure a tight upper bound on the scaled index.
+      Range Next = Offsets;
+      if (auto *Add = llvm::dyn_cast<llvm::BinaryOperator>(Other);
+          Add && Add->getOpcode() == llvm::Instruction::Add)
+        if (auto *Lo = llvm::dyn_cast<llvm::ConstantInt>(Add->getOperand(1))) {
+          Next = Next.add(Range(Lo->getValue()));
+          Other = Add->getOperand(0);
+        }
+      const auto Index = Range::fromKnownBits(
+          llvm::computeKnownBits(Other, Layout), /*IsSigned=*/false);
+      Work.emplace_back(User, Next.add(Index));
+    }
+  }
+  return true;
+}
+
+// A local page can reach multiple named objects. Keep their relative
+// offsets in one definition. An interior object already named elsewhere
+// would acquire two storage identities.
+bool groupPageData(llvm::Module &Module, const BinaryImage &Image, va_t Base,
+                   va_t End, ObjectDefinitions &Objects,
+                   const std::set<va_t> &Bound) {
+  const auto *Sec = Image.getSectionFor(Base);
+  if (!Sec || Sec->VA != Base || !Sec->Size || Sec->Size > End - Base ||
+      Image.hasBytePatchIn(Base, Sec->Size))
+    return false;
+  auto &Data = Objects[Base];
+  for (auto It = Objects.find(Base);
+       It != Objects.end() && It->first - Base < Sec->Size; ++It) {
+    auto &[Addr, Object] = *It;
+    const auto Delta = Addr - Base;
+    if (Object.GOT || Object.Size > Sec->Size - Delta || Bound.count(Addr) ||
+        Module.getNamedValue(makeNdDataSymbol(Addr)))
+      return false;
+    if (!Delta)
+      continue;
+    for (auto Use : Object.Uses) {
+      Use.Offset += Delta;
+      Data.Uses.push_back(Use);
+    }
+  }
+  Objects.erase(Objects.upper_bound(Base),
+                Objects.lower_bound(Base + Sec->Size));
+  Data.Size = Sec->Size;
+  Data.Required = true;
+  for (auto &[Addr, Object] : Objects)
+    if (Object.Pointee && *Object.Pointee >= Base &&
+        *Object.Pointee - Base < Sec->Size) {
+      Object.Addend += static_cast<int64_t>(*Object.Pointee - Base);
+      Object.Pointee = Base;
+    }
+  return true;
+}
+
 // Unlike a symbol lookup, each local entry has one image-relative
 // initializer. Keep the word itself and every load from it in the C unit.
 bool localGOTInitializer(const BinaryImage &Image, const MIPSLocalGOT &Local,
@@ -549,25 +656,33 @@ bool localGOTInitializer(const BinaryImage &Image, const MIPSLocalGOT &Local,
   if (Image.hasBytePatchIn(Slot, Width) ||
       Image.readOnlyAfterRelocations(Slot, Width))
     return false;
-  va_t Address = 0;
-  if (!Image.CodePtrRelocSlots.contains(Slot)) {
+  uint64_t Size = 0;
+  if (Word.Page) {
+    Word.Pointee = Word.Page->Base;
+    Word.Addend = Word.Page->Addend;
+    Size = Word.Page->Size;
+  } else if (!Image.CodePtrRelocSlots.contains(Slot)) {
     const auto Initial = Local.initialDataAddress(Image, Slot, &Relocations);
     if (!Initial)
       return false;
-    Address = *Initial;
-    const auto Target = Objects.find(Address);
+    const auto Target = Objects.find(*Initial);
     if (Target == Objects.end() || Target->second.GOT ||
-        Image.hasBytePatchIn(Address, Target->second.Size))
+        Image.hasBytePatchIn(*Initial, Target->second.Size))
       return false;
-    Word.Pointee = &Target->second;
-    Word.Pointee->Required = true;
+    Word.Pointee = *Initial;
+    Target->second.Required = true;
+    Size = Target->second.Size;
   }
   for (auto [Use, Offset, Displacement] : Word.Uses) {
     auto *Load = llvm::dyn_cast<llvm::LoadInst>(Use->getUser());
     if (Offset || Displacement || !Load ||
-        Load->getType() != Layout.getIntPtrType(Load->getContext()) ||
-        (Word.Pointee &&
-         !localAddressUsesFit(*Load, Layout, Address, Word.Pointee->Size)))
+        Load->getType() != Layout.getIntPtrType(Load->getContext()))
+      return false;
+    if (Word.Page) {
+      if (!pageUsesFit(*Load, Layout, *Word.Pointee, Size, Word.Addend))
+        return false;
+    } else if (Word.Pointee &&
+               !localAddressUsesFit(*Load, Layout, *Word.Pointee, Size))
       return false;
   }
   return true;
@@ -619,6 +734,19 @@ void separateObjects(llvm::GlobalVariable &Storage, va_t Base,
         Word->second.Size = Width;
         Word->second.GOT = true;
       }
+    for (va_t Slot : Image.MIPS->UnmappedGOTPageSlots) {
+      if (Slot < Local->Begin || Slot >= Local->End)
+        continue;
+      const auto Page = mipsGOTPageBinding(Image, Slot);
+      if (!Page || Page->Base != Base || Page->Size > End - Base)
+        continue;
+      auto [Word, Added] = Objects.try_emplace(Slot);
+      if (!Added)
+        return;
+      Word->second.Size = Width;
+      Word->second.GOT = true;
+      Word->second.Page = Page;
+    }
   }
   va_t PreviousEnd = Base;
   for (const auto &[Addr, Object] : Objects) {
@@ -638,6 +766,14 @@ void separateObjects(llvm::GlobalVariable &Storage, va_t Base,
           !localGOTInitializer(Image, *Local, Addr, Object, Objects, Layout,
                                Relocations))
         return;
+  // Check each direct GOT target against its own symbol first. Only then
+  // move the symbols and their inbound links into the page's storage.
+  if (llvm::any_of(Objects,
+                   [](const auto &Entry) {
+                     return Entry.second.Page && !Entry.second.Uses.empty();
+                   }) &&
+      !groupPageData(Module, Image, Base, End, Objects, Bound))
+    return;
   for (auto &[Addr, Object] : Objects) {
     if (Object.Uses.empty() && !Object.Required)
       continue;
@@ -670,9 +806,15 @@ void separateObjects(llvm::GlobalVariable &Storage, va_t Base,
     auto *Global = Object.Global;
     if (!Global)
       continue;
-    if (Object.Pointee)
-      Global->setInitializer(llvm::ConstantExpr::getPtrToInt(
-          Object.Pointee->Global, Layout.getIntPtrType(Ctx)));
+    if (Object.Pointee) {
+      auto *Word = Layout.getIntPtrType(Ctx);
+      auto *Address = llvm::ConstantExpr::getPtrToInt(
+          Objects.at(*Object.Pointee).Global, Word);
+      if (Object.Addend)
+        Address = llvm::ConstantExpr::getAdd(
+            Address, llvm::ConstantInt::getSigned(Word, Object.Addend));
+      Global->setInitializer(Address);
+    }
     for (auto [Use, Offset, Displacement] : Object.Uses) {
       llvm::Constant *Named = llvm::ConstantExpr::getGetElementPtr(
           llvm::Type::getInt8Ty(Ctx), Global,

@@ -3058,6 +3058,8 @@ private:
   /// alignment in bytes for the current target (e.g. 4 for AArch64).
   uint32_t getInsnAlignment() const;
 
+  bool hasStageTestingInjections() const;
+
   /// Multi-stage re-resolution: retry unresolved INDIR_BR after
   /// initial CFG construction provided more block coverage.
   void multiStageResolve(const BinaryImage &Img, Decoder &Dec, LowFunc &Func);
@@ -3323,14 +3325,11 @@ private:
   /// output.
   llvm::DenseSet<va_t> DiscoveredCodeRefs;
   std::map<va_t, std::set<va_t>> DiscoveredCodeRefSources;
-  uint64_t DecodedInstructionCount = 0;
-  uint64_t LiftedInstructionCount = 0;
-  /// Exact instruction starts successfully decoded/lifted during recursive
-  /// descent.  The public coverage inventory is filtered through the final
-  /// published CFG, so provisional jump-table cases do not survive merely
-  /// because their bytes were explored once.
-  std::set<va_t> DecodedInstructionAddresses;
-  std::set<va_t> LiftedInstructionAddresses;
+  /// Append-only during exploration and resolver retries. Order and deduplicate
+  /// starts once at publication, then filter through the final CFG so
+  /// provisional jump-table cases cannot inflate public coverage.
+  std::vector<va_t> DecodedInstructionAddresses;
+  std::vector<va_t> LiftedInstructionAddresses;
   std::set<va_t> DecodeFailureAddresses;
   std::set<va_t> UnsupportedInstructionAddresses;
   std::set<va_t> TruncatedPathAddresses;
@@ -3519,6 +3518,9 @@ private:
   std::set<va_t>
   currentRelocatedInstructionTableAnchors(const BinaryImage &Img) const;
   va_t CurrentFuncEntry = 0;
+  /// An immutable local-label array names one x86 cold part. Only a
+  /// matching dispatch in this CFG can establish that relationship.
+  ExceptionAddressRange CurrentLabelPart;
   /// Conservative decode/exploration envelope.  The next independently
   /// detected entry may bound this interval, but does not prove ownership of
   /// every interior address.

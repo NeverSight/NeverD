@@ -25,11 +25,15 @@
 #include "neverd/loader/ExceptionEntryPoints.h"
 #include "neverd/sdk/Limits.h"
 #include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/ISAEncoding.h"
 #include "neverd/support/Parallel.h"
+#include "neverd/support/SortedSearch.h"
 #include "neverd/support/X86/X86Addressing.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/KnownBits.h"
 #include "llvm/Support/MathExtras.h"
 
@@ -900,6 +904,52 @@ FunctionPage functionPage(llvm::ArrayRef<FuncInfo> Functions, va_t FirstEntry,
 
 namespace {
 
+// The width index starts with unknown registers for each physical row.
+// A decoded data-processing instruction can form an address (ADR/ADRP)
+// but cannot access it. Non-literal loads and stores have an unknown
+// register or SP base. Keep literal memory and the reserved, SME and
+// SVE groups. This is not a disassembly filter.
+bool mayStateIndependentWidth(uint32_t Word) {
+  return ((Word >> 25) & 15) < 4 || aarch64::isLiteralMemory(Word);
+}
+
+bool independentWidthIsEmpty(const DecodedInsn &DI) {
+  if (!DI.AArch64Occurrence || !DI.AArch64Occurrence->HasOperandDetail)
+    return false;
+  const auto Word = DI.AArch64Occurrence->Word;
+  // An unsized walk also needs the exact successors, including alternative
+  // sites, even though control and system operations state no data width.
+  return !mayStateIndependentWidth(Word) && !aarch64::isBranchOrSystem(Word);
+}
+
+// A sized range has no successors to discover. If no physical row can
+// produce a constant-address LOAD or STORE, no prefix of the range can
+// contribute a width either. Otherwise decode from the original start:
+// a failed decode can make even a well-formed literal load unreachable.
+bool hasNoIndependentWidths(const BinaryImage &Img, va_t Start, uint64_t Span) {
+  if (Img.Arch != Arch::AArch64 || Img.ExceptionMetadata.GoModule || !Span ||
+      Start % 4 || Span % 4 || Span > InvalidVA - Start)
+    return false;
+  // getSegmentFor uses the first covering segment. An earlier mapping
+  // starting partway through the range may supply different bytes.
+  for (const auto &Seg : Img.Segments) {
+    if (Seg.VA > Start && Seg.VA - Start < Span)
+      return false;
+    if (!Seg.contains(Start))
+      continue;
+    const auto Offset = Start - Seg.VA;
+    if (!Seg.isExecutable() || Span > Seg.Size - Offset ||
+        Offset >= Seg.Data.size() || Span > Seg.Data.size() - Offset)
+      return false;
+    const auto *Bytes = Seg.Data.data() + Offset;
+    for (uint64_t I = 0; I < Span; I += 4)
+      if (mayStateIndependentWidth(readLE<uint32_t>(Bytes + I)))
+        return false;
+    return true;
+  }
+  return false;
+}
+
 /// The instructions of a function without a recorded size: those its own
 /// direct jumps reach from \p Entry, short of another function's entry in
 /// \p Entries, in address order.  32-bit ARM, whose jumps can change the
@@ -911,33 +961,46 @@ std::vector<va_t> unsizedBody(
     llvm::function_ref<void(llvm::ArrayRef<InstructionRef>)> VisitRefs = {}) {
   const auto OtherEntry = [&](va_t Address) {
     return Address != Entry &&
-           std::binary_search(Entries.begin(), Entries.end(), Address);
+           sorted::contains64(Entries.data(), Entries.size(), Address);
   };
   const bool FollowsJumps = Img.Arch != Arch::ARM && !Entries.empty();
-  std::set<va_t> Body;
-  std::vector<va_t> Pending{Entry};
+  // Discovery only tests membership. Keep small walks inline and
+  // order the addresses once, only for a physical listing.
+  llvm::SmallDenseSet<va_t, 32> Body;
+  llvm::SmallVector<va_t, 8> Pending{Entry};
   while (!Pending.empty() && !(Stop && Stop())) {
-    const va_t Start = Pending.back();
-    Pending.pop_back();
+    const va_t Start = Pending.pop_back_val();
+    // The decoder visits a linear run in ascending order. Look up the
+    // first possible boundary once per run instead of once per instruction.
+    size_t Boundary =
+        sorted::lowerBound64(Entries.data(), Entries.size(), Start);
     bool Terminated = false;
     const bool ModeKnown = decodeNativeRange(
         Img, Dec, Start, 0, std::numeric_limits<uint64_t>::max(),
         [&](const DecodedInsn &DI, const uint8_t *, int) {
-          if ((Stop && Stop()) || OtherEntry(DI.Addr) ||
+          while (Boundary != Entries.size() && Entries[Boundary] < DI.Addr)
+            ++Boundary;
+          if ((Stop && Stop()) ||
+              (DI.Addr != Entry && Boundary != Entries.size() &&
+               Entries[Boundary] == DI.Addr) ||
               !Body.insert(DI.Addr).second) {
             Terminated = true;
             return false;
           }
           Terminated = Dec.isFunctionTerminator(DI);
           if (FollowsJumps || isMIPS(Img.Arch)) {
-            const InstructionFlow Flow = VisitRefs
-                                             ? Scratch.x86DataFlow(Img, Dec, DI)
-                                             : Scratch.summarize(Img, Dec, DI);
             if (VisitRefs) {
-              VisitRefs(Flow.Refs);
               ++Status.Instructions;
               Status.Bytes += DI.Size;
+              if (independentWidthIsEmpty(DI))
+                return !Terminated;
             }
+            const InstructionFlow Flow =
+                VisitRefs && (Img.Arch == Arch::X86 || Img.Arch == Arch::X64)
+                    ? Scratch.x86DataFlow(Img, Dec, DI)
+                    : Scratch.summarize(Img, Dec, DI);
+            if (VisitRefs)
+              VisitRefs(Flow.Refs);
             Status.Incomplete |=
                 Flow.Kind == UnliftedFlow || Flow.Kind == "ijump";
             if (FollowsJumps && (Flow.Kind == "jump" || Flow.Kind == "cjump") &&
@@ -954,14 +1017,17 @@ std::vector<va_t> unsizedBody(
               Body.insert(DI.Addr + DI.Size);
           }
           return !Terminated;
-        });
+        },
+        /*Reuse=*/{}, /*LiftOnly=*/bool(VisitRefs));
     Status.Incomplete |= !ModeKnown || !Terminated;
   }
   Status.Incomplete |= !Pending.empty();
   Status.Stopped = Stop && Stop();
   if (VisitRefs)
     return {};
-  return {Body.begin(), Body.end()};
+  std::vector<va_t> Rows(Body.begin(), Body.end());
+  llvm::sort(Rows);
+  return Rows;
 }
 
 using OutlyingChunks = std::map<va_t, std::vector<ExceptionAddressRange>>;
@@ -1076,6 +1142,9 @@ bool decodeExtents(
       const auto [Entry, Size] = Extents[Index];
       auto &Report = Reports[Index];
       const auto ReadRange = [&](va_t Start, uint64_t Span, uint64_t Limit) {
+        if (VisitRefs && !Status && !Finish && !Stop &&
+            hasNoIndependentWidths(Img, Start, Span))
+          return;
         uint64_t Bytes = 0;
         const auto Account = [&](unsigned Length) {
           ++Report.Instructions;
@@ -1098,6 +1167,8 @@ bool decodeExtents(
                 return false;
               Account(DI.Size);
               if (VisitRefs) {
+                if (independentWidthIsEmpty(DI))
+                  return true;
                 const auto Access = Scratch.dataAccesses(Img, Local, DI);
                 if (Access.NoFixedAddress)
                   Cache.remember(DI.Size);
@@ -1108,16 +1179,18 @@ bool decodeExtents(
               }
               return true;
             },
-            KnownLength);
+            KnownLength, /*LiftOnly=*/bool(VisitRefs));
         Report.Incomplete |= !ModeKnown || (Span && Bytes != Span);
         Report.Stopped |= Stop && Stop();
       };
       if (Size > 0) {
         ReadRange(Entry, Size, Size);
       } else if (VisitRefs && !Entries.empty() &&
-                 (Img.Arch == Arch::X86 || Img.Arch == Arch::X64)) {
-        // Each visited x86 row already has an independent LowIR lift. Widths
-        // are order-independent and x86 has neither delay slots nor IT state.
+                 (Img.Arch == Arch::X86 || Img.Arch == Arch::X64 ||
+                  Img.Arch == Arch::AArch64)) {
+        // Each visited row already has an independent LowIR lift. Widths
+        // are order-independent and these ISAs have no delay slots or IT
+        // state. The disassembly visitor still gets its ordered text rows.
         unsizedBody(Img, Local, Scratch, Entry, Entries, Stop, Report,
                     [&](auto Refs) { VisitRefs(Index, Refs); });
       } else {

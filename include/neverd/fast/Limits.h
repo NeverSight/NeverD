@@ -74,6 +74,11 @@ inline constexpr size_t kMaxTemplateOps = 24;
 /// Longer sequences use the ordinary walk's storage.
 inline constexpr size_t kMaxAArch64TemplateOps = 12;
 
+/// Bound the walk through blocks, statements and expressions that use
+/// the high bytes of an argument. Longer walks keep the machine width.
+inline constexpr unsigned kMaxParameterSliceWork = 4096;
+inline constexpr unsigned kMaxParameterSliceDepth = 32;
+
 /// Keep short sequences of stack stores in a vector. For large frames an
 /// ordered index avoids scanning every earlier slot on each store.
 inline constexpr size_t kMaxLinearFrameSlots = 128;

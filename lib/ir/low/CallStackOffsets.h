@@ -16,12 +16,21 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
 #include <utility>
 
 namespace neverd {
 
-/// Signed hulls of complete scalar covers at exact ADD/SUB input occurrences.
+/// A natural-width REP MOVS or STOS, whose normal completion consumes
+/// the entire count. The cursor operands precede CountInput.
+struct StackRepTransfer {
+  unsigned CountInput;
+  unsigned ElementBytes;
+};
+std::optional<StackRepTransfer> stackRepTransfer(const LowOp &Op);
+
+/// Signed hulls of complete scalar covers for ADD/SUB offsets and REP counts.
 /// Empty/missing entries mean unknown. The caller retains stack provenance and
 /// checks overflow when composing a range with its entry-relative address.
 using CallStackOffsets =

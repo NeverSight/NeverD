@@ -867,7 +867,67 @@ TEST(ARM32_DirectCalls, AJoinConsultsAnUnnamedThumbCallee) {
     // A fresh definition of r0 after the join ends this query.
     Finish(true);
     Check(true, true, 0, 3);
+
+    // Instead join r2 (e.g. a timeout or a sampled flag), then set
+    // r0 at the head of the call block. The callee does not read r2.
+    Code[11] = Code[15] = 0x22; // movs r2,#7 or movs r2,#8
+    // Do not discard an explicit r0 setup on evidence about r2 alone.
+    Check(true, true, 0, ReadsR0 ? 1u : 3u);
+    Check(true, true, Caller + Join + 2, 3);
+    Check(false, true, 0, 3);
+    Code[Callee - Caller] = 0x80; // adds r0,r0,r2
+    Code[Callee - Caller + 1] = 0x18;
+    Check(true, true, 0, 3);
   }
+}
+
+TEST(ARM32_DirectCalls, ALoopTestCarriesThePreviousCallsClobber) {
+  constexpr va_t Caller = 0x401000, Callee = 0x401020;
+  // Compare the remaining count and limit in r2 and r3. At the loop
+  // header r1 is either the original limit or the previous BL's clobber.
+  // It is not an argument to the call in the body.
+  std::vector<uint8_t> Code = {
+      0x70, 0xB5, 0x04, 0x46, 0x0D, 0x46, // push; mov r4,r0; mov r5,r1
+      0x03, 0xE0, 1,    0x20};            // b check; body: movs r0,#1
+  for (uint8_t Byte : thumbBL(Caller + Code.size(), Callee))
+    Code.push_back(Byte);
+  Code.insert(Code.end(),
+              {1, 0x3C,                  // subs r4,#1
+               0x22, 0x46, 0x2B, 0x46,   // check: mov r2,r4; mov r3,r5
+               0x9A, 0x42, 0xF7, 0xD8,   // cmp r2,r3; bhi body
+               0x20, 0x46, 0x70, 0xBD}); // mov r0,r4; pop
+  Code.resize(Callee - Caller);
+  Code.insert(Code.end(), {1, 0x30, 0x70, 0x47}); // adds r0,#1; bx lr
+  auto Check = [&](size_t Expected) {
+    auto Img = thumbImage(Code, {{Caller, "caller"}});
+    Img.Format = BinaryFormat::ELF;
+    Img.ARMMicrocontrollerProfile = true;
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.SourceProjection = true;
+    Options.OnlyFunctionEntries = {Caller};
+    const auto Result = Pipeline().run(Img, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.MedFuncs.size(), 1U);
+    const auto &Calls = Result.MedFuncs.front().CallInfos;
+    ASSERT_EQ(Calls.size(), 1U);
+    ASSERT_EQ(Calls.front().TargetAddr, Callee);
+    EXPECT_EQ(Calls.front().Args.size(), Expected);
+    EXPECT_FALSE(Img.hasFunctionSymbolAt(Callee));
+  };
+  Check(1);
+  Code[Callee - Caller] = 0x40; // adds r0,r0,r1
+  Code[Callee - Caller + 1] = 0x18;
+  Check(4);
+  // Keep the one-argument leaf, but explicitly restore r1 in the test.
+  // This ends the clobber path even though the join still exists.
+  Code[Callee - Caller] = 1;
+  Code[Callee - Caller + 1] = 0x30;
+  Code.erase(Code.begin() + 28, Code.begin() + 30); // padding
+  Code.insert(Code.begin() + 16, {0x29, 0x46});     // mov r1,r5
+  Code[24] = 0xF6;                                  // bhi body
+  Check(4);
 }
 
 // h takes three arguments; g, f and e pass r0 to r2 on to the next link

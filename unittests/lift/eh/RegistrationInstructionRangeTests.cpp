@@ -416,6 +416,96 @@ TEST(RegistrationInstructionRange, ClosedBodyWitnessSharesTheFixupIndex) {
   EXPECT_LE(Work, limits::kMaxRegistrationEHStateWork);
 }
 
+TEST(RegistrationInstructionRange, AFilterCanFollowAnIndependentCallee) {
+  enum Change {
+    Separate,
+    MissingField,
+    NoBaseFixup,
+    WrongTarget,
+    WrongValue,
+    WrongOwner,
+    Overlap,
+    Unreached,
+    InHandler,
+    JumpToFilter,
+    JumpFromFilter,
+    CalleeEndsInFilter,
+    InsideOperand,
+    AnotherHandler,
+    Writable,
+    Count
+  };
+  for (int Edit = Separate; Edit != Count; ++Edit) {
+    SCOPED_TRACE(Edit);
+    auto Image =
+        codeImage({0x90, 0x68, 0x10, 0x10, 0,    0,    0x83, 0xc4,
+                   4,    0xc3, 0xcc, 0xcc, 0x31, 0xc0, 0xc3, 0xcc, // handler
+                   0x31, 0xc0, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, // callee
+                   0x31, 0xc0, 0xc3});                             // filter
+    const auto Entry = Image.Entry;
+    const auto Callee = Entry + 16;
+    const auto Filter = Entry + 24;
+    auto &Code = Image.Segments.front().Data;
+    if (Edit != MissingField)
+      Image.CodeAddressRelocOperands[Entry + 2] = {
+          Callee + (Edit == WrongValue), Callee + (Edit == WrongTarget), 4,
+          Edit == WrongOwner ? Entry + 1 : Entry};
+    if (Edit != NoBaseFixup)
+      Image.BaseRelocations.push_back({Entry + 2, 3});
+    if (Edit == Overlap)
+      Image.BaseRelocations.push_back({Entry + 3, 3});
+    if (Edit == Unreached)
+      Code.front() = 0xc3;
+    const auto Jump = [&](unsigned At, unsigned To) {
+      Code[At] = 0xeb;
+      Code[At + 1] = static_cast<uint8_t>(To - At - 2);
+    };
+    if (Edit == InHandler)
+      Jump(12, 16);
+    if (Edit == JumpToFilter)
+      Jump(12, 24);
+    if (Edit == JumpFromFilter)
+      Jump(24, 16);
+    if (Edit == CalleeEndsInFilter)
+      Jump(16, 24);
+    if (Edit == InsideOperand)
+      Jump(12, 3);
+    if (Edit == Writable)
+      setMappedSectionFlags(Image, Image.Sections.front(),
+                            Image.Sections.front().Flags |
+                                SegmentFlags::Writable);
+
+    ExceptionFunction F;
+    F.CodeRange = {Entry, Entry + Code.size()};
+    F.Personality = ExceptionPersonality::ExceptHandler3;
+    F.Encoding = ExceptionEncoding::X86ScopeTableEH3;
+    auto &Chain = F.Registration.emplace();
+    Chain.RegistrationOffset = -16;
+    Chain.TryLevelOffset = -4;
+    Chain.ChainInstallVA = Entry;
+    Chain.Scopes.push_back({-1, Filter, Entry + 12});
+    if (Edit == AnotherHandler)
+      Chain.Scopes.push_back({-1, 0, Callee, true});
+    if (Edit == Separate) {
+      size_t Work = limits::kMaxRegistrationEHStateWork;
+      EXPECT_FALSE(checkedRegistrationFilterGap(
+          Image, F.CodeRange, {Entry, Entry + 12, Filter}, Chain, Work));
+      EXPECT_EQ(Work, limits::kMaxRegistrationEHStateWork);
+    }
+    recoverRegistrationCallbackRanges(F, Image, FunctionRangeMap(Image), Chain);
+    EXPECT_TRUE(F.CodeRange.contains(Entry + 12));
+    EXPECT_EQ(F.CodeRange.contains(Callee), Edit != Separate);
+    if (Edit == Separate) {
+      EXPECT_EQ(F.CodeRange.End, Entry + 15);
+      ASSERT_EQ(F.FragmentRanges.size(), 1u);
+      EXPECT_EQ(F.FragmentRanges.front().Begin, Filter);
+      EXPECT_EQ(F.FragmentRanges.front().End, Entry + Code.size());
+    } else {
+      EXPECT_TRUE(F.FragmentRanges.empty());
+    }
+  }
+}
+
 TEST(RegistrationInstructionRange, ClosedCallbackOwnsItsLocalBranchTargets) {
   for (unsigned Mutation = 0; Mutation != 10; ++Mutation) {
     SCOPED_TRACE(Mutation);

@@ -187,6 +187,11 @@ public:
   Q_INVOKABLE bool signOutSubscription(const QString &provider);
   Q_INVOKABLE bool armExpertCheck(bool side, const QVariantMap &settings);
   Q_INVOKABLE bool startExpert(bool side, const QVariantMap &settings);
+  Q_INVOKABLE bool askExpert(bool side, const QVariantMap &settings);
+  Q_INVOKABLE bool steerExpert(bool side, const QString &name,
+                               const QString &job, const QString &text);
+  Q_INVOKABLE QString expertAnswer(bool side, const QString &name,
+                                   const QString &job);
   Q_INVOKABLE QVariantMap previewBatch(const QString &manifest);
   Q_INVOKABLE bool startBatch(bool side, const QVariantMap &settings);
   Q_INVOKABLE bool cancelExpert(bool side, const QString &name,

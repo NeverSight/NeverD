@@ -157,16 +157,31 @@ def image_manifest(path):
 
 
 @contextmanager
-def package_images(path, images, kernel=None):
-    """Yield the primary package, extra providers and optional kernel image."""
+def selected_images(path, names):
+    """Resolve exact image names under one byte budget and temporary directory."""
+    with tempfile.TemporaryDirectory() as folder:
+        yield _read(path, names, Path(folder))
+
+
+@contextmanager
+def package_sources(path, images, kernel=None, *, extra=()):
+    """Share extracted images across module, kernel and device tree selections."""
     if not images:
-        if kernel is not None:
-            raise ValueError("--kernel-image requires --image")
-        yield path, [], None
+        if kernel is not None or extra:
+            raise ValueError("--kernel-image and --dtb-image require --image")
+        yield (path, [], None), {}
         return
     if len(set(images)) != len(images):
         raise ValueError("duplicate --image selection")
-    with tempfile.TemporaryDirectory() as folder:
-        requested = [*images, kernel] if kernel is not None else images
-        files = _read(path, requested, Path(folder))
-        yield files[images[0]], [files[name] for name in images[1:]], files.get(kernel)
+    requested = [*images, *extra]
+    if kernel is not None:
+        requested.append(kernel)
+    with selected_images(path, requested) as files:
+        yield (files[images[0]], [files[n] for n in images[1:]], files.get(kernel)), files
+
+
+@contextmanager
+def package_images(path, images, kernel=None):
+    """Yield the primary package, extra providers and optional kernel image."""
+    with package_sources(path, images, kernel) as (sources, _):
+        yield sources

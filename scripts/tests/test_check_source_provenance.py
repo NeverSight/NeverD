@@ -665,6 +665,60 @@ class CollabAttributionTests(unittest.TestCase):
                     path, line, provenance.RULES, history_commit=commit)), 1)
 
 
+class ReviewedCreditsAndFixturesTests(unittest.TestCase):
+    PLUGIN_MOVE = "509ffe43cfd791371e07bbe7b8c7bbfb0fe0d64e"
+    CASES = (
+        ("plugins/architectures/zenella/decoder/prezen_core.py", PLUGIN_MOVE,
+         "provenance-phrase", "triad",
+         "# The triad de-obfuscation (deobfuscate_triad / obfuscate_triad) is a port of"),
+        ("plugins/architectures/zenella/zenella.py", PLUGIN_MOVE,
+         "provenance-phrase", "Kaya",
+         '"""Read-only AMD update views for NeverD, inspired by Kaya Ercihan\'s Zenella.'),
+        ("tools/neverd-collab/tests/Agents.py", "8ee249b718d49b0173c1aceeeec79f47c4d44908",
+         "private-path", "user",
+         '            action(a, "agentStart", objective="/home/user/key", direct=True)'),
+        ("tools/neverd-gui/tests/AppearanceTests.cpp", "7bc918904671406616b515158998b85f21ae64c9",
+         "private-path", "studio",
+         '        QStringLiteral("/Users/studio/Canvas/Gallery & Notes.pdb");'),
+    )
+
+    def test_current_lines_and_their_introducing_commits(self) -> None:
+        for path, added, _, _, line in self.CASES:
+            source = (provenance.REPO_ROOT / path).read_text(encoding="utf-8")
+            self.assertIn(line, source.splitlines())
+            for commit in (None, added):
+                with self.subTest(path=path, commit=commit):
+                    self.assertEqual(provenance._scan_text(
+                        path, line, provenance.RULES, history_commit=commit), [])
+
+    def test_plugin_credits_still_identify_the_sources(self) -> None:
+        plugin = provenance.REPO_ROOT / "plugins/architectures/zenella"
+        decoder = (plugin / "decoder/prezen_core.py").read_text(encoding="utf-8")
+        self.assertIn("amd-ucode-patch src/amd_ucode_patch/utils/triad_obfuscation.py", decoder)
+        self.assertIn("https://github.com/amd-zenith/amd-ucode-patch", decoder)
+        self.assertIn("GPL-2.0-or-later", decoder)
+        revision = "687d821f7670761a7512ee3bbe2d5e51b849a8d5"
+        self.assertIn(revision, (plugin / "zenella.py").read_text(encoding="utf-8"))
+        self.assertIn("https://github.com/amd-zenith/zenella/tree/" + revision,
+                      (plugin / "NOTICE").read_text(encoding="utf-8"))
+
+    def test_review_does_not_cover_other_lines_paths_commits_or_external_rules(self) -> None:
+        for path, added, rule, term, line in self.CASES:
+            external = ProvenanceScanTests.term_rule(rule, term)
+            for commit in (None, added):
+                with self.subTest(path=path, commit=commit):
+                    for name, text in (("other/" + path, line),
+                                       (path, line.replace(term, "changed"))):
+                        self.assertEqual(len(provenance._scan_text(
+                            name, text, provenance.RULES, history_commit=commit)), 1)
+                    self.assertEqual(len(provenance._scan_text(
+                        path, line, (external,), history_commit=commit)), 1)
+            for other in (added[:12], "0" * 40):
+                with self.subTest(path=path, commit=other):
+                    self.assertEqual(len(provenance._scan_text(
+                        path, line, provenance.RULES, history_commit=other)), 1)
+
+
 class ProvenanceOfThisRepositoryTests(unittest.TestCase):
     def test_node_license_credit_does_not_exempt_implementation_claims(self) -> None:
         line = "Adapted from SES/Caja - Copyright (C) 2011 Google Inc."

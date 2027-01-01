@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../CLogicalCondition.h"
 #include "LLVMCWriter.h"
 
 #include "neverd/backend/Limits.h"
@@ -11,6 +12,7 @@
 #include "llvm/ADT/BitVector.h"
 #include "llvm/Analysis/LoopInfo.h"
 #include "llvm/Analysis/PostDominators.h"
+#include "llvm/Support/SaveAndRestore.h"
 
 #include <functional>
 
@@ -914,6 +916,25 @@ bool LLVMCWriter::tryWriteScalarRegions(llvm::Function &Fn, int Indent) {
         break;
       case ScalarRegion::Kind::Guard:
         emitIndent(Level);
+        // An edge to a lone return has no copies. Continue in the
+        // enclosing sequence regardless of the guard's line wrapping.
+        if (Region.First.size() == 2 &&
+            Region.First.front().K == ScalarRegion::Kind::Edge &&
+            Region.First.back().K == ScalarRegion::Kind::Block &&
+            !AfterCxxThrow && WrappedFinallyNormalExit.empty()) {
+          const auto *BB = Region.First.back().Block;
+          if (Region.First.front().Target == BB && BB->size() == 1 &&
+              llvm::isa<llvm::ReturnInst>(BB->front())) {
+            writeGuardedReturn(OS.stream(), Condition(Region), Level, false,
+                               SourceRecorder, [&](llvm::raw_ostream &Buffer) {
+                                 llvm::SaveAndRestore Redirect(
+                                     OS, LLVMCOut(Buffer));
+                                 Write(Region.First, 0);
+                               });
+            Write(Region.Second, Level);
+            break;
+          }
+        }
         OS << "if (" << Condition(Region) << ") {\n";
         Write(Region.First, Level + 1);
         emitIndent(Level);

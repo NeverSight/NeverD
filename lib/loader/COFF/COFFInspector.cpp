@@ -329,6 +329,8 @@ Error peImports(const COFFObjectFile &Obj, Report &Out,
     const uint32_t RVA = Import.IATAddr - Image.Base;
     Field Row{"pe.import." + hex(RVA), Import.Module + "!" + Import.Name,
               hex(RVA), "Import address table slot"};
+    if (auto Symbol = unrealSymbolEvidence(Import.Name, "import_prefix"))
+      Row.Evidence["unreal_symbol"] = std::move(*Symbol);
     peAddress(Out, Row, Sections, Image.Base, RVA, Image.getPointerSize());
     Out.add(std::move(Row));
   }
@@ -359,6 +361,12 @@ Error peExports(const COFFObjectFile &Obj, Report &Out,
               Names.empty() ? "Ordinal " + std::to_string(Export.Ordinal)
                             : std::move(Names),
               hex(Export.RVA), "Export address table entry"};
+    json::Array Symbols;
+    for (const auto &Name : Export.Names)
+      if (auto Symbol = unrealSymbolEvidence(Name, "export_prefix"))
+        Symbols.push_back(std::move(*Symbol));
+    if (!Symbols.empty())
+      Row.Evidence["unreal_symbols"] = std::move(Symbols);
     if (Export.Kind == PEExportKind::Forwarder)
       Row.Description = "Forwarded to " + Export.Forwarder;
     else if (Export.Kind == PEExportKind::Hole)
@@ -494,6 +502,11 @@ Error peResources(const COFFObjectFile &Obj, Report &Out,
     Out.diagnostic("pe.resources_invalid", toString(Leaves.takeError()));
     return Error::success();
   }
+  // Version resources for different languages may disagree.
+  const bool SingleVersion =
+      Out.wants("version") &&
+      std::count_if(Leaves->begin(), Leaves->end(),
+                    [](const auto &R) { return R.Type.Id == 16u; }) == 1;
   const bool CanEdit = Out.wants("version") && supportsMetadata(Obj) &&
                        separateHeaders(Obj, Sections);
   const uint64_t Base = Obj.getImageBase();
@@ -538,6 +551,8 @@ Error peResources(const COFFObjectFile &Obj, Report &Out,
                        Path + ": " + toString(Info.takeError()));
         continue;
       }
+      if (SingleVersion)
+        inspectUnrealModule(Out, *Info);
       if (const auto &F = Info->Fixed) {
         const bool Writable =
             CanEdit && versionStorage(Obj, Sections, Leaf, Bytes);
@@ -766,6 +781,10 @@ Error inspectCOFF(const COFFObjectFile &Obj, Report &Out) {
     peHeader(*Optional, Out, Sections, Obj);
   else if (const auto *Optional = Obj.getPE32Header())
     peHeader(*Optional, Out, Sections, Obj);
+
+  if (PE && !Out.Selection &&
+      (Out.wants("headers") || Out.wants("version") || Out.wants("")))
+    inspectUnrealFingerprint(Out);
 
   if (Out.wants("headers")) {
     if (auto *DOS = Obj.getDOSHeader()) {

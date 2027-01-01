@@ -616,6 +616,51 @@ int main(void) {
     compileAndCheck(Source, false, {}, Optimization, true);
 }
 
+TEST(LLVMCIntrinsicSemantics, ScalarByteSwapPreservesEveryByte) {
+  llvm::LLVMContext Context;
+  llvm::Module Module("byte-swap", Context);
+  Module.setDataLayout("e-p:64:64");
+  llvm::IRBuilder<llvm::NoFolder> Builder(Context);
+  auto *Wide = Builder.getInt128Ty();
+  std::string Table;
+  for (unsigned Bits = 16; Bits <= 128; Bits += 16) {
+    const std::string Name = "swap_" + std::to_string(Bits);
+    Table += Name + ",";
+    auto *Function = llvm::Function::Create(
+        llvm::FunctionType::get(Wide, {Wide}, false),
+        llvm::GlobalValue::ExternalLinkage, Name, Module);
+    Builder.SetInsertPoint(
+        llvm::BasicBlock::Create(Context, "entry", Function));
+    auto *Integer = Builder.getIntNTy(Bits);
+    auto *Intrinsic = llvm::Intrinsic::getOrInsertDeclaration(
+        &Module, llvm::Intrinsic::bswap, {Integer});
+    auto *Result = Builder.CreateCall(
+        Intrinsic,
+        {Builder.CreateTruncOrBitCast(Function->getArg(0), Integer)});
+    Builder.CreateRet(Builder.CreateZExtOrBitCast(Result, Wide));
+  }
+  const std::string Text = emit(Module);
+  EXPECT_EQ(Text.find("= llvm_bswap_i128("), std::string::npos) << Text;
+  const std::string Source = "#include <stdint.h>\n" + Text + R"(
+typedef unsigned __int128 U128;
+int main(void) {
+  U128 (*functions[])(U128) = {)" +
+                             Table + R"(};
+  for (unsigned i = 0; i < 8; ++i) {
+    const unsigned bytes = 2 * (i + 1);
+    for (unsigned b = 0; b < 16; ++b) {
+      U128 marker = 0x91 + b;
+      U128 expected = b < bytes ? marker << (8 * (bytes - b - 1)) : 0;
+      if (functions[i](marker << (8 * b)) != expected) return 1;
+    }
+  }
+  return 0;
+}
+)";
+  for (llvm::StringRef Optimization : {"-O0", "-O2"})
+    compileAndCheck(Source, false, {}, Optimization, true);
+}
+
 TEST(LLVMCIntrinsicSemantics, ScalarUnaryRejectsUnsupportedShapes) {
   for (const auto Kind :
        {llvm::Intrinsic::bitreverse, llvm::Intrinsic::fptosi_sat,

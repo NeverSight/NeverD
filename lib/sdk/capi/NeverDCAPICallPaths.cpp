@@ -237,6 +237,19 @@ std::shared_ptr<const CallReferenceGraph> buildGraph(Session &S) {
       }
     }
     if (const auto &Kernel = Img.AArch64LinuxKernel) {
+      // The BLR still has an indirect target. A parameter passed by two
+      // callers can supply two distinct callbacks to the same site.
+      if (Flow.Kind == "icall" && !Kernel->EFICallbacks.empty()) {
+        const auto [Start, End] = Kernel->EFIStubGap;
+        if (Start <= DI.Addr && DI.Addr < End &&
+            !Img.hasBytePatchIn(Start, End - Start)) {
+          const auto &Calls = Kernel->EFICallbacks;
+          auto It = std::lower_bound(Calls.begin(), Calls.end(),
+                                     std::pair{DI.Addr, va_t{0}});
+          for (; It != Calls.end() && It->first == DI.Addr; ++It)
+            Add(nodeAt(*G, Img, It->second), IndirectEdge);
+        }
+      }
       const auto Transfers = Kernel->replacementTransfersAt(DI.Addr);
       if (!Transfers.empty()) {
         const auto Alts = aarch64LinuxAlternativesFrom(Img, DI.Addr);

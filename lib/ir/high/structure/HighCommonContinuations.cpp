@@ -14,6 +14,8 @@
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/high/MedToHigh.h"
 
+#include "llvm/ADT/SmallVector.h"
+
 #include <functional>
 #include <iterator>
 #include <memory>
@@ -68,6 +70,147 @@ public:
     return true;
   }
 
+  // Structuring can leave an unlabelled copy of a short return path.
+  // Unlike a common continuation, this is the same instruction sequence,
+  // including register destinations, not just equivalent temporary names.
+  bool clonedExit(const std::vector<HighStmt> &From,
+                  std::vector<HighStmt> &Keep, size_t Start) {
+    llvm::SmallVector<std::pair<const HighStmt *, HighStmt *>, 4> Pairs;
+    size_t I = 0, J = Start;
+    while (true) {
+      while (I < From.size() && anchor(From[I]))
+        ++I;
+      while (J < Keep.size() && anchor(Keep[J]))
+        ++J;
+      if (I == From.size() || J == Keep.size())
+        break;
+      const auto &A = From[I++];
+      auto &B = Keep[J++];
+      if (!Budget || A.Kind != B.Kind ||
+          (!Pairs.empty() && Pairs.back().first->Kind == StmtKind::Return) ||
+          Targets.count(A.Addr) || Targets.count(B.Addr) || A.LeavesTry ||
+          B.LeavesTry || A.AbnormalExit || B.AbnormalExit || A.KeepsName ||
+          B.KeepsName || A.IsPhiCopy != B.IsPhiCopy ||
+          !A.CxxContinuationReturnTargets.empty() ||
+          !B.CxxContinuationReturnTargets.empty() ||
+          (A.sourceAddress() && B.sourceAddress() &&
+           A.sourceAddress() != B.sourceAddress()))
+        return false;
+      --Budget;
+      if (A.Kind == StmtKind::Assign && A.Dst && B.Dst &&
+          A.Dst->Kind == ExprKind::Var && B.Dst->Kind == ExprKind::Var) {
+        if (!A.Val || !B.Val || !expression(A.Dst, B.Dst, /*Clone=*/true) ||
+            !expression(A.Val, B.Val, /*Clone=*/true))
+          return false;
+      } else if (A.Kind == StmtKind::Return) {
+        if (!expression(A.RetVal, B.RetVal, /*Clone=*/true))
+          return false;
+      } else {
+        return false;
+      }
+      Pairs.emplace_back(&A, &B);
+    }
+    if (I != From.size() || J != Keep.size() || Pairs.empty() ||
+        Pairs.back().first->Kind != StmtKind::Return)
+      return false;
+    for (const auto &[A, B] : Pairs)
+      if (!B->sourceAddress()) {
+        B->Addr = A->Addr;
+        B->NonEntryInstruction = A->NonEntryInstruction;
+      }
+    return true;
+  }
+
+  // old = *slot; if (old) return use(old);
+  // fresh = make(); *slot = fresh; return use(fresh);
+  // The load and the published value can share one private name. Never
+  // substitute a second load of the slot for the value passed to use().
+  bool joinPublishedWord(std::vector<HighStmt> &Body,
+                         const std::vector<size_t> &Positions, size_t N,
+                         const std::vector<size_t> &Arm) {
+    if (!N || Arm.size() != 2 || Positions.size() - N != 5)
+      return false;
+    const auto &Read = Body[Positions[N - 1]];
+    auto &Guard = Body[Positions[N]];
+    auto &Make = Body[Positions[N + 1]];
+    auto &Store = Body[Positions[N + 2]];
+    auto &Miss = Body[Positions[N + 3]];
+    const auto &Hit = Guard.Body[Arm.front()];
+    auto Local = [&](const HighStmt &S, size_t Uses) {
+      if (S.Kind != StmtKind::Assign || S.IsPhiCopy || !S.Val || !S.Dst ||
+          S.Dst->Kind != ExprKind::Var ||
+          (S.Dst->Var.Kind != MedVar::Temp && S.Dst->Var.Kind != MedVar::Reg) ||
+          Targets.count(S.Addr))
+        return false;
+      auto It = AllNames.find(varKey(S.Dst->Var));
+      return It != AllNames.end() && It->second == Uses;
+    };
+    auto Same = [](const ExprPtr &A, const ExprPtr &B) {
+      return A && B && A->Kind == ExprKind::Var && B->Kind == ExprKind::Var &&
+             A->Var == B->Var && equalSourceTypes(A->Type, B->Type);
+    };
+    auto ReturnedCall = [&](const HighStmt &Call, const HighStmt &Ret) {
+      return Local(Call, 2) && Call.Val->Kind == ExprKind::Call &&
+             !Call.Val->IsIndirectCall && !Call.Val->DoesNotReturn &&
+             Same(Call.Dst, Ret.RetVal) && !Targets.count(Ret.Addr) &&
+             Ret.CxxContinuationReturnTargets.empty();
+    };
+    if (!ReturnedCall(Hit, Guard.Body[Arm.back()]) ||
+        !ReturnedCall(Miss, Body[Positions.back()]) ||
+        !equalSourceTypes(Hit.Dst->Type, Miss.Dst->Type) || !Local(Read, 3) ||
+        !Local(Make, 3) || Read.Dst->Var.Kind != MedVar::Temp ||
+        !equalSourceTypes(Read.Dst->Type, Make.Dst->Type) || !Read.Dst->Type ||
+        Read.Dst->Type->Kind != NdTypeKind::Int ||
+        !equalSourceTypes(Read.Val->Type, Read.Dst->Type) || !Make.Val->Type ||
+        Make.Val->Type->Kind != NdTypeKind::Int ||
+        Make.Val->Type->Size != Make.Dst->Type->Size)
+      return false;
+    const auto &Test = Guard.Cond;
+    if (Test->Kind != ExprKind::BinOp || Test->Op != NdOp::INT_NOTEQUAL ||
+        Test->Operands.size() != 2 || !Same(Test->Operands[0], Read.Dst) ||
+        Test->Operands[1]->Kind != ExprKind::Const ||
+        Test->Operands[1]->ConstVal || Read.Val->Kind != ExprKind::Load ||
+        Read.Val->Operands.size() != 1 || Read.Val->SourceObservedLoad ||
+        Read.Val->MemoryOrdering != NdMemoryOrdering::None ||
+        Read.Val->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Make.Val->Kind != ExprKind::Call ||
+        !Make.Val->IntrinsicOutputs.empty() || Make.Val->DoesNotReturn ||
+        Store.Kind != StmtKind::Store || Store.ObservedStore ||
+        Store.MemoryOrdering != NdMemoryOrdering::None ||
+        Store.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        !Same(Store.StoreVal, Make.Dst) || !Store.StoreAddr ||
+        (Store.StoreAddr->Kind != ExprKind::Const &&
+         Store.StoreAddr->Kind != ExprKind::Var) ||
+        !expression(Read.Val->Operands[0], Store.StoreAddr))
+      return false;
+    // Counts are per statement: the producer itself could also read the
+    // old value of its destination (e.g. across loop iterations).
+    HighStmt Producer;
+    Producer.Val = Make.Val;
+    Counts Inputs;
+    countNames(Producer, Inputs);
+    if (Inputs.count(varKey(Make.Dst->Var)))
+      return false;
+    // Compare the complete call contract with only the newly published
+    // word substituted. Make a private copy; other expressions can share
+    // the original call node.
+    auto Shared = std::make_shared<HighExpr>(*Miss.Val);
+    bool Replaced = false;
+    for (auto &Arg : Shared->Operands)
+      if (Same(Arg, Make.Dst)) {
+        Arg = Read.Dst;
+        Replaced = true;
+      }
+    if (!Replaced || !expression(Hit.Val, Shared))
+      return false;
+    // The two destinations have the same source type. In particular
+    // any conversion of the producer's signedness still happens here.
+    Make.Dst = Read.Dst;
+    Store.StoreVal = Read.Dst;
+    Miss.Val = std::move(Shared);
+    return true;
+  }
+
 private:
   const Counts &AllNames;
   const std::set<va_t> &Targets;
@@ -77,7 +220,7 @@ private:
   std::vector<const HighStmt *> Compared;
   size_t &Budget;
 
-  bool expression(const ExprPtr &L, const ExprPtr &R) {
+  bool expression(const ExprPtr &L, const ExprPtr &R, bool Clone = false) {
     if (!L || !R)
       return L == R;
     // Compare the complete expression contract, including casts, memory
@@ -120,7 +263,8 @@ private:
         [&](const ExprPtr &X, const ExprPtr &Y) {
           if (!X || !Y)
             return X == Y;
-          if (X->Kind != Y->Kind || X->IntrinsicId != Y->IntrinsicId ||
+          if ((Clone && X->CallSiteAddr != Y->CallSiteAddr) ||
+              X->Kind != Y->Kind || X->IntrinsicId != Y->IntrinsicId ||
               !equalSourceTypes(X->Type, Y->Type) ||
               X->Operands.size() != Y->Operands.size())
             return false;
@@ -248,6 +392,49 @@ bool foldDuplicateTerminalContinuations(HighFunc &Func, const MedFunc *Med) {
         return;
       const size_t I = Positions[N];
       HighStmt &Guard = Body[I];
+      // if (a) { if (b) return ...; } else { return ...; }
+      // The second test still executes only when a holds.
+      if (Guard.Kind == StmtKind::IfElse && Guard.Cond &&
+          Guard.Body.size() == 1 && !Guard.ElseBody.empty()) {
+        const auto &Inner = Guard.Body.front();
+        if (Inner.Kind == StmtKind::If && Inner.Cond &&
+            Inner.ElseBody.empty() && !Targets.count(Inner.Addr) &&
+            !Inner.LeavesTry && !Inner.AbnormalExit &&
+            TerminalMatch(AllNames, Targets, Budget)
+                .clonedExit(Inner.Body, Guard.ElseBody, 0)) {
+          Guard.Cond = HighExpr::makeBinop(
+              NdOp::BOOL_OR, invertHighCond(std::move(Guard.Cond)), Inner.Cond);
+          Guard.Cond->Type = NdType::makeInt(1, false);
+          Guard.Kind = StmtKind::If;
+          Guard.Body = std::move(Guard.ElseBody);
+          Changed = true;
+          continue;
+        }
+      }
+      // Consecutive loop bounds can both leave for the same code. Route
+      // the copied return through the existing break destination.
+      if (Guard.Kind == StmtKind::While && N + 1 < Positions.size() &&
+          Body[Positions.back()].Kind == StmtKind::Return &&
+          Guard.Body.size() >= 2) {
+        auto &First = Guard.Body.front();
+        const auto &Next = Guard.Body[1];
+        const auto &End = Guard.Body.back();
+        auto LeavesLoop = [](const HighStmt &S) {
+          return S.Kind == StmtKind::Break && !S.LeavesTry && !S.AbnormalExit;
+        };
+        const bool ExistingExit =
+            LeavesLoop(End) ||
+            (Next.Body.size() == 1 && LeavesLoop(Next.Body.front()));
+        if (First.Kind == StmtKind::If && First.Cond &&
+            First.ElseBody.empty() && Next.Kind == StmtKind::If &&
+            Next.ElseBody.empty() && ExistingExit &&
+            TerminalMatch(AllNames, Targets, Budget)
+                .clonedExit(First.Body, Body, Positions[N + 1])) {
+          First.Body.clear();
+          First.Body.emplace_back().Kind = StmtKind::Break;
+          Changed = true;
+        }
+      }
       if (Guard.Kind != StmtKind::If || !Guard.Cond || !Guard.ElseBody.empty())
         continue;
       const auto Arm = Live(Guard.Body);
@@ -258,6 +445,7 @@ bool foldDuplicateTerminalContinuations(HighFunc &Func, const MedFunc *Med) {
       const size_t Tail = Positions[Positions.size() - Arm.size()];
       // No existing label may acquire the inverted guard when its prefix moves.
       bool Entered = false;
+      bool StraightLine = true;
       for (size_t J = I + 1; J < Tail; ++J) {
         const auto Check = [&](const HighStmt &S) {
           if (!Budget) {
@@ -266,6 +454,10 @@ bool foldDuplicateTerminalContinuations(HighFunc &Func, const MedFunc *Med) {
           }
           --Budget;
           Entered |= Targets.count(S.Addr) != 0;
+          StraightLine &=
+              S.Kind == StmtKind::Assign || S.Kind == StmtKind::ExprStmt ||
+              S.Kind == StmtKind::Store || S.Kind == StmtKind::Call ||
+              S.Kind == StmtKind::Block || S.Kind == StmtKind::Nop;
         };
         Check(Body[J]);
         walkStmts(Body[J].Body, Check);
@@ -276,8 +468,20 @@ bool foldDuplicateTerminalContinuations(HighFunc &Func, const MedFunc *Med) {
         for (const auto &Clause : Body[J].EHClauseBodies)
           walkStmts(Clause, Check);
       }
-      if (Entered || !TerminalMatch(AllNames, Targets, Budget)
-                          .match(Guard.Body, Body, Tail))
+      if (Entered)
+        continue;
+      // When a guard skips straight-line work, two distinct bare exits
+      // share no computation. Preserve the early return and both sites.
+      // A branching region can still benefit from a shared outer exit.
+      const auto &Early = Guard.Body[Arm.back()];
+      const auto &Final = Body[Positions.back()];
+      if (StraightLine && Arm.size() == 1 && !Early.RetVal && !Final.RetVal &&
+          Early.Addr && Final.Addr && Early.Addr != Final.Addr)
+        continue;
+      if (!TerminalMatch(AllNames, Targets, Budget)
+               .match(Guard.Body, Body, Tail) &&
+          !TerminalMatch(AllNames, Targets, Budget)
+               .joinPublishedWord(Body, Positions, N, Arm))
         continue;
       Guard.Cond = invertHighCond(std::move(Guard.Cond));
       Guard.Body.assign(std::make_move_iterator(Body.begin() + I + 1),

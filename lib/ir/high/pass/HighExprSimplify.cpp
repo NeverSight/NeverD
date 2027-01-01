@@ -22,6 +22,7 @@
 #include "HighDCEDetail.h"
 
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/SourceABI.h"
 #include "neverd/ir/high/HighIntegerProjection.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/med/X86/Win64CallStackInput.h"
@@ -1200,9 +1201,21 @@ static ExprPtr foldWordIdentity(const ExprPtr &E, const HighSSAWords *Words) {
            V->Type->Size == E->Type->Size;
   };
   const auto &A = E->Operands[0], &B = E->Operands[1];
-  if (!Word(A) || !Word(B) ||
-      !canCompareIntegerTree(
-          E, ::neverd::limits::ir::kHighExprSimplifyIsEffectFreeBudget))
+  if (!Word(A) || !Word(B))
+    return nullptr;
+
+  // Most arithmetic has no matching identity. Check the two input shapes
+  // first, but prove the full expanded tree safe before looking through a
+  // cast or SSA name, comparing recursively, or dropping an operand.
+  std::optional<bool> Comparable;
+  const auto CanCompare = [&] {
+    if (!Comparable)
+      Comparable = canCompareIntegerTree(
+          E, ::neverd::limits::ir::kHighExprSimplifyIsEffectFreeBudget);
+    return *Comparable;
+  };
+  if ((Words || A->Kind == ExprKind::Cast || B->Kind == ExprKind::Cast) &&
+      !CanCompare())
     return nullptr;
   // The value without conversions between integers of the word's width.
   const auto Plain = [&](ExprPtr V) {
@@ -1256,13 +1269,22 @@ static ExprPtr foldWordIdentity(const ExprPtr &E, const HighSSAWords *Words) {
     }
     return V;
   };
+  // A nested match may then compare operands, follow their casts, or
+  // combine offsets. Admit the pair only after the whole tree is safe.
+  const auto Pair = [&](const ExprPtr &V, NdOp Op) {
+    return Word(V) && V->Kind == ExprKind::BinOp && V->Op == Op &&
+           V->Operands.size() == 2 && Word(V->Operands[0]) &&
+           Word(V->Operands[1]) && CanCompare();
+  };
   const auto Same = [&](const ExprPtr &A, const ExprPtr &B) {
     return Word(A) && Word(B) && Bits(A)->structuralEq(*Bits(B));
   };
   // Resolve each input through same-width casts and SSA names once.
   // A successful rule still returns the original spelling of a kept value.
   const ExprPtr Inputs[] = {Bits(A), Bits(B)};
-  if (E->Op != NdOp::INT_ADD && Inputs[0]->structuralEq(*Inputs[1])) {
+  if (E->Op != NdOp::INT_ADD && Inputs[0]->Kind == Inputs[1]->Kind &&
+      Inputs[0]->Op == Inputs[1]->Op && CanCompare() &&
+      Inputs[0]->structuralEq(*Inputs[1])) {
     if (E->Op == NdOp::INT_OR || E->Op == NdOp::INT_AND)
       return asIntegerType(A, E->Type);
     if (E->Op == NdOp::INT_XOR || E->Op == NdOp::INT_SUB) {
@@ -1277,19 +1299,11 @@ static ExprPtr foldWordIdentity(const ExprPtr &E, const HighSSAWords *Words) {
     for (unsigned I = 0; I < 2; ++I) {
       const auto &Nested = Inputs[I];
       const auto &Value = E->Operands[1 - I];
-      if (Nested->Kind == ExprKind::BinOp && Nested->Op == Inner &&
-          Nested->Operands.size() == 2 &&
-          (Same(Nested->Operands[0], Value) ||
-           Same(Nested->Operands[1], Value)) &&
-          Word(Nested->Operands[0]) && Word(Nested->Operands[1]))
+      if (Pair(Nested, Inner) && (Same(Nested->Operands[0], Value) ||
+                                  Same(Nested->Operands[1], Value)))
         return asIntegerType(Value, E->Type);
     }
   }
-  const auto Pair = [&](const ExprPtr &V, NdOp Op) {
-    return Word(V) && V->Kind == ExprKind::BinOp && V->Op == Op &&
-           V->Operands.size() == 2 && Word(V->Operands[0]) &&
-           Word(V->Operands[1]);
-  };
   const auto SamePair = [&](const ExprPtr &L, const ExprPtr &R) {
     return (Same(L->Operands[0], R->Operands[0]) &&
             Same(L->Operands[1], R->Operands[1])) ||
@@ -1772,14 +1786,21 @@ static ExprPtr demandLowBytes(const ExprPtr &X, unsigned Bytes) {
 /// instruction lifts to.
 static ExprPtr narrowTruncatedOp(const ExprPtr &Val, const TypeRef &Ty) {
   if (!Val || !Ty || Ty->Kind != NdTypeKind::Int || !Ty->Size ||
-      Val->Kind != ExprKind::BinOp || Val->Operands.size() != 2 || !Val->Type ||
+      Val->Kind != ExprKind::BinOp || !Val->Type ||
       Val->Type->Kind != NdTypeKind::Int || Val->Type->Size <= Ty->Size ||
       Val->Type->Size > 8 || Val->IntrinsicId != Intrinsic::None ||
       !Val->IntrinsicOutputs.empty() ||
       Val->MemoryOrdering != NdMemoryOrdering::None ||
       Val->MemoryAddressSpace != NdMemoryAddressSpace::Default)
     return nullptr;
+  const bool Choice = Val->Op == NdOp::SELECT;
+  if (Val->Operands.size() != (Choice ? 3u : 2u))
+    return nullptr;
   switch (Val->Op) {
+  case NdOp::SELECT:
+    if (!Val->Operands[0] || Ty->IsEnum || isSourceBooleanType(Ty))
+      return nullptr;
+    break;
   case NdOp::INT_ADD:
   case NdOp::INT_SUB:
   case NdOp::INT_MULT:
@@ -1794,6 +1815,21 @@ static ExprPtr narrowTruncatedOp(const ExprPtr &Val, const TypeRef &Ty) {
   auto Narrow = [&](const ExprPtr &Operand) -> ExprPtr {
     if (!Operand)
       return nullptr;
+    if (Choice) {
+      // A selected register may only exist on the edge that consumes it.
+      // Keep the low view on that arm: evaluating a wide payload before
+      // the choice would observe an unavailable value even on a dead edge.
+      if (!Operand->Type || Operand->Type->Kind != NdTypeKind::Int ||
+          Operand->Type->Size != Val->Type->Size)
+        return nullptr;
+      if (Operand->Kind == ExprKind::Var || Operand->Kind == ExprKind::Phi) {
+        auto Slice = HighExpr::makeBinop(
+            NdOp::SUBBYTES, Operand,
+            HighExpr::makeConst(0, 4, ConstantAddressProvenance::Scalar));
+        Slice->Type = Ty;
+        return Slice;
+      }
+    }
     if (Operand->Kind == ExprKind::Const && Operand->Operands.empty() &&
         (Operand->ConstProvenance == ConstantAddressProvenance::Unknown ||
          Operand->ConstProvenance == ConstantAddressProvenance::Scalar))
@@ -1808,12 +1844,14 @@ static ExprPtr narrowTruncatedOp(const ExprPtr &Val, const TypeRef &Ty) {
       return Operand->Operands[0];
     return nullptr;
   };
-  ExprPtr NL = Narrow(Val->Operands[0]);
-  ExprPtr NR = Narrow(Val->Operands[1]);
+  const unsigned Start = Choice ? 1 : 0;
+  ExprPtr NL = Narrow(Val->Operands[Start]);
+  ExprPtr NR = Narrow(Val->Operands[Start + 1]);
   if (!NL || !NR)
     return nullptr;
   auto Result = std::make_shared<HighExpr>(*Val);
-  Result->Operands = {std::move(NL), std::move(NR)};
+  Result->Operands[Start] = std::move(NL);
+  Result->Operands[Start + 1] = std::move(NR);
   Result->Type = Ty;
   return Result;
 }
@@ -2666,13 +2704,18 @@ public:
   explicit SimplificationEffects(const std::vector<HighStmt> &Stmts)
       : Statements(Stmts) {}
 
-  bool enter(const HighExpr &E, bool &ParentOrdered) {
+  bool enter(const ExprPtr &Node, bool &ParentOrdered) {
+    const HighExpr &E = *Node;
     if (E.IndirectTarget && !Ancestors)
       checkTarget(E.IndirectTarget.get());
     if (E.Operands.empty()) {
       ParentOrdered |= high_detail::hasOwnMemoryBoundary(E);
       return false;
     }
+    // A repeated path or a cycle first enters a node with several owners.
+    // Keep earlier marks visible even after a rewrite dropped an edge.
+    if (Node.use_count() == 1 && (Visits.empty() || !Visits.contains(&E)))
+      return true;
     const auto [It, Added] = Visits.try_emplace(&E, State::Visiting);
     if (!Added) {
       if (It->second == State::Visiting)
@@ -2686,7 +2729,9 @@ public:
     const bool Ordered =
         Ancestors ? Ancestors->contains(&E)
                   : OrderedChild || high_detail::hasOwnMemoryBoundary(E);
-    Visits.find(&E)->second = Ordered ? State::Ordered : State::Plain;
+    if (!Visits.empty())
+      if (const auto It = Visits.find(&E); It != Visits.end())
+        It->second = Ordered ? State::Ordered : State::Plain;
     return Ordered;
   }
 };
@@ -2705,7 +2750,7 @@ simplifyExprGraph(ExprPtr &Root, SimplificationEffects &Effects,
   auto Enter = [&](ExprPtr &E, bool &ParentOrdered) {
     if (!E)
       return false;
-    if (Effects.enter(*E, ParentOrdered))
+    if (Effects.enter(E, ParentOrdered))
       return true;
     if (!E->Operands.empty() && !Replacements.empty())
       if (const auto It = Replacements.find(E); It != Replacements.end()) {
@@ -2719,29 +2764,28 @@ simplifyExprGraph(ExprPtr &Root, SimplificationEffects &Effects,
     return;
   struct Frame {
     ExprPtr *Slot;
-    ExprPtr Original;
     size_t NextOperand;
     bool OrderedChild = false;
   };
-  llvm::SmallVector<Frame, 16> Work{{&Root, Root, 0}};
+  llvm::SmallVector<Frame, 16> Work{{&Root, 0}};
   while (!Work.empty()) {
     auto &Current = Work.back();
     auto &Expr = *Current.Slot;
     if (Current.NextOperand < Expr->Operands.size()) {
       auto &Child = Expr->Operands[Current.NextOperand++];
       if (Enter(Child, Current.OrderedChild))
-        Work.push_back({&Child, Child, 0});
+        Work.push_back({&Child, 0});
       continue;
     }
     auto *Slot = Current.Slot;
-    auto Original = std::move(Current.Original);
-    const bool Ordered = Effects.finish(*Original, Current.OrderedChild);
+    const bool Ordered = Effects.finish(*Expr, Current.OrderedChild);
     Work.pop_back();
     if (Ordered) {
       if (!Work.empty())
         Work.back().OrderedChild = true;
       continue;
     }
+    auto Original = *Slot;
     if (!Words)
       simplifyExprNode(*Slot, Discardability, Changed);
     else

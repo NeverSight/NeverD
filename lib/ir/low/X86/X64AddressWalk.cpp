@@ -312,7 +312,7 @@ bool AddressWalk::step(const LowBlock &Block, size_t I, WalkState &S) {
           Followed = Leaves(K);
     }
     if (!Flow.compute(Op, S.Values))
-      Flow.obscure(Op, S.Values);
+      Flow.obscure(Block, I, S.Values, &S.Sure);
     break;
   }
   }

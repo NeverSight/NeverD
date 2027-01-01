@@ -2291,8 +2291,101 @@ class ExecutionCLI(unittest.TestCase):
                 self.check_driver_example("Read a guest I/O mapping", "firmware", "0x2A",
                                           verify=verify, configure=configure)
 
+    @unittest.skipUnless(os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW"),
+                         "requires descriptor-relative file access")
+    def test_firmware_file_is_embedded_before_guest_execution(self):
+        if not OPTIONS.kernel_fixtures:
+            self.skipTest("kernel fixture directory not configured")
+        directory = Path(OPTIONS.kernel_fixtures).resolve()
+        for isa in ("I386", "X64", "AArch64"):
+            kernel = directory / ("I386-linked-O2.elf" if isa == "I386" else f"{isa}-linked.elf")
+            path = directory / f"{isa}-fwasync-O2.ko"
+            if not path.is_file() or not kernel.is_file():
+                self.skipTest("build NeverDLinuxKernelFixtures with Clang and ld.lld")
+            with self.subTest(isa=isa):
+                base = self.driver_example("Deliver a firmware callback")
+                row, = base["environment"]["firmware"]
+                content = bytes.fromhex(row.pop("bytes_hex"))
+                row["from_file"] = "raw"
+                file = self.root / row["name"]
+                file.write_bytes(content)
+                cmd = [sys.executable, ROOT / "scripts/prepare_linux_kernel.py", "--neverd", self.cli,
+                       "--kernel", kernel, "--options", self.write("base.json", base),
+                       "--firmware-dir", self.root, path]
+                config = json.loads(subprocess.check_output(cmd, timeout=60))
+                reply, = config["environment"]["firmware"]
+                self.assertEqual(reply["bytes_hex"], content.hex())
+                self.assertNotIn("from_file", reply)
+                if isa == "X64":
+                    with file.open("wb") as output:
+                        output.truncate(1 << 20)
+                    large = subprocess.run(cmd, capture_output=True, timeout=60)
+                    self.assertNotEqual(large.returncode, 0)
+                    self.assertEqual(large.stdout, b"")
+                    self.assertIn(b"2 MiB", large.stderr)
+                file.unlink()
+                missing = subprocess.run(cmd, capture_output=True, timeout=60)
+                self.assertNotEqual(missing.returncode, 0)
+                self.assertEqual(missing.stdout, b"")
+                self.assertIn(row["name"].encode(), missing.stderr)
+                modules = self.write("module.json", {"modules": [{"id": "demo", "image": str(path)}]})
+                cli = self.live(config, modules)
+                result = cli.request("start", "run")["result"]
+                self.assertEqual(result["state"], "completed", result)
+                report = cli.request("inspect", "inspect")["result"]["environment_report"]
+                self.assertEqual(report["return_value"], "0x2A")
+                self.assertEqual(report["firmware"]["released"], "0x1")
+
+    def test_documented_firmware_request_invokes_the_guest_continuation(self):
+        def verify(isa, env, report):
+            self.assertEqual(report["firmware"], dict(requests="0x1", consumed="0x1", active="0x0",
+                                                       released="0x1", reserved_bytes="0x2000",
+                                                       async_requests="0x1", callbacks="0x1",
+                                                       pending=False, missing="0x0", rejected="0x0"))
+            for name in ("request_firmware_nowait", "complete", "wait_for_completion",
+                         "release_firmware"):
+                self.assertEqual(report["kernel_calls"][name], "0x1")
+
+        self.check_driver_example("Deliver a firmware callback", "fwasync", "0x2A", verify=verify)
+
+    def test_documented_firmware_buffer_remains_owned_by_the_driver(self):
+        def verify(isa, env, report):
+            self.assertEqual(report["firmware"], dict(requests="0x3", consumed="0x3", active="0x0",
+                                                       released="0x2", reserved_bytes="0x2000",
+                                                       buffer_requests="0x3", copied_bytes="0x5"))
+
+        self.check_driver_example("Load firmware into a driver buffer", "fwbuf", "0x2A",
+                                  "a500812a80a5a5a5", verify)
+
     def test_documented_firmware_lifetime_matches_public_sdk(self):
         self.check_driver_example("Replay firmware requests", "firmware", "0x2A")
+
+    def test_documented_regulator_voltage_range_and_release(self):
+        def verify(isa, env, report):
+            self.assertEqual(report["regulators"], dict(transactions="0x7", consumed="0x7",
+                                                         live="0x0", enabled="0x0"))
+            self.assertEqual(report["kernel_calls"]["regulator_get_voltage"], "0x1")
+            self.assertEqual(report["kernel_calls"]["devm_regulator_put"], "0x1")
+
+        self.check_driver_example("Replay a regulator consumer", "supplies", "0x2A", verify=verify)
+
+    def test_documented_regulator_failure_keeps_the_group_disabled(self):
+        def verify(isa, env, report):
+            self.assertEqual(report["regulator_bulk"], dict(transactions="0x3", consumed="0x3",
+                                                            live="0x0", enabled="0x0"))
+            self.assertNotIn("regulator_bulk_disable", report["kernel_calls"])
+            self.assertEqual(report["kernel_calls"]["regulator_bulk_free"], "0x1")
+
+        self.check_driver_example("Replay bulk regulator calls", "regulators", "0x2C", verify=verify)
+
+    def test_documented_clock_enable_failure_releases_preparation(self):
+        def verify(isa, env, report):
+            self.assertEqual(report["clocks"], dict(transactions="0x8", consumed="0x8",
+                                                     live="0x0", prepared="0x0", enabled="0x0"))
+            self.assertNotIn("clk_disable", report["kernel_calls"])
+            self.assertEqual(report["kernel_calls"]["clk_unprepare"], "0x1")
+
+        self.check_driver_example("Replay clock consumer calls", "clocks", "0x2E", verify=verify)
 
     def test_documented_regmap_reads_exactly_one_word(self):
         self.check_driver_example("Replay driver register accesses", "regmap", "0x0",
@@ -2435,10 +2528,10 @@ class ExecutionCLI(unittest.TestCase):
         if not OPTIONS.kernel_fixtures:
             self.skipTest("kernel fixture directory not configured")
         directory = Path(OPTIONS.kernel_fixtures).resolve()
-        i386 = fixture in ("textsearch", "modrequest", "notifier", "firmware", "dmi",
+        i386 = fixture in ("textsearch", "modrequest", "notifier", "firmware", "fwbuf", "fwasync", "dmi",
                            "platform", "driver_files", "memory", "bitmap", "rwsem", "rwlock", "port", "region", "genl", "thread", "uart", "module_params",
                            "timers", "time", "delay", "delayed_work", "device", "irq_domain", "warnings", "trace", "ida", "regmap", "i2c", "smbus", "usb_control",
-                           "user_buffer", "scan", "seq", "numbers", "tokens") or heading in (
+                           "user_buffer", "scan", "seq", "numbers", "tokens", "clocks", "regulators", "supplies") or heading in (
             "Track guest kernel taint", "Unwind a misc device and LED triggers",
             "Walk an empty driver device list", "Register two SCSI target fabrics",
             "Search an empty XArray",
@@ -3121,7 +3214,7 @@ class ExecutionCLI(unittest.TestCase):
         if not OPTIONS.kernel_fixtures:
             self.skipTest("kernel fixture directory not configured")
         directory = Path(OPTIONS.kernel_fixtures).resolve()
-        for isa in ("X64", "AArch64"):
+        for isa in ("I386", "X64", "AArch64"):
             image, library, user = (directory / (isa + "-percpu" + ext)
                                     for ext in (".elf", ".ko", "-user.ko"))
             if not all(p.is_file() for p in (image, library, user)):
@@ -3142,13 +3235,14 @@ class ExecutionCLI(unittest.TestCase):
             self.assertEqual(env["dependency_ids"], ["provider"])
             self.assertIs(env["share_imports"], True)
             self.assertNotIn("import_kinds", env)
-            self.assertEqual(env["import_data"], {"kernel_ticks": {"per_cpu_offset": 64, "size": 8}})
+            width = 4 if library.name.startswith("I386-") else 8
+            self.assertEqual(env["import_data"], {"kernel_ticks": {"per_cpu_offset": 64, "size": width}})
             self.assertEqual(bytes.fromhex(env["per_cpu"]["bytes_hex"]),
-                             bytes(64) + (35).to_bytes(8, "little"))
+                             bytes(64) + (35).to_bytes(width, "little"))
             # The consumer has no version record for the kernel variable.
             # Changing only the provider must still fail before execution.
             raw = library.read_bytes()
-            crc = struct.pack("<Q", 0x11228384) + b"kernel_ticks\0"
+            crc = (0x11228384).to_bytes(width, "little") + b"kernel_ticks\0"
             self.assertEqual(raw.count(crc), 1)
             changed = self.root / "wrong-ticks.ko"
             changed.write_bytes(raw.replace(crc, bytes(1) + crc[1:]))

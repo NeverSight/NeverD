@@ -18,15 +18,48 @@
 
 #include "neverd/fast/FastPrototype.h"
 
+#include <map>
+#include <mutex>
 #include <optional>
+
+namespace neverd {
+struct BinaryImage;
+}
 
 namespace neverd::fast {
 
+/// Project only fixed, unpatched Linux declarations with scalar register
+/// carriers. The ordinary body checks still apply to the resulting facts.
+void addLinuxKernelPrototypes(const BinaryImage &Image, StatedFunctions &Out,
+                              bool IncludeScalars);
+
+/// A bounded read may visit only a handful of the declarations in a
+/// kernel. Project their arguments on first use. Forwarders borrow the
+/// declaration at the public address and have no declaration of their own.
+class KernelViewPrototypes {
+  struct Projection {
+    StatedFunction Function;
+    std::optional<CalleeFacts> Facts;
+  };
+
+  // Reader calls can overlap. Published nodes and their arguments stay
+  // at stable addresses and are never updated after the first projection.
+  mutable std::mutex Lock;
+  mutable std::map<va_t, Projection> Entries;
+
+public:
+  const CalleeFacts *lookup(const BinaryImage &Image,
+                            const RegisterModel &Registers, va_t Entry) const;
+  bool declares(va_t Entry, const StatedFunction *Function) const;
+};
+
 /// The cells and stack words \p Function is passed its arguments in, or
 /// nothing where one of them is in no place the convention's cells cover: the
-/// function is then read from its code, whole.
+/// function is then read from its code, whole. On success also records
+/// widths and pointer declarations for the integer arguments in \p Facts.
 std::optional<ArgumentShape> statedArguments(const RegisterModel &Registers,
-                                             const StatedFunction &Function);
+                                             const StatedFunction &Function,
+                                             ParameterFacts &Facts);
 
 /// Byte offset of a stated stack argument within its word. Use the same
 /// position for the heading and a load at a call site.

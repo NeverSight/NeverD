@@ -46,6 +46,7 @@
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/Parallel.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/raw_ostream.h"
@@ -1264,6 +1265,31 @@ struct ImportNameOverlay {
     (*Names)[Key] = Value;
   }
 };
+
+/// A push stores at the stack pointer *it* creates. Two versions can both
+/// address slot zero in the direct operand scan, but not at the same call.
+/// This is a reason to ask the shared ABI pass, not an argument count: the
+/// omitted callee may read just one of them, or neither.
+bool storesAtDistinctStackPointers(llvm::ArrayRef<MedOp> Setup,
+                                   const TargetRegInfo &Registers) {
+  const MedVar *Last = nullptr;
+  for (const MedOp &Op : llvm::reverse(Setup)) {
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+      break;
+    if (Op.Opcode != NdOp::STORE || Op.Dead || Op.PrologueSave ||
+        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Op.NumInputs != 2 || Op.Inputs[1].Size != Registers.PointerSize)
+      continue;
+    const auto &Base = Op.Inputs[0];
+    if (Base.Kind != MedVar::Reg || Base.RegOff != Registers.StackPointer ||
+        Base.Size != Registers.PointerSize)
+      continue;
+    if (Last && *Last != Base)
+      return true;
+    Last = &Base;
+  }
+  return false;
+}
 } // namespace
 
 //===----------------------------------------------------------------------===//
@@ -1305,10 +1331,11 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
   recoverStructReturnFromCallers(Img, Result);
   recoverMixedRecordsFromCallers(Img, Result);
   propagateStructReturnForwarderShapes(Img, Result);
-  recoverStructReturnFromBody(Img, Result, StructReturnEvidence::Callers);
+  recoverStructReturnFromBody(Img, Result, StructReturnEvidence::Callers, Dbg);
   recoverVectorReturnFromCallers(Img, Result);
   recoverPackedScalarReturnFromCallers(Img, Result);
-  materializeKnownStructReturnCallSites(Img, Result);
+  std::vector<DeferredPairTail> PairTails;
+  materializeKnownStructReturnCallSites(Img, Result, &PairTails);
   bindFloatCallResults(Img, Result, Dbg, /*SourceDeclarations=*/false,
                        /*SourceParameterReads=*/true);
   keepCallersValueInReturnRegister(Img, Result);
@@ -1344,6 +1371,13 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
   const auto StackPointer = Registers.StackPointer;
   const auto FirstStack =
       Registers.sourceIntegerArgumentLayout(Img.abiFormat()).Registers.size();
+  // Even a single stack word completes the arity needed to distinguish
+  // a pointer formal from its numeric twin in an embedded C definition.
+  const bool BindStackPointers = KernelSetup && Img.X86LinuxSites &&
+                                 Img.LoadsAtLinkAddress && !Img.IsRelocatable &&
+                                 Img.hasSection(".debug_aranges");
+  const int DirectLimit =
+      static_cast<int>(FirstStack) + (BindStackPointers ? 0 : 1);
   std::set<va_t> VariadicBodies;
   if (!SetupArguments && Convention &&
       Convention->VariadicVectorCountRegister &&
@@ -1370,7 +1404,7 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
               return Phi.Output.Kind == MedVar::Reg &&
                      Phi.Output.RegOff == StackPointer;
             });
-          for (const auto &Op : B.Ops) {
+          for (const auto [Index, Op] : llvm::enumerate(B.Ops)) {
             if (Op.Opcode == NdOp::INDIR_CALL)
               return true;
             if (Op.Opcode != NdOp::CALL)
@@ -1390,11 +1424,23 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
             // earlier positions the callee reads. Use the shared call proof
             // when a fixed stack tail could have a hole, even if this run
             // has no indirect call.
-            if (Op.CalleeStackArgs > static_cast<int>(FirstStack) + 1 &&
+            //
+            // An escaped incoming stack address removes the upper bound,
+            // not the direct reads. Let the shared pass check the callee's
+            // body when a full register bank precedes separate stack stores.
+            const bool OpenStack =
+                KernelSetup && !Img.IsRelocatable && Op.CalleeStackArgs < 0 &&
+                !Op.IsTailCall &&
+                Op.CalleeRegisterArgs == static_cast<int>(FirstStack) &&
+                Op.NumInputs == FirstStack + 1;
+            if ((Op.CalleeStackArgs > DirectLimit || OpenStack) &&
                 Op.CalleeVectorArgs <= 0 && Op.CalleeVariadicFrom < 0 &&
                 !Op.ExactArguments && !Op.SourceCallHint && Op.NumInputs &&
                 Op.Inputs[0].isConst() &&
-                !Result.CallPrototypeArguments.count(Op.Inputs[0].ConstVal))
+                !Result.CallPrototypeArguments.count(Op.Inputs[0].ConstVal) &&
+                (!OpenStack ||
+                 storesAtDistinctStackPointers(
+                     llvm::ArrayRef(B.Ops).take_front(Index), Registers)))
               return true;
             // A runtime format needs the shared reaching-word proof
             // even in a direct-only selection. Literal calls already
@@ -1453,7 +1499,7 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
             : std::set<va_t>{};
     recoverModuleCallAbi(Img, Result, AllFuncNames,
                          /*SourceDeclarations=*/false,
-                         /*SourceParameterReads=*/true, Dbg);
+                         /*SourceParameterReads=*/true, Dbg, PairTails);
     propagateForwardedPointerParams(Result.MedFuncs, Img.Arch,
                                     FrameLocalLeaves);
   } else if (KernelSetup) {
@@ -1476,7 +1522,7 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
   // import's stub) returns every register its callee returns, as in lift
   // mode; without the remodel the RETURN finds the trailing registers only
   // before the call, which may change them.
-  remodelStructReturnForwarderCalls(Img, Result);
+  remodelStructReturnForwarderCalls(Img, Result, PairTails);
   unifyRegisterRecordCalls(Img, Result);
   // A va_start forwarder passes C's own va_list only to a parameter that
   // takes one: an import's or a function's named as a routine's va_list form,

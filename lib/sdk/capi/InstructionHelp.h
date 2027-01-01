@@ -50,7 +50,8 @@ enum class Family {
   AVR,
   M68K,
   SPARC,
-  Xtensa
+  Xtensa,
+  SPU
 };
 
 /// The family of an architecture, spelled as NeverD names it
@@ -58,7 +59,7 @@ enum class Family {
 /// `riscv64-lp64d`, `powerpc64le`, `evm`, `sbf`, ...) or as it is commonly
 /// written (`amd64`, `arm64`, `ppc64`, `java`, `dalvik`, `cpython`,
 /// `webassembly`, `msil`, `avr`, `m68k`, `sparc`, `sparcv9`, `xtensa`,
-/// `xtensa-call0`). Empty for an architecture the reference does not
+/// `xtensa-call0`, `spu`). Empty for an architecture the reference does not
 /// cover.
 std::optional<Family> familyOf(llvm::StringRef Architecture);
 

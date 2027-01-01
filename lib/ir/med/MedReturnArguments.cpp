@@ -17,9 +17,51 @@
 
 namespace neverd {
 
-const MedVar *
-commonI386HighLiteral(const MedFunc &Func, const MedBlock &Join,
-                      const std::map<int, const MedBlock *> &Blocks) {
+const MedVar *i386PairLoadBase(llvm::ArrayRef<MedOp> Ops, const MedVar &Low,
+                               const MedVar &High) {
+  const auto &TRI = getTargetRegInfo(Arch::X86);
+  const auto Word = TRI.integerReturnWordBytes();
+  auto Def = [&](const MedVar &V) -> const MedOp * {
+    if (V.Kind != MedVar::Temp || V.Id < 0)
+      return nullptr;
+    for (const auto &Op : Ops)
+      if (Op.Output == V && Op.Output.Size == V.Size)
+        return &Op;
+    return nullptr;
+  };
+  auto Address = [&](const MedVar &V) -> const MedVar * {
+    const auto *Read = Def(V);
+    if (!Read || Read->Opcode != NdOp::LOAD || Read->NumInputs != 1 ||
+        V.Size != Word ||
+        Read->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      return nullptr;
+    const auto &Addr = Read->Inputs[0];
+    if (Addr.Size == Word)
+      return &Addr;
+    const auto *Wide = Def(Addr);
+    return Wide && Wide->Opcode == NdOp::INT_ZEXT && Wide->NumInputs == 1 &&
+                   Wide->Inputs[0].Size == Word && Addr.Size > Word
+               ? &Wide->Inputs[0]
+               : nullptr;
+  };
+  const auto *Base = Address(Low);
+  if (!Base || Base->Kind != MedVar::Reg || Base->Id < 0 ||
+      TRI.isFrameReg(Base->RegOff))
+    return nullptr;
+  const auto *Next = Address(High);
+  const auto *Add = Next ? Def(*Next) : nullptr;
+  if (!Add || Add->Opcode != NdOp::INT_ADD || Add->NumInputs != 2 ||
+      Add->Inputs[0] != *Base || Add->Inputs[0].Size != Word ||
+      !Add->Inputs[1].isConst() || Add->Inputs[1].ConstVal != Word)
+    return nullptr;
+  return Base;
+}
+
+namespace {
+
+const MedVar *commonHighWord(const MedFunc &Func, const MedBlock &Join,
+                             const std::map<int, const MedBlock *> &Blocks,
+                             const MedVar *Low) {
   if (Func.SkippedSSA || Join.Preds.size() < 2 ||
       !Join.ExceptionalPreds.empty() || Join.isFunctionEntry(Func.Entry))
     return nullptr;
@@ -30,7 +72,7 @@ commonI386HighLiteral(const MedFunc &Func, const MedBlock &Join,
            V.RegOff < TRI.IntReturnReg2 + Width &&
            TRI.IntReturnReg2 < V.RegOff + V.Size;
   };
-  const MedVar *Literal = nullptr;
+  const MedVar *High = nullptr;
   llvm::SmallVector<int, 8> Pending(Join.Preds.begin(), Join.Preds.end());
   llvm::SmallPtrSet<const MedBlock *, 8> Seen;
   while (!Pending.empty()) {
@@ -48,11 +90,14 @@ commonI386HighLiteral(const MedFunc &Func, const MedBlock &Join,
         return nullptr;
       if (!Overlaps(Op.Output) || isRegisterLowView(Op))
         continue;
-      if (Literal || Op.Opcode != NdOp::COPY || Op.NumInputs != 1 ||
+      if (High || Op.Opcode != NdOp::COPY || Op.NumInputs != 1 ||
           Op.Output.RegOff != TRI.IntReturnReg2 || Op.Output.Size != Width ||
-          !Op.Inputs[0].isConst() || Op.Inputs[0].Size != Width)
+          Op.Inputs[0].Size != Width)
         return nullptr;
-      Literal = &Op.Inputs[0];
+      if (!Op.Inputs[0].isConst() &&
+          (!Low || !i386PairLoadBase(B.Ops, *Low, Op.Inputs[0])))
+        return nullptr;
+      High = &Op.Inputs[0];
       Defined = true;
       break;
     }
@@ -65,7 +110,22 @@ commonI386HighLiteral(const MedFunc &Func, const MedBlock &Join,
       return nullptr;
     Pending.append(B.Preds.begin(), B.Preds.end());
   }
-  return Literal;
+  return High;
+}
+
+} // namespace
+
+const MedVar *
+commonI386HighLiteral(const MedFunc &Func, const MedBlock &Join,
+                      const std::map<int, const MedBlock *> &Blocks) {
+  return commonHighWord(Func, Join, Blocks, nullptr);
+}
+
+const MedVar *commonI386HighWord(const MedFunc &Func, const MedBlock &Join,
+                                 const std::map<int, const MedBlock *> &Blocks,
+                                 const MedOp &Return) {
+  return commonHighWord(Func, Join, Blocks,
+                        Return.NumInputs == 1 ? &Return.Inputs[0] : nullptr);
 }
 
 bool registerUntouchedFromEntry(const MedFunc &Med, const MedBlock &Block,

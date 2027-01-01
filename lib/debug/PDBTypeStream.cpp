@@ -175,6 +175,14 @@ std::optional<CVType> PDBTypeStream::Reader::find(TypeIndex Type) {
           });
       NextRun = static_cast<uint32_t>(Next - Runs.begin());
     }
+    // Signature lists walk many successive runs in type order. A run can
+    // start in an unrelated file block. Only touch a valid mapped byte.
+    if (NextRun < Runs.size() && Runs[NextRun].Offset < Types.RecordBytes) {
+      const auto Next = Types.Stream.blockTail(
+          Runs[NextRun].Offset + sizeof(llvm::pdb::TpiStreamHeader));
+      if (!Next.empty())
+        LLVM_PREFETCH(Next.data(), /*RW=*/0, /*Locality=*/2);
+    }
     const RunStart &Run = Runs[NextRun - 1];
     At = Run.Type;
     Offset = Run.Offset;

@@ -947,6 +947,12 @@ json::Object inspectNativeBuffer(MemoryBufferRef Buffer,
       return failure("invalid_mapping", toString(std::move(Issue)));
     return Out.finish();
   }
+  // The low half of the reset branch displacement can look like a COFF
+  // machine number. Check the complete header as the loader does.
+  if ((!InputKind || InputKind == "native") &&
+      (Magic == file_magic::unknown || Magic == file_magic::coff_object) &&
+      inspectGameBoyAdvance(File, Out))
+    return Out.finish();
   if (InputKind == "dyld-cache" ||
       macho_loader::DyldSharedCache::hasMagic(File)) {
     const auto ID = Buffer.getBufferIdentifier();
@@ -961,6 +967,9 @@ json::Object inspectNativeBuffer(MemoryBufferRef Buffer,
     }
     return Out.finish();
   }
+  if ((!InputKind || InputKind == "native") && Magic == file_magic::unknown)
+    if (auto Unreal = inspectUnreal(Buffer, Request, Out))
+      return std::move(*Unreal);
   if (InputKind == "evm" ||
       (!InputKind && Magic == file_magic::unknown &&
        evm::matchEVMInput(std::filesystem::path(std::u8string(

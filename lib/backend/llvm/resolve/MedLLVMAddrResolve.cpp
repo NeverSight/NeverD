@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../data/MedLLVMFailureSnapshot.h"
+#include "MedLLVMControlValue.h"
 #include "MedLLVMIndexConstraint.h"
 #include "MedLLVMScalarProof.h"
 
@@ -23,7 +24,6 @@
 #include "neverd/ir/X86/X86FPState.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
-#include "neverd/ir/med/MedConstantPropagation.h"
 #include "neverd/ir/med/MedScalarSelection.h"
 #include "neverd/ir/med/X86/X86RepAddresses.h"
 #include "neverd/loader/ReadOnlyBytes.h"
@@ -1337,13 +1337,6 @@ bool MedLLVMEmitter::controlConstantMayRelocate(const MedVar &V) const {
   const uint64_t Val = V.ConstVal;
   const uint16_t Size = V.Size;
 
-  const unsigned PointerSize = getTargetRegInfo(TargetArch).PointerSize;
-  const bool IsPointerWidth =
-      Size == 0 || PointerSize == 0 || Size >= PointerSize;
-  const bool CanResolveData = canResolveGlobalDataConstant(Val);
-  const bool ExactReadOnlyData = Img->RelocDataAddrs.count(Val) != 0 ||
-                                 Img->RodataAnchorSeg.count(Val) != 0;
-
   if (isExactAddressProvenance(V.Provenance) ||
       V.Provenance == ConstantAddressProvenance::AddressFragment)
     return true;
@@ -1359,6 +1352,10 @@ bool MedLLVMEmitter::controlConstantMayRelocate(const MedVar &V) const {
   // Match the high-VA direct getVar domain without consulting use-site
   // analysis. Readable executable bytes are intentionally included: an exact
   // literal-pool/data use inside .text can still be emitted as rebuilt data.
+  const unsigned PointerSize = getTargetRegInfo(TargetArch).PointerSize;
+  const bool IsPointerWidth =
+      Size == 0 || PointerSize == 0 || Size >= PointerSize;
+  const bool CanResolveData = canResolveGlobalDataConstant(Val);
   if (IsPointerWidth && Val > limits::kMinGlobalDataAddr && CanResolveData)
     return true;
 
@@ -1368,8 +1365,8 @@ bool MedLLVMEmitter::controlConstantMayRelocate(const MedVar &V) const {
   // stronger loader/string evidence: otherwise a small integer that merely
   // lands in a low-VA segment would make an ordinary constant branch unknown.
   if (CanResolveData &&
-      (ExactReadOnlyData || Img->getSegmentFor(Val) == nullptr ||
-       isCleanRodataStringAddress(Val)))
+      (Img->RelocDataAddrs.count(Val) || Img->RodataAnchorSeg.count(Val) ||
+       Img->getSegmentFor(Val) == nullptr || isCleanRodataStringAddress(Val)))
     return true;
 
   if (!IsPointerWidth)
@@ -1400,21 +1397,8 @@ MedLLVMEmitter::traceControlConst(const MedVar &V,
   std::map<Key, std::optional<uint64_t>> Cache;
   std::set<Key> Active;
 
-  auto width = [](const MedVar &X) -> unsigned {
-    if (X.Size == 0)
-      return 64;
-    return X.Size <= 8 ? X.Size * 8 : 0;
-  };
-  auto bitMask = [](unsigned Bits) -> uint64_t {
-    return Bits >= 64 ? ~uint64_t(0) : ((uint64_t(1) << Bits) - 1);
-  };
-  auto atWidth = [&](uint64_t X, unsigned Bits) { return X & bitMask(Bits); };
-  auto signedAtWidth = [&](uint64_t X, unsigned Bits) -> int64_t {
-    X = atWidth(X, Bits);
-    if (Bits < 64 && (X & (uint64_t(1) << (Bits - 1))))
-      X |= ~bitMask(Bits);
-    return static_cast<int64_t>(X);
-  };
+  using control_value::atWidth;
+  using control_value::width;
   std::function<std::optional<uint64_t>(const MedVar &, int)> Eval =
       [&](const MedVar &Cur, int Depth) -> std::optional<uint64_t> {
     unsigned CurWidth = width(Cur);
@@ -1452,176 +1436,18 @@ MedLLVMEmitter::traceControlConst(const MedVar &V,
       return Result;
     }
 
-    auto one = [&]() -> std::optional<uint64_t> {
-      return Def->NumInputs >= 1 ? Eval(Def->Inputs[0], Depth + 1)
-                                 : std::nullopt;
+    const auto SameObject = [&] {
+      // Rebuilt addresses cannot be ordered by their original VA. The same
+      // complete object identity still compares equal to itself. This proves
+      // empty ranges without ordering two distinct relocated objects.
+      if (Bindings)
+        return false;
+      const auto A = pureReadOnlyBaseIdentity(Def->Inputs[0], false);
+      return A && pureReadOnlyBaseIdentity(Def->Inputs[1], false) == A;
     };
-    auto two = [&]() -> std::optional<std::pair<uint64_t, uint64_t>> {
-      if (Def->NumInputs < 2)
-        return std::nullopt;
-      auto A = Eval(Def->Inputs[0], Depth + 1);
-      auto B = Eval(Def->Inputs[1], Depth + 1);
-      if (!A || !B)
-        return std::nullopt;
-      unsigned W = std::max(width(Def->Inputs[0]), width(Def->Inputs[1]));
-      if (W == 0)
-        return std::nullopt;
-      return std::pair<uint64_t, uint64_t>{atWidth(*A, W), atWidth(*B, W)};
-    };
-    unsigned OutWidth = width(Def->Output);
-
-    switch (Def->Opcode) {
-    case NdOp::COPY:
-    case NdOp::INT_ZEXT:
-      if (auto A = one())
-        Result = atWidth(*A, OutWidth);
-      break;
-    case NdOp::INT_SEXT:
-      if (Def->NumInputs >= 1)
-        if (auto A = one()) {
-          unsigned InWidth = width(Def->Inputs[0]);
-          if (InWidth != 0)
-            Result = atWidth(static_cast<uint64_t>(signedAtWidth(*A, InWidth)),
-                             OutWidth);
-        }
-      break;
-    case NdOp::SUBBYTES:
-      if (Def->NumInputs >= 2 && Def->Inputs[1].isConst() &&
-          !controlConstantMayRelocate(Def->Inputs[1]))
-        if (auto A = one()) {
-          uint64_t Shift = Def->Inputs[1].ConstVal * 8;
-          unsigned InWidth = width(Def->Inputs[0]);
-          Result = Shift >= InWidth ? 0 : atWidth(*A >> Shift, OutWidth);
-        }
-      break;
-    case NdOp::INT_ADD:
-    case NdOp::INT_SUB:
-    case NdOp::INT_AND:
-    case NdOp::INT_OR:
-    case NdOp::INT_XOR:
-    case NdOp::INT_MULT:
-    case NdOp::BOOL_AND:
-    case NdOp::BOOL_OR:
-    case NdOp::BOOL_XOR:
-      if (auto AB = two()) {
-        uint64_t R = 0;
-        switch (Def->Opcode) {
-        case NdOp::INT_ADD:
-          R = AB->first + AB->second;
-          break;
-        case NdOp::INT_SUB:
-          R = AB->first - AB->second;
-          break;
-        case NdOp::INT_AND:
-        case NdOp::BOOL_AND:
-          R = AB->first & AB->second;
-          break;
-        case NdOp::INT_OR:
-        case NdOp::BOOL_OR:
-          R = AB->first | AB->second;
-          break;
-        case NdOp::INT_XOR:
-        case NdOp::BOOL_XOR:
-          R = AB->first ^ AB->second;
-          break;
-        case NdOp::INT_MULT:
-          R = AB->first * AB->second;
-          break;
-        default:
-          break;
-        }
-        Result = atWidth(R, OutWidth);
-      }
-      break;
-    case NdOp::INT_LEFT:
-    case NdOp::INT_RIGHT:
-    case NdOp::INT_ASHR:
-      if (auto AB = two())
-        Result = medConstantShift(*Def, AB->first, AB->second);
-      break;
-    case NdOp::INT_EQUAL:
-    case NdOp::INT_NOTEQUAL:
-    case NdOp::INT_LESS:
-    case NdOp::INT_SLESS:
-    case NdOp::INT_LESSEQUAL:
-    case NdOp::INT_SLESSEQUAL:
-      if (!Bindings && Def->NumInputs >= 2) {
-        // Rebuilt addresses cannot be ordered by their original VA. The same
-        // complete object identity still compares equal to itself: both
-        // strict orders are false and both non-strict orders are true. This
-        // also proves an empty table's iteration body unreachable without
-        // deriving an ordering between distinct relocated objects.
-        auto A = pureReadOnlyBaseIdentity(Def->Inputs[0], false);
-        auto B = pureReadOnlyBaseIdentity(Def->Inputs[1], false);
-        if (A && B && *A == *B) {
-          Result = Def->Opcode == NdOp::INT_EQUAL ||
-                   Def->Opcode == NdOp::INT_LESSEQUAL ||
-                   Def->Opcode == NdOp::INT_SLESSEQUAL;
-          break;
-        }
-      }
-      if (auto AB = two()) {
-        unsigned W = std::max(width(Def->Inputs[0]), width(Def->Inputs[1]));
-        bool R = false;
-        switch (Def->Opcode) {
-        case NdOp::INT_EQUAL:
-          R = AB->first == AB->second;
-          break;
-        case NdOp::INT_NOTEQUAL:
-          R = AB->first != AB->second;
-          break;
-        case NdOp::INT_LESS:
-          R = AB->first < AB->second;
-          break;
-        case NdOp::INT_SLESS:
-          R = signedAtWidth(AB->first, W) < signedAtWidth(AB->second, W);
-          break;
-        case NdOp::INT_LESSEQUAL:
-          R = AB->first <= AB->second;
-          break;
-        case NdOp::INT_SLESSEQUAL:
-          R = signedAtWidth(AB->first, W) <= signedAtWidth(AB->second, W);
-          break;
-        default:
-          break;
-        }
-        Result = R ? 1 : 0;
-      }
-      break;
-    case NdOp::INT_NEGATE:
-    case NdOp::INT_NOT:
-      if (auto A = one()) {
-        unsigned InWidth = width(Def->Inputs[0]);
-        if (InWidth != 0)
-          Result = atWidth(~*A, InWidth);
-      }
-      break;
-    case NdOp::INT_NEG2:
-      if (auto A = one()) {
-        unsigned InWidth = width(Def->Inputs[0]);
-        if (InWidth != 0)
-          Result = atWidth(uint64_t(0) - *A, InWidth);
-      }
-      break;
-    case NdOp::BOOL_NOT:
-      if (auto A = one())
-        Result = *A == 0 ? 1 : 0;
-      break;
-    case NdOp::SELECT:
-      if (Def->NumInputs >= 3)
-        if (auto Cond = Eval(Def->Inputs[0], Depth + 1))
-          Result = Eval(Def->Inputs[*Cond != 0 ? 1 : 2], Depth + 1);
-      break;
-    default:
-      break;
-    }
-
-    // setVar stores every operation result at the declared output width after
-    // emitOp has evaluated it at the operation's own width.  SELECT needs
-    // this in particular: choosing a wide non-zero arm can still produce zero
-    // after truncation to a narrow condition variable.
-    if (Result)
-      Result = atWidth(*Result, OutWidth);
+    Result = control_value::evaluate(
+        *Def, [&](unsigned I) { return Eval(Def->Inputs[I], Depth + 1); },
+        SameObject);
 
     Active.erase(K);
     Cache.emplace(K, Result);
@@ -6773,6 +6599,7 @@ MedLLVMEmitter::classifyPointerTableLoadRoles(const MedVar &V,
         const MedBlock *Header = lookupPhiBlock(Phi);
         LoopIndex =
             !Header || llvm::is_contained(Header->Preds, Header->Id) ||
+            llvm::is_contained(Header->Succs, Header->Id) ||
             llvm::any_of(Phi->Args, [&](const auto &Arg) {
               return phiIncomingIsRecurrent(*Phi, Arg.first, Arg.second);
             });

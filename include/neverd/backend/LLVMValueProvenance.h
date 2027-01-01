@@ -34,6 +34,10 @@ inline constexpr llvm::StringLiteral
 inline constexpr llvm::StringLiteral
     ObservedLoadAttachment("neverd.load.observed");
 
+/// The write itself is observable, not just the final image bytes.
+inline constexpr llvm::StringLiteral
+    ObservedStoreAttachment("neverd.store.observed");
+
 inline void markSemanticProducer(llvm::Instruction &Instruction) {
   Instruction.setMetadata(SemanticProducerAttachment,
                           llvm::MDNode::get(Instruction.getContext(), {}));

@@ -47,6 +47,7 @@ unsigned aarch64Smccc32BitInputCount(uint32_t FunctionId) {
   case 0x80008000: // SMCCC_ARCH_WORKAROUND_1
   case 0x80003fff: // SMCCC_ARCH_WORKAROUND_3
   case 0x81000010: // ARM_SMCCC_CPU_WORKAROUND_4193714 (Linux arm-smccc.h)
+  case 0x8600ff01: // ARM_SMCCC_VENDOR_HYP_CALL_UID_FUNC_ID
   case 0xc5000021: // PV_TIME_ST
     return 1;
   case 0x80000001: // SMCCC_ARCH_FEATURES

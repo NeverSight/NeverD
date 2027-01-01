@@ -10,6 +10,7 @@
 #include "../HighCWriter.h"
 
 #include "neverd/backend/Limits.h"
+#include "neverd/ir/TargetRegInfo.h"
 
 #include <functional>
 
@@ -51,22 +52,6 @@ void HighCWriter::hideX86CallPushSetup(const HighFunc &Func) {
         return true;
     return false;
   };
-  auto IsPushStore = [&](const HighStmt &S, const HighExpr &Call) {
-    if (S.Kind != StmtKind::Store || !S.StoreAddr || !S.StoreVal)
-      return false;
-    if (S.MemoryAddressSpace != NdMemoryAddressSpace::Default)
-      return false;
-    if (namedFrameSlot(*S.StoreAddr) || typedMemberAccess(*S.StoreAddr))
-      return false;
-    if (!IsSubImm(S.StoreAddr.get(), 4))
-      return false;
-    const HighExpr *Val = Peel(S.StoreVal.get());
-    if (!Val)
-      return false;
-    if (Val->Kind == ExprKind::Const || Val->Kind == ExprKind::Undef)
-      return true;
-    return MatchesCallOperand(S.StoreVal.get(), Call);
-  };
   auto IsEspSubAssign = [&](const HighStmt &S) {
     if (S.Kind != StmtKind::Assign || !S.Dst || !S.Val)
       return false;
@@ -77,6 +62,38 @@ void HighCWriter::hideX86CallPushSetup(const HighFunc &Func) {
     if (namedFrameSlot(*S.Dst))
       return false;
     return IsSubImm(S.Val.get(), 4);
+  };
+  auto IsPushStore = [&](const HighStmt &S, const HighExpr &Call,
+                         const HighStmt *Previous, bool &NeedsCursorProof) {
+    if (S.Kind != StmtKind::Store || !S.StoreAddr || !S.StoreVal)
+      return false;
+    if (S.ObservedStore || S.MemoryOrdering != NdMemoryOrdering::None ||
+        S.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        !S.StoreVal->Type || S.StoreVal->Type->Size != 4)
+      return false;
+    const HighExpr *Address = Peel(S.StoreAddr.get());
+    if (!IsSubImm(Address, 4) || namedFrameSlot(*S.StoreAddr) ||
+        typedMemberAccess(*S.StoreAddr))
+      return false;
+    // A payload can be a call argument and the word at payload - 4 its
+    // length, also passed to the call. Require a stack base or the PUSH
+    // instruction's paired update using the very same address expression.
+    const HighExpr *Base = Peel(Address->Operands[0].get());
+    const bool FromESP =
+        Base && (Base->Kind == ExprKind::Var || Base->Kind == ExprKind::Phi) &&
+        Base->Var.Kind == MedVar::Reg &&
+        getTargetRegInfo(Opts.TheArch).isStackPointer(Base->Var.RegOff);
+    const bool PairedUpdate = Previous && Previous->Addr == S.Addr &&
+                              Peel(Previous->Val.get()) == Address &&
+                              IsEspSubAssign(*Previous);
+    const HighExpr *Val = Peel(S.StoreVal.get());
+    if (!Val || (Val->Kind != ExprKind::Const && Val->Kind != ExprKind::Undef &&
+                 !MatchesCallOperand(Val, Call)))
+      return false;
+    if (!FromESP && !PairedUpdate &&
+        !certifiedFrameStorageDisplacement(*Address))
+      NeedsCursorProof = true;
+    return true;
   };
   auto IsImageLoadAssign = [&](const HighStmt &S) {
     if (S.Kind != StmtKind::Assign || !S.Dst || !S.Val)
@@ -89,6 +106,54 @@ void HighCWriter::hideX86CallPushSetup(const HighFunc &Func) {
       return false;
     const HighExpr *Addr = Peel(Val->Operands[0].get());
     return Addr && Addr->Kind == ExprKind::Const;
+  };
+
+  // SSA copies can separate the address nodes of a PUSH, then fold a
+  // later stack update into the next address. A single matching payload
+  // field is not evidence. Require a continuous cursor starting with a
+  // paired update and accounting for every argument in reverse order.
+  auto CompletePushChain = [&](const std::vector<const HighStmt *> &Run,
+                               const HighExpr &Call) {
+    size_t Remaining = Call.Operands.size();
+    if (Remaining < 2)
+      return false;
+    const HighExpr *Cursor = nullptr;
+    const HighStmt *Update = nullptr;
+    for (auto It = Run.rbegin(); It != Run.rend(); ++It) {
+      const HighStmt &S = **It;
+      if (IsImageLoadAssign(S))
+        continue;
+      if (S.Kind == StmtKind::Assign) {
+        if (Update)
+          return false;
+        Update = &S;
+        continue;
+      }
+      if (!Remaining ||
+          !SameScalar(S.StoreVal.get(), Call.Operands[--Remaining].get()))
+        return false;
+      const HighExpr *Address = Peel(S.StoreAddr.get());
+      const HighExpr *Base = Peel(Address->Operands[0].get());
+      if (!Base || (Cursor && !samePeeledAddr(*Base, *Cursor)))
+        return false;
+      if (!Cursor) {
+        // A computed buffer end can also walk backwards by words. Never
+        // treat a defined cursor or a forwarded parameter as implicit ESP.
+        if (!Update || Base->Kind != ExprKind::Var ||
+            Base->Var.Kind != MedVar::Temp || Base->Var.Size != 4)
+          return false;
+        const auto Name = varName(Base->Var);
+        if (Analysis.AssignedVars.count(Name) || ValueForward.count(Name) ||
+            copyForwardName(Name) != Name)
+          return false;
+      }
+      if (Update &&
+          (Update->Addr != S.Addr || !samePeeledAddr(*Update->Val, *Address)))
+        return false;
+      Cursor = Update ? Update->Dst.get() : Address;
+      Update = nullptr;
+    }
+    return !Update && !Remaining;
   };
 
   // A callee-pop call can leave a stack value live in its continuation or
@@ -139,6 +204,7 @@ void HighCWriter::hideX86CallPushSetup(const HighFunc &Func) {
             continue;
           std::vector<const HighStmt *> Run;
           bool Matched = false;
+          bool NeedsCursorProof = false;
           for (size_t J = I;
                J > 0 && Run.size() < ::neverd::limits::backend::
                                          kHighCCallSetupWalkRunSizeLimit;) {
@@ -152,7 +218,8 @@ void HighCWriter::hideX86CallPushSetup(const HighFunc &Func) {
                 Run.push_back(&P);
               continue;
             }
-            if (IsPushStore(P, *Call)) {
+            if (IsPushStore(P, *Call, J ? &Body[J - 1] : nullptr,
+                            NeedsCursorProof)) {
               if (MatchesCallOperand(P.StoreVal.get(), *Call))
                 Matched = true;
               Run.push_back(&P);
@@ -164,7 +231,7 @@ void HighCWriter::hideX86CallPushSetup(const HighFunc &Func) {
             }
             break;
           }
-          if (!Matched)
+          if (!Matched || (NeedsCursorProof && !CompletePushChain(Run, *Call)))
             continue;
           std::set<const HighStmt *> Hidden(Run.begin(), Run.end());
           // Every retained reader needs its definitions: the call reads an

@@ -19,6 +19,7 @@
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/DirectTailCall.h"
+#include "neverd/ir/low/LowInstructionOperations.h"
 #include "neverd/ir/low/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/MIPS/MIPSReturnTargets.h"
@@ -552,6 +553,66 @@ bool preservesTailContext(const LowFunc &Low, Arch Target) {
   return true;
 }
 
+// A tail stub has no instruction bytes of its own. Authenticate the edge
+// that reaches it instead. A block may contain straight-line instructions
+// before the stub when the path falls through into the next procedure.
+bool hasDirectEntryEdge(const LowFunc &Low, const LowBlock &Block,
+                        const LowInstructionBoundary &Tail) {
+  if (!isSyntheticTailCall(Block, Tail) || Tail.OpCount != 2 ||
+      Tail.Size != kTailCallStubSpan || Tail.DelaySlot ||
+      Tail.Immediate != Tail.Address ||
+      Tail.ControlFlags != (LowInstructionControlFlag::Call |
+                            LowInstructionControlFlag::Return) ||
+      Tail.TargetMode != LowInstructionTargetMode::Preserve ||
+      !Block.Succs.empty() || !Block.ExceptionalSuccs.empty() ||
+      !Block.ExceptionalPreds.empty() || Block.Id < 0 ||
+      size_t(Block.Id) >= Low.Blocks.size() || &Low.Blocks[Block.Id] != &Block)
+    return false;
+  for (const auto &I : llvm::drop_end(Block.InstructionBoundaries)) {
+    if (I.Control != LowInstructionControl::None || I.DelaySlot ||
+        I.ControlFlags != LowInstructionControlFlag::None ||
+        I.Size != sizeof(uint32_t))
+      return false;
+  }
+  if (Block.Preds.empty())
+    return &Block == &Low.Blocks.front() && Block.StartAddr == Low.Entry &&
+           Block.InstructionBoundaries.size() > 1;
+  for (int Id : Block.Preds) {
+    if (Id < 0 || size_t(Id) >= Low.Blocks.size())
+      return false;
+    const auto &Pred = Low.Blocks[Id];
+    if (Pred.Id != Id || Pred.Succs.size() > 2 || !Pred.hasSucc(Block.Id) ||
+        Pred.InstructionBoundaries.empty() || Pred.Ops.empty())
+      return false;
+    const auto &Edge = Pred.InstructionBoundaries.back();
+    const auto &Branch = Pred.Ops.back();
+    if (Edge.Control != LowInstructionControl::Branch ||
+        Edge.ControlFlags != (LowInstructionControlFlag::Branch |
+                              LowInstructionControlFlag::Conditional) ||
+        Edge.TargetMode != LowInstructionTargetMode::Preserve ||
+        !Edge.Immediate || !Edge.OpCount || Branch.Addr != Edge.Address ||
+        Branch.Seq < 0 || Branch.Opcode != NdOp::COND_BR ||
+        Branch.NumInputs != 2 || !Branch.Inputs[0].isConst() ||
+        Branch.Inputs[0].Offset != *Edge.Immediate)
+      return false;
+    // Both successors are physical destinations, including the path
+    // that starts immediately after the slot.
+    if (Pred.Succs.size() != (*Edge.Immediate == Pred.EndAddr ? 1u : 2u))
+      return false;
+    bool Taken = false, FallsThrough = false;
+    for (int Next : Pred.Succs) {
+      if (Next < 0 || size_t(Next) >= Low.Blocks.size() ||
+          Low.Blocks[Next].Id != Next)
+        return false;
+      Taken |= Low.Blocks[Next].StartAddr == *Edge.Immediate;
+      FallsThrough |= Low.Blocks[Next].StartAddr == Pred.EndAddr;
+    }
+    if (!Taken || !FallsThrough)
+      return false;
+  }
+  return true;
+}
+
 // In a delayed JR through t9 the target is sampled before the slot. A
 // prototype can describe the call, but cannot supply a missing snapshot
 // or change the register forwarded by the synthetic return.
@@ -871,7 +932,15 @@ bool hasMIPSSourceReturnTargets(
             Return.Opcode != NdOp::RETURN)
           return false;
         const Site Origin{Call.Addr, Call.Seq};
-        if (Call.Opcode == NdOp::CALL && Call.Seq >= 0 && Boundary.Immediate &&
+        const bool Synthetic = Call.Seq < 0 || Return.Seq < 0 ||
+                               Boundary.Size == kTailCallStubSpan;
+        if (Synthetic &&
+            (Call.Opcode != NdOp::CALL || Call.Seq != kTailCallStubSequence ||
+             Return.Seq != kTailCallStubSequence ||
+             !hasDirectEntryEdge(Low, Block, Boundary) || !KeepsTailContext() ||
+             !IsLocalEntry || !IsLocalEntry(Low.Entry)))
+          return false;
+        if (Call.Opcode == NdOp::CALL && Boundary.Immediate &&
             *Boundary.Immediate != Low.Entry && IsLocalEntry &&
             Format == BinaryFormat::ELF && !SourceResultOperands &&
             SavedFPRs.empty() && IsLocalEntry(*Boundary.Immediate)) {
@@ -886,7 +955,9 @@ bool hasMIPSSourceReturnTargets(
                 (Boundary.TargetMode != LowInstructionTargetMode::Preserve &&
                  Boundary.TargetMode !=
                      LowInstructionTargetMode::MIPSClassic) ||
-                Return.Seq <= Call.Seq || Return.Seq - Call.Seq != 1 ||
+                (!Synthetic &&
+                 (Boundary.Address == *Boundary.Immediate ||
+                  Return.Seq <= Call.Seq || Return.Seq - Call.Seq != 1)) ||
                 Call != Expected[0] || Return != Expected[1] ||
                 !DirectTails.emplace(Origin, *Boundary.Immediate).second ||
                 !TailReturns.emplace(Site{Return.Addr, Return.Seq}, Origin)
@@ -957,8 +1028,15 @@ bool hasMIPSSourceReturnTargets(
   std::vector<MedVar> MemoryAddresses;
   std::map<const MedBlock *, int> BlockIndices;
   const auto &TRI = getTargetRegInfo(Target);
+  const unsigned SPBytes = TRI.addressRegisterBytes();
+  const auto WritesSP = [&](const MedVar &Out) {
+    return Out.Kind == MedVar::Reg && Out.Size &&
+           Out.RegOff < TRI.StackPointer + SPBytes &&
+           Out.RegOff + Out.Size > TRI.StackPointer;
+  };
   bool QualifiedMemory = true;
   bool HasStores = false;
+  bool AdjustsStack = false;
   llvm::SmallVector<const MedOp *, 2> MergeStores;
   size_t CallCount = 0;
   mips::NativeCallSites NativeCalls;
@@ -976,6 +1054,7 @@ bool hasMIPSSourceReturnTargets(
       return false;
     BlockIndices.emplace(&Block, I);
     for (const auto &Op : Block.Ops) {
+      AdjustsStack |= WritesSP(Op.Output);
       const bool NoDataWrite =
           Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
           Op.Inputs[0].isConst() &&
@@ -1130,17 +1209,25 @@ bool hasMIPSSourceReturnTargets(
   // One static call can produce and consume different words on a loop edge.
   const bool MayForward = (isMIPSN32(Target) || isMIPSN64(Target)) &&
                           (!NativeCalls.empty() || !DestinationCalls.empty());
+  // n32/n64 also use the bounds to check a caller's outgoing area.
+  // For classic 32-bit o32 only a spilled result needs the stack walk.
   const bool CheckStackLeaf =
       Frames && !HasCalls && !PrivateStores && QualifiedMemory &&
-      (isMIPSN32(Target) || isMIPSN64(Target)) && Format == BinaryFormat::ELF &&
-      SavedFPRs.empty() && !SourceResultOperands && MergeStores.empty();
+      (isMIPSN32(Target) || isMIPSN64(Target) ||
+       (isMIPSO32(Target) && !isMIPS64(Target) && HasStores)) &&
+      Format == BinaryFormat::ELF && SavedFPRs.empty() &&
+      !SourceResultOperands && MergeStores.empty();
+  // Stack adjustments also need offsets when a leaf reserves space but
+  // does not touch it. Keep those queries separate from the evidence of
+  // a read used to qualify argument origins below.
+  const bool NoMemory = MemoryAddresses.empty();
+  const bool CheckStackBounds = CheckStackLeaf && (!NoMemory || AdjustsStack);
   const bool LinearStackLeaf =
       CheckStackLeaf && Low.Blocks.size() == 1 && Function.Blocks.size() == 1;
-  const bool BranchedStackLeaf = CheckStackLeaf && !MemoryAddresses.empty() &&
-                                 Low.Blocks.size() > 1 &&
+  const bool BranchedStackLeaf = CheckStackBounds && Low.Blocks.size() > 1 &&
                                  Low.Blocks.size() == Function.Blocks.size();
   if ((MayForward || PrivateStores || BranchedStackLeaf ||
-       (LinearStackLeaf && !MemoryAddresses.empty())) &&
+       (LinearStackLeaf && CheckStackBounds)) &&
       QualifiedMemory) {
     for (const auto &Entry : BlockSP)
       MemoryAddresses.push_back(Entry.second);
@@ -1202,12 +1289,6 @@ bool hasMIPSSourceReturnTargets(
        !usesOnlySavedFPRSpills(Function, SavedFPRs, SourceResultOperands,
                                Offset, Remaining)))
     return false;
-  const unsigned SPBytes = TRI.addressRegisterBytes();
-  const auto WritesSP = [&](const MedVar &Out) {
-    return Out.Kind == MedVar::Reg && Out.Size &&
-           Out.RegOff < TRI.StackPointer + SPBytes &&
-           Out.RegOff + Out.Size > TRI.StackPointer;
-  };
   safety::detail::ExactPhiGraph Graph(Function);
   // The write check also applies to multi-block saves. A leaf that closes
   // a caller's unknown stack extent must additionally account for every
@@ -1367,13 +1448,18 @@ bool hasMIPSSourceReturnTargets(
   using WordOrigin = MIPSReturnFrameFacts::WordOrigin;
   // A read-only leaf can choose among external reads in different blocks.
   // Keep the original block coverage for that proof. returnsLeafWord checks
-  // every edge, branch predicate and returned word. With memory present,
-  // NonFrameBytes below excludes all register live-ins, including arguments.
-  const bool CheckLeaf =
-      Frames && !HasCalls && QualifiedMemory && !HasStores &&
-      MergeStores.empty() && !SourceResultOperands && SavedFPRs.empty() &&
-      (Function.Blocks.size() == 1 || MemoryAddresses.empty() ||
-       Function.Blocks.size() == Low.Blocks.size());
+  // every edge, branch predicate and returned word. External reads exclude
+  // all register live-ins, including arguments.
+  const bool CheckReadOnlyLeaf = Frames && !HasCalls && QualifiedMemory &&
+                                 !HasStores && MergeStores.empty() &&
+                                 !SourceResultOperands && SavedFPRs.empty() &&
+                                 (Function.Blocks.size() == 1 || NoMemory ||
+                                  Function.Blocks.size() == Low.Blocks.size());
+  // A private spill can transport an argument just like a register copy.
+  // Restrict its live-ins before caching any value proofs. Only publish
+  // the result after checking the extent of every load and store below.
+  const bool CheckSpilledLeaf =
+      HasStores && (LinearStackLeaf || BranchedStackLeaf);
   std::function<bool(const MedVar &, unsigned, unsigned)> NonFrameBytes;
   const auto IsNonFrame = [&](const MedVar &V) {
     return NonFrameBytes(V, 0, V.Size);
@@ -1451,8 +1537,8 @@ bool hasMIPSSourceReturnTargets(
       // A load through an incoming argument can observe the caller's
       // spill slots. Only follow external reads rooted independently of
       // all register live-ins. Keep the loads and their guards intact.
-      Safe = !CheckLeaf ||
-             (MemoryAddresses.empty() && V.Size == TRI.FullRegWidth &&
+      Safe = (!CheckReadOnlyLeaf && !CheckSpilledLeaf) ||
+             ((NoMemory || CheckSpilledLeaf) && V.Size == TRI.FullRegWidth &&
               llvm::is_contained(IntegerLayout.Registers, V.RegOff));
     } else if (!D.Ambiguous && D.Phi &&
                Graph.hasCompleteIncoming(BlockIndices.at(D.Block), *D.Phi)) {
@@ -1525,34 +1611,52 @@ bool hasMIPSSourceReturnTargets(
               const unsigned End = std::min(Begin + Size, First + Bytes);
               if (Start >= End)
                 return true;
-              if (!Remaining)
-                return false;
-              --Remaining;
-              const unsigned MemoryByte = archLittleEndian(Target)
-                                              ? Begin
-                                              : Op.Output.Size - Begin - Size;
-              const auto Reaching = [&](auto Preserves) {
-                return safety::detail::reachingStackValues(
-                    StackGraph(), D.Block->Id, int(&Op - D.Block->Ops.data()),
-                    *At + MemoryByte, Size, Offset,
-                    [&](const MedVar &Address) { return !IsNonFrame(Address); },
-                    [](const MedVar &) { return true; }, true, true, Preserves);
-              };
-              const auto Preserved = [&](const MedOp &, int64_t At,
-                                         uint16_t Width) {
-                return At >= *ConfinedStart && At <= -int64_t(Width);
-              };
-              if (HasStore(*At + MemoryByte, Size)) {
+              const bool Little = archLittleEndian(Target);
+              const unsigned MemoryByte =
+                  Little ? Begin : Op.Output.Size - Begin - Size;
+              const int64_t Address = *At + MemoryByte;
+              // A narrower reload may select part of an aligned GPR spill.
+              // Check the whole enclosing slot at the load, then translate
+              // the memory displacement to the stored value's byte order.
+              const unsigned MaxWidth =
+                  CheckSpilledLeaf && Size == Op.Output.Size &&
+                          llvm::isPowerOf2_32(Size)
+                      ? std::max<unsigned>(TRI.FullRegWidth, Size)
+                      : Size;
+              for (unsigned Width = Size; Width <= MaxWidth; Width *= 2) {
+                if (!Remaining)
+                  return false;
+                --Remaining;
+                const unsigned Skip =
+                    Width == Size ? 0 : uint64_t(Address) % Width;
+                const int64_t Slot = Address - Skip;
+                if (Skip + Size > Width || !HasStore(Slot, Width))
+                  continue;
+                const auto Reaching = [&](auto Preserves) {
+                  return safety::detail::reachingStackValues(
+                      StackGraph(), D.Block->Id, int(&Op - D.Block->Ops.data()),
+                      Slot, Width, Offset,
+                      [&](const MedVar &Address) {
+                        return !IsNonFrame(Address);
+                      },
+                      [](const MedVar &) { return true; }, true, true,
+                      Preserves);
+                };
+                const auto Preserved = [&](const MedOp &, int64_t At,
+                                           uint16_t Width) {
+                  return At >= *ConfinedStart && At <= -int64_t(Width);
+                };
                 const auto Reached =
                     ConfinedStart ? Reaching(Preserved) : Reaching(nullptr);
                 if (!Reached.Reachable)
                   return false;
-                if (Reached.Complete)
-                  return llvm::all_of(Reached.Values,
-                                      [&](const MedVar &Stored) {
-                                        return NonFrameBytes(
-                                            Stored, Start - Begin, End - Start);
-                                      });
+                if (!Reached.Complete)
+                  continue;
+                const unsigned Lane = Little ? Skip : Width - Skip - Size;
+                return llvm::all_of(Reached.Values, [&](const MedVar &Stored) {
+                  return NonFrameBytes(Stored, Lane + Start - Begin,
+                                       End - Start);
+                });
               }
               // GCC can assemble one double from separate word stores.
               // Prove every requested byte on every predecessor, retaining
@@ -2060,13 +2164,14 @@ bool hasMIPSSourceReturnTargets(
           });
     }
   }
+  const bool PrivateWord = CheckSpilledLeaf && Frames->UsesOnlyPrivateStack;
   const bool ProvedLeafWord =
-      CheckLeaf &&
+      (CheckReadOnlyLeaf || PrivateWord) &&
       mips::returnsLeafWord(Function, Target, Graph, IsNonFrame, Remaining);
   if (ProvedLeafWord)
-    Frames->ReturnedWord = MemoryAddresses.empty() ? WordOrigin::NonFrame
+    Frames->ReturnedWord = NoMemory || PrivateWord ? WordOrigin::NonFrame
                                                    : WordOrigin::ExternalRead;
-  if (CheckStackLeaf && Function.Blocks.size() > 1 && MemoryAddresses.empty()) {
+  if (CheckStackLeaf && Function.Blocks.size() > 1 && !CheckStackBounds) {
     // A leaf can leave v0 undefined and still never access the caller's
     // stack. Reuse the closed edges of a proved result, or check the
     // original blocks independently without granting any result origin.

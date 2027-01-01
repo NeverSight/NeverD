@@ -782,6 +782,7 @@ add_neverd_unittest(NeverDLiftTests
   format/COFFARMPipelineTests.cpp
   format/COFFARMStackAnalysisTests.cpp
   arm32/FunctionDiscoveryThumbTests.cpp
+  arm32/GameBoyAdvancePipelineTests.cpp
   core/NdOpEmulatorTests.cpp
   core/NdOpEmulatorBitOpsTests.cpp
   core/NdOpEmulatorMemoryTests.cpp
@@ -2811,7 +2812,9 @@ target_include_directories(NeverDAArch64DivisionSemanticTests PRIVATE
 )
 
 add_neverd_unittest(NeverDAArch64DecodeValidityTests
+  aarch64/AArch64CarryDispatchTests.cpp
   aarch64/AArch64GuardCoverageTests.cpp
+  aarch64/AArch64LinuxExceptionTests.cpp
   aarch64/AArch64DecodeOccurrenceTests.cpp
   aarch64/AArch64DecodeValidityTests.cpp
   aarch64/AArch64RegisterBitTransferTests.cpp

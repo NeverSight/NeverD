@@ -7,6 +7,7 @@
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 
 #include "neverd/ir/intrinsics/AArch64/AArch64SVECount.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64SystemHint.h"
 #include "neverd/support/AArch64LinuxBug.h"
 #include "neverd/support/ConstantNames.h"
 
@@ -239,10 +240,7 @@ std::string aarch64SveRegisterTransferAsm(uint64_t Word) {
     return {};
   const bool Load = aarch64SveTransferIsLoad(Word);
   const char Register = aarch64SveTransferIsVector(Word) ? 'z' : 'p';
-  int Multiple =
-      static_cast<int>(((Word >> 16) & 0x3F) << 3 | ((Word >> 10) & 0x7));
-  if (Multiple & 0x100)
-    Multiple -= 0x200;
+  const int Multiple = aarch64SveTransferMultiple(Word);
   std::string Text = std::string(Load ? "ldr " : "str ") + Register +
                      std::to_string(Word & 0x1F) + ", [$0";
   if (Multiple)
@@ -285,6 +283,9 @@ std::string aarch64SystemInstructionAsm(Intrinsic Id, uint64_t Field,
   }
   if (Field > 0xFFFF)
     return {};
+  if (!HasOutput)
+    if (const auto *Hint = aarch64SystemHint(Id, Field, HasRegister))
+      return Hint;
   const SystemField F(Field);
   switch (Id) {
   case Intrinsic::Mrs:
