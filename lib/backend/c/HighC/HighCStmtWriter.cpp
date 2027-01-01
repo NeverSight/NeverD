@@ -3188,11 +3188,27 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
           VisibleExit(Next) && llvm::all_of(Exit.drop_back(), PlainCopy) &&
           llvm::all_of(Work.drop_back(), PlainCopy))
         return true;
-      if (!llvm::all_of(Exit.drop_back(), [&](const HighStmt &S) {
-            return (S.Kind == StmtKind::Assign || S.Kind == StmtKind::Store) &&
-                   !isLabelAddress(S.Addr) && !ItaniumInvokes.count(&S);
-          }))
-        return false;
+      // A short error path can do its own work before returning or
+      // leaving a loop. It need not consist solely of edge copies.
+      // Count nested work on that path too, and never prefer it on
+      // a tie in nested work. Keep jumps, other entries and protected
+      // calls separate.
+      size_t ExitSize = Exit.size();
+      const bool LocalExit = Last.Kind != StmtKind::Goto &&
+                             !ItaniumInvokes.count(&Last) &&
+                             Exit.size() < Work.size();
+      for (const auto &S : Exit.drop_back()) {
+        if (isLabelAddress(S.Addr) || ItaniumInvokes.count(&S))
+          return false;
+        if (S.Kind == StmtKind::Assign || S.Kind == StmtKind::Store)
+          continue;
+        if (!LocalExit || S.AbnormalExit || S.LeavesTry ||
+            !S.CxxContinuationReturnTargets.empty() ||
+            (S.Kind != StmtKind::Block && S.Kind != StmtKind::If &&
+             S.Kind != StmtKind::IfElse && S.Kind != StmtKind::Call))
+          return false;
+        ExitSize += S.Body.size() + S.ElseBody.size();
+      }
       // The straight path may be nothing but assignments. A bare
       // return, break or continue still guards all of them. Keep
       // named entries and invokes in their original scopes.
@@ -3206,7 +3222,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
         if (S.Body.empty() && S.Cases.empty())
           continue;
         Size += S.Body.size() + S.ElseBody.size() + S.Cases.size();
-        if (Size >= Exit.size())
+        if (Size > ExitSize || (Size == ExitSize && ExitSize == Exit.size()))
           return true;
       }
       return false;

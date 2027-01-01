@@ -2672,6 +2672,87 @@ TEST(CSourcePresentation, OnlyTheFallthroughArmPublishesItsCopies) {
   EXPECT_LT(Together.find("return 7;", At), Together.find(" = value;", At));
 }
 
+TEST(CSourcePresentation, ALocalExitKeepsItsOwnWorkBeforeTheReturn) {
+  const auto Word = NdType::makeInt(8, false);
+  HighFunc F;
+  F.Entry = 0x1000;
+  F.Name = "choose";
+  F.ReturnType = Word;
+  F.Params = {{"failed", Word}, {"report", Word}, {"ready", Word}};
+  auto Call = [](const char *Name, va_t Addr) {
+    HighStmt S;
+    S.Kind = StmtKind::Call;
+    S.CallExpr = HighExpr::makeCall(Name, Addr, {});
+    return S;
+  };
+  HighStmt Branch, Check, Stop, Done;
+  Branch.Kind = StmtKind::IfElse;
+  Branch.Cond = flowWord(0, 8, true);
+  Check.Kind = StmtKind::If;
+  Check.Cond = flowWord(1, 8, true);
+  Check.Body = {Call("warn", 0x3000)};
+  Stop.Kind = Done.Kind = StmtKind::Return;
+  Stop.RetVal = HighExpr::makeConst(3, 8);
+  Done.RetVal = HighExpr::makeConst(8, 8);
+  auto Next = Check;
+  Next.Addr = 0x1020;
+  Next.Cond = flowWord(2, 8, true);
+  Next.Body = {Call("commit", 0x3010)};
+  Branch.Body = {Check, Call("cancel", 0x3020), Stop};
+  Branch.ElseBody = {Call("begin_work", 0x3030), Call("prepare", 0x3040), Next,
+                     Call("finish", 0x3050)};
+  HighSourceMap Origins = {observeHighStatement(F.Entry, {Next.Addr, 0}, Next)};
+  auto Emit = [&](CSourceMap *Map = nullptr) {
+    CEmitterOptions Options;
+    Options.SourceMap = Map;
+    std::string C;
+    llvm::raw_string_ostream OS(C);
+    EXPECT_TRUE(HighCEmitter().emit({F}, OS, Options));
+    return C;
+  };
+  for (bool Reverse : {false, true}) {
+    SCOPED_TRACE(Reverse);
+    F.Body = {Branch, Done};
+    if (Reverse) {
+      F.Body.front().Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Branch.Cond);
+      F.Body.front().Body.swap(F.Body.front().ElseBody);
+    }
+    CSourceMap Map;
+    Map.HighSources = &Origins;
+    const auto Text = Emit(&Map);
+    EXPECT_EQ(Text, Emit());
+    const auto Guard = Text.find("\n    if (failed)");
+    ASSERT_NE(Guard, std::string::npos) << Text;
+    const llvm::StringRef Body = llvm::StringRef(Text).drop_front(Guard);
+    EXPECT_TRUE(Body.contains("\n        if (report)")) << Text;
+    EXPECT_EQ(Body.count("cancel("), 1u);
+    EXPECT_EQ(Body.count("warn("), 1u);
+    EXPECT_EQ(Body.count("begin_work("), 1u);
+    EXPECT_LT(Body.find("warn("), Body.find("cancel("));
+    EXPECT_LT(Body.find("cancel("), Body.find("return 3"));
+    EXPECT_LT(Body.find("return 3"), Body.find("\n    begin_work("));
+    EXPECT_LT(Body.find("\n    begin_work("), Body.find("\n    if (ready)"));
+    EXPECT_LT(Body.find("\n    if (ready)"), Body.find("commit("));
+    EXPECT_LT(Body.find("commit("), Body.find("finish("));
+    EXPECT_LT(Body.find("finish("), Body.find("return 8"));
+    EXPECT_FALSE(Body.contains("else")) << Text;
+    ASSERT_EQ(Map.Anchors.size(), 1u);
+    const auto &Span = Map.Anchors.front().Span;
+    const auto At = Text.find("if (ready)");
+    EXPECT_EQ(Text.find_first_not_of(" \t", Span.Begin), At);
+    EXPECT_GT(Span.End, At);
+  }
+
+  // The condition on the local path also contributes work. Do not
+  // turn an equally large arm into a guard just because it ends first.
+  Branch.Body.front().Body.push_back(Call("record", 0x3060));
+  F.Body = {Branch, Done};
+  EXPECT_NE(Emit().find("} else {"), std::string::npos);
+  Branch.Body.pop_back();
+  F.Body = {Branch, Done};
+  EXPECT_NE(Emit().find("} else {"), std::string::npos);
+}
+
 TEST(CSourcePresentation, AShortExitGuardsTheNestedWorkButNotAnElseIf) {
   const auto Word = NdType::makeInt(8, false);
   HighFunc F;
