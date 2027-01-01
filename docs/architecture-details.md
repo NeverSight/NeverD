@@ -26524,6 +26524,10 @@ call and the second comparison in order on the right of `&&`. A visible
 integer capture stays an assignment there, with its own source span.
 An intervening store, a nonlocal entry or a protected call keeps the
 nested branches. HighIR never evaluates the guarded operand eagerly.
+When a failed operation instead calls a status accessor and tests the
+pointed-to value before returning, keep the call and dereference in
+that order on the guarded side. Preserve the captured address for
+later uses and map the call separately from the comparison.
 When both arms of a logical AND or OR merely assign the complementary
 constants zero and one to the same integer temporary, HighC assigns the
 truth value directly. The load on the right stays conditional and both
