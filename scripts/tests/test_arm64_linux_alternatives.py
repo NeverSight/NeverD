@@ -1075,8 +1075,8 @@ def check_embedded_functions(neverd, folder):
                (btf, "R__start_BTF"), (btf + len(table), "R__stop_BTF"),
                (btf + len(table), "R__end_rodata")]
 
-    def build(*extra):
-        data = make_image(0x1000, extra_symbols=symbols + list(extra), modern_kallsyms=True)
+    def build(*extra, labels=symbols):
+        data = make_image(0x1000, extra_symbols=labels + list(extra), modern_kallsyms=True)
         data[btf:btf + len(table)] = table
         for at in range(0x200, 0x260, 16):
             struct.pack_into("<II", data, at, add_w0(7), RET)
@@ -1213,6 +1213,29 @@ def check_embedded_functions(neverd, folder):
         assert (calls.get(0x230, {}).get("name") == "repeated") == (
             target == 0x230 and not skipped and not alias), calls
         assert calls.get(0x240, {}).get("name") != "repeated", calls
+
+    # A local and a global can share a BTF spelling at different
+    # addresses. Test both orders. Calling the global proves its name
+    # only with a complete caller, a closed callee and no other alias.
+    def repeated_global(at, *, alias=False, skipped=False, last=RET, weak=False):
+        binding = "Wrepeated" if weak else "Trepeated"
+        labels = [(addr, binding if addr == at else name) for addr, name in symbols]
+        extra = [(0x380, "tcaller"), (0x390, "tnext_caller")]
+        if alias:
+            extra.append((at, "tother"))
+        image = build(*extra, labels=labels)
+        struct.pack_into("<4I", image, at, add_w0(7), NOP, NOP, last)
+        struct.pack_into("<6I", image, 0x380, BTI, RET if skipped else NOP,
+                         branch(0x388, at) | 0x80000000, RET, BTI, RET)
+        return image
+
+    for at in (0x230, 0x240):
+        calls = listed(repeated_global(at))
+        assert calls[at]["name"] == "repeated" and calls[at]["size"] == 16, calls
+        for options in (dict(alias=True), dict(skipped=True), dict(weak=True),
+                        dict(last=branch(at + 12, at))):
+            calls = listed(repeated_global(at, **options))
+            assert calls.get(at, {}).get("name") != "repeated", calls
 
     # A closed caller can establish which copy a repeated BTF spelling
     # names. Only a separate complete walk gives the callee a length.

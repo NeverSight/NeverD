@@ -32147,6 +32147,10 @@ when it is a checked type identifier or the next entry has an independent
 strong global declaration and the existing gap checks pass. Exclude
 patchable calls, data, replacement storage and unresolved code relocations.
 Calls in the second walk never justify more entries.
+A global label can share its spelling with a local at another address.
+When this prevents binding the BTF definition, subject the sole global
+label at its address to the same call and extent checks. Neither address
+acquires a declaration from the shared spelling alone.
 For a repeated spelling with a unique BTF definition, an address with
 exactly two local labels can independently establish the entry. Require
 the plain name and that same name followed by a dot and 32 hexadecimal

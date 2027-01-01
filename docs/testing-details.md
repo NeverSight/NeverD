@@ -19263,6 +19263,9 @@ next label and a caller that owns a runtime patch. A data-only change
 can preserve a call. An unsupported control transfer invalidates it.
 Check the name origin and extent separately from ordinary discovery
 of an unnamed call destination.
+Give a local and a strong global the same spelling in both address
+orders. Check the called global's name and extent. Vary the binding,
+add an alias, bypass the call or remove the callee's only return.
 For a callee without a unique definition, branch back to an earlier
 block with a return. Compare a self-loop, an outgoing edge and an
 unreachable return. Test a checked inline type word and a gap before

@@ -152,21 +152,24 @@ DefinitionIndex embeddedDefinitions(const BinaryImage &Image,
   // share a prototype, never a FUNC. Use the dense ID for the first
   // text occurrence, leaving the read-only BTF index unchanged.
   std::vector<size_t> First(types::btfTypeCount(**Index), Count);
+  const auto RecordUntyped = [&](size_t At, llvm::StringRef Text, bool Global) {
+    const auto Entry = Kernel.EmbeddedTextStarts[At];
+    const auto [Low, High] = Symbols.CFIJumpTable;
+    if ((Entry < Low || Entry >= High) &&
+        (Global || Kernel.LocalTextStarts[At]) &&
+        !Text.starts_with("__typeid__") && !Text.empty() &&
+        llvm::all_of(Text,
+                     [](char C) { return llvm::isAlnum(C) || C == '_'; }) &&
+        !isLinkerAddress(Text) && !isVectorTable(Text))
+      Copies.Names.try_emplace(Entry, llvm::StringRef());
+  };
   for (size_t I = 0; I != Count; ++I) {
     Kernel.EmbeddedTextNames->anyName(I, [&](llvm::StringRef Text,
                                              bool Global) {
       uint32_t ID;
       const auto Name = types::btfDefinitionName(**Index, Text, &ID);
       if (!ID) {
-        const auto Entry = Kernel.EmbeddedTextStarts[I];
-        const auto [Low, High] = Symbols.CFIJumpTable;
-        if ((Entry < Low || Entry >= High) &&
-            (Global || Kernel.LocalTextStarts[I]) &&
-            !Text.starts_with("__typeid__") && !Text.empty() &&
-            llvm::all_of(Text,
-                         [](char C) { return llvm::isAlnum(C) || C == '_'; }) &&
-            !isLinkerAddress(Text) && !isVectorTable(Text))
-          Copies.Names.try_emplace(Entry, llvm::StringRef());
+        RecordUntyped(I, Text, Global);
         return false;
       }
       auto &Prior = First[ID];
@@ -175,8 +178,16 @@ DefinitionIndex embeddedDefinitions(const BinaryImage &Image,
         if (Definitions[I].Name.empty())
           Definitions[I] = {Name, Global, false, ID};
       } else if (Prior != I) {
-        if (Definitions[Prior].Name == Name)
+        // The repeated spelling no longer selects a BTF definition.
+        // A sole global at either address still qualifies for the same
+        // caller and callee checks as a global with no definition.
+        if (Definitions[Prior].Name == Name) {
+          if (Definitions[Prior].Global)
+            RecordUntyped(Prior, Name, true);
           Definitions[Prior] = {};
+        }
+        if (Global)
+          RecordUntyped(I, Name, true);
         if (!llvm::all_of(Name,
                           [](char C) { return llvm::isAlnum(C) || C == '_'; }))
           return false;
