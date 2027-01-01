@@ -4599,8 +4599,16 @@ class ExecutionCLI(unittest.TestCase):
                                      "pointers": [{"at": 8, "buffer": 0}]}]}
                 queued = cli.request("queue", "invoke", invocation=call)
                 self.assertTrue(queued["ok"], queued)
+                active = cli.request("active", "inspect")["result"]["invocation"]
+                addresses = active["buffer_addresses"]
+                self.assertEqual(len(addresses), 2)
+                data = cli.request("pointer", "read", address=addresses[0], size=width)["result"]
+                self.assertEqual(int.from_bytes(bytes.fromhex(data["bytes_hex"]), "little"),
+                                 int(addresses[1], 16) + 4)
                 event = cli.request("call", "run")["result"]
                 self.assertEqual(event["reason"], "invocation_complete", event)
+                self.assertEqual(addresses, [item["address"] for item in event["invocation"]["buffers"]])
+                self.assertNotIn("invocation", cli.request("after", "inspect")["result"])
                 self.assertEqual(event["invocation"]["value"], "0x2A")
                 first, second = event["invocation"]["buffers"]
                 a, b = int(first["address"], 16), int(second["address"], 16)

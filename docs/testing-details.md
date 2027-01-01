@@ -14195,6 +14195,14 @@ wrong-mode markers, own labels and definite decode/ownership failures do not.
 `ALeafCallbackCanFollowTheFrameThatPassesIt` checks a Win64 register
 copy into a call, with controls for a clipped call, a partial unwind
 range, handlers, overwritten registers and jumps within the frame.
+`TheCalleeCallsThroughTheOutgoingStackWord` checks the fifth and sixth
+arguments across the return PC, a saved register and a stack allocation.
+Changing either offset, overlapping the slot, using a segment override
+or contradicting the unwind description must prevent recovery.
+`AGuardedCallKeepsThePointerLoadedFromTheStack` traces a full register
+copy through a null check. The copy survives a change to the original
+register. Partial copies, clobbers, a test of a different value and a
+branch into the call fail the check.
 `X64FunctionAddresses.AForwarderThroughAWritableWordIsACallback` takes the
 address of a lone `jmp [pointer]` for a function, and not where the word is an
 import's, is read-only, lies in code or has an index.
@@ -18728,6 +18736,25 @@ different result decisions.
 Change these tests with `lib/fast`. A change to a shared lifter, to
 `lowScalarConstantResult` or to the calling-convention tables also reaches the
 route; run the suite for those too.
+
+`FastAArch64.KernelScalarLiftsMatchFreshWalksInEitherOrder` compares each
+expanded operation to a fresh budgeted walk. It covers a changed immediate,
+PC-relative loads, address generation and an unresolved relocation at a
+previously seen encoding.
+`FastAArch64.KernelScalarLiftsRebindOffsetsAndCounts` varies the scaled
+offset, shifted arithmetic operand and MOVZ immediate in both orders.
+It checks zero and maximum values, the shifted, inverted, merging and
+64-bit move forms, and unapplied relocations on a load and a move.
+`FastAArch64.KernelAddressesRebindAtTheirOwnPCAndKeepProvenance`
+checks ADR and ADRP across a page boundary in both orders. It varies
+the destination, zero and extreme signed displacements and a pending
+relocation. It checks the address kind, transfer state and publication
+of the validated lift.
+`FastAArch64.KernelTransfersRebindBothTheTargetAndTheLink` repeats
+forward and backward transfers above 4 GiB in both orders. One BL has
+the same target and return address. A later call has an unresolved
+relocation on bytes already in the table. The checks compare every
+expanded operation with a fresh walk.
 
 `neverd-fast-check` checks the values the route derives on a whole image. For
 each block it runs the lifted operations through strict `NdOpEmulator` from
@@ -27478,6 +27505,17 @@ the slot. The filter records what it reads and changes another byte.
 The handler writes through the same slot. Check both complete words
 and the pointer identity after recovery and after a normal return.
 
+`SEHSourceRuns.TheFifthArgumentCanBeANullCallback` sends a null pointer
+and then a leaf callback through the same Win64 receiver. Compare both
+return values, the selected pointer and both words with the original
+at all three optimization levels, with separate and aliased words.
+
+`SEHSourceRuns.TwoCallbacksShareASlotAcrossAFault` calls the same
+wrapper twice on Win64 with different callbacks in the fifth argument.
+The second call can fault before or after it replaces the pointer.
+Compare both results, the selected pointer and every byte of both
+objects with the original, for separate objects and for aliases.
+
 `SEHSourceRuns.AFilterReadsTheSlotTheCallbackReplaced` borrows the two
 words from the caller on Win32 and Win64. The normal return and both
 fault points reach a separate reporter. It passes the status through R8
@@ -27512,8 +27550,22 @@ after normal returns and faults at all three levels.
 Another case reloads a local pointer for a byte store on each path and
 a word read at their join. `X86SEHDisplay.APrivatePointerCanSurviveTheProtectedCall`
 checks the recorded offsets of the pointer and its target. A partial
-overwrite, a filter write into the pointer, a change after activation
-or a later use of the address by a call or handler prevents conversion.
+overwrite, a filter write into the pointer, an unproved change after
+activation or a later use of the address by a call or handler prevents
+conversion.
+
+`X86SEHDisplay.AProtectedCallCanReplaceAPrivatePointer` checks a
+whole pointer store through a pair of borrowed arguments in either
+order. Track the written word and both possible destinations. Reject
+a second store, a leaked address and an access outside either local.
+`SEHSourceRuns.AHandlerFollowsTheReplacedPointer` compares the two
+words on success and after faults before and after the call, at all
+three optimization levels on both C routes. In a second run the filter
+also reads and changes one byte of the selected word before the handler
+writes another. `X86SEHDisplay.AFilterFollowsAWordHeldByItsInstaller`
+checks the bytes read for the pointer and the destination of each access.
+A partial, misaligned or unused pointer load fails, as does an access
+that fits only one possible target.
 
 `X86SEHDisplay.ALeafMayRecordTheByteButNotItsAddress` checks both
 absolute store encodings. An ambiguous or incomplete destination,

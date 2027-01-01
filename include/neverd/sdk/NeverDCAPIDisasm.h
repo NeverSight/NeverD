@@ -537,8 +537,12 @@ NEVERD_API const char *neverd_ir_llvm(neverd_session_t Sess,
 /// "asm" pages the native function's instructions in its source language;
 /// "asm-c" forces a C wrapper. Append "-att" for AT&T syntax on x86 (Go
 /// uses a comment block). The page names its dialect and sets partial=true
-/// for a partial listing. Only instruction or failure-byte rows have an
-/// address. This reading view has no editable source or LowIR operation IDs.
+/// for a partial listing. Only instruction or failure-byte rows populate
+/// addresses. A direct branch to a verified instruction in the same listing
+/// and its definition carry label (the printed token) and label_address
+/// (hex destination). A kind "label" definition is its own line, not a
+/// second instruction anchor. The two lines can be on different pages.
+/// This reading view has no editable source or LowIR operation IDs.
 /// The call_sites representation returns original LowIR call IDs and their
 /// snapshot, including when a missing prototype prevents source emission.
 /// The fast representation pages the whole-program FAST text and instruction

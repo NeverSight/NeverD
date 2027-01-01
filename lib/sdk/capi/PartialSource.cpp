@@ -7,6 +7,7 @@
 #include "PartialSource.h"
 
 #include "../../backend/c/CIdentifier.h"
+#include "../../ir/low/LowInstructionSlice.h"
 #include "InstructionFlow.h"
 #include "SessionImpl.h"
 
@@ -92,7 +93,7 @@ partialInstructionLines(Session &S, const PipelineFunctionAudit &Audit,
                                              : "unsupported instruction") +
         " at " + vaHex(Address) + "; effects unknown";
     if (Print)
-      return Print(DI, Instruction, Diagnostic);
+      return Print({DI, Instruction, Diagnostic});
     const auto Asm = Image.Arch == Arch::X86 || Image.Arch == Arch::X64
                          ? renderX86AsmStatement(Instruction.c_str(), {})
                          : renderARMAsmStatement(Instruction.c_str(), {});
@@ -106,14 +107,29 @@ partialInstructionLines(Session &S, const PipelineFunctionAudit &Audit,
     if (*DI.Raw->op_str)
       Instruction += std::string(" ") + DI.Raw->op_str;
     if (Failed.contains(DI.Addr) || Unsupported.contains(DI.Addr) ||
-        Image.hasUnappliedCodeRelocation(DI.Addr, DI.Size) ||
-        Scratch.summarize(Image, Dec, DI).Kind == UnliftedFlow) {
+        Image.hasUnappliedCodeRelocation(DI.Addr, DI.Size)) {
       Lines[DI.Addr] = Refused(DI.Addr, &DI, Instruction);
       return;
     }
-    Lines[DI.Addr] = Print ? Print(&DI, Instruction, {})
-                           : "/* " + vaHex(DI.Addr) + ": " + Instruction +
-                                 " */" + statements(Scratch.operations(), Regs);
+    const auto Flow = Scratch.summarize(Image, Dec, DI);
+    if (Flow.Kind == UnliftedFlow) {
+      Lines[DI.Addr] = Refused(DI.Addr, &DI, Instruction);
+      return;
+    }
+    if (!Print) {
+      Lines[DI.Addr] = "/* " + vaHex(DI.Addr) + ": " + Instruction + " */" +
+                       statements(Scratch.operations(), Regs);
+      return;
+    }
+    // Without a recovered boundary, use the same guard test as the CFG.
+    // A predicated store can skip to the next PC, but its displacement is
+    // not a branch operand. A delayed unit still has its head's transfer.
+    const bool Direct = (Flow.Kind == "jump" || Flow.Kind == "cjump") &&
+                        (Flow.DelaySlotBytes ||
+                         !neverd::detail::hasInstructionGuard(
+                             Scratch.operations(), DI.Addr + DI.Size, false));
+    Lines[DI.Addr] =
+        Print({&DI, Instruction, {}, &Dec, Direct ? Flow.Target : InvalidVA});
   };
 
   (void)S.synchronizeFunctions();

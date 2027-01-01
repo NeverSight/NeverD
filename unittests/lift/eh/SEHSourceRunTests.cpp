@@ -403,6 +403,19 @@ TEST(SEHSourceRuns, AFilterCanBorrowBytesInAnAlignedParent) {
   }
 }
 
+TEST(SEHSourceRuns, AHandlerFollowsTheReplacedPointer) {
+  for (const char *Level : {"-O0", "-O1", "-O2"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal({{"seh_replaced_pointer.c"},
+                                "normal 5566cd88112233ab\nbefore "
+                                "5566778811a53344\nafter 55a57788112233ab\n"
+                                "filtered cd000000ab\nfirst 55667788e1a53344\n"
+                                "second a5a57788000000ab",
+                                Level,
+                                Machine::X86});
+  }
+}
+
 TEST(SEHSourceRuns, AFilterReturnsOneWordAndItsParentReturnsTwo) {
   for (const char *Level : {"-O0", "-O1", "-O2"}) {
     SCOPED_TRACE(Level);
@@ -589,6 +602,32 @@ TEST(SEHSourceRuns, AWin64FilterSeesTheSlotAtTheFaultingLoad) {
                                 "124 42 1 1122184455667788 99d3bbccdda5ff00\n"
                                 "24 42 0 11d3184455a57788 99aabbccddeeff00\n"
                                 "51 42 0 11d3334455a57788 99aabbccddeeff00",
+                                Level,
+                                Machine::X64});
+  }
+}
+
+TEST(SEHSourceRuns, TheFifthArgumentCanBeANullCallback) {
+  for (const char *Level : {"-O0", "-O1", "-O2"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal({{"callback_optional.c"},
+                                "17 3 1 11223344550f7788 990bbbccddeeff00\n"
+                                "17 7 0 110b3344550f7788 99aabbccddeeff00",
+                                Level,
+                                Machine::X64});
+  }
+}
+
+TEST(SEHSourceRuns, TwoCallbacksShareASlotAcrossAFault) {
+  for (const char *Level : {"-O0", "-O1", "-O2"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal({{"callback_repeat.c", "callback_slot.c"},
+                                "0 6 3 0 1130334418663399 74a318ccddecff0b\n"
+                                "0 15 15 0 7439184418643392 99aabbccddeeff00\n"
+                                "51 6 42 0 11d3334418a57799 74a318ccddebff00\n"
+                                "24 15 42 0 74d3184418a57799 99aabbccddeeff00\n"
+                                "151 6 42 1 1122334418667799 74d3bbccdda5ff00\n"
+                                "51 15 42 0 74d3334418a57799 99aabbccddeeff00",
                                 Level,
                                 Machine::X64});
   }

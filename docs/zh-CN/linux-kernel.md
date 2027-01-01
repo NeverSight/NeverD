@@ -136,6 +136,8 @@ python3 scripts/prepare_linux_kernel.py --kernel "$KERNEL" --module-btf \
 
 `--module-btf` 需要指定一个模块、配套内核和至少一项布局查询。压缩模块也可以读取。用 `neverd headers --json` 查看 `linux_module.btf_kind`。没有 `.BTF` 的模块省略此字段。`standalone` 表示模块自带完整表，布局直接取自模块，内核仍用于读取构建配置。`split` 表示查询时会合并两张表的类型编号和字符串偏移。含 `.BTF.base` 的模块标记为 `distilled`。无法读取节或表头格式错误时标记为 `invalid`。分类只检查节、表头和字符串区边界，导入时还会验证具体的类型记录。
 
+[GCC 15](https://github.com/gcc-mirror/gcc/blob/releases/gcc-15/gcc/btfout.cc#L373-L383) 可能为带名称的枚举前置声明生成大小为零且没有枚举值的记录。读取模块自带的完整 BTF 时，NeverD 会在指针和函数声明中保留枚举名称，例如 `device_get_dma_attr` 的返回类型。即使后面出现同名定义，两者也使用各自的类型编号。前置声明的大小未知，字段或数组直接用它存放枚举值时，导入仍会失败。内核与拆分表沿用原来的检查。
+
 拆分 BTF 仅使用基础内核字符串时可以有[长度为零的字符串区](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/btf.c#L5089-L5096)。NeverD 会核对架构、`vermagic` 与内核 UTS 发行号，以及双方都有的导出符号版本。发行号相同的两次构建仍可能有不同的基表，请保留原始配对。含 `.BTF.base` 的[精简基表](https://github.com/torvalds/linux/blob/v6.12/kernel/bpf/btf.c#L5872)需要类型重定位，当前会明确拒绝。
 
 模块载入后可依次调用 `session.load_split_btf(kernel)` 和 `session.local_type("virtio_driver")`。C 接口是 `neverd_local_types_load_split_btf` 和 `neverd_local_type_json`。替换配对失败会保留原类型库，换载镜像会清除配对。关闭仿真的构建也支持这些查询。
@@ -410,6 +412,8 @@ Linux 的空链表要求 `list_head` 的 `next` 和 `prev` 都指向表头自身
 i386 的表头占 8 字节，两个 `at` 分别为 0 和 4。若表头位于 64 位结构的偏移 24 处，缓冲区至少需要 40 字节。把两个 `at` 改为 24 和 32，两个目标 `offset` 都设为 24，参数仍可指向结构起点。
 
 `at` 是当前缓冲区内写入指针的位置。`buffer` 指定目标缓冲区的编号，`offset` 是目标缓冲区内的字节偏移，默认为 0。可以指向自己、其他缓冲区或末尾后一字节。运行时先复制输入并补零，再写入来宾指针。写入字段必须完整落在缓冲区内，彼此不能重叠。一次调用最多写入 4,096 个指针。每次调用都应重新指定这些字段，不能沿用上次返回的来宾地址。
+
+在 `invoke` 之后、`run` 之前发送 `inspect`，可从 `invocation.buffer_addresses` 按请求顺序取得每个缓冲区的来宾地址，包括 `capture` 为 `false` 的缓冲区。例如，对上例的第一个地址执行 `read`，可在来宾运行前核对两条已初始化的链表指针。这些地址只在本次调用中有效。使用 `ExecutionRunSnapshot` 的 C++ 调用方需要重新编译。
 
 ## 组合内核和模块
 
@@ -4390,7 +4394,52 @@ python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
 
 `results` 逐项给出下标、返回时的状态和可选说明。说明不是 UTF-8 时使用 `comment_hex`。出现 `KUNIT_FAILURE` 时输出 JSON 并以状态码 1 退出。`KUNIT_SKIPPED` 会保留在结果中。若来宾异常停止、状态未知、父对象被修改、资源链表未清空或上下文有意外改动，命令会报错并且不输出部分结果。
 
-仅支持没有套件、用例和参数初始化或清理回调的普通套件。需要四字节的 `spinlock_t` 和受支持的 `struct kunit` 字段。此模式跳过模块初始化，没有 KUnit 调度、当前测试注册、日志流和断言恢复。默认要求测试正文返回时资源链表已清空。返回状态仅说明隔离调用的结果。完整测试请使用内核的 KUnit 运行器。
+默认只接受没有初始化或清理回调的普通套件。需要四字节的 `spinlock_t` 和受支持的 `struct kunit` 字段。此模式跳过模块初始化，没有 KUnit 调度、日志流和断言恢复，默认不设置当前用例指针。默认要求测试正文返回时资源链表已清空。返回状态仅说明隔离调用的结果。完整测试请使用内核的 KUnit 运行器。
+
+### 调用 KUnit 的用例级初始化与退出回调
+
+套件为每个用例登记了模块内的 `init` 或 `exit` 时，在 `--run-case` 后加 `--with-fixture`。各阶段使用相同的来宾地址，沿用同一份 `struct kunit` 和其中的 `priv`。参数数组的每个元素有独立的测试上下文。按照[内核回调顺序](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/test.c#L354-L393)，`init` 返回非零时把用例标为失败，跳过正文，仍执行已登记的 `exit` 和指定的资源清理。来宾发生故障时停止调用。暂不支持套件级回调、参数回调、导入的初始化或退出函数，以及仅在内核初始化阶段运行的套件。
+
+`fixture` 列出已登记的回调。每项结果用 `body_ran` 表示是否调用了正文。如果有 `init`，`init_result` 给出其 32 位有符号返回值。`calls` 只统计实际执行的正文。
+
+以 x86-64 GKI 6.12 的[资源测试](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/kunit-test.c#L498-L518)为例，将下面的配置保存为 `resource-heap.json`。测试模块自行分配初始化所需的内存，因此它和 `kunit.ko` 都要绑定堆服务。复用前请核对当前构建的缓存槽位和导入名称。
+
+```json
+{
+  "size": 65536,
+  "fill": 165,
+  "linked_imports": {
+    "kunit": ["__kmalloc_noprof", "__kmalloc_cache_noprof", "kfree"],
+    "linux.target": ["__kmalloc_cache_noprof", "kfree"]
+  },
+  "kmalloc_caches": [
+    {"offset": 8, "size": 96},
+    {"offset": 48, "size": 64},
+    {"offset": 72, "size": 512}
+  ]
+}
+```
+
+```sh
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --kernel /gki/kernel-6.12 --module-dir /gki --check-symbols \
+  /gki/kunit-test.ko > resource-modules.json
+python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
+  --modules resource-modules.json --run-case kunit_resource_test_init_resources \
+  --with-fixture --cleanup-resources resource-heap.json
+```
+
+### 设置当前 KUnit 用例
+
+部分[资源回调](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/kunit-test.c#L469-L497)会读取 `current->kunit_test`。指定 `--current-test` 时，脚本核对测试模块与内核的 BTF。每次调用初始化、正文、退出和清理函数时，脚本先用 `inspect` 取得第一个缓冲区的来宾地址，再把它写入当前任务的对应字段。参数生成器单独执行。可复用上面的清单和堆配置。
+
+```sh
+python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
+  --modules resource-modules.json --run-case kunit_resource_test_action_ordering \
+  --with-fixture --current-test --cleanup-resources resource-heap.json
+```
+
+arm64 使用 `SP_EL0` 指向的任务块。x86 需要匹配的每 CPU 变量 `current_task`，或以该指针开头的 `pcpu_hot` 结构。脚本会验证 CPU 0 的指针指向 `init_task`。结果中的 `current_test` 记录指针来源、任务大小和字段偏移。该字段初始必须为空。函数返回后，若[来宾清理函数](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/test.c#L840-L870)尚未清空该字段，脚本会将其清零。若当前任务改变或该字段被替换为其他非零指针，验证会停止。此选项不改变调度状态、静态键和日志存储。
 
 ### 在来宾中释放 KUnit 资源
 

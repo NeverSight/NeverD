@@ -89,10 +89,16 @@ struct IRFunctionView {
     size_t ByteOffset;
     Origin Source;
   };
+  struct AssemblyLabel {
+    size_t Line;
+    std::string Token;
+    va_t Address;
+  };
   va_t Entry;
   std::string Stage;
   std::string Text;
   std::vector<Line> Lines;
+  std::vector<AssemblyLabel> Labels;
   std::optional<SourceDialect> AssemblyLanguage;
   bool Partial = false;
 };
@@ -2307,17 +2313,22 @@ void emitAssemblyView(neverd_session_t Sess, IRFunctionView &View,
   }
   View.AssemblyLanguage = Dialect;
   View.Partial = Audit != nullptr;
-  emitFunctionAssembly(S, Entry, *Dialect, View.Stage.ends_with("-att"),
-                       Signature.value_or(""), Audit,
-                       [&](llvm::StringRef Text, std::optional<va_t> Address) {
-                         IRRowOrigin Origin;
-                         if (Address) {
-                           Origin.Kind = "instruction";
-                           Origin.Status = "instruction_anchor";
-                           Origin.Address = Address;
-                         }
-                         Sink(Text, Origin);
-                       });
+  emitFunctionAssembly(
+      S, Entry, *Dialect, View.Stage.ends_with("-att"), Signature.value_or(""),
+      Audit, [&](llvm::StringRef Text, AssemblyRow Row) {
+        IRRowOrigin Origin;
+        if (Row.Address) {
+          Origin.Kind = "instruction";
+          Origin.Status = "instruction_anchor";
+          Origin.Address = Row.Address;
+        } else if (!Row.Label.empty()) {
+          Origin.Kind = "label";
+        }
+        if (!Row.Label.empty())
+          View.Labels.push_back(
+              {View.Lines.size(), Row.Label.str(), Row.LabelAddress});
+        Sink(Text, Origin);
+      });
 }
 
 // A row repeats the same schema, status literals and object ID prefix.
@@ -3108,6 +3119,10 @@ const char *neverd_ir_view_json(neverd_session_t Sess, neverd_va_t FuncEntry,
         Begin < Total ? View.Lines[Begin].ByteOffset : View.Text.size();
     size_t TextEnd = TextBegin;
     llvm::json::Array Rows;
+    auto Label =
+        llvm::lower_bound(View.Labels, Begin, [](const auto &L, size_t Line) {
+          return L.Line < Line;
+        });
     for (size_t I = Begin; I < RequestedEnd; ++I) {
       const size_t Next =
           I + 1 < Total ? View.Lines[I + 1].ByteOffset : View.Text.size();
@@ -3121,6 +3136,11 @@ const char *neverd_ir_view_json(neverd_session_t Sess, neverd_va_t FuncEntry,
                                   : Origin.ObjectId;
       Row["kind"] = Origin.Kind;
       Row["mapping_status"] = Origin.Status;
+      if (Label != View.Labels.end() && Label->Line == I) {
+        Row["label"] = Label->Token;
+        Row["label_address"] = vaHex(Label->Address);
+        ++Label;
+      }
       llvm::json::Array Addresses;
       if (Origin.Address)
         Addresses.push_back(vaHex(*Origin.Address));

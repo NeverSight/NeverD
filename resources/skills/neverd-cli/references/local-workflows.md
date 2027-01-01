@@ -92,6 +92,10 @@ For x86, `--asm-syntax=auto` uses AT&T for ELF and Mach-O, Intel otherwise.
 Use `--asm-syntax=intel` or `--asm-syntax=att` to override it outside Go.
 Omitting `--func` lists all discovered functions; limit with `--max-func`.
 With `--json`, group pages by address and check `partial` and instruction rows.
+Local direct branches and their definitions share a `label_address`. Match
+that field across pages, not the printed `label` (Rust uses `2f` or `2b` for
+`2:`). A `kind: "label"` row has empty `addresses`; count the instruction
+below it only once. Indirect transfers and unverified targets stay literal.
 
 | Different request | Use instead |
 | --- | --- |

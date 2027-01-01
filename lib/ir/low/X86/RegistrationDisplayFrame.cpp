@@ -625,21 +625,48 @@ private:
                           *Image, *Address, Store.Inputs[1].Size, true, Work);
   }
 
+  /// A private pointer installed before the first try level becomes active.
+  /// A checked callee can store another private address into the same word.
+  /// Retain both targets because an exception may precede that store.
+  struct PrivatePointer {
+    struct Update {
+      int64_t Target;
+      va_t Call;
+    };
+    int64_t Slot;
+    int64_t Target;
+    bool UsesCX = false;
+    std::optional<Update> Replacement = std::nullopt;
+    std::vector<OutlinedFilterUse> Accesses = {};
+    std::vector<va_t> FilterReads = {};
+
+    bool touches(int64_t At, uint16_t Bytes) const {
+      return At < Slot + int64_t(sizeof(uint32_t)) && Slot < At + Bytes;
+    }
+
+    bool changedBy(va_t Addr) const {
+      return Replacement && Replacement->Call == Addr;
+    }
+  };
+
   struct BorrowedLocal {
     llvm::ArrayRef<int32_t> Offsets;
     int64_t Bias;
     std::vector<OutlinedFilterUse> &Uses;
+    PrivatePointer *Pointer = nullptr;
+    bool Filter = false;
   };
 
   /// A filter or the protected body passed local addresses on the stack.
   /// Distinguish the stack slot from the pointer it holds. Allow only
   /// constant displacements into the private part of the parent and
-  /// scalar data in the opposite direction. An unbound register could
-  /// still point at the installation, including after a partial write.
+  /// scalar data in the opposite direction. A protected call may also
+  /// store one argument into the private pointer named by the other.
+  /// An unbound register could still point at the installation.
   bool leafBorrow(const LowBlock &Body, va_t Begin, va_t Past, bool Framed,
                   const LowOp &Call, BorrowedLocal Local, size_t &Work) const {
     constexpr uint16_t Word = sizeof(uint32_t);
-    enum Origin { Scalar, Stack, Parent };
+    enum Origin { Scalar, Stack, Parent, ThroughPointer };
     struct Value {
       Origin Base;
       uint16_t Width;
@@ -661,6 +688,7 @@ private:
       return Found && Found->Base == Scalar;
     };
     const auto First = Local.Uses.size();
+    bool Reloaded = false, Followed = false;
     va_t Instruction = InvalidVA;
     for (const LowOp &Op : Body.Ops) {
       if (Op.Addr < Begin || Op.Addr >= Past)
@@ -704,11 +732,47 @@ private:
             return false;
           Next.Base = Parent;
           Next.Offset = Local.Offsets[At / Word];
-        } else {
-          if (V->Base != Parent ||
-              !privateBytes(V->Offset + Local.Bias, Bytes) ||
+        } else if (V->Base == Parent && Local.Filter && Local.Pointer &&
+                   V->Offset + Local.Bias == Local.Pointer->Slot) {
+          // Reading the private word in a filter yields an address,
+          // never a scalar. Keep that distinction until the access.
+          if (Store || Bytes != Word || Reloaded || Local.Offsets.size() != 1 ||
+              Local.Offsets.front() != V->Offset)
+            return false;
+          Reloaded = true;
+          Next.Base = ThroughPointer;
+          Next.Offset = Local.Pointer->Target - Local.Bias;
+        } else if (V->Base == ThroughPointer) {
+          const auto At = V->Offset + Local.Bias;
+          if (!privateBytes(At, Bytes) || Local.Pointer->touches(At, Bytes) ||
               (Store && !IsScalar(Op.Inputs[1])))
             return false;
+          const auto Kind = Store ? OutlinedFilterUse::Kind::Write
+                                  : OutlinedFilterUse::Kind::Read;
+          Local.Pointer->Accesses.push_back(
+              {Kind, int32_t(V->Offset), Call.Addr, Bytes});
+          Followed = true;
+          if (Store)
+            continue;
+        } else {
+          const auto At = V->Offset + Local.Bias;
+          if (V->Base != Parent || !privateBytes(At, Bytes))
+            return false;
+          if (Store && !IsScalar(Op.Inputs[1])) {
+            const auto Address = Read(Op.Inputs[1]);
+            auto *P = Local.Pointer;
+            if (Local.Filter || !P || P->Replacement || At != P->Slot ||
+                Bytes != Word || !Address || Address->Base != Parent ||
+                Local.Offsets.size() != 2 ||
+                !llvm::is_contained(Local.Offsets, Address->Offset) ||
+                !llvm::is_contained(Local.Offsets, V->Offset))
+              return false;
+            const int64_t Target = Address->Offset + Local.Bias;
+            if (!privateBytes(Target, 1) || P->touches(Target, 1))
+              return false;
+            P->Replacement = PrivatePointer::Update{Target, Call.Addr};
+            continue;
+          }
           const auto Kind = Store ? OutlinedFilterUse::Kind::Write
                                   : OutlinedFilterUse::Kind::Read;
           Local.Uses.push_back({Kind, int32_t(V->Offset), Call.Addr, Bytes});
@@ -748,11 +812,19 @@ private:
       }
       Known.insert_or_assign(locationOf(Out), Next);
     }
-    return Local.Uses.size() != First &&
+    if (Reloaded) {
+      if (!Followed)
+        return false;
+      Local.Pointer->FilterReads.push_back(Call.Addr);
+    }
+    const bool Changed = Local.Pointer && Local.Pointer->changedBy(Call.Addr);
+    return (Local.Uses.size() != First || Changed || Followed) &&
            IsScalar(NdVar::reg(x86reg::RAX, Word)) &&
-           llvm::none_of(Known, [](const auto &Entry) {
+           llvm::none_of(Known, [&](const auto &Entry) {
              return Entry.first.first == VnodeSpace::REG &&
-                    Entry.second.Base == Parent;
+                    (Entry.second.Base == Parent ||
+                     Entry.second.Base == ThroughPointer) &&
+                    (!Changed || Entry.first.second != x86reg::RCX);
            });
   }
 
@@ -865,19 +937,6 @@ private:
            (End <= Parent || Begin >= Parent + int64_t(sizeof(uint32_t)));
   }
 
-  /// A private address stored before any try level becomes active. Only
-  /// exact word reloads may observe it and no write may change its bytes.
-  struct PrivatePointer {
-    int64_t Slot;
-    int64_t Target;
-    bool Used = false;
-    bool UsesCX = false;
-
-    bool touches(int64_t At, uint16_t Bytes) const {
-      return At < Slot + int64_t(sizeof(uint32_t)) && Slot < At + Bytes;
-    }
-  };
-
   /// A reserved outgoing area can retain pointers past a call. Keep it
   /// disjoint from all reads and borrowed objects. A pointer in ECX must
   /// be overwritten before its value can be used again.
@@ -939,6 +998,7 @@ private:
              Op.Inputs[0] == SP && Op.Inputs[1].isConst() &&
              Op.Inputs[1].Size == Word && Op.Inputs[1].Offset == Bytes;
     };
+    bool PassedCX = false;
     std::map<Location, int32_t> Pending;
     std::map<int64_t, int32_t> Slots;
     const auto Take = [&](const LowOp &Op, int64_t At) {
@@ -948,7 +1008,7 @@ private:
       Calls.Uses.push_back(
           {OutlinedFilterUse::Kind::Address, FromFrame, Op.Addr});
       if (Op.Output == CX) {
-        Calls.UsesCarrier = true;
+        PassedCX = true;
         UnboundCX = true;
       }
       return Pending.emplace(locationOf(Op.Output), FromFrame).second;
@@ -1004,9 +1064,19 @@ private:
       Stack += Word;
     }
     const int64_t Bytes = static_cast<int64_t>(Pointers.size()) * Word;
-    BorrowedLocal Local{Pointers, Calls.Bias, Calls.Uses};
-    if (!ignoresLocalBase(Ops[Next++], LeafInput::StackWord, Work, &Local))
+    const auto &Call = Ops[Next++];
+    BorrowedLocal Local{Pointers, Calls.Bias, Calls.Uses,
+                        Calls.Pointer ? &*Calls.Pointer : nullptr};
+    if (!ignoresLocalBase(Call, LeafInput::StackWord, Work, &Local))
       return false;
+    if (Local.Pointer && Local.Pointer->changedBy(Call.Addr)) {
+      // The leaf may leave either address in ECX. It must die on both
+      // the normal path and every entry to an exception handler.
+      if (isReadPast(Block, Next, CX, &Work, true))
+        return false;
+      Local.Pointer->UsesCX = true;
+    } else
+      Calls.UsesCarrier |= PassedCX;
     if (Reserved) {
       Calls.ReservedBytes = std::max(Calls.ReservedBytes, Bytes);
       Index = Next - 1;
@@ -1131,10 +1201,10 @@ private:
       UnboundCX = true;
     }
     Aliases.erase(Reg.Offset);
-    Pointer.Used = true;
     const auto Kind =
         Store ? OutlinedFilterUse::Kind::Write : OutlinedFilterUse::Kind::Read;
-    Calls.Uses.push_back({Kind, int32_t(At - Calls.Bias), Access.Addr, Width});
+    Pointer.Accesses.push_back(
+        {Kind, int32_t(At - Calls.Bias), Access.Addr, Width});
     Index = Next;
     return true;
   }
@@ -1300,6 +1370,42 @@ private:
     return !StackArgument;
   }
 
+  /// First exclude unrelated accesses to the pointer itself. The only
+  /// borrowed write allowed there is the checked replacement. At a reload
+  /// either value can still reach a handler, so check both destinations.
+  bool recordPointerAccesses(const PrivatePointer &Pointer, int64_t Bias,
+                             std::vector<OutlinedFilterUse> &Borrowed) const {
+    const auto TouchesPointer = [&](const OutlinedFilterUse &Use) {
+      return Pointer.touches(Use.FromFrame + Bias, Use.Size);
+    };
+    if (Pointer.Accesses.empty() ||
+        llvm::any_of(IndirectUses, TouchesPointer) ||
+        llvm::any_of(Borrowed, TouchesPointer))
+      return false;
+    Borrowed.insert(Borrowed.end(), Pointer.Accesses.begin(),
+                    Pointer.Accesses.end());
+    for (const auto Site : Pointer.FilterReads)
+      Borrowed.push_back({OutlinedFilterUse::Kind::Read,
+                          int32_t(Pointer.Slot - Bias), Site,
+                          sizeof(uint32_t)});
+    const auto &Update = Pointer.Replacement;
+    if (!Update)
+      return true;
+    Borrowed.push_back({OutlinedFilterUse::Kind::Write,
+                        int32_t(Pointer.Slot - Bias), Update->Call,
+                        sizeof(uint32_t)});
+    if (Update->Target == Pointer.Target)
+      return true;
+    for (auto Use : Pointer.Accesses) {
+      const int64_t At = Use.FromFrame + Bias + Update->Target - Pointer.Target;
+      if (!privateBytes(At, Use.Size) || Pointer.touches(At, Use.Size))
+        return false;
+      Use.FromFrame = int32_t(At - Bias);
+      Borrowed.push_back(Use);
+    }
+    return true;
+  }
+
   bool onlyPrivateLocals(int64_t Bias) {
     std::map<va_t, std::vector<int32_t>> Arguments;
     std::vector<OutlinedFilterUse> Borrowed;
@@ -1345,7 +1451,8 @@ private:
               return false;
             continue;
           }
-          BorrowedLocal Local{Arg->second, Bias, Borrowed};
+          BorrowedLocal Local{Arg->second, Bias, Borrowed,
+                              Calls.Pointer ? &*Calls.Pointer : nullptr, true};
           if (!ignoresLocalBase(Op, LeafInput::StackWord, Work, &Local))
             return false;
           Arguments.erase(Arg);
@@ -1363,11 +1470,7 @@ private:
     if (Calls.UsesCarrier && Calls.ReadsCarrier)
       return false;
     if (Calls.Pointer) {
-      const auto TouchesPointer = [&](const OutlinedFilterUse &Use) {
-        return Calls.Pointer->touches(Use.FromFrame + Bias, Use.Size);
-      };
-      if (!Calls.Pointer->Used || llvm::any_of(IndirectUses, TouchesPointer) ||
-          llvm::any_of(Borrowed, TouchesPointer))
+      if (!recordPointerAccesses(*Calls.Pointer, Bias, Borrowed))
         return false;
       // An exception can transfer control before the next ordinary
       // definition. Check the handler paths independently as well.

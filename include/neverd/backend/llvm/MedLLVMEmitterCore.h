@@ -786,10 +786,14 @@ private:
   /// Every other STORE of the fragment is a true value escape.
   bool addressFragmentCanStayInLocalFrameSlot(const MedVar &SlotAddr,
                                               uint16_t StoredSize) const;
-  /// Every aliasing read must have exact reaching stores. A non-null
-  /// OnlyRead also excludes other reads and escapes of interior bytes.
-  bool frameSlotHasProvenReads(const MedVar &SlotAddr, uint16_t StoredSize,
-                               const MedOp *OnlyRead) const;
+  /// Check every ordinary or atomic read. A pointer passed to a call or
+  /// stored elsewhere can also expose an interior byte of a frame slot.
+  template <typename Check>
+  bool checkFrameReads(bool IncludeEscapes, Check Visit) const;
+  const MedOp *frameWordReload(const MedVar &V) const;
+  /// Keep only pointer-width loads that are the sole observers of their
+  /// slots and have a complete reaching-store proof.
+  void retainExclusiveFrameReads(std::set<const MedOp *> &Loads) const;
   bool rejectEscapingAddressFragment(const MedVar &V,
                                      const char *SinkDescription) const;
   /// The non-recursive core of getVarSymbolizesDataConstant.  This excludes
@@ -1240,15 +1244,9 @@ private:
   /// Depth-bounded.
   std::optional<uint64_t> traceValueVA(const MedVar &V, int Depth = 0) const;
 
-  /// True when a value reloaded from the stack slot \p StoreAddr writes is used
-  /// LOCALLY — consumed by any non-forwarding op (a memory LOAD/STORE address,
-  /// or an arithmetic/compare operand) rather than merely being forwarded
-  /// (COPY/widen) to the return register.  A read-only pointer used locally
-  /// (dereferenced `*p`, walked `p++`, or differenced `p - base`) must keep its
-  /// original VA so the deref / pointer-difference resolvers resolve it exactly
-  /// once; only a slot whose reload PURELY escapes (e.g. a switch returning
-  /// const string pointers) may have its read-only pointer symbolized at the
-  /// store.
+  /// A local dereference, walk or difference needs the original VA. The
+  /// store may rebuild a read-only address when the reload only escapes
+  /// through a return or a direct pointer argument.
   bool frameSlotReloadUsedLocally(const MedVar &StoreAddr) const;
   struct FrameReturnCopy {
     const MedOp *Store = nullptr;

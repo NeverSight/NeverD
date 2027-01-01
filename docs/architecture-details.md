@@ -2069,9 +2069,21 @@ An ENDBR32 or a marker on the namer's own label supplies no such evidence.
 In a linked x64 PE, the next known entry can follow a stackless callback.
 An ordinary primary unwind range can place a full-width LEA target beyond
 the frame that takes its address. Follow exact register copies to a
-direct call and require the address in an argument register. The LEA
-must be reachable, and the frame must have no path or unresolved jump
-to the target. The target still needs the usual callable-exit check.
+direct call. An argument register is evidence in a frame without a
+handler. For a stack argument, require a whole word beyond the home
+area within the caller's allocation. The callee must call through that
+word. Convert the offset to the callee's entry RSP and match each push
+and allocation against the unwind codes. The receiver can call through
+the slot or a full register copy. A partial write kills that copy.
+When the receiver tests the whole pointer against itself and immediately
+branches on zero, the known code address takes the fallthrough path.
+Require the complete call before the branch target. Any other branch,
+a possible overwrite of the slot or an unaccounted stack change ends
+this check. A caller with a complete
+C scope table can also pass the word when the target has no role in
+those scopes. The LEA must be reachable, and the frame must have no
+path or unresolved jump to the target. The target still needs the usual
+callable-exit check.
 
 After admission, reachable instruction ownership can disprove padding and
 unrelocated-data guesses, including immediate bytes mistaken for INT3 padding.
@@ -21064,14 +21076,15 @@ functions before consulting that answer. Unlisted targets and bounded
 requests keep their local lookup and dependency tracking.
 
 An unbudgeted x86 or x64 read shares a table of integer fallthroughs between
-workers and passes on that image. Each bucket offers four slots. A worker
+workers and passes on that image. Large arm64 Linux kernel readings use
+the same storage and publication rules. Each bucket offers four slots. A worker
 records a small tag for a candidate in an empty slot. A repeated tag
 allows a validated lift to claim the slot. One-off immediates rarely
 occupy a permanent slot. A race or a tag collision can change which lift
 wins. Every hit still checks the full masked encoding. Published lifts
 stay immutable until all workers join.
 A concurrent reader of a slot still being filled can try the next slot
-or decode locally. A standalone explorer keeps its own table. Bounded
+or decode locally. A standalone x86 explorer keeps its own table. Bounded
 foreground requests do not allocate one.
 
 An exact hit in a shared table can refer directly to the stored operations.
@@ -21079,7 +21092,35 @@ Each instruction keeps its own address and independent liveness bits. The
 walk keeps the table alive, and LowIR replay restores the occurrence PC.
 The evaluator binds displacements and instruction-pointer-relative operands
 at each use. The register stack pass edits only owned operations since
-shared scalar templates never name stack registers.
+shared scalar templates never name x87 stack registers.
+
+`AArch64Templates` normally matches all four bytes of a scalar lift.
+Conditional selects own all three operands, including the one
+outside the inline pair. Hints qualify only for NOP or BTI c, j or jc
+whose complete lift is a no-op. Signed and unscaled scalar loads and
+unscaled byte and halfword stores use the same exact-word check.
+For a plain unsigned-offset load or store, a nonzero imm12 can vary
+when the only change is the scaled scalar in the address addition.
+Check that the memory access uses that same temporary. Keep the zero
+form, size, direction, base and value register distinct.
+For ADD and SUB without flags, bind the nonzero scalar after its shift.
+For an unshifted MOVZ into a W register, bind the full 16-bit immediate
+as a four-byte constant, including zero. Check the lifted operation,
+operand provenance and any zero extension into the corresponding X
+register before publishing either form.
+For ADR and ADRP the key keeps the destination and the opcode. The
+first lift must copy the expected eight-byte address or page fragment
+into that register. Each use computes the address from its own PC,
+keeps the operand provenance and falls through. A relocation, a write
+to the zero register or an unexpected lift takes the ordinary path.
+For a plain RET or a direct B, BL, B.cond, compare or test branch,
+the key keeps every bit outside the displacement. A complete lift must
+agree with the transfer, including the write of PC + 4 to x30 at a BL.
+Each use binds the current target and return address separately. Each
+walk decides whether the call returns and where the paths lead. A hit
+must fit before the current code and function boundaries and pass the
+occurrence's relocation checks. PC-relative loads, address generation,
+indirect branches and prefixes still go through the decoder.
 
 `X64Templates` compares up to eight bytes, including immediates. The 32-bit
 reader uses a smaller table. Bytes 0x40 through 0x4f are single-byte
@@ -33448,9 +33489,17 @@ Before activating the first scope, the installer can save the address
 of a local in a separate private word. The body and handlers can reload
 that word into EAX or ECX for one adjacent access at a fixed displacement.
 Record the bytes at the destination as well as the read of the pointer.
-The word must stay intact across calls and filters. Check both normal
-successors and handler entries for a use of the address before a full
-register overwrite, including implicit arguments and return values.
+A protected call can pass the address of this word and another private
+address to a checked leaf. The leaf may replace the whole pointer with
+the other argument once. A filter may pass the address of the word
+as the sole argument to a leaf. The leaf can reload the whole pointer
+once and access the object it names. Record the reload at the filter
+call and keep the pointer distinct from a scalar across copies. Reject
+partial writes, numeric uses and pointers left in scratch registers by
+the filter. Check bounds and record accesses through both possible
+targets because a fault can occur on either side of the store. Check
+normal successors and handler entries for a use of the address before
+a full register overwrite, including implicit arguments and return values.
 
 Attribute each borrowed read and write to its call so the filter and
 handler observe the changed bytes. Escaping pointers, a partial

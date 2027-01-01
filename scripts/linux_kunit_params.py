@@ -133,7 +133,7 @@ def stop_detail(event):
     return " ".join(parts)
 
 
-def call(guest, abi, entry, arguments, buffers):
+def call(guest, abi, entry, arguments, buffers, *, current_test=None):
     """Invoke a registered callback with a finite guest budget."""
     invocation = {
         "abi": abi, "entry": entry, "arguments": arguments,
@@ -141,10 +141,15 @@ def call(guest, abi, entry, arguments, buffers):
         "buffers": buffers,
     }
     guest.command("invoke", invocation=invocation)
+    if current_test is not None:
+        context = current_test.attach(guest)
     event = guest.command("run")
     if event.get("reason") != "invocation_complete":
         raise ValueError(stop_detail(event))
-    return event["invocation"]
+    result = event["invocation"]
+    if current_test is not None:
+        current_test.detach(guest, context, result["buffers"])
+    return result
 
 
 def invoke(guest, abi, entry, previous, buffers):

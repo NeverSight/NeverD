@@ -117,7 +117,7 @@ KeptWalk::KeptWalk(const ExploredFunction &Function, packing::Packer &Room) {
 }
 
 void KeptWalk::restore(ExploredFunction &Function,
-                       const X64Templates::Table &Table,
+                       const LiftTemplates::Table &Table,
                        packing::Unpacker::Buffer &Room) const {
   packing::Unpacker From(Items.get(), Room);
   const Head First = From.next<Head>(1).front();

@@ -319,6 +319,14 @@ The other values are `distilled` for a module with `.BTF.base` and
 classification checks the section, header and string boundaries.
 Importing the types still validates the records.
 
+[GCC 15](https://github.com/gcc-mirror/gcc/blob/releases/gcc-15/gcc/btfout.cc#L373-L383)
+can emit a named forward enum with size zero and no values. When reading
+standalone module BTF, NeverD preserves the tag in pointer and function
+declarations, including callbacks such as `device_get_dma_attr`. It keeps
+the type ID separate from any later definition. The declaration has no
+known size. A field or array that uses it directly by value still fails
+import. Kernel and split tables keep their existing validation.
+
 A split module can
 [reuse only base strings](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/btf.c#L5089-L5096)
 and have a zero-length string section. NeverD checks
@@ -954,9 +962,15 @@ with the entry and ABI.
 On i386 use a size of 8 and field positions 0 and 4. For a list embedded
 at byte 24 of an LP64 structure, give the buffer at least 40 bytes.
 Use `at` values 24 and 32 and set both target `offset` values to 24.
-The argument can still point to the start of the structure. Guest addresses
-are valid during this invocation only. Recreate the
-[pointer fields](runtime-modules.md) for each call.
+The argument can still point to the start of the structure.
+
+After `invoke` and before `run`, issue `inspect` to get
+`invocation.buffer_addresses`. This array contains the guest addresses
+in request order, including buffers with `capture` set to `false`. For
+example, `read` at the first address above returns the two initialized
+links before the guest runs. The addresses are valid only for this
+invocation. Recreate the [pointer fields](runtime-modules.md) for each
+call. C++ clients using `ExecutionRunSnapshot` must rebuild.
 
 ### Prepare a distribution module set
 
@@ -1338,13 +1352,82 @@ JSON and exit code 1. `KUNIT_SKIPPED` stays visible in the output. A
 guest stop, unknown status, modified parent, nonempty resource list or
 unexpected context write fails without a partial report.
 
-Use an ordinary suite with no suite, per-test or parameter setup or
-teardown. The script requires a four-byte `spinlock_t` and the supported
+By default, use an ordinary suite without setup or teardown callbacks.
+The script requires a four-byte `spinlock_t` and the supported
 `struct kunit` fields. It skips module initialization and provides no
-KUnit scheduler, current-test registration, log stream or assertion
-recovery. By default it requires an empty resource list on return.
+KUnit scheduler, log stream or assertion recovery. The current test
+pointer is unset unless requested. By default it requires an empty resource list on return.
 A returned status describes this isolated call. Run the kernel's KUnit
 runner for a complete test result.
+
+### Run the per-test KUnit fixture
+
+Add `--with-fixture` to `--run-case` when the suite registers a local
+`init` or `exit` for each case. All stages share the same guest addresses
+and `struct kunit`, including `priv`. A parameter array gets a fresh
+context per element. Following the [kernel's callback order](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/test.c#L354-L393),
+a nonzero `init` result marks failure and skips the body. The registered
+`exit` and any requested resource cleanup still run. A guest fault stops
+the sequence. Suite-wide callbacks, parameter hooks, imported fixtures
+and initialization-only suites remain unsupported.
+
+The `fixture` object lists registered callbacks. Each result records
+`body_ran` and, when present, the signed 32-bit `init_result`. The
+`calls` count includes only test bodies that ran.
+
+For the [resource tests](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/kunit-test.c#L498-L518)
+in an x86-64 GKI 6.12 build, save this as `resource-heap.json`. The
+test module allocates its own fixture, so both it and `kunit.ko` need
+heap bindings. Check the cache offsets and imports against your build.
+
+```json
+{
+  "size": 65536,
+  "fill": 165,
+  "linked_imports": {
+    "kunit": ["__kmalloc_noprof", "__kmalloc_cache_noprof", "kfree"],
+    "linux.target": ["__kmalloc_cache_noprof", "kfree"]
+  },
+  "kmalloc_caches": [
+    {"offset": 8, "size": 96},
+    {"offset": 48, "size": 64},
+    {"offset": 72, "size": 512}
+  ]
+}
+```
+
+```sh
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --kernel /gki/kernel-6.12 --module-dir /gki --check-symbols \
+  /gki/kunit-test.ko > resource-modules.json
+python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
+  --modules resource-modules.json --run-case kunit_resource_test_init_resources \
+  --with-fixture --cleanup-resources resource-heap.json
+```
+
+### Set the current KUnit test
+
+Some [resource callbacks](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/kunit-test.c#L469-L497)
+read `current->kunit_test`. With `--current-test` the script checks the
+module and kernel BTF, then uses `inspect` to bind the first buffer to
+this task field for each test, fixture and cleanup call. Parameter
+generators run separately. Reuse the catalogue and heap above.
+
+```sh
+python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
+  --modules resource-modules.json --run-case kunit_resource_test_action_ordering \
+  --with-fixture --current-test --cleanup-resources resource-heap.json
+```
+
+On arm64, `SP_EL0` names the guest task block. On x86, the kernel must
+have a matching per-CPU `current_task` or a `pcpu_hot` structure beginning
+with that pointer. The script checks that CPU 0 points to `init_task`.
+The `current_test` result records the source, task size and field offset.
+The field must start empty. The script clears it after a return unless
+[guest cleanup](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/test.c#L840-L870)
+already did so. A changed task or a different nonzero pointer stops
+verification. This option leaves scheduler state, static keys and log
+storage unchanged.
 
 ### Release KUnit resources in the guest
 
