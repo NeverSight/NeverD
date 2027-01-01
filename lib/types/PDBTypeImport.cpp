@@ -151,7 +151,10 @@ private:
     /// How the record aligns.
     uint32_t Alignment = 1;
   };
-  const RecordLayout &layoutOf(cv::TypeIndex Definition);
+  /// Reuse the member list when constructing the record. A nested alignment
+  /// query may need the layout before the record itself has been read.
+  const RecordLayout &layoutOf(cv::TypeIndex Definition,
+                               const std::vector<Field> *KnownFields = nullptr);
   /// The words a pointer to a member holds under the inheritance model its
   /// record states; null for one that is an ordinary function pointer, whose
   /// first argument is the object.
@@ -365,7 +368,9 @@ uint32_t Importer::alignOf(cv::TypeIndex Index) {
   return Alignment;
 }
 
-const Importer::RecordLayout &Importer::layoutOf(cv::TypeIndex Definition) {
+const Importer::RecordLayout &
+Importer::layoutOf(cv::TypeIndex Definition,
+                   const std::vector<Field> *KnownFields) {
   if (auto Found = Layouts.find(Definition.getIndex()); Found != Layouts.end())
     return Found->second;
   const Named *Record = Types.named(Definition);
@@ -380,8 +385,9 @@ const Importer::RecordLayout &Importer::layoutOf(cv::TypeIndex Definition) {
   RecordLayout Layout;
   uint32_t Natural = 1;
   uint64_t End = 0;
-  const std::vector<Field> Fields =
-      Record ? fields(*Record) : std::vector<Field>();
+  const std::vector<Field> Read =
+      Record && !KnownFields ? fields(*Record) : std::vector<Field>();
+  const auto &Fields = KnownFields ? *KnownFields : Read;
   for (size_t I = 0; I < Fields.size(); ++I) {
     const Field &Held = Fields[I];
     const uint32_t Alignment = alignOf(Held.Type);
@@ -654,10 +660,10 @@ std::shared_ptr<const RecordDef> Importer::record(cv::TypeIndex Definition) {
     return Result;
   Result->Union = Record->isUnion();
   Result->Size = Record->Size;
-  const RecordLayout &Layout = layoutOf(Definition);
+  const std::vector<Field> Fields = fields(*Record);
+  const RecordLayout &Layout = layoutOf(Definition, &Fields);
   Result->Pack = Layout.Pack;
   Result->Alignment = Layout.Declared;
-  const std::vector<Field> Fields = fields(*Record);
   std::vector<FlatMember> Flat;
   Flat.reserve(Fields.size());
   for (size_t I = 0; I < Fields.size(); ++I) {
