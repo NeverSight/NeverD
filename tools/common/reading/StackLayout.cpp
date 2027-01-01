@@ -1574,20 +1574,22 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
       if (Use.ZeroEnd)
         expandZero(Code, Use, Fields, Indent, Frame);
 
-  // Aligning the object does not round its size. Aligning a member
-  // rounds the whole record, so use only an alignment that divides
-  // the known extent. A smaller one leaves the object qualifier in place.
-  unsigned MemberAlignment =
-      Frame.KeepStorage && Extent && !Unbounded ? Align.Bytes : 0;
-  while (MemberAlignment && *Extent % MemberAlignment)
-    MemberAlignment /= 2;
-  const auto ReplacesGap = [&](size_t I) {
-    if (!MemberAlignment || I + 1 == Fields.size() ||
-        Fields[I].Bytes >= MemberAlignment)
-      return false;
+  // A member rounds the size of the record and sets a minimum alignment
+  // for the object. Match each gap without exceeding the projected bound.
+  const unsigned ObjectAlignment =
+      Aligned ? unsigned(Proof.Alignment) : Align.Bytes;
+  const auto GapAlignment = [&](size_t I) -> unsigned {
+    if (!Extent || Unbounded || I + 1 == Fields.size())
+      return 0;
     const auto &Next = Fields[I + 1];
-    return !Next.Array && Next.Bytes <= MemberAlignment &&
-           Next.Offset % MemberAlignment == 0 && !Buffers.contains(Next.Name);
+    if (Next.Array || Buffers.contains(Next.Name))
+      return 0;
+    // Only the first A-byte boundary after the preceding field can fit.
+    for (unsigned A = ObjectAlignment; A > Fields[I].Bytes && A >= Next.Bytes;
+         A /= 2)
+      if (Next.Offset % A == 0 && *Extent % A == 0)
+        return A;
+    return 0;
   };
   bool HasMember = Frame.KeepStorage, MovedAlignment = false;
   Text RunType;
@@ -1646,16 +1648,16 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
                              "[" + std::to_string(Buffer->second) + "];"});
       removeLine(Fields[++I].Row);
     } else if (Frame.KeepStorage) {
-      if (Gap && ReplacesGap(I)) {
-        MovedAlignment = MemberAlignment == Align.Bytes;
+      if (const auto A = Gap ? GapAlignment(I) : 0) {
+        MovedAlignment |= A == ObjectAlignment;
         removeLine(Row);
         const auto Next = Fields[++I].Row;
         const auto Spaces = Code[Next].substr(
             0, Code[Next].size() - leftTrim(Code[Next]).size());
         const size_t At = Code.Starts[Next];
-        Frame.Edits.push_back({At, At + Spaces.size(),
-                               std::string(Spaces) + Align.with(std::to_string(
-                                                         MemberAlignment))});
+        Frame.Edits.push_back(
+            {At, At + Spaces.size(),
+             std::string(Spaces) + Align.with(std::to_string(A))});
         continue;
       }
       if (Gap && I) {

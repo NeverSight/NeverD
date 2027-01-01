@@ -17399,8 +17399,11 @@ alignment must divide the full known extent. For example, placing
 `_Alignas(16)` after a `uint16_t` can keep a member at byte 16 without a
 14-byte array in a 288-byte record. Keep the gap in a 280-byte record
 because that member alignment would also round the size up to 288.
-A smaller alignment that preserves both offset and size leaves the
-object's own alignment in place. Fixed-width integer arrays with known
+Choose the alignment for each gap separately. A field at byte 8 in a
+32-byte record can use 8 even if the object requires 16. Keep the object
+qualifier unless a member already supplies it. If a whole-object proof
+reduces the required alignment to 4, an 8-byte member alignment would make
+that object qualifier invalid. Fixed-width integer arrays with known
 bounds count towards this extent, but do not thereby become byte runs.
 If the end is unknown or no alignment fits, keep the padding beside
 the preceding member. Keep the original declarations if the

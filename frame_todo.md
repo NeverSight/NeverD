@@ -16,6 +16,9 @@
 
 ### 当前交付与下一步
 
+- **先分清两轮栈变化**：从 `1dc1ec0206` 到 `9770243e9d`，同一驱动的 47 个入口逐个用 Clang 22.1.6 面向 Windows x64 回编。按 `-O2` 比较，两路各有 12 个缩小、35 个不变，没有增大。`0x12270` 从 568 降到 520 字节。这是首轮移除无用前缀的收益，不是后面的 F5 改动，也不要与主线已经做过的对象分区重复计算。
+- **F5 逐处选对齐**：32 字节的记录即使对象要求 16 字节对齐，偏移 8 的成员也可单独用 8。若整帧证明已把对象降至 4，则不能再给成员加 8，否则 Clang 会拒编。复验 [读取层用例](tools/neverd-mcp/tests/ReadingTests.cpp) 的 `CompactStackAlignmentKeepsTheRecordSize`、`CompactStackChoosesAlignmentPerGap` 和 `CompactStackKeepsTheProvedObjectAlignment`。对照 `70969727ea`，三项从失败变为通过。另用两种输出形态的 124 个 C17/C++20 样例，在 12 个目标上各自编译完整和精简声明，检查成员偏移、数组容量、记录大小和对象对齐；这是布局验证，不是 12 台机器的运行结果。
+
 - **接手范围**：下面的数字分别绑定到 `f957ecd73b` 和 `ebeb23f490`。合入 `a8bcc969ac` 中的 `f5bb685c3c` 后，默认显示还可能因独立对象和嵌套清零证据而变化。比较新输出要分别记录默认与 `--stack-layout`，不要把旧版本的栈数字直接当作新主线结果。
 - **合并点**：[借用分析](lib/ir/med/pass/MedFrameSuffix.cpp)逐项核实实际指令的实参位置、SSA 值和宽度。字节复制有边界，不代表每个元素都有全宽访问。即使每个字都能独立访问，只要 `BorrowAlignment` 表明地址低位可能被观察，就不能重新分配对齐或沿用上一次返回的拆分结果。复验 `SourceFrameAlignment.SeparateWordsRequireIndependentFixedBounds`、`SourceFrameObjects.UnusedPrefixDoesNotRebaseBorrowedObjects` 和 `SourceFrameObjects.RecheckEveryUseOfAnImportedBorrow`。
 
