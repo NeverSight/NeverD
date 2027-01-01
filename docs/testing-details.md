@@ -19520,6 +19520,11 @@ Add a caller that reads a value through two tail calls and a conditional
 return. Check that the middle function prints a direct return of the
 now typed call. Only the call that still returns void can leave an
 untyped register value in `__left_by_call(x0)`.
+Compare an error and a zero with two different errors, a repeated
+error, the all-ones sentinel and an eight-byte error pointer. Check
+the signed result and the unsigned register view at its caller.
+Retain an explicit unsigned declaration and disable inference after
+an edit.
 Kallsyms also compares split and
 mixed EFI permissions with the flat file layout. The EFI strings fixture
 requires both linker bounds, excludes neighboring bytes in executable

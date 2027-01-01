@@ -403,6 +403,11 @@ struct CallFacts {
   /// two result cells to be represented as one value. Other conventions
   /// may still use PairResults to keep inputs used solely by the second.
   bool JoinPairs = false;
+
+  /// Untyped arm64 Linux functions with a four-byte status. Call sites
+  /// still see what was written to w0, without implicit sign extension.
+  llvm::DenseSet<va_t> SignedKernelResults;
+
   bool joinsResult(va_t Target, bool ThroughSlot = false) const {
     return JoinPairs &&
            (ThroughSlot ? SlotPairResults : PairResults).contains(Target);

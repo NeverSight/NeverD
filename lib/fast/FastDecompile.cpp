@@ -254,6 +254,8 @@ struct Summary {
   /// as well, which leaves it there.
   bool ResultSet = false;
   bool ResultConstant = false;
+  /// Different exits supply a Linux error and zero or another error.
+  bool KernelStatus = false;
   /// Every value it wrote to return also forms an address on a sibling
   /// edge. A void call on that edge can explain the write on both paths.
   bool SharedAddressesOnly = true;
@@ -4003,6 +4005,7 @@ void Worker::resultEvidence(Summary &Out) {
   Out.ResultUnset = Out.ResultAsFound = Out.ResultUsed = false;
   Out.ResultUnknown = Out.ResultFloats = false;
   Out.ResultSet = Out.ResultConstant = false;
+  Out.KernelStatus = false;
   Out.SharedAddressesOnly = true;
   Out.Shape = {};
   Out.ResultAgain.clear();
@@ -4178,6 +4181,12 @@ void Worker::resultEvidence(Summary &Out) {
   // walked back from: one walk from all of them, which goes through a block
   // once for the ways on which a later block reads the cell and once for
   // the others.
+  // Keep just enough information to distinguish a status from a
+  // single sentinel such as UINT32_MAX. Only consider constants that
+  // the return walk actually reaches as definitions of the result.
+  uint32_t Error = 0;
+  bool Alternative = false, Conflict = false;
+  const bool Kernel = Flow.facts() && Flow.facts()->CheckKernelCalls;
   enum : uint32_t { ReadLater = 1, NotReadLater = 2 };
   std::vector<uint32_t> &Seen = PairSeen;
   Seen.assign(Graph.Blocks.size(), 0);
@@ -4259,6 +4268,22 @@ void Worker::resultEvidence(Summary &Out) {
       else {
         Out.ResultSet = true;
         Out.ResultConstant |= Values.isConstant(Left->V);
+        if (Kernel && Values.isConstant(Left->V)) {
+          const uint64_t Bits = Values.constantBits(Left->V);
+          if (Values.node(Left->V).Aux != ValueGraph::NotAddress ||
+              Bits > UINT32_MAX) {
+            Conflict = true;
+          } else if (!Bits) {
+            Alternative = true;
+          } else if (Bits > INT32_MAX && Bits != UINT32_MAX) {
+            // Linux reserves -4095 through -1 for errors. Exclude -1
+            // as independent evidence: it is also the all-ones mask.
+            const uint32_t Code = 0u - static_cast<uint32_t>(Bits);
+            Conflict |= Code > 4095;
+            Alternative |= Error != 0 && Error != Code;
+            Error = Code;
+          }
+        }
         if (Out.SharedAddressesOnly) {
           bool Shared = false;
           // A delay slot can set up an address for one path and leave it
@@ -4313,6 +4338,7 @@ void Worker::resultEvidence(Summary &Out) {
   Unique(Out.ResultFrom);
   Unique(Out.SlotResultFrom);
   Unique(Out.ResultAgain);
+  Out.KernelStatus = Error && Alternative && !Conflict;
 }
 
 uint16_t Worker::highArguments() const {
@@ -8830,6 +8856,18 @@ llvm::Error run(const BinaryImage &Image,
       if (ResultOf(I) == StatedFunction::Result::Nothing)
         Facts.VoidResults.insert(Entries[I]);
   }
+
+  // Wait for width, call and void decisions. A status says nothing
+  // about a transfer of all eight bytes, in particular an error pointer.
+  if (CheckKernelCalls)
+    for (size_t I = 0; I < Count; ++I) {
+      const Summary &S = Summaries[I];
+      if (S.KernelStatus && S.Read && S.CheckVoidExit && !S.ResultFloats &&
+          !S.ResultUnset && !S.ResultUnknown && !S.Shape.Open &&
+          ResultBytes[I] == 4 && !Declared[I] && !StatesResult(I) &&
+          !Facts.VoidResults.contains(Entries[I]))
+        Facts.SignedKernelResults.insert(Entries[I]);
+    }
 
   // For the text pass retain the calls that can require another reading,
   // and the result decision for a bounded view. Release the evidence used

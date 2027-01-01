@@ -1384,6 +1384,63 @@ TEST(FastPrototype, KernelTailResultFollowsTheFinalCalleeType) {
   expectHas(Text, "consume", {"adapter()", "+ 1"});
 }
 
+TEST(FastPrototype, KernelStatusNeedsIndependentResultsAndFourBytes) {
+  constexpr va_t Entry = 0x401000, Reader = Entry + 20;
+  constexpr uint32_t Zero = 0x52800000, Invalid = 0x128002a0;
+  const auto Decode = [&](uint32_t Success, uint32_t Error, bool Kernel = true,
+                          bool Patched = false, bool Unsigned = false) {
+    uint8_t Code[32]{};
+    size_t Offset = 0;
+    for (uint32_t Word :
+         {// check: cbz w0,fail; mov w0,#0; ret; fail: mov w0,#-22; ret
+          0x34000060u, Success, 0xd65f03c0u, Error, 0xd65f03c0u,
+          // use: bl check; add w0,w0,#1; ret
+          0x97fffffbu, 0x11000400u, 0xd65f03c0u}) {
+      writeLE<uint32_t>(Code + Offset, Word);
+      Offset += 4;
+    }
+    BinaryImage Image;
+    Image.Arch = Arch::AArch64;
+    Image.Bits = Bitness::Bits64;
+    Image.Entry = Reader;
+    Image.Format = BinaryFormat::Raw;
+    fasttest::mapBytes(Image, ".text", Entry,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       std::begin(Code), std::end(Code));
+    if (Kernel) {
+      auto Metadata = std::make_shared<AArch64LinuxKernelMetadata>();
+      if (Unsigned) {
+        types::BTFScalarDefinition D;
+        D.Result = {4, false, false};
+        D.Parameters = {{{4, false, false}, "selector"}};
+        Metadata->ScalarDefinitions.emplace_back(Entry, std::move(D));
+      }
+      Image.AArch64LinuxKernel = std::move(Metadata);
+    }
+    if (Patched)
+      Image.BytePatchRanges.emplace_back(Entry + 12, 4);
+    return fasttest::decompile(Image, {{Entry, "check"}, {Reader, "use"}});
+  };
+  const auto Text = Decode(Zero, Invalid);
+  EXPECT_TRUE(functionText(Text, "check").starts_with("int32_t check("))
+      << Text;
+  expectHas(Text, "check", {"return -22;", "return 0;"});
+  expectHas(Text, "use", {"(uint32_t)check(", "+ 1;"});
+  // Two distinct errors also suffice. Neither a repeated literal, the
+  // all-ones sentinel nor a constant outside the error range does.
+  const auto Pair = Decode(0x12800160, Invalid);
+  EXPECT_TRUE(functionText(Pair, "check").starts_with("int32_t check("))
+      << Pair;
+  expectHas(Pair, "check", {"return -12;", "return -22;"});
+  for (const auto &No : {Decode(Zero, 0x12800000), Decode(Zero, 0x1281ffe0),
+                         Decode(Invalid, Invalid), Decode(Zero, Invalid, false),
+                         Decode(Zero, Invalid, true, true),
+                         Decode(Zero, Invalid, true, false, true)})
+    expectHas(No, "check", {"uint32_t check("});
+  // A full x0 error pointer is not an int even in the same shape.
+  expectHas(Decode(Zero, 0x928002a0), "check", {"uint64_t check("});
+}
+
 TEST(FastPrototype, KernelConstantSelectorExcludesOnlyTheImpossibleExit) {
   constexpr va_t Entry = 0x401000, Wrapper = Entry + 8, Reader = Entry + 32;
   const std::vector<std::pair<va_t, std::string>> Functions{

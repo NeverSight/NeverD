@@ -32329,6 +32329,15 @@ the listings that used this spelling while the return type was provisional.
 When a caller proves that the callee returns a value, render those listings
 again with the final return type.
 
+For an untyped function with a settled four-byte result, Fast can also
+recognize an integer status. One return must supply a Linux error value
+between -4095 and -2 in w0. A separate return must supply zero or a
+different error in that range. The all-ones sentinel alone says nothing
+about signedness. A conflicting constant, an unresolved exit, a wider
+result or an explicit declaration rules out the inference. Print the
+errors as signed literals. Callers using the register bits still read
+the low 32 bits before a wider operation.
+
 After checking the inputs to a complete arm64 kernel body with direct
 branches, fold conditional jumps whose evaluated condition is constant.
 The graph keeps the block and statement indices and recomputes reachable

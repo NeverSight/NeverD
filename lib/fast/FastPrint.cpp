@@ -3788,11 +3788,16 @@ void FunctionPrinter::callee(const Statement &S, bool AsBits) {
   if (AsBits && Image.AArch64LinuxKernel && Flow->facts()) {
     const auto *Facts = Flow->facts()->find(S.Target, S.ThroughSlot);
     const auto *D = Facts ? Facts->Stated : nullptr;
-    if (D && D->ResultSigned && D->Returns == StatedFunction::Result::Integer &&
-        (S.Kind == StatementKind::Call || !ResultBytes ||
-         D->ResultBytes < ResultBytes)) {
+    unsigned Signed = 0;
+    if (D && D->ResultSigned && D->Returns == StatedFunction::Result::Integer)
+      Signed = D->ResultBytes;
+    else if (!D && !S.ThroughSlot &&
+             Flow->facts()->SignedKernelResults.contains(S.Target))
+      Signed = 4;
+    if (Signed && (S.Kind == StatementKind::Call || !ResultBytes ||
+                   Signed < ResultBytes)) {
       Out->push_back('(');
-      type(D->ResultBytes);
+      type(Signed);
       Out->push_back(')');
     }
   }
@@ -7755,7 +7760,14 @@ void FunctionPrinter::returnedInteger(Value Returned) {
   if (ResultBytes != 0) {
     returned(ResultBytes);
     const Value Low = lowPart(Returned, ResultBytes);
-    if (returnsPointer())
+    if (ResultBytes == 4 && Values.isConstant(Low) &&
+        Values.node(Low).Aux == ValueGraph::NotAddress &&
+        static_cast<uint32_t>(Values.constantBits(Low)) > INT32_MAX &&
+        Flow->facts() &&
+        Flow->facts()->SignedKernelResults.contains(Function->Entry)) {
+      Out->push_back('-');
+      decimal(0u - static_cast<uint32_t>(Values.constantBits(Low)));
+    } else if (returnsPointer())
       pointerValue(Low, Pointee::Nothing);
     else if (const ValueNode &L = Values.node(Low);
              L.Kind == ValueKind::Constant && L.Aux == ValueGraph::NotAddress &&
@@ -7826,9 +7838,13 @@ void FunctionPrinter::returnTypeName(std::string &To) const {
   const unsigned Bytes = std::max(ReturnedBytes, Called);
   // Unsigned as wide as the register, as every call of the function is read:
   // C converts a narrower signed return to it by its sign.
-  if (Bytes != 0 || ReturnedSignBytes != 0)
-    typeName(To, std::max(Bytes, ReturnedSignBytes), /*Signed=*/false);
-  else if (ReturnedFloatBytes != 0)
+  if (Bytes != 0 || ReturnedSignBytes != 0) {
+    const unsigned Size = std::max(Bytes, ReturnedSignBytes);
+    const bool Signed =
+        Size == 4 && Flow->facts() &&
+        Flow->facts()->SignedKernelResults.contains(Function->Entry);
+    typeName(To, Size, Signed);
+  } else if (ReturnedFloatBytes != 0)
     To.append(floatTypeName(ReturnedFloatBytes));
   else
     To.append("void");
