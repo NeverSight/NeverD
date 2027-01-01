@@ -616,7 +616,9 @@ find() { return 0; }
 
     def test_source_provenance_reports_without_holding_back_the_native_matrix(self):
         source = WORKFLOW.read_text(encoding="utf-8")
-        job = self.workflow_job(source, "source-provenance")
+        job = source.split("\n  source-provenance:\n", 1)[1].split(
+            "\n  build-and-test:\n", 1
+        )[0]
         build = source.split("\n  build-and-test:\n", 1)[1].split("\n  native-cpu:\n", 1)[0]
         # The audit runs once and reads the newest 16 commits.
         self.assertEqual(source.count("scripts/check_source_provenance.py --"), 1)

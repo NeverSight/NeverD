@@ -190,53 +190,6 @@ jobs:
       - name: Check source provenance
         run: python3 scripts/check_source_provenance.py --history-commits 16
 
-  # Exercise the pinned engine directly: a NeverD instruction budget would
-  # bypass the uncounted return path. Keep this in full and focused CI.
-  macos-unicorn:
-    name: Unicorn macOS arm64 regressions
-    needs: repository-checks
-    if: ${{ !cancelled() && (inputs.macos_unicorn_only || needs.repository-checks.result == 'success') }}
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - name: Checkout Unicorn pin
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          sparse-checkout: third_party
-          persist-credentials: false
-
-      - name: Build x86 guest tests with the Apple Silicon JIT
-        shell: bash
-        env:
-          ARCHFLAGS: -arch arm64
-        run: |
-          if [[ "$RUNNER_ARCH" != ARM64 || "$(uname -m)" != arm64 ]]; then
-            echo "::error::Unicorn regressions require a native Apple Silicon runner"
-            exit 1
-          fi
-          git submodule update --init --depth 1 -- third_party/unicorn
-          cmake -S third_party/unicorn -B build-unicorn-macos \
-            -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=/usr/bin/clang \
-            -DUNICORN_ARCH=x86 -DUNICORN_BUILD_TESTS=ON -DUNICORN_INSTALL=OFF \
-            -DUNICORN_LEGACY_STATIC_ARCHIVE=OFF -DBUILD_SHARED_LIBS=OFF
-          grep -Fx '#define HAVE_PTHREAD_JIT_PROTECT 1' build-unicorn-macos/config-host.h
-          cmake --build build-unicorn-macos --parallel 3 --target \
-            test_x86_page_links test_x86_exit_reuse test_x86_live_code_write test_nested_run
-
-      - name: Check uncounted x86 returns and reused exits
-        shell: bash
-        run: |
-          build-unicorn-macos/test_x86_page_links test_return_to_until
-          build-unicorn-macos/test_x86_exit_reuse ExitsMoveWithBlockHook \
-            ExitsMoveWithInsnHook CacheRequestAtExit NestedRunWithOtherExit
-          build-unicorn-macos/test_x86_live_code_write test_edit_next_instruction
-
-      - name: Check JIT state across nested callbacks
-        shell: bash
-        run: |
-          build-unicorn-macos/test_nested_run test_nested_error test_nested_code_buffer \
-            test_request_in_callback test_run_in_fetch_hook
-
   build-and-test:
     name: Prebuild and test core (${{ matrix.name }})
     needs: repository-checks
@@ -2165,3 +2118,50 @@ jobs:
           name: native-source-eh-${{ matrix.runner }}
           path: build-source-eh/evidence/
           if-no-files-found: error
+
+  # Exercise the pinned engine directly: a NeverD instruction budget would
+  # bypass the uncounted return path. Keep this in full and focused CI.
+  macos-unicorn:
+    name: Unicorn macOS arm64 regressions
+    needs: repository-checks
+    if: ${{ !cancelled() && (inputs.macos_unicorn_only || needs.repository-checks.result == 'success') }}
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Unicorn pin
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: third_party
+          persist-credentials: false
+
+      - name: Build x86 guest tests with the Apple Silicon JIT
+        shell: bash
+        env:
+          ARCHFLAGS: -arch arm64
+        run: |
+          if [[ "$RUNNER_ARCH" != ARM64 || "$(uname -m)" != arm64 ]]; then
+            echo "::error::Unicorn regressions require a native Apple Silicon runner"
+            exit 1
+          fi
+          git submodule update --init --depth 1 -- third_party/unicorn
+          cmake -S third_party/unicorn -B build-unicorn-macos \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=/usr/bin/clang \
+            -DUNICORN_ARCH=x86 -DUNICORN_BUILD_TESTS=ON -DUNICORN_INSTALL=OFF \
+            -DUNICORN_LEGACY_STATIC_ARCHIVE=OFF -DBUILD_SHARED_LIBS=OFF
+          grep -Fx '#define HAVE_PTHREAD_JIT_PROTECT 1' build-unicorn-macos/config-host.h
+          cmake --build build-unicorn-macos --parallel 3 --target \
+            test_x86_page_links test_x86_exit_reuse test_x86_live_code_write test_nested_run
+
+      - name: Check uncounted x86 returns and reused exits
+        shell: bash
+        run: |
+          build-unicorn-macos/test_x86_page_links test_return_to_until
+          build-unicorn-macos/test_x86_exit_reuse ExitsMoveWithBlockHook \
+            ExitsMoveWithInsnHook CacheRequestAtExit NestedRunWithOtherExit
+          build-unicorn-macos/test_x86_live_code_write test_edit_next_instruction
+
+      - name: Check JIT state across nested callbacks
+        shell: bash
+        run: |
+          build-unicorn-macos/test_nested_run test_nested_error test_nested_code_buffer \
+            test_request_in_callback test_run_in_fetch_hook
