@@ -2833,10 +2833,63 @@ bool flattenHighReturnGuards(HighFunc &Function, bool Deep) {
            (Copy.Val->Kind == ExprKind::Var ||
             Copy.Val->Kind == ExprKind::Const);
   };
+  // Consecutive calls can reuse a status word. A failed step has
+  // cleanup of its own, possibly skipped by an early copy of this very
+  // return. No call or cleanup may move to a different path.
+  auto Status = [&](const ExprPtr &E) {
+    return E && Value->Kind == ExprKind::Var && E->Kind == ExprKind::Var &&
+           (Value->Var.Kind == MedVar::Reg ||
+            Value->Var.Kind == MedVar::Temp) &&
+           E->Var.Size == Value->Var.Size &&
+           highSourceLocalIdentity(E->Var) ==
+               highSourceLocalIdentity(Value->Var);
+  };
+  auto Cleanup = [&](llvm::ArrayRef<HighStmt> Part, size_t &Skip) {
+    if (Part.size() < 2)
+      return false;
+    const auto &Test = Part.back();
+    const auto &Call = Part[Part.size() - 2];
+    const auto &Cond = Test.Cond;
+    if (Test.Kind != StmtKind::IfElse || Cond->Kind != ExprKind::BinOp ||
+        Cond->Op != NdOp::INT_NOTEQUAL || !Status(Cond->Operands[0]) ||
+        Cond->Operands[1]->Kind != ExprKind::Const ||
+        Cond->Operands[1]->ConstVal || Call.Kind != StmtKind::Assign ||
+        !Status(Call.Dst) || !Call.Val || Call.Val->Kind != ExprKind::Call)
+      return false;
+    bool Action = false;
+    for (const auto &S : Test.ElseBody) {
+      if (isEmptyAnchor(S))
+        continue;
+      if (S.Kind == StmtKind::Call || S.Kind == StmtKind::Assign ||
+          S.Kind == StmtKind::Store || S.Kind == StmtKind::ExprStmt) {
+        if (endsItsBlock(S))
+          return false;
+        Action = true;
+        continue;
+      }
+      if (Skip != SIZE_MAX || S.Kind != StmtKind::If || !S.Cond ||
+          !S.ElseBody.empty() || S.Body.empty() ||
+          !llvm::all_of(llvm::ArrayRef(S.Body).drop_back(),
+                        [](const HighStmt &A) {
+                          return isEmptyAnchor(A) && !A.sourceAddress();
+                        }))
+        return false;
+      const auto &Early = S.Body.back();
+      if (Early.Kind != StmtKind::Return || Early.Addr ||
+          (Early.sourceAddress() &&
+           Early.sourceAddress() != Body.back().sourceAddress()) ||
+          !Early.RetVal || !Early.RetVal->structuralEq(*Value))
+        return false;
+      Skip = &S - Test.ElseBody.data();
+    }
+    return Action;
+  };
   struct Step {
     size_t Index;
     bool LeaveOnTrue;
+    size_t Skip;
   };
+  unsigned Checked = 0;
   llvm::SmallVector<Step, 8> Path;
   auto Part = llvm::ArrayRef<HighStmt>(Body).drop_back();
   while (!Part.empty()) {
@@ -2853,13 +2906,18 @@ bool flattenHighReturnGuards(HighFunc &Function, bool Deep) {
       Yes = SuppliesResult(S.Body);
       No = SuppliesResult(S.ElseBody);
     }
+    size_t Skip = SIZE_MAX;
+    if (!Yes && !No && Cleanup(Part, Skip)) {
+      ++Checked;
+      No = true;
+    }
     if (Yes == No)
       break;
-    Path.push_back({Part.size() - 1, Yes});
+    Path.push_back({Part.size() - 1, Yes, Skip});
     Part = Yes ? S.ElseBody : S.Body;
   }
-  if (Path.empty() ||
-      (!Deep && Path.size() < limits::ir::kSourceRegionGuardDepth))
+  if (Path.empty() || (!Deep && Checked < 2 &&
+                       Path.size() < limits::ir::kSourceRegionGuardDepth))
     return false;
 
   // Move each prefix once. The only native entry to the return stays
@@ -2867,7 +2925,7 @@ bool flattenHighReturnGuards(HighFunc &Function, bool Deep) {
   HighStmt Return = std::move(Body.back());
   Body.pop_back();
   std::vector<HighStmt> Flat, Anchors;
-  for (auto [At, LeaveOnTrue] : Path) {
+  for (auto [At, LeaveOnTrue, Skip] : Path) {
     for (size_t I = 0; I < At; ++I)
       Flat.push_back(std::move(Body[I]));
     for (size_t I = Body.size(); I > At + 1; --I)
@@ -2878,6 +2936,17 @@ bool flattenHighReturnGuards(HighFunc &Function, bool Deep) {
       Guard.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Guard.Cond);
     }
     Guard.Kind = StmtKind::If;
+    // if (skip) return status; restore(); return status;
+    // Only the restore is conditional. Keep the checked prefix outside.
+    if (Skip != SIZE_MAX) {
+      auto &Arm = Guard.Body;
+      auto &If = Arm[Skip];
+      If.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, If.Cond);
+      If.Body.pop_back();
+      for (size_t I = Skip + 1; I < Arm.size(); ++I)
+        If.Body.push_back(std::move(Arm[I]));
+      Arm.resize(Skip + 1);
+    }
     auto &Exit = Guard.Body.emplace_back(Return);
     Exit.NonEntryInstruction = Return.sourceAddress();
     Exit.Addr = 0;

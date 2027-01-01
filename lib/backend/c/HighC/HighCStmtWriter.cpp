@@ -1450,6 +1450,90 @@ static bool writeLiteralChoice(HighCWriter &W, const HighStmt &Choice) {
   return true;
 }
 
+// A conditional store can expose whether it ran. Keep both tests on
+// their original paths and record their conjunction in the private flag.
+// Only an independent store can follow the flag assignment in C.
+static bool writeChangeFlag(HighCWriter &W, const HighStmt &First, int Indent) {
+  auto Steps = [](llvm::ArrayRef<HighStmt> Arm) {
+    // Two actions suffice; a third rejects the shape without allocating.
+    llvm::SmallVector<const HighStmt *, 3> Out;
+    for (const auto &S : Arm) {
+      if (S.Kind == StmtKind::Nop ||
+          (S.Kind == StmtKind::Block && S.Body.empty()))
+        continue;
+      Out.push_back(&S);
+      if (Out.size() > 2)
+        break;
+    }
+    return Out;
+  };
+  if (First.Body.empty() || First.ElseBody.empty() || W.GoLowered ||
+      !W.GotoTargets.empty() || !W.GotoTargetUses.empty() || W.FinallyTest ||
+      !W.SEHLandings.empty() || !W.SEHLandingsBehind.empty() ||
+      !W.LeaveTargets.empty() || W.InCxxCleanupBody || W.InEHClauseBody ||
+      !W.ItaniumInvokes.empty() || !W.MsvcInvokes.empty())
+    return false;
+  const auto Body = Steps(First.Body);
+  if (Body.size() != 1 || Body.front()->Kind != StmtKind::IfElse)
+    return false;
+  const auto &Test = *Body.front();
+  const auto Yes = Steps(Test.Body);
+  const auto No = Steps(Test.ElseBody);
+  const auto Skip = Steps(First.ElseBody);
+  if (!Test.Cond || Yes.size() != 2 || No.size() != 1 || Skip.size() != 1)
+    return false;
+  const auto &Write = *Yes.front();
+  const auto &One = *Yes.back();
+  if (Write.Kind != StmtKind::Store || !Write.StoreAddr || !Write.StoreVal ||
+      Write.StoreVal->Kind != ExprKind::Const || Write.ObservedStore ||
+      Write.MemoryOrdering != NdMemoryOrdering::None ||
+      Write.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return false;
+  const HighExpr *Base = Write.StoreAddr.get();
+  if (Base->Kind == ExprKind::BinOp && Base->Op == NdOp::INT_ADD &&
+      Base->Operands[1]->Kind == ExprKind::Const)
+    Base = Base->Operands[0].get();
+  if (Base->Kind != ExprKind::Var || Base->Var.Kind != MedVar::Param)
+    return false;
+  for (auto *S : {&Test, &Write, &One, No.front(), Skip.front()})
+    if (W.stmtHiddenFromC(*S) || W.stmtSuppressedAsDead(*S) || S->KeepsName ||
+        S->AbnormalExit || S->LeavesTry || W.BitFieldStatements.count(S))
+      return false;
+  auto Bit = [&](const HighStmt &S, unsigned N) {
+    return S.Kind == StmtKind::Assign && S.Val && S.Val->Type && S.Dst &&
+           S.Val->Kind == ExprKind::Const && S.Val->ConstVal == N &&
+           S.Val->Type->Kind == NdTypeKind::Int &&
+           plainScalarCarrier(W, *S.Dst, S.Val->Type->Size) &&
+           highSourceLocalIdentity(S.Dst->Var) ==
+               highSourceLocalIdentity(One.Dst->Var) &&
+           W.varName(S.Dst->Var) == W.varName(One.Dst->Var);
+  };
+  if (!Bit(One, 1) || !Bit(*No.front(), 0) || !Bit(*Skip.front(), 0))
+    return false;
+  const auto Name = W.varName(One.Dst->Var);
+  if (Name == W.varName(Base->Var))
+    return false;
+  W.writeMappedStmt(One, [&] {
+    W.OS << Name << " = ";
+    W.writeObserved(*Skip.front(), [&] {
+      W.OS << logicalConditionOperand(W.condStr(*First.Cond), /*IsAnd=*/true);
+    });
+    W.OS << " && ";
+    W.writeMappedStmt(Test, [&] {
+      W.writeObserved(*No.front(), [&] {
+        W.OS << logicalConditionOperand(W.condStr(*Test.Cond), /*IsAnd=*/true);
+      });
+    });
+    W.OS << ";\n";
+  });
+  W.emitIndent(Indent);
+  W.OS << "if (" << Name << ") {\n";
+  W.writeStmt(Write, Indent + 1, One.Addr);
+  W.emitIndent(Indent);
+  W.OS << "}\n";
+  return true;
+}
+
 // A status register can double as the zero result of a failed range test.
 //   status = poll(); if (status) status = 0;
 //   else if (x) { if (x <= limit) status = 1; } else status = 0;
@@ -2767,6 +2851,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent, va_t Next) {
     };
     if (ElseIf != &Stmt)
       emitIndent(Indent);
+    if (HasElse && ElseIf != &Stmt && writeChangeFlag(*this, Stmt, Indent))
+      break;
     if (HasElse && ElseIf != &Stmt && PlainArm(Stmt.Body) &&
         PlainArm(Stmt.ElseBody) && writeLiteralChoice(*this, Stmt))
       break;

@@ -26345,6 +26345,14 @@ HighC can show the two calls as alternatives. The normal arm keeps the
 result conversion and the source of the capture even when it is folded
 into the return.
 
+Consecutive calls checked against zero can share the same plain status
+return. Keep cleanup on each failure edge. If a branch skips part of
+that cleanup via an unlocated copy of the same return, guard just the
+remaining actions; a different result or entry retains the branch.
+If a pair of tests records whether it performed a store, HighC can use
+their short-circuit result as the change flag. Require a private integer
+flag and an independent constant store through a parameter.
+
 HighC can show nested rejections of distinct scalar constants as one
 `switch` on the same integer local. Each accepted value reaches the same
 continuation, the default returns, and each case keeps the address of

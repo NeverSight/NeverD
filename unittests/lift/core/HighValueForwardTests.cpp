@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../../../lib/ir/high/structure/HighSourceRegions.h"
 #include "gtest/gtest.h"
 
 #include "neverd/Limits.h"
@@ -1167,6 +1168,138 @@ int main(void) {
 )");
   Stop.Val->DoesNotReturn = false;
   EXPECT_EQ(emit({F}).find("} else {"), std::string::npos);
+}
+
+TEST(HighValueForward, EachCheckedCallCanFinishItsOwnCleanup) {
+  auto Call = [](const char *Name, va_t At) {
+    auto E = HighExpr::makeCall(Name, At, {input()});
+    E->Type = NdType::makeInt(8, true);
+    return E;
+  };
+  auto Step = [&](const char *Name, va_t At) {
+    return assign(local(1), Call(Name, At));
+  };
+  auto Action = [&](const char *Name, va_t At) {
+    HighStmt S;
+    S.Kind = StmtKind::Call;
+    S.CallExpr = Call(Name, At);
+    return S;
+  };
+  auto Check = [&](std::vector<HighStmt> Yes, std::vector<HighStmt> No) {
+    auto Test = when(op(NdOp::INT_NOTEQUAL, local(1), constant(0), true),
+                     std::move(Yes));
+    Test.Kind = StmtKind::IfElse;
+    Test.ElseBody = std::move(No);
+    return Test;
+  };
+  auto Last = Check({Action("on_ready", 0x2300)}, {Action("undo_b", 0x2400)});
+  auto Skip =
+      when(op(NdOp::INT_EQUAL, input(), constant(0), true), {result(local(1))});
+  auto First =
+      Check({Step("next_step", 0x2200), Last},
+            {Action("undo_a", 0x2500), Skip, Action("restore_a", 0x2600)});
+  auto Exit = result(local(1));
+  Exit.Addr = 0x1080;
+  auto F = function("checked_setup", {Step("begin_step", 0x2100), First, Exit});
+  auto Original = F;
+  ASSERT_TRUE(recoverHighSourceRegions(F));
+  unsigned Guards = 0;
+  for (const auto &S : F.Body) {
+    if (S.Kind != StmtKind::If)
+      continue;
+    ASSERT_FALSE(S.Body.empty());
+    const auto &Tail = S.Body.back();
+    EXPECT_EQ(Tail.Kind, StmtKind::Return);
+    EXPECT_EQ(Tail.sourceAddress(), Exit.Addr);
+    EXPECT_EQ(Tail.Addr, 0u);
+    ++Guards;
+  }
+  EXPECT_EQ(Guards, 2u);
+  EXPECT_FALSE(recoverHighSourceRegions(F));
+  auto C = emit({F});
+  EXPECT_EQ(C.find("else"), std::string::npos) << C;
+  compileAndRun(C + R"(
+static unsigned steps;
+int64_t begin_step(uint64_t n) { steps = 1; return n >= 2; }
+int64_t next_step(uint64_t n) { steps = 10*steps + 2; return n == 3 ? 42 : 0; }
+int on_ready(uint64_t n) { steps = 10*steps + 3; return 0; }
+int undo_b(uint64_t n) { steps = 10*steps + 4; return 0; }
+int undo_a(uint64_t n) { steps = 10*steps + 5; return 0; }
+int restore_a(uint64_t n) { steps = 10*steps + 6; return 0; }
+int main(void) {
+  if (checked_setup(0) || steps != 15) return 1;
+  if (checked_setup(1) || steps != 156) return 2;
+  if (checked_setup(2) || steps != 124) return 3;
+  return checked_setup(3) != 42 || steps != 123;
+}
+)");
+  auto Different = Original;
+  Different.Body[1].ElseBody[1].Body.back() = result(constant(7));
+  EXPECT_FALSE(recoverHighSourceRegions(Different));
+  auto Separate = Original;
+  Separate.Body[1].ElseBody[1].Body.back().Addr = 0x1040;
+  EXPECT_FALSE(recoverHighSourceRegions(Separate));
+  Original.Body.back() = result(Call("another", 0x2700));
+  EXPECT_FALSE(recoverHighSourceRegions(Original));
+}
+
+TEST(HighValueForward, AStoreAndItsChangeFlagShareTheGuard) {
+  const auto Width = NdType::makeInt(8, false);
+  auto Cell = [&] { return op(NdOp::INT_ADD, input(), constant(8)); };
+  auto Set = [&](int Value) { return assign(local(3), constant(Value)); };
+  auto Changed = when(
+      op(NdOp::INT_EQUAL, HighExpr::makeLoad(Cell(), Width), constant(0), true),
+      {store(Cell(), constant(17)), Set(1)});
+  Changed.Kind = StmtKind::IfElse;
+  Changed.Addr = 0x1010;
+  Changed.Body.front().Addr = 0x1018;
+  Changed.Body.back().Addr = 0x101C;
+  Changed.ElseBody = {Set(0)};
+  Changed.ElseBody.front().Addr = 0x1020;
+  auto Valid =
+      when(op(NdOp::INT_NOTEQUAL, input(), constant(0), true), {Changed});
+  Valid.Kind = StmtKind::IfElse;
+  Valid.Addr = 0x1000;
+  Valid.ElseBody = {Set(0)};
+  Valid.ElseBody.front().Addr = 0x1024;
+  auto F = function("try_set",
+                    {Valid, result(op(NdOp::INT_ADD, local(3), constant(2)))});
+  const HighSourceMap Sources = {
+      observeHighStatement(F.Entry, {Valid.Addr, 1}, Valid),
+      observeHighStatement(F.Entry, {Changed.Addr, 1}, Changed),
+      observeHighStatement(F.Entry, {0x1018, 1}, Changed.Body.front()),
+      observeHighStatement(F.Entry, {0x101C, 1}, Changed.Body.back()),
+      observeHighStatement(F.Entry, {0x1020, 1}, Changed.ElseBody.front()),
+      observeHighStatement(F.Entry, {0x1024, 1}, Valid.ElseBody.front())};
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  const auto C = emit({F}, Arch::X64, &Map);
+  EXPECT_NE(C.find(" && "), std::string::npos) << C;
+  EXPECT_EQ(C.find("else"), std::string::npos) << C;
+  for (va_t At : {0x1000, 0x1010, 0x1018, 0x101C, 0x1020, 0x1024}) {
+    bool Mapped = false;
+    for (const auto &A : Map.Anchors)
+      for (const auto &Occurrence : A.Occurrences)
+        Mapped |= Occurrence.Address == At && A.Span.Begin < A.Span.End;
+    EXPECT_TRUE(Mapped) << At;
+  }
+  compileAndRun(C + R"(
+int main(void) {
+  uint64_t pair[2] = {5, 0};
+  if (try_set(0) != 2) return 1;
+  if (try_set((uintptr_t)pair) != 3 || pair[1] != 17) return 2;
+  pair[1] = 4;
+  return try_set((uintptr_t)pair) != 2 || pair[1] != 4 || pair[0] != 5;
+}
+)");
+  auto Reject = [&](auto Edit) {
+    auto G = F;
+    Edit(G.Body.front().Body.front());
+    EXPECT_EQ(emit({G}).find(" && "), std::string::npos);
+  };
+  Reject([&](HighStmt &S) { S.ElseBody.front() = Set(2); });
+  Reject([&](HighStmt &S) { S.Body.front().StoreVal = local(3); });
+  Reject([&](HighStmt &S) { S.Body.front().StoreAddr = local(3); });
 }
 
 TEST(HighValueForward, AFinalRetryReturnsItsChosenWord) {
