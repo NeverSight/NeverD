@@ -2102,11 +2102,35 @@ bool foldTempsInReturnTails(std::vector<HighStmt> &Body,
             return L[J].Addr && L[J].Addr != InvalidVA &&
                    Entered.count(L[J].Addr) && L[J - 1].Addr != L[J].Addr;
           };
+          // Each path can supply the same register phi immediately before
+          // its own return. Treat the copy as a temporary only for that
+          // direct use of a literal or computation. Keep a reload (even
+          // through a temporary) at its own exit: paths can read the same
+          // address at different points in time.
+          auto ReturnsCopy = [&](size_t I) {
+            const auto &Def = L[I];
+            const auto &Exit = L[R];
+            if (!Def.IsPhiCopy || Def.KeepsName ||
+                Def.Dst->Var.Kind != MedVar::Reg ||
+                Def.Val->Kind == ExprKind::Var ||
+                Def.Val->Kind == ExprKind::Phi ||
+                !Exit.CxxContinuationReturnTargets.empty() || !Exit.RetVal ||
+                !Def.Dst->structuralEq(*Exit.RetVal) ||
+                ReadsMemory(Def.Val.get()) ||
+                !llvm::all_of(llvm::ArrayRef(L).slice(I + 1, R - I - 1),
+                              isEmptyAnchor))
+              return false;
+            const auto Full = [&](const ExprPtr &V) {
+              return V->Type && V->Type->Kind == NdTypeKind::Int &&
+                     V->Type->Size == Def.Dst->Var.Size;
+            };
+            return Full(Def.Dst) && Full(Def.Val) && Full(Exit.RetVal);
+          };
           for (size_t I = Start; I < R;) {
             HighStmt &Def = L[I];
             if (Def.Kind != StmtKind::Assign || !Def.Dst || !Def.Val ||
                 Def.Dst->Kind != ExprKind::Var ||
-                Def.Dst->Var.Kind != MedVar::Temp ||
+                (Def.Dst->Var.Kind != MedVar::Temp && !ReturnsCopy(I)) ||
                 Defs[varKey(Def.Dst->Var)] < 2 ||
                 Covered[varKey(Def.Dst->Var)] != Reads_[varKey(Def.Dst->Var)] ||
                 Pinned(Def.Val.get()) ||

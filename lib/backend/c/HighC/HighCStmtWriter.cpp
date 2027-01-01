@@ -1448,6 +1448,119 @@ static bool writeLiteralChoice(HighCWriter &W, const HighStmt &Choice) {
   return true;
 }
 
+// A status register can double as the zero result of a failed range test.
+//   status = poll(); if (status) status = 0;
+//   else if (x) { if (x <= limit) status = 1; } else status = 0;
+// On the edge without a copy, the first test already proved status == 0.
+// Initialize the private name once, keeping the call and the two tests
+// on their own operands. Never move an observable write across the call.
+static bool writeGuardedFlag(HighCWriter &W, const HighStmt &Capture,
+                             const HighStmt &Check, int Indent) {
+  if (Capture.Kind != StmtKind::Assign || Check.Kind != StmtKind::IfElse ||
+      !Capture.Val || Capture.Val->Kind != ExprKind::Call ||
+      Capture.IsPhiCopy || !Capture.Dst || W.GoLowered || W.FinallyTest ||
+      W.InCxxCleanupBody || W.InEHClauseBody || !W.GotoTargets.empty() ||
+      !W.GotoTargetUses.empty() || !W.SEHLandings.empty() ||
+      !W.SEHLandingsBehind.empty() || !W.LeaveTargets.empty() ||
+      !W.ItaniumInvokes.empty() || !W.MsvcInvokes.empty())
+    return false;
+  const auto &Call = *Capture.Val;
+  if (Call.IsIndirectCall || Call.IntrinsicId != Intrinsic::None ||
+      !Call.Operands.empty() || !Call.Type ||
+      Call.Type->Kind != NdTypeKind::Int || W.knownVoidCall(Call) ||
+      isNoreturnCallExpr(Call) ||
+      !plainIntegerCarrier(W, *Capture.Dst, Call.Type->Size))
+    return false;
+  const auto Name = W.varName(Capture.Dst->Var);
+  const auto Visible = [&](const HighStmt &S) {
+    return !S.KeepsName && !S.LeavesTry && !S.AbnormalExit &&
+           !W.BitFieldStatements.count(&S) && !W.stmtHiddenFromC(S) &&
+           !W.stmtSuppressedAsDead(S);
+  };
+  const auto Anchor = [](const HighStmt &S) {
+    return S.Kind == StmtKind::Nop ||
+           (S.Kind == StmtKind::Block && S.Body.empty());
+  };
+  auto Single = [&](llvm::ArrayRef<HighStmt> Arm) -> const HighStmt * {
+    const HighStmt *Only = nullptr;
+    for (const auto &S : Arm) {
+      if (Anchor(S))
+        continue;
+      if (Only || !Visible(S))
+        return nullptr;
+      Only = &S;
+    }
+    return Only;
+  };
+  const auto Same = [&](const ExprPtr &E) {
+    return E && E->Kind == ExprKind::Var &&
+           highSourceLocalIdentity(E->Var) ==
+               highSourceLocalIdentity(Capture.Dst->Var) &&
+           W.varName(E->Var) == Name &&
+           plainIntegerCarrier(W, *E, Call.Type->Size);
+  };
+  auto Sets = [&](const HighStmt *S, unsigned N) {
+    return S && S->Kind == StmtKind::Assign && Same(S->Dst) && S->Val &&
+           S->Val->Kind == ExprKind::Const && S->Val->ConstVal == N &&
+           S->Val->Type && S->Val->Type->Kind == NdTypeKind::Int &&
+           S->Val->Type->Size == Call.Type->Size;
+  };
+  auto Nonzero = [](const HighStmt &S) {
+    return S.Kind == StmtKind::IfElse && S.Cond &&
+           S.Cond->Kind == ExprKind::BinOp &&
+           S.Cond->Op == NdOp::INT_NOTEQUAL &&
+           S.Cond->Operands[1]->Kind == ExprKind::Const &&
+           S.Cond->Operands[1]->ConstVal == 0;
+  };
+  if (!Nonzero(Check) || !Same(Check.Cond->Operands[0]) || !Visible(Capture) ||
+      !Visible(Check))
+    return false;
+  const auto *Failure = Single(Check.Body);
+  const auto *Present = Single(Check.ElseBody);
+  if (!Sets(Failure, 0) || !Present || !Nonzero(*Present))
+    return false;
+  const auto &Arg = Present->Cond->Operands[0];
+  const auto *Empty = Single(Present->ElseBody);
+  const auto *Within = Single(Present->Body);
+  if (Arg->Kind != ExprKind::Var || Arg->Var.Kind != MedVar::Param ||
+      !Sets(Empty, 0) || !Within ||
+      (Within->Kind != StmtKind::If && Within->Kind != StmtKind::IfElse) ||
+      !Within->Cond || Within->Cond->Kind != ExprKind::BinOp ||
+      (Within->Cond->Op != NdOp::INT_LESSEQUAL &&
+       Within->Cond->Op != NdOp::INT_LESS) ||
+      !Arg->structuralEq(*Within->Cond->Operands[0]) ||
+      Within->Cond->Operands[1]->Kind != ExprKind::Const ||
+      !llvm::all_of(Within->ElseBody, Anchor) || !Sets(Single(Within->Body), 1))
+    return false;
+
+  auto &OS = W.OS;
+  W.emitIndent(Indent);
+  W.writeMappedStmt(*Failure, [&] {
+    W.writeObserved(*Empty, [&] { OS << Name << " = 0;\n"; });
+  });
+  W.emitIndent(Indent);
+  OS << "if (";
+  W.writeMappedStmt(Check, [&] {
+    W.writeMappedStmt(Capture, [&] {
+      const auto Type = W.declaredTypeNamed(Name);
+      OS << "(" << typeToC(Type) << ")"
+         << W.castOperandText(W.assignedText(Type, Call, W.exprStr(Call)));
+    });
+    OS << " == 0";
+  });
+  for (const auto *Test : {Present, Within}) {
+    OS << " && ";
+    W.writeMappedStmt(*Test, [&] {
+      OS << logicalConditionOperand(W.condStr(*Test->Cond), /*IsAnd=*/true);
+    });
+  }
+  OS << ") {\n";
+  W.writeBracedBody(Within->Body, Indent + 1);
+  W.emitIndent(Indent);
+  OS << "}\n";
+  return true;
+}
+
 // A sentinel check and a predicate guard the same retry. Keep the argument
 // read and the call sequenced *inside* the second operand: neither may run
 // on the sentinel path. In particular this is not an eager HighIR BOOL_AND.
@@ -4277,6 +4390,12 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
     if (!StackCheckHelper.empty() &&
         tryWriteStackCheck(llvm::ArrayRef(Stmts).take_front(End), I, Indent)) {
       AfterNoReturn = Closed = &Stmts[I] != &S;
+      continue;
+    }
+    if (!EmittedLabel && I + 1 < End &&
+        writeGuardedFlag(*this, S, Stmts[I + 1], Indent)) {
+      ++I;
+      AfterNoReturn = Closed = false;
       continue;
     }
     if (FinalJoin && !EmittedLabel) {

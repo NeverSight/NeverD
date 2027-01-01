@@ -10799,17 +10799,19 @@ std::string HighCWriter::intrinsicInstructionComment(const HighExpr &E) const {
 
 std::string HighCWriter::callStatementText(const HighExpr &Call) {
   std::string Text = statementCallText(Call);
-  // A function pointer has no declaration carrying the call site's
-  // noreturn proof. Keep the stop in the same statement as the call so it
-  // cannot close the other path of a conditional or an exception handler.
+  // A function pointer or a callee also called on a returning path has
+  // no declaration carrying this site's noreturn proof. Keep the stop in
+  // the same statement so it cannot close a sibling path or a handler.
   // A bound Darwin runtime call is emitted by name even when the machine
   // call went through an import slot. Its declaration carries that proof.
   const auto &Hint = Call.SourceCallHint;
   const bool DeclaredNoReturn =
       Hint && Hint->CallKind == SourceCallTypeHint::Kind::DarwinRuntimeCall &&
       Hint->DoesNotReturn;
-  if (Call.IsIndirectCall && Call.DoesNotReturn &&
-      Call.IntrinsicId == Intrinsic::None && !DeclaredNoReturn)
+  if (Call.DoesNotReturn && Call.IntrinsicId == Intrinsic::None &&
+      !DeclaredNoReturn &&
+      (Call.IsIndirectCall ||
+       (!Hint && !NoReturnCallTargets.count(callIdentifier(Call)))))
     Text = "(" + Text + ", __builtin_unreachable())";
   if (Call.IntrinsicId == Intrinsic::A64_ShadowCallStackPop ||
       aarch64PointerCRequiresDiscard(Call.IntrinsicId))
