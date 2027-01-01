@@ -26162,6 +26162,12 @@ no incoming edge. A jump-free body keeps its existing shape unless
 the plan makes it shallower and needs at most one saved decision per
 level removed. An `else if` chain counts as one level.
 
+If successive tests enclose the successful return and each failure
+ends in a proven non-returning call, HighIR can place the failure reports
+inside guards. Verify the entire path to the return first. The operations
+before each test stay before it; each report runs only on its original
+edge. A reporting function that can return does not end a failure path.
+
 The planner contracts single-entry regions without copying effects. Retry
 transfers stay on their backedges. A leading exit without transfers
 can test the loop itself: the first entry and every retry still evaluate
@@ -26173,7 +26179,9 @@ sequence has a terminal exit arm and no break of its own, the arm can follow
 the loop. A continue bound to that loop keeps the arm inside. This also lets
 successive loops appear in sequence instead of inside one another's exits.
 A copy on the retry edge or a saved condition local to the body keeps
-the test inside the braces.
+the test inside the braces. If the loop is just a positive test with
+work and a retry on success and a break on failure, the predicate is
+already the header. Keep the work, including copies, on successful trips.
 A final conditional continue followed by a break can instead test the
 retry directly. When the retry does work, test for the exit first and
 keep that work on the back edge.

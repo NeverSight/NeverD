@@ -747,8 +747,11 @@ bool recoverHighSourceRegions(HighFunc &Function,
   bool Changed = Layout();
   // No branch can enter between the transfer and the return. In an
   // unfinished plan even the last statement can still be a target.
-  if (HasCopies && (!HasJump || Changed) && !Function.ReturnsNoValue)
-    Changed |= foldHighExitCopies(Function);
+  if (!HasJump || Changed) {
+    Changed |= flattenHighFailureGuards(Function);
+    if (HasCopies && !Function.ReturnsNoValue)
+      Changed |= foldHighExitCopies(Function);
+  }
   return Changed;
 }
 

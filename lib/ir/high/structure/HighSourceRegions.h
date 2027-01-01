@@ -33,6 +33,10 @@ HighSourceFlowGraph buildHighRegionGraph(const HighFunc &Function);
 /// guard chain. No other entry may target the nested arms.
 bool flattenHighReturnGuards(HighFunc &Function, bool Deep);
 
+/// A straight-line failure ending in a proven no-return call can guard
+/// the successful path instead of enclosing it. Requires no other entries.
+bool flattenHighFailureGuards(HighFunc &Function);
+
 /// Place leading or trailing exits at the loop boundary once no other edge
 /// can enter the test or its child. A sole terminal exit may follow the loop.
 bool recoverHighLoopTests(HighFunc &Function,
