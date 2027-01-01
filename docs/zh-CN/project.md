@@ -160,7 +160,9 @@ Windows 的独立 CLI 包和完整桌面包都将 `bin/` 放在 ZIP 根目录。
 
 默认通道是 nightly。可用 `NEVERD_CHANNEL=stable` 或 `NEVERD_VERSION=v3389.0.1` 固定通道或已发布标签。安装后，`neverd update` 会下载适用于此安装的 CLI 归档。
 
-macOS CLI 软件包目前未签名。如果 Gatekeeper 阻止运行 `neverd`，请用 `xattr -dr com.apple.quarantine ~/.neverd` 清除隔离属性，或改用解压目录路径。当系统提供 `xattr` 时，`install.sh` 也会在 macOS 上执行该 `xattr` 命令。
+从 nightly `v3389.0.1-nightly.20270101` 开始，macOS 独立 CLI 已使用 Developer ID 签名并经过 Apple 公证。`curl ... | sh` 安装程序使用 `neverd-<version>-cli-macos-arm64.tar.xz`，也可以手动下载 `neverd-<version>-cli-macos-arm64.zip`。通过 `curl ... | sh` 安装后可直接使用。如果通过浏览器手动下载 ZIP，则无需再运行 `xattr`：macOS 会在首次运行时联网验证公证。
+
+所有平台的 CLI 包均不内置签名数据库，需要时会按需下载。
 
 **使用 AI 助手：** 安装成功后，用 `AI skill:` 一行中的路径替换下方的占位符：
 
@@ -204,6 +206,8 @@ cmake --build build --target check-neverd
 | `BUILD_TESTING` | `OFF` | 构建单元测试 |
 | `NEVERD_ENABLE_SEMANTIC_TESTS` | `ON` | 依赖 Unicorn 的语义测试（需 `BUILD_TESTING=ON`） |
 
+如果自行编译的 macOS 版本因隔离属性而被 Gatekeeper 阻止运行，请在启动前对该版本运行 `xattr -dr com.apple.quarantine <path>`。
+
 <!-- i18n-section: desktop-workbench -->
 
 ## 桌面工作台
@@ -211,6 +215,13 @@ cmake --build build --target check-neverd
 可选的[桌面工作台](gui.md)沿用经典交互式反汇编器的布局与快捷键，提供反汇编、图形、伪代码、IR、十六进制和列表视图，主题采用 Visual Studio Code 风格，支持 11 种界面语言和 `.nddb` 项目数据库。分析在独立且不依赖 Qt 的工作进程中运行，因此只构建 CLI 时不会引入 Qt 依赖。[验收记录](gui-qualification.md)列出了已支持的工作流，以及发布前仍需完成的平台验证。
 
 ![NeverD 桌面工作台（深色主题）：函数列表、AArch64 反汇编、伪代码和输出窗口](../assets/neverd-workbench.jpg)
+
+**桌面版安装。** 可从 [GitHub Releases](https://github.com/NeverSight/NeverD/releases) 下载桌面版安装包。从 nightly `v3389.0.1-nightly.20270101` 开始，macOS 提供两种桌面包：
+
+- **已签名并公证（推荐）：** `neverd-<version>-macos-arm64.pkg` 使用 Developer ID 签名并经过 Apple 公证，可直接安装，不会出现 Gatekeeper 警告，也无需执行 `xattr`。此包不包含体积较大的签名数据库。首次应用签名时，桌面工作台会提示从 GitHub 下载签名数据库并保存到 `~/Library/Application Support/NeverD/signature`，这需要联网。如果将 `NEVERD_SIGNATURE_DIR` 设置为包含现有签名数据库的目录，NeverD 也可以从该目录读取。
+- **未签名：** `neverd-<version>-macos-arm64.tar.xz` 未签名，但内置签名数据库，可离线使用。首次启动前，请运行 `xattr -dr com.apple.quarantine <path>`。
+
+Linux 和 Windows 的完整桌面包仍然内置签名数据库。
 
 <!-- i18n-section: cli -->
 
