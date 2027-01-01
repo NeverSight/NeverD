@@ -28,6 +28,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace neverd::types::render {
@@ -79,8 +80,13 @@ public:
   static std::string member(llvm::StringRef Name, Language Reserved);
   /// The names spelled otherwise than they are, with their spellings, in
   /// the library's order.
-  const std::vector<std::pair<std::string, std::string>> &renamed() const {
+  const std::vector<std::pair<std::string, std::string>> &renamed() const & {
     return Renamed;
+  }
+  std::vector<std::pair<std::string, std::string>> renamed() && {
+    // A session can keep this list for the lifetime of the image.
+    Renamed.shrink_to_fit();
+    return std::move(Renamed);
   }
 
 private:
