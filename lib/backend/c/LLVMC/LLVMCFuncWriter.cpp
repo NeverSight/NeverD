@@ -4448,12 +4448,19 @@ LLVMCWriter::allocaUseFacts(const llvm::AllocaInst *Slot) const {
 bool LLVMCWriter::valueFeedsPrintedUse(const llvm::Value *V) {
   if (!V)
     return false;
-  std::set<const llvm::Value *> Seen;
+  // Check the current users before following copies. A later store can
+  // be first in the use list even when another use already prints the
+  // value. Keep the search local to this query as omissions can change.
+  llvm::SmallPtrSet<const llvm::Value *, 16> Seen;
   llvm::SmallPtrSet<const llvm::AllocaInst *, 16> WalkedHomes;
-  std::function<bool(const llvm::Value *)> Walk =
-      [&](const llvm::Value *Cur) -> bool {
-    if (!Cur || !Seen.insert(Cur).second)
-      return false;
+  llvm::SmallVector<const llvm::Value *, 16> Pending;
+  const auto Enqueue = [&](const llvm::Value *Next) {
+    if (Seen.insert(Next).second)
+      Pending.push_back(Next);
+  };
+  Enqueue(V);
+  while (!Pending.empty()) {
+    const auto *Cur = Pending.pop_back_val();
     for (const llvm::User *U : Cur->users()) {
       const auto *UI = llvm::dyn_cast<llvm::Instruction>(U);
       if (!UI)
@@ -4469,8 +4476,7 @@ bool LLVMCWriter::valueFeedsPrintedUse(const llvm::Value *V) {
         continue;
       if (llvm::isa<llvm::CastInst, llvm::FreezeInst, llvm::PHINode,
                     llvm::SelectInst>(UI)) {
-        if (Walk(UI))
-          return true;
+        Enqueue(UI);
         continue;
       }
       if (const auto *CB = llvm::dyn_cast<llvm::CallBase>(UI)) {
@@ -4513,23 +4519,22 @@ bool LLVMCWriter::valueFeedsPrintedUse(const llvm::Value *V) {
         const llvm::AllocaInst *Dest = asAllocaPointer(SI->getPointerOperand());
         // A typed cursor may still be a register copy sink.  Type inference
         // does not make a slot observable when every use only writes it.
-        if (Dest && allocaUseFacts(Dest).OnlyNonvolatileStores)
+        const auto *Uses = Dest ? &allocaUseFacts(Dest) : nullptr;
+        if (Uses && Uses->OnlyNonvolatileStores)
           continue;
         if (!Dest || allocaAddressTaken(Dest) || isJoinCallArgAlloca(Dest) ||
             isThisFieldValueHome(Dest) || isFrameFieldValueHome(Dest) ||
             isTypedRecordCursorSlot(Dest))
           return true;
         if (WalkedHomes.insert(Dest).second)
-          for (const auto *LI : allocaUseFacts(Dest).Loads)
-            if (Walk(LI))
-              return true;
+          for (const auto *LI : Uses->Loads)
+            Enqueue(LI);
         continue;
       }
       return true;
     }
-    return false;
-  };
-  return Walk(V);
+  }
+  return false;
 }
 
 bool LLVMCWriter::loadOnlyUsedAsCallArgs(const llvm::Value *V) const {
