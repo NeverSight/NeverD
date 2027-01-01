@@ -2368,6 +2368,20 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
         (!Opts.Image || Function.SourceTypeHint ||
          !x64DispatchFrame(*Opts.Image, Function.Entry)))
       collectCallTargets(Function.Body, Called);
+  // A separately emitted Win64 function can be addressed without being
+  // called. Use the same unambiguous PDB signature as a direct caller,
+  // keeping the function-list spelling even for overloaded local names.
+  if (Dbg && Opts.Format == BinaryFormat::COFF && Opts.TheArch == Arch::X64)
+    for (const auto &[Entry, Target] : FunctionAddressNames) {
+      if (Target.Definition)
+        continue;
+      const auto Name = functionIdentifier(Target.Symbol);
+      if (Called.count(Name) || SourceNativeSignatures.count(Name))
+        continue;
+      if (auto FS = Dbg->resolveCallSignature(Entry);
+          FS && positionalDebugSignature(*FS))
+        DebugExternSigs.try_emplace(Name, std::move(*FS));
+    }
   // External declarations can retain a source type that the lowered call
   // expresses only as a machine word, including a pointer to C bool.
   for (const auto &[Name, Signature] : DebugExternSigs) {
