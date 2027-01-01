@@ -4481,6 +4481,64 @@ undeclared call stops before consumption. `trace_array_put` releases the
 guest reference once. No trace buffer is collected or host tracing
 configured.
 
+### Check IRQ requests and releases
+
+On i386, x86-64 and arm64, `guest_irq_action` in `irq_action-O2.ko` returns
+42 after requesting two handlers for IRQ 17 and releasing them in reverse
+order. The guest checks the original name pointer returned by `free_irq`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_irq_action",
+    "arguments": [0],
+    "driver_registrations": [
+      {
+        "irq_action": "sensor",
+        "irq": 17,
+        "handler": "status_irq",
+        "thread_fn": "sample_irq",
+        "flags": "0x2081",
+        "dev_id_symbol": "cookie",
+        "errno": 0
+      },
+      {
+        "irq_action": "second",
+        "irq": 17,
+        "thread_fn": "sample_irq",
+        "flags": "0x2081",
+        "device": "0x41000400",
+        "dev_id": "0x42000400",
+        "errno": 0
+      }
+    ]
+  }
+}
+```
+
+Each record matches a [request](https://github.com/torvalds/linux/blob/v6.12/kernel/irq/manage.c#L2014-L2053)
+in order. `irq_action` is the exact guest name. Set `handler`, `thread_fn`
+or both to module function symbols. Supply one of `dev_id_symbol` (a module
+object) and `dev_id` (a guest value). A nonzero `device` selects the
+[device-managed pair](https://github.com/torvalds/linux/blob/v6.12/kernel/irq/devres.c)
+`devm_request_threaded_irq` and `devm_free_irq`. Otherwise the pair is
+`request_threaded_irq` and `free_irq`. The emulator reads the arguments
+from registers and the guest stack, including the seventh managed argument.
+
+Use an IRQ below 2³¹ and a positive `errno` up to 4095 for an expected
+failure. It consumes that record and returns the negative error. Successful
+requests (`errno` zero) stay active until an exact release by IRQ, cookie
+and, where applicable, device. A second release stops execution.
+[Flags](https://github.com/torvalds/linux/blob/v6.12/include/linux/interrupt.h#L70-L84)
+cover trigger bits, shared, no balancing, oneshot, no suspend, no thread,
+conditional suspend and no auto-enable. Two active users of one IRQ must
+both set `IRQF_SHARED`, have distinct nonzero cookies and agree on trigger
+and oneshot bits. The report retains callback addresses and release order.
+This checks ownership only. It does not deliver interrupts, schedule
+threads or release managed objects implicitly.
+
 ### Create a guest IRQ hierarchy
 
 `guest_irq_domain` in `irq_domain-O2.ko` returns 42 on i386, x86-64 and

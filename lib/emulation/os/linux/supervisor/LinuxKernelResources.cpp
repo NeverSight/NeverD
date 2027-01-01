@@ -280,6 +280,10 @@ void KernelDrivers::Record::reportResource(j::Object &O) const {
       O["references"] = "0x" + llvm::utohexstr(D->References);
       O["detached"] = D->Detached;
     }
+  } else if (auto *A = std::get_if<IRQAction>(&Resource)) {
+    O["irq_action"] = Symbol;
+    O["errno"] = Error;
+    A->report(O);
   } else if (auto *I = std::get_if<IRQController>(&Resource)) {
     auto Hex = [](uint64_t V) { return "0x" + llvm::utohexstr(V); };
     O[Kind] = Symbol;
@@ -460,6 +464,8 @@ KernelDrivers::handleResource(KernelServices &Services, ExecutionBackend &CPU,
   if (traceHelper(Name))
     return handleTrace(Services, CPU, ABI, Name, Args);
 
+  if (irqActionHelper(Name))
+    return handleIRQAction(Services, CPU, ABI, Name, Args);
   if (irqDomainHelper(Name))
     return handleIRQ(Services, CPU, ABI, Name, Args);
   if (Name == "rhashtable_init" || Name == "rhashtable_destroy")

@@ -3874,6 +3874,44 @@ class ModuleImageTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "duplicate"):
                     prepare([row, other])
 
+    def test_irq_actions_validate_both_request_abis_and_guest_widths(self):
+        primary = dict(irq_action="sensor", irq=17, flags="0x2081", dev_id_symbol="cookie",
+                       handler="status_irq", thread_fn="sample_irq", errno=0)
+        managed = dict(irq_action="second", irq=17, flags=8321, dev_id="0x42000400",
+                       device="0x41000400", thread_fn="sample_irq", errno=12)
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+
+            def prepare(row):
+                env = dict(driver_registrations=[primary, row])
+                return module_options(kernel, module, {"environment": env})["environment"]
+
+            env = prepare(managed)
+            self.assertEqual(env["driver_registrations"], [primary, managed])
+            prepare(dict(managed, irq=0, dev_id=0, flags=0x2000))
+            imports = [dict(name=name, kind="function", branches=1)
+                       for name in ("request_threaded_irq", "devm_request_threaded_irq")]
+
+            def check(rows):
+                return driver_types(env, arch, lambda: {"arch": arch, "imports": rows})
+
+            self.assertEqual(check(imports), [])
+            for missing in imports:
+                with self.assertRaisesRegex(ValueError, missing["name"]):
+                    check([i for i in imports if i != missing])
+            limit = 1 << (32 if arch == "x86" else 64)
+            for invalid in (dict(managed, flags=0x80080), dict(managed, flags=0x40000),
+                            dict(managed, flags=0x44080), dict(managed, flags=0x10000),
+                            dict(managed, irq=1 << 31), dict(managed, errno=4096),
+                            dict(managed, device=0), dict(managed, dev_id=0),
+                            dict(managed, dev_id=limit - 1), dict(managed, device=limit),
+                            dict(managed, thread_fn=""), dict(managed, handler=False),
+                            dict(managed, dev_id_symbol="cookie"), dict(managed, flags=True),
+                            {k: v for k, v in managed.items() if k != "thread_fn"}):
+                with self.subTest(arch=arch, row=invalid), self.assertRaisesRegex(ValueError, "irq_action"):
+                    prepare(invalid)
+
     def test_irq_domain_uses_an_earlier_named_node_and_live_driver_data(self):
         node = dict(irq_fwnode="vector", node="0x4d001000")
         domain = dict(acpi_irq_domain="vector_ops", node=node["node"], domain="0x4d002000",

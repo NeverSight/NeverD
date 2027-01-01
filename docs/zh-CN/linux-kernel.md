@@ -2388,6 +2388,45 @@ i386 都需要显式填写对象名。工具不会替换已给出的名字。
 
 可选的 `events` 按调用顺序列出 1 至 64 次 [`trace_array_set_clr_event`](https://github.com/torvalds/linux/blob/v6.1/kernel/trace/trace_events.c#L1063-L1085) 操作。省略 `event` 表示整个系统。匹配一次就消费一条并返回 `errno` 的相反数，`errno` 范围为 0 至 4095。未声明或参数不符时停止，不消费该条目。`trace_array_put` 只释放一次来宾引用。这些操作不采集跟踪缓冲区，也不配置宿主跟踪。
 
+### 核对中断注册与释放
+
+在 i386、x86-64 和 arm64 上，`irq_action-O2.ko` 的 `guest_irq_action` 为 IRQ 17 注册两组处理函数，按逆序释放，并检查 `free_irq` 返回的原始名称指针。成功时返回 42。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_irq_action",
+    "arguments": [0],
+    "driver_registrations": [
+      {
+        "irq_action": "sensor",
+        "irq": 17,
+        "handler": "status_irq",
+        "thread_fn": "sample_irq",
+        "flags": "0x2081",
+        "dev_id_symbol": "cookie",
+        "errno": 0
+      },
+      {
+        "irq_action": "second",
+        "irq": 17,
+        "thread_fn": "sample_irq",
+        "flags": "0x2081",
+        "device": "0x41000400",
+        "dev_id": "0x42000400",
+        "errno": 0
+      }
+    ]
+  }
+}
+```
+
+每条记录按顺序匹配一次[中断请求](https://github.com/torvalds/linux/blob/v6.12/kernel/irq/manage.c#L2014-L2053)。`irq_action` 必须与来宾传入的名称完全相同。`handler` 和 `thread_fn` 至少填写一个模块函数符号。`dev_id_symbol`（模块对象）和 `dev_id`（来宾值）二选一。填写非零 `device` 时使用[设备托管接口](https://github.com/torvalds/linux/blob/v6.12/kernel/irq/devres.c) `devm_request_threaded_irq` 和 `devm_free_irq`，否则使用 `request_threaded_irq` 和 `free_irq`。模拟器按架构从寄存器和来宾栈读取参数，包括托管请求的第七个参数。
+
+IRQ 取值为 0 至 2³¹−1。`errno` 为 1 至 4095 表示预期失败，消费本条记录并返回相反数。`errno` 为 0 时注册保持有效，释放时须匹配 IRQ、设备标识和对应的托管设备。重复释放会停止执行。支持的[标志](https://github.com/torvalds/linux/blob/v6.12/include/linux/interrupt.h#L70-L84)包括触发方式、共享、禁止均衡、单次屏蔽、禁止挂起、禁止线程化、条件挂起和禁止自动启用。同一 IRQ 上的活动注册必须都设置 `IRQF_SHARED`、使用不同的非零设备标识，并且触发方式和 `IRQF_ONESHOT` 位一致。报告保留回调地址和释放顺序。这里只核对注册和释放，不投递中断、不调度线程，也不自动释放托管对象。
+
 ### 创建来宾中断域
 
 `irq_domain-O2.ko` 的 `guest_irq_domain` 在 i386、x86-64 和 arm64 上返回 42。它先分配一个具名固件节点并建立空的 ACPI 中断域，退出时先删除中断域，再释放私有数据和节点。

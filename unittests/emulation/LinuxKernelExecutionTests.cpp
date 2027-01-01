@@ -260,6 +260,7 @@ protected:
   void checkTaint();
   void checkLockdown();
   void checkTargetFabrics();
+  void checkIRQActions();
   void checkIRQDomains();
   void checkTimerWheel();
   void checkDynamicDebug();
@@ -6929,6 +6930,98 @@ void LinuxKernelExecution::checkTargetFabrics() {
                 Mode == 1 ? "failed" : "released");
       EXPECT_EQ(Rows[1].getAsObject()->getString("alias"), "virt");
     }
+  }
+}
+
+TEST_P(LinuxKernelExecution, IRQActionsRetainCallbacksAndReleaseKeys) {
+  checkIRQActions();
+}
+TEST_P(LinuxI386Execution, IRQActionsRetainCallbacksAndReleaseKeys) {
+  checkIRQActions();
+}
+
+void LinuxKernelExecution::checkIRQActions() {
+  auto Create = [&](const char *File, unsigned Mode, unsigned FirstError = 0,
+                    unsigned SecondError = 0) {
+    std::string Fields = R"(,"symbol":"guest_irq_action","arguments":[)";
+    Fields += std::to_string(Mode) + R"(],"driver_registrations":[)";
+    Fields +=
+        R"({"irq_action":"sensor","irq":17,"handler":"status_irq",)"
+        R"("thread_fn":"sample_irq","flags":8321,"dev_id_symbol":"cookie","errno":)";
+    Fields += std::to_string(FirstError) + "}";
+    if (!FirstError) {
+      Fields += R"(,{"irq_action":"second","irq":17,"thread_fn":"sample_irq",)"
+                R"("device":"0x41000400","flags":)";
+      Fields += Mode == 8 ? "8322" : "8321";
+      Fields += Mode == 9 ? R"(,"dev_id_symbol":"cookie")"
+                          : R"(,"dev_id":"0x42000400")";
+      Fields += R"(,"errno":)" + std::to_string(SecondError) + "}";
+    }
+    return create(File, Fields + "]");
+  };
+  for (auto File : {"irq_action-O0.ko", "irq_action-O2.ko"}) {
+    SCOPED_TRACE(File);
+    for (unsigned Error : {0u, 12u, 16u}) {
+      SCOPED_TRACE(Error);
+      auto Scene =
+          Create(File, 0, Error == 16 ? Error : 0, Error == 12 ? Error : 0);
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      const auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      const auto &Root = *Snapshot.getAsObject();
+      EXPECT_EQ(Root.getString("return_value"), Error == 16   ? "0x3"
+                                                : Error == 12 ? "0x5"
+                                                              : "0x2A");
+      const auto &Drivers = *Root.getObject("driver_registrations");
+      EXPECT_EQ(Drivers.getString("active"), "0x0");
+      const auto &Rows = *Drivers.getArray("records");
+      ASSERT_EQ(Rows.size(), Error == 16 ? 1u : 2u);
+      const auto &First = *Rows.front().getAsObject();
+      EXPECT_EQ(First.getString("status"), Error == 16 ? "failed" : "released");
+      EXPECT_EQ(First.getString("handler_address"),
+                "0x" + llvm::utohexstr(symbol(*Scene->Run, "status_irq")));
+      EXPECT_EQ(First.getString("dev_id"),
+                "0x" + llvm::utohexstr(symbol(*Scene->Run, "cookie")));
+      EXPECT_EQ(First.getString("name_address"),
+                "0x" + llvm::utohexstr(symbol(*Scene->Run, "primary_name")));
+      if (Error == 16)
+        continue;
+      EXPECT_EQ(First.getInteger("release_order"), Error ? 1 : 2);
+      const auto &Second = *Rows.back().getAsObject();
+      EXPECT_EQ(Second.getString("status"), Error ? "failed" : "released");
+      EXPECT_EQ(Second.getString("device"), "0x41000400");
+      EXPECT_FALSE(Second.get("handler"));
+      EXPECT_EQ(Second.getString("thread_fn_address"),
+                First.getString("thread_fn_address"));
+      if (!Error)
+        EXPECT_EQ(Second.getInteger("release_order"), 1);
+    }
+  }
+  const char *Errors[] = {"",
+                          "callback mismatch",
+                          "flags or dev_id mismatch",
+                          "name mismatch",
+                          "no matching active",
+                          "flags or dev_id mismatch",
+                          "no matching active",
+                          "no matching active",
+                          "incompatible active",
+                          "incompatible active"};
+  for (unsigned Mode = 1; Mode < std::size(Errors); ++Mode) {
+    SCOPED_TRACE(Mode);
+    auto Scene = Create("irq_action-O2.ko", Mode);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Errors[Mode]), std::string::npos)
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &Drivers =
+        *Snapshot.getAsObject()->getObject("driver_registrations");
+    EXPECT_EQ(Drivers.getString("active"), Mode < 4    ? "0x0"
+                                           : Mode == 6 ? "0x2"
+                                                       : "0x1");
   }
 }
 

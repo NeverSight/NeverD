@@ -8,6 +8,7 @@ add_neverd_component_library(NeverDEmulationLinuxSupervisor
   LinuxKernelExecution.cpp
   LinuxKernelFirmware.cpp
   LinuxKernelIOMappings.cpp
+  LinuxKernelIRQActions.cpp
   LinuxKernelIRQDomains.cpp
   LinuxKernelGenericNetlink.cpp
   LinuxKernelIORegions.cpp

@@ -757,7 +757,7 @@ j::Object KernelDriverPolicy::report() const {
 
 bool KernelDrivers::supportsI386Helper(llvm::StringRef Name) {
   if (ioRegionHelper(Name) || directoryHelper(Name) || platformHelper(Name) ||
-      traceHelper(Name) || irqDomainHelper(Name) ||
+      traceHelper(Name) || irqDomainHelper(Name) || irqActionHelper(Name) ||
       KernelDriverPolicy::deletesTimer(Name) || waitsForQueue(Name) ||
       Name == "alloc_workqueue" || Name == "alloc_workqueue_noprof" ||
       Name == "destroy_workqueue" || Name == "__register_blkdev" ||
@@ -854,6 +854,12 @@ llvm::Expected<KernelDrivers> KernelDrivers::decode(const j::Value &Input) {
     }
     if (O->get("trace_array")) {
       if (auto E = Result.decodeTrace(*O))
+        return std::move(E);
+      continue;
+    }
+
+    if (O->get("irq_action")) {
+      if (auto E = Result.decodeIRQAction(*O))
         return std::move(E);
       continue;
     }
@@ -1145,6 +1151,7 @@ llvm::Error KernelDrivers::bind(const KernelDriverModules &Modules,
             std::holds_alternative<Workqueue>(R.Resource) ||
             std::holds_alternative<TraceInstance>(R.Resource) ||
             std::holds_alternative<IRQController>(R.Resource) ||
+            std::holds_alternative<IRQAction>(R.Resource) ||
             std::holds_alternative<PlatformDevice>(R.Resource) ||
             std::holds_alternative<PlatformGroup>(R.Resource) ||
             std::holds_alternative<CharacterDevice>(R.Resource) ||
@@ -1223,6 +1230,28 @@ llvm::Error KernelDrivers::bind(const KernelDriverModules &Modules,
       RegistrationModule = *M;
     }
     R.RegistrationOwner = RegistrationModule.Address;
+    if (auto *Action = std::get_if<IRQAction>(&R.Resource)) {
+      if (I386 && (Action->Device > UINT32_MAX - 4095 ||
+                   Action->DevID > UINT32_MAX - 4095))
+        return failure("invalid i386 IRQ device or dev_id");
+      if (!Action->DevIDSymbol.empty()) {
+        auto Data =
+            resolve(Source->Image, Source->Layout, Action->DevIDSymbol, 1);
+        if (!Data)
+          return Data.takeError();
+        Action->DevID = Data->Address;
+      }
+      for (auto *Method : {&Action->Handler, &Action->Thread}) {
+        if (Method->Symbol.empty())
+          continue;
+        auto Address = resolveFunction(Source->Image, Source->Layout,
+                                       Method->Symbol, "IRQ");
+        if (!Address)
+          return Address.takeError();
+        Method->Address = *Address;
+      }
+      continue;
+    }
     if (auto *D = std::get_if<Directory>(&R.Resource); D && D->File) {
       auto F = resolveFunction(Source->Image, Source->Layout, D->File->Show,
                                "network proc show");

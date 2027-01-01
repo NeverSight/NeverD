@@ -581,6 +581,33 @@ def valid_directory(arch, record, key):
             (not handle or handle != parent))
 
 
+def valid_irq_action(arch, record):
+    keys = {"irq_action", "irq", "handler", "thread_fn", "flags", "dev_id",
+            "dev_id_symbol", "device", "errno", "dependency_id"}
+    if (record.keys() - keys or not kernel_name(record.get("irq_action")) or
+            not record.keys() & {"handler", "thread_fn"} or
+            ("dev_id_symbol" in record) == ("dev_id" in record)):
+        return False
+    if any(not kernel_name(record[key]) for key in ("handler", "thread_fn", "dev_id_symbol")
+           if key in record):
+        return False
+    irq, flags, error = (guest_unsigned(record.get(key)) for key in ("irq", "flags", "errno"))
+    # trigger, shared, no balancing, oneshot, no suspend, no thread,
+    # conditional suspend and no auto-enable
+    supported = 0xf | 0x80 | 0x800 | 0x2000 | 0x4000 | 0x10000 | 0x40000 | 0x80000
+    if (irq is None or irq >= 1 << 31 or flags is None or flags & ~supported or
+            error is None or error > 4095 or ("thread_fn" in record and flags & 0x10000)):
+        return False
+    limit = (1 << (32 if arch == "x86" else 64)) - 4095
+    for key in ("device", "dev_id"):
+        if key in record:
+            value = guest_unsigned(record[key])
+            if value is None or value >= limit or (not value and (key == "device" or flags & 0x80)):
+                return False
+    return not ((flags & 0x80 and flags & 0x80000) or
+                (flags & 0x40000 and (not flags & 0x80 or flags & 0x4000)))
+
+
 def valid_irq_resource(arch, record):
     node = guest_unsigned(record.get("node"))
     if not valid_handle(arch, node):
@@ -1186,6 +1213,8 @@ def i386_registration(record, *, infer=False):
         return False
     if "trace_array" in record:
         return valid_trace_instance("x86", record)
+    if "irq_action" in record:
+        return valid_irq_action("x86", record)
     if "irq_fwnode" in record or "acpi_irq_domain" in record:
         return valid_irq_resource("x86", record)
     if "target_fabric" in record:
@@ -1429,6 +1458,7 @@ def check_x86_cpu(cpu, arch, layouts):
 # Driver objects for which the supervisor resolves all storage and
 # callback symbols in the specified module.
 MANAGED_REGISTRATIONS = {
+    "irq_action",
     "bus", "bus_type", "device_driver", "class", "misc", "led_trigger", "genl_family", *PERNET,
     *(key for key, (_, kind) in DRIVER_OBJECTS.items() if kind == "notifier_block"),
 }
@@ -1647,6 +1677,8 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
         names.append("kmem_cache_args")
     transport_calls = {symbol for key, symbol in SCSI_TRANSPORTS.items()
                        if any(key in r for r in records)}
+    irq_calls = {"devm_request_threaded_irq" if "device" in row else "request_threaded_irq"
+                 for row in records if "irq_action" in row}
     platform_calls = set()
     for row in records:
         if "platform_devices" in row:
@@ -1672,7 +1704,7 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
         raise ValueError("a USB serial child requires a usb_heap registration")
     objects = [key for key in DRIVER_OBJECTS if any(key in r for r in records)]
     if not any((buses, direct_buses, hotplug, notifier, serial, usb_parent, created_class, heap_class,
-                character, objects, fixed_objects, cache_args, platform_calls, transport_calls,
+                character, objects, fixed_objects, cache_args, platform_calls, transport_calls, irq_calls,
                 generic_netlink, pv_query, serial_driver, urb,
                 "x86_cpu" in env, "rwsem_layout" in env, "mutex_layout" in env)):
         if not names and not i386_array and "rwlock_layout" not in env and not optional:
@@ -1680,7 +1712,7 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
                              "pv_cpuid, genl_family, uart_driver, usb_urb_size, "
                              "rwsem_layout, mutex_layout, rwlock_layout, "
                              "proc_mkdir, proc_net_mkdir, proc_create_net_single, kobject_create_and_add, "
-                             "io_region, rhashtable, net_device, "
+                             "io_region, irq_action, rhashtable, net_device, "
                              "pernet_device, pernet_subsys, "
                              "cpuhp, bus_notifier, tty_alloc, usb_heap, class_create, heap_class, device_create, "
                              "chrdev, chrdev_region, "
@@ -1761,7 +1793,7 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
 
     if cache_args:
         direct(("__kmem_cache_create_args",), "expected a direct __kmem_cache_create_args import")
-    for symbol in sorted(platform_calls | transport_calls):
+    for symbol in sorted(platform_calls | transport_calls | irq_calls):
         direct((symbol,), f"expected a direct {symbol} import")
     for key in fixed_objects:
         candidates = fixed[key]
@@ -3028,6 +3060,8 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             check_directories(arch, registrations, idle_queues)
             check_resource_handles(arch, registrations, idle_queues)
             for index, record in enumerate(registrations):
+                if isinstance(record, dict) and "irq_action" in record and not valid_irq_action(arch, record):
+                    raise ValueError("invalid irq_action registration")
                 if isinstance(record, dict) and "target_fabric" in record:
                     check_target_fabric(record)
                 if isinstance(record, dict) and ("unregister_after_error" in record or "device_walk" in record):
