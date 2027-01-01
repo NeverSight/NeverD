@@ -656,7 +656,7 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
       // Machine arithmetic wraps at its result width. C's signed overflow
       // and integer promotions do not: even uint16_t multiplication can
       // overflow promoted int. Compute in an unsigned carrier, truncate,
-      // then restore the signed interpretation without a numeric conversion.
+      // then restore the signed interpretation of exactly those bits.
       const uint16_t CarrierSize = Size < 4 ? 4 : Size;
       const auto Carrier = typeToC(NdType::makeInt(CarrierSize, false));
       // A literal printed as a plain number converts to the carrier with the

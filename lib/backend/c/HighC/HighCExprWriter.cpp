@@ -1612,8 +1612,15 @@ std::string HighCWriter::typedText(const HighExpr &E, std::string Text,
 std::string HighCWriter::signedCarrierResult(const HighExpr &E,
                                              std::string Value, int ValuePrec,
                                              uint16_t Size) {
+  // Plain words already wrapped in the unsigned carrier. On the supported
+  // two's-complement C targets, conversion to the signed word of that width
+  // preserves every bit, just like assignment to a local of that type.
+  // Keep bit casts for other representations.
+  const bool Word = (Size == 4 || Size == 8) && isPlainInteger(E.Type) &&
+                    E.Type->Size == Size && E.Type->IsSigned;
   std::string Text =
-      "__builtin_bit_cast(" + typeToC(E.Type) + ", " + Value + ")";
+      Word ? "(" + typeToC(E.Type) + ")(" + Value + ")"
+           : "__builtin_bit_cast(" + typeToC(E.Type) + ", " + Value + ")";
   UnsignedCarrierTexts[&E] = {std::move(Value), ValuePrec};
   if (!isPlainInteger(E.Type))
     return Text;
