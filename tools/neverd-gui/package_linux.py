@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 from tempfile import TemporaryDirectory
@@ -35,8 +36,15 @@ def system_layout(archive, root):
         link.symlink_to(os.path.relpath(source, link.parent))
 
 
-def build_deb(work, version, glibc):
-    arch = subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip()
+def build_deb(work, version, glibc, target_arch=None):
+    # Cross-built archives use the requested target rather than the build host.
+    arch = {"x86_64": "amd64", "amd64": "amd64", "x64": "amd64",
+            "aarch64": "arm64", "arm64": "arm64"}.get(target_arch)
+    if arch is None:
+        arch = subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip()
+    # Debian uses a hyphen to separate the upstream version from the package revision.
+    nightly = re.fullmatch(r".+[-.]nightly\.[0-9]{8}", version) is not None
+    version = version.replace("-", ".")
     control = work / "root/DEBIAN"
     control.mkdir()
     maintainer = os.environ.get("DEBEMAIL", "NeverD contributors <NeverSight@users.noreply.github.com>")
@@ -46,7 +54,10 @@ def build_deb(work, version, glibc):
         f"Depends: libc6 (>= {glibc}), libgl1, libegl1, libopengl0, libvulkan1\n"
         "Homepage: https://github.com/NeverSight/NeverD\n"
         "Description: Native binary analysis CLI and Qt workbench\n", encoding="utf-8")
-    output = work / f"neverd_{version}-1_{arch}.deb"
+    if nightly:
+        output = work / f"neverd_{version}_{arch}.deb"
+    else:
+        output = work / f"neverd_{version}-1_{arch}.deb"
     subprocess.run(["dpkg-deb", "--build", "--root-owner-group", work / "root", output], check=True)
     return output
 
@@ -75,7 +86,7 @@ def main():
         work = Path(directory)
         system_layout(archive, work / "root")
         if args.format == "deb":
-            output = build_deb(work, args.version, libc)
+            output = build_deb(work, args.version, libc, args.arch)
         else:
             output = build_arch(work, args.version, args.arch, libc)
         destination = archive.parent / output.name
