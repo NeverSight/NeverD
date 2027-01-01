@@ -9941,7 +9941,7 @@ void bindX86LinuxCalledAddresses(const BinaryImage &Image, const LowFunc &Low,
   llvm::SmallVector<std::pair<const MedBlock *, const MedVar *>, 4>
       PointerReads;
   llvm::SmallVector<const MedVar *, 8> Work;
-  llvm::SmallVector<const MedVar *, 8> Returns;
+  llvm::SmallVector<const MedVar *, 8> DataUses;
   llvm::SmallVector<const MedOp *, 4> MemoryUses;
   for (auto &B : Func.Blocks) {
     for (auto &Op : B.Ops) {
@@ -9970,7 +9970,7 @@ void bindX86LinuxCalledAddresses(const BinaryImage &Image, const LowFunc &Low,
         }
       } else if (Op.Opcode == NdOp::RETURN && Op.NumInputs == 1 &&
                  V.Size == Word) {
-        Returns.push_back(&V);
+        DataUses.push_back(&V);
       } else if (Op.Opcode == NdOp::STORE &&
                  Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
                  Op.Inputs[1].Size == Word) {
@@ -9978,11 +9978,20 @@ void bindX86LinuxCalledAddresses(const BinaryImage &Image, const LowFunc &Low,
         if (!Op.Inputs[1].isConst())
           MemoryUses.push_back(&Op);
       } else if (Op.Opcode == NdOp::INTRINSIC && V.isConst() &&
-                 V.ConstVal == unsigned(Intrinsic::X86RepMovsState)) {
-        const auto Control = x86RepControl(Intrinsic::X86RepMovsState,
-                                           Image.Arch, Op.Inputs[5].ConstVal);
-        if (Control && !Control->Segment && Control->AddressBytes == Word)
-          MemoryUses.push_back(&Op);
+                 isX86RepStateIntrinsic(static_cast<Intrinsic>(V.ConstVal))) {
+        const auto Id = static_cast<Intrinsic>(V.ConstVal);
+        const auto Control =
+            x86RepControl(Id, Image.Arch, Op.Inputs[5].ConstVal);
+        if (Control && !Control->Segment && Control->AddressBytes == Word) {
+          // The address inputs name storage even when the repeat count
+          // varies. Neither the count nor the accumulator is an address.
+          DataUses.push_back(&Op.Inputs[1]);
+          if (Id == Intrinsic::X86RepMovsState ||
+              Id == Intrinsic::X86RepCmpsState)
+            DataUses.push_back(&Op.Inputs[2]);
+          if (Id == Intrinsic::X86RepMovsState)
+            MemoryUses.push_back(&Op);
+        }
       } else if (Op.Opcode == NdOp::INT_ADD && Op.OriginSeq >= 0 &&
                  Image.Arch == Arch::X64 && Op.Output.Kind == MedVar::Reg &&
                  Op.Output.Size == Word && V.Kind == MedVar::Reg &&
@@ -10005,7 +10014,7 @@ void bindX86LinuxCalledAddresses(const BinaryImage &Image, const LowFunc &Low,
     }
   }
   if ((Seeds.empty() && (Indexed.empty() || PointerReads.empty())) ||
-      (Work.empty() && Returns.empty() && MemoryUses.empty()))
+      (Work.empty() && DataUses.empty() && MemoryUses.empty()))
     return;
 
   // The same value can also be passed as a callback or spilled across
@@ -10076,12 +10085,12 @@ void bindX86LinuxCalledAddresses(const BinaryImage &Image, const LowFunc &Low,
       continue;
     Copies.insert(Seed);
   }
-  // A returned word can preserve a relocated data address. Returning
-  // bits inside .text alone does not prove a callback. Visit stronger
-  // uses first, so a join shared with a call is still traversed once.
-  while (!Work.empty() || !Returns.empty()) {
+  // A returned word or a REP memory operand can preserve a relocated
+  // data address. Neither proves a callback. Visit stronger uses first,
+  // so a join shared with a call is still traversed once.
+  while (!Work.empty() || !DataUses.empty()) {
     const bool DataOnly = Work.empty();
-    auto &Pending = DataOnly ? Returns : Work;
+    auto &Pending = DataOnly ? DataUses : Work;
     const auto &V = *Pending.pop_back_val();
     if (V.Size != Word || (V.Kind != MedVar::Reg && V.Kind != MedVar::Temp))
       continue;

@@ -23736,6 +23736,99 @@ TEST(X86LinuxKernelSource, RetainedCallbackInFormattedPrefix) {
   }
 }
 
+TEST(X86LinuxKernelSource, RepeatedTransferRelocatesOnlyItsAddresses) {
+  // Copy a linked member address through a register before a REP with a
+  // variable count. Identical bits in the count or fill word are not proof.
+  struct Operand {
+    uint8_t Reg;
+    uint8_t Opcode;
+    const char *Name;
+    unsigned Input;
+    bool Address;
+    bool Linked = true;
+  };
+  const Operand Cases[] = {
+      {6, 0xa4, "movs", 1, true},         // source
+      {7, 0xa4, "movs", 2, true},         // destination
+      {7, 0xab, "stos", 1, true},         // destination
+      {7, 0xa6, "cmps", 2, true},         // second address
+      {6, 0xac, "lods", 1, true},         // source
+      {7, 0xae, "scas", 1, true},         // destination
+      {7, 0xa4, "movs", 2, false, false}, // no relocation
+      {1, 0xa4, "movs", 3, false},        // count
+      {0, 0xab, "stos", 3, false},        // fill word
+  };
+  for (bool Wide : {false, true})
+    for (const auto &K : Cases) {
+      SCOPED_TRACE(Wide);
+      SCOPED_TRACE(K.Name);
+      SCOPED_TRACE(K.Input);
+      SCOPED_TRACE(K.Linked);
+      constexpr auto Member = SiteData + 4;
+      // mov r8/ebx,member; mov ecx,edx; mov reg,r8/ebx
+      std::vector<uint8_t> Code;
+      if (Wide)
+        Code = {0x49, 0xc7, 0xc0};
+      else
+        Code = {0x53, 0xbb};
+      const auto Field = Code.size();
+      Code.resize(Field + 4);
+      llvm::support::endian::write32le(Code.data() + Field, Member);
+      Code.insert(Code.end(), {0x89, 0xd1});
+      if (Wide)
+        Code.push_back(0x4c);
+      Code.insert(Code.end(),
+                  {0x89, uint8_t((Wide ? 0xc0 : 0xd8) + K.Reg), 0xf3});
+      if (Wide && K.Opcode == 0xab)
+        Code.push_back(0x48);
+      Code.push_back(K.Opcode);
+      if (!Wide)
+        Code.push_back(0x5b);
+      // Read the same array through an index, not a fixed-address load
+      // that could supply a separate declaration for the member.
+      Code.insert(Code.end(), {0x0f, 0xb6, 0x82, 0, 0, 0, 0, 0xc3});
+      llvm::support::endian::write32le(Code.data() + Code.size() - 5, Member);
+      auto I = linkedSiteImage(Wide ? Arch::X64 : Arch::X86, std::move(Code),
+                               ".rodata", 16);
+      I.LoadsAtLinkAddress = true;
+      I.addSymbol("packet", SiteData, 16, false).Origin = NameOrigin::Stated;
+      auto R =
+          linkedAssemblyReference(Wide, Entry + Field, SiteData, 16, "packet");
+      R.ELF->Symbol->Type = llvm::ELF::STT_OBJECT;
+      R.ELF->Symbol->SectionIndex = 3;
+      R.Addend = Wide ? Member - SiteData : 0;
+      if (K.Linked)
+        I.Relocations.push_back(std::move(R));
+      readX86LinuxPatchSites(I);
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+        bool Found = false;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops)
+            if (Op.Opcode == NdOp::INTRINSIC &&
+                isX86RepStateIntrinsic(
+                    static_cast<Intrinsic>(Op.Inputs[0].ConstVal))) {
+              const auto &Arg = Op.Inputs[K.Input];
+              ASSERT_TRUE(Arg.isConst()) << C.str();
+              ASSERT_EQ(Arg.ConstVal, Member);
+              EXPECT_EQ(Arg.Provenance ==
+                            ConstantAddressProvenance::DataAddress,
+                        K.Address);
+              Found = true;
+            }
+        EXPECT_TRUE(Found);
+        const auto Call =
+            C.split(std::string("__builtin_ia32_rep_") + K.Name + "_state")
+                .second.split(';')
+                .first;
+        ASSERT_FALSE(Call.empty()) << C.str();
+        if (K.Address)
+          EXPECT_FALSE(Call.contains("0x" + llvm::utohexstr(Member)) ||
+                       Call.contains(std::to_string(Member)))
+              << C.str();
+      });
+    }
+}
+
 TEST(X86LinuxKernelSource, RetainedDataWordReachesCallOrReturn) {
   enum Kind { ObjectMember, TextArgument, TextReturn };
   for (Kind K : {ObjectMember, TextArgument, TextReturn}) {

@@ -23878,9 +23878,11 @@ the callback directly. Check the relocation on that immediate field.
 For register moves that identify a function by section and addend, or
 name data in a section or within an object, require a whole-word use:
 an indirect callee, a recovered register argument, a proved pointer
-argument or a store. A whole-word return can also carry a relocated data
-address, but returning a number within the text section alone does not
-prove a callback. Trace copies, joins and selected values
+argument or a store. A whole-word return or a flat REP memory operand
+with native address width can also carry a relocated data address.
+Neither proves a callback. A variable repeat count does not change the
+address binding. The count, fill word and port number are not address
+uses. Trace copies, joins and selected values
 before propagation. Do not follow arithmetic, the condition of a select,
 or another instruction with the same immediate. For i386 regparm arguments
 recovered later, check the reaching move's opcode, destination and

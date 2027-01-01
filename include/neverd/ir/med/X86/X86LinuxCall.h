@@ -305,9 +305,10 @@ void bindX86LinuxCallContracts(const BinaryImage &Image,
 void bindX86LinuxExchanges(const BinaryImage &Image, MedFunc &Func);
 
 /// Rebind a retained register immediate when the unchanged word reaches
-/// a call operand, word return or word store. An indexed ADD needs a
-/// direct pointer read of that exact definition. Run after SSA, before
-/// copy propagation can merge a literal with the same bits.
+/// a call operand, word return, word store or flat REP memory address.
+/// An indexed ADD needs a direct pointer read of that exact definition.
+/// Run after SSA, before copy propagation can merge a literal with the
+/// same bits.
 void bindX86LinuxCalledAddresses(const BinaryImage &Image, const LowFunc &Low,
                                  MedFunc &Func);
 
