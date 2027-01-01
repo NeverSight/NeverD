@@ -327,7 +327,9 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
         break;
       auto &S = Order.emplace_back(std::move(Sections[At]));
       auto &To = Next[At];
-      if (To == Count)
+      // A repeated return does not need the next section. Give the
+      // other arm a chance to fall through to a real destination.
+      if (To == Count || Returns(To))
         To = Alternate(S, true);
       if (To == Count)
         break;
@@ -744,7 +746,8 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
     // A value already printed on its path is as short as an
     // argument. Do not expand a deferred read or an inline definition.
     auto Name = [&](const llvm::Value *X) {
-      return llvm::isa<llvm::Argument, llvm::ConstantInt>(X) ||
+      return llvm::isa<llvm::Argument, llvm::ConstantInt,
+                       llvm::ConstantPointerNull>(X) ||
              (ValNames.count(X) && !Analysis.Inlinable.count(X) &&
               !ValueTexts.count(X) && !DeferredUnknownFlags.count(X));
     };
@@ -878,7 +881,37 @@ bool LLVMCWriter::tryWriteImageRegions(llvm::Function &Fn, int Indent) {
           const bool Flip =
               !Arms[1].empty() && !CanJoin(Arms[1]) && CanJoin(Arms[0]);
           Test T = Current->Condition;
-          OS << "if (" << Condition(Flip ? T.inverted() : T) << ") {\n";
+          auto Text = Condition(Flip ? T.inverted() : T);
+          // No PHI, edge copy or continuation may be hidden by a
+          // one-line guard. Let the normal instruction writer emit the return.
+          if (Arms[1].empty() && Arms[0].size() == 1 &&
+              Arms[0].front().K == Region::Body && !AfterCxxThrow &&
+              WrappedFinallyNormalExit.empty() && Simple(T)) {
+            const auto Id = Arms[0].front().Index;
+            const auto *BB = Layout[Original(Id)];
+            if (Active->local(Id, Blocks) && BB->size() == 1 &&
+                llvm::isa<llvm::ReturnInst>(BB->front())) {
+              writeGuardedReturn(
+                  OS.stream(), Text, Level, Current != &R, SourceRecorder,
+                  [&](llvm::raw_ostream &Buffer) {
+                    llvm::SaveAndRestore Redirect(OS, LLVMCOut(Buffer));
+                    Self(Self, Arms[0], 0);
+                  });
+              break;
+            }
+          }
+          // Keep short loop guards on one line. An edge copy still
+          // needs the whole arm and its original scope.
+          if (Arms[1].empty() && Arms[0].size() == 1 &&
+              (Arms[0].front().K == Region::Break ||
+               Arms[0].front().K == Region::Continue) &&
+              Simple(T) &&
+              fitsShortGuard(Text, Level, Current != &R, SourceRecorder)) {
+            OS << "if (" << Text << ") ";
+            Self(Self, Arms[0], 0);
+            break;
+          }
+          OS << "if (" << Text << ") {\n";
           Self(Self, Arms[Flip], Level + 1);
           emitIndent(Level);
           const auto &Other = Arms[!Flip];

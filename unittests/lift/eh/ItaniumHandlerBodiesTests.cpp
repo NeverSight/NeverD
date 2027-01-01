@@ -826,6 +826,31 @@ TEST(ItaniumHandlerBodies,
   }
 }
 
+TEST(ItaniumHandlerBodies, ABridgeCanShareAStraightTailButNotItsNames) {
+  for (bool Conflict : {false, true}) {
+    SCOPED_TRACE(Conflict);
+    auto Work = statement(call("prepare", kRelease, {}, true));
+    auto Act = statement(callAt("act", kRisky, kCall, true), kCall);
+    const char *Finish = Conflict ? "neverd_eh_exception" : "finish";
+    auto After = statement(call(Finish, kRisky2, {}, true), kOther);
+    auto Arm = branch(call("again", kDtor, {}), {Work, Act, After});
+    auto F = cleanupFunction(cleanupSites({{kCall, kPad}}),
+                             {Arm, ret(constant(5))}, {ret(constant(7))});
+    const auto C = body(emit(located(F), false));
+    const auto Prepare = C.find("prepare(");
+    const auto Record = C.find("struct ", Prepare);
+    ASSERT_LT(Prepare, Record) << C;
+    ASSERT_NE(Record, std::string::npos) << C;
+    const auto End = C.find(std::string(Finish) + "(", Record);
+    ASSERT_NE(End, std::string::npos) << C;
+    EXPECT_LT(C.find("neverd_eh_invoke(", Record), End) << C;
+    if (Conflict)
+      EXPECT_LT(Prepare, C.rfind('{', Record)) << C;
+    else
+      EXPECT_LT(C.rfind('{', Record), Prepare) << C;
+  }
+}
+
 TEST(ItaniumHandlerBodies, SavingAPadValueDoesNotNestTheLastCallInTheArm) {
   for (bool Before : {false, true}) {
     SCOPED_TRACE(Before);
@@ -941,6 +966,47 @@ TEST(ItaniumHandlerBodies, SuccessWorkInTheTryIsNotPartOfTheCallRecord) {
     EXPECT_LT(C.find("on_success("), C.find("return ")) << C;
     EXPECT_LT(C.find("return "), C.find("} while (0);")) << C;
     EXPECT_LT(C.find("} while (0);"), C.find("L_401040:")) << C;
+  }
+}
+
+TEST(ItaniumHandlerBodies, OnlySuccessSeesTheLastAssignmentInsideTheTry) {
+  for (bool Available : {false, true}) {
+    SCOPED_TRACE(Available);
+    auto F = function({},
+                      {assign(6, exception()),
+                       statement(call("failed", kRelease, {use(7)}, true)),
+                       resume(use(6))},
+                      {0});
+    auto &Try = F.Body.front();
+    Try.Body.front().Val = callAt("risky", kRisky, kCall);
+    Try.Body.push_back(
+        assign(7, Available ? constant(37) : HighExpr::makeUndef(8)));
+    F.Body[1] = ret(call("consume", kDtor, {use(7)}));
+    F.Body[1].Addr = kLater;
+    F.Body.insert(F.Body.begin(),
+                  assign(7, Available ? HighExpr::makeUndef(8) : constant(11)));
+
+    const auto Source = body(emit(located(F), /*Structured=*/false));
+    const llvm::StringRef C(Source);
+    const auto Success = C.find("consume(");
+    const auto Leave = C.find("} while (0);");
+    const auto Handler = C.find("failed(");
+    ASSERT_LT(C.find("break;"), Success) << Source;
+    ASSERT_LT(Success, Leave) << Source;
+    ASSERT_LT(Leave, Handler) << Source;
+    ASSERT_NE(Handler, llvm::StringRef::npos) << Source;
+    const auto Read = C.slice(Success, C.find(';', Success));
+    EXPECT_EQ(Read.contains("__builtin_trap"), !Available) << Source;
+    EXPECT_FALSE(Read.contains("_known")) << Source;
+    EXPECT_EQ(Read.contains("t7"), Available) << Source;
+    // In particular, a failed call never made the new assignment.
+    const auto Unwind = C.slice(Handler, C.find(';', Handler));
+    // When success clears the flag, the incoming value was known.
+    // In the opposite direction only success has the new value.
+    EXPECT_EQ(Unwind.contains("_known"), Available) << Source;
+    EXPECT_EQ(Unwind.contains("__builtin_trap"), Available) << Source;
+    if (!Available)
+      EXPECT_EQ(Unwind, "failed(t7)") << Source;
   }
 }
 
@@ -1091,6 +1157,62 @@ TEST(ItaniumHandlerBodies, AGuardedStepCanLeaveAStraightGroup) {
   EXPECT_EQ(llvm::StringRef(Other).count("goto L_401040;"), 1u) << Other;
   EXPECT_EQ(llvm::StringRef(Other).count("goto L_401050;"), 2u) << Other;
   EXPECT_EQ(Other.find("eh_landed"), std::string::npos) << Other;
+}
+
+TEST(ItaniumHandlerBodies, BothArmsMustAgreeOnTheSharedLanding) {
+  constexpr va_t Outer = kPad + 16;
+  auto Source = [&](va_t LastPad, bool Entered, bool Plain = false) {
+    auto A = statement(callAt("first", kRisky, kCall, true), kCall);
+    auto B = statement(callAt("second", kRisky2, kOther, true), kOther);
+    auto C = statement(callAt("last", kRelease, kLater, true), kLater);
+    auto Sites =
+        cleanupSites({{kCall, Outer}, {kOther, Outer}, {kLater, LastPad}});
+    auto Decide = branch(call("take", kDtor, {}), {B});
+    Decide.Kind = StmtKind::IfElse;
+    Decide.ElseBody = {C};
+    if (Plain) {
+      Decide.ElseBody = {assign(3, constant(1))};
+      Sites = cleanupSites({{kCall, Outer}, {kOther, Outer}});
+    }
+    std::vector<HighStmt> Body;
+    if (Entered) {
+      HighStmt Jump;
+      Jump.Kind = StmtKind::Goto;
+      Jump.GotoTarget = kLater;
+      Body = {assign(3, constant(0)), branch(use(3), {Jump})};
+    }
+    Body.insert(Body.end(), {assign(1, constant(1)),
+                             branch(use(1), {A, Decide}), ret(constant(0))});
+    auto F = cleanupFunction(std::move(Sites), std::move(Body),
+                             {statement(call("release", kBeginCatch, {}, true)),
+                              anchor(Outer), resume(exception())});
+    return body(emit(located(F), /*Structured=*/false));
+  };
+  const auto C = Source(Outer, false);
+  const llvm::StringRef Code(C);
+  EXPECT_EQ(Code.count("neverd_eh_invoke("), 3u) << C;
+  EXPECT_EQ(Code.count("if (eh_landed) break;"), 3u) << C;
+  EXPECT_EQ(Code.count("goto L_401050;"), 1u) << C;
+  EXPECT_EQ(Code.count("take("), 1u) << C;
+  EXPECT_LT(C.find("if (eh_landed) break;"), C.find("take(")) << C;
+  const auto Second = C.find("neverd_eh_invoke(", C.find("take("));
+  const auto Alternate = C.find("} else {", Second);
+  EXPECT_LT(Second, Alternate) << C;
+  EXPECT_LT(Alternate, C.rfind("neverd_eh_invoke(")) << C;
+  EXPECT_LT(C.rfind("if (eh_landed) break;"), C.find("goto L_401050;")) << C;
+
+  const auto Plain = Source(Outer, false, true);
+  EXPECT_EQ(llvm::StringRef(Plain).count("neverd_eh_invoke("), 2u) << Plain;
+  EXPECT_EQ(llvm::StringRef(Plain).count("if (eh_landed) break;"), 0u) << Plain;
+  for (bool Entered : {false, true}) {
+    const auto Other = Source(Entered ? Outer : kPad, Entered);
+    EXPECT_EQ(llvm::StringRef(Other).count("neverd_eh_invoke("), 3u) << Other;
+    EXPECT_EQ(Other.find("eh_landed"), std::string::npos) << Other;
+    EXPECT_EQ(llvm::StringRef(Other).count("goto L_401050;"), Entered ? 3u : 2u)
+        << Other;
+    if (!Entered)
+      EXPECT_NE(Other.find("goto L_401040;"), std::string::npos) << Other;
+  }
 }
 
 TEST(ItaniumHandlerBodies, TwoCallsCanShareBothLandingValues) {
@@ -1304,6 +1426,64 @@ TEST(ItaniumHandlerBodies, LaterFailuresSkipOnlyTheEarlierCleanup) {
   EXPECT_EQ(Crossed.find("} while (0);"), std::string::npos) << Crossed;
 }
 
+TEST(ItaniumHandlerBodies, DistinctPadNamesCanShareADistantFailureEdge) {
+  constexpr va_t First = kPad + 8, Other = kPad + 0x10, End = kPad + 0x30;
+  constexpr va_t Final = kLater + 8;
+  auto Source = [&](bool Forward, bool Work, bool Inside) {
+    auto Open = statement(callAt("open_part", kRisky, kCall, true), kCall);
+    auto Read = statement(callAt("read_part", kRisky2, kOther, true), kOther);
+    auto Close =
+        statement(callAt("close_part", kRelease, kLater, true), kLater);
+    auto Done = statement(callAt("finalize", kDtor, Final, true), Final);
+    auto Table = cleanupSites(
+        {{kCall, First}, {kOther, Other}, {kLater, First}, {Final, kPad}});
+    HighStmt Jump;
+    Jump.Kind = StmtKind::Goto;
+    Jump.GotoTarget = End;
+    auto Extra = statement(call("release_extra", kDtor, {exception()}, true));
+    std::vector<HighStmt> Pad{
+        statement(call("release_final", kBeginCatch, {}, true)), anchor(First)};
+    if (Forward)
+      Pad.push_back(Jump);
+    if (Work && !Forward)
+      Pad.push_back(Extra);
+    Pad.push_back(anchor(Other));
+    if (Work && Forward)
+      Pad.push_back(Extra);
+    if (Forward)
+      Pad.push_back(Jump);
+    Pad.push_back(anchor(End));
+    Pad.push_back(resume(exception()));
+    if (Inside)
+      Pad.insert(Pad.begin(), branch(call("pending", kBeginCatch, {}),
+                                     {anchor(Other), Extra, Jump}));
+    auto Arm = branch(use(1), {Open, Read, Close});
+    auto F = cleanupFunction(
+        std::move(Table), {assign(1, constant(1)), Arm, Done, ret(constant(0))},
+        std::move(Pad));
+    return body(emit(located(F), /*Structured=*/false));
+  };
+  for (bool Forward : {false, true}) {
+    SCOPED_TRACE(Forward);
+    const auto C = Source(Forward, false, false);
+    const llvm::StringRef Code(C);
+    EXPECT_EQ(Code.count("neverd_eh_invoke("), 4u) << C;
+    EXPECT_EQ(Code.count("&guarded_eh_pad_401048,"), 2u) << C;
+    EXPECT_EQ(Code.count("&guarded_eh_pad_401050,"), 1u) << C;
+    EXPECT_EQ(Code.count("if (eh_landed) break;"), 3u) << C;
+    EXPECT_EQ(Code.count("goto L_401048;"), 1u) << C;
+    EXPECT_EQ(Code.count("goto L_401050;"), 0u) << C;
+    EXPECT_LT(C.find("L_401048:"), C.find("L_401050:")) << C;
+    EXPECT_LT(C.find("L_401050:"), C.find("_Unwind_Resume(")) << C;
+    const auto Separate = Source(Forward, true, false);
+    EXPECT_NE(Separate.find("goto L_401050;"), std::string::npos) << Separate;
+    EXPECT_EQ(Separate.find("eh_landed"), std::string::npos) << Separate;
+  }
+  const auto Inside = Source(false, false, true);
+  EXPECT_NE(Inside.find("goto L_401050;"), std::string::npos) << Inside;
+  EXPECT_LT(Inside.find("L_401050:"), Inside.find("release_extra(")) << Inside;
+}
+
 TEST(ItaniumHandlerBodies, AdjacentPadNamesShareOnlyAnEmptyLanding) {
   constexpr va_t Later = kPad + 0x10;
   auto Source = [&](bool Reversed, bool Work) {
@@ -1483,6 +1663,31 @@ TEST(ItaniumHandlerBodies, GuardedReturnAndStoppingCallBothEndTheNormalPath) {
   EXPECT_EQ(Entered.find("} while (0);"), std::string::npos) << Entered;
 }
 
+void checkLandingSpans(const HighFunc &F, const HighSourceMap &Locations,
+                       llvm::StringRef C, llvm::StringRef FirstLabel,
+                       llvm::StringRef Transfer) {
+  CSourceMap Map;
+  Map.HighSources = &Locations;
+  CEmitterOptions Options;
+  Options.EmitIncludes = false;
+  Options.EmitComments = false;
+  Options.StructuredExceptionSyntax = false;
+  Options.Format = BinaryFormat::ELF;
+  Options.SourceMap = &Map;
+  std::string Mapped;
+  llvm::raw_string_ostream Out(Mapped);
+  ASSERT_TRUE(HighCEmitter().emit({F}, Out, Options));
+  Out.flush();
+  EXPECT_EQ(C, Mapped);
+  ASSERT_EQ(Map.Anchors.size(), 2u);
+  const auto Span = [&](size_t I) {
+    const auto &A = Map.Anchors[I];
+    return llvm::StringRef(Mapped).slice(A.Span.Begin, A.Span.End);
+  };
+  EXPECT_TRUE(Span(0).contains(FirstLabel));
+  EXPECT_TRUE(Span(1).contains(Transfer));
+}
+
 TEST(ItaniumHandlerBodies, AdjacentPadsShareAJumpButKeepTheirOwnLocations) {
   constexpr va_t Middle = kPad + 0x10;
   constexpr va_t Last = kPad + 0x20;
@@ -1554,26 +1759,7 @@ TEST(ItaniumHandlerBodies, AdjacentPadsShareAJumpButKeepTheirOwnLocations) {
       return;
     }
     EXPECT_LT(SecondLabel, Jump) << C;
-    CSourceMap Map;
-    Map.HighSources = &Locations;
-    CEmitterOptions Options;
-    Options.EmitIncludes = false;
-    Options.EmitComments = false;
-    Options.StructuredExceptionSyntax = false;
-    Options.Format = BinaryFormat::ELF;
-    Options.SourceMap = &Map;
-    std::string Mapped;
-    llvm::raw_string_ostream Out(Mapped);
-    ASSERT_TRUE(HighCEmitter().emit({F}, Out, Options));
-    Out.flush();
-    EXPECT_EQ(C, Mapped);
-    ASSERT_EQ(Map.Anchors.size(), 2u);
-    const auto Span = [&](size_t I) {
-      const auto &A = Map.Anchors[I];
-      return llvm::StringRef(Mapped).slice(A.Span.Begin, A.Span.End);
-    };
-    EXPECT_TRUE(Span(0).contains("L_401040:"));
-    EXPECT_TRUE(Span(1).contains("goto L_401070;"));
+    checkLandingSpans(F, Locations, C, "L_401040:", "goto L_401070;");
   };
   for (bool Nested : {false, true}) {
     for (bool Marked : {false, true}) {
@@ -1635,10 +1821,83 @@ TEST(ItaniumHandlerBodies, AnEmptyPadCanPointAcrossOtherEmptyEntries) {
   EXPECT_NE(Back.rfind("goto L_401040;"), std::string::npos) << Back;
 }
 
+TEST(ItaniumHandlerBodies, ADetachedRelayCanJoinALaterPeerButNotItsWork) {
+  constexpr va_t Last = kEntry + 0x30, Left = kPad + 0x10, Other = kPad + 0x20;
+  constexpr va_t Right = kPad + 0x30, Detour = kPad + 0x34,
+                 Finish = kPad + 0x38;
+  auto Source = [&](bool Detached, bool Marked, bool HasWork) {
+    auto Sites = cleanupSites(
+        {{kCall, kPad}, {kOther, Left}, {kLater, Other}, {Last, Right}});
+    auto First = statement(callAt("first", kRisky, kCall, true), kCall);
+    auto Second = statement(callAt("second", kRisky2, kOther, true), kOther);
+    auto Third = statement(callAt("third", kRelease, kLater, true), kLater);
+    auto Fourth = assign(1, callAt("fourth", kRelease + 16, Last), Last);
+    auto F = cleanupFunction(std::move(Sites),
+                             {First, Second, Third, Fourth, ret(use(1))},
+                             {statement(call("handle", kDtor, {}, true))});
+    auto Jump = [](va_t From, va_t To) {
+      auto J = anchor(From);
+      J.Kind = StmtKind::Goto;
+      J.GotoTarget = To;
+      return J;
+    };
+    if (Detached)
+      F.Body.push_back(ret(constant(7)));
+    const size_t From = F.Body.size();
+    F.Body.push_back(Jump(Left, Finish));
+    F.Body.push_back(anchor(Other));
+    F.Body.push_back(statement(call("other_work", kBeginCatch, {}, true)));
+    F.Body.push_back(Jump(Other + 4, Detour));
+    if (Marked) {
+      auto Entry = anchor(Right);
+      Entry.Kind = StmtKind::Nop;
+      F.Body.push_back(Entry);
+    }
+    if (HasWork)
+      F.Body.push_back(
+          statement(callAt("right_work", kDtor, Right, true), Right));
+    const size_t To = F.Body.size();
+    F.Body.push_back(Jump(Right, Finish));
+    F.Body.push_back(anchor(Detour));
+    F.Body.push_back(ret(constant(9)));
+    F.Body.push_back(anchor(Finish));
+    F.Body.push_back(resume(exception()));
+    F = located(F);
+    const auto C = emit(F, /*Structured=*/false);
+    if (Detached && !HasWork) {
+      const HighSourceMap Locations{
+          observeHighStatement(F.Entry, {Left, 0}, F.Body[From]),
+          observeHighStatement(F.Entry, {Right, 0}, F.Body[To])};
+      checkLandingSpans(F, Locations, C, "L_401050:", "goto L_401078;");
+    }
+    return body(C);
+  };
+  for (bool Marked : {false, true}) {
+    const auto Together = Source(true, Marked, false);
+    const llvm::StringRef Text(Together);
+    EXPECT_EQ(Text.count("goto L_401078;"), 1u) << Together;
+    EXPECT_LT(Text.find("other_work("), Text.find("L_401050:")) << Together;
+    EXPECT_LT(Text.find("L_401050:"), Text.find("L_401070:")) << Together;
+    EXPECT_LT(Text.find("L_401070:"), Text.find("goto L_401078;")) << Together;
+    EXPECT_LT(Text.find("goto L_401078;"), Text.find("L_401074:")) << Together;
+    EXPECT_LT(Text.find("L_401074:"), Text.find("return 9;")) << Together;
+    const auto Falls = Source(false, Marked, false);
+    EXPECT_EQ(llvm::StringRef(Falls).count("goto L_401078;"), 2u) << Falls;
+    EXPECT_LT(Falls.find("L_401050:"), Falls.find("other_work(")) << Falls;
+    const auto Separate = Source(true, Marked, true);
+    EXPECT_LT(Separate.find("L_401050:"), Separate.find("other_work("))
+        << Separate;
+    EXPECT_LT(Separate.find("goto L_401078;"), Separate.find("right_work("))
+        << Separate;
+  }
+}
+
 TEST(ItaniumHandlerBodies, ADetachedPadKeepsItsLabelAtTheCleanup) {
   constexpr va_t LastCall = kEntry + 0x30;
   constexpr va_t Relay = kPad + 0x10, Other = kPad + 0x20, Shared = kPad + 0x30;
-  auto Source = [&](bool FallsThrough, bool Marked, bool EmptyFirst = false) {
+  enum class Check { None, BeforeLabel, AfterLabel, Action, NestedEntry };
+  auto Source = [&](bool FallsThrough, bool Marked, bool EmptyFirst = false,
+                    Check Place = Check::None) {
     auto Sites = cleanupSites(
         {{kCall, kPad}, {kOther, Relay}, {kLater, Other}, {LastCall, Shared}});
     auto First = statement(callAt("first", kRisky, kCall, true), kCall);
@@ -1667,7 +1926,19 @@ TEST(ItaniumHandlerBodies, ADetachedPadKeepsItsLabelAtTheCleanup) {
     F.Body.push_back(Jump);
     F.Body.push_back(anchor(Other));
     F.Body.push_back(statement(call("release_other", kBeginCatch, {}, true)));
+    auto Decide = branch(call("finish", kRisky2, {}), {ret(constant(9))});
+    if (Place == Check::BeforeLabel)
+      F.Body.push_back(Decide);
+    if (Place == Check::Action || Place == Check::NestedEntry) {
+      auto Guard = branch(call("ready", kRisky2, {}),
+                          {statement(call("adjust", kDtor, {}, true))});
+      if (Place == Check::NestedEntry)
+        Guard.Body.insert(Guard.Body.begin(), anchor(Shared));
+      F.Body.push_back(Guard);
+    }
     F.Body.push_back(anchor(Shared));
+    if (Place == Check::AfterLabel)
+      F.Body.push_back(Decide);
     F.Body.push_back(resume(exception()));
     return body(emit(located(F), /*Structured=*/false));
   };
@@ -1679,6 +1950,28 @@ TEST(ItaniumHandlerBodies, ADetachedPadKeepsItsLabelAtTheCleanup) {
     EXPECT_EQ(Text.count("neverd_eh_invoke("), 4u) << C;
     EXPECT_TRUE(Text.contains("L_401050:\nL_401070:")) << C;
     EXPECT_LT(C.find("release_other("), C.find("L_401050:")) << C;
+    // An unrelated later choice cannot disable an otherwise
+    // landing. A conditional return is not a plain action.
+    const auto Later = Source(false, Marker, false, Check::AfterLabel);
+    EXPECT_NE(Later.find("L_401050:\nL_401070:"), std::string::npos) << Later;
+    EXPECT_LT(Later.find("release_other("), Later.find("L_401050:")) << Later;
+    EXPECT_LT(Later.find("L_401070:"), Later.find("finish(")) << Later;
+    const auto Earlier = Source(false, Marker, false, Check::BeforeLabel);
+    EXPECT_LT(Earlier.find("L_401050:"), Earlier.rfind("goto L_401070;"))
+        << Earlier;
+    EXPECT_LT(Earlier.rfind("goto L_401070;"), Earlier.find("finish("))
+        << Earlier;
+    EXPECT_LT(Earlier.find("finish("), Earlier.find("L_401070:")) << Earlier;
+    const auto Skip = Source(false, Marker, false, Check::Action);
+    EXPECT_NE(Skip.find("L_401050:\nL_401070:"), std::string::npos) << Skip;
+    EXPECT_LT(Skip.find("ready("), Skip.find("adjust(")) << Skip;
+    EXPECT_LT(Skip.find("adjust("), Skip.find("L_401050:")) << Skip;
+    const auto Inside = Source(false, Marker, false, Check::NestedEntry);
+    EXPECT_LT(Inside.find("L_401050:"), Inside.rfind("goto L_401070;"))
+        << Inside;
+    EXPECT_LT(Inside.rfind("goto L_401070;"), Inside.find("ready(")) << Inside;
+    EXPECT_LT(Inside.find("ready("), Inside.find("L_401070:")) << Inside;
+    EXPECT_LT(Inside.find("L_401070:"), Inside.find("adjust(")) << Inside;
     // The first pad jumps to its neighbour. That jump may have
     // disappeared already, so the second must still skip release_other.
     const auto Neighbour = Source(false, Marker, true);
