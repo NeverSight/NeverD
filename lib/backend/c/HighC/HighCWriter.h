@@ -537,7 +537,7 @@ public:
   bool tryWriteStackCheck(llvm::ArrayRef<HighStmt> Stmts, size_t &I,
                           int Indent);
   /// The control statement joined by the function's last return, if any.
-  static const HighStmt *finalJoinControl(llvm::ArrayRef<HighStmt> Body);
+  const HighStmt *finalJoinControl(llvm::ArrayRef<HighStmt> Body) const;
   /// Print a terminal choice's result where each arm produces it.
   bool tryWriteFinalChoice(const HighStmt &Choice, const HighStmt &Ret,
                            int Indent, const HighStmt *Check = nullptr);
