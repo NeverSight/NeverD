@@ -1,12 +1,16 @@
 """Test how image observations are combined with explicit workload options."""
+import argparse
 import gzip
 import hashlib
 import io
 import json
 from pathlib import Path
+import shutil
 import struct
 import sys
+import tempfile
 import unittest
+from unittest import mock
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -16,7 +20,7 @@ from linux_module_providers import provider_paths
 from prepare_linux_kernel import (arm64_task, bitmap_arguments, driver_btf_types, driver_layouts, driver_types,
                                   module_options, per_cpu_template, queue_layout, socket_buffer_layout,
                                   driver_object_groups, scoped_driver_types, tty_termios, xarray_roots)
-from linux_device_tree import device_tree_node, node_properties, parse_tree, read_tree
+from linux_device_tree import add_overlay_arguments, device_tree_node, node_properties, parse_tree, read_tree
 from linux_module_catalogue import DriverAliases, device_bus, of_node
 
 
@@ -54,7 +58,85 @@ def device_tree(model=b"demo\0", child=b"sensor@a", extra=b"", duplicate=False):
     return header + bytes(16) + data + names
 
 
+def tree_overlay(value=55, target=b"/sensor@a\0"):
+    """A path-based DT overlay that modifies a single cell."""
+    def node(name):
+        return struct.pack(">I", 1) + name + b"\0" + bytes(-(len(name) + 1) % 4)
+
+    names = b"target-path\0gain\0"
+    data = node(b"") + node(b"fragment@0")
+    data += struct.pack(">III", 3, len(target), 0) + target + bytes(-len(target) % 4)
+    data += node(b"__overlay__") + struct.pack(">4I", 3, 4, 12, value)
+    data += struct.pack(">4I", 2, 2, 2, 9)
+    header = struct.pack(">10I", 0xd00dfeed, 56 + len(data) + len(names), 56, 56 + len(data),
+                         40, 17, 16, 0, len(names), len(data))
+    return header + bytes(16) + data + names
+
+
 class DeviceTreeTests(unittest.TestCase):
+    def test_overlay_selection_preserves_each_container_and_entry_order(self):
+        parser = argparse.ArgumentParser(exit_on_error=False)
+        add_overlay_arguments(parser)
+        self.assertEqual(parser.parse_args([]).overlays, ())
+        args = parser.parse_args(["--dtbo", "a", "--dtbo-index", "2", "--dtbo-index", "0",
+                                  "--dtbo", "b", "--dtbo", "c", "--dtbo-index", "1"])
+        self.assertEqual(args.overlays, ((Path("a"), 2), (Path("a"), 0), (Path("b"), None),
+                                         (Path("c"), 1)))
+        for argv in (["--dtbo-index", "0"], ["--dtbo", "a", "--dtbo-index", "-1"],
+                     ["--dtbo", "a"] * 257):
+            with self.assertRaises(argparse.ArgumentError):
+                parser.parse_args(argv)
+
+    def test_overlay_validates_base_fragments_and_merged_result(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "board.dtbo"
+
+            def apply(index=None, base=None):
+                return read_tree(io.BytesIO(base or device_tree()), overlays=[(path, index)])
+
+            with self.assertRaisesRegex(ValueError, "pending overlays"):
+                apply(base=tree_overlay())
+            for invalid in (device_tree(), tree_overlay(target=b"x"), tree_overlay()[:-1]):
+                path.write_bytes(invalid)
+                with self.assertRaises(ValueError):
+                    apply()
+            path.write_bytes(tree_overlay() * 2)
+            with self.assertRaisesRegex(ValueError, "--dtbo-index"):
+                apply()
+            with mock.patch("linux_device_tree.shutil.which", return_value=None):
+                with self.assertRaisesRegex(ValueError, "fdtoverlay"):
+                    apply(0)
+
+            def merge(command, **kwargs):
+                self.assertEqual(Path(command[2]).read_bytes(), device_tree())
+                self.assertEqual(Path(command[5]).read_bytes(), tree_overlay())
+                Path(command[4]).write_bytes(tree_overlay())
+                return mock.Mock(returncode=0)
+
+            with (mock.patch("linux_device_tree.shutil.which", return_value="fdtoverlay"),
+                  mock.patch("linux_device_tree.subprocess.run", side_effect=merge)):
+                with self.assertRaisesRegex(ValueError, "pending overlays"):
+                    apply(1)
+
+    @unittest.skipUnless(shutil.which("fdtoverlay"), "requires the optional device tree compiler")
+    def test_fdtoverlay_applies_compressed_table_entries_in_the_requested_order(self):
+        raw = [zlib.compress(tree_overlay(25)), gzip.compress(tree_overlay(42))]
+        offset = 96
+        table = struct.pack(">8I", 0xd7b7ab1e, offset + sum(map(len, raw)), 32, 32, 2, 32, 4096, 1)
+        for i, entry in enumerate(raw):
+            table += struct.pack(">8I", len(entry), offset, 0, 0, i + 1, 0, 0, 0)
+            offset += len(entry)
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "board overlays.img"
+            path.write_bytes(table + b"".join(raw))
+            for first, second, expected in ((0, 1, 42), (1, 0, 25)):
+                tree = read_tree(io.BytesIO(device_tree()), overlays=[(path, first), (path, second)])
+                self.assertEqual(tree["/sensor@a"]["gain"], struct.pack(">I", expected))
+                self.assertEqual(tree["/sensor@a"]["status"], b"okay\0")
+            path.write_bytes(tree_overlay(target=b"/missing\0"))
+            with self.assertRaisesRegex(ValueError, "fdtoverlay failed"):
+                read_tree(io.BytesIO(device_tree()), overlays=[(path, None)])
+
     def test_module_node_has_typed_handles_and_raw_values(self):
         tree = parse_tree(device_tree())
         node = device_tree_node(tree, "/sensor@a", device=0x1000, fwnode=0x2000,

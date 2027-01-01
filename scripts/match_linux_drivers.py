@@ -15,11 +15,11 @@ import subprocess
 import sys
 
 if __package__:
-    from .linux_device_tree import read_tree
+    from .linux_device_tree import add_overlay_arguments, read_tree
     from .linux_image import module_records
     from .linux_module_catalogue import DriverAliases, device_bus, of_node
 else:
-    from linux_device_tree import read_tree
+    from linux_device_tree import add_overlay_arguments, read_tree
     from linux_image import module_records
     from linux_module_catalogue import DriverAliases, device_bus, of_node
 
@@ -29,6 +29,7 @@ MAX_NODES = 256
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dtb", nargs="?", type=Path, help="DTBs, Android DT table, boot v2 or vendor_boot")
+    add_overlay_arguments(parser)
     parser.add_argument("--dtb-index", type=int)
     query = parser.add_mutually_exclusive_group(required=True)
     query.add_argument("--node", action="append", help="absolute device tree path, repeatable")
@@ -44,7 +45,7 @@ def main():
         parser.error(f"choose at most {MAX_NODES} distinct paths or aliases")
     if args.node and not args.dtb:
         parser.error("--node requires a device tree")
-    if args.modalias and (args.dtb or args.dtb_index is not None):
+    if args.modalias and (args.dtb or args.dtb_index is not None or args.overlays):
         parser.error("--modalias cannot be combined with a device tree")
     try:
         if args.modalias:
@@ -52,7 +53,7 @@ def main():
             rows = [{"modalias": value} for value in args.modalias]
         else:
             with args.dtb.open("rb") as stream:
-                tree = read_tree(stream, args.dtb_index)
+                tree = read_tree(stream, args.dtb_index, overlays=args.overlays)
             rows = [of_node(tree, path) for path in args.node]
             index = DriverAliases()
         if args.modules_alias:

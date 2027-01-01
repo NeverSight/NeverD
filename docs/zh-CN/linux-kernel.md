@@ -279,7 +279,19 @@ python3 scripts/prepare_linux_process.py --kernel /images/boot.img \
   --dt-property /sys/firmware/devicetree/base/compatible libcheck.so > options.json
 ```
 
-输入可用版本 17、兼容版本 16 的[扁平设备树](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html)、[拼接的 DTB 或 Android DT 表](https://source.android.com/docs/core/architecture/bootloader/dtb-images)，也可使用 [boot v2](https://source.android.com/docs/core/architecture/bootloader/boot-image-header) 或 [vendor_boot v3/v4](https://source.android.com/docs/core/architecture/partitions/vendor-boot-partitions) 的 DTB 区域。DT 表 v0/v1 允许多个条目共享完全相同的范围。v1 还支持 zlib 和 gzip。单棵树在解压前后均限 16 MiB，每个容器最多 256 棵。多棵树需要显式选择从零开始的 `--dtb-index`。这个索引与内存盘分片无关。工具不会扫描内核尾部或应用覆盖层。
+输入可用版本 17、兼容版本 16 的[扁平设备树](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html)、[拼接的 DTB 或 Android DT 表](https://source.android.com/docs/core/architecture/bootloader/dtb-images)，也可使用 [boot v2](https://source.android.com/docs/core/architecture/bootloader/boot-image-header) 或 [vendor_boot v3/v4](https://source.android.com/docs/core/architecture/partitions/vendor-boot-partitions) 的 DTB 区域。DT 表 v0/v1 允许多个条目共享完全相同的范围。v1 还支持 zlib 和 gzip。单棵树在解压前后均限 16 MiB，每个容器最多 256 棵。多棵树需要显式选择从零开始的 `--dtb-index`。这个索引与内存盘分片无关。工具不会扫描内核尾部。
+
+使用[设备树覆盖层](https://source.android.com/docs/core/architecture/dto/multiple)时，将设备树编译器提供的 `fdtoverlay` 放在 `PATH` 中。只有 `--dtbo` 需要这个工具。先选基础设备树，再按应用顺序列出覆盖层文件和从零开始的条目索引。下面把 `dtbo.img` 中的第 2 号、第 0 号条目依次应用到 `vendor_boot.img` 中的第 1 号树。
+
+```sh
+python3 scripts/linux_device_tree.py /images/vendor_boot.img --dtb-index 1 \
+  --dtbo /images/dtbo.img --dtbo-index 2 --dtbo-index 0 \
+  --node /soc/sensor@48 --device 0x5a00
+```
+
+每个 `--dtbo-index` 属于前一个 `--dtbo`，重复 `--dtbo` 可切换文件。只有单条目文件可以省略索引。`match_linux_drivers.py`、`prepare_linux_modules.py`、`prepare_linux_kernel.py` 和 `prepare_linux_process.py` 都支持相同的覆盖层参数。三个准备脚本通过 `--dtb` 指定基础镜像。驱动匹配、节点绑定和属性提取都使用合并后的树。工具不会根据硬件编号推断板型或自动选择覆盖层。
+
+每份输入都要通过 FDT 检查。覆盖层至少包含一个指定目标的片段。最多选择 256 个覆盖层，解压后合计不超过 64 MiB。合并结果必须是 16 MiB 以内的完整设备树。目标缺失、输出格式有误或合并工具失败时停止准备。传给 [`fdtoverlay`](https://github.com/dgibson/dtc/blob/v1.7.2/fdtoverlay.c) 的文件均为临时副本。
 
 `--dt-property` 每次只加入一个明确的文件路径。按程序打开的 [Linux 设备树路径](https://github.com/torvalds/linux/blob/v6.12/Documentation/ABI/testing/sysfs-firmware-ofw) 指定。仅读取属性原始字节，保留大端数值、字符串列表中的 NUL 和空属性。未重建 procfs 符号链接或完整的 sysfs 目录。`security-` 前缀、缺失的属性、路径冲突和已明确禁用的接口都会报错。若启动加载器会修改属性，请提供修改后的树。文件内容不用于推断 CPU 数量或授予设备访问权。
 
@@ -3935,6 +3947,15 @@ python3 scripts/linux_device_tree.py /images/board.dtb \
 ```
 
 将输出的 `device_tree` 字段放入 `environment`。请使用镜像中真实存在的节点和驱动收到的来宾指针。输入格式和[进程属性](#读取指定的设备树属性)相同。`--device`、`--of-node`、`--fwnode` 分别声明 `struct device *`、`struct device_node *`、`struct fwnode_handle *`，同一节点可同时声明三种身份。这些地址只用于属性辅助函数，内联结构访问仍需实际来宾内存。
+
+也可通过 `--dtb`、`--node` 和至少一个句柄直接向独立模块配置追加节点。已有的 `--options` 条目会保留，同一类型的重复句柄会被拒绝。这些选项只绑定属性，不设置函数参数，也不分配设备。
+
+```sh
+python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
+  --kernel /images/boot.img --dtb /images/vendor_boot.img --dtb-index 1 \
+  --dtbo /images/dtbo.img --dtbo-index 2 --node /soc/sensor@48 \
+  --device 0x5a00 --options base.json /images/modules/sensor.ko > execution.json
+```
 
 每种句柄都必须符合来宾的指针宽度，避开零值和 Linux 错误指针区间。i386 的第四和第五个参数从栈读取，字符串指针各占 4 字节。数值属性保留声明的单元宽度，包括 64 位单元。
 

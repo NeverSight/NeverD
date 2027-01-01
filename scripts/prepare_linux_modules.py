@@ -24,7 +24,7 @@ import tarfile
 import zlib
 
 if __package__:
-    from .linux_device_tree import read_tree
+    from .linux_device_tree import add_overlay_arguments, read_tree
     from .linux_image import image_headers, kernel_exports, module_imports, module_records
     from .linux_image_zip import image_manifest, package_images
     from .linux_initramfs import vendor_manifest
@@ -34,7 +34,7 @@ if __package__:
     from .linux_module_symbols import check_module_symbols
     from .linux_super import SuperImage
 else:
-    from linux_device_tree import read_tree
+    from linux_device_tree import add_overlay_arguments, read_tree
     from linux_image import image_headers, kernel_exports, module_imports, module_records
     from linux_image_zip import image_manifest, package_images
     from linux_initramfs import vendor_manifest
@@ -91,6 +91,7 @@ def main():
                         help="new directory for the selected package files")
     parser.add_argument("--timeout", type=int, default=240, help="seconds per tool invocation")
     parser.add_argument("--dtb", type=Path, help="select a driver for a device tree node")
+    add_overlay_arguments(parser)
     parser.add_argument("--dtb-index", type=int, help="zero-based tree index")
     parser.add_argument("--node", help="absolute node path for --dtb")
     parser.add_argument("--modules-alias", type=Path, help="matching text modules.alias from depmod")
@@ -123,7 +124,7 @@ def main():
     if inspecting:
         if not args.package or any((args.primary, args.stage_dir, args.package_root, args.kernel,
                                     args.module_dir, args.provider_package, args.ramdisk_index,
-                                    args.dtb, args.dtb_index is not None, args.node, args.modules_alias,
+                                    args.dtb, args.dtb_index is not None, args.overlays, args.node, args.modules_alias,
                                     args.modalias is not None, args.partition)):
             parser.error("list a --package without staging or module selection")
         try:
@@ -150,7 +151,7 @@ def main():
             print(error, file=sys.stderr)
             return 1
         return 0
-    tree_selection = any(arg is not None for arg in (args.dtb, args.dtb_index, args.node))
+    tree_selection = any(arg is not None for arg in (args.dtb, args.dtb_index, args.node)) or bool(args.overlays)
     if by_load:
         if (not args.package or args.primary or tree_selection or args.modules_alias or
                 args.modalias is not None):
@@ -201,7 +202,8 @@ def main():
                 driver = select_modalias(args.modalias, aliases)
         elif args.dtb:
             with args.dtb.open("rb") as source, args.modules_alias.open("rb") as aliases:
-                driver = select_driver(read_tree(source, args.dtb_index), args.node, aliases)
+                driver = select_driver(read_tree(source, args.dtb_index, overlays=args.overlays),
+                                       args.node, aliases)
         with ExitStack() as stack:
             package = None
             kernel = args.kernel

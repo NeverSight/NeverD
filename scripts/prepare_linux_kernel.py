@@ -20,12 +20,14 @@ if __package__:
     from .linux_driver_callbacks import DRIVER_OBJECTS, PERNET, infer_genl, prepare_driver_objects
     from .linux_netdevice import check_layout as check_net_device_layout, net_device_layout
     from .linux_module_providers import import_rows, merge_external_imports, provider_paths
+    from .linux_device_tree import add_node_arguments, selected_node
     from .linux_image import (guest_unsigned, image_bytes, image_headers, image_table, kernel_exports,
                               kernel_parameters, module_imports, unique_object)
 else:
     from linux_driver_callbacks import DRIVER_OBJECTS, PERNET, infer_genl, prepare_driver_objects
     from linux_netdevice import check_layout as check_net_device_layout, net_device_layout
     from linux_module_providers import import_rows, merge_external_imports, provider_paths
+    from linux_device_tree import add_node_arguments, selected_node
     from linux_image import (guest_unsigned, image_bytes, image_headers, image_table, kernel_exports,
                              kernel_parameters, module_imports, unique_object)
 
@@ -3571,6 +3573,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--neverd", default="neverd", help="NeverD CLI path")
     parser.add_argument("--kernel", required=True, type=Path, help="matching image or boot wrapper")
+    parser.add_argument("--dtb", type=Path, help="bind one node from a DTB, DT table, boot v2 or vendor_boot")
+    add_node_arguments(parser, required=False)
     parser.add_argument("--module-id", help="target catalogue ID, default linux.target")
     parser.add_argument("--kernel-id", help="bind the matching --kernel as this execution catalogue ID")
     parser.add_argument("--options", type=Path, help="base execution JSON, preserved on agreement")
@@ -3616,6 +3620,10 @@ def main():
     cli = shutil.which(args.neverd)
     if not cli or args.timeout < 1:
         parser.error("provide an executable CLI and a positive timeout")
+    binding = any(v is not None for v in (args.device, args.of_node, args.fwnode))
+    if args.dtb or args.dtb_index is not None or args.overlays or args.node is not None or binding:
+        if not (args.dtb and args.node and binding) or args.image_only or args.kernel_id:
+            parser.error("use --dtb, --node and a guest handle with a standalone module")
     if args.import_provider and (args.image_only or not args.import_addresses):
         parser.error("--import-provider requires a module and --import-addresses")
     if args.xarray_root:
@@ -3631,6 +3639,13 @@ def main():
     try:
         base = (json.loads(args.options.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
                 if args.options else {})
+        if args.dtb:
+            if not isinstance(base, dict) or not isinstance(base.setdefault("environment", {}), dict):
+                raise ValueError("--dtb requires an environment object")
+            nodes = base["environment"].setdefault("device_tree", [])
+            if not isinstance(nodes, list):
+                raise ValueError("device_tree requires a list of nodes")
+            nodes.append(selected_node(args))
         kernel = image_headers(cli, args.kernel, args.timeout)
         module = None if args.image_only else image_headers(cli, args.module, args.timeout)
         has_idr = False

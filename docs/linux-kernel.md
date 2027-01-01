@@ -630,7 +630,33 @@ entries may share an identical extent. Version 1 also supports zlib and
 gzip entries. A tree has a 16 MiB limit before and after decompression.
 A container holds up to 256 trees. Supply a zero-based `--dtb-index` for
 multiple entries. The vendor ramdisk index is independent. The reader
-does not search the kernel for appended trees or apply overlays.
+does not search the kernel for appended trees.
+
+For a board with [device tree overlays](https://source.android.com/docs/core/architecture/dto/multiple),
+put `fdtoverlay` from the device tree compiler on `PATH`. Only `--dtbo`
+needs this tool. Select the base first, then list the overlay files and
+their zero-based entry indexes in application order. This example applies
+entries 2 and 0 of a single `dtbo.img` to tree 1 in `vendor_boot.img`.
+
+```sh
+python3 scripts/linux_device_tree.py /images/vendor_boot.img --dtb-index 1 \
+  --dtbo /images/dtbo.img --dtbo-index 2 --dtbo-index 0 \
+  --node /soc/sensor@48 --device 0x5a00
+```
+
+An index belongs to the preceding `--dtbo`. Repeat `--dtbo` to switch
+files. Omit the index only for a single entry. The same options work
+with `match_linux_drivers.py`, `prepare_linux_modules.py`,
+`prepare_linux_kernel.py` and `prepare_linux_process.py`. For those
+preparation scripts, supply the base image with `--dtb`. Matching,
+binding and property selection use the merged tree. NeverD does not
+infer the board or choose overlays based on hardware IDs.
+
+Each input must pass the FDT checks. An overlay must include a fragment
+with a target. There can be up to 256 selected overlays and 64 MiB of
+decoded overlays in total. The output must be a complete tree within
+16 MiB. Missing targets, invalid output and tool failures stop preparation.
+Only temporary copies are passed to [`fdtoverlay`](https://github.com/dgibson/dtc/blob/v1.7.2/fdtoverlay.c).
 
 Each `--dt-property` adds one literal catalogue path. Use the
 [Linux device tree paths](https://github.com/torvalds/linux/blob/v6.12/Documentation/ABI/testing/sysfs-firmware-ofw)
@@ -6953,6 +6979,19 @@ as process preparation. `--device`, `--of-node` and `--fwnode` declare a
 `struct device *`, `struct device_node *` and `struct fwnode_handle *`
 respectively. One node can have all three typed identities. This binds
 only the property helpers. Inline structure access needs actual guest RAM.
+
+To add one node directly to a standalone module configuration, supply
+`--dtb`, `--node` and at least one handle. Existing entries in `--options`
+are retained. Duplicate handles of the same type are rejected. These
+arguments bind properties and do not set function arguments or allocate
+a device.
+
+```sh
+python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
+  --kernel /images/boot.img --dtb /images/vendor_boot.img --dtb-index 1 \
+  --dtbo /images/dtbo.img --dtbo-index 2 --node /soc/sensor@48 \
+  --device 0x5a00 --options base.json /images/modules/sensor.ko > execution.json
+```
 
 Typed handles must fit the guest pointer width and avoid zero and the
 Linux error pointer range. On i386 the fourth and fifth arguments are

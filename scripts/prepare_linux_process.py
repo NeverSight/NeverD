@@ -17,11 +17,11 @@ import sys
 
 if __package__:
     from .linux_cpu_topology import cpu_topology
-    from .linux_device_tree import property_files, read_tree
+    from .linux_device_tree import add_overlay_arguments, property_files, read_tree
     from .linux_image import image_headers, kernel_parameters, unique_object
 else:
     from linux_cpu_topology import cpu_topology
-    from linux_device_tree import property_files, read_tree
+    from linux_device_tree import add_overlay_arguments, property_files, read_tree
     from linux_image import image_headers, kernel_parameters, unique_object
 
 
@@ -176,6 +176,7 @@ def main():
     parser.add_argument("--proc-config", action="store_true",
                         help="include the original /proc/config.gz for CONFIG_IKCONFIG_PROC=y")
     parser.add_argument("--dtb", type=Path, help="DTBs, Android DT table, boot v2 or vendor_boot v3/v4")
+    add_overlay_arguments(parser)
     parser.add_argument("--dtb-index", type=int, help="zero-based tree index for --dtb")
     parser.add_argument("--dt-property", action="append", default=[],
                         help="exact /proc/device-tree/ or sysfs property path to expose, repeatable")
@@ -185,13 +186,13 @@ def main():
     cli = shutil.which(args.neverd)
     if not cli or args.timeout < 1:
         parser.error("provide an executable CLI and a positive timeout")
-    if bool(args.dtb) != bool(args.dt_property) or (args.dtb_index is not None and not args.dtb):
+    if bool(args.dtb) != bool(args.dt_property) or ((args.dtb_index is not None or args.overlays) and not args.dtb):
         parser.error("use --dtb with at least one --dt-property and optionally --dtb-index")
     try:
         tree = None
         if args.dtb:
             with args.dtb.open("rb") as source:
-                tree = read_tree(source, args.dtb_index)
+                tree = read_tree(source, args.dtb_index, overlays=args.overlays)
         base = (json.loads(args.options.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
                 if args.options else {})
         topology = None
