@@ -692,10 +692,14 @@ class BTFIntegerCallIndex final : private TableIndex {
     if (!T)
       return std::nullopt;
     switch (T->Kind) {
-    case BTF_KIND_PTR:
+    case BTF_KIND_PTR: {
       if (T->Count || T->Flag)
         return std::nullopt;
-      return BTFScalar{uint8_t(PointerBytes), false, true};
+      const auto *Object = unqualified(T->Value);
+      return BTFScalar{uint8_t(PointerBytes), false, true,
+                       Object &&
+                           (Object->record() || Object->Kind == BTF_KIND_FWD)};
+    }
     case BTF_KIND_INT: {
       const auto Bits = T->word(0);
       if (T->Count || T->Flag || T->Value > PointerBytes ||

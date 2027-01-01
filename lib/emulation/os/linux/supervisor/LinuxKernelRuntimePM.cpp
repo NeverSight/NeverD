@@ -29,7 +29,7 @@ constexpr int Again = 11, Access = 13, Busy = 16, Invalid = 22;
 
 llvm::Error decodeLayout(const j::Object &O, KernelRuntimePM::Layout &L) {
   if (auto E = keys(O, {"usage_count", "disable_depth", "runtime_status",
-                        "last_status", "runtime_error"}))
+                        "last_status", "runtime_error", "autosuspend_delay"}))
     return E;
   uint32_t Previous = 0;
   const auto Field = [&](llvm::StringRef Name, uint32_t &Value) -> llvm::Error {
@@ -50,7 +50,42 @@ llvm::Error decodeLayout(const j::Object &O, KernelRuntimePM::Layout &L) {
   if (O.get("last_status"))
     if (auto E = Field("last_status", L.Last.emplace()))
       return E;
-  return Field("runtime_error", L.Error);
+  if (auto E = Field("runtime_error", L.Error))
+    return E;
+  if (O.get("autosuspend_delay"))
+    return Field("autosuspend_delay", L.Delay.emplace());
+  return llvm::Error::success();
+}
+
+bool isPolicy(llvm::StringRef Name) {
+  return Name == "pm_runtime_allow" || Name == "pm_runtime_forbid" ||
+         Name == "pm_runtime_set_autosuspend_delay" ||
+         Name == "__pm_runtime_use_autosuspend";
+}
+
+llvm::Error decodePolicy(const j::Object &O, Transaction &T) {
+  if (T.Function == "pm_runtime_allow" || T.Function == "pm_runtime_forbid")
+    return keys(O, {"op", "device", "usage"});
+
+  const bool Set = T.Function == "pm_runtime_set_autosuspend_delay";
+  if (auto E =
+          keys(O, {"op", "device", "usage", Set ? "delay" : "use", "defer"}))
+    return E;
+  if (Set) {
+    auto Delay = O.getInteger("delay");
+    if (!Delay || *Delay < INT32_MIN || *Delay > INT32_MAX)
+      return failure("expected a signed 32-bit autosuspend delay");
+    T.Argument = uint32_t(*Delay);
+  } else {
+    auto Use = O.getBoolean("use");
+    if (!Use)
+      return failure("expected a boolean autosuspend setting");
+    T.Argument = uint32_t(*Use);
+    T.Boolean = true;
+  }
+  if (O.get("defer"))
+    return boolean(O, "defer", T.Defer);
+  return llvm::Error::success();
 }
 
 llvm::Error decodeCall(const j::Object &O, Transaction &T, uint64_t Limit,
@@ -73,6 +108,8 @@ llvm::Error decodeCall(const j::Object &O, Transaction &T, uint64_t Limit,
   }
 
   const auto &Name = T.Function;
+  if (isPolicy(Name))
+    return decodePolicy(O, T);
   if (Name == "pm_runtime_get_if_in_use") {
     // Older kernels inline this call using the two-argument get_if_active.
     if (Legacy.value_or(false))
@@ -157,7 +194,71 @@ llvm::Error decodeCall(const j::Object &O, Transaction &T, uint64_t Limit,
 /// Model only a stable state at the import boundary. No workqueue, parent,
 /// supplier, accounting clock or hardware callbacks run in this service.
 struct DevicePower {
-  uint32_t Usage = 0, DepthWord = 0, Status = 0, Last = 0, Error = 0;
+  uint32_t Usage = 0, DepthWord = 0, Status = 0, Last = 0, Error = 0, Delay = 0;
+
+  // These two policy bits share the first four bytes with disable_depth.
+  // The optional extended layout identifies the supported bit positions.
+  static constexpr uint32_t RuntimeAuto = 1U << 7, UseAutosuspend = 1U << 11;
+
+  llvm::Expected<int> applyPolicy(const Transaction &T) {
+    const bool Enabled = !(DepthWord & 7) && !Error;
+    const auto Block = [&]() -> llvm::Expected<int> {
+      if (Usage == INT32_MAX)
+        return failure("runtime PM usage count overflow");
+      ++Usage;
+      if (Enabled)
+        Status = Active;
+      return 0;
+    };
+    if (T.Function == "pm_runtime_forbid") {
+      if (!(DepthWord & RuntimeAuto))
+        return 0;
+      DepthWord &= ~RuntimeAuto;
+      return Block();
+    }
+    if (T.Function == "pm_runtime_allow") {
+      if (DepthWord & RuntimeAuto)
+        return 0;
+      if (!Usage)
+        return failure("unbalanced runtime PM allow");
+      DepthWord |= RuntimeAuto;
+      --Usage;
+      // The corresponding idle request is asynchronous.
+      return 0;
+    }
+
+    // update_autosuspend holds exactly one reference while the device
+    // uses autosuspend with a negative delay, regardless of the order in
+    // which the two settings change.
+    const auto Prevented = [&] {
+      return (DepthWord & UseAutosuspend) && Delay > INT32_MAX;
+    };
+    const bool WasBlocked = Prevented();
+    if (T.Function == "pm_runtime_set_autosuspend_delay")
+      Delay = *T.Argument;
+    else if (*T.Argument)
+      DepthWord |= UseAutosuspend;
+    else
+      DepthWord &= ~UseAutosuspend;
+    if (Prevented()) {
+      if (T.Defer)
+        return failure("negative autosuspend delay cannot defer an idle");
+      if (!WasBlocked)
+        return Block();
+      return 0;
+    }
+    if (WasBlocked) {
+      if (!Usage)
+        return failure("unbalanced autosuspend reference");
+      --Usage;
+    }
+    const bool Idle = Enabled && !Usage && Status == Active;
+    if (T.Defer && (!Idle || !(DepthWord & UseAutosuspend) || !Delay))
+      return failure("unused autosuspend deferral");
+    if (Idle && !T.Defer)
+      Status = Suspended;
+    return 0;
+  }
 
   llvm::Expected<int> apply(const Transaction &T, bool HasLast) {
     if (Usage > INT32_MAX || (T.ExpectedUsage && *T.ExpectedUsage != Usage))
@@ -165,6 +266,8 @@ struct DevicePower {
     if (Status != Active && Status != Suspended)
       return failure("runtime PM device is in transition");
     const auto &Name = T.Function;
+    if (isPolicy(Name))
+      return applyPolicy(T);
     const auto Depth = DepthWord & 7;
     if (Name == "pm_runtime_enable") {
       if (!Depth)
@@ -264,16 +367,18 @@ llvm::Expected<KernelRuntimePM> decodeRuntimePM(const j::Value &Input,
   const auto *Records = O->getArray("transactions");
   if (!Records || Records->empty() || Records->size() > 4096)
     return failure("runtime_pm requires 1 to 4096 transactions");
-  const uint64_t Limit =
-      (I386 ? UINT32_MAX : UINT64_MAX) - 4095 - Result.Fields.Error - 3;
+  const auto End = Result.Fields.Delay.value_or(Result.Fields.Error);
+  const uint64_t Limit = (I386 ? UINT32_MAX : UINT64_MAX) - 4095 - End - 3;
   std::optional<bool> Legacy;
   for (const auto &Row : *Records) {
     const auto *Call = Row.getAsObject();
     if (!Call)
       return failure("runtime_pm transaction requires an object");
-    if (auto E = decodeCall(*Call, Result.Transactions.emplace_back(), Limit,
-                            Legacy))
+    auto &T = Result.Transactions.emplace_back();
+    if (auto E = decodeCall(*Call, T, Limit, Legacy))
       return std::move(E);
+    if (isPolicy(T.Function) && !Result.Fields.Delay)
+      return failure("runtime PM policy requires the autosuspend layout");
   }
   return Result;
 }
@@ -291,17 +396,16 @@ llvm::Error KernelServices::runtimePMCall(ExecutionBackend &CPU,
     return failure("runtime PM operation, device or argument mismatch");
 
   const auto &F = RuntimePM.Fields;
+  const bool Policy = isPolicy(Name);
   DevicePower State;
   struct Field {
     uint32_t Offset;
     uint32_t &Value;
     uint8_t Bytes[4] = {};
-  } Fields[] = {{F.Usage, State.Usage},
-                {F.Depth, State.DepthWord},
-                {F.Status, State.Status},
-                {F.Last.value_or(0), State.Last},
-                {F.Error, State.Error}};
-  const unsigned Bytes = F.Last ? 20 : 16;
+  } Fields[] = {{F.Usage, State.Usage},   {F.Depth, State.DepthWord},
+                {F.Status, State.Status}, {F.Last.value_or(0), State.Last},
+                {F.Error, State.Error},   {Policy ? *F.Delay : 0, State.Delay}};
+  const unsigned Bytes = (F.Last ? 20 : 16) + (Policy ? 4 : 0);
   if (Bytes > limits::emulation::kLinuxKernelMaxServiceBytes - Transferred)
     return failure("kernel memory helper budget exhausted");
   for (auto &Field : Fields) {
@@ -329,7 +433,7 @@ llvm::Error KernelServices::runtimePMCall(ExecutionBackend &CPU,
     }
   if (auto E = storePatches(CPU, Outputs))
     return E;
-  if (Name != "pm_runtime_enable" && Name != "__pm_runtime_disable")
+  if (!Policy && Name != "pm_runtime_enable" && Name != "__pm_runtime_disable")
     if (auto E = CPU.writeRegister(
             ABI.info().Result, {uint64_t(*Result) & ABI.info().wordMax(), 0}))
       return E;

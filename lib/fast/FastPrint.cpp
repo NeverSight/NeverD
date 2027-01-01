@@ -8445,10 +8445,16 @@ void FunctionPrinter::findPointers(
     if (Known)
       if (const RecordName Of = W.record(Known->Records); namesRecord(Of))
         return recordPointee(Of);
-    if (!(W.Seen & Other) && (W.Seen & (Byte | String)))
-      return Pointee::Byte;
-    if (const Pointee To = Numbers(W); To != Pointee::None)
+    const Pointee To = !(W.Seen & Other) && (W.Seen & (Byte | String))
+                           ? Pointee::Byte
+                           : Numbers(W);
+    if (To != Pointee::None) {
+      // A uniform access width can describe the first member alone.
+      // Keep the receiver opaque and cast only the memory access.
+      if (const auto *Arg = kernelParameter(W.Cell); Arg && Arg->RecordPointer)
+        return Pointee::Nothing;
       return To;
+    }
     return Record(W) || Taken(W) ? Pointee::Nothing : Pointee::None;
   };
   llvm::SmallVector<Pointee, 8> Points;

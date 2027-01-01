@@ -2617,6 +2617,47 @@ i386 都需要显式填写对象名。工具不会替换已给出的名字。
 
 模型适用于状态稳定、配置普通回调、无活动父设备或供应方依赖的设备，不实际运行回调、工作队列或计时器，不维护时间统计，也不控制硬件。未配对的释放、尚在切换的状态和未生效的回调观测会停止执行。报告给出 `transactions` 与 `consumed`。
 
+### 回放自动挂起策略
+
+把 `I386-runtime_pm-O2.ko`、`X64-runtime_pm-O2.ko` 或 `AArch64-runtime_pm-O2.ko` 加载为 `demo`。驱动因负延迟持有一次引用，禁止运行时电源管理后再持有一次。两次引用独立释放。入口返回 `0x2A`。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_autosuspend",
+    "arguments": ["0x60000000"],
+    "heap": {"size":4096,"fill":0},
+    "runtime_pm": {
+      "layout": {"usage_count":4,"disable_depth":8,"runtime_status":12,"last_status":16,"runtime_error":20,"autosuspend_delay":24},
+      "transactions": [
+        {"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":-1},
+        {"op":"__pm_runtime_use_autosuspend","device":"0x60000000","use":true},
+        {"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":-7,"usage":1},
+        {"op":"pm_runtime_forbid","device":"0x60000000","usage":1},
+        {"op":"pm_runtime_forbid","device":"0x60000000","usage":2},
+        {"op":"pm_runtime_allow","device":"0x60000000","usage":2},
+        {"op":"pm_runtime_allow","device":"0x60000000","usage":1},
+        {"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":25,"defer":true},
+        {"op":"__pm_runtime_use_autosuspend","device":"0x60000000","use":false},
+        {"op":"pm_runtime_forbid","device":"0x60000000","usage":0},
+        {"op":"pm_runtime_allow","device":"0x60000000","usage":1}
+      ]
+    }
+  }
+}
+```
+
+四个策略调用都需要 `layout.autosuspend_delay`，它指向 `runtime_error` 之后的四字节字段。这份扩展布局还约定从 `disable_depth` 起算的第 7 位是 `runtime_auto`，第 11 位是 `use_autosuspend`。使用 `--driver-layouts` 时，准备脚本核对 BTF 中的位偏移，支持无符号字和布尔存储。
+
+- `delay` 是有符号 32 位毫秒数。只有 `use` 为真时负延迟才阻止挂起。切换到另一个负值不会重复计数。
+- 改动任一设置都可能立即触发空闲处理。若设备活动、已启用且没有引用，`"defer":true` 表示正延迟尚未到期。其余符合条件的空闲处理立即完成。
+- 重复调用 `pm_runtime_forbid` 或 `pm_runtime_allow` 不重复调整引用。禁止时可以恢复设备，允许时释放引用，后续的异步空闲处理留在回放范围之外。
+
+策略调用假定回调成功，保留其他标志位。引用释放不配对或无法应用指定的延迟时停止执行。
+
 ### 回放复位控制调用
 
 把 `I386-resets-O2.ko`、`X64-resets-O2.ko` 或 `AArch64-resets-O2.ko` 加载为 `demo`。驱动两次解除共享复位，再两次请求复位，随后发出复位脉冲。提供方返回 `-EIO`，脉冲计数回到零。入口返回 `0x2D`，一个托管句柄仍然有效。

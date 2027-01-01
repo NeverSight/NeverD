@@ -4914,6 +4914,61 @@ workers, expire timers, maintain accounting clocks or control hardware.
 Unbalanced releases, transitions in progress and unused callback outcomes
 stop the run. The report gives `transactions` and `consumed`.
 
+### Replay autosuspend policy
+
+Load `I386-runtime_pm-O2.ko`, `X64-runtime_pm-O2.ko` or
+`AArch64-runtime_pm-O2.ko` as `demo`. The driver holds one reference for
+a negative delay and a second while runtime PM is forbidden. It releases
+them independently. The entry returns `0x2A`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_autosuspend",
+    "arguments": ["0x60000000"],
+    "heap": {"size":4096,"fill":0},
+    "runtime_pm": {
+      "layout": {"usage_count":4,"disable_depth":8,"runtime_status":12,"last_status":16,"runtime_error":20,"autosuspend_delay":24},
+      "transactions": [
+        {"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":-1},
+        {"op":"__pm_runtime_use_autosuspend","device":"0x60000000","use":true},
+        {"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":-7,"usage":1},
+        {"op":"pm_runtime_forbid","device":"0x60000000","usage":1},
+        {"op":"pm_runtime_forbid","device":"0x60000000","usage":2},
+        {"op":"pm_runtime_allow","device":"0x60000000","usage":2},
+        {"op":"pm_runtime_allow","device":"0x60000000","usage":1},
+        {"op":"pm_runtime_set_autosuspend_delay","device":"0x60000000","delay":25,"defer":true},
+        {"op":"__pm_runtime_use_autosuspend","device":"0x60000000","use":false},
+        {"op":"pm_runtime_forbid","device":"0x60000000","usage":0},
+        {"op":"pm_runtime_allow","device":"0x60000000","usage":1}
+      ]
+    }
+  }
+}
+```
+
+The four policy calls require `layout.autosuspend_delay`, a four-byte
+offset after `runtime_error`. This extended layout also declares bits 7
+(`runtime_auto`) and 11 (`use_autosuspend`) relative to the start of
+`disable_depth`. With `--driver-layouts`, the preparer checks the exact
+BTF bit positions and accepts unsigned word or boolean storage.
+
+- `delay` is a signed 32-bit number of milliseconds. A negative delay
+  blocks suspend only while `use` is true. Changing one negative delay
+  to another keeps the same reference.
+- Changing either setting can cause an immediate idle. For an active,
+  enabled device with no references, `"defer":true` records a positive
+  delay that has not expired. Otherwise eligible idle completes immediately.
+- `pm_runtime_forbid` and `pm_runtime_allow` are idempotent. Forbidding
+  can resume the device. Allowing it drops the reference and leaves the
+  asynchronous idle pending outside the replay.
+
+The model assumes successful policy callbacks. It preserves unrelated
+bits and stops on an unbalanced release or a deferral that cannot apply.
+
 ### Replay reset control calls
 
 Load `I386-resets-O2.ko`, `X64-resets-O2.ko` or `AArch64-resets-O2.ko` as
