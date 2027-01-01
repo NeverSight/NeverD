@@ -1,11 +1,11 @@
-//===- LinuxKernelWaitQueue.cpp - LP64 guest wait queues ------------------===//
+//===- LinuxKernelWaitQueue.cpp - Guest wait queues      ------------------===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
 /// \file
 /// Linux kernel/sched/{wait,swait}.c, with one stopped caller, a 4-byte
-/// qspinlock and the LP64 list layout. A non-empty wake would invoke guest
+/// qspinlock and guest-width lists. A non-empty wake would invoke guest
 /// callbacks and potentially schedule tasks, neither of which this gate does.
 
 #include "LinuxKernelImage.h"
@@ -15,18 +15,7 @@
 
 namespace neverd::emulation::linux_supervisor {
 namespace {
-constexpr uint64_t HeadLinks = 8, HeadSize = 24;
-constexpr uint64_t EntryLinks = 24, EntrySize = 40;
 constexpr uint32_t Exclusive = 1;
-
-bool overlap(uint64_t A, uint64_t B) {
-  return A - EntryLinks < B + (EntrySize - EntryLinks) &&
-         B - EntryLinks < A + (EntrySize - EntryLinks);
-}
-
-// LIST_POISON1/2 with the Linux x86-64 and arm64 POISON_POINTER_DELTA.
-constexpr uint64_t PoisonNext = 0xdead000000000100;
-constexpr uint64_t PoisonPrev = 0xdead000000000122;
 } // namespace
 
 llvm::Expected<uint64_t> KernelServices::waitQueueCall(ExecutionBackend &CPU,
@@ -35,13 +24,27 @@ llvm::Expected<uint64_t> KernelServices::waitQueueCall(ExecutionBackend &CPU,
                                                        uint64_t Entry) {
   if (!QSpinlocks)
     return failure("wait queue requires spinlock_layout");
-  if (!Head || Head % 8 || Head > UINT64_MAX - HeadSize)
+  const bool I386 = CPU.architecture() == GuestArchitecture::X86;
+  const unsigned Width = I386 ? 4 : 8;
+  const uint64_t Max = I386 ? UINT32_MAX : UINT64_MAX;
+  // The head holds a padded lock and a list. Each entry holds padded flags,
+  // a private pointer and a callback followed by its embedded list.
+  const unsigned HeadSize = 3 * Width;
+  const unsigned EntryLinks = 3 * Width, EntrySize = 5 * Width;
+  // LIST_POISON1/2 use a zero POISON_POINTER_DELTA on x86-32.
+  const uint64_t Delta = I386 ? 0 : 0xdead000000000000;
+  const uint64_t PoisonNext = Delta + 0x100, PoisonPrev = Delta + 0x122;
+  auto Overlap = [&](uint64_t A, uint64_t B) {
+    return (A < B ? B - A : A - B) < EntrySize;
+  };
+  if (!Head || Head % Width || Head > Max - (HeadSize - 1))
     return failure("invalid wait queue head address");
   QueueMemory Memory{CPU, *this};
-  const uint64_t Sentinel = Head + HeadLinks;
+  const uint64_t Sentinel = Head + Width;
   if (Name == "__init_waitqueue_head" || Name == "__init_swait_queue_head") {
-    if (auto E = Memory.update(
-            {{Head, 0, 4}, {Sentinel, Sentinel}, {Sentinel + 8, Sentinel}}))
+    if (auto E = Memory.update({{Head, 0, 4},
+                                {Sentinel, Sentinel, Width},
+                                {Sentinel + Width, Sentinel, Width}}))
       return std::move(E);
     return 0;
   }
@@ -71,8 +74,8 @@ llvm::Expected<uint64_t> KernelServices::waitQueueCall(ExecutionBackend &CPU,
                    (Single && !WaitQueue->SeparateExclusive)))
     return failure(Name + " requires a compatible gki or waitqueue_abi");
   auto ValidEntry = [&](uint64_t P) {
-    return P && P % 8 == 0 && P <= UINT64_MAX - EntrySize &&
-           (P + EntrySize <= Head || Head + HeadSize <= P);
+    return P && P % Width == 0 && P <= Max - (EntrySize - 1) &&
+           (P + (EntrySize - 1) < Head || Head + (HeadSize - 1) < P);
   };
   if (!ValidEntry(Entry))
     return failure("invalid wait queue entry address");
@@ -103,7 +106,7 @@ llvm::Expected<uint64_t> KernelServices::waitQueueCall(ExecutionBackend &CPU,
       Member = true;
       Next = L->Next;
       Prev = Prior;
-    } else if (overlap(At, Node)) {
+    } else if (Overlap(At, Node)) {
       return failure("overlapping wait queue entries");
     }
     Nodes.push_back(At);
@@ -133,15 +136,15 @@ llvm::Expected<uint64_t> KernelServices::waitQueueCall(ExecutionBackend &CPU,
   // A different embedded list node must not alias either neighbour we update.
   for (uint64_t At : Nodes)
     for (uint64_t P : {Next, Prev})
-      if (P != Sentinel && P != At && overlap(At, P))
+      if (P != Sentinel && P != At && Overlap(At, P))
         return failure("overlapping wait queue neighbours");
   if (Remove) {
     if (!Member)
       return failure("wait queue entry is not in the queue");
-    if (auto E = Memory.update({{Prev, Next},
-                                {Next + 8, Prev},
-                                {Node, PoisonNext},
-                                {Node + 8, PoisonPrev}}))
+    if (auto E = Memory.update({{Prev, Next, Width},
+                                {Next + Width, Prev, Width},
+                                {Node, PoisonNext, Width},
+                                {Node + Width, PoisonPrev, Width}}))
       return std::move(E);
     return 0;
   }
@@ -168,10 +171,10 @@ llvm::Expected<uint64_t> KernelServices::waitQueueCall(ExecutionBackend &CPU,
     return uint32_t(-16); // -EBUSY
   }
   if (auto E = Memory.update({{Entry, *Flags, 4},
-                              {Node, Next},
-                              {Node + 8, Prev},
-                              {Prev, Node},
-                              {Next + 8, Node}}))
+                              {Node, Next, Width},
+                              {Node + Width, Prev, Width},
+                              {Prev, Node, Width},
+                              {Next + Width, Node, Width}}))
     return std::move(E);
   return 0;
 }

@@ -8,6 +8,7 @@
 /// usage.
 
 #include "TerminalScreen.h"
+#include "client/Passage.h"
 
 #include <QDateTime>
 #include <QJsonDocument>
@@ -156,6 +157,53 @@ void WorkspaceScreen::attachmentPicker(const QVariantMap &selected) {
   }
 }
 
+void WorkspaceScreen::attachQuote(const QVariantMap &message,
+                                  const QString &title, const QString &text,
+                                  qsizetype start) {
+  const auto id = field(message, "id");
+  if (Client.supportsPassageThreads()) {
+    const auto anchor =
+        passage::select(id, message.value("replyVersion", 1).toInt(),
+                        field(message, "text"), start, text);
+    if (anchor.isEmpty()) {
+      Feedback = guiText("Main", "Operation not completed");
+      return;
+    }
+    Client.attachAnchoredPassage(anchor, title, isSide());
+  } else {
+    Client.attachPassage(text, title, isSide(), id, static_cast<int>(start));
+  }
+  chat();
+}
+
+void WorkspaceScreen::locateQuote(QVariantMap anchor, const QString &title,
+                                  Action back) {
+  const auto id = field(anchor, "messageId");
+  for (const auto &message : std::as_const(Messages)) {
+    if (id.isEmpty() || message["id"] != id)
+      continue;
+    if (anchor.contains("version") &&
+        anchor.value("version").toInt() != message["replyVersion"].toInt(1))
+      break;
+    const auto source = message["text"].toString();
+    // The GUI selects rendered text. A saved offset alone cannot distinguish
+    // identical excerpts after the Markdown or a reply version has changed.
+    const auto range = passage::locate(source, anchor);
+    if (range.isEmpty())
+      break;
+    const auto start = range.value("start").toLongLong();
+    const auto end = range.value("end").toLongLong();
+    jumpTo(message.toVariantMap(), plain(source.left(start), true).size(),
+           plain(source.sliced(start, end - start), true).size());
+    return;
+  }
+  reader(title,
+         guiText("ContextChips", "The original passage has changed or is "
+                                 "unavailable. Showing the saved quote.") +
+             "\n\n" + field(anchor, "text"));
+  Back = std::move(back);
+}
+
 void WorkspaceScreen::reference(QVariantMap row, bool draft, Action back) {
   if (field(row, "kind") == "image") {
     viewImage(row, draft, std::move(back));
@@ -165,7 +213,7 @@ void WorkspaceScreen::reference(QVariantMap row, bool draft, Action back) {
   const auto text = field(row, "text");
   const auto evidence = field(row, "evidenceId");
   const auto path = field(row, "path");
-  const auto anchor = row.value("passage").toMap();
+  auto anchor = row.value("passage").toMap();
   auto reopen = [this, row, draft, back] { reference(row, draft, back); };
   picker(title);
   Back = std::move(back);
@@ -183,29 +231,9 @@ void WorkspaceScreen::reference(QVariantMap row, bool draft, Action back) {
     choose(guiText("EditorWorkspace", "Open file"),
            [this, path] { openLocation(path, false); });
   if (!anchor.empty() && !text.isEmpty()) {
-    choose(TerminalText::tr("Go to source"), [this, anchor, text, title,
-                                              reopen] {
-      const auto id = field(anchor, "messageId");
-      bool valid = false;
-      const int start = anchor.value("start").toInt(&valid);
-      for (const auto &message : std::as_const(Messages)) {
-        if (id.isEmpty() || message["id"] != id)
-          continue;
-        const auto source = message["text"].toString();
-        // The desktop can store rendered offsets. Never relocate an unmatched
-        // quote to another occurrence just because the text is identical.
-        if (valid && start >= 0 && source.mid(start, text.size()) == text) {
-          jumpTo(message.toVariantMap(), plain(source.left(start), true).size(),
-                 plain(text, true).size());
-          return;
-        }
-        break;
-      }
-      reader(title,
-             guiText("ContextChips", "The original passage has changed or is "
-                                     "unavailable. Showing the saved quote.") +
-                 "\n\n" + text);
-      Back = reopen;
+    anchor.insert("text", text);
+    choose(TerminalText::tr("Go to source"), [this, anchor, title, reopen] {
+      locateQuote(anchor, title, reopen);
     });
   }
   if (!text.isEmpty())
@@ -227,6 +255,9 @@ void WorkspaceScreen::reference(QVariantMap row, bool draft, Action back) {
                    const int start = anchor.value("start", -1).toInt();
                    if (!evidence.isEmpty())
                      Client.attachEvidence(evidence, isSide());
+                   else if (anchor.contains("version") &&
+                            Client.supportsPassageThreads())
+                     Client.attachAnchoredPassage(anchor, title, isSide());
                    else if (!id.isEmpty() && start >= 0)
                      Client.attachPassage(text, title, isSide(), id, start);
                    else

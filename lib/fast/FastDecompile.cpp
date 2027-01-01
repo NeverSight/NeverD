@@ -455,7 +455,7 @@ public:
     return View != ViewRead::None ||
            (LocalBytes &&
             X64Templates::Storage::indexBits(*LocalBytes, false) ==
-                fast::limits::kMinX64TemplateIndexBits);
+                fast::limits::kMinWideTemplateIndexBits);
   }
 
   /// Install the prepared viewer's table before creating any worker.
@@ -466,7 +466,7 @@ public:
   std::optional<uint64_t> LocalBytes;
   std::optional<FunctionExplorer::ReturnCache> Returns;
   /// The shared lifts of the reading's walks.
-  const X64Templates::Table &templates() const { return Templates; }
+  const LiftTemplates::Table &templates() const { return Templates; }
 
   void give(ExploredFunction &&Function) {
     // Do not seed an unrelated worker with a single outlier's buffers.
@@ -480,7 +480,7 @@ public:
 
 private:
   std::mutex Lock;
-  X64Templates::Table Templates;
+  LiftTemplates::Table Templates;
   std::vector<ExploredFunction> Free;
   std::vector<const ExceptionFunction *> UnwindRecords;
 };
@@ -492,18 +492,35 @@ static bool singleBodyPage(Arch A, ViewRead Request) {
          (Request == ViewRead::Preview || Request == ViewRead::Independent);
 }
 
-// The text must walk the same unbroken path from entry through return.
-// Require one charge per instruction and exclude extra entries and runs.
-static bool straightReturn(const ExploredFunction &Function, size_t Spent) {
+// A closed walk of the same x64 body costs one charge per instruction
+// again in the listing. Require contiguous starts and direct, internal
+// edges. Computed transfers and additional entries can change which
+// instructions the listing visits after the summary.
+static bool repeatsPageWalk(const ExploredFunction &Function, size_t Spent,
+                            bool AllowDirectCalls = false) {
   const auto &Insns = Function.Instructions;
-  if (Insns.empty() || Insns.size() != Spent ||
+  if (Insns.empty() || Insns.size() != Spent || !Function.Refusal.empty() ||
       Insns.back().Leaves != Transfer::Return || !Function.FusedRuns.empty() ||
       !Function.WalkPlaces::empty())
     return false;
   va_t Next = Function.Entry;
   for (const auto &Insn : Insns) {
-    if (Insn.Address != Next || Insn.preventsIndependentRead() || Insn.Gap ||
-        (Insn.Leaves != Transfer::None && &Insn != &Insns.back()))
+    if (Insn.Address != Next || Insn.Gap || Insn.Leaves == Transfer::Stop)
+      return false;
+    // Before evaluation any call may end the path. Once the summary
+    // succeeds without a new ending site, only the single entry being
+    // read can acquire a new non-returning fact. A direct call elsewhere
+    // still falls through. Restoration also checks the callee facts.
+    if (Insn.preventsIndependentRead() &&
+        (!AllowDirectCalls || !Insn.Calls || Insn.Target == InvalidVA ||
+         Insn.LeavesFunction || Insn.Leaves != Transfer::None ||
+         !Insn.fallsThrough() ||
+         (Insn.Target >= Function.Entry &&
+          Insn.Target <= Insns.back().Address)))
+      return false;
+    if ((Insn.Leaves == Transfer::Jump ||
+         Insn.Leaves == Transfer::ConditionalJump) &&
+        Function.indexOf(Insn.Target) == UINT32_MAX)
       return false;
     Next += Insn.Size;
   }
@@ -945,6 +962,13 @@ private:
                               const JumpFindings *Known,
                               const std::string *FloatingFailure,
                               bool CutShared);
+  void refusePageListing() {
+    *PageBudget = 0;
+    Function.Refusal =
+        "the foreground FAST instruction budget cannot cover the listing";
+    WalkFailed = true;
+  }
+
   bool FailedFloating = false;
   void summarize(const CallFacts &Facts, Summary &Out);
   const BinaryImage &Image;
@@ -1445,11 +1469,8 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
     // The page needs a positive balance after the listing too. Stop a
     // proved miss before building a graph or evaluating either pass.
     if (Guess && PageBudget && Function.Instructions.size() >= *PageBudget &&
-        straightReturn(Function, Before - *PageBudget)) {
-      *PageBudget = 0;
-      Function.Refusal =
-          "the foreground FAST instruction budget cannot cover the listing";
-      WalkFailed = true;
+        repeatsPageWalk(Function, Before - *PageBudget)) {
+      refusePageListing();
       return false;
     }
     // As the walk that is not kept did.
@@ -2138,11 +2159,18 @@ bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
   Walked = nullptr;
   if (Kept)
     Kept->dropWalk(I);
-  if (Read) {
+  // A direct call can make this the first point at which the listing's
+  // cost is known. Do not pack a body that the page cannot afford to read.
+  const bool Save = Read && Kept && listsAlike() &&
+                    (!PageBudget ||
+                     repeatsPageWalk(Function, Before - *PageBudget,
+                                     /*AllowDirectCalls=*/EndingCalls.empty()));
+  if (Save && PageBudget && Function.Instructions.size() >= *PageBudget) {
+    refusePageListing();
+  } else if (Read) {
     // Before the summary analyzes the body, which is the text's to do anew.
     KeptBody *Body = nullptr;
-    if (Kept && listsAlike() &&
-        (!PageBudget || straightReturn(Function, Before - *PageBudget))) {
+    if (Save) {
       countOperations();
       Body = Kept->keepBody(I, parts(), Room);
     }

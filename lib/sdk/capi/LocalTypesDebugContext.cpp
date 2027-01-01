@@ -25,6 +25,7 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringSet.h"
 
+#include <algorithm>
 #include <limits>
 #include <map>
 #include <set>
@@ -754,6 +755,49 @@ TypeRef decompilerTypeOf(const types::TypeLibrary &Library,
 TypeRef sourceCallTypeOf(const types::TypeLibrary &Library,
                          const types::TypeExpr &Type) {
   return Converter(Library, nullptr, true).convert(Type, 0);
+}
+
+std::vector<std::string> sourcePointerFields(const types::TypeLibrary &Library,
+                                             const std::string &Record,
+                                             uint64_t RecordBytes,
+                                             uint64_t Offset, uint64_t Bytes) {
+  const auto Width = types::pointerBytes(Library.dataModel());
+  if (!Bytes || Bytes % Width || Offset > RecordBytes ||
+      Bytes > RecordBytes - Offset)
+    return {};
+  const auto *Local = Library.find(Record);
+  if (!Local || Local->Kind != types::TypeKind::Struct || !Local->Record ||
+      Local->Record->Pack || Local->Record->Size != RecordBytes)
+    return {};
+  const auto Layout = sourceCallTypeOf(
+      Library, *types::makeNamed(Record, types::TypeKind::Struct));
+  const auto &Members = Local->Record->Members;
+  if (!Layout || Layout->IsUnion || Layout->Size != RecordBytes ||
+      Layout->Fields.size() != Members.size())
+    return {};
+  const auto &Offsets = Layout->FieldOffsets;
+  auto It = std::lower_bound(Offsets.begin(), Offsets.end(), Offset);
+  std::vector<std::string> Names;
+  for (auto At = Offset; At < Offset + Bytes; At += Width, ++It) {
+    if (It == Offsets.end() || *It != At)
+      return {};
+    const auto I = size_t(It - Offsets.begin());
+    const auto &Field = Layout->Fields[I];
+    const auto &M = Members[I];
+    if (Field->Kind != NdTypeKind::Ptr || Field->Size != Width ||
+        M.Name.empty() || M.Type->Const || M.Type->Volatile)
+      return {};
+    const auto *Type = M.Type.get();
+    if (Type->Kind == types::TypeExprKind::Named) {
+      const auto *Alias = Library.find(Type->Name);
+      Type = Alias ? Alias->Target.get() : nullptr;
+    }
+    if (!Type || Type->Kind != types::TypeExprKind::Pointer ||
+        Type->Reference || Type->Const || Type->Volatile)
+      return {};
+    Names.push_back(M.Name);
+  }
+  return Names;
 }
 
 std::optional<FunctionSym>

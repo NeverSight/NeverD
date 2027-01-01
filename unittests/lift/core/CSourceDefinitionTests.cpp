@@ -520,9 +520,11 @@ TEST(CSourceDefinitions, HighCRecordsEachTopLevelDefinition) {
 TEST(CSourceDefinitions, CombinedRecordingKeepsFrameZeroSpans) {
   constexpr auto Mode = CSourceRecorder::Recording::DefinitionsAndInstructions;
   const std::string Text = "memset(block, 0, 16);";
+  const CSourceFrameZero::Subrecord Owner{"block", "Pair", 8, 16};
+  const CSourceFrameZero Proof{0x2000, {}, 32, 8, 16, Owner};
   CSourceMap Map;
   CSourceRecorder Recorder(Map, Text, Mode);
-  const auto Zero = Recorder.frameZero(0x2000, 32, 8, 16);
+  const auto Zero = Recorder.frameZero(Proof);
   ASSERT_TRUE(Zero);
   const std::string Marked = Recorder.definition(0x2000) +
                              Recorder.begin(*Zero) + Text + Recorder.end(*Zero);
@@ -534,9 +536,14 @@ TEST(CSourceDefinitions, CombinedRecordingKeepsFrameZeroSpans) {
   EXPECT_EQ(Fill.Offset, 8u);
   EXPECT_EQ(Fill.Bytes, 16u);
   EXPECT_EQ(Fill.Span, (CSourceSpan{0, Text.size()}));
+  ASSERT_TRUE(Fill.Owner);
+  EXPECT_EQ(Fill.Owner->Slot, "block");
+  EXPECT_EQ(Fill.Owner->Type, "Pair");
+  EXPECT_EQ(Fill.Owner->Offset, 8u);
+  EXPECT_EQ(Fill.Owner->Bytes, 16u);
 
   CSourceRecorder Changed(Map, Text, Mode);
-  const auto Other = Changed.frameZero(0x2000, 32, 8, 16);
+  const auto Other = Changed.frameZero(Proof);
   ASSERT_TRUE(Other);
   EXPECT_FALSE(Changed.finish(
       Changed.begin(*Other) + Text + " " + Changed.end(*Other), Text));

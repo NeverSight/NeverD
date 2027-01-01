@@ -273,6 +273,11 @@ assembly are read-only views; omit `source_options`. To continue, send the
 same representation with `offset` set to `next_offset` and `expected_revision`
 set to the first page's `revision`.
 
+Assembly text includes a local label before each verified in-function
+direct branch target. A reference and its definition can span pages. Rust
+uses directional numbers with the address name in a comment. Do not infer
+a local jump from an immediate, a call or an indirect operand.
+
 The CLI equivalent of `asm` on x86 is
 `neverd decompile binary --func=0x11e90 --inline-asm --asm-syntax=intel`.
 Omit the syntax option for the CLI's format default, or pass

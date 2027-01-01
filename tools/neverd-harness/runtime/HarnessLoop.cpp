@@ -3012,7 +3012,6 @@ void HarnessLoop::next() {
                !VisibleTools.isEmpty() && !Budget->Turn.Incomplete &&
                !Budget->Turn.Estimated && !Budget->TokenLimit &&
                Prompt.size() <= model_limits::kEffortJudgeCharacters;
-  applyReadEffort(turn);
   // Like the notes projection, this is data, not a system instruction.
   // Project it only onto the admitted input. A blind recheck must reuse
   // that exact input, never a rejected draft. Current stays unchanged.
@@ -3024,6 +3023,8 @@ void HarnessLoop::next() {
       turn.RecordIndex = true;
     }
   }
+  if (!turn.RecordIndex)
+    applyReadEffort(turn);
   auto instructions = requestInstructions();
   auto request = ProviderCodec::request(requestProfile, instructions, History,
                                         VisibleTools);
@@ -3064,12 +3065,20 @@ void HarnessLoop::next() {
            Usage.Tokens + model_limits::kContextEnvelopeTokens > allowance ||
            local > allowance;
   };
-  if (turn.RecordIndex && tight()) {
-    turn.RecordIndex = false;
-    History.removeLast();
-    request = ProviderCodec::request(requestProfile, instructions, History,
-                                     VisibleTools);
-    local = Usage.prepare(request, BeforeHandoff.has_value());
+  if (turn.RecordIndex) {
+    // Admit the full index at normal effort first. A shorter effort
+    // label must not buy space for a hint or survive its removal.
+    if (tight()) {
+      turn.RecordIndex = false;
+      History.removeLast();
+    } else {
+      applyReadEffort(turn);
+    }
+    if (!turn.RecordIndex || turn.LowReadEffort) {
+      request = ProviderCodec::request(requestProfile, instructions, History,
+                                       VisibleTools);
+      local = Usage.prepare(request, BeforeHandoff.has_value());
+    }
   }
   if ((ReviewTokens || CitingRead) && tight()) {
     ReviewTokens = 0;
@@ -3326,8 +3335,8 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
   QJsonObject receipt{{"level", level}, {"reason", turn.Reason}};
   if (SerialReadTrial && !tools.isEmpty())
     receipt["serialRead"] = true;
-  if (turn.QuickRoute)
-    receipt["readQuickRoute"] = true;
+  if (turn.LowReadEffort)
+    receipt[turn.RecordIndex ? "readIndexedDraft" : "readQuickRoute"] = true;
   if (turn.RecordIndex)
     receipt["readRecordIndex"] = true;
   switch (readGuidance()) {

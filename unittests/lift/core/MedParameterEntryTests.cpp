@@ -13,11 +13,13 @@
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
+#include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/MedSourceParameterUses.h"
 #include "neverd/ir/med/MedTypePass.h"
 
 #include <algorithm>
+#include <initializer_list>
 #include <vector>
 
 using namespace neverd;
@@ -141,6 +143,165 @@ TEST(MedParameterEntry, AddressUsesNeedTheIncomingValue) {
 
 TEST(MedParameterEntry, ForwardedUsesNeedTheIncomingValue) {
   checkEntryIdentity(true);
+}
+
+TEST(MedParameterEntry, AConstantFallthroughStillProvesALocalLeaf) {
+  MedFunc F;
+  F.Entry = 0x1000;
+  F.Blocks.resize(3);
+  for (unsigned I = 0; I != 3; ++I) {
+    auto &B = F.Blocks[I];
+    B.Id = I;
+    B.StartAddr = F.Entry + I * 8;
+    B.EndAddr = B.StartAddr + 8;
+  }
+  auto &Entry = F.Blocks[0];
+  auto &Edge = F.Blocks[1];
+  auto &Join = F.Blocks[2];
+  Entry.Succs = {1, 2};
+  MedOp Branch;
+  Branch.Opcode = NdOp::COND_BR;
+  Branch.addInput(MedVar::makeConst(Join.StartAddr, 8));
+  Branch.addInput(MedVar::makeConst(1, 1));
+  Entry.Ops.push_back(Branch);
+  Edge.Preds = {0};
+  Edge.Succs = {2};
+  Join.Preds = {0, 1};
+  MedOp Return;
+  Return.Opcode = NdOp::RETURN;
+  Join.Ops.push_back(Return);
+  auto Local = [&] {
+    return findFrameLocalLeafCallees({F}, Arch::X64).count(F.Entry) == 1;
+  };
+  EXPECT_FALSE(Local());
+  PhiNode Phi;
+  Phi.Output.Id = 5;
+  Phi.Output.Size = 4;
+  Phi.Args = {{0, MedVar::makeConst(1, 4)}, {1, MedVar::makeConst(0, 4)}};
+  Join.Phis.push_back(Phi);
+  EXPECT_TRUE(Local());
+  --Edge.EndAddr;
+  EXPECT_FALSE(Local());
+  ++Edge.EndAddr;
+  Edge.Succs = {0};
+  EXPECT_FALSE(Local());
+}
+
+TEST(MedParameterEntry, OnlyAnIntactSpillCarriesAPointerRole) {
+  enum Case {
+    Exact,
+    DisjointStore,
+    DifferentSlot,
+    NarrowRead,
+    PartialOverwrite,
+    UnknownWrite,
+    AcrossCall,
+    AcrossLocalLeaf,
+    BelowCallSP,
+    SegmentedRead,
+    TableIndex
+  };
+  for (Arch Target : {Arch::X64, Arch::ARM, Arch::AArch64})
+    for (bool Forward : {false, true})
+      for (auto Mode :
+           {Exact, DisjointStore, DifferentSlot, NarrowRead, PartialOverwrite,
+            UnknownWrite, AcrossCall, AcrossLocalLeaf, BelowCallSP,
+            SegmentedRead, TableIndex}) {
+        if ((Forward && Mode == TableIndex) ||
+            (Target != Arch::X64 && Mode == SegmentedRead))
+          continue;
+        SCOPED_TRACE(unsigned(Target));
+        SCOPED_TRACE(Forward);
+        SCOPED_TRACE(Mode);
+        const auto &TRI = getTargetRegInfo(Target);
+        const auto Word = TRI.PointerSize;
+        MedVar Arg;
+        Arg.Kind = MedVar::Reg;
+        Arg.TheArch = Target;
+        Arg.Id = 1;
+        Arg.Size = Word;
+        Arg.RegOff = TRI.IntParamRegs[0];
+        MedVar SP = Arg;
+        SP.Id = 2;
+        SP.RegOff = TRI.StackPointer;
+        MedFunc Caller;
+        Caller.Entry = 0x1000;
+        Caller.Params = {Arg};
+        Caller.Params[0].Kind = MedVar::Param;
+        Caller.Blocks.resize(1);
+        auto &Block = Caller.Blocks.front();
+        Block.Id = 0;
+        auto Emit = [&](NdOp Opcode, std::initializer_list<MedVar> Inputs,
+                        unsigned Bytes = 0) {
+          MedOp Op;
+          Op.Opcode = Opcode;
+          for (auto Value : Inputs)
+            Op.addInput(Value);
+          Op.Output.TheArch = Target;
+          Op.Output.Id = 10 + Block.Ops.size();
+          Op.Output.Size = Bytes;
+          Block.Ops.push_back(Op);
+          return Op.Output;
+        };
+        auto At = [&](unsigned Offset) {
+          return Emit(NdOp::INT_SUB, {SP, MedVar::makeConst(Offset, Word)},
+                      Word);
+        };
+        const bool CallBeforeRead = Mode == AcrossCall ||
+                                    Mode == AcrossLocalLeaf ||
+                                    Mode == BelowCallSP;
+        if (CallBeforeRead) {
+          At(Mode == BelowCallSP ? Word : 2 * Word);
+          auto &Adjusted = Block.Ops.back().Output;
+          Adjusted = SP;
+          ++Adjusted.SSAVer;
+        }
+        Emit(NdOp::STORE, {At(2 * Word), Arg});
+        if (Mode == DisjointStore)
+          Emit(NdOp::STORE, {At(Word), MedVar::makeConst(0, Word)});
+        if (Mode == PartialOverwrite)
+          Emit(NdOp::STORE, {At(2 * Word - 1), MedVar::makeConst(0, 1)});
+        if (Mode == UnknownWrite) {
+          auto Unknown = Arg;
+          Unknown.Id = 3;
+          Unknown.RegOff = TRI.IntParamRegs[1];
+          Emit(NdOp::STORE, {Unknown, MedVar::makeConst(0, Word)});
+        }
+        if (CallBeforeRead)
+          Emit(NdOp::CALL,
+               {MedVar::makeConst(Mode == AcrossCall ? 0x3000 : 0x4000, Word)});
+        auto Value =
+            Emit(NdOp::LOAD, {At(Mode == DifferentSlot ? Word : 2 * Word)},
+                 Mode == NarrowRead ? Word / 2 : Word);
+        if (Mode == SegmentedRead)
+          Block.Ops.back().MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+        MedFunc Callee;
+        Callee.Entry = 0x2000;
+        Callee.Params = Caller.Params;
+        Callee.Blocks.resize(1);
+        MedOp Read;
+        Read.Opcode = NdOp::LOAD;
+        Read.addInput(Arg);
+        Callee.Blocks.front().Ops.push_back(Read);
+        if (Forward) {
+          MedCallInfo Call;
+          Call.TargetAddr = Callee.Entry;
+          Call.Args = {Value};
+          Caller.CallInfos.push_back(Call);
+        } else {
+          auto Offset = MedVar::makeConst(16, Word);
+          if (Mode == TableIndex)
+            Offset.Provenance = ConstantAddressProvenance::DataAddress;
+          Emit(NdOp::LOAD, {Emit(NdOp::INT_ADD, {Value, Offset}, Word)}, 4);
+        }
+        std::vector<MedFunc> Functions{Caller, Callee};
+        propagateForwardedPointerParams(Functions, Target, {0x4000});
+        ASSERT_EQ(Functions[0].TypedParams.size(), 1u);
+        const bool Pointer = Mode == Exact || Mode == DisjointStore ||
+                             (Target == Arch::X64 && Mode == AcrossLocalLeaf);
+        EXPECT_EQ(Functions[0].TypedParams[0].Type->Kind,
+                  Pointer ? NdTypeKind::Ptr : NdTypeKind::Int);
+      }
 }
 
 TEST(MedParameterEntry, UnmaterializedForwardersKeepDistinctSlots) {

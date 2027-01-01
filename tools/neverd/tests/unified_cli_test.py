@@ -70,15 +70,88 @@ class UnifiedCLI(unittest.TestCase):
         self.assertIn(".byte 0x0f", page["text"])
         self.assertNotIn("0x2a", page["text"])
 
+    def test_inline_asm_names_only_local_branch_operands(self):
+        image = self.root / "branch.bin"
+        # The MOV and JE contain the same number. Only the jump is a reference.
+        image.write_bytes(bytes.fromhex("b80b100000 85ff 7402 ffc0 c3"))
+        args = ("decompile", image, "--loader=binary", "--processor=x86_64",
+                "--platform=sysv", "--load-base=0x1000", "--func=0x1000", "--inline-asm")
+        text = self.cli(*args).stdout
+        self.assertIn("mov eax, 0x100b", text)
+        self.assertIn("je loc_100B\n        inc eax\n    loc_100B:\n        ret", text)
+        self.assertEqual(text.count("loc_100B:"), 1)
+        page, = json.loads(self.cli(*args, "--json").stdout)["pages"]
+        self.assertEqual(text, page["text"])
+        label, = [row for row in page["rows"] if row["kind"] == "label"]
+        self.assertEqual(label["label"], "loc_100B")
+        self.assertEqual(label["label_address"], "0x100B")
+        self.assertEqual(label["addresses"], [])
+        self.assertEqual([a for row in page["rows"] for a in row["addresses"]],
+                         ["0x1000", "0x1005", "0x1007", "0x1009", "0x100B"])
+        self.cli(*args, "--asm-syntax=att", "--language=c", "-o", self.output)
+        att = self.output.read_text()
+        self.assertIn("je .Lloc_100B", att)
+        self.assertIn('".Lloc_100B:\\n\\t"', att)
+
+    def test_inline_asm_does_not_name_an_overlapping_decode(self):
+        # The second arm also decodes RET at 0x1005, inside MOV's immediate.
+        # There is no unambiguous place to put a label in the linear text.
+        for tail in ("c3", "0f0c"):
+            image = self.root / (tail + ".bin")
+            image.write_bytes(bytes.fromhex("85ff 7401 b8c3909090 " + tail))
+            page, = json.loads(self.cli(
+                "decompile", image, "--loader=binary", "--processor=x86_64",
+                "--load-base=0x1000", "--func=0x1000", "--inline-asm", "--json"
+            ).stdout)["pages"]
+            self.assertEqual(bool(page.get("partial")), tail == "0f0c")
+            self.assertIn("je 0x1005", page["text"])
+            self.assertNotIn("loc_", page["text"])
+            self.assertIn("0x1005", [a for row in page["rows"] for a in row["addresses"]])
+
+    def test_inline_asm_excludes_predicated_memory_guards(self):
+        image = self.root / "arm.bin"
+        # STRNE's post-increment equals the address after it. The lifter's
+        # conditional skip is not an encoded branch, even in a partial view.
+        for tail in ("1eff2fe1", "ffffffff"):
+            image.write_bytes(bytes.fromhex("000050e3 08208114 010080e2 " + tail))
+            page, = json.loads(self.cli(
+                "decompile", image, "--loader=binary", "--processor=arm", "--load-base=0x0",
+                "--arm-function-mode=0x0:arm", "--func=0x0", "--inline-asm", "--json"
+            ).stdout)["pages"]
+            self.assertEqual(bool(page.get("partial")), tail == "ffffffff")
+            self.assertIn("strne r2, [r1], #8", page["text"])
+            self.assertNotIn("loc_", page["text"])
+
+    def test_inline_asm_keeps_mips_delay_slots(self):
+        image = self.root / "branch-likely.elf"
+        # Little-endian MIPS32r2. BEQL guards its delay slot, not the
+        # following ordinary ADDIU. Its real branch still targets JR.
+        body = struct.pack("<5I", 0x50800002, 0x24820003, 0x24420007, 0x03E00008, 0x24420002)
+        header = struct.pack("<16sHHIIIIIHHHHHH", b"\x7fELF\x01\x01\x01", 2, 8, 1,
+                             0x10054, 52, 0, 0x70001001, 52, 32, 1, 40, 0, 0)
+        size = len(header) + 32 + len(body)
+        segment = struct.pack("<8I", 1, 0, 0x10000, 0x10000, size, size, 5, 4096)
+        image.write_bytes(header + segment + body)
+        page, = json.loads(self.cli("decompile", image, "--func=0x10054",
+                                    "--inline-asm", "--json").stdout)["pages"]
+        self.assertIn("beqzl $a0, .Lloc_10060", page["text"])
+        self.assertEqual(page["text"].count("addiu "), 3)
+        self.assertEqual([row["line"] for row in page["rows"] if row.get("label")], [2, 5])
+        self.assertEqual([a for row in page["rows"] for a in row["addresses"]],
+                         ["0x10054", "0x10058", "0x1005C", "0x10060", "0x10064"])
+
     def test_inline_asm_keeps_page_and_function_boundaries(self):
         image = self.root / "long.bin"
-        image.write_bytes(b"\x90" * 2050 + b"\xc3")
+        # Branch over 2050 NOPs to a return on the next output page.
+        image.write_bytes(bytes.fromhex("85ff 0f84 02080000") + b"\x90" * 2050 + b"\xc3")
         view = ("decompile", image, "--loader=binary", "--processor=x86_64",
                 "--platform=sysv", "--load-base=0x1000", "--inline-asm", "--func=0x1000")
         pages = json.loads(self.cli(*view, "--json").stdout)["pages"]
         self.assertGreater(len(pages), 1)
         self.assertEqual(pages[0]["next_offset"], pages[1]["offset"])
         self.assertTrue(pages[-1]["complete"])
+        self.assertIn("je loc_180A", pages[0]["text"])
+        self.assertIn("loc_180A:", pages[-1]["text"])
         text = "".join(p["text"] for p in pages)
         self.assertEqual(text.count("nop"), 2050)
         self.assertEqual(text, self.cli(*view).stdout)

@@ -89,10 +89,16 @@ struct IRFunctionView {
     size_t ByteOffset;
     Origin Source;
   };
+  struct AssemblyLabel {
+    size_t Line;
+    std::string Token;
+    va_t Address;
+  };
   va_t Entry;
   std::string Stage;
   std::string Text;
   std::vector<Line> Lines;
+  std::vector<AssemblyLabel> Labels;
   std::optional<SourceDialect> AssemblyLanguage;
   bool Partial = false;
 };
@@ -1821,15 +1827,43 @@ llvm::StringRef objectKind(SourceFrameObject::Kind K) {
     return "wide";
   case Kind::WideView:
     return "wide_view";
+  case Kind::PointerOutput:
+    return "pointer_output";
+  case Kind::ByteOutput:
+    return "byte_output";
+  case Kind::Word:
+    return "word";
   }
   llvm_unreachable("unknown source frame object");
+}
+
+// On Win64, all-zero ordinary pointers can be assigned 0. Use the actual
+// natural layout of the emitted local definition, not display paths. Even
+// adjacent names need not cover adjacent bytes.
+std::vector<std::string> zeroPointers(const Session &S, const CSourceMap &Map,
+                                      const CSourceFrameZero &Zero) {
+  if (!Zero.Owner || !S.LocalTypesDbg || !Map.LocalTypes ||
+      S.Img.Arch != Arch::X64 || S.Img.Format != BinaryFormat::COFF ||
+      Zero.Bytes < 16 || Zero.Bytes % 8)
+    return {};
+  const auto &Owner = *Zero.Owner;
+  if (!llvm::is_contained(Map.LocalTypes->Types, Owner.Type))
+    return {};
+  auto Names =
+      sourcePointerFields(S.LocalTypesDbg->library(), Owner.Type, Owner.Bytes,
+                          Zero.Offset - Owner.Offset, Zero.Bytes);
+  if (llvm::any_of(Names, [](const std::string &Name) {
+        return canonicalizeCProjectionIdentifier(Name, "field") != Name;
+      }))
+    return {};
+  return Names;
 }
 
 // A source spelling is not provenance. Intersect the original stores with
 // the optimized intrinsic spans and keep the original UTF-8 coordinates.
 void writeFrameViews(llvm::json::OStream &J, const MedFunc &Func,
-                     const BinaryImage &Image, const CSourceMap &Map) {
-  const auto Objects = sourceFrameObjects(Func, Image);
+                     const Session &S, const CSourceMap &Map,
+                     llvm::ArrayRef<SourceFrameObject> Objects) {
   if (Objects.empty() && Map.FrameZeros.empty())
     return;
   const auto Bytes = Objects.empty()
@@ -1838,7 +1872,7 @@ void writeFrameViews(llvm::json::OStream &J, const MedFunc &Func,
                                     Func.ObjectRegions->Regions.front().Begin);
   llvm::SmallVector<const CSourceFrameZero *, 2> Zeros;
   if (!Map.FrameZeros.empty()) {
-    const auto Runs = sourceFrameZeroRuns(Func, Image, Bytes);
+    const auto Runs = sourceFrameZeroRuns(Func, S.Img, Bytes);
     for (const auto &Zero : Map.FrameZeros) {
       const auto It = Runs.find(Zero.Offset);
       if (Zero.Function == Func.Entry && Zero.RecordBytes == Bytes &&
@@ -1864,6 +1898,15 @@ void writeFrameViews(llvm::json::OStream &J, const MedFunc &Func,
           J.attribute("end", Zero->Span.End);
           J.attribute("offset", Zero->Offset);
           J.attribute("bytes", Zero->Bytes);
+          if (const auto Pointers = zeroPointers(S, Map, *Zero);
+              !Pointers.empty()) {
+            J.attribute("slot", Zero->Owner->Slot);
+            J.attribute("record", Zero->Owner->Type);
+            J.attributeArray("pointers", [&] {
+              for (const auto &Name : Pointers)
+                J.value(Name);
+            });
+          }
         });
     });
   });
@@ -1879,9 +1922,6 @@ void writeFrameProof(llvm::json::OStream &J, const Session &S,
   const auto *Func = S.findMedFunc(Low->Entry);
   if (!Func)
     return;
-  writeFrameViews(J, *Func, S.Img, *Source.Map);
-  if (Func->CallInfos.empty())
-    return;
   const auto Lookup = [&](va_t Target) -> const MedFunc * {
     if (S.PipeResult.CallPrototypeArguments.count(Target))
       return nullptr;
@@ -1894,7 +1934,17 @@ void writeFrameProof(llvm::json::OStream &J, const Session &S,
           return Body.get();
     return nullptr;
   };
-  if (const auto Suffix = sourceFrameSuffix(*Func, S.Img, Lookup)) {
+  auto Objects = sourceFrameObjects(*Func, S.Img);
+  std::optional<SourceFrameSuffix> Suffix;
+  std::optional<SourceFrameAlignment> Whole;
+  if (!Func->CallInfos.empty()) {
+    Suffix = sourceFrameSuffix(*Func, S.Img, Lookup);
+    if (!Suffix && llvm::StringRef(Source.Text).contains("_Alignas("))
+      Whole = sourceFrameAlignment(*Func, S.Img, Lookup,
+                                   Objects.empty() ? &Objects : nullptr);
+  }
+  writeFrameViews(J, *Func, S, *Source.Map, Objects);
+  if (Suffix) {
     J.attributeObject("frame_suffix", [&] {
       J.attribute("bytes", Suffix->Bytes);
       J.attribute("scalar_bytes", Suffix->ScalarBytes);
@@ -1904,9 +1954,7 @@ void writeFrameProof(llvm::json::OStream &J, const Session &S,
     });
     return;
   }
-  if (!llvm::StringRef(Source.Text).contains("_Alignas("))
-    return;
-  if (const auto Whole = sourceFrameAlignment(*Func, S.Img, Lookup))
+  if (Whole)
     J.attributeObject("frame_alignment", [&] {
       J.attribute("bytes", Whole->Bytes);
       J.attribute("alignment", Whole->Alignment);
@@ -2265,17 +2313,22 @@ void emitAssemblyView(neverd_session_t Sess, IRFunctionView &View,
   }
   View.AssemblyLanguage = Dialect;
   View.Partial = Audit != nullptr;
-  emitFunctionAssembly(S, Entry, *Dialect, View.Stage.ends_with("-att"),
-                       Signature.value_or(""), Audit,
-                       [&](llvm::StringRef Text, std::optional<va_t> Address) {
-                         IRRowOrigin Origin;
-                         if (Address) {
-                           Origin.Kind = "instruction";
-                           Origin.Status = "instruction_anchor";
-                           Origin.Address = Address;
-                         }
-                         Sink(Text, Origin);
-                       });
+  emitFunctionAssembly(
+      S, Entry, *Dialect, View.Stage.ends_with("-att"), Signature.value_or(""),
+      Audit, [&](llvm::StringRef Text, AssemblyRow Row) {
+        IRRowOrigin Origin;
+        if (Row.Address) {
+          Origin.Kind = "instruction";
+          Origin.Status = "instruction_anchor";
+          Origin.Address = Row.Address;
+        } else if (!Row.Label.empty()) {
+          Origin.Kind = "label";
+        }
+        if (!Row.Label.empty())
+          View.Labels.push_back(
+              {View.Lines.size(), Row.Label.str(), Row.LabelAddress});
+        Sink(Text, Origin);
+      });
 }
 
 // A row repeats the same schema, status literals and object ID prefix.
@@ -3066,6 +3119,10 @@ const char *neverd_ir_view_json(neverd_session_t Sess, neverd_va_t FuncEntry,
         Begin < Total ? View.Lines[Begin].ByteOffset : View.Text.size();
     size_t TextEnd = TextBegin;
     llvm::json::Array Rows;
+    auto Label =
+        llvm::lower_bound(View.Labels, Begin, [](const auto &L, size_t Line) {
+          return L.Line < Line;
+        });
     for (size_t I = Begin; I < RequestedEnd; ++I) {
       const size_t Next =
           I + 1 < Total ? View.Lines[I + 1].ByteOffset : View.Text.size();
@@ -3079,6 +3136,11 @@ const char *neverd_ir_view_json(neverd_session_t Sess, neverd_va_t FuncEntry,
                                   : Origin.ObjectId;
       Row["kind"] = Origin.Kind;
       Row["mapping_status"] = Origin.Status;
+      if (Label != View.Labels.end() && Label->Line == I) {
+        Row["label"] = Label->Token;
+        Row["label_address"] = vaHex(Label->Address);
+        ++Label;
+      }
       llvm::json::Array Addresses;
       if (Origin.Address)
         Addresses.push_back(vaHex(*Origin.Address));

@@ -365,15 +365,11 @@ CSourceRecorder::instruction(const llvm::Instruction &Value) {
                                       I->second.Region, I->second.Coverage));
 }
 
-std::optional<size_t> CSourceRecorder::frameZero(va_t Function,
-                                                 uint64_t RecordBytes,
-                                                 uint64_t Offset,
-                                                 uint64_t Bytes) {
+std::optional<size_t> CSourceRecorder::frameZero(CSourceFrameZero Zero) {
   if (!recordsInstructions() || recordsPositions())
     return std::nullopt;
   const auto Index = event(std::nullopt, {});
-  FrameZeros.emplace(
-      Index, CSourceFrameZero{Function, {}, RecordBytes, Offset, Bytes});
+  FrameZeros.emplace(Index, std::move(Zero));
   return Index;
 }
 

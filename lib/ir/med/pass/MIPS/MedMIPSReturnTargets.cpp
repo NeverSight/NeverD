@@ -552,6 +552,49 @@ bool preservesTailContext(const LowFunc &Low, Arch Target) {
   return true;
 }
 
+// In a delayed JR through t9 the target is sampled before the slot. A
+// prototype can describe the call, but cannot supply a missing snapshot
+// or change the register forwarded by the synthetic return.
+bool capturesTailTargetBeforeSlot(const LowBlock &Block,
+                                  const LowInstructionBoundary &Boundary,
+                                  Arch Target) {
+  if (!Boundary.DelaySlot || Boundary.DelaySlot->FirstOp != 1 ||
+      Boundary.OpCount != 3 + uint64_t(Boundary.DelaySlot->OpCount) ||
+      Boundary.Mode != InstructionMode::Default ||
+      Boundary.TargetMode != LowInstructionTargetMode::Preserve ||
+      Boundary.Immediate ||
+      !hasLowInstructionControlFlag(Boundary.ControlFlags,
+                                    LowInstructionControlFlag::Indirect))
+    return false;
+  const auto &TRI = getTargetRegInfo(Target);
+  const auto Ops =
+      llvm::ArrayRef(Block.Ops).slice(Boundary.FirstOp, Boundary.OpCount);
+  const auto &Snapshot = Ops.front().Output;
+  if (Snapshot != NdVar::tmp(Snapshot.Offset, TRI.FullRegWidth) ||
+      llvm::any_of(Ops.drop_front().drop_back(2), [&](const LowOp &Op) {
+        return Op.Output.isTemp() && Op.Output.Offset == Snapshot.Offset;
+      }))
+    return false;
+  LowOp Capture;
+  Capture.Opcode = NdOp::COPY;
+  Capture.Addr = Boundary.Address;
+  Capture.Output = Snapshot;
+  Capture.addInput(NdVar::reg(mipsreg::T9, TRI.FullRegWidth));
+  LowOp Call;
+  Call.Opcode = NdOp::INDIR_CALL;
+  Call.Addr = Boundary.Address;
+  Call.Seq = Capture.Seq + 1;
+  Call.Output = NdVar::reg(TRI.IntReturnReg, TRI.integerReturnWordBytes());
+  Call.addInput(Snapshot);
+  LowOp Ret;
+  Ret.Opcode = NdOp::RETURN;
+  Ret.Addr = Boundary.Address;
+  Ret.Seq = Call.Seq + 1;
+  Ret.addInput(Call.Output);
+  return Ops.front() == Capture && Ops[Ops.size() - 2] == Call &&
+         Ops.back() == Ret;
+}
+
 // A tail's synthetic return forwards the callee result. Recover the
 // physical RA separately, after the last real call and the delay slot.
 // Accept one complete restore, possibly before a branch into the epilogue.
@@ -598,15 +641,12 @@ const MedVar *restoredTailLink(const MedFunc &Function, const MedBlock &Exit,
   return nullptr;
 }
 
-bool forwardsTailResult(const MedBlock &Block, const MedOp &Call, va_t Target,
-                        Arch Architecture) {
+bool forwardsTailWord(const MedBlock &Block, const MedOp &Call,
+                      Arch Architecture) {
   const auto &TRI = getTargetRegInfo(Architecture);
   const unsigned Width = TRI.integerReturnWordBytes();
   if (Block.Ops.size() < 2 || &Call != &Block.Ops[Block.Ops.size() - 2] ||
-      Call.Opcode != NdOp::CALL || Call.SourceCallHint ||
-      Call.ScalarCallSignature || !Call.CallSiteId || Call.DoesNotReturn ||
-      !Call.NumInputs || !Call.Inputs[0].isConst() ||
-      Call.Inputs[0].ConstVal != Target ||
+      !Call.CallSiteId || Call.DoesNotReturn || !Call.NumInputs ||
       Call.Inputs[0].Size != TRI.addressRegisterBytes() ||
       Call.Output.Kind != MedVar::Reg ||
       Call.Output.RegOff != TRI.IntReturnReg || Call.Output.Size != Width)
@@ -616,6 +656,14 @@ bool forwardsTailResult(const MedBlock &Block, const MedOp &Call, va_t Target,
          Ret.Addr == Call.Addr && Ret.NumInputs == 1 &&
          Ret.Inputs[0] == Call.Output && Ret.Inputs[0].Size == Width &&
          Ret.Inputs[0].RegOff == TRI.IntReturnReg;
+}
+
+bool forwardsTailResult(const MedBlock &Block, const MedOp &Call, va_t Target,
+                        Arch Architecture) {
+  return Call.Opcode == NdOp::CALL && !Call.SourceCallHint &&
+         !Call.ScalarCallSignature && Call.NumInputs &&
+         Call.Inputs[0].isConst() && Call.Inputs[0].ConstVal == Target &&
+         forwardsTailWord(Block, Call, Architecture);
 }
 
 } // namespace
@@ -804,6 +852,11 @@ bool hasMIPSSourceReturnTargets(
   std::map<Site, Site> TailReturns;
   std::map<Site, va_t> DirectTails;
   std::optional<bool> Unframed;
+  const auto KeepsTailContext = [&] {
+    if (!Unframed)
+      Unframed = preservesTailContext(Low, Target);
+    return *Unframed;
+  };
   for (const auto &Block : Low.Blocks)
     for (const auto &Boundary : Block.InstructionBoundaries) {
       if (Boundary.Control == LowInstructionControl::TailCall) {
@@ -822,9 +875,7 @@ bool hasMIPSSourceReturnTargets(
             *Boundary.Immediate != Low.Entry && IsLocalEntry &&
             Format == BinaryFormat::ELF && !SourceResultOperands &&
             SavedFPRs.empty() && IsLocalEntry(*Boundary.Immediate)) {
-          if (!Unframed)
-            Unframed = preservesTailContext(Low, Target);
-          if (*Unframed || !PrivateStores) {
+          if (KeepsTailContext() || !PrivateStores) {
             auto Expected = directTailCallOperations(Target, Boundary.Address,
                                                      *Boundary.Immediate);
             Expected[0].Seq = Call.Seq;
@@ -844,8 +895,18 @@ bool hasMIPSSourceReturnTargets(
             continue;
           }
         }
-        if (Low.Blocks.size() != 1)
-          return false;
+        if (Low.Blocks.size() != 1) {
+          if (Call.Opcode != NdOp::INDIR_CALL || SourceResultOperands ||
+              !SavedFPRs.empty() || Format != BinaryFormat::ELF ||
+              !IsLocalEntry || !IsLocalEntry(Low.Entry) ||
+              !capturesTailTargetBeforeSlot(Block, Boundary, Target))
+            return false;
+          if (!KeepsTailContext() ||
+              !TailReturns.emplace(Site{Return.Addr, Return.Seq}, Origin)
+                   .second)
+            return false;
+          continue;
+        }
         const unsigned Width = getTargetRegInfo(Target).FullRegWidth;
         for (size_t I = 0; I < Block.Ops.size(); ++I) {
           const auto &Op = Block.Ops[I];
@@ -1018,9 +1079,23 @@ bool hasMIPSSourceReturnTargets(
         if (Op.IsTailCall) {
           const Site Origin{Op.Addr, Op.OriginSeq};
           auto Direct = DirectTails.find(Origin);
-          if (!Calls.contains(&Op) &&
-              (Direct == DirectTails.end() ||
-               !forwardsTailResult(Block, Op, Direct->second, Target)))
+          // Capturing t9 proves no prototype. Require a bound integer call
+          // and the complete, unmodified v0 on the terminal edge.
+          if (Op.Opcode == NdOp::INDIR_CALL && Low.Blocks.size() > 1) {
+            const auto &Signature = Op.ScalarCallSignature;
+            if (!Calls.contains(&Op) || !Signature || Signature->FixedCount ||
+                Signature->ReturnKind != NdTypeKind::Int ||
+                llvm::any_of(Signature->Scalars,
+                             [](const auto &P) {
+                               return P.Kind !=
+                                      SourceABICarrierKind::IntegerRegister;
+                             }) ||
+                !Block.Succs.empty() || !Block.ExceptionalSuccs.empty() ||
+                !forwardsTailWord(Block, Op, Target))
+              return false;
+          } else if (!Calls.contains(&Op) &&
+                     (Direct == DirectTails.end() ||
+                      !forwardsTailResult(Block, Op, Direct->second, Target)))
             return false;
           if (!QualifiedTails.insert(Origin).second)
             return false;
@@ -1985,24 +2060,35 @@ bool hasMIPSSourceReturnTargets(
           });
     }
   }
-  if (CheckLeaf &&
-      mips::returnsLeafWord(Function, Target, Graph, IsNonFrame, Remaining)) {
+  const bool ProvedLeafWord =
+      CheckLeaf &&
+      mips::returnsLeafWord(Function, Target, Graph, IsNonFrame, Remaining);
+  if (ProvedLeafWord)
     Frames->ReturnedWord = MemoryAddresses.empty() ? WordOrigin::NonFrame
                                                    : WordOrigin::ExternalRead;
-    // The result proof already closed every branch. Multiple blocks
-    // need no stack dataflow when none touch memory or change SP.
-    if (CheckStackLeaf && Function.Blocks.size() > 1 && MemoryAddresses.empty())
-      Frames->UsesOnlyPrivateStack =
-          llvm::all_of(Function.Blocks, [&](const MedBlock &B) {
-            return llvm::none_of(
-                       B.Phis,
-                       [&](const auto &Phi) { return WritesSP(Phi.Output); }) &&
-                   llvm::none_of(B.Ops, [&](const MedOp &Op) {
-                     return WritesSP(Op.Output) || Op.Opcode == NdOp::LOAD ||
-                            Op.Opcode == NdOp::STORE ||
-                            safety::detail::isAtomicMemoryAccess(Op.Opcode);
-                   });
-          });
+  if (CheckStackLeaf && Function.Blocks.size() > 1 && MemoryAddresses.empty()) {
+    // A leaf can leave v0 undefined and still never access the caller's
+    // stack. Reuse the closed edges of a proved result, or check the
+    // original blocks independently without granting any result origin.
+    Frames->UsesOnlyPrivateStack =
+        llvm::all_of(Function.Blocks, [&](const MedBlock &B) {
+          if (!ProvedLeafWord) {
+            const size_t Cost = B.Ops.size() + B.Phis.size();
+            if (Function.Blocks.size() != Low.Blocks.size() || Cost > Remaining)
+              return false;
+            Remaining -= Cost;
+            if (!mips::isClosedLeafBlock(Function, B, Target, Graph))
+              return false;
+          }
+          return llvm::none_of(
+                     B.Phis,
+                     [&](const auto &Phi) { return WritesSP(Phi.Output); }) &&
+                 llvm::none_of(B.Ops, [&](const MedOp &Op) {
+                   return WritesSP(Op.Output) || Op.Opcode == NdOp::LOAD ||
+                          Op.Opcode == NdOp::STORE ||
+                          safety::detail::isAtomicMemoryAccess(Op.Opcode);
+                 });
+        });
   }
   if (Frames && QualifiedMemory && !SourceResultOperands && !PrivateStores &&
       SavedFPRs.empty() && DirectTails.empty() && Format == BinaryFormat::ELF &&

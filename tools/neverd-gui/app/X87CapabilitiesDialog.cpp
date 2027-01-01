@@ -40,7 +40,6 @@
 #include <QSortFilterProxyModel>
 #include <QSplitter>
 #include <QStringList>
-#include <QTextDocument>
 #include <QVBoxLayout>
 
 namespace neverd::gui {
@@ -113,8 +112,6 @@ X87CapabilitiesDialog::X87CapabilitiesDialog(QueryService &Service,
   Empty = emptyStateLabel(*Table, {}, rowIcon("search_text"));
   Details = new RecordDetails(Split);
   Details->setObjectName("x87Details");
-  Details->setProperty("readPanel", true);
-  Details->document()->setDocumentMargin(0);
   Details->setTabChangesFocus(true);
   Split->setStretchFactor(0, 3);
   Split->setStretchFactor(1, 2);

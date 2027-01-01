@@ -521,8 +521,12 @@ void HarnessLoop::configureReadTrial() {
     ReadOnePass = policy["readOnePass"] == true;
     if (ReadOnePass && !ReadSerialPrompt && SerialReadTrial) {
       ReadRecordIndex = policy["readRecordIndex"] == true;
-      ReadQuickRoute = policy["readQuickRoute"] == true &&
-                       judgeLevels(Profile).contains("low");
+      const bool route = policy["readQuickRoute"] == true;
+      const bool draft = ReadRecordIndex && policy["readIndexedDraft"] == true;
+      if ((route || draft) && judgeLevels(Profile).contains("low")) {
+        ReadQuickRoute = route;
+        ReadIndexedDraft = draft;
+      }
     }
     // Only the opted-in profile needs a second role. Keep the original
     // trust rules, approvals, scope and literal preferences on both.
@@ -535,15 +539,21 @@ void HarnessLoop::configureReadTrial() {
 }
 
 void HarnessLoop::applyReadEffort(TurnProfile &turn) const {
-  // Only route a known next read, after normal tool resolution. Re-evaluate
-  // after each receipt; never downgrade a draft, correction or deep request.
-  if (!ReadQuickRoute || readGuidance() != ReadGuidance::Next ||
-      Budget->Turn.Incomplete || Budget->Turn.Estimated || Budget->TokenLimit ||
-      BeforeHandoff || !Checkpoint.isEmpty() ||
-      (turn.Reason != "chat" && turn.Reason != "tool" &&
-       turn.Reason != "tools"))
+  if (turn.RecordIndex) {
+    // Only the first fully indexed lookup, promoted by tool depth alone.
+    // A conflict starts a fresh, ordinary turn without this concession.
+    if (!ReadIndexedDraft || ReadCitationOffered || turn.Reason != "tools" ||
+        turn.Request.ReasoningEffort != "high")
+      return;
+  } else if (!ReadQuickRoute || readGuidance() != ReadGuidance::Next ||
+             (turn.Reason != "chat" && turn.Reason != "tool" &&
+              turn.Reason != "tools")) {
     return;
-  turn.QuickRoute = true;
+  }
+  if (Budget->Turn.Incomplete || Budget->Turn.Estimated || Budget->TokenLimit ||
+      BeforeHandoff || !Checkpoint.isEmpty())
+    return;
+  turn.LowReadEffort = true;
   turn.NeedsJudge = false;
   turn.Reason = "read";
   turn.Preferred = "low";

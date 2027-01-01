@@ -13,15 +13,33 @@ struct Links {
   struct Links *next, *prev;
 };
 struct SimpleWait {
-  unsigned lock, pad;
+  unsigned lock;
+#if !defined(__i386__)
+  unsigned pad;
+#endif
   struct Links head;
 };
 struct Completion {
-  unsigned done, pad;
+  unsigned done;
+#if !defined(__i386__)
+  unsigned pad;
+#endif
   struct SimpleWait wait;
 };
-_Static_assert(sizeof(struct Completion) == 32, "LP64 completion");
-_Static_assert(__builtin_offsetof(struct Completion, wait) == 8, "swait");
+_Static_assert(sizeof(struct Completion) == 4 * sizeof(Word), "completion");
+_Static_assert(__builtin_offsetof(struct Completion, wait) == sizeof(Word),
+               "swait");
+#if defined(__i386__)
+#define INITIAL_COMPLETION                                                     \
+  {                                                                            \
+    0, { 5, {0, 0} }                                                           \
+  }
+#else
+#define INITIAL_COMPLETION                                                     \
+  {                                                                            \
+    0, 17, { 5, 23, {0, 0} }                                                   \
+  }
+#endif
 
 extern void __init_swait_queue_head(struct SimpleWait *, const char *, void *);
 extern void complete(struct Completion *);
@@ -74,8 +92,8 @@ Word guest_completion_op(struct Completion *c, unsigned op, Word timeout) {
 
 static Word irqs_disabled(void) {
   Word flags;
-#if defined(__x86_64__)
-  __asm__ volatile("pushfq; popq %0" : "=r"(flags) : : "memory");
+#if defined(__x86_64__) || defined(__i386__)
+  __asm__ volatile("pushf; pop %0" : "=r"(flags) : : "memory");
   return !(flags & 0x200);
 #elif defined(__aarch64__)
   __asm__ volatile("mrs %0, daif" : "=r"(flags) : : "memory");
@@ -86,7 +104,7 @@ static Word irqs_disabled(void) {
 }
 
 Word guest_completion_timeout(Word mode) {
-  struct Completion c = {0, 17, {5, 23, {0, 0}}};
+  struct Completion c = INITIAL_COMPLETION;
   __init_swait_queue_head(&c.wait, "wait", &key);
   if (mode == 1)
     c.wait.head.prev = 0;
@@ -103,7 +121,7 @@ Word guest_completion_timeout(Word mode) {
 }
 
 Word guest_completion_round_trip(void) {
-  struct Completion c = {0, 17, {5, 23, {0, 0}}};
+  struct Completion c = INITIAL_COMPLETION;
   Word before = irqs_disabled();
   __init_swait_queue_head(&c.wait, "wait", &key);
   if (completion_done(&c) || try_wait_for_completion(&c))
@@ -118,7 +136,7 @@ Word guest_completion_round_trip(void) {
   complete_all(&c);
   if (!completion_done(&c) || !try_wait_for_completion(&c) || c.done != ~0u)
     return 4;
-  const Word timeout = (1UL << 34) + 9;
+  const Word timeout = (1UL << (sizeof(Word) * 8 - 2)) + 9;
   if (wait_for_completion_io_timeout(&c, timeout) != timeout ||
       wait_for_completion_interruptible_timeout(&c, 17) != 17 ||
       wait_for_completion_killable_timeout(&c, 0) != 1)
@@ -128,8 +146,12 @@ Word guest_completion_round_trip(void) {
   if (wait_for_completion_interruptible(&c) ||
       wait_for_completion_killable(&c) || wait_for_completion_state(&c, 2))
     return 6;
-  if (c.done != ~0u || c.pad != 17 || c.wait.pad != 23 || c.wait.lock ||
-      c.wait.head.next != &c.wait.head || c.wait.head.prev != &c.wait.head)
+#if !defined(__i386__)
+  if (c.pad != 17 || c.wait.pad != 23)
+    return 7;
+#endif
+  if (c.done != ~0u || c.wait.lock || c.wait.head.next != &c.wait.head ||
+      c.wait.head.prev != &c.wait.head)
     return 7;
   c.done = ~0u - 1;
   complete(&c);

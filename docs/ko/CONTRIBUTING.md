@@ -1,6 +1,6 @@
 **언어**: [English](../../CONTRIBUTING.md) | [简体中文](../zh-CN/CONTRIBUTING.md) | [繁體中文](../zh-TW/CONTRIBUTING.md) | [日本語](../ja/CONTRIBUTING.md) | [한국어](CONTRIBUTING.md) | [Français](../fr/CONTRIBUTING.md) | [Deutsch](../de/CONTRIBUTING.md) | [Español](../es/CONTRIBUTING.md) | [Italiano](../it/CONTRIBUTING.md) | [Русский](../ru/CONTRIBUTING.md) | [العربية](../ar/CONTRIBUTING.md)
 
-<!-- i18n-source: 56b96257571ab173ccb73b5491850363b006daa15c27ad1df99b95664855095a -->
+<!-- i18n-source: ef346c1ce0aaa463ea54fb0b78a017f228367569b1f637a9271e3c946c15a274 -->
 
 # NeverD 기여 가이드
 
@@ -72,6 +72,13 @@ python scripts/build.py build-release --parallel
 30~60분이 걸리며 이후 빌드는 증분 방식입니다. `CMakePresets.json`에도 `release`,
 `relwithdebinfo`, `debug` 구성/빌드 preset이 있지만, 위에서는 테스트 설정을 명시하기
 위해 별도 빌드 디렉터리를 사용합니다.
+
+Windows 데스크톱 배포 압축 파일에는 Visual Studio 2026 재배포 파일을 비롯하여
+대상 아키텍처에 맞는 MSVC CRT DLL이 포함됩니다. ARM64 패키지에는 ARM64 런타임
+DLL만 남깁니다. MSVC로 빌드할 때는 릴리스 경로 검사를 통과하도록 `__FILE__`에서
+체크아웃 디렉터리와 빌드 디렉터리의 경로 접두사도 제거합니다. ARM64용으로
+교차 빌드할 때 Qt 키트의 호스트 도구 래퍼가 여전히 Qt를 빌드한 컴퓨터를 가리켜
+작동하지 않으면 해당 래퍼가 `QT_HOST_PATH`를 사용하도록 변경합니다.
 
 소스 수준 디버깅에는 Release 트리를 다시 구성하지 말고 별도 디렉터리를 사용하세요.
 

@@ -108,6 +108,8 @@ bool liftSIMDIntHorizontal(X86Lifter &L, X86Lifter::LiftState &S,
     NdVar A = IsVex ? L.operandRead(S, X86.operands[1])
                     : L.operandRead(S, X86.operands[0]);
     NdVar B = L.operandRead(S, X86.operands[X86.op_count - 1]);
+    if (probePackedByteInputs(S, X86, Dst, A, B))
+      break;
     // Each destination qword holds the sum of |A[b]-B[b]| over the 8 bytes b in
     // that qword (byte offset Q*8 .. Q*8+7); the upper 48 bits are zero.  The
     // grouping is per-8-byte-group with no cross-lane interaction, so xmm (2

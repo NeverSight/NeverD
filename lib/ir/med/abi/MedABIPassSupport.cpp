@@ -1917,6 +1917,28 @@ static std::optional<int64_t> authenticatedStackOffset(const MedFunc &Func,
                                             Op.Opcode == NdOp::INT_SUB);
 }
 
+// A constant assignment can disappear into the following join's PHI.
+// Require the actual contiguous fallthrough and its value, not just an
+// empty list of operations (which could also mean missing code).
+static bool isFoldedConstantEdge(const MedFunc &F, size_t Index) {
+  const auto &B = F.Blocks[Index];
+  if (Index + 1 == F.Blocks.size() || B.Role != MedBlockRole::Machine ||
+      B.isFunctionEntry(F.Entry) || B.StartAddr >= B.EndAddr ||
+      B.Preds.size() != 1 || B.Succs.size() != 1 || !B.Phis.empty() ||
+      !B.ExceptionalPreds.empty() || !B.ExceptionalSuccs.empty())
+    return false;
+  const auto &Join = F.Blocks[Index + 1];
+  if (Join.Role != MedBlockRole::Machine || Join.StartAddr != B.EndAddr ||
+      Join.Id != B.Succs.front() || Join.Preds.size() < 2 ||
+      !llvm::is_contained(Join.Preds, B.Id))
+    return false;
+  return llvm::any_of(Join.Phis, [&](const PhiNode &Phi) {
+    return llvm::any_of(Phi.Args, [&](const auto &Arg) {
+      return Arg.first == B.Id && Arg.second.isConst();
+    });
+  });
+}
+
 std::set<va_t> findFrameLocalLeafCallees(const std::vector<MedFunc> &Funcs,
                                          Arch TheArch) {
   const auto &TRI = getTargetRegInfo(TheArch);
@@ -1931,7 +1953,10 @@ std::set<va_t> findFrameLocalLeafCallees(const std::vector<MedFunc> &Funcs,
     std::set<va_t> BlockEntries;
     for (const auto &B : F.Blocks)
       BlockEntries.insert(B.StartAddr);
-    for (const auto &B : F.Blocks) {
+    for (size_t I = 0; I < F.Blocks.size(); ++I) {
+      const auto &B = F.Blocks[I];
+      if (B.Ops.empty() && TheArch == Arch::X64 && isFoldedConstantEdge(F, I))
+        continue;
       if (B.Ops.empty() ||
           (B.Succs.empty() && B.Ops.back().Opcode != NdOp::RETURN)) {
         Safe = false;

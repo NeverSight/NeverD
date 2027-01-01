@@ -2417,7 +2417,8 @@ public:
       AtomicLoadTypes;
   std::set<std::tuple<std::string, NdMemoryOrdering, NdMemoryAddressSpace>>
       AtomicStoreTypes;
-  bool HasSegmentedMemory = false;
+  /// Segmented atomics and intrinsics need Clang's address-space builtins.
+  bool RequiresClangAddressSpaces = false;
   bool WritesMISA = false;
   /// The scalars ordinary loads and stores access, which are declared when
   /// UseUnalignedPointers is set.

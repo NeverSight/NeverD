@@ -32,8 +32,11 @@ llvm::Error KernelServices::completionCall(ExecutionBackend &CPU,
     return failure("completion requires spinlock_layout");
   if (Name == "wait_for_completion_state" && !WaitForCompletionState)
     return failure("wait_for_completion_state is unavailable on this gki");
-  if (!Address || Address % 8 || Address > UINT64_MAX - 32)
-    return failure("invalid LP64 completion address");
+  const bool I386 = CPU.architecture() == GuestArchitecture::X86;
+  const unsigned Width = I386 ? 4 : 8;
+  if (!Address || Address % Width ||
+      Address > (I386 ? UINT32_MAX : UINT64_MAX) - (4 * Width - 1))
+    return failure("invalid completion address");
   auto Return = [&](uint64_t Value) {
     return CPU.writeRegister(ABI.info().Result, {Value, 0});
   };
@@ -46,9 +49,9 @@ llvm::Error KernelServices::completionCall(ExecutionBackend &CPU,
   if (!*Done && (Query || Try))
     return Return(0);
 
-  // The LP64 swait_queue_head starts at byte 8 and its list at byte 16.
+  // Both done and the swait lock are u32, padded to pointer alignment.
   QueueMemory Memory{CPU, *this};
-  if (auto E = Memory.checkLock(Address + 8, "completion wait lock"))
+  if (auto E = Memory.checkLock(Address + Width, "completion wait lock"))
     return E;
   if (Query)
     return Return(1);
@@ -56,9 +59,9 @@ llvm::Error KernelServices::completionCall(ExecutionBackend &CPU,
                       DriverPolicy->ExpireCompletionTimeouts &&
                       (Name == "wait_for_completion_timeout" ||
                        Name == "wait_for_completion_io_timeout") &&
-                      Timeout < uint64_t(INT64_MAX);
+                      Timeout < uint64_t(I386 ? INT32_MAX : INT64_MAX);
   if (Expire || Name == "complete" || Name == "complete_all") {
-    const uint64_t List = Address + 16;
+    const uint64_t List = Address + 2 * Width;
     auto Ends = Memory.links(List, "completion.next", "completion.prev");
     if (!Ends)
       return Ends.takeError();

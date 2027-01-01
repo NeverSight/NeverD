@@ -136,6 +136,8 @@ python3 scripts/prepare_linux_kernel.py --kernel "$KERNEL" --module-btf \
 
 `--module-btf` 需要指定一个模块、配套内核和至少一项布局查询。压缩模块也可以读取。用 `neverd headers --json` 查看 `linux_module.btf_kind`。没有 `.BTF` 的模块省略此字段。`standalone` 表示模块自带完整表，布局直接取自模块，内核仍用于读取构建配置。`split` 表示查询时会合并两张表的类型编号和字符串偏移。含 `.BTF.base` 的模块标记为 `distilled`。无法读取节或表头格式错误时标记为 `invalid`。分类只检查节、表头和字符串区边界，导入时还会验证具体的类型记录。
 
+[GCC 15](https://github.com/gcc-mirror/gcc/blob/releases/gcc-15/gcc/btfout.cc#L373-L383) 可能为带名称的枚举前置声明生成大小为零且没有枚举值的记录。读取模块自带的完整 BTF 时，NeverD 会在指针和函数声明中保留枚举名称，例如 `device_get_dma_attr` 的返回类型。即使后面出现同名定义，两者也使用各自的类型编号。前置声明的大小未知，字段或数组直接用它存放枚举值时，导入仍会失败。内核与拆分表沿用原来的检查。
+
 拆分 BTF 仅使用基础内核字符串时可以有[长度为零的字符串区](https://github.com/torvalds/linux/blob/v6.18/kernel/bpf/btf.c#L5089-L5096)。NeverD 会核对架构、`vermagic` 与内核 UTS 发行号，以及双方都有的导出符号版本。发行号相同的两次构建仍可能有不同的基表，请保留原始配对。含 `.BTF.base` 的[精简基表](https://github.com/torvalds/linux/blob/v6.12/kernel/bpf/btf.c#L5872)需要类型重定位，当前会明确拒绝。
 
 模块载入后可依次调用 `session.load_split_btf(kernel)` 和 `session.local_type("virtio_driver")`。C 接口是 `neverd_local_types_load_split_btf` 和 `neverd_local_type_json`。替换配对失败会保留原类型库，换载镜像会清除配对。关闭仿真的构建也支持这些查询。
@@ -365,7 +367,7 @@ python3 scripts/verify_linux_kernel.py --neverd build/bin/neverd \
 
 模块链接支持 `R_386_32`、`R_386_PC32` 和 `R_386_PLT32`。按 [Linux 模块加载器](https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/module.c#L52-L67)的方式，把符号地址加到字段原值上，PC 相对字段再减去重定位位置，写回低 32 位。独立模块支持函数入口与返回、寄存器跳板、`memcpy`、`memcmp` 等内存和字符串操作，以及固定签名的堆分配函数。请为 `__kmalloc`、`kfree`、`kmemdup`、`kmemdup_nul`、`kstrdup` 等配置私有 `heap`。i386 的 `kmalloc_caches` 每个槽位保存 4 字节来宾指针。来宾调用 `printk`、`_printk`、`sprintf`、`snprintf`、`scnprintf`、`alloc_workqueue`、`alloc_workqueue_noprof` 或 [`__request_module`](#回放模块请求) 时，变参助手从[栈上读取全部参数](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/x86-Function-Attributes.html)，包括固定前缀。`long`、`size_t`、`ptrdiff_t` 各占一个 32 位字，`long long` 占连续两个字，低字在前。驱动注册支持[下表列出的总线接口](#重放驱动注册和卸载)、[文本搜索算法](#注册文本搜索算法)和[网络设备通知器](#注册网络设备通知器)。偏移须取自对应的 32 位模块。
 
-i386 按来宾字长支持总线和 ACPI 注册、总线通知器、同步固件请求、DMI、私有 slab 缓存、[工作队列和块设备主设备号](#跟踪工作队列和块设备主设备号)、普通 qspinlock，内联 IDA，以及清理空的 IDR 和 XArray。启动策略可声明 USB 和固件驱动开关、空的 PCI、ACPI 和网络设备清单、32 位 DRM 掩码、禁用 debugfs、无需重新调度，以及空闲的外部队列。IRQ 锁包装函数、64 位结构布局和用户进程适配器不适用于 i386。
+i386 按来宾字长支持总线和 ACPI 注册、总线通知器、同步固件请求、DMI、私有 slab 缓存、[工作队列和块设备主设备号](#跟踪工作队列和块设备主设备号)、qspinlock 和排队读写锁（含 IRQ 变体）、等待队列、完成量、内联 IDA，以及清理空的 IDR 和 XArray。启动策略可声明 USB 和固件驱动开关、空的 PCI、ACPI 和网络设备清单、32 位 DRM 掩码、禁用 debugfs、无需重新调度，以及空闲的外部队列。64 位结构布局和用户进程适配器不适用于 i386。
 
 ### 用 Python 调用内核函数
 
@@ -410,6 +412,8 @@ Linux 的空链表要求 `list_head` 的 `next` 和 `prev` 都指向表头自身
 i386 的表头占 8 字节，两个 `at` 分别为 0 和 4。若表头位于 64 位结构的偏移 24 处，缓冲区至少需要 40 字节。把两个 `at` 改为 24 和 32，两个目标 `offset` 都设为 24，参数仍可指向结构起点。
 
 `at` 是当前缓冲区内写入指针的位置。`buffer` 指定目标缓冲区的编号，`offset` 是目标缓冲区内的字节偏移，默认为 0。可以指向自己、其他缓冲区或末尾后一字节。运行时先复制输入并补零，再写入来宾指针。写入字段必须完整落在缓冲区内，彼此不能重叠。一次调用最多写入 4,096 个指针。每次调用都应重新指定这些字段，不能沿用上次返回的来宾地址。
+
+在 `invoke` 之后、`run` 之前发送 `inspect`，可从 `invocation.buffer_addresses` 按请求顺序取得每个缓冲区的来宾地址，包括 `capture` 为 `false` 的缓冲区。例如，对上例的第一个地址执行 `read`，可在来宾运行前核对两条已初始化的链表指针。这些地址只在本次调用中有效。使用 `ExecutionRunSnapshot` 的 C++ 调用方需要重新编译。
 
 ## 组合内核和模块
 
@@ -466,7 +470,7 @@ arm64 还可以用 `environment.per_cpu_offset` 指定来宾 `TPIDR_EL1` 的初�
 
 ### 保存与恢复中断掩码
 
-将 `NeverDLinuxKernelFixtures` 生成的 `X64-irq-O2.ko` 或 `AArch64-irq-O2.ko` 绑定为 `demo`。来宾先保存中断掩码，再依次屏蔽、开启中断并恢复原值。每一步都符合预期时，函数返回 `0x2A`。
+将 `NeverDLinuxKernelFixtures` 生成的 `I386-irq-O2.ko`、`X64-irq-O2.ko` 或 `AArch64-irq-O2.ko` 绑定为 `demo`。来宾先保存中断掩码，再依次屏蔽、开启中断并恢复原值。每一步都符合预期时，函数返回 `0x2A`。
 
 ```json
 {
@@ -482,7 +486,7 @@ arm64 还可以用 `environment.per_cpu_offset` 指定来宾 `TPIDR_EL1` 的初�
 }
 ```
 
-受检 x86-64 用无前缀的 `CLI` 和 `STI` 更新来宾 IF 位。受检 arm64 EL1 支持 [Linux 用于操作 DAIF 的指令](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/include/asm/irqflags.h)，包括 `MRS`、`MSR`、`DAIFSet` 和 `DAIFClr`。四个 DAIF 掩码初始均置位。[受检 CPU](cpu-execution.md) 按来宾上下文保存掩码，不投递异步中断，也不模拟中断控制器。用户态配置拒绝这些特权形式。
+i386 和 x86-64 的受检 CPU 用无前缀的 `CLI` 和 `STI` 更新[来宾 IF 位](https://github.com/torvalds/linux/blob/v6.12/arch/x86/include/asm/irqflags.h#L53-L70)。受检 arm64 EL1 支持 [Linux 用于操作 DAIF 的指令](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/include/asm/irqflags.h)，包括 `MRS`、`MSR`、`DAIFSet` 和 `DAIFClr`。四个 DAIF 掩码初始均置位。[受检 CPU](cpu-execution.md) 按来宾上下文保存掩码，不投递异步中断，也不模拟中断控制器。用户态配置拒绝这些特权形式。
 
 ### 解析挂载选项
 
@@ -2952,7 +2956,7 @@ USB 请求，检查两条空链表，增加并释放第二个引用，最后释�
 `data` 可为数据符号名或数字 0。名字最多 15 字节，不含百分号。错误号 4 或 12
 会返回错误指针，此时不能配置 `task`、`wake_queue`、`stop_check`、`bind_cpu` 或 `nice`。
 第一次 `wake_up_process` 运行工作线程。若指定 `wake_queue`，线程先进入就绪态，
-等调用者成功对指定的空 LP64 队列执行 `__wake_up` 再启动。这需要 `qspinlock` 和匹配的
+等调用者成功对指定的空队列执行 `__wake_up` 再启动。这需要 `qspinlock` 和匹配的
 `waitqueue_abi` 或 GKI 配置。`stop_check` 从 1 起计数。当工作线程执行到指定的
 `kthread_should_stop` 时，调用者恢复执行。调用者对该句柄执行 `kthread_stop` 后，
 暂停的检查返回真，工作线程继续执行，其有符号返回值交还给调用者。首次唤醒前停止会返回
@@ -3523,7 +3527,7 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 
 ### 调整数据包缓冲区
 
-独立模块的[缓冲区助手](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L2437-L2527)只读写来宾内存中的 `struct sk_buff`。LP64 内核把 `head` 和 `data` 存为 64 位指针，[`tail` 和 `end`](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L666-L674) 存为相对 `head` 的 32 位偏移量。配置中填写结构大小和各字段在结构中的**字节偏移**。同一版本的不同构建也可能不同。可用 `neverd types --no-debug --layout --type=sk_buff --json IMAGE` 查阅，或用[准备脚本](#用匹配的内核准备独立模块环境)自动填写。
+独立模块的[缓冲区助手](https://github.com/torvalds/linux/blob/v6.12/net/core/skbuff.c#L2437-L2527)只读写来宾内存中的 `struct sk_buff`。LP64 内核把 `head` 和 `data` 存为 64 位指针，[`tail` 和 `end`](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L666-L674) 存为相对 `head` 的 32 位偏移量。i386 的这四个字段都直接存放 32 位指针。遇到 `sk_buff_data_t` 时，准备脚本还会核对其底层类型。三种架构的配置中都填写结构大小和各字段在结构中的**字节偏移**。同一版本的不同构建也可能不同。可用 `neverd types --no-debug --layout --type=sk_buff --json IMAGE` 查阅，或用[准备脚本](#用匹配的内核准备独立模块环境)自动填写。
 
 下面的布局适用于仓库生成的 `X64-skb-O2.ko` 和 `AArch64-skb-O2.ko`。任选一份绑定为 `demo`。`guest_packet` 会核对返回指针、相邻字节、超长请求和带分片缓冲区的线性前缀，成功时返回 `0x2A`。
 
@@ -3546,11 +3550,13 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 - `skb_pull` 移动数据指针。请求超过总长时返回空指针，跨入分片内容时停止执行。
 - `skb_trim` 缩短线性缓冲区，目标长度大于或等于原长度时保持不变。
 
+换成 `I386-skb-O2.ko` 时，将 `size` 设为 192，其余字段按上例顺序依次填入 84、88、160、164、168 和 172。其他模块需按各自的构建核对。
+
 报告包含布局、调用次数和计入预算的头部字节数。字段关系不一致、空间不足、长度溢出或尝试缩短带分片的缓冲区时会报错。助手仅移动游标，不复制负载、不管理分片存储，也不发送网络数据。
 
 ### 将缓冲区加入和移出队列
 
-把 `X64-skb_queue-O2.ko` 或 `AArch64-skb_queue-O2.ko` 绑定为 `demo`。例程从两端入队，移除中间节点，再次使用已移除的缓冲区。成功返回 `0x2A`。
+把 `I386-skb_queue-O2.ko`、`X64-skb_queue-O2.ko` 或 `AArch64-skb_queue-O2.ko` 绑定为 `demo`。例程从两端入队，移除中间节点，再次使用已移除的缓冲区。成功返回 `0x2A`。
 
 ```json
 {
@@ -3567,7 +3573,14 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 
 在 `prepare_linux_kernel.py` 中加 `--skb-queue` 可从配套内核的 BTF 核对队列头、节点、锁偏移和锁类型。仅符合下述布局时才会写入 `"spinlock_layout": "qspinlock"`。它可单独使用，也可和 `--sk-buff` 一起查询，后者另外提供数据游标偏移。
 
-独立模块需先核对对应内核的 [LP64 队列布局](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L2135-L2147)。空队列 `sk_buff_head` 在偏移 0、8 的两个 64 位指针都指向自身，偏移 16 的 32 位 `qlen` 为零，偏移 20 是未上锁的四字节 qspinlock。新节点开头的两个指针都应为空。队列操作不访问负载，无需提供 `sk_buff_layout`。
+独立模块需先核对对应内核的 [队列布局](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L2135-L2147)。空队列 `sk_buff_head` 的两个指针都指向自身，32 位的 `qlen` 为零，四字节 qspinlock 未上锁。下表中的大小和偏移量均以字节计。
+
+| 来宾 | 大小 | `next` | `prev` | `qlen` | 锁 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| i386 | 16 | 0 | 4 | 8 | 12 |
+| x86-64、arm64 | 24 | 0 | 8 | 16 | 20 |
+
+新节点开头的两个指针都应为空。队列操作不访问负载，无需提供 `sk_buff_layout`。
 
 - `skb_queue_head` 和 `skb_queue_tail` 分别从队首、队尾入队。
 - `skb_dequeue` 和 `skb_dequeue_tail` 分别从队首、队尾移除并返回节点。空队列返回空指针。
@@ -3594,9 +3607,11 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 }
 ```
 
-给[配置脚本](../../scripts/prepare_linux_kernel.py)加上 `--wait-queue`，可从配套内核的 BTF 核对两种队列头、等待项、链表和锁类型。可与 `--sk-buff`、`--skb-queue` 一次查询。独立模块的 `__init_waitqueue_head` 和 `__init_swait_queue_head` 都将 24 字节队列头起始处的四字节 qspinlock 清零，在偏移 8 处建立自环。简单等待队列还可用于下文的完成量。调试锁和 RT 锁不适用。
+使用 `I386-wait-O2.ko` 时，把示例里的 `gki` 字段换成 `"waitqueue_abi":{"priority_flag":16,"wake_returns_count":true,"separate_exclusive":true}`。i386 的分支差异需要显式指定。
 
-[普通等待项](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/wait.c#L7-L66)占 40 字节，起始处为 32 位标志，偏移 24 处为两个链表指针。首次插入时链接可以全零或指向自身，也可以复用 `remove_wait_queue` 移除的节点。移除时保留标志，写入 [Linux 链表的失效标记](https://github.com/torvalds/linux/blob/v6.12/include/linux/poison.h#L15-L22)。更新前先核对节点归属、双向链接和所有写入目标。锁忙或链表异常会停止执行。
+给[配置脚本](../../scripts/prepare_linux_kernel.py)加上 `--wait-queue`，可从配套内核的 BTF 核对两种队列头、等待项、链表和锁类型。三种架构都可与 `--sk-buff`、`--skb-queue` 一起查询结构布局。独立模块的 `__init_waitqueue_head` 和 `__init_swait_queue_head` 都将队列头起始处的四字节 qspinlock 清零，再建立自环。i386 队列头占 12 字节，链表偏移 4。LP64 队列头占 24 字节，链表偏移 8。简单等待队列还可用于下文的完成量。调试锁和 RT 锁不适用。
+
+[普通等待项](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/wait.c#L7-L66)起始处为 32 位标志。i386 等待项占 20 字节，两个链表指针从偏移 12 开始。LP64 等待项占 40 字节，指针从偏移 24 开始。首次插入时链接可以全零或指向自身，也可以复用 `remove_wait_queue` 移除的节点。移除时保留标志，写入 [Linux 链表的失效标记](https://github.com/torvalds/linux/blob/v6.12/include/linux/poison.h#L15-L22)。[i386](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Kconfig#L1540-L1543) 对应的值为 `0x100` 和 `0x122`。更新前先核对节点归属、双向链接和所有写入目标。锁忙或链表异常会停止执行。
 
 - `add_wait_queue` 清除独占位，插到队首连续的优先等待项之后。`add_wait_queue_exclusive` 设置独占位并追加到队尾。
 - `add_wait_queue_priority` 的行为由[所选分支](android-gki-kernels.md#等待队列助手)决定。[分设入口的版本](https://github.com/torvalds/linux/blob/v6.18/kernel/sched/wait.c#L36-L62)中，`add_wait_queue_priority_exclusive` 同时设置优先和独占两位。若队首已有优先等待项，返回 `-EBUSY`，保留设置后的标志，链接不变。
@@ -3622,12 +3637,12 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 }
 ```
 
-独立 LP64 模块可用[配置脚本](../../scripts/prepare_linux_kernel.py)的 `--completion` 从内核 BTF 核对 32 字节的 `struct completion`。起始处是四字节 `done` 计数器，偏移 8 处是 24 字节的 `swait_queue_head`。先将 `done` 清零，再调用 `__init_swait_queue_head` 初始化队列头，也可以由模块内联完成。
+使用 `I386-completion-O2.ko` 时省略 `gki`。独立模块可用[配置脚本](../../scripts/prepare_linux_kernel.py)的 `--completion` 从 BTF 核对 `struct completion`。起始处是四字节 `done` 计数器。i386 的完成量占 16 字节，`swait_queue_head` 位于偏移 4。LP64 的完成量占 32 字节，队列头位于偏移 8。先将 `done` 清零，再调用 `__init_swait_queue_head` 初始化队列头，也可以由模块内联完成。
 
 - `complete` 将计数加一，最多加到 `UINT_MAX`。`complete_all` 直接设为 `UINT_MAX`，此后每次等待都能成功且计数保持不变。发送通知要求等待链表为空。
 - `completion_done` 只查询，`try_wait_for_completion` 尝试领取一次。计数为零时两者都返回假。
 - 有可用通知时，`wait_for_completion` 和 `_io` 无返回值，`_interruptible`、`_killable` 和 `_state` 返回 0。所支持的 GKI 分支从 6.1 开始提供 `wait_for_completion_state`。四种 `_timeout` 入口返回完整的超时参数，参数为零则返回 1，不推进来宾时间。
-- 等待成功后打开来宾中断。发送、查询和非阻塞尝试保留原中断屏蔽状态。没有通知时默认停止。在 LP64 且 `spinlock_layout` 为 `qspinlock` 时，可将 `driver_policy.completion_timeouts` 设为 `"expire"`，为 `wait_for_completion_timeout` 和 `wait_for_completion_io_timeout` 提供超时结果。要求超时值小于 `LONG_MAX` 且等待链表为空。此时返回 0，并增加 `expired_completions`，不修改完成量、不推进来宾时钟，也不调度其他任务。
+- 等待成功后打开来宾中断。发送、查询和非阻塞尝试保留原中断屏蔽状态。没有通知时默认停止。在 `spinlock_layout` 为 `qspinlock` 时，可将 `driver_policy.completion_timeouts` 设为 `"expire"`，为 `wait_for_completion_timeout` 和 `wait_for_completion_io_timeout` 提供超时结果。要求超时值小于来宾 `LONG_MAX`（i386 为 `0x7fffffff`）且等待链表为空。此时返回 0，并增加 `expired_completions`，不修改完成量、不推进来宾时钟，也不调度其他任务。
 
 计数和返回约定见 [Linux 完成量实现](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/completion.c)。
 
@@ -3639,7 +3654,7 @@ i386、x86-64 和 arm64 驱动可以调用 [Linux 6.1 的链表检查函数](htt
 
 ### 执行模块中的自旋锁操作
 
-独立模块采用四字节小端[排队自旋锁](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qspinlock.h)时，可将 `spinlock_layout` 设为 `"qspinlock"`。把 `X64-spinlock-O2.ko` 或 `AArch64-spinlock-O2.ko` 绑定为 `demo`。本例嵌套两次保存和恢复中断掩码。成功时返回 `0x2A`，报告记录两次加锁、两次解锁，助手共读写 `0x1A` 字节。
+独立模块采用四字节小端[排队自旋锁](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qspinlock.h)时，可将 `spinlock_layout` 设为 `"qspinlock"`。把 `I386-spinlock-O2.ko`、`X64-spinlock-O2.ko` 或 `AArch64-spinlock-O2.ko` 绑定为 `demo`。本例嵌套两次保存和恢复中断掩码。成功时返回 `0x2A`，报告记录两次加锁、两次解锁，助手共读写 `0x1A` 字节。
 
 ```json
 {
@@ -3660,7 +3675,7 @@ i386、x86-64 和 arm64 驱动可以调用 [Linux 6.1 的链表检查函数](htt
 
 [这些操作](https://github.com/torvalds/linux/blob/v6.12/include/linux/spinlock_api_smp.h)直接使用来宾内存。`_raw_spin_lock` 将空闲锁从 0 改成 1，`_raw_spin_unlock` 只清除最低字节。遇到非零锁值，`_raw_spin_trylock` 返回 0。阻塞式加锁遇到竞争、解锁未持有的锁或释放带有等待者的锁时，执行停止。
 
-`_raw_spin_lock_irqsave` 和 `_raw_spin_unlock_irqrestore` 配对保存和恢复[来宾中断掩码](#保存与恢复中断掩码)。`_raw_spin_lock_irq` 和 `_raw_spin_unlock_irq` 分别无条件屏蔽和开启中断。受检 CPU 执行掩码指令并计入指令预算。调用必须从入口首字节开始。
+`_raw_spin_lock_irqsave` 和 `_raw_spin_unlock_irqrestore` 配对保存和恢复[来宾中断掩码](#保存与恢复中断掩码)。`_raw_spin_lock_irq` 和 `_raw_spin_unlock_irq` 分别无条件屏蔽和开启中断。i386 的 [`regparm(3)`](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Makefile#L105-L116) 用 EAX 传入锁地址。保存时用 EAX 返回标志位，恢复时用 EDX 传入标志位。受检 CPU 执行掩码指令并计入指令预算。调用必须从入口首字节开始。
 
 该模型限单个同步调用者，不修改抢占计数，不调度等待者，不模拟下半部或 lockdep，也不支持 RT 或调试版布局。配置 `kernel_id` 时应省略此字段，使用所链接的内核实现。
 
@@ -3683,14 +3698,14 @@ i386、x86-64 和 arm64 驱动可以调用 [Linux 6.1 的链表检查函数](htt
 独立模块直接调用[读写锁助手](https://github.com/torvalds/linux/blob/v6.12/include/linux/rwlock_api_smp.h)时，使用 `rwlock_layout`。在 LP64 上可通过 `--driver-layouts` 核对内核 BTF 中的 `rwlock_t`、计数器和等待锁。i386 使用明确指定的同一种[排队读写锁](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qrwlock_types.h#L11-L29)，大小为 8 字节，按 4 字节对齐。普通自旋锁和可睡眠的 `rw_semaphore` 各有自己的布局。
 
 - `_raw_read_lock`、`_raw_read_trylock`、`_raw_read_unlock` 按[内核计数规则](https://github.com/torvalds/linux/blob/v6.12/include/asm-generic/qrwlock.h#L24-L114)每次增减 512。写锁占用低字节，值为 `0xff`。读写冲突时，尝试加锁返回零，两个字都保持原值。
-- x86-64 和 arm64 的 `_irq`、`_irqsave` 与 `_irqrestore` 还会改变或保存和恢复来宾中断掩码。改用无参数的 `guest_rwlock_irq` 可以检查嵌套恢复。
+- i386、x86-64 和 arm64 的 `_irq`、`_irqsave` 与 `_irqrestore` 还会改变或保存和恢复来宾中断掩码。改用无参数的 `guest_rwlock_irq` 可以检查嵌套恢复。
 - 此模型只有一个同步调用者。需要阻塞、解锁类型不符、读计数溢出、有写者等待或等待锁非空时均停止。不会修改抢占计数、调度等待者或处理下半部，不支持 RT 和调试锁布局。
 
 ### 执行模块中的互斥锁操作
 
-对于已经初始化、首个 8 字节为所有者的普通非 RT、非调试 LP64 互斥锁，独立模块可以用 `mutex_owner` 指定唯一调用者。该值是非零、8 字节对齐的来宾任务地址。若 arm64 配置了 `current_task`，使用 `"mutex_owner":"current_task"` 或该区块的实际地址。配置 `kernel_id` 时由内核提供实现，不能再指定该字段。
+对于已经初始化的普通非 RT、非调试互斥锁，独立模块可以用 `mutex_owner` 指定唯一调用者。锁起始处的[所有者字段](https://github.com/torvalds/linux/blob/v6.1/include/linux/mutex.h#L59-L65)在 i386 占 4 字节，在 x86-64 和 arm64 占 8 字节。该值是非零、8 字节对齐的来宾任务地址。若 arm64 配置了 `current_task`，使用 `"mutex_owner":"current_task"` 或该区块的实际地址。配置 `kernel_id` 时由内核提供实现，不能再指定该字段。
 
-将 `NeverDLinuxKernelFixtures` 中的 `X64-mutex-O2.ko` 或 `AArch64-mutex-O2.ko` 绑定为 `demo` 后，下例检查加锁、所有者、尝试加锁失败及相邻字节，成功返回 `0x2A`。
+将 `NeverDLinuxKernelFixtures` 中的 `X64-mutex-O2.ko` 或 `AArch64-mutex-O2.ko` 绑定为 `demo` 后，下例检查加锁、所有者、尝试加锁失败及相邻字节，成功返回 `0x2A`。换成 `I386-mutex-O2.ko` 时，把参数和 `mutex_owner` 都改为 `"0xabc00100"`。此时任务地址必须能用 32 位表示，[最低三位留给锁状态](https://github.com/torvalds/linux/blob/v6.1/kernel/locking/mutex.c#L59-L76)。
 
 ```json
 {
@@ -3709,14 +3724,17 @@ i386、x86-64 和 arm64 驱动可以调用 [Linux 6.1 的链表检查函数](htt
 
 ### 初始化模块的互斥锁
 
-独立模块调用 [`__mutex_init`](https://github.com/torvalds/linux/blob/v6.12/kernel/locking/mutex.c) 或 [`mutex_init_generic`](https://github.com/torvalds/linux/blob/v7.0/kernel/locking/mutex.c) 时，先核对目标内核，再指定 `mutex_layout`。两种布局均要求非 RT、非调试的 LP64 内核，原始自旋锁占 4 字节，并启用 `CONFIG_MUTEX_SPIN_ON_OWNER`。模型清零所有者、等待锁和乐观自旋队列，把偏移 16 和 24 的两个指针都设为偏移 16 处的等待链表头地址。
+独立模块调用 [`__mutex_init`](https://github.com/torvalds/linux/blob/v6.12/kernel/locking/mutex.c) 或 [`mutex_init_generic`](https://github.com/torvalds/linux/blob/v7.0/kernel/locking/mutex.c) 时，先核对目标内核，再指定 `mutex_layout`。这些布局都要求非 RT、非调试的互斥锁，原始自旋锁占 4 字节，并启用 `CONFIG_MUTEX_SPIN_ON_OWNER`。初始化会清零所有者、等待锁和乐观自旋队列，让等待链表的两个指针都指向链表头。两个指针在 i386 的偏移为 12 和 16，在 x86-64 和 arm64 的偏移为 16 和 24。
 
 | `mutex_layout` | 来宾写入范围 | `helper_bytes` |
 |---|---|---|
+| `ilp32-osq` | 初始化 4 字节对齐的 i386 互斥锁 | 20 |
 | `lp64-osq` | 初始化前 32 字节，保留后面的字段 | 32 |
 | `lp64-osq-clear-oem` | 另将偏移 32 和 40 的两个 64 位 Android OEM 字段清零 | 48 |
 
-仅在启用 `CONFIG_ANDROID_VENDOR_OEM_DATA` 且初始化函数确实清零这两个字段时选第二种。对照 [Android 15 6.6](https://android.googlesource.com/kernel/common/+/5556e039c32fa02b239611dc8e5ebb958a7f12e1/kernel/locking/mutex.c) 和 [Android 16 6.12](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/kernel/locking/mutex.c) 的实现可见，仅凭 `struct mutex` 大小无法区分这两种行为。未声明布局或目标范围不可写时，调用在写入前停止。仅初始化无需 `mutex_owner`，后续加锁时再指定。绑定了 `kernel_id` 的模块使用内核自身的实现。
+选项文件指定了 `mutex_layout` 时，`--driver-layouts` 会检查初始化函数的直接调用，并通过 BTF 核对互斥锁、等待锁、乐观自旋队列和链表指针。加 `--module-btf` 可使用模块自带的类型信息。
+
+仅在启用 `CONFIG_ANDROID_VENDOR_OEM_DATA` 且初始化函数确实清零这两个字段时选 `lp64-osq-clear-oem`。对照 [Android 15 6.6](https://android.googlesource.com/kernel/common/+/5556e039c32fa02b239611dc8e5ebb958a7f12e1/kernel/locking/mutex.c) 和 [Android 16 6.12](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/kernel/locking/mutex.c) 的实现可见，仅凭 `struct mutex` 大小无法区分这两种行为。未声明布局或目标范围不可写时，调用在写入前停止。仅初始化无需 `mutex_owner`，后续加锁时再指定。绑定了 `kernel_id` 的模块使用内核自身的实现。
 
 延用上节任一模块，下例检查 OEM 字段、链表指针和相邻保护值。成功返回 `0x2A`。
 
@@ -4388,7 +4406,52 @@ python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
 
 `results` 逐项给出下标、返回时的状态和可选说明。说明不是 UTF-8 时使用 `comment_hex`。出现 `KUNIT_FAILURE` 时输出 JSON 并以状态码 1 退出。`KUNIT_SKIPPED` 会保留在结果中。若来宾异常停止、状态未知、父对象被修改、资源链表未清空或上下文有意外改动，命令会报错并且不输出部分结果。
 
-仅支持没有套件、用例和参数初始化或清理回调的普通套件。需要四字节的 `spinlock_t` 和受支持的 `struct kunit` 字段。此模式跳过模块初始化，没有 KUnit 调度、当前测试注册、日志流和断言恢复。默认要求测试正文返回时资源链表已清空。返回状态仅说明隔离调用的结果。完整测试请使用内核的 KUnit 运行器。
+默认只接受没有初始化或清理回调的普通套件。需要四字节的 `spinlock_t` 和受支持的 `struct kunit` 字段。此模式跳过模块初始化，没有 KUnit 调度、日志流和断言恢复，默认不设置当前用例指针。默认要求测试正文返回时资源链表已清空。返回状态仅说明隔离调用的结果。完整测试请使用内核的 KUnit 运行器。
+
+### 调用 KUnit 的用例级初始化与退出回调
+
+套件为每个用例登记了模块内的 `init` 或 `exit` 时，在 `--run-case` 后加 `--with-fixture`。各阶段使用相同的来宾地址，沿用同一份 `struct kunit` 和其中的 `priv`。参数数组的每个元素有独立的测试上下文。按照[内核回调顺序](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/test.c#L354-L393)，`init` 返回非零时把用例标为失败，跳过正文，仍执行已登记的 `exit` 和指定的资源清理。来宾发生故障时停止调用。暂不支持套件级回调、参数回调、导入的初始化或退出函数，以及仅在内核初始化阶段运行的套件。
+
+`fixture` 列出已登记的回调。每项结果用 `body_ran` 表示是否调用了正文。如果有 `init`，`init_result` 给出其 32 位有符号返回值。`calls` 只统计实际执行的正文。
+
+以 x86-64 GKI 6.12 的[资源测试](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/kunit-test.c#L498-L518)为例，将下面的配置保存为 `resource-heap.json`。测试模块自行分配初始化所需的内存，因此它和 `kunit.ko` 都要绑定堆服务。复用前请核对当前构建的缓存槽位和导入名称。
+
+```json
+{
+  "size": 65536,
+  "fill": 165,
+  "linked_imports": {
+    "kunit": ["__kmalloc_noprof", "__kmalloc_cache_noprof", "kfree"],
+    "linux.target": ["__kmalloc_cache_noprof", "kfree"]
+  },
+  "kmalloc_caches": [
+    {"offset": 8, "size": 96},
+    {"offset": 48, "size": 64},
+    {"offset": 72, "size": 512}
+  ]
+}
+```
+
+```sh
+python3 scripts/prepare_linux_modules.py --neverd build/bin/neverd \
+  --kernel /gki/kernel-6.12 --module-dir /gki --check-symbols \
+  /gki/kunit-test.ko > resource-modules.json
+python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
+  --modules resource-modules.json --run-case kunit_resource_test_init_resources \
+  --with-fixture --cleanup-resources resource-heap.json
+```
+
+### 设置当前 KUnit 用例
+
+部分[资源回调](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/kunit-test.c#L469-L497)会读取 `current->kunit_test`。指定 `--current-test` 时，脚本核对测试模块与内核的 BTF。每次调用初始化、正文、退出和清理函数时，脚本先用 `inspect` 取得第一个缓冲区的来宾地址，再把它写入当前任务的对应字段。参数生成器单独执行。可复用上面的清单和堆配置。
+
+```sh
+python3 scripts/verify_linux_kunit.py --library build/bin/libneverd.so \
+  --modules resource-modules.json --run-case kunit_resource_test_action_ordering \
+  --with-fixture --current-test --cleanup-resources resource-heap.json
+```
+
+arm64 使用 `SP_EL0` 指向的任务块。x86 需要匹配的每 CPU 变量 `current_task`，或以该指针开头的 `pcpu_hot` 结构。脚本会验证 CPU 0 的指针指向 `init_task`。结果中的 `current_test` 记录指针来源、任务大小和字段偏移。该字段初始必须为空。函数返回后，若[来宾清理函数](https://github.com/torvalds/linux/blob/v6.12/lib/kunit/test.c#L840-L870)尚未清空该字段，脚本会将其清零。若当前任务改变或该字段被替换为其他非零指针，验证会停止。此选项不改变调度状态、静态键和日志存储。
 
 ### 在来宾中释放 KUnit 资源
 

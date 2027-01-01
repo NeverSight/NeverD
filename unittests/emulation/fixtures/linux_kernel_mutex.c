@@ -9,10 +9,17 @@ section(".modinfo") static const
     char info[] = "vermagic=6.12.0-neverd\0name=guest_mutex\0depends=";
 section(".gnu.linkonce.this_module") Word descriptor;
 
+// The two four-byte lock fields occupy two words on i386, one on LP64.
+#if defined(__i386__)
+#define FIRST_LINK 2
+#else
+#define FIRST_LINK 1
+#endif
 struct mutex {
   volatile Word owner;
-  volatile Word guards[3];
+  volatile Word guards[FIRST_LINK + 2];
 };
+_Static_assert(sizeof(struct mutex) == 3 * sizeof(Word) + 8, "mutex size");
 extern void __mutex_init(struct mutex *, const char *, void *);
 extern void mutex_init_generic(struct mutex *);
 extern void mutex_lock(struct mutex *);
@@ -39,9 +46,8 @@ Word guest_mutex_init(Word mode, Word address) {
   object.after = 44;
   struct mutex *lock = &object.lock;
   lock->owner = ~0UL;
-  lock->guards[0] = ~0UL;
-  lock->guards[1] = ~0UL;
-  lock->guards[2] = ~0UL;
+  for (unsigned i = 0; i < FIRST_LINK + 2; ++i)
+    lock->guards[i] = ~0UL;
   if (mode == 3)
     lock = (struct mutex *)&read_only;
   if (mode == 4)
@@ -53,9 +59,12 @@ Word guest_mutex_init(Word mode, Word address) {
     __mutex_init(lock, "fixture", 0);
   if (mode == 3 || mode == 4)
     return 0;
-  if (lock->owner || lock->guards[0] ||
-      lock->guards[1] != (Word)&lock->guards[1] ||
-      lock->guards[2] != (Word)&lock->guards[1])
+  for (unsigned i = 0; i < FIRST_LINK; ++i)
+    if (lock->guards[i])
+      return 1;
+  const Word head = (Word)&lock->guards[FIRST_LINK];
+  if (lock->owner || lock->guards[FIRST_LINK] != head ||
+      lock->guards[FIRST_LINK + 1] != head)
     return 1;
   if (mode == 2) {
     mutex_lock(lock);
@@ -94,8 +103,9 @@ Word guest_mutex(Word task) {
   mutex_unlock(&lock);
   if (lock.owner)
     return 6;
-  lock.owner = 0x1234567800000100UL;
-  if (mutex_trylock(&lock) || lock.owner != 0x1234567800000100UL)
+  const Word other = (Word)0x1234567800000100ULL;
+  lock.owner = other;
+  if (mutex_trylock(&lock) || lock.owner != other)
     return 7;
   lock.owner = 1;
   if (mutex_is_locked(&lock))

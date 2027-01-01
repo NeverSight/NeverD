@@ -21,6 +21,7 @@
 #include "Theme.h"
 #include "WorkbenchStyle.h"
 
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
@@ -34,6 +35,8 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSizePolicy>
+#include <QStyleOptionComboBox>
+#include <QTextDocument>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <utility>
@@ -41,6 +44,33 @@
 namespace neverd::gui {
 namespace {
 enum Format { Hex, SpacedHex, String, HexArray, DecimalArray, Raw };
+
+// WrapLongRows decides whether a row fits before subtracting the
+// horizontal spacing. Include that gap in the label column instead,
+// so the longest format fits right up to the wrap point in either direction.
+class FieldLabel final : public QLabel {
+public:
+  using QLabel::QLabel;
+
+  QSize sizeHint() const override {
+    constexpr int gap =
+        ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing;
+    return QLabel::sizeHint() + QSize(gap + gap / 2, 0);
+  }
+};
+
+// Keep the format icons in the menu. An icon with zero size still shifts
+// the closed label in Qt, clipping its first characters in mirrored layouts.
+class FormatBox final : public QComboBox {
+public:
+  using QComboBox::QComboBox;
+
+protected:
+  void initStyleOption(QStyleOptionComboBox *option) const override {
+    QComboBox::initStyleOption(option);
+    option->currentIcon = QIcon();
+  }
+};
 } // namespace
 
 ExportDataDialog::ExportDataDialog(Session &session, Address first,
@@ -50,11 +80,18 @@ ExportDataDialog::ExportDataDialog(Session &session, Address first,
   setWindowIcon(icon(QStringLiteral("file_produce")));
   resize(::neverd::limits::gui_config::kExportDataDialogSize);
   setSizeGripEnabled(true);
+  constexpr int gap =
+      ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing;
   auto *layout = new QVBoxLayout(this);
+  // Keep the preview in the outer layout. A separate expanding group
+  // can take height from the wrapped form at the minimum width.
+  layout->setSpacing(gap / 2);
   // Track the translated button row even when a resize immediately follows
   // a label change. WrappingDialog still owns the height at each width.
   layout->setHorizontalSizeConstraint(QLayout::SetMinimumSize);
   auto *form = new QFormLayout;
+  form->setVerticalSpacing(gap);
+  form->setHorizontalSpacing(0);
   // Let a long translation take the next line rather than cutting off
   // the file-only qualifier or squeezing an address down to a few digits.
   form->setRowWrapPolicy(QFormLayout::WrapLongRows);
@@ -64,16 +101,28 @@ ExportDataDialog::ExportDataDialog(Session &session, Address first,
   End->setObjectName(QStringLiteral("exportEnd"));
   Start->setLayoutDirection(Qt::LeftToRight);
   End->setLayoutDirection(Qt::LeftToRight);
-  Format = new QComboBox(this);
+  Format = new FormatBox(this);
   Format->setObjectName(QStringLiteral("exportFormat"));
   Format->setSizeAdjustPolicy(QComboBox::AdjustToContents);
   for (int i = Hex; i <= Raw; ++i)
     Format->addItem(QString());
+  // Group the variants by representation without splitting up the list.
+  Format->setItemIcon(Hex, rowIcon(QStringLiteral("operand_hex")));
+  Format->setItemIcon(SpacedHex, Format->itemIcon(Hex));
+  Format->setItemIcon(String, rowIcon(QStringLiteral("string_references")));
+  Format->setItemIcon(HexArray, rowIcon(QStringLiteral("pseudocode")));
+  Format->setItemIcon(DecimalArray, Format->itemIcon(HexArray));
+  Format->setItemIcon(Raw, rowIcon(QStringLiteral("bytes")));
+  // Do not reserve the popup's icon column in the field's size hint.
+  constexpr int side =
+      ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
+  Format->setIconSize(QSize(0, 0));
+  Format->view()->setIconSize(QSize(side, side));
   Start->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
   End->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
   Format->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
   const auto addField = [this, form](QWidget *field) {
-    auto *label = new QLabel(this);
+    auto *label = new FieldLabel(this);
     label->setBuddy(field);
     form->addRow(label, field);
     return label;
@@ -83,9 +132,10 @@ ExportDataDialog::ExportDataDialog(Session &session, Address first,
   auto *formatLabel = addField(Format);
   layout->addLayout(form);
 
+  // Keep the byte count or diagnostic closer to the preview than the form.
+  layout->addSpacing(gap);
   auto *summary = new QHBoxLayout;
-  summary->setSpacing(
-      ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing);
+  summary->setSpacing(gap);
   Status = new QLabel(this);
   Status->setObjectName(QStringLiteral("exportStatus"));
   Status->setTextFormat(Qt::PlainText);
@@ -100,6 +150,7 @@ ExportDataDialog::ExportDataDialog(Session &session, Address first,
   Preview->setObjectName(QStringLiteral("exportPreview"));
   Preview->setReadOnly(true);
   Preview->setProperty("readPanel", true);
+  Preview->document()->setDocumentMargin(0); // readPanel owns the inset.
   Preview->setTabChangesFocus(true);
   Preview->setLayoutDirection(Qt::LeftToRight);
   Preview->setFont(Theme::instance().codeFont());
@@ -108,6 +159,7 @@ ExportDataDialog::ExportDataDialog(Session &session, Address first,
   connect(Format, &QComboBox::currentTextChanged, Preview,
           &QWidget::setAccessibleName);
   layout->addWidget(Preview, 1);
+  layout->addSpacing(gap);
   auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
   Copy = buttons->addButton(QString(), QDialogButtonBox::ActionRole);
   Copy->setObjectName(QStringLiteral("exportCopy"));
@@ -182,6 +234,7 @@ void ExportDataDialog::updateStatusText() {
   mark(Start, StartLabel, RangeError::First);
   mark(End, EndLabel, RangeError::Last);
   setStatusMessage(*Status, *StatusIcon, text);
+  Preview->setAccessibleDescription(text);
 }
 
 void ExportDataDialog::scheduleRead() {
@@ -273,7 +326,7 @@ void ExportDataDialog::readNext() {
         }
         Data.append(QByteArray::fromHex(hex));
         if (Data.size() < Size) {
-          setStatusMessage(*Status, *StatusIcon, StatusText());
+          updateStatusText();
           readNext();
         } else {
           Ready = true;

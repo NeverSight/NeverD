@@ -36,6 +36,12 @@ def exercise(tui, cli, root, server):
         assert literal in screen and f"[8]({source}/more)" in screen, screen
         assert "[9](https://example.org/)" in screen, screen
         assert "Accent [2] associé." in screen, screen
+        menu = command(view, "map", "Conversation map", "Show my notes", "Summary", "[1]", "[2]")
+        assert "[7]" not in menu and "[8]" not in menu and "[9]" not in menu, menu
+        view.write(b"summary\r")
+        view.expect("Summary", "Esc Latest", "Explain this exact block")
+        view.write(ESC)
+        view.expect("Explain this exact block", absent=("Esc Latest",))
         command(view, "copy", "Full reply")
         view.write(b"full reply\r")
         view.expect("Y Confirm", "OSC 52")

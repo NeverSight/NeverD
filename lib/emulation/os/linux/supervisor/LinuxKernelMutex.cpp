@@ -4,7 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Non-RT, non-debug LP64 struct mutex starts with atomic_long_t owner.
+/// Non-RT, non-debug struct mutex starts with atomic_long_t owner.
 /// The checked workload runs a single caller while the CPU is stopped.
 /// Use guest RAM for the owner so inline tests and nested calls see it.
 /// Also model non-RT, non-debug list-based rw_semaphore objects.
@@ -18,6 +18,34 @@
 #include "llvm/Support/Endian.h"
 
 namespace neverd::emulation::linux_supervisor {
+namespace {
+
+void writeWord(uint8_t *To, unsigned Width, uint64_t Value) {
+  if (Width == 4)
+    llvm::support::endian::write32le(To, static_cast<uint32_t>(Value));
+  else
+    llvm::support::endian::write64le(To, Value);
+}
+
+// Both initializers clear a prefix, then install the two self-references
+// of an empty list. Validate the complete write, including any OEM fields.
+llvm::Error initListLock(KernelServices &Services, ExecutionBackend &CPU,
+                         const IntegerABIInfo &Info, uint64_t Address,
+                         unsigned Offset, unsigned Extra,
+                         llvm::StringRef Name) {
+  const unsigned Width = Info.WordSize;
+  const unsigned Size = Offset + 2 * Width + Extra;
+  if (!Address || Address % Width || Address > Info.wordMax() - (Size - 1))
+    return failure("kernel " + Name + " requires a valid aligned address");
+  uint8_t Bytes[64]{};
+  const uint64_t Head = Address + Offset;
+  writeWord(Bytes + Offset, Width, Head);
+  writeWord(Bytes + Offset + Width, Width, Head);
+  return Services.store(CPU, Address, llvm::ArrayRef(Bytes).take_front(Size));
+}
+
+} // namespace
+
 llvm::Error KernelServices::initRWSem(ExecutionBackend &CPU,
                                       const IntegerABIInfo &Info,
                                       uint64_t Address) {
@@ -26,22 +54,9 @@ llvm::Error KernelServices::initRWSem(ExecutionBackend &CPU,
   // count, owner, the OSQ tail and a four-byte raw spinlock precede
   // wait_list. Some Android builds also clear one vendor and two OEM
   // words. The presence of these fields in BTF does not imply a write.
-  const unsigned Width = Info.WordSize;
-  const unsigned Offset = 2 * Width + 8;
-  const unsigned Size =
-      Offset + 2 * Width +
-      (*RWSemLayout == KernelRWSemLayout::ListOSQClearAndroid ? 24 : 0);
-  if (!Address || Address % Width || Address > Info.wordMax() - (Size - 1))
-    return failure("kernel __init_rwsem requires a valid aligned address");
-  uint8_t Bytes[64]{};
-  const uint64_t Head = Address + Offset;
-  for (unsigned I : {Offset, Offset + Width}) {
-    if (Width == 4)
-      llvm::support::endian::write32le(Bytes + I, static_cast<uint32_t>(Head));
-    else
-      llvm::support::endian::write64le(Bytes + I, Head);
-  }
-  return store(CPU, Address, llvm::ArrayRef(Bytes).take_front(Size));
+  const bool Clear = *RWSemLayout == KernelRWSemLayout::ListOSQClearAndroid;
+  return initListLock(*this, CPU, Info, Address, 2 * Info.WordSize + 8,
+                      Clear ? 24 : 0, "__init_rwsem");
 }
 
 // Single executing task, no queued waiters. Linux uses bit 0 for an
@@ -123,13 +138,8 @@ llvm::Error KernelServices::rwsemCall(ExecutionBackend &CPU,
     Count = Reading ? Count + Reader : Writer;
     Owner = Reading ? Task | ReaderOwned : Task;
   }
-  if (W == 4) {
-    llvm::support::endian::write32le(Bytes, uint32_t(Count));
-    llvm::support::endian::write32le(Bytes + W, uint32_t(Owner));
-  } else {
-    llvm::support::endian::write64le(Bytes, Count);
-    llvm::support::endian::write64le(Bytes + W, Owner);
-  }
+  writeWord(Bytes, W, Count);
+  writeWord(Bytes + W, W, Owner);
   if (auto E = store(CPU, Address, llvm::ArrayRef(Bytes).take_front(2 * W)))
     return E;
   if (Result)
@@ -140,23 +150,16 @@ llvm::Error KernelServices::rwsemCall(ExecutionBackend &CPU,
 llvm::Error KernelServices::mutexCall(ExecutionBackend &CPU,
                                       const IntegerABI &ABI,
                                       llvm::StringRef Name, uint64_t Address) {
+  const auto &Info = ABI.info();
+  const unsigned Width = Info.WordSize;
   if (Name == "__mutex_init" || Name == "mutex_init_generic") {
     if (!MutexLayout)
       return failure("kernel mutex initialization requires mutex_layout");
-    // The selected layout has an 8-byte owner, 4-byte raw wait lock and
-    // 4-byte optimistic spin queue. The empty wait list points to itself.
-    // Only some Android kernels also clear the two trailing OEM words.
-    // Validate the entire write before touching even the first field.
-    const size_t Size =
-        *MutexLayout == KernelMutexLayout::LP64OSQClearOEM ? 48 : 32;
-    uint8_t Prefix[48]{};
-    if (!Address || Address % 8 || Address > UINT64_MAX - Size)
-      return failure(
-          "kernel mutex initialization requires a valid aligned address");
-    const uint64_t Head = Address + 16;
-    llvm::support::endian::write64le(Prefix + 16, Head);
-    llvm::support::endian::write64le(Prefix + 24, Head);
-    return store(CPU, Address, llvm::ArrayRef(Prefix).take_front(Size));
+    // An atomic_long_t owner, a four-byte raw wait lock and a four-byte
+    // optimistic spin queue precede the wait list on both data models.
+    const bool Clear = *MutexLayout == KernelMutexLayout::LP64OSQClearOEM;
+    return initListLock(*this, CPU, Info, Address, Width + 8, Clear ? 16 : 0,
+                        "mutex initialization");
   }
 
   const bool Query = Name == "mutex_is_locked";
@@ -167,14 +170,14 @@ llvm::Error KernelServices::mutexCall(ExecutionBackend &CPU,
   if (!MutexOwner ||
       (!Query && !Try && !Release && !CanInterrupt && Name != "mutex_lock"))
     return failure("unmodeled kernel import: " + Name);
-  if (!Address || Address % 8)
+  if (!Address || Address % Width)
     return failure("kernel mutex requires an aligned nonzero address");
-  auto Word = readKernelWord(CPU, Address, Transferred, "mutex owner");
+  auto Word = readKernelPointer(CPU, Address, Transferred, "mutex owner");
   if (!Word)
     return Word.takeError();
   const auto Owner = *Word;
   auto Return = [&](uint64_t Value) {
-    return CPU.writeRegister(ABI.info().Result, {Value, 0});
+    return CPU.writeRegister(Info.Result, {Value, 0});
   };
   // kernel/locking/mutex.c stores WAITERS, HANDOFF and PICKUP in bits 0-2.
   // An observation can mask those bits. Mutating them needs a wait queue.
@@ -192,8 +195,8 @@ llvm::Error KernelServices::mutexCall(ExecutionBackend &CPU,
     return failure("kernel mutex acquisition would block");
   }
   uint8_t Bytes[8];
-  llvm::support::endian::write64le(Bytes, Release ? 0 : *MutexOwner);
-  if (auto E = store(CPU, Address, Bytes))
+  writeWord(Bytes, Width, Release ? 0 : *MutexOwner);
+  if (auto E = store(CPU, Address, llvm::ArrayRef(Bytes).take_front(Width)))
     return E;
   if (Try || CanInterrupt)
     return Return(Try ? 1 : 0);

@@ -986,6 +986,13 @@ static reading::StackProof sourceStackProof(const json::Object &Page) {
                              Zero->getInteger("end").value_or(-1),
                              Zero->getInteger("offset").value_or(-1),
                              Zero->getInteger("bytes").value_or(0)});
+      if (const auto *Names = Zero->getArray("pointers")) {
+        auto &Fill = Proof.Zeros.back();
+        Fill.Slot = Zero->getString("slot").value_or("").str();
+        Fill.Record = Zero->getString("record").value_or("").str();
+        for (const auto &Name : *Names)
+          Fill.Pointers.push_back(Name.getAsString().value_or("").str());
+      }
     }
     return Proof;
   }

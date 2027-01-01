@@ -91,6 +91,13 @@ rate saved in that chat. Side chats skip inherited replies.
 
 ## Work with another conversation
 
+Use `/related` to find other main conversations in the current project that
+share an exact excerpt, saved evidence or a location on the same file version.
+Type part of a title or the reason for the match, or start with
+`/related <filter>`. **Enter** opens the latest matching question. **Esc**
+leaves your draft in place. After switching, use `/back` to return. This
+lookup is local and excludes archived conversations and unsent drafts.
+
 Both features below start off. They require full tool access in a standalone
 project and are available from a main chat. Use **Ctrl-P** to open either
 command while keeping your draft in place.
@@ -288,6 +295,13 @@ See [NeverD Collab](../neverd-collab/README.md#two-agents-no-manual-relay)
 for the local two-client setup and channel visibility rules.
 
 ## Work with a reply
+
+Open `/map` for the current conversation. Type a question, heading,
+saved quote, citation number or research step to filter the list. For
+example, `/map [1]` finds each occurrence of the first numbered citation.
+Press **Enter** to open a saved record and **Esc** to see the cited line.
+The map uses the same numbered links as the transcript. Examples in code
+blocks stay literal. Opening a destination leaves the draft intact.
 
 Open `/messages` to select a saved question or reply. The reply outline
 jumps to a heading or code block. Choose a numbered block to copy it, add it

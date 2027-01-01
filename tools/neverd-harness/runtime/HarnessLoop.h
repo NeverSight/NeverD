@@ -228,7 +228,7 @@ private:
     ModelProfile Request;
     QString Reason, Preferred;
     bool NeedsJudge = false;
-    bool QuickRoute = false;
+    bool LowReadEffort = false;
     bool RecordIndex = false;
     int ReviewTokens = 0;
     bool VerifyCalculation = false;
@@ -387,6 +387,7 @@ private:
   bool ReadOnePass = false;
   bool ReadQuickRoute = false;
   bool ReadRecordIndex = false;
+  bool ReadIndexedDraft = false;
   QString ReadSystem;
   bool CitingRead = false;
   bool ReadCitationOffered = false;

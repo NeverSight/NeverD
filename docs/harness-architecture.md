@@ -287,6 +287,16 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 
 **Diagnostic only.** Turn 214 had a wrong public answer and an internal citation marker in the response log. We counted it as a failure, kept its cost and time, and never repeated it. Only 255 turns have full grades. The subsequent isolation fix was tested offline only. One strict regression and slower file tasks rule out enabling this by default.
 
+**Indexed answer effort (off by default).** [`--indexed-draft-study`](../tools/neverd-harness/README.md#reasoning-effort-for-indexed-answers) keeps the full local CSV index. Only when an explicit key identifies one record and Auto chose `high` solely because several reads were needed may the first answer request use `low`. If the index does not fit, the level stays unchanged. Only a proven contradiction triggers a fresh check at `high`. An incorrect citation still fails strict grading.
+
+**Offline check on earlier questions.** All 184 control requests matched the original build. Compared with the previous combination, only the effort on 7 indexed answer requests changed. Of 432 separate citation tests, all 48 valid references passed and all 384 invalid or unsupported references failed.
+
+**4 rounds, 256 live turns on new tasks (sequential reads → candidate).** Exact answers: 46/56 → 49/56; strict passes: 43/56 → 48/56. End-to-end P90: 12749 → 13776 ms. Total tokens across 52 metered pairs: 175690 → 162896. On file tasks, strict passes were 39/48 → 44/48 and P90 was 9631 → 9050 ms. For overlapping IDs, strict passes were 17/20 → 18/20 and P90 was 9631 → 8806 ms.
+
+**Diagnostic only.** With the read policy and local index fixed, the indexed answer requests used 6623 → 5566 reasoning tokens and their P90 was 1862 → 1638 ms (previous combination → candidate). Strict passes for shared IDs: 19/20 → 18/20. Only 17/20 candidate citations could be tied to the requested record and fields. Across all files, however, the last drafts used more reasoning tokens than sequential reads (6336 → 8510, sequential → candidate).
+
+The candidate had 2 strict regressions against sequential reads. Turn 10 delivered no text on a follow-up without an index. It counts as a failure, including time and tokens, with no retry. The other regression had both a wrong answer and a wrong record number. The scorer recorded 255/256 turns. Extra requests on 8 text turns failed the request check. They remain in the pass rates and P90, not in paired costs. The feature stays off by default.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Optional cross-machine channels

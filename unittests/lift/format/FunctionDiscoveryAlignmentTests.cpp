@@ -1602,6 +1602,45 @@ TEST(FunctionDiscoveryAlignment,
       }
 }
 
+TEST(FunctionDiscoveryAlignment, PointerEvidenceIncludesBothUnmappedExtremes) {
+  constexpr va_t Slot = 0x2000, Low = 0x400, Middle = 0x3000, High = 0x7000;
+  for (Arch Target : {Arch::PPC32, Arch::PPC64, Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<unsigned>(Target));
+    const bool Wide = Target == Arch::PPC64 || Target == Arch::X64;
+    const bool Little = Target == Arch::X86 || Target == Arch::X64;
+    BinaryImage Img;
+    Img.Format = BinaryFormat::ELF;
+    Img.Arch = Target;
+    Img.Bits = Wide ? Bitness::Bits64 : Bitness::Bits32;
+    const uint8_t Code[] = {0, 0, 0, 0};
+    Img.Segments.push_back(executableSegment(0x1000, Code));
+    // Symbol order and slot order differ. Neither extreme is mapped.
+    for (va_t Address : {Middle, High, Low}) {
+      Img.Symbols.push_back(Symbol::makeFunc(Address));
+      Img.Symbols.back().IsBoundaryGuess = true;
+    }
+
+    Segment Data;
+    Data.VA = Slot;
+    Data.Flags = SegmentFlags::Readable;
+    const size_t Width = Img.getPointerSize();
+    Data.Size = Width * 3;
+    Data.Data.resize(Data.Size);
+    writePtr(Data.Data.data(), High, Wide, Little);
+    writePtr(Data.Data.data() + Width, Middle, Wide, Little);
+    writePtr(Data.Data.data() + 2 * Width, Low, Wide, Little);
+    Img.CodePtrRelocSlots = {Slot, Slot + 2 * Width};
+    Img.Segments.push_back(std::move(Data));
+
+    scanDataFuncPointers(Img);
+
+    ASSERT_EQ(Img.Symbols.size(), 3u);
+    EXPECT_TRUE(Img.Symbols[0].IsBoundaryGuess);
+    EXPECT_FALSE(Img.Symbols[1].IsBoundaryGuess);
+    EXPECT_FALSE(Img.Symbols[2].IsBoundaryGuess);
+  }
+}
+
 TEST(FunctionDiscoveryAlignment, PointerDiscoveryPreservesIndexedOwnership) {
   BinaryImage Img;
   Img.Format = BinaryFormat::ELF;

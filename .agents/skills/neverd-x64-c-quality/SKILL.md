@@ -61,13 +61,25 @@ actual command, not only the pages the SDK returns.
   The compiler can add implicit padding; don't infer adjacency by counting
   lines in a declaration.
 - For independent address-taken locals require the current function's
-  `frame_views.objects` from `sourceFrameObjects`, not a familiar field
-  pattern. Match every start, extent, type and use. In a straight-line
-  Win64 name construction, verify the actual import module, slots, argument
-  definitions and all stack uses. An output handle can be a `void *`,
+  `frame_views.objects`, not a familiar field pattern. Match every start,
+  extent, type and use. Offsets include any prefix. Drop a prefix only
+  when it is an exact, unused generated gap, not a named member.
+  For Win64 imports `sourceFrameObjects` checks
+  the module and exact slot or executable thunk. Bind the actual operands,
+  including the last full register definitions and the outgoing stores at
+  the call's SP. Do not carry a register binding across a block or call,
+  or use a sibling's initialization. An output handle can be a `void *`,
   a descriptor an `_UNICODE_STRING` and its retained buffer a `wchar_t`
   array. A named byte tail may be **incorporated**, never discarded, when
   this evidence covers it and nothing observes it independently.
+- Keep typed pointer outputs typed. For narrow outputs require the exact
+  contract and load width; do not narrow a slot observed as a wider value.
+  For fixed direct borrowers, `word` starts are a separate result of the
+  `sourceFrameAlignment` walk. Require consecutive independently addressed
+  words with a full scalar access at **each** start. A copy count is not
+  a type. Confine every consumer to its word. Keep partial stores
+  in the same word, with their original byte offsets, and keep any unused
+  final bytes in the last array. A cross-word copy rules this out.
 - A formatter count bounds writes, not the allocation or a subsequent
   NUL scan. Check the immutable UTF-16 format and the promoted operand.
   `_snwprintf` can fill its count without terminating. When the result
@@ -78,8 +90,12 @@ actual command, not only the pages the SDK returns.
   of ordinary zero stores before optimization (`sourceFrameZeroRuns`)
   and a matching nonvolatile constant LLVM fill in this exact C render
   (`frame_views.zeros`). Expand only a standalone statement covering
-  multiple contiguous whole unsigned fields. Never match a call by text,
-  erase padding, cross a nested member, or change an unbraced conditional.
+  multiple contiguous whole unsigned fields. A nested run of Win64 pointers
+  additionally requires the recorder's exact slot, a complete natural local
+  type and its consecutive ordinary pointer members (`slot`, `record`,
+  `pointers`). Keep the parent record. Never infer a layout from display
+  names, expand through a union or padding, match a call by text, or change
+  an unbraced conditional.
   Keep the record if needed. Map all resulting lines back to the same
   source row; the layout toggle and full copy restore the original call.
 - Optimize the reading view for meaning, not byte-for-byte reproduction.
@@ -150,7 +166,9 @@ actual command, not only the pages the SDK returns.
   pointer star change owners. A trusted void byte copy
   contributes bounds, not a word width. Re-spell an entire address-only byte
   array as unsigned words only with uniform `element_bytes`, exact capacity
-  and immediate pointer erasure at every use. Never change the stride of an
+  and immediate pointer erasure at every use. The same rule covers an
+  unsigned first scalar plus a named byte tail when the tail has **no**
+  independent use. Do not discard that tail. Never change the stride of an
   indexed or observed array. A missing body, capture, unknown call contract,
   overrun or misaligned displacement keeps the original guarantee.
 - Account for the accesses in **both generated C functions**, not just the

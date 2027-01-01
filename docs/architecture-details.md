@@ -2069,9 +2069,21 @@ An ENDBR32 or a marker on the namer's own label supplies no such evidence.
 In a linked x64 PE, the next known entry can follow a stackless callback.
 An ordinary primary unwind range can place a full-width LEA target beyond
 the frame that takes its address. Follow exact register copies to a
-direct call and require the address in an argument register. The LEA
-must be reachable, and the frame must have no path or unresolved jump
-to the target. The target still needs the usual callable-exit check.
+direct call. An argument register is evidence in a frame without a
+handler. For a stack argument, require a whole word beyond the home
+area within the caller's allocation. The callee must call through that
+word. Convert the offset to the callee's entry RSP and match each push
+and allocation against the unwind codes. The receiver can call through
+the slot or a full register copy. A partial write kills that copy.
+When the receiver tests the whole pointer against itself and immediately
+branches on zero, the known code address takes the fallthrough path.
+Require the complete call before the branch target. Any other branch,
+a possible overwrite of the slot or an unaccounted stack change ends
+this check. A caller with a complete
+C scope table can also pass the word when the target has no role in
+those scopes. The LEA must be reachable, and the frame must have no
+path or unresolved jump to the target. The target still needs the usual
+callable-exit check.
 
 After admission, reachable instruction ownership can disprove padding and
 unrelocated-data guesses, including immediate bytes mistaken for INT3 padding.
@@ -17363,27 +17375,47 @@ pointer handed back or otherwise read. A verified void byte-copy import can
 bound an access but does not raise the minimum or imply an element type.
 An address-only byte array may use the corresponding unsigned word array
 if every non-copy access has that width, the capacity is an exact multiple
-and no use observes the element type. Keep offsets, aliases and any member
+and no use observes the element type. This includes the equivalent spelling
+as a first unsigned scalar and an otherwise unreferenced named byte tail.
+Neither spelling may lose any capacity. Keep offsets, aliases and any member
 alignment used to place a field. A verified offset argument still pins
 the whole record. Unknown consumers retain the guarantee.
 
 The optional `frame_views` describes a single settled record (`bytes`).
 Its two permissions are independent. For `objects`, each ordered start
 has a byte `offset` and a `kind`. The next start or record end bounds its
-storage. `sourceFrameObjects` checks Win64 import slots, register bindings,
+storage. A nonzero first offset still counts from the region start;
+only an exact unused leading gap can precede that object.
+`sourceFrameObjects` checks Win64 import slots, register bindings,
 immutable wide formats and all address uses before separating handle
 outputs, Unicode descriptors and retained buffers. A write count does not
 bound a subsequent scan. If termination within that count is unproved,
 `wide_view` keeps the next start inside the same array. Neither a second
 load from the same address nor one observed caller proves a value range.
 
+On a forward-only path, earlier definitions in the same block or the
+entry block can supply descriptor inputs. Check the exact import slot or
+executable thunk, not just a prototype, and verify hidden argument stores
+relative to the SP at the call. `pointer_output` preserves the declared
+carrier, `byte_output` requires byte reads, and `word` denotes an independent
+eight-byte start. For fixed direct borrows the alignment walk can separately
+emit a run of `word` objects. Each start needs its own full-width scalar
+access; a byte count is not a type. Every consumer must stay inside its word,
+even when its address is a stack argument. The last object retains the
+entire unused tail. A byte offset may then select a local only if the
+complete access is within the same verified word.
+
 Each `zeros` entry matches adjacent ordinary stores in MedIR to a
 nonvolatile LLVM zero fill at the same record offset and byte count.
 The LLVMC recorder publishes its half-open UTF-8 statement span only
 when removing the markers reproduces the original C byte for byte.
 The shared reading plan checks the declaration and complete statement,
-then spells the covered unsigned scalars as separate assignments. It
-never infers an intrinsic from a call name. All projected lines refer
+then spells the covered unsigned scalars as separate assignments. Inside
+a Win64 record, optional `slot`, `record` and `pointers` identify a complete
+run of ordinary pointer members. This needs both the declared containing
+member and a matching natural layout from the emitted unit's local types.
+Keep that record even when expanding this run. The plan never infers
+an intrinsic from a call name. All projected lines refer
 to the original row; storage may remain a record. No new IR objects,
 analysis facts, SDK text edits or code generation changes follow.
 
@@ -17532,6 +17564,21 @@ original live-in. The index is built once per function and reused across call
 edges; it supplies no missing register value or original-prototype proof.
 Both local and forwarded pointer carriers use the target register model's
 pointer width, including four-byte x86 and ARM32 pointers.
+
+In the entry block a complete, aligned argument spill below the incoming
+stack pointer can carry that same identity to a full-width SSA reload.
+The proof uses entry-stack offsets, not matching temporary names. Unknown calls,
+intrinsics, stack adjustments, ambiguous writes and ordered or segmented
+accesses end the slot proof. A spill by itself does not imply a pointer:
+the reloaded value must have an address role or be forwarded to a known
+pointer parameter. An added field displacement must be a plain constant,
+not an image base or a second register. A direct x64 ELF call can preserve
+slots at or above a proven pre-call SP when the callee was proved to write
+only below its own entry SP before ABI recovery. Red-zone slots and calls
+without that proof remain barriers. For x64, an empty interior block can
+still represent a constant folded into a PHI: the original machine extent
+must fall through to the adjacent join and the join must take a constant
+from that same incoming edge. An arbitrary empty block is not evidence.
 
 `LLVMSourceTypeHints` carries supported pointee spellings on individual LLVM
 arguments, so opaque pointers and IR serialization do not erase them. The
@@ -21044,14 +21091,15 @@ functions before consulting that answer. Unlisted targets and bounded
 requests keep their local lookup and dependency tracking.
 
 An unbudgeted x86 or x64 read shares a table of integer fallthroughs between
-workers and passes on that image. Each bucket offers four slots. A worker
+workers and passes on that image. Large arm64 Linux kernel readings use
+the same storage and publication rules. Each bucket offers four slots. A worker
 records a small tag for a candidate in an empty slot. A repeated tag
 allows a validated lift to claim the slot. One-off immediates rarely
 occupy a permanent slot. A race or a tag collision can change which lift
 wins. Every hit still checks the full masked encoding. Published lifts
 stay immutable until all workers join.
 A concurrent reader of a slot still being filled can try the next slot
-or decode locally. A standalone explorer keeps its own table. Bounded
+or decode locally. A standalone x86 explorer keeps its own table. Bounded
 foreground requests do not allocate one.
 
 An exact hit in a shared table can refer directly to the stored operations.
@@ -21059,7 +21107,35 @@ Each instruction keeps its own address and independent liveness bits. The
 walk keeps the table alive, and LowIR replay restores the occurrence PC.
 The evaluator binds displacements and instruction-pointer-relative operands
 at each use. The register stack pass edits only owned operations since
-shared scalar templates never name stack registers.
+shared scalar templates never name x87 stack registers.
+
+`AArch64Templates` normally matches all four bytes of a scalar lift.
+Conditional selects own all three operands, including the one
+outside the inline pair. Hints qualify only for NOP or BTI c, j or jc
+whose complete lift is a no-op. Signed and unscaled scalar loads and
+unscaled byte and halfword stores use the same exact-word check.
+For a plain unsigned-offset load or store, a nonzero imm12 can vary
+when the only change is the scaled scalar in the address addition.
+Check that the memory access uses that same temporary. Keep the zero
+form, size, direction, base and value register distinct.
+For ADD and SUB without flags, bind the nonzero scalar after its shift.
+For an unshifted MOVZ into a W register, bind the full 16-bit immediate
+as a four-byte constant, including zero. Check the lifted operation,
+operand provenance and any zero extension into the corresponding X
+register before publishing either form.
+For ADR and ADRP the key keeps the destination and the opcode. The
+first lift must copy the expected eight-byte address or page fragment
+into that register. Each use computes the address from its own PC,
+keeps the operand provenance and falls through. A relocation, a write
+to the zero register or an unexpected lift takes the ordinary path.
+For a plain RET or a direct B, BL, B.cond, compare or test branch,
+the key keeps every bit outside the displacement. A complete lift must
+agree with the transfer, including the write of PC + 4 to x30 at a BL.
+Each use binds the current target and return address separately. Each
+walk decides whether the call returns and where the paths lead. A hit
+must fit before the current code and function boundaries and pass the
+occurrence's relocation checks. PC-relative loads, address generation,
+indirect branches and prefixes still go through the decoder.
 
 `X64Templates` compares up to eight bytes, including immediates. The 32-bit
 reader uses a smaller table. Bytes 0x40 through 0x4f are single-byte
@@ -24638,6 +24714,10 @@ padding to match `_BitInt(80)`. Actual `__builtin_bit_cast` expressions retain
 the compiler's storage-size check. This covers the observable converted value;
 full x87 exception, stack-tag and status state still belongs to the existing
 context and explicit-state paths.
+
+HighC retains the control-word load and the balancing ten-byte FSTPT even
+when an x87 constant's result is discarded. In that case the assembly only
+needs a ten-byte destination. A live result still needs a binary80 carrier.
 
 `MedTypePass` distinguishes a POP-shaped integer return from an unchanged
 entry-register save. A known reaching stack store of a computed value,
@@ -31337,6 +31417,25 @@ Objective-C call facts include bounded, entry-SP-relative private stack slots. E
 
 HighC represents partial integer carriers up to 128 bits with exact-width `_BitInt` types. Plain memory helpers transfer the IR byte count independently of C object padding; unsigned arithmetic preserves wrapping and shift bounds. Partial-width atomic accesses remain unsupported instead of becoming wider accesses.
 
+For ordinary FS/GS scalars HighC keeps Clang's target address spaces and
+uses GCC C's named segments when available. The packed, aliasing access
+preserves the segment even for unaligned addresses; passing that pointer
+to generic memcpy would lose it. This does not authorize ordinary pointers
+for segmented atomics, partial integers or unsupported compilers.
+For ARM32, HighC and LLVMC guard the NEON include by the target feature.
+GCC C without ACLE barrier macros uses inline DMB, DSB and ISB with the
+original immediate and a compiler memory clobber. Its ARM32 exclusive
+fallback selects the byte, halfword or word instruction from the pointee
+width. The load, clear and store remain separate; the caller sees the
+store's success or failure, not a synthetic retry.
+
+Signed 128-bit image initializers convert a constant unsigned bit pattern
+without a file-scope statement expression. A relocated pointer to an
+original-image scalar uses its address even if its bytes look like a string.
+Header-backed record checks verify size and public offsets independently
+of glibc's private padding spelling. For a local ELF definition a name-only
+variadic library declaration cannot supply missing fixed arguments.
+
 MedIR source parameter validation traces demanded bytes backward from declared results, control flow, memory effects and calls. COPY, PHI, CONCAT, extraction and extension preserve byte demands; other operations conservatively demand all inputs. Unused upper floating-register lanes do not invent extra arguments. Observable lanes, incomplete graphs and exhausted analysis budgets retain the original rejection. This analysis neither removes machine operations nor grants a rewriting ABI.
 
 Conditional structuring keeps fallthrough PHI copies on their original edge. Their provenance address cannot become a newly invented continuation target; when moving a run would require that target, the shared continuation remains in place. An unconditional synthetic loop also shares its first native instruction’s continuation when there are no operations before that exact header; conditional tests and preceding effects prevent this equivalence.
@@ -33428,9 +33527,36 @@ Before activating the first scope, the installer can save the address
 of a local in a separate private word. The body and handlers can reload
 that word into EAX or ECX for one adjacent access at a fixed displacement.
 Record the bytes at the destination as well as the read of the pointer.
-The word must stay intact across calls and filters. Check both normal
-successors and handler entries for a use of the address before a full
-register overwrite, including implicit arguments and return values.
+A protected call can pass the address of this word and another private
+address to a checked leaf. The leaf may replace the whole pointer with
+the other argument once. A filter can lend the address of the word
+to a leaf that reloads the whole pointer. Record the read at the
+filter call. For an access through the pointer, check bounds and
+record the bytes at both possible targets because a fault can occur
+on either side of the store.
+
+For an equality test, the other arguments may name one or both distinct
+targets. The leaf can access the object through the compared pointer
+or reload the slot for the access. Track the defining load through
+copies and displacements. Each reload must be used, and no filter
+access may write the slot.
+Comparing the pointer alone reads no object bytes. Only the zero flag
+from the full subtraction is scalar. Reject uses of the difference and
+the other flags, including high bytes left by a partial register write.
+A frameless filter leaf may save one of EBX, ESI and EDI for scalar
+work. Require the matching restore and exclude reads of the incoming
+register and accesses to its saved word. If ECX or an unchanged EDX
+comparison operand still holds an address, check normal successors
+and handler entries for a read before a full overwrite. Account for
+implicit arguments and the high return word in EDX on handler paths.
+A filter returns just one scalar.
+
+The parent may also reload the word and compare it with the address
+of a possible target. A CMP can expose only the zero flag. When SUB
+writes EAX, require SETE or SETNE into AL followed immediately by
+MOVZX into EAX to discard the remaining bytes. Check the lifetimes
+of both address registers on ordinary and handler paths. The reload
+reads the pointer word even if the parent never follows the pointer.
 
 Attribute each borrowed read and write to its call so the filter and
 handler observe the changed bytes. Escaping pointers, a partial

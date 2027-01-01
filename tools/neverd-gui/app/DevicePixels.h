@@ -91,8 +91,8 @@ void fillDeviceLine(QPainter &painter, const QRect &line,
                     Qt::Orientation orientation, const QColor &color);
 
 /// Paints a separator's hairline, \p line, as fillDeviceLine does, and, when
-/// \p bar shows, a rounded bar \p barWidth logical pixels across centered on
-/// it: a dock's or a sidebar's resize handle under the pointer.
+/// \p bar shows, a full-length highlight \p barWidth logical pixels across
+/// centered on it: a dock's or a sidebar's resize handle under the pointer.
 void paintDeviceSeparator(QPainter &painter, const QRect &line,
                           Qt::Orientation orientation, const QColor &color,
                           qreal barWidth, const QColor &bar);

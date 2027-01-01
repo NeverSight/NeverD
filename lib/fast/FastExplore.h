@@ -17,6 +17,7 @@
 #ifndef NEVERD_LIB_FAST_FASTEXPLORE_H
 #define NEVERD_LIB_FAST_FASTEXPLORE_H
 
+#include "AArch64/FastAArch64Templates.h"
 #include "FastElements.h"
 #include "FastOperation.h"
 #include "X86/FastX64Templates.h"
@@ -178,7 +179,7 @@ public:
   /// Copy an address-independent sequence with its new instruction address.
   void appendTemplate(ExploredInstruction &Insn, llvm::ArrayRef<WalkOp> Ops);
   /// Bind once per walk. An extension must keep all prior references valid.
-  bool bind(const X64Templates::Table &Table) {
+  bool bind(const LiftTemplates::Table &Table) {
     if (Templates != Table) {
       if (SharedSize)
         return false;
@@ -187,9 +188,8 @@ public:
     return Templates != nullptr;
   }
   /// Retain a shared lift. No two occurrences share evaluation bits.
-  bool use(ExploredInstruction &Insn, const X64Templates::Entry &Slot,
+  bool use(ExploredInstruction &Insn, const LiftTemplates::Entry &Slot,
            int64_t Delta) {
-    static_assert(X64Templates::Slots < UINT16_MAX);
     if (SharedSize > UINT32_MAX)
       return false;
     Insn.Displacement = static_cast<int32_t>(Delta);
@@ -260,7 +260,7 @@ public:
     return SharedSize + Chunks[Insn.Chunk].Base + Insn.First;
   }
   /// Template numbers are local to this reading.
-  const X64Templates::Table &templates() const { return Templates; }
+  const LiftTemplates::Table &templates() const { return Templates; }
   size_t size() const { return SharedSize + storedSize(); }
 
   /// What pack() does not say of the operations: how many of them are shared
@@ -279,7 +279,7 @@ public:
   /// instructions that use the shared lifts of \p Table, in place of any it
   /// holds.
   void unpack(const Lying &As, packing::Unpacker &From,
-              const X64Templates::Table &Table);
+              const LiftTemplates::Table &Table);
   /// What the operations the walk holds itself take.
   size_t storedBytes() const { return storedSize() * sizeof(WalkOp); }
   void clear() {
@@ -309,7 +309,7 @@ private:
   std::vector<WalkOp> &start(ExploredInstruction &Insn, size_t Count);
   WalkVar *extraInputs(const LowOp &Op);
   llvm::BumpPtrAllocator Extra;
-  X64Templates::Table Templates;
+  LiftTemplates::Table Templates;
   size_t SharedSize = 0;
   std::vector<Chunk> Chunks;
   uint32_t Current = 0;
@@ -644,9 +644,14 @@ public:
   }
 
   /// Called under the reading's storage lock after setting the budget.
-  void shareTemplates(X64Templates::Table &Table,
+  void shareTemplates(LiftTemplates::Table &Table,
                       std::optional<uint64_t> LocalBytes = std::nullopt) {
-    Templates.enable(Image, InstructionBudget, &Table, LocalBytes);
+    if (!ReusesLifts)
+      return;
+    if (Image.Arch == Arch::AArch64)
+      KernelTemplates.enable(Image, InstructionBudget, Table);
+    else
+      Templates.enable(Image, InstructionBudget, &Table, LocalBytes);
   }
 
   /// One reading's immutable image and stub bindings. Each listed entry
@@ -792,6 +797,7 @@ private:
   uint8_t StackTop = 0;
   Decoder Dec;
   X64Templates Templates;
+  AArch64Templates KernelTemplates;
   /// Reused for one execution unit at a time, including any delay slot.
   std::vector<LowOp> Lifted;
   bool Ready = false;

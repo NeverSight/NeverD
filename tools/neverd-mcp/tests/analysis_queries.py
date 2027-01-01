@@ -207,7 +207,9 @@ def reading_views(nd):
     """Exercise the same read-only routes through both Harness providers."""
     for view in ("fast", "asm", "asm-att", "asm-c", "asm-c-att"):
         args = dict(address=ENTRY, representation=view, format="json")
-        first = nd.call("read_decompilation", **args, limit=2)
+        # In assembly mode put the reference at the end of the first page
+        # and its definition on the next one, through both providers.
+        first = nd.call("read_decompilation", **args, limit=2 if view == "fast" else 4)
         rest = nd.call(
             "read_decompilation", **args, offset=first["next_offset"],
             expected_revision=first["revision"],
@@ -220,6 +222,11 @@ def reading_views(nd):
         else:
             assert first["dialect"] == "c" and "__asm" in body, first
             assert ("%edi" in body) == view.endswith("-att"), body
+            label = (".L" if view.endswith("-att") else "") + "loc_400083"
+            assert "jne " + label in first["text"] and label + ":" in rest["text"], body
+            assert body.count(label + ":") == 1, body
+            assert body.index(label + ":") < body.index("xor"), body
+            assert "jne 0x" not in body, body
         refused = nd.call(
             "read_decompilation", **args, source_options={"symbolic": True}, error=True
         )

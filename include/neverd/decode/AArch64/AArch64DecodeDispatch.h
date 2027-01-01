@@ -38,6 +38,7 @@
 #include "neverd/decode/AArch64/AArch64DecodeNEONMemory.h"
 #include "neverd/decode/AArch64/AArch64DecodeSVE.h"
 #include "neverd/decode/AArch64/AArch64DecodeSystem.h"
+#include "neverd/support/ISAEncoding.h"
 
 #include <capstone/capstone.h>
 #include <cstdint>
@@ -72,7 +73,7 @@ inline bool decodeAdvancedSIMD(uint32_t Word, va_t Addr, cs_insn &Insn,
 /// of the less frequent ordered, exclusive and structure dispatch.
 inline bool decodeMemory(uint32_t Word, va_t Addr, cs_insn &Insn,
                          cs_detail &Detail) {
-  if ((Word & 0x3f000000u) == 0x39000000u)
+  if (aarch64::isUnsignedOffsetMemory(Word))
     return decodeLdStUnsignedImm(Word, Addr, Insn, Detail);
   if ((Word & 0x3e000000u) == 0x28000000u)
     return decodeLdStPair(Word, Addr, Insn, Detail);
@@ -84,7 +85,7 @@ inline bool decodeMemory(uint32_t Word, va_t Addr, cs_insn &Insn,
     return decodeLdStImm9OrRegFP(Word, Addr, Insn, Detail);
   if ((Word & 0x3e000000u) == 0x2c000000u)
     return decodeLdStPairFP(Word, Addr, Insn, Detail);
-  if ((Word & 0x3b000000u) == 0x18000000u)
+  if (aarch64::isLiteralMemory(Word))
     return decodeLiteral(Word, Addr, Insn, Detail);
   if ((Word & 0xfb200c00u) == 0x19000400u)
     return decodeMOPS(Word, Addr, Insn, Detail);
@@ -142,7 +143,7 @@ inline bool tryDecode(uint32_t Word, va_t Addr, cs_insn &Insn,
                       cs_detail &Detail) {
   // Major opcode 101x: a branch need not walk the data, load/store
   // and vector tables. HINT aliases precede the wider system class.
-  if ((Word & 0x1c000000u) == 0x14000000u) {
+  if (aarch64::isBranchOrSystem(Word)) {
     if ((Word & 0xffc00000u) != 0xd5000000u)
       return decodeControlFlow(Word, Addr, Insn, Detail);
     if ((Word & 0xfffff01fu) == 0xd503201fu)

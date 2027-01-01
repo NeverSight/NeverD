@@ -1443,10 +1443,19 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
     std::optional<ReadOnlyBytesScope> Reads;
     if (Inventory)
       Reads.emplace(Inventory->Fixups);
+    // A helper can take a pair of spilled inputs through successive
+    // calls to the same leaf. Establish its write boundary before call
+    // recovery changes the stores. A selected function alone supplies
+    // no callee body from which to prove it.
+    const auto FrameLocalLeaves =
+        Img.Arch == Arch::X64 && Img.isELF() && Result.MedFuncs.size() > 1
+            ? findFrameLocalLeafCallees(Result.MedFuncs, Img.Arch)
+            : std::set<va_t>{};
     recoverModuleCallAbi(Img, Result, AllFuncNames,
                          /*SourceDeclarations=*/false,
                          /*SourceParameterReads=*/true, Dbg);
-    propagateForwardedPointerParams(Result.MedFuncs, Img.Arch);
+    propagateForwardedPointerParams(Result.MedFuncs, Img.Arch,
+                                    FrameLocalLeaves);
   } else if (KernelSetup) {
     // No full call recovery here: the direct operands are already final.
     bindX86LinuxDirectOperands(Img, Result.MedFuncs);

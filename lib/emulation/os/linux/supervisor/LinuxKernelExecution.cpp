@@ -42,6 +42,7 @@ constexpr uint64_t ContextBase = CallShadowBase + 2 * PageSize;
 constexpr uint64_t ArmPerCPUBase =
     ContextBase + limits::emulation::kLinuxKernelMaxTaskBytes + PageSize;
 constexpr std::pair<llvm::StringRef, KernelMutexLayout> MutexLayouts[] = {
+    {"ilp32-osq", KernelMutexLayout::ILP32OSQ},
     {"lp64-osq", KernelMutexLayout::LP64OSQ},
     {"lp64-osq-clear-oem", KernelMutexLayout::LP64OSQClearOEM}};
 constexpr std::pair<llvm::StringRef, KernelRWSemLayout> RWSemLayouts[] = {
@@ -567,6 +568,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "x86_cpu",
                            "rwsem_layout",
                            "rwsem_reader_release",
+                           "mutex_layout",
                            "mutex_owner",
                            "heap",
                            "import_kinds",
@@ -585,8 +587,10 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "smbus",
                            "usb_control",
                            "x86_cpuid",
+                           "sk_buff_layout",
                            "spinlock_layout",
                            "rwlock_layout",
+                           "waitqueue_abi",
                            "xarray_mark_shift",
                            "driver_registrations",
                            "kernel_thread",
@@ -597,8 +601,6 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "kernel_warnings",
                            "driver_policy"}))
       return std::move(E);
-    if (C.DriverPolicy && C.DriverPolicy->ExpireCompletionTimeouts)
-      return failure("completion_timeouts requires LP64");
     if (C.DriverPolicy && C.DriverPolicy->DRMDebug.value_or(0) > UINT32_MAX)
       return failure("driver_policy.drm_debug exceeds i386 unsigned long");
     if (C.Entry.value_or(0) > UINT32_MAX ||
@@ -858,7 +860,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
   if (const auto *Layout = O->get("sk_buff_layout")) {
     if (!Image.IsRelocatable || !C.KernelID.empty())
       return failure("sk_buff_layout requires a module without kernel_id");
-    auto Fields = KernelSocketBufferLayout::decode(*Layout);
+    auto Fields = KernelSocketBufferLayout::decode(*Layout, I386 ? 4 : 8);
     if (!Fields)
       return Fields.takeError();
     C.SocketBuffer = *Fields;
@@ -879,12 +881,13 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
     for (auto [Label, Mode] : MutexLayouts)
       if (Layout->getAsString() == Label)
         C.MutexLayout = Mode;
-    if (!C.MutexLayout)
-      return failure("mutex_layout requires lp64-osq or lp64-osq-clear-oem");
+    if (!C.MutexLayout ||
+        (*C.MutexLayout == KernelMutexLayout::ILP32OSQ) != I386)
+      return failure(
+          I386 ? "i386 mutex_layout requires ilp32-osq"
+               : "mutex_layout requires lp64-osq or lp64-osq-clear-oem");
   }
   if (const auto *Owner = O->get("mutex_owner")) {
-    if (I386 && !C.RWSemLayout)
-      return failure("i386 mutex_owner requires rwsem_layout");
     if (!Image.IsRelocatable || !C.KernelID.empty())
       return failure("mutex_owner requires a module without kernel_id");
     if (Owner->getAsString() == "current_task") {
@@ -1992,7 +1995,7 @@ public:
           return dispatchThread(CPU, *Action);
         return llvm::Error::success();
       }
-      // __wake_up can replace argument zero with its result on arm64.
+      // __wake_up can replace argument zero with its result on arm64 or i386.
       std::optional<uint64_t> Wake;
       if (T && T->waitingForWake() && Name == "__wake_up") {
         auto Queue = CPU.readRegister(ABI.info().Arguments[0]);

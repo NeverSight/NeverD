@@ -817,6 +817,57 @@ class ExecutionCLI(unittest.TestCase):
         self.assertEqual(result.stdout, b"")
         self.assertEqual(result.stderr.strip(), b"duplicate JSON field module_id")
 
+    def test_guest_irq_masks_round_trip_with_and_without_imported_locks(self):
+        if not OPTIONS.kernel_fixtures:
+            self.skipTest("kernel fixture directory not configured")
+        directory = Path(OPTIONS.kernel_fixtures).resolve()
+        for isa in ("I386", "X64", "AArch64"):
+            for kind, symbol, fields, transferred in (
+                    ("irq", "guest_irq_masks", {}, "0x0"),
+                    ("spinlock", "guest_spinlock",
+                     {"spinlock_layout": "qspinlock", "arguments": [0, 0]}, "0x1A"),
+                    ("rwlock", "guest_rwlock_irq", {"rwlock_layout": "qrwlock"}, "0x5A")):
+                for level in ("O0", "O2"):
+                    with self.subTest(isa=isa, kind=kind, level=level):
+                        path = directory / f"{isa}-{kind}-{level}.ko"
+                        modules = {"modules": [{"id": "core", "image": str(path)}]}
+                        env = {"kind": "linux-kernel", "module_id": "core",
+                               "cpu": {"backend": "unicorn"}, "symbol": symbol, **fields}
+                        cfg = {"environment": env, "run": {"instruction_quantum": 1}}
+                        with Execution(cfg, modules=modules, host=self.api) as guest:
+                            event = guest.command("run")
+                            self.assertEqual(event["state"], "completed", event)
+                            report = guest.command("inspect")["environment_report"]
+                            self.assertEqual(report["return_value"], "0x2A")
+                            self.assertEqual(report["helper_bytes"], transferred)
+
+    def test_i386_waits_and_completions_match_public_sdk(self):
+        if not OPTIONS.kernel_fixtures:
+            self.skipTest("kernel fixture directory not configured")
+        directory = Path(OPTIONS.kernel_fixtures).resolve()
+        abi = {"priority_flag": 16, "wake_returns_count": True, "separate_exclusive": True}
+        for kind, symbol, fields, fn, count in (
+                ("wait", "guest_wait_round_trip", {"arguments": [16, 1], "waitqueue_abi": abi},
+                 "remove_wait_queue", "0x5"),
+                ("completion", "guest_completion_round_trip", {}, "try_wait_for_completion", "0x3"),
+                ("completion", "guest_completion_timeout",
+                 {"arguments": [0], "driver_policy": {"completion_timeouts": "expire"}},
+                 "wait_for_completion_timeout", "0x2")):
+            with self.subTest(symbol=symbol):
+                path = directory / f"I386-{kind}-O2.ko"
+                modules = {"modules": [{"id": "core", "image": str(path)}]}
+                env = {"kind": "linux-kernel", "module_id": "core", "cpu": {"backend": "unicorn"},
+                       "symbol": symbol, "spinlock_layout": "qspinlock", **fields}
+                cfg = {"environment": env, "run": {"instruction_quantum": 1}}
+                with Execution(cfg, modules=modules, host=self.api) as guest:
+                    event = guest.command("run")
+                    self.assertEqual(event["state"], "completed", event)
+                    report = guest.command("inspect")["environment_report"]
+                    self.assertEqual(report["return_value"], "0x2A")
+                    self.assertEqual(report["kernel_calls"][fn], count)
+                    if "driver_policy" in fields:
+                        self.assertEqual(report["driver_policy"]["expired_completions"], "0x2")
+
     def test_module_calendar_imports_match_the_kernel_calendar_checks(self):
         if not OPTIONS.kernel_fixtures:
             self.skipTest("kernel fixture directory not configured")
@@ -4548,8 +4599,16 @@ class ExecutionCLI(unittest.TestCase):
                                      "pointers": [{"at": 8, "buffer": 0}]}]}
                 queued = cli.request("queue", "invoke", invocation=call)
                 self.assertTrue(queued["ok"], queued)
+                active = cli.request("active", "inspect")["result"]["invocation"]
+                addresses = active["buffer_addresses"]
+                self.assertEqual(len(addresses), 2)
+                data = cli.request("pointer", "read", address=addresses[0], size=width)["result"]
+                self.assertEqual(int.from_bytes(bytes.fromhex(data["bytes_hex"]), "little"),
+                                 int(addresses[1], 16) + 4)
                 event = cli.request("call", "run")["result"]
                 self.assertEqual(event["reason"], "invocation_complete", event)
+                self.assertEqual(addresses, [item["address"] for item in event["invocation"]["buffers"]])
+                self.assertNotIn("invocation", cli.request("after", "inspect")["result"])
                 self.assertEqual(event["invocation"]["value"], "0x2A")
                 first, second = event["invocation"]["buffers"]
                 a, b = int(first["address"], 16), int(second["address"], 16)

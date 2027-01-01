@@ -38,13 +38,15 @@ static Word mask(void) {
   Word state;
 #if defined(__x86_64__)
   __asm__ volatile("pushfq; popq %0" : "=r"(state) : : "memory");
+#elif defined(__i386__)
+  __asm__ volatile("pushfl; popl %0" : "=r"(state) : : "memory");
 #else
   __asm__ volatile("mrs %0, daif" : "=r"(state) : : "memory");
 #endif
   return state;
 }
 static _Bool enabled(Word state) {
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(__i386__)
   return (state & 0x200) != 0;
 #else
   return (state & 0xc0) == 0;
@@ -56,7 +58,7 @@ Word guest_spinlock(Word mode, Word address) {
   if (mode == 0) {
     // Force a known enabled outer mask and a disabled inner one.
     Word initial = mask();
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(__i386__)
     __asm__ volatile("sti" : : : "memory");
 #else
     __asm__ volatile("msr daifclr, #3" : : : "memory");
@@ -75,6 +77,8 @@ Word guest_spinlock(Word mode, Word address) {
       return 4;
 #if defined(__x86_64__)
     __asm__ volatile("pushq %0; popfq" : : "r"(initial) : "cc", "memory");
+#elif defined(__i386__)
+    __asm__ volatile("pushl %0; popfl" : : "r"(initial) : "cc", "memory");
 #else
     __asm__ volatile("msr daif, %0" : : "r"(initial) : "memory");
 #endif

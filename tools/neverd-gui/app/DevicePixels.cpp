@@ -322,40 +322,25 @@ void paintDeviceSeparator(QPainter &painter, const QRect &track,
   fillDeviceLine(painter, track, orientation, color);
   if (track.isEmpty() || !shows(bar))
     return;
-  // Highlight the grip, not the full height or width of the window.
-  // Trim both ends equally before snapping. The hit area does not change.
-  constexpr int kGripLength = 48;
+  // Use the hairline's exact endpoints. Only its thickness changes;
+  // the surrounding gutter and the hit area stay where they were.
   const bool across = orientation == Qt::Horizontal;
-  const int length = across ? track.width() : track.height();
-  const int inset = qMax(0, (length - kGripLength) / 2);
-  const QRect line = across ? track.adjusted(inset, 0, -inset, 0)
-                            : track.adjusted(0, inset, 0, -inset);
   DevicePixels device(painter);
-  painter.setRenderHint(QPainter::Antialiasing);
-  painter.setPen(Qt::NoPen);
-  painter.setBrush(bar);
-  if (!device.snaps()) {
-    const qreal start =
-        (across ? line.top() : line.left()) +
-        ((across ? line.height() : line.width()) - barWidth) / 2;
-    painter.drawRoundedRect(
-        across ? QRectF(line.left(), start, line.width(), barWidth)
-               : QRectF(start, line.top(), barWidth, line.height()),
-        barWidth / 2, barWidth / 2);
-    return;
+  const QRect run = device.rect(track);
+  const int thickness = device.width(across ? track.height() : track.width());
+  qreal width = barWidth;
+  if (device.snaps()) {
+    // An even and an odd width cannot share a center on whole pixels.
+    int pixels = device.width(qRound(barWidth));
+    if ((pixels - thickness) % 2 != 0)
+      --pixels;
+    width = pixels;
   }
-  // The bar keeps the hairline's middle: both take whole pixels of the same
-  // parity, the bar as many as its scaled width holds.
-  const QRect run = device.rect(line);
-  const int thickness = device.width(across ? line.height() : line.width());
-  int width = device.width(qRound(barWidth));
-  if ((width - thickness) % 2 != 0)
-    --width;
-  const int start = (across ? run.top() : run.left()) + (thickness - width) / 2;
-  painter.drawRoundedRect(across
-                              ? QRectF(run.left(), start, run.width(), width)
-                              : QRectF(start, run.top(), width, run.height()),
-                          width / 2.0, width / 2.0);
+  const qreal start =
+      (across ? run.top() : run.left()) + (thickness - width) / 2;
+  painter.fillRect(across ? QRectF(run.left(), start, run.width(), width)
+                          : QRectF(start, run.top(), width, run.height()),
+                   bar);
 }
 
 } // namespace neverd::gui
