@@ -410,8 +410,10 @@ i386DispatchArguments(const BinaryImage &Image, const MedFunc &F,
                                      IntegerArgumentLayout{Registers})
                     .Size == 4)
           continue;
-        if (V.Size != 4 || Prev.Opcode != NdOp::COPY || Prev.NumInputs != 1 ||
-            Prev.Inputs[0] == V)
+        // Merging a partial write into its parent can also produce a
+        // full-width COPY. It is not an explicit argument setup.
+        if (V.Size != 4 || Prev.Opcode != NdOp::COPY || Prev.OriginSeq < 0 ||
+            Prev.NumInputs != 1 || Prev.Inputs[0] == V)
           return {};
         if (auto At = Stack.query(V); At && *At >= -F.FrameSize && *At < 0)
           Frame = true;
