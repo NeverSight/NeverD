@@ -2082,6 +2082,7 @@ void FuncDetector::scanCallTargets(
     va_t Start;
     va_t End;
     size_t FirstPiece;
+    // Zero when the caller sweeps the entire range directly at the join.
     size_t Pieces;
     // One bit per byte, relative to this range. A byte that fails to
     // decode also starts a step. The end of the range is implicit.
@@ -2139,10 +2140,16 @@ void FuncDetector::scanCallTargets(
         Chunks.push_back({Seg, Start, End});
         return;
       }
+      // With one worker there is no need to store every call site and
+      // then repair piece boundaries. Keep the original probe sequence
+      // when the caller has requested cooperative cancellation.
+      const bool Whole = ThreadsN == 1 && !Cancellation;
       const size_t Index = SplitRanges.size();
       SplitRanges.push_back(
-          {Seg, Start, Start + ScanLen, PieceJobs.size(), Pieces,
+          {Seg, Start, Start + ScanLen, PieceJobs.size(), Whole ? 0 : Pieces,
            std::vector<uint64_t>(llvm::divideCeil(ScanLen, WordBits))});
+      if (Whole)
+        return;
       // Assign whole bitmap words to each worker. The last piece also
       // owns the partial word, even for an unaligned range start.
       const size_t Words = ScanLen / WordBits;
@@ -2243,7 +2250,7 @@ void FuncDetector::scanCallTargets(
     Dec.setText(false);
   }
 
-  if (Chunks.size() <= 1 && PieceJobs.empty()) {
+  if (Chunks.size() <= 1 && SplitRanges.empty()) {
     for (auto &[Seg, Start, End] : Chunks)
       func_detect_detail::scanSegmentCalls(Img, Dec, Seg, Start, End, Out,
                                            CodeAddresses, Cancellation,
@@ -2405,6 +2412,19 @@ void FuncDetector::scanCallTargets(
   std::vector<va_t> Found;
   for (SplitRange &Range : SplitRanges) {
     func_detect_detail::checkCancellation(Cancellation);
+    if (Range.Pieces == 0) {
+      func_detect_detail::X86CallScan Scan(Img, Dec, *Range.Seg, Range.Start,
+                                           Range.End);
+      Scan.sweep(Range.Start, Range.End, Cancellation,
+                 [&](const func_detect_detail::CallScanStep &Step) {
+                   Range.mark(Step.Addr);
+                   if (Step.Target != InvalidVA)
+                     Found.push_back(Step.Target);
+                   if (Step.CodeTarget != InvalidVA)
+                     CodeAddresses.emplace_back(Step.Addr, Step.CodeTarget);
+                 });
+      continue;
+    }
     va_t Pos = Range.Start;
     std::optional<func_detect_detail::X86CallScan> Repair;
     for (size_t Piece = Range.FirstPiece;
