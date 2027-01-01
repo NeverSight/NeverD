@@ -1349,6 +1349,72 @@ TEST(LLVMCSourcePointers, ComplexResultIdentitySurvivesCallsAndSerialization) {
   }
 }
 
+TEST(LLVMCSourcePointers, TableCallsKeepConvertedAddressesAndOverlappingBits) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+target datalayout = "e-p:64:64"
+define i64 @from_table(ptr %object, i64 %arg) {
+  %table = load i64, ptr %object
+  %entry = add i64 %table, 8
+  %at = inttoptr i64 %entry to ptr
+  %bits = load i64, ptr %at
+  %low = trunc i64 %bits to i63
+  %callee = inttoptr i63 %low to ptr
+  %result = call i64 %callee(i64 %arg)
+  ret i64 %result
+}
+define i64 @from_base(ptr %object, i64 %arg) {
+  %bits = load i64, ptr %object
+  %low = trunc i64 %bits to i63
+  %table = zext i63 %low to i64
+  %entry = add i64 %table, 8
+  %at = inttoptr i64 %entry to ptr
+  %word = load i64, ptr %at
+  %callee = inttoptr i64 %word to ptr
+  %result = call i64 %callee(i64 %arg)
+  ret i64 %result
+}
+define i64 @from_or(ptr %object, i64 %arg) {
+  %table = load i64, ptr %object
+  %entry = or i64 %table, 8
+  %at = inttoptr i64 %entry to ptr
+  %word = load i64, ptr %at
+  %callee = inttoptr i64 %word to ptr
+  %result = call i64 %callee(i64 %arg)
+  ret i64 %result
+}
+)",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, {}));
+  // Both table entries are callable. The address of the second already
+  // has bit 3 set, so OR selects it again while addition skips to the third.
+  // A tag in either loaded word must disappear before using the pointer.
+  Source += R"c(
+static uint64_t selected(uint64_t x) { return x + 7; }
+static uint64_t other(uint64_t x) { return x + 9; }
+int main(void) {
+    _Alignas(16) uint64_t slots[3] = { 0, (uintptr_t)selected, (uintptr_t)other };
+    uint64_t base = (uintptr_t)&slots[1];
+    if (from_or(&base, 1) != 8) return 1;
+    const uint64_t tag = UINT64_C(1) << 63;
+    base = (uintptr_t)slots;
+    if ((slots[1] | base) & tag) return 0;
+    slots[1] |= tag;
+    if (from_table(&base, 2) != 9) return 2;
+    slots[1] &= ~tag;
+    base |= tag;
+    if (from_base(&base, 3) != 10) return 3;
+    return 0;
+}
+)c";
+  for (auto Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Source, {Level});
+}
+
 TEST(LLVMCSourcePointers, ARM64ImageBackedImportLoadBelongsToItsCalleeUse) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;

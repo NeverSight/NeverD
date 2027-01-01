@@ -3709,19 +3709,11 @@ std::string LLVMCWriter::indirectCalleeStr(const llvm::Value *Callee,
   auto PeelCast = [&](const llvm::Value *Cur, bool HideCasts) {
     std::set<const llvm::Value *> CastSeen;
     while (Cur && CastSeen.insert(Cur).second) {
-      if (const auto *I2P = llvm::dyn_cast<llvm::IntToPtrInst>(Cur)) {
-        if (HideCasts)
-          Mark(Cur);
-        Cur = I2P->getOperand(0);
-        continue;
-      }
-      if (const auto *P2I = llvm::dyn_cast<llvm::PtrToIntInst>(Cur)) {
-        if (HideCasts)
-          Mark(Cur);
-        Cur = P2I->getOperand(0);
-        continue;
-      }
       if (const auto *Cast = llvm::dyn_cast<llvm::CastInst>(Cur)) {
+        // A pointer-sized load can still be narrowed or converted before
+        // it supplies the table address or the call target.
+        if (!Cast->isNoopCast(CurMod->getDataLayout()))
+          break;
         if (HideCasts)
           Mark(Cur);
         Cur = Cast->getOperand(0);
@@ -3829,8 +3821,11 @@ std::string LLVMCWriter::indirectCalleeStr(const llvm::Value *Callee,
   }
   uint64_t Off = 0;
   const llvm::Value *Vtbl = nullptr;
+  // The folded slot uses addition. An OR denotes that offset only when
+  // none of its set bits can already be set in the table address.
   if (BO && (BO->getOpcode() == llvm::Instruction::Add ||
-             BO->getOpcode() == llvm::Instruction::Or)) {
+             (BO->getOpcode() == llvm::Instruction::Or &&
+              llvm::cast<llvm::PossiblyDisjointInst>(BO)->isDisjoint()))) {
     Mark(BO);
     if (const auto *CI = llvm::dyn_cast<llvm::ConstantInt>(BO->getOperand(1))) {
       Off = CI->getZExtValue();
