@@ -2555,8 +2555,18 @@ bool flattenBlocks(std::vector<HighStmt> &Body,
             continue;
           std::vector<HighStmt> Inner = std::move(L[I].Body);
           const va_t Addr = L[I].Addr;
+          // A normal exit from a try also enters its continuation.
+          // Unwrapping a group of edge copies must not lose that entry:
+          // a later __leave needs its address even after the last ordinary
+          // fallthrough jump has been removed.
+          const HighStmt *Prev = I ? &L[I - 1] : nullptr;
+          const bool TryExit =
+              Prev && Prev->Kind == StmtKind::SEHTry && Prev->EHIsReducible &&
+              Prev->EHClauses.size() == 1 &&
+              Prev->EHClauses.front().Kind == HighEHClauseKind::SEHExcept;
           const bool Anchor =
-              Addr != 0 && Addr != InvalidVA && Targets.count(Addr) &&
+              Addr != 0 && Addr != InvalidVA &&
+              (TryExit || Targets.count(Addr)) &&
               (Inner.front().Addr != Addr || (I > 0 && L[I - 1].Addr == Addr));
           if (Anchor) {
             L[I].Body.clear();

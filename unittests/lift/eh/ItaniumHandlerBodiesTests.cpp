@@ -3207,6 +3207,55 @@ TEST(ItaniumHandlerBodies, ADetachedPadKeepsItsLabelAtTheCleanup) {
   }
 }
 
+TEST(ItaniumHandlerBodies, AScopedTryCanLandInsideItsOwnLoop) {
+  enum class Path { Returns, Continues, AnotherPad };
+  for (Path P : {Path::Returns, Path::Continues, Path::AnotherPad}) {
+    SCOPED_TRACE(static_cast<int>(P));
+    auto F = function({}, {assign(6, exception()), resume(use(6))}, {0});
+    const va_t Last = P == Path::AnotherPad ? kPad + 16 : kPad;
+    F.ExceptionMetadata->Itanium =
+        cleanupSites({{kCall, kPad}, {kOther, kPad}, {kLater, Last}});
+    auto &Try = F.Body.front();
+    Try.EHRange.End = kLater + 5;
+    Try.Body.front().Val = callAt("risky", kRisky, kCall);
+    Try.Body.push_back(assign(2, callAt("second", kRisky2, kOther), kOther));
+    Try.Body.push_back(assign(3, callAt("third", kDtor, kLater), kLater));
+    F.Body[1] = ret(use(3));
+    if (P == Path::Continues) {
+      HighStmt Again;
+      Again.Kind = StmtKind::Continue;
+      F.Body[1] = std::move(Again);
+    }
+    if (P == Path::AnotherPad) {
+      F.Body.push_back(anchor(Last));
+      F.Body.push_back(ret(constant(7)));
+    }
+    HighStmt Loop;
+    Loop.Kind = StmtKind::While;
+    Loop.Body.swap(F.Body);
+    F.Body.push_back(std::move(Loop));
+    const auto Source = body(emit(located(F), /*Structured=*/false));
+    const llvm::StringRef C(Source);
+    ASSERT_EQ(C.count("neverd_eh_invoke("), 3u) << Source;
+    const auto Pad = C.find("L_401040:");
+    ASSERT_NE(Pad, llvm::StringRef::npos) << Source;
+    EXPECT_LT(Pad, C.find("_Unwind_Resume(")) << Source;
+    if (P == Path::Returns) {
+      EXPECT_EQ(C.count("goto "), 0u) << Source;
+      EXPECT_EQ(C.count("break;"), 3u) << Source;
+      EXPECT_LT(C.rfind("break;"), C.find("return ")) << Source;
+      EXPECT_LT(C.find("return "), C.find("} while (0);")) << Source;
+      EXPECT_LT(C.find("} while (0);"), Pad) << Source;
+    } else if (P == Path::Continues) {
+      EXPECT_LT(C.find("goto L_401040;"), C.find("continue;")) << Source;
+      EXPECT_LT(C.find("continue;"), Pad) << Source;
+    } else {
+      EXPECT_LT(C.find("goto L_401050;"), Pad) << Source;
+      EXPECT_LT(Pad, C.find("L_401050:")) << Source;
+    }
+  }
+}
+
 TEST(ItaniumHandlerBodies, NestedLoopEntryIsNotAnAdjacentLanding) {
   constexpr va_t Inner = kPad + 0x10;
   for (bool Jump : {false, true}) {

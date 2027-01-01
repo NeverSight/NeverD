@@ -851,8 +851,8 @@ public:
                                llvm::SmallVectorImpl<ItaniumInvoke *> &Calls);
   void collectItaniumRunTargets();
   bool tryWriteItaniumRetry(size_t &Index, int Indent);
-  bool tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
-                           size_t &NextGroup);
+  bool tryWriteItaniumExit(const std::vector<HighStmt> &Body, size_t &Index,
+                           size_t End, int Indent, size_t &NextGroup);
   bool tryWriteItaniumRun(const std::vector<HighStmt> &Body, size_t &Index,
                           size_t End, int Indent);
   enum class ItaniumRun : uint8_t { Sequence, Returns, Choice };

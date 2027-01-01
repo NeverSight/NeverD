@@ -1051,9 +1051,9 @@ void HighCWriter::writeItaniumRun(llvm::ArrayRef<ItaniumInvoke *> Run,
 // Keep the original statements: their identities own their observations,
 // variable bindings and visibility decisions. Never move a pad into a
 // call record, or step across another possible entry.
-bool HighCWriter::tryWriteItaniumExit(size_t &Index, size_t End, int Indent,
+bool HighCWriter::tryWriteItaniumExit(const std::vector<HighStmt> &Body,
+                                      size_t &Index, size_t End, int Indent,
                                       size_t &NextGroup) {
-  const auto &Body = CurrentFunc->Body;
   const auto &S = Body[Index];
   llvm::SmallVector<ItaniumInvoke *, 2> Calls;
   auto WithExit = [&](ItaniumExit &Exit, auto Write) {

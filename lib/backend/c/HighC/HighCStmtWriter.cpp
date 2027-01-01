@@ -6338,8 +6338,12 @@ const HighStmt *HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts,
     const auto Before = Observe ? OS.tell() : 0;
     bool Printed = false;
     if (!ItaniumInvokes.empty()) {
-      if (FunctionBody)
-        Printed = tryWriteItaniumExit(I, End, Indent, NextItaniumGroup);
+      // A scoped try inside a loop or branch can have its own
+      // returning continuation and landing in that same list. Its
+      // failure breaks leave only the scope around the call records.
+      if (FunctionBody || (End == Stmts.size() &&
+                           S.Kind == StmtKind::ItaniumTry && S.Body.size() > 1))
+        Printed = tryWriteItaniumExit(Stmts, I, End, Indent, NextItaniumGroup);
       // Keep a later fallthrough opportunity. A choice with a call
       // at the end of each arm uses only the current statement.
       if (!Printed) {
