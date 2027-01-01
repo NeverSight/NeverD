@@ -87,6 +87,7 @@
 #include "neverd/ir/high/X86/X87ConstantShape.h"
 #include "neverd/ir/high/X86/X87GuardedValueShape.h"
 #include "neverd/ir/high/X86/X87ValueShape.h"
+#include "neverd/ir/intrinsics/ARM/ARM7Memory.h"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
 #include "neverd/ir/intrinsics/M68K/Memory.h"
 #include "neverd/ir/intrinsics/M68K/TestAndSet.h"
@@ -1878,13 +1879,20 @@ std::string HighCWriter::observedObjectText(const TypeRef &Type,
                                             bool Write) {
   const std::string Name = typeToC(Type);
   const std::string Qualifiers = Write ? "volatile" : "const volatile";
+  auto Text = memoryAddress(Address);
+  if (Opts.EmitComments && Opts.Image && Type &&
+      Address.Kind == ExprKind::Const)
+    if (const auto Reg =
+            Opts.Image->deviceRegisterName(Address.ConstVal, Type->Size);
+        !Reg.empty())
+      Text += " /* " + Reg.str() + " */";
   if (Type && c_memory::assumesAlignment(Type->Size))
-    return c_memory::packedObject(
-        Name, Qualifiers, "(uintptr_t)(" + memoryAddress(Address) + ")");
+    return c_memory::packedObject(Name, Qualifiers,
+                                  "(uintptr_t)(" + Text + ")");
   // Before a pointer type the qualifiers would be those of its pointee.
   const bool Pointer = Type && Type->Kind == NdTypeKind::Ptr;
   return "*(" + (Pointer ? Name + " " + Qualifiers : Qualifiers + " " + Name) +
-         " *)(uintptr_t)(" + memoryAddress(Address) + ")";
+         " *)(uintptr_t)(" + Text + ")";
 }
 
 std::string HighCWriter::storedValueText(const HighExpr &Value,
@@ -3954,6 +3962,15 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       Rendered = renderIntrinsicCall(
           E.IntrinsicId, Opts.TheArch, OpStrs, E.Type ? E.Type->Size : 0,
           HasCIntrinsics, Opts.Format != BinaryFormat::COFF, OpBytes);
+    if (!Rendered.empty() && E.IntrinsicId == Intrinsic::Arm7Ldrsh &&
+        Opts.EmitComments && Opts.Image && E.Operands.size() == 1 &&
+        E.Operands.front()->Kind == ExprKind::Const) {
+      const auto At = E.Operands.front()->ConstVal;
+      const auto Reg =
+          Opts.Image->deviceRegisterName(At, arm7SignedHalfwordBytes(At));
+      if (!Reg.empty())
+        Rendered += " /* " + Reg.str() + " */";
+    }
     if (!Rendered.empty() && isAArch64AddressMemoryIntrinsic(E.IntrinsicId) &&
         E.Type && E.Type->Kind == NdTypeKind::Ptr)
       return llvm::formatv(kAddressLoadCPointerCast, typeToC(E.Type), Rendered)

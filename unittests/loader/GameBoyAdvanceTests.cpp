@@ -142,6 +142,28 @@ TEST(GameBoyAdvance, DeviceMemoryRequiresAPlatformAndAnOverlappingByte) {
   EXPECT_FALSE(Image->mayAccessDeviceMemory(0x04000130, 2));
 }
 
+TEST(GameBoyAdvance, RegisterNamesRequireTheExactDeviceAccess) {
+  BinaryImage Image;
+  EXPECT_TRUE(Image.deviceRegisterName(0x04000130, 2).empty());
+  Image.ARMGameBoyAdvance = true;
+  EXPECT_EQ(Image.deviceRegisterName(0x04000130, 2), "REG_KEYINPUT");
+  EXPECT_EQ(Image.deviceRegisterName(0x040000a4, 4), "REG_FIFO_B");
+  EXPECT_EQ(Image.deviceRegisterName(0x040000de, 2), "REG_DMA3CNT_H");
+  EXPECT_EQ(Image.deviceRegisterName(0x04000301, 1), "REG_HALTCNT");
+  for (va_t At : {0x080000c4u, 0x0a0000c4u, 0x0c0000c4u}) {
+    EXPECT_EQ(Image.deviceRegisterName(At, 2), "REG_GPIO_DATA");
+    EXPECT_EQ(Image.deviceRegisterName(At + 2, 2), "REG_GPIO_DIRECTION");
+    EXPECT_EQ(Image.deviceRegisterName(At + 4, 2), "REG_GPIO_CONTROL");
+    EXPECT_TRUE(Image.deviceRegisterName(At + 1, 2).empty());
+    EXPECT_TRUE(Image.deviceRegisterName(At, 4).empty());
+    EXPECT_TRUE(Image.deviceRegisterName(At + 6, 2).empty());
+  }
+  for (unsigned Width : {0u, 1u, 4u, 8u})
+    EXPECT_TRUE(Image.deviceRegisterName(0x04000130, Width).empty());
+  for (va_t At : {0x0400012au, 0x040003feu, 0x04010130u, 0x0e0000c4u})
+    EXPECT_TRUE(Image.deviceRegisterName(At, 2).empty());
+}
+
 TEST(GameBoyAdvance, CartridgeIODoesNotProveAThumbTarget) {
   for (unsigned Offset : {0xc4u, 0xc8u, 0xccu}) {
     auto Bytes = cartridge();

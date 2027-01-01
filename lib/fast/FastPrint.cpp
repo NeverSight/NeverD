@@ -4474,6 +4474,12 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
     if (const auto At = Values.asConstant(Operands.front())) {
       Out->append("0x");
       Out->append(llvm::utohexstr(*At));
+      if (const auto Name = Image.deviceRegisterName(*At, S.Size);
+          !Name.empty()) {
+        Out->append(" /* ");
+        Out->append(Name.str());
+        Out->append(" */");
+      }
     } else {
       operand(Operands.front(), PrecUnary, Need::Number);
     }

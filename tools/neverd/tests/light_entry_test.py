@@ -264,6 +264,41 @@ class LightEntry(unittest.TestCase):
                     self.assertNotIn(b"not-decompiled", text)
                     self.assertEqual(text.count(b"volatile"), accesses, text)
 
+    def test_cartridge_register_names_match_the_bus_access(self):
+        image = self.root / "register.bin"
+        read = "0c309fe5 b000d3e1 b010d3e1 010050e0 1eff2fe1"
+        word = "0c309fe5 000093e5 001093e5 010050e0 1eff2fe1"
+        for body, port, name, count in (
+            (read, 0x04000130, b"REG_KEYINPUT", 2),
+            ("0c309fe5 f000d3e1 f010d3e1 010050e0 1eff2fe1",
+             0x04000130, b"REG_KEYINPUT", 2),  # signed halfword reads
+            ("08309fe5 b010d3e1 0700b0e3 1eff2fe1", 0x04000006, b"REG_VCOUNT", 1),
+            ("0c309fe5 b000c3e1 b010c3e1 b000d3e1 1eff2fe1",
+             0x04000000, b"REG_DISPCNT", 3),
+            ("01208fe2 12ff2fe1 024b1860 19601868 7047c046",
+             0x040000a0, b"REG_FIFO_A", 3),
+            ("01208fe2 12ff2fe1 024b1880 19801888 7047c046",
+             0x0a0000c6, b"REG_GPIO_DIRECTION", 3),
+            # The bus reads the aligned word despite the odd input pointer.
+            (word, 0x040000d5, b"REG_DMA3SAD", 2),
+            (word, 0x04000130, None, 2),  # KEYINPUT and KEYCNT together
+            (read, 0x0400012a, None, 2),  # mode-dependent serial data
+            (read, 0x040003fe, None, 2),  # no known register
+            ("10309fe5 071000e2 010093e7 013093e7 030040e0 1eff2fe1",
+             0x040000a0, None, 2),  # either FIFO
+        ):
+            image.write_bytes(cartridge(bytes.fromhex(body) + port.to_bytes(4, "little")))
+            for args in (("decompile", "--language=c"),
+                         ("decompile", "--language=c", "--llvm"),
+                         ("fast-decompile",)):
+                with self.subTest(port=hex(port), args=args):
+                    status, text, _, _ = self.both(*args, image)
+                    self.assertEqual(status, 0, text)
+                    self.assertEqual(text.count(b"volatile"), count, text)
+                    self.assertEqual(text.count(b"REG_"), count if name else 0, text)
+                    if name:
+                        self.assertEqual(text.count(name), count, text)
+
     def test_cartridge_signed_halfword_access(self):
         image = self.root / "signed.gba"
         for args in (("decompile", "--language=c"),

@@ -34,6 +34,12 @@ address computed from the PC. The CFG builder also checks the producer in
 the current block before emitting a direct tail call. A word-aligned Thumb
 `bx pc` resumes in ARM state after the intervening halfword.
 
+In ARM state, a comparison immediately followed by `ldrls pc, [pc, Rn, lsl #2]`
+or `addls pc, pc, Rn, lsl #2` can select cases from an inline table. The first
+reads addresses as data. The second jumps to branch instructions. NeverD
+checks the comparison, default branch and every slot in fixed cartridge
+bytes before resolving these cases.
+
 The [Game Pak I/O port](https://rust-console.github.io/gbatek-gbaonly/#gba-cart-io-port-gpio)
 can override data reads at `0x080000c4` through `0x080000c9`. The file bytes
 remain available for inspection and instruction decoding. A read overlapping
@@ -62,6 +68,10 @@ For a recognized cartridge or multiboot image, both C backends and the fast
 listing keep accesses to known device addresses `volatile`. This includes
 reads whose results are discarded and consecutive reads at the same address.
 For example, two samples of `KEYINPUT` at `0x04000130` can differ.
+An access to an entire known register retains the numeric address alongside
+a name such as `REG_KEYINPUT` or `REG_FIFO_A`. A word spanning both
+`KEYINPUT` and `KEYCNT`, a mode-dependent serial data register or a
+dynamic selection between registers keeps only its address expression.
 
 The address check covers the I/O register block, internal memory control
 and its mirrors, the BIOS interrupt flag and handler words in on-chip work
