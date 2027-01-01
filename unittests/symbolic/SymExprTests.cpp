@@ -2720,6 +2720,32 @@ TEST(SymExpr, DivisionAndRemainderFollowTheBitvectorTheory) {
             llvm::APInt(W32, 3));
 }
 
+TEST(SymExpr, SignedDivisionAndRemainderStayTotalAtLowIRRefusals) {
+  // Neither a machine trap nor a failed LowIR step is a bitvector value.
+  // Check the symbolic domain both at construction and at evaluation.
+  for (unsigned Width : {8u, 16u, 32u, 64u}) {
+    SymContext C;
+    const auto X = C.mkVar("x", Width), Y = C.mkVar("y", Width);
+    const auto Q = C.mkSDiv(X, Y), R = C.mkSRem(X, Y);
+    auto Check = [&](llvm::APInt A, llvm::APInt B, llvm::APInt Quotient,
+                     llvm::APInt Remainder) {
+      SCOPED_TRACE(testing::Message() << Width << ":" << A.getSExtValue() << "/"
+                                      << B.getSExtValue());
+      const llvm::APInt Values[] = {A, B};
+      EXPECT_EQ(C.eval(Q, Values), Quotient);
+      EXPECT_EQ(C.eval(R, Values), Remainder);
+      EXPECT_EQ(C.mkSDiv(C.mkConst(A), C.mkConst(B)), C.mkConst(Quotient));
+      EXPECT_EQ(C.mkSRem(C.mkConst(A), C.mkConst(B)), C.mkConst(Remainder));
+    };
+    const llvm::APInt Zero(Width, 0), One(Width, 1), Seven(Width, 7);
+    const auto Min = llvm::APInt::getSignedMinValue(Width);
+    Check(Seven, Zero, -One, Seven);
+    Check(-Seven, Zero, One, -Seven);
+    Check(Min, -One, Min, Zero);
+    Check(-Seven, llvm::APInt(Width, 3), -llvm::APInt(Width, 2), -One);
+  }
+}
+
 TEST(SymExpr, AWordWiderThanSixtyFourBitsIsOrdinary) {
   SymContext Ctx;
   constexpr uint32_t W256 = 256;

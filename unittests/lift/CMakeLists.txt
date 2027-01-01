@@ -2641,6 +2641,15 @@ add_neverd_unittest(NeverDLLVMMemoryAlignmentTests
   LINK_COMPONENTS BackendLLVM
 )
 
+add_neverd_unittest(NeverDMedLLVMShiftTests
+  core/MedLLVMShiftTests.cpp
+  LINK_COMPONENTS IRMed BackendLLVM BackendC Pipeline
+)
+if(NEVERD_TEST_CLANG_EXECUTABLE)
+  target_compile_definitions(NeverDMedLLVMShiftTests PRIVATE
+    NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
+endif()
+
 add_neverd_unittest(NeverDMedLLVMDirectDataTests
   core/MedLLVMDirectDataTests.cpp
   LINK_COMPONENTS BackendLLVM BackendC

@@ -146,7 +146,7 @@ and surfaces in `scripts/tests/test_check_capabilities.py`.
 python3 scripts/ir_help.py check --final
 python3 scripts/ir_help.py run
 python3 -m unittest scripts.tests.test_ir_help -v
-python3 scripts/build.py <build-dir> --target NeverDIRHelpTests NeverDIRReferenceExampleTests neverd neverd-worker --parallel 4
+python3 scripts/build.py <build-dir> --target NeverDIRHelpTests NeverDIRReferenceExampleTests neverd neverd-worker neverd-worker-test-server --parallel 4
 ctest --test-dir <build-dir> -R "IRHelp|IRReference" --output-on-failure
 python3 scripts/check_capabilities.py
 python3 -m unittest scripts.tests.test_check_capabilities
@@ -161,12 +161,14 @@ IR tests. For the workbench also build `neverd-gui`, `neverd-gui-ir-help-tests`
 and `neverd-gui-language-tests` and run `check_gui_i18n.py --check-sources`.
 `check` and `run` need nothing installed beyond Python.
 
-`NeverDIRReferenceExampleTests` replays every recorded example through the
-engine's own executor (`NdOpEmulator`). A disagreement means either the
+`NeverDIRReferenceExampleTests` submits all non-branch examples to the
+engine's own executor (`NdOpEmulator`). Run it with `--gtest_output=xml:ir-examples.xml`
+to read the profile, row outcomes and separate counts. A disagreement means either the
 evaluator in `ir_help.py` or the data is wrong, or the engine is: decide which
 from the operation's definition, never by adjusting the expected value to pass.
-An example the executor declines fails the test; list an operation there only
-with a reason that holds for every example of it.
+An unexpected refusal fails the test; list an operation there only with a
+reason that holds for every example of it. A listed operation that starts
+running must leave the list.
 
 ## References
 

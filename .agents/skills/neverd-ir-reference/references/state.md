@@ -7,7 +7,7 @@ Quote numbers from `python3 scripts/ir_help.py stats`, not from memory.
 ## What has landed
 
 - The engine (`lookup`, `list` in `lib/sdk/capi/IRHelp.cpp`) reads two embedded
-  documents, `common.json` (175 KB) and `ops.json` (312 KB). Every front end asks
+  documents, `common.json` (175 KB) and `ops.json` (320 KB). Every front end asks
   it: the C API (`neverd_ir_help_json`, `neverd_ir_help_list_json`), `neverd ir`,
   the worker operation `ir_help`, and the workbench: **Explain operation…** on a
   line of a LowIR or MedIR window (context menu, and View → Intermediate
@@ -16,7 +16,7 @@ Quote numbers from `python3 scripts/ir_help.py stats`, not from memory.
   browses everything. All follow the interface language, and changing it asks
   again for the same entry.
 - 81 operations (every `ND_OP_LIST` opcode of `NdOps.h` plus MedIR's `PHI`), 4
-  topics (`lowir`, `medir`, `operands`, `ordering`), 11 languages, 151 worked
+  topics (`lowir`, `medir`, `operands`, `ordering`), 11 languages, 154 worked
   examples, in 14 categories:
 
   | Category | Operations | Examples |
@@ -30,9 +30,9 @@ Quote numbers from `python3 scripts/ir_help.py stats`, not from memory.
   | Integer comparison | 6 | 11 |
   | Carry and overflow | 3 | 6 |
   | Boolean logic | 4 | 8 |
-  | Floating-point arithmetic | 16 | 39 |
+  | Floating-point arithmetic | 16 | 40 |
   | Floating-point comparison | 5 | 14 |
-  | Floating-point conversion | 6 | 11 |
+  | Floating-point conversion | 6 | 13 |
   | Control flow | 6 | 4 |
   | Special | 4 | 0 |
 
@@ -40,7 +40,7 @@ Quote numbers from `python3 scripts/ir_help.py stats`, not from memory.
   (`run`), counts (`stats`) and normalizes layout (`format`). Tests, by ctest
   name: `NeverDIRReferenceData` (validator, evaluator, shipped data),
   `NeverDIRHelpTests` (engine, C API, CLI), `NeverDIRReferenceExampleTests`
-  (every example replayed on the engine's executor), `NeverDWorkerIRHelp` (the
+  (every row accounted for in strict x64 mode), `NeverDWorkerIRHelp` (the
   worker operation) and `NeverDGuiIRHelp` (the text, the line parser, the pane
   and the window, against the real worker in every interface language).
 - The 14 workbench strings are translated in all 11 catalogs, and
@@ -52,11 +52,12 @@ Quote numbers from `python3 scripts/ir_help.py stats`, not from memory.
    only.** `check` proves presence, script, preserved literals and placeholders.
    It cannot tell a wrong term or an inexact sentence, and no native speaker has
    read them.
-2. **The in-tree executor test confirms 112 of 151 examples.**
-   `NeverDIRReferenceExampleTests` replays them on `NdOpEmulator`. Four
-   branch examples use a program counter, and 35 examples exercise floating
-   operations the executor declines. The separate audit below checked their
-   recorded values. Automated coverage of those paths is open.
+2. **The strict x64 executor confirms 126 of 154 examples.**
+   `NeverDIRReferenceExampleTests` skips four branches that need a program
+   counter. It submits the other 150 to `NdOpEmulator`. Of these, 19 lack a
+   strict handler and five (`FLOAT_FLOAT2FLOAT`, `FLOAT_ROUNDEVEN`) reach a
+   conversion handler that excludes x86 targets. The latter five match in
+   a separate strict AArch64 test. Do not add them to the x64 count.
 3. **A LowIR window line explains the operation, not its operands.** The window
    prints `OPCODE -> (space:offset:size)…` numbers, so `parseIRLine` cannot name
    registers or constants and the formula stays generic there. The inspector's
@@ -93,6 +94,18 @@ Quote numbers from `python3 scripts/ir_help.py stats`, not from memory.
     keeps them. Nothing was measured in the worker.
 
 ## Audit of the data
+
+### Scalar contracts and execution accounting (#3326)
+
+The strict x64 test compared 123 of the original 151 examples, including all
+six `FLOAT_EQUAL` and `FLOAT_NOTEQUAL` rows despite their stale refusal entries.
+The three new examples expose double rounding in binary32 FMA and signed and
+unsigned integer conversions. Use the [scalar example contracts](../../../../docs/ir-reference.md#scalar-example-contracts)
+and the test's XML properties to reproduce the counts above. Independent
+LLVM 22 runs at `-O0` and `-O2` matched all 67 floating-point examples (result
+bits or NaN class). The branch PC checks below were repeated separately.
+
+### Earlier audit (151 examples)
 
 `resources/ir/` was read against the engine, not against itself. What was
 checked, so that the next audit can repeat it:
@@ -159,9 +172,9 @@ all architectures, including `NOP` and the operations they do not emit.
 - Where a note says which instruction becomes an operation, add the MIPS,
   PowerPC and RISC-V mappings; today it names x86, x87, ARM and AArch64
   instructions only.
-- Teach the engine's executor the 14 floating-point operations (or cross-check
-  them against a host-float oracle in the test), and a program-counter result
-  for the branches, so that all 151 examples are confirmed by it.
+- Extend coverage for the ten operations declined by this profile, respecting
+  the target's floating-point environment. Check the four branch results with
+  an executor that observes the program counter.
 - Let the LowIR window print operands a reader can name (or resolve the tuples
   through the same names the inspector uses), so that its lines get the row's
   formula as well.
