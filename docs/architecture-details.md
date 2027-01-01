@@ -23627,6 +23627,12 @@ by one verified null word in read-only storage can supply the initializers
 for the linked fields, not a pointer relocation for the terminator or a
 bound for an indexed load.
 
+A pooled one-character string may end just before another literal. Its
+first two bytes alone do not decide between a byte string and a wide
+code unit. For a linked x86 table slot, HighC can keep distinct byte
+storage when the narrow reader and the declaration independently agree
+on the character and its terminator.
+
 Without an explicit field, a branch may compare the first link directly
 with the head (no intervening memory effects), or a safe iterator may
 first load through the same SSA cursor it compares. In either case

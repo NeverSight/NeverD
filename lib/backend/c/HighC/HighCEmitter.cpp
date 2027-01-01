@@ -6633,6 +6633,27 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     NoteWhole(Target, nullptr, false, nullptr, Alignment);
   };
   // The slots that lie in the Size bytes at Addr, which Obj holds.
+  // A one-character suffix in a linked pointer table starts like a
+  // UTF-16 code unit. The generic literal reader may reject the next
+  // unrelated string as its continuation. Preserve separate storage only
+  // when the narrow reader and the declaration agree on the exact bytes.
+  const auto ShortSlotText = [&](va_t Addr, va_t Slot, va_t Target) {
+    const auto &Sites = *Opts.Image->X86LinuxSites;
+    if (Slot - Addr >= Sites.PointerArrays.lookup(Addr) &&
+        !Sites.StringInitializers.count(Slot))
+      return false;
+    const auto *Bytes = Opts.Image->readVA(Target, 2);
+    if (!Bytes || !Bytes[0] || Bytes[1] ||
+        Opts.Image->hasBytePatchIn(Target, 2))
+      return false;
+    const auto Narrow = imageStringLiteral(Opts.Image, Target, false, true,
+                                           SharedRelocations, &SymbolSizes);
+    if (!Narrow)
+      return false;
+    const auto Text = imageCString(Opts.Image, Target, SharedRelocations);
+    return Text && Text->UnitBytes == 1 && Text->Bytes == 2 &&
+           Text->Literal == *Narrow;
+  };
   const auto NoteSlots = [&](va_t Addr, uint64_t Size, ImageObject &Obj) {
     bool Changed = false;
     for (auto Slot = NextSlot(Addr);
@@ -6685,7 +6706,8 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         // or a whole-record copy. Give equal strings at distinct addresses
         // distinct storage instead of letting the compiler pool literals.
         const Segment *Seg = Opts.Image->getSegmentFor(Target);
-        if (Seg && !Seg->isWritable() && stringLiteral(Target))
+        if (Seg && !Seg->isWritable() &&
+            (stringLiteral(Target) || ShortSlotText(Addr, *Slot, Target)))
           noteImageAddress(Target);
       }
       // Only a slot whose target C names gains from holding its address.

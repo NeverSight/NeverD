@@ -27581,6 +27581,8 @@ TEST(X86LinuxKernelSource, LinkedI386WordKeepsItsInitialSectionPointer) {
 TEST(X86LinuxKernelSource, RelocateAllWordsOfALinkedStringArray) {
   enum Case {
     Valid,
+    ByteSuffix,
+    PatchedSuffix,
     Missing,
     Duplicate,
     WrongOwner,
@@ -27593,8 +27595,9 @@ TEST(X86LinuxKernelSource, RelocateAllWordsOfALinkedStringArray) {
   for (bool Wide : {false, true}) {
     SCOPED_TRACE(Wide);
     const unsigned WordBytes = Wide ? 8 : 4;
-    for (auto K : {Valid, Missing, Duplicate, WrongOwner, WrongKind, Patched,
-                   WrongAddend, MissingSuffix, NonzeroGap}) {
+    for (auto K :
+         {Valid, ByteSuffix, PatchedSuffix, Missing, Duplicate, WrongOwner,
+          WrongKind, Patched, WrongAddend, MissingSuffix, NonzeroGap}) {
       SCOPED_TRACE(K);
       if (K == WrongAddend && !Wide)
         continue;
@@ -27614,11 +27617,28 @@ TEST(X86LinuxKernelSource, RelocateAllWordsOfALinkedStringArray) {
       auto *Bytes = I.Segments.back().Data.data();
       if (K == NonzeroGap)
         Bytes[WordBytes] = 1;
+      const bool Short = K == ByteSuffix || K == PatchedSuffix;
+      if (Short) {
+        I.Segments.back().Flags = SegmentFlags::Readable;
+        auto R = linkedRodataSlot(I, 0, 0, 0);
+        R.SectionName = Wide ? ".rela.text" : ".rel.text";
+        R.ELF->TableFileOffset = 128;
+        R.Address = Entry + (Wide ? 4 : 3);
+        if (Wide)
+          R.Type = llvm::ELF::R_X86_64_32S;
+        I.Relocations.push_back(R);
+      }
       for (unsigned J = 0; J != 2; ++J) {
         const unsigned Offset = 32 + 16 * J;
         auto R = linkedRodataSlot(I, K == NonzeroGap ? 2 * J : J, J, Offset);
-        const llvm::StringRef Word = J ? "selected" : "alternate";
-        std::copy(Word.begin(), Word.end(), Bytes + Offset);
+        if (Short && !J) {
+          // A pooled one-byte suffix. Its terminator belongs to this
+          // string, not to the first code unit of the text following it.
+          std::memcpy(Bytes + Offset - 3, "rowZ\0next", 10);
+        } else {
+          const llvm::StringRef Word = J ? "selected" : "alternate";
+          std::copy(Word.begin(), Word.end(), Bytes + Offset);
+        }
         if (K == Missing && J)
           continue;
         if (K == WrongOwner && J)
@@ -27634,16 +27654,26 @@ TEST(X86LinuxKernelSource, RelocateAllWordsOfALinkedStringArray) {
       }
       if (K == Patched)
         I.BytePatchRanges.emplace_back(SiteTable + 5, 1);
+      if (K == PatchedSuffix)
+        I.BytePatchRanges.emplace_back(SiteTable + 32, 1);
       readX86LinuxPatchSites(I);
+      const bool Accepted = K == Valid || Short;
       for (unsigned Offset : {0u, WordBytes, 2 * WordBytes})
         EXPECT_EQ(I.DataPtrRelocSlots.count(SiteTable + Offset),
-                  K == Valid && Offset < 2 * WordBytes);
-      if (K == Valid)
+                  Accepted && Offset < 2 * WordBytes);
+      if (Accepted)
         checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef C) {
           EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
           if (C.contains("neverd.entry:")) {
             EXPECT_FALSE(C.contains("unsigned char names[")) << C.str();
             EXPECT_TRUE(C.contains("names_words")) << C.str();
+            if (Short) {
+              EXPECT_EQ(C.contains("\"Z\""), K == ByteSuffix) << C.str();
+              if (K == ByteSuffix)
+                EXPECT_FALSE(C.contains_insensitive(
+                    "0x" + llvm::utohexstr(SiteTable + 32) + "u"))
+                    << C.str();
+            }
           }
         });
     }
