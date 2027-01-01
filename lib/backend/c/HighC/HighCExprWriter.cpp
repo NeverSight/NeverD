@@ -3960,6 +3960,16 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         }
       }
     }
+    if (E.IntrinsicId == Intrinsic::ArmGBAUnspecified)
+      throw std::runtime_error(gba::kUnspecifiedResult);
+    if (E.IntrinsicId == Intrinsic::ArmGBASqrt) {
+      if (Opts.TheArch != Arch::ARM || GBASqrtHelper.empty() ||
+          OpStrs.size() != 1 || OpBytes.size() != 1 ||
+          OpBytes[0] != sizeof(uint32_t) ||
+          (E.Type && E.Type->Size && E.Type->Size != sizeof(uint32_t)))
+        throw std::invalid_argument("invalid GBA BIOS square root");
+      return GBASqrtHelper + "(" + OpStrs.front() + ")";
+    }
     if (gba::isDivision(E.IntrinsicId)) {
       if (Opts.TheArch != Arch::ARM || GBADivisionHelper.empty() ||
           OpStrs.size() != 2 || OpBytes.size() != 2 ||

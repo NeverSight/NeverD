@@ -88,7 +88,7 @@ writable RAM alone cannot identify a device. Each read is a separate statement,
 even if its result is unused. The target environment supplies the device
 behavior.
 
-## BIOS division
+## BIOS arithmetic
 
 In a cartridge or multiboot image, the service number is the top byte of
 an ARM SWI operand or the entire Thumb immediate. Div (06h) divides the
@@ -102,6 +102,13 @@ INT32_MIN and -1 before narrowing to the low 32 bits. Division by zero
 has no reliable returning BIOS result. The outputs trap on that path,
 even if the caller discards all results. See [GBATEK, BIOS arithmetic
 functions](https://rust-console.github.io/gbatek-gbaonly/#bios-arithmetic-functions).
+
+Sqrt (08h) returns the floor of the unsigned square root of r0. Each C
+view uses integer arithmetic with a 16-bit candidate and a 32-bit square.
+The instruction preserves r2. A read of r1 or r3 after Sqrt has no
+specified value. Fast marks such results as `__gba_swi_unspecified`.
+The C emitters diagnose a live use of either register. Merely reaching a
+return with r1 unchanged after the call does not count as a use.
 
 ## Multiboot programs in work RAM
 

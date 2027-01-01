@@ -2341,6 +2341,7 @@ public:
   std::string X86DivideErrorHelper;
   /// The two GBA division services differ only in the order of the inputs.
   std::string GBADivisionHelper;
+  std::string GBASqrtHelper;
   std::map<std::pair<Intrinsic, unsigned>, std::string> MIPSScalarHelpers;
   bool UsesX87Extended = false;
   /// Checked addition of the dynamic frame's outgoing call storage.

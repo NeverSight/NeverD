@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// The GBA BIOS service number and signed division calling conventions.
+/// GBA BIOS service numbers and integer arithmetic conventions.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -23,10 +23,20 @@ namespace neverd::gba {
 inline constexpr unsigned kARMServiceShift = 16;
 inline constexpr uint8_t kDiv = 0x06;
 inline constexpr uint8_t kDivArm = 0x07;
+inline constexpr uint8_t kSqrt = 0x08;
+
+/// The square root of a 32-bit unsigned word has at most 16 bits.
+inline constexpr uint32_t kFirstRootBit = uint32_t{1} << 15;
+inline constexpr char kUnspecifiedResult[] =
+    "read of an unspecified GBA BIOS register result";
 
 inline constexpr uint8_t serviceNumber(uint32_t Immediate, bool Thumb) {
   return static_cast<uint8_t>(Thumb ? Immediate
                                     : Immediate >> kARMServiceShift);
+}
+
+inline constexpr bool isSqrtScratch(uint64_t Register) {
+  return Register == 1 || Register == 3;
 }
 
 inline constexpr bool isDivision(Intrinsic Id) {

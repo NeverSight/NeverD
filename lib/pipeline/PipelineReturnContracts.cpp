@@ -4123,6 +4123,12 @@ private:
                           ? ReturnedValue::Other
                           : ReturnedValue::Undefined);
       }
+      if (Id == Intrinsic::ArmGBASqrt)
+        return Record(Img.ARMGameBoyAdvance && gbaSqrtMedShapeIsValid(Op)
+                          ? ReturnedValue::Other
+                          : ReturnedValue::Undefined);
+      if (Id == Intrinsic::ArmGBAUnspecified)
+        return Record(ReturnedValue::Undefined);
       if (gba::isDivision(Id))
         return Record(Img.ARMGameBoyAdvance && gbaDivisionMedShapeIsValid(Op)
                           ? ReturnedValue::Other

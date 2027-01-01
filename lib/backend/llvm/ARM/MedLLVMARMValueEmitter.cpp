@@ -104,6 +104,34 @@ llvm::Value *MedLLVMEmitter::emitARMIntrinsicValue(const MedOp &Op,
             "=r,~{memory}", /*hasSideEffects=*/true),
         {}, "status.register");
   }
+  if (IC == I::ArmGBAUnspecified)
+    throw std::runtime_error(gba::kUnspecifiedResult);
+  if (IC == I::ArmGBASqrt) {
+    if (!gbaSqrtMedShapeIsValid(Op))
+      throw std::runtime_error("invalid GBA BIOS square root");
+    auto *Input = getVar(Op.Inputs[1], Builder);
+    auto *Entry = Builder.GetInsertBlock();
+    auto *F = Entry->getParent();
+    auto *Loop = llvm::BasicBlock::Create(*Ctx, "gba.sqrt", F);
+    auto *Done = llvm::BasicBlock::Create(*Ctx, "gba.done", F);
+    Builder.CreateBr(Loop);
+    Builder.SetInsertPoint(Loop);
+    auto *Bit = Builder.CreatePHI(Builder.getInt32Ty(), 2, "bit");
+    auto *Root = Builder.CreatePHI(Builder.getInt32Ty(), 2, "root");
+    Bit->addIncoming(Builder.getInt32(gba::kFirstRootBit), Entry);
+    Root->addIncoming(Builder.getInt32(0), Entry);
+    // Trial never exceeds UINT16_MAX, so its square fits in one word.
+    auto *Trial = Builder.CreateOr(Root, Bit);
+    auto *Square = Builder.CreateMul(Trial, Trial);
+    auto *Next =
+        Builder.CreateSelect(Builder.CreateICmpULE(Square, Input), Trial, Root);
+    auto *Lower = Builder.CreateLShr(Bit, 1);
+    Bit->addIncoming(Lower, Loop);
+    Root->addIncoming(Next, Loop);
+    Builder.CreateCondBr(Builder.CreateIsNull(Lower), Done, Loop);
+    Builder.SetInsertPoint(Done);
+    return Next;
+  }
   if (gba::isDivision(IC)) {
     if (!gbaDivisionMedShapeIsValid(Op))
       throw std::runtime_error("invalid GBA BIOS division");

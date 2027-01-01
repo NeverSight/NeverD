@@ -107,6 +107,16 @@ bool ARMLifter::liftControl(LiftState &S, const cs_insn *Insn,
         throw UnliftedInstruction(S.Addr, Insn->mnemonic, Insn->op_str);
       const auto Service = gba::serviceNumber(
           ARM.operands[0].imm, SourceMode == InstructionMode::Thumb);
+      if (Service == gba::kSqrt) {
+        const auto R0 = NdVar::reg(armreg::R0, 4);
+        S.emitIntrinsic(Intrinsic::ArmGBASqrt, R0, {R0});
+        // Only r0 has a specified result. The BIOS preserves r2.
+        for (const unsigned R : {1u, 3u})
+          S.emitIntrinsic(Intrinsic::ArmGBAUnspecified,
+                          NdVar::reg(armreg::R0 + R * 4, 4),
+                          {NdVar::cst(Service, 4), NdVar::cst(R, 4)});
+        break;
+      }
       if (Service == gba::kDiv || Service == gba::kDivArm) {
         const auto Id = Service == gba::kDiv ? Intrinsic::ArmGBADiv
                                              : Intrinsic::ArmGBADivArm;

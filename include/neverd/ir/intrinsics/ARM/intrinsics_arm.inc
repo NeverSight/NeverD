@@ -98,3 +98,6 @@ Arm7Ldrsh,
 
 // Game Boy Advance BIOS signed quotient. Both read r0 and r1 in that order.
 ArmGBADiv, ArmGBADivArm,
+// The integer square root in r0. Unspecified BIOS results are independent
+// definitions, never the values those registers held before the SWI.
+ArmGBASqrt, ArmGBAUnspecified,

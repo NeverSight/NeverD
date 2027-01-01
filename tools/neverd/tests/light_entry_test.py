@@ -332,6 +332,52 @@ class LightEntry(unittest.TestCase):
                             if args == ("fast-decompile",):
                                 self.assertIn(name + b"(", text)
 
+    def test_cartridge_bios_integer_square_root(self):
+        image = self.root / "sqrt.gba"
+        for code in ("cdab08ef 1eff2fe1", "01c08fe2 1cff2fe1 08df 7047"):
+            image.write_bytes(cartridge(bytes.fromhex(code)))
+            for args in (("decompile", "--language=c"),
+                         ("decompile", "--language=c", "--llvm"),
+                         ("fast-decompile",)):
+                with self.subTest(code=code, args=args):
+                    status, text, _, _ = self.both(*args, image)
+                    self.assertEqual(status, 0, text)
+                    self.assertNotIn(b"not-decompiled", text)
+                    self.assertNotIn(b"left out:", text)
+                    self.assertNotIn(b"__svc(", text)
+                    self.assertNotIn(b'"svc', text)
+                    self.assertNotIn(b"unspecified", text)
+                    self.assertIn(b"return ", text)
+                    if "--llvm" not in args:
+                        self.assertIn(b"gba_swi_sqrt(", text)
+
+    def test_cartridge_bios_square_root_scratch_is_not_a_result(self):
+        image = self.root / "sqrt.gba"
+        # r1 and r3 are scratch. Even a conditional SWI can replace the
+        # incoming value. Returning r0 alone must remain possible.
+        for setup, read, old in (("0310a0e3", "0100a0e1", 3),
+                                 ("0430a0e3", "0300a0e1", 4)):
+            for consumer in ("", read):
+                code = f"{setup} 090050e3 0000080f {consumer} 1eff2fe1"
+                image.write_bytes(cartridge(bytes.fromhex(code)))
+                for args in (("decompile", "--language=c"),
+                             ("decompile", "--language=c", "--llvm"),
+                             ("fast-decompile",)):
+                    with self.subTest(setup=setup, consumer=consumer, args=args):
+                        status, text, errors, _ = self.both(*args, image)
+                        if not consumer:
+                            self.assertEqual(status, 0, errors)
+                            self.assertNotIn(b"not-decompiled", text)
+                            self.assertNotIn(b"left out:", text)
+                            self.assertIn(b"return ", text)
+                            self.assertNotIn(b"unspecified", text)
+                        elif args == ("fast-decompile",):
+                            self.assertEqual(status, 0, errors)
+                            self.assertIn(b"__gba_swi_unspecified(", text)
+                        else:
+                            self.assertIn(b"unspecified GBA BIOS register", text + errors)
+                            self.assertNotIn(f"return {old};".encode(), text)
+
     def test_cartridge_bios_division_unused_quotient_can_still_trap(self):
         image = self.root / "div.gba"
         # swi 6 with both operands unknown, then set r0 to a constant.

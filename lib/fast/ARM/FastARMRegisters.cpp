@@ -13,6 +13,7 @@
 #include "../FastRegisters.h"
 
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/Raw/CortexM.h"
@@ -39,6 +40,11 @@ RegisterModel neverd::fast::armRegisterModel(const BinaryImage &Image,
   RegisterModel Model;
   Model.Target = &getTargetRegInfo(Arch::ARM);
   Model.Convention = Image.abiFormat();
+  if (Image.ARMGameBoyAdvance)
+    Model.OnlyGivesValue = [](uint64_t Which) {
+      return Which == unsigned(Intrinsic::ArmGBASqrt) ||
+             Which == unsigned(Intrinsic::ArmGBAUnspecified);
+    };
   // The sixteen integer registers, four bytes each; the thirty-two
   // floating registers of eight bytes, of which a single-precision one is
   // a half; and the flags, one byte each.

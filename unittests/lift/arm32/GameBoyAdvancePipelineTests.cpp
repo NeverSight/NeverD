@@ -139,6 +139,42 @@ TEST(GameBoyAdvancePipeline, BIOSDivisionUsesTheServiceByteOfTheCurrentImage) {
   Check(0xef060000, Intrinsic::ArmSvc);
 }
 
+TEST(GameBoyAdvancePipeline, SqrtDefinesR0AndDiscardsScratchInputs) {
+  auto Image = loadCartridge(exchange(0xe59f3000));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  constexpr uint8_t Code[] = {0x00, 0x00, 0x08, 0xef};
+  DecodedInsn Insn{};
+  ASSERT_EQ(Dec.decodeOne(Code, sizeof(Code), Image->Entry, Insn), 4);
+  std::vector<LowOp> Ops;
+  Dec.liftToLow(Insn, Ops);
+  unsigned Outputs = 0;
+  for (const auto &Op : Ops) {
+    if (Op.Opcode != NdOp::INTRINSIC)
+      continue;
+    ASSERT_TRUE(Op.Output.isReg());
+    ASSERT_EQ(Op.Output.Size, sizeof(uint32_t));
+    ASSERT_GE(Op.NumInputs, 2);
+    if (Op.Inputs[0].Offset == unsigned(Intrinsic::ArmGBASqrt)) {
+      EXPECT_EQ(Op.NumInputs, 2);
+      EXPECT_EQ(Op.Output.Offset, armreg::R0);
+      EXPECT_EQ(Op.Inputs[1], Op.Output);
+      Outputs |= 1;
+    } else {
+      ASSERT_EQ(Op.Inputs[0].Offset, unsigned(Intrinsic::ArmGBAUnspecified));
+      ASSERT_EQ(Op.NumInputs, 3);
+      ASSERT_TRUE(Op.Inputs[1].isConst() && Op.Inputs[2].isConst());
+      EXPECT_EQ(Op.Inputs[1].Offset, 8u);
+      const auto R = Op.Inputs[2].Offset;
+      ASSERT_TRUE(R == 1 || R == 3);
+      EXPECT_EQ(Op.Output.Offset, R == 1 ? armreg::R1 : armreg::R3);
+      Outputs |= 1u << R;
+    }
+  }
+  EXPECT_EQ(Outputs, 0xbu);
+}
+
 TEST(GameBoyAdvancePipeline, MemoryProfileFollowsTheSelectedImage) {
   auto Image = loadCartridge(exchange(0xe59f3000));
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());

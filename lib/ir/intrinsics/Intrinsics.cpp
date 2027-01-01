@@ -53,6 +53,10 @@ const char *intrinsicName(Intrinsic Id) {
     return "architectural_value_v1";
   if (Id == Intrinsic::RawReturningCallV1)
     return "raw_returning_call_v1";
+  if (Id == Intrinsic::ArmGBASqrt)
+    return "gba_swi_sqrt";
+  if (Id == Intrinsic::ArmGBAUnspecified)
+    return "gba_swi_unspecified";
   if (Id == Intrinsic::ArmGBADiv)
     return "gba_swi_div";
   if (Id == Intrinsic::ArmGBADivArm)
