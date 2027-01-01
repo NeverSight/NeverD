@@ -4937,6 +4937,10 @@ void LLVMCWriter::collectTypedHomes(llvm::Function &Fn) {
     It->second.Type = std::move(Next);
   };
   auto frameSlotOff = [&](const llvm::Value *V) -> std::optional<uint64_t> {
+    // These queries only propagate types between existing frame slots.
+    // A later argument can still synthesize the first slot before its query.
+    if (FrameSlots.empty())
+      return std::nullopt;
     llvm::SmallPtrSet<const llvm::Value *, 8> Seen;
     while (V && Seen.insert(V).second) {
       if (const auto Peeled = peelPointerOffset(V);
