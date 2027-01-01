@@ -149,6 +149,10 @@ In tre cicli sono stati completati 82 confronti su 84. Nel riferimento, una valu
 
 **Solo per la diagnosi.** Al turno 214 la risposta era errata e nel registro della risposta era presente un marcatore interno di citazione. Il turno è stato conteggiato come errore, inclusi tempo e consumo, senza ripeterlo. Solo 255 turni hanno una valutazione completa. La successiva correzione dell’isolamento è stata provata solo offline. Una regressione nella verifica rigorosa e tempi più lunghi sui file impediscono di attivare l’opzione per impostazione predefinita.
 
+**Intensità di ragionamento con indice (disattivata per impostazione predefinita).** [`--indexed-draft-study`](../../tools/neverd-harness/README.md#reasoning-effort-for-indexed-answers) conserva tutto l’indice CSV locale. Solo la prima richiesta di risposta può passare a `low`, a condizione che una chiave esplicita individui un solo record e che Auto abbia scelto `high` unicamente per le letture successive. Se non c’è spazio per l’indice, il livello non cambia. Solo una contraddizione dimostrata comporta una verifica indipendente con `high`. Un riferimento errato continua a non superare la valutazione rigorosa.
+
+**Calibrazione offline sulle domande precedenti.** Le 184 richieste di controllo coincidevano in ogni campo con quelle della versione originale. Rispetto alla combinazione precedente è cambiata solo l’intensità di ragionamento per 7 richieste di risposta con indice. In 432 prove separate sono stati accettati tutti i 48 riferimenti validi e respinti tutti i 384 riferimenti errati o privi di riscontro.
+
 Nella chat principale e in quella laterale, sotto la risposta compaiono il livello inviato con l’ultima richiesta e il motivo. Se la prima scelta era diversa, fai clic sull’orologio per confrontarle. Il valore predefinito del fornitore indica che non è stato specificato un livello. Non è una misura del ragionamento interno del modello.
 
 ## Collaborazione facoltativa tra computer

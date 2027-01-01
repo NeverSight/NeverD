@@ -149,6 +149,10 @@ En tres rondas se completaron 82 de 84 comparaciones. En la referencia, una eval
 
 **Solo para diagnóstico.** En el turno 214 la respuesta fue incorrecta y el registro de la respuesta contenía una marca de cita interna. Se contó como fallo, con su tiempo y consumo, sin repetirlo. Solo 255 turnos tienen una evaluación completa. La corrección posterior del aislamiento se probó únicamente sin conexión. Hubo una regresión en la prueba estricta y las tareas con archivos tardaron más, por lo que la opción sigue desactivada por defecto.
 
+**Esfuerzo de razonamiento con índice (desactivado por defecto).** [`--indexed-draft-study`](../../tools/neverd-harness/README.md#reasoning-effort-for-indexed-answers) conserva el índice CSV local completo. La primera solicitud de respuesta solo puede pasar a `low` si una clave explícita identifica un único registro y Auto eligió `high` únicamente por las sucesivas lecturas. Si no cabe el índice, se mantiene el nivel. Solo una contradicción demostrada da lugar a una comprobación independiente con `high`. Una referencia incorrecta sigue sin superar la evaluación estricta.
+
+**Calibración sin conexión con preguntas anteriores.** Los 184 mensajes de control coincidieron campo por campo con la versión original. Respecto a la combinación anterior, solo cambió el esfuerzo de 7 solicitudes de respuesta con índice. En 432 pruebas independientes se aceptaron las 48 referencias válidas y se rechazaron las 384 erróneas o sin respaldo.
+
 En el chat principal y en el lateral, debajo de la respuesta aparecen el nivel enviado en la última solicitud y el motivo. Si la primera elección fue distinta, pulsa el reloj para comparar. El valor predeterminado del proveedor indica que no se envió un nivel explícito. No se mide el razonamiento interno del modelo.
 
 ## Colaboración opcional entre equipos

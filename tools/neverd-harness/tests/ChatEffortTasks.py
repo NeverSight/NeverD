@@ -4795,3 +4795,116 @@ RECORD_READ_TASKS = (
         "B必须早于E，D与A不能在相邻两天，C不能在周三。最低总电费是多少？只输出整数。", "35",
     ),)),
 )
+
+
+# New after the indexed-draft policy was frozen. The shared stratum
+# contains first turns only, including misses. Not all targets are unique.
+DRAFT_SHARED_TASKS = (
+    Task("pneumatictransfer", (
+        Turn(
+            'Read tubeoffice.lst using read_project_file. Follow the links in order. '
+            'Give only outlet where inlet equals "V-041".', "V-140",
+            (("tubeoffice.lst", "capsulebank.ptr"), ("capsulebank.ptr", "capsulelines.csv"),
+             ("capsulelines.csv", "outlet,shaft,inlet\nV-041,B,V-014\nV-104,A,V-410\n"
+                                  "V-401,B,V-104\nV-014,B,V-401\nV-140,A,V-041\nV-410,A,V-140")),
+        ),
+        Turn(
+            "Use read_project_file on receiverwings.csv. Report only wing where outlet "
+            "equals your previous answer.", "Mezzanine",
+            (("receiverwings.csv", "wing,outlet\nAnnex,V-041\nAtrium,V-410\nVault,V-014\n"
+                                   "Mezzanine,V-140\nLaboratory,V-104\nKitchen,V-401"),),
+        ),
+    )),
+    Task("reedberths", (Turn(
+        '请先用 read_project_file 读取河港调泊.ref，按顺序跟随链接，只返回当原泊位等于"桂汀"时的新泊位。',
+        "竹湾", (("河港调泊.ref", "汊港泊位.csv"),
+               ("汊港泊位.csv", "原泊位,船级,新泊位\r\n竹汀,乙,桂汀\r\n桂湾,甲,芦汀\r\n"
+                                "桂汀,乙,竹湾\r\n芦湾,甲,竹汀\r\n竹湾,乙,桂湾\r\n芦汀,甲,芦湾")),
+    ),)),
+    Task("filmcarriers", (Turn(
+        'Please use read_project_file to open filmvault.idx and follow its references. '
+        'Return only negative where carrier = "F_006".', "F_060",
+        (("filmvault.idx", "glassbox.link"), ("glassbox.link", "platemounts.csv"),
+         ("platemounts.csv", 'tray,negative,memo,carrier\r\nD,F_600,"copy, matte",F_660\r\n'
+                             'C,F_006,"outside\r\nedge",F_600\r\nB,F_066,wide,F_606\r\n'
+                             'A,F_660,"tray ""A""",F_060\r\nC,F_606,side,F_066\r\n'
+                             'D,"F_060",notch,"F_006"\r\n')),
+    ),)),
+    Task("lanternring", (Turn(
+        '使用 read_project_file 读取巡灯轮次.txt。依次跟随所有引用。只输出当来路等于"北辰"时的去路。',
+        "南斗", (("巡灯轮次.txt", "夜游路线.ptr"), ("夜游路线.ptr", "灯阵接续.csv"),
+               ("灯阵接续.csv", "标记,来路,去路\n南斗,玄武,北辰\n北辰,朱雀,北辰\n玉衡,青龙,玄武\n"
+                                "玄武,织女,玉衡\n青龙,玉衡,青龙\n织女,北辰,南斗\n朱雀,南斗,织女")),
+    ),)),
+    Task("cardhopper", (Turn(
+        'Call read_project_file on punchdeck.ref. Follow the chain. '
+        'Output only stacker where feeder equals "7T_Q".', "Q_T7",
+        (("punchdeck.ref", "hopperconfig.txt"), ("hopperconfig.txt", "deckindex.ptr"),
+         ("deckindex.ptr", "cardlanes.csv"),
+         ("cardlanes.csv", 'feeder,mark,stacker\nT7_Q,dot,7T_Q\nQT_7,bar,T_Q7\nQ_7T,dot,7_QT\n'
+                           '7_QT,"star\nupper",T7_Q\n7T_Q,bar,Q_T7\nQ_T7,dot,QT_7\n'
+                           'T_Q7,"star, lower",7_TQ\n7_TQ,bar,Q_7T')),
+    ),)),
+)
+
+
+DRAFT_LOOKUP_TASKS = (
+    *DRAFT_SHARED_TASKS,
+    Task("coastalplots", (Turn(
+        'Use read_project_file to read cliffwalk.ref. Follow references in order. '
+        'Give only habitat where transect = "L.020".', "Headland",
+        (("cliffwalk.ref", "surveyrope.idx"), ("surveyrope.idx", "coastalplants.csv"),
+         ("coastalplants.csv", "transect,habitat,zone\nL.02,Reeds,E\nL.200,Shingle,W\n"
+                               "L.002,Estuary,N\nL.20,Dunes,S\nL.020,Headland,E\nL.2,Scrub,N")),
+    ),)),
+    Task("seedlingtrays", (Turn(
+        '请调用 read_project_file 读取育苗轮班.lst，跟随所有链接，只返回当配方等于"微雨"时的穴盘。',
+        "PN-003", (("育苗轮班.lst", "温床对照.csv"),
+                  ("温床对照.csv", "穴盘,配方\nPN-030,雨露\nPN-003,微雨\nPN-03,薄雾\n"
+                                   "PN-300,微露\nPN-30,细雨\nPN-3,细雾")),
+    ),)),
+)
+
+
+DRAFT_READ_TASKS = (
+    *DRAFT_LOOKUP_TASKS,
+    Task("oscillatortrim", (
+        Turn(
+            "Use read_project_file on quartzwest.log and follow the links. "
+            "Return only the median of integers not divisible by 6.", "14",
+            (("quartzwest.log", "36\n-5\n22\n-18\n0\n7\n25\nquartzeast.log"),
+             ("quartzeast.log", "44\n14\n-19\n6\n51\n48\n14\n-36\nquartzbench.json"),
+             ("quartzbench.json", "[-1,24,83,33,-45,6,30]")),
+        ),
+        Turn(
+            "用 read_project_file 读取晶振补差.dat。把上次答案乘以七再加上本次文件中的整数，只输出整数。",
+            "-68", (("晶振补差.dat", "-166"),),
+        ),
+    )),
+    Task("bridgejacks", (Turn(
+        "请用 read_project_file 读取架桥校平.txt，依次读取所有引用，只返回按偏差升序排列的支点，用英文逗号分隔。",
+        "松梁,榆梁,桦梁,柏梁,柳梁,杉梁,槐梁,椴梁",
+        (("架桥校平.txt", "梁底标高.ref"), ("梁底标高.ref", "千斤顶读数.csv"),
+         ("千斤顶读数.csv", "偏差,支点\n14,杉梁\n-8,榆梁\n106,椴梁\n-20,松梁\n"
+                            "0,柏梁\n41,槐梁\n-3,桦梁\n5,柳梁")),
+    ),)),
+    Task("fieldcanvas", (Turn(
+        "Start at tentstocks.lst and follow each file reference in order. "
+        "How many complete tents can the workshop make in one batch? Reply only with the integer.", "167",
+        (("tentstocks.lst", "Pool the fabric from 24 rolls of 45 m and 31 rolls of 36 m.\ntentwaste.txt"),
+         ("tentwaste.txt", "Discard 76 m. Reserve one eighth of the remainder for repairs.\ntentcut.txt"),
+         ("tentcut.txt", "Setup uses 8 m once per batch. Each tent then uses 11 m.")),
+    ),)),
+    # Same two untreated controls on the serial and candidate arms only.
+    Task("signalcards", (Turn(
+        "Arrange the nine cards A,A,A,B,B,C,C,D,D in a row, treating identical letters as "
+        "indistinguishable. Neither end may be D, no two identical letters may be adjacent, and "
+        "the consecutive substring AB must occur exactly once. How many distinct strings qualify? "
+        "Output only the integer.", "579",
+    ),)),
+    Task("brassfixtures", (Turn(
+        "车间有58份黄铜和45个机时。每件甲、乙、丙分别消耗黄铜5、3、4份和机时2、4、3个，"
+        "利润分别为21、18、20元。只要生产丙，还须额外花3个机时调机一次。三类总产量至少12件，"
+        "乙至少2件，丙不多于甲。各产量均为非负整数。最大总利润是多少元？只输出整数。", "278",
+    ),)),
+)

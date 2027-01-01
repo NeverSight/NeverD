@@ -149,6 +149,10 @@ In drei Durchläufen waren 82 von 84 Dreiervergleichen vollständig. Im Referenz
 
 **Nur zur Diagnose.** In Durchlauf 214 war die Antwort falsch und im Antwortprotokoll stand eine interne Quellenmarkierung. Er zählte als Fehlschlag samt Zeit und Verbrauch und wurde nicht wiederholt. Nur 255 Durchläufe wurden vollständig bewertet. Die nachträgliche Korrektur der Trennung wurde nur offline getestet. Wegen einer Verschlechterung bei der strengen Prüfung und längerer Dateiaufgaben bleibt die Funktion standardmäßig aus.
 
+**Denkaufwand für Antworten mit Index (standardmäßig aus).** [`--indexed-draft-study`](../../tools/neverd-harness/README.md#reasoning-effort-for-indexed-answers) behält den vollständigen lokalen CSV-Index bei. Nur wenn ein ausdrücklich genannter Schlüssel genau einen Datensatz bezeichnet und Auto allein wegen mehrerer Lesevorgänge `high` gewählt hat, darf die erste Antwortanfrage `low` verwenden. Passt der Index nicht in den Kontext, bleibt die Stufe unverändert. Nur ein belegter Widerspruch führt zu einer unabhängigen Nachprüfung mit `high`. Ein falscher Verweis fällt weiterhin durch die strenge Prüfung.
+
+**Offline-Prüfung mit früheren Aufgaben.** Alle 184 Kontrollanfragen stimmten Feld für Feld mit der ursprünglichen Version überein. Gegenüber der bisherigen Kombination änderte sich nur die Stufe für 7 Antwortanfragen mit Index. In 432 separaten Tests bestanden alle 48 gültigen Verweise; alle 384 falschen oder unbelegten Verweise fielen durch.
+
 Im Haupt- und im Seitenchat stehen unter der Antwort die zuletzt gesendete Stufe und der Grund. War die erste Wahl anders, lässt sie sich über das Uhrsymbol vergleichen. Die Anbietervorgabe bedeutet, dass keine Stufe ausdrücklich gesendet wurde. Die Anzeige misst nicht den internen Denkaufwand des Modells.
 
 ## Optionale rechnerübergreifende Zusammenarbeit

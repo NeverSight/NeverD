@@ -285,6 +285,10 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 
 **Diagnostic only.** Turn 214 had a wrong public answer and an internal citation marker in the response log. We counted it as a failure, kept its cost and time, and never repeated it. Only 255 turns have full grades. The subsequent isolation fix was tested offline only. One strict regression and slower file tasks rule out enabling this by default.
 
+**Indexed answer effort (off by default).** [`--indexed-draft-study`](../tools/neverd-harness/README.md#reasoning-effort-for-indexed-answers) keeps the full local CSV index. Only when an explicit key identifies one record and Auto chose `high` solely because several reads were needed may the first answer request use `low`. If the index does not fit, the level stays unchanged. Only a proven contradiction triggers a fresh check at `high`. An incorrect citation still fails strict grading.
+
+**Offline check on earlier questions.** All 184 control requests matched the original build. Compared with the previous combination, only the effort on 7 indexed answer requests changed. Of 432 separate citation tests, all 48 valid references passed and all 384 invalid or unsupported references failed.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Optional cross-machine channels
