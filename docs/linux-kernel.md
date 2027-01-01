@@ -1695,6 +1695,7 @@ functions never service a call.
 | `_raw_spin_lock`, `_raw_spin_trylock`, `_raw_spin_unlock` and IRQ variants | [Single-caller qspinlocks](#use-a-module-spinlock) with an explicit layout and guest interrupt masks |
 | `mutex_lock`, `mutex_unlock`, `mutex_trylock`, `mutex_is_locked`, `mutex_lock_interruptible` and `mutex_lock_killable` | Explicit single-caller owner for initialized non-RT mutexes |
 | Driver registration and removal across 17 bus APIs | [Explicit bus API results](#replay-driver-registration) matched against module object addresses |
+| `gpiod_get*`, `devm_gpiod_get*`, direction, value, IRQ lookup and release | Ordered GPIO consumer calls and live descriptors |
 | `regmap_read`, `regmap_write`, `regmap_update_bits_base`, `regmap_bulk_*` and `regmap_raw_*` | Ordered driver register observations |
 | `usb_control_msg`, `usb_control_msg_send` and `usb_control_msg_recv` | Ordered synchronous control transfers, including short replies |
 | `i2c_transfer`, `__i2c_transfer` and `i2c_transfer_buffer_flags` | [Combined I²C messages, partial completions and single-buffer transfers](#replay-i2c-message-transfers) |
@@ -4521,6 +4522,58 @@ Omit `event` for the whole system. Each match returns the negative of
 undeclared call stops before consumption. `trace_array_put` releases the
 guest reference once. No trace buffer is collected or host tracing
 configured.
+
+### Replay a GPIO consumer
+
+A standalone module on i386, x86-64 or arm64 can match 1 to 4096 GPIO
+calls in order. In `gpio-O2.ko`, `guest_gpio` returns 44 after seeing a
+missing optional line as `NULL` and a missing required line as `ERR_PTR(-ENOENT)`.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_gpio",
+    "arguments": ["0x1230"],
+    "gpio": [
+      {
+        "op": "devm_gpiod_get_index_optional",
+        "device": "0x1230",
+        "connection": "reset",
+        "index": 9,
+        "flags": 11,
+        "errno": 2
+      },
+      {"op": "gpiod_get", "device": "0x1230", "flags": 1, "errno": 2}
+    ]
+  }
+}
+```
+
+Use the exact [consumer function](https://github.com/torvalds/linux/blob/v6.12/include/linux/gpio/consumer.h)
+as `op`. For `gpiod_get` and its `_index`, `_optional` and `_index_optional`
+variants, including [managed acquisitions](https://github.com/torvalds/linux/blob/v6.12/drivers/gpio/gpiolib-devres.c),
+supply `device` and numeric `flags` (0, 1, 3, 7, 11 or 15). Omit `connection`
+for a null pointer. Otherwise use the exact name (1 to 256 UTF-8 bytes).
+Supply an unsigned 32-bit `index` only for indexed calls. On success give
+a new `descriptor`. For failure give a positive `errno` up to 4095 and
+omit the descriptor. Only optional calls convert error 2 to null. Devices
+and descriptors are opaque nonzero guest pointers outside the error range.
+
+Later calls require a live `descriptor`. `gpiod_direction_input` and
+`gpiod_direction_output` require `errno` (0 on success). Give the output
+`value` for the latter. `gpiod_get_value`, `gpiod_set_value` and their
+`_cansleep` forms use logical values 0 and 1. Omit `value` on a failed read.
+For a write, omit `errno` for the [void interface](https://github.com/torvalds/linux/blob/v6.1/include/linux/gpio/consumer.h#L87-L114)
+and supply it for the [int interface](https://github.com/torvalds/linux/blob/v6.18/include/linux/gpio/consumer.h#L90-L115).
+`gpiod_to_irq` takes a positive signed 32-bit `value` on success or a
+positive `errno` on failure. Use `gpiod_put` for an unmanaged descriptor
+and `devm_gpiod_put` with the original `device` for a managed one.
+
+The `gpio` report counts `transactions`, `consumed` and `live` descriptors.
+Mismatches stop before consumption. There is no automatic device teardown,
+electrical simulation or access to host GPIO lines.
 
 ### Check IRQ requests and releases
 

@@ -603,6 +603,65 @@ def check_heap(heap, arch):
             seen.add(offset)
 
 
+def check_gpio(arch, rows):
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 4096:
+        raise ValueError("gpio requires 1 to 4096 transactions")
+    maximum = (1 << (32 if arch == "x86" else 64)) - 4096
+    owners = {}
+    for i, row in enumerate(rows):
+        def require(ok):
+            if not ok:
+                raise ValueError(f"invalid gpio[{i}] transaction or descriptor lifetime")
+
+        def number(key, high=maximum, low=1):
+            n = guest_unsigned(row.get(key))
+            require(n is not None and low <= n <= high)
+            return n
+
+        require(isinstance(row, dict) and isinstance(row.get("op"), str))
+        managed = row["op"].startswith("devm_")
+        op = row["op"].removeprefix("devm_")
+        error = number("errno", 4095, 0) if "errno" in row else 0
+        if op in ("gpiod_get", "gpiod_get_optional", "gpiod_get_index",
+                  "gpiod_get_index_optional"):
+            require(row.keys() <= {"op", "device", "connection", "index", "flags",
+                                   "descriptor", "errno"})
+            device = number("device")
+            if "connection" in row:
+                label = row["connection"]
+                require(isinstance(label, str) and "\0" not in label and
+                        1 <= len(label.encode("utf-8")) <= 256)
+            require(("_index" in op) == ("index" in row))
+            if "index" in row:
+                number("index", 0xffffffff, 0)
+            require(number("flags", 15, 0) in (0, 1, 3, 7, 11, 15))
+            if error:
+                require("descriptor" not in row)
+            else:
+                desc = number("descriptor")
+                require(desc not in owners)
+                owners[desc] = device if managed else None
+            continue
+        desc = number("descriptor")
+        require(desc in owners)
+        if op == "gpiod_put":
+            require(row.keys() == ({"op", "device", "descriptor"} if managed else
+                                   {"op", "descriptor"}))
+            require(owners.pop(desc) == (number("device") if managed else None))
+            continue
+        read = op in ("gpiod_get_value", "gpiod_get_value_cansleep", "gpiod_to_irq")
+        direction = op in ("gpiod_direction_input", "gpiod_direction_output")
+        require(not managed and row.keys() <= {"op", "descriptor", "errno", "value"})
+        require(read or direction or op in ("gpiod_set_value", "gpiod_set_value_cansleep"))
+        require(not direction or "errno" in row)
+        if op == "gpiod_direction_input" or (read and error):
+            require("value" not in row)
+        elif op == "gpiod_to_irq":
+            number("value", 0x7fffffff)
+        else:
+            number("value", 1, 0)
+
+
 def check_transfer_handles(arch, env):
     # These are opaque, possibly unaligned pointers, not allocated driver resources.
     limit = (1 << (32 if arch == "x86" else 64)) - 4095
@@ -2947,7 +3006,7 @@ def check_linked_options(env, target, kernel_id):
     for key in ("kernel_page_size", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid", "rwsem_layout", "import_kinds", "import_data", "share_imports", "per_cpu",
                 "module_timers", "kernel_warnings",
                 "driver_policy", "deferred_work", "kernel_thread", "usb_urb_size", "dmi", "module_requests", "module_parameters",
-                "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "regmap",
+                "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "regmap", "gpio",
                 "i2c", "smbus", "usb_control", "sk_buff_layout", "spinlock_layout", "rwlock_layout", "waitqueue_abi", "xarray_mark_shift",
                 "mutex_layout", "mutex_owner", "rwsem_reader_release"):
         if key in env:
@@ -3063,7 +3122,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             raise ValueError("standalone helper options require a module")
         for name in ("gki", "kernel_page_size", "waitqueue_abi", "spinlock_layout", "xarray_mark_shift",
                      "module_timers", "kernel_warnings", "dependency_lifecycle",
-                     "usb_control", "i2c", "smbus", "regmap",
+                     "usb_control", "i2c", "smbus", "regmap", "gpio",
                      "sk_buff_layout", "driver_registrations", "deferred_work", "kernel_thread", "usb_urb_size", "driver_policy", "dmi",
                      "import_kinds", "import_data", "user_buffer", "random_bytes_hex", "per_cpu", "module_requests", "module_parameters",
                      "share_imports", "firmware", "io_mappings", "port_io", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid",
@@ -3214,7 +3273,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                        "xarray_mark_shift", "share_imports", "sk_buff_layout",
                        "mutex_layout", "mutex_owner", "rwsem_reader_release",
                        "user_buffer", "kstrtobool", "match_number", "random_bytes_hex", "usb_control",
-                       "usb_urb_size", "i2c", "regmap", "smbus"}
+                       "usb_urb_size", "i2c", "regmap", "smbus", "gpio"}
             extra = env.keys() - allowed
             if extra:
                 raise ValueError("unsupported i386 module field " + min(extra))
@@ -3223,6 +3282,8 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
         if "user_buffer" in env:
             check_kernel_pages(env["user_buffer"], "user_buffer", 64 << 20)
         check_transfer_handles(arch, env)
+        if "gpio" in env:
+            check_gpio(arch, env["gpio"])
         if "port_io" in env:
             check_port_io(env["port_io"])
         if "io_mappings" in env:

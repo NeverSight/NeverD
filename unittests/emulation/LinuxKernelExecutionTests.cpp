@@ -268,6 +268,7 @@ protected:
   void checkDynamicDebug();
   void checkManagedDevice();
   void checkDeviceProbeErrors();
+  void checkGPIO();
   void checkDeviceErrors();
   void checkDelays();
   void checkDelayMismatch();
@@ -5767,6 +5768,86 @@ void LinuxKernelExecution::checkDynamicDebug() {
     auto E = llvm::cantFail(Scene->Run->run());
     EXPECT_EQ(E.State, ExecutionRunState::Failed);
     EXPECT_NE(E.Diagnostic.find("debug descriptor"), std::string::npos);
+  }
+}
+
+TEST_P(LinuxKernelExecution, GPIOTransactionsCheckLifetimeAndABI) {
+  checkGPIO();
+}
+TEST_P(LinuxI386Execution, GPIOTransactionsCheckLifetimeAndABI) { checkGPIO(); }
+
+void LinuxKernelExecution::checkGPIO() {
+  auto Create = [&](const char *File, const std::string &Rows) {
+    return create(File,
+                  R"(,"symbol":"guest_gpio","arguments":["0x1230"],"gpio":[)" +
+                      Rows + "]");
+  };
+  const std::string Get =
+      R"({"op":"devm_gpiod_get_index_optional","device":"0x1230","connection":"reset","index":9,"flags":11,)";
+  const auto Line = Get + R"("descriptor":"0x4567"})";
+  const std::string Put =
+      R"({"op":"devm_gpiod_put","device":"0x1230","descriptor":"0x4567"})";
+  const auto Sequence = Line + R"(,
+    {"op":"gpiod_direction_input","descriptor":"0x4567","errno":0},
+    {"op":"gpiod_get_value_cansleep","descriptor":"0x4567","value":1},
+    {"op":"gpiod_direction_output","descriptor":"0x4567","value":0,"errno":0},
+    {"op":"gpiod_set_value_cansleep","descriptor":"0x4567","value":1,"errno":5},
+    {"op":"gpiod_to_irq","descriptor":"0x4567","value":33},)" +
+                        Put + R"(,
+    {"op":"gpiod_get","device":"0x1230","flags":1,"descriptor":"0x4567"},
+    {"op":"gpiod_set_value","descriptor":"0x4567","value":0},
+    {"op":"gpiod_get_value","descriptor":"0x4567","errno":22},
+    {"op":"gpiod_put","descriptor":"0x4567"})";
+  for (auto File : {"gpio-O0.ko", "gpio-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Check = [&](const std::string &Rows, llvm::StringRef Count,
+                     llvm::StringRef Value) {
+      auto Scene = Create(File, Rows);
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      const auto &Root = *Snapshot.getAsObject();
+      EXPECT_EQ(Root.getString("return_value"), Value);
+      auto *State = Root.getObject("gpio");
+      ASSERT_NE(State, nullptr);
+      EXPECT_EQ(State->getString("consumed"), Count);
+      EXPECT_EQ(State->getString("transactions"), Count);
+      EXPECT_EQ(State->getString("live"), "0x0");
+    };
+    Check(Sequence, "0xB", "0x2A");
+    Check(Get + R"("errno":517})", "0x1", "0x2B");
+    Check(
+        Get +
+            R"("errno":2},{"op":"gpiod_get","device":"0x1230","flags":1,"errno":2})",
+        "0x2", "0x2C");
+  }
+  for (
+      auto &Rows : std::vector<std::string>{
+          "", Line + "," + Line, Put, Line + "," + Put + "," + Put,
+          Line + R"(,{"op":"gpiod_put","descriptor":"0x4567"})",
+          Line + R"(,{"op":"devm_gpiod_put","descriptor":"0x4567","device":7})",
+          Get + R"("errno":2,"descriptor":17})", Get + R"("errno":4096})",
+          Line + R"(,{"op":"gpiod_to_irq","descriptor":"0x4567","value":0})",
+          Line +
+              R"(,{"op":"gpiod_get_value","descriptor":"0x4567","value":2})"}) {
+    SCOPED_TRACE(Rows);
+    auto Scene = Create("gpio-O2.ko", Rows);
+    ASSERT_FALSE(bool(Scene));
+    llvm::consumeError(Scene.takeError());
+  }
+  for (
+      auto &Rows : std::vector<std::string>{
+          Line, Line + "," + Put,
+          R"({"op":"devm_gpiod_get_index_optional","device":"0x1230","connection":"other","index":9,"flags":11,"errno":2})",
+          R"({"op":"devm_gpiod_get_index_optional","device":"0x1230","connection":"reset","index":9,"flags":7,"errno":2})"}) {
+    SCOPED_TRACE(Rows);
+    auto Scene = Create("gpio-O2.ko", Rows);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_TRUE(llvm::StringRef(Stop.Diagnostic).contains("GPIO"))
+        << Stop.Diagnostic;
   }
 }
 

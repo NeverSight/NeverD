@@ -3070,6 +3070,39 @@ class ModuleImageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "user_buffer"):
                 module_options(kernel, module, {"environment": env}, kernel_id="vmlinux")
 
+    def test_module_gpio_validates_operation_and_descriptor_lifetime(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            limit = (1 << (32 if arch == "x86" else 64)) - 4095
+            get = dict(op="devm_gpiod_get_index_optional", device=7, connection="reset",
+                       index="0xffffffff", flags=15, descriptor=hex(limit - 1))
+            put = dict(op="devm_gpiod_put", device="0x7", descriptor=limit - 1)
+            value = dict(op="gpiod_get_value", descriptor=limit - 1, value=1)
+            optional = dict(op="gpiod_get_optional", device=7, flags=0, errno=2)
+            rows = [optional, get, value, put, get, put]
+            env = {"gpio": rows}
+            ready = module_options(kernel, module, {"environment": env})
+            self.assertEqual(ready["environment"]["gpio"], rows)
+            for invalid in (None, [], [optional] * 4097, [False], [get, get], [put],
+                            [get, put, value], [get, dict(put, device=8)],
+                            [get, dict(op="gpiod_put", descriptor=limit - 1)],
+                            [get, dict(value, value=2)], [get, dict(value, errno=5)],
+                            [get, dict(value, op="gpiod_direction_output")],
+                            [get, dict(value, op="gpiod_to_irq", value=0)],
+                            [get, dict(value, op="devm_gpiod_get_value")],
+                            [dict(get, device=limit)], [dict(get, descriptor=limit)],
+                            [dict(get, flags=2)], [dict(get, index=True)],
+                            [dict(get, connection="a\0")], [dict(get, connection="é" * 129)],
+                            [dict(get, errno=517)], [dict(optional, errno=4096)],
+                            [dict(optional, index=1)], [dict(optional, errno=0)]):
+                with self.assertRaisesRegex(ValueError, "gpio"):
+                    module_options(kernel, module, {"environment": {"gpio": invalid}})
+            with self.assertRaisesRegex(ValueError, "gpio"):
+                module_options(kernel, None, {"environment": env})
+            with self.assertRaisesRegex(ValueError, "gpio"):
+                module_options(kernel, module, {"environment": env}, kernel_id="vmlinux")
+
     def test_module_transfer_handles_follow_guest_pointer_width(self):
         for arch in ("x86", "x86_64", "aarch64"):
             kernel, _ = images(arch)
