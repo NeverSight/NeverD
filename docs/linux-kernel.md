@@ -872,8 +872,17 @@ File patch overlays on the wrapper are rejected.
 
 Stripped x86 ELF recovery checks kallsyms token, index, marker, address and
 name streams together. Validated exports and independent instruction and
-section evidence distinguish callable entries from objects. Kernel exports
-come from ordered `__ksymtab` and `__ksymtab_gpl` records. For arm64 flat
+section evidence distinguish callable entries from objects. A stripped
+i386 or x86-64 kernel can also identify a function through one `T` or `t`
+label in file-backed executable `.text` and exactly one matching function
+definition in a read-only `.BTF` section. This covers local names such as
+`put_dec_full8` on GKI builds without profiling markers. Weak or repeated
+labels, declarations and malformed tables supply no such evidence. The
+loader keeps the original address and does not infer a body length or
+publish a new export.
+
+Kernel exports come from ordered `__ksymtab` and `__ksymtab_gpl` records.
+For arm64 flat
 images recovered boundary symbols locate those tables and their CRC arrays
 inside read-only storage. Some Linux 6.1 and later kernels include only
 text kallsyms. When the kernel version and read-only interval are known,
