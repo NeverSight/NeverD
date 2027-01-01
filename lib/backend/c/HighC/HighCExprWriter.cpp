@@ -5555,8 +5555,22 @@ bool HighCWriter::printsPointer(const HighExpr &Value,
           Interior && Text == *Interior)
         return true;
   }
-  if (!printedPointerSource(Value))
-    return false;
+  if (!printedPointerSource(Value)) {
+    // A forwarded field keeps its declared type when the slot beneath
+    // it becomes a view of frame storage. The load alone can now see
+    // only the storage's integer member. Check the expression actually
+    // printed, since a conversion of that field has its own type.
+    if (FrameStorageSlots.empty() || FieldForward.empty() ||
+        (Value.Kind != ExprKind::Var && Value.Kind != ExprKind::Phi) ||
+        !readsMemberLast(Text))
+      return false;
+    const auto Field = FieldForward.find(copyForwardName(varName(Value.Var)));
+    if (Field == FieldForward.end() || Field->second != Text)
+      return false;
+    const auto Type = FieldForwardTypes.find(Field->first);
+    return Type != FieldForwardTypes.end() && Type->second &&
+           Type->second->Kind == NdTypeKind::Ptr;
+  }
   // The text is the pointer itself, not a conversion of it.
   return readsMemberLast(Text) ||
          (!Text.empty() &&
