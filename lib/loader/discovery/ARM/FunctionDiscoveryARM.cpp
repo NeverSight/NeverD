@@ -14,6 +14,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/ir/intrinsics/ARM/ARM7Memory.h"
+#include "neverd/ir/intrinsics/ARM/GameBoyAdvanceBIOS.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCStartup.h"
 #include "neverd/lift/ARM/ARMRegs.h"
@@ -886,6 +887,7 @@ struct InstructionFacts {
     Conditional = 1u << 3,
     // `blx #imm`: the target runs in the other instruction set.
     SwitchesMode = 1u << 4,
+    // Stops discovery on the executing path, including a BIOS reset.
     Trap = 1u << 5,
     // A supervisor call may clobber registers. Linux svc #0 may exit.
     SupervisorCall = 1u << 6,
@@ -2236,6 +2238,13 @@ InstructionFacts ARMModeDiscovery::State::decodeFacts(va_t Cur,
         Insn->detail->arm.operands[0].type == ARM_OP_IMM &&
         Insn->detail->arm.operands[0].imm == 0)))
     F.Flags |= InstructionFacts::SupervisorCall;
+  if (Img.ARMGameBoyAdvance && Insn->id == ARM_INS_SVC &&
+      Insn->detail->arm.op_count == 1 &&
+      Insn->detail->arm.operands[0].type == ARM_OP_IMM &&
+      gba::resetService(gba::serviceNumber(Insn->detail->arm.operands[0].imm,
+                                           Mode == InstructionMode::Thumb)) !=
+          Intrinsic::None)
+    F.Flags |= InstructionFacts::Trap;
   uint16_t Read[64], Written[64];
   uint8_t ReadCount = 0, WriteCount = 0;
   if (cs_regs_access(Handle, Insn, Read, &ReadCount, Written, &WriteCount) ==

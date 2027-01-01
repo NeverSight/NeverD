@@ -339,6 +339,30 @@ void expectThumbExchange(const BinaryImage &Image, Decoder &Dec, unsigned Entry,
   EXPECT_EQ(Returned && !Calls, IsReturn);
 }
 
+TEST(GameBoyAdvancePipeline, BIOSResetCannotDiscoverUnreachableCallees) {
+  for (const uint32_t SWI :
+       {0xef000008u, 0xef26abcdu, 0x0f260000u, 0xef050000u}) {
+    SCOPED_TRACE(SWI);
+    auto Bytes = exchange(SWI);
+    llvm::support::endian::write32le(Bytes.data() + 0xd4,
+                                     0xe28f3005); // adr r3, 0xe1
+    llvm::support::endian::write32le(Bytes.data() + 0xd8, 0xe12fff13); // bx r3
+    auto Image = loadCartridge(Bytes);
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    const bool Live = SWI == 0x0f260000 || SWI == 0xef050000;
+    EXPECT_EQ(Image->ARMVeneerTargets.count(Base + 0xe0), Live);
+    EXPECT_EQ(Image->instructionModeAt(Base + 0xe0).has_value(), Live);
+  }
+  for (const uint16_t SWI : {0xdf00, 0xdf26, 0xdf05}) {
+    SCOPED_TRACE(SWI);
+    auto Image =
+        loadThumbProgram({SWI, 0xf000, 0xf801, 0x4770, // bl 0xe8; bx lr
+                          0x3007, 0x4770});
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    EXPECT_EQ(Image->instructionModeAt(Base + 0xe8).has_value(), SWI == 0xdf05);
+  }
+}
+
 TEST(GameBoyAdvancePipeline, ThumbLinkOnlyPushRequiresOneUnbrokenPath) {
   // The stub calls 0xe8. An additional branch to 0xec would bypass PUSH.
   for (uint16_t Before : {0x3000, 0xd104}) {
