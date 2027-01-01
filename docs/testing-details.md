@@ -10290,6 +10290,13 @@ integer, then move the storage. Only the pointer follows the move.
 Compare the widths and order of volatile image accesses, not just their
 final bytes. A sequence of byte stores is not one word store.
 
+For a linked x86 kernel table, place a pointer into ordinary storage
+beside an offset into a zero-based `.data..percpu` template. Copy the
+table and use the offset with the CPU base. Check the changed counter,
+the neighboring bytes and the ordinary pointer after relinking. Matching
+the symbol name alone can miss a second base added by the initializer.
+Repeat with an ordinary section and with a nonzero template base.
+
 For i386 Linux replay, load the ELF per-CPU template into a distinct CPU
 area. Set the FS descriptor base to the CPU area minus `__per_cpu_start`
 modulo the address width, as in `arch/x86/kernel/setup_percpu.c`. Keep

@@ -24283,6 +24283,14 @@ address. This does not override explicit relocations.
 A competing flat use disqualifies the rewrite. Both x86 modes keep ECX on
 RDPKRU and all three dword inputs on WRPKRU. Only successful reads define EAX and clear EDX.
 
+A local table can hold both an ordinary pointer and a per-CPU offset.
+For a data relocation into a writable, zero-based ELF `.data..percpu`
+template, the relocated word identifies a member relative to the CPU
+base. HighC preserves that word in the initializer. Substituting the
+address of a C global would add a second base when the consumer uses
+GS, even if it first copies the table. Other fields still name their
+own targets; a template linked at a nonzero address is not this case.
+
 When a shared tail is duplicated into sibling arms, its expressions may
 still be shared. A copy proved in one arm or loop can only rewrite uses
 in that scope. Rebuild affected expression paths without editing the

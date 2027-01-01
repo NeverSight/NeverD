@@ -34885,6 +34885,76 @@ TEST(X86LinuxKernelSource, BootWritableDataInExecutableLoadRetainsBothPaths) {
   }
 }
 
+TEST(X86LinuxKernelSource, PerCpuTableInitializerKeepsSegmentOffset) {
+  // The caller can copy the whole table before using the first field as
+  // a GS offset. Only the second field is a flat pointer in that case.
+  enum Case { Offset, Flat, NonzeroBase, ReadOnly };
+  for (Arch A : {Arch::X64, Arch::X86}) {
+    const unsigned W = A == Arch::X64 ? 8 : 4;
+    for (auto K : {Offset, Flat, NonzeroBase, ReadOnly}) {
+      SCOPED_TRACE(W);
+      SCOPED_TRACE(K);
+      std::vector<uint8_t> Code;
+      if (W == 8)
+        Code.push_back(0x48);
+      Code.insert(Code.end(),
+                  {0x8b, 4, uint8_t(W == 8 ? 0xfd : 0x85), 0, 0, 0, 0, 0xc3});
+      llvm::support::endian::write32le(Code.data() + Code.size() - 5,
+                                       SiteTable);
+      auto I = linkedSiteImage(A, std::move(Code), ".data.ops", 2 * W);
+      I.LoadsAtLinkAddress = true;
+      I.X86LinuxSites = std::make_shared<X86LinuxPatchSites>();
+      Segment Area;
+      Area.VA = K == NonzeroBase ? 0x40 : 0;
+      Area.Size = Area.FileSz = 0x100;
+      Area.Data.resize(Area.Size);
+      Area.Flags = SegmentFlags::Readable;
+      if (K != ReadOnly)
+        Area.Flags = Area.Flags | SegmentFlags::Writable;
+      Section Template;
+      Template.Name = K == Flat ? ".data.flat" : ".data..percpu";
+      Template.VA = Area.VA;
+      Template.Size = Template.FileSz = Area.Size;
+      Template.Flags = Area.Flags;
+      I.Segments.insert(I.Segments.begin(), std::move(Area));
+      I.Sections.push_back(Template);
+      constexpr va_t Counter = 0x78;
+      I.addSymbol("ops_pair", SiteTable, 2 * W, false).Origin =
+          NameOrigin::Stated;
+      I.addSymbol("counter", Counter, 4, false).Origin = NameOrigin::Stated;
+      I.addSymbol("shared_data", SiteData, 16, false).Origin =
+          NameOrigin::Stated;
+      auto *Bytes = I.Segments.back().Data.data();
+      llvm::support::endian::write32le(Bytes, Counter);
+      llvm::support::endian::write32le(Bytes + W, SiteData);
+      I.DataPtrRelocSlots.insert(SiteTable);
+      I.DataPtrRelocSlots.insert(SiteTable + W);
+      unsigned Initializers = 0;
+      checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef C) {
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+        // LLVMC reads the table from the externally supplied image.
+        // Only HighC materializes its initializer in this translation unit.
+        if (C.contains("original loaded image storage")) {
+          EXPECT_TRUE(C.contains("extern uint8_t")) << C.str();
+          EXPECT_FALSE(C.contains("ops_pair =")) << C.str();
+          return;
+        }
+        ++Initializers;
+        const auto Words =
+            C.split("ops_pair = { .w = { ").second.split('}').first;
+        ASSERT_FALSE(Words.empty()) << C.str();
+        const auto [First, Second] = Words.split(',');
+        EXPECT_TRUE(Second.contains("shared_data")) << C.str();
+        if (K == Offset)
+          EXPECT_EQ(First, W == 8 ? "0x78ull" : "0x78u") << C.str();
+        else
+          EXPECT_TRUE(First.contains("counter")) << C.str();
+      });
+      EXPECT_EQ(Initializers, 1u);
+    }
+  }
+}
+
 TEST(X86LinuxKernelSource, ZeroBasedPerCpuOffsetsDoNotNameFlatFields) {
   // The incoming pointer carries a struct with a buffer, its size
   // and an adjacent pointer. The size is also a real per-CPU offset.
