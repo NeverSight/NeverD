@@ -13,6 +13,11 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
+if __package__:
+    from . import function_corpus_integer as integer
+else:
+    import function_corpus_integer as integer
+
 
 MACHINE_PATH = (Path(__file__).resolve().parents[1]
                 / "tools/neverd-harness/examples/fast-acceptance/machine.py")
@@ -28,7 +33,9 @@ def load_machine():
     return machine
 
 
-def validate_vectors(vectors):
+def validate_vectors(vectors, *, contract=None):
+    if contract is not None:
+        integer.signature(contract)
     if not isinstance(vectors, dict) or vectors.keys() != LEVELS.keys():
         raise ValueError("Need primary and replay vectors.")
     seen = set()
@@ -37,9 +44,14 @@ def validate_vectors(vectors):
             raise ValueError(f"Empty or invalid {suite} suite.")
         for i, row in enumerate(rows):
             args = row.get("args") if isinstance(row, dict) else None
-            if (not isinstance(args, list) or len(args) != 3
-                    or any(type(x) is not int or not 0 <= x < 2**64
-                           for x in (*args, row.get("expected")))):
+            if contract is not None:
+                types = contract["parameters"]
+                if (not isinstance(args, list) or len(args) != len(types)
+                        or not all(integer.represents(x, t) for x, t in zip(args, types))
+                        or not integer.represents(row.get("expected"), contract["result"])):
+                    raise ValueError(f"{suite}[{i}] does not fit the native signature.")
+            elif (not isinstance(args, list) or len(args) != 3
+                  or any(type(x) is not int or not 0 <= x < 2**64 for x in (*args, row.get("expected")))):
                 raise ValueError(f"{suite}[{i}] needs three u64 arguments and a u64 result.")
             if tuple(args) in seen:
                 raise ValueError(f"{suite}[{i}] repeats an input.")
@@ -50,7 +62,7 @@ def _counts():
     return dict(returned=0, stack_restored=0, memory_unchanged=0, return_matches=0)
 
 
-def _compare(machine, original, entry, candidate, pc, name, rows, report):
+def _compare(machine, original, entry, candidate, pc, name, rows, report, contract):
     for index, row in enumerate(rows):
         data = shake_256(f"{name}:{index}".encode()).digest(machine.PAGE)
         for side, image, address in (("original", original, entry), ("candidate", candidate, pc)):
@@ -59,7 +71,10 @@ def _compare(machine, original, entry, candidate, pc, name, rows, report):
                         expected=row["expected"])
             try:
                 # Fixture.run checks the return PC and SP before exposing the result.
-                actual, after = image.run(address, row["args"], data)
+                args = [v & ((1 << 64) - 1) for v in row["args"]]
+                actual, after = image.run(address, args, data)
+                if contract is not None:
+                    actual = integer.result_value(actual, contract["result"])
             except machine.Rejected as exc:
                 reason = str(exc)
                 status = "error"
@@ -85,8 +100,8 @@ def _compare(machine, original, entry, candidate, pc, name, rows, report):
 
 
 def verify(elf: Path, arch: str, entry: int, source: str, symbol: str,
-           vectors: dict, tools: dict, *, compile_candidate=None) -> dict:
-    """Compare a standalone u64(u64,u64,u64) function to the fixture and oracle.
+           vectors: dict, tools: dict, *, compile_candidate=None, contract=None, trap=False) -> dict:
+    """Compare a standalone integer function to the fixture and oracle.
 
     Stop on the first failure, retaining both suite denominators. A checked
     vector has returned on both sides, including a differing candidate result.
@@ -95,7 +110,9 @@ def verify(elf: Path, arch: str, entry: int, source: str, symbol: str,
     """
     result = dict(status="error", checked=0, total=0, compiled=0, suites={})
     try:
-        validate_vectors(vectors)
+        validate_vectors(vectors, contract=contract)
+        if compile_candidate is not None and (contract is not None or trap):
+            raise ValueError("Isolated submissions require the unsigned three-argument profile.")
     except ValueError as exc:
         return dict(result, reason=str(exc))
     for name, level in LEVELS.items():
@@ -131,6 +148,8 @@ def verify(elf: Path, arch: str, entry: int, source: str, symbol: str,
                     # symbol below, never infer one from the C listing.
                     binary = machine.build(tools, source, Path(tmp), arch,
                                            "0" if symbol == "auto" else symbol, level,
+                                           compile_flags=("-fsanitize=undefined", "-fsanitize-trap=all")
+                                           if trap else (),
                                            link_flags=("--threads=1",))
                 stage = "candidate"
                 report["elf_sha256"] = sha256(binary.read_bytes()).hexdigest()
@@ -144,7 +163,7 @@ def verify(elf: Path, arch: str, entry: int, source: str, symbol: str,
             machine.require(all(addr == machine.STACK for image in (original, candidate)
                                 for addr, _ in image.writable), "Writable ELF state is unsupported.")
             stage = "execution"
-            outcome = _compare(machine, original, entry, candidate, pc, name, vectors[name], report)
+            outcome = _compare(machine, original, entry, candidate, pc, name, vectors[name], report, contract)
             result["checked"] += report["checked"]
             report["status"] = outcome["status"]
             if outcome["status"] != "match":

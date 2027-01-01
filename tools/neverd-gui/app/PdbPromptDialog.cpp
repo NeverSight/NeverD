@@ -11,9 +11,11 @@
 #include "PdbPromptDialog.h"
 
 #include "../Config.h"
+#include "BidiText.h"
 #include "DiagnosticText.h"
 #include "ElidedLabel.h"
 #include "LoadHeading.h"
+#include "ScreenRoom.h"
 #include "Session.h"
 #include "SymbolDownload.h"
 #include "Theme.h"
@@ -24,12 +26,17 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFont>
 #include <QJsonArray>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLocale>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScreen>
+#include <QSize>
+#include <QStringList>
+#include <QStyle>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -46,7 +53,16 @@ QLabel *line(QWidget *parent, const char *name) {
   label->setObjectName(QLatin1String(name));
   label->setTextFormat(Qt::PlainText);
   label->setWordWrap(true);
+  label->setAlignment(QStyle::visualAlignment(
+      parent->layoutDirection(), Qt::AlignLeading | Qt::AlignVCenter));
   return label;
+}
+
+void setPathText(ElidedLabel &label, const QString &path) {
+  // Keep directional marks off the tooltip and the spoken file name.
+  label.setFullText(leftToRight(path));
+  label.setToolTip(path);
+  label.setAccessibleName(path);
 }
 
 } // namespace
@@ -60,7 +76,10 @@ PdbPromptDialog::PdbPromptDialog(Session &session, const QString &input,
   setObjectName(QStringLiteral("pdbPrompt"));
   setWindowTitle(tr("Load PDB file"));
   // The question fits its text: each step sets the height it needs.
-  setFixedWidth(::neverd::limits::gui_config::kPdbPromptDialogDialogWidth);
+  const QSize wanted(::neverd::limits::gui_config::kPdbPromptDialogDialogWidth,
+                     0);
+  setFixedWidth(
+      fitToScreen(wanted, screen()->availableGeometry().size()).width());
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(
       ::neverd::limits::gui_config::kPdbPromptDialogMargin,
@@ -72,6 +91,10 @@ PdbPromptDialog::PdbPromptDialog(Session &session, const QString &input,
   // What the input names, where a copy is, and what to do: each a group of
   // lines, apart from the next.
   auto *lines = layout;
+  // The two paths are peers. Keep their reading size and line them up
+  // under the heading even when a Latin path is shown in an RTL window.
+  QFont code;
+  code.setFamily(Theme::instance().codeFont().family());
   const auto recorded = reference_.value("recorded").toString();
   const auto file = reference_.value("file").toString();
   if (!recorded.isEmpty() || !file.isEmpty()) {
@@ -79,17 +102,19 @@ PdbPromptDialog::PdbPromptDialog(Session &session, const QString &input,
     source->setObjectName(QStringLiteral("recorded"));
     if (recorded.isEmpty()) {
       // No recorded location: identify the file without an empty path row.
-      source->setFullText(file);
+      setPathText(*source, file);
+      sourceDescription_ = file;
       lines = addLoadHeading(*layout, *source, QStringLiteral("symbol_file"));
     } else {
       auto *heading = line(this, "heading");
       heading->setText(
           tr("The input file was linked with debug information stored here:"));
       lines = addLoadHeading(*layout, *heading, QStringLiteral("symbol_file"));
-      source->setFont(Theme::defaultCodeFont());
+      source->setFont(code);
       source->setProperty("statusLine", true);
       source->setAlignment(heading->alignment());
-      source->setFullText(recorded);
+      setPathText(*source, recorded);
+      sourceDescription_ = heading->text() + u'\n' + recorded;
       lines->addWidget(source);
     }
     lines->addSpacing(
@@ -100,6 +125,8 @@ PdbPromptDialog::PdbPromptDialog(Session &session, const QString &input,
   lines->addWidget(where_);
   path_ = new ElidedLabel(this);
   path_->setObjectName(QStringLiteral("path"));
+  path_->setFont(code);
+  path_->setAlignment(where_->alignment());
   path_->setProperty("statusLine", true);
   lines->addWidget(path_);
   progress_ = new QProgressBar(this);
@@ -330,7 +357,7 @@ void PdbPromptDialog::reject() {
 }
 
 void PdbPromptDialog::showPath(const QString &text) {
-  path_->setFullText(QDir::toNativeSeparators(text));
+  setPathText(*path_, QDir::toNativeSeparators(text));
   path_->show();
 }
 
@@ -344,6 +371,22 @@ void PdbPromptDialog::keyPressEvent(QKeyEvent *event) {
 }
 
 void PdbPromptDialog::setButtons(std::initializer_list<QPushButton *> shown) {
+  // The locations can differ only in the part elided on screen. Announce
+  // both on each answer, without carrying the last prompt into a transfer.
+  if (!question_->isHidden()) {
+    QStringList context;
+    if (!sourceDescription_.isEmpty())
+      context << sourceDescription_;
+    context << where_->text();
+    if (!path_->isHidden())
+      context << path_->accessibleName();
+    if (!detail_->isHidden())
+      context << detail_->text();
+    context << question_->text();
+    const auto description = context.join(u'\n');
+    for (auto *answer : shown)
+      answer->setAccessibleDescription(description);
+  }
   for (auto *button : {yes_, no_, cancel_, retry_, browse_}) {
     button->setVisible(std::find(shown.begin(), shown.end(), button) !=
                        shown.end());
@@ -351,6 +394,12 @@ void PdbPromptDialog::setButtons(std::initializer_list<QPushButton *> shown) {
   }
   (*shown.begin())->setFocus();
   fit();
+}
+
+void PdbPromptDialog::showEvent(QShowEvent *event) {
+  // As in LoadQuestionDialog, the paths acquire their final fonts at polish.
+  fit();
+  QDialog::showEvent(event);
 }
 
 void PdbPromptDialog::fit() {

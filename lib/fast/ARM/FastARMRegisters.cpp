@@ -34,7 +34,8 @@ unsigned neverd::fast::armInstructionFollowers(InstructionMode Mode,
   return 4 - static_cast<unsigned>(llvm::countr_zero(Bytes[0] & 0xFu));
 }
 
-RegisterModel neverd::fast::armRegisterModel(const BinaryImage &Image) {
+RegisterModel neverd::fast::armRegisterModel(const BinaryImage &Image,
+                                             bool Go) {
   RegisterModel Model;
   Model.Target = &getTargetRegInfo(Arch::ARM);
   Model.Convention = Image.abiFormat();
@@ -84,7 +85,7 @@ RegisterModel neverd::fast::armRegisterModel(const BinaryImage &Image) {
   // would be: an image whose Go module the loader read lists none.
   if ((Image.Format == BinaryFormat::ELF ||
        Image.Format == BinaryFormat::COFF) &&
-      !goRuntimeImage(Image)) {
+      !Go) {
     Model.listStackArgumentsByLayout();
     Model.LeavesOutUntakenStackWords = true;
   }

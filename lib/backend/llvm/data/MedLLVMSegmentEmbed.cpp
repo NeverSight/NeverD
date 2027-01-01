@@ -431,6 +431,8 @@ bool MedLLVMEmitter::segHasPtrRelocSlots(const Segment *S) const {
   };
   return segmentHoldsSlot(*S, Img->CodePtrRelocSlots) ||
          segmentHoldsSlot(*S, Img->DataPtrRelocSlots) ||
+         (Img->MIPS && !Img->MIPS->UnmappedGOTPageSlots.empty() &&
+          segmentHoldsSlot(*S, DataSymbolBindings)) ||
          Img->hasMachOAuthenticatedPointerIn(S->VA, S->Size) ||
          segmentHoldsSlot(*S, EffectiveImportStorageSlots) ||
          segmentHoldsSlot(*S, ConflictingImportStorageSlots) ||

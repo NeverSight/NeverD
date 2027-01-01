@@ -226,8 +226,12 @@ LinuxServices::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
   case ServiceKind::UnlinkAt:
   case ServiceKind::Rename:
   case ServiceKind::RenameAt:
+  case ServiceKind::RenameAt2:
+  case ServiceKind::CopyFileRange:
+  case ServiceKind::Sendfile:
   case ServiceKind::Truncate:
   case ServiceKind::Ftruncate:
+  case ServiceKind::Fallocate:
   case ServiceKind::Access:
   case ServiceKind::FaccessAt:
   case ServiceKind::FaccessAt2:

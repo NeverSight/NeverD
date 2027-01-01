@@ -22,13 +22,19 @@ using namespace llvm::support::endian;
 using Source = KernelHeap::Allocator;
 constexpr unsigned DescriptorBytes = 16;
 
-std::vector<uint8_t> idleHeader(unsigned Size, uint64_t Address,
-                                unsigned Refs) {
+std::vector<uint8_t> idleHeader(unsigned Size, uint64_t Address, unsigned Refs,
+                                unsigned W) {
   std::vector<uint8_t> Header(Size);
   write32le(Header.data(), Refs);
-  for (unsigned Member : {24u, 40u}) {
-    write64le(Header.data() + Member, Address + Member);
-    write64le(Header.data() + Member + 8, Address + Member);
+  // kref, unlinked, hcpriv, use_count and reject precede the two
+  // list heads. Each empty list points both links at its own first byte.
+  for (unsigned Member : {16 + W, 16 + 3 * W}) {
+    for (unsigned Offset : {Member, Member + W}) {
+      if (W == 4)
+        write32le(Header.data() + Offset, uint32_t(Address + Member));
+      else
+        write64le(Header.data() + Offset, Address + Member);
+    }
   }
   return Header;
 }
@@ -66,7 +72,7 @@ llvm::Error KernelURBs::enter(KernelServices &Services, ExecutionBackend &CPU,
       ++Failed;
       return Result(0);
     }
-    auto Header = idleHeader(Size, *P, 1);
+    auto Header = idleHeader(Size, *P, 1, ABI.info().WordSize);
     if (auto E = CPU.write(*P, Header))
       return E;
     Services.Transferred = Used;
@@ -82,7 +88,7 @@ llvm::Error KernelURBs::enter(KernelServices &Services, ExecutionBackend &CPU,
   if (It == Live.end())
     return failure("USB request requires a live usb_alloc_urb result");
   uint32_t &Count = It->second;
-  auto Header = idleHeader(Size, First, Count);
+  auto Header = idleHeader(Size, First, Count, ABI.info().WordSize);
   auto Idle = Services.matchesInput(CPU, First, Header, "USB request");
   if (!Idle)
     return Idle.takeError();

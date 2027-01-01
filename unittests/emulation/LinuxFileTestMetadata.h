@@ -66,6 +66,19 @@ inline LinuxFileOptions fileRenameTestInput() {
   F.DynamicProcFDs = true;
   return F;
 }
+inline LinuxFileOptions fileReplacementTestInput() {
+  auto F = fileRenameTestInput();
+  F.FileRenames->ReplaceExisting = true;
+  F.DirectoryCreation->Parents.at("/fixture").Size = 80;
+  F.Files["/fixture/moved"] = {'o', 'l', 'd'};
+  F.WriteLimits["/fixture/moved"] = 128;
+  F.TrackWriteMetadata.insert("/fixture/moved");
+  auto M = F.Metadata.at("/fixture/data");
+  M.Inode = 43;
+  M.Size = 3;
+  F.Metadata["/fixture/moved"] = M;
+  return F;
+}
 inline LinuxFileOptions fileUnlinkTestInput() {
   auto F = fileRenameTestInput();
   F.FileUnlinks.emplace().Parents.insert("/fixture");

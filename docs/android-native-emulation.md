@@ -599,6 +599,14 @@ The supported Bionic subset is:
   share [regular file observations](android-gki-kernels.md#read-and-list-extended-attributes)
   with `syscall` and raw traps. A failed lookup returns -1 with the calling
   thread's errno. A successful size query preserves errno.
+- [`fallocate` and `fallocate64`](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r61/libc/SYSCALLS.TXT#L164-L166)
+  reserve pages or punch holes in [tracked memory files](process-emulation.md#explicit-memory-files).
+  Both use 64-bit offsets and lengths and preserve the shared cursor.
+- [`sendfile` and `sendfile64`](https://github.com/aosp-mirror/platform_bionic/blob/android-9.0.0_r1/libc/SYSCALLS.TXT#L157)
+  copy between [regular guest files](process-emulation.md#explicit-memory-files).
+  API 28 guests can use `syscall` for `copy_file_range`. Its
+  [named Bionic entry](https://android.googlesource.com/platform/bionic/+/refs/heads/main/libc/include/unistd.h#449)
+  requires API 34.
 - `pread`, `pwrite`, `preadv`, `pwritev` and their `64` aliases operate at an
   explicit offset on declared memory files. The shared cursor stays in
   place on short transfers too. The [Linux model](process-emulation.md)

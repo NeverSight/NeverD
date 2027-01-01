@@ -57,6 +57,7 @@
 #include "neverd/ir/high/ItaniumHandlers.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/ImportCallee.h"
+#include "neverd/ir/low/X86/X64CallRegisterScrub.h"
 #include "neverd/ir/low/X86/X86LinuxRetpoline.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/X86/X86LinuxNativeFrame.h"
@@ -1323,6 +1324,18 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
                                         : DeferredDecl{Ty, {}});
   }
 
+  // The writer can return both arms of a terminal choice directly. Keep
+  // the carrier's type during rendering, but declare it only if its name
+  // survives (for example, a third arm still reads an earlier definition).
+  std::string ChoiceLocal;
+  if (const auto *Join = finalJoinControl(Func.Body);
+      Join && (Join->Kind == StmtKind::IfElse ||
+               Join->Kind == StmtKind::While)) {
+    const auto &Value = Func.Body.back().RetVal;
+    if (Value && Value->Kind == ExprKind::Var &&
+        (Value->Var.Kind == MedVar::Temp || Value->Var.Kind == MedVar::Reg))
+      ChoiceLocal = varName(Value->Var);
+  }
   std::set<std::string> DeclaredNames(ParamNames);
   // The parameters are declared already; a blank line ends the locals.
   const size_t Parameters = DeclaredNames.size();
@@ -1461,9 +1474,16 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
         continue;
       }
     }
-    DeclaredNames.insert(Name);
-    emitIndent(1);
-    EmitDeclaration(Name, Ty, ExplicitTy);
+    if (Name == ChoiceLocal && Ty && Ty->Kind == NdTypeKind::Int &&
+        ExplicitTy == ExplicitDeclarations.end()) {
+      DeferredDecls[Name] = DeferredDecl{Ty, {}};
+      DeclaredCTypes[Name] = Ty;
+      DeclaredCNames.insert(Name);
+    } else {
+      DeclaredNames.insert(Name);
+      emitIndent(1);
+      EmitDeclaration(Name, Ty, ExplicitTy);
+    }
     const HighExpr *Inferred = nullptr;
     if (Printf != PrintfLoads.end() && Ty == Printf->second.View)
       Inferred = Printf->second.Destination;
@@ -7263,6 +7283,50 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   OS << Text;
 }
 
+/// Only the x87 effects survive dead register elimination. Replace them
+/// with the compiler's complete register-clearing contract, not a set of
+/// temporary stores. Keep any ordinary computation or alternate exit.
+static llvm::ArrayRef<HighStmt> callRegisterScrub(const HighFunc &Func,
+                                                  const BinaryImage &Image) {
+  constexpr unsigned Slots = 8;
+  if (Image.Arch != Arch::X64 || Func.Body.size() < 2 * Slots + 1 ||
+      !Func.ReturnsNoValue)
+    return {};
+  const auto &Ret = Func.Body.back();
+  if (Ret.Kind != StmtKind::Return || Ret.RetVal ||
+      !Ret.CxxContinuationReturnTargets.empty())
+    return {};
+  const auto Start = x64CallRegisterScrub(Image, Ret.Addr);
+  if (!Start || Image.functionHasBytePatch(Func.Entry))
+    return {};
+  const auto Tail = llvm::ArrayRef(Func.Body).drop_back().take_back(2 * Slots);
+  for (unsigned I = 0; I != Slots; ++I) {
+    const auto &Read = Tail[2 * I];
+    const auto &Push = Tail[2 * I + 1];
+    if (Read.Addr != *Start + 2 * I || Push.Addr != Read.Addr ||
+        Read.Kind != StmtKind::Assign || Read.KeepsName || !Read.Val ||
+        Read.Val->Kind != ExprKind::Call ||
+        Read.Val->IntrinsicId != Intrinsic::X87ReadControl ||
+        !Read.Val->Operands.empty() || !Read.Dst ||
+        Read.Dst->Kind != ExprKind::Var || Read.Dst->Var.Kind != MedVar::Temp ||
+        Push.Kind != StmtKind::ExprStmt || !Push.Val ||
+        Push.Val->Kind != ExprKind::Call ||
+        Push.Val->IntrinsicId != Intrinsic::X87LoadConstant)
+      return {};
+    const auto &Args = Push.Val->Operands;
+    if (Args.size() != 2 || !Args[0] || Args[0]->Kind != ExprKind::Const ||
+        Args[0]->ConstVal != 6 || !Args[1] || Args[1]->Kind != ExprKind::Var ||
+        highSourceLocalIdentity(Args[1]->Var) !=
+            highSourceLocalIdentity(Read.Dst->Var))
+      return {};
+  }
+  bool OtherExit = false;
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    OtherExit |= S.Kind == StmtKind::Return && &S != &Ret;
+  });
+  return OtherExit ? llvm::ArrayRef<HighStmt>() : Tail;
+}
+
 void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
   RecordViewNames.clear();
   CurrentFunc = &Func;
@@ -7890,6 +7954,12 @@ void HighCWriter::renderFunctionProjection(const HighFunc &Func) {
   LocalConstants.writeBegin(OS);
   const auto RestoreConstants =
       llvm::scope_exit([&] { LocalConstants.writeEnd(OS); });
+  llvm::ArrayRef<HighStmt> Scrub;
+  if (EmitFunctionWrapper && InferredVoid && !PortableInterface && Opts.Image &&
+      GotoTargets.empty() && GotoTargetUses.empty() && !currentVaStart() &&
+      !GoLowered && ItaniumInvokes.empty() && MsvcInvokes.empty() &&
+      SEHLandings.empty() && !PrecallEntry)
+    Scrub = callRegisterScrub(Func, *Opts.Image);
   if (EmitFunctionWrapper && Func.Entry && !PortableInterface)
     OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry) << " */\n";
   if (EmitFunctionWrapper && !PortableInterface && !Func.SourceTypeHint &&
@@ -8026,6 +8096,17 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     }
     if (!TargetFeatures.empty())
       OS << "__attribute__((target(\"" << TargetFeatures << "\")))\n";
+    if (!Scrub.empty()) {
+      for (const auto &S : Scrub)
+        Analysis.DeadStmts.insert(&S);
+      auto Attribute = [&](auto &Self, size_t I) -> void {
+        if (I == Scrub.size())
+          OS << "__attribute__((zero_call_used_regs(\"all\")))\n";
+        else
+          writeObserved(Scrub[I], [&] { Self(Self, I + 1); });
+      };
+      Attribute(Attribute, 0);
+    }
 
     // A word of the entry stack kept in a slot nothing reads prints nothing.
     if (UsesEntryStack) {
@@ -8662,10 +8743,16 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
   buildAvailabilityFlow(Func);
   const size_t FirstBodyAnchor =
       SourceRecorder ? SourceRecorder->positionBuffer() : 0;
+  const HighStmt *Fallthrough = nullptr;
   {
     llvm::raw_string_ostream BodyOS(Body);
     llvm::raw_ostream *Saved = OS.redirect(&BodyOS);
-    writeStmts(Func.Body, 1);
+    if (Scrub.empty())
+      Fallthrough = writeStmts(Func.Body, 1);
+    else {
+      writeStmts(Func.Body, 1, Scrub.data() - Func.Body.data());
+      Fallthrough = &Func.Body.back();
+    }
     OS.redirect(Saved);
   }
   // A call that may unwind into a landing pad and printed otherwise than
@@ -8774,7 +8861,9 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     emitIndent(1);
     OS << "return " << IndirectReturnName << ";\n";
   }
-  if (EmitFunctionWrapper)
+  if (Fallthrough)
+    writeMappedStmt(*Fallthrough, [&] { OS << "}\n"; });
+  else if (EmitFunctionWrapper)
     OS << "}\n";
   if (RecordEntry)
     OS << RecordEntry->Definition;

@@ -340,6 +340,9 @@ public:
   /// alignment the image is loaded at, and what sums, masks, products and
   /// shifts of these keep.
   unsigned knownTrailingZeros(Value V, unsigned Depth) const;
+  /// Bits a selector assembled from comparison results can set. A null
+  /// result leaves at least one input or carry unaccounted for.
+  std::optional<uint64_t> packedComparisonMask(Value V) const;
   /// The outcomes a floating comparison of two values may have, as masks
   /// of them say which hold.
   enum : int {

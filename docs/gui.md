@@ -287,11 +287,10 @@ worker never links the test engine.
 
 ## Layout
 
-Open **Review tools** above **Display at startup** in the Quick Start
-sidebar, or choose **View → Review tools** in the workbench. These tools
-are independent of the selected recent file. Each opens a dockable tab
-without replacing the current program. Close the tab to hide it and use
-the same menu to return.
+Choose **View → Review tools** in the workbench. From Quick Start, choose
+**Go** or press **Esc** to enter the workbench without opening a file.
+Each tool opens a dockable tab without replacing the current program.
+Close the tab to hide it and use the same menu to return.
 
 By default, local drops on Quick Start or the workbench open these tabs:
 
@@ -546,6 +545,8 @@ stays lit as you drag to resize the panes. The current tab shares the
 page background. Its title becomes bolder when the pane has focus.
 In high contrast, a line across the top marks each group's current tab.
 A tab shows its close button while it is current or under the pointer.
+Its cross stays centered as you hover and press. A neutral highlight
+distinguishes it from the red Close button on a window.
 Docking tabs use the same style and close-button dimensions on every
 desktop. When tabs get crowded, long titles keep both ends so you can
 still tell View-A from View-B. Hover over a shortened title to read it
@@ -608,11 +609,12 @@ resizing the main window:
 Use **Save layout as…** to keep a named arrangement across launches. **Save**
 becomes available when the name contains more than spaces. **Rename layout**
 keeps the old name in view while you edit. Spaces at either end do not count
-as a change. Select a saved name to apply it.
-The check marks the last choice or save; dragging a pane
-does not update that saved copy. Save under the same name to replace it after
-confirmation. Renaming keeps the saved arrangement; deleting it leaves the
-visible panes alone. Layouts do not store a file, cursor or generated text.
+as a change. Select a saved name to apply it. Hover over a shortened name
+to see it in full, including in the rename and delete menus.
+The check marks the last choice or save; dragging a pane does not update
+that saved copy. Saving under the same name asks you to confirm replacement.
+Both replacement and deletion default to **Cancel**. Renaming keeps the
+saved arrangement; deleting it leaves the visible panes alone. Layouts do not store a file, cursor or generated text.
 In focus mode, saving captures the panes from before focus mode. Switching
 layouts leaves focus mode.
 
@@ -1742,11 +1744,16 @@ x86 boot kernel, load its uncompressed vmlinux to read BTF.
 Local Types displays up to 256 rows at a time. When the results span
 several pages, the Previous and Next arrows flank the current page and
 page count below the list. You can also type a page number.
-The first row stays in place as you filter. Search, origin filters and
-column sorting apply to the entire library. Following a member's type or
-returning to an earlier selection locates its page automatically. The
-status line shows the match count, the displayed range for paged results
-and any skipped types. Hover for the first available import diagnostic.
+The first row stays in place as you filter. Matched text stands out in
+the name. Use Up, Down, Page Up or Page Down to preview a different
+type without leaving the filter. Keep typing to refine the results or
+press Tab to move into the list. A filter with no matches leaves your
+column widths intact, even when you filter only by origin.
+Search, origin filters and column sorting apply to the entire library.
+Following a member's type or returning to an earlier selection locates
+its page automatically. The status line shows the match count, the range
+for paged results and any skipped types. Hover for the first available
+import diagnostic.
 Toggle the **Type sources and data model** info button to see where the
 program's types came from. These source counts describe the program,
 even when the filter limits the results. Expanding the details leaves
@@ -2103,7 +2110,10 @@ Opening a PE that names a PDB in its CodeView record asks **Load PDB file**, as
 IDA does, before the file loads and whether or not the PDB is on this computer.
 The dialog shows the path the linker recorded and where a copy with the same
 build identity is: at that path, beside the input, or in a directory or symbol
-store of the search path. **Yes** loads that copy; **No** opens the file without
+store of the search path. If the copy is elsewhere, the two paths line
+up for comparison. Hover to read a shortened path in full. The answer
+buttons' accessible descriptions include the full paths.
+**Yes** loads that copy; **No** opens the file without
 the PDB, which the project keeps, so reopening it does not load the PDB either.
 Projects, and files opened with **Load debug information** cleared, are not
 asked. With no matching copy, **Yes** downloads the PDB from the first symbol
@@ -2167,12 +2177,13 @@ and lld-link `/MAP`, whose layout Borland's and IDA's MAPs share, lld-link
 `/lldmap`, ld.lld, GNU ld or ld64) and how many names it gives, with its first
 names in the tooltip, and says whether it belongs to the input's build: a
 link.exe MAP records the build stamp, and the others place the output sections
-the input has. A MAP of another build — another stamp, a section placed
-elsewhere, or most of its functions outside the input's code — asks *Load the
-MAP file anyway?* with **No** the default, since the open would pass over it;
-**Yes** loads it unchecked, which the project keeps. **No**, Escape or closing
-the dialog opens the file without the MAP, which the project keeps too. The
-Output window names the MAP that loaded and the names it added, and says so
+the input has. For a different build the dialog lines up the two build stamps
+or the two placements of the same section, or shows how many functions fall
+outside the input's code. **Skip MAP** opens the input without those names.
+This is the default for a different build; **Load anyway** loads its names
+unchecked. For other MAPs the default is **Load MAP**. Escape and closing the
+dialog always skip the MAP. The project remembers the choice. The Output
+window names the MAP that loaded and the names it added, and says so
 when a binary file's MAP, which can be held against the image only as it
 loads, does not fit it. The command line reads an image without the MAP beside
 it with `--no-map`, names one with `--map`, which a PDB or DWARF still
@@ -2803,7 +2814,8 @@ functions and strings queries. Each row shows the query name, with its group
 and kind at the other end when space permits. Hover for the full details.
 The list gets focus first, so you can use the arrow keys right away.
 It widens to fit the commands when space permits. Drag the divider to
-choose your own width.
+choose your own width. Results use the workbench code font. Changing
+its size preserves the text selection.
 As the pane narrows, the toolbar shows just the icons, then moves commands
 that no longer fit into its overflow menu. **Import queries…** adds query
 definitions from a versioned JSON file.

@@ -4101,6 +4101,31 @@ TEST(FastDecompile, BorrowedNamesKeepTheirDisambiguatedSpellings) {
   }
 }
 
+TEST(FastDecompile, BorrowedInventoryKeepsDisambiguatedNamesAndLines) {
+  const auto Image = fixtureImage();
+  auto Listed = fixtureFunctions();
+  Listed[0].second = "1long_name_requiring_storage";
+  Listed[1].second = "_1long_name_requiring_storage";
+  const fast::FastViewReader Owned(Image, Listed);
+  const fast::FastViewReader Borrowed(
+      Image, Listed, nullptr, fast::FastViewReader::NameLifetime::Borrow);
+  for (const auto Entry : {AddOne, SumList, AddOne}) {
+    fast::FastDecompileOutput A, B;
+    auto Failure = llvm::joinErrors(Owned.readLocal(Entry, A),
+                                    Borrowed.readLocal(Entry, B));
+    ASSERT_FALSE(bool(Failure)) << llvm::toString(std::move(Failure));
+    ASSERT_EQ(A.Functions.size(), 1u);
+    ASSERT_EQ(B.Functions.size(), 1u);
+    EXPECT_EQ(A.Functions.front().Text, B.Functions.front().Text);
+    EXPECT_EQ(A.Functions.front().Lines, B.Functions.front().Lines);
+    EXPECT_EQ(A.Functions.front().Instructions,
+              B.Functions.front().Instructions);
+    if (Entry == AddOne)
+      EXPECT_NE(B.Functions.front().Text.find("_1long_name_requiring_storage_"),
+                std::string::npos);
+  }
+}
+
 TEST(FastDecompile, IndependentLeafHasTheWholeProgramsTextAndInstructionMap) {
   const auto Image = fixtureImage();
   const auto Listed = fixtureFunctions();
@@ -4849,6 +4874,58 @@ TEST(FastDecompile, CountsEachOperationOnceAcrossChunksAndFunctions) {
       << Text;
   EXPECT_NE(functionText(Text, "nine").find("return 9;"), std::string::npos)
       << Text;
+}
+
+TEST(FastDecompile, ConditionalSignedOrderRequiresPairedFlags) {
+  fast::ValueGraph V;
+  const auto X = V.entry(1, 0, 8), Y = V.entry(2, 0, 8);
+  const auto Z = V.entry(3, 0, 8);
+  const auto Guard = V.operation(NdOp::INT_LESS, 1, Z, X);
+  const auto Diff = V.operation(NdOp::INT_SUB, 8, X, Y);
+  const auto Sign = V.operation(NdOp::INT_SLESS, 1, Diff, V.constant(0, 8));
+  const auto Overflow = V.operation(NdOp::INT_SBOR, 1, X, Y);
+  for (bool N : {false, true})
+    for (bool O : {false, true}) {
+      const auto S =
+          V.operation(NdOp::SELECT, 1, Guard, Sign, V.constant(N, 1));
+      const auto B =
+          V.operation(NdOp::SELECT, 1, Guard, Overflow, V.constant(O, 1));
+      for (bool Equal : {false, true}) {
+        const auto Op = Equal ? NdOp::INT_EQUAL : NdOp::INT_NOTEQUAL;
+        const auto Order = Equal ? V.operation(NdOp::INT_SLESSEQUAL, 1, Y, X)
+                                 : V.operation(NdOp::INT_SLESS, 1, X, Y);
+        const auto Expected = V.operation(NdOp::SELECT, 1, Guard, Order,
+                                          V.constant((N == O) == Equal, 1));
+        EXPECT_EQ(V.operation(Op, 1, S, B), Expected);
+        EXPECT_EQ(V.operation(Op, 1, B, S), Expected);
+      }
+    }
+  const auto S = V.operation(NdOp::BOOL_AND, 1, Guard, Sign);
+  const auto OtherGuard = V.operation(NdOp::INT_LESS, 1, X, Z);
+  const auto OtherOverflow = V.operation(NdOp::INT_SBOR, 1, X, Z);
+  for (auto B : {V.operation(NdOp::BOOL_AND, 1, OtherGuard, Overflow),
+                 V.operation(NdOp::BOOL_OR, 1, Guard, Overflow),
+                 V.operation(NdOp::BOOL_AND, 1, Guard, OtherOverflow)})
+    EXPECT_TRUE(V.isOperation(V.operation(NdOp::INT_NOTEQUAL, 1, S, B),
+                              NdOp::INT_NOTEQUAL));
+}
+
+TEST(FastDecompile, ImmediateCarryUsesTheMachineWidth) {
+  fast::ValueGraph V;
+  for (unsigned Size : {1u, 2u, 4u, 8u}) {
+    const auto X = V.entry(Size, 0, Size);
+    const auto K = V.constant(0x70, Size);
+    const auto Threshold = V.constant(~uint64_t(0x6f), Size);
+    const auto Expected = V.operation(NdOp::INT_LESSEQUAL, 1, Threshold, X);
+    EXPECT_EQ(V.operation(NdOp::INT_CARRY, 1, X, K), Expected);
+    EXPECT_EQ(V.operation(NdOp::INT_CARRY, 1, K, X), Expected);
+    EXPECT_EQ(V.operation(NdOp::INT_CARRY, 1, V.constant(0, Size), X),
+              V.constant(0, 1));
+  }
+  const auto Address = V.constant(0x70, 8, fast::ValueGraph::IsAddress);
+  EXPECT_TRUE(
+      V.isOperation(V.operation(NdOp::INT_CARRY, 1, V.entry(9, 0, 8), Address),
+                    NdOp::INT_CARRY));
 }
 
 TEST(FastDecompile, DeepByteSlicesKeepTheUnexaminedOperand) {

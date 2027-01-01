@@ -3473,9 +3473,13 @@ void recoverCallAbi(
       std::optional<va_t> CallSlot =
           CI.IsIndirect ? indirectCallSlot(Func, Op, lookupDefinition)
                         : std::nullopt;
+      std::optional<va_t> InitialCallback;
       if (CI.IsIndirect && !CallSlot && Op.NumInputs)
-        if (const auto Cached = resolveMedCallTarget(Blk, OI, Op.Inputs[0],
-                                                     nullptr, TheArch, Img);
+        if (const auto Cached = resolveABICallTarget(
+                Blk, OI, Op.Inputs[0], nullptr, TheArch, Img,
+                PointerCallees && !PointerCallees->empty() && isMIPS(TheArch)
+                    ? &InitialCallback
+                    : nullptr);
             Cached && Cached->ThroughSlot)
           CallSlot = Cached->Address;
       // An import's slot names the import, whose ABI applies: a forwarded
@@ -3630,6 +3634,13 @@ void recoverCallAbi(
             Callee != PointerCallees->end() &&
             (!IsIndirectImport || Callee->second.LocalEntry != InvalidVA))
           VariableCallee = &Callee->second;
+      if (InitialCallback && PointerCallees)
+        if (const auto Callee = PointerCallees->find(*InitialCallback);
+            Callee != PointerCallees->end() &&
+            Callee->second.LocalEntry != InvalidVA) {
+          VariableCallee = &Callee->second;
+          noteRead(*InitialCallback);
+        }
       // So does a call to the stub that jumps through such a slot, as a
       // shared object's `b g@plt` reaches the g it defines.
       if (IsDirectImport && PointerCallees)
@@ -3645,7 +3656,8 @@ void recoverCallAbi(
       const bool MayCallAnother =
           CI.IsIndirect && !IsIndirectImport && VariableCallee && Img &&
           VariableCallee->LocalEntry != InvalidVA &&
-          !Img->readOnlyAfterRelocations(*CallSlot, Img->getPointerSize());
+          (!CallSlot ||
+           !Img->readOnlyAfterRelocations(*CallSlot, Img->getPointerSize()));
 
       // An external placeholder collision, indirect call or import keeps its
       // existing output here (promoteFloatCallResult).
@@ -7695,16 +7707,8 @@ void recoverCallAbi(
           !HeaderVariadic && !PrototypeArguments && !Op.SourceCallHint) {
         const auto &ABIs = Img->AArch64LinuxKernel->RoutineABIs;
         if (const auto It = ABIs.find(CI.TargetAddr); It != ABIs.end()) {
-          if (It->second == AArch64LinuxRoutineABI::WarnSlowpathFormat)
-            FormatPrefix = 3;
-          else if (It->second ==
-                   AArch64LinuxRoutineABI::WarnSlowpathFormatTaint)
-            FormatPrefix = 4;
-          else if (It->second == AArch64LinuxRoutineABI::Printk ||
-                   It->second == AArch64LinuxRoutineABI::Panic) {
-            FormatPrefix = 1;
-            Printk = It->second == AArch64LinuxRoutineABI::Printk;
-          }
+          FormatPrefix = aarch64LinuxFormatPrefix(It->second);
+          Printk = It->second == AArch64LinuxRoutineABI::Printk;
         }
       }
       const bool KernelLog =
@@ -7938,6 +7942,16 @@ void recoverCallAbi(
         StackPartOffsets.resize(
             std::min(StackPartOffsets.size(), StackPart.size()));
       }
+      if (PushedWords && (IsDirectImport || IsIndirectImport) &&
+          !PatchedCallee && !PrototypeArguments && !Op.SourceCallHint &&
+          !Op.ScalarCallSignature && !Op.IntegerCallSignature &&
+          !Op.IsTailCall && !IsTailJump && !CI.SourceCalleeType &&
+          IntPart.empty() && FoundFP.empty() && !StackPart.empty())
+        if (const auto Words =
+                PushedWords->printfSpills(Ctx, StackPart, StackPartOffsets)) {
+          StackPart.resize(*Words);
+          StackPartOffsets.resize(*Words);
+        }
       bool CompleteLogger = false;
       // Discard adjacent locals only after the entire proved argument
       // run is present, including both physical slots of wide integers.
@@ -8454,8 +8468,28 @@ void recoverCallAbi(
       if (TheArch == Arch::X86 && Fmt == BinaryFormat::COFF && CI.IsIndirect &&
           !IsIndirectImport && !IsTailJump && HaveCallSpDelta &&
           Func.FrameSize > 0 && CallSpDelta == -Func.FrameSize &&
-          CallLaneOps.empty())
+          CallLaneOps.empty()) {
         settleI386StackAddressCall(Ctx, CI);
+        // A register call can reload a private word just above the
+        // outgoing area. Once every argument up to it is accounted for,
+        // a second stack scan must not append the target as an argument.
+        constexpr int64_t Word = sizeof(uint32_t);
+        if (TargetSlot && OI && Blk.Ops[OI - 1].Addr != Op.Addr &&
+            !CI.ArgumentsFromPrototype && !CI.StackArgumentsCounted &&
+            !CI.SourceCalleeType && CI.VarArgFixedCount < 0 &&
+            CI.IntegerRegisterArgCount == 0 &&
+            CI.FloatingRegisterArgCount == 0 &&
+            CI.StackArgumentSlotBytes == Word && !CI.Args.empty() &&
+            CI.StackArgumentOffsets.size() == CI.Args.size() &&
+            *TargetSlot - CallSpDelta == int64_t(CI.Args.size()) * Word) {
+          bool Complete = true;
+          for (const auto &[K, Arg] : llvm::enumerate(CI.Args))
+            Complete &= Arg.Size == Word &&
+                        CI.StackArgumentOffsets[K] == int64_t(K) * Word;
+          if (Complete)
+            CI.StackAddressSetup = true;
+        }
+      }
       RecordCall();
     }
   }

@@ -7744,9 +7744,8 @@ void LLVMCWriter::collectPrintfLoadTypes(const llvm::CallBase &Call) {
     return;
   const auto Printf =
       printfArguments(Call, Name, printedCallArgLimit(Call, Name));
-  for (size_t I = 0; I < Printf.Tail.size(); ++I) {
-    const auto &Expected = Printf.Tail[I];
-    const auto *Operand = Call.getArgOperand(Printf.Fixed + I);
+  for (const auto &Expected : Printf.Tail) {
+    const auto *Operand = Call.getArgOperand(Expected.Operand);
     const auto *Load =
         llvm::dyn_cast<llvm::LoadInst>(printfValue(Operand, Expected));
     // Both the load and any extension around it belong exclusively to this
@@ -8221,6 +8220,13 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
       }
     }
     if (const auto *Expected = Printf.argument(ArgIdx)) {
+      if (Expected->Split) {
+        const auto Low = callArgStr(Operand, Call, ArgIdx);
+        ++ArgIdx;
+        const auto High = callArgStr(Call.getArgOperand(ArgIdx), Call, ArgIdx);
+        Expr += c_detail::printfWordPair(*Expected, Low, High);
+        continue;
+      }
       const auto *Value = printfValue(Operand, *Expected);
       // Only the proved text argument can end at its terminator. A %p
       // passed beside it still names the original storage.
@@ -8237,7 +8243,7 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
       if (auto View = PrintfLoadTypes.find(Value);
           View != PrintfLoadTypes.end() && !Pointer &&
           typeToC(View->second) == Expected->Type && Text == getName(Value)) {
-        Expr += Text;
+        Expr += c_detail::printfTypedArgument(*Expected, Text);
         continue;
       }
       auto Projected = c_detail::printfArgument(

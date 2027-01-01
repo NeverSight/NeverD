@@ -46,14 +46,20 @@ enum class Family {
   Luau,
   LuaStack,
   Wasm,
-  CIL
+  CIL,
+  AVR,
+  M68K,
+  SPARC,
+  Xtensa,
+  SPU
 };
 
 /// The family of an architecture, spelled as NeverD names it
 /// (`neverd_session_architecture`: `x86_64`, `aarch64`, `mips64el`,
 /// `riscv64-lp64d`, `powerpc64le`, `evm`, `sbf`, ...) or as it is commonly
 /// written (`amd64`, `arm64`, `ppc64`, `java`, `dalvik`, `cpython`,
-/// `webassembly`, `msil`). Empty for an architecture the reference does not
+/// `webassembly`, `msil`, `avr`, `m68k`, `sparc`, `sparcv9`, `xtensa`,
+/// `xtensa-call0`, `spu`). Empty for an architecture the reference does not
 /// cover.
 std::optional<Family> familyOf(llvm::StringRef Architecture);
 

@@ -47,6 +47,8 @@ struct Program {
   /// in a register that the dispatch of a fault overwrites.
   std::string Level = "-O1";
   Machine For = Machine::X64;
+  /// A matching run can hide two stack words passed separately to %llx.
+  bool CheckFormat = false;
 };
 
 /// The routines the programs and their exports import, by the DLL Windows and
@@ -201,6 +203,10 @@ void expectExportsRunAsOriginal(const Program &P,
                 {"-fms-extensions", "-fasync-exceptions",
                  "-fno-strict-aliasing", "-Wno-everything", "-isystem", Include,
                  Level.str(), "-c", In, "-o", Object});
+    if (P.CheckFormat) {
+      Args.push_back("-Werror=format");
+      Args.push_back("-Werror=format-extra-args");
+    }
     return run(Tools->Clang, Args, Dir, Output);
   };
   const std::string Original = Dir.file("original.exe");
@@ -397,39 +403,53 @@ TEST(SEHSourceRuns, AFilterCanBorrowBytesInAnAlignedParent) {
          "touch 1122330b55668b88\nboth 118e334455a58b88\n"
          "two 1122330b55667788\nrecord 0\npair 11cf334455a57788\nrecord 207\n"
          "copy 11cf330b55667788\nrecord 207\nbefore 11cf334455a57788\nrecord "
-         "207",
+         "207\nread 55667788\nread fault cf55a57788",
          Level,
-         Machine::X86});
+         Machine::X86,
+         /*CheckFormat=*/true});
   }
 }
 
 TEST(SEHSourceRuns, AHandlerFollowsTheReplacedPointer) {
   for (const char *Level : {"-O0", "-O1", "-O2"}) {
     SCOPED_TRACE(Level);
-    expectExportsRunAsOriginal({{"seh_replaced_pointer.c"},
-                                "normal 5566cd88112233ab\nbefore "
-                                "5566778811a53344\nafter 55a57788112233ab\n"
-                                "filtered cd000000ab\nfirst 55667788e1a53344\n"
-                                "second a5a57788000000ab\n"
-                                "compare 5566778811a53344\nchosen 0\n"
-                                "compare 5566778800a500ab\nchosen 1\n"
-                                "select normal ab00000001\n"
-                                "select before 11a5334400000000\n"
-                                "select after a500ab00000001",
-                                Level,
-                                Machine::X86});
+    expectExportsRunAsOriginal(
+        {{"seh_replaced_pointer.c"},
+         "normal 5566cd88112233ab\nbefore "
+         "5566778811a53344\nafter 55a57788112233ab\n"
+         "filtered cd000000ab\nfirst 55667788e1a53344\n"
+         "second a5a57788000000ab\n"
+         "compare 5566778811a53344\nchosen 0\n"
+         "compare 5566778800a500ab\nchosen 1\n"
+         "select normal ab00000001\n"
+         "select before 11a5334400000000\n"
+         "select after a500ab00000001\n"
+         "same 556677881122cd44\nnext 5566cd8811223344\n"
+         "same fault 5566778811a53344\nnext fault 55a5778811223344\n"
+         "mixed first 556677883322cd18\nmixed second 3366cd1811223344\n"
+         "mixed fault 33a5771811223344",
+         Level,
+         Machine::X86,
+         /*CheckFormat=*/true});
   }
 }
 
 TEST(SEHSourceRuns, AFilterCanInspectAndUpdateTheSelectedWord) {
   for (const char *Level : {"-O0", "-O1", "-O2"}) {
     SCOPED_TRACE(Level);
-    expectExportsRunAsOriginal({{"seh_inspected_pointer.c"},
-                                "normal 55667788ddee3300\nseen 0\n"
-                                "before d3a57788ddeeff00\nseen 51\n"
-                                "after 55667788d3a5ff00\nseen 124",
-                                Level,
-                                Machine::X86});
+    expectExportsRunAsOriginal(
+        {{"seh_inspected_pointer.c"},
+         "normal 55667788ddee3300\nseen 0\n"
+         "before d3a57788ddeeff00\nseen 51\n"
+         "after 55667788d3a5ff00\nseen 124\n"
+         "old d3a5778800000000\nnew 5566778800000001\n"
+         "joined 0 51 0 1122184455663388 99aabbccddeeff00\n"
+         "joined 0 51 1 1122184455667788 99aabbccddee3300\n"
+         "joined 24 42 0 11221844d3a53388 99aabbccddeeff00\n"
+         "joined 124 42 1 1122184455667788 99aabbccd3a53300",
+         Level,
+         Machine::X86,
+         /*CheckFormat=*/true});
   }
 }
 
@@ -441,7 +461,8 @@ TEST(SEHSourceRuns, AFilterReturnsOneWordAndItsParentReturnsTwo) {
          "normal b 0 0\n"
          "high 55667788 1122ee44 1122ee44 55667788 4433ee11 4433ee11",
          Level,
-         Machine::X86});
+         Machine::X86,
+         /*CheckFormat=*/true});
   }
 }
 
@@ -453,7 +474,8 @@ TEST(SEHSourceRuns, OutOfLineFiltersReadOnlyTheirInstallersFrame) {
          "first 6 5\ngood 17 0 0\ncaught 1122a744 1122a744 1122a744\n"
          "plain 11 11223344 0\npair 55667788 4433ee11 4433ee11",
          Level,
-         Machine::X86});
+         Machine::X86,
+         /*CheckFormat=*/true});
   }
 }
 
@@ -604,13 +626,14 @@ TEST(SEHSourceRuns, ACallbackCanReplaceThePointerInItsCallersFrame) {
                                   "4 15 0 1130184455613383 99aabbccddeeff00\n"
                                   "6 15 0 1130184455613383 99aabbccddeeff00",
                                   Level,
-                                  For});
+                                  For,
+                                  /*CheckFormat=*/true});
     }
 }
 
-/// A Win64 callback faults either before or after it replaces a stack
-/// argument's pointee. The filter and handler must see the same slot.
-TEST(SEHSourceRuns, AWin64FilterSeesTheSlotAtTheFaultingLoad) {
+/// A callback faults either before or after it replaces the pointee
+/// of a stack argument. The filter and handler must see the same slot.
+static void checkCallbackFilter(Machine For) {
   for (const char *Level : {"-O0", "-O1", "-O2"}) {
     SCOPED_TRACE(Level);
     expectExportsRunAsOriginal({{"callback_filter.c", "callback_slot.c"},
@@ -620,34 +643,50 @@ TEST(SEHSourceRuns, AWin64FilterSeesTheSlotAtTheFaultingLoad) {
                                 "24 42 0 11d3184455a57788 99aabbccddeeff00\n"
                                 "51 42 0 11d3334455a57788 99aabbccddeeff00",
                                 Level,
-                                Machine::X64});
+                                For,
+                                /*CheckFormat=*/true});
   }
+}
+
+TEST(SEHSourceRuns, AWin64FilterSeesTheSlotAtTheFaultingLoad) {
+  checkCallbackFilter(Machine::X64);
+}
+
+TEST(SEHSourceRuns, AnAlignedFilterSeesTheSlotAtTheFaultingLoad) {
+  checkCallbackFilter(Machine::X86);
 }
 
 TEST(SEHSourceRuns, TheFifthArgumentCanBeANullCallback) {
-  for (const char *Level : {"-O0", "-O1", "-O2"}) {
-    SCOPED_TRACE(Level);
-    expectExportsRunAsOriginal({{"callback_optional.c"},
-                                "17 3 1 11223344550f7788 990bbbccddeeff00\n"
-                                "17 7 0 110b3344550f7788 99aabbccddeeff00",
-                                Level,
-                                Machine::X64});
-  }
+  for (const Machine For : {Machine::X64, Machine::X86})
+    for (const char *Level : {"-O0", "-O1", "-O2"}) {
+      SCOPED_TRACE((For == Machine::X86 ? "x86 " : "x64 ") +
+                   std::string(Level));
+      expectExportsRunAsOriginal({{"callback_optional.c"},
+                                  "17 3 1 11223344550f7788 990bbbccddeeff00\n"
+                                  "17 7 0 110b3344550f7788 99aabbccddeeff00",
+                                  Level,
+                                  For,
+                                  /*CheckFormat=*/true});
+    }
 }
 
 TEST(SEHSourceRuns, TwoCallbacksShareASlotAcrossAFault) {
-  for (const char *Level : {"-O0", "-O1", "-O2"}) {
-    SCOPED_TRACE(Level);
-    expectExportsRunAsOriginal({{"callback_repeat.c", "callback_slot.c"},
-                                "0 6 3 0 1130334418663399 74a318ccddecff0b\n"
-                                "0 15 15 0 7439184418643392 99aabbccddeeff00\n"
-                                "51 6 42 0 11d3334418a57799 74a318ccddebff00\n"
-                                "24 15 42 0 74d3184418a57799 99aabbccddeeff00\n"
-                                "151 6 42 1 1122334418667799 74d3bbccdda5ff00\n"
-                                "51 15 42 0 74d3334418a57799 99aabbccddeeff00",
-                                Level,
-                                Machine::X64});
-  }
+  for (const Machine For : {Machine::X64, Machine::X86})
+    for (const char *Level : {"-O0", "-O1", "-O2"}) {
+      SCOPED_TRACE((For == Machine::X86 ? "x86 " : "x64 ") +
+                   std::string(Level));
+      expectExportsRunAsOriginal(
+          {{"callback_repeat.c", "callback_slot.c"},
+           "0 6 3 0 1130334418663399 74a318ccddecff0b\n"
+           "0 15 15 0 7439184418643392 99aabbccddeeff00\n"
+           "51 6 42 0 11d3334418a57799 74a318ccddebff00\n"
+           "24 15 42 0 74d3184418a57799 99aabbccddeeff00\n"
+           "151 6 42 1 1122334418667799 74d3bbccdda5ff00\n"
+           "51 15 42 0 74d3334418a57799 99aabbccddeeff00",
+           Level,
+           For,
+           /*CheckFormat=*/true});
+    }
 }
 
 /// On a fault in the callback, read the updated slot from the filter
@@ -664,7 +703,8 @@ TEST(SEHSourceRuns, AFilterReadsTheSlotTheCallbackReplaced) {
                                   "24 42 0 11d3184455a57788 99aabbccddeeff00\n"
                                   "51 42 0 11d3334455a57788 99aabbccddeeff00",
                                   Level,
-                                  For});
+                                  For,
+                                  /*CheckFormat=*/true});
     }
 }
 
@@ -677,7 +717,8 @@ TEST(SEHSourceRuns, OnlyOnePrintfPathPassesAStackWord) {
                                 "wide  81 127 11d0334455667788\n"
                                 "counts 36 18 33",
                                 Level,
-                                Machine::X64});
+                                Machine::X64,
+                                /*CheckFormat=*/true});
   }
 }
 

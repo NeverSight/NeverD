@@ -1,6 +1,6 @@
 **Langues**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: f871d2af72ddf34a8ad81733e376b47f918cd7c4c1d4f72f6806e99e245e1bae -->
+<!-- i18n-source: 92a6eae814662ca7fd9228d76b70c9244d1d27659ccd858f86c85461b949d97a -->
 
 [← Projet NeverD](project.md)
 
@@ -8,7 +8,14 @@
 
 L’aperçu du projet, la compilation et le CLI se trouvent dans le README du dépôt. Les références de conception et de test destinées aux contributeurs sont regroupées ici.
 
-Installez ou mettez à jour la CLI autonome sous Linux ou macOS avec `curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh`. Sous Windows PowerShell, utilisez `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`. Fixez `NEVERD_CHANNEL=stable` ou `NEVERD_VERSION=v3389.0.1`, puis lancez `neverd update`. Le paquet CLI macOS n’est pas signé ; si Gatekeeper bloque `neverd`, exécutez `xattr -dr com.apple.quarantine ~/.neverd`.
+Installez ou mettez à jour la CLI autonome sous Linux ou macOS avec `curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh`. Sous Windows PowerShell, utilisez `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`. Fixez `NEVERD_CHANNEL=stable` ou `NEVERD_VERSION=v3389.0.1`, puis lancez `neverd update`. À partir de la version nightly `v3389.0.1-nightly.20270101`, la CLI autonome pour macOS est signée avec Developer ID et notariée par Apple. L’installateur `curl ... | sh` utilise `neverd-<version>-cli-macos-arm64.tar.xz`, et `neverd-<version>-cli-macos-arm64.zip` peut être téléchargé manuellement. Les installations avec `curl ... | sh` fonctionnent directement, et un ZIP téléchargé manuellement avec un navigateur ne nécessite plus `xattr`, car macOS vérifie la notarisation en ligne lors du premier lancement. Les paquets CLI n’incluent pas la base de données de signatures, quelle que soit la plateforme ; elle est téléchargée à la demande.
+
+**Installation de la version bureau.** Téléchargez les paquets de la version bureau depuis [GitHub Releases](https://github.com/NeverSight/NeverD/releases). À partir de la version nightly `v3389.0.1-nightly.20270101`, macOS propose deux paquets pour la version bureau :
+
+- **Signé et notarié (recommandé) :** `neverd-<version>-macos-arm64.pkg` est signé avec Developer ID et notarié par Apple. Installez-le directement, sans avertissement de Gatekeeper et sans étape `xattr`. Il n’inclut pas la volumineuse base de données de signatures. Lors de la première application des signatures, l’atelier de bureau propose de télécharger cette base depuis GitHub dans `~/Library/Application Support/NeverD/signature` ; une connexion à Internet est nécessaire. Si `NEVERD_SIGNATURE_DIR` désigne un répertoire contenant une base de données de signatures existante, NeverD peut également la lire à cet emplacement.
+- **Non signé :** `neverd-<version>-macos-arm64.tar.xz` n’est pas signé, mais inclut la base de données de signatures et fonctionne donc hors ligne. Avant le premier lancement, exécutez `xattr -dr com.apple.quarantine <path>`.
+
+Sous Linux et Windows, les paquets complets de la version bureau incluent toujours la base de données de signatures.
 
 **Mobile (CLI expérimentale) :** `neverd mobile` récupère Java depuis les APK, DEX et smali [Android](android.md), et le C natif ainsi que les sources Objective-C/Swift prises en charge depuis les IPA, `.app` et Mach-O [iOS](ios.md). Les rapports JSON décrivent résultats et couverture. Commencez par la [vue d’ensemble mobile](mobile.md), puis consultez les commandes et limites des guides de plateforme.
 

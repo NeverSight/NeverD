@@ -14,7 +14,6 @@
 #include "neverd/Common.h"
 #include "neverd/libc/LibCFortify.h"
 #include "neverd/libc/LibCNames.h"
-#include "neverd/libc/LinuxKernelNoReturn.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
 #include "neverd/libc/StackProbeIndex.h"
 #include "neverd/libc/WindowsCRT.h"
@@ -687,8 +686,8 @@ bool waitsForKernelPanic(const BinaryImage &Img, const Symbol &Sym) {
 bool isNoReturnKernelDefinition(const BinaryImage &Img, const Symbol &Sym) {
   if (!Sym.IsFunc || Sym.Origin != NameOrigin::Stated)
     return false;
-  if (Img.AArch64LinuxKernel)
-    return isLinuxKernelNoReturnName(Sym.Name);
+  if (const auto &Kernel = Img.AArch64LinuxKernel)
+    return Kernel->isNoReturnTextLabel(Sym.Addr, Sym.Name);
   // Match the linked Linux declarations, not an import or a user-space
   // homonym. The call remains observable. Only its impossible normal return
   // must not contribute clobbered flags and registers at the caller's join.
@@ -697,13 +696,6 @@ bool isNoReturnKernelDefinition(const BinaryImage &Img, const Symbol &Sym) {
           Sym.Name == "__fortify_panic" || waitsForKernelPanic(Img, Sym)) &&
          !Sym.IsBoundaryGuess && Sym.Size && Img.isELF() &&
          isLinuxKernelTypeImage(Img) && Img.isCodeRange(Sym.Addr, Sym.Size);
-}
-
-bool isNoReturnKernelRoutine(AArch64LinuxRoutineABI ABI) {
-  return ABI == AArch64LinuxRoutineABI::NoReturnVoidFunction ||
-         ABI == AArch64LinuxRoutineABI::Panic ||
-         ABI == AArch64LinuxRoutineABI::FortifyPanic ||
-         ABI == AArch64LinuxRoutineABI::FortifyPanicSizes;
 }
 
 /// A routine \p Imp's module exports under a name a program may also give a
@@ -759,7 +751,7 @@ bool isNoReturnTarget(const BinaryImage &Img, va_t Target) {
   if (const auto &Kernel = Img.AArch64LinuxKernel)
     if (const auto ABI = Kernel->RoutineABIs.find(Target);
         ABI != Kernel->RoutineABIs.end() &&
-        isNoReturnKernelRoutine(ABI->second))
+        aarch64LinuxNoReturnRoutine(ABI->second))
       return true;
   // A Go runtime routine Go's compiler gives no continuation.
   if (const auto &Go = Img.ExceptionMetadata.GoModule;
@@ -896,7 +888,7 @@ NoReturnTargetIndex::NoReturnTargetIndex(QueryScope Scope,
                  Img.DynInfo.SecurityFailureVAs.end());
   if (const auto &Kernel = Img.AArch64LinuxKernel)
     for (const auto &[Entry, ABI] : Kernel->RoutineABIs)
-      if (isNoReturnKernelRoutine(ABI))
+      if (aarch64LinuxNoReturnRoutine(ABI))
         Targets.insert(Entry);
   Targets.erase(InvalidVA);
 }

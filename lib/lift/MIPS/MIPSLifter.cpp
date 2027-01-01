@@ -433,6 +433,13 @@ bool MIPSLifter::liftInteger(State &S, uint32_t Word) const {
               : NdVar::cst(SA + (Function >= mips::special::DSLL32 ? 32 : 0),
                            Bytes);
       NdVar Value = S.read(RT, Bytes);
+      // A zero shift copies the selected width. In particular, n32 uses
+      // SLL by zero to sign-extend a function pointer before JALR. Keep the
+      // word read and register write without adding arithmetic to its origin.
+      if (Shift.isConst() && Shift.Offset == 0) {
+        S.write(RD, Value);
+        return true;
+      }
       NdOp Op = (Function & 3) == 0   ? NdOp::INT_LEFT
                 : (Function & 3) == 2 ? NdOp::INT_RIGHT
                                       : NdOp::INT_ASHR;

@@ -50,6 +50,11 @@ struct NativeOffset {
   unsigned Operand;
 };
 
+struct Selection {
+  MedVar Condition;
+  va_t Alternative;
+};
+
 struct AccessPath {
   va_t Anchor;
   va_t Bias;
@@ -57,6 +62,7 @@ struct AccessPath {
   const MedVar *Index;
   AccessKind Kind;
   std::optional<NativeOffset> Native = std::nullopt;
+  std::optional<Selection> Choice = std::nullopt;
 };
 
 struct AddressMatcher {
@@ -75,13 +81,15 @@ struct AddressMatcher {
     return V;
   }
 
+  bool isPointerSum(const MedOp &Op) const {
+    return Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
+           Op.Output.Size == Width && Op.Inputs[0].Size == Width &&
+           Op.Inputs[1].Size == Width && plain(Op);
+  }
+
   const MedOp *sumOf(const MedVar &V) const {
     const MedOp *Sum = V.isConst() ? nullptr : Def(V);
-    if (!Sum || Sum->Opcode != NdOp::INT_ADD || Sum->NumInputs != 2 ||
-        Sum->Output.Size != Width || Sum->Inputs[0].Size != Width ||
-        Sum->Inputs[1].Size != Width || !plain(*Sum))
-      return nullptr;
-    return Sum;
+    return Sum && isPointerSum(*Sum) ? Sum : nullptr;
   }
 
   // An ARM absolute address may still be a load from a literal island.
@@ -200,14 +208,39 @@ struct AddressMatcher {
                       AccessKind::Relative};
   }
 
-  // Only a memory address use makes a loaded integer a pointer here.
-  // Do not follow arbitrary arithmetic, narrower reads or an index that
-  // could change which word supplies the address.
-  std::optional<AccessPath> throughWord(const MedVar &Address) const {
-    const bool Extended = Address.Size != Width;
-    if (!Image.numbersAreAddresses() ||
-        (Extended && (!isMIPSN32(Image.Arch) || Address.Size != 8)))
+  bool wideMIPSWord(const MedVar &V) const {
+    return V.Size == 8 && hasMIPS32BitAddressIn64BitGPR(Image.Arch);
+  }
+
+  // A wide GPR can name an ELF32 object only through a full signed
+  // word. In particular, matching just its low 32 bits is insufficient.
+  std::optional<va_t> scalarAddress(const MedVar &Input, unsigned Size) const {
+    const auto &V = copied(Input);
+    if (!V.isConst() || V.Size != Size ||
+        V.Provenance != ConstantAddressProvenance::Scalar)
       return std::nullopt;
+    if (Size == Width)
+      return V.ConstVal <= MaxVA ? std::optional<va_t>(V.ConstVal)
+                                 : std::nullopt;
+    if (!wideMIPSWord(V) ||
+        uint64_t(llvm::SignExtend64<32>(V.ConstVal)) != V.ConstVal)
+      return std::nullopt;
+    return uint32_t(V.ConstVal);
+  }
+
+  // Change only the memory operand. Other users can observe the integer
+  // from the same sum or loaded word. On n32 the incoming address still
+  // has to be the sign extension of a word.
+  std::optional<AccessPath> fixedAddress(const MedVar &Address) const {
+    const bool Extended = Address.Size != Width;
+    if (!Image.numbersAreAddresses() || (Extended && !wideMIPSWord(Address)))
+      return std::nullopt;
+    if (Extended) {
+      if (const auto Word = scalarAddress(Address, Address.Size))
+        return AccessPath{*Word, 0, InvalidVA, nullptr, AccessKind::Section};
+      if (!isMIPSN32(Image.Arch))
+        return std::nullopt;
+    }
     const auto SourceOf = [&](const MedVar &Input) -> const MedOp * {
       const auto &V = copied(Input);
       if (V.isConst() || V.Id < 0)
@@ -223,12 +256,36 @@ struct AddressMatcher {
         !Source->Inputs[1].ConstVal &&
         !isAddressProvenance(Source->Inputs[1].Provenance))
       Source = SourceOf(Source->Inputs[0]);
+    if (isMIPS(Image.Arch) && Source && Source->Opcode == NdOp::SELECT &&
+        Source->Output.Size == Address.Size && Source->NumInputs == 3 &&
+        Source->Inputs[0].Size == 1) {
+      const auto Left = scalarAddress(Source->Inputs[1], Address.Size);
+      const auto Right = scalarAddress(Source->Inputs[2], Address.Size);
+      if (!Left || !Right)
+        return std::nullopt;
+      AccessPath Path{*Left, 0, InvalidVA, nullptr, AccessKind::Section};
+      Path.Choice = Selection{Source->Inputs[0], *Right};
+      return Path;
+    }
     if (Extended) {
       if (!Source || Source->Opcode != NdOp::INT_SEXT ||
           Source->NumInputs != 1 || Source->Inputs[0].Size != Width)
         return std::nullopt;
       Source = SourceOf(Source->Inputs[0]);
     }
+    // A linked MIPS load or store can encode a zero displacement after
+    // forming the whole array base with LUI and ADDIU. The address use,
+    // the index bound and the storage extent together identify the array.
+    if (isMIPS(Image.Arch) && Source && isPointerSum(*Source))
+      for (unsigned Side : {0U, 1U}) {
+        const auto Base = scalarAddress(Source->Inputs[Side], Width);
+        const auto &Index = copied(Source->Inputs[1 - Side]);
+        if (Base && *Base && !Index.isConst() && Index.Id >= 0 &&
+            Image.getSectionFor(*Base))
+          return AccessPath{*Base, 0, InvalidVA, &Index, AccessKind::Section};
+      }
+    // Do not follow a narrower read or an index that could change
+    // which word supplies an indirect address.
     if (!Source || Source->Opcode != NdOp::LOAD || Source->NumInputs != 1 ||
         Source->Output.Size != Width || Source->Inputs[0].Size != Address.Size)
       return std::nullopt;
@@ -277,6 +334,7 @@ struct Access {
   std::optional<size_t> Index;
   AccessKind Kind;
   std::optional<NativeOffset> Native = std::nullopt;
+  std::optional<Selection> Choice = std::nullopt;
 };
 } // namespace
 
@@ -302,7 +360,8 @@ void recoverIndexedMemory(
         HasOffset = true;
       const bool Relative = HasOffset && Op.Opcode == NdOp::INT_ADD;
       if (!Relative &&
-          ((!Load && !Store) || !plain(Op) || Op.Inputs[0].isConst()))
+          ((!Load && !Store) || !plain(Op) ||
+           (Op.Inputs[0].isConst() && !Matcher.wideMIPSWord(Op.Inputs[0]))))
         continue;
       std::optional<AccessPath> A;
       if (Relative)
@@ -311,7 +370,7 @@ void recoverIndexedMemory(
         if (Op.Inputs[0].Size == Width)
           A = Matcher.match(Op.Inputs[0], Load);
         if (!A && !Func.SkippedSSA)
-          A = Matcher.throughWord(Op.Inputs[0]);
+          A = Matcher.fixedAddress(Op.Inputs[0]);
       }
       if (!A || A->Anchor > Matcher.MaxVA - A->Bias)
         continue;
@@ -322,7 +381,7 @@ void recoverIndexedMemory(
         At.push_back(A->Kind == AccessKind::Relative ? &Block : nullptr);
       }
       Uses.push_back({&Block, I, A->Anchor, A->Anchor + A->Bias, A->Owner,
-                      Index, A->Kind, A->Native});
+                      Index, A->Kind, A->Native, A->Choice});
     }
   }
   if (Uses.empty())
@@ -432,11 +491,25 @@ void recoverIndexedMemory(
         continue;
       const auto Base = MedVar::makeConst(
           R.Address, Width, ConstantAddressProvenance::DataAddress, *Owner);
-      if (!R.Index) {
-        Op.Inputs[0] = Base;
-        continue;
-      }
-      Op.Inputs[0] = Insert(NdOp::INT_ADD, Width, {Base, Indices[*R.Index]});
+      // Rebuild the choice at the access only when both complete ranges
+      // identify storage. Neither integer arm changes for other users.
+      auto Pointer = Base;
+      if (R.Choice) {
+        const auto Other = R.Choice->Alternative;
+        const auto AlternativeOwner =
+            Data.sectionAnchorOwner(Other, Other, Size, InvalidVA);
+        if (!AlternativeOwner || InDispatchTable(Other, Size))
+          continue;
+        const auto Alternative = MedVar::makeConst(
+            Other, Width, ConstantAddressProvenance::DataAddress,
+            *AlternativeOwner);
+        Pointer = Insert(NdOp::SELECT, Width,
+                         {R.Choice->Condition, Base, Alternative});
+      } else if (R.Index)
+        Pointer = Insert(NdOp::INT_ADD, Width, {Base, Indices[*R.Index]});
+      if ((R.Index || R.Choice) && Op.Inputs[0].Size != Width)
+        Pointer = Insert(NdOp::INT_SEXT, Op.Inputs[0].Size, {Pointer});
+      Op.Inputs[0] = Pointer;
     }
     insertPending(Block.Ops, Pending, &AddressOp::Position);
   }

@@ -199,6 +199,71 @@ std::string decompile() {
   return fasttest::decompile(fixtureImage(), fixtureFunctions());
 }
 
+TEST(FastAArch64, KernelSVEListingKeepsPhysicalStateAndLineAddresses) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::Raw;
+  Image.Entry = 0x4000;
+  Image.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  std::vector<uint8_t> Bytes;
+  const auto Emit = [&](uint32_t Word) {
+    for (unsigned I = 0; I != 4; ++I)
+      Bytes.push_back(static_cast<uint8_t>(Word >> (I * 8)));
+  };
+  Emit(0xd503245f); // bti c
+  for (unsigned Z = 0; Z != 32; ++Z)
+    Emit(0x85804000 | ((Z & 7) << 10) | ((Z >> 3) << 16) | Z);
+  Emit(0xb4000062); // cbz x2, .+12
+  Emit(0x85800000); // ldr p0, [x0]
+  Emit(0x25289000); // wrffr p0.b
+  for (unsigned P = 0; P != 16; ++P)
+    Emit(0x85be0000 | ((P & 7) << 10) | ((P >> 3) << 16) | P);
+  Emit(0xd65f03c0);
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Bytes.data(), Bytes.data() + Bytes.size());
+  const std::vector<std::pair<va_t, std::string>> Listed{
+      {Image.Entry, "reload_context"}};
+  fast::FastDecompileOutput Whole;
+  auto Error = fast::fastDecompileFunctions(Image, Listed, Whole);
+  ASSERT_FALSE(static_cast<bool>(Error)) << llvm::toString(std::move(Error));
+  ASSERT_EQ(Whole.Functions.size(), 1u);
+  const auto &F = Whole.Functions.front();
+  EXPECT_TRUE(F.LeftOut.empty()) << F.LeftOut;
+  EXPECT_NE(F.Text.find("__attribute__((naked))"), std::string::npos);
+  EXPECT_NE(F.Text.find("cbz x2, .+12"), std::string::npos);
+  EXPECT_NE(F.Text.find("wrffr p0.b"), std::string::npos);
+  EXPECT_NE(F.Text.find("ldr z31,"), std::string::npos);
+  EXPECT_NE(F.Text.find("ldr p15,"), std::string::npos);
+  EXPECT_EQ(F.Text.find("unknown_"), std::string::npos);
+  ASSERT_EQ(F.Lines.size(), Bytes.size() / 4);
+  ASSERT_EQ(F.Instructions.size(), F.Lines.size());
+  const auto First = F.Text.find("bti c");
+  ASSERT_NE(First, std::string::npos);
+  const uint32_t Line =
+      std::count(F.Text.begin(), F.Text.begin() + First, '\n');
+  for (uint32_t I = 0; I != F.Lines.size(); ++I) {
+    EXPECT_EQ(F.Lines[I], std::make_pair(Line + I, Image.Entry + 4 * I));
+    EXPECT_EQ(F.Instructions[I], std::make_pair(Image.Entry + 4 * I, Line + I));
+  }
+  fast::FastViewReader Reader(Image, Listed);
+  fast::FastDecompileOutput Page;
+  auto LocalError = Reader.readLocal(Image.Entry, Page);
+  ASSERT_FALSE(bool(LocalError)) << llvm::toString(std::move(LocalError));
+  ASSERT_EQ(Page.Functions.size(), 1u);
+  EXPECT_EQ(Page.Functions.front().Text, F.Text);
+  EXPECT_EQ(Page.Functions.front().Lines, F.Lines);
+  EXPECT_EQ(Page.Functions.front().Instructions, F.Instructions);
+  Image.BytePatchRanges.emplace_back(Image.Entry + 4, 1);
+  EXPECT_EQ(fasttest::decompile(Image, Listed).find("naked"),
+            std::string::npos);
+  Image.BytePatchRanges.clear();
+  Image.AArch64LinuxKernel.reset();
+  EXPECT_EQ(fasttest::decompile(Image, Listed).find("naked"),
+            std::string::npos);
+}
+
 TEST(FastAArch64, KernelScalarLiftsMatchFreshWalksInEitherOrder) {
   BinaryImage Image;
   Image.Arch = Arch::AArch64;
@@ -1374,6 +1439,77 @@ TEST(FastAArch64, WritesAStubAsTheImportItJumpsTo) {
       << Function;
 }
 
+TEST(FastAArch64, SignedLimitRequiresTheWholeReturnExpression) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::Raw;
+  Image.Entry = 0x4000;
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Image.AArch64LinuxKernel = Kernel;
+  std::vector<std::pair<va_t, std::string>> Functions;
+  std::vector<uint8_t> Bytes;
+  auto Add = [&](const char *Name, uint32_t Sum, uint32_t Test, uint32_t Limit,
+                 uint32_t Select) {
+    Functions.emplace_back(Image.Entry + Bytes.size(), Name);
+    for (uint32_t Word : {Sum,          // add x8, x1, x0 or x0, x1
+                          0xeb00011fu,  // cmp x8, x0
+                          0xfa40a908u,  // ccmp x8, #0, #8, ge
+                          Test,         // ccmp x8, x1, #8, ge
+                          Limit,        // mov x9, #0x7fffffffffffffff
+                          Select,       // csel x0, x9, x8, lt
+                          0xd65f03c0u}) // ret
+      for (unsigned I = 0; I != 4; ++I)
+        Bytes.push_back(static_cast<uint8_t>(Word >> (8 * I)));
+  };
+  const auto Checked = [&](const char *Name, bool Exchange = false) {
+    Add(Name, Exchange ? 0x8b010008u : 0x8b000028u, 0xfa41a108u, 0x92f00009u,
+        0x9a88b120u);
+  };
+  Checked("bounded");
+  Checked("reversed", true);
+  Add("other_bound", 0x8b000028u, 0xfa41a108u, 0x92800009u, 0x9a88b120u);
+  Add("other_test", 0x8b000028u, 0xfa40a108u, 0x92f00009u, 0x9a88b120u);
+  Add("unsigned_test", 0x8b000028u, 0xfa41a108u, 0x92f00009u, 0x9a883120u);
+  Checked("declared");
+  types::BTFScalarDefinition D;
+  D.Result = {8, false, false};
+  D.Parameters = {{{8, false, false}, "a"}, {{8, false, false}, "b"}};
+  Kernel->ScalarDefinitions.emplace_back(Functions.back().first, D);
+  Checked("signed_inputs");
+  D.Result.Signed = true;
+  D.Parameters[0].Type.Signed = D.Parameters[1].Type.Signed = true;
+  Kernel->ScalarDefinitions.emplace_back(Functions.back().first, D);
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Bytes.data(), Bytes.data() + Bytes.size());
+  const auto Text = fasttest::decompile(Image, Functions);
+  const auto Signed = functionText(Text, "signed_inputs");
+  EXPECT_NE(Signed.find("int64_t signed_inputs(int64_t x0 /* a */"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Signed.find(" = (uint64_t)x"), std::string::npos) << Text;
+  for (std::string Name : {"bounded", "reversed"}) {
+    const auto Body = functionText(Text, Name);
+    EXPECT_NE(Body.find("int64_t " + Name + "(int64_t x0, int64_t x1)"),
+              std::string::npos)
+        << Text;
+    EXPECT_NE(Body.find(" = (uint64_t)x"), std::string::npos) << Text;
+  }
+  for (std::string Name :
+       {"other_bound", "other_test", "unsigned_test", "declared"})
+    EXPECT_NE(Text.find("uint64_t " + Name + "(uint64_t x0"), std::string::npos)
+        << Text;
+
+  // Stale kernel declarations and inferred source types cannot survive
+  // a byte patch. Keep the register types even if the sum still matches.
+  Image.BytePatchRanges.emplace_back(Image.Entry, 4);
+  const auto Patched = fasttest::decompile(Image, Functions);
+  EXPECT_NE(Patched.find("uint64_t bounded(uint64_t x0, uint64_t x1)"),
+            std::string::npos)
+      << Patched;
+}
+
 TEST(FastAArch64, KeepsTheMostNegativeDividendSigned) {
   // The portable overflow test compares against INT64_MIN / x. C first
   // types the magnitude of a literal and only then applies unary minus.
@@ -1494,6 +1630,97 @@ TEST(FastAArch64, ReturnsAFloatingResultReadThroughAWorkRegister) {
   EXPECT_NE(Function.find("return 0.5;"), std::string::npos) << Function;
 }
 
+TEST(FastAArch64, KernelWritableTableKeepsOnlyTheRuntimeExpression) {
+  const auto Fixture = [] {
+    auto Image = fixtureImage();
+    Image.Format = BinaryFormat::COFF;
+    Image.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+    Image.Sections[1].Flags = Image.Segments[1].Flags =
+        SegmentFlags::Readable | SegmentFlags::Writable;
+    return Image;
+  };
+  const auto Read = [](const BinaryImage &Image) {
+    return fasttest::decompile(Image, {{Classify, "classify"}});
+  };
+  const auto Image = Fixture();
+  const auto Text = Read(Image);
+  EXPECT_NE(Text.find("Partial listing."), std::string::npos) << Text;
+  EXPECT_NE(Text.find("runtime target, not followed"), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("unverified jump table entry at 0x402000"),
+            std::string::npos)
+      << Text;
+  EXPECT_EQ(Text.find("switch ("), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("case 0:"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("return 0xa;"), std::string::npos) << Text;
+  // No part of the dispatch depends on the contents seen at load time.
+  auto Changed = Fixture();
+  Changed.Segments[1].Data[2] = 0xff;
+  EXPECT_EQ(Text, Read(Changed));
+  const auto Reject = [&](auto Change) {
+    auto Other = Fixture();
+    Change(Other);
+    const auto Refused = Read(Other);
+    EXPECT_NE(Refused.find("1 left out"), std::string::npos) << Refused;
+    EXPECT_EQ(Refused.find("runtime target"), std::string::npos) << Refused;
+  };
+  Reject([](BinaryImage &I) { I.AArch64LinuxKernel.reset(); });
+  Reject([](BinaryImage &I) { I.Segments[1].FileSz = 3; });
+  Reject([](BinaryImage &I) { I.Sections[1].Size = 3; });
+  Reject([](BinaryImage &I) { I.BytePatchRanges.emplace_back(0x402002, 1); });
+  Reject([](BinaryImage &I) { I.Segments[1].Data.resize(3); });
+  Reject([](BinaryImage &I) { I.IsRelocatable = true; });
+  Reject([](BinaryImage &I) { I.Sections.push_back(I.Sections[1]); });
+}
+
+TEST(FastAArch64, KernelWritableTableInHypervisorTextNeedsBothBounds) {
+  const auto Fixture = [](va_t End) {
+    auto Image = fixtureImage();
+    Image.Format = BinaryFormat::COFF;
+    auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+    Kernel->UnnamedHypROData = {0x402000, End};
+    Image.AArch64LinuxKernel = std::move(Kernel);
+    Image.Sections[1].Flags = Image.Segments[1].Flags =
+        SegmentFlags::Readable | SegmentFlags::Executable;
+    // ldrsw x11, [x9, x8, lsl #2]; add x10, x10, x11
+    auto *Start = Image.Segments[0].Data.data() + (Classify - AddOne);
+    writeLE<uint32_t>(Start + 24, 0xb8a8792b);
+    writeLE<uint32_t>(Start + 28, 0x8b0b014a);
+    for (unsigned I = 0; I != 4; ++I)
+      writeLE<uint32_t>(Image.Segments[1].Data.data() + 4 * I, 8 * I);
+    return Image;
+  };
+  const auto Read = [](const BinaryImage &Image) {
+    return fasttest::decompile(Image, {{Classify, "classify"}});
+  };
+  auto Image = Fixture(0x402010);
+  const auto Text = Read(Image);
+  EXPECT_NE(Text.find("Partial listing."), std::string::npos) << Text;
+  EXPECT_NE(Text.find("runtime target, not followed"), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("unverified jump table entry at 0x402000"),
+            std::string::npos)
+      << Text;
+  EXPECT_EQ(Text.find("switch ("), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("case 0:"), std::string::npos) << Text;
+  Image.AArch64LinuxKernel.reset();
+  const auto Immutable = Read(Image);
+  EXPECT_NE(Immutable.find("switch ("), std::string::npos) << Immutable;
+  EXPECT_EQ(Immutable.find("runtime target"), std::string::npos) << Immutable;
+  const auto Reject = [&](const BinaryImage &I) {
+    const auto Refused = Read(I);
+    EXPECT_NE(Refused.find("1 left out"), std::string::npos) << Refused;
+    EXPECT_EQ(Refused.find("runtime target"), std::string::npos) << Refused;
+  };
+  Reject(Fixture(0x40200f));
+  auto Short = Fixture(0x402010);
+  Short.Segments[1].FileSz = 15;
+  Reject(Short);
+  auto Ambiguous = Fixture(0x402010);
+  Ambiguous.Sections.push_back(Ambiguous.Sections[1]);
+  Reject(Ambiguous);
+}
+
 TEST(FastAArch64, ReadsJumpTablesThatCountInstructions) {
   const std::string Text = decompile();
   // Unsigned counts from the first case.
@@ -1510,6 +1737,211 @@ TEST(FastAArch64, ReadsJumpTablesThatCountInstructions) {
                            "return 3;", "return 0;"})
     EXPECT_NE(Signed.find(Line), std::string::npos) << Signed;
   EXPECT_EQ(Signed.find("case 3:"), std::string::npos) << Signed;
+}
+
+// Both guard fixtures feed twelve words into the same dispatch sequence.
+std::string renderBoundedSwitch(std::vector<uint32_t> Code,
+                                bool Kernel = false) {
+  EXPECT_EQ(Code.size(), 12u);
+  const uint32_t Dispatch[] = {
+      0x10000689, 0x1000002a, // adr x9, table; adr x10, base
+      0xb8a8792b,             // base: ldrsw x11, [x9, x8, lsl #2]
+      0x8b0b014a, 0xd61f0140, // add x10, x10, x11; br x10
+      0x52800ca0, 0xd65f03c0, // mov w0, #101; ret
+      0x52800cc0, 0xd65f03c0, // mov w0, #102; ret
+      0x52800ce0, 0xd65f03c0, // outside: mov w0, #103; ret
+  };
+  Code.insert(Code.end(), std::begin(Dispatch), std::end(Dispatch));
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = Image.Entry = 0x10000;
+  const auto Map = [&](const char *Name, va_t Address, SegmentFlags Flags,
+                       const std::vector<uint32_t> &Data) {
+    std::vector<uint8_t> Bytes;
+    for (uint32_t Word : Data)
+      for (unsigned K = 0; K != 4; ++K)
+        Bytes.push_back(static_cast<uint8_t>(Word >> (8 * K)));
+    fasttest::mapBytes(Image, Name, Address, Flags, Bytes.data(),
+                       Bytes.data() + Bytes.size());
+  };
+  Map(".text", Image.Entry, SegmentFlags::Readable | SegmentFlags::Executable,
+      Code);
+  if (Kernel)
+    Image.AArch64LinuxKernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  // The word just beyond the table also encodes a valid destination.
+  Map(".rodata", Image.Entry + 0x100, SegmentFlags::Readable,
+      {12, 20, 12, 12, 12, 20, 12, 12, 12, 20, 12, 12, 12, 20, 12, 20, 28});
+  return fasttest::decompile(Image, {{Image.Entry, "flags"}});
+}
+
+TEST(FastAArch64, KernelSwitchRequiresOneSavedSelectorOnAllPaths) {
+  // Branches controlled by unrelated arguments pass the same selector
+  // through several joins, beyond the nearest comparison search.
+  std::vector<uint32_t> Code(12, 0xd503201fu);
+  Code[0] = 0x92400417; // and x23, x0, #3
+  for (unsigned I = 1; I < 10; ++I)
+    Code[I] = 0x34000040 + I; // cbz wi, .+8
+  Code[11] = 0x2a1703e8;      // mov w8, w23
+  const auto Text = renderBoundedSwitch(Code, true);
+  EXPECT_NE(Text.find("case 3:"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("case 4:"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("runtime target"), std::string::npos) << Text;
+  for (unsigned Change : {0u, 1u, 2u}) {
+    auto Other = Code;
+    if (Change == 0)
+      std::swap(Other[0], Other[1]); // bypass the mask
+    if (Change == 1)
+      Other[6] = 0xaa0103f7; // mov x23, x1 on only some paths
+    if (Change == 2)
+      Other[0] = 0xaa0003f7; // mov x23, x0 with unbounded low word
+    const auto Open = renderBoundedSwitch(Other, true);
+    EXPECT_NE(Open.find("runtime target"), std::string::npos) << Open;
+    EXPECT_EQ(Open.find("case 0:"), std::string::npos) << Open;
+  }
+}
+
+TEST(FastAArch64, BoundsRecomputedFieldsOnlyOnMatchingPaths) {
+  // The test uses W, then the load address uses the same field of X.
+  // The adjacent words also happen to name valid case destinations.
+  std::vector<uint32_t> Field(12, 0xd503201fu);
+  Field[8] = 0x53104c09;  // ubfx w9, w0, #16, #4
+  Field[9] = 0x7100193f;  // cmp w9, #6
+  Field[10] = 0x54000168; // b.hi outside
+  Field[11] = 0xd3504c08; // ubfx x8, x0, #16, #4
+  const auto Checked = renderBoundedSwitch(Field);
+  EXPECT_NE(Checked.find("case 6:"), std::string::npos) << Checked;
+  EXPECT_EQ(Checked.find("case 7:"), std::string::npos) << Checked;
+  EXPECT_EQ(Checked.find("runtime target"), std::string::npos) << Checked;
+  for (const auto &[At, Word] :
+       {std::pair{0u, 0x34000165u},     // cbz w5, bypass the check
+        std::pair{8u, 0x53104809u},     // check only three bits
+        std::pair{10u, 0x54000169u},    // b.ls outside reverses the guard
+        std::pair{11u, 0xd3504c28u},    // select bits from x1
+        std::pair{11u, 0xd34f4808u}}) { // select bits 15..18
+    auto Other = Field;
+    Other[At] = Word;
+    const auto Text = renderBoundedSwitch(Other);
+    EXPECT_NE(Text.find("case 15:"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("case 16:"), std::string::npos) << Text;
+  }
+
+  // The high bit of this X field is outside the compared W register.
+  auto CrossesWord = Field;
+  CrossesWord[8] = 0x531d7c09;  // lsr w9, w0, #29
+  CrossesWord[11] = 0xd35d8008; // ubfx x8, x0, #29, #4
+  const auto Wide = renderBoundedSwitch(CrossesWord);
+  EXPECT_NE(Wide.find("case 15:"), std::string::npos) << Wide;
+
+  // The two cells reach the comparison through a join.
+  auto Saved = Field;
+  Saved[5] = Saved[8];
+  Saved[6] = 0x34000061; // cbz w1, compare
+  Saved[8] = 0xd503201f; // nop
+  const auto Both = renderBoundedSwitch(Saved);
+  EXPECT_NE(Both.find("case 6:"), std::string::npos) << Both;
+  EXPECT_EQ(Both.find("case 7:"), std::string::npos) << Both;
+  for (uint32_t Clobber : {0x2a0303e0u,    // mov w0, w3
+                           0x2a0303e9u}) { // mov w9, w3
+    Saved[7] = Clobber;
+    const auto Text = renderBoundedSwitch(Saved);
+    EXPECT_NE(Text.find("case 15:"), std::string::npos) << Text;
+  }
+
+  // A new load can return a different word even from the same address.
+  auto Reread = Field;
+  Reread[5] = 0xb9400020; // ldr w0, [x1]
+  Reread[6] = Reread[8];
+  Reread[7] = 0xb9000022; // str w2, [x1]
+  Reread[8] = Reread[5];
+  const auto Changed = renderBoundedSwitch(Reread);
+  EXPECT_NE(Changed.find("case 15:"), std::string::npos) << Changed;
+}
+
+TEST(FastAArch64, BoundsAJumpTableIndexedByPackedComparisons) {
+  const std::vector<uint32_t> Words = {
+      0x7100001f, 0x1a9f07e8, // cmp w0, #0; cset w8, ne
+      0x531d7108,             // lsl w8, w8, #3
+      0x7100003f, 0x1a9f07e9, // cmp w1, #0; cset w9, ne
+      0x2a090908,             // orr w8, w8, w9, lsl #2
+      0x7100005f, 0x1a9f07e9, // cmp w2, #0; cset w9, ne
+      0x2a090508,             // orr w8, w8, w9, lsl #1
+      0x7100007f, 0x1a880508, // cmp w3, #0; cinc w8, w8, ne
+      0x34000144,             // cbz w4, outside
+  };
+  auto Inserts = Words;
+  Inserts[5] = 0x331e0128; // bfi w8, w9, #2, #1
+  Inserts[8] = 0x331f0128; // bfi w8, w9, #1, #1
+  for (const auto &Text :
+       {renderBoundedSwitch(Words), renderBoundedSwitch(Inserts)}) {
+    for (unsigned I = 0; I < 16; ++I)
+      EXPECT_NE(Text.find("case " + std::to_string(I) + ":"), std::string::npos)
+          << Text;
+    EXPECT_EQ(Text.find("case 16:"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("runtime target"), std::string::npos) << Text;
+  }
+  // A logical shift may select two high bits with no preceding test.
+  // The table also has valid targets beyond those four possible entries.
+  auto Shifted = Words;
+  std::fill_n(Shifted.begin(), 11, 0xd503201fu);
+  for (uint32_t Word : {0x531e7c08u,    // lsr w8, w0, #30
+                        0xd37efc08u}) { // lsr x8, x0, #62
+    Shifted[11] = Word;
+    const auto Text = renderBoundedSwitch(Shifted);
+    EXPECT_NE(Text.find("case 3:"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("case 4:"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("runtime target"), std::string::npos) << Text;
+  }
+  for (uint32_t Word : {0x131e7c08u,    // asr w8, w0, #30
+                        0x1ac22408u,    // lsr w8, w0, w2
+                        0xd35efc08u}) { // lsr x8, x0, #30
+    Shifted[11] = Word;
+    const auto Text = renderBoundedSwitch(Shifted);
+    EXPECT_NE(Text.find("runtime target"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("case 0:"), std::string::npos) << Text;
+  }
+  // An explicit range check may rule out some of the packed values.
+  for (uint32_t Compare : {0x71001d1fu, 0xf1001d1fu}) {
+    auto Tight = Words;
+    Tight[9] = 0x1a880508;  // cinc w8, w8, ne
+    Tight[10] = Compare;    // cmp w8/x8, #7
+    Tight[11] = 0x54000148; // b.hi outside
+    const auto Text = renderBoundedSwitch(Tight);
+    EXPECT_NE(Text.find("case 7:"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("case 8:"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("runtime target"), std::string::npos) << Text;
+  }
+  // The same addressing mode uses all of x8 after two different loads
+  // and a test of w8. Only the loads establish the untested high word.
+  auto Joined = Words;
+  std::fill_n(Joined.begin(), 10, 0xd503201fu); // nop
+  Joined[0] = 0x34000083;                       // cbz w3, second
+  Joined[1] = 0xb9400008;                       // ldr w8, [x0]
+  Joined[2] = 0x14000008;                       // b test
+  Joined[4] = 0xb9400028;                       // second: ldr w8, [x1]
+  Joined[10] = 0x71001d1f;                      // test: cmp w8, #7
+  Joined[11] = 0x54000148;                      // b.hi outside
+  const auto Guarded = renderBoundedSwitch(Joined);
+  EXPECT_NE(Guarded.find("case 7:"), std::string::npos) << Guarded;
+  EXPECT_EQ(Guarded.find("case 8:"), std::string::npos) << Guarded;
+  EXPECT_EQ(Guarded.find("runtime target"), std::string::npos) << Guarded;
+  Joined[4] = 0xf9400028; // ldr x8, [x1] can carry arbitrary high bits
+  const auto Wide = renderBoundedSwitch(Joined);
+  EXPECT_NE(Wide.find("runtime target"), std::string::npos) << Wide;
+  EXPECT_EQ(Wide.find("case 0:"), std::string::npos) << Wide;
+  for (const auto &[At, Word] :
+       {std::pair{0u, 0x34000185u}, // cbz w5, table load setup, bypassing w8
+        std::pair{1u, 0x2a0503e8u}, // mov w8, w5, an arbitrary input
+        std::pair{8u, 0x2a090108u}, // orr w8, w8, w9, CINC can carry
+        std::pair{10u, 0x2a050108u}}) { // orr w8, w8, w5
+    auto Open = Words;
+    Open[At] = Word;
+    const auto Text = renderBoundedSwitch(Open);
+    EXPECT_NE(Text.find("runtime target, not followed"), std::string::npos)
+        << Text;
+    EXPECT_EQ(Text.find("case 15:"), std::string::npos) << Text;
+  }
 }
 
 TEST(FastAArch64, NamesTheParametersOfAVariadicFunction) {

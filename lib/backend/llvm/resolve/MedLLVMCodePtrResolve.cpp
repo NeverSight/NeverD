@@ -1015,6 +1015,14 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
       return nullptr;
     }
   }
+  // A rounded MIPS page is not a mapped data pointer in the input. Its
+  // signed addend belongs to the initializer of the same writable mirror.
+  if (Img->MIPS)
+    for (const auto &[S, Binding] : runSlots(DataSymbolBindings))
+      if (Binding.Definition &&
+          std::binary_search(Img->MIPS->UnmappedGOTPageSlots.begin(),
+                             Img->MIPS->UnmappedGOTPageSlots.end(), S))
+        SlotsByVA.emplace(S, PtrSlot{PtrSlotKind::Data, {}});
   for (uint64_t S : runSlots(ConflictingImportStorageSlots)) {
     if (!FatalCodePointerResolution && !FatalDataPointerResolution)
       syncError()
@@ -2825,10 +2833,10 @@ llvm::Value *MedLLVMEmitter::tryResolveCodePtrTablePtr(
         bool SawArithmetic = false;
         auto FoldedLiteralBase = traceTableBaseConst(Value, 0, &SawLiteralLoad,
                                                      nullptr, &SawArithmetic);
-        std::set<uint64_t> LoadedTargets;
+        std::set<DataAddressIdentity> LoadedTargets;
         if (FoldedLiteralBase && SawLiteralLoad && SawArithmetic &&
             Def->Output.Size == Img->getPointerSize() &&
-            !recoverAbsoluteDataPointerLoadTargets(Value, LoadedTargets)) {
+            !recoverAbsoluteDataPointerLoadIdentities(Value, LoadedTargets)) {
           const Segment *Seg = Img->getSegmentFor(*FoldedLiteralBase);
           if (Seg && !Seg->isExecutable() &&
               belongsToClaimedCodeTableRun(*FoldedLiteralBase))
@@ -2914,11 +2922,19 @@ llvm::Value *MedLLVMEmitter::tryResolveCodePtrTablePtr(
         // load is an absolute data-pointer load whose value is already the
         // symbolized pointer to its targets; otherwise the loaded word is the
         // table address itself, a raw VA.
-        std::set<uint64_t> LoadedTargets;
-        if (recoverAbsoluteDataPointerLoadTargets(Value, LoadedTargets)) {
+        // A relocated data pointer may name a writable callback table. The
+        // mirror supplies the address in either case. Requiring read-only
+        // target bytes would add the mirror base to that address twice.
+        std::set<DataAddressIdentity> LoadedTargets;
+        if (recoverAbsoluteDataPointerLoadIdentities(Value, LoadedTargets)) {
           std::optional<uint64_t> Run;
-          for (uint64_t Target : LoadedTargets) {
+          for (const auto &[Target, Owner] : LoadedTargets) {
             const Segment *Seg = Img->getSegmentFor(Target);
+            // A pointer one past its owner must not claim the next table.
+            if (Owner != InvalidVA &&
+                (Img->getSegmentFor(Owner) != Seg ||
+                 Img->getSectionFor(Owner) != Img->getSectionFor(Target)))
+              return invalidProof();
             if (!Seg || Seg->isExecutable() ||
                 !belongsToClaimedCodeTableRun(Target) ||
                 (Run && *Run != pointerTableRunStart(Seg))) {

@@ -1496,6 +1496,12 @@ remains the default for r19 and r20 inputs.
   upper half of the n32 address space retain their ELF32 storage identity
   when generated code is relinked. Each later register write takes effect
   normally.
+- In a fixed-address ELF, the address used by a load or store can be a
+  constant plus a bounded index or a choice between two constants. Each
+  possible access must fit its data section without crossing a known
+  object boundary. Only the memory operand uses the relocated storage.
+  A separate integer use keeps the original value. An n32 address in a
+  wide register must have the sign extension of the ELF32 address.
 - In linked MIPS o32, n32 and n64 PIC and CPIC code, the ordinary entry can
   establish GP from its incoming `$t9` and a linker displacement. A
   microMIPS function receives its tagged entry address in `$t9`. The
@@ -1515,13 +1521,39 @@ remains the default for r19 and r20 inputs.
   GOT import load retains its symbol through n32's sign extension. A static
   GNU GOT with a single GP and no TLS can supply the initial address of a
   writable callback object. The call reads the object's current pointer.
-  In n32 HighC, an indirect call through a mutable pointer can lose a
-  forwarded incoming integer argument when its prototype is unknown.
-  Retaining the DWARF caller and function-pointer types preserves that
-  argument in the tested Release 2, 3, 5 and 6 programs.
-  A local GOT cell can also contain a rounded 64 KiB page address outside
-  the mapped image. Source conversion reports a proved load of such a cell
-  when the page and its displacement lack relocatable storage identity.
+  On o32, n32 and n64, a retained R_MIPS_32 or R_MIPS_64 relocation
+  can identify a read-only word that holds the address of a callback
+  object. The word must name the defined object exactly and have a single
+  relocation. An initializer that identifies a local function then
+  supplies argument evidence for calls through the object or its fields.
+  The call still uses the pointer loaded at run time. On n32 the address
+  calculation applies the field displacement to the sign-extended word.
+  A writable local word in the primary dynamic GOT can initially point
+  to a relocated callback variable or a table of callbacks. A constant
+  nonzero displacement needs one ELF object covering the whole field.
+  The call passes at least the initial local routine's integer arguments.
+  Extra arguments prepared for a replacement routine survive.
+  Both loads remain in the program. A complete C unit can define local
+  GOT words beside the dynamic resolver when all accesses stay within
+  the separately identified objects. A table of adjacent callback words
+  retains shared storage when each word relocates to a known definition
+  or is a zero word without a relocation, import or runtime owner.
+  A later store can install a callback into an initially empty field.
+  Without a binding or a prototype, an indirect call through a mutable
+  pointer can lose a forwarded incoming integer argument in High or LLVM
+  source. Retaining the DWARF caller and function-pointer types preserves
+  that argument in the tested n32 Release 2, 3, 5 and 6 programs.
+  A local GOT cell in a static or dynamically linked image can also hold
+  a rounded 64 KiB page address outside the mapped image. After the two
+  reserved words a dynamic GOT's local range ends at `DT_MIPS_LOCAL_GOTNO`.
+  If the signed 16-bit displacement window overlaps only the GOT's own
+  writable load segment, the leading data section can supply the storage
+  for the page. Source conversion checks the full width of each access
+  in the block, including masked array indices. Both C views initialize
+  the writable GOT word relative to the section and keep subsequent loads
+  live. Direct references to objects inside the section share its bytes.
+  A partial load, a competing mapping or an unproved use of the page
+  still prevents conversion.
   Scoped GP records cannot supply the image-wide GP proof.
 - On n32, a load or store through a sign-extended ELF32 symbol uses that
   symbol's 32-bit address when the program is relinked. Other uses of the
@@ -1553,14 +1585,28 @@ remains the default for r19 and r20 inputs.
   the selected function list unchanged. This establishes
   only the stored value's origin. A callee's write boundary remains a
   separate check, and a retried caller supplies no facts to other callers.
+  `LowToMedConverter::tryConvert` returns a diagnostic when this proof
+  fails. The pipeline can retry after collecting direct callee facts
+  without publishing a partial body. Direct `convert` calls still raise
+  `LowToMedConversionError` on the same failure.
+  On 32-bit o32, n32 and n64, a leaf may spill an argument in its own
+  frame and reload it into `v0`. All memory accesses must stay within
+  the active frame, and every return must restore the stack pointer.
+  Each byte read from a spill needs a reaching store on every path.
+  A narrower reload can select bytes of a naturally aligned integer
+  spill. The entire containing store must reach the load on all paths
+  with no partial overwrite. Its byte offset follows the target byte
+  order. The same origin checks apply to the stored values and to
+  branch conditions. A private slot alone does not establish what it contains.
   On n32 and n64, a direct call with an unknown stack argument count can
   still leave the caller's saved frame pointer private. The original leaf
   must have closed control flow. All loads and stores must fit between its
   current stack pointer and its entry stack pointer, excluding the entry
   address. Across branches each block needs a single reaching stack pointer
   definition, and every return must restore the entry value, including any
-  adjustment in the delay slot. This stack bound alone says nothing about
-  the origin of a returned value.
+  adjustment in the delay slot. A leaf that reserves space without touching
+  it must meet the same bounds. Computing its stack offsets does not count
+  as a memory read or establish the origin of a returned value.
   On n32/n64 a full-GPR comparison can prove that an opaque result equals
   a literal or an independently known non-frame word. Separate comparisons
   can establish the same fact when the low and high 32-bit patterns both
@@ -3967,7 +4013,16 @@ The proof checks the incoming link and stack pointer on every path, including
 delay slots. It keeps loads and their possible faults. An earlier call, store,
 opaque effect, write to either register, or patch in either procedure prevents
 this inference. The final return must use the exact value produced by the
-transfer. A guessed entry or a synthetic fallthrough cannot establish it.
+transfer. A guessed entry is insufficient.
+
+A conditional branch or straight-line fallthrough into another procedure
+can end in a synthetic call and return. This pair has no instruction bytes
+at the destination. For unframed classic ELF code, both procedures need
+independent entry symbols. The proof checks the branch operand and both
+successors, any straight-line prefix before the destination, and the exact
+call and return operations. A path starting at the caller's entry can
+also fall through after ordinary instructions. The synthetic pair alone
+cannot establish the transfer.
 
 For a conditional callback in an unframed classic ELF procedure, a delayed
 `jr $t9` can forward a full integer word when the call site has a fixed

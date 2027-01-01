@@ -14,6 +14,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../../lib/pipeline/PipelineCallAbiDetail.h"
+#include "PointerCallText.h"
 #include "SourceCallExecution.h"
 #include "WindowsQualifiedFixture.h"
 #include "WindowsVariadicFixture.h"
@@ -246,6 +247,125 @@ int main(void) {
     }
 }
 
+TEST(I386CallContract, AFormatArgumentCanBeReloadedFromAnAdjacentLocal) {
+  enum Change {
+    Slot,
+    Thunk,
+    ReadBeforeFormat,
+    ActualExtra,
+    NoReload,
+    Overwrite,
+    ShortRead,
+    Consumed,
+    WideInteger,
+    DynamicWidth,
+    Repeated,
+    EmbeddedFixup,
+    UnknownFormat,
+    Writable,
+    OtherModule,
+    Delay,
+    Count
+  };
+  for (int I = Slot; I < Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(I);
+    // Align ESP and spill the input just above the two argument words.
+    std::vector<uint8_t> Code{0x55, 0x89, 0xe5, 0x83, 0xe4, 0xf8, 0x83, 0xec,
+                              16,   0x8b, 0x45, 8,    0x89, 0x44, 0x24, 8};
+    const auto Reload = [&] {
+      if (Edit == ShortRead)
+        Code.insert(Code.end(), {0x0f, 0xb7, 0x44, 0x24, 8});
+      else if (Edit != NoReload)
+        Code.insert(Code.end(), {0x8b, 0x44, 0x24, 8});
+    };
+    if (Edit == Repeated)
+      Code.insert(Code.end(), {0x89, 0x44, 0x24, 12});
+    if (Edit == ReadBeforeFormat)
+      Reload();
+    Code.insert(Code.end(), {0xc7, 0x04, 0x24});
+    const auto Field = Text + Code.size();
+    constexpr va_t Format = 0x402000;
+    Code.insert(Code.end(), {0, 0x20, 0x40, 0}); // mov [esp], format
+    if (Edit != ReadBeforeFormat)
+      Reload();
+    if (Edit == Overwrite)
+      Code.insert(Code.end(), {0xc7, 0x44, 0x24, 8, 3, 0, 0, 0});
+    if (Edit == ActualExtra)
+      Code.insert(Code.end(), {0x83, 0xc0, 1});
+    Code.insert(Code.end(), {0x89, 0x44, 0x24, 4}); // mov [esp+4],eax
+    auto Call = callThroughSlot(Iat);
+    if (Edit == Thunk)
+      Code.insert(Code.end(), {0xe8, 0x04, 0, 0, 0});
+    else
+      Code.insert(Code.end(), Call.begin(), Call.end());
+    Code.insert(Code.end(), {0x89, 0xec, 0x5d, 0xc3});
+    if (Edit == Thunk) {
+      Call[1] = 0x25;
+      Code.insert(Code.end(), Call.begin(), Call.end());
+    }
+    auto Image = makeImage(std::move(Code), {"printf"});
+    addTextSection(Image);
+    if (Edit == OtherModule)
+      Image.Imports.front().Module = "other.dll";
+    Image.Imports.front().IsDelayImport = Edit == Delay;
+    ASSERT_TRUE(Image.recordImportStorageSlot(
+        Iat, "printf", 0, ImportStorageEvidence::ImportDirectory));
+    scanImportThunks(Image);
+    Segment Data;
+    Data.VA = Format;
+    Data.Flags = SegmentFlags::Readable;
+    if (Edit == Writable)
+      Data.Flags = Data.Flags | SegmentFlags::Writable;
+    Data.Data = {'%', 'u'};
+    if (Edit == WideInteger)
+      Data.Data = {'%', 'l', 'l', 'u'};
+    if (Edit == DynamicWidth)
+      Data.Data = {'%', '*', 'u'};
+    if (Edit == EmbeddedFixup) {
+      Data.Data = {'h', 'i', ' ', '%', 'u'};
+      Image.BaseRelocations.push_back({Format, 3});
+    }
+    if (Edit == Consumed)
+      Data.Data.insert(Data.Data.end(), {' ', '%', 'u'});
+    if (Edit == UnknownFormat)
+      Data.Data.insert(Data.Data.end(), {' ', '%', 'f'});
+    Data.Data.push_back(0);
+    Data.Size = Data.FileSz = Data.Data.size();
+    Section S;
+    S.VA = Format;
+    S.Size = S.FileSz = Data.Size;
+    S.Flags = Data.Flags;
+    Image.Segments.push_back(std::move(Data));
+    Image.Sections.push_back(S);
+    Image.BaseRelocations.push_back({Field, 3});
+    Image.DataAddressRelocOperands[Field] = {Format, Format, 4, Format};
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      llvm::LLVMContext Context;
+      PipelineOptions Options;
+      Options.EmitDumpOutput = false;
+      Options.OnlyFunctionEntries = {Text};
+      Options.LiftMode = LLVM;
+      Options.SourceProjection = true;
+      const auto Result = Pipeline().run(Image, Context, Options);
+      ASSERT_TRUE(Result.Success) << Result.Error;
+      ASSERT_EQ(Result.MedFuncs.size(), 1u);
+      const auto &Calls = Result.MedFuncs.front().CallInfos;
+      ASSERT_EQ(Calls.size(), 1u);
+      const auto &CI = Calls.front();
+      SCOPED_TRACE(CI.TargetName);
+      const unsigned Expected = Edit <= ReadBeforeFormat ? 2
+                                : Edit == Repeated       ? 4
+                                                         : 3;
+      EXPECT_EQ(CI.Args.size(), Expected);
+      ASSERT_EQ(CI.StackArgumentOffsets.size(), Expected);
+      for (unsigned Slot = 0; Slot < Expected; ++Slot)
+        EXPECT_EQ(CI.StackArgumentOffsets[Slot], 4 * Slot);
+    }
+  }
+}
+
 TEST(I386CallContract, ACheckedCallTargetIsNotAnotherPushedWord) {
   for (bool PassTarget : {false, true}) {
     std::vector<uint8_t> Code = {
@@ -290,6 +410,77 @@ TEST(I386CallContract, ACheckedCallTargetIsNotAnotherPushedWord) {
         const auto &Calls = Result.MedFuncs.front().CallInfos;
         ASSERT_EQ(Calls.size(), 1u);
         EXPECT_EQ(Calls.front().Args.size(), PassTarget ? 4u : 3u);
+      }
+  }
+}
+
+TEST(I386CallContract, ARegisterCanReloadItsCallTargetAboveTheArguments) {
+  enum Setup { Spill, PassTarget, Rewrite, Outgoing, ChangeTarget };
+  for (const auto Case : {Spill, PassTarget, Rewrite, Outgoing, ChangeTarget}) {
+    const uint8_t Bytes = Case == PassTarget ? 16 : 12;
+    std::vector<uint8_t> Code = {0x55, 0x89, 0xe5,  // push ebp; mov ebp,esp
+                                 0x83, 0xec, Bytes, // sub esp,Bytes
+                                 0x8b, 0x45, 8};    // mov eax,[ebp+8]
+    if (Case == Outgoing)
+      Code.insert(Code.end(), {0x89, 0x44, 0x24, 8}); // mov [esp+8],eax
+    else
+      Code.insert(Code.end(), {0x89, 0x45, 0xfc}); // mov [ebp-4],eax
+    Code.insert(Code.end(), {0x8b, 0x45, 12, 0x89, 0x04, 0x24}); // first word
+    if (Case == Outgoing)
+      Code.insert(Code.end(), {0x8b, 0x44, 0x24, 8}); // mov eax,[esp+8]
+    else
+      Code.insert(Code.end(), {0x8b, 0x45, 0xfc}); // mov eax,[ebp-4]
+    Code.insert(Code.end(), {0xc7, 0x44, 0x24, 4, 53, 0, 0, 0}); // second word
+    if (Case == PassTarget)
+      Code.insert(Code.end(), {0x89, 0x44, 0x24, 8}); // mov [esp+8],eax
+    if (Case == Rewrite)
+      Code.insert(Code.end(), {0xc7, 0x45, 0xfc, 47, 0, 0, 0});
+    if (Case == ChangeTarget)
+      Code.insert(Code.end(), {0x8b, 0x45, 16}); // mov eax,[ebp+16]
+    Code.insert(Code.end(), {0xff, 0xd0, 0x83, 0xc4, Bytes, 0x5d, 0xc3});
+    auto Image = makeImage(std::move(Code), {});
+    addTextSection(Image);
+    for (bool LLVM : {false, true})
+      for (bool NoOpt : {false, true}) {
+        SCOPED_TRACE(testing::Message() << Case << ':' << LLVM << ':' << NoOpt);
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        Options.EmitDumpOutput = false;
+        Options.OnlyFunctionEntries = {Text};
+        Options.LiftMode = LLVM;
+        Options.SourceProjection = true;
+        Options.NoOpt = NoOpt;
+        const auto Result = Pipeline().run(Image, Context, Options);
+        ASSERT_TRUE(Result.Success) << Result.Error;
+        ASSERT_EQ(Result.MedFuncs.size(), 1u);
+        const auto &Calls = Result.MedFuncs.front().CallInfos;
+        ASSERT_EQ(Calls.size(), 1u);
+        const auto &Call = Calls.front();
+        const auto &Args = Call.Args;
+        EXPECT_TRUE(Call.IsIndirect);
+        const std::vector<int64_t> Offsets =
+            Case == Spill ? std::vector<int64_t>{0, 4}
+                          : std::vector<int64_t>{0, 4, 8};
+        EXPECT_EQ(Call.StackArgumentOffsets, Offsets);
+        ASSERT_EQ(Args.size(), Offsets.size());
+        EXPECT_TRUE(Args[1].isConst() && Args[1].ConstVal == 53);
+        if (Case == Rewrite)
+          EXPECT_TRUE(Args.back().isConst() && Args.back().ConstVal == 47);
+        std::string Source;
+        llvm::raw_string_ostream Out(Source);
+        CEmitterOptions C;
+        C.TheArch = Image.Arch;
+        C.Format = Image.Format;
+        C.Image = &Image;
+        if (LLVM) {
+          ASSERT_TRUE(Result.LlvmModule);
+          ASSERT_TRUE(LLVMCEmitter().emit(*Result.LlvmModule, Out, C));
+        } else {
+          ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, C));
+        }
+        EXPECT_EQ(pointer_call_text_test::pointerCallArguments(Source),
+                  static_cast<int>(Offsets.size()))
+            << Source;
       }
   }
 }
@@ -548,6 +739,20 @@ TEST(I386CallContract, FreeingTwoLocalsKeepsTheSeparateRegisterInputs) {
                           0x83, 0xc4, 8,                   // add esp, 8
                           0xc3},
                          {});
+  addTextSection(Image);
+  checkIndirectReceiver(Image);
+}
+
+TEST(I386CallContract, AReloadedTargetCanHaveAnIndependentReceiver) {
+  auto Image =
+      makeImage({0x55, 0x89, 0xe5,             // push ebp; mov ebp,esp
+                 0x83, 0xec, 8,                // sub esp,8
+                 0x8b, 0x4d, 8,                // mov ecx,[ebp+8]
+                 0x8b, 1,    0x89, 0x45, 0xfc, // mov eax,[ecx]; save target
+                 0xff, 0x71, 4,                // push record[1]
+                 0x8b, 0x45, 0xfc, 0xff, 0xd0, // reload and call eax
+                 0x83, 0xc4, 4,    0x89, 0xec, 0x5d, 0xc3},
+                {});
   addTextSection(Image);
   checkIndirectReceiver(Image);
 }

@@ -15,7 +15,11 @@ enum {
   Write = 1,
   Truncate = 76,
   Ftruncate = 77,
+  Fallocate = 285,
   UnlinkAt = 263,
+  RenameAt2 = 316,
+  CopyRange = 326,
+  Sendfile = 40,
   ReadlinkAt = 267,
   Stat = 5,
   Exit = 60
@@ -30,7 +34,11 @@ enum {
   Write = 64,
   Truncate = 45,
   Ftruncate = 46,
+  Fallocate = 47,
   UnlinkAt = 35,
+  RenameAt2 = 276,
+  CopyRange = 285,
+  Sendfile = 71,
   ReadlinkAt = 78,
   Stat = 80,
   Exit = 93
@@ -118,6 +126,65 @@ static long seek(U Route, int FD, long Offset, int Whence) {
   }
 #endif
   return checkedCall(Route, Seek, FD, Offset, Whence, 0, 0, 0);
+}
+
+static long allocate(U Route, int FD, int Mode, long Offset, long Length) {
+#ifdef __ANDROID__
+  if (Route >= 2) {
+    extern int *__errno(void);
+    extern int fallocate(int, int, long, long),
+        fallocate64(int, int, long, long);
+    *__errno() = 74;
+    int R = Route == 2 ? fallocate(FD, Mode, Offset, Length)
+                       : fallocate64(FD, Mode, Offset, Length);
+    if (R == -1)
+      return -*__errno();
+    return *__errno() == 74 ? R : -4096;
+  }
+#endif
+  return checkedCall(Route, Fallocate, FD, Mode, Offset, Length, 0, 0);
+}
+
+U allocate_extents(U Route) {
+  enum { Keep = 1, Punch = 3, Data = 3, Hole = 4 };
+  const U Path = (U) "/fixture/data";
+  long Reader = call6(OpenAt, -100, Path, 0, 0, 0, 0);
+  long FD = call6(OpenAt, -100, Path, 2, 0, 0, 0);
+  long Alias = call6(Dup, FD, 0, 0, 0, 0, 0);
+  U Status[18];
+  unsigned char Buf[6];
+  if (Reader < 0 || FD < 0 || Alias < 0 ||
+      call6(Seek, FD, 51, 0, 0, 0, 0) != 51 ||
+      allocate(Route, Alias, Keep, 8191, 2) ||
+      call6(Stat, Reader, (U)Status, 0, 0, 0, 0) || Status[6] != 6 ||
+      Status[8] != 24)
+    return 1;
+  if (allocate(Route, FD, 0, 12288, 4096) ||
+      call6(Stat, Reader, (U)Status, 0, 0, 0, 0) || Status[6] != 16384 ||
+      Status[8] != 32 || call6(Seek, Reader, 4096, Data, 0, 0, 0) != -6)
+    return 2;
+  if (allocate(Route, FD, Keep, 8192, 1) ||
+      call6(Seek, Reader, 4096, Data, 0, 0, 0) != 8192 ||
+      call6(Seek, Reader, 8192, Hole, 0, 0, 0) != 12288)
+    return 3;
+  if (allocate(Route, Alias, Punch, 1, 2) ||
+      call6(ReadAt, Reader, (U)Buf, 6, 0, 0, 0) != 6 || Buf[0] != 0 || Buf[1] ||
+      Buf[2] || Buf[3] != 10 || Buf[4] != 128 || Buf[5] != 0x5a)
+    return 4;
+  if (allocate(Route, FD, Punch, 4095, 8194) ||
+      call6(Stat, Reader, (U)Status, 0, 0, 0, 0) || Status[6] != 16384 ||
+      Status[8] != 16 || call6(Seek, Reader, 4096, Data, 0, 0, 0) != -6 ||
+      call6(Seek, Alias, 0, 1, 0, 0, 0) != 51)
+    return 5;
+  if (allocate(Route, -1, 0, -1, 0) != -9 ||
+      allocate(Route, Reader, 0, 0, 4096) != -9 ||
+      allocate(Route, FD, 0, -1, 1) != -22 ||
+      allocate(Route, FD, 0, 0, 0) != -22 ||
+      allocate(Route, FD, 2, 0, 1) != -95 ||
+      allocate(Route, FD, 16, 0, 1) != -95 ||
+      allocate(Route, FD, Keep, 0x7fffffffffffffffL, 2) != -27)
+    return 6;
+  return 0;
 }
 
 U seek_extents(U Route) {
@@ -220,11 +287,135 @@ U unlink_open(U Route) {
   return 0;
 }
 
+static long move_file(U Route, const char *From, const char *To, U Flags) {
+#ifdef __ANDROID__
+  // API 28 provides rename and renameat. Pass flags via syscall.
+  if (!Flags && Route >= 2) {
+    extern int *__errno(void);
+    extern int rename(const char *, const char *);
+    extern int renameat(int, const char *, int, const char *);
+    *__errno() = 74;
+    int R = Route == 2 ? rename(From, To) : renameat(-100, From, -100, To);
+    return R == -1 ? -*__errno() : (*__errno() == 74 ? R : -4096);
+  }
+#endif
+  return checkedCall(Route, RenameAt2, -100, (U)From, -100, (U)To, Flags, 0);
+}
+
+U rename_replace(U Route) {
+  static const char A[] = "/fixture/data", B[] = "/fixture/moved";
+  const U Link = (U) "/proc/self/fd/4";
+  static const char Deleted[] = "/fixture/data (deleted)";
+  char Buf[32];
+  U Status[18];
+  if (call6(OpenAt, -100, (U)A, 2, 0, 0, 0) != 3 ||
+      call6(OpenAt, -100, (U)B, 2, 0, 0, 0) != 4 ||
+      move_file(Route, A, B, 1) != -17 || move_file(Route, A, B, 3) != -22 ||
+      move_file(Route, A, B, 2))
+    return 1;
+  // Exchange moves both names. The second descriptor now refers to A.
+  if (call6(ReadlinkAt, -100, Link, (U)Buf, sizeof(Buf), 0, 0) !=
+          sizeof(A) - 1 ||
+      call6(Stat, 4, (U)Status, 0, 0, 0, 0) || Status[1] != 43 ||
+      Status[6] != 3)
+    return 2;
+  for (U I = 0; I < sizeof(A) - 1; ++I)
+    if (Buf[I] != A[I])
+      return 3;
+  if (move_file(Route, B, A, 0) || move_file(Route, A, B, 2) != -2 ||
+      call6(OpenAt, -100, (U)B, 0, 0, 0, 0) != -2 ||
+      call6(OpenAt, -100, (U)A, 0, 0, 0, 0) != 5 ||
+      call6(Stat, 5, (U)Status, 0, 0, 0, 0) || Status[1] != 42 ||
+      call6(Stat, 4, (U)Status, 0, 0, 0, 0) || Status[1] != 43 ||
+      call6(ReadlinkAt, -100, Link, (U)Buf, sizeof(Buf), 0, 0) !=
+          sizeof(Deleted) - 1)
+    return 4;
+#if defined(__x86_64__)
+  if (Status[2] != 0)
+#else
+  if (Status[2] >> 32)
+#endif
+    return 5;
+  for (U I = 0; I < sizeof(Deleted) - 1; ++I)
+    if (Buf[I] != Deleted[I])
+      return 6;
+  if (call6(Write, 4, (U) "V", 1, 0, 0, 0) != 1 ||
+      call6(Write, 3, (U) "S", 1, 0, 0, 0) != 1 ||
+      call6(ReadAt, 5, (U)Buf, sizeof(Buf), 0, 0, 0) != 6 || Buf[0] != 'S' ||
+      call6(ReadAt, 4, (U)Buf, sizeof(Buf), 0, 0, 0) != 3 || Buf[0] != 'V' ||
+      Buf[1] != 'l' || Buf[2] != 'd')
+    return 7;
+  return 0;
+}
+
+static long send_bytes(U Route, int Out, int In, long *Offset, U Count) {
+#ifdef __ANDROID__
+  if (Route >= 2) {
+    extern int *__errno(void);
+    extern long sendfile(int, int, long *, U), sendfile64(int, int, long *, U);
+    *__errno() = 74;
+    long R = Route == 2 ? sendfile(Out, In, Offset, Count)
+                        : sendfile64(Out, In, Offset, Count);
+    if (R == -1)
+      return -*__errno();
+    return *__errno() == 74 ? R : -4096;
+  }
+#endif
+  return checkedCall(Route, Sendfile, Out, In, (U)Offset, Count, 0, 0);
+}
+
+U file_transfer(U Route) {
+  const U A = (U) "/fixture/data", B = (U) "/fixture/moved";
+  long From = 1, To = 5;
+  if (call6(OpenAt, -100, A, 2, 0, 0, 0) != 3 ||
+      call6(OpenAt, -100, B, 2, 0, 0, 0) != 4 ||
+      call6(Dup, 3, 0, 0, 0, 0, 0) != 5 ||
+      call6(OpenAt, -100, B, 1 | 02000, 0, 0, 0) != 6 ||
+      call6(OpenAt, -100, B, 0, 0, 0, 0) != 7)
+    return 1;
+  if (checkedCall(Route, CopyRange, 3, (U)&From, 4, (U)&To, 9, 0) != 5 ||
+      From != 6 || To != 10 || call6(Seek, 5, 0, 1, 0, 0, 0) ||
+      call6(Seek, 4, 0, 1, 0, 0, 0) || send_bytes(Route, 4, 3, &From, 1) ||
+      From != 6)
+    return 2;
+  From = 2;
+  if (send_bytes(Route, 4, 5, &From, 2) != 2 || From != 4 ||
+      send_bytes(Route, 4, 3, 0, 2) != 2 ||
+      checkedCall(Route, CopyRange, 5, 0, 4, 0, 2, 0) != 2 ||
+      call6(Seek, 3, 0, 1, 0, 0, 0) != 4 || call6(Seek, 4, 0, 1, 0, 0, 0) != 6)
+    return 3;
+  From = 8;
+  if (checkedCall(Route, CopyRange, 4, (U)&From, 4, (U)&To, 4, 0) != 2 ||
+      From != 10 || To != 12)
+    return 4;
+  From = 1;
+  To = 2;
+  if (checkedCall(Route, CopyRange, 3, (U)&From, 5, (U)&To, 2, 0) != -22 ||
+      checkedCall(Route, CopyRange, 3, (U)&From, 4, (U)&To, 1, 1) != -22 ||
+      checkedCall(Route, CopyRange, 3, (U)&From, 6, (U)&To, 1, 0) != -9 ||
+      checkedCall(Route, CopyRange, 3, 0, 7, 0, 1, 0) != -9 ||
+      send_bytes(Route, 6, 3, &From, 1) != -22 ||
+      send_bytes(Route, 7, 3, &From, 1) != -9 || From != 1 || To != 2)
+    return 5;
+  unsigned char Buf[16];
+  const unsigned char Expected[] = {0x41, 10, 0,   255,  0x41, 10,
+                                    0x41, 10, 128, 0x5a, 128,  0x5a};
+  if (call6(ReadAt, 7, (U)Buf, sizeof(Buf), 0, 0, 0) != sizeof(Expected))
+    return 6;
+  for (U I = 0; I < sizeof(Expected); ++I)
+    if (Buf[I] != Expected[I])
+      return 7;
+  return 0;
+}
+
 #ifndef __ANDROID__
 void process_main(U *Stack) {
   U Mode = Stack[0] > 1 ? *(char *)Stack[2] : 0;
   U Status = Mode == 's'   ? seek_extents(0)
+             : Mode == 'a' ? allocate_extents(0)
              : Mode == 'u' ? unlink_open(0)
+             : Mode == 'r' ? rename_replace(0)
+             : Mode == 'c' ? file_transfer(0)
                            : truncate_io(0);
   call6(Exit, Status, 0, 0, 0, 0, 0);
   __builtin_trap();

@@ -20,7 +20,8 @@
 using namespace neverd;
 using namespace neverd::fast;
 
-RegisterModel neverd::fast::aarch64RegisterModel(const BinaryImage &Image) {
+RegisterModel neverd::fast::aarch64RegisterModel(const BinaryImage &Image,
+                                                 bool Go) {
   RegisterModel Model;
   Model.Target = &getTargetRegInfo(Arch::AArch64);
   Model.Convention = Image.abiFormat();
@@ -68,7 +69,7 @@ RegisterModel neverd::fast::aarch64RegisterModel(const BinaryImage &Image) {
   // read lists none.
   if ((Image.abiFormat() == BinaryFormat::ELF ||
        Image.abiFormat() == BinaryFormat::COFF) &&
-      !goRuntimeImage(Image))
+      !Go)
     Model.listStackArgumentsByLayout();
   // A result of two registers comes back in X0 and X1.
   uint32_t Second = UINT32_MAX;

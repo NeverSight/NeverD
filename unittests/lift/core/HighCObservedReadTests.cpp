@@ -15,6 +15,7 @@
 #include "MedBodyBuilder.h"
 #include "gtest/gtest.h"
 
+#include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/ir/high/HighExprEvaluation.h"
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/ir/high/MedToHigh.h"
@@ -22,6 +23,7 @@
 #include "neverd/ir/med/MedProbingLoads.h"
 
 #include "llvm/ADT/StringRef.h"
+#include "llvm/Support/raw_ostream.h"
 
 #include <functional>
 #include <string>
@@ -158,6 +160,55 @@ int main(void) {
 /// How many statements of \p Source only read.
 size_t readsIn(llvm::StringRef Source) {
   return Source.count("(void)*(const volatile ");
+}
+
+TEST(HighCObservedReads, StackCheckKeepsTheReloadAndFailureEdge) {
+  auto Print = [](const Function &Body) {
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = BinaryFormat::ELF;
+    std::string C;
+    llvm::raw_string_ostream OS(C);
+    EXPECT_TRUE(HighCEmitter().emit({Body.F}, OS, Options));
+    return C;
+  };
+  for (bool SuccessFirst : {false, true}) {
+    auto Guard = Function::load(number(0x28));
+    Guard->MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+    auto Test = Function::step(
+        SuccessFirst ? NdOp::INT_EQUAL : NdOp::INT_NOTEQUAL, A, Guard, Truth);
+    Function Body;
+    if (SuccessFirst)
+      Body.decides(Test, Function().returns(B)).call("__stack_chk_fail", {});
+    else
+      Body.decides(Test, Function().call("__stack_chk_fail", {})).returns(B);
+    const std::string C = Print(Body);
+    SCOPED_TRACE(C);
+    const auto Entry = C.find("/* neverd.entry:");
+    ASSERT_NE(Entry, std::string::npos);
+    const auto Before = llvm::StringRef(C).take_front(Entry);
+    const auto After = llvm::StringRef(C).drop_front(Entry);
+    EXPECT_TRUE(Before.contains("if (!intact)"));
+    EXPECT_EQ(Before.count("__stack_chk_fail();"), 1U);
+    EXPECT_EQ(After.count("neverd_check_stack_guard("), 1U);
+    EXPECT_EQ(After.count("neverd_mem_load_fs_"), 1U);
+    EXPECT_TRUE(After.contains(" == "));
+    EXPECT_FALSE(After.contains("if ("));
+    EXPECT_LT(After.find("neverd_check_stack_guard("), After.find("return "));
+
+    // A different thread word, or a second action on the failure path,
+    // must keep the branch. Neither is part of the stack check idiom.
+    Guard->Operands[0] = number(0x30);
+    EXPECT_TRUE(llvm::StringRef(Print(Body)).contains("if (a "));
+    Guard->Operands[0] = number(0x28);
+    HighStmt Note = Function().call("report", {}).F.Body.front();
+    auto &Arm = SuccessFirst ? Body.F.Body : Body.F.Body.front().Body;
+    Arm.insert(Arm.end() - 1, Note);
+    const auto Separate = Print(Body);
+    EXPECT_NE(Separate.find("if (a "), std::string::npos);
+    EXPECT_LT(Separate.find("report();"),
+              Separate.rfind("__stack_chk_fail();"));
+  }
 }
 
 TEST(HighCObservedReads, AConditionThatDecidesNothingStillReads) {

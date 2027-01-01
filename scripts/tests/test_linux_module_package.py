@@ -1,4 +1,5 @@
 """Test offline DLKM selection without requiring a host module tree."""
+import argparse
 import bz2
 from contextlib import redirect_stderr, redirect_stdout
 import gzip
@@ -8,14 +9,17 @@ import json
 import lzma
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import linux_image_zip as image_zip
 import linux_module_package as package
 import match_linux_drivers as match
 import prepare_linux_modules as cli
@@ -82,6 +86,42 @@ def vendor_boot(version, fragments, page=4096, dtb=b"dtb"):
     return image
 
 
+def varint(value):
+    encoded = bytearray()
+    while value >= 128:
+        encoded.append((value & 127) | 128)
+        value >>= 7
+    encoded.append(value)
+    return bytes(encoded)
+
+
+def field(number, value):
+    if isinstance(value, int):
+        return varint(number << 3) + varint(value)
+    return varint(number << 3 | 2) + varint(len(value)) + value
+
+
+def ota_partition(name, image, operations, extra=b""):
+    info = field(1, len(image)) + field(2, hashlib.sha256(image).digest())
+    return field(13, field(1, name) + field(7, info) + operations + extra)
+
+
+def ota_operation(kind, start, data, blocks, extra=b""):
+    body = field(1, kind) + field(2, start) + field(3, len(data))
+    for pos, count in blocks:
+        body += field(6, field(1, pos) + field(2, count))
+    if data:
+        body += field(8, hashlib.sha256(data).digest())
+    return field(8, body + extra)
+
+
+def ota_file(partitions, blobs, minor=0, extra=b""):
+    signature = b"metadata"
+    manifest = (field(4, len(blobs)) + field(5, 8) + field(12, minor) + partitions + extra)
+    header = struct.pack(">4sQQI", b"CrAU", 2, len(manifest), len(signature))
+    return header + manifest + signature + blobs + b"trailing"
+
+
 class LinuxModulePackageTests(unittest.TestCase):
     def setUp(self):
         root = tempfile.TemporaryDirectory()
@@ -125,6 +165,291 @@ class LinuxModulePackageTests(unittest.TestCase):
             self.assertFalse(self.stage.exists())
         else:
             return json.loads(out.getvalue())
+
+    def match_package(self, *args, failure=None):
+        argv = ["match_linux_drivers.py", "--neverd", "missing-neverd", "--package",
+                str(self.source), *map(str, args)]
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(sys, "argv", argv), redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(match.main(), int(failure is not None), err.getvalue())
+        if failure:
+            self.assertIn(failure, err.getvalue())
+            self.assertFalse(out.getvalue())
+        else:
+            return json.loads(out.getvalue())
+
+    def test_ota_scatter_and_zero_match_raw_and_stored_zip(self):
+        first = bytes(range(256)) * 16
+        last = b"B" * 4096
+        original = first + bytes(4096) + last + first
+        xz = lzma.compress(last + first)
+        bz = bz2.compress(first)
+        ops = (ota_operation(8, len(bz), xz, [(2, 1), (0, 1)]) +
+               ota_operation(6, 0, b"", [(1, 1)]) +
+               ota_operation(1, 0, bz, [(3, 1)]))
+        payload = ota_file(ota_partition(b"boot", original, ops), bz + xz,
+                           extra=field(99, b"unused") + varint(100 << 3 | 5) + b"1234")
+        for prefix in ("", "payload.bin/"):
+            with self.subTest(prefix=prefix):
+                if prefix:
+                    with zipfile.ZipFile(self.source, "w") as archive:
+                        archive.writestr("META/info", b"example")
+                        with archive.open("payload.bin", "w", force_zip64=True) as stream:
+                            stream.write(payload)
+                else:
+                    self.source.write_bytes(payload)
+                name = prefix + "boot.img"
+                item, = self.load_command("--list-images", no_cli=True)["images"]
+                self.assertEqual(item, dict(name=name, operations=3, size=len(original),
+                                            sha256=hashlib.sha256(original).hexdigest(),
+                                            block_size=4096, minor_version=0, source_required=False))
+                with patch.object(image_zip.linux_ota, "_CHUNK", 131):
+                    with image_zip.package_images(self.source, [name], name) as (path, others, kernel):
+                        self.assertEqual(path, kernel)
+                        self.assertEqual(others, [])
+                        self.assertEqual(path.read_bytes(), original)
+                self.assertFalse(path.exists())
+
+    def test_vendor_boot_tree_and_module_share_one_package_image(self):
+        names = b"compatible\0"
+        body = struct.pack(">3I", 1, 0, 1) + b"key@4\0\0\0"
+        body += struct.pack(">3I", 3, 9, 0) + b"demo,key\0\0\0\0" + struct.pack(">3I", 2, 2, 9)
+        dtb = (struct.pack(">10I", 0xd00dfeed, 56 + len(body + names), 56, 56 + len(body),
+                           40, 17, 16, 0, len(names), len(body)) + bytes(16) + body + names)
+        target = module("key")
+        pattern = "of:N*T*Cdemo,key"
+        index = self.root / "modules.alias"
+        index.write_text(f"alias {pattern} key\n")
+        ramdisk = (newc("lib/modules/key.ko", target) +
+                   newc("lib/modules/modules.alias", index.read_bytes()) + newc("TRAILER!!!"))
+        vendor = vendor_boot(4, [(b"dlkm", 3, ramdisk)], dtb=dtb * 2)
+        records = [{"key": "name", "value": "key"}, {"key": "alias", "value": pattern}]
+        program = [sys.executable, str(Path(cli.__file__).with_name("linux_device_tree.py"))]
+        for suffix, name in (("payload", "vendor_boot.img"), ("zip", "IMAGES/vendor_boot.img")):
+            if suffix == "payload":
+                op = ota_operation(0, 0, vendor, [(0, len(vendor) // 4096)])
+                self.source.write_bytes(ota_file(ota_partition(b"vendor_boot", vendor, op), vendor))
+            else:
+                with zipfile.ZipFile(self.source, "w", zipfile.ZIP_DEFLATED) as archive:
+                    archive.writestr(name, vendor)
+            with patch.object(image_zip, "MAX_IMAGE_BYTES", len(vendor)):
+                matched = self.match_package("--image", name, "--dtb-image", name, "--dtb-index", 1,
+                                             "--node", "/key@4")
+            self.assertEqual(matched["package_alias"], "modules.alias")
+            self.assertEqual(matched["nodes"][0]["candidates"],
+                             [{"name": "key", "aliases": [pattern], "package_matches": 1}])
+            self.assertFalse(self.stage.exists())
+            aliases = ["--package-alias"] if suffix == "payload" else ["--modules-alias", index]
+            args = ["--image", name, "--stage-dir", self.stage, *aliases,
+                    "--node", "/key@4", "--dtb-image", name]
+            self.load_command(*args, failure="--dtb-index")
+            args.extend(["--dtb-index", 1])
+            self.load_command(*args, "--dtbo-image", "other.img", failure="missing Android")
+            self.load_command(*args, "--dtbo-image", name, "--dtbo-index", 0, failure="expected a DTBO")
+            with (patch.object(image_zip, "MAX_IMAGE_BYTES", len(vendor)),
+                  patch.object(cli, "module_records", return_value=records)):
+                modules = self.load_command(*args)["modules"]
+            self.assertEqual(len(modules), 1)
+            self.assertEqual(Path(modules[0]["image"]).read_bytes(), target)
+            listing = subprocess.run([*program, self.source, "--dtb-image", name, "--list-dtbs"],
+                                     text=True, capture_output=True, timeout=60, check=True)
+            rows = json.loads(listing.stdout)["entries"]
+            self.assertEqual([row["offset"] for row in rows], [8192, 8192 + len(dtb)])
+            self.stage = self.root / ("next-" + suffix)
+
+    def test_package_tree_names_require_explicit_archive_selection(self):
+        base = ["--node", "/key", "--modules-alias", "index"]
+        for program, args in ((cli, ["--dtb-image", "vendor_boot.img", *base]),
+                              (cli, ["--package", "a.zip", "--image", "a.img", "--dtb", "raw",
+                                     "--dtb-image", "vendor_boot.img", *base]),
+                              (match, ["--modalias", "pci:v0000", "--dtb-image", "a.img",
+                                       "--modules-alias", "index"])):
+            with (patch.object(sys, "argv", ["program", *args]), redirect_stderr(io.StringIO()),
+                  self.assertRaises(SystemExit) as raised):
+                program.main()
+            self.assertEqual(raised.exception.code, 2)
+        parser = argparse.ArgumentParser()
+        cli.add_overlay_arguments(parser)
+        with self.assertRaisesRegex(ValueError, "--dtbo-image requires --dtb-image"):
+            cli.tree_image_names(parser.parse_args(["--dtbo-image", "board.img"]))
+
+    def test_ota_checks_selected_images_before_staging(self):
+        target = module("leaf")
+        drivers = (newc("lib/modules/modules.load", b"leaf.ko\n") +
+                   newc("lib/modules/leaf.ko", target) + newc("TRAILER!!!")).ljust(4096, b"\0")
+        boot = json.dumps(dict(arch="aarch64", target_profile=dict(domain="kernel"))).encode().ljust(4096)
+        parts = (ota_partition(b"vendor_boot", drivers, ota_operation(0, 0, drivers, [(0, 1)])) +
+                 ota_partition(b"boot", boot, ota_operation(0, len(drivers), boot, [(0, 1)])) +
+                 ota_partition(b"other", boot, ota_operation(7, 0, b"", [(0, 1)])))
+        self.source.write_bytes(ota_file(parts, drivers + boot[:-1] + b"!"))
+        select = ["--image", "vendor_boot.img"]
+        self.assertEqual(len(self.load_command("--list-images", no_cli=True)["images"]), 3)
+        self.load_command(*select, "--list-loads", no_cli=True)
+        args = [*select, "--kernel-image", "boot.img", "--stage-dir", self.stage, "--load-index", 0]
+        self.load_command(*args, failure="operation hash mismatch")
+        self.source.write_bytes(ota_file(parts, drivers + boot))
+        with patch.object(image_zip, "MAX_IMAGE_BYTES", len(drivers) + len(boot) - 1):
+            self.load_command(*args, failure="image size")
+        rows = self.load_command(*args)["modules"]
+        self.assertEqual([Path(item["image"]).read_bytes() for item in rows], [target, boot])
+
+    def test_ota_rejects_unconfirmed_ranges_and_unsupported_operations(self):
+        data = b"X" * 4096
+        bz = bz2.compress(data)
+        args = ["--image", "boot.img", "--list-loads"]
+        for kind, raw, spans, expected, failure in (
+                (4, b"", [(0, 1)], data, "unsupported Android OTA operation"),
+                (7, b"", [(0, 1)], data, "unsupported Android OTA operation"),
+                (6, data, [(0, 1)], data, "unexpected data"),
+                (6, b"", [(0, 1)], data, "partition hash mismatch"),
+                (6, b"", [(1, 1)], data, "destination extent"),
+                (6, b"", [(0, 1)], data * 2, "incomplete"),
+                (6, b"", [(0, 1), (0, 1)], data * 2, "overlapping"),
+                (0, data[:-1], [(0, 1)], data, "data extent"),
+                (1, bz + bz, [(0, 1)], data, "trailing"),
+                (1, bz[:-2], [(0, 1)], data, "truncated"),
+                (8, bz, [(0, 1)], data, "compressed data"),
+                (8, lzma.compress(data * 2), [(0, 1)], data, "oversized"),
+                (1, bz, [(0, 2)], data * 2, "short")):
+            with self.subTest(kind=kind, failure=failure):
+                op = ota_operation(kind, 0, raw, spans)
+                self.source.write_bytes(ota_file(ota_partition(b"boot", expected, op), raw))
+                self.load_command(*args, failure=failure)
+        op = ota_operation(0, 0, data, [(0, 1)])
+        part = ota_partition(b"boot", data, op)
+        self.source.write_bytes(ota_file(part, data, minor=6))
+        self.assertTrue(self.load_command("--list-images")["images"][0]["source_required"])
+        self.load_command(*args, failure="incremental")
+        self.source.write_bytes(ota_file(part, data[:-1]))
+        self.load_command(*args, failure="data extent")
+
+    def test_ota_bounds_manifest_and_prevents_ambiguous_selections(self):
+        part = ota_partition(b"boot", bytes(4096), ota_operation(6, 0, b"", [(0, 1)]))
+        payload = ota_file(part, b"")
+        for raw, error in (
+                (b"CrAU", "truncated"),
+                (payload[:11] + b"\1" + payload[12:], "version 2"),
+                (payload[:12] + b"\xff" * 8 + payload[20:], "metadata extent"),
+                (payload[:-1], "signature extent"),
+                (ota_file(part * 2, b""), "duplicate Android OTA"),
+                (ota_file(ota_partition(b"../boot", bytes(4096), b""), b""), "partition name"),
+                (ota_file(part, b"", extra=field(3, 4095)), "block size"),
+                (ota_file(part, b"", extra=field(12, 0)), "duplicate OTA protobuf"),
+                (ota_file(part, b"", extra=b"\x80" * 10), "protobuf integer"),
+                (ota_file(part, b"", extra=b"\x12\x7f"), "truncated OTA protobuf")):
+            with self.subTest(error=error):
+                self.source.write_bytes(raw)
+                self.load_command("--list-images", failure=error)
+        with zipfile.ZipFile(self.source, "w") as archive:
+            archive.writestr("payload.bin", payload, zipfile.ZIP_DEFLATED)
+        self.load_command("--list-images", failure="unencrypted stored")
+        with zipfile.ZipFile(self.source, "w") as archive:
+            archive.writestr("payload.bin", payload)
+            archive.writestr("payload.bin/boot.img", b"ambiguous")
+        self.load_command("--list-images", failure="ambiguous")
+
+    def test_zip_selects_exact_images_and_keeps_only_the_reachable_catalogue(self):
+        primary = "IMAGES/vendor_boot.img"
+        provider = "IMAGES/system_dlkm.img"
+        kernel = "IMAGES/boot.img"
+        target = module("leaf", "bus")
+        bus = module("bus")
+        linked = json.dumps(dict(arch="aarch64", target_profile=dict(domain="kernel"))).encode()
+        initrd = (newc("lib/modules/modules.load", b"leaf.ko\n") + newc("lib/modules/leaf.ko", target) +
+                  newc("TRAILER!!!"))
+        image = vendor_boot(4, [(b"first", 1, newc("TRAILER!!!")), (b"drivers", 2, initrd)])
+        with zipfile.ZipFile(self.source, "w") as archive:
+            archive.writestr("META/misc_info.txt", b"build")
+            archive.writestr("boot.img", b"unselected", zipfile.ZIP_BZIP2)
+            archive.writestr(primary, image, zipfile.ZIP_DEFLATED)
+            archive.writestr(provider, newc("lib/modules/bus.ko", bus) + newc("TRAILER!!!"))
+            with archive.open(kernel, "w", force_zip64=True) as output:
+                output.write(linked)
+        with patch.object(zipfile.ZipFile, "open", side_effect=AssertionError("metadata only")):
+            manifest = self.load_command("--list-images", no_cli=True)
+        self.assertEqual([m["name"] for m in manifest["images"]], sorted([primary, provider, kernel, "boot.img"]))
+        entry = next(m for m in manifest["images"] if m["name"] == primary)
+        self.assertEqual(entry["size"], len(image))
+        self.assertEqual(entry["method"], zipfile.ZIP_DEFLATED)
+        self.assertEqual(entry["crc32"], f"{zlib.crc32(image):08x}")
+        select = ["--image", primary]
+        manifest = self.load_command("--list-ramdisks", *select, no_cli=True)
+        self.assertEqual(len(manifest["fragments"]), 2)
+        select += ["--ramdisk-index", 1]
+        loads = self.load_command("--list-loads", *select, no_cli=True)
+        self.assertEqual([row["path"] for row in loads["load_lists"]], ["modules.load"])
+        self.assertFalse(self.stage.exists())
+        args = [*select, "--kernel-image", kernel, "--stage-dir", self.stage, "--load-index", 0]
+        self.load_command(*args, failure="missing bus")
+        args.extend(["--image", provider])
+        with patch.object(cli, "kernel_exports", side_effect=ValueError("inconsistent kernel")):
+            self.load_command("--check-symbols", *args, failure="inconsistent kernel")
+        result = self.load_command(*args)
+        rows = result["modules"]
+        self.assertEqual([row["id"] for row in rows], ["linux.target", "linux.core", "bus"])
+        paths = [Path(row["image"]) for row in rows]
+        self.assertEqual([p.read_bytes() for p in paths], [target, linked, bus])
+        self.assertEqual(set(paths), set(self.stage.iterdir()))
+
+    def test_zip_bootconfig_and_kernel_can_share_a_selected_image(self):
+        target = module("single")
+        payload = newc("lib/modules/single.ko", target) + newc("TRAILER!!!")
+        data = with_bootconfig(payload, b"androidboot.test = yes\n")
+        with zipfile.ZipFile(self.source, "w") as archive:
+            archive.writestr("init_boot.img", data, zipfile.ZIP_DEFLATED)
+        args = ["--image", "init_boot.img"]
+        view = self.load_command(*args, "--list-bootconfig", no_cli=True)
+        self.assertIn("androidboot.test", json.dumps(view))
+        with image_zip.package_images(self.source, ["init_boot.img"], "init_boot.img") as (path, extra, core):
+            self.assertEqual(path, core)
+            self.assertFalse(extra)
+            self.assertEqual(path.read_bytes(), data)
+        self.assertFalse(path.exists())
+
+    def test_zip_rejects_ambiguous_or_unusable_entries_and_rolls_back(self):
+        args = ["--image", "one.img", "--stage-dir", self.stage, "leaf.ko"]
+        for name in ("../bad.img", "/bad.img", "sub//bad.img", "a\\b.img", "x/./b.img"):
+            with zipfile.ZipFile(self.source, "w") as archive:
+                archive.writestr(name, b"x")
+            self.load_command("--list-images", failure="invalid Android ZIP image name")
+        with zipfile.ZipFile(self.source, "w") as archive:
+            archive.writestr("one.img", b"x")
+            with self.assertWarns(UserWarning):
+                archive.writestr("one.img", b"x")
+        self.load_command(*args, failure="duplicate Android ZIP image")
+        entry = zipfile.ZipInfo("one.img")
+        entry.create_system = 3
+        entry.external_attr = 0o120777 << 16
+        with zipfile.ZipFile(self.source, "w") as archive:
+            archive.writestr(entry, b"somewhere")
+        self.load_command(*args, failure="regular Android ZIP")
+        with zipfile.ZipFile(self.source, "w") as archive:
+            archive.writestr("one.img", b"example-data")
+            archive.writestr("two.img", b"another", zipfile.ZIP_BZIP2)
+        self.load_command(*args, "--image", "one.img", failure="duplicate --image")
+        self.load_command(*args, "--image", "absent.img", failure="missing Android ZIP image")
+        self.load_command(*args, "--image", "two.img", failure="stored or deflated")
+        with patch.object(image_zip, "MAX_IMAGE_BYTES", 4):
+            self.load_command(*args, failure="oversized")
+        with patch.object(image_zip, "MAX_IMAGES", 1):
+            self.load_command("--list-images", failure="too many images")
+        with patch.object(image_zip, "MAX_DIRECTORY", 64):
+            self.load_command("--list-images", failure="directory too large")
+        self.source.write_bytes(self.source.read_bytes().replace(b"example-data", b"changed-data"))
+        self.load_command(*args, failure="CRC")
+        self.source.write_bytes(b"not an archive")
+        self.load_command("--list-images", failure="invalid Android image ZIP")
+
+    def test_zip_requires_explicit_image_and_staging_choices(self):
+        for args in (["--list-images", "--image", "a.img"],
+                     ["--list-ramdisks", "--image", "a.img", "--image", "b.img"],
+                     ["--list-loads", "--image", "a.img", "--kernel-image", "b.img"],
+                     ["--list-images", "--kernel", "boot"],
+                     ["--kernel-image", "boot.img", "test.ko"],
+                     ["--image", "a.img", "--kernel", "boot", "--kernel-image", "boot.img", "test.ko"],
+                     ["--list-images", "--load-index", "0"]):
+            with self.subTest(args=args), self.assertRaises(SystemExit):
+                self.load_command(*args)
 
     def test_module_load_list_preserves_requests_without_opening_module_files(self):
         self.archive([("./lib/modules/6.12/modules.load", b"# early\r\n\nkernel/a-b.ko\r\n"
@@ -343,6 +668,130 @@ class LinuxModulePackageTests(unittest.TestCase):
                 self.assertEqual([r["id"] for r in json.loads(out.getvalue())["modules"]], ["linux.target", "core"])
                 self.assertTrue(self.stage.is_dir())
 
+    def test_packaged_alias_selects_the_index_release_and_keeps_explicit_providers(self):
+        target = module("k_bus", "core", "extra")
+        aliases = b"alias i2c:demo k-bus\n"
+        self.archive([("lib/modules/v1/modules.alias", aliases),
+                      ("lib/modules/v1/k_bus.ko", b"wrong target"),
+                      ("lib/modules/v1/core.ko", b"wrong dependency"),
+                      ("lib/modules/v2/modules.alias", aliases),
+                      ("lib/modules/v2/kernel/k-bus.ko", target),
+                      ("lib/modules/v2/core.ko", module("core"))])
+        provider = self.root / "vendor.cpio"
+        provider.write_bytes(newc("lib/modules/extra.ko", module("extra")) +
+                             newc("lib/modules/modules.alias", b"invalid provider index") + newc("TRAILER!!!"))
+        args = ["--stage-dir", self.stage, "--provider-package", provider,
+                "--modalias", "i2c:demo", "--package-alias"]
+        self.load_command(*args, failure="expected one modules.alias")
+        self.load_command(*args, "../v1/modules.alias", failure="missing modules.alias")
+        records = [{"key": "name", "value": "k_bus"}, {"key": "alias", "value": "i2c:demo"}]
+        with patch.object(cli, "module_records", return_value=records):
+            rows = self.load_command(*args, "v2/modules.alias")["modules"]
+        self.assertEqual([x["id"] for x in rows], ["linux.target", "core", "extra"])
+        self.assertEqual(Path(rows[0]["image"]).read_bytes(), target)
+        self.assertEqual(len(list(self.stage.iterdir())), 3)
+
+    def test_packaged_alias_requires_an_exact_bounded_file_and_matching_target(self):
+        aliases = ("lib/modules/modules.alias", b"alias i2c:demo leaf\n")
+        target = ("lib/modules/leaf.ko", module("leaf"))
+        args = ["--stage-dir", self.stage, "--package-alias", "--modalias", "i2c:demo"]
+        for entries, error in (([target, (aliases[0], None)], "expected one modules.alias"),
+                               ([target, aliases, aliases], "duplicate modules.alias"),
+                               ([target, (aliases[0], b"alias broken")], "expected modules.alias records")):
+            self.archive(entries)
+            self.load_command(*args, failure=error)
+        self.archive([target, aliases])
+        with patch.object(cli, "MAX_INDEX", len(aliases[1]) - 1):
+            self.load_command(*args, failure="oversized")
+        records = [{"key": "name", "value": "leaf"}, {"key": "alias", "value": "i2c:other"}]
+        with patch.object(cli, "module_records", return_value=records):
+            self.load_command(*args, failure="expected I2C alias")
+
+    def test_matching_a_package_counts_missing_and_ambiguous_files_without_loading_modules(self):
+        aliases = (b"alias platform:demo driver-a\nalias platform:demo driver-b\n"
+                   b"alias platform:demo driver-c\n")
+        self.archive([("lib/modules/kernel-a/modules.alias", b"alias platform:demo other\n"),
+                      ("lib/modules/kernel-a/driver-a.ko", b"belongs to another release"),
+                      ("lib/modules/kernel-b/modules.alias", aliases),
+                      ("lib/modules/kernel-b/driver-b.ko", b"invalid ELF"),
+                      ("lib/modules/kernel-b/driver_b.ko.xz", b"invalid XZ"),
+                      ("lib/modules/kernel-b/driver-c.ko", b"no headers")])
+        query = ["--modalias", "platform:demo", "--modalias", "spi:unknown"]
+        self.match_package(*query, failure="expected one modules.alias")
+        result = self.match_package("--package-alias", "kernel-b/modules.alias", *query)
+        found, missing = result["aliases"]
+        self.assertEqual(result["package_alias"], "kernel-b/modules.alias")
+        self.assertEqual([(r["name"], r["package_matches"]) for r in found["candidates"]],
+                         [("driver_a", 0), ("driver_b", 2), ("driver_c", 1)])
+        self.assertEqual(missing["candidates"], [])
+        self.assertEqual(list(self.root.iterdir()), [self.source])
+
+    def test_request_names_prefer_real_modules_and_verify_alias_only_selections(self):
+        aliases = b"alias char-major-108-* ppp-generic\nalias demo_net other\nalias tty-ldisc-? absent\n"
+        self.archive([("lib/modules/modules.alias", aliases),
+                      ("lib/modules/demo-net.ko", module("demo_net")),
+                      ("lib/modules/other.ko", module("other")),
+                      ("lib/modules/ppp_generic.ko", module("ppp_generic", "core")),
+                      ("lib/modules/core.ko", module("core"))])
+        names = ["char-major-108-0", "demo_net", "demo-net", "tty-ldisc-7", "core", "missing"]
+        result = self.match_package(*(arg for name in names for arg in ("--request-name", name)))
+        self.assertEqual([row["name"] for row in result["requests"]], names)
+        self.assertEqual([[(c["name"], c["package_matches"], c.get("by_name", False))
+                           for c in row["candidates"]] for row in result["requests"]],
+                         [[("ppp_generic", 1, False)], [("demo_net", 1, True)], [("demo_net", 1, True)],
+                          [("absent", 0, False)], [("core", 1, True)], []])
+        args = ["--package-alias", "--request-name", "char-major-108-0", "--stage-dir", self.stage]
+        for pattern, failure in (("char-major-107-*", "expected REQUEST alias"), ("char_major_108_*", None)):
+            rows = [{"key": "name", "value": "ppp_generic"}, {"key": "alias", "value": pattern}]
+            with patch.object(cli, "module_records", return_value=rows):
+                chosen = self.load_command(*args, failure=failure)
+        self.assertEqual([r["id"] for r in chosen["modules"]], ["linux.target", "core"])
+
+    def test_request_name_conflicts_and_literal_limits(self):
+        index = ("lib/modules/modules.alias", b"alias rtnl-link-* generic\nalias rtnl-link-can other\n")
+        args = ["--stage-dir", self.stage, "--package-alias", "--request-name"]
+        self.archive([index, ("lib/modules/net-demo.ko", module("wrong"))])
+        self.load_command(*args, "net_demo", failure="provides wrong")
+        self.load_command(*args, "rtnl-link-can", failure="ambiguous REQUEST")
+        self.load_command(*args, "other", failure="no REQUEST module")
+        for name in ("", "   ", "too\nlong", "x" * 60, "pci:demo", "net*", "a?", "demo[0]", "a/b", "a\\b", "é"):
+            self.match_package("--request-name", name, failure="literal module request")
+        self.assertEqual(self.match_package("--request-name", "x" * 59)["requests"][0]["candidates"], [])
+        self.archive([index, ("lib/modules/v1/net-demo.ko", module("net_demo")),
+                      ("lib/modules/v2/net_demo.ko", module("net_demo"))])
+        self.assertEqual(self.match_package("--request-name", "net-demo")["requests"][0]
+                         ["candidates"][0]["package_matches"], 2)
+        self.load_command(*args, "net-demo", failure="ambiguous files")
+
+    def test_request_name_uses_only_explicit_directories_and_module_records(self):
+        local = self.root / "demo-net.ko"
+        local.write_bytes(module("demo_net"))
+        alias = self.root / "modules.alias"
+        alias.write_text("alias demo-net alternate\n")
+        base = ["--modules-alias", str(alias)]
+        directory = ["--module-dir", str(self.root)]
+        for flags, expected in ((base, "alternate"), (base + directory, "demo_net"),
+                                (["--module", str(local)], "demo_net")):
+            argv = ["program", "--neverd", sys.executable, "--request-name", "demo-net", *flags]
+            rows = [{"key": "name", "value": "demo-net"}, {"key": "firmware", "value": "demo.bin"}]
+            out = io.StringIO()
+            with (patch.object(sys, "argv", argv), redirect_stdout(out),
+                  patch.object(match, "module_records", return_value=rows)):
+                self.assertEqual(match.main(), 0)
+            candidate, = json.loads(out.getvalue())["requests"][0]["candidates"]
+            self.assertEqual(candidate["name"], expected)
+            if "--module-dir" in flags:
+                self.assertEqual(candidate["directory_matches"], 1)
+            if "--module" in flags:
+                self.assertEqual(candidate["firmware"], ["demo.bin"])
+        argv = ["program", "--neverd", sys.executable, "--request-name", "demo-net", *base, *directory]
+        out = io.StringIO()
+        with (patch.object(sys, "argv", argv), redirect_stdout(out),
+              patch.object(cli, "image_headers", side_effect=lambda _, path, t: self.headers(path)),
+              patch.object(cli, "module_records", side_effect=AssertionError("direct record lookup"))):
+            self.assertEqual(cli.main(), 0)
+        self.assertEqual(json.loads(out.getvalue())["modules"][0]["image"], str(local))
+
     def test_modalias_requires_one_match_and_one_mode(self):
         for text, reason in ((b"alias spi:demo other\n", "no I2C module"),
                              (b"alias i2c:demo first\nalias i2c:d* second\n", "ambiguous I2C")):
@@ -350,7 +799,21 @@ class LinuxModulePackageTests(unittest.TestCase):
                 select_modalias("i2c:demo", io.BytesIO(text))
         for entry, args in ((match, ["--modalias", "pci:v00", "--modules-alias", "index", "board.dtb"]),
                             (match, ["--node", "/soc", "--modules-alias", "index"]),
+                            (match, ["--node", "/soc", "--modules-alias", "index", "--request-name", "foo"]),
+                            (match, ["--request-name", "foo", "--module-dir", ".", "--package", "a"]),
+                            (match, ["--request-name", "foo", "--modules-alias", "index", "board.dtb"]),
+                            (cli, ["--request-name", "foo", "--modalias", "spi:bar"]),
+                            (cli, ["--request-name", "foo", "--dtb", "board.dtb", "--node", "/"]),
+                            (cli, ["--request-name", "foo", "--package", "a", "--list-loads"]),
+                            (match, ["--modalias", "spi:x", "--modules-alias", "a", "--package", "b"]),
+                            (match, ["--modalias", "spi:x", "--module", "a.ko", "--package-alias", "x"]),
+                            (match, ["--modalias", "spi:x", "--package", "x", "--image", "a", "--image", "b"]),
+                            (match, ["--modalias", "spi:x", "--package", "x", "--partition", "a", "--partition", "b"]),
+                            (match, ["--modalias", "spi:x", "--package", "x", "--backup-metadata"]),
                             (cli, ["--modalias", "pci:v00", "driver.ko"]),
+                            (cli, ["--package-alias", "--modalias", "pci:v00", "--module-dir", "."]),
+                            (cli, ["--package", "a", "--package-alias", "--modules-alias", "local"]),
+                            (cli, ["--package", "a", "--package-alias", "--list-loads"]),
                             (cli, ["--modalias", "pci:v00", "--dtb", "board.dtb"]),
                             (cli, ["--modalias", "pci:v00", "--module-dir", "."]),
                             (cli, ["--modalias", "pci:v00", "--package", "super", "--list-partitions"])):

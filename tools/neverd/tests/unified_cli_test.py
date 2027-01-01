@@ -42,6 +42,40 @@ class UnifiedCLI(unittest.TestCase):
                       f"{args}: {proc.stderr[:1000]} {proc.stdout[:300]}")
         return proc
 
+    def test_stack_offset_names_use_the_displayed_frame_slots(self):
+        image = self.root / "sum.bin"
+        # int total = 0; while (n > 0) total += n--; return total;
+        # The saved base pointer occupies the first eight bytes below entry SP.
+        image.write_bytes(bytes.fromhex(
+            "55 4889e5 897dfc c745f800000000 eb0a 8b45fc 0145f8 836dfc01 "
+            "837dfc00 7ff0 8b45f8 5d c3"))
+        args = ("decompile", image, "--loader=binary", "--processor=x86_64",
+                "--platform=sysv", "--load-base=0x1000", "--func=0x1000")
+        before = self.cli(*args).stdout
+        page, = json.loads(self.cli(*args, "--json").stdout)["pages"]
+        slots = {v["name"]: v["stack_offset"] for v in page["source_variables"]
+                 if "stack_offset" in v}
+        self.assertEqual((slots["var_mC"], slots["var_m10"]), (-12, -16))
+        self.assertIn("var_mC", before)
+        self.assertIn("var_m10", before)
+        option = "--stack-offset-names"
+        expected = before.replace("var_mC", "local_C").replace("var_m10", "local_10")
+        self.assertEqual(self.cli(*args, option).stdout, expected)
+        self.cli(*args, option, "--stack-layout", "-o", self.output)
+        self.assertEqual(self.output.read_text(), expected)
+        # The paged source route uses its own inventory. The LLVM route
+        # may have eliminated both slots.
+        for route in ("--symbolic-simplify", "--llvm"):
+            plain = self.cli(*args, route).stdout
+            named = self.cli(*args, route, option).stdout
+            self.assertEqual(named, plain.replace("var_mC", "local_C")
+                                         .replace("var_m10", "local_10"))
+        self.assertEqual(self.cli(*args).stdout, before)
+        for conflict in ("--json", "--exact", "--callees", "--stack-frame-info",
+                         "--no-opt", "--stack-frame=unused"):
+            self.assertIn(option, self.cli(*args, option, conflict, status=1).stderr)
+        self.assertIn(option, self.cli(*args[:-1], option, status=1).stderr)
+
     def test_inline_asm_is_a_read_only_function_view(self):
         image = self.root / "add7.bin"
         image.write_bytes(bytes.fromhex("89f883c007c3"))

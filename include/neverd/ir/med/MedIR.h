@@ -624,10 +624,10 @@ struct MedCallInfo {
   /// X8), which a translated callee takes as its last parameter
   /// (detectIndirectResultParam): a native callee takes it in that register.
   bool IndirectResultArgument = false;
-  /// The caller uses its stack address in an argument register. ABI
-  /// recovery has separated the registers which write outgoing words from
-  /// a receiver pointing at initialized locals. Keep that choice of Args
-  /// even when the pointed-to function has no declaration.
+  /// The caller's stack layout fixes the argument list. ABI recovery
+  /// separated a receiver from the registers writing outgoing words or
+  /// proved that a reloaded target follows the last argument. Preserve
+  /// that choice of Args even without a declaration.
   bool StackAddressSetup = false;
 };
 

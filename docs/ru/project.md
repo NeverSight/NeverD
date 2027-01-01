@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
+<!-- i18n-source: faac074c926667f452823577d0fa3021b940aed8d8d3f0be191ad06e7820f0a4 -->
 
 <div align="center">
 
@@ -160,7 +160,9 @@ irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex
 
 Канал по умолчанию — nightly. Закрепите канал или опубликованный тег через `NEVERD_CHANNEL=stable` или `NEVERD_VERSION=v3389.0.1`. После установки `neverd update` загружает CLI-архив для этой установки.
 
-Пакет CLI для macOS сейчас не подписан. Если Gatekeeper блокирует `neverd`, снимите атрибут карантина командой `xattr -dr com.apple.quarantine ~/.neverd` или укажите путь к распакованному каталогу. `install.sh` также выполняет эту команду `xattr` в macOS, если доступна `xattr`.
+Начиная с nightly `v3389.0.1-nightly.20270101`, автономный CLI для macOS подписан с помощью Developer ID и нотаризован Apple. Установщик `curl ... | sh` использует `neverd-<version>-cli-macos-arm64.tar.xz`, а `neverd-<version>-cli-macos-arm64.zip` можно скачать вручную. После установки через `curl ... | sh` CLI работает сразу. Если вы скачали ZIP вручную через браузер, выполнять `xattr` больше не нужно: при первом запуске macOS проверит нотаризацию онлайн.
+
+Пакеты CLI ни на одной платформе не содержат базу сигнатур; она скачивается по мере необходимости.
 
 **Работа с ИИ-ассистентом:** скопируйте путь, указанный после `AI skill:`, и вставьте его в запрос, например:
 
@@ -204,6 +206,8 @@ cmake --build build --target check-neverd
 | `BUILD_TESTING` | `OFF` | Собирать модульные тесты |
 | `NEVERD_ENABLE_SEMANTIC_TESTS` | `ON` | Семантические тесты, зависящие от Unicorn (при `BUILD_TESTING=ON`) |
 
+Если Gatekeeper блокирует самостоятельно скомпилированную сборку для macOS из-за карантина, перед запуском выполните для этой сборки `xattr -dr com.apple.quarantine <path>`.
+
 <!-- i18n-section: desktop-workbench -->
 
 ## Настольная рабочая среда
@@ -211,6 +215,13 @@ cmake --build build --target check-neverd
 Необязательная [настольная рабочая среда](gui.md) повторяет компоновку и сочетания клавиш классических интерактивных дизассемблеров: представления дизассемблера, графа, псевдокода, IR, hex и списков, тема в духе Visual Studio Code, 11 языков интерфейса и базы данных проектов `.nddb`. Анализ выполняется в отдельном рабочем процессе (worker) без зависимости от Qt, поэтому сборки только с CLI остаются независимыми от Qt. В [отчёте о проверке](gui-qualification.md) перечислены поддерживаемые сценарии и проверки платформ, которые необходимо выполнить перед выпуском.
 
 ![Настольная рабочая среда NeverD в тёмной теме: список функций, дизассемблированный код AArch64, псевдокод и окно вывода](../assets/neverd-workbench.jpg)
+
+**Установка настольной версии.** Скачайте пакеты настольной версии со страницы [GitHub Releases](https://github.com/NeverSight/NeverD/releases). Начиная с nightly `v3389.0.1-nightly.20270101`, для macOS доступны два пакета настольной версии:
+
+- **Подписанный и нотаризованный (рекомендуется):** `neverd-<version>-macos-arm64.pkg` подписан с помощью Developer ID и нотаризован Apple. Устанавливайте его напрямую: предупреждений Gatekeeper не будет, а `xattr` выполнять не нужно. Большая база сигнатур в этот пакет не входит. При первом применении сигнатур настольная рабочая среда предложит скачать базу с GitHub в `~/Library/Application Support/NeverD/signature`; для этого требуется подключение к интернету. Если `NEVERD_SIGNATURE_DIR` указывает на каталог с существующей базой сигнатур, NeverD может читать её оттуда.
+- **Неподписанный:** `neverd-<version>-macos-arm64.tar.xz` не подписан, но содержит базу сигнатур, поэтому работает без подключения к интернету. Перед первым запуском выполните `xattr -dr com.apple.quarantine <path>`.
+
+В Linux и Windows полные пакеты настольной версии по-прежнему содержат базу сигнатур.
 
 <!-- i18n-section: cli -->
 
@@ -238,6 +249,7 @@ neverd <command> [options] <binary>
 | `decompile --check-all` | счётчики | Обрабатывает каждую загруженную функцию в C по умолчанию; тело каждой функции отбрасывается после проверки |
 | `decompile --llvm` | `.c` | Через LLVM IR и оптимизатор |
 | `decompile --stack-layout` | `.c` | В коде на C показать полную разметку стека вместо компактных локальных переменных. Работает и с `--llvm` |
+| `decompile --func ADDR --stack-offset-names` | `.c` | Именовать отдельные локальные переменные по [смещению относительно указателя стека (SP) на входе в функцию](../gui-stack-frame.md), например `local_C` для SP − 12 |
 | `decompile --devirtualize` | `.c` + необязательный JSON | Экспериментальное восстановление интерпретаторов x64; требует `--func`; см. [контракт и примеры](interpreter-recovery.md) |
 | `fast-decompile` | `.c` | Быстрый псевдокод для чтения; не перекомпилируется |
 | `wasm` | `.c` / JSON | [Двоичные модули WebAssembly](../wasm.md) |

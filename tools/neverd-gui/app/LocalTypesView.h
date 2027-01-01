@@ -6,6 +6,7 @@
 #include <QKeySequence>
 #include <QSet>
 #include <QStringList>
+#include <QVector>
 #include <QWidget>
 #include <optional>
 
@@ -26,6 +27,7 @@ class QTreeWidgetItem;
 
 namespace neverd::gui {
 
+class SecondaryTextDelegate;
 class Session;
 class TypeSourceHighlighter;
 
@@ -84,6 +86,7 @@ private:
   /// Sizes the layout's columns to what they hold, the member's within
   /// what the view leaves the types.
   void fitLayoutColumns();
+  void fitListColumns();
   void addMembers(QTreeWidgetItem *parent, const QJsonArray &members,
                   const QString &path = QString());
   /// The breadcrumb of the member selected in the layout: the type, then
@@ -125,6 +128,9 @@ private:
   QStandardItemModel *model_ = nullptr;
   QSortFilterProxyModel *proxy_ = nullptr;
   QTreeView *list_ = nullptr;
+  SecondaryTextDelegate *typeNames_ = nullptr;
+  QLabel *noMatch_ = nullptr;
+  QVector<int> fittedWidths_;
   QWidget *pagination_ = nullptr;
   QSpinBox *listPage_ = nullptr;
   QToolButton *previousPage_ = nullptr, *nextPage_ = nullptr;

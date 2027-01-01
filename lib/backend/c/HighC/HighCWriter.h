@@ -529,6 +529,15 @@ public:
 
   //--- Statement rendering (HighCStmtWriter.cpp) ---
   void writeStmt(const HighStmt &Stmt, int Indent, va_t Next = 0);
+  /// A comparison against the thread guard with just the library failure
+  /// call on mismatch. Consume the following call when success returns.
+  bool tryWriteStackCheck(llvm::ArrayRef<HighStmt> Stmts, size_t &I,
+                          int Indent);
+  /// The control statement joined by the function's last return, if any.
+  static const HighStmt *finalJoinControl(llvm::ArrayRef<HighStmt> Body);
+  /// Print a terminal choice's result where each arm produces it.
+  bool tryWriteFinalChoice(const HighStmt &Choice, const HighStmt &Ret,
+                           int Indent);
   /// Print the parts of \p E that do something, whose value nothing uses.
   void writeActingParts(const HighExpr &E, int Indent);
   void writeMappedStmt(const HighStmt &Stmt, llvm::function_ref<void()> Write);
@@ -813,9 +822,11 @@ public:
   std::set<va_t> CatchContinuationLabels;
   /// Prints the statements from \p First up to \p End, where they stand: what
   /// the writer knows of a statement it knows by its address, so no caller
-  /// prints a copy of one.
-  void writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
-                  size_t End = static_cast<size_t>(-1), size_t First = 0);
+  /// prints a copy of one. Only the complete function body can leave a
+  /// void return to be printed by its closing brace.
+  const HighStmt *writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
+                             size_t End = static_cast<size_t>(-1),
+                             size_t First = 0);
   void collectItaniumLoopExits(size_t Index,
                                llvm::SmallVectorImpl<ItaniumInvoke *> &Calls);
   bool tryWriteItaniumRetry(size_t &Index, int Indent);
@@ -1025,7 +1036,7 @@ public:
                                   c_detail::ArgumentTransfer &Step,
                                   c_detail::ParameterDomains &Seed) const;
   llvm::DenseMap<std::pair<const HighExpr *, unsigned>, std::string>
-      WindowsArgumentTexts;
+      CallArgumentTexts;
   llvm::DenseMap<std::pair<const HighExpr *, unsigned>,
                  c_detail::ArgumentDomain>
       WindowsArgumentDomains;
@@ -2152,8 +2163,8 @@ public:
   /// What each i386 stdcall routine the image imports pops, by its import
   /// name (c_library::stdcallImportPops).
   c_library::ImportPops StdcallImportPops;
-  /// Callees with a call that never returns (HighExpr::DoesNotReturn); their
-  /// declarations say so, as for a routine the name list knows.
+  /// Direct callees whose declarations carry the unit's noreturn proof.
+  /// A stop on only some calls stays on those statements instead.
   std::set<std::string> NoReturnCallTargets;
   /// Call identifiers that name an import's slot (importSlotIdentifier):
   /// declared as function pointers, linked by their own names.
@@ -2319,6 +2330,8 @@ public:
   bool UsesX87Extended = false;
   /// Checked addition of the dynamic frame's outgoing call storage.
   std::string StackAllocationSizeHelper;
+  /// The check for an external, non-returning __stack_chk_fail.
+  std::string StackCheckHelper;
   /// The bytes a plain access of the C memory type \p Type copies inline: 0
   /// for its whole object, the value's bytes for a bit-precise integer
   /// narrower than its storage on a little-endian target, none when only

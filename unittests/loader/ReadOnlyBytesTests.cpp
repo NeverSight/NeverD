@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <future>
+#include <iterator>
 #include <latch>
 #include <memory>
 #include <optional>
@@ -60,6 +61,52 @@ BinaryImage codeImage() {
   Image.Sections.push_back(std::move(Section));
   Image.BaseRelocations.push_back({OperandVA, 3});
   return Image;
+}
+
+TEST(ReadOnlyBytes, KernelLogFormatIsBoundedByBothStorageAndContract) {
+  auto Image = codeImage();
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.BaseRelocations.clear();
+  auto Kernel = std::make_shared<AArch64LinuxKernelMetadata>();
+  Image.AArch64LinuxKernel = Kernel;
+  constexpr va_t Addr = TextVA + 0x43;
+  constexpr char Bytes[] = "xx\0%u\n\0tail";
+  auto &Text = Image.Segments.front();
+  std::copy(std::begin(Bytes), std::end(Bytes), Text.Data.begin() + 0x40);
+  using ABI = AArch64LinuxRoutineABI;
+  Kernel->RoutineABIs.emplace(TextVA, ABI::WarnPrintk);
+  Kernel->RoutineABIs.emplace(TextVA + 4, ABI::WarnSlowpathFormat);
+  const auto Read = [&](va_t Target = TextVA, unsigned Position = 0) {
+    return Kernel->formatString(Image, Target, Position, Addr);
+  };
+  EXPECT_TRUE(Read().empty());
+  Kernel->EmbeddedData = {{Addr - 3, sizeof(Bytes)}};
+  EXPECT_EQ(Read(), "%u\n");
+  EXPECT_TRUE(Read(TextVA, 1).empty());
+  EXPECT_TRUE(Read(TextVA + 4, 0).empty());
+  EXPECT_EQ(Read(TextVA + 4, 2), "%u\n");
+  EXPECT_TRUE(Read(TextVA + 8, 0).empty());
+  Kernel->ReadOnlyData = {Addr - 3, Addr + 3};
+  EXPECT_TRUE(Read().empty());
+  Kernel->ReadOnlyData.second++;
+  EXPECT_EQ(Read(), "%u\n");
+  Kernel->EmbeddedData.front().second = 6;
+  EXPECT_TRUE(Read().empty());
+  Kernel->EmbeddedData.clear();
+  EXPECT_EQ(Read(), "%u\n");
+  Image.BytePatchRanges.emplace_back(Addr + 1, 1);
+  EXPECT_TRUE(Read().empty());
+  Image.BytePatchRanges.clear();
+  Image.DataPtrRelocSlots.insert(Addr - 4);
+  EXPECT_TRUE(Read().empty());
+  Image.DataPtrRelocSlots.clear();
+  Kernel->ReadOnlyAfterInit = {Addr + 3, Addr + 4};
+  EXPECT_TRUE(Read().empty());
+  Kernel->ReadOnlyAfterInit = {};
+  EXPECT_EQ(Read(), "%u\n");
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  EXPECT_TRUE(Read().empty());
 }
 
 TEST(ReadOnlyBytes, KernelBootWritesOverlapReadOnlyEFIText) {

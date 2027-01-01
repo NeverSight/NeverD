@@ -77,6 +77,7 @@
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
+#include "neverd/ir/low/X86/X64CallRegisterScrub.h"
 #include "neverd/ir/low/X86/X86LinuxRetpoline.h"
 #include "neverd/ir/med/IndirectCallSlot.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
@@ -98,6 +99,7 @@
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/COFF/X64UnwindFrame.h"
 #include "neverd/loader/LinuxKernelTypes.h"
+#include "neverd/loader/Raw/CortexM.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/loader/SymbolSpelling.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
@@ -1812,7 +1814,15 @@ public:
       State &S = States[I];
       if (S.Declared)
         S.NoValue = *S.Declared;
-      else if (S.Settles)
+      // Neither a startup call's leftover R0 nor a scrubbed RAX
+      // establishes a result. Keep a shared subroutine's contract.
+      else if (S.Settles && S.Callers.empty() && S.PathCallers.empty() &&
+               ((S.Func->Entry == Img.Entry && isCortexMResetEntry(Img)) ||
+                S.Scrubbed) &&
+               !Img.functionHasBytePatch(S.Func->Entry)) {
+        S.NoValue = true;
+        S.Settles = false;
+      } else if (S.Settles)
         Candidates.push_back(static_cast<unsigned>(I));
       S.Assumed = S.Settles || handsBackNothing(S);
     }
@@ -1862,6 +1872,7 @@ private:
     /// Its place in the pipeline result.
     size_t Function = 0;
     FunctionFacts Facts;
+    bool Scrubbed = false;
     /// What its declaration says: true for none.
     std::optional<bool> Declared;
     /// The answer came only from the function name, not a typed definition.
@@ -1901,6 +1912,23 @@ private:
   std::vector<State> States;
   std::map<va_t, size_t> IndexOf;
   std::map<va_t, const LowFunc *> LowBodies;
+
+  // A register scrub must cover every return, and the whole sequence
+  // must belong to the returning block. A path can otherwise enter the
+  // tail after an ordinary definition of the register.
+  bool clearsEveryResult(const FunctionFacts &F) const {
+    if (Img.Arch != Arch::X64 || F.Returns.empty())
+      return false;
+    return llvm::all_of(F.Returns, [&](const FunctionFacts::ReturnSite &Site) {
+      const auto &Block = *Site.Block;
+      const auto &Last = Block.Ops.back();
+      if (Last.Opcode != NdOp::RETURN || !Site.Value ||
+          !Site.Value->isConst() || Site.Value->ConstVal != 0)
+        return false;
+      const auto Start = x64CallRegisterScrub(Img, Last.Addr);
+      return Start && Block.StartAddr <= *Start;
+    });
+  }
 
   /// The one body lifted at \p Entry, or null.
   const LowFunc *lowBody(va_t Entry) {
@@ -2335,6 +2363,7 @@ private:
     F.VoidCallClobbers.clear();
     F.RuntimeResults.clear();
     F.Phis = decltype(F.Phis)();
+    S.Scrubbed = S.Settles && clearsEveryResult(F);
     F.Returns = {};
   }
 

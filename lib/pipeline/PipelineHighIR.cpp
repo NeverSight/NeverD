@@ -1801,11 +1801,10 @@ void Pipeline::rebuildHighIR(const BinaryImage &Img,
         if (!BeforeMove)
           BeforeMove.emplace(Sources[FI]);
         if (auto Origin = BeforeMove->lookup(MF.Entry, Branch)) {
-          // A saved test is now the RHS of an assignment; a restructured
-          // if still carries its original (possibly inverted) predicate.
-          const auto S = observeHighStatement(
-              MF.Entry, *Origin,
-              Moved.Kind == StmtKind::Assign ? Moved : Branch);
+          // Keep the identity of the surviving expression. A saved test
+          // becomes an assignment; a counted loop can replace the guard
+          // and the latch with a new induction comparison.
+          const auto S = observeHighStatement(MF.Entry, *Origin, Moved);
           Append(*Origin, S.Expression.lock(), S.Kind, S.StatementKind,
                  S.ExpressionKind);
         }

@@ -961,6 +961,9 @@ json::Object inspectNativeBuffer(MemoryBufferRef Buffer,
     }
     return Out.finish();
   }
+  if ((!InputKind || InputKind == "native") && Magic == file_magic::unknown)
+    if (auto Unreal = inspectUnreal(Buffer, Request, Out))
+      return std::move(*Unreal);
   if (InputKind == "evm" ||
       (!InputKind && Magic == file_magic::unknown &&
        evm::matchEVMInput(std::filesystem::path(std::u8string(

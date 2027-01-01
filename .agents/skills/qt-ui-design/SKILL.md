@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.167"
+  version: "1.170"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Highlight the entire active workbench divider. Separate focus from selection and keep each command group with its feedback."
+  changelog: "Show differences as labeled values. Compare real defaults before stress cases and check what moves while a result is pending."
 ---
 # Qt UI Design
 
@@ -23,6 +23,16 @@ each pointing to the section with its reasons.
 Apply its desktop density and layout guidance in place of
 the generic sizing defaults below; preserve accessibility requirements and the
 user's current instructions.
+
+If installed, use the Emil skills as optional review lenses, not as a
+second design system. Try `break-ui` on a real long label or path,
+`fix-layout-shift` between a keypress and the reply, and
+`emil-design-eng` on the focus and feedback of a frequent action.
+Reserve `improve-animations` for motion that already exists. Use native
+Qt layout, palette and keyboard behavior; do not port browser units,
+easing libraries or a web theme. Show the ordinary window first, then
+label each stress case separately.
+
 Check what Return will do while hovering a different row. Follow a
 popup from hover to open to dismissal. If it takes window activation,
 its origin should still be legible. Check the shortcut against the
@@ -34,6 +44,12 @@ With two panes open, move focus without changing tabs. Can you see
 which pane will receive a key, even in high contrast? Watch for title
 and close-button movement. Change the language without closing F5 and
 check the controls and folded heading together, not just the tab.
+Compare the actual opening size first. Label a narrow layout, a larger
+reading size and a single oversized label as three different tests. In
+a warning, can you see what differs and predict what Return does without
+reading a paragraph? On repeated keyboard navigation, compare the frame
+before the reply to the frame after it. Reserve room for the answer
+instead of animating the shift.
 Compare a whole menu or toolbar before and after, not a sheet of swatches.
 Find the main command in each group without reading the tooltip. Compare
 the same tool in the menu, normal and focus toolbars, then disable it,

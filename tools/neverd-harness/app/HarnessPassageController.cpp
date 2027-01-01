@@ -121,6 +121,11 @@ HarnessController::workbenchPassage(const WorkbenchConversation &preview,
 }
 
 QVariantMap HarnessController::passageThread(const QVariantMap &request) {
+  const auto action = request.value("action").toString();
+  // Closing the workspace also stops follow-ups in hidden conversations.
+  // A workspace client only needs a yes/no answer before it asks to quit.
+  if (!WorkbenchClient && action == "anyRunning")
+    return {{"busy", !PassageRuns.isEmpty()}};
   const auto session = activeSession();
   auto conversation = activeConversation();
   auto threads = conversation.value("passageThreads").toObject();
@@ -131,7 +136,6 @@ QVariantMap HarnessController::passageThread(const QVariantMap &request) {
   if (!source)
     return unavailable();
   const auto id = source->Id;
-  const auto action = request.value("action").toString();
   if (auto it = PassageRuns.constFind(id); it != PassageRuns.cend()) {
     if (action != "cancel")
       return it->State.toVariantMap();

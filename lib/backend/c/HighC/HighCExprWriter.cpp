@@ -25,6 +25,7 @@
 #include "../CVariableName.h"
 #include "../HeaderPrototype.h"
 #include "../LibraryPrototype.h"
+#include "../ReadOnlyImageScalar.h"
 #include "../UnalignedMemory.h"
 #include "../VariadicImportStub.h"
 #include "../WindowsPrintf.h"
@@ -1611,8 +1612,15 @@ std::string HighCWriter::typedText(const HighExpr &E, std::string Text,
 std::string HighCWriter::signedCarrierResult(const HighExpr &E,
                                              std::string Value, int ValuePrec,
                                              uint16_t Size) {
+  // Plain words already wrapped in the unsigned carrier. On the supported
+  // two's-complement C targets, conversion to the signed word of that width
+  // preserves every bit, just like assignment to a local of that type.
+  // Keep bit casts for other representations.
+  const bool Word = (Size == 4 || Size == 8) && isPlainInteger(E.Type) &&
+                    E.Type->Size == Size && E.Type->IsSigned;
   std::string Text =
-      "__builtin_bit_cast(" + typeToC(E.Type) + ", " + Value + ")";
+      Word ? "(" + typeToC(E.Type) + ")(" + Value + ")"
+           : "__builtin_bit_cast(" + typeToC(E.Type) + ", " + Value + ")";
   UnsignedCarrierTexts[&E] = {std::move(Value), ValuePrec};
   if (!isPlainInteger(E.Type))
     return Text;
@@ -2956,14 +2964,17 @@ c_detail::WindowsPrintfCall HighCWriter::printfArguments(const HighExpr &E,
             isUnknownCallOperand(&Arg))
           return {};
         std::optional<va_t> Immediate;
-        if (const auto *Value = unwrapIntegerView(&Arg);
-            Value && Value->Kind == ExprKind::Const &&
+        const auto *Value = unwrapIntegerView(&Arg);
+        if (Value && Value->Kind == ExprKind::Const &&
             Value->ConstProvenance !=
                 ConstantAddressProvenance::AddressFragment &&
             (!Value->ConstVal ||
              Value->ConstProvenance != ConstantAddressProvenance::Scalar))
           Immediate = constAddress(Arg);
-        return {Arg.Type->Size, Arg.Type->Kind == NdTypeKind::Ptr, Immediate};
+        const bool Address = Value && Value->Kind == ExprKind::Const &&
+                             isAddressProvenance(Value->ConstProvenance);
+        return {Arg.Type->Size, Arg.Type->Kind == NdTypeKind::Ptr, Immediate,
+                Address};
       });
 }
 
@@ -3005,16 +3016,16 @@ void HighCWriter::collectPrintfLoadTypes(const HighFunc &Func,
         userDeclaresCallee(Name))
       continue;
     auto Printf = printfArguments(*Call, Name, debugCallArgLimit(*Call));
-    for (size_t I = 0; I < Printf.Tail.size(); ++I) {
-      const auto &Arg = Call->Operands[Printf.Fixed + I];
-      const auto *Value = printfValue(Arg.get(), Printf.Tail[I]);
+    for (const auto &Expected : Printf.Tail) {
+      const auto &Arg = Call->Operands[Expected.Operand];
+      const auto *Value = printfValue(Arg.get(), Expected);
       if (Value->Kind != ExprKind::Var || Value->Var.Kind != MedVar::Temp)
         continue;
       const auto Local = varName(Value->Var);
       if (ValueForward.count(Local) || CopyForward.count(Local) ||
           AddressTakenNames.count(Local) || JoinPhiNames.count(Local))
         continue;
-      if (auto View = printfIntegerView(*Value, Printf.Tail[I]);
+      if (auto View = printfIntegerView(*Value, Expected);
           View && PrintfLoads.emplace(Local, PrintfLoad{View}).second)
         Arguments.insert(&Arg);
     }
@@ -3198,8 +3209,7 @@ void HighCWriter::collectWindowsArguments(
         Arg->Type->Size == 8 && Roles.Forwarded[I].width() == 4)
       Text = "(uint64_t)" + castOperand(Text);
     if (!Text.empty())
-      WindowsArgumentTexts.try_emplace(std::make_pair(&Call, I),
-                                       std::move(Text));
+      CallArgumentTexts.try_emplace(std::make_pair(&Call, I), std::move(Text));
   }
 }
 
@@ -4192,9 +4202,9 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
                           ? c_detail::WindowsPrintfCall{PrintedArgs}
                           : printfArguments(E, External, PrintedArgs);
   PrintedArgs = Printf.Printed;
-  const bool WindowsCall = !WindowsArgumentTexts.empty() &&
-                           (Defined || !External.empty()) &&
-                           PrintedArgs == E.Operands.size();
+  const bool HasArgumentText = !CallArgumentTexts.empty() &&
+                               (Defined || !External.empty()) &&
+                               PrintedArgs == E.Operands.size();
   // The scalar signature the call is bound to, where that declares the callee.
   std::optional<FloatingCallTypes> Bound;
   if (!Defined && !Prototype && HeaderCallee.empty() &&
@@ -4304,9 +4314,9 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         continue;
       }
     }
-    if (WindowsCall && Source == I) {
-      if (auto It = WindowsArgumentTexts.find({&E, static_cast<unsigned>(I)});
-          It != WindowsArgumentTexts.end()) {
+    if (HasArgumentText && Source == I) {
+      if (auto It = CallArgumentTexts.find({&E, static_cast<unsigned>(I)});
+          It != CallArgumentTexts.end()) {
         Note.clear();
         S += SourceRecorder && CurrentFunc
                  ? SourceRecorder->expression(CurrentFunc->Entry, *Op,
@@ -4315,6 +4325,19 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         continue;
       }
     }
+    // At a proved CRT format operand only the bytes through NUL are
+    // read. The same address can also escape, including via %p in this
+    // call. Keep the complete object at those other uses.
+    if (Source == I && I + 1 == Printf.Fixed && NarrowStringAt(I))
+      if (auto Addr = constAddress(*Op))
+        if (auto Text = imageStringLiteral(
+                Opts.Image, *Addr, /*AllowEmpty=*/false,
+                /*Narrow=*/true, SharedRelocations, &SymbolSizes)) {
+          S += SourceRecorder && CurrentFunc
+                   ? SourceRecorder->expression(CurrentFunc->Entry, *Op, *Text)
+                   : *Text;
+          continue;
+        }
     // A Go string passes its address and then its length, and has no
     // terminator: the length the call passes beside the address ends the
     // text the note reads, which would otherwise run on into the next
@@ -4331,6 +4354,13 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
           Count = Length->ConstVal;
     Note = stringArgumentNote(*Op, External, I, Count);
     if (const auto *Expected = Printf.argument(I)) {
+      if (Expected->Split) {
+        const auto Low = exprStr(*Op);
+        ++I;
+        const auto High = exprStr(*E.Operands[I]);
+        S += c_detail::printfWordPair(*Expected, Low, High);
+        continue;
+      }
       const auto *Value = printfValue(Op, *Expected);
       MemoryLoadDestination Read;
       if (Value->Kind == ExprKind::Load)
@@ -4341,7 +4371,7 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       if (auto Printed = printedIntegerType(*Value);
           Printed && c_detail::printfIntegerSign(*Expected, Printed->first) ==
                          Printed->second) {
-        S += Text;
+        S += c_detail::printfTypedArgument(*Expected, Text);
         continue;
       }
       S += c_detail::printfArgument(*Expected, Text,
@@ -10789,11 +10819,19 @@ std::string HighCWriter::intrinsicInstructionComment(const HighExpr &E) const {
 
 std::string HighCWriter::callStatementText(const HighExpr &Call) {
   std::string Text = statementCallText(Call);
-  // A function pointer has no declaration carrying the call site's
-  // noreturn proof. Keep the stop in the same statement as the call so it
-  // cannot close the other path of a conditional or an exception handler.
-  if (Call.IsIndirectCall && Call.DoesNotReturn &&
-      Call.IntrinsicId == Intrinsic::None)
+  // A function pointer or a callee also called on a returning path has
+  // no declaration carrying this site's noreturn proof. Keep the stop in
+  // the same statement so it cannot close a sibling path or a handler.
+  // A bound Darwin runtime call is emitted by name even when the machine
+  // call went through an import slot. Its declaration carries that proof.
+  const auto &Hint = Call.SourceCallHint;
+  const bool DeclaredNoReturn =
+      Hint && Hint->CallKind == SourceCallTypeHint::Kind::DarwinRuntimeCall &&
+      Hint->DoesNotReturn;
+  if (Call.DoesNotReturn && Call.IntrinsicId == Intrinsic::None &&
+      !DeclaredNoReturn &&
+      (Call.IsIndirectCall ||
+       (!Hint && !NoReturnCallTargets.count(callIdentifier(Call)))))
     Text = "(" + Text + ", __builtin_unreachable())";
   if (Call.IntrinsicId == Intrinsic::A64_ShadowCallStackPop ||
       aarch64PointerCRequiresDiscard(Call.IntrinsicId))
@@ -12012,12 +12050,7 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
           // value is the address the backing's initializer spells, not the
           // number the file holds.
           const uint16_t Size = E.Type ? E.Type->Size : 0;
-          const uint32_t PointerBytes = Opts.Image->getPointerSize();
-          const va_t Reach = PointerBytes ? PointerBytes - 1 : 7;
-          if (E.MemoryOrdering == NdMemoryOrdering::None &&
-              !hasRelocationProvenanceIn(*Opts.Image,
-                                         *VA >= Reach ? *VA - Reach : 0,
-                                         *VA + Size, SharedRelocations))
+          if (E.MemoryOrdering == NdMemoryOrdering::None)
             if (const auto Imm = foldReadonlyScalar(*VA, Size)) {
               if (const auto Float = floatConstantText(*Imm, E.Type))
                 return *Float;
@@ -12993,32 +13026,10 @@ bool HighCWriter::isPlainNumber(const HighExpr &Const) const {
 std::optional<uint64_t> HighCWriter::foldReadonlyScalar(va_t Addr,
                                                         uint16_t Size) const {
   if (!isImageDataAddress(Addr) || !Opts.Image ||
-      DataSymbolBindings->count(Addr) ||
-      overlapsRuntimeCallablePointerSlot(*Opts.Image, Addr, Size,
-                                         SharedRelocations) ||
-      Opts.Image->hasMachOAuthenticatedPointerIn(Addr, Size))
+      DataSymbolBindings->count(Addr))
     return std::nullopt;
-  const Segment *Seg = Opts.Image->getSegmentFor(Addr);
-  if (!Seg || Seg->isWritable() ||
-      !Opts.Image->readOnlyAfterRelocations(Addr, Size))
-    return std::nullopt;
-  if (Size != 1 && Size != 2 && Size != 4 && Size != 8)
-    return std::nullopt;
-  const uint8_t *Bytes = Opts.Image->readVA(Addr, Size);
-  if (!Bytes)
-    return std::nullopt;
-  switch (Size) {
-  case 1:
-    return Bytes[0];
-  case 2:
-    return readTargetEndian<uint16_t>(Bytes, archLittleEndian(Opts.TheArch));
-  case 4:
-    return readTargetEndian<uint32_t>(Bytes, archLittleEndian(Opts.TheArch));
-  case 8:
-    return readTargetEndian<uint64_t>(Bytes, archLittleEndian(Opts.TheArch));
-  default:
-    return std::nullopt;
-  }
+  return foldReadOnlyImageScalar(*Opts.Image, Opts.TheArch, Addr, Size,
+                                 SharedRelocations);
 }
 
 std::optional<std::string> HighCWriter::imageObjectName(va_t Addr) const {

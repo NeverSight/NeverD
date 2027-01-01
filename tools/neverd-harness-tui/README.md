@@ -179,6 +179,7 @@ Other messages keep their order. Stopping a task pauses the queue.
 | Enter | With confirmed bracketed paste, send when idle or use the selected follow-up action (queue by default) during a task. On other terminals, insert a newline. In a picker, select the highlighted row. |
 | Ctrl-F | Search the current conversation, including long replies. Choose an occurrence and press Enter. Ctrl-G and Alt-G move between matches. F4 opens that turn’s evidence. Esc returns to the latest message. |
 | Ctrl-L | Choose the interface language for this session. |
+| Ctrl-T | Open the conversation map without changing the draft. In the file editor, switch buffers. |
 | Ctrl-N | Insert a newline in the draft. |
 | F5 | Send the draft, or queue it when a turn is running. Bracketed paste preserves tabs and empty lines, and normalizes CRLF to one newline. Pasted text stays in the editor until submitted. |
 | F6 / F7 | Add the draft to the running turn / stop that turn. |
@@ -223,10 +224,10 @@ project path and the time of the last message in your local time zone.
 | Area | Commands | What you can do |
 | --- | --- | --- |
 | Navigation | `/workspace`, `/resume`, `/next`, `/previous`, `/back`, `/forward` | Switch projects and conversations, then revisit a previous location. |
-| Conversation | `/new`, `/rename`, `/pin`, `/export`, `/archive`, `/archived`, `/delete` | Manage conversations and restore archived ones. `/export notes.md` creates a new file. `/export` also offers clipboard export. |
+| Conversation | `/new`, `/rename`, `/pin`, `/export`, `/archive`, `/archived`, `/delete`, `/related` | Manage conversations and find chats with shared references. `/export notes.md` creates a new file. `/export` also offers clipboard export. |
 | Collaboration | `/coordination`, `/collab` | [Share work in one project or connect to a channel](#work-with-another-conversation). |
 | Side chats | `/side`, `/main`, `/inherited`, `/history`, `/prompts` | Browse side chats and inherited messages, or recall an earlier question. `/history` opens prompt history in the main conversation and side chat history in a side chat. |
-| Replies | `/find`, `/messages`, `/links`, `/outline`, `/copy`, `/edit` | Revisit a passage, open a file location, copy an answer or code block and inspect timing and recovery options. `/copy 2` selects the second most recent completed reply. |
+| Replies | `/map`, `/find`, `/messages`, `/links`, `/outline`, `/copy`, `/edit` | Find questions and citations, ask about a passage, open a file location or copy a code block. `/copy 2` selects the second most recent completed reply. |
 | Alternatives | `/branch`, `/fork`, `/rewind`, `/transfer` | Continue from a message, rewind to a question or review what will be quoted in a new chat. |
 | In progress | `/stash`, `/queue`, `/progress`, `/stop`, `/execution` | Swap drafts, edit queued questions, inspect active tools and review a turn’s execution. |
 | Context | `/context`, `/image`, `/attachments`, `/detach`, `/preview`, `/compact`, `/usage` | Add an excerpt or image, check what the next request will include, manage summaries and set usage alerts. Type **@** at the start of a word at the end of the draft to add context. |
@@ -296,12 +297,13 @@ for the local two-client setup and channel visibility rules.
 
 ## Work with a reply
 
-Open `/map` for the current conversation. Type a question, heading,
-saved quote, citation number or research step to filter the list. For
+Press **Ctrl-T** or open `/map` for the current conversation. Type a question, heading,
+saved quote, follow-up, citation number or research step to filter the list. For
 example, `/map [1]` finds each occurrence of the first numbered citation.
 Press **Enter** to open a saved record and **Esc** to see the cited line.
 The map uses the same numbered links as the transcript. Examples in code
 blocks stay literal. Opening a destination leaves the draft intact.
+Open the map again to resume at the current section or citation.
 
 Open `/messages` to select a saved question or reply. The reply outline
 jumps to a heading or code block. Choose a numbered block to copy it, add it
@@ -310,6 +312,40 @@ the whole block. Chat wraps prose between words when space allows. For code
 and tables it keeps the original spacing and uses the available columns.
 Headings, emphasis, links and fenced code use the reading theme. The terminal
 uses the GUI's language names and fenced code aliases.
+
+### Ask about one passage
+
+In the main chat, open `/messages`, highlight a question or reply and press
+**F6** for details. Use **Ctrl-F** to find the passage and **F6** to select it.
+Adjust the selection with the arrow keys or drag with `--mouse`. Press
+**F5** on the selection to open **Ask separately**. To ask about the entire
+message, choose **Ask separately** directly from its actions.
+
+Review the quote with **F6**. **Enter** opens the follow-up editor from the
+reader. In the editor, **Enter** inserts a line, **Esc** saves the draft and
+**F5** sends it. The model receives the selected passage, your question and
+the earlier turns in this thread. It gets no tools or main conversation
+history. **Esc** returns to chat while the answer streams. Reopen the
+thread from `/map` to see its progress. **F7** stops the follow-up and
+keeps its question as a draft. Quitting asks before stopping active work.
+If the URL or model is missing, **F5** saves the question and opens model
+settings. **F9** opens the same settings directly. Saving or cancelling
+returns to the selected passage. Press **F5** again when ready to send.
+
+If the runtime disconnects during an edit, press **Ctrl-R**, then
+**Ctrl-P → View interrupted input · Follow-ups**. Check the quote and
+press **Enter** to restore the question in that thread. If the draft or
+answer version changed, you can still copy the interrupted text. Recovery
+never sends a request or puts the question in the main draft.
+
+Use `/map` or the message's **Follow-ups** entry to return. Each answer
+version keeps its own thread. Selecting a different passage while a draft
+exists asks before changing the quote. In the follow-up reader, **F6**
+offers **Go to source** and the option to quote a specific answer back into
+the main draft. Confirm with **Y** to attach it.
+
+Use a matching CLI for passage threads and related chats. With older
+runtimes, the terminal keeps the existing Quote and side chat actions.
 
 ### Try another answer
 
@@ -669,7 +705,10 @@ POSIX sign-in test uses a local CLI fixture to check the code screen, copy
 confirmation, retry and cancellation without contacting an identity provider.
 
 With a matching runtime, the revisions test switches main and side answers,
-reopens a saved conversation and checks the drafts and request count. The
+reopens a saved conversation and checks the drafts and request count.
+The related chats test distinguishes the latest matching question from
+similar or unsent excerpts. The passage test checks exactly what reaches
+the model, stops a streaming follow-up and reopens the saved draft. The
 approvals test declines a single request, cancels a proposed rule, verifies
 a saved rule after restart and resets it. With the real worker, the revision
 evidence test restores an earlier answer, checks that **F4** targets that

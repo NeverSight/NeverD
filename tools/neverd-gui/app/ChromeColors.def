@@ -189,7 +189,7 @@ NEVERD_CHROME_COLOR(WindowShadow, "#30000000", "#66000000", "#00000000",
 NEVERD_CHROME_COLOR(TabBar, "#ECEEF0", "#292A2C", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(TabActive, "#FFFFFF", "#1E1E1E", "#FFFFFF", "#000000")
 // Hover moves away from the page color so it never resembles selection.
-NEVERD_CHROME_COLOR(TabHover, "#DEE6EE", "#323A40", "#FFFFFF", "#000000")
+NEVERD_CHROME_COLOR(TabHover, "#DEE6EE", "#29333B", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(TabHoverText, "#435665", "#B7C4D0", "#292929", "#FFFFFF")
 NEVERD_CHROME_COLOR(TabUnfocusedText, "#494949", "#C8C8C8", "#292929",
                     "#FFFFFF")

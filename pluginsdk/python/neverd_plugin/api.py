@@ -1196,6 +1196,8 @@ class Session:
     def load_split_btf(self, kernel: os.PathLike[str] | str) -> None:
         """Read the loaded Linux module's split BTF against its exact kernel build.
 
+        A module with .BTF.base uses that dictionary to relocate type IDs
+        and string offsets. Missing or ambiguous matches fail the pairing.
         A failed pairing preserves the existing types. Loading a different
         image clears the selection. Use local_type() to query either table.
         """

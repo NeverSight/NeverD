@@ -172,8 +172,8 @@ Esc      Retour</translation>
       <translation>Enter Appliquer   Esc Annuler</translation>
     </message>
     <message>
-      <source>Ctrl-N New line</source>
-      <translation>Ctrl-N Nouvelle ligne</translation>
+      <source>%1 New line</source>
+      <translation>%1 Nouvelle ligne</translation>
     </message>
     <message>
       <source>Ctrl-P Commands</source>

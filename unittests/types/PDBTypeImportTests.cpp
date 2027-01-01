@@ -23,6 +23,7 @@
 
 #include <cstdlib>
 #include <gtest/gtest.h>
+#include <string>
 #include <vector>
 
 using namespace neverd::types;
@@ -344,6 +345,34 @@ TEST(PDBTypeImport, BasesLieWhereTheCompilerPutsThem) {
   EXPECT_EQ(shapeOf(recordOf(*Library, "Wrapped")),
             "struct{baseclass_0@0 G@4}");
   EXPECT_TRUE(Stats.NestingMismatches.empty());
+}
+
+TEST(PDBTypeImport, PublishesOwnedNamesInFirstRecordOrder) {
+  const std::string First = "LongRecordNameBeforeItsDefinition";
+  PDBTypeImportStats Stats;
+  const auto Library = [&] {
+    TypeStream Types;
+    Types.forward(First);
+    Types.constant(Int64);
+    Types.record("Second", 4, {TypeStream::data("X", Int32, 0)});
+    Types.record(First, 4, {TypeStream::data("Small", Int32, 0)});
+    Types.forward("Third");
+    Types.record(First, 8, {TypeStream::data("Large", Int64, 0)});
+    Types.record(First, 8, {TypeStream::data("Other", Int64, 0)});
+    return Types.read(llvm::pdb::PDB_Machine::Amd64, Stats);
+  }();
+
+  ASSERT_NE(Library, nullptr);
+  const auto All = Library->types();
+  ASSERT_EQ(All.size(), 3u);
+  EXPECT_EQ(All[0]->Name, First);
+  EXPECT_EQ(All[1]->Name, "Second");
+  EXPECT_EQ(All[2]->Name, "Third");
+  EXPECT_EQ(Library->find(First), All[0]);
+  EXPECT_EQ(shapeOf(recordOf(*Library, First)), "struct{Large@0}");
+  EXPECT_FALSE(recordOf(*Library, "Third").Defined);
+  EXPECT_EQ(Stats.Structs, 2u);
+  EXPECT_EQ(Stats.DeclaredOnly, 1u);
 }
 
 // Two functions may each have a class of one name.  The name stands for the

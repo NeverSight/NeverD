@@ -44,6 +44,7 @@
 
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Verifier.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -657,6 +658,63 @@ TEST(ReturnContracts, DefinitionsAndCallsUseTheSameRuntimePrototype) {
   MedFunc Scalar = function(CalleeEntry, {block({seed(), returning(rax(0))})});
   Scalar.Name = "malloc";
   EXPECT_EQ(settle({Scalar}), std::vector<bool>{false});
+}
+
+TEST(ReturnContracts, OnlyTheImageEntryNamedByTheCortexMResetVectorIsVoid) {
+  constexpr va_t Reset = 0x1080, Fault = 0x10c0;
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.ARMMicrocontrollerProfile = true;
+  Image.Entry = Reset;
+  Segment Text;
+  Text.VA = 0x1000;
+  Text.Size = 0x100;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.resize(Text.Size);
+  llvm::support::endian::write32le(Text.Data.data(), 0x20008000);
+  llvm::support::endian::write32le(Text.Data.data() + 4, Reset | 1);
+  llvm::support::endian::write32le(Text.Data.data() + 12, Fault | 1);
+  Image.Segments.push_back(std::move(Text));
+
+  auto NoResult = [&](va_t Entry, const DebugContext *Debug = nullptr,
+                      bool Shared = false) {
+    auto R0 = inRegister(armreg::R0, 4, 0, 1);
+    R0.TheArch = Arch::ARM;
+    auto F = function(
+        Entry, {block({operation(NdOp::COPY, R0, {MedVar::makeConst(7, 4)}),
+                       returning(R0)})});
+    F.ReturnType = NdType::makeInt(4);
+    PipelineResult Result;
+    Result.MedFuncs.push_back(std::move(F));
+    if (Shared) {
+      auto Target =
+          MedVar::makeConst(Entry, 4, ConstantAddressProvenance::CodeAddress);
+      auto Caller = function(
+          CallerEntry,
+          {block({operation(NdOp::CALL, R0, {Target}), returning(R0)})});
+      Caller.ReturnType = NdType::makeInt(4);
+      Result.MedFuncs.push_back(std::move(Caller));
+    }
+    settleReturnContracts(Image, Result, Debug);
+    return Result.MedFuncs.front().ReturnsNoValue;
+  };
+  EXPECT_TRUE(NoResult(Reset));
+  EXPECT_FALSE(NoResult(Reset, nullptr, /*Shared=*/true));
+  EXPECT_FALSE(NoResult(Fault));
+  DeclaringDebugContext Debug;
+  Debug.Returns[Reset] = NdType::makeInt(4);
+  EXPECT_FALSE(NoResult(Reset, &Debug));
+  Image.Entry = Fault;
+  EXPECT_FALSE(NoResult(Reset));
+  EXPECT_FALSE(NoResult(Fault));
+  Image.Entry = Reset;
+  Image.ARMMicrocontrollerProfile = false;
+  EXPECT_FALSE(NoResult(Reset));
+  Image.ARMMicrocontrollerProfile = true;
+  Image.Segments.front().Data[4] &= ~1u;
+  EXPECT_FALSE(NoResult(Reset));
 }
 
 TEST(ReturnContracts, ItaniumConstructionNamesRespectTheTargetABI) {
@@ -4900,6 +4958,64 @@ LowFunc liftedCode(Arch Target, std::vector<uint8_t> Bytes) {
   Decoder Decode;
   EXPECT_TRUE(Decode.init(Image));
   return CFGBuilder().build(Image, Decode, CalleeEntry);
+}
+
+TEST(ReturnContracts, ClearingCallUsedRegistersIsNotAnIntegerResult) {
+  // GCC -fzero-call-used-regs=all, SysV x64. A real return of zero
+  // clears EAX before the x87 stack, not among the discarded registers.
+  for (bool ZeroResult : {false, true}) {
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Format = BinaryFormat::ELF;
+    Image.Bits = Bitness::Bits64;
+    Image.Base = Image.Entry = CalleeEntry;
+    Segment Code;
+    Code.VA = CalleeEntry;
+    Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    auto &B = Code.Data;
+    B = {0x89, 0x37}; // *rdi = esi
+    if (ZeroResult)
+      B.insert(B.end(), {0x31, 0xc0});
+    for (int I = 0; I < 8; ++I)
+      B.insert(B.end(), {0xd9, 0xee}); // fldz
+    for (int I = 0; I < 8; ++I)
+      B.insert(B.end(), {0xdd, 0xd8}); // fstp st(0)
+    if (!ZeroResult)
+      B.insert(B.end(), {0x31, 0xc0});
+    B.insert(B.end(), {0x31, 0xd2, 0x31, 0xc9, 0x31, 0xf6, 0x31, 0xff});
+    for (unsigned I = 0; I < 8; ++I)
+      B.insert(B.end(), {0x66, 0x0f, 0xef, static_cast<uint8_t>(0xc0 + I * 9)});
+    for (unsigned I = 0; I < 4; ++I)
+      B.insert(B.end(), {0x45, 0x31, static_cast<uint8_t>(0xc0 + I * 9)});
+    for (unsigned I = 0; I < 8; ++I)
+      B.insert(B.end(),
+               {0x66, 0x45, 0x0f, 0xef, static_cast<uint8_t>(0xc0 + I * 9)});
+    B.push_back(0xc3);
+    Code.Size = Code.FileSz = B.size();
+    auto Function = Symbol::makeFunc(CalleeEntry, B.size());
+    Function.Name = "set_value";
+    Image.Symbols.push_back(std::move(Function));
+    Image.Segments.push_back(std::move(Code));
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {CalleeEntry};
+    llvm::LLVMContext Context;
+    auto Result = Pipeline().run(Image, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.MedFuncs.size(), 1u);
+    EXPECT_EQ(Result.MedFuncs.front().ReturnsNoValue, !ZeroResult);
+    CEmitterOptions COptions;
+    COptions.TheArch = Image.Arch;
+    COptions.Format = Image.Format;
+    COptions.Image = &Image;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, COptions));
+    EXPECT_EQ(Source.find("void set_value(") != std::string::npos, !ZeroResult);
+    EXPECT_EQ(Source.find("zero_call_used_regs(\"all\")") != std::string::npos,
+              !ZeroResult);
+    EXPECT_EQ(Source.find("fldz") != std::string::npos, ZeroResult);
+  }
 }
 
 TEST(ReturnComputations, AResultMadeForAReturnAloneShowsAValue) {

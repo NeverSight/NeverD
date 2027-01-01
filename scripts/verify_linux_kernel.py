@@ -246,6 +246,135 @@ def check_memory_ops(request, arch):
     return counts
 
 
+def check_seq_file(request, arch):
+    """Check seq_file writers against the raw, in-memory guest layout."""
+    entries = {}
+    for name in ("seq_putc", "seq_write", "seq_puts", "__seq_puts"):
+        result = request("lookup", instance_id="core", symbol=name)
+        if result["found"]:
+            entries[name] = result["address"]
+    for name in ("seq_putc", "seq_write"):
+        require(name in entries, f"missing {name}")
+    require("seq_puts" in entries or "__seq_puts" in entries, "missing seq_puts and __seq_puts")
+    width = 4 if arch == "x86" else 8
+    counts = dict.fromkeys(entries, 0)
+
+    def word(value):
+        return value.to_bytes(width, "little")
+
+    def invoke(name, payload, offset, room):
+        # Guard bytes expose writes past the guest word or record.
+        size = offset + room
+        seq = bytearray(b"\xad" * width + bytes(width) + word(size) +
+                        word(int(offset != 0)) + word(offset) + b"\xcd" * 32)
+        data = bytearray(b"\x91" * (size + 19))
+        arguments = [{"buffer": 0, "offset": width}]
+        buffers = [{"size": len(seq), "input_hex": seq.hex(), "capture": True,
+                    "pointers": [{"at": width, "buffer": 1, "offset": 7}]},
+                   {"size": len(data), "input_hex": data.hex(), "capture": True}]
+        if name == "seq_putc":
+            arguments.append({"value": payload[0]})
+        else:
+            arguments.append({"buffer": 2})
+            buffers.append({"size": len(payload) + 16, "input_hex": payload.hex(),
+                            "capture": True})
+            if name == "seq_write":
+                arguments.append({"value": len(payload)})
+        request("invoke", invocation={"entry": entries[name], "abi": KERNEL_ABI[arch],
+                                      "arguments": arguments, "buffers": buffers})
+        event = request("run")
+        label = f"{name}({len(payload)} bytes, {offset} used, {room} free)"
+        if event.get("reason") != "invocation_complete":
+            raise ValueError(f"{label} stopped {event}")
+        result = event["invocation"]
+        head, dest, *source = result["buffers"]
+        seq[width:2 * width] = word(int(dest["address"], 16) + 7)
+        count = offset + min(room, len(payload))
+        seq[4 * width:5 * width] = word(count)
+        fits = len(payload) < room or (name == "seq_putc" and room == 1)
+        if fits:
+            data[7 + offset:7 + offset + len(payload)] = payload
+        if name == "seq_write":
+            value = int(result["value"], 16) & 0xffffffff
+            require(value == (0 if fits else 0xffffffff), f"{label} wrong return code")
+        require(bytes.fromhex(head["bytes_hex"]) == seq, f"{label} wrong seq_file fields")
+        require(bytes.fromhex(dest["bytes_hex"]) == data, f"{label} wrong destination")
+        if name != "seq_putc":
+            require(len(source) == 1 and bytes.fromhex(source[0]["bytes_hex"]) == payload + bytes(16),
+                    f"{label} changed the source")
+        counts[name] += 1
+
+    for name in entries:
+        if name == "seq_putc":
+            for offset in (0, 3, 31):
+                for room in (0, 1, 2):
+                    invoke(name, b"\xe5", offset, room)
+            continue
+        for size in (0, 1, 5, 32, 129):
+            payload = (bytes(range(size)) if name == "seq_write" else b"z" * size)
+            for room in sorted({0, max(0, size - 1), size, size + 1}):
+                invoke(name, payload, (size * 3) % 17, room)
+    return counts
+
+
+def check_tty_baud(request, arch):
+    """Check tty_termios_encode_baud_rate on x86 and arm64 ktermios."""
+    name = "tty_termios_encode_baud_rate"
+    result = request("lookup", instance_id="core", symbol=name)
+    require(result["found"], f"missing {name}")
+    rates = (0, 50, 75, 110, 134, 150, 200, 300, 600, 1200, 1800, 2400, 4800,
+             9600, 19200, 38400, 57600, 115200, 230400, 460800, 500000, 576000,
+             921600, 1000000, 1152000, 1500000, 2000000, 2500000, 3000000,
+             3500000, 4000000)
+    # Input speed, output speed, initial and expected c_cflag. BOTHER (0x1000)
+    # requests an exact match. Input speed bits are shifted left by 16.
+    cases = (
+        (9600, 0, 0x100014b0, 0x4b0),
+        (0, 57600, 0, 0x1001),
+        (9600, 115200, 0, 0x000d1002),
+        (9600, 115200, 0xffffffff, 0xeffdfff2),
+        (9601, 9600, 0x100014b0, 0x100004bd),
+        (9600, 9601, 0x1000, 0x000d1000),
+        (9600, 9601, 0x10000000, 0x000d000d),
+        (9740, 9740, 0, 0xd),
+        (9740, 9740, 0x1000, 0x1000),
+        (9740, 9740, 0x10000000, 0x1000000d),
+        (9400, 9788, 0x123404b1, 0x123004bd),
+        (12345, 67890, 0, 0x10001000),
+        (120000, 120000, 0, 0x1000),
+        (1, 50, 0x10000000, 0x10000001),
+        (4200000000, 0xffffffff, 0, 0x10001000),
+    )
+
+    def invoke(ispeed, ospeed, initial, flags):
+        # Eight guard bytes on either side of the 44-byte ktermios.
+        expected = bytearray(range(60))
+        struct.pack_into("<I", expected, 16, initial)
+        request("invoke", invocation={
+            "entry": result["address"], "abi": KERNEL_ABI[arch],
+            "arguments": [{"buffer": 0, "offset": 8}, {"value": ispeed}, {"value": ospeed}],
+            "buffers": [{"size": len(expected), "input_hex": expected.hex(), "capture": True}],
+        })
+        event = request("run")
+        label = f"{name}({ispeed}, {ospeed}, c_cflag={initial:#x})"
+        if event.get("reason") != "invocation_complete":
+            raise ValueError(f"{label} stopped {event}")
+        buf, = event["invocation"]["buffers"]
+        actual = bytes.fromhex(buf["bytes_hex"])
+        struct.pack_into("<I", expected, 16, flags)
+        struct.pack_into("<II", expected, 44, ispeed if ospeed else 0, ospeed)
+        require(actual == expected, f"{label} wrong ktermios or guard bytes "
+                f"(expected {expected.hex()}, got {actual.hex()})")
+
+    for index, rate in enumerate(rates):
+        # B0..B38400 use 0..15. Higher rates start at B57600 (0x1001).
+        encoded = index if index < 16 else 0x1001 + index - 16
+        invoke(rate, rate, 0x4b0, 0x4b0 | encoded)
+    for case in cases:
+        invoke(*case)
+    return {"standard": len(rates), "edge": len(cases)}
+
+
 def check_calendar(request, arch):
     """Exercise time64 and the available RTC helpers without reading a host clock."""
     entries = {}
@@ -426,11 +555,13 @@ def call(cli, directory, options, arch, configured_hz):
     if options.mount_options:
         config["environment"]["heap"] = {"size": 8192, "fill": 0xa5}
     paused = (options.parameters or options.ticks or options.edge_cases or
-              options.bit_counts or options.mount_options or options.memory_ops or options.calendar)
+              options.bit_counts or options.mount_options or options.memory_ops or
+              options.seq_file or options.tty_baud or options.calendar)
     if paused:
         config["run"]["pause_stages"] = ["loaded"]
         if arch == "aarch64" and (options.parameters or options.ticks or options.mount_options or
-                                  options.memory_ops or options.calendar):
+                                  options.memory_ops or options.seq_file or options.tty_baud or
+                                  options.calendar):
             config["environment"].update(current_task={"size": 16384},
                                          shadow_call_stack=True)
     for name, value in (("modules", modules), ("call", config)):
@@ -479,6 +610,10 @@ def call(cli, directory, options, arch, configured_hz):
                     checks["bit_counts"] = check_bit_counts(request, arch)
                 if options.memory_ops:
                     checks["memory_ops"] = check_memory_ops(request, arch)
+                if options.seq_file:
+                    checks["seq_file"] = check_seq_file(request, arch)
+                if options.tty_baud:
+                    checks["tty_baud"] = check_tty_baud(request, arch)
                 if options.calendar:
                     checks["calendar"] = check_calendar(request, arch)
                 if options.parameters:
@@ -648,6 +783,8 @@ def check_image(cli, path, options):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--neverd", default="neverd", help="CLI path")
+    parser.add_argument("--kernel-image", metavar="NAME",
+                        help="exact kernel .img from each Android ZIP or full OTA")
     parser.add_argument("--decompile", action="store_true",
                         help="check int_sqrt graphs by name and address, then normal, LLVM and Fast output")
     parser.add_argument("--backend", choices=("unicorn", "kvm", "hvf", "whp"),
@@ -656,6 +793,10 @@ def main():
                         help="check guest word boundaries for int_sqrt against Python math.isqrt")
     parser.add_argument("--memory-ops", action="store_true",
                         help="check memset, memcpy, overlapping memmove and unsigned-byte memcmp")
+    parser.add_argument("--tty-baud", action="store_true",
+                        help="check TTY baud encodings, numeric speeds and ktermios bounds")
+    parser.add_argument("--seq-file", action="store_true",
+                        help="check seq_file writers, source bytes, counts and overflow")
     parser.add_argument("--calendar", action="store_true",
                         help="check time64 calendar conversions and available RTC functions")
     parser.add_argument("--bit-counts", action="store_true",
@@ -676,6 +817,10 @@ def main():
         parser.error("--edge-cases requires --backend")
     if args.memory_ops and not args.backend:
         parser.error("--memory-ops requires --backend")
+    if args.tty_baud and not args.backend:
+        parser.error("--tty-baud requires --backend")
+    if args.seq_file and not args.backend:
+        parser.error("--seq-file requires --backend")
     if args.calendar and not args.backend:
         parser.error("--calendar requires --backend")
     if args.bit_counts and not args.backend:
@@ -689,13 +834,26 @@ def main():
     cli = shutil.which(args.neverd)
     if not cli or args.timeout < 1:
         parser.error("provide an executable CLI and a positive timeout")
+    cli = str(Path(cli).resolve())
+    if args.kernel_image is not None:
+        if __package__:
+            from .linux_image_zip import selected_images
+        else:
+            from linux_image_zip import selected_images
     failed = False
     for path in args.images:
         try:
-            result = check_image(str(Path(cli).resolve()), path, args)
+            if args.kernel_image is None:
+                result = check_image(cli, path, args)
+            else:
+                with selected_images(path, [args.kernel_image]) as files:
+                    result = check_image(cli, files[args.kernel_image], args)
+                result["image"] = str(path)
         except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
             result = {"image": str(path), "error": str(error)}
             failed = True
+        if args.kernel_image is not None:
+            result["kernel_image"] = args.kernel_image
         print(json.dumps(result), flush=True)
     return int(failed)
 

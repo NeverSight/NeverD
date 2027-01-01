@@ -93,6 +93,21 @@ void InternalNoReturnIndex::trimMemoizedProofs(size_t MaxAnswers) {
   }
 }
 
+void InternalNoReturnIndex::configureCalleeBuilder(CFGBuilder &Builder,
+                                                   unsigned Depth) const {
+  Builder.setKnownFuncEntries(KnownFuncEntries);
+  Builder.setNoReturnTargetIndex(NoReturnTargets);
+  Builder.setAbsoluteRelocationRootIndex(Roots);
+  Builder.setExecutableCodeOwnerIndex(CodeOwners);
+  Builder.setNoReturnCalleeProver(this, Depth);
+  if (Img.Arch != Arch::AArch64)
+    return;
+  std::call_once(MachineOutlinedEntriesReady, [&] {
+    MachineOutlinedEntries = machineOutlinedRoutineEntries(Img);
+  });
+  Builder.setMachineOutlinedRoutines(Img, MachineOutlinedEntries);
+}
+
 bool InternalNoReturnIndex::neverReturns(va_t Target, unsigned Depth) const {
   Target = localNoReturnCallee(Img, Target);
   if (const auto Stated = Img.userNoReturnAt(Target))
@@ -113,17 +128,7 @@ bool InternalNoReturnIndex::neverReturns(va_t Target, unsigned Depth) const {
   bool Proved = false;
   if (Dec.init(Img)) {
     CFGBuilder Builder;
-    Builder.setKnownFuncEntries(KnownFuncEntries);
-    Builder.setNoReturnTargetIndex(NoReturnTargets);
-    Builder.setAbsoluteRelocationRootIndex(Roots);
-    Builder.setExecutableCodeOwnerIndex(CodeOwners);
-    Builder.setNoReturnCalleeProver(this, Depth + 1);
-    if (Img.Arch == Arch::AArch64) {
-      std::call_once(MachineOutlinedEntriesReady, [&] {
-        MachineOutlinedEntries = machineOutlinedRoutineEntries(Img);
-      });
-      Builder.setMachineOutlinedRoutines(Img, MachineOutlinedEntries);
-    }
+    configureCalleeBuilder(Builder, Depth + 1);
     // These proofs consume only the graph. The calls within it still use
     // NoReturnTargets and the image's explicit overrides. Looking up the
     // discarded display name would scan the symbols for each new target.

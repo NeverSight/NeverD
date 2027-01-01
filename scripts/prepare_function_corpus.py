@@ -16,16 +16,17 @@ import tempfile
 
 if __package__:
     from . import benchmark_binary_diff_corpus as dwarf, function_corpus as fc
-    from .function_corpus_source import extract_definitions
+    from .function_corpus_source import extract_definitions, integer
     from .function_corpus_verifier import validate_vectors
 else:
     import benchmark_binary_diff_corpus as dwarf
     import function_corpus as fc
-    from function_corpus_source import extract_definitions
+    from function_corpus_source import extract_definitions, integer
     from function_corpus_verifier import validate_vectors
 
 TARGETS = ("x86_64", "aarch64")
 LEVELS = ("O1", "Os")
+SUPPORTED_LEVELS = ("O0", "O1", "O2", "Os")
 DEBUG_ROOT = Path("/neverd-function-corpus")
 FLAGS = ["-std=c11", "-ffreestanding", "-nostdinc", "-fno-builtin", "-fno-pic",
          "-fno-stack-protector", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
@@ -39,6 +40,7 @@ def validate_unit(unit):
         fc.require(isinstance(value, str) and value.strip() and
                    value.strip().lower() not in ("unknown", "noassertion"), "missing " + field)
     fc.require(unit.get("split") in ("train", "valid", "test", "regression"), "invalid split")
+    fc.require(unit.get("profile", "u64x3") in ("u64x3", integer.PROFILE), "unknown source profile")
     usage = unit.get("usage")
     fc.require(usage in ("training", "evaluation") and
                (unit["split"] != "train" or usage == "training"), "usage does not permit split")
@@ -97,6 +99,9 @@ def _executable_text(stripped, names):
 
 def build_unit(unit, source, vectors, arch, level, tools, output, rejected, builds):
     flags = ["-target", arch + "-unknown-linux-gnu", "-" + level, *FLAGS]
+    profile = unit.get("profile", "u64x3")
+    if profile == integer.PROFILE:
+        flags.extend(("-fwrapv", "-fsigned-char", "-Werror=uninitialized", "-Werror=unsequenced"))
     context = {"unit": unit["id"], "arch": arch, "level": level}
 
     def reject(name, reason):
@@ -105,7 +110,7 @@ def build_unit(unit, source, vectors, arch, level, tools, output, rejected, buil
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         shutil.copyfile(source, root / "program.c")
-        definitions, unsupported = extract_definitions(tools["cc"], root, flags)
+        definitions, unsupported = extract_definitions(tools["cc"], root, flags, profile=profile)
         for name, reason in unsupported.items():
             reject(name, reason)
         if not definitions:
@@ -130,6 +135,12 @@ def build_unit(unit, source, vectors, arch, level, tools, output, rejected, buil
                        "binary_sha256": binary, "excluded": inventory["excluded"]})
         shutil.copyfile(original, output / "truth" / (build_id + ".elf"))
         rows = []
+        families = unit.get("families", {})
+        fc.require(isinstance(families, dict) and all(isinstance(f, str) and f.strip()
+                                                     for f in families.values()), "invalid families")
+        if families:
+            fc.require(set(families) == set(definitions) | set(unsupported),
+                       "per-symbol families do not match the source definitions")
         for name, definition in definitions.items():
             identity = ("program.c", "program.c", name)
             if identity not in bodies:
@@ -138,7 +149,9 @@ def build_unit(unit, source, vectors, arch, level, tools, output, rejected, buil
             if name not in vectors:
                 reject(name, "no-independent-vectors")
                 continue
-            validate_vectors(vectors[name])
+            contract = definition.get("contract")
+            validate_vectors(vectors[name], contract=contract)
+            abi_fields = {"contract": contract} if contract else {}
             body = bodies[identity]
             pc, end = int(body["address"], 16), int(body["end"], 16)
             fc.require(start <= pc < end <= start + len(code), "function outside .text")
@@ -148,9 +161,10 @@ def build_unit(unit, source, vectors, arch, level, tools, output, rejected, buil
                                     unit["source"]["sha256"], identity)
             instance = fc.identity(build_id, pc)
             fc.save(output / "truth" / (instance + ".json"),
-                    {"name": name, "identity": identity, "definition": definition["definition"],
+                    {**abi_fields, "name": name, "identity": identity, "definition": definition["definition"],
                      "reference": definition["reference"], "vectors": vectors[name]})
-            rows.append({**context, "project": unit["project"], "family_id": unit["family"],
+            rows.append({**context, **abi_fields, "project": unit["project"],
+                         "family_id": families.get(name, unit["family"]),
                          "source_id": source_id, "instance_id": instance, "build_id": build_id,
                          "split": unit["split"], "entry": pc, "rva": pc - int(inventory["image_base"], 16),
                          "end": end, "binary_sha256": binary, "abi": "sysv" if arch == "x86_64" else "aapcs64",
@@ -164,6 +178,9 @@ def build_unit(unit, source, vectors, arch, level, tools, output, rejected, buil
 
 
 def prepare(spec_path, output, tools, targets=TARGETS, levels=LEVELS):
+    for key, selected, choices in (("arch", targets, TARGETS), ("level", levels, SUPPORTED_LEVELS)):
+        fc.require(selected and len(set(selected)) == len(selected) and set(selected) <= set(choices),
+                   f"empty, repeated or unsupported {key}")
     spec = fc.load(spec_path)
     fc.require(spec["schema"] == "neverd.function.sources.v1" and
                isinstance(spec["units"], list) and spec["units"], "expected nonempty function source specification")
@@ -205,7 +222,7 @@ def prepare(spec_path, output, tools, targets=TARGETS, levels=LEVELS):
                "sources": len({r["source_id"] for r in rows}), "unique_bodies": sum(
                    r["duplicate_of"] is None for r in rows), "rejected": dict(Counter(r["reason"] for r in rejects))}
     producer = [Path(__file__), Path(fc.__file__), Path(dwarf.__file__),
-                Path(__file__).with_name("function_corpus_source.py"),
+                Path(__file__).with_name("function_corpus_source.py"), Path(integer.__file__),
                 Path(__file__).with_name("function_corpus_verifier.py")]
     fc.seal(output, "corpus", sources=spec, summary=summary, tools=fc.tool_versions(tools),
             producer={p.name: fc.digest(p) for p in producer},
@@ -221,7 +238,8 @@ def main():
     parser.add_argument("--ld", default="ld.lld")
     parser.add_argument("--strip", default="llvm-strip")
     parser.add_argument("--arch", action="append", choices=TARGETS)
-    parser.add_argument("--level", action="append", choices=LEVELS)
+    parser.add_argument("--level", action="append", choices=SUPPORTED_LEVELS,
+                        help="repeat to choose the matrix (default: O1, Os)")
     args = parser.parse_args()
     tools = fc.resolve_tools(cc=args.cc, ld=args.ld, strip=args.strip)
     summary = prepare(args.spec, args.output_dir, tools, args.arch or TARGETS, args.level or LEVELS)

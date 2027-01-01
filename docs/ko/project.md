@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 3eae2b265ba421102157a56b96db9819e8187c798944a99fa8ecbd2e82fd45da -->
+<!-- i18n-source: faac074c926667f452823577d0fa3021b940aed8d8d3f0be191ad06e7820f0a4 -->
 
 <div align="center">
 
@@ -160,7 +160,9 @@ Windows CLI 및 데스크톱 버전의 ZIP 파일에는 최상위에 `bin/`이 �
 
 기본 채널은 nightly입니다. `NEVERD_CHANNEL=stable` 또는 `NEVERD_VERSION=v3389.0.1`로 채널이나 게시된 태그를 고정할 수 있습니다. 설치 후 `neverd update`가 이 설치에 맞는 CLI 아카이브를 받습니다.
 
-macOS CLI 패키지는 현재 서명되어 있지 않습니다. Gatekeeper가 `neverd` 실행을 막으면 `xattr -dr com.apple.quarantine ~/.neverd`로 격리 속성을 지우거나 압축을 푼 디렉터리 경로를 사용하십시오. `xattr`가 있으면 `install.sh`도 macOS에서 같은 `xattr` 명령을 실행합니다.
+nightly `v3389.0.1-nightly.20270101`부터 macOS용 독립 CLI는 Developer ID로 서명되고 Apple의 공증을 받습니다. `curl ... | sh` 설치 프로그램은 `neverd-<version>-cli-macos-arm64.tar.xz`를 사용하며, `neverd-<version>-cli-macos-arm64.zip`를 직접 다운로드할 수도 있습니다. `curl ... | sh`로 설치하면 바로 사용할 수 있습니다. 브라우저에서 ZIP을 직접 다운로드한 경우에도 더 이상 `xattr`를 실행할 필요가 없습니다. 처음 실행할 때 macOS가 온라인으로 공증을 확인합니다.
+
+모든 플랫폼의 CLI 패키지에는 시그니처 데이터베이스가 포함되어 있지 않으며, 필요할 때 다운로드합니다.
 
 **AI 어시스턴트 사용:** 설치가 끝나면 `AI skill:` 뒤에 표시된 경로를 다음과 같은 프롬프트에 붙여 넣으세요.
 
@@ -204,6 +206,8 @@ cmake --build build --target check-neverd
 | `BUILD_TESTING` | `OFF` | 단위 테스트 빌드 |
 | `NEVERD_ENABLE_SEMANTIC_TESTS` | `ON` | Unicorn에 의존하는 의미론 테스트(`BUILD_TESTING=ON`일 때) |
 
+직접 컴파일한 macOS 빌드가 격리 속성 때문에 Gatekeeper에 의해 차단되면, 실행하기 전에 해당 빌드에 `xattr -dr com.apple.quarantine <path>`를 실행하십시오.
+
 <!-- i18n-section: desktop-workbench -->
 
 ## 데스크톱 워크벤치
@@ -211,6 +215,13 @@ cmake --build build --target check-neverd
 선택 사항인 [데스크톱 워크벤치](gui.md)는 고전적인 대화형 디스어셈블러의 레이아웃과 단축키를 따르며, 디스어셈블리·그래프·의사 코드·IR·16진수·목록 뷰, Visual Studio Code 스타일 테마, 11개 UI 언어, `.nddb` 프로젝트 데이터베이스를 제공합니다. 분석은 Qt에 의존하지 않는 별도의 워커 프로세스에서 실행되므로, CLI만 빌드할 때는 Qt가 필요하지 않습니다. [검증 기록](gui-qualification.md)에는 지원되는 워크플로와 릴리스 전에 필요한 플랫폼 검증이 정리되어 있습니다.
 
 ![NeverD 데스크톱 워크벤치(다크 테마): 함수 목록, AArch64 디스어셈블리, 의사 코드, 출력 창](../assets/neverd-workbench.jpg)
+
+**데스크톱 버전 설치.** 데스크톱 패키지는 [GitHub Releases](https://github.com/NeverSight/NeverD/releases)에서 다운로드할 수 있습니다. nightly `v3389.0.1-nightly.20270101`부터 macOS에서는 두 가지 데스크톱 패키지를 제공합니다.
+
+- **서명 및 공증됨(권장):** `neverd-<version>-macos-arm64.pkg`는 Developer ID로 서명되고 Apple의 공증을 받았습니다. Gatekeeper 경고나 `xattr` 단계 없이 바로 설치할 수 있습니다. 용량이 큰 시그니처 데이터베이스는 포함되어 있지 않습니다. 처음 시그니처를 적용할 때 데스크톱 워크벤치가 GitHub에서 데이터베이스를 `~/Library/Application Support/NeverD/signature`로 다운로드할지 묻습니다. 이때 인터넷 연결이 필요합니다. `NEVERD_SIGNATURE_DIR`를 기존 시그니처 데이터베이스가 있는 디렉터리로 설정하면 NeverD가 해당 디렉터리에서 데이터베이스를 읽을 수도 있습니다.
+- **서명 없음:** `neverd-<version>-macos-arm64.tar.xz`는 서명되지 않았지만 시그니처 데이터베이스가 포함되어 있어 오프라인으로 사용할 수 있습니다. 처음 실행하기 전에 `xattr -dr com.apple.quarantine <path>`를 실행하십시오.
+
+Linux와 Windows의 전체 데스크톱 패키지에는 계속해서 시그니처 데이터베이스가 포함됩니다.
 
 <!-- i18n-section: cli -->
 
@@ -238,6 +249,7 @@ neverd <command> [options] <binary>
 | `decompile --check-all` | 개수 | 로드된 모든 함수를 기본 C로 처리하며, 각 본문은 검사 후 버림 |
 | `decompile --llvm` | `.c` | LLVM IR과 옵티마이저 경유 |
 | `decompile --stack-layout` | `.c` | C 출력에서 간결한 지역 변수 대신 전체 스택 레이아웃을 표시합니다. `--llvm`과 함께 사용할 수 있습니다 |
+| `decompile --func ADDR --stack-offset-names` | `.c` | [함수 진입 시점의 스택 포인터(SP)를 기준으로 한 오프셋](../gui-stack-frame.md)에 따라 독립적인 지역 변수의 이름을 지정합니다. 예를 들어 SP − 12 위치의 변수 이름은 `local_C`입니다 |
 | `decompile --devirtualize` | `.c` + 선택적 JSON | 실험적 x64 인터프리터 복원. `--func` 필요. [규약과 예제](interpreter-recovery.md) 참고 |
 | `fast-decompile` | `.c` | 읽기용 빠른 의사 코드. 다시 컴파일할 수 없음 |
 | `wasm` | `.c` / JSON | [WebAssembly 바이너리 모듈](../wasm.md) |

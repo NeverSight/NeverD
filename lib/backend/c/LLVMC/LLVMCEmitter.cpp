@@ -363,6 +363,14 @@ std::string wrapInitializer(std::string Text) {
   return Out;
 }
 
+/// A zero-length array still names storage, but has no first element for
+/// a zero initializer. Sparse arrays with a positive extent keep that zero.
+std::string arrayElements(uint64_t Count, std::string Elements) {
+  if (Elements.empty() && Count)
+    return "0";
+  return wrapInitializer(std::move(Elements));
+}
+
 } // namespace
 
 bool LLVMCWriter::isNativeVectorIntrinsic(const llvm::CallBase &Call,
@@ -966,9 +974,18 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
   // the plain text until the tag inventory is complete, before rewriting it.
   llvm::DenseSet<llvm::StringRef> Words;
   llvm::SmallVector<llvm::StringRef> Ordered;
+  bool Member = false;
   if (auto Error =
           csyntax::forEachToken(Plain, [&](const csyntax::Token &Token) {
-            if (Token.Kind != csyntax::TokenKind::Identifier)
+            // A member designator cannot name a type or an enumerator.
+            // Other uses of the same spelling may still require a definition.
+            if (Token.Kind == csyntax::TokenKind::Comment)
+              return;
+            if (Token.Kind != csyntax::TokenKind::Identifier) {
+              Member = Token.isPunctuator(".") || Token.isPunctuator("->");
+              return;
+            }
+            if (std::exchange(Member, false))
               return;
             // A function's declarator or direct call does not name a
             // record (entry() beside POSIX struct entry). Other uses of
@@ -2296,8 +2313,7 @@ void LLVMCWriter::writeImageByteArray(const llvm::GlobalVariable &Global,
         Elements += (Elements.empty() ? "[" : ", [") + std::to_string(I) +
                     "] = " + std::to_string(Element->getZExtValue());
     }
-  OS << (Elements.empty() ? "0" : wrapInitializer(std::move(Elements)))
-     << "};\n";
+  OS << arrayElements(Array->getNumElements(), std::move(Elements)) << "};\n";
 }
 
 void LLVMCWriter::collectLabelTables(const llvm::Module &Mod) {
@@ -2771,15 +2787,14 @@ void LLVMCWriter::writeGlobals(llvm::Module &Mod) {
       OS << typeToCLLVM(Array->getElementType()) << " " << Name << "["
          << Array->getNumElements() << "] = {";
       std::string Elements;
-      if (llvm::isa<llvm::ConstantAggregateZero>(Init))
-        Elements = "0";
-      else
+      if (!llvm::isa<llvm::ConstantAggregateZero>(Init))
         for (uint64_t I = 0; I < Array->getNumElements(); ++I) {
           if (I)
             Elements += ", ";
           Elements += constStr(Init->getAggregateElement(unsigned(I)));
         }
-      OS << wrapInitializer(std::move(Elements)) << "};\n";
+      OS << arrayElements(Array->getNumElements(), std::move(Elements))
+         << "};\n";
       continue;
     }
 
@@ -3023,8 +3038,7 @@ void LLVMCWriter::writeReferencedImageObjects(
       if (Byte)
         Elements += (Elements.empty() ? "[" : ", [") + std::to_string(I) +
                     "] = " + std::to_string(Byte);
-    OS << (Elements.empty() ? "0" : wrapInitializer(std::move(Elements)))
-       << "};\n";
+    OS << arrayElements(Array.Bytes.size(), std::move(Elements)) << "};\n";
     Declared = true;
   }
   for (const auto &[Name, Ty] : Objs) {

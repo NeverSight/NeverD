@@ -80,6 +80,14 @@ checkedRegistrationRangeEnd(const BinaryImage &Img,
                             const ExceptionAddressRange &Range,
                             const std::vector<va_t> &Roots, size_t &Work);
 
+/// The unowned gap before an outlined filter. A relocated address
+/// names a separate body between the handler and the filter.
+std::optional<ExceptionAddressRange>
+checkedRegistrationFilterGap(const BinaryImage &Img,
+                             const ExceptionAddressRange &Range,
+                             const std::vector<va_t> &Roots,
+                             const RegistrationChainInfo &Chain, size_t &Work);
+
 /// Whether the ordinary body at \p Begin ends before \p Boundary on every path.
 /// A direct jump out of the range and an `int3` end a path, unlike in a body's
 /// extent: only falling into the boundary, an edge that says nothing or an

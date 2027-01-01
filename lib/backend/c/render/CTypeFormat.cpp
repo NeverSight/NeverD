@@ -25,7 +25,6 @@
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
-#include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/loader/RelocationProvenance.h"
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
@@ -722,68 +721,6 @@ std::optional<std::string> imageStringComment(const BinaryImage *Img,
   return Bytes ? bytesStringComment(*Bytes) : std::nullopt;
 }
 
-/// The complete format, not the escaped and possibly shortened preview.
-static std::optional<strings::FoundString>
-windowsFormatText(const BinaryImage &Image, va_t Addr,
-                  const libc::LibCVariadicForward &Routine, bool CodeOnly) {
-  const Section *Sec = Image.getSectionFor(Addr);
-  if (!Sec || (CodeOnly && !Sec->isExecutable()) || Sec->isWritable())
-    return std::nullopt;
-  const uint64_t Offset = Addr - Sec->VA;
-  if (Offset >= Sec->FileSz)
-    return std::nullopt;
-  const size_t Window =
-      std::min<uint64_t>(std::min(Sec->Size, Sec->FileSz) - Offset,
-                         limits::backend::kCTypeFormatStringWindow);
-  const auto *Bytes = Image.readVA(Addr, Window);
-  if (!Bytes)
-    return std::nullopt;
-
-  // This is a typed read, not string discovery. Even L"%d" is a complete
-  // format, though it has too few letters for the wide-text heuristic.
-  const auto Type = libc::forwardFixedType(Routine, Routine.FixedCount - 1,
-                                           libc::LibCVariant::Windows);
-  const bool Wide = Type == "const wchar_t *";
-  if (!Wide && Type != "const char *")
-    return std::nullopt;
-  const unsigned Unit = Wide ? 2 : 1;
-  size_t Length = 0;
-  while (Length + Unit <= Window &&
-         (Bytes[Length] || (Wide && Bytes[Length + 1])))
-    Length += Unit;
-  if (!Length || Length + Unit > Window)
-    return std::nullopt;
-  // Check exactly the text and terminator, not unrelated fixups later in
-  // the scan window. A code section proves storage, not literal identity.
-  const auto Storage =
-      Sec->isExecutable() ? readImmutableCodeBytes(Image, Addr, Length + Unit)
-                          : readImmutableImageBytes(Image, Addr, Length + Unit);
-  if (!Storage)
-    return std::nullopt;
-  strings::FoundString Text;
-  Text.Kind = Wide ? strings::Encoding::UTF16LE : strings::Encoding::UTF8;
-  Text.Bytes = Length;
-  bool Valid = true;
-  strings::decode(llvm::ArrayRef(*Storage).take_front(Length), Text.Kind,
-                  [&](const strings::DecodedCharacter &C) {
-                    const auto Code = C.Code[0];
-                    if (!C.Codes ||
-                        (!strings::isShownCharacter(Code) && Code != '\t' &&
-                         Code != '\n' && Code != '\r')) {
-                      Valid = false;
-                      return;
-                    }
-                    char Buffer[UNI_MAX_UTF8_BYTES_PER_CODE_POINT];
-                    char *End = Buffer;
-                    llvm::ConvertCodePointToUTF8(Code, End);
-                    Text.Text.append(Buffer, End);
-                    ++Text.Chars;
-                  });
-  if (!Valid)
-    return std::nullopt;
-  return Text;
-}
-
 std::optional<std::string> codeFormatStringComment(const BinaryImage &Image,
                                                    va_t Addr,
                                                    llvm::StringRef Callee,
@@ -794,10 +731,21 @@ std::optional<std::string> codeFormatStringComment(const BinaryImage &Image,
       libc::libcFormatRoutine(Callee, libc::LibCVariant::Windows);
   if (!Routine || Index + 1 != Routine->FixedCount)
     return std::nullopt;
-  const auto Text = windowsFormatText(Image, Addr, *Routine, true);
+  const auto Text = libc::windowsFormatText(Image, Addr, *Routine, true);
   if (!Text)
     return std::nullopt;
   return quotedStringText(Text->Kind, Text->Text);
+}
+
+const c_detail::WindowsPrintfCall::Argument *
+c_detail::WindowsPrintfCall::argument(size_t I) const {
+  if (I < Fixed || I >= Printed)
+    return nullptr;
+  const auto It =
+      llvm::lower_bound(Tail, I, [](const Argument &A, size_t Index) {
+        return A.Operand < Index;
+      });
+  return It != Tail.end() && It->Operand == I ? &*It : nullptr;
 }
 
 c_detail::WindowsPrintfCall
@@ -818,35 +766,42 @@ c_detail::windowsPrintfCall(const BinaryImage *Image, llvm::StringRef Callee,
   if (!Format.Immediate || Format.Bytes != Image->getPointerSize())
     return Call;
   const auto Text =
-      windowsFormatText(*Image, *Format.Immediate, *Routine, false);
+      libc::windowsFormatText(*Image, *Format.Immediate, *Routine, false);
   if (!Text)
     return Call;
-  auto Tail = libc::windowsPrintfArguments(
-      Text->Text, Text->Kind == strings::Encoding::UTF16LE);
+  const auto Tail = libc::windowsPrintfArguments(
+      Text->Text, Text->Kind == strings::Encoding::UTF16LE,
+      Image->getPointerSize());
   if (!Tail || Tail->size() > Count - Fixed)
     return Call;
-  for (size_t I = 0; I < Tail->size(); ++I) {
-    const auto Operand = At(Fixed + I);
-    auto &Expected = (*Tail)[I];
-    if (Image->Arch == Arch::X86) {
-      // The PE32 stack operands here each hold one word. A multiword
-      // conversion would shift every following argument, so do not use
-      // even a later %s in that case.
-      if (libc::isPointerType(Expected.Type))
-        Expected.Bytes = Image->getPointerSize();
-      if (Expected.Bytes != Image->getPointerSize() ||
-          Operand.Bytes != Expected.Bytes)
-        return Call;
-    }
-    if (Operand.Bytes < Expected.Bytes || Operand.Bytes > 8 ||
-        (Operand.Pointer && !libc::isPointerType(Expected.Type)))
+  std::vector<WindowsPrintfCall::Argument> Arguments;
+  size_t Read = Fixed;
+  for (const auto &Expected : *Tail) {
+    if (Read == Count)
       return Call;
+    const auto Operand = At(Read);
+    const bool Split =
+        Image->Arch == Arch::X86 && Expected.Bytes == 8 && Operand.Bytes == 4;
+    if (Split) {
+      // Require both words before using any part of the format. A
+      // pointer, a missing word or a wider second operand shifts all
+      // subsequent conversions, including the positions of strings.
+      if (Operand.Pointer || Operand.Address || Read + 1 == Count)
+        return Call;
+      const auto High = At(Read + 1);
+      if (High.Bytes != 4 || High.Pointer || High.Address)
+        return Call;
+    } else if (Operand.Bytes < Expected.Bytes || Operand.Bytes > 8 ||
+               (Image->Arch == Arch::X86 && Operand.Bytes != Expected.Bytes) ||
+               (Operand.Pointer && !libc::isPointerType(Expected.Type)))
+      return Call;
+    Arguments.push_back({Expected, Read, Split});
+    Read += Split ? 2 : 1;
   }
   Call.Fixed = Fixed;
-  Call.Tail = std::move(*Tail);
+  Call.Tail = std::move(Arguments);
   if (Image->Arch == Arch::X86)
     return Call;
-  const size_t Read = Fixed + Call.Tail.size();
   // Initializing address-taken locals just above Win64's home space can
   // resemble a run of outgoing stack arguments. Only omit an entirely
   // redundant suffix of integer zero constants. Never drop a register,

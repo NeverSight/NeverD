@@ -139,43 +139,42 @@ struct TypedPlaces {
   std::vector<TypedPlace> Procedures, CallSites;
 };
 
-/// Sort by the leading type index a byte at a time. Compare the remaining
-/// fields only within a type, where the evidence for a signature can differ.
-void orderPlaces(std::vector<TypedPlace> &Places) {
+/// Sort by the leading unsigned field a byte at a time. Only ties, such as
+/// signatures sharing an address, need the remaining fields compared.
+template <typename Place, typename Field, typename Compare>
+void orderPlaces(std::vector<Place> &Places, Field Key, Compare Less) {
+  using Index = decltype(Key(Places.front()));
   constexpr unsigned Bits = std::numeric_limits<uint8_t>::digits;
   constexpr size_t Radix = 1u << Bits;
-  auto Less = [](const TypedPlace &A, const TypedPlace &B) {
-    return A.Use < B.Use;
-  };
-  // For fewer entries than buckets, compare the uses directly.
+  // For fewer entries than buckets, compare the places directly.
   if (Places.size() < Radix)
     return llvm::sort(Places, Less);
 
-  auto Digit = [](uint32_t Type, size_t Pass) {
-    return static_cast<uint8_t>(Type >> (Pass * Bits));
+  auto Digit = [](Index Value, size_t Pass) {
+    return static_cast<uint8_t>(Value >> (Pass * Bits));
   };
-  std::array<std::array<size_t, Radix>, sizeof(uint32_t)> Counts{};
+  std::array<std::array<size_t, Radix>, sizeof(Index)> Counts{};
   for (const auto &P : Places)
     for (size_t I = 0; I < Counts.size(); ++I)
-      ++Counts[I][Digit(P.Use.Type, I)];
+      ++Counts[I][Digit(Key(P), I)];
 
   // A stable pass for each varying byte, starting at the low end. The
   // scratch space only lives until this list is sorted.
-  std::vector<TypedPlace> Scratch;
+  std::vector<Place> Scratch;
   for (size_t I = 0; I < Counts.size(); ++I) {
     auto &Next = Counts[I];
-    if (Next[Digit(Places.front().Use.Type, I)] == Places.size())
+    if (Next[Digit(Key(Places.front()), I)] == Places.size())
       continue;
     if (Scratch.empty())
       Scratch.resize(Places.size());
     std::exclusive_scan(Next.begin(), Next.end(), Next.begin(), size_t{0});
     for (const auto &P : Places)
-      Scratch[Next[Digit(P.Use.Type, I)]++] = P;
+      Scratch[Next[Digit(Key(P), I)]++] = P;
     Places.swap(Scratch);
   }
   for (auto First = Places.begin(); First != Places.end();) {
     auto End = First + 1;
-    while (End != Places.end() && End->Use.Type == First->Use.Type)
+    while (End != Places.end() && Key(*End) == Key(*First))
       ++End;
     if (End != First + 1)
       llvm::sort(First, End, Less);
@@ -188,7 +187,9 @@ void orderPlaces(std::vector<TypedPlace> &Places) {
 /// until their signatures have been assigned.
 std::vector<const TypeUse *> orderUses(TypedPlaces &Places) {
   for (auto *Kind : {&Places.Procedures, &Places.CallSites})
-    orderPlaces(*Kind);
+    orderPlaces(
+        *Kind, [](const auto &P) { return P.Use.Type; },
+        [](const auto &A, const auto &B) { return A.Use < B.Use; });
 
   llvm::ArrayRef<TypedPlace> Procedures = Places.Procedures;
   llvm::ArrayRef<TypedPlace> Calls = Places.CallSites;
@@ -583,13 +584,13 @@ struct ClassMembers : TypeVisitorCallbacks {
 /// consecutive indices. Count the occupied bits before the chosen bit to
 /// find its position without a binary search for each parameter.
 class TypePositions {
-  struct Word {
-    uint64_t Present = 0;
-    size_t Before = 0;
-  };
+  // Keep the counts separate so each needs just four bytes without
+  // alignment padding. At most 2^32 - WordBits indices precede a word.
+  static constexpr size_t WordBytes = sizeof(uint64_t) + sizeof(uint32_t);
   static constexpr unsigned WordBits = std::numeric_limits<uint64_t>::digits;
   uint32_t Base = 0;
-  std::vector<Word> Words;
+  std::vector<uint64_t> Words;
+  std::vector<uint32_t> Before;
   std::vector<uint32_t> Sparse;
 
 public:
@@ -597,6 +598,7 @@ public:
   /// \p Indices or keeping it here for later searches.
   llvm::ArrayRef<uint32_t> order(std::vector<uint32_t> &Indices) {
     Words.clear();
+    Before.clear();
     Sparse.clear();
     if (Indices.empty())
       return {};
@@ -606,7 +608,7 @@ public:
     const size_t Count = (*Last - Base) / WordBits + 1;
     // Use the bitmap only when it fits in the byte count of the input.
     // Even one outlying index can put the last word far from the first.
-    if (Count > Indices.size() * sizeof(uint32_t) / sizeof(Word)) {
+    if (Count > Indices.size() * sizeof(uint32_t) / WordBytes) {
       sortUnique(Indices);
       Sparse = std::move(Indices);
       return Sparse;
@@ -614,13 +616,13 @@ public:
     Words.resize(Count);
     for (const uint32_t I : Indices) {
       const uint32_t Offset = I - Base;
-      Words[Offset / WordBits].Present |= uint64_t{1} << (Offset % WordBits);
+      Words[Offset / WordBits] |= uint64_t{1} << (Offset % WordBits);
     }
     Indices.clear();
+    Before.reserve(Count);
     for (size_t I = 0; I < Words.size(); ++I) {
-      Word &W = Words[I];
-      W.Before = Indices.size();
-      for (uint64_t Bits = W.Present; Bits; Bits &= Bits - 1)
+      Before.push_back(static_cast<uint32_t>(Indices.size()));
+      for (uint64_t Bits = Words[I]; Bits; Bits &= Bits - 1)
         Indices.push_back(Base + I * WordBits + llvm::countr_zero(Bits));
     }
     return Indices;
@@ -638,11 +640,11 @@ public:
     const uint32_t Offset = Index - Base;
     if (Offset / WordBits >= Words.size())
       return std::nullopt;
-    const Word &W = Words[Offset / WordBits];
+    const uint64_t W = Words[Offset / WordBits];
     const uint64_t Mask = uint64_t{1} << (Offset % WordBits);
-    if (!(W.Present & Mask))
+    if (!(W & Mask))
       return std::nullopt;
-    return W.Before + llvm::popcount(W.Present & (Mask - 1));
+    return Before[Offset / WordBits] + llvm::popcount(W & (Mask - 1));
   }
 };
 
@@ -1180,6 +1182,33 @@ std::optional<ArgumentList> readArgumentList(const CVType &Record) {
   return std::nullopt;
 }
 
+/// Read each distinct argument list in stream order. A procedure and
+/// calls through a pointer to it can request the same list.
+std::vector<std::optional<ArgumentList>>
+readArgumentLists(const PDBTypeStream &Types,
+                  llvm::ArrayRef<SignatureRecord> Records,
+                  TypePositions &Positions) {
+  std::vector<uint32_t> Indices;
+  Indices.reserve(Records.size());
+  for (const SignatureRecord &Record : Records)
+    if (Record.Read)
+      Indices.push_back(Record.Arguments.getIndex());
+  const auto Lists = Positions.order(Indices);
+  std::vector<std::optional<ArgumentList>> Arguments(Lists.size());
+  forEachRun(Lists.size(), [&](size_t Begin, size_t End) {
+    PDBTypeStream::Reader Type(Types);
+    for (size_t I = Begin; I < End; ++I) {
+      const TypeIndex Index(Lists[I]);
+      if (Index.isNoneType())
+        Arguments[I].emplace();
+      else if (const auto Record = Type.find(Index);
+               Record && Record->kind() == LF_ARGLIST)
+        Arguments[I] = readArgumentList(*Record);
+    }
+  });
+  return Arguments;
+}
+
 /// A signature in words, none if it is not described: its SignatureFlags,
 /// then its result and its parameters by ValueType::code().
 using SignatureCode = llvm::SmallVector<uint32_t, 8>;
@@ -1305,6 +1334,56 @@ ProcedureSignature signatureOf(llvm::ArrayRef<uint32_t> Code,
   return Result;
 }
 
+constexpr uint32_t Undescribed = std::numeric_limits<uint32_t>::max();
+
+/// Assign an index in Distinct to each use. Release the argument lists,
+/// value types and signature codes before sorting places by address.
+std::vector<uint32_t>
+assignSignatures(const PDBTypeStream &Types, uint16_t PointerBytes,
+                 llvm::ArrayRef<const TypeUse *> Uses,
+                 llvm::ArrayRef<SignatureRecord> Records,
+                 std::vector<ProcedureSignature> &Distinct) {
+  TypePositions ListPositions;
+  const auto Arguments = readArgumentLists(Types, Records, ListPositions);
+
+  std::vector<uint32_t> Named;
+  for (const SignatureRecord &Record : Records)
+    if (Record.Read)
+      Named.push_back(Record.Result.getIndex());
+  for (const auto &List : Arguments)
+    if (List)
+      for (const TypeIndex Index : *List)
+        Named.push_back(Index.getIndex());
+  ValueTypes Values(Types, PointerBytes);
+  Values.read(std::move(Named));
+
+  std::vector<SignatureCode> Codes(Uses.size());
+  forEachRun(Uses.size(), [&](size_t Begin, size_t End) {
+    for (size_t I = Begin; I < End; ++I) {
+      if (!Records[I].Read)
+        continue;
+      const auto At = ListPositions.find(Records[I].Arguments.getIndex());
+      if (At && Arguments[*At])
+        Codes[I] = signatureCode(*Uses[I], Records[I], *Arguments[*At], Values);
+    }
+  });
+
+  // One signature for the procedures that take and return the same.
+  llvm::DenseMap<llvm::ArrayRef<uint32_t>, uint32_t> Known;
+  llvm::DenseMap<uint32_t, TypeRef> Typed;
+  std::vector<uint32_t> SignatureOf(Uses.size(), Undescribed);
+  for (size_t I = 0; I < Uses.size(); ++I) {
+    if (Codes[I].empty())
+      continue;
+    const auto [It, New] =
+        Known.try_emplace(Codes[I], static_cast<uint32_t>(Distinct.size()));
+    SignatureOf[I] = It->second;
+    if (New)
+      Distinct.push_back(signatureOf(Codes[I], Typed));
+  }
+  return SignatureOf;
+}
+
 } // namespace
 
 std::optional<ModuleSource>
@@ -1385,58 +1464,8 @@ ProcedureSignatures pdb_loader_detail::readProcedureSignatures(
       Records[I] = readSignature(Type, Identifier, *Uses[I]);
   });
 
-  std::vector<uint32_t> Lists;
-  for (const SignatureRecord &Record : Records)
-    if (Record.Read)
-      Lists.push_back(Record.Arguments.getIndex());
-  sortUnique(Lists);
-  std::vector<std::optional<ArgumentList>> Arguments(Lists.size());
-  forEachRun(Lists.size(), [&](size_t Begin, size_t End) {
-    PDBTypeStream::Reader Type(Types);
-    for (size_t I = Begin; I < End; ++I) {
-      const TypeIndex Index(Lists[I]);
-      if (Index.isNoneType())
-        Arguments[I].emplace();
-      else if (const auto Record = Type.find(Index);
-               Record && Record->kind() == LF_ARGLIST)
-        Arguments[I] = readArgumentList(*Record);
-    }
-  });
-
-  std::vector<uint32_t> Named;
-  for (const SignatureRecord &Record : Records)
-    if (Record.Read)
-      Named.push_back(Record.Result.getIndex());
-  for (const auto &List : Arguments)
-    if (List)
-      for (const TypeIndex Index : *List)
-        Named.push_back(Index.getIndex());
-  ValueTypes Values(Types, PointerBytes);
-  Values.read(std::move(Named));
-
-  std::vector<SignatureCode> Codes(Uses.size());
-  forEachRun(Uses.size(), [&](size_t Begin, size_t End) {
-    for (size_t I = Begin; I < End; ++I)
-      if (Records[I].Read)
-        if (const auto &List =
-                Arguments[indexIn(Lists, Records[I].Arguments.getIndex())])
-          Codes[I] = signatureCode(*Uses[I], Records[I], *List, Values);
-  });
-
-  // One signature for the procedures that take and return the same.
-  constexpr uint32_t Undescribed = std::numeric_limits<uint32_t>::max();
-  llvm::DenseMap<llvm::ArrayRef<uint32_t>, uint32_t> Known;
-  llvm::DenseMap<uint32_t, TypeRef> Typed;
-  std::vector<uint32_t> SignatureOf(Uses.size(), Undescribed);
-  for (size_t I = 0; I < Uses.size(); ++I) {
-    if (Codes[I].empty())
-      continue;
-    const auto [It, New] = Known.try_emplace(
-        Codes[I], static_cast<uint32_t>(Result.Distinct.size()));
-    SignatureOf[I] = It->second;
-    if (New)
-      Result.Distinct.push_back(signatureOf(Codes[I], Typed));
-  }
+  const auto SignatureOf =
+      assignSignatures(Types, PointerBytes, Uses, Records, Result.Distinct);
 
   // The places of a kind whose types are described, and the number of others.
   const auto Describe =
@@ -1456,7 +1485,11 @@ ProcedureSignatures pdb_loader_detail::readProcedureSignatures(
             Found = Found.drop_front();
           }
         assert(Found.empty() && "a place was missing from the merged uses");
-        sortUnique(Described);
+        orderPlaces(
+            Described, [](const auto &P) { return P.Address; },
+            [](const auto &A, const auto &B) { return A < B; });
+        Described.erase(std::unique(Described.begin(), Described.end()),
+                        Described.end());
         return Others;
       };
   Result.Undescribed = Describe(Places.Procedures, Result.Procedures);

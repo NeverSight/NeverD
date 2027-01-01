@@ -21,6 +21,15 @@ using namespace execution_json;
 namespace j = llvm::json;
 } // namespace
 
+bool KernelDrivers::usbHelper(llvm::StringRef Name) {
+  return Name == "usb_serial_register_drivers" ||
+         Name == "__usb_serial_register_drivers" ||
+         Name == "usb_serial_deregister_drivers" || Name == "driver_register" ||
+         Name == "driver_attach" || Name == "driver_remove_file" ||
+         Name == "driver_unregister" || Name == "usb_register_driver" ||
+         Name == "usb_deregister";
+}
+
 llvm::Error KernelDrivers::decodeUSB(const j::Object &O) {
   Record R;
   auto Error = number(O.get("errno"), "errno");
@@ -65,8 +74,6 @@ llvm::Error KernelDrivers::decodeUSB(const j::Object &O) {
     constexpr auto Max = limits::emulation::kLinuxKernelMaxHeap;
     if (auto E = positive(O, "driver_offset", R.DriverOffset, Max))
       return E;
-    if (R.DriverOffset % 8)
-      return failure("unaligned USB driver offset");
     if (Heap) {
       if (auto E = keys(O, {"usb_heap", "module_name", "size", "driver_offset",
                             "attach_empty", "errno"}))
@@ -76,8 +83,7 @@ llvm::Error KernelDrivers::decodeUSB(const j::Object &O) {
         return Module.takeError();
       if (auto E = positive(O, "size", R.Size, Max))
         return E;
-      if (R.Size % 8 || R.DriverOffset + 24 > R.Size ||
-          O.getBoolean("attach_empty") != true)
+      if (O.getBoolean("attach_empty") != true)
         return failure("expected a USB driver with an embedded device_driver "
                        "and attach_empty");
       R.ModuleName = std::move(*Module);
@@ -94,8 +100,6 @@ llvm::Error KernelDrivers::decodeUSB(const j::Object &O) {
       C.Bus = std::move(*Bus);
       if (auto E = positive(O, "usb_driver_offset", C.ParentOffset, Max))
         return E;
-      if (C.ParentOffset % 8 || R.DriverOffset + 24 > C.ParentOffset)
-        return failure("invalid USB driver link offset");
       if (O.get("remove_file")) {
         auto Attribute = text(O, "remove_file", MaxNameBytes);
         if (!Attribute)
@@ -154,8 +158,9 @@ llvm::Expected<bool> KernelDrivers::handleUSB(KernelServices &Services,
                                               llvm::ArrayRef<uint64_t> Args) {
   using Source = KernelHeap::Allocator;
   auto Previous = llvm::MutableArrayRef(Records).take_front(Next);
+  const unsigned W = ABI.info().WordSize;
   auto ReadPointer = [&](uint64_t Address) {
-    return readKernelWord(CPU, Address, Services.Transferred, "USB driver");
+    return readKernelPointer(CPU, Address, Services.Transferred, "USB driver");
   };
   auto Match = [&](uint64_t Address, llvm::StringRef Expected) -> llvm::Error {
     auto Value = Services.string(CPU, Address, Expected.size() + 1);
@@ -166,7 +171,8 @@ llvm::Expected<bool> KernelDrivers::handleUSB(KernelServices &Services,
     return llvm::Error::success();
   };
   auto Return = [&](unsigned Error) {
-    return CPU.writeRegister(ABI.info().Result, {uint64_t(0) - Error, 0});
+    return CPU.writeRegister(ABI.info().Result,
+                             {(uint64_t(0) - Error) & ABI.info().wordMax(), 0});
   };
 
   auto CheckArray = [&](const USBGroup &G, uint64_t Slot) -> llvm::Error {
@@ -176,7 +182,7 @@ llvm::Expected<bool> KernelDrivers::handleUSB(KernelServices &Services,
         return Pointer.takeError();
       if (*Pointer != D.Address)
         return failure("USB serial driver array order mismatch");
-      Slot += 8;
+      Slot += W;
     }
     auto End = ReadPointer(Slot);
     if (!End)
@@ -337,12 +343,11 @@ llvm::Expected<bool> KernelDrivers::handleUSB(KernelServices &Services,
     if (Name != "driver_register" || Args[0] != R.Address + R.DriverOffset)
       return registrationError(Name,
                                "USB serial embedded device_driver mismatch");
-    // For supported LP64 device_driver layouts, name, bus and owner form
-    // the first three pointers. The enclosing module supplies the parent.
-    auto Bus = ReadPointer(Args[0] + 8);
+    // The supported device_driver layouts start with name, bus and owner.
+    auto Bus = ReadPointer(Args[0] + W);
     if (!Bus)
       return Bus.takeError();
-    auto Module = ReadPointer(Args[0] + 16);
+    auto Module = ReadPointer(Args[0] + 2 * W);
     if (!Module)
       return Module.takeError();
     auto Parent = ReadPointer(R.Address + C.ParentOffset);

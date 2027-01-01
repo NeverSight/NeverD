@@ -151,12 +151,21 @@ public:
   /// register that a call or a jump to a destination with no facts finds in
   /// an integer argument register, whatever the destination turns out to
   /// take, and a bit for each position whose register the function passes
-  /// on so and reads nowhere itself.
+  /// on so and reads nowhere itself. With \p IncomingOnly set, measure
+  /// only the incoming argument. The text can then give later values
+  /// assigned to the same register a separate, wider variable.
   void widths(llvm::ArrayRef<uint8_t> LeftOut, llvm::ArrayRef<uint8_t> Floats,
               std::vector<uint8_t> &Bytes,
               llvm::SmallVectorImpl<std::pair<va_t, bool>> *Narrowed = nullptr,
               llvm::SmallVectorImpl<ParameterPass> *Passes = nullptr,
-              uint8_t *OnlyPassed = nullptr);
+              uint8_t *OnlyPassed = nullptr, bool IncomingOnly = false);
+
+  /// Whether dropping the high bytes of this incoming register leaves
+  /// all observed uses intact, including through copies to other cells.
+  /// On failure, \p WiderCall distinguishes a direct argument widened by
+  /// the callee's actual reads from an inconclusive slice.
+  bool usesOnlyLowBytes(uint32_t Cell, unsigned Bytes,
+                        bool *WiderCall = nullptr) const;
 
   /// A variable that may be a pointer: an integer argument register as
   /// wide as an address, or the frame slot the function keeps one in.
@@ -169,6 +178,8 @@ public:
     bool Kept;
     /// ParameterFact's bits for the ways memory is reached through it.
     uint8_t Seen;
+    /// This body itself accesses more than one byte through the base.
+    bool DirectAccess = false;
     /// The function reaches bytes a variable number of them on from it.
     bool Indexed = false;
     /// How wide what the function reads and writes through it is, where all

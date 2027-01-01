@@ -286,7 +286,15 @@ TEST_F(InstructionHelp, ReadsTheSpellingsOfEveryFamily) {
         Spelling{"arm", "sbcseq", "arm", "sbc", 2},
         Spelling{"arm", "sb", "arm", "sb", 0},
         Spelling{"ppc", "lwz", "ppc", "lwz", 0},
-        Spelling{"powerpc64", "stwcx.", "ppc", "stwcx.", 0}}) {
+        Spelling{"powerpc64", "stwcx.", "ppc", "stwcx.", 0},
+        Spelling{"m68k", "move.b", "m68k", "move", 1},
+        Spelling{"sparc", "ba,a", "sparc", "ba", 1},
+        Spelling{"sparcv9", "ba,a,pn", "sparc", "ba", 2},
+        Spelling{"xtensa", "add.n", "xtensa", "add.n", 0},
+        Spelling{"xtensa-call0", "add.n", "xtensa", "add.n", 0},
+        Spelling{"avr", "breq", "avr", "breq", 0},
+        Spelling{"spu", "a", "spu", "a", 0},
+        Spelling{"spu", "bie", "spu", "bi", 1}}) {
     SCOPED_TRACE(std::string(S.Architecture) + " " + S.Written);
     const auto Reply = ask(S.Architecture, S.Written);
     ASSERT_EQ(Reply.getBoolean("found"), true);
@@ -364,7 +372,10 @@ TEST_F(InstructionHelp, BytecodeFamiliesAnswerAListingMnemonic) {
         std::pair{"dex", "add-int/2addr"}, std::pair{"python", "LOAD_FAST"},
         std::pair{"lua", "MOVE"}, std::pair{"luajit", "ADDVV"},
         std::pair{"luau", "NAMECALL"}, std::pair{"luastack", "PUSHLOCAL0"},
-        std::pair{"wasm", "i32.add"}, std::pair{"cil", "ldarg.0"}}) {
+        std::pair{"wasm", "i32.add"}, std::pair{"cil", "ldarg.0"},
+        std::pair{"avr", "breq"}, std::pair{"m68k", "move.b"},
+        std::pair{"sparc", "ba,a"}, std::pair{"xtensa", "add.n"},
+        std::pair{"spu", "a"}}) {
     SCOPED_TRACE(std::string(Q.first) + " " + Q.second);
     const auto Reply = ask(Q.first, Q.second, "zh-CN");
     ASSERT_EQ(Reply.getBoolean("found"), true);
@@ -464,7 +475,9 @@ TEST(InstructionHelpPublic, CLIAndCUseIdenticalReplies) {
        {Query{"x86_64", "jz", "zh-CN"}, Query{"x86_64", "rep movsb", "ja"},
         Query{"aarch64", "b.eq", "de"}, Query{"evm", "push20", "ar"},
         Query{"sbf", "add64", "ru"}, Query{"jvm", "iadd", "zh-CN"},
-        Query{"wasm", "i32.add", "ja"}}) {
+        Query{"wasm", "i32.add", "ja"}, Query{"avr", "breq", "zh-CN"},
+        Query{"m68k", "move.b", "ja"}, Query{"sparc", "ba,a", "ar"},
+        Query{"xtensa", "add.n", "ru"}, Query{"spu", "a", "zh-CN"}}) {
     SCOPED_TRACE(std::string(Q.Architecture) + " " + Q.Mnemonic + " " +
                  Q.Language);
     int ExitCode = -1;

@@ -923,6 +923,11 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
             }
             return nullptr;
           };
+          const auto isLowWordField = [&](const Field &F) {
+            return Value.Size == 4 && IndependentKill->Output.Size == 8 &&
+                   F.Shift && F.Shift < 32 &&
+                   F.Mask <= (widthMask(4) >> F.Shift);
+          };
           int At = exactAt(Value, Before);
           if (At == -2)
             return true;
@@ -932,8 +937,19 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
                ++Depth) {
             if (!tryCandidateEvidence())
               return true;
-            if (At < 0)
-              return false;
+            if (At < 0) {
+              // A W register live into the guard can hold a field extracted
+              // before the incoming paths split. A later UBFX of the low
+              // word into X may repeat it. Leave equality and the domain
+              // to the CFG proof below, not the local mask.
+              if (!sameVar(Cur, Value) || !Cur.isReg() || Cur.Size != 4 ||
+                  IndependentKill->Output.Size != 8)
+                return false;
+              const auto Killed = parseAnd(*IndependentKill, findBeforeKill);
+              if (BudgetMiss)
+                return true;
+              return Killed && isLowWordField(*Killed);
+            }
             const LowOp &Op = Ops[At];
             if (Op.NumInputs < 1 || Op.NumInputs > std::size(Op.Inputs))
               return false;
@@ -969,6 +985,11 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
           if (Compared->Mask != Killed->Mask ||
               Compared->Shift != Killed->Shift)
             return false;
+          // The source can itself be a low-word copy. Equal extraction
+          // coordinates warrant the same CFG query even when the two
+          // destinations differ. This does not establish value identity.
+          if (isLowWordField(*Killed))
+            return true;
           const NdVar &Left = *Compared->Source;
           const NdVar &Right = *Killed->Source;
           if (!Left.isReg() || !Right.isReg() || Left.Space != Right.Space ||
@@ -1043,6 +1064,12 @@ bool CFGBuilder::inferBoundsFromPreciseGuards(
           if (DefIndex < 0)
             return false;
           const LowOp &Def = Ops[DefIndex];
+          // A different register can carry the earlier AND or UBFX result.
+          if (Value.isReg() && Value.Size == 4 && Def.Opcode == NdOp::INT_AND &&
+              IndependentKill && IndependentKill->Output.Size == 8 &&
+              UseAddr < IndependentKill->Addr &&
+              sameMaskRecompute(Value, DefIndex))
+            return true;
           // The producer does not read a register that is absent from its
           // inputs. A load of some other value is not a compare of this index;
           // follow the address instead of treating the load as a match.

@@ -103,6 +103,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/RuntimeProviders.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
+#include "neverd/loader/ELF/MIPSGPAnchor.h"
 #include "neverd/loader/MachO/DarwinRuntimeCalls.h"
 #include "neverd/loader/RelocationProvenance.h"
 #include "neverd/loader/StringLiteralSymbols.h"
@@ -826,6 +827,7 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
   std::vector<TypeRef> FramePointers;
   std::set<std::string> Names;
   StackAllocationSizeHelper.clear();
+  StackCheckHelper.clear();
   X86DivideErrorHelper.clear();
   FloatToIntegerHelpers.clear();
   RoundEvenHelpers.clear();
@@ -2042,10 +2044,13 @@ void HighCWriter::collectCallTargetsExpr(const HighExpr &Expr,
               Ex.IsIndirectCall || Name == "indirect";
           if (!UnresolvedIndirect) {
             ExternalCallSources[Name].insert(SourceName);
-            Targets.insert(Name);
-            // The statement writer's own rule, read from the call itself: a
-            // C name need not be the symbol the rule knows.
-            if (isNoreturnCallExpr(Ex))
+            // Termination can depend on the arguments. Only the first
+            // observation can introduce a unit-wide promise; any ordinary
+            // call that may return revokes it, in either encounter order.
+            const bool First = Targets.insert(Name).second;
+            if (!isNoreturnCallExpr(Ex))
+              NoReturnCallTargets.erase(Name);
+            else if (First)
               NoReturnCallTargets.insert(Name);
             // Only a callee named like a different definition calls through
             // its slot (callIdentifier).
@@ -2096,12 +2101,21 @@ void HighCWriter::collectCallTargets(const std::vector<HighStmt> &Stmts,
   }
 }
 
+// Without imports or a linker underscore, every name in the defined
+// function index is also its exact C link identifier. On large images
+// such as a kernel, keep one set of views into the symbol table.
+static bool sameFunctionLinkNames(const BinaryImage &Image, BinaryFormat Format,
+                                  Arch Target) {
+  return Image.Imports.empty() && !hasABIUnderscore(Format, Target);
+}
+
 static std::unordered_set<std::string_view>
 collectImageFunctionNameViews(const BinaryImage &Image) {
   std::unordered_set<std::string_view> Names;
   Names.reserve(Image.Symbols.size());
   for (const Symbol &Sym : Image.Symbols)
-    if (Sym.IsFunc && !Sym.Name.empty() && !Image.findImportAt(Sym.Addr))
+    if (Sym.IsFunc && !Sym.Name.empty() &&
+        (Image.Imports.empty() || !Image.findImportAt(Sym.Addr)))
       Names.insert(Sym.Name);
   return Names;
 }
@@ -3459,6 +3473,14 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs,
                                  Opts.Format);
           continue;
         }
+        // Only the library declaration establishes the zero-argument
+        // terminal failure call. An in-unit definition or an analyst's
+        // binding may have different effects.
+        if (Opts.Format == BinaryFormat::ELF && NoReturn &&
+            Name == "__stack_chk_fail" && Symbol == Name &&
+            Identifier == Name && !SegmentedMemoryTypes.empty())
+          StackCheckHelper =
+              GlobalIdentifierAllocator.allocate("neverd_check_stack_guard");
         OS << "extern "
            << c_library::declaration(*Prototype, Declared, Opts.TheArch,
                                      Opts.Format);
@@ -4985,6 +5007,28 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   std::function<void(const HighExpr &)> Visit = [&](const HighExpr &E) {
     if (MsvcThrowOperands.count(&E))
       return;
+    // The format slot reads a C string. The same constant at any
+    // other operand may still escape, requiring the whole backing.
+    if (E.Kind == ExprKind::Call && !E.IsIndirectCall && !E.SourceCallHint &&
+        E.SourceCalleeType && E.SourceCalleeType->FunctionVariadic &&
+        Opts.Image->AArch64LinuxKernel) {
+      const unsigned Prefix = E.SourceCalleeType->ParamTypes.size();
+      if (Prefix && Prefix <= E.Operands.size()) {
+        const auto &Arg = E.Operands[Prefix - 1];
+        if (Arg && Arg->Kind == ExprKind::Const &&
+            (Arg->ConstProvenance == ConstantAddressProvenance::Address ||
+             Arg->ConstProvenance == ConstantAddressProvenance::DataAddress) &&
+            !Opts.userName(Arg->ConstVal)) {
+          const auto Text = Opts.Image->AArch64LinuxKernel->formatString(
+              *Opts.Image, E.CallAddr, Prefix - 1, Arg->ConstVal);
+          if (!Text.empty()) {
+            AccessOperands.insert(&Arg);
+            CallArgumentTexts.try_emplace(std::make_pair(&E, Prefix - 1),
+                                          "\"" + escapeCString(Text) + "\"");
+          }
+        }
+      }
+    }
     if (E.Kind == ExprKind::Call && mips::mergeMemory(E.IntrinsicId) &&
         mipsScalarHighShapeIsValid(E, Opts.TheArch)) {
       const auto Load = *mips::mergeMemory(E.IntrinsicId);
@@ -5937,8 +5981,13 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         UsedDataBindings.insert(*Slot);
         Obj.HoldsPointers = true;
         if (Binding->second.Definition) {
-          NoteWhole(*Binding->second.Definition, nullptr, false);
-          noteImageAddress(*Binding->second.Definition);
+          const va_t Base = *Binding->second.Definition;
+          NoteWhole(Base, nullptr, false);
+          noteImageAddress(Base);
+          if (const auto Page = mipsGOTPageBinding(*Opts.Image, *Slot)) {
+            ImageObject &Storage = ImageObjects[Base];
+            Storage.IndexedBytes = std::max(Storage.IndexedBytes, Page->Size);
+          }
         }
         continue;
       }
@@ -6313,6 +6362,9 @@ std::string HighCWriter::functionAddressIdentifier(
 }
 
 bool HighCWriter::imageFunctionOwnsLinkIdentifier(llvm::StringRef Name) {
+  if (SharedImageFunctionNames &&
+      sameFunctionLinkNames(*Opts.Image, Opts.Format, Opts.TheArch))
+    return SharedImageFunctionNames->contains({Name.data(), Name.size()});
   if (SharedFunctionLinkNames)
     return SharedFunctionLinkNames->contains(Name);
   if (!ImageFunctionLinkNames) {
@@ -7327,6 +7379,11 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
   writeDarwinThreadLocalHelper();
   writeRegistrationEntryDeclarations(Funcs);
   writeForwardDecls(Funcs, std::move(Called));
+  if (!StackCheckHelper.empty())
+    OS << "static inline void " << StackCheckHelper << "(int intact) {\n"
+       << "    if (!intact)\n"
+       << "        __stack_chk_fail();\n"
+       << "}\n\n";
   writeImageObjects();
   writeGoStaticClosures();
   WindowsConstants.writeBegin(OS);
@@ -7525,14 +7582,21 @@ HighCImageDataObjects collectImageDataObjects(const BinaryImage &Image) {
 HighCImageFunctionSymbols
 collectImageFunctionSymbols(const BinaryImage &Image) {
   HighCImageFunctionSymbols Symbols;
+  Symbols.reserve(Image.Symbols.size());
   for (const Symbol &Sym : Image.Symbols)
     if (Sym.IsFunc && !Sym.Name.empty())
       Symbols.try_emplace(Sym.Addr, &Sym);
   return Symbols;
 }
 
-HighCImageNameIndex collectImageNameIndex(const BinaryImage &Image) {
+static HighCImageNameIndex indexImageNames(const BinaryImage &Image,
+                                           bool NamedFunctionsOnly) {
   HighCImageNameIndex Index;
+  Index.NamedFunctionsOnly = NamedFunctionsOnly;
+  Index.FirstExports.reserve(Image.Exports.size());
+  Index.FirstSymbols.reserve(Image.Symbols.size());
+  if (!NamedFunctionsOnly)
+    Index.FunctionNameSymbols.reserve(Image.Symbols.size());
   for (const Export &Exp : Image.Exports)
     Index.FirstExports.try_emplace(Exp.Addr, &Exp);
   std::unordered_set<va_t> Slots;
@@ -7546,15 +7610,21 @@ HighCImageNameIndex collectImageNameIndex(const BinaryImage &Image) {
   for (const Symbol &Sym : Image.Symbols) {
     Index.VirtualTables.add(Image, Sym);
     // As findSymbolAt finds: the first that is not a section's own.
-    if (!Sym.IsSection)
-      Index.FirstSymbols.try_emplace(Sym.Addr, &Sym);
-    // As functionNameSymbolAt chooses: the first of the highest rank.
-    if (!Sym.Name.empty() && !Sym.IsSection) {
-      auto [Best, Fresh] =
-          Index.FunctionNameSymbols.try_emplace(Sym.Addr, &Sym);
-      if (!Fresh && BinaryImage::functionNameRank(Sym) >
-                        BinaryImage::functionNameRank(*Best->second))
-        Best->second = &Sym;
+    if (!Sym.IsSection) {
+      const auto [First, Added] =
+          Index.FirstSymbols.try_emplace(Sym.Addr, &Sym);
+      // A later stated function can outrank a synthesized first name.
+      // Keep the first of equal rank, just as functionNameSymbolAt does.
+      if (!Sym.Name.empty() &&
+          (!NamedFunctionsOnly ||
+           (!Added && BinaryImage::functionNameRank(Sym) >
+                          BinaryImage::functionNameRank(*First->second)))) {
+        auto [Best, Fresh] =
+            Index.FunctionNameSymbols.try_emplace(Sym.Addr, &Sym);
+        if (!Fresh && BinaryImage::functionNameRank(Sym) >
+                          BinaryImage::functionNameRank(*Best->second))
+          Best->second = &Sym;
+      }
     }
     if (Slots.count(Sym.Addr))
       Index.ImportSlotSymbols[Sym.Addr].push_back(&Sym);
@@ -7566,6 +7636,10 @@ HighCImageNameIndex collectImageNameIndex(const BinaryImage &Image) {
   return Index;
 }
 
+HighCImageNameIndex collectImageNameIndex(const BinaryImage &Image) {
+  return indexImageNames(Image, false);
+}
+
 std::string HighCImageNameIndex::functionNameAt(const BinaryImage &Image,
                                                 va_t Addr) const {
   // As BinaryImage::getFunctionNameAt reads the image.
@@ -7575,6 +7649,9 @@ std::string HighCImageNameIndex::functionNameAt(const BinaryImage &Image,
   if (const auto Best = FunctionNameSymbols.find(Addr);
       Best != FunctionNameSymbols.end())
     return Image.functionListName(Addr, Best->second->Name);
+  if (NamedFunctionsOnly)
+    if (const Symbol *First = symbolAt(Addr))
+      return Image.functionListName(Addr, First->Name);
   return (kAutoFuncPrefix + llvm::utohexstr(Addr)).str();
 }
 
@@ -7597,14 +7674,21 @@ void HighCEmitter::prepareImageFunctionNames(const BinaryImage &Image) {
       std::make_shared<const RelocationProvenanceIndex>(Image);
   PreparedImageFunctionNames = collectImageFunctionNameViews(Image);
   PreparedDataObjects = collectImageDataObjects(Image);
-  PreparedFunctionSymbols = collectImageFunctionSymbols(Image);
-  PreparedNameIndex = collectImageNameIndex(Image);
+  const bool NamedFunctionsOnly =
+      llvm::all_of(Image.Symbols, [](const Symbol &S) {
+        return S.IsFunc && !S.IsSection && !S.Name.empty();
+      });
+  PreparedNameIndex = indexImageNames(Image, NamedFunctionsOnly);
+  PreparedFunctionSymbols = NamedFunctionsOnly
+                                ? HighCImageFunctionSymbols{}
+                                : collectImageFunctionSymbols(Image);
   PreparedImageFunctionLinkNames.clear();
   PreparedDataSymbolBindings.reset();
-  for (const Symbol &Symbol : Image.Symbols)
-    if (Symbol.IsFunc && !Symbol.Name.empty())
-      PreparedImageFunctionLinkNames.insert(
-          cNameOfSymbol(Symbol.Name, Image.Format, Image.Arch));
+  if (!sameFunctionLinkNames(Image, Image.Format, Image.Arch))
+    for (const Symbol &Symbol : Image.Symbols)
+      if (Symbol.IsFunc && !Symbol.Name.empty())
+        PreparedImageFunctionLinkNames.insert(
+            cNameOfSymbol(Symbol.Name, Image.Format, Image.Arch));
   PreparedDataSymbolBindings =
       std::make_shared<const std::map<va_t, DataSymbolBinding>>(
           collectDataSymbolBindings(Image));
@@ -7850,14 +7934,16 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
     const bool SharedLinkNames = Prepared &&
                                  Opts.Format == PreparedImage->Format &&
                                  Opts.TheArch == PreparedImage->Arch;
-    HighCWriter W(OS, Opts, Dbg, true,
-                  Prepared ? &PreparedImageFunctionNames : nullptr, Recorder,
-                  Prepared ? &PreparedDataObjects : nullptr,
-                  Prepared ? &PreparedFunctionSymbols : nullptr,
-                  SharedLinkNames ? &PreparedImageFunctionLinkNames : nullptr,
-                  Prepared ? PreparedDataSymbolBindings.get() : nullptr,
-                  Portable ? PortableInterface : nullptr,
-                  Prepared ? &PreparedNameIndex : nullptr, Relocations);
+    HighCWriter W(
+        OS, Opts, Dbg, true, Prepared ? &PreparedImageFunctionNames : nullptr,
+        Recorder, Prepared ? &PreparedDataObjects : nullptr,
+        !Prepared                              ? nullptr
+        : PreparedNameIndex.NamedFunctionsOnly ? &PreparedNameIndex.FirstSymbols
+                                               : &PreparedFunctionSymbols,
+        SharedLinkNames ? &PreparedImageFunctionLinkNames : nullptr,
+        Prepared ? PreparedDataSymbolBindings.get() : nullptr,
+        Portable ? PortableInterface : nullptr,
+        Prepared ? &PreparedNameIndex : nullptr, Relocations);
     W.ExtraRecords = Extra;
     W.WantedRecords = Wanted;
     W.Opts.SupportFiles = Support;

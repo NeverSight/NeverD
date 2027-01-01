@@ -9831,8 +9831,56 @@ Original target: %1</source>
         <translation>找到 MAP 檔案</translation>
     </message>
     <message>
-        <source>Load the MAP file anyway?</source>
-        <translation>是否仍然載入 MAP 檔案？</translation>
+        <source>This MAP file is from a different build</source>
+        <translation>MAP 檔案與目前的建置不符</translation>
+    </message>
+    <message>
+        <source>Skip MAP</source>
+        <translation>略過 MAP</translation>
+    </message>
+    <message>
+        <source>Load anyway</source>
+        <translation>仍要載入</translation>
+    </message>
+    <message>
+        <source>Load MAP</source>
+        <translation>載入 MAP</translation>
+    </message>
+    <message>
+        <source>%1 MAP · Names: %2</source>
+        <translation>%1 MAP · %2 個名稱</translation>
+    </message>
+    <message>
+        <source>MAP build stamp</source>
+        <translation>MAP 時間戳記</translation>
+    </message>
+    <message>
+        <source>Input build stamp</source>
+        <translation>輸入檔時間戳記</translation>
+    </message>
+    <message>
+        <source>%1 · %2 B</source>
+        <translation>%1 · %2 位元組</translation>
+    </message>
+    <message>
+        <source>Section</source>
+        <translation>區段</translation>
+    </message>
+    <message>
+        <source>MAP file</source>
+        <translation>MAP 檔案</translation>
+    </message>
+    <message>
+        <source>Input file</source>
+        <translation>輸入檔</translation>
+    </message>
+    <message>
+        <source>Functions outside the code</source>
+        <translation>位於程式碼範圍外的函式</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <translation>%1 / %2</translation>
     </message>
     <message>
         <source>Load the MAP file?</source>

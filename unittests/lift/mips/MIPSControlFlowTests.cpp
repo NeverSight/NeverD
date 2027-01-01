@@ -93,6 +93,65 @@ unsigned sourceCheckCount(const MedFunc &Med, Arch Target, Intrinsic ID) {
   return Count;
 }
 
+TEST(MIPSCallTarget, N32ReadsTheCallbackThroughABoundObjectAddress) {
+  for (Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL}) {
+    BinaryImage Image;
+    Image.Arch = A;
+    Image.Bits = Bitness::Bits32;
+    Image.Format = BinaryFormat::ELF;
+    constexpr va_t Cell = 0x80001000;
+    constexpr va_t Object = 0x90002000;
+    Image.BoundObjectCells.emplace(Cell, Object);
+
+    MedBlock Block;
+    auto Unary = [&](NdOp Opcode, MedVar Input, unsigned Width) {
+      auto &Op = Block.Ops.emplace_back();
+      Op.Opcode = Opcode;
+      Op.Output.TheArch = A;
+      Op.Output.Id = Block.Ops.size();
+      Op.Output.Size = Width;
+      Op.addInput(Input);
+      return Op.Output;
+    };
+    // lw at,cell; lw t9,4(at). Both loads sign-extend, and the second
+    // one observes the current callback, not the original initializer.
+    const auto Address = MedVar::makeConst(0xffffffff80001000ULL, 8);
+    const auto Word = Unary(NdOp::LOAD, Address, 4);
+    const auto Base = Unary(NdOp::INT_SEXT, Word, 8);
+    const auto Field = Unary(NdOp::INT_ADD, Base, 8);
+    Block.Ops.back().addInput(MedVar::makeConst(4, 8));
+    const auto Pointer = Unary(NdOp::LOAD, Field, 4);
+    const auto Target = Unary(NdOp::INT_SEXT, Pointer, 8);
+    const auto Resolve = [&] {
+      return resolveMedCallTarget(Block, Block.Ops.size(), Target, nullptr, A,
+                                  &Image);
+    };
+    for (auto T : {Resolve(), resolvePreSSAMedCallTarget(Block, Target, A,
+                                                         nullptr, &Image)}) {
+      ASSERT_TRUE(T);
+      EXPECT_TRUE(T->ThroughSlot);
+      EXPECT_EQ(T->Address, Object + 4);
+      EXPECT_EQ(T->LoadIndex, 3u);
+    }
+    Block.Ops[0].MemoryOrdering = NdMemoryOrdering::Acquire;
+    EXPECT_FALSE(Resolve());
+    Block.Ops[0].MemoryOrdering = NdMemoryOrdering::None;
+    Block.Ops[1].Opcode = NdOp::INT_ZEXT;
+    EXPECT_FALSE(Resolve());
+    Block.Ops[1].Opcode = NdOp::INT_SEXT;
+    Block.Ops[2].Inputs[1].ConstVal = 0x100000004ULL;
+    EXPECT_FALSE(Resolve());
+    Block.Ops[2].Inputs[1].ConstVal = 4;
+    Image.BoundObjectCells.clear();
+    EXPECT_FALSE(Resolve());
+    Image.BoundObjectCells.emplace(Cell, Object);
+    // A doubleword load reads another cell as well.
+    Block.Ops[0].Output.Size = 8;
+    Block.Ops[2].Inputs[0] = Block.Ops[0].Output;
+    EXPECT_FALSE(Resolve());
+  }
+}
+
 TEST(MIPSEntryGP, RequiresTheSameIncomingEdgesWhenAPathJoins) {
   const uint32_t Code[] = {
       0x273c3100,                // addiu gp,t9,0x3100

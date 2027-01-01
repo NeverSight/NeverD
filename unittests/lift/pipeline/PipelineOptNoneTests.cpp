@@ -258,6 +258,38 @@ TEST(PipelineOptNone, OrdinaryModulesKeepInterproceduralOptimization) {
   EXPECT_FALSE(llvm::verifyModule(M, &llvm::errs()));
 }
 
+TEST(PipelineOptNone, RechecksProtectionAfterAnOrdinaryRun) {
+  llvm::LLVMContext Context;
+  llvm::Module M("later-callback", Context);
+  Pipeline::OptimizationOptions Options;
+  Options.Strength = Pipeline::OptStrength::Deep;
+  buildRoot(M, "ordinary", false);
+  const auto First = Pipeline::optimizeModule(M, Options);
+  ASSERT_NE(First.Stop, OptimizationStopReason::InputInvalid);
+  ASSERT_NE(First.Stop, OptimizationStopReason::VerificationFailed);
+  ASSERT_TRUE(M.getFunction("ordinary"));
+  ASSERT_FALSE(hasAlloca(*M.getFunction("ordinary")));
+
+  // The same module can acquire a callback after its first optimization.
+  // A filter adapter ahead of it does not exempt this callback.
+  auto *Adapter = buildRoot(M, sehFilterAdapterName(0x140001000, 0), true);
+  auto *Callback = buildRoot(M, "callback", true);
+  Callback->setLinkage(llvm::GlobalValue::InternalLinkage);
+  llvm::appendToCompilerUsed(M, {Adapter, Callback});
+  const auto Before = body(*Callback);
+  buildRoot(M, "later", false);
+  ASSERT_FALSE(llvm::verifyModule(M, &llvm::errs()));
+
+  const auto Result = Pipeline::optimizeModule(M, Options);
+  EXPECT_NE(Result.Stop, OptimizationStopReason::InputInvalid);
+  EXPECT_NE(Result.Stop, OptimizationStopReason::VerificationFailed);
+  ASSERT_TRUE(M.getFunction("callback"));
+  EXPECT_EQ(body(*M.getFunction("callback")), Before);
+  ASSERT_TRUE(M.getFunction("later"));
+  EXPECT_FALSE(hasAlloca(*M.getFunction("later")));
+  EXPECT_FALSE(llvm::verifyModule(M, &llvm::errs()));
+}
+
 TEST(PipelineOptNone, AFilterAdapterKeepsInterproceduralOptimization) {
   // An SEH filter adapter is optnone so that output finds its exact shape,
   // but only the runtime takes its address: it must not turn off the

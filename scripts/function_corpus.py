@@ -18,9 +18,14 @@ def identity(*parts) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def read_rows(path: Path) -> list[dict]:
+def iter_rows(path: Path):
     with path.open(encoding="utf-8") as stream:
-        return [json.loads(line) for line in stream]
+        for line in stream:
+            yield json.loads(line)
+
+
+def read_rows(path: Path) -> list[dict]:
+    return list(iter_rows(path))
 
 
 def write_rows(path: Path, rows) -> None:

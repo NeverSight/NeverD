@@ -104,6 +104,18 @@ add_neverd_component_library(NeverDIRRegistrationState
   IRLowValidation
 )
 
+# Only the mask collector is compiled for multiple host targets.
+add_library(neverd_arm64_entry_masks OBJECT AArch64/AArch64EntryMasks.cpp)
+target_compile_features(neverd_arm64_entry_masks PRIVATE cxx_std_20)
+target_include_directories(neverd_arm64_entry_masks PRIVATE
+  "${CMAKE_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/AArch64")
+target_include_directories(neverd_arm64_entry_masks SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
+set_target_properties(neverd_arm64_entry_masks PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(NEVERD_ENABLE_HIGHWAY)
+  target_link_libraries(neverd_arm64_entry_masks PRIVATE hwy)
+  target_compile_definitions(neverd_arm64_entry_masks PRIVATE NEVERD_USE_HIGHWAY=1)
+endif()
+
 add_neverd_component_library(NeverDIRLow
   CFGBuilder.cpp
   CFGBuilderCallRegisters.cpp
@@ -114,6 +126,7 @@ add_neverd_component_library(NeverDIRLow
   X86/X64HomeSlots.cpp
   X86/X64ProbedAllocations.cpp
   X86/RegistrationCxxState.cpp
+  X86/RegistrationBorrowedCall.cpp
   X86/RegistrationDisplayFrame.cpp
   CFGBuilderBlocks.cpp
   X86/CFGBuilderX86BoundedLeaf.cpp
@@ -150,6 +163,7 @@ add_neverd_component_library(NeverDIRLow
   X86/CFGBuilderX86GuardDispatch.cpp
   X86/CFGBuilderX86PLT.cpp
   X86/CFGBuilderX86PushedReturn.cpp
+  X86/X64CallRegisterScrub.cpp
   ArgumentRegisterOrigins.cpp
   CallArgumentSetup.cpp
   ConstantSlotCalls.cpp
@@ -286,6 +300,9 @@ add_neverd_component_library(NeverDIRLow
   Loader
   Solver
   Symbolic
+
+  LINK_LIBS
+  neverd_arm64_entry_masks
 )
 
 # The public approximation reference uses deliberate C pointer type-punning,

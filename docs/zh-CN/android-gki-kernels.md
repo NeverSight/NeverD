@@ -104,6 +104,12 @@ Android 原生配置的 API 28 契约描述 Bionic 导入，不决定内核版�
 
 各版本 `lib/kstrtox.c` 中的 `kstrtobool` 都按前缀识别 `y/n`、`1/0` 和 `on/of`，忽略大小写。6.1、6.6 和 6.12 还识别 `t/f`。6.18 在此基础上增加 `e/d`。本地修改版可以按[实测输入](linux-kernel.md#模块参数转换)选择对应的 `kstrtobool` 模式。
 
+## 复制普通文件
+
+LP64 客户程序在 x86-64 和 arm64 上调用 `fallocate` 的系统调用号分别为 285 和 47。API 28 支持按名称导入 `fallocate` 和 `fallocate64`，可在[跟踪分配的内存文件](process-emulation.md#显式内存文件)中预留或释放指定区间。
+
+LP64 客户程序在 x86-64 和 arm64 上调用 `sendfile` 的系统调用号分别为 40 和 71，`copy_file_range` 分别为 326 和 285。两者共用 [Linux 的文件游标和写入额度](process-emulation.md#显式内存文件)。API 28 的 Bionic 可以按名称导入 `sendfile` 和 `sendfile64`。调用 `copy_file_range` 时使用 `syscall` 或原始系统调用。
+
 ## 按偏移读写文件
 
 8 个分支的[定点读写](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/fs/read_write.c)使用下列 LP64 调用号。

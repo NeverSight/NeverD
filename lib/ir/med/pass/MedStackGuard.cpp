@@ -64,6 +64,13 @@ bool derives(const MedOp &Op, const MedValueMap<char> &Guard) {
 bool isValue(const MedVar &Value) { return Value.Size && !Value.isConst(); }
 } // namespace
 
+bool isThreadStackGuardWord(Arch Target, NdMemoryAddressSpace Space,
+                            uint64_t Offset, uint16_t Bytes) {
+  const auto Slot = guardSlotOf(Target);
+  return Slot && Slot->Space == Space && Slot->Offset == Offset &&
+         Slot->Bytes == Bytes;
+}
+
 MedStackGuard::MedStackGuard(const MedFunc &Func, Arch Target) {
   const std::optional<GuardSlot> Slot = guardSlotOf(Target);
   if (!Slot)

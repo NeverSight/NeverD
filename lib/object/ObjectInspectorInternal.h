@@ -32,6 +32,10 @@ class MachOObjectFile;
 class MachOUniversalBinary;
 } // namespace llvm::object
 
+namespace neverd::coff_loader {
+struct VersionInfo;
+} // namespace neverd::coff_loader
+
 namespace neverd::object {
 
 enum class Coordinate { File, Slice, Member, Decoded, RVA, VA, VM, PC };
@@ -153,6 +157,11 @@ llvm::Expected<Query> readQuery(const llvm::json::Object &Request);
 std::string hex(uint64_t Value);
 llvm::json::Object spanJSON(const Span &);
 llvm::json::Object failure(llvm::StringRef Code, llvm::StringRef Message);
+
+std::optional<llvm::json::Object>
+inspectUnreal(llvm::MemoryBufferRef, const llvm::json::Object &, Report &);
+void inspectUnrealFingerprint(Report &);
+void inspectUnrealModule(Report &, const coff_loader::VersionInfo &);
 
 llvm::Error inspectCOFF(const llvm::object::COFFObjectFile &, Report &);
 llvm::Error inspectEVM(llvm::MemoryBufferRef, const llvm::json::Object &,

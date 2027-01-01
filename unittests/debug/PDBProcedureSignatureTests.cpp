@@ -634,6 +634,33 @@ TEST(PDBProcedureSignatures, RepeatedValueTypesAcrossIndexWords) {
   EXPECT_EQ(Read.Undescribed, 0u);
 }
 
+TEST(PDBProcedureSignatures, SharedArgumentListsAcrossIndexWords) {
+  Program P;
+  // Each function follows its argument list. Put the second list at the
+  // end of the first word and the third in the next one.
+  const TypeIndex First = P.function(Int32, {Float32});
+  for (unsigned I = 2; I < 63; ++I)
+    P.constant(Int32);
+  const TypeIndex Second = P.function(Int64, {Int32, Float64});
+  const TypeIndex Third = P.function(Void, {Int64});
+  ASSERT_EQ(Second.getIndex() - First.getIndex(), 63u);
+  ASSERT_EQ(Third.getIndex() - First.getIndex(), 65u);
+
+  P.add({{0x000, First}, {0x010, Second}, {0x020, Third}});
+  P.Modules.back().Calls = {{0x004, P.pointer(Third)},
+                            {0x014, P.pointer(First)},
+                            {0x024, P.pointer(Second)}};
+  const auto Read = P.signatures();
+  ASSERT_EQ(Read.Procedures.size(), 3u);
+  ASSERT_EQ(Read.CallSites.size(), 3u);
+  EXPECT_EQ(at(Read, 0x000), Stated{"i32 (f32)"});
+  EXPECT_EQ(at(Read, 0x010), Stated{"i64 (i32, f64)"});
+  EXPECT_EQ(at(Read, 0x020), Stated{"void (i64)"});
+  EXPECT_EQ(Read.CallSites[0].Signature, Read.Procedures[2].Signature);
+  EXPECT_EQ(Read.CallSites[1].Signature, Read.Procedures[0].Signature);
+  EXPECT_EQ(Read.CallSites[2].Signature, Read.Procedures[1].Signature);
+}
+
 TEST(PDBProcedureSignatures, RepeatedUsesKeepTheirModuleAndAddress) {
   Program P;
   // Cross a byte boundary in the type index. Each type occurs both at
@@ -1773,6 +1800,42 @@ TEST(PDBProcedureSignatures, AFoldedEntryHasEverySignatureOnce) {
   EXPECT_EQ(Read.Distinct.size(), 2u);
   // Each type stated there is kept, once, also where one signature is both's.
   EXPECT_EQ(Read.Procedures.size(), 4u);
+}
+
+TEST(PDBProcedureSignatures, FoldedPlacesKeepAllDistinctTypesInOrder) {
+  Program P;
+  const TypeIndex First = P.function(Void, {Int32});
+  const TypeIndex Other = P.function(Int32, {});
+  const TypeIndex Same = P.function(Void, {P.constant(Int32)});
+  // Each address carries two types with the same signature, another
+  // signature and one repeated type. Type order differs from signature order.
+  P.add({});
+  auto &Entries = P.Modules.back().Procedures;
+  constexpr uint32_t Count = 128;
+  for (uint32_t I = 0; I < Count; ++I) {
+    const uint32_t Offset = (Count - I - 1) * 0x10;
+    for (const auto T : {Other, I % 2 ? Same : First, First, Same})
+      Entries.emplace_back(Offset, T);
+  }
+
+  const auto Read = P.signatures();
+  ASSERT_EQ(Read.Procedures.size(), Count * 3);
+  ASSERT_EQ(Read.Distinct.size(), 2u);
+  EXPECT_TRUE(std::is_sorted(Read.Procedures.begin(), Read.Procedures.end()));
+  const std::set<uint32_t> Expected = {First.getIndex(), Other.getIndex(),
+                                       Same.getIndex()};
+  for (uint32_t I = 0; I < Count; ++I) {
+    std::set<uint32_t> Types;
+    for (size_t J = 0; J < Expected.size(); ++J) {
+      const auto &Entry = Read.Procedures[I * Expected.size() + J];
+      EXPECT_EQ(Entry.Address, ImageBase + TextRVA + I * 0x10);
+      ASSERT_LT(Entry.Signature, Read.Distinct.size());
+      EXPECT_EQ(spelled(Read.Distinct[Entry.Signature]),
+                Entry.Type == Other.getIndex() ? "i32 ()" : "void (i32)");
+      Types.insert(Entry.Type);
+    }
+    EXPECT_EQ(Types, Expected);
+  }
 }
 
 TEST(PDBProcedureSignatures, CallsAndEntriesShareTypesButKeepTheirPlaces) {

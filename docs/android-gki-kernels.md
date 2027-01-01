@@ -287,6 +287,18 @@ reused. No host pidfd, filesystem or process lookup runs.
 On a valid pidfd, scalar `read` and `write` return `EINVAL` before payload
 access, and `lseek` returns `ESPIPE` after validating the seek origin.
 
+### Copy between regular files
+
+For LP64 guests, `fallocate` uses syscall 285 on x86-64 and 47 on arm64.
+Use `fallocate` or `fallocate64` in API 28 native profiles to reserve or
+release ranges in [tracked memory files](process-emulation.md#explicit-memory-files).
+
+For LP64 guests, `sendfile` uses syscall 40 on x86-64 and 71 on arm64.
+`copy_file_range` uses 326 and 285 respectively. Both share the
+[Linux file offsets and write reservations](process-emulation.md#explicit-memory-files).
+The API 28 native profiles also accept `sendfile` and `sendfile64` by name.
+Use `syscall` or a raw trap for `copy_file_range`.
+
 ### Vectored reads and writes
 
 The [positioned calls](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/fs/read_write.c)

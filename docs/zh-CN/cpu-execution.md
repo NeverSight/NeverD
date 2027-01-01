@@ -22,7 +22,7 @@ CPU 执行独立于来宾 OS、映像加载器和调用约定。启用 `NEVERD_E
 | `page_size` | 4096 | 来宾映射粒度；其他值会被拒绝 |
 | `required_features` | `[]` | [`ExecutionConfiguration.def`](../../include/neverd/emulation/ExecutionConfiguration.def) 中的必需功能名 |
 
-`driver-strict` 支持 x64；`software-cpu-v1` 支持 i386、x64 与 ARM64。`checked-x64-v1` 与 `checked-aarch64-v1` 要求对应架构并以 supervisor 特权运行。`checked-user-x64-v1` 与 `checked-user-aarch64-v1` 分别在 CPL3 和 EL0 执行与契约对应的有界指令集，具备 MMU 隔离和显式服务请求退出。支持 Unicorn 以及与主机匹配的 KVM/WHP；`auto` 优先使用匹配主机的硬件虚拟化；主机无法提供时，同一请求改由 Unicorn 执行，Unicorn 以相同的特权级与地址宽度承接这些配置。`driver-strict` 在 Unicorn 上以平坦模式运行，因此不会回退。`direct-user-x64-v1` 在 Unicorn 或匹配主机的 KVM/WHP 传输上于架构事件之间运行 x64 user 指令集，而非逐指令单步，面向启动需要数十亿条指令的工作负载。它不准入任何指令，也不观察指令或内存访问；仅由来宾页表提供 CPL3 隔离。其服务边界与 `checked-user-x64-v1` 一致：系统调用扩展保持禁用，因此服务指令在来宾请求服务的地址上表现为未定义操作码事件，并作为相同的挂起服务上报。该运行采用时间预算，而非指令预算或配额。 Unicorn 和匹配主机的 KVM/WHP 实现该契约；HVF 仍不支持。Unicorn 把服务指令钩子转换为相同的原始 PC 边界，并在中断时保存停止位置的 CPU 状态。执行监视仍然生效：其页面被标记为不可执行，因此首次取指进入被监视范围会在与受检指令监视相同的边界处触发缺页。基于观察的脱壳在显式监视边界之间恢复入口。flat 配置不承诺架构级 user/supervisor MMU 隔离。checked ARM64 与 x64 配置支持下文列出的受限 FP/SIMD 指令族。supervisor x64 另支持受限 MMIO 事务和预备读取的字符串传输；user 配置拒绝设备映射。端口 I/O 仍不支持。只有 user 配置会报告 `service_traps`。
+`driver-strict` 支持 x64。`software-cpu-v1` 支持 i386、x64 与 ARM64。选择 `x86` 时，Unicorn 提供 8 个通用寄存器、EIP、EFLAGS 和 32 位 FS 基址。来宾使用 4 KiB 页，地址上限为 `0xffffffff`。`checked-x64-v1` 与 `checked-aarch64-v1` 要求对应架构并以 supervisor 特权运行。`checked-user-x64-v1` 与 `checked-user-aarch64-v1` 分别在 CPL3 和 EL0 执行与契约对应的有界指令集，具备 MMU 隔离和显式服务请求退出。支持 Unicorn 以及与主机匹配的 KVM/WHP；`auto` 优先使用匹配主机的硬件虚拟化；主机无法提供时，同一请求改由 Unicorn 执行，Unicorn 以相同的特权级与地址宽度承接这些配置。`driver-strict` 在 Unicorn 上以平坦模式运行，因此不会回退。`direct-user-x64-v1` 在 Unicorn 或匹配主机的 KVM/WHP 传输上于架构事件之间运行 x64 user 指令集，而非逐指令单步，面向启动需要数十亿条指令的工作负载。它不准入任何指令，也不观察指令或内存访问；仅由来宾页表提供 CPL3 隔离。其服务边界与 `checked-user-x64-v1` 一致：系统调用扩展保持禁用，因此服务指令在来宾请求服务的地址上表现为未定义操作码事件，并作为相同的挂起服务上报。该运行采用时间预算，而非指令预算或配额。 Unicorn 和匹配主机的 KVM/WHP 实现该契约；HVF 仍不支持。Unicorn 把服务指令钩子转换为相同的原始 PC 边界，并在中断时保存停止位置的 CPU 状态。执行监视仍然生效：其页面被标记为不可执行，因此首次取指进入被监视范围会在与受检指令监视相同的边界处触发缺页。基于观察的脱壳在显式监视边界之间恢复入口。flat 配置不承诺架构级 user/supervisor MMU 隔离。checked ARM64 与 x64 配置支持下文列出的受限 FP/SIMD 指令族。supervisor x64 另支持受限 MMIO 事务和预备读取的字符串传输；user 配置拒绝设备映射。端口 I/O 仍不支持。只有 user 配置会报告 `service_traps`。
 
 `ExecutionSession::watchMemoryWrites` 在指令效果提交后请求 RAM 记录失效通知。受检 CPU 按物理字节范围匹配；x64 直接执行也可能报告同一物理页中的其他写入。通知不证明字节发生变化，也不对下一条指令计费。来宾故障和挂起服务仍优先处理。监视跟随当前映射和别名；不支持的 CPU 会拒绝非空集合。`instructionSize` 使用执行层解码器检查已停止的指令，不发布来宾故障。
 
@@ -129,6 +129,13 @@ KVM、WHP 和 checked Unicorn 支持 16/64 位 `ENTER`，分配量按无符号 1
 `X64VectorOperands.def` 统一定义传统 SSE 搬运、运算、移位、转换和掩码的完整操作数规则。`MOVMSKPS`、`MOVMSKPD` 和 `PMOVMSKB` 从 XMM 提取符号位写入 r32/r64，并清零目标其余位。KVM、WHP 与 checked Unicorn 共用准入规则，保留 FLAGS、MXCSR 和源寄存器；掩码的内存操作数、MMX 和 VEX/EVEX 形式仍不支持。
 
 `X64ShuffleInstructions.def` 新增 `PSHUFD`、`PSHUFHW`、`PSHUFLW`、`SHUFPS` 和 `SHUFPD`。`X64VectorOperands.def` 要求完整的三个操作数：XMM 目标、XMM 或对齐的 m128 源，以及 imm8。原始指令按位选择通道，保留 FLAGS 和 MXCSR；内存形式检查全部 16 字节，对齐故障先于数据观察。KVM、WHP 与 checked Unicorn 共用这些规则。 同一清单还允许恰有两个操作数的 `UNPCKLPS`、`UNPCKHPS`、`UNPCKLPD` 和 `UNPCKHPD`，交错原始目标与源的位模式。硬件可以只读取所选的 64 位；checked RAM 检查对齐的 m128 操作数。
+
+Clang 优化 Android 文件内容比较时可用 `PMOVZXBW` 扩展字节掩码。
+执行器允许 [`PMOVZX`](https://cdrdv2-public.intel.com/774492/325383-sdm-vol-2abcd.pdf#page=1091) 和
+[`PMOVSX`](https://cdrdv2-public.intel.com/789581/325383-sdm-vol-2abcd.pdf#page=1081) 的传统 XMM 形式，
+分别对源操作数中的低位元素做零扩展或符号扩展。内存源允许非对齐读取。
+`BW`、`WD`、`DQ` 读 8 字节，`BD`、`WQ` 读 4 字节，`BQ` 读 2 字节。在页尾也只检查这些字节。
+指令保留 FLAGS 与 MXCSR，虚拟 CPUID 不变。
 
 在 Android x86-64 上，Clang 比较 `/proc/self/fd` 返回的已删除文件名时可能使用 [`PBLENDW`](https://cdrdv2-public.intel.com/835781/325462-sdm-vol-1-2abcd-3abcd-4.pdf#page=1468)。立即数的第 `i` 位为 1 时，取源操作数的第 `i` 个 16 位字，为 0 时保留目标的原值。传统 XMM 编码要求内存源按 16 字节对齐。即使掩码全为零，仍检查全部 16 字节。虚拟 CPUID 没有声明完整的 SSE4.1 支持。
 

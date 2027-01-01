@@ -700,6 +700,59 @@ TEST(LLVMCSourcePointers, ASelectedMemberBodyOwnsItsDeclaration) {
   }
 }
 
+TEST(LLVMCSourcePointers, TestTheRecordPointerBeforeReadingItsFirstMember) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    define i64 @score(ptr %candidate) {
+      %absent = icmp eq ptr %candidate, null
+      br i1 %absent, label %skip, label %read
+    skip:
+      ret i64 17
+    read:
+      %value = load i64, ptr %candidate
+      ret i64 %value
+    }
+  )",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  auto *Read = Module->getFunction("score");
+  rewrite_source::setOriginalVA(*Read, 0x1000);
+  PointerContext Debug;
+  const auto Word = NdType::makeInt(8, false);
+  auto Record = NdType::makeNamedRecord("Result", 16);
+  Record->FieldDisplayNames = {"points", "round"};
+  Record->FieldDisplayOffsets = {0, 8};
+  Record->FieldDisplayTypes = {Word, Word};
+  auto &Signature = Debug.Functions[0x1000];
+  Signature.Addr = 0x1000;
+  Signature.Name = "score";
+  Signature.Params = {{"candidate", NdType::makePtr(Record)}};
+  Signature.ReturnType = Word;
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions Types;
+    Types.Tags["Result"] = Types.Records["Result"] = false;
+    Types.Text = "struct Result { uint64_t points, round; };\n";
+    return Types;
+  };
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options, &Debug, nullptr, Read));
+  EXPECT_NE(Text.find("candidate->points"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("&candidate->points"), std::string::npos) << Text;
+  source_call_execution_test::compileAndRun(
+      Text + R"(
+    int main(void) {
+      Result present = {51, 6};
+      return score(0) != 17 || score(&present) != 51;
+    }
+  )",
+      {"-O2", "-fsanitize=undefined", "-fsanitize-trap=all"});
+}
+
 TEST(LLVMCSourcePointers, RecordMemberViewsRequireACompleteDefinition) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;
@@ -732,6 +785,8 @@ TEST(LLVMCSourcePointers, RecordMemberViewsRequireACompleteDefinition) {
     CEmitterOptions Options;
     Options.TheArch = Arch::X64;
     Options.RecordSourceName = [&](llvm::StringRef Tag) -> std::string {
+      // Only the containing record needs a type lookup for self->vtable.
+      EXPECT_NE(Tag, "vtable");
       if (Tag != "Box")
         return {};
       return Which == OtherSpecialization ? "fixture::Box<Other>"
@@ -838,6 +893,83 @@ struct NodeProgram {
                     "-Werror=incompatible-pointer-types"});
   }
 };
+
+TEST(LLVMCSourcePointers, AddressArithmeticCanWrapBeforeTheNullTest) {
+  NodeProgram Program(R"(
+    target datalayout = "e-p:64:64"
+    define i64 @next_address(ptr %node) {
+      %bits = ptrtoint ptr %node to i64
+      %next = add i64 %bits, 8
+      %wrapped = icmp eq i64 %next, 0
+      br i1 %wrapped, label %end, label %more
+    end:
+      ret i64 91
+    more:
+      ret i64 %next
+    }
+  )");
+  const std::string Text =
+      Program.print("next_address", "node", NdType::makePtr(Program.Node));
+  // Neither the addition nor the comparison reads a node.
+  EXPECT_EQ(Text.find("node->"), std::string::npos) << Text;
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(
+        Text + R"(
+      int main(void) {
+        Node item = {0, 43};
+        return next_address(0) != 8 ||
+               next_address(&item) != (uintptr_t)&item.value ||
+               (sizeof(uintptr_t) == 8 &&
+                next_address((Node *)(UINTPTR_MAX - 7)) != 91);
+      }
+    )",
+        {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
+}
+
+TEST(LLVMCSourcePointers, TestTheComputedAddressBeforeReadingTheField) {
+  for (const char *Offset : {
+           "%address = getelementptr i8, ptr %node, i64 8",
+           "%bits = ptrtoint ptr %node to i64\n"
+           "      %sum = add i64 %bits, 8\n"
+           "      %address = inttoptr i64 %sum to ptr",
+       }) {
+    const std::string IR = std::string(R"(
+      target datalayout = "e-p:64:64"
+      define i64 @read_if_present(ptr %node) {
+        )") + Offset + R"(
+        %end = icmp eq ptr %address, null
+        br i1 %end, label %wrapped, label %check
+      wrapped:
+        ret i64 91
+      check:
+        %missing = icmp eq ptr %node, null
+        br i1 %missing, label %empty, label %read
+      empty:
+        ret i64 39
+      read:
+        %value = load i64, ptr %address
+        ret i64 %value
+      }
+    )";
+    NodeProgram Program(IR.c_str());
+    const std::string Text =
+        Program.print("read_if_present", "node", NdType::makePtr(Program.Node));
+    // Only the read needs a live object. The comparison can see a wrapped sum.
+    EXPECT_EQ(Text.find("&node->"), std::string::npos) << Text;
+    EXPECT_NE(Text.find("node->value"), std::string::npos) << Text;
+    for (llvm::StringRef Level : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(
+          Text + R"(
+        int main(void) {
+          Node item = {0, 17};
+          return read_if_present(0) != 39 || read_if_present(&item) != 17 ||
+                 (sizeof(uintptr_t) == 8 &&
+                  read_if_present((Node *)(UINTPTR_MAX - 7)) != 91);
+        }
+      )",
+          {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
+  }
+}
 
 // Behind a pointer to a record's pointer lies that pointer. It is no member
 // of the record, which would be read one pointer too early.

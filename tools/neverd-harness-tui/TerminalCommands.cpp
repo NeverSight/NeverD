@@ -10,9 +10,12 @@
 #include "TerminalScreen.h"
 
 #include <QRegularExpression>
+#include <QStringMatcher>
 #include <QTextBoundaryFinder>
 #include <algorithm>
 #include <ftxui/screen/string.hpp>
+#include <numeric>
+#include <optional>
 #include <utility>
 
 namespace neverd::harness::terminal {
@@ -80,6 +83,8 @@ void WorkspaceScreen::stop() {
 }
 
 void WorkspaceScreen::refreshMessages() {
+  // Map destinations and follow-up counts belong to this message snapshot.
+  MapIndex.reset();
   // Keep the shared JSON rows. A streaming update usually changes only
   // the last reply, so converting the whole history to maps would redo
   // work for every unchanged message on each frame.
@@ -164,6 +169,10 @@ void WorkspaceScreen::switchChat(bool useSide) {
 }
 
 void WorkspaceScreen::resetActions() {
+  SaveFollowUp.stop();
+  FollowUp.clear();
+  FollowUpSections.clear();
+  EmptyChoices.clear();
   RefreshSharing = {};
   SharedSnapshot.clear();
   if (std::exchange(SecretField, false)) {
@@ -227,6 +236,10 @@ void WorkspaceScreen::resetActions() {
   FieldBase.clear();
   Browsing = false;
   ListedFiles.reset();
+  // Keep a single copy of the map's labels and callbacks. While the map
+  // is on screen the picker owns them, including during a filter change.
+  if (MapIndex && std::exchange(MapIndex->Showing, false))
+    MapIndex->Entries = std::move(Choices);
   Choices.clear();
   Sections.clear();
   Section = 0;
@@ -349,11 +362,45 @@ bool matchesToken(const Choice &choice, const QString &token) {
          (choice.Command.compare(token, Qt::CaseInsensitive) == 0 ||
           commandAlias(choice, token));
 }
+
+// Build each word's skip table once for the whole conversation. Keep the
+// surviving rows in transcript order until we rank the matching titles.
+std::vector<size_t> mapMatches(const std::vector<Choice> &choices,
+                               const QStringList &words) {
+  std::vector<size_t> rows(choices.size());
+  std::iota(rows.begin(), rows.end(), size_t{0});
+  for (const auto &word : words) {
+    if (rows.empty())
+      break;
+    // QString has a fast single-character path. Its case-insensitive
+    // search also handles supplementary letters across surrogate pairs.
+    std::optional<QStringMatcher> matcher;
+    if (word.size() > 1 &&
+        std::none_of(word.cbegin(), word.cend(),
+                     [](QChar c) { return c.isSurrogate(); }))
+      matcher.emplace(word, Qt::CaseInsensitive);
+    const auto contains = [&](const QString &value) {
+      return matcher ? matcher->indexIn(value) >= 0
+                     : value.contains(word, Qt::CaseInsensitive);
+    };
+    std::erase_if(rows, [&](size_t i) {
+      const auto &entry = choices[i];
+      return !contains(entry.Label) &&
+             (entry.Aliases.isEmpty() || !contains(entry.Aliases));
+    });
+  }
+  return rows;
+}
 } // namespace
 
-std::vector<size_t> WorkspaceScreen::matches() const {
+std::vector<size_t> WorkspaceScreen::matches() {
   std::vector<size_t> matching;
   if (Current != Page::Commands) {
+    // The map is immutable between refreshes. Arrow keys, Enter and
+    // repaints can use the result already displayed for this query.
+    const bool map = MapIndex && MapIndex->Showing;
+    if (map && MapIndex->Query == Filter)
+      return MapIndex->Results;
     const auto [filter, location] = fileQuery();
     if (ListedFiles && (!location.isEmpty() || filter.contains(':'))) {
       const auto exact = ListedFiles->constFind(filter);
@@ -370,7 +417,9 @@ std::vector<size_t> WorkspaceScreen::matches() const {
                    Choices[i].Aliases.contains(word, Qt::CaseInsensitive);
           });
     };
-    if (Current == Page::Sessions && Section < Sections.size()) {
+    if (map) {
+      matching = mapMatches(Choices, words);
+    } else if (Current == Page::Sessions && Section < Sections.size()) {
       for (auto index : Sections[Section].Items)
         if (match(index))
           matching.push_back(index);
@@ -400,6 +449,10 @@ std::vector<size_t> WorkspaceScreen::matches() const {
         prefer([&](const QString &label) {
           return label.contains(query, Qt::CaseInsensitive);
         });
+    }
+    if (map) {
+      MapIndex->Query = Filter;
+      MapIndex->Results = matching;
     }
     return matching;
   }
@@ -495,6 +548,10 @@ void WorkspaceScreen::help() {
            ? "/image   " + guiText("AttachmentButton", "Add images…") + "\n"
            : QString{}) +
       "/preview " + guiText("ContextMeter", "Next message context") + "\n" +
+      "Ctrl-T   /map  " + guiText("ChatTranscript", "Conversation map") + "\n" +
+      (Client.supportsRelatedChats() && !isSide()
+           ? "/related " + guiText("ChatTranscript", "Related chats") + "\n"
+           : QString{}) +
       "/links   " + TerminalText::tr("Links and file locations") + "\n" +
       "/git     " + guiText("EditorWorkspace", "Source control") + "\n" +
       "/settings " + guiText("WorkspaceSettings", "Workspace settings") +
@@ -564,11 +621,27 @@ void WorkspaceScreen::help() {
                      "← → ↑ ↓   " + TerminalText::tr("Extend selection"),
                      "Space   " + TerminalText::tr("Set start"),
                      "Enter   " + guiText("SelectionActions", "Quote")};
+    if (canAskSeparately(Passage->Message))
+      keys << "F5   " + guiText("SelectionActions", "Ask separately");
     if (!isSide())
       keys << "Ctrl-B   " + guiText("SelectionActions", "Ask in side chat");
     keys << "Ctrl-Y   " + guiText("MarkdownView", "Copy selected text");
     guide.Groups.insert(guide.Groups.begin(),
                         {TerminalText::tr("Select text"), keys});
+  }
+  if (!FollowUp.isEmpty()) {
+    QStringList keys;
+    if (Current == Page::Field) {
+      keys = followUpEditorKeys();
+    } else {
+      if (More)
+        keys << "Enter   " + MoreLabel;
+      for (const auto &key : ReaderKeys)
+        keys << key.Hint;
+      keys << TerminalText::tr("Ctrl-F Find") << TerminalText::tr("Esc Chat");
+    }
+    guide.Groups.insert(guide.Groups.begin(),
+                        {guiText("ChatTranscript", "Follow-ups"), keys});
   }
   Guide = std::move(guide);
 }

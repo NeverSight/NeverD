@@ -4,9 +4,9 @@ Run from the repository root:
 
     python3 -m unittest scripts.tests.test_isa_help -v
 
-Nothing here needs an emulator: the EVM and SBF examples are reproduced by the
-reference evaluators `scripts/isa_help.py` carries, and the rest is the
-validator the data must satisfy.
+Nothing here needs an emulator: the EVM, SBF, bytecode and later CPU examples
+are reproduced by the reference evaluators, and the rest is the validator the
+data must satisfy.
 """
 import argparse
 import contextlib
@@ -56,7 +56,7 @@ class ReferenceData(unittest.TestCase):
     def test_every_spelling_note_the_engine_writes_exists(self):
         """InstructionHelp.cpp names notes by id; each must be a modifier."""
         source = ENGINE.read_text(encoding="utf-8")
-        wanted = set(re.findall(r'"((?:arm64|arm|ppc|riscv|x86)\.[a-z.]+[a-z])"', source))
+        wanted = set(re.findall(r'"((?:arm64|arm|ppc|riscv|x86|m68k|sparc|spu)\.[a-z.]+[a-z])"', source))
         # The embedded documents are included by name: x86.json.inc is no note.
         wanted = {name for name in wanted if not name.endswith(".json.inc")}
         conditions = re.search(r"Conditions\[\] = \{(.*?)\};", source, re.S)
@@ -200,6 +200,10 @@ class RecordedExamples(unittest.TestCase):
     def test_bytecode_examples_are_reproduced(self):
         for family in ("jvm", "dex", "python", "lua", "luajit", "luau",
                        "luastack", "wasm", "cil"):
+            self.check_family(family)
+
+    def test_cpu_examples_are_reproduced(self):
+        for family in ("avr", "m68k", "sparc", "xtensa", "spu"):
             self.check_family(family)
 
 

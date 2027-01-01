@@ -6,12 +6,13 @@
 /// \file
 /// The frame of the yes-or-no questions asked before a file loads, as IDA
 /// asks "Load DWARF debug information?": the question, an optional line of
-/// detail elided to the dialog's width, and Yes and No.
+/// detail elided to the dialog's width, and the two possible answers.
 //===----------------------------------------------------------------------===//
 
 #pragma once
 
 #include <QDialog>
+#include <QList>
 
 namespace neverd::gui {
 
@@ -22,8 +23,17 @@ public:
   /// question in a label named \p detailName, elided with \p elide and whole
   /// in its tooltip, or \p detailToolTip when that is given.  \p note, when
   /// not empty, follows it word-wrapped in a label named \p noteName, with
-  /// \p noteToolTip.  A \p cautious question makes No the default answer.
+  /// \p noteToolTip. Optional facts line up below the note. Action captions
+  /// can name the two outcomes without changing the buttons' standard roles.
+  /// A \p cautious question makes No the default answer.
   struct Text {
+    struct Fact {
+      QString name;
+      QString label;
+      QString value;
+      Qt::TextElideMode elide = Qt::ElideNone;
+    };
+
     QString title;
     QString glyph;
     QString question;
@@ -34,6 +44,9 @@ public:
     QString note;
     QString noteName;
     QString noteToolTip;
+    QList<Fact> facts;
+    QString yesText;
+    QString noText;
     bool cautious = false;
   };
 
@@ -42,7 +55,7 @@ public:
                      QWidget *parent = nullptr);
 
 protected:
-  void showEvent(QShowEvent *event) override;
+  bool event(QEvent *event) override;
 
 private:
   /// Fix the height to what the lines need at the dialog's width.

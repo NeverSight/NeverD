@@ -51,11 +51,13 @@
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/X86/X86FloatingEnvironment.h"
+#include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/libc/LibCLibintl.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCNoWrite.h"
 #include "neverd/libc/LibCResult.h"
 #include "neverd/libc/LibCVariant.h"
+#include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
@@ -134,6 +136,12 @@ struct Summary {
   /// It reads an argument that is not among what is stated of it. Whatever
   /// else is kept here was then read without that statement.
   bool Contradicts = false;
+  /// The only read of incoming x0 is a possible return of that value.
+  /// Recheck the argument shape when a caller needs the result.
+  bool InputOnlyForResult = false;
+  /// The callback keeps x0 in its own declaration, even when only
+  /// a hypothetical return would use the value passed in it.
+  bool ContextOnlyForResult = false;
   /// Whether it saves the argument registers for a variable argument
   /// list, and then how many leading integer argument cells it takes by
   /// name.
@@ -222,6 +230,7 @@ struct Summary {
     va_t From;
     /// The most bytes of it an instruction reads (Statement::ResultBytes).
     uint8_t Bytes;
+    bool AsAddress = false;
   };
   llvm::SmallVector<ResultRead, 0> ResultReads;
   AddressList SlotResultReads;
@@ -239,11 +248,15 @@ struct Summary {
   /// a word whose use by an earlier callee has yet to be settled.
   bool RecheckResult = false;
   bool ResultFloats = false;
+  /// A complete scalar kernel body, with no observed floating return.
+  bool CheckVoidExit = false;
   /// A way out leaves in it what the function wrote there to return, and
   /// one leaves a constant: any other value may have been written for a store
   /// as well, which leaves it there.
   bool ResultSet = false;
   bool ResultConstant = false;
+  /// Different exits supply a Linux error and zero or another error.
+  bool KernelStatus = false;
   /// Every value it wrote to return also forms an address on a sibling
   /// edge. A void call on that edge can explain the write on both paths.
   bool SharedAddressesOnly = true;
@@ -287,6 +300,12 @@ struct Summary {
   /// each position whose register it reads nowhere itself.
   ParameterFacts Parameters{};
   uint8_t OnlyPassed = 0;
+  /// A wider read of an incoming subword, independently of any callees.
+  uint8_t WiderInputs = 0;
+  /// Declared registers the kernel body does not read. Check any
+  /// forwarding of these positions before omitting them at a call.
+  uint8_t UnreadKernelInputs = 0;
+  bool SetsSecondOnExit = false;
   llvm::SmallVector<ParameterPass, 0> Passes;
   /// What it gives functions of the image, as far as that can say something
   /// of their parameters (Worker::givenArguments).
@@ -331,6 +350,105 @@ struct Summary {
     SlotResultFrom = std::move(Again.SlotResultFrom);
     ResultFrom = std::move(Again.ResultFrom);
     ResultUnknown = Again.ResultUnknown;
+  }
+};
+
+/// What names each listed entry directly and what could reach it without
+/// a direct call. The argument and result passes can share this evidence.
+struct EntryReferences {
+  const llvm::DenseMap<va_t, size_t> &IndexOf;
+  std::vector<uint8_t> Called, Held;
+
+  EntryReferences(const BinaryImage &Image, size_t Count,
+                  const llvm::DenseMap<va_t, size_t> &Index)
+      : IndexOf(Index), Called(Count), Held(Count) {
+    for (const Export &Exported : Image.Exports)
+      if (!Exported.StaticOnly)
+        hold(Exported.Addr);
+  }
+
+  void hold(va_t Address) {
+    if (auto It = IndexOf.find(Address); It != IndexOf.end())
+      Held[It->second] = 1;
+  }
+
+  void record(const Summary &S) {
+    for (va_t Address : S.Callees)
+      if (auto It = IndexOf.find(Address); It != IndexOf.end())
+        Called[It->second] = 1;
+    for (va_t Address : S.Addresses)
+      hold(Address);
+  }
+
+  /// Words of data that name entries, including relocated addresses.
+  /// A table whose handler calls were accounted for separately is skipped.
+  void readData(const BinaryImage &Image, llvm::ArrayRef<va_t> Entries,
+                const RegisterModel &Registers,
+                llvm::function_ref<bool(va_t)> InWalked) {
+    const unsigned Word = Image.getPointerSize();
+    const bool Little = archLittleEndian(Image.Arch);
+    const auto TakenAt = [&](va_t At) {
+      At &= ~Registers.JumpClears;
+      if (At >= Entries.front() && At <= Entries.back())
+        hold(At);
+    };
+    // Workers look up the entry indices in parallel. Merge their reads
+    // only after every piece is finished.
+    struct DataPiece {
+      const Segment *Seg;
+      size_t Begin;
+      size_t End;
+    };
+    std::vector<DataPiece> Pieces;
+    const auto AddPieces = [&](const Segment &Seg, size_t Begin, size_t End) {
+      for (size_t Off = Begin; Off + Word <= End;
+           Off += fast::limits::kDataScanPieceBytes)
+        Pieces.push_back(
+            {&Seg, Off,
+             std::min(End, Off + fast::limits::kDataScanPieceBytes)});
+    };
+    for (const Segment &Seg : Image.Segments)
+      if (!Seg.isExecutable())
+        AddPieces(Seg, 0, Seg.Data.size());
+    // The sections of data in a segment that also holds code, as .rodata
+    // beside .text, or SPARC's GOT and .data beside its writable PLT.
+    for (const Section &Sec : Image.Sections) {
+      if (!Sec.isReadable() || Sec.isExecutable() || Sec.Size == 0)
+        continue;
+      const Segment *Seg = Image.getSegmentFor(Sec.VA);
+      if (!Seg || !Seg->isExecutable() || Image.isCodeAddress(Sec.VA) ||
+          Sec.VA - Seg->VA >= Seg->Data.size())
+        continue;
+      const size_t Begin = Sec.VA - Seg->VA;
+      AddPieces(*Seg, Begin,
+                static_cast<size_t>(
+                    std::min<uint64_t>(Seg->Data.size(), Begin + Sec.Size)));
+    }
+    std::vector<std::vector<size_t>> InData(Pieces.size());
+    parallelForEach(Pieces.size(), [&](auto Claim, size_t Total) {
+      for (size_t P = Claim(); P < Total; P = Claim()) {
+        const DataPiece &Piece = Pieces[P];
+        const std::vector<uint8_t> &Data = Piece.Seg->Data;
+        // A mapped segment can continue beyond its data section.
+        // Only a complete word in this section can name an entry.
+        for (size_t Off = Piece.Begin; Off + Word <= Piece.End; Off += Word) {
+          const va_t At =
+              wordAt(Data.data() + Off, Word, Little) & ~Registers.JumpClears;
+          if (At >= Entries.front() && At <= Entries.back())
+            if (auto It = IndexOf.find(At);
+                It != IndexOf.end() && !InWalked(Piece.Seg->VA + Off))
+              InData[P].push_back(It->second);
+        }
+      }
+    });
+    for (const auto &Found : InData)
+      for (size_t I : Found)
+        Held[I] = 1;
+    for (const RelocationEntry &Entry : Image.Relocations)
+      if (!InWalked(Entry.Address))
+        for (const va_t At :
+             {va_t(Entry.Addend), va_t(Entry.Addend) + Image.Base})
+          TakenAt(At);
   }
 };
 
@@ -731,18 +849,26 @@ public:
   bool pointsIntoFrame() const;
   /// Write the text after analyzeReturns, mapping it to the current walk.
   void print(llvm::StringRef Name, std::string &Text, FastFunctionText *Page,
-             FastViewPages::ShortMap *Map);
+             FastViewPages::ShortMap *Map,
+             const llvm::DenseSet<va_t> *Empty = nullptr);
+  bool printedVoid() const { return Printer.printedVoid(); }
+  llvm::ArrayRef<va_t> valueResultReads() const {
+    return Printer.valueResultReads();
+  }
+  llvm::ArrayRef<va_t> voidResultReads() const {
+    return Printer.voidResultReads();
+  }
   /// Analyze the final argument reads with the proposed return convention:
   /// \p Nothing is returned, or \p Bytes of the integer result cell, zero
   /// where nothing says how many.
   void analyzeReturns(const CallFacts &Facts, bool Nothing, unsigned Bytes) {
     Flow.setReturns(Nothing, Facts.stated(Function.Entry), /*Read=*/true,
                     Bytes);
-    Flow.analyze(Graph, Body, &Facts);
+    Flow.analyze(Graph, Body, &Facts, Function.Entry);
     // What a block writes of a register for later ones is read as narrow as
     // they read it.
     if (Flow.narrowWrites(Graph, Body, Values))
-      Flow.analyze(Graph, Body, &Facts);
+      Flow.analyze(Graph, Body, &Facts, Function.Entry);
   }
   /// The argument cells the function last analyzed reads as passed.
   ArgumentShape takes() const { return Flow.parameters(Graph); }
@@ -954,6 +1080,7 @@ private:
   bool readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
                   const JumpFindings *Known, const JumpFindings *Settled,
                   const std::string *FloatingFailure, bool Guess);
+  void foldKernelBranches();
   bool readIndependentArm(va_t Entry, const CallFacts &Facts,
                           const JumpFindings *Known,
                           const std::string *FloatingFailure = nullptr);
@@ -971,6 +1098,8 @@ private:
 
   bool FailedFloating = false;
   void summarize(const CallFacts &Facts, Summary &Out);
+  uint8_t unreadKernelInputs(const Summary &Out,
+                             const CalleeFacts &Known) const;
   const BinaryImage &Image;
   llvm::ArrayRef<va_t> Entries;
   /// The worker's own copy: how it has the vector registers changes with the
@@ -1594,7 +1723,7 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
       NotHeld.Cells |= Evaluator.droppedCells();
       Given.Cells &= ~NotHeld.Cells;
       if (!Given.Slots.empty()) {
-        Flow.analyze(Graph, Body, &Facts);
+        Flow.analyze(Graph, Body, &Facts, Function.Entry);
         if (auto Bad =
                 Flow.unprovedSlot(Graph, Body, Given.Slots, RecheckSlots)) {
           if (Settled)
@@ -1875,7 +2004,7 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
           S.B = Jump.Index;
       }
       if (Image.Arch == Arch::SPU) {
-        Flow.analyze(Graph, Body, &Facts);
+        Flow.analyze(Graph, Body, &Facts, Function.Entry);
         // Keep broader inputs out of summaries and respect declared
         // signatures. A register save can be shown as machine state
         // even when a caller was not known to pass every saved word.
@@ -1894,6 +2023,8 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
           Function.ShowEntryRegisters = View == SPUEntryView::Registers;
         }
       }
+      if (Image.Arch == Arch::AArch64 && Image.AArch64LinuxKernel)
+        foldKernelBranches();
       JumpsSettled = Grows;
       if (Names.Fixed)
         Names.Fixed->mark(Values, Body);
@@ -1942,6 +2073,32 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
 // A listing starts without what an earlier reading assumed in vain, and
 // drops the cases of a jump that lead into another function where the
 // format's code is known to share its parts.
+// A selector written before a conditional jump can make one arm
+// impossible. Keep it out of the backwards result walk and the listing.
+// The jump targets and the evaluation's inputs have been checked by now.
+void Worker::foldKernelBranches() {
+  if (Function.OverlappingStreams || !Function.Gaps.empty() ||
+      !CaseTargets.empty() || !Jumps.empty())
+    return;
+  llvm::SmallVector<fast::FunctionGraph::Choice, 4> Selected;
+  for (uint32_t Id : Graph.Order) {
+    const Block &B = Graph.Blocks[Id];
+    if (B.Taken == NoBlock || B.Next == NoBlock || B.CaseCount)
+      continue;
+    BlockBody &R = Body.Blocks[Id];
+    const auto Ops = Body.statements(R);
+    if (Ops.empty() || Ops.back().Kind != StatementKind::Branch)
+      continue;
+    if (auto C = Values.asConstant(Ops.back().A)) {
+      Selected.push_back({Id, *C != 0});
+      // Leave statement indices stable, including those of later calls.
+      --R.StatementCount;
+    }
+  }
+  if (!Selected.empty())
+    Graph.build(Function, CaseTargets, /*SplitGaps=*/false, Selected);
+}
+
 bool Worker::listsAlike() const {
   return NotHeld.empty() && !Registers.LinkageSlot &&
          (Jumps.empty() || Image.Arch != Arch::X86 ||
@@ -2193,6 +2350,39 @@ bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
                         !Out.ResultFloats && Out.SharedAddressesOnly &&
                         isMIPSO32(Image.Arch) && Image.isELF();
     resultSources(Out);
+    // A return after a conditional write of x0 can make its incoming
+    // value live on the other arm solely to return it. Keep the original
+    // result and transfer evidence, then check for any other use.
+    // A genuine read, including a test of the incoming x0, still wins.
+    if (Image.AArch64LinuxKernel && Image.Arch == Arch::AArch64 &&
+        Out.IntegerReads == 1 && Out.Arguments.Integers == 1 &&
+        !Out.Arguments.Floats && !Out.Arguments.Stack &&
+        !Out.Arguments.ResultAddress && !Out.Variadic &&
+        Out.ThunkSlot == InvalidVA && !needsPartialListingNote()) {
+      const CalleeFacts *Known = Facts.stated(Entry);
+      const bool DeclaredVoid =
+          Known && !Known->Variadic &&
+          Known->Stated->Returns == StatedFunction::Result::Nothing &&
+          (Known->Stated->Arguments.empty() ||
+           (Image.AArch64LinuxKernel->UnusedArgumentRegisters.lookup(Entry) &
+            1));
+      const bool Untyped = Facts.CheckKernelCalls && !Known &&
+                           Out.CheckVoidExit && Out.ResultUnset &&
+                           !Out.ResultSet && !Out.ResultUnknown &&
+                           !Out.CallsUnknown && Out.SlotCallees.empty();
+      if (DeclaredVoid || Untyped) {
+        Flow.setReturns(true, Known);
+        Flow.analyze(Graph, this->Body, &Facts, Function.Entry);
+        const ArgumentShape Unused = Flow.parameters(Graph);
+        const bool NoRead = !Flow.integerReads(Graph) && !Unused.Integers &&
+                            !Unused.Floats && !Unused.Stack &&
+                            !Unused.ResultAddress;
+        if (Untyped || Known->Stated->Arguments.empty())
+          Out.InputOnlyForResult = NoRead;
+        else
+          Out.ContextOnlyForResult = NoRead;
+      }
+    }
     return true;
   }
   Out = Summary();
@@ -2650,6 +2840,45 @@ bool Worker::returnsOnlyThroughItself() {
   return CallsItself;
 }
 
+uint8_t Worker::unreadKernelInputs(const Summary &Out,
+                                   const CalleeFacts &Known) const {
+  const auto &Args = Known.Arguments;
+  if (Out.CallsUnknown || Out.Variadic || Known.Variadic ||
+      !Out.SlotCallees.empty() ||
+      readsUnstated(Registers, Known, Out.IntegerReads, Out.Arguments))
+    return 0;
+  unsigned Unused =
+      lowWords(Args.Integers) & ~unsigned(Args.Skipped | Out.IntegerReads);
+  // The result register may go back unchanged even without an explicit
+  // read. A leaf cannot prove it unused.
+  if (!Unused || Out.Callees.empty())
+    return static_cast<uint8_t>(Unused & ~1u);
+  if (Graph.Entry == NoBlock)
+    return 0;
+  for (unsigned Bits = Unused; Bits; Bits &= Bits - 1) {
+    const unsigned P = llvm::countr_zero(Bits);
+    if (P >= Registers.IntegerArguments.size() ||
+        Flow.liveIn(Graph.Entry, Registers.IntegerArguments[P]))
+      Unused &= ~(1u << P);
+  }
+  // Require a fresh assignment to x0 for the first direct call in
+  // the entry block. A call reached on just one path cannot prove it.
+  if (Unused & 1) {
+    Unused &= ~1u;
+    for (const Statement &S : Body.statements(Body.Blocks[Graph.Entry])) {
+      if (S.Kind == StatementKind::ComputedJump)
+        break;
+      if (S.Kind == StatementKind::Call || S.Kind == StatementKind::TailCall ||
+          S.Kind == StatementKind::RunsInto) {
+        if (S.A == NoValue && !S.ThroughSlot && (S.ArgumentsWritten & 1))
+          Unused |= 1;
+        break;
+      }
+    }
+  }
+  return static_cast<uint8_t>(Unused);
+}
+
 void Worker::summarize(const CallFacts &Facts, Summary &Out) {
   Out = Summary();
   Out.Read = true;
@@ -2659,16 +2888,24 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
     Flow.setReturns(Known && Known->Stated->Returns ==
                                  StatedFunction::Result::Nothing,
                     Known);
-    Flow.analyze(Graph, Body, &Facts);
+    Flow.analyze(Graph, Body, &Facts, Function.Entry);
     Out.Arguments = Flow.parameters(Graph);
     Out.IntegerReads = Flow.integerReads(Graph);
   };
   const CalleeFacts *Known = Facts.stated(Function.Entry);
-  ReadArguments(Known);
+  // A conditional write can leave the incoming x0 on one return path.
+  // Record that input before applying the void declaration. The second
+  // reading without a result below separates it from an instruction read.
+  const bool CheckInput =
+      Facts.CheckKernelCalls && Known && !Known->Variadic &&
+      Known->Stated->Returns == StatedFunction::Result::Nothing &&
+      Known->Stated->Arguments.empty();
+  ReadArguments(CheckInput ? nullptr : Known);
   if (Known &&
       readsUnstated(Registers, *Known, Out.IntegerReads, Out.Arguments)) {
     Out.Contradicts = true;
-    ReadArguments(nullptr);
+    if (!CheckInput)
+      ReadArguments(nullptr);
   }
   // The convention with a register save area in the callee's frame.
   if (unsigned Named = 0;
@@ -2716,6 +2953,7 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
                              : 0;
   size_t Count = 0;
   const Statement *Only = nullptr;
+  bool SecondSet = Image.AArch64LinuxKernel && Image.Arch == Arch::AArch64;
   NamedTransfers.clear();
   OpaqueBody = false;
   // The arguments it does not read itself that the block stored in its frame
@@ -2767,6 +3005,16 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
       }
       const bool Direct = S.A == NoValue && !S.ThroughSlot;
       const bool Leaves = leavesFor(S);
+      // ownWrites includes conditional writes. A predecessor's argument
+      // may survive on the other path. Require an assignment in each
+      // exit block, including one passed to the last call of that block.
+      if (SecondSet && (Leaves || S.Kind == StatementKind::Return)) {
+        const auto &B = Body.Blocks[Id];
+        SecondSet = (B.ArgumentsSet & 2u) ||
+                    llvm::any_of(Body.statements(B), [](const Statement &Call) {
+                      return Call.ArgumentsWritten & 2u;
+                    });
+      }
       switch (S.Kind) {
       case StatementKind::Return:
         Out.MayReturn = true;
@@ -2853,6 +3101,34 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
   readParameters(Out.Parameters, &Out.OnlyPassed, &Out.Passes);
   if (fast::readsCallers(Image))
     givenArguments(Out.Given);
+  if (Image.AArch64LinuxKernel && Image.Arch == Arch::AArch64 && !OpaqueBody &&
+      !needsPartialListingNote()) {
+    Out.SetsSecondOnExit =
+        SecondSet && Out.MayReturn && !Function.OverlappingStreams;
+    Out.CheckVoidExit = Out.ThunkSlot == InvalidVA && !Out.Variadic &&
+                        !Out.Arguments.ResultAddress && !Out.Arguments.Floats &&
+                        !Out.Arguments.Stack;
+    if (const CalleeFacts *Known = Facts.stated(Function.Entry)) {
+      Out.UnreadKernelInputs = unreadKernelInputs(Out, *Known);
+      // A declaration can say "byte" where a leaf tests, for example,
+      // bit 13 of a copy of w0. Preserve a wider slice unless all uses
+      // discard the upper bytes. A later assignment is unrelated.
+      const auto &Args = Known->Arguments;
+      const unsigned Count =
+          NamedTransfers.empty()
+              ? std::min<unsigned>(Args.Integers, kParameterFacts)
+              : 0;
+      for (unsigned P = 0; P < Count; ++P) {
+        const uint8_t Bytes = Args.RegisterBytes[P];
+        if (!Bytes || Bytes >= Out.Parameters[P].bytes())
+          continue;
+        const auto Cell = Registers.IntegerArguments[P];
+        if (!ParameterReader.assigns(Cell) &&
+            !ParameterReader.usesOnlyLowBytes(Cell, Bytes))
+          Out.WiderInputs |= static_cast<uint8_t>(1u << P);
+      }
+    }
+  }
   llvm::sort(Out.Callees);
   Out.Callees.erase(std::unique(Out.Callees.begin(), Out.Callees.end()),
                     Out.Callees.end());
@@ -3735,6 +4011,7 @@ void Worker::resultEvidence(Summary &Out) {
   Out.ResultUnset = Out.ResultAsFound = Out.ResultUsed = false;
   Out.ResultUnknown = Out.ResultFloats = false;
   Out.ResultSet = Out.ResultConstant = false;
+  Out.KernelStatus = false;
   Out.SharedAddressesOnly = true;
   Out.Shape = {};
   Out.ResultAgain.clear();
@@ -3808,6 +4085,44 @@ void Worker::resultEvidence(Summary &Out) {
                                       return A.From == B.From;
                                     }),
                         Out.ResultReads.end());
+  // A call result used directly as the base of a memory access is
+  // independent evidence about a full-width result. Stripping a constant
+  // field displacement is safe. Do not follow an index, a masked value
+  // or the bits of another register used to build the address.
+  if (Flow.facts() && Flow.facts()->CheckKernelCalls &&
+      !Out.ResultReads.empty()) {
+    const auto Address = [&](fast::Value V) {
+      if (V == NoValue)
+        return;
+      const ValueNode &X = Values.node(V);
+      if (X.Size != Registers.AddressBytes)
+        return;
+      if (X.Kind == ValueKind::Operation && X.Opcode == NdOp::INT_ADD &&
+          Values.isConstant(X.B) && llvm::isInt<13>(Values.signedConstant(X.B)))
+        V = X.A;
+      const ValueNode &R = Values.node(V);
+      if (R.Kind != ValueKind::Result || R.B != 0 ||
+          R.Size != Registers.AddressBytes)
+        return;
+      const Statement &Call = Body.Statements[R.A];
+      if (Call.Kind != StatementKind::Call || Call.A != NoValue ||
+          Call.ThroughSlot)
+        return;
+      auto It = llvm::lower_bound(Out.ResultReads, Call.Target,
+                                  [](const Summary::ResultRead &Use, va_t At) {
+                                    return Use.From < At;
+                                  });
+      if (It != Out.ResultReads.end() && It->From == Call.Target &&
+          It->Bytes == Registers.AddressBytes)
+        It->AsAddress = true;
+    };
+    for (auto V : Values.loads())
+      if (const ValueNode &L = Values.node(V); !L.Aux)
+        Address(L.A);
+    for (const Statement &S : Body.Statements)
+      if (S.Kind == StatementKind::Store && !S.Space)
+        Address(S.A);
+  }
   Unique(Out.SlotResultReads);
   Unique(Out.SecondReads);
   // A result left where it is, in a result cell that is also an argument
@@ -3910,6 +4225,12 @@ void Worker::resultEvidence(Summary &Out) {
   // walked back from: one walk from all of them, which goes through a block
   // once for the ways on which a later block reads the cell and once for
   // the others.
+  // Keep just enough information to distinguish a status from a
+  // single sentinel such as UINT32_MAX. Only consider constants that
+  // the return walk actually reaches as definitions of the result.
+  uint32_t Error = 0;
+  bool Alternative = false, Conflict = false;
+  const bool Kernel = Flow.facts() && Flow.facts()->CheckKernelCalls;
   enum : uint32_t { ReadLater = 1, NotReadLater = 2 };
   std::vector<uint32_t> &Seen = PairSeen;
   Seen.assign(Graph.Blocks.size(), 0);
@@ -3934,6 +4255,7 @@ void Worker::resultEvidence(Summary &Out) {
         continue;
       if (Flow.returnsFloat(S)) {
         Out.ResultFloats = true;
+        Out.CheckVoidExit = false;
         continue;
       }
       Visit(Id, NotReadLater);
@@ -3990,6 +4312,22 @@ void Worker::resultEvidence(Summary &Out) {
       else {
         Out.ResultSet = true;
         Out.ResultConstant |= Values.isConstant(Left->V);
+        if (Kernel && Values.isConstant(Left->V)) {
+          const uint64_t Bits = Values.constantBits(Left->V);
+          if (Values.node(Left->V).Aux != ValueGraph::NotAddress ||
+              Bits > UINT32_MAX) {
+            Conflict = true;
+          } else if (!Bits) {
+            Alternative = true;
+          } else if (Bits > INT32_MAX && Bits != UINT32_MAX) {
+            // Linux reserves -4095 through -1 for errors. Exclude -1
+            // as independent evidence: it is also the all-ones mask.
+            const uint32_t Code = 0u - static_cast<uint32_t>(Bits);
+            Conflict |= Code > 4095;
+            Alternative |= Error != 0 && Error != Code;
+            Error = Code;
+          }
+        }
         if (Out.SharedAddressesOnly) {
           bool Shared = false;
           // A delay slot can set up an address for one path and leave it
@@ -4044,6 +4382,7 @@ void Worker::resultEvidence(Summary &Out) {
   Unique(Out.ResultFrom);
   Unique(Out.SlotResultFrom);
   Unique(Out.ResultAgain);
+  Out.KernelStatus = Error && Alternative && !Conflict;
 }
 
 uint16_t Worker::highArguments() const {
@@ -4187,6 +4526,74 @@ void Worker::listedCallees(AddressList &Direct, AddressList &Slots) const {
       (S.ThroughSlot ? Slots : Direct).push_back(S.Target);
 }
 
+/// The register file of a Linux context switch is visible to the caller.
+/// A scalar listing cannot stand in for the incoming Z, P or FFR values.
+template <typename Lookup>
+bool printSVEBank(const BinaryImage &Image, const ExploredFunction &Function,
+                  const std::string &Name, std::string &Text,
+                  FastFunctionText *Page, Lookup Declaration) {
+  if (!Function.Intrinsics || Function.MissingInstructions ||
+      Function.UsesUnfollowed || Function.AssemblyExit ||
+      !Function.Gaps.empty() || Function.OverlappingStreams ||
+      Function.OverlappingEntry || !Function.ExceptionEntries.empty() ||
+      !Function.GuardedCode.empty() || !Function.RuntimeNotes.empty())
+    return false;
+  const auto &Instructions = Function.Instructions;
+  const auto Body =
+      recoverAArch64LinuxSVEBank(Image, Function.Entry, Instructions.size());
+  if (!Body)
+    return false;
+  va_t Next = Function.Entry;
+  for (const auto &I : Instructions) {
+    if (I.Address != Next || I.Size != sizeof(uint32_t) || I.Gap || I.Calls ||
+        I.LeavesFunction || I.FallsIntoEntry)
+      return false;
+    Next += I.Size;
+  }
+  Text = "// 0x" + llvm::utohexstr(Function.Entry, /*LowerCase=*/true) +
+         "\n// Assembly only, physical SVE register state.\n"
+         "__attribute__((naked))\nvoid " +
+         Name + "(";
+  // Only present a fixed parameter list from a checked kernel declaration.
+  if (const auto *Known = Declaration();
+      Known && Known->Stated->Returns == StatedFunction::Result::Nothing) {
+    const auto &Args = Known->Stated->Arguments;
+    if (Args.empty())
+      Text += "void";
+    for (const auto &[I, Arg] : llvm::enumerate(Args)) {
+      if (I)
+        Text += ", ";
+      if (Arg.Pointer)
+        Text += "void *";
+      else {
+        FunctionPrinter::typeName(Text, Arg.Bytes, Arg.Signed);
+        Text += " ";
+      }
+      Text += Arg.Name.str();
+    }
+  }
+  Text += ")\n{\n    __asm__(\n";
+  uint32_t Line = llvm::count(Text, '\n');
+  llvm::raw_string_ostream OS(Text);
+  Next = Function.Entry;
+  llvm::StringRef Assembly(*Body);
+  while (!Assembly.empty()) {
+    auto [Part, Rest] = Assembly.split('\n');
+    if (!Part.starts_with(".") && Page) {
+      Page->Lines.emplace_back(Line, Next);
+      Page->Instructions.emplace_back(Next, Line);
+      Next += sizeof(uint32_t);
+    }
+    OS << "        \"";
+    OS.write_escaped(Part);
+    OS << (Rest.empty() ? "\");\n" : "\\n\"\n");
+    ++Line;
+    Assembly = Rest;
+  }
+  OS << "}\n\n";
+  return true;
+}
+
 /// A display-only leaf, with no LowIR, inferred arguments or return
 /// contract. Give each instruction its own line for viewer navigation.
 void printAssemblyLeaf(const ExploredFunction &Function,
@@ -4278,7 +4685,8 @@ int64_t Worker::frameBase() const {
 }
 
 void Worker::print(llvm::StringRef Name, std::string &Text,
-                   FastFunctionText *Page, FastViewPages::ShortMap *Map) {
+                   FastFunctionText *Page, FastViewPages::ShortMap *Map,
+                   const llvm::DenseSet<va_t> *Empty) {
   Structure.build(Graph);
   // The tests the lines that open loops may carry are new values: made
   // before the printer sizes what it keeps by value. Where instructions
@@ -4295,7 +4703,7 @@ void Worker::print(llvm::StringRef Name, std::string &Text,
     constexpr size_t Max = fast::limits::kMaxListingReserveBytes / Bytes;
     Text.reserve(std::min(Body.Statements.size(), Max) * Bytes);
   }
-  Printer.print(Function, Graph, Body, Flow, Structure, Name, Text);
+  Printer.print(Function, Graph, Body, Flow, Structure, Name, Text, Empty);
   Printer.setLineMarks(nullptr);
   if (!Page || Marks.empty())
     return;
@@ -4922,8 +5330,24 @@ struct NativeFunctionIndex {
   llvm::DenseMap<va_t, CalleeFacts> Stated;
   /// Single-function reads place only declarations they consult.
   const StatedFunctions *Deferred = nullptr;
+  bool HasOverrides = false;
+  std::optional<KernelViewPrototypes> ViewPrototypes;
+
+  // Only declarations supplied for this exact entry by the unmodified
+  // kernel. Analyst overrides and aliases are not evidence about its code.
+  const CalleeFacts *kernelDeclaration(const CallFacts &Facts,
+                                       va_t Entry) const {
+    const auto *Known = Facts.stated(Entry);
+    if (!Known || Known->Variadic || !KernelPrototypes ||
+        (Known->Stated != KernelPrototypes->find(Entry) &&
+         (!ViewPrototypes || !ViewPrototypes->declares(Entry, Known->Stated))))
+      return nullptr;
+    return Known;
+  }
 
 private:
+  // CalleeFacts borrows its declaration, including across paged reads.
+  std::optional<StatedFunctions> KernelPrototypes;
   // Appending a disambiguated spelling must not invalidate earlier ones.
   std::deque<std::string> OwnedNames;
   // Keys borrow the stable spellings of the inventory and its image.
@@ -4949,7 +5373,7 @@ NativeFunctionIndex::NativeFunctionIndex(
     NameLifetime Lifetime, const StatedFunctions *Prototypes, bool WholeImage,
     llvm::function_ref<void(llvm::ArrayRef<va_t>)> Ready)
     : Registers(registerModel(Image)), Labels(Image, Names),
-      Exports(Image.Exports) {
+      HasOverrides(Prototypes && !Prototypes->empty()), Exports(Image.Exports) {
   const auto Code = [&] { Owners.emplace(Image); };
   const auto Targets = [&] { NoReturn.emplace(Image); };
   const auto Relocations = [&] {
@@ -4976,17 +5400,50 @@ NativeFunctionIndex::NativeFunctionIndex(
     }
   };
   const auto Statements = [&] {
-    if (!Prototypes || Prototypes->empty())
+    if (Image.AArch64LinuxKernel &&
+        (!Image.AArch64LinuxKernel->RoutineABIs.empty() ||
+         !Image.AArch64LinuxKernel->ScalarDefinitions.empty())) {
+      // Only a bounded reader borrows the immutable scalar declarations
+      // by address. Preserve the complete merge for analyst input.
+      if (!WholeImage && !HasOverrides && Image.BytePatchRanges.empty() &&
+          !Image.AArch64LinuxKernel->ScalarDefinitions.empty())
+        ViewPrototypes.emplace();
+      addLinuxKernelPrototypes(Image, KernelPrototypes.emplace(),
+                               !ViewPrototypes);
+    }
+    if ((!Prototypes || Prototypes->empty()) && !KernelPrototypes)
       return;
-    if (!WholeImage) {
+    if (!WholeImage && !KernelPrototypes) {
       Deferred = Prototypes;
       return;
     }
-    Stated.reserve(Prototypes->size());
-    Prototypes->forEach([&](va_t Entry, const StatedFunction &Function) {
+    const auto Forwarders =
+        KernelPrototypes && !ViewPrototypes && Image.BytePatchRanges.empty()
+            ? llvm::ArrayRef(Image.AArch64LinuxKernel->ScalarForwarders)
+            : llvm::ArrayRef<std::pair<va_t, va_t>>{};
+    Stated.reserve((Prototypes ? Prototypes->size() : 0) +
+                   (KernelPrototypes ? KernelPrototypes->size() : 0) +
+                   Forwarders.size());
+    const auto Add = [&](va_t Entry, const StatedFunction &Function) {
       if (std::optional<CalleeFacts> Known = statedFacts(Registers, Function))
         Stated.try_emplace(Entry, std::move(*Known));
-    });
+    };
+    if (Prototypes)
+      Prototypes->forEach(Add);
+    if (KernelPrototypes) {
+      const auto AddKernel = [&](va_t Entry, const StatedFunction &Function) {
+        // Even a user declaration this register model cannot express
+        // rules out replacing it with a kernel default.
+        if (!Prototypes || !Prototypes->find(Entry))
+          Add(Entry, Function);
+      };
+      KernelPrototypes->forEach(AddKernel);
+      // Share the declaration and its argument strings across the two
+      // entries. A user override remains specific to its address.
+      for (const auto &[Local, Public] : Forwarders)
+        if (const auto *F = KernelPrototypes->find(Public))
+          AddKernel(Local, *F);
+    }
   };
   buildFastIndexes(Functions.size(),
                    {Targets, Code, Inventory, Relocations, Statements});
@@ -5378,6 +5835,9 @@ llvm::Error run(const BinaryImage &Image,
   // the functions written is called by its address like one.
   const libc::LibCVariant Variant = libc::libcVariantOf(Image);
   CallFacts Facts;
+  Facts.CheckKernelCalls =
+      !Only && !Prepared->HasOverrides && Image.Arch == Arch::AArch64 &&
+      Image.AArch64LinuxKernel && Image.BytePatchRanges.empty();
   Facts.Records = LibraryRecords(Image);
   Facts.CookieChecks = Image.DynInfo.SecurityCookieCheckVAs;
   // A whole image uses its eagerly placed declarations. A viewer may only
@@ -5387,6 +5847,14 @@ llvm::Error run(const BinaryImage &Image,
   std::map<va_t, std::optional<CalleeFacts>> Placed;
   std::mutex PlacementMutex;
   const auto Statement = [&](va_t Entry) -> const CalleeFacts * {
+    if (Prepared->ViewPrototypes)
+      if (const auto *Known =
+              Prepared->ViewPrototypes->lookup(Image, Registers, Entry))
+        return Known;
+    if (!Prepared->Deferred) {
+      const auto It = Prepared->Stated.find(Entry);
+      return It == Prepared->Stated.end() ? nullptr : &It->second;
+    }
     const auto *Function = Prepared->Deferred->find(Entry);
     if (!Function)
       return nullptr;
@@ -5398,7 +5866,8 @@ llvm::Error run(const BinaryImage &Image,
   };
   if (LocalIndex && !Only)
     Facts.Functions = std::move(LocalIndex->Stated);
-  else if (Prepared->Deferred) {
+  else if (Prepared->Deferred || Prepared->ViewPrototypes ||
+           !Prepared->Stated.empty()) {
     Facts.Stated = Statement;
     // A local read can refine its own declaration. Keep those refinements
     // in the local facts, leaving the image index immutable.
@@ -5894,7 +6363,8 @@ llvm::Error run(const BinaryImage &Image,
   // What is stated of the function at \p Entry, unless its body, which \p S
   // is of, reads an argument that is not among what is stated.
   const auto StatedOf = [&](va_t Entry, const Summary &S) {
-    return S.Contradicts ? nullptr : Facts.stated(Entry);
+    return S.Contradicts && !S.InputOnlyForResult ? nullptr
+                                                  : Facts.stated(Entry);
   };
   // The result it is stated to have. That a caller reads the result of a
   // function stated to have none only the whole image can tell.
@@ -6053,6 +6523,8 @@ llvm::Error run(const BinaryImage &Image,
   std::atomic<size_t> LargeEntry{NoFunction};
   Worker::WalkBuffers SpareWalkBuffers;
   bool Independent = false;
+  const bool CheckKernelCalls = Facts.CheckKernelCalls;
+  bool CheckedKernelInputs = false;
   // A local listing can reuse the same checked body as a whole-image
   // read, but need only keep one small body. A foreground request must
   // still charge every walk, and a walk of operations needs the lifts.
@@ -6162,7 +6634,10 @@ llvm::Error run(const BinaryImage &Image,
                                     Names, NeverReturns, Budget, &Walks, View);
   };
   const auto KeepWorker = [&](std::unique_ptr<Worker> W) {
-    if (!Only && OnCaller() && !W->outgrown())
+    // A local x64 read and a single-body page share one model and template
+    // table across passes. Keep small buffers only within this request.
+    if ((!Only || (Image.Arch == Arch::X64 && !CalledFunctions)) &&
+        OnCaller() && !W->outgrown())
       Resident = std::move(W);
   };
   // The walks alone say which functions no path returns from, but for what
@@ -6374,43 +6849,158 @@ llvm::Error run(const BinaryImage &Image,
     }
     Todo.clear();
     TodoWeight.clear();
-    if (Found.empty() && Moved.empty())
-      break;
-    // A recursive return can invalidate its own cleanup. Reading it with
-    // unknown cleanup can then fail earlier and propose the same RET count
-    // again. Only stop on an exact reversal of the entire previous round:
-    // all changes then were losses, and restoring every count leaves no
-    // room for a different callee or x87 fact to have changed. The current
-    // summaries were computed with those amounts unknown.
-    if (Found.empty() && RejectedPops.size() == Moved.size() &&
-        llvm::all_of(RejectedPops, [&](const auto &Old) {
-          return Facts.Pops.lookup(Old.first) == Old.second;
-        })) {
-      for (const auto &Old : RejectedPops) {
-        Facts.Pops[Old.first] = CallFacts::UnknownPops;
-        Facts.UnbalancedStack.insert(Old.first);
+    if (!Found.empty() || !Moved.empty()) {
+      // A recursive return can invalidate its own cleanup. Reading it with
+      // unknown cleanup can then fail earlier and propose the same RET count
+      // again. Only stop on an exact reversal of the entire previous round:
+      // all changes then were losses, and restoring every count leaves no
+      // room for a different callee or x87 fact to have changed. The current
+      // summaries were computed with those amounts unknown.
+      if (Found.empty() && RejectedPops.size() == Moved.size() &&
+          llvm::all_of(RejectedPops, [&](const auto &Old) {
+            return Facts.Pops.lookup(Old.first) == Old.second;
+          })) {
+        for (const auto &Old : RejectedPops) {
+          Facts.Pops[Old.first] = CallFacts::UnknownPops;
+          Facts.UnbalancedStack.insert(Old.first);
+        }
+        break;
       }
-      break;
+      if (LostPops.size() == Moved.size())
+        RejectedPops = std::move(LostPops);
+      else
+        RejectedPops.clear();
+      llvm::DenseSet<va_t> Changed;
+      Changed.reserve(Found.size() + Moved.size());
+      Changed.insert(Found.begin(), Found.end());
+      Changed.insert(Moved.begin(), Moved.end());
+      // A function whose walk failed is read again too: it may have failed
+      // past a call of one of those found. One that was left out for what
+      // it does is read again as its callers are, for the path that it was
+      // left out for may end at such a call, or find its stack pointer
+      // elsewhere past one.
+      SelectCallers([&](size_t I) {
+        return (!Found.empty() && Summaries[I].WalkFailed) ||
+               llvm::any_of(Summaries[I].Callees, [&](va_t Callee) {
+                 return Changed.contains(Callee);
+               });
+      });
     }
-    if (LostPops.size() == Moved.size())
-      RejectedPops = std::move(LostPops);
-    else
-      RejectedPops.clear();
-    llvm::DenseSet<va_t> Changed;
-    Changed.reserve(Found.size() + Moved.size());
-    Changed.insert(Found.begin(), Found.end());
-    Changed.insert(Moved.begin(), Moved.end());
-    // A function whose walk failed is read again too: it may have failed
-    // past a call of one of those found. One that was left out for what
-    // it does is read again as its callers are, for the path that it was
-    // left out for may end at such a call, or find its stack pointer
-    // elsewhere past one.
-    SelectCallers([&](size_t I) {
-      return (!Found.empty() && Summaries[I].WalkFailed) ||
-             llvm::any_of(Summaries[I].Callees, [&](va_t Callee) {
-               return Changed.contains(Callee);
-             });
-    });
+    // A newly discovered non-returning function may have no callers.
+    // Once no earlier summary needs another read, even in that round,
+    // check whether a kernel declaration has a compiled-out parameter.
+    if (Todo.empty() && !CheckedKernelInputs && Image.AArch64LinuxKernel &&
+        Image.Arch == Arch::AArch64 && Image.BytePatchRanges.empty() &&
+        !IndependentOnly) {
+      CheckedKernelInputs = true;
+      // A build may compile out the only uses of a helper's trailing
+      // parameters. A caller then need not supply them. Recheck just the
+      // conflicting callers, leaving out only those positions still holding
+      // the incoming register. An instruction read anywhere still counts.
+      for (size_t I = 0; I != Count; ++I) {
+        const auto &S = Summaries[I];
+        if (!S.Read || !S.IntegerReads || S.Callees.empty() || S.Variadic)
+          continue;
+        const auto *Known = Prepared->kernelDeclaration(Facts, Entries[I]);
+        if (!Known)
+          continue;
+        const unsigned Extra =
+            S.IntegerReads & ~lowWords(Known->Arguments.Integers);
+        if (!Extra)
+          continue;
+        bool Check = false;
+        for (va_t Target : S.Callees) {
+          auto It = IndexOf.find(Target);
+          // A single-function read has no callee summary. It may still
+          // have a build-dependent declaration from the image itself.
+          // A body in the analysis always takes precedence.
+          unsigned Unread = 0;
+          if (It != IndexOf.end()) {
+            const auto &Callee = Summaries[It->second];
+            Unread = Callee.UnreadKernelInputs & Extra;
+            if (Unread && !Callee.Callees.empty()) {
+              // A register can reach a second call without an instruction
+              // explicitly reading it. Keep it unless the destination has
+              // an independent declaration that excludes that position.
+              for (const auto &F : Callee.Forwards) {
+                if (!(F.Positions & Unread))
+                  continue;
+                const auto *Next =
+                    F.ThroughSlot
+                        ? nullptr
+                        : Prepared->kernelDeclaration(Facts, F.Target);
+                if (!Next) {
+                  Unread &= ~unsigned(F.Positions);
+                  continue;
+                }
+                unsigned Taken = lowWords(Next->Arguments.Integers);
+                if (auto J = IndexOf.find(F.Target); J != IndexOf.end()) {
+                  const auto &Body = Summaries[J->second];
+                  if (!Body.Read || Body.Variadic || Body.CallsUnknown)
+                    Taken = UINT8_MAX;
+                  else
+                    Taken |= Body.IntegerReads;
+                }
+                Unread &= ~(Taken & F.Positions);
+              }
+              for (const auto &P : Callee.LaterPasses)
+                Unread &= ~P.From;
+            }
+          }
+          // Lockdep can remove the only use of trailing arguments.
+          // For x0, require a separate proof over the callback and its
+          // outgoing calls. The caller must supply a fresh result with
+          // no use of what the callback left in x0.
+          const bool Local = It == IndexOf.end() && Only && !CalledFunctions &&
+                             Prepared->Names.count(Target);
+          if (Local || ((Extra & 1) && It != IndexOf.end())) {
+            const auto Proven =
+                Image.AArch64LinuxKernel->UnusedArgumentRegisters.lookup(
+                    Target);
+            if (Local)
+              Unread = Proven & ~1u;
+            if ((Proven & 1) && !Prepared->HasOverrides &&
+                S.Callees.size() == 1 && !S.CallsUnknown &&
+                S.SlotCallees.empty() && S.ResultSet && !S.ResultUnset &&
+                !S.ResultUnknown && S.ResultFrom.empty() &&
+                S.ResultReads.empty() && S.ResultPassed.empty()) {
+              if (Local)
+                Unread |= 1;
+              else {
+                const auto &Body = Summaries[It->second];
+                if (Body.Read && !Body.Variadic && !Body.CallsUnknown &&
+                    Body.SlotCallees.empty() &&
+                    (!(Body.IntegerReads & 1) || Body.ContextOnlyForResult))
+                  Unread |= 1;
+              }
+            }
+          }
+          const unsigned Unused = Extra & Unread;
+          if (Unused && Prepared->kernelDeclaration(Facts, Target)) {
+            Facts.UnusedKernelArguments.try_emplace(
+                std::make_pair(Entries[I], Target),
+                static_cast<uint8_t>(Unused));
+            Check = true;
+          }
+        }
+        if (Check) {
+          // A call can preserve an earlier setup of x1. Treat it as
+          // clobbering that register at a merge only with a body write.
+          const auto X1 = Registers.IntegerArguments[1];
+          for (va_t Target : S.Callees) {
+            const auto It = IndexOf.find(Target);
+            if (It != IndexOf.end()) {
+              const auto &Callee = Summaries[It->second];
+              if (Callee.SetsSecondOnExit && X1 < 64 &&
+                  ((Callee.Writes >> X1) & 1))
+                Facts.KernelSecondWrites.insert(Target);
+            }
+          }
+          Todo.push_back(I);
+          TodoWeight.push_back(Weight[I]);
+        }
+      }
+    }
   }
 
   Facts.LaterWrites = nullptr;
@@ -6619,6 +7209,49 @@ llvm::Error run(const BinaryImage &Image,
     return llvm::ArrayRef<va_t>(OwnStubs).slice(
         OwnStubFrom[I], OwnStubFrom[I + 1] - OwnStubFrom[I]);
   };
+  std::optional<EntryReferences> Preliminary;
+  std::vector<uint8_t> BeforeData;
+  llvm::DenseSet<va_t> Discarded;
+  if (CheckKernelCalls && llvm::any_of(Summaries, [](const Summary &S) {
+        return S.InputOnlyForResult;
+      })) {
+    auto &Uses = Preliminary.emplace(Image, Count, IndexOf);
+    std::vector<uint8_t> ReadBy(Count);
+    const auto Keep = [&](size_t I) {
+      if (I != NoFunction)
+        ReadBy[I] = 1;
+    };
+    for (const Summary &S : Summaries) {
+      Uses.record(S);
+      for (const Summary::ResultRead &Read : S.ResultReads)
+        Keep(Defined(Read.From));
+      if (!S.Read)
+        for (va_t Address : S.Callees)
+          Keep(Defined(Address));
+    }
+    BeforeData = Uses.Held;
+    Uses.readData(Image, Entries, Registers, [](va_t) { return false; });
+
+    // Keep the input of a possible identity function if anyone reads,
+    // forwards or could indirectly consume what it hands back. For the
+    // remaining bodies x0 need not be passed just to return it unobserved.
+    {
+      for (size_t I = 0; I < Count; ++I)
+        if (Summaries[I].InputOnlyForResult && !Facts.stated(Entries[I]) &&
+            Uses.Called[I] && !ReadBy[I] && !Uses.Held[I] &&
+            Entries[I] != Image.Entry)
+          Discarded.insert(Entries[I]);
+      if (!Discarded.empty()) {
+        for (const auto &S : Summaries) {
+          for (va_t Target : S.ResultFrom)
+            Discarded.erase(Target);
+          for (const auto &Pass : S.ResultPassed)
+            if (!Pass.FromSlot)
+              Discarded.erase(Pass.From);
+        }
+      }
+    }
+  }
   // What a function passes on to a callee it reads as passed if the callee
   // does: to a fixed point.
   std::vector<ArgumentShape> Shape(Count);
@@ -6664,6 +7297,7 @@ llvm::Error run(const BinaryImage &Image,
   // Count edges while the workers already have each summary in hand.
   // Filtering during resolution may leave a shorter list.
   std::atomic<size_t> WithArguments{0}, ForwardCount{0}, LaterCount{0};
+  std::atomic<bool> WiderInputs{false};
   eachCallerRange(Count, [&](size_t Begin, size_t End) {
     size_t Local = 0, Forwards = 0, Later = 0, Against = 0;
     for (size_t I = Begin; I < End; ++I) {
@@ -6676,8 +7310,20 @@ llvm::Error run(const BinaryImage &Image,
       if (const CalleeFacts *Known = StatedOf(Entries[I], Summaries[I])) {
         Prototype[I] = Known->Stated;
         Shape[I] = Known->Arguments;
+        // The call sites and the heading must agree before propagating
+        // argument widths to their callers.
+        if (unsigned Bits = Summaries[I].WiderInputs) {
+          WiderInputs.store(true, std::memory_order_relaxed);
+          for (; Bits; Bits &= Bits - 1) {
+            const unsigned P = llvm::countr_zero(Bits);
+            Shape[I].RegisterBytes[P] = Summaries[I].Parameters[P].bytes();
+          }
+        }
         SavesAll[I] = Known->Variadic;
-        Declared[I] = 1;
+        // Leave this shape open to the usual argument refinement. A caller
+        // that consumes the old register forces the input back into the
+        // function and every call to it, even through a forwarding chain.
+        Declared[I] = !Summaries[I].InputOnlyForResult;
       } else {
         Against += Facts.stated(Entries[I]) != nullptr;
         if (const std::optional<ArgumentShape> Named =
@@ -6685,6 +7331,9 @@ llvm::Error run(const BinaryImage &Image,
           Shape[I] = *Named;
           SavesAll[I] = 0;
           Declared[I] = 1;
+        } else if (Summaries[I].InputOnlyForResult &&
+                   Discarded.contains(Entries[I])) {
+          Shape[I] = {};
         }
       }
       if (Registers.SharesArgumentPositions && !SavesAll[I] && !Declared[I])
@@ -6705,6 +7354,18 @@ llvm::Error run(const BinaryImage &Image,
     LaterCount.fetch_add(Later, std::memory_order_relaxed);
     WithArguments.fetch_add(Local, std::memory_order_relaxed);
   });
+  // Only checked kernel forwarders share the same declaration object.
+  // An explicit override of either address has its own identity.
+  if (WiderInputs.load(std::memory_order_relaxed) && Image.AArch64LinuxKernel &&
+      !Image.AArch64LinuxKernel->ScalarForwarders.empty()) {
+    llvm::SmallDenseMap<const StatedFunction *, size_t, 8> Wider;
+    for (size_t I = 0; I != Count; ++I)
+      if (Prototype[I] && Summaries[I].WiderInputs)
+        Wider.try_emplace(Prototype[I], I);
+    for (size_t I = 0; I != Count; ++I)
+      if (const auto It = Wider.find(Prototype[I]); It != Wider.end())
+        Shape[I].RegisterBytes = Shape[It->second].RegisterBytes;
+  }
   // Raises the words function I takes on the stack to the first \p Words
   // of those \p From takes, where it leaves for that function with them in
   // place: a word it takes itself is as wide as the wider of the two, and
@@ -7239,6 +7900,11 @@ llvm::Error run(const BinaryImage &Image,
         NamedSlots.try_emplace(Summaries[I].ThunkSlot, SameName[I]);
     for (size_t I = 0; I < Count; ++I) {
       const Summary &S = Summaries[I];
+      // A declared pointer still arrives as one when the body never
+      // dereferences it. Seed the uses before forwarding them to callers,
+      // so settling the widths cannot erase that part of the prototype.
+      const CalleeFacts *Told =
+          Prototype[I] ? Facts.stated(Entries[I]) : nullptr;
       for (unsigned P = 0; P < kParameterFacts; ++P) {
         const unsigned Bytes = S.Parameters[P].bytes();
         Of[I].Low[P] = Prototype[I]
@@ -7249,6 +7915,8 @@ llvm::Error run(const BinaryImage &Image,
         Of[I].Uses[P] = S.Parameters[P].Uses;
         Of[I].At[P] = S.Parameters[P].At;
         Of[I].Record[P] = S.Parameters[P].Record;
+        if (Told)
+          Of[I].Uses[P] |= Told->Parameters[P].Uses & ParameterFact::IsPointer;
       }
       for (const ParameterPass &Pass : S.Passes) {
         const auto Reads = [&](unsigned Bytes, unsigned Uses,
@@ -7363,8 +8031,8 @@ llvm::Error run(const BinaryImage &Image,
     // A prototype's widths are told with it, a function that was not read
     // says nothing, and what one that takes whatever follows its named
     // arguments does with a register is not told: the text pass does not
-    // check it again. What is stated of a function says how wide, and its
-    // body what it does with each.
+    // check it again. The declaration supplies widths and pointer types,
+    // and the body supplies observed uses.
     const auto Tells = [&](size_t I) {
       return Summaries[I].Read && !SavesAll[I] &&
              (!Declared[I] || Prototype[I]);
@@ -7637,7 +8305,13 @@ llvm::Error run(const BinaryImage &Image,
     // MSVC rejects a local constexpr in a lambda default argument. Use 1
     // for the may-read flag in both default arguments below.
     constexpr uint8_t SeenRead = 2;
-    std::vector<uint8_t> Called(Count), ReadBy(Count), Held(Count);
+    const bool ReuseReferences = Preliminary.has_value();
+    EntryReferences Uses = ReuseReferences
+                               ? std::move(*Preliminary)
+                               : EntryReferences(Image, Count, IndexOf);
+    auto &Called = Uses.Called;
+    auto &Held = Uses.Held;
+    std::vector<uint8_t> ReadBy(Count);
     // Those also called with what no call of the image shows: the image's
     // entry, and what a table or a slot names. They return nothing more to
     // such a caller, but may be given anything.
@@ -7658,14 +8332,11 @@ llvm::Error run(const BinaryImage &Image,
           !(Second && Summaries[I].ResultUnset))
         Keep(I, How);
     };
-    const auto KeepEntry = [&](va_t Address) {
-      if (auto It = IndexOf.find(Address); It != IndexOf.end())
-        Held[It->second] = 1;
-    };
     llvm::DenseSet<va_t> SlotRead;
     // The most bytes a caller reads of each result, and the functions that
     // may hand back a result they read before.
     std::vector<uint8_t> ReadBytes(Count, 0);
+    llvm::SmallVector<size_t, 0> Dereferenced;
     std::vector<size_t> ReadAndHandBack;
     for (size_t I = 0; I < Count; ++I) {
       // On o32 the first stack argument can instead be the saved gp.
@@ -7686,6 +8357,9 @@ llvm::Error run(const BinaryImage &Image,
         if (const size_t From = Defined(Read.From); From != NoFunction) {
           KeepCell(From, /*Second=*/false, SeenRead);
           ReadBytes[From] = std::max(ReadBytes[From], Read.Bytes);
+          if (Read.AsAddress && From != I && !Declared[From] &&
+              !StatesResult(From))
+            Dereferenced.push_back(From);
         }
       if (ResultOf(I) == StatedFunction::Result::Integer) {
         Shapes[I].Low = Prototype[I]->ResultBytes;
@@ -7697,32 +8371,17 @@ llvm::Error run(const BinaryImage &Image,
       for (va_t Address : S.SecondReads)
         KeepCell(Defined(Address), /*Second=*/true, SeenRead);
       SlotRead.insert(S.SlotResultReads.begin(), S.SlotResultReads.end());
-      for (va_t Address : S.Callees) {
-        if (auto It = IndexOf.find(Address); It != IndexOf.end())
-          Called[It->second] = 1;
-        if (S.Read)
-          continue;
-        if (const size_t To = Defined(Address); To != NoFunction) {
-          Keep(To);
-          Entered[To] = 1;
-        }
-      }
-      for (va_t Address : S.Addresses)
-        KeepEntry(Address);
+      if (!ReuseReferences)
+        Uses.record(S);
+      if (!S.Read)
+        for (va_t Address : S.Callees)
+          if (const size_t To = Defined(Address); To != NoFunction) {
+            Keep(To);
+            Entered[To] = 1;
+          }
     }
-    // Another module binds only to what the image's dynamic table names.
-    for (const Export &Exported : Image.Exports)
-      if (!Exported.StaticOnly)
-        KeepEntry(Exported.Addr);
-    // A word of data that is an entry, or that a relocation makes one,
-    // with the low bits a jump through it clears.
     const unsigned Word = Image.getPointerSize();
     const bool Little = archLittleEndian(Image.Arch);
-    const auto TakenAt = [&](va_t At) {
-      At &= ~Registers.JumpClears;
-      if (At >= Entries.front() && At <= Entries.back())
-        KeepEntry(At);
-    };
     // Functions that code calls one after the other out of a table, reading
     // no result of any, as a C runtime goes through the initializers of a
     // program, a platform's loader through those its format lists, and a
@@ -7779,68 +8438,40 @@ llvm::Error run(const BinaryImage &Image,
           });
       return After != Walked.begin() && At < std::prev(After)->second;
     };
-    // Workers look up the entry indices in parallel. Merge their reads
-    // only after every piece is finished.
-    struct DataPiece {
-      const Segment *Seg;
-      size_t Begin;
-      size_t End;
-    };
-    std::vector<DataPiece> Pieces;
-    const auto AddPieces = [&](const Segment &Seg, size_t Begin, size_t End) {
-      for (size_t Off = Begin; Off + Word <= End;
-           Off += fast::limits::kDataScanPieceBytes)
-        Pieces.push_back(
-            {&Seg, Off,
-             std::min(End, Off + fast::limits::kDataScanPieceBytes)});
-    };
-    for (const Segment &Seg : Image.Segments)
-      if (!Seg.isExecutable())
-        AddPieces(Seg, 0, Seg.Data.size());
-    // The sections of data in a segment that also holds code, as .rodata
-    // beside .text, or SPARC's GOT and .data beside its writable PLT.
-    for (const Section &Sec : Image.Sections) {
-      if (!Sec.isReadable() || Sec.isExecutable() || Sec.Size == 0)
-        continue;
-      const Segment *Seg = Image.getSegmentFor(Sec.VA);
-      if (!Seg || !Seg->isExecutable() || Image.isCodeAddress(Sec.VA) ||
-          Sec.VA - Seg->VA >= Seg->Data.size())
-        continue;
-      const size_t Begin = Sec.VA - Seg->VA;
-      AddPieces(*Seg, Begin,
-                static_cast<size_t>(
-                    std::min<uint64_t>(Seg->Data.size(), Begin + Sec.Size)));
+    if (!ReuseReferences || !Walked.empty()) {
+      // Handler ownership was unknown while checking the arguments.
+      // Restore just the direct references before excluding those tables.
+      if (ReuseReferences)
+        Held = std::move(BeforeData);
+      Uses.readData(Image, Entries, Registers, InWalked);
     }
-    std::vector<std::vector<size_t>> InData(Pieces.size());
-    parallelForEach(Pieces.size(), [&](auto Claim, size_t Total) {
-      for (size_t P = Claim(); P < Total; P = Claim()) {
-        const DataPiece &Piece = Pieces[P];
-        const std::vector<uint8_t> &Data = Piece.Seg->Data;
-        for (size_t Off = Piece.Begin;
-             Off < Piece.End && Off + Word <= Data.size(); Off += Word) {
-          const va_t At =
-              wordAt(Data.data() + Off, Word, Little) & ~Registers.JumpClears;
-          if (At >= Entries.front() && At <= Entries.back())
-            if (auto It = IndexOf.find(At);
-                It != IndexOf.end() && !InWalked(Piece.Seg->VA + Off))
-              InData[P].push_back(It->second);
-        }
-      }
-    });
-    for (const auto &Found : InData)
-      for (size_t I : Found)
-        Held[I] = 1;
-    for (const RelocationEntry &Entry : Image.Relocations)
-      if (!InWalked(Entry.Address))
-        for (const va_t At :
-             {va_t(Entry.Addend), va_t(Entry.Addend) + Image.Base})
-          TakenAt(At);
-    // What callers read, and what a function they read the result of hands
-    // back from its callees.
+    std::vector<uint8_t>().swap(BeforeData);
     llvm::DenseMap<va_t, size_t> SlotOwns;
     for (size_t I = 0; I < Count; ++I)
       if (Summaries[I].ThunkSlot != InvalidVA && SameName[I] != NoFunction)
         SlotOwns.try_emplace(Summaries[I].ThunkSlot, SameName[I]);
+    // On arm64 an argument count can reach x2 without a single use of
+    // x1. What a previous call left there is then neither a second result
+    // for this call nor evidence that the previous call returned x0.
+    // Require the receiving body, including any forwarding, to confirm it.
+    const auto UnreadSecond = [&](const Summary::PassedHigh &P) {
+      if (P.Position != 1 || P.FromSlot || P.ToSlot ||
+          !Image.AArch64LinuxKernel || !Image.BytePatchRanges.empty() ||
+          Prepared->HasOverrides || Facts.PairResults.contains(P.From) ||
+          Facts.PairResults.contains(P.To))
+        return false;
+      const auto It = IndexOf.find(P.To);
+      if (It == IndexOf.end())
+        return false;
+      const auto &Receiver = Summaries[It->second];
+      constexpr unsigned X1 = 1u << 1;
+      return Receiver.CheckVoidExit && !Receiver.CallsUnknown &&
+             !(Receiver.IntegerReads & X1) &&
+             llvm::none_of(Receiver.Forwards,
+                           [](const auto &F) { return F.Positions & X1; }) &&
+             llvm::none_of(Receiver.LaterPasses,
+                           [](const auto &L) { return L.From & X1; });
+    };
     // A result passed on where the callee takes the argument, or may: one
     // nothing is known of. A call passes the further arguments of one that
     // takes more than it counts in registers it sets for them.
@@ -7850,6 +8481,10 @@ llvm::Error run(const BinaryImage &Image,
         if (!Callee || !Callee->ArgumentsKnown ||
             (P.Position < Callee->Arguments.Integers &&
              !((Callee->Arguments.Skipped >> P.Position) & 1))) {
+          if (Callee && Callee->ArgumentsKnown && UnreadSecond(P)) {
+            Facts.UnusedKernelArguments[{Entries[I], P.To}] |= 1u << 1;
+            continue;
+          }
           if (P.FromSlot)
             SlotRead.insert(P.From);
           else
@@ -7889,10 +8524,30 @@ llvm::Error run(const BinaryImage &Image,
     // The functions each one hands back the result of, by index, looked up
     // once: the passes below go over them again.
     fast::IndexLists From;
+    From.reserve(Count);
+    std::vector<size_t> ReadThrough;
     for (size_t I = 0; I < Count; ++I) {
       for (va_t Target : Summaries[I].ResultFrom)
         From.add(Defined(Target));
       From.close();
+      if (CheckKernelCalls && (ReadBy[I] & SeenRead) &&
+          Summaries[I].CheckVoidExit && !From[I].empty())
+        ReadThrough.push_back(I);
+    }
+    // An instruction may read x0 through one or more wrappers. Follow
+    // their direct return sources before treating a declared void exit
+    // as conclusive. A possible external use alone does not start a walk.
+    while (!ReadThrough.empty()) {
+      const size_t I = ReadThrough.back();
+      ReadThrough.pop_back();
+      for (size_t Source : From[I]) {
+        if (Source == NoFunction || (ReadBy[Source] & SeenRead))
+          continue;
+        KeepCell(Source, /*Second=*/false, SeenRead);
+        if ((ReadBy[Source] & SeenRead) && Summaries[Source].CheckVoidExit &&
+            !From[Source].empty())
+          ReadThrough.push_back(Source);
+      }
     }
     // Those that leave nothing in the cell on some way out: found from the
     // ones whose own code shows it to the ones that hand back what these
@@ -7905,6 +8560,7 @@ llvm::Error run(const BinaryImage &Image,
       const auto CanBeNothing = [&](size_t I, bool ViaCall) {
         const Summary &S = Summaries[I];
         return S.Read && !S.ResultFloats && !StatesResult(I) &&
+               !(S.CheckVoidExit && S.ResultUnknown) &&
                !(ReadBy[I] & SeenRead) && Entries[I] != Image.Entry &&
                (!S.ResultConstant || Closed(I) ||
                 (ViaCall && S.SharedAddressesOnly &&
@@ -7941,7 +8597,9 @@ llvm::Error run(const BinaryImage &Image,
       while (!Found.empty()) {
         const size_t Source = Found.back();
         Found.pop_back();
-        if (Cell < 64 && !((Writes[Source] >> Cell) & 1))
+        if (Cell < 64 && !((Writes[Source] >> Cell) & 1) &&
+            !(CheckKernelCalls && !ReadBy[Source] && StatedNothing(Source) &&
+              Prepared->kernelDeclaration(Facts, Entries[Source])))
           continue;
         for (const size_t I : Users[Source])
           if (!Nothing[I] && CanBeNothing(I, /*ViaCall=*/true)) {
@@ -7987,25 +8645,127 @@ llvm::Error run(const BinaryImage &Image,
               ((Registers.EntryResultUnread && Entries[I] == Image.Entry) ||
                (Handlers.contains(Entries[I]) && Closed(I))));
     };
+    // An indirect exit alone says nothing about x0. Corroborate a
+    // separate direct void exit with either a static void candidate
+    // or an independent empty return in a body with known callers.
+    const auto LocalVoidExit = [&](size_t I, const Summary &S, va_t Entry) {
+      if (!S.CheckVoidExit || HandedOn[I] || Declared[I] ||
+          S.ResultFrom.empty() || !S.SlotResultFrom.empty() ||
+          (S.ResultSet && !S.ResultUnset) || Facts.stated(Entry) ||
+          !Image.BytePatchRanges.empty())
+        return false;
+      const auto &Candidates = Image.AArch64LinuxKernel->LocalVoidCandidates;
+      const auto It =
+          llvm::lower_bound(Candidates, Entry, [](const auto &P, va_t At) {
+            return P.first < At;
+          });
+      const bool Hint = It != Candidates.end() && It->first == Entry;
+      if (Hint) {
+        if (S.IntegerReads & ~lowWords(It->second))
+          return false;
+      } else if (!CheckKernelCalls || !Closed(I) || !S.ResultUnset ||
+                 S.ResultSet)
+        return false;
+      bool Found = false;
+      for (va_t Target : S.ResultFrom) {
+        const size_t J = Defined(Target);
+        if (J == NoFunction || !StatesResult(J))
+          continue;
+        if (ResultOf(J) != StatedFunction::Result::Nothing)
+          return false;
+        // With no candidate for this function, the declared callee
+        // must itself have a resolved scalar return path.
+        if (!Hint &&
+            (Summaries[J].ResultUnknown || !Summaries[J].CheckVoidExit))
+          continue;
+        Found |= !ReadBy[J] && Prepared->kernelDeclaration(Facts, Target);
+      }
+      return Found;
+    };
+    // A local with a scalar declaration can lose its result when all
+    // callers discard it. Retain the source type, but do not infer results
+    // for the void calls that happen to leave the last value in x0.
+    const auto DiscardedKernelResult = [&](size_t I) {
+      const auto &S = Summaries[I];
+      const auto Entry = Entries[I];
+      if (!S.CheckVoidExit || !S.Read || !Closed(I) || HandedOn[I] ||
+          ReadBy[I] || S.ResultUnknown || S.ResultSet || S.ResultFrom.empty() ||
+          !S.SlotResultFrom.empty() || !Image.BytePatchRanges.empty() ||
+          Facts.PairResults.count(Entry) || Facts.StackResults.count(Entry) ||
+          !Prepared->kernelDeclaration(Facts, Entry))
+        return false;
+      const auto &Kernel = *Image.AArch64LinuxKernel;
+      const auto It = llvm::lower_bound(Kernel.EmbeddedTextStarts, Entry);
+      const size_t Pos = It - Kernel.EmbeddedTextStarts.begin();
+      if (It == Kernel.EmbeddedTextStarts.end() || *It != Entry ||
+          Pos >= Kernel.LocalTextStarts.size() || !Kernel.LocalTextStarts[Pos])
+        return false;
+      // If another arm leaves a scalar call in x0, it alone cannot
+      // establish a return value for the arm ending in a void call.
+      // Check every source against this image before dropping the result.
+      bool Missing = false;
+      for (va_t Target : S.ResultFrom) {
+        const size_t J = Defined(Target);
+        if (J == NoFunction || !Prepared->kernelDeclaration(Facts, Target))
+          return false;
+        if (ResultOf(J) == StatedFunction::Result::Nothing) {
+          if (ReadBy[J])
+            return false;
+          Missing = true;
+        } else if (ResultOf(J) != StatedFunction::Result::Integer)
+          return false;
+      }
+      return Missing;
+    };
     for (size_t I = 0; I < Count; ++I) {
-      const Summary &S = Summaries[I];
+      Summary &S = Summaries[I];
       const va_t Entry = Entries[I];
       if (Nothing[I] || StatesResult(I)) {
-        Void[I] = Nothing[I];
+        Void[I] =
+            Nothing[I] || (ResultOf(I) == StatedFunction::Result::Integer &&
+                           DiscardedKernelResult(I));
         continue;
       }
       // What an unknown callee returned may be a result: not where another
       // way out has none, or where every caller is known to leave it and
       // hands it to none that may not.
+      // An indirect kernel exit needs the independent evidence checked
+      // by LocalVoidExit, even if another arm has a known void callee.
       const bool Unknown =
-          S.ResultUnknown &&
-          (S.ResultSet || !(S.ResultUnset || (Closed(I) && !HandedOn[I])));
+          S.ResultUnknown && (S.CheckVoidExit || S.ResultSet ||
+                              !(S.ResultUnset || (Closed(I) && !HandedOn[I])));
       Void[I] =
           S.Read && !ReadBy[I] && !Facts.PairResults.count(Entry) &&
           !Facts.StackResults.count(Entry) &&
           (Unread(I) || (!S.ResultFloats && !Unknown &&
                          (Closed(I) || !S.ResultSet) && Entry != Image.Entry));
+      if (Void[I] || !S.CheckVoidExit || !S.Read || S.ResultFloats ||
+          Entry == Image.Entry || ReadBy[I] ||
+          Facts.PairResults.contains(Entry) ||
+          Facts.StackResults.contains(Entry))
+        continue;
+      if (S.ResultUnknown) {
+        if (LocalVoidExit(I, S, Entry)) {
+          Void[I] = 1;
+          S.ResultUnset = true;
+        }
+        continue;
+      }
+      // An open caller set normally keeps a result that is assigned on
+      // one exit. An independent void declaration on another exit is
+      // evidence against that result, unless any caller consumes it.
+      if (S.ResultSet && !Closed(I) && !HandedOn[I] && CheckKernelCalls &&
+          llvm::any_of(S.ResultFrom, [&](va_t Target) {
+            const size_t J = Defined(Target);
+            return J != NoFunction && !ReadBy[J] &&
+                   ResultOf(J) == StatedFunction::Result::Nothing &&
+                   Prepared->kernelDeclaration(Facts, Target);
+          })) {
+        Void[I] = 1;
+        S.ResultUnset = true;
+      }
     }
+
     for (bool Changed = true; Changed;) {
       Changed = false;
       const auto Drop = [&](size_t I) {
@@ -8046,10 +8806,11 @@ llvm::Error run(const BinaryImage &Image,
                               (!S.ResultSet &&
                                (!HandedOn[I] ||
                                 (!S.ResultFrom.empty() && FromNothing())))
-                        : !S.ResultSet &&
-                              (Unset(I) ||
-                               ((!S.ResultUsed || !S.ResultFrom.empty()) &&
-                                FromNothing()))) {
+                        : (S.CheckVoidExit && S.ResultUnset) ||
+                              (!S.ResultSet &&
+                               (Unset(I) ||
+                                ((!S.ResultUsed || !S.ResultFrom.empty()) &&
+                                 FromNothing())))) {
             if (!S.ResultFrom.empty() || !S.SlotResultFrom.empty()) {
               if (Initial)
                 PendingResultSources.push_back(I);
@@ -8109,9 +8870,28 @@ llvm::Error run(const BinaryImage &Image,
       for (const va_t Entry : Facts.PairResults)
         if (const auto It = IndexOf.find(Entry); It != IndexOf.end())
           ResultBytes[It->second] = 0;
+      // Require a full register written by the producer itself. Leave
+      // untyped tail transfers, narrow integers and open exits alone.
+      for (size_t I : Dereferenced) {
+        const Summary &S = Summaries[I];
+        if (S.Read && S.CheckVoidExit && S.ResultSet && !S.ResultUnset &&
+            !S.ResultUnknown && !S.ResultUsed && !S.ResultFloats &&
+            !S.Contradicts && !S.Shape.Open && !S.Shape.Number &&
+            S.Shape.Whole == Registers.AddressBytes &&
+            ResultBytes[I] == Registers.AddressBytes && S.ResultFrom.empty() &&
+            S.SlotResultFrom.empty() && S.ResultAgain.empty() &&
+            !Facts.VoidResults.contains(Entries[I]) &&
+            !Facts.stated(Entries[I]) &&
+            // A recursive consumer may compute different kinds of values.
+            // An address use outside the recursion cannot settle those.
+            llvm::none_of(S.ResultReads, [&](const Summary::ResultRead &Read) {
+              return Read.From == Entries[I];
+            }))
+          Facts.KernelPointerResults.insert(Entries[I]);
+      }
     }
   } else {
-    // One read alone hands back no other's.
+    // A local read has no callee summaries.
     if (!CalledFunctions && Only) {
       const size_t I = IndexOf.find(*Only)->second;
       const Summary &S = Summaries[I];
@@ -8120,11 +8900,42 @@ llvm::Error run(const BinaryImage &Image,
       else if (!StatesResult(I) && S.Read)
         Shapes[I] = S.Shape;
       ResultBytes[I] = Shapes[I].settled();
+      // A direct kernel call can still have a declaration in the image.
+      // When it supplies every return, x0 can simply hold its argument.
+      // Preserve an instruction read or a result passed on to another call.
+      if (View == ViewRead::None && S.CheckVoidExit && S.Read && S.MayReturn &&
+          !S.ResultSet && !S.ResultUsed && !S.ResultUnset && !S.ResultUnknown &&
+          S.SlotResultFrom.empty() && S.ResultFrom.size() == 1 &&
+          *Only != Image.Entry && !Prepared->HasOverrides &&
+          Image.BytePatchRanges.empty() && !Facts.stated(*Only)) {
+        const va_t Target = S.ResultFrom.front();
+        const auto *Known = Prepared->kernelDeclaration(Facts, Target);
+        const auto Reads = [Target](const auto &Use) {
+          return Use.From == Target;
+        };
+        if (Known &&
+            Known->Stated->Returns == StatedFunction::Result::Nothing &&
+            llvm::none_of(S.ResultReads, Reads) &&
+            llvm::none_of(S.ResultPassed, Reads))
+          Facts.VoidResults.insert(*Only);
+      }
     }
     for (size_t I = 0; I < Count; ++I)
       if (ResultOf(I) == StatedFunction::Result::Nothing)
         Facts.VoidResults.insert(Entries[I]);
   }
+
+  // Wait for width, call and void decisions. A status says nothing
+  // about a transfer of all eight bytes, in particular an error pointer.
+  if (CheckKernelCalls)
+    for (size_t I = 0; I < Count; ++I) {
+      const Summary &S = Summaries[I];
+      if (S.KernelStatus && S.Read && S.CheckVoidExit && !S.ResultFloats &&
+          !S.ResultUnset && !S.ResultUnknown && !S.Shape.Open &&
+          ResultBytes[I] == 4 && !Declared[I] && !StatesResult(I) &&
+          !Facts.VoidResults.contains(Entries[I]))
+        Facts.SignedKernelResults.insert(Entries[I]);
+    }
 
   // For the text pass retain the calls that can require another reading,
   // and the result decision for a bounded view. Release the evidence used
@@ -8141,6 +8952,7 @@ llvm::Error run(const BinaryImage &Image,
     /// Its text reads more bytes of an integer argument register than its
     /// callers were told.
     bool Widened = false;
+    bool EmptyResult = false;
     /// The destinations, each with whether it is a slot, that the text
     /// last written passes one of the function's own argument registers
     /// on to whole, taking it to be read there at its low bytes.
@@ -8253,6 +9065,16 @@ llvm::Error run(const BinaryImage &Image,
   for (size_t I = 0; I < Count; ++I)
     Todo[I] = I;
   TodoWeight.clear();
+  // A provisional void result can become a value in a later round.
+  // Only texts that referred to the residual register need to follow
+  // that change. Keep those dependencies sparse, like the result worklist.
+  using ResultUse = std::pair<va_t, size_t>;
+  llvm::DenseMap<va_t, llvm::SmallVector<size_t, 1>> VoidUsers;
+  // A listing can have no value to declare even when the walk did not
+  // prove the result dead. Keep these dependencies separate from the
+  // liveness worklist. Only the final spelling can change here.
+  llvm::SmallVector<ResultUse, 0> ValueUsers;
+  std::optional<llvm::DenseSet<va_t>> EmptyResults;
   for (bool First = true; !Todo.empty(); First = false) {
     if (!First)
       Rewritten += Todo.size();
@@ -8267,6 +9089,7 @@ llvm::Error run(const BinaryImage &Image,
       // contents while the next function uses the same spare room.
       std::string Rendered;
       llvm::SmallVector<va_t, 8> Used;
+      llvm::SmallVector<ResultUse, 4> Printed, Values;
       size_t Left = 0;
       uint64_t Insns = 0, Ops = 0, Seen = 0;
       for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
@@ -8328,10 +9151,23 @@ llvm::Error run(const BinaryImage &Image,
           }
           *Budget -= Cost;
         }
-        if (!Reuse && !Restored &&
-            !W.read(Entries[I], Facts,
-                    Walk ? Worker::Purpose::Walk : Worker::Purpose::Listing,
-                    JumpsFound[I].get())) {
+        const bool Read =
+            Reuse || Restored ||
+            W.read(Entries[I], Facts,
+                   Walk ? Worker::Purpose::Walk : Worker::Purpose::Listing,
+                   JumpsFound[I].get());
+        // A scalar walk can also succeed on a load with opaque SVE
+        // transfers. Prefer the physical leaf in either case.
+        if (!Walk && Image.AArch64LinuxKernel &&
+            printSVEBank(Image, W.function(), Name, Output, Page, [&] {
+              return Prepared->kernelDeclaration(Facts, Entries[I]);
+            })) {
+          if (First)
+            AssemblyLeaves.fetch_add(1, std::memory_order_relaxed);
+          Insns += W.function().Instructions.size();
+          continue;
+        }
+        if (!Read) {
           if (!Walk && W.function().Assembly) {
             printAssemblyLeaf(W.function(), Name, Output, Page);
             if (First)
@@ -8410,7 +9246,19 @@ llvm::Error run(const BinaryImage &Image,
                 fast::limits::kLargeListingInstructions;
             std::string &Buffer = RenderLargeBody ? Output : Rendered;
             Buffer.clear();
-            W.print(Name, Buffer, Page, Maps ? &(*Maps)[I] : nullptr);
+            W.print(Name, Buffer, Page, Maps ? &(*Maps)[I] : nullptr,
+                    EmptyResults ? &*EmptyResults : nullptr);
+            // A large body without a summary can be held until the end.
+            // Do not depend on which worker happened to retain it.
+            if (CheckKernelCalls && !EmptyResults) {
+              Calls[I].EmptyResult = (Calls[I].Read || !RenderLargeBody) &&
+                                     W.printedVoid() &&
+                                     !Facts.VoidResults.contains(Entries[I]);
+              for (va_t Target : W.valueResultReads())
+                Values.emplace_back(Target, I);
+            }
+            for (va_t Target : W.voidResultReads())
+              Printed.emplace_back(Target, I);
             if (!RenderLargeBody)
               Output = Rendered;
             // Every text is kept until the last is written: each keeps no
@@ -8471,9 +9319,12 @@ llvm::Error run(const BinaryImage &Image,
       }
       if (Local)
         KeepWorker(std::move(Local));
-      if (!Used.empty()) {
+      if (!Used.empty() || !Printed.empty() || !Values.empty()) {
         std::lock_guard Guard(NeededLock);
+        llvm::append_range(ValueUsers, Values);
         Needed.insert(Used.begin(), Used.end());
+        for (auto [Target, By] : Printed)
+          VoidUsers[Target].push_back(By);
       }
       if (First) {
         LeftOut += Left;
@@ -8504,17 +9355,46 @@ llvm::Error run(const BinaryImage &Image,
         });
     Todo.clear();
     TodoWeight.clear();
-    if (Grown.empty() && Needed.empty() && Widened.empty())
-      break;
+    if (Grown.empty() && Needed.empty() && Widened.empty()) {
+      if (!CheckKernelCalls || EmptyResults)
+        break;
+      // Check the final headings once, after all result and argument
+      // decisions. Revisit only expressions that read such a result.
+      EmptyResults.emplace();
+      for (size_t I = 0; I < Count; ++I)
+        if (Calls[I].EmptyResult)
+          EmptyResults->insert(Entries[I]);
+      if (EmptyResults->empty())
+        break;
+      llvm::SmallDenseSet<size_t, 4> Changed;
+      for (auto [Target, By] : ValueUsers)
+        if (EmptyResults->contains(Target))
+          Changed.insert(By);
+      llvm::append_range(Todo, Changed);
+      llvm::sort(Todo);
+      for (size_t I : Todo)
+        TodoWeight.push_back(Weight[I]);
+      continue;
+    }
     // A result can only become live. Revisit its producer, whose own
     // return may in turn expose an earlier call's result.
-    for (va_t Entry : Needed)
+    llvm::SmallDenseSet<size_t, 4> Reprint;
+    for (va_t Entry : Needed) {
       Facts.VoidResults.erase(Entry);
+      auto It = VoidUsers.find(Entry);
+      if (It == VoidUsers.end())
+        continue;
+      for (size_t By : It->second)
+        if (!Needed.contains(Entries[By]))
+          Reprint.insert(By);
+      VoidUsers.erase(It);
+    }
     if (Grown.empty() && Widened.empty()) {
       // A chain of forwarded results need not rescan the whole image
       // at every step. These entries came from VoidResults itself.
       for (va_t Entry : Needed)
         Todo.push_back(IndexOf.find(Entry)->second);
+      llvm::append_range(Todo, Reprint);
       llvm::sort(Todo);
       for (size_t I : Todo)
         TodoWeight.push_back(Weight[I]);
@@ -8523,6 +9403,7 @@ llvm::Error run(const BinaryImage &Image,
     SelectCallers([&](size_t I) {
       return (Calls[I].Read || Calls[I].Listed) &&
              (Needed.contains(Entries[I]) ||
+              (!Reprint.empty() && Reprint.contains(I)) ||
               llvm::any_of(
                   Calls[I].Callees,
                   [&](va_t Callee) { return Grown.contains(Callee); }) ||
@@ -8543,7 +9424,8 @@ llvm::Error run(const BinaryImage &Image,
       ReadOnlyBytesScope Reads(Fixups);
       FastFunctionText *Page = Apart ? &Pages[I] : nullptr;
       Saved->print(SpellingAtIndex(I), Page ? Page->Text : Text[I], Page,
-                   Maps ? &(*Maps)[I] : nullptr);
+                   Maps ? &(*Maps)[I] : nullptr,
+                   EmptyResults ? &*EmptyResults : nullptr);
     });
     Saved.reset();
   }

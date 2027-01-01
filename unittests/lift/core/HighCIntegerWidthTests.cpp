@@ -366,6 +366,44 @@ TEST(HighCIntegerWidths, UnsignedMachineWidthArithmeticUsesDeclaredType) {
                     /*CheckArithmeticUB=*/true);
 }
 
+TEST(HighCIntegerWidths, SignedWordArithmeticNeedsOnlyIntegerTypes) {
+  // A function copied out of a translation unit should not need a
+  // compiler-specific bit-cast prelude to wrap ordinary integer words.
+  std::vector<HighFunc> Functions;
+  for (uint16_t Bytes : {4, 8}) {
+    auto Word = NdType::makeInt(Bytes, true);
+    HighFunc F;
+    F.Name = Bytes == 4 ? "negative_word" : "negative_long";
+    F.Params = {{"a", Word}, {"b", Word}};
+    F.ReturnType = NdType::makeInt(4, true);
+    auto Value = HighExpr::makeBinop(NdOp::INT_ADD, parameter(0, Word),
+                                     parameter(1, Word));
+    Value->Type = Word;
+    auto Less = HighExpr::makeBinop(NdOp::INT_SLESS, Value,
+                                    HighExpr::makeConst(0, Bytes));
+    Less->Type = NdType::makeInt(1, false);
+    returnValue(F, Less);
+    Functions.push_back(std::move(F));
+  }
+  const auto Source = emitFunctions(Functions);
+  EXPECT_EQ(Source.find("__builtin_bit_cast"), std::string::npos) << Source;
+  const auto Program = Source + R"c(
+int main(void) {
+  if (!negative_word(INT32_MAX, 1)) return 1;
+  if (negative_word(INT32_MIN, -1)) return 2;
+  if (!negative_long(INT64_MAX, 1)) return 3;
+  if (negative_long(INT64_MIN, -1)) return 4;
+  return negative_long(-1, 1) != 0;
+}
+)c";
+  auto GCC = llvm::sys::findProgramByName("gcc");
+  for (llvm::StringRef Level : {"-O0", "-O2"}) {
+    compileAndExecute(Program, false, true, Level);
+    if (GCC)
+      compileAndExecute(Program, false, false, Level, {}, *GCC);
+  }
+}
+
 TEST(HighCIntegerWidths, ArithmeticWrapsBeforeWideningWithoutSignedOverflow) {
   std::vector<HighFunc> Functions;
   std::string Checks;

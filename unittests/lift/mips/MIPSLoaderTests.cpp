@@ -163,6 +163,74 @@ TEST_P(MIPSLoader, ProcedureDescriptorsDoNotReadAcrossTheTextExtent) {
   EXPECT_FALSE(Image->hasFunctionSymbolAt(0x10110));
 }
 
+TEST_P(MIPSLoader, RetainedObjectAddressRequiresOneReadOnlyLinkedWord) {
+  using namespace llvm::ELF;
+  enum class Case { Valid, Writable, WrongObject, Duplicate, Overlap };
+  for (bool N32 : {false, true}) {
+    for (auto C : {Case::Valid, Case::Writable, Case::WrongObject,
+                   Case::Duplicate, Case::Overlap}) {
+      ProcedureELF File(GetParam());
+      if (N32 && File.Is64)
+        continue;
+      SCOPED_TRACE(N32);
+      SCOPED_TRACE(int(C));
+      if (N32)
+        File.put(36, 0x80000020, 4);
+      File.addNamedFunction();
+      const size_t Width = File.Width;
+      const size_t P = File.Is64 ? 120 : 84;
+      constexpr va_t Cell = 0x20120;
+      constexpr va_t Object = Cell + 8;
+      // Replace the procedure table with a data segment and a pointer to
+      // its second word. The linked bytes already include the relocation.
+      File.put(File.Is64 ? 56 : 44, 2, 2);
+      File.put(P, PT_LOAD, 4);
+      File.put(P + (File.Is64 ? 4 : 24),
+               C == Case::Writable ? PF_R | PF_W : PF_R, 4);
+      File.put(P + Width, 0x120, Width);
+      File.put(P + 2 * Width, Cell, Width);
+      File.put(P + 3 * Width, Cell, Width);
+      File.put(P + 4 * Width, 16, Width);
+      File.put(P + 5 * Width, 16, Width);
+      File.put(P + (File.Is64 ? 48 : 28), Width, Width);
+      File.section(File.PDR, 0, SHT_PROGBITS, SHF_ALLOC, Cell, 0x120, 16);
+      File.put(0x120, C == Case::WrongObject ? Cell : Object, Width);
+      const size_t S = 0x248 + (File.Is64 ? 24 : 16);
+      File.put(S + (File.Is64 ? 4 : 12), (STB_GLOBAL << 4) | STT_OBJECT, 1);
+      File.put(S + (File.Is64 ? 6 : 14), 2, 2);
+      File.put(S + Width, Object, Width);
+      File.put(S + 2 * Width, Width, Width);
+      const size_t H = File.Headers + 5 * File.HeaderSize;
+      const size_t Offset = H + File.HeaderSize;
+      const unsigned Count = C == Case::Duplicate || C == Case::Overlap ? 2 : 1;
+      const unsigned EntrySize = 2 * Width;
+      File.Bytes.resize(Offset + Count * EntrySize);
+      File.put(File.Is64 ? 60 : 48, 6, 2);
+      File.section(H, 0, SHT_REL, 0, 0, Offset, Count * EntrySize);
+      File.put(H + 8 + 4 * Width, 4, 4);
+      File.put(H + 12 + 4 * Width, 2, 4);
+      File.put(H + 16 + 5 * Width, EntrySize, Width);
+      for (unsigned I = 0; I < Count; ++I) {
+        const auto R = Offset + I * EntrySize;
+        File.put(R, Cell + (C == Case::Overlap ? I : 0), Width);
+        if (File.Is64) {
+          File.put(R + Width, 1, 4);
+          File.Bytes[R + 15] = R_MIPS_64;
+        } else
+          File.put(R + Width, (1u << 8) | R_MIPS_32, Width);
+      }
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      ASSERT_TRUE(Image->DataPtrRelocSlots.contains(Cell));
+      if (C == Case::Valid) {
+        ASSERT_TRUE(Image->BoundObjectCells.contains(Cell));
+        EXPECT_EQ(Image->BoundObjectCells.at(Cell), Object);
+      } else
+        EXPECT_FALSE(Image->BoundObjectCells.contains(Cell));
+    }
+  }
+}
+
 TEST_P(MIPSLoader, ProcedureDescriptorsWithRelocationsNeedResolution) {
   ProcedureELF File(GetParam());
   File.addNamedFunction();

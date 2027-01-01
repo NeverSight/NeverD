@@ -1,0 +1,1559 @@
+{
+  "AOMediaCodec/libavif": {
+    "license": "BSD-2-Clause",
+    "revision": "fcb084c9387e367750f5375e462005ce298f57cc",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "165abf92cc04b39e80d29cadea7a6a7e8fddf59407d4ad2616507a7ebe8216f9",
+      "include/avif/internal.h": "265345e654e5df32316ce949f89eed6d22ee8372b4862a909355689e06b172ba",
+      "include/avif/avif.h": "37eea9063a15468300cafd73d7200c66551612ac68d8abc46e365529e759c3dc",
+      "src/avif.c": "7b0462eeccc391f941a1d94b739db04a08bd230f4690719ea769270c52a2733b",
+      "src/reformat.c": "61dbec89cadd8443a127ce0360d892d7a71af58b43b395f05d68aacb49f1bd0b",
+      "src/utils.c": "4f8003ebc88739eb50fe202841510900224451662df2b4a3a96deea31309211e"
+    },
+    "slices": {
+      "src/avif.c": {
+        "overflowsInt32": [747, 750]
+      },
+      "src/reformat.c": {
+        "avifLimitedToFullY": [1641, 1655],
+        "avifLimitedToFullUV": [1657, 1671],
+        "avifFullToLimitedY": [1673, 1687],
+        "avifFullToLimitedUV": [1689, 1703]
+      },
+      "src/utils.c": {
+        "calcGCD": [141, 155]
+      }
+    }
+  },
+  "ARM-software/CMSIS-NN": {
+    "license": "Apache-2.0",
+    "revision": "22080c68d040c98139e6cb1549473e3149735f4d",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1",
+      "Include/arm_nn_math_types.h": "6752576d4a274c4954ef17a376206895fdf8b3a3a68d5dc49747d41df087979a",
+      "Include/arm_nnsupportfunctions.h": "891f62fca60714634eb3036ec226ea0408be4daf040d73e34fed864372f77793"
+    },
+    "slices": {
+      "Include/arm_nnsupportfunctions.h": {
+        "arm_nn_doubling_high_mult": [1470, 1492],
+        "arm_nn_divide_by_power_of_two": [1535, 1556]
+      }
+    }
+  },
+  "FFmpeg/FFmpeg": {
+    "license": "LGPL-2.1-or-later",
+    "revision": "db69d06eeeab4f46da15030a80d539efb4503ca8",
+    "notices": [
+      "COPYING.LGPLv2.1",
+      "LICENSE.md"
+    ],
+    "files": {
+      "COPYING.LGPLv2.1": "b634ab5640e258563c536e658cad87080553df6f34f62269a21d554844e58bfe",
+      "LICENSE.md": "cb48bf09a11f5fb576cddb0431c8f5ed0a60157a9ec942adffc13907cbe083f2",
+      "libavutil/common.h": "59f038eb4750d1821e2925dfe13a1c97b051ca9d54a1367d059870dd051c184f",
+      "libavutil/timecode.c": "b3cb228a1497b0839e3cf8fc3ff348e0627d4763024a5e3481b83d03e187cfdc",
+      "libavutil/mathematics.c": "c38b36d09a886b8a0471fa1c8f0174a1a852f437011d818569ece3824b1d4b6b",
+      "libavcodec/mathops.h": "3e312ff2b9bb6d76210cd2df11cd38ffc0af0da17753c813ada196ad0c60e8ff"
+    },
+    "slices": {
+      "libavutil/common.h": {
+        "av_zero_extend_c": [292, 298]
+      },
+      "libavutil/timecode.c": {
+        "bcd2uint": [130, 137]
+      },
+      "libavutil/mathematics.c": {
+        "av_compare_mod": [160, 166]
+      },
+      "libavcodec/mathops.h": {
+        "MULH": [61, 63],
+        "UMULH": [67, 69],
+        "mid_pred": [97, 111]
+      }
+    }
+  },
+  "FastLED/FastLED": {
+    "license": "MIT",
+    "revision": "13795b898804f4d6aaae7ef752c5d2808a213090",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "4358d4c37f1305b43a3117a6a12780f666bf285538de0b28991613c0ccacecd8",
+      "src/lib8tion.h": "194ecc498f3e9bc5bd14b2e50aab6269c7ac55f5e2d85bd8338a0186cbf01312",
+      "src/lib8tion/types.h": "46b7b09a0a07a07b66248af1bbebca03e79792f71abe4691e0031efc482ca314",
+      "src/fastled_config.h": "ead560ea0b26e84b23f58bcf2a219f042406d1b603cffbd6b80712ac1a44fcff",
+      "src/lib8tion/math8.h": "5ee232c288fa32c4594c63e56254bbd1275fc1e8dd35df318b7b545e176236c4",
+      "src/lib8tion/scale8.h": "2b140a020e650089061d46e73fe5bc2f7d4567c8be586421030d838a2cc981d5"
+    },
+    "slices": {
+      "src/lib8tion/math8.h": {
+        "avg8": [193, 208],
+        "avg16": [216, 237],
+        "avg8r": [245, 263],
+        "avg16r": [271, 297],
+        "avg7": [306, 319],
+        "avg15": [328, 348],
+        "mod8": [361, 373],
+        "addmod8": [392, 406],
+        "submod8": [425, 439],
+        "mul8": [446, 464],
+        "qmul8": [470, 497]
+      },
+      "src/lib8tion/scale8.h": {
+        "scale8_video": [117, 155]
+      }
+    }
+  },
+  "JuliaStrings/utf8proc": {
+    "license": "MIT",
+    "revision": "a1b99daa2a3393884220264c927a48ba1251a9c6",
+    "notices": [
+      "LICENSE.md"
+    ],
+    "files": {
+      "LICENSE.md": "3b510150d34f248a221bb88e1d811238d6c6c18b51231822c42974c39bb07256",
+      "utf8proc.h": "d947b38124a9f218631b537dd7a367f6a2a6a992c72caa46b3f3e7c81e6138ee",
+      "utf8proc.c": "1f36d14e69e4a5f0658635496f5a9b1f76c418dc36841d2c39d61ab61a258c5d"
+    },
+    "slices": {
+      "utf8proc.c": {
+        "utf8proc_codepoint_valid": [173, 175]
+      }
+    }
+  },
+  "PetteriAimonen/libfixmath": {
+    "license": "MIT",
+    "revision": "27afec42fc5c8e63b0b2102ecce1e6f931f77959",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "ab90c6a9e6d0cf9feccb6db825f7844a50d84caa17a55c9fe6292ed4a7e0674e",
+      "libfixmath/fix16.h": "46f7664fc9e0d150cc287ffee76674ac9b02c5e2e5790f89a29b0b175c8fb606",
+      "libfixmath/fix16.c": "d49b9d908dd72e2aded39125d281bf1fa7055d6d1d88e55373a16a2cc4ddc71e",
+      "libfixmath/uint32.c": "ed83df0f8afa5bcfe86bd183eaccb004e61679cf85aec5a34aab2ea1cba79248"
+    },
+    "slices": {
+      "libfixmath/fix16.c": {
+        "fix16_add": [9, 23],
+        "fix16_sub": [25, 37],
+        "fix16_mul": [71, 108],
+        "fix16_mod": [481, 509]
+      },
+      "libfixmath/fix16.h": {
+        "fix16_from_int": [58, 58],
+        "fix16_to_int": [62, 82],
+        "fix16_abs": [125, 126],
+        "fix16_floor": [127, 128],
+        "fix16_ceil": [129, 130]
+      },
+      "libfixmath/uint32.c": {
+        "uint32_log2": [5, 15]
+      }
+    }
+  },
+  "RT-Thread/rt-thread": {
+    "license": "Apache-2.0",
+    "revision": "4f7940167d172858e37373bc330c7093e8765d5b",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "components/libc/compilers/common/ctime.c": "62de17ab93301764094f5ad0d12f0d134c6ea334ccb5ae7d084a854f21a224a2"
+    },
+    "slices": {
+      "components/libc/compilers/common/ctime.c": {
+        "__isleap": [75, 81]
+      }
+    }
+  },
+  "akheron/jansson": {
+    "license": "MIT",
+    "revision": "684e18c927e89615c2d501737e90018f4930d6c5",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "1fff7d37d22157bcd81ab53b6c54da755d7c2f868f15807d9bde920f10730da0",
+      "src/utf.c": "a281664866713de4c8199e03fd34b69a9ff4388a65c4e17af42d0d0463fb4851"
+    },
+    "slices": {
+      "src/utf.c": {
+        "utf8_check_first": [38, 67]
+      }
+    }
+  },
+  "apache/nuttx": {
+    "license": "Apache-2.0",
+    "revision": "5d8cdeaea847bcaf0b9145dd922e0a83045067ca",
+    "notices": [
+      "LICENSE",
+      "NOTICE"
+    ],
+    "files": {
+      "LICENSE": "0224de6f39d0d213c0018463e724c96295acad6a43c34789d50882817b72fcec",
+      "NOTICE": "1f6ac972692c4f94fe4b904590654aeb795ff08efd9799427c2358fb568814bb",
+      "libs/libc/time/lib_calendar2utc.c": "f8f5915b5ca25ff27d6215b5f7ed66f93d9907b18e3154bf532fd57f9795830c",
+      "libs/libc/time/lib_isleapyear.c": "73b361d750c2d5e5b92a94ad281022b7bf1f073fad1b27f46ec13aadc11fdca5"
+    },
+    "slices": {
+      "libs/libc/time/lib_calendar2utc.c": {
+        "clock_gregorian2utc": [49, 60],
+        "clock_julian2utc": [63, 69]
+      },
+      "libs/libc/time/lib_isleapyear.c": {
+        "clock_isleapyear": [69, 72]
+      }
+    }
+  },
+  "bellard/quickjs": {
+    "license": "MIT",
+    "revision": "f0fd61a8dcbd85ab6cacd6fb48bef919c0bb6930",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "598fd7fc928e4350abce36e337ba5a1346923c5c692f5be92c3d8e29ddd7c18d",
+      "cutils.h": "d2da6d06a75b9e6c116c82b7a41df6bcc170c8b1779f374fa953ecf688eda647"
+    },
+    "slices": {
+      "cutils.h": {
+        "clz32": [129, 132],
+        "ctz32": [141, 144],
+        "is_surrogate": [335, 338],
+        "is_hi_surrogate": [340, 343],
+        "is_lo_surrogate": [345, 348],
+        "get_hi_surrogate": [350, 353],
+        "get_lo_surrogate": [355, 358],
+        "from_surrogate": [360, 363],
+        "from_hex": [365, 375],
+        "isfp16nan": [447, 450],
+        "isfp16zero": [452, 455]
+      }
+    }
+  },
+  "derickr/timelib": {
+    "license": "MIT",
+    "revision": "0a77ae75ae26fb435fe8223e0ee48eebc0023cba",
+    "notices": [
+      "LICENSE.rst"
+    ],
+    "files": {
+      "LICENSE.rst": "a58322d8e8b48c2413da29af7520eeaa64efb368499e4ca87705e61ddc0a75f1",
+      "timelib.h": "ab7ebd9ef0466a8357b16cd385dfc8199e63c3133be0b6cc407f78406c7819a7",
+      "timelib_private.h": "aa562b920de0fd12ceb57cf63905660cb764ae29e210cd4ab531be703b4fb90b",
+      "dow.c": "7e011991105ea3748dda028445fdf8f4fc05eb9d2c503f3de33ff4c14f6c1f97",
+      "timelib.c": "dc3b66c1f84fb1ce6394bb9ee7ce6f917e887b3e63c2aa39c526e84ec5cb30e2"
+    },
+    "slices": {
+      "dow.c": {
+        "positive_mod": [31, 41],
+        "timelib_valid_time": [195, 201]
+      },
+      "timelib.c": {
+        "timelib_hms_to_seconds": [235, 238]
+      }
+    }
+  },
+  "espressif/esp-idf": {
+    "license": "Apache-2.0",
+    "revision": "67c1de1eebe095d554d281952fde63c16ee2dca0",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "components/esp_hw_support/port/esp32/include/soc/rtc.h": "12c6154e49ddf6f46aece3b4d9d7040edc4a93385ecade9037ac5a3d461b2bcd",
+      "components/esp_hw_support/port/esp32/rtc_time.c": "b0bccb62d8fda9c90b7f6025a99c7986b54274b61e82074adfe9bfae2d39914c"
+    },
+    "slices": {
+      "components/esp_hw_support/port/esp32/rtc_time.c": {
+        "rtc_time_us_to_slowclk": [145, 152],
+        "rtc_time_slowclk_to_us": [154, 157]
+      }
+    }
+  },
+  "facebook/zstd": {
+    "license": "BSD-3-Clause",
+    "revision": "f8745da6ff1ad1e7bab384bd1f9d742439278e99",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8",
+      "lib/zstd.h": "9b4bc8245565c98ccfc61c07749928b57e7c0f6fddb0530c4f6aa1971893d88b",
+      "lib/common/bits.h": "5bb7693a35d7ce03f8715c0b1e237062285e052250fdd34f72f38e7e92365090",
+      "lib/common/mem.h": "4dd5fe76fa30a020cd4b3af3134ae143920300a1fe54baac1a5da73297e66783",
+      "lib/compress/zstd_compress.c": "10c315ae609d49b2fc431521aa95908086e69fd917991c5ed9a875af3d1208e8",
+      "lib/common/bitstream.h": "a9461685c9add6f609078acc950a08db4c02e6e6a849d550f45182ba2ae38556"
+    },
+    "slices": {
+      "lib/common/bits.h": {
+        "ZSTD_rotateRight_U64": [184, 189],
+        "ZSTD_rotateRight_U32": [191, 196],
+        "ZSTD_rotateRight_U16": [198, 203]
+      },
+      "lib/common/mem.h": {
+        "MEM_swap32_fallback": [233, 239],
+        "MEM_swap64_fallback": [255, 265]
+      },
+      "lib/compress/zstd_compress.c": {
+        "ZSTD_sequenceBound": [3514, 3518]
+      },
+      "lib/common/bitstream.h": {
+        "BIT_getUpperBits": [302, 305]
+      }
+    }
+  },
+  "floooh/sokol": {
+    "license": "Zlib",
+    "revision": "3cfdd911c21bec5cdbc7d404bb46df07415c0605",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "72f9367756dba68918b8955092c14503934681862eee33cc16495a02f40025ef",
+      "sokol_time.h": "0eeb8c1bc9ac2ec4438090f68e2ab0eb85d1daf10643158dec11383a8e8b1872"
+    },
+    "slices": {
+      "sokol_time.h": {
+        "_stm_int64_muldiv": [204, 208],
+        "stm_diff": [250, 257]
+      }
+    }
+  },
+  "freetype/freetype": {
+    "license": "FTL",
+    "revision": "42608f77f20749dd6ddc9e0536788eaad70ea4b5",
+    "notices": [
+      "LICENSE.TXT",
+      "docs/FTL.TXT"
+    ],
+    "files": {
+      "LICENSE.TXT": "2e3bbb7d7c5c396368dd0853a790ec29ce5b8647163dde42a0493fb0d6556b2b",
+      "docs/FTL.TXT": "08c135755dd589039470f1fdbb400daaabaaa50d0b366d19cebff4d22986baa1",
+      "include/freetype/internal/ftcalc.h": "74c7de6234667e39e227b9d643797ec1321fe6efd194ae333f46d9ae11b5fdee",
+      "include/freetype/fttypes.h": "29dd7f8b460633aa04d4eb7313893e43093643036dd025d384d7b1cc20f71375",
+      "src/base/ftcalc.c": "81332e600576482e3eb11c17ab6cdbd6cc81e7083f9f9beee6726315dcf80389"
+    },
+    "slices": {
+      "src/base/ftcalc.c": {
+        "FT_RoundFix": [88, 92],
+        "FT_CeilFix": [97, 101],
+        "FT_FloorFix": [106, 110],
+        "FT_MSB": [114, 148],
+        "FT_MulFix": [224, 240]
+      }
+    }
+  },
+  "gnome/glib": {
+    "license": "LGPL-2.1-or-later",
+    "revision": "05da47c2d0d333cec6363e09bcf9eed6952e74ce",
+    "notices": [
+      "COPYING"
+    ],
+    "files": {
+      "COPYING": "65986a89240f59896ce42a3779bbe5ed486a0bca7df636a8eef030fd2e1a0984",
+      "glib/gdate.h": "9f72b326c15575b2e21e125ee599b3193ff0332d8a3ec13bf6d3bd8b6e7367d8",
+      "glib/gtypes.h": "c7d20b21a934525a355770097b5e6253779a03a1e6a9ce84bf4663857e2fe350",
+      "glib/gmacros.h": "ecb362ecb1b5cace84ad5483b21783c279693a47df08b3b64643d52d13b15b20",
+      "glib/gdate.c": "f77b4bce9a928c2eba833712539e34f6179da2a324b61533eede613d8b7ef1ec",
+      "glib/gutils.h": "39040879b3af851f4ea660867e7b2de7c227b6a83ded24be41930149161bd4a9"
+    },
+    "slices": {
+      "glib/gdate.c": {
+        "g_date_valid_day": [451, 455]
+      },
+      "glib/gutils.h": {
+        "g_bit_nth_lsf_impl": [374, 387],
+        "g_bit_nth_msf_impl": [389, 402]
+      }
+    }
+  },
+  "google/brotli": {
+    "license": "MIT",
+    "revision": "ed738e842d2fbdf2d6459e39267a633c4a9b2f5d",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94",
+      "c/enc/encode.c": "9e3cd62a58647b5ba43a260d2def29dbf4366818fe6b254fad5cc3fb4ef0509b",
+      "c/enc/fast_log.h": "b65806354bfc6094c7d6454a337389ff65e3fb6f33e813e8d7ca68abe82d8643"
+    },
+    "slices": {
+      "c/enc/encode.c": {
+        "WrapPosition": [116, 124],
+        "BrotliEncoderMaxCompressedSize": [1202, 1209]
+      },
+      "c/enc/fast_log.h": {
+        "Log2FloorNonZero": [22, 30]
+      }
+    }
+  },
+  "google/wuffs": {
+    "license": "MIT",
+    "revision": "fd5dd74ea75fa517612ef61dfc0ddd06868305fb",
+    "notices": [
+      "LICENSE-APACHE",
+      "LICENSE-MIT"
+    ],
+    "files": {
+      "LICENSE-APACHE": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "LICENSE-MIT": "bb811a4b485eac3caeb8bdc58bbafb355fbcb6116010a7ea9179e5c70b0bc878",
+      "internal/cgen/base/fundamental-public.h": "681270300741ba8af2e2024a2182e24e71363b32b34d566b51d1eb55fbab2dd1"
+    },
+    "slices": {
+      "internal/cgen/base/fundamental-public.h": {
+        "wuffs_base__u8__rotate_left": [799, 803],
+        "wuffs_base__u8__rotate_right": [805, 809],
+        "wuffs_base__u16__rotate_left": [811, 815],
+        "wuffs_base__u16__rotate_right": [817, 821],
+        "wuffs_base__u32__rotate_left": [823, 827],
+        "wuffs_base__u32__rotate_right": [829, 833],
+        "wuffs_base__u64__rotate_left": [835, 839],
+        "wuffs_base__u64__rotate_right": [841, 845],
+        "wuffs_base__u8__sat_add": [855, 860],
+        "wuffs_base__u8__sat_sub": [862, 867],
+        "wuffs_base__u16__sat_add": [869, 874],
+        "wuffs_base__u16__sat_sub": [876, 881],
+        "wuffs_base__u32__sat_add": [883, 888],
+        "wuffs_base__u32__sat_sub": [890, 895],
+        "wuffs_base__u64__sat_add": [897, 902],
+        "wuffs_base__u64__sat_sub": [904, 909]
+      }
+    }
+  },
+  "hathach/tinyusb": {
+    "license": "MIT",
+    "revision": "86ad6e56c1700e85f1c5678607a762cfe3aa2f47",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "b171720e8a442e7a3957d83c62cd3299dbb29da3db534cc626f9dded0de2ca44",
+      "src/common/tusb_common.h": "c0c7b28252306237e743f47cf93b993d1d6748bbf5c0dddc4a15ca5beb670380"
+    },
+    "slices": {
+      "src/common/tusb_common.h": {
+        "tu_u32_from_u16": [129, 131],
+        "tu_u16": [133, 135],
+        "tu_u32_byte3": [137, 137],
+        "tu_u32_byte2": [138, 138],
+        "tu_u32_byte1": [139, 139],
+        "tu_u32_byte0": [140, 140],
+        "tu_u32_high16": [142, 142],
+        "tu_u32_low16": [143, 143],
+        "tu_u16_high": [145, 145],
+        "tu_u16_low": [146, 146],
+        "tu_bit_set": [149, 149],
+        "tu_bit_clear": [150, 150],
+        "tu_bit_test": [151, 151],
+        "tu_min8": [154, 154],
+        "tu_min16": [155, 155],
+        "tu_min32": [156, 156],
+        "tu_max8": [159, 159],
+        "tu_max16": [160, 160],
+        "tu_max32": [161, 161],
+        "tu_align": [164, 166],
+        "tu_align4": [168, 168],
+        "tu_align8": [169, 169],
+        "tu_align16": [170, 170],
+        "tu_align32": [171, 171],
+        "tu_align4k": [172, 172],
+        "tu_offset4k": [173, 173],
+        "tu_is_aligned32": [175, 175],
+        "tu_is_aligned64": [176, 176],
+        "tu_div_ceil": [179, 179],
+        "tu_log2": [184, 189],
+        "tu_is_power_of_two": [196, 199]
+      }
+    }
+  },
+  "ibireme/yyjson": {
+    "license": "MIT",
+    "revision": "9e24d6bcead647231f81173cc5c6bb6c097c00e4",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "45e384d3d52c73cba3a64d6e6c25d47cd738cd8a55c30629e3201046eda62947",
+      "src/yyjson.c": "20a4c5579ac663b66b7ab81174896aec42780bdb5cd76512d2cbc7e8551baa4e"
+    },
+    "slices": {
+      "src/yyjson.c": {
+        "size_add_is_overflow": [797, 799],
+        "size_is_pow2": [802, 804],
+        "u64_lz_bits": [841, 871],
+        "u64_tz_bits": [874, 898]
+      }
+    }
+  },
+  "ifduyue/musl": {
+    "license": "MIT",
+    "revision": "0784374d561435f7c787a555aeab8ede699ed298",
+    "notices": [
+      "COPYRIGHT"
+    ],
+    "files": {
+      "COPYRIGHT": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af",
+      "src/ctype/isalpha.c": "b7fdb98ed32f7e30acca92115685952adf983fe0a58c10c080543ab723518ebd",
+      "src/ctype/isascii.c": "82c7e70afe3a58b237c994b3d8fb2ec0212d2c3c629f9310b1fa2c88fe9f1ff2",
+      "src/ctype/isblank.c": "2fe71bd5c48604d04f2582e35e1230c2c302bd175ebcfa3c7ed15cf191156bd3",
+      "src/ctype/iscntrl.c": "c4790426059cd35679f133bbb328793bbcd392b92fd6db58b2622bb450aaf1da",
+      "src/ctype/isdigit.c": "7e224dac8298f55d05eccc1238d97a99b9811825b6ddfa1b2242576064c210da",
+      "src/ctype/isgraph.c": "3de06a27ed178f61385ae2327ce7f45c1f1316b8b5921a97799d409d0436f142",
+      "src/ctype/islower.c": "765bcfd0db456145badfd97ed5ff45619951783f936760aca7c08e6ae3e5d0d1",
+      "src/ctype/isprint.c": "5d32f5dd37c41c74ca3eac890c627a95abe6bc0fb894e6ea4c5fd4f8024ef324",
+      "src/ctype/isspace.c": "c1dbd26bc677fade40299d7a8383762143c4807aec3284e72a26a36c330cc539",
+      "src/ctype/isupper.c": "f8f161355220063d468fdf79fc427f516c22144dc2f672f8bb936e7bcc9ecca7",
+      "src/ctype/iswcntrl.c": "0e03ab1620084e9d33569fcc27f87fa1a6458f7c0296c152a650707c6f9c3acd",
+      "src/ctype/iswprint.c": "ae2a5e7411f0f781df42e2a699e863829c6e583bea117a980702622ab227377f",
+      "src/ctype/toascii.c": "47c28aebaf1d741ffe347809c828fad7046aadd81e2c69572a227348332904be",
+      "src/stdlib/llabs.c": "4c9baf574b5d64e409b1a0a97e499bec3e6d1ed579cd13ddb39c9094174bb071",
+      "src/stdlib/abs.c": "ac564f78ab8f3d301e1e6b31ae8145a460e515e31026f81da55775c800a37929",
+      "src/stdlib/labs.c": "78a5995f16e631532914bb5bc967462b5b6a9780f4be68a00b2414503df8adb7"
+    },
+    "slices": {
+      "src/ctype/isalpha.c": {
+        "isalpha": [4, 7]
+      },
+      "src/ctype/isascii.c": {
+        "isascii": [4, 7]
+      },
+      "src/ctype/isblank.c": {
+        "isblank": [3, 6]
+      },
+      "src/ctype/iscntrl.c": {
+        "iscntrl": [3, 6]
+      },
+      "src/ctype/isdigit.c": {
+        "isdigit": [4, 7]
+      },
+      "src/ctype/isgraph.c": {
+        "isgraph": [4, 7]
+      },
+      "src/ctype/islower.c": {
+        "islower": [4, 7]
+      },
+      "src/ctype/isprint.c": {
+        "isprint": [4, 7]
+      },
+      "src/ctype/isspace.c": {
+        "isspace": [4, 7]
+      },
+      "src/ctype/isupper.c": {
+        "isupper": [4, 7]
+      },
+      "src/ctype/iswcntrl.c": {
+        "iswcntrl": [3, 9]
+      },
+      "src/ctype/iswprint.c": {
+        "iswprint": [10, 19]
+      },
+      "src/ctype/toascii.c": {
+        "toascii": [4, 7]
+      },
+      "src/stdlib/llabs.c": {
+        "llabs": [3, 6]
+      },
+      "src/stdlib/abs.c": {
+        "abs": [3, 6]
+      },
+      "src/stdlib/labs.c": {
+        "labs": [3, 6]
+      }
+    }
+  },
+  "jerryscript-project/jerryscript": {
+    "license": "Apache-2.0",
+    "revision": "50200152feb724a74a5f64e44d7885151537cfad",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "5019bd25f4fb83ece833fe5621fe0f530aa502aadccfa5c93ddaeaebe34cf1e8",
+      "jerry-core/lit/lit-char-helpers.h": "0ba906969a63863238e644185c58994d50baf74f7e0b8feec5baae4491b19993",
+      "jerry-core/lit/lit-strings.h": "02e7e73fcea38ad0a4d120fbb350b88ec6557891c04a4caac2b265842d836bcb",
+      "jerry-core/lit/lit-globals.h": "db4a0463f793d6429985d365963d1e92095be8414ca4c4f0cff69316810530d4",
+      "jerry-core/lit/lit-char-helpers.c": "13e30bdd6ba86f7d4ba3555b941acbabe338771dc75a3e2da3bd1a94f23c0408",
+      "jerry-core/lit/lit-strings.c": "77662e97f7d6188746f7ebd081cd830aec46b362696259fc6f4dd4a30fd47c61"
+    },
+    "slices": {
+      "jerry-core/lit/lit-char-helpers.c": {
+        "lit_char_is_line_terminator": [153, 157],
+        "lit_char_is_octal_digit": [272, 276],
+        "lit_char_is_decimal_digit": [283, 287],
+        "lit_char_is_hex_digit": [294, 300],
+        "lit_char_is_binary_digit": [307, 311],
+        "lit_code_point_get_cesu8_length": [433, 456],
+        "lit_char_is_word_char": [549, 555]
+      },
+      "jerry-core/lit/lit-strings.c": {
+        "lit_is_code_point_utf16_low_surrogate": [181, 185],
+        "lit_is_code_point_utf16_high_surrogate": [192, 196],
+        "lit_convert_surrogate_pair_to_code_point": [879, 894]
+      }
+    }
+  },
+  "libarchive/libarchive": {
+    "license": "BSD-2-Clause",
+    "revision": "b439d586f53911c84be5e380445a8a259e19114c",
+    "notices": [
+      "COPYING"
+    ],
+    "files": {
+      "COPYING": "b2cdf763345de2de34cebf54394df3c61a105c3b71288603c251f2fa638200ba",
+      "libarchive/archive_string.c": "ce9f4c1fe2a2bb7af84789d4a61a18e2856df672dca12d781201e8972a969ce8"
+    },
+    "slices": {
+      "libarchive/archive_string.c": {
+        "combine_surrogate_pair": [2434, 2442]
+      }
+    }
+  },
+  "libexpat/libexpat": {
+    "license": "MIT",
+    "revision": "f9a3eeb3e09fbea04b1c451ffc422ab2f1e45744",
+    "notices": [
+      "expat/COPYING"
+    ],
+    "files": {
+      "expat/COPYING": "31b15de82aa19a845156169a17a5488bf597e561b2c318d159ed583139b25e87",
+      "expat/lib/xmltok.c": "5b16c671ccc42496374762768e4bf48f614aecfd2025a07925b8d94244aec645"
+    },
+    "slices": {
+      "expat/lib/xmltok.c": {
+        "isSpace": [1045, 1055]
+      }
+    }
+  },
+  "libical/libical": {
+    "license": "MPL-2.0",
+    "revision": "3ba66a6dadd1ee69c94f971f0ea8898e330c6550",
+    "notices": [
+      "COPYING",
+      "LICENSE",
+      "LICENSE.MPL2.txt"
+    ],
+    "files": {
+      "COPYING": "aa3ca3c68dbe93d0e7af746b6b54a523f2e5d2adc84b093b12908e506971de8b",
+      "LICENSE": "5666a4554981c4e47181f443d4cd31db1ce297dfcafdf90ad748b5c57d121219",
+      "LICENSE.MPL2.txt": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04",
+      "src/libical/icaltime.c": "db3e8e5416c11896fb732152011a2753754d788e5dbd1b79909d9f38f4a39770",
+      "src/libical/icalrecur.c": "9f999cba47de7f8b2fa7417f9e51eb12496201fc8d45f1411e3d88b91a785c86"
+    },
+    "slices": {
+      "src/libical/icaltime.c": {
+        "icaltime_leap_days": [70, 75],
+        "icaltime_is_leap_year": [440, 447]
+      },
+      "src/libical/icalrecur.c": {
+        "icalrecurrencetype_month_is_leap": [3269, 3272],
+        "icalrecurrencetype_month_month": [3274, 3277]
+      }
+    }
+  },
+  "libjpeg-turbo/libjpeg-turbo": {
+    "license": "IJG",
+    "revision": "20ade4dea9589515a69793e447a6c6220b464535",
+    "notices": [
+      "LICENSE.md",
+      "README.ijg"
+    ],
+    "files": {
+      "LICENSE.md": "96f5b328adbb78eeaaec6980d73fd558cb1e4d62560ed615646bc3cf5e532430",
+      "README.ijg": "75815e3bf6484201a3c3d17a1bbf10f2e8e3237f84df10a2357ea896db2a81d6",
+      "src/jutils.c": "70c0ba2953ca8f4abd6858d8ed71aa3266f37d529313b8e0cdfa0d1a43e31b2e",
+      "src/jcparam.c": "653c5dff550c3947e32f6702c8f2f650d490c6390867c108efef2042ec547fdd"
+    },
+    "slices": {
+      "src/jutils.c": {
+        "jdiv_round_up": [77, 83],
+        "jround_up": [86, 93]
+      },
+      "src/jcparam.c": {
+        "jpeg_quality_scaling": [131, 154]
+      }
+    }
+  },
+  "libsdl-org/SDL": {
+    "license": "Zlib",
+    "revision": "f6864924f76e1a0b4abaefc76ae2ed22b1a8916e",
+    "notices": [
+      "LICENSE.txt"
+    ],
+    "files": {
+      "LICENSE.txt": "97f35b302b361680ec1e891e95d2d52097bb95abff361434916d99dc1305f127",
+      "include/SDL3/SDL_bits.h": "1fcf06b747c667e53bb6cf9d017d5abc5a29ad883c05eedfcfb021c571b61592"
+    },
+    "slices": {
+      "include/SDL3/SDL_bits.h": {
+        "SDL_MostSignificantBitIndex32": [66, 113],
+        "SDL_HasExactlyOneBitSet32": [133, 139]
+      }
+    }
+  },
+  "libsndfile/libsndfile": {
+    "license": "LGPL-2.1-or-later",
+    "revision": "72f6af15e8f85157bd622ed45b979025828b7001",
+    "notices": [
+      "COPYING"
+    ],
+    "files": {
+      "COPYING": "ad01ea5cd2755f6048383c8d54c88459cd6fcb17757c5c8892f8c5ea060f6140",
+      "src/common.c": "d1783a2c8472ff8ab30cd2c4033388ba01809954f8c33cedbaea5044b13eed79",
+      "src/common.h": "1f108fd7adfb217c7eae1292c2ff39b54c672c85c182ec043a85478b9e55dc69"
+    },
+    "slices": {
+      "src/common.c": {
+        "psf_isprint": [1256, 1259]
+      },
+      "src/common.h": {
+        "arith_shift_left": [1084, 1087],
+        "arith_shift_right": [1089, 1094]
+      }
+    }
+  },
+  "littlefs-project/littlefs": {
+    "license": "BSD-3-Clause",
+    "revision": "0494ce7169f06a734a7bd7585f49a9fa91fa7318",
+    "notices": [
+      "LICENSE.md"
+    ],
+    "files": {
+      "LICENSE.md": "0cb4ff1daf5fdc1359c6a6ee3116092f08fc100c9d58b1b77ab17bfd801f856d",
+      "lfs_util.h": "f5d249326646c818e62af3cefefe8a57e7b484446a0f48d1050b95e60925088e"
+    },
+    "slices": {
+      "lfs_util.h": {
+        "lfs_max": [126, 128],
+        "lfs_min": [130, 132],
+        "lfs_aligndown": [135, 137],
+        "lfs_popc": [170, 178],
+        "lfs_scmp": [182, 184]
+      }
+    }
+  },
+  "llvm/llvm-project": {
+    "license": "Apache-2.0 WITH LLVM-exception",
+    "revision": "cd708029e0b2869e80abe31ddb175f7c35361f90",
+    "notices": [
+      "compiler-rt/LICENSE.TXT"
+    ],
+    "files": {
+      "compiler-rt/LICENSE.TXT": "1a8f1058753f1ba890de984e48f0242a3a5c29a6a8f2ed9fd813f36985387e8d",
+      "compiler-rt/lib/builtins/int_types.h": "b4b768e1b2251df4c0161b4c1f120417500ff4883b7008120104d042eeb2151f",
+      "compiler-rt/lib/builtins/clzsi2.c": "3524233af4d8de1efe7e486ee84d24924f3f6154157b544791b1a8b927b8846f",
+      "compiler-rt/lib/builtins/ctzsi2.c": "f1f912dc5f9f40e4cefadc0aefc7fea5f6848657c7cf970e64d9a0220b2952c5",
+      "compiler-rt/lib/builtins/negdi2.c": "6f163c11ac47518ee82f136e2664c6e11a76e40da21eb511ddf09ab099d84efa",
+      "compiler-rt/lib/builtins/paritysi2.c": "a41f4394c711c949d64c408de6b9e8d34836faf9f1fc624a861df3194e256be5",
+      "compiler-rt/lib/builtins/popcountdi2.c": "9c4e3828d94046d00aa66835dca4158ae097abfca27515de07b732b8fc1c887c",
+      "compiler-rt/lib/builtins/popcountsi2.c": "5ad8cb98cfb67fa4ffb25dc0592962fac006781dcf72039fed5174a0cb51a1cd"
+    },
+    "slices": {
+      "compiler-rt/lib/builtins/clzsi2.c": {
+        "__clzsi2": [19, 48]
+      },
+      "compiler-rt/lib/builtins/ctzsi2.c": {
+        "__ctzsi2": [19, 53]
+      },
+      "compiler-rt/lib/builtins/negdi2.c": {
+        "__negdi2": [17, 21]
+      },
+      "compiler-rt/lib/builtins/paritysi2.c": {
+        "__paritysi2": [17, 23]
+      },
+      "compiler-rt/lib/builtins/popcountdi2.c": {
+        "__popcountdi2": [17, 32]
+      },
+      "compiler-rt/lib/builtins/popcountsi2.c": {
+        "__popcountsi2": [17, 29]
+      }
+    }
+  },
+  "lua/lua": {
+    "license": "MIT",
+    "revision": "75ea9ccbea7c4886f30da147fb67b693b2624c26",
+    "notices": [
+      "lua.h"
+    ],
+    "files": {
+      "lua.h": "d05e8e3b199aa51fec7c3d40f058a1e4f9aa76bb0587a9fe211f00c800f71a9d",
+      "llimits.h": "040e379fe01874d6955160d7cbbc4de8c6a603477282b46c09a030e8228cba8e",
+      "luaconf.h": "3c8b9d0205af7020728e345a69799b0aa25c662eec28ea04efcca65c4dac7a7d",
+      "lobject.c": "2b1be9b1bb9729899e14e2833adaa268e249d462ccf5b4407bee8313212259af",
+      "lutf8lib.c": "64bafbb98a0682dbe731e4dbef404537d30ef3d8a8694e6037aca982e8579abf"
+    },
+    "slices": {
+      "lobject.c": {
+        "luaO_int2fb": [41, 53],
+        "luaO_fb2int": [57, 59]
+      },
+      "lutf8lib.c": {
+        "u_posrelat": [30, 34]
+      }
+    }
+  },
+  "lvgl/lvgl": {
+    "license": "MIT",
+    "revision": "c033a98afddd65aaafeebea625382a94020fe4a7",
+    "notices": [
+      "LICENCE.txt"
+    ],
+    "files": {
+      "LICENCE.txt": "27a80bd36832ab42d35ad60c08b2b230a807a9bc0d58e94ec1531543dc49cbe8",
+      "src/misc/lv_math.h": "c93ab3593e02af43048bfd266872f26a19756d3c16978fadc6684ba09acf781f",
+      "src/misc/lv_math.c": "8354bf1525a80e1d31bdb7d05072dbc2e5a26649441e1da19e7ac598458c0122",
+      "src/misc/lv_color.h": "f93f74fef360b65d7d0d6584d3ea892ef424f71cf007f3acdfb990291ef4dd71",
+      "src/misc/lv_anim.c": "ec818aab0220820cc4a88b77bfcde4aa96b19f716d08066af29ad48259bd608e",
+      "src/misc/lv_text.c": "353a509bf3b371fc60b35e003656990cbba92c0f2e8a5f853b8f0dc2e7fcce77"
+    },
+    "slices": {
+      "src/misc/lv_math.c": {
+        "lv_pow": [391, 402]
+      },
+      "src/misc/lv_color.h": {
+        "lv_color_swap_16": [449, 452]
+      },
+      "src/misc/lv_anim.c": {
+        "lv_anim_speed_to_time": [242, 250]
+      },
+      "src/misc/lv_text.c": {
+        "lv_text_unicode_to_iso8859_1": [823, 829]
+      }
+    }
+  },
+  "lz4/lz4": {
+    "license": "BSD-2-Clause",
+    "revision": "ebb370ca83af193212df4dcbadcc5d87bc0de2f0",
+    "notices": [
+      "lib/LICENSE"
+    ],
+    "files": {
+      "lib/LICENSE": "8b58c446121a109ccf32edc094bba3010a3d85e4ee3702950db55e4d3e87736c",
+      "lib/lz4.h": "26b82efc53d1570f3b54eef02e9c4764c1ad374ff03cac04e2ced5ea4d4c552f",
+      "lib/lz4.c": "9396f7de527bc8435de9c7569fb7998e56545a84b4f3c2d808c0235c01774539"
+    },
+    "slices": {
+      "lib/lz4.c": {
+        "LZ4_compressBound": [751, 751],
+        "LZ4_decoderRingBufferSize": [2615, 2621]
+      }
+    }
+  },
+  "lzfse/lzfse": {
+    "license": "BSD-3-Clause",
+    "revision": "88e2d2788b4021d0b2eb9fe2d97352ae9190f128",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "2a20082c2219edbbdb2e862a0566ba4f762a564ade7c04b09250ae4464bc4b32",
+      "src/lzfse_internal.h": "d08dc29d5440775de279d36783729131329df10cffd43ec6eff7dcfceef9f570",
+      "src/lzvn_encode_base.c": "6abf10e82e46e0ae7f2ed1cb07a8636d28ae4e72f93e5a7dff5c4831f6e76a07"
+    },
+    "slices": {
+      "src/lzvn_encode_base.c": {
+        "trailing_zero_bytes": [203, 205]
+      }
+    }
+  },
+  "mackron/dr_libs": {
+    "license": "MIT-0",
+    "revision": "113db5ac2a9c63eaef3da104b42356fba636ff66",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "dd1c647e6f767f8ff4b2dfae0fed314726600a01e0cf1ef556afddd5fa96ff15",
+      "dr_wav.h": "927ffff228635c21e6e5d46bb954bc85fcbc4177ddc1c80e0921b0602fad2f3f",
+      "dr_flac.h": "63ad404f8ef7b46effd0ad467d3838252a5de5e777a823ecc6b779da11794183",
+      "dr_mp3.h": "05a30002bb6e9537d95d3ed2f9e742969908fa9d7bb019a8793d2afff92b6f8d"
+    },
+    "slices": {
+      "dr_wav.h": {
+        "drwav__chunk_padding_size_riff": [1943, 1946],
+        "drwav__chunk_padding_size_w64": [1948, 1951],
+        "drwav__data_chunk_size_riff": [4600, 4607],
+        "drwav__data_chunk_size_w64": [4616, 4619]
+      },
+      "dr_flac.h": {
+        "drflac__unsynchsafe_32": [1906, 1915]
+      },
+      "dr_mp3.h": {
+        "drmp3_gcf_u32": [2549, 2562]
+      }
+    }
+  },
+  "mackron/miniaudio": {
+    "license": "MIT-0",
+    "revision": "350784a9467a79d0fa65802132668e5afbcf3777",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "457f1b500e0adf6bc059edddfa78a2f62012e7c3bb43476c20e0bd23b25ba0eb",
+      "miniaudio.h": "9019743287e443c55e5737a7297f38e5e358561701d6db2d905afb114390c410"
+    },
+    "slices": {
+      "miniaudio.h": {
+        "ma_next_power_of_2": [13365, 13376],
+        "ma_clip_u8": [13829, 13832],
+        "ma_clip_s16": [13834, 13837],
+        "ma_clip_s24": [13839, 13842],
+        "ma_gcf_u32": [13913, 13926],
+        "ma_slot_allocator_calculate_group_capacity": [17168, 17176],
+        "ma_calculate_buffer_size_in_milliseconds_from_frames": [43026, 43034],
+        "ma_calculate_buffer_size_in_frames_from_milliseconds": [43036, 43044],
+        "ma_pcm_sample_u8_to_s16_no_scale": [43550, 43553],
+        "ma_rb__extract_offset_in_bytes": [56548, 56551],
+        "ma_rb__extract_offset_loop_flag": [56553, 56556],
+        "ma_rb__construct_offset": [56570, 56573]
+      }
+    }
+  },
+  "madler/zlib": {
+    "license": "Zlib",
+    "revision": "51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "845efc77857d485d91fb3e0b884aaa929368c717ae8186b66fe1ed2495753243",
+      "zconf.h": "f5134250a67d57459234b63858f0d9d3ef8dcc48e9e1028d3f4fdcf6eae677ae",
+      "compress.c": "86f802c16a965e7a28737e3730b4e576c5ba40981753967e3e30916f4dc1b4b1"
+    },
+    "slices": {
+      "compress.c": {
+        "compressBound": [72, 75]
+      }
+    }
+  },
+  "micropython/micropython": {
+    "license": "MIT",
+    "revision": "ecfdd5d6f9be971852003c2049600dc7b3e2a838",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "74111c31aa66f05e5dbd3f9f303653dfda1aa85b8525941afb115e62e3f3d18a",
+      "py/mpconfig.h": "84b3af3b445a13e33468e02dc2b00969fd12347b7c8bcee67eea3e98b79bb49d",
+      "py/smallint.c": "7cfb20c826c5fcb75a267de3e473c22612e593436449375cc47e61761bd5bf3e",
+      "shared/timeutils/timeutils.c": "89a2a3c84a2f637a330efa662cb509fe10ebf9eee8f9aede517a2f931159ec9b"
+    },
+    "slices": {
+      "py/smallint.c": {
+        "mp_small_int_modulo": [55, 62],
+        "mp_small_int_floor_divide": [64, 75]
+      },
+      "shared/timeutils/timeutils.c": {
+        "timeutils_is_leap_year": [45, 47]
+      }
+    }
+  },
+  "nothings/stb": {
+    "license": "MIT",
+    "revision": "21866938dc8288aec83f31bb02e655a0d3847cd7",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "eb36e45c704dd0b59730115523e089b051852625b4db0a6fe76c991900af20e7",
+      "stb_image.h": "dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020",
+      "stb_image_write.h": "5d89edc8bffd848f3e138b2a1dbec67aadbed591894bde16ade7c83dc233af9b",
+      "stb_dxt.h": "8f1a6cc3af7057679a36d32915aff15894521170bcdf95f47c101fdbb1f90500"
+    },
+    "slices": {
+      "stb_image.h": {
+        "stbi__addsizes_valid": [1063, 1071],
+        "stbi__mul2sizes_valid": [1075, 1081],
+        "stbi__addints_valid": [1130, 1135],
+        "stbi__compute_y": [1810, 1813],
+        "stbi__compute_y_16": [1867, 1870],
+        "stbi__clamp": [2484, 2492],
+        "stbi__blinn_8x8": [3935, 3939],
+        "stbi__bitreverse16": [4186, 4193],
+        "stbi__paeth": [4738, 4749],
+        "stbi__high_bit": [5433, 5443],
+        "stbi__bitcount": [5445, 5453],
+        "stbi__pnm_isspace": [7220, 7223]
+      },
+      "stb_image_write.h": {
+        "stbiw__validate_dimensions": [419, 428],
+        "stbiw__zlib_bitrev": [1028, 1036]
+      },
+      "stb_dxt.h": {
+        "stb__Lerp13": [191, 201]
+      }
+    }
+  },
+  "pnggroup/libpng": {
+    "license": "libpng-2.0",
+    "revision": "872555f4ba910252783af1507f9e7fe1653be252",
+    "notices": [
+      "LICENSE",
+      "scripts/pnglibconf.h.prebuilt"
+    ],
+    "files": {
+      "LICENSE": "16d9daaafbf63a31a5bdc91d4600972548fef5aaa1244202393288dbd079c49a",
+      "scripts/pnglibconf.h.prebuilt": "22a3852b4b044af6af1d826b6f3ab7de971e5f11f778a3e154036da1b2aea8a9",
+      "png.h": "616853be7221114f39d530577c8fbeb746a463969a96ba10a26d9402582197bf",
+      "png.c": "d908662b33f8466a4f5dbfdda6bef97e97b09c98228e98bef81be392af4758f8"
+    },
+    "slices": {
+      "png.c": {
+        "png_gamma_significant": [2905, 2922]
+      }
+    }
+  },
+  "python/cpython": {
+    "license": "PSF-2.0",
+    "revision": "4f8bb3947cfbc20f970ff9d9531e1132a9e95396",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "78b12c3a81360b357002334f0e70ea0e92eebf7a9b358805c03c48484945f3bb",
+      "Include/internal/pycore_bitutils.h": "22888efeefa369d2b23687abe8972554ff51ba0dae2312c41a72802abf4110ad",
+      "Modules/_datetimemodule.c": "4f6a91c719ce0d4d6df39170d23753016f44b68a5f73fc661486a17436579802",
+      "Modules/mathmodule.c": "f024b4629d9b6d98a925fb5eaf05456b024d10a1adbce4206d2cb3a82b581135"
+    },
+    "slices": {
+      "Include/internal/pycore_bitutils.h": {
+        "_Py_bswap16": [33, 46],
+        "_Py_bswap32": [48, 63],
+        "_Py_bswap64": [65, 83],
+        "_Py_popcount32": [94, 140],
+        "_Py_bit_length": [145, 180]
+      },
+      "Modules/_datetimemodule.c": {
+        "is_leap": [404, 414],
+        "days_before_year": [445, 455]
+      },
+      "Modules/mathmodule.c": {
+        "count_set_bits": [1483, 1492],
+        "long_add_would_overflow": [2726, 2730]
+      }
+    }
+  },
+  "raysan5/raylib": {
+    "license": "Zlib",
+    "revision": "c1ab645ca298a2801097931d1079b10ff7eb9df8",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "355bdd50936805f62f091da289f7ba467ea0711586a464ad755dcc73dcfb52a8",
+      "src/rtext.c": "4b5f4a21e796578aefc815c4710d179b0032cfd9ca0885babdf680c7cf68b453"
+    },
+    "slices": {
+      "src/rtext.c": {
+        "HexToInt": [2325, 2331]
+      }
+    }
+  },
+  "sheredom/utf8.h": {
+    "license": "Unlicense",
+    "revision": "7b5bb1c6da23e990769c81c55d90a7ee6a42cedc",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c",
+      "utf8.h": "dbc4d308376feff819d0931a316598f90029306300d3042d9fe90315ba8081d5"
+    },
+    "slices": {
+      "utf8.h": {
+        "utf8codepointsize": [1569, 1579]
+      }
+    }
+  },
+  "simd-everywhere/simde": {
+    "license": "MIT",
+    "revision": "71fd833d9666141edcd1d3c109a80e228303d8d7",
+    "notices": [
+      "COPYING"
+    ],
+    "files": {
+      "COPYING": "75ce0a8c5a7bff42fbd6f8f3b469b518132132c4f4948fb8d02b1ccb5d0df9d8",
+      "simde/hedley.h": "322e5afc323320b13296972ca3b31d62ae7c0bf714e75536f020d28d20d87f3d",
+      "simde/simde-math.h": "ba322ecd4c4f2b9eb38233f6e1126e3cd0dfb4a792976f2047b6f0fd8e74ccfa",
+      "simde/arm/neon/qabs.h": "ca66f27b6e4b8b45b9326a94272bce3109a4d0a44cb9202566bad01897c1294c",
+      "simde/arm/neon/qneg.h": "ec4d01c7241598f8d0b01010dce7febbf028cecba130c97187233cdb607443ca"
+    },
+    "slices": {
+      "simde/simde-math.h": {
+        "simde_math_adds_i8": [1811, 1828],
+        "simde_math_adds_i16": [1830, 1847],
+        "simde_math_adds_i32": [1849, 1866],
+        "simde_math_adds_i64": [1868, 1885],
+        "simde_math_subs_i8": [1935, 1953],
+        "simde_math_subs_i16": [1955, 1973],
+        "simde_math_subs_i32": [1975, 1993],
+        "simde_math_subs_i64": [1995, 2013]
+      },
+      "simde/arm/neon/qabs.h": {
+        "simde_vqabsb_s8": [40, 52],
+        "simde_vqabsh_s16": [58, 66],
+        "simde_vqabss_s32": [72, 80],
+        "simde_vqabsd_s64": [86, 94]
+      },
+      "simde/arm/neon/qneg.h": {
+        "simde_vqnegb_s8": [38, 50],
+        "simde_vqnegh_s16": [56, 64],
+        "simde_vqnegs_s32": [70, 78],
+        "simde_vqnegd_s64": [84, 92]
+      }
+    }
+  },
+  "svaarala/duktape": {
+    "license": "MIT",
+    "revision": "03d4d728f8365021de6955c649e6dcd05dcca99f",
+    "notices": [
+      "AUTHORS.rst",
+      "LICENSE.txt"
+    ],
+    "files": {
+      "AUTHORS.rst": "524cb94c58a5a8d219f19e013234375c14868824e7010e24317be9701a5596d7",
+      "LICENSE.txt": "c6b6659630ca6cb837afe982ecc79511bfca878b56296d628b02eb6f18789c29",
+      "config/header-snippets/types1.h.in": "78944b868b3f1af2670b7ca27c38f318609537d42d60d234af2fde3c1786a1cb",
+      "config/header-snippets/types2.h.in": "5253b588d40842cfd823d2db47ea07e4c5573cb47eef93822b83b379bafb7e09",
+      "src-input/duk_unicode_support.c": "82063612061da290d929142d008855ce01a8d3cb7b88748aff88a4ddd2e845e7"
+    },
+    "slices": {
+      "src-input/duk_unicode_support.c": {
+        "duk_unicode_get_xutf8_length": [33, 57],
+        "duk_unicode_get_cesu8_length": [60, 78],
+        "duk_unicode_is_line_terminator": [634, 647],
+        "duk_unicode_re_is_wordchar": [1176, 1185]
+      }
+    }
+  },
+  "tukaani-project/xz": {
+    "license": "0BSD",
+    "revision": "a522a226545730551f7e7c2685fab27cf567746c",
+    "notices": [
+      "COPYING",
+      "COPYING.0BSD"
+    ],
+    "files": {
+      "COPYING": "616a3ad264ce29b8f1cb97e53037b139d406899ca8d1f799651e17bfa09830b8",
+      "COPYING.0BSD": "0b01625d853911cd0e2e088dcfb743261034a091bb379246cb25a14cc4c74bf1",
+      "src/common/tuklib_common.h": "c73e39d48f11f20b6a976486f55f9fe4aae30b4a23520db62e47fc04d7e12480",
+      "src/common/tuklib_integer.h": "a853c76cf1b4481073674bf5792637bc6c3c41f34cc9cd0d6476709e3888daf0"
+    },
+    "slices": {
+      "src/common/tuklib_integer.h": {
+        "bsr32": [796, 848]
+      }
+    }
+  },
+  "uber/h3": {
+    "license": "Apache-2.0",
+    "revision": "067d9c7d80061118e953fa682e56e49f571fa7a1",
+    "notices": [
+      "LICENSE",
+      "NOTICE"
+    ],
+    "files": {
+      "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "NOTICE": "aa869183968dc0173cd1c218e19ec0249e6a18f3bf3e4b52538365715796f04c",
+      "src/h3lib/include/h3api.h.in": "8daeb6af8b8e4ea08ce02fbb48440351f022a588581868a9c63291e85f7750b7",
+      "src/h3lib/lib/mathExtensions.c": "2c47ffadfaf3a23b07e327c3c9068a20db0dbc361369165eca744704b022a85e",
+      "src/h3lib/lib/h3Index.c": "8d11bce63f4e36b316b3801ef31212ca6a782e7109e1b54d3c78b721da52d7e9"
+    },
+    "slices": {
+      "src/h3lib/lib/mathExtensions.c": {
+        "_ipow": [30, 39]
+      },
+      "src/h3lib/lib/h3Index.c": {
+        "_hasGoodTopBits": [131, 134],
+        "_hasAny7UptoRes": [179, 189],
+        "_hasAll7AfterRes": [195, 207],
+        "_firstOneIndex": [215, 229]
+      }
+    }
+  },
+  "ucb-bar/berkeley-softfloat-3": {
+    "license": "BSD-3-Clause",
+    "revision": "c7108fe3ed4138751b141840b1cc359af0f1d445",
+    "notices": [
+      "COPYING.txt"
+    ],
+    "files": {
+      "COPYING.txt": "145ea96b4a4a04a1a7738d2a2bf9e830f861971e69606187b018d9e8fc0b95c7",
+      "source/s_shiftRightJam32.c": "96dee4db4ed95ffe7bd44060f980f0a010003a11c20f5757992dcc1f447e0b62",
+      "source/s_shiftRightJam64.c": "ea54abfce241315f78b69893f6d7b20ab767e5fe8ade6b107245d8dc0745630f",
+      "source/s_shortShiftRightJam64.c": "0fcadc566939b0155100929995ee5234fb40cc146cf7093d6c9c15184aaca00c"
+    },
+    "slices": {
+      "source/s_shiftRightJam32.c": {
+        "softfloat_shiftRightJam32": [42, 48]
+      },
+      "source/s_shiftRightJam64.c": {
+        "softfloat_shiftRightJam64": [42, 48]
+      },
+      "source/s_shortShiftRightJam64.c": {
+        "softfloat_shortShiftRightJam64": [42, 47]
+      }
+    }
+  },
+  "uclouvain/openjpeg": {
+    "license": "BSD-2-Clause",
+    "revision": "210a8a5690d0da66f02d49420d7176a21ef409dc",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "a6af136f3e15038a666b61f376612a07d9a4e48cb7c01adbf3e33b3f14ab49b6",
+      "src/lib/openjp2/opj_intmath.h": "d8fe3e8b08059835705941dcf9cf763ca55fbae9178421f36ea1214ee3b4eebb"
+    },
+    "slices": {
+      "src/lib/openjp2/opj_intmath.h": {
+        "opj_int_min": [56, 59],
+        "opj_uint_min": [65, 68],
+        "opj_int_max": [74, 77],
+        "opj_uint_max": [83, 86],
+        "opj_uint_adds": [92, 96],
+        "opj_uint_subs": [102, 105],
+        "opj_int_clamp": [116, 126],
+        "opj_int64_clamp": [137, 147],
+        "opj_int_abs": [152, 155],
+        "opj_int_ceildiv": [160, 164],
+        "opj_uint_ceildiv": [170, 174],
+        "opj_uint64_ceildiv_res_uint32": [180, 185],
+        "opj_int_ceildivpow2": [191, 194],
+        "opj_int64_ceildivpow2": [200, 203],
+        "opj_uint_ceildivpow2": [209, 212],
+        "opj_int_floordivpow2": [218, 221],
+        "opj_uint_floordivpow2": [227, 230],
+        "opj_int_floorlog2": [236, 243],
+        "opj_uint_floorlog2": [248, 255],
+        "opj_int_fix_mul": [263, 274]
+      }
+    }
+  },
+  "valkey-io/valkey": {
+    "license": "BSD-3-Clause",
+    "revision": "d6a2f561e2751d4ab246ad084e4fa185526fa479",
+    "notices": [
+      "COPYING"
+    ],
+    "files": {
+      "COPYING": "f19701ee041aae9c4883d86856db2afb4ec2e970af1a83d04470b6edae9228ed",
+      "src/util.c": "868e19d148d4f98f2c6a4640f4afa48ddb9e0aeaea3ef4cbb3bb8e906232bcf8"
+    },
+    "slices": {
+      "src/util.c": {
+        "digits10": [302, 320],
+        "safe_is_c_in_range": [526, 529]
+      }
+    }
+  },
+  "videolan/dav1d": {
+    "license": "BSD-2-Clause",
+    "revision": "42b2b24fb8819f1ed3643aa9cf2a62f03868e3aa",
+    "notices": [
+      "COPYING"
+    ],
+    "files": {
+      "COPYING": "b327887de263238deaa80c34cdd2ff3e0ba1d35db585ce14a37ce3e74ee389e9",
+      "include/common/intops.h": "14870a37287dd9758c4c2e80ba8d80f1942d0e454f686d050492d8e733fbffd5"
+    },
+    "slices": {
+      "include/common/intops.h": {
+        "apply_sign": [59, 61],
+        "apply_sign64": [63, 65],
+        "inv_recenter": [75, 82]
+      }
+    }
+  },
+  "webmproject/libvpx": {
+    "license": "BSD-3-Clause",
+    "revision": "9f9b7e9ba2eb9d01640a9e69a3d655866265cf7f",
+    "notices": [
+      "LICENSE",
+      "PATENTS"
+    ],
+    "files": {
+      "LICENSE": "8267348d5af1262c11d1a08de2f5afc77457755f1ac658627dd9acf71011d615",
+      "PATENTS": "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c",
+      "vpx_ports/mem.h": "0dd1eb7eaac2fabcc0f004ecf0110bfabc359d0b0e30e2192db442cb5385e738",
+      "vpx_dsp/prob.h": "b55633cc1c39931c5659335e5312d923767f5803abb5b4a90eec9b275010fb72",
+      "vp9/common/vp9_tile_common.c": "f9f229f5b92ad51c671dbfe6be7cf026e61fc2d2f4e9f3aca21b30f22f73af8c",
+      "vp9/common/vp9_entropy.h": "539027204da3777f748aa4b965f91bfb629c885a4a5c9bbc0a2eaa7546cc4cbc"
+    },
+    "slices": {
+      "vpx_dsp/prob.h": {
+        "get_prob": [48, 56],
+        "weighted_prob": [65, 67]
+      },
+      "vp9/common/vp9_tile_common.c": {
+        "get_min_log2_tile_cols": [39, 43],
+        "get_max_log2_tile_cols": [45, 49]
+      },
+      "vp9/common/vp9_entropy.h": {
+        "combine_entropy_contexts": [161, 164]
+      }
+    }
+  },
+  "webmproject/libwebp": {
+    "license": "BSD-3-Clause",
+    "revision": "a4d7a715337ded4451fec90ff8ce79728e04126c",
+    "notices": [
+      "COPYING",
+      "PATENTS"
+    ],
+    "files": {
+      "COPYING": "5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf",
+      "PATENTS": "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c",
+      "src/dsp/filters.c": "49e64b26b0a9ab822d3837b542075491802440002f5d25ed3a8b8ee4bcd76d05",
+      "src/dsp/lossless.c": "39e541352ecc874b301b5b00699cc19d4bf5345a977f6f088fe2242ba4b0574b",
+      "src/dsp/lossless_common.h": "64f3d9ead2b37ee8c5c900ea65215c19d323eca628a066442b4a24930bf49ab4",
+      "src/dsp/yuv.h": "b80bdb18b9c7d27c9660b984d92dbbf5574a7963e4c108bb38d990bbbb0246a3",
+      "src/dsp/alpha_processing.c": "775d21b679db69eb6f1eb3dcc46e72fe6c2cc10d12410ede5fb527d848e7f4f6",
+      "src/dsp/lossless_enc.c": "12063bc22fc9906050f49a40e3bdcabcfc90a93645d0d7ecf077d29d7424d344",
+      "src/enc/near_lossless_enc.c": "273c9135f8f57a694a8262205535cedbe49d267f07d939c6c47a244c416df51f"
+    },
+    "slices": {
+      "src/dsp/filters.c": {
+        "GradientPredictor_C": [98, 101]
+      },
+      "src/dsp/lossless.c": {
+        "Average2": [29, 31],
+        "Clip255": [42, 49],
+        "ColorTransformDelta": [274, 277]
+      },
+      "src/dsp/lossless_common.h": {
+        "VP8GetARGBIndex": [31, 33],
+        "VP8GetAlphaValue": [43, 45],
+        "VP8LSubSampleSize": [51, 54],
+        "VP8LNearLosslessBits": [57, 65],
+        "RightShiftRound": [103, 105],
+        "DivRound": [107, 109],
+        "VP8LAddPixels": [172, 177],
+        "VP8LSubPixels": [180, 187]
+      },
+      "src/dsp/yuv.h": {
+        "MultHi": [59, 61],
+        "VP8Clip8": [63, 65],
+        "VP8ClipUV": [204, 207]
+      },
+      "src/dsp/alpha_processing.c": {
+        "dither_hi": [252, 254],
+        "dither_lo": [256, 258],
+        "multiply": [260, 262]
+      },
+      "src/dsp/lossless_enc.c": {
+        "U32ToS8": [469, 471]
+      },
+      "src/enc/near_lossless_enc.c": {
+        "FindClosestDiscretized": [31, 37],
+        "IsNear": [50, 60]
+      }
+    }
+  },
+  "webrtc-mirror/webrtc": {
+    "license": "BSD-3-Clause",
+    "revision": "3710345e71ad3a7c1f4ed4efef152fd4fc24869a",
+    "notices": [
+      "AUTHORS",
+      "LICENSE",
+      "PATENTS",
+      "modules/third_party/g711/LICENSE",
+      "modules/third_party/g711/README.chromium"
+    ],
+    "files": {
+      "AUTHORS": "cabf65dab9726c5d99092c2a6ea4a85eb6f105fa55f0efb6efcf3f81f016600d",
+      "LICENSE": "ab00a482b6a3902e40211b43c5d0441962ea99b6cc7c25c0f243fa270b78d482",
+      "PATENTS": "01462e2068d1a04c2274f3389773014c14ed9bc3446b28303543bd3e3c064145",
+      "modules/third_party/g711/LICENSE": "b29c8f13f91feb2dab7d6655444369fa9f29c0d7121a52dab90ff97e40343a85",
+      "modules/third_party/g711/README.chromium": "5d57cb71736037846f858d4db1cd28ce20443b81a84a8af6ceae2e7662a37be6",
+      "common_audio/signal_processing/division_operations.c": "2fec2e6baa1ad5ccf47be8e7bd5018fda3d269c381d8843d5ce76995baf3f36e",
+      "common_audio/signal_processing/include/spl_inl.h": "efe22cc6622fca9636a8fb9089b48e18d8503cab0151bb7dd096583bff2e75dd",
+      "modules/third_party/g711/g711.h": "d8bf1b3504125339c2396ac408790b318be8bd161eb83243a2c2a04057a7e497"
+    },
+    "slices": {
+      "common_audio/signal_processing/division_operations.c": {
+        "WebRtcSpl_DivU32U16": [26, 33],
+        "WebRtcSpl_DivW32W16": [35, 42],
+        "WebRtcSpl_DivW32W16ResW16": [44, 51],
+        "WebRtcSpl_DivResultInQ31": [53, 83]
+      },
+      "common_audio/signal_processing/include/spl_inl.h": {
+        "WebRtcSpl_SatW32ToW16": [76, 85],
+        "WebRtcSpl_AddSatW32": [87, 99],
+        "WebRtcSpl_SubSatW32": [101, 113],
+        "WebRtc_MulAccumW16": [148, 150]
+      },
+      "modules/third_party/g711/g711.h": {
+        "ulaw_to_linear": [249, 260],
+        "alaw_to_linear": [320, 332]
+      }
+    }
+  },
+  "wren-lang/wren": {
+    "license": "MIT",
+    "revision": "4a18fc489f9ea3d253b20dd40f4cdad0d6bb40eb",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "ee3c38d9dc66cfda45018fc828a895efed1dc61cbec4baff4b9a40ad617d03b1",
+      "src/vm/wren_utils.c": "5436ceac4e0ab02126c26006d68b52e232595cc374f5a87de61d45d5005c2beb"
+    },
+    "slices": {
+      "src/vm/wren_utils.c": {
+        "wrenUtf8EncodeNumBytes": [67, 76],
+        "wrenUtf8DecodeNumBytes": [170, 182],
+        "wrenPowerOf2Ceil": [185, 196],
+        "wrenValidateIndex": [198, 207]
+      }
+    }
+  },
+  "xiph/flac": {
+    "license": "BSD-3-Clause",
+    "revision": "28e4f0528c76b296c561e922ba67d43751990599",
+    "notices": [
+      "COPYING.Xiph"
+    ],
+    "files": {
+      "COPYING.Xiph": "12600ea1a7affcbf469bd0d8b2cd725e4167114a2ee834b88f5d2857bfd7ddbf",
+      "src/libFLAC/include/private/bitmath.h": "5e0ffc003fd4698d7f22aaf92033417ac7fc9f8be7025e6507a3696ffa2a6fb1"
+    },
+    "slices": {
+      "src/libFLAC/include/private/bitmath.h": {
+        "FLAC__bitmath_ilog2_wide": [172, 206]
+      }
+    }
+  },
+  "xiph/ogg": {
+    "license": "BSD-3-Clause",
+    "revision": "e1774cd77f471443541596e09078e78fdc342e4f",
+    "notices": [
+      "COPYING"
+    ],
+    "files": {
+      "COPYING": "d2ab5758336489da61c12cc5bb757da5339c4ae9001f9bb0562b4370249af814",
+      "include/ogg/os_types.h": "3bbab6a5d31e3c25c6080252b042afb87028e3ffff100e3e0285648b250b70f4",
+      "src/bitwise.c": "7785ccda445a4e2e2aea8aff6fefebbb88ac21084406cd45cb25703abbff46de"
+    },
+    "slices": {
+      "src/bitwise.c": {
+        "ilog": [532, 539]
+      }
+    }
+  },
+  "xiph/opus": {
+    "license": "BSD-3-Clause",
+    "revision": "ddbe48383984d56acd9e1ab6a090c54ca6b735a6",
+    "notices": [
+      "COPYING"
+    ],
+    "files": {
+      "COPYING": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551",
+      "silk/typedef.h": "b14426bec77050ddc0c70de297a9f60d7289d5a56912d4074f71ec2231f7a441",
+      "include/opus_types.h": "19cb301ea1eedbcbdbb5049363de061893bf11c20e505a657b69ce6ffa5b11fa",
+      "silk/SigProc_FIX.h": "5ece0b4b125f14e1bc5b24dd6e5b3cf59faff7f375ad084d0c87369fa30ed88c"
+    },
+    "slices": {
+      "silk/SigProc_FIX.h": {
+        "silk_ROR32": [398, 410]
+      }
+    }
+  },
+  "xiph/speexdsp": {
+    "license": "BSD-3-Clause",
+    "revision": "1b28a0f61bc31162979e1f26f3981fc3637095c8",
+    "notices": [
+      "COPYING"
+    ],
+    "files": {
+      "COPYING": "2654a4264b2bfe298dedc508748d140111840c315cc8eb646a3a68c13fa75b01",
+      "include/speex/speexdsp_types.h": "4f97187c057fd8493c787f2526752859cf57007d50fef8d2e03c9b79b2fed490",
+      "libspeexdsp/resample.c": "c28fabfc082d0e7634eb678e2e3a2bc091148bbb8324e3d06669c9a9faf6793a",
+      "libspeexdsp/math_approx.h": "a024693b0d29dc4e904021a1b442908c1fa726b18f5d31b0935e38646f2701ff"
+    },
+    "slices": {
+      "libspeexdsp/resample.c": {
+        "compute_gcd": [1095, 1105]
+      },
+      "libspeexdsp/math_approx.h": {
+        "spx_ilog2": [64, 92],
+        "spx_ilog4": [94, 117]
+      }
+    }
+  },
+  "xiph/theora": {
+    "license": "BSD-3-Clause",
+    "revision": "7ffd8b2ecfc2d93ae5e16028e7528e609266bfbf",
+    "notices": [
+      "COPYING"
+    ],
+    "files": {
+      "COPYING": "8417fad7da775735564e209484a2e011e0fa201e94f01fdbee6e4977e478e6fc",
+      "lib/ocintrin.h": "450319a1b435556fcc07a1279a64e6c0b4b064e77fd5ba8a540bc9baf29ac751",
+      "lib/rate.c": "88d8cc7164cc4f0a5d91a2b5a2ae3501bc2a26e06a85a4ea01c26eca5f5289f3"
+    },
+    "slices": {
+      "lib/rate.c": {
+        "oc_q57_to_q24": [221, 228]
+      }
+    }
+  },
+  "xiph/vorbis": {
+    "license": "BSD-3-Clause",
+    "revision": "0657aee69dec8508a0011f47f3b69d7538e9d262",
+    "notices": [
+      "COPYING"
+    ],
+    "files": {
+      "COPYING": "ec1815db59fcd302846df949d7424876cb2e2dc5ed1606c5fb0b36787b1cf43a",
+      "lib/sharedbook.c": "a883767bf16552f5cf8686b58b86e55819dcb63487c5307fee5d45820b836a40",
+      "lib/res0.c": "0d3daf9327dbe14460d9b11df1ea0d9de709e3326d70b607d65720323d0caf62"
+    },
+    "slices": {
+      "lib/sharedbook.c": {
+        "ov_ilog": [30, 34],
+        "bitreverse": [313, 319]
+      },
+      "lib/res0.c": {
+        "icount": [151, 158]
+      }
+    }
+  },
+  "zephyrproject-rtos/zephyr": {
+    "license": "Apache-2.0",
+    "revision": "7823374e872145b5bd018bfe447839eb36042611",
+    "notices": [
+      "LICENSE"
+    ],
+    "files": {
+      "LICENSE": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
+      "include/zephyr/sys/util_macro.h": "9e5d06a189e6d1e9395c934eb166bee6d7116148c837331000c9ade8a6f15d9b",
+      "include/zephyr/sys/util.h": "6626a560d3684078426f0d31cb02e49775d5c0bb245194b22d6f5e35cf982e02",
+      "lib/utils/timeutil.c": "b3ca878aaa7c626284162b4f32483f8dde7478ea7e267a5edb60e3ff854c7355"
+    },
+    "slices": {
+      "include/zephyr/sys/util.h": {
+        "is_power_of_two": [439, 442],
+        "bcd2bin": [585, 588],
+        "bin2bcd": [597, 600],
+        "sign_extend": [623, 630],
+        "sign_extend_64": [638, 645]
+      },
+      "lib/utils/timeutil.c": {
+        "time_days_from_civil": [31, 43]
+      }
+    }
+  }
+}

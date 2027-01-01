@@ -326,6 +326,18 @@ cortexMVectorTables(const BinaryImage &Image) {
   return Tables;
 }
 
+bool isCortexMResetEntry(const BinaryImage &Image) {
+  for (const auto &Table : cortexMVectorTables(Image)) {
+    const auto *Reset = Image.readVA(Table.first + ResetVector * 4, 4);
+    if (Reset &&
+        (llvm::support::endian::read32le(Reset) & ~uint32_t(1)) ==
+            Image.Entry &&
+        Image.isCodeRange(Image.Entry, sizeof(uint16_t)))
+      return true;
+  }
+  return false;
+}
+
 std::vector<va_t> readCortexMCodePointers(llvm::ArrayRef<uint8_t> Bytes,
                                           va_t Base) {
   std::vector<va_t> Targets;

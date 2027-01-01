@@ -18,6 +18,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "SemanticRoundTripFixture.h"
+#include "UnicornSemanticFixture.h"
 
 class X64PtrRT : public SemanticRoundTripFixture,
                  public ::testing::WithParamInterface<RoundTripTC> {};
@@ -44,7 +45,19 @@ TEST_P(ARM32PtrLLVMCRT, Verify) { roundTripARM32(GetParam()); }
 // clang-format off
 static std::vector<RoundTripTC> makePtrTC(const char *prefix, const char *T) {
   std::string p = prefix, t = T;
+  // The return value is independent of both caller-visible stores. Check
+  // the seeded input, the changed bytes and the untouched neighbours.
+  RoundTripTC Output;
+  Output.Name = p + "_outputs";
+  Output.CSrc = "unsigned " + Output.Name +
+                "(unsigned char *a, unsigned char *b) {"
+                "  b[2] = a[1] + 3; a[1] ^= 0x45; return 42; }";
+  Output.Args = {DATA_BASE, DATA_BASE + DATA_SIZE - 4};
+  Output.Category = "Ptr";
+  Output.OptLevel = 2;
+  Output.Outputs = {{0, 0, {8, 41, 17}}, {1, 1, {16, 25, 9}}};
   return {
+    Output,
     // Post/pre-increment pointer walks: write the buffer through `*w++`, read it
     // back through `*--r`, exercising address auto-update separate from the value.
     {p+"_walk",

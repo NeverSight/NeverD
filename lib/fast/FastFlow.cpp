@@ -28,6 +28,7 @@
 #include <iterator>
 #include <limits>
 #include <optional>
+#include <utility>
 
 using namespace neverd;
 using namespace neverd::fast;
@@ -329,6 +330,25 @@ bool FunctionFlow::moved(Value V, uint32_t Cell, uint32_t Id,
   return false;
 }
 
+uint8_t FunctionFlow::unusedKernelArguments(const Statement &S) const {
+  if (!Facts || Facts->UnusedKernelArguments.empty() || S.A != NoValue ||
+      S.ThroughSlot || CallerEntry == InvalidVA)
+    return 0;
+  const auto Unused =
+      Facts->UnusedKernelArguments.lookup({CallerEntry, S.Target});
+  if (!Unused)
+    return 0;
+  // A call can clobber x1 before a later call whose second argument
+  // is unused. Keep an explicit assignment, even at such a call.
+  const unsigned Inherited = SetOut.empty()
+                                 ? S.ArgumentsInherited
+                                 : S.ArgumentsInherited & SetOut[S.Block];
+  const unsigned Lost = (1u << 1) & ~(S.ArgumentsWritten | Inherited);
+  // The caller's prototype can exclude precisely the incoming register
+  // being checked. Test whether the bits survived, before that filter.
+  return static_cast<uint8_t>(Unused & (leftAlone(S) | Lost));
+}
+
 uint16_t FunctionFlow::listed(const Statement &S) const {
   return listed(S, calleeOf(S));
 }
@@ -337,7 +357,8 @@ uint16_t FunctionFlow::listed(const Statement &S,
                               const CalleeFacts *Callee) const {
   const ArgumentShape Shape = arguments(S, Callee);
   return static_cast<uint16_t>(
-      (((1u << Shape.Integers) - 1) & ~unsigned(Shape.Skipped)) |
+      (((1u << Shape.Integers) - 1) &
+       ~unsigned(Shape.Skipped | unusedKernelArguments(S))) |
       ((((1u << Shape.Floats) - 1) & ~unsigned(Shape.FloatSkipped))
        << Registers.IntegerArguments.size()));
 }
@@ -3151,8 +3172,9 @@ uint64_t FunctionFlow::collectCells(const FunctionGraph &Graph,
 }
 
 void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
-                           const CallFacts *Known) {
+                           const CallFacts *Known, va_t Entry) {
   Facts = Known;
+  CallerEntry = Entry;
   Analyzing = &Body;
   Analyzed = false;
   EntryBlock = Graph.Entry;
@@ -3399,6 +3421,46 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     }
     return Changed;
   });
+
+  // At a loop header x1 may be incoming on entry and left by a call
+  // on the back edge. A merge with any explicit assignment must still
+  // keep that argument, even if only one path wrote it. A call may
+  // preserve a value it received once we know more about its body.
+  SetOut.clear();
+  if (Facts && !Facts->UnusedKernelArguments.empty() &&
+      llvm::any_of(Body.Statements, [&](const Statement &S) {
+        return S.A == NoValue && !S.ThroughSlot &&
+               (S.ArgumentsInherited & 2u) && isAddressKey(S.Target) &&
+               (Facts->UnusedKernelArguments.lookup({CallerEntry, S.Target}) &
+                2u);
+      })) {
+    // The intersection above is complete. Reuse its scratch to track
+    // whether any path can carry an explicit assignment to x1. Compute
+    // each exit once per visit, even at a switch with many successors.
+    auto &MaybeIn = SetOut;
+    auto &MaybeOut = UnreadOut;
+    MaybeIn.assign(Blocks, 0);
+    MaybeOut.assign(Blocks, 0);
+    propagate</*Forward=*/true>(Graph, [&](uint32_t Id) {
+      uint16_t In = 0;
+      for (uint32_t Pred : Graph.preds(Graph.Blocks[Id]))
+        In |= MaybeOut[Pred];
+      MaybeIn[Id] = In;
+      const auto &B = Body.Blocks[Id];
+      if (B.LastCall != NoStatement && (B.ArgumentsLost & 2u)) {
+        const auto &Last = Body.Statements[B.LastCall];
+        if (Last.A == NoValue && !Last.ThroughSlot &&
+            isAddressKey(Last.Target) &&
+            Facts->KernelSecondWrites.contains(Last.Target))
+          return false;
+      }
+      uint16_t Out = In | B.ArgumentsSet;
+      for (const Statement &S : Body.statements(B))
+        Out |= S.ArgumentsWritten;
+      Out &= 2u;
+      return std::exchange(MaybeOut[Id], Out) != Out;
+    });
+  }
 
   // What the function before this one had in its place is none of its own.
   UnreadStore.clear();

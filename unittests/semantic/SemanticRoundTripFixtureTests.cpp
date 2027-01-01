@@ -5,9 +5,9 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "SemanticRoundTripFixture.h"
-
 #include "../TestProcess.h"
+#include "SemanticRoundTripFixture.h"
+#include "UnicornSemanticFixture.h"
 #include "gtest/gtest-spi.h"
 
 #include "llvm/ADT/SmallString.h"
@@ -28,7 +28,14 @@ namespace {
 
 class SemanticRoundTripIntegrity : public SemanticRoundTripFixture {
 protected:
-  enum class Fault { None, LiftFailure, NoFunctions, DataBearingReplacement };
+  enum class Fault {
+    None,
+    LiftFailure,
+    NoFunctions,
+    DataBearingReplacement,
+    OmittedStore,
+    NarrowStore
+  };
   Fault InjectedFault = Fault::None;
   bool LiftCalled = false;
   bool FunctionCountCalled = false;
@@ -36,17 +43,25 @@ protected:
   int liftToObject(neverd_session_t Session, const char *ObjectPath,
                    int NoOpt) override {
     LiftCalled = true;
-    if (InjectedFault == Fault::DataBearingReplacement) {
-      // The original returns 42 without data. An equivalent function whose
-      // result comes from a table makes only the recompiled artifact need a
-      // link, after the fixture has already executed the original.
+    if (InjectedFault == Fault::DataBearingReplacement ||
+        InjectedFault == Fault::OmittedStore ||
+        InjectedFault == Fault::NarrowStore) {
+      // Replace the object only after the actual original has run. All
+      // replacements preserve its return value, but not necessarily its RAM.
       const std::string SourcePath = std::string(ObjectPath) + ".replacement.c";
       const std::string Replacement =
           std::string(ObjectPath) + ".replacement.o";
       std::ofstream Source(SourcePath);
-      Source << "static volatile unsigned values[4] = {42,42,42,42}; "
-                "unsigned fixture_link_constant(unsigned a) { "
-                "return values[a & 3]; }";
+      if (InjectedFault == Fault::DataBearingReplacement)
+        Source << "static volatile unsigned values[4] = {42,42,42,42}; "
+                  "unsigned fixture_link_constant(unsigned a) { "
+                  "return values[a & 3]; }";
+      else {
+        Source << "unsigned fixture_store(unsigned *p) {";
+        if (InjectedFault == Fault::NarrowStore)
+          Source << "((unsigned char *)p)[3] = 0x5a;";
+        Source << "return 42; }";
+      }
       Source.close();
       if (!Source)
         return 1;
@@ -101,6 +116,40 @@ protected:
     return TC;
   }
 
+  static RoundTripTC storeSample() {
+    RoundTripTC TC;
+    TC.Name = "fixture_store";
+    TC.CSrc = "unsigned fixture_store(unsigned *p) {"
+              "  *p = 0x5a911137; return 42;"
+              "}";
+    TC.Args = {DATA_BASE};
+    TC.Outputs = {{0, 1, {0x11, 0x91, 0x77}}};
+    TC.OptLevel = 1;
+    return TC;
+  }
+
+  void expectOriginalFailure(const RoundTripTC &TC, const char *Diagnostic) {
+    // If the initial emulation incorrectly succeeds, fail at the next boundary
+    // instead of asking the lifter to process a non-returning function.
+    InjectedFault = Fault::LiftFailure;
+    ::testing::TestPartResultArray Results;
+    {
+      ::testing::ScopedFakeTestPartResultReporter Reporter(
+          ::testing::ScopedFakeTestPartResultReporter::
+              INTERCEPT_ONLY_CURRENT_THREAD,
+          &Results);
+      roundTripX64(TC);
+    }
+    ASSERT_EQ(Results.size(), 1);
+    const auto &Result = Results.GetTestPartResult(0);
+    if (Result.skipped())
+      GTEST_SKIP() << Result.message();
+    EXPECT_FALSE(LiftCalled);
+    EXPECT_EQ(Result.type(), ::testing::TestPartResult::kFatalFailure);
+    EXPECT_NE(std::string(Result.message()).find(Diagnostic), std::string::npos)
+        << Result.message();
+  }
+
   void expectFatalFailure(Fault Failure, const char *Diagnostic) {
     InjectedFault = Failure;
     ::testing::TestPartResultArray Results;
@@ -140,6 +189,81 @@ TEST_F(SemanticRoundTripIntegrity,
 
 TEST_F(SemanticRoundTripIntegrity, ZeroRecoveredFunctionsIsFatal) {
   expectFatalFailure(Fault::NoFunctions, "No functions in roundtrip result");
+}
+
+TEST_F(SemanticRoundTripIntegrity, HaltDoesNotCountAsReturning) {
+  auto TC = sample();
+  TC.CSrc =
+      "unsigned fixture_add(void) { __asm__ volatile(\"hlt\"); return 42; }";
+  expectOriginalFailure(TC, "stopped before return");
+}
+
+TEST_F(SemanticRoundTripIntegrity, TimeoutDoesNotCountAsReturning) {
+  auto TC = sample();
+  TC.CSrc =
+      "unsigned fixture_add(void) { for (;;) __asm__ volatile(\"pause\"); }";
+  TC.TimeoutMicroseconds = 50'000;
+  expectOriginalFailure(TC, "timed out");
+}
+
+TEST_F(SemanticRoundTripIntegrity, OmittedStoreFailsDespiteMatchingReturn) {
+  InjectedFault = Fault::OmittedStore;
+  ::testing::TestPartResultArray Results;
+  {
+    ::testing::ScopedFakeTestPartResultReporter Reporter(
+        ::testing::ScopedFakeTestPartResultReporter::
+            INTERCEPT_ONLY_CURRENT_THREAD,
+        &Results);
+    roundTripX64(storeSample());
+  }
+  ASSERT_EQ(Results.size(), 1);
+  const auto &Result = Results.GetTestPartResult(0);
+  if (Result.skipped())
+    GTEST_SKIP() << Result.message();
+  EXPECT_TRUE(FunctionCountCalled);
+  const std::string Message = Result.message();
+  EXPECT_EQ(Result.type(), ::testing::TestPartResult::kNonFatalFailure)
+      << Message;
+  // The word store starts *before* the watched byte. Replay must attribute
+  // it to the original, and not invent a writer for the seeded byte.
+  for (const char *Text :
+       {"output mismatch at arg[0]+0x3", "Original: 0x5a, last writer: pc=0x",
+        "Recompiled: 0x77, last writer: no store observed"})
+    EXPECT_NE(Message.find(Text), std::string::npos) << Message;
+}
+
+TEST_F(SemanticRoundTripIntegrity,
+       DifferentStoreWidthsCanProduceTheSameOutput) {
+  InjectedFault = Fault::NarrowStore;
+  roundTripX64(storeSample());
+  if (!HasFatalFailure() && !IsSkipped())
+    EXPECT_TRUE(FunctionCountCalled);
+}
+
+TEST_F(SemanticRoundTripIntegrity, OutputRangeMustFitGuestData) {
+  auto TC = storeSample();
+  TC.Outputs[0].Offset = UINT64_MAX;
+  expectOriginalFailure(TC, "outside guest data");
+  TC.Outputs[0].Offset = DATA_SIZE - 2;
+  expectOriginalFailure(TC, "outside guest data");
+}
+
+TEST_F(SemanticRoundTripIntegrity, OutputSeedsRequireDisjointBoundArguments) {
+  auto TC = storeSample();
+  TC.Outputs.push_back({1, 0, {0}});
+  expectOriginalFailure(TC, "missing output argument");
+  TC.Args.push_back(DATA_BASE + 3);
+  expectOriginalFailure(TC, "overlapping output ranges");
+}
+
+TEST_F(SemanticRoundTripIntegrity, OutputRoundTripsOnBothSourceRoutes) {
+  auto TC = storeSample();
+  for (bool LlvmRoute : {false, true}) {
+    TC.SourceRoute = LlvmRoute;
+    roundTripX64(TC);
+    if (HasFatalFailure() || IsSkipped())
+      return;
+  }
 }
 
 TEST_F(SemanticRoundTripIntegrity, X64StillComparesExecutedRoundtrip) {

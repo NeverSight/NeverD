@@ -228,6 +228,44 @@ TEST(FunctionAdmission, CallScanChecksSourceAndTargetAcrossSectionBoundaries) {
   }
 }
 
+TEST(FunctionAdmission, ASingleSweepKeepsCallsAndCodeAddresses) {
+  constexpr va_t Entry = 0x140001000;
+  constexpr va_t Callee = Entry + 0x20;
+  constexpr va_t Callback = Entry + 0x31;
+  // No symbol sizes or unwind ranges provide a second scan of this code.
+  std::vector<uint8_t> Code = {0x48, 0x8d, 0x0d, 0x2a, 0,
+                               0,    0,                   // lea rcx,[rip+0x2a]
+                               0xe8, 0x14, 0,    0,    0, // call Callee
+                               0xc3};                     // ret
+  Code.resize(Callee - Entry, 0xcc);
+  Code.push_back(0xc3);
+  Code.resize(Callback - Entry, 0xcc);
+  Code.insert(Code.end(), {0x31, 0xc0, 0xc3}); // xor eax,eax; ret
+  BinaryImage Img = makeCodeFixture(Entry, Code);
+  Img.Entry = Entry;
+  Symbol Guess = Symbol::makeFunc(Callee);
+  Guess.IsBoundaryGuess = true;
+  Img.Symbols.push_back(Guess);
+  BinaryImage Probed = Img;
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Img));
+  const auto Entries = FuncDetector().detect(Img, Dec);
+  for (va_t Target : {Callee, Callback})
+    EXPECT_TRUE(llvm::any_of(Entries, [&](const auto &Function) {
+      return Function.first == Target;
+    }));
+  EXPECT_TRUE(Img.CodeNamedFunctionStarts.contains(Callee));
+
+  Decoder Other;
+  ASSERT_TRUE(Other.init(Probed));
+  const auto Checked =
+      FuncDetector().detect(Probed, Other, [] { return false; });
+  ASSERT_TRUE(Checked);
+  EXPECT_EQ(*Checked, Entries);
+  EXPECT_EQ(Probed.VerifiedFunctionEntries, Img.VerifiedFunctionEntries);
+  EXPECT_EQ(Probed.CodeNamedFunctionStarts, Img.CodeNamedFunctionStarts);
+}
+
 TEST(FunctionAdmission, UnwindlessNonLeafCandidateRemainsAFunction) {
   // An exception directory need not describe every executable entry. Neither
   // a stack adjustment nor a call disproves a candidate outside its records.

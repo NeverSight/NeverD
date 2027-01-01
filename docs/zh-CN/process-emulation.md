@@ -273,9 +273,25 @@ Linux ELF64 和 Android API 28 共用两组可选的任务观测值。下面的�
 
 负长度先于路径或描述符检查返回 `EINVAL`。只读描述符返回 `EINVAL`，已关闭的描述符返回 `EBADF`，目录路径返回 `EISDIR`。缺少 `write_limit` 或新长度超过额度时，程序以 `unsupported_service` 停止，内容和元数据保持原样。启用 `track_write_metadata` 后，扩展形成的空洞不占块，缩短会释放完全移除的 4 KiB 页。修改时间和状态变更时间使用来宾实时时钟。
 
+LP64 [`fallocate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L231-L324) 支持已开启 `track_write_metadata` 的可写内存文件和工作负载中新建的文件。它沿用写入额度 `write_limit`、虚拟时钟和 4 KiB 分配页，即使扩展文件也不移动任何游标。API 28 的 Bionic 客户程序可按名称导入 `fallocate` 和 `fallocate64`。
+
+- 模式 `0` 预留页面，必要时扩展文件。`FALLOC_FL_KEEP_SIZE`（`1`）只预留页面。首次预留会增加 `st_blocks`，但 `SEEK_DATA` 仍视该页为空洞。写入或[再次预留](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L2214-L2231)时会初始化该页。截断到相同或更短的长度会释放文件末尾之外的整页。
+- `FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE`（`3`）将指定范围清零，仅释放完整覆盖的页，包括文件末尾之外的预留页。文件长度不变。
+- 关闭的描述符返回 `EBADF`。偏移为负或长度非正时返回 `EINVAL`，有符号区间溢出返回 `EFBIG`。已跟踪的可写文件对其他模式返回 `EOPNOTSUPP`。预留范围超出额度或可写文件缺少分配跟踪时，程序会在修改文件前以 `unsupported_service` 停止。
+
+[文件复制](https://github.com/torvalds/linux/blob/v6.12/fs/read_write.c#L1240-L1636)只在两个已打开的来宾普通文件之间进行。目标文件需要 `write_limit`，超出额度会在写入前停止。成功写入按现有规则更新稀疏页和元数据。
+
+- `sendfile(out, in, offset, count)` 总是使用目标游标。`offset` 为空时使用源游标，也可以传入有符号 64 位源偏移地址。以 `O_APPEND` 打开的目标返回 `EINVAL`。同一文件内的重叠传输暂不支持。
+- `copy_file_range(in, in_offset, out, out_offset, count, 0)` 允许两端独立选择偏移地址或共享游标。标志非零或同一文件内的复制区间重叠返回 `EINVAL`。追加模式的目标返回 `EBADF`。两端元数据记录了不同设备号时返回 `EXDEV`。
+- 短复制按实际字节数推进选中的偏移。数据已经写入后，回写偏移仍可能返回 `EFAULT`。`copy_file_range` 会继续尝试更新另一端。`sendfile` 成功读取显式偏移后，即使遇到文件结尾或调用出错也会回写。
+
 启用 `track_write_metadata` 的普通文件，以及工作负载中新建的文件，支持通过原始 `lseek` 或 Bionic 的 `lseek`、`lseek64` 查询 `SEEK_DATA` 和 `SEEK_HOLE`。查询从指定字节开始，使用与块计数相同的 4 KiB 分配页。写入全零的页仍算数据，扩展时未分配的整页是空洞。连续数据一直延伸到文件末尾时，`SEEK_HOLE` 返回文件长度。
 
 起始偏移为负、达到或越过文件末尾，或 `SEEK_DATA` 找不到后续数据时，调用返回 `ENXIO`，已共享的游标保持原样。没有分配记录的文件仍会以 `unsupported_service` 停止。规则参考 Linux 的 [shmem 定位](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L3144-L3162)和[页缓存查找](https://github.com/torvalds/linux/blob/v6.12/mm/filemap.c#L2840-L2898)。
+
+`file_renames` 可授权在同一父目录内移动已跟踪元数据、链接数为一的普通文件。默认只允许移动到空闲名称。例如，配置 `{"parents":["/work"],"limit":2,"replace_existing":true}` 后，`rename`、`renameat` 和零标志的 `renameat2` 还可以覆盖另一个符合条件的文件。被[覆盖的文件](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L3516-L3545)失去链接，已打开的描述符仍保留其数据、偏移、inode 和写入额度。覆盖消耗一次重命名额度，独立的 `file_unlinks` 授权不受影响。
+
+[`renameat2`](https://github.com/torvalds/linux/blob/v6.12/fs/namei.c#L4772-L4849) 的 `RENAME_NOREPLACE`（1）遇到已有普通文件返回 `EEXIST`。启用覆盖后，`RENAME_EXCHANGE`（2）能交换两个文件的名称，保留各自的链接数，只消耗一次额度。交换时缺少目标会返回 `ENOENT`。未知或冲突的标志返回 `EINVAL`，暂不支持白化文件。Android 的 [Bionic `renameat2` 符号](https://github.com/aosp-mirror/platform_bionic/blob/master/libc/include/stdio.h#L176-L184)从 API 30 起提供。API 28 配置通过原始系统调用或 `syscall` 传递标志，x64 调用号为 316，AArch64 为 276。
 
 `file_unlinks` 可授权删除指定父目录内的单链接普通文件，文件和父目录需要提供可更新的元数据。父目录的所有目录游标必须为零。成功的 [`unlink` 或 `unlinkat`](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L3448-L3464) 会移除目录项并把链接数降为零。已打开的描述符仍能按原权限访问原文件，保留偏移、数据、inode、扩展属性和写入额度。重新创建同名文件需要单独的 `file_creations` 额度。
 

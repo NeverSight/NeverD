@@ -512,10 +512,24 @@ llvm::Expected<std::string> format(KernelServices &Services,
   return Output;
 }
 
+int fixedDeviceLevel(llvm::StringRef Name) {
+  if (!Name.consume_front("_dev_") && !Name.consume_front("netdev_"))
+    return -1;
+  return llvm::StringSwitch<int>(Name)
+      .Case("emerg", 0)
+      .Case("alert", 1)
+      .Case("crit", 2)
+      .Case("err", 3)
+      .Case("warn", 4)
+      .Case("notice", 5)
+      .Case("info", 6)
+      .Default(-1);
+}
+
 llvm::Expected<unsigned> deviceLevel(KernelServices &Services,
                                      ExecutionBackend &CPU,
                                      llvm::StringRef Name, NextWord Next) {
-  if (Name == "_dev_printk") {
+  if (Name == "_dev_printk" || Name == "netdev_printk") {
     auto Address = Next();
     if (!Address)
       return Address.takeError();
@@ -527,15 +541,7 @@ llvm::Expected<unsigned> deviceLevel(KernelServices &Services,
       return failure("device printk needs a kernel level prefix");
     return Level->back() - '0';
   }
-  const int Level = llvm::StringSwitch<int>(Name)
-                        .Case("_dev_emerg", 0)
-                        .Case("_dev_alert", 1)
-                        .Case("_dev_crit", 2)
-                        .Case("_dev_err", 3)
-                        .Case("_dev_warn", 4)
-                        .Case("_dev_notice", 5)
-                        .Case("_dev_info", 6)
-                        .Default(-1);
+  const int Level = fixedDeviceLevel(Name);
   if (Level < 0)
     return failure("unmodeled kernel import: " + Name);
   return Level;
@@ -569,6 +575,13 @@ llvm::Expected<std::string> renderFormat(KernelServices &Services,
   return format(Services, CPU, *Text, Next, 0, NestedWords);
 }
 
+// Other netdev_* imports (allocation, queues, registration) have their own
+// calling conventions. Only select the variadic logging functions here.
+bool KernelServices::netDeviceLog(llvm::StringRef Name) {
+  return Name == "__dynamic_netdev_dbg" || Name == "netdev_printk" ||
+         (Name.starts_with("netdev_") && fixedDeviceLevel(Name) >= 0);
+}
+
 llvm::Expected<uint64_t> KernelServices::print(ExecutionBackend &CPU,
                                                const IntegerABI &ABI,
                                                llvm::StringRef Name) {
@@ -585,14 +598,15 @@ llvm::Expected<uint64_t> KernelServices::print(ExecutionBackend &CPU,
       return Requested.takeError();
     return ModuleRequests.consume(uint8_t(*Wait), *Requested);
   }
-  if (Name.starts_with("seq_") || Name == "__seq_puts")
-    return appendSeqFile(*this, CPU, Name, Next);
   const bool DRMDevice = Name == "__drm_dev_dbg";
   const bool DRM = Name == "___drm_dbg" || DRMDevice;
-  const bool Debug =
-      DRM || Name == "__dynamic_pr_debug" || Name == "__dynamic_dev_dbg";
-  const bool DeviceLog =
-      Name.starts_with("_dev_") || Name == "__dynamic_dev_dbg";
+  const bool Debug = DRM || Name == "__dynamic_pr_debug" ||
+                     Name == "__dynamic_dev_dbg" ||
+                     Name == "__dynamic_netdev_dbg";
+  const bool Probe = Name == "dev_err_probe" || Name == "dev_warn_probe";
+  const bool Network = netDeviceLog(Name);
+  const bool DeviceLog = Probe || Network || Name.starts_with("_dev_") ||
+                         Name == "__dynamic_dev_dbg";
   const bool Bluetooth = Name.starts_with("bt_");
   const bool Logging =
       Name == "_printk" || Name == "printk" || DeviceLog || Debug || Bluetooth;
@@ -634,6 +648,8 @@ llvm::Expected<uint64_t> KernelServices::print(ExecutionBackend &CPU,
       R.DebugDescriptor = *Descriptor;
     }
     R.Level = 7;
+  } else if (Probe) {
+    R.Level = Name == "dev_warn_probe" ? 4 : 3;
   } else if (DeviceLog) {
     auto Level = deviceLevel(*this, CPU, Name, Next);
     if (!Level)
@@ -646,7 +662,41 @@ llvm::Expected<uint64_t> KernelServices::print(ExecutionBackend &CPU,
       return Device.takeError();
     if (*Device > ABI.info().wordMax() - 4095)
       return failure("invalid device pointer in kernel formatting");
-    R.Device = *Device;
+    if (Network)
+      R.NetDevice = *Device;
+    else
+      R.Device = *Device;
+  }
+  // Probe helpers are variadic even on i386. They return the original int,
+  // including when printk is suppressed. In that case no format is read
+  // unless the driver supplied a deferred-probe reason.
+  int32_t ProbeError = 0;
+  constexpr int32_t Deferred = -517;
+  if (Probe) {
+    auto Error = Next();
+    if (!Error)
+      return Error.takeError();
+    ProbeError = int32_t(*Error);
+    if (ProbeError >= 0 || ProbeError < -4095)
+      return failure("device probe requires a negative Linux errno");
+    if (ProbeError == -12) {
+      // Upstream changed -ENOMEM logging. Vendor backports can differ
+      // even at the same release, so require the caller's observation.
+      if (!DriverPolicy || !DriverPolicy->ProbeENOMEMLog)
+        return failure("device probe requires driver_policy.probe_enomem_log");
+      if (!*DriverPolicy->ProbeENOMEMLog)
+        return uint64_t(ProbeError);
+    }
+    if (ProbeError == Deferred) {
+      if (!*R.Device)
+        return failure("deferred probe requires a device");
+      if (!DriverPolicy || !DriverPolicy->ProbeDeferredDebug)
+        return failure(
+            "device probe requires driver_policy.probe_deferred_debug");
+      if (DeferredProbes.size() >= kLinuxKernelMaxLogRecords)
+        return failure("deferred probe record budget exhausted");
+      R.Level = 7;
+    }
   }
   uint64_t Destination = 0, Capacity = 0;
   uint32_t Flags = 0;
@@ -705,6 +755,21 @@ llvm::Expected<uint64_t> KernelServices::print(ExecutionBackend &CPU,
     }
     return Name == "snprintf" ? Length : Copied;
   }
+  size_t ProbePrefix = 0;
+  if (Probe) {
+    if (ProbeError == Deferred && !*DriverPolicy->ProbeDeferredDebug) {
+      if (Rendered->size() > kLinuxKernelMaxLogBytes)
+        return failure("deferred probe reason exceeds log budget");
+      DeferredProbes.push_back({*R.Device, std::move(*Rendered)});
+      return uint64_t(ProbeError);
+    }
+    const char *Symbol = errorPointerName(unsigned(-ProbeError));
+    std::string Prefix = "error ";
+    Prefix += Symbol ? Symbol : std::to_string(ProbeError);
+    Prefix += ": ";
+    ProbePrefix = Prefix.size();
+    Rendered->insert(0, Prefix);
+  }
   if (Bluetooth) {
     R.Level = Name == "bt_err" ? 3 : Name == "bt_warn" ? 4 : 6;
     Rendered->insert(0, "Bluetooth: ");
@@ -712,6 +777,8 @@ llvm::Expected<uint64_t> KernelServices::print(ExecutionBackend &CPU,
   if (Log.size() >= kLinuxKernelMaxLogRecords ||
       Rendered->size() > kLinuxKernelMaxLogBytes)
     return failure("kernel log record budget exhausted");
+  if (ProbeError == Deferred)
+    DeferredProbes.push_back({*R.Device, Rendered->substr(ProbePrefix)});
   llvm::StringRef Body(*Rendered);
   R.Newline = Body.consume_back("\n");
   // Device and debug helpers supply the priority separately.
@@ -727,6 +794,6 @@ llvm::Expected<uint64_t> KernelServices::print(ExecutionBackend &CPU,
   }
   R.Text = Body.str();
   Log.push_back(std::move(R));
-  return Body.size();
+  return Probe ? uint64_t(ProbeError) : Body.size();
 }
 } // namespace neverd::emulation::linux_supervisor

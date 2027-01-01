@@ -1318,12 +1318,23 @@ void publishDiscovery(Session &S,
   // Discovery can withdraw provisional entries or supersede the name of an
   // analyst-created entry. A current list of established entries can keep
   // its loader names and sizes and merge only the new entries.
-  const bool ExtendList =
-      S.functionListCurrent() && S.FunctionEdits.empty() &&
-      S.RecoveredSizes.empty() &&
-      llvm::none_of(S.Img.Symbols, [](const Symbol &Symbol) {
-        return Symbol.IsFunc && Symbol.IsBoundaryGuess;
-      });
+  // A kernel's large kallsyms list can have a few provisional entries.
+  // The detector returns entries in address order. If it kept each
+  // guess, none can disappear when the session reconciles the list.
+  const auto NeedsRebuild = [&](const Symbol &Sym) {
+    if (!Sym.IsFunc || !Sym.IsBoundaryGuess)
+      return false;
+    if (!S.Img.AArch64LinuxKernel)
+      return true;
+    const auto It =
+        llvm::lower_bound(Functions, Sym.Addr, [](const auto &F, va_t Address) {
+          return F.first < Address;
+        });
+    return It == Functions.end() || It->first != Sym.Addr;
+  };
+  const bool ExtendList = S.functionListCurrent() && S.FunctionEdits.empty() &&
+                          S.RecoveredSizes.empty() &&
+                          llvm::none_of(S.Img.Symbols, NeedsRebuild);
   S.DiscoveredFunctions = std::move(Functions);
   // Discovery publishes entry facts, not new instruction bytes or relocation
   // inputs. Keep decoded widths for the inventory update, as navigation does,

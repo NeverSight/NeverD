@@ -1304,6 +1304,47 @@ descriptor returns `EINVAL`, a closed descriptor returns `EBADF`, and a
 directory path returns `EISDIR`. Exceeding the reserved extent stops with
 `unsupported_service` before changing bytes or metadata.
 
+LP64 [`fallocate`](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L231-L324)
+works on writable memory files with `track_write_metadata` or on files
+created during the workload. It uses the same `write_limit`, virtual clock
+and 4 KiB allocation units as tracked writes. It leaves every cursor in
+place, even when the file grows. API 28 Bionic guests can also import
+`fallocate` or `fallocate64`.
+
+- Mode `0` reserves pages and extends the file as needed.
+  `FALLOC_FL_KEEP_SIZE` (`1`) reserves pages without changing the length.
+  A fresh reservation contributes to `st_blocks` and remains a hole for
+  `SEEK_DATA`. Writing to it or [reserving it again](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L2214-L2231)
+  initializes the page. A truncate to the same or a shorter length drops
+  complete pages beyond EOF.
+- `FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE` (`3`) zeroes the covered
+  bytes and releases only fully covered pages, including reservations
+  beyond EOF. The length stays unchanged.
+- A closed descriptor returns `EBADF`. A negative offset or nonpositive
+  length returns `EINVAL`. Signed range overflow returns `EFBIG`. Other
+  modes return `EOPNOTSUPP` on tracked writable files. A reservation
+  exceeding the explicit limit or a writable file without tracked allocation
+  stops with `unsupported_service` before mutation.
+
+The LP64 [file transfer calls](https://github.com/torvalds/linux/blob/v6.12/fs/read_write.c#L1240-L1636)
+copy between open regular guest files. Declare a `write_limit` on the output.
+Both calls stop before a write beyond that reservation. Successful copies
+use the usual sparse allocation and metadata rules. They never open host
+paths or move data to a host socket.
+
+- `sendfile(out, in, offset, count)` uses the output cursor and either the
+  input cursor or a pointer to a signed 64-bit input offset. An append-only
+  output returns `EINVAL`. Overlapping ranges in one file are unsupported.
+- `copy_file_range(in, in_offset, out, out_offset, count, 0)` accepts two
+  independent offset pointers. Each null pointer selects that description's
+  shared cursor. A nonzero flag or overlapping source and destination range
+  in the same file returns `EINVAL`. An append-only output returns `EBADF`.
+  Different observed device numbers return `EXDEV`.
+- A short copy advances the selected positions by the bytes transferred.
+  A failed offset store can return `EFAULT` after the data is already visible.
+  `copy_file_range` still attempts the other update. `sendfile` also stores
+  its explicit input offset on EOF and on errors following a successful fetch.
+
 Without an explicit `track_write_metadata` provider, any write or truncation
 invalidates captured stat observations. A later stat
 stops rather than returning stale size, block counts or timestamps. The known
@@ -1320,7 +1361,7 @@ Three independent `linux_files` grants enable bounded namespace changes:
 | Field | Input and admitted operation |
 | --- | --- |
 | `file_creations` | Array of `{ "path": "/work/data", "write_limit": 8192, "count": 2 }`. `count` defaults to one; all counts together admit at most 64 future regular-file objects. |
-| `file_renames` | `{ "parents": ["/work"], "limit": 2 }`. Up to 64 parents and 64 successful same-directory moves from a single-link tracked file to an absent name. |
+| `file_renames` | `{ "parents": ["/work"], "limit": 2, "replace_existing": true }`. Up to 64 parents and 64 same-directory moves of tracked, single-link files. Omit `replace_existing` to allow moves only to absent names. |
 | `file_unlinks` | `{ "parents": ["/work"], "limit": 2 }`. Up to 64 parents and 64 successful removals of names of single-link tracked regular files. |
 
 Each parent needs the [explicit noatime tmpfs directory provider](android-directory-creation.md)
@@ -1340,8 +1381,26 @@ unlink require all open descriptions of the parent to have offset zero.
 Reading entries advances a shared cursor, and `lseek(fd, 0, SEEK_SET)`
 through any duplicate rewinds it. An independent open has its own cursor.
 This avoids reassigning directory cookies partway through a listing.
-An existing captured mapping, replacement destination, cross-directory
-rename, hard-link removal or exhausted grant stops explicitly before mutation.
+A captured mapping of either file, a cross-directory move, a hard link or
+an exhausted grant stops the operation before mutation.
+
+With `file_renames.replace_existing` set to `true`, `rename`, `renameat` and
+`renameat2` with zero flags may replace a second tracked file. The
+[replaced file](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L3516-L3545)
+loses its link but stays accessible on existing descriptors, just as for
+unlink. Its write grant stays with it. Replacing a file consumes one
+rename and does not require `file_unlinks`. With the same opt-in,
+`RENAME_EXCHANGE` (`2`) swaps both names with no loss of links. Either
+change updates the parent and both files' change times. Moving a file
+onto itself succeeds without using the quota.
+
+For [`renameat2`](https://github.com/torvalds/linux/blob/v6.12/fs/namei.c#L4772-L4849),
+`RENAME_NOREPLACE` (`1`) returns `EEXIST` for an existing regular target,
+including the source itself. Exchange with an absent target returns
+`ENOENT`. Unknown flags and incompatible combinations return `EINVAL`.
+Whiteouts remain unsupported. The [Bionic `renameat2` symbol](https://github.com/aosp-mirror/platform_bionic/blob/master/libc/include/stdio.h#L176-L184)
+requires API 30. In the API 28 profiles, use a raw call or `syscall`
+(x64 number 316, AArch64 number 276) to pass flags.
 
 An [unlink](https://github.com/torvalds/linux/blob/v6.12/mm/shmem.c#L3448-L3464)
 removes the directory entry even while the file is open. The old file's link
@@ -1367,7 +1426,7 @@ each component before applying `.` or `..`, including a final dot, and `..`
 at the root stays at the root. For example, `missing/../data` returns
 `ENOENT` even when `data` exists, and `file/..` returns `ENOTDIR` for a
 regular file. A known search denial returns `EACCES` before inspecting the
-next name. For `renameat` the old parent is checked before the new parent.
+next name. For `renameat` and `renameat2` the old parent is checked before the new parent.
 See the Linux [pathname walk](https://github.com/torvalds/linux/blob/v6.12/fs/namei.c#L2291)
 and [rename lookup](https://github.com/torvalds/linux/blob/v6.12/fs/namei.c#L4784-L4794).
 
@@ -1399,7 +1458,7 @@ also support `SEEK_DATA` and `SEEK_HOLE` through raw `lseek` or Bionic
 `lseek` and `lseek64`. They use the same 4 KiB allocation units as
 [tracked block counts](linux-live-proc.md#metadata-after-regular-file-writes).
 A page containing only zeroes still counts as data if it was written.
-A gap created by extending a file leaves whole unwritten pages as holes.
+Growing a file leaves unallocated pages as holes.
 The search includes the requested byte. A data run ending at EOF has an
 implicit hole there. A negative start, a start at or past EOF, or no data
 remaining for `SEEK_DATA` returns `ENXIO` without moving the shared cursor.

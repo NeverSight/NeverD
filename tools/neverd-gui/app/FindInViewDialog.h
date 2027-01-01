@@ -11,8 +11,8 @@
 #define NEVERD_TOOLS_NEVERD_GUI_APP_FINDINVIEWDIALOG_H
 
 #include "ViewSearch.h"
+#include "WrappingDialog.h"
 
-#include <QDialog>
 #include <QMetaObject>
 #include <QPointer>
 #include <QTimer>
@@ -31,7 +31,7 @@ class CodeText;
 class IconLabel;
 class ListingView;
 
-class FindInViewDialog final : public QDialog {
+class FindInViewDialog final : public WrappingDialog {
   Q_OBJECT
 public:
   explicit FindInViewDialog(QWidget *parent);

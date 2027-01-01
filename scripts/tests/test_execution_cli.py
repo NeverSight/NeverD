@@ -30,7 +30,7 @@ from linux_driver_callbacks import prepare_driver_objects
 from prepare_linux_kernel import read_kernel_types
 from trace_linux_driver import prepare as prepare_driver_trace, trace as trace_driver
 from verify_linux_kernel import (KERNEL_ABI, check_bit_counts, check_calendar, check_memory_ops,
-                                 check_mount_options, check_ticks, check_unary_source)
+                                 check_mount_options, check_seq_file, check_ticks, check_unary_source)
 
 if __package__:
     from .test_linux_module_package import newc, vendor_boot
@@ -230,7 +230,14 @@ def split_btf_pair(*, machine=183, release=b"6.12.0-neverd", distilled=False, st
         (".BTF", 0, base if standalone else split),
     ]
     if distilled:
-        sections.append((".BTF.base", 0, base))
+        # Reverse the base IDs and move the member name into the local table.
+        compact = b"\0queue_tag\0int\0"
+        start = len(compact)
+        sections[-1] = (".BTF", 0, btf(
+            [start, 4 << 24 | 2, 8, start + 13, 2, 0, start + 19, 1, 32],
+            b"module_queue\0count\0tag\0"))
+        sections.append((".BTF.base", 0, btf(
+            [1, 4 << 24, 4, 11, 1 << 24, 4, 0x01000020], compact)))
     shstr = b"\0" + b"".join(k.encode() + b"\0" for k, _, _ in sections) + b".shstrtab\0"
     sections.append((".shstrtab", 0, shstr))
     module = bytearray(64)
@@ -867,6 +874,44 @@ class ExecutionCLI(unittest.TestCase):
                     self.assertEqual(report["kernel_calls"][fn], count)
                     if "driver_policy" in fields:
                         self.assertEqual(report["driver_policy"]["expired_completions"], "0x2")
+
+    def test_module_seq_file_imports_match_the_kernel_writer_checks(self):
+        if not OPTIONS.kernel_fixtures:
+            self.skipTest("kernel fixture directory not configured")
+        directory = Path(OPTIONS.kernel_fixtures).resolve()
+        for isa, arch in (("I386", "x86"), ("X64", "x86_64"), ("AArch64", "aarch64")):
+            for level in ("O0", "O2"):
+                with self.subTest(isa=isa, level=level):
+                    path = directory / f"{isa}-seq-{level}.ko"
+                    modules = {"modules": [{"id": "core", "image": str(path)}]}
+                    cfg = {"environment": {"kind": "linux-kernel", "module_id": "core",
+                                           "cpu": {"backend": "unicorn"}, "symbol": "guest_seq"},
+                           "run": {"pause_stages": ["loaded"]}}
+                    with Execution(cfg, modules=modules, host=self.api) as guest:
+                        self.assertEqual(guest.command("run")["stage"], "loaded")
+
+                        def wrapper(op, **params):
+                            if op == "lookup":
+                                name = params["symbol"]
+                                params["symbol"] = ("guest_seq_puts_internal" if name == "__seq_puts"
+                                                    else "guest_" + name)
+                            return guest.command(op, **params)
+
+                        self.assertEqual(check_seq_file(wrapper, arch), {
+                            "seq_putc": 9, "seq_write": 17, "seq_puts": 17, "__seq_puts": 17})
+
+                        def corrupt(op, **params):
+                            event = wrapper(op, **params)
+                            if op == "run":
+                                data = event["invocation"]["buffers"][1]
+                                data["bytes_hex"] = data["bytes_hex"][:-2] + "ff"
+                            return event
+
+                        with self.assertRaisesRegex(ValueError, "wrong destination"):
+                            check_seq_file(corrupt, arch)
+        with self.assertRaisesRegex(ValueError, "missing seq_write"):
+            check_seq_file(lambda op, **kw: {"found": kw["symbol"] != "seq_write",
+                                             "address": "0x1000"}, "x86")
 
     def test_module_calendar_imports_match_the_kernel_calendar_checks(self):
         if not OPTIONS.kernel_fixtures:
@@ -1566,14 +1611,20 @@ class ExecutionCLI(unittest.TestCase):
         self.check_driver_example("Register a UART driver", "uart", "0x2A", verify=verify)
 
     def test_documented_usb_requests_match_public_sdk(self):
+        def configure(isa, env):
+            if isa == "I386":
+                env["usb_urb_size"] = env["arguments"][1] = 132
+
         def verify(isa, env, report):
-            self.assertEqual(report["usb_urbs"], dict(size=184, allocations="0x1", frees="0x1",
+            size = 132 if isa == "I386" else 184
+            self.assertEqual(report["usb_urbs"], dict(size=size, allocations="0x1", frees="0x1",
                                                        live="0x0", failed="0x0", references="0x0"))
             self.assertEqual(report["heap"]["live"], "0x0")
             self.assertEqual(report["kernel_calls"]["usb_get_urb"], "0x2")
             self.assertEqual(report["kernel_calls"]["usb_free_urb"], "0x3")
 
-        self.check_driver_example("Allocate an idle USB request", "urb", "0x2A", verify=verify)
+        self.check_driver_example("Allocate an idle USB request", "urb", "0x2A",
+                                  verify=verify, configure=configure)
 
     def test_documented_net_device_matches_public_sdk(self):
         def verify(isa, env, report):
@@ -2240,8 +2291,44 @@ class ExecutionCLI(unittest.TestCase):
                 self.check_driver_example("Read a guest I/O mapping", "firmware", "0x2A",
                                           verify=verify, configure=configure)
 
+    def test_documented_firmware_buffer_remains_owned_by_the_driver(self):
+        def verify(isa, env, report):
+            self.assertEqual(report["firmware"], dict(requests="0x3", consumed="0x3", active="0x0",
+                                                       released="0x2", reserved_bytes="0x2000",
+                                                       buffer_requests="0x3", copied_bytes="0x5"))
+
+        self.check_driver_example("Load firmware into a driver buffer", "fwbuf", "0x2A",
+                                  "a500812a80a5a5a5", verify)
+
     def test_documented_firmware_lifetime_matches_public_sdk(self):
         self.check_driver_example("Replay firmware requests", "firmware", "0x2A")
+
+    def test_documented_regulator_voltage_range_and_release(self):
+        def verify(isa, env, report):
+            self.assertEqual(report["regulators"], dict(transactions="0x7", consumed="0x7",
+                                                         live="0x0", enabled="0x0"))
+            self.assertEqual(report["kernel_calls"]["regulator_get_voltage"], "0x1")
+            self.assertEqual(report["kernel_calls"]["devm_regulator_put"], "0x1")
+
+        self.check_driver_example("Replay a regulator consumer", "supplies", "0x2A", verify=verify)
+
+    def test_documented_regulator_failure_keeps_the_group_disabled(self):
+        def verify(isa, env, report):
+            self.assertEqual(report["regulator_bulk"], dict(transactions="0x3", consumed="0x3",
+                                                            live="0x0", enabled="0x0"))
+            self.assertNotIn("regulator_bulk_disable", report["kernel_calls"])
+            self.assertEqual(report["kernel_calls"]["regulator_bulk_free"], "0x1")
+
+        self.check_driver_example("Replay bulk regulator calls", "regulators", "0x2C", verify=verify)
+
+    def test_documented_clock_enable_failure_releases_preparation(self):
+        def verify(isa, env, report):
+            self.assertEqual(report["clocks"], dict(transactions="0x8", consumed="0x8",
+                                                     live="0x0", prepared="0x0", enabled="0x0"))
+            self.assertNotIn("clk_disable", report["kernel_calls"])
+            self.assertEqual(report["kernel_calls"]["clk_unprepare"], "0x1")
+
+        self.check_driver_example("Replay clock consumer calls", "clocks", "0x2E", verify=verify)
 
     def test_documented_regmap_reads_exactly_one_word(self):
         self.check_driver_example("Replay driver register accesses", "regmap", "0x0",
@@ -2384,10 +2471,10 @@ class ExecutionCLI(unittest.TestCase):
         if not OPTIONS.kernel_fixtures:
             self.skipTest("kernel fixture directory not configured")
         directory = Path(OPTIONS.kernel_fixtures).resolve()
-        i386 = fixture in ("textsearch", "modrequest", "notifier", "firmware", "dmi",
+        i386 = fixture in ("textsearch", "modrequest", "notifier", "firmware", "fwbuf", "dmi",
                            "platform", "driver_files", "memory", "bitmap", "rwsem", "rwlock", "port", "region", "genl", "thread", "uart", "module_params",
                            "timers", "time", "delay", "delayed_work", "device", "irq_domain", "warnings", "trace", "ida", "regmap", "i2c", "smbus", "usb_control",
-                           "user_buffer", "scan", "numbers", "tokens") or heading in (
+                           "user_buffer", "scan", "seq", "numbers", "tokens", "clocks", "regulators", "supplies") or heading in (
             "Track guest kernel taint", "Unwind a misc device and LED triggers",
             "Walk an empty driver device list", "Register two SCSI target fabrics",
             "Search an empty XArray",
@@ -2400,7 +2487,7 @@ class ExecutionCLI(unittest.TestCase):
             "Flush an idle external workqueue", "Track private slab caches",
             "Track a workqueue and a block device major", "Queue and cancel deferred work",
             "Match SAS transport handles", "Match Fibre Channel and parallel SCSI transports",
-            "Flush an idle work item", "Supply bytes for random helpers")
+            "Flush an idle work item", "Supply bytes for random helpers", "Allocate an idle USB request")
         targets = ("I386", "X64", "AArch64") if i386 else ("X64", "AArch64")
         if fixture in ("x86_cpu", "cpuid"):
             targets = ("X64",) if heading == "Query a paravirtual CPU on x86-64" else ("I386", "X64")
@@ -2806,11 +2893,41 @@ class ExecutionCLI(unittest.TestCase):
         with self.assertRaises(NeverDError):
             session.local_type("module_queue")
 
+    def test_distilled_btf_pair_relocates_before_publishing(self):
+        kernel = self.root / "Image"
+        module = self.root / "external.ko.gz"
+        image, data = split_btf_pair(distilled=True)
+        kernel.write_bytes(image)
+        module.write_bytes(gzip.compress(data, mtime=0))
+        session = self.image_session()
+        session.load(module)
+        self.assertEqual(session.headers["linux_module"]["btf_kind"], "distilled")
+        with self.assertRaises(NeverDError):
+            session.local_type("module_queue")
+        session.load_split_btf(kernel)
+        record = session.local_type("module_queue")
+        self.assertEqual(record["size"], 8)
+        self.assertEqual([(m["name"], m["bitOffset"]) for m in record["members"]],
+                         [("count", 0), ("tag", 32)])
+        self.assertEqual(record["members"][1]["refers"], "queue_tag")
+        self.assertEqual(read_kernel_types(self.cli, kernel, 45, ["module_queue"], module), [record])
+
+        # Both duplicate definitions have the expected size. Choosing either
+        # would silently make a different build look like the requested one.
+        ambiguous = btf([1, 1 << 24, 4, 0x01000020,
+                         5, 4 << 24, 4, 5, 4 << 24, 4], b"\0int\0queue_tag\0")
+        other = self.root / "other"
+        other.write_bytes(split_btf_pair(base_table=ambiguous)[0])
+        with self.assertRaisesRegex(NeverDError, "ambiguous"):
+            session.load_split_btf(other)
+        self.assertEqual(session.local_type("module_queue"), record)
+
     def test_split_btf_rejects_incompatible_bases(self):
         kernel, module = self.root / "Image", self.root / "guest.ko"
         for options, reason in ((dict(machine=62), "architecture"),
                                 (dict(release=b"6.1"), "vermagic"),
-                                (dict(distilled=True), "type relocation")):
+                                (dict(distilled=True, base_table=btf(
+                                    [1, 1 << 24, 4, 0x01000020], b"\0int\0")), "type relocation")):
             with self.subTest(**options):
                 image, data = split_btf_pair(**options)
                 kernel.write_bytes(image)
@@ -3040,7 +3157,7 @@ class ExecutionCLI(unittest.TestCase):
         if not OPTIONS.kernel_fixtures:
             self.skipTest("kernel fixture directory not configured")
         directory = Path(OPTIONS.kernel_fixtures).resolve()
-        for isa in ("X64", "AArch64"):
+        for isa in ("I386", "X64", "AArch64"):
             image, library, user = (directory / (isa + "-percpu" + ext)
                                     for ext in (".elf", ".ko", "-user.ko"))
             if not all(p.is_file() for p in (image, library, user)):
@@ -3061,13 +3178,14 @@ class ExecutionCLI(unittest.TestCase):
             self.assertEqual(env["dependency_ids"], ["provider"])
             self.assertIs(env["share_imports"], True)
             self.assertNotIn("import_kinds", env)
-            self.assertEqual(env["import_data"], {"kernel_ticks": {"per_cpu_offset": 64, "size": 8}})
+            width = 4 if library.name.startswith("I386-") else 8
+            self.assertEqual(env["import_data"], {"kernel_ticks": {"per_cpu_offset": 64, "size": width}})
             self.assertEqual(bytes.fromhex(env["per_cpu"]["bytes_hex"]),
-                             bytes(64) + (35).to_bytes(8, "little"))
+                             bytes(64) + (35).to_bytes(width, "little"))
             # The consumer has no version record for the kernel variable.
             # Changing only the provider must still fail before execution.
             raw = library.read_bytes()
-            crc = struct.pack("<Q", 0x11228384) + b"kernel_ticks\0"
+            crc = (0x11228384).to_bytes(width, "little") + b"kernel_ticks\0"
             self.assertEqual(raw.count(crc), 1)
             changed = self.root / "wrong-ticks.ko"
             changed.write_bytes(raw.replace(crc, bytes(1) + crc[1:]))

@@ -332,6 +332,7 @@ TypePickerDialog::TypePickerDialog(Session &session, QJsonObject query,
   splitter->setHandleWidth(::neverd::limits::gui::kPaneGutter);
   list_ = new QListWidget(splitter);
   list_->setObjectName(QStringLiteral("typePickerList"));
+  list_->setProperty("readPanel", true);
   list_->setUniformItemSizes(true);
   list_->setItemDelegate(new CandidateDelegate(0, list_));
   // Include the icon, a short name and its score. A fixed desktop
@@ -373,6 +374,7 @@ TypePickerDialog::TypePickerDialog(Session &session, QJsonObject query,
   evidenceTitle_->setWordWrap(true);
   evidence_ = new QTreeWidget(preview);
   evidence_->setObjectName(QStringLiteral("typePickerEvidence"));
+  evidence_->setProperty("readPanel", true);
   evidence_->setRootIsDecorated(false);
   evidence_->setUniformRowHeights(true);
   evidence_->setSelectionMode(QAbstractItemView::NoSelection);
@@ -817,8 +819,13 @@ void TypePickerDialog::preview() {
       line->setToolTip(4, tr("At %1").arg(row.at.join(QStringLiteral(", "))));
     line->setToolTip(5, Qt::convertFromPlainText(line->text(5)));
   }
-  for (int column = 0; column < evidence_->columnCount() - 1; ++column)
+  // Leave one character between columns so a high-contrast outline
+  // still fits without refitting the reader's columns on a theme change.
+  const int gap = evidence_->fontMetrics().horizontalAdvance(QLatin1Char('M'));
+  for (int column = 0; column < evidence_->columnCount() - 1; ++column) {
     evidence_->resizeColumnToContents(column);
+    evidence_->setColumnWidth(column, evidence_->columnWidth(column) + gap);
+  }
   evidenceTitle_->setText(
       rows.empty()
           ? QString()

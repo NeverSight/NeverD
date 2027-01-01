@@ -10,7 +10,7 @@ from terminal_workspace import ESC, command
 
 def exercise(tui, cli, root, server):
     server.plan = [stream(answer) for answer in (
-        "First reply", "Matched reply", "Unrelated reply", "Similar reply", "Current reply"
+        "First reply\n" * 28, "Matched reply\n" * 28, "Unrelated reply", "Similar reply", "Current reply"
     )]
     server.requests, server.times = [], []
     ws = Workspace(cli, server, root)
@@ -43,17 +43,31 @@ def exercise(tui, cli, root, server):
         ws.close()
 
     with terminal(tui, root, columns=94, rows=24) as view:
-        view.expect("Current notes", "Keep this question")
+        view.expect("Current notes", "Keep this question", "Ctrl-T Conversation map")
+        view.write(b"\x14")
+        view.expect("Conversation map", "Where was this used?", "Enter", absent=("Different question", "F4 Evidence"))
+        view.write(ESC)
+        view.expect("Current notes", "F4 Evidence", "Keep this question")
         menu = command(view, "related Room", "Related chats", "Original notes", "Same excerpt", "Room B")
         assert "Original draft" not in menu and "Similar but different" not in menu
         view.write(ESC)
         view.expect("Current notes", "Keep this question", absent=("Related chats",))
         command(view, "related", "Related chats", "Original notes")
         view.write(b"excerpt orig\r")
-        view.expect("Original notes", "Original draft", "Latest matching question", "Esc Latest")
+        view.expect("Original notes", "Original draft", "Latest matching question", "Esc Latest",
+                    absent=("First matching question", "Different question"))
         view.write(ESC)
-        view.expect("Original draft", absent=("Esc Latest",))
+        view.expect("Original draft", "Different question", absent=("Esc Latest", "Latest matching question"))
+        view.write(b"\x14")
+        view.expect("Conversation map", "Latest matching question", "Different question",
+                    absent=("Where was this used?",))
+        view.write(ESC)
+        view.expect("Original draft", "F4 Evidence")
         command(view, "back", "Current notes", "Keep this question")
+        view.write(b"\x14")
+        view.expect("Conversation map", "Where was this used?", "Enter", absent=("Different question", "F4 Evidence"))
+        view.write(ESC)
+        view.expect("Keep this question", "F4 Evidence")
         view.quit()
 
     try:

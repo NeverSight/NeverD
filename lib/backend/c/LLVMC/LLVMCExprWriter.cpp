@@ -17,6 +17,7 @@
 #include "../CMemberCall.h"
 #include "../COFFSEHTransfer.h"
 #include "../OriginalImageSlotNotes.h"
+#include "../ReadOnlyImageScalar.h"
 #include "../UnalignedMemory.h"
 #include "../render/X86/Win64CallStackInput.h"
 #include "LLVMCAtomicOrdering.h"
@@ -926,21 +927,9 @@ std::optional<uint64_t> LLVMCWriter::foldReadonlyScalar(va_t Addr,
               Array && Addr >= *Base && Addr - *Base < Array->getNumElements())
             return std::nullopt;
   // A header byte describes the image that runs, never this file's copy.
-  if (!Img || Img->imageBaseOffset(Addr) ||
-      overlapsRuntimeCallablePointerSlot(*Img, Addr, Size, Relocations))
+  if (!Img || Img->imageBaseOffset(Addr))
     return std::nullopt;
-  const Segment *Seg = Img->getSegmentFor(Addr);
-  if (!Seg || Seg->isWritable())
-    return std::nullopt;
-  if (Size != 1 && Size != 2 && Size != 4 && Size != 8)
-    return std::nullopt;
-  const uint8_t *Bytes = Img->readVA(Addr, Size);
-  if (!Bytes)
-    return std::nullopt;
-  uint64_t Value = 0;
-  for (uint16_t I = 0; I < Size; ++I)
-    Value |= static_cast<uint64_t>(Bytes[I]) << (8 * I);
-  return Value;
+  return foldReadOnlyImageScalar(*Img, Opts.TheArch, Addr, Size, Relocations);
 }
 
 std::optional<va_t>
@@ -2967,6 +2956,21 @@ LLVMCWriter::typedStoreAccess(const llvm::StoreInst &SI) const {
 
 std::optional<LLVMCWriter::TypedAccess>
 LLVMCWriter::addressedRecordMember(const llvm::Value *Ptr) const {
+  // Computing an address alone need not touch an object. A plain GEP
+  // and a pointer reconstructed from integer arithmetic can both wrap.
+  // Keep the field view at a memory access or a call using that address.
+  if (!Ptr->getType()->isPointerTy() || llvm::isa<llvm::Argument>(Ptr))
+    return std::nullopt;
+  const auto *Load =
+      llvm::dyn_cast_or_null<llvm::LoadInst>(EmittingInstruction);
+  const auto *Store =
+      llvm::dyn_cast_or_null<llvm::StoreInst>(EmittingInstruction);
+  const auto *Call =
+      llvm::dyn_cast_or_null<llvm::CallBase>(EmittingInstruction);
+  if ((!Load || Load->getPointerOperand() != Ptr) &&
+      (!Store || Store->getPointerOperand() != Ptr) &&
+      (!Call || Call->getCalledOperand() == Ptr))
+    return std::nullopt;
   // Match the wider view first, keeping a nested record at its own start.
   if (auto Member = typedRecordAccess(Ptr, sizeof(uint64_t),
                                       /*EnterNestedAtZero=*/false))

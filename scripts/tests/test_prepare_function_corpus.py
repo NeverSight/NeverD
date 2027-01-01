@@ -101,6 +101,38 @@ u64 ignored(u64 x, u64 y, u64 z) {return x / y + z;}
         prepare.prepare(self.spec, out, self.tools, ["x86_64"], ["O1"])
         return out
 
+    def test_expanded_native_matrix_binds_the_abi_only_in_private_truth(self):
+        code = self.root / "sample.c"
+        code.write_text("short reduce(int x, unsigned char y) {return (short)(x-y);}\n")
+        values = self.root / "native.json"
+        self.spec = self.root / "native-spec.json"
+        self.unit["vectors"]["path"] = values.name
+        fc.save(values, {"reduce": {"primary": [{"args": [-1, 2], "expected": -3}],
+                                     "replay": [{"args": [2, 1], "expected": 1}]}})
+        self.unit.update(profile="integer-lp64", families={"reduce": "scalar.difference"})
+        self.unit["source"]["sha256"] = fc.digest(code)
+        self.unit["vectors"]["sha256"] = fc.digest(values)
+        fc.save(self.spec, dict(schema="neverd.function.sources.v1", units=[self.unit]))
+        root = self.root / "expanded"
+        with self.assertRaisesRegex(ValueError, "repeated"):
+            prepare.prepare(self.spec, root, self.tools, ["x86_64"], ["O0", "O0"])
+        prepare.prepare(self.spec, root, self.tools, ["x86_64"], ["O0", "O2"])
+        private = fc.read_rows(root / "instances.jsonl")
+        self.assertEqual({r["level"] for r in private}, {"O0", "O2"})
+        self.assertEqual(len({r["source_id"] for r in private}), 1)
+        for row in private:
+            self.assertEqual(row["family_id"], "scalar.difference")
+            self.assertEqual(row["contract"], {"parameters": ["int", "unsigned char"], "result": "short"})
+            truth = fc.load(root / "truth" / (row["instance_id"] + ".json"))
+            self.assertEqual(row["contract"], truth["contract"])
+        for row in fc.read_rows(root / "inputs/instances.jsonl"):
+            self.assertEqual(set(row), {"entry", "binary_sha256", "instance_id", "arch"})
+        self.unit.update(families={"unknown": "wrong"})
+        self.spec = self.root / "mismatched-spec.json"
+        fc.save(self.spec, dict(schema="neverd.function.sources.v1", units=[self.unit]))
+        with self.assertRaisesRegex(ValueError, "per-symbol"):
+            self.build("mismatched")
+
     def test_abi_identity_strip_and_reproducibility(self):
         a, b = self.build("a"), self.build("b")
         first = fc.verify_stage(a, "corpus")

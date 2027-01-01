@@ -6,7 +6,14 @@
 
 Project overview and build/CLI notes live in the repository README. Contributor-facing design and test references are indexed here.
 
-Install or update the standalone CLI on Linux or macOS with `curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh`. On Windows PowerShell use `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`. Pin `NEVERD_CHANNEL=stable` or `NEVERD_VERSION=v3389.0.1`, then run `neverd update`. The macOS CLI package is unsigned; if Gatekeeper blocks `neverd`, run `xattr -dr com.apple.quarantine ~/.neverd`.
+Install or update the standalone CLI on Linux or macOS with `curl -fsSL https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.sh | sh`. On Windows PowerShell use `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`. Pin `NEVERD_CHANNEL=stable` or `NEVERD_VERSION=v3389.0.1`, then run `neverd update`. Starting with nightly `v3389.0.1-nightly.20270101`, the standalone macOS CLI is signed with Developer ID and notarized by Apple. The `curl ... | sh` installer uses `neverd-<version>-cli-macos-arm64.tar.xz`, and `neverd-<version>-cli-macos-arm64.zip` is available for manual download. Installations with `curl ... | sh` work directly, and a ZIP downloaded manually in a browser no longer needs `xattr`, because macOS verifies the notarization online on first run. CLI packages do not bundle the signature database on any platform; it is downloaded on demand.
+
+**Desktop installation.** Download the desktop packages from [GitHub Releases](https://github.com/NeverSight/NeverD/releases). Starting with nightly `v3389.0.1-nightly.20270101`, macOS has two desktop packages:
+
+- **Signed and notarized (recommended):** `neverd-<version>-macos-arm64.pkg` is signed with Developer ID and notarized by Apple. Install it directly, with no Gatekeeper warning and no `xattr` step. It does not include the large signature database. The first time you apply signatures, the desktop workbench offers to download the database from GitHub into `~/Library/Application Support/NeverD/signature`; this requires an internet connection. If `NEVERD_SIGNATURE_DIR` is set to a directory containing an existing signature database, NeverD can read it from there instead.
+- **Unsigned:** `neverd-<version>-macos-arm64.tar.xz` is not signed but includes the signature database, so it works offline. Before launching it for the first time, run `xattr -dr com.apple.quarantine <path>`.
+
+On Linux and Windows, the full desktop packages continue to include the signature database.
 
 **Mobile support (experimental CLI):** `neverd mobile` supports [Android](android.md) APK, DEX, and smali inputs for Java recovery, and [iOS](ios.md) IPA, `.app`, and Mach-O inputs for native C and supported Objective-C/Swift source recovery. JSON reports describe recovery results and coverage. Start with the [mobile overview](mobile.md), then use the platform guides for commands and limitations.
 

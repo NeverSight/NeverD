@@ -96,7 +96,7 @@ def inventory(session, kernel=None):
     if not markers:
         return {"arch": arch, "suites": []}
     kind = metadata.get("btf_kind")
-    if kind == "split" and kernel is None:
+    if kind in ("split", "distilled") and kernel is None:
         # SDK callers may have already paired the module with a base.
         try:
             session.local_type("kunit_case")

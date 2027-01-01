@@ -96,6 +96,21 @@ constexpr unsigned char WasmData[] = {
 constexpr unsigned char CILData[] = {
 #include "cil.json.inc"
 };
+constexpr unsigned char AVRData[] = {
+#include "avr.json.inc"
+};
+constexpr unsigned char M68KData[] = {
+#include "m68k.json.inc"
+};
+constexpr unsigned char SPARCData[] = {
+#include "sparc.json.inc"
+};
+constexpr unsigned char XtensaData[] = {
+#include "xtensa.json.inc"
+};
+constexpr unsigned char SPUData[] = {
+#include "spu.json.inc"
+};
 
 template <size_t N> llvm::StringRef bytes(const unsigned char (&Data)[N]) {
   return llvm::StringRef(reinterpret_cast<const char *>(Data), N);
@@ -127,6 +142,11 @@ llvm::ArrayRef<FamilyInfo> familyTable() {
       {Family::LuaStack, "luastack", "Classic Lua", bytes(LuaStackData)},
       {Family::Wasm, "wasm", "WebAssembly", bytes(WasmData)},
       {Family::CIL, "cil", "CIL", bytes(CILData)},
+      {Family::AVR, "avr", "AVR", bytes(AVRData)},
+      {Family::M68K, "m68k", "M68000", bytes(M68KData)},
+      {Family::SPARC, "sparc", "SPARC", bytes(SPARCData)},
+      {Family::Xtensa, "xtensa", "Xtensa", bytes(XtensaData)},
+      {Family::SPU, "spu", "Cell SPU", bytes(SPUData)},
   };
   return Table;
 }
@@ -588,6 +608,85 @@ Candidates evmCandidates(llvm::StringRef Base) {
   return Out;
 }
 
+Candidates avrCandidates(llvm::StringRef Base) {
+  Candidates Out;
+  add(Out, Base);
+  return Out;
+}
+
+Candidates m68kCandidates(llvm::StringRef Base) {
+  Candidates Out;
+  add(Out, Base);
+  // move.b, add.w, and.l: the listing prints the operand size after the name.
+  struct Size {
+    llvm::StringLiteral Suffix;
+    llvm::StringLiteral Note;
+  };
+  static constexpr Size Sizes[] = {
+      {".b", "m68k.size.b"}, {".w", "m68k.size.w"}, {".l", "m68k.size.l"}};
+  for (const Size &Item : Sizes) {
+    if (Base.ends_with(Item.Suffix) && Base.size() > Item.Suffix.size()) {
+      add(Out, Base.drop_back(Item.Suffix.size()), {Item.Note.str()});
+      break;
+    }
+  }
+  return Out;
+}
+
+Candidates sparcCandidates(llvm::StringRef Base) {
+  Candidates Out;
+  add(Out, Base);
+  // ba,a,pn, ba,pn and ba,a: the listing prints annul and prediction after
+  // commas.
+  llvm::StringRef Stem = Base;
+  Notes Written;
+  if (Stem.consume_back(",a,pn")) {
+    Written.push_back("sparc.annul");
+    Written.push_back("sparc.predict");
+  } else if (Stem.consume_back(",pn")) {
+    Written.push_back("sparc.predict");
+  } else if (Stem.consume_back(",a")) {
+    Written.push_back("sparc.annul");
+  }
+  if (!Written.empty())
+    add(Out, Stem, Written);
+  return Out;
+}
+
+Candidates xtensaCandidates(llvm::StringRef Base) {
+  Candidates Out;
+  add(Out, Base);
+  return Out;
+}
+
+Candidates spuCandidates(llvm::StringRef Base) {
+  Candidates Out;
+  add(Out, Base);
+  // bie, bid, hbrp and syncc: the listing prints interrupt, prefetch and
+  // channel-sync suffixes after the name.
+  if (Base == "hbrp") {
+    add(Out, "hbr", {"spu.prefetch"});
+    return Out;
+  }
+  if (Base == "syncc") {
+    add(Out, "sync", {"spu.channel.sync"});
+    return Out;
+  }
+  static constexpr llvm::StringLiteral Interrupt[] = {
+      "bi", "biz", "binz", "bihz", "bihnz", "bisl", "bisled", "iret"};
+  if (Base.ends_with("e") || Base.ends_with("d")) {
+    llvm::StringRef Stem = Base.drop_back();
+    for (llvm::StringLiteral Name : Interrupt) {
+      if (Stem == Name) {
+        add(Out, Stem, {Base.ends_with("e") ? "spu.interrupt.enable"
+                                            : "spu.interrupt.disable"});
+        break;
+      }
+    }
+  }
+  return Out;
+}
+
 Candidates candidatesFor(Family F, llvm::StringRef Base) {
   switch (F) {
   case Family::X86:
@@ -618,6 +717,16 @@ Candidates candidatesFor(Family F, llvm::StringRef Base) {
     add(Out, Base);
     return Out;
   }
+  case Family::AVR:
+    return avrCandidates(Base);
+  case Family::M68K:
+    return m68kCandidates(Base);
+  case Family::SPARC:
+    return sparcCandidates(Base);
+  case Family::Xtensa:
+    return xtensaCandidates(Base);
+  case Family::SPU:
+    return spuCandidates(Base);
   }
   llvm_unreachable("every instruction-set family spells its mnemonics");
 }
@@ -845,6 +954,16 @@ std::optional<Family> familyOf(llvm::StringRef Architecture) {
     return Family::Wasm;
   if (S == "cil" || S == "msil" || S == "il" || S == "dotnet")
     return Family::CIL;
+  if (S == "avr")
+    return Family::AVR;
+  if (S == "m68k" || S == "m68000")
+    return Family::M68K;
+  if (S == "sparc" || S == "sparcv9" || S == "sparc64")
+    return Family::SPARC;
+  if (S == "xtensa" || S == "xtensa-call0" || S.starts_with("xtensa"))
+    return Family::Xtensa;
+  if (S == "spu")
+    return Family::SPU;
   return std::nullopt;
 }
 

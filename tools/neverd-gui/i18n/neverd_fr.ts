@@ -9850,8 +9850,56 @@ Cible d’origine : %1</translation>
         <translation>Fichier MAP trouvé</translation>
     </message>
     <message>
-        <source>Load the MAP file anyway?</source>
-        <translation>Charger quand même le fichier MAP ?</translation>
+        <source>This MAP file is from a different build</source>
+        <translation>Ce fichier MAP provient d’une autre compilation</translation>
+    </message>
+    <message>
+        <source>Skip MAP</source>
+        <translation>Sans MAP</translation>
+    </message>
+    <message>
+        <source>Load anyway</source>
+        <translation>Charger quand même</translation>
+    </message>
+    <message>
+        <source>Load MAP</source>
+        <translation>Charger le MAP</translation>
+    </message>
+    <message>
+        <source>%1 MAP · Names: %2</source>
+        <translation>%1 MAP · Noms : %2</translation>
+    </message>
+    <message>
+        <source>MAP build stamp</source>
+        <translation>Horodatage du MAP</translation>
+    </message>
+    <message>
+        <source>Input build stamp</source>
+        <translation>Horodatage du fichier</translation>
+    </message>
+    <message>
+        <source>%1 · %2 B</source>
+        <translation>%1 · %2 o</translation>
+    </message>
+    <message>
+        <source>Section</source>
+        <translation>Section</translation>
+    </message>
+    <message>
+        <source>MAP file</source>
+        <translation>Fichier MAP</translation>
+    </message>
+    <message>
+        <source>Input file</source>
+        <translation>Fichier d’entrée</translation>
+    </message>
+    <message>
+        <source>Functions outside the code</source>
+        <translation>Fonctions hors du code</translation>
+    </message>
+    <message>
+        <source>%1 of %2</source>
+        <translation>%1 sur %2</translation>
     </message>
     <message>
         <source>Load the MAP file?</source>

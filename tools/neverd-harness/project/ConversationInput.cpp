@@ -104,7 +104,9 @@ bool validPassageThreads(const QJsonObject &conversation) {
   return true;
 }
 
-QVariantList visibleMessages(const QJsonObject &conversation, bool side) {
+QVariantList visibleMessages(const QJsonObject &conversation,
+                             TranscriptView view) {
+  const bool side = view == TranscriptView::Side;
   const auto messages = conversation["messages"].toArray();
   const auto versions = conversation["replyVersions"].toObject();
   const auto threads = conversation.value("passageThreads").toObject();
@@ -164,9 +166,15 @@ QVariantList visibleMessages(const QJsonObject &conversation, bool side) {
             history.isEmpty()
                 ? thread["anchor"].toObject()["text"].toString()
                 : history.first().toObject()["question"].toString();
-        auto label = title.simplified().left(kChatTitleCharacters);
-        if (!label.isEmpty() && label.back().isHighSurrogate())
-          label.chop(1);
+        // The desktop and terminal maps search this field. Leave clipping
+        // the first sent question to the renderer. A draft contributes only
+        // a short excerpt. Keep the workbench preview equally bounded.
+        auto label = title.simplified();
+        if (history.isEmpty() || view == TranscriptView::Workbench) {
+          label.truncate(kChatTitleCharacters);
+          if (!label.isEmpty() && label.back().isHighSurrogate())
+            label.chop(1);
+        }
         row["followUpTitle"] = label;
       }
     }

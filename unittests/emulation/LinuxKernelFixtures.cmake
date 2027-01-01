@@ -20,28 +20,6 @@ foreach(_arch X64 AArch64)
     -fno-unwind-tables -fno-vectorize -fno-slp-vectorize ${_model})
   set(_shared_flags_${_arch} ${_flags})
   set(_linked_base_${_arch} ${_base})
-  set(_pcpu "${_kernel_dir}/${_arch}-percpu")
-  set(_src "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_kernel_percpu.c")
-  if(_arch STREQUAL "X64")
-    set(_pcpu_base 0)
-  else()
-    set(_pcpu_base "kernel_base+0x1000")
-  endif()
-  add_custom_command(OUTPUT "${_pcpu}.elf" "${_pcpu}.o" "${_pcpu}.ko" "${_pcpu}-user.ko"
-    COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" ${_flags} -O2 -DPROVIDER
-      -c "${_src}" -o "${_pcpu}.o"
-    COMMAND "${NEVERD_PROCESS_LLD}" -static -z max-page-size=4096
-      --build-id=none "--defsym=kernel_base=${_base}" "--defsym=per_cpu_base=${_pcpu_base}"
-      -T "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_kernel_percpu.ld"
-      "${_pcpu}.o" -o "${_pcpu}.elf"
-    COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" ${_flags} -O2
-      -c "${_src}" -o "${_pcpu}.ko"
-    COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" ${_flags} -O2 -c
-      "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_kernel_percpu_user.c" -o "${_pcpu}-user.ko"
-    DEPENDS fixtures/linux_kernel_percpu.c fixtures/linux_kernel_percpu.ld
-      fixtures/linux_kernel_percpu_user.c
-    VERBATIM)
-  list(APPEND _kernel_outputs "${_pcpu}.elf" "${_pcpu}.ko" "${_pcpu}-user.ko")
   if(_arch STREQUAL "X64")
     foreach(_helper thunks static_call)
       set(_fixture "${_kernel_dir}/X64-${_helper}.ko")
@@ -73,7 +51,7 @@ foreach(_arch X64 AArch64)
         "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_kernel_module.c" -o "${_output}"
       DEPENDS fixtures/linux_kernel_module.c VERBATIM)
     list(APPEND _kernel_outputs "${_output}")
-    foreach(_helper binattr bitmap cache calendar character completion cpuid data delay delayed_work device dmi driver_files drivers firmware genl heapclass i2c ida imports irq irq_domain list memory modrequest module_params mutex netdevice netns netns_user notifier numbers of pernet platform port procnet protocol region regmap rhashtable rwlock rwsem scan seq skb skb_queue smbus softirq spinlock strings sysfs textsearch thread time timers tokens trace uart urb usb_control user_buffer wait x86_cpu)
+    foreach(_helper binattr bitmap cache calendar character clocks completion cpuid data delay delayed_work device dmi driver_files drivers firmware fwbuf genl gpio regulators supplies heapclass i2c ida imports irq irq_action irq_domain list memory modrequest module_params mutex netdevice netns netns_user notifier numbers of pernet platform port procnet protocol region regmap rhashtable rwlock rwsem scan seq skb skb_queue smbus softirq spinlock strings sysfs textsearch thread time timers tokens trace uart urb usb_control user_buffer wait wait_event x86_cpu)
       set(_fixture "${_kernel_dir}/${_arch}-${_helper}-${_opt}.ko")
       add_custom_command(OUTPUT "${_fixture}"
         COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" ${_flags} "-${_opt}" -c
@@ -163,9 +141,9 @@ foreach(_opt O0 O2)
 endforeach()
 foreach(_kind consumer mismatch services-O0 services-O2 heap-O0 heap-O2
     page-3g page-1g page-load page-pointer
-    completion-O0 completion-O2 wait-O0 wait-O2 skb-O0 skb-O2 skb_queue-O0 skb_queue-O2 mutex-O0 mutex-O2
-    bitmap-O0 bitmap-O2 calendar-O0 calendar-O2 character-O0 character-O2 driver_files-O0 driver_files-O2 drivers-O0 drivers-O2 dmi-O0 dmi-O2 firmware-O0 firmware-O2 list-O0 list-O2 memory-O0 memory-O2
-    module_params-O0 module_params-O2 notifier-O0 notifier-O2 numbers-O0 numbers-O2 platform-O0 platform-O2 port-O0 port-O2 cpuid-O0 cpuid-O2 genl-O0 genl-O2 i2c-O0 i2c-O2 ida-O0 ida-O2 irq-O0 irq-O2 irq_domain-O0 irq_domain-O2 region-O0 region-O2 regmap-O0 regmap-O2 smbus-O0 smbus-O2 scan-O0 scan-O2 spinlock-O0 spinlock-O2 strings-O0 strings-O2
+    completion-O0 completion-O2 wait-O0 wait-O2 wait_event-O0 wait_event-O2 skb-O0 skb-O2 skb_queue-O0 skb_queue-O2 mutex-O0 mutex-O2 seq-O0 seq-O2 urb-O0 urb-O2
+    bitmap-O0 bitmap-O2 calendar-O0 calendar-O2 character-O0 character-O2 driver_files-O0 driver_files-O2 drivers-O0 drivers-O2 dmi-O0 dmi-O2 firmware-O0 firmware-O2 fwbuf-O0 fwbuf-O2 list-O0 list-O2 memory-O0 memory-O2
+    module_params-O0 module_params-O2 notifier-O0 notifier-O2 numbers-O0 numbers-O2 of-O0 of-O2 platform-O0 platform-O2 port-O0 port-O2 cpuid-O0 cpuid-O2 genl-O0 genl-O2 gpio-O0 gpio-O2 clocks-O0 clocks-O2 regulators-O0 regulators-O2 supplies-O0 supplies-O2 i2c-O0 i2c-O2 ida-O0 ida-O2 irq-O0 irq-O2 irq_action-O0 irq_action-O2 irq_domain-O0 irq_domain-O2 region-O0 region-O2 regmap-O0 regmap-O2 smbus-O0 smbus-O2 scan-O0 scan-O2 spinlock-O0 spinlock-O2 strings-O0 strings-O2
     delay-O0 delay-O2 delayed_work-O0 delayed_work-O2 device-O0 device-O2 textsearch-O0 textsearch-O2 thread-O0 thread-O2 time-O0 time-O2 timers-O0 timers-O2 tokens-O0 tokens-O2 trace-O0 trace-O2 uart-O0 uart-O2 usb_control-O0 usb_control-O2 user_buffer-O0 user_buffer-O2 modrequest-O0 modrequest-O2 rwlock-O0 rwlock-O2 rwsem-O0 rwsem-O2 x86_cpu-O0 x86_cpu-O2)
   set(_output "${_kernel_dir}/I386-${_kind}.ko")
   set(_src fixtures/linux_kernel_consumer.c)
@@ -184,7 +162,7 @@ foreach(_kind consumer mismatch services-O0 services-O2 heap-O0 heap-O2
   elseif(_kind MATCHES "^heap-(O[02])$")
     set(_src fixtures/linux_kernel_i386_heap.c)
     set(_options "-${CMAKE_MATCH_1}")
-  elseif(_kind MATCHES "^(bitmap|calendar|character|completion|wait|cpuid|delay|delayed_work|device|driver_files|drivers|dmi|firmware|genl|i2c|ida|irq|irq_domain|list|memory|module_params|mutex|notifier|numbers|platform|port|region|regmap|rwlock|rwsem|scan|skb|skb_queue|smbus|spinlock|strings|textsearch|thread|time|timers|tokens|trace|uart|usb_control|user_buffer|modrequest|x86_cpu)-(O[02])$")
+  elseif(_kind MATCHES "^(bitmap|calendar|character|clocks|completion|wait|wait_event|cpuid|delay|delayed_work|device|driver_files|drivers|dmi|firmware|fwbuf|genl|gpio|regulators|supplies|i2c|ida|irq|irq_action|irq_domain|list|memory|module_params|mutex|notifier|numbers|of|platform|port|region|regmap|rwlock|rwsem|scan|seq|skb|skb_queue|smbus|spinlock|strings|textsearch|thread|time|timers|tokens|trace|uart|urb|usb_control|user_buffer|modrequest|x86_cpu)-(O[02])$")
     set(_src "fixtures/linux_kernel_${CMAKE_MATCH_1}.c")
     set(_options "-${CMAKE_MATCH_2}")
   elseif(_kind MATCHES "^services-(O[02])$")
@@ -200,6 +178,28 @@ endforeach()
 set(_shared_flags_I386 ${_flags_i386})
 set(_linked_base_I386 0xc1000000)
 foreach(_arch X64 AArch64 I386)
+  set(_pcpu "${_kernel_dir}/${_arch}-percpu")
+  set(_src "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_kernel_percpu.c")
+  if(_arch STREQUAL "X64")
+    set(_pcpu_base 0)
+  else()
+    set(_pcpu_base "kernel_base+0x1000")
+  endif()
+  add_custom_command(OUTPUT "${_pcpu}.elf" "${_pcpu}.o" "${_pcpu}.ko" "${_pcpu}-user.ko"
+    COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" ${_shared_flags_${_arch}} -O2 -DPROVIDER
+      -c "${_src}" -o "${_pcpu}.o"
+    COMMAND "${NEVERD_PROCESS_LLD}" -static -z max-page-size=4096
+      --build-id=none "--defsym=kernel_base=${_linked_base_${_arch}}" "--defsym=per_cpu_base=${_pcpu_base}"
+      -T "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_kernel_percpu.ld"
+      "${_pcpu}.o" -o "${_pcpu}.elf"
+    COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" ${_shared_flags_${_arch}} -O2
+      -c "${_src}" -o "${_pcpu}.ko"
+    COMMAND "${NEVERD_TEST_CLANG_EXECUTABLE}" ${_shared_flags_${_arch}} -O2 -c
+      "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_kernel_percpu_user.c" -o "${_pcpu}-user.ko"
+    DEPENDS fixtures/linux_kernel_percpu.c fixtures/linux_kernel_percpu.ld
+      fixtures/linux_kernel_percpu_user.c
+    VERBATIM)
+  list(APPEND _kernel_outputs "${_pcpu}.elf" "${_pcpu}.ko" "${_pcpu}-user.ko")
   foreach(_kind bus heap)
     set(_linked "${_kernel_dir}/${_arch}-linked-${_kind}")
     set(_source "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/linux_kernel_linked_${_kind}.c")

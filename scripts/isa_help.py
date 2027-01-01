@@ -8,10 +8,11 @@ time; nothing is generated when a reader asks. This tool keeps that data
 honest.
 
   check     Validate the schema, the languages, aliases, notes, placeholders
-            and cross references, and for the EVM, SBF and the bytecode
-            families, that every opcode has an entry.
+            and cross references, and for the EVM, SBF, bytecode, AVR, M68000,
+            SPARC, Xtensa and Cell SPU families, that every opcode has an entry.
   run       Execute each example (assemble it, run it in an emulator, or in a
-            small reference evaluator for the EVM, SBF and bytecode families)
+            small reference evaluator for the EVM, SBF, bytecode, AVR, M68000,
+            SPARC, Xtensa and Cell SPU families)
             and compare the
             machine state it reaches with the `after` the entry shows;
             `--write` records what the run produced.
@@ -43,7 +44,7 @@ SBF_OPCODES = REPOSITORY / "include" / "neverd" / "sbf" / "runtime" / "SBFOpcode
 
 FAMILIES = ("x86", "arm64", "arm", "mips", "riscv", "ppc", "evm", "sbf",
             "jvm", "dex", "python", "lua", "luajit", "luau", "luastack",
-            "wasm", "cil")
+            "wasm", "cil", "avr", "m68k", "sparc", "xtensa", "spu")
 ENTRY_KEYS = {"group", "summary", "operation", "forms", "flags", "tips", "examples", "see", "kind"}
 EXAMPLE_KEYS = {"asm", "before", "after", "report", "note", "mode", "stop"}
 FLAG_KEYS = ("writes", "reads", "undefined")
@@ -418,6 +419,15 @@ def check_complete(report, docs):
             key = entry_key(family, mnemonic)
             if key not in entries:
                 report.error(f"{family}.json", f"instruction {mnemonic} has no entry '{key}'")
+    try:
+        from isa_help_cpu import INVENTORIES as CPU_INVENTORIES
+    except ImportError:
+        from scripts.isa_help_cpu import INVENTORIES as CPU_INVENTORIES
+    for family, inventory in CPU_INVENTORIES.items():
+        entries = docs[family]["entries"]
+        for mnemonic in inventory:
+            if mnemonic not in entries:
+                report.error(f"{family}.json", f"instruction {mnemonic} has no entry")
 
 
 def check(args):
@@ -1911,6 +1921,18 @@ except ImportError:
     from scripts.isa_help_bytecode import RUNNERS as BYTECODE_RUNNERS
 for _runner in BYTECODE_RUNNERS.values():
     register_runner(_runner)
+try:
+    from isa_help_cpu_run import RUNNERS as CPU_RUNNERS
+except ImportError:
+    from scripts.isa_help_cpu_run import RUNNERS as CPU_RUNNERS
+for _runner in CPU_RUNNERS.values():
+    register_runner(_runner)
+try:
+    from isa_help_spu_run import RUNNERS as SPU_RUNNERS
+except ImportError:
+    from scripts.isa_help_spu_run import RUNNERS as SPU_RUNNERS
+for _runner in SPU_RUNNERS.values():
+    register_runner(_runner)
 
 
 def run(args):
@@ -1966,7 +1988,7 @@ def main():
     sub = parser.add_subparsers(dest="command")
     p = sub.add_parser("check", help="validate the reference")
     p.add_argument("--final", action="store_true", help="also require recorded example results and complete opcode coverage")
-    p.add_argument("--complete", action="store_true", help="require an entry for every EVM, SBF and bytecode-family instruction")
+    p.add_argument("--complete", action="store_true", help="require an entry for every EVM, SBF, bytecode-family and later CPU-family instruction")
     p.add_argument("--limit", type=int, default=60, help="errors to print")
     p.set_defaults(handler=check)
     p = sub.add_parser("run", help="execute the examples")

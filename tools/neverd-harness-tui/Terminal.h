@@ -13,6 +13,7 @@
 
 #include <QMap>
 #include <QStringList>
+#include <QVariantMap>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -34,13 +35,20 @@ struct OpenFile {
 };
 
 struct TerminalState {
+  struct PassageDraft {
+    QString id, text, saved;
+    QVariantMap anchor;
+    bool operator==(const PassageDraft &) const = default;
+  };
+  using ChatKey = std::tuple<QString, QString, QString>;
   QMap<QString, OpenFile> files;
   bool reconnect = false;
   bool mouse = false;
   bool steerOnEnter = false;
   QString installUpdate, updateProgram;
   QString directory, project, session, side;
-  QMap<std::tuple<QString, QString, QString>, QStringList> interruptedDrafts;
+  QMap<ChatKey, QStringList> interruptedDrafts;
+  QMap<ChatKey, QList<PassageDraft>> interruptedFollowUps;
 };
 int runTerminal(WorkspaceClient &client, TerminalState &state);
 

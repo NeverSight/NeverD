@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import json
 from pathlib import Path
+import shutil
 import struct
+import subprocess
 import sys
+import tempfile
+from typing import NamedTuple
 import zlib
 
 if __package__:
+    from .linux_image_zip import selected_images
     from .linux_initramfs import ANDROID_BOOT, VENDOR_BOOT, android_dtb_extent, vendor_dtb_extent
 else:
+    from linux_image_zip import selected_images
     from linux_initramfs import ANDROID_BOOT, VENDOR_BOOT, android_dtb_extent, vendor_dtb_extent
 
 MAGIC = 0xD00DFEED
@@ -23,6 +30,7 @@ MAX_BLOBS = 256
 MAX_ENTRIES = 262144
 MAX_DEPTH = 128
 MAX_NAME = 255
+OVERLAY_NAMES = ("__overlay__", "__fixups__", "__local_fixups__")
 PROC = "/proc/device-tree/"
 SYSFS = "/sys/firmware/devicetree/base/"
 
@@ -39,7 +47,11 @@ def _name(blob, start, end):
 
 
 def parse_tree(blob):
-    """Validate a version 17 FDT and return raw bytes grouped by node path."""
+    """Validate a complete version 17 FDT and return raw bytes by node path."""
+    return _parse_tree(blob, overlay=False)
+
+
+def _parse_tree(blob, *, overlay):
     if not HEADER.size <= len(blob) <= MAX_TREE:
         raise ValueError("invalid FDT size")
     magic, total, pos, strings, reserved, version, compat, _, names, size = HEADER.unpack_from(blob)
@@ -96,7 +108,7 @@ def parse_tree(blob):
             pos = padded(after)
             if len(stack) >= MAX_DEPTH or bool(stack) != bool(name):
                 raise ValueError("invalid FDT root, name or depth")
-            if name in ("__overlay__", "__fixups__", "__local_fixups__"):
+            if not overlay and name in OVERLAY_NAMES:
                 raise ValueError("select a complete device tree without pending overlays")
             path = stack[-1].rstrip("/") + "/" + name if stack else "/"
             paths += len(path)
@@ -122,17 +134,34 @@ def parse_tree(blob):
     raise ValueError("missing FDT end token")
 
 
+class _TreeImage(NamedTuple):
+    offset: int
+    size: int
+    encoding: int = 0
+    table: tuple | None = None
+
+
 def _concatenated(source, start, end):
+    # A raw partition can be rounded up to the next OTA block. Do not
+    # relax the extent declared inside boot or vendor_boot.
+    raw = start == 0
     images = []
     while start < end:
         source.seek(start)
-        prefix = source.read(min(8, end - start))
+        remaining = end - start
+        prefix = source.read(min(8, remaining))
+        if (raw and images and prefix.startswith(b"\0") and
+                any(remaining < block and end % block == 0 for block in
+                    (512, 1024, 2048, 4096, 8192, 16384, 32768, 65536))):
+            tail = prefix + source.read(remaining - len(prefix))
+            if tail == bytes(remaining):
+                break
         if len(prefix) != 8 or len(images) >= MAX_BLOBS:
             raise ValueError("truncated or excessive DTB list")
         magic, total = struct.unpack(">II", prefix)
         if magic != MAGIC or not HEADER.size <= total <= min(MAX_TREE, end - start):
             raise ValueError("invalid DTB magic or totalsize")
-        images.append((start, total, 0))
+        images.append(_TreeImage(start, total))
         start += total
     return images
 
@@ -155,22 +184,22 @@ def _table(source, start, end):
     if len(entries) != count * stride:
         raise ValueError("truncated Android DT entries")
     images = []
-    for length, pos, _, _, flags, _, _, _ in struct.iter_unpack(">8I", entries):
-        encoding = (flags & 15) if version else 0
+    for length, pos, board_id, rev, *extra in struct.iter_unpack(">8I", entries):
+        encoding = (extra[0] & 15) if version else 0
         if (not 0 < length <= MAX_TREE or pos < entries_end or pos + length > size
                 or encoding not in (0, 1, 2)):
             raise ValueError("invalid Android DT entry extent or compression")
-        images.append((start + pos, length, encoding))
+        images.append(_TreeImage(start + pos, length, encoding, (version, board_id, rev, *extra)))
     last = 0
-    for pos, length, _ in sorted(set(images)):
+    for pos, length, _ in sorted({(i.offset, i.size, i.encoding) for i in images}):
         if pos < last:
             raise ValueError("overlapping Android DT entries")
         last = pos + length
     return images
 
 
-def read_tree(source, index=None):
-    """Select a declared DTB. Never scan for a magic sequence in payload data."""
+def _tree_images(source):
+    """Use declared DTB extents. Never scan for a magic sequence in payload data."""
     end = source.seek(0, 2)
     start = 0
     source.seek(start)
@@ -186,24 +215,183 @@ def read_tree(source, index=None):
         images = _concatenated(source, start, end)
     if not images:
         raise ValueError("no device tree")
+    return images
+
+
+def _tree_bytes(source, index, selector):
+    images = _tree_images(source)
     if index is None and len(images) == 1:
         index = 0
     if type(index) is not int or not 0 <= index < len(images):
-        raise ValueError(f"select --dtb-index in [0, {len(images)})")
-    start, total, encoding = images[index]
-    source.seek(start)
-    data = source.read(total)
-    if len(data) != total:
+        raise ValueError(f"select {selector} in [0, {len(images)})")
+    return _read_image(source, images[index])
+
+
+def _read_image(source, image):
+    source.seek(image.offset)
+    data = source.read(image.size)
+    if len(data) != image.size:
         raise ValueError("truncated DTB")
-    if encoding:
-        decoder = zlib.decompressobj(15 if encoding == 1 else 31)
+    if image.encoding:
+        decoder = zlib.decompressobj(15 if image.encoding == 1 else 31)
         try:
             data = decoder.decompress(data, MAX_TREE + 1)
         except zlib.error as error:
             raise ValueError("invalid compressed DTB") from error
         if not decoder.eof or decoder.unused_data or len(data) > MAX_TREE:
             raise ValueError("invalid compressed DTB extent")
-    return parse_tree(data)
+    return data
+
+
+class _OverlayImage(NamedTuple):
+    name: str
+
+
+class _Overlay(argparse.Action):
+    """Each index belongs to the most recent --dtbo container."""
+
+    def __call__(self, parser, namespace, value, option_string=None):
+        items = list(getattr(namespace, self.dest))
+        if option_string in ("--dtbo", "--dtbo-image"):
+            items.append((value, None))
+        else:
+            if not items or value < 0:
+                raise argparse.ArgumentError(self, "use a nonnegative index after --dtbo or --dtbo-image")
+            path, index = items[-1]
+            if index is None:
+                items.pop()
+            items.append((path, value))
+        if len(items) > MAX_BLOBS:
+            raise argparse.ArgumentError(self, f"select at most {MAX_BLOBS} overlays")
+        setattr(namespace, self.dest, tuple(items))
+
+
+def add_overlay_arguments(parser):
+    parser.add_argument("--dtb-image", metavar="NAME",
+                        help="exact base .img in the Android ZIP or OTA payload")
+    parser.add_argument("--dtbo-image", type=_OverlayImage, dest="overlays", metavar="NAME",
+                        default=(), action=_Overlay,
+                        help="exact overlay .img in the same package as --dtb-image (repeatable)")
+    parser.add_argument("--dtbo", type=Path, dest="overlays", metavar="FILE",
+                        default=(), action=_Overlay,
+                        help="apply this overlay file or table using fdtoverlay, in order (repeatable)")
+    parser.add_argument("--dtbo-index", type=int, dest="overlays", metavar="N",
+                        default=(), action=_Overlay,
+                        help="zero-based entry from the preceding --dtbo or --dtbo-image, repeatable")
+
+
+def _fragment_count(nodes):
+    # libfdt can accept a complete DTB as a no-op. Require at least one
+    # top-level fragment with a target before handing it to fdtoverlay.
+    fragments = 0
+    for path in nodes:
+        if path.count("/") != 2 or not path.endswith("/__overlay__"):
+            continue
+        parent = nodes[path.rsplit("/", 1)[0]]
+        if "target" in parent:
+            if len(parent["target"]) != 4:
+                raise ValueError("DTBO fragment requires a phandle cell")
+        else:
+            target = parent.get("target-path", b"")
+            if len(target) < 2 or target[-1] or b"\0" in target[:-1]:
+                raise ValueError("DTBO fragment requires a target or target-path")
+        fragments += 1
+    if not fragments:
+        raise ValueError("expected a DTBO with at least one overlay fragment")
+    return fragments
+
+
+def _describe_tree(data):
+    nodes = _parse_tree(data, overlay=True)
+    pending = any(path.rsplit("/", 1)[-1] in OVERLAY_NAMES for path in nodes)
+    result = {"kind": "overlay" if pending else "base", "decoded_size": len(data)}
+    if pending:
+        result["fragments"] = _fragment_count(nodes)
+    for key in ("model", "compatible"):
+        value = nodes["/"].get(key)
+        if value is None:
+            continue
+        if len(value) > 4096:
+            result[key + "_size"] = len(value)
+            continue
+        if value.endswith(b"\0"):
+            try:
+                strings = value[:-1].decode("utf-8").split("\0")
+            except UnicodeDecodeError:
+                pass
+            else:
+                if key == "compatible" or len(strings) == 1:
+                    result[key] = strings if key == "compatible" else strings[0]
+                    continue
+        result[key + "_hex"] = value.hex()
+    return result
+
+
+def tree_manifest(source):
+    """List DTBs and overlays in input order. Offsets are absolute file offsets."""
+    entries = []
+    payloads = {}
+    for index, image in enumerate(_tree_images(source)):
+        row = {"index": index, "offset": image.offset, "size": image.size,
+               "compression": ("none", "zlib", "gzip")[image.encoding]}
+        if image.table is not None:
+            version, board_id, rev, *custom = image.table
+            row.update(table_version=version, id=board_id, rev=rev)
+            if version == 1:
+                row["flags"] = custom.pop(0)
+            row["custom"] = custom
+        extent = image.offset, image.size, image.encoding
+        if extent in payloads:
+            row["shares_payload_with"], description = payloads[extent]
+        else:
+            try:
+                description = _describe_tree(_read_image(source, image))
+            except ValueError as error:
+                raise ValueError(f"DT entry {index}: {error}") from error
+            payloads[extent] = index, description
+        row.update(description)
+        entries.append(row)
+    return {"entries": entries}
+
+
+def read_tree(source, index=None, *, overlays=()):
+    """Read one complete base and apply only explicitly selected overlays."""
+    base = _tree_bytes(source, index, "--dtb-index")
+    if not overlays:
+        return parse_tree(base)
+    if len(overlays) > MAX_BLOBS:
+        raise ValueError(f"select at most {MAX_BLOBS} overlays")
+    parse_tree(base)
+    with tempfile.TemporaryDirectory(prefix="neverd-dt-") as work:
+        root = Path(work)
+        before, after = root / "base.dtb", root / "merged.dtb"
+        before.write_bytes(base)
+        paths = []
+        total = 0
+        for path, entry in overlays:
+            with Path(path).open("rb") as stream:
+                raw = _tree_bytes(stream, entry, "--dtbo-index")
+            total += len(raw)
+            if total > 64 << 20:
+                raise ValueError("selected overlays exceed 64 MiB")
+            _fragment_count(_parse_tree(raw, overlay=True))
+            local = root / f"{len(paths)}.dtbo"
+            local.write_bytes(raw)
+            paths.append(local)
+        tool = shutil.which("fdtoverlay")
+        if not tool:
+            raise ValueError("--dtbo requires fdtoverlay from the device tree compiler on PATH")
+        try:
+            run = subprocess.run([tool, "-i", before, "-o", after, *paths],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.PIPE, timeout=60)
+        except subprocess.TimeoutExpired as error:
+            raise ValueError("fdtoverlay timed out") from error
+        if run.returncode:
+            diagnostic = run.stderr[:512].decode("utf-8", "replace").strip()
+            raise ValueError(f"fdtoverlay failed ({run.returncode}): {diagnostic}")
+        with after.open("rb") as merged:
+            return parse_tree(merged.read(MAX_TREE + 1))
 
 
 def node_properties(tree, path):
@@ -265,19 +453,80 @@ def device_tree_node(tree, path, *, device=None, of_node=None, fwnode=None):
     return fields
 
 
+def add_node_arguments(parser):
+    add_overlay_arguments(parser)
+    parser.add_argument("--dtb-index", type=int, help="zero-based tree index")
+    parser.add_argument("--node", help="absolute node path including unit addresses")
+    for key in ("device", "of-node", "fwnode"):
+        parser.add_argument("--" + key, type=lambda s: int(s, 0), help="opaque guest address")
+
+
+def tree_image_names(args):
+    """Return only explicitly requested names, not paths in the host filesystem."""
+    names = [path.name for path, _ in args.overlays if isinstance(path, _OverlayImage)]
+    if args.dtb_image is None:
+        if names:
+            raise ValueError("--dtbo-image requires --dtb-image in the same package")
+        return []
+    return [args.dtb_image, *names]
+
+
+def selected_tree(args, *, files=None, listing=False):
+    """Read from ordinary files or a shared, bounded package selection."""
+    names = tree_image_names(args)
+    if names and files is None:
+        with selected_images(args.dtb, names) as images:
+            return selected_tree(args, files=images, listing=listing)
+    base = files[args.dtb_image] if names else args.dtb
+    overlays = [(files[path.name] if isinstance(path, _OverlayImage) else path, index)
+                for path, index in args.overlays]
+    with base.open("rb") as source:
+        if listing:
+            return tree_manifest(source)
+        return read_tree(source, args.dtb_index, overlays=overlays)
+
+
+def has_tree(args):
+    """A packaged kernel can also supply the archive for --dtb-image."""
+    return args.dtb is not None or (args.kernel_image is not None and args.dtb_image is not None)
+
+
+@contextmanager
+def kernel_inputs(args):
+    """Keep temporary kernel bytes available for all loader and type queries."""
+    if args.kernel_image is None:
+        yield args.kernel, selected_tree(args) if args.dtb else None
+        return
+    shared = args.dtb_image is not None and (args.dtb is None or args.dtb == args.kernel)
+    names = tree_image_names(args) if shared else []
+    with selected_images(args.kernel, [args.kernel_image, *names]) as files:
+        tree = selected_tree(args, files=files if shared else None) if has_tree(args) else None
+        yield files[args.kernel_image], tree
+
+
+def selected_node(args, tree):
+    """Bind a node after applying any chosen overlays."""
+    return device_tree_node(tree, args.node, device=args.device, of_node=args.of_node,
+                            fwnode=args.fwnode)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dtb", type=Path, help="DTBs, Android DT table, boot v2 or vendor_boot v3/v4")
-    parser.add_argument("--dtb-index", type=int, help="zero-based tree index")
-    parser.add_argument("--node", required=True, help="absolute node path including unit addresses")
-    for key in ("device", "of-node", "fwnode"):
-        parser.add_argument("--" + key, type=lambda s: int(s, 0), help="opaque guest address")
+    parser.add_argument("--list-dtbs", action="store_true", help="list base trees and overlays without merging")
+    add_node_arguments(parser)
     args = parser.parse_args()
+    if args.list_dtbs:
+        if args.overlays or any(value is not None for value in
+                                (args.dtb_index, args.node, args.device, args.of_node, args.fwnode)):
+            parser.error("use --list-dtbs without an index, node, handle or overlay selection")
+    elif not args.node:
+        parser.error("--node is required to bind a device tree")
     try:
-        with args.dtb.open("rb") as source:
-            tree = read_tree(source, args.dtb_index)
-        node = device_tree_node(tree, args.node, device=args.device,
-                                of_node=args.of_node, fwnode=args.fwnode)
+        if args.list_dtbs:
+            print(json.dumps(selected_tree(args, listing=True), indent=2))
+            return 0
+        node = selected_node(args, selected_tree(args))
         print(json.dumps({"device_tree": [node]}, indent=2))
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
