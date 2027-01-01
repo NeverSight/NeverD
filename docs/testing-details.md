@@ -28254,6 +28254,12 @@ an expired stack word, use carry from a pointer comparison
 or let the handler observe an address before a restoring pop. Each
 change must keep the original registration frame.
 
+`X86SEHDisplay.ASecondCallbackCanRestoreTheInitialTarget` distinguishes
+the bytes used by the first call from the ones that can be reached
+on the second. Keep the physical frame for a third object, a missing
+second fixup, an old-object write into the slot, a register read
+between calls or a backedge.
+
 `SEHSourceRuns.AnAlignedFilterSeesTheSlotAtTheFaultingLoad` runs the
 same two translation units on Win32 as the Win64 filter case. Expect
 3 and 15 for distinct and shared objects on normal return. The filter

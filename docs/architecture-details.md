@@ -34933,6 +34933,14 @@ of any saved register. Recheck the carriers in the handler, accounting
 for the verified EBP setup by the runtime. These observations grant no
 independent calling convention to the wrapper.
 
+Subsequent calls through a checked wrapper can restore the original
+pointer or keep the replacement. Check each site with both possible
+incoming objects. Each needs its own callback binding and must write
+the same known address with either input. Charge both paths and keep
+the slot read and write at each call. Only forward paths from the
+installation can reach these sites. Check a live address in ECX or EDX
+across any later call that has proved it takes no input in that register.
+
 After a reset to the outer level, a Win32 parent can pass integer
 results to an eager CRT `printf` import. Check the immutable call and
 thunk bytes, the import slot and the complete, read-only format.

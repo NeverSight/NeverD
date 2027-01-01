@@ -636,21 +636,22 @@ private:
   struct PrivatePointer {
     struct Update {
       int64_t Target;
-      va_t Call;
+      std::set<va_t> Calls;
+      bool Callback = false;
     };
     int64_t Slot;
     int64_t Target;
     bool Tested = false;
     std::optional<Update> Replacement = std::nullopt;
     std::vector<OutlinedFilterUse> Accesses = {};
-    std::vector<va_t> CalleeReads = {};
+    std::set<va_t> CalleeReads = {};
 
     bool touches(int64_t At, uint16_t Bytes) const {
       return At < Slot + int64_t(sizeof(uint32_t)) && Slot < At + Bytes;
     }
 
     bool changedBy(va_t Addr) const {
-      return Replacement && Replacement->Call == Addr;
+      return Replacement && Replacement->Calls.count(Addr);
     }
   };
 
@@ -899,7 +900,7 @@ private:
             const int64_t Target = Address->Offset + Local.Bias;
             if (!privateBytes(Target, 1) || P->touches(Target, 1))
               return false;
-            P->Replacement = PrivatePointer::Update{Target, Call.Addr};
+            P->Replacement = PrivatePointer::Update{Target, {Call.Addr}};
             continue;
           }
           const auto Kind = Store ? OutlinedFilterUse::Kind::Write
@@ -987,7 +988,7 @@ private:
       if (!Used || (Local.Filter ? !Compared && Local.Offsets.size() != 1
                                  : !Local.Pointer->changedBy(Call.Addr)))
         return false;
-      Local.Pointer->CalleeReads.push_back(Call.Addr);
+      Local.Pointer->CalleeReads.insert(Call.Addr);
     }
     if (Saved)
       Known.erase(locationOf(*Saved));
@@ -1148,8 +1149,9 @@ private:
     bool UsesCarrier = false;
     bool ReadsCarrier = false;
     std::set<uint64_t> FaultRegisters = {};
-    const LowBlock *BeforeReplacement = nullptr;
-    std::optional<PointerSite> ReturnedDX = std::nullopt;
+    std::vector<const LowBlock *> BeforeReplacement = {};
+    std::vector<PointerSite> Returned = {};
+    std::set<const LowOp *> IgnoreCX = {};
     std::set<const LowOp *> IgnoreDX = {};
     std::optional<PrivatePointer> Pointer = std::nullopt;
     const LowOp *Selection = nullptr;
@@ -1204,30 +1206,45 @@ private:
     if (!Callback)
       return ignoresLocalBase(Call, LeafInput::StackWord, Work, &Local);
     auto *P = Local.Pointer;
-    if (!P || P->Replacement || !llvm::isInt<32>(P->Slot - Local.Bias) ||
-        !llvm::isInt<32>(P->Target - Local.Bias))
+    if (!P || (P->Replacement && !P->Replacement->Callback) ||
+        !llvm::isInt<32>(P->Slot - Local.Bias))
       return false;
-    const auto Effects =
-        checkedBorrowedCall(*Image, Call, *Callback, Local.Offsets,
-                            P->Slot - Local.Bias, P->Target - Local.Bias, Work);
-    if (!Effects)
+    const auto Check = [&](int64_t Initial) -> std::optional<int64_t> {
+      if (!llvm::isInt<32>(Initial - Local.Bias))
+        return std::nullopt;
+      const auto Effects =
+          checkedBorrowedCall(*Image, Call, *Callback, Local.Offsets,
+                              P->Slot - Local.Bias, Initial - Local.Bias, Work);
+      if (!Effects)
+        return std::nullopt;
+      for (const auto &Use : Effects->Uses) {
+        if (!privateBytes(Use.FromFrame + Local.Bias, Use.Size))
+          return std::nullopt;
+        Local.Uses.push_back(Use);
+      }
+      // The runtime supplies EBP at every arm. readOutlinedEntries has
+      // already checked its relation to the saved parent frame.
+      for (auto Reg : Effects->FaultRegisters)
+        if (Reg != FP.Offset)
+          Local.FaultRegisters.insert(Reg);
+      return Effects->Replacement + Local.Bias;
+    };
+    const auto Target = Check(P->Target);
+    if (!Target || !privateBytes(*Target, 1) || P->touches(*Target, 1))
       return false;
-    const auto Target = Effects->Replacement + Local.Bias;
-    if (!privateBytes(Target, 1) || P->touches(Target, 1))
-      return false;
-    for (const auto &Use : Effects->Uses) {
-      if (!privateBytes(Use.FromFrame + Local.Bias, Use.Size))
+    if (auto &Update = P->Replacement) {
+      // A prior call may have installed either object. Check this
+      // invocation with both inputs. An exception during either call
+      // can expose either address, even after a later restoration.
+      if ((*Target != P->Target && *Target != Update->Target) ||
+          (P->Target != Update->Target && Check(Update->Target) != Target))
         return false;
-      Local.Uses.push_back(Use);
+      Update->Calls.insert(Call.Addr);
+    } else {
+      P->Replacement = PrivatePointer::Update{*Target, {Call.Addr}, true};
     }
-    // The runtime supplies EBP at every arm. readOutlinedEntries has
-    // already checked its relation to the saved parent frame.
-    for (auto Reg : Effects->FaultRegisters)
-      if (Reg != FP.Offset)
-        Local.FaultRegisters.insert(Reg);
     Local.Carriers.insert(x86reg::RDX);
-    P->CalleeReads.push_back(Call.Addr);
-    P->Replacement = PrivatePointer::Update{Target, Call.Addr};
+    P->CalleeReads.insert(Call.Addr);
     return true;
   }
 
@@ -1375,10 +1392,17 @@ private:
     if (Local.Pointer && Local.Pointer->changedBy(Call.Addr)) {
       // The leaf may leave either address in ECX. It must die on both
       // the normal path and every entry to an exception handler.
-      if (isReadPast(Block, Next, CX, &Work, true))
-        return false;
-      if (llvm::is_contained(Local.Pointer->CalleeReads, Call.Addr)) {
-        Calls.BeforeReplacement = &Block;
+      Calls.Returned.push_back({&Block, Next, CX});
+      if (Callback) {
+        // Both activations have been checked without incoming ECX
+        // or EDX. An earlier address still has to die past this call.
+        Calls.IgnoreCX.insert(&Call);
+        Calls.IgnoreDX.insert(&Call);
+      }
+      if (Local.Pointer->CalleeReads.count(Call.Addr)) {
+        if (Calls.BeforeReplacement.empty() ||
+            Calls.BeforeReplacement.back() != &Block)
+          Calls.BeforeReplacement.push_back(&Block);
         // A framed leaf may restore ESP with ADD. A reserved argument
         // area has no caller cleanup to replace the resulting flags.
         if (Reserved)
@@ -1387,8 +1411,7 @@ private:
               return false;
       }
       if (Local.Carriers.count(x86reg::RDX))
-        Calls.ReturnedDX =
-            PointerSite{&Block, Next, NdVar::reg(x86reg::RDX, Word)};
+        Calls.Returned.push_back({&Block, Next, NdVar::reg(x86reg::RDX, Word)});
     } else
       Calls.UsesCarrier |= PassedCX;
     if (Reserved) {
@@ -2294,9 +2317,10 @@ private:
     const auto &Update = Pointer.Replacement;
     if (!Update)
       return true;
-    Borrowed.push_back({OutlinedFilterUse::Kind::Write,
-                        int32_t(Pointer.Slot - Bias), Update->Call,
-                        sizeof(uint32_t)});
+    for (const auto Site : Update->Calls)
+      Borrowed.push_back({OutlinedFilterUse::Kind::Write,
+                          int32_t(Pointer.Slot - Bias), Site,
+                          sizeof(uint32_t)});
     if (Update->Target == Pointer.Target)
       return true;
     for (auto Use : Pointer.Accesses) {
@@ -2309,8 +2333,9 @@ private:
     return true;
   }
 
-  /// A second visit could read the address installed by the first.
-  /// Require every path to come forward from the chain installation.
+  /// Repeated calls name distinct sites. Require every path into each
+  /// site to come forward from the installation. Revisiting the first
+  /// site could expose an object it never checked.
   bool seesInitialPointer(const LowBlock &Site, const std::set<va_t> &Arms,
                           size_t &Work) const {
     std::vector<const LowBlock *> Pending{&Site};
@@ -2415,13 +2440,15 @@ private:
       return false;
     if (Calls.UsesCarrier && Calls.ReadsCarrier)
       return false;
-    if (Calls.BeforeReplacement &&
-        !seesInitialPointer(*Calls.BeforeReplacement, Arms, Work))
-      return false;
-    if (const auto &DX = Calls.ReturnedDX;
-        DX && isReadPast(*DX->Block, DX->Index, DX->Reg, &Work, true,
-                         &Calls.IgnoreDX))
-      return false;
+    for (const auto *Site : Calls.BeforeReplacement)
+      if (!seesInitialPointer(*Site, Arms, Work))
+        return false;
+    for (const auto &Site : Calls.Returned) {
+      const auto &Ignore =
+          Site.Reg.Offset == x86reg::RCX ? Calls.IgnoreCX : Calls.IgnoreDX;
+      if (isReadPast(*Site.Block, Site.Index, Site.Reg, &Work, true, &Ignore))
+        return false;
+    }
     if (Calls.Pointer) {
       if (!recordPointerAccesses(*Calls.Pointer, Bias, Borrowed))
         return false;
@@ -4042,7 +4069,7 @@ private:
   /// A call can also consume implicit ECX and EDX arguments.
   bool isReadPast(const LowBlock &Site, size_t First, const NdVar &Reg,
                   size_t *CalleeWork = nullptr, bool PrivateAddress = false,
-                  const std::set<const LowOp *> *IgnoreDX = nullptr) const {
+                  const std::set<const LowOp *> *NoInput = nullptr) const {
     std::set<int> Walked;
     std::vector<std::pair<const LowBlock *, size_t>> Work{{&Site, First}};
     while (!Work.empty()) {
@@ -4079,9 +4106,9 @@ private:
           if (Walked.insert(Root.Id).second)
             Work.push_back({&Root, 0});
         }
-        // A checked scalar leaf takes no input in EDX. Follow the old
-        // value across it until a full definition, including on return.
-        if (IgnoreDX && Reg.Offset == x86reg::RDX && IgnoreDX->count(&Op))
+        // Some checked callees take no input in this register. Follow
+        // its value across them until a full definition, even on return.
+        if (NoInput && NoInput->count(&Op))
           continue;
         if (PrivateAddress && isCall(Op) &&
             (Reg.Offset == x86reg::RCX || Reg.Offset == x86reg::RDX ||
