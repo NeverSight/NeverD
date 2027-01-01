@@ -438,6 +438,30 @@ TEST(FastARM, AJumpTakesTheWordsItLeavesInPlace) {
       << Out;
 }
 
+TEST(FastARM, CodeAfterACartridgeResetCallCannotSupplyAResult) {
+  for (const bool Conditional : {false, true}) {
+    SCOPED_TRACE(Conditional);
+    BinaryImage Image = armWordsImage(
+        {
+            0xe92d4010,                              // 0x401000 push {r4, lr}
+            0xeb000001,                              // bl restart
+            0xe3a0003d,                              // mov r0, #61
+            0xe8bd8010,                              // pop {r4, pc}
+            0xe3500009,                              // 0x401010 cmp r0, #9
+            Conditional ? 0x0f000000u : 0xef000000u, // swieq or swi SoftReset
+            0xe12fff1e,                              // bx lr
+        },
+        BinaryFormat::Raw);
+    Image.ARMGameBoyAdvance = true;
+    const auto Out = fasttest::decompile(
+        Image, {{0x401000, "entry"}, {0x401010, "restart"}});
+    const auto Text = functionText(Out, "entry");
+    EXPECT_NE(Text.find("restart("), std::string::npos) << Out;
+    EXPECT_EQ(Text.find("return 0x3d;") != std::string::npos, Conditional)
+        << Out;
+  }
+}
+
 TEST(FastARM, AJumpToANonReturningTargetHasNoResult) {
   BinaryImage Image = armWordsImage(
       {

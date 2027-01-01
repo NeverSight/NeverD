@@ -357,6 +357,21 @@ class LightEntry(unittest.TestCase):
                         else:
                             self.assertNotRegex(text, rb"(?m)^\s*return\b")
 
+    def test_cartridge_reset_behind_veneer(self):
+        # BL to an ARM stub that exchanges into Thumb. Following the call
+        # would treat the non-returning callee as an address to read.
+        image = self.root / "reset.gba"
+        for number in ("00", "26"):
+            body = bytes.fromhex("10402de9 010000eb 000090e5 1080bde8 "
+                                 f"01308fe2 13ff2fe1 {number}df")
+            image.write_bytes(cartridge(body))
+            status, text, errors, _ = self.both("fast-decompile", image)
+            self.assertEqual(status, 0, errors)
+            self.assertNotIn(b"left out:", text)
+            self.assertIn(b"_reset();", text)
+            self.assertNotIn(b"*(uint32_t", text)
+            self.assertNotRegex(text, rb"(?m)^\s*return\b")
+
     def test_cartridge_bios_integer_square_root(self):
         image = self.root / "sqrt.gba"
         for code in ("cdab08ef 1eff2fe1", "01c08fe2 1cff2fe1 08df 7047"):
