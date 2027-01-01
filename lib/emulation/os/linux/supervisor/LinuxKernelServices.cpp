@@ -118,6 +118,9 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       (Name == "of_get_property" || Name.starts_with("of_property_") ||
        Name.starts_with("device_property_") ||
        Name.starts_with("fwnode_property_"));
+  const bool RegulatorAccess = !Regulators.Transactions.empty() &&
+                               (Name.starts_with("regulator_bulk_") ||
+                                Name.starts_with("devm_regulator_bulk_"));
   const bool ClockAccess =
       !Clocks.Transactions.empty() &&
       (Name.starts_with("clk_") || Name.starts_with("devm_clk_"));
@@ -174,9 +177,9 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   if (I386 && !Number && !BitmapCall && !Large && !USB && !RWSem && !Spin &&
       !Completion && !Queue && !Packet && !Enqueue && !Dequeue && !SeqText &&
       !KernelURBs::handles(Name) && Name != "seq_write" &&
-      Name != "skb_unlink" && !PropertyAccess && !ClockAccess && !GPIOAccess &&
-      !RegisterAccess && !I2CAccess && !SMBusAccess &&
-      BufferOp == KernelUserBuffer::Operation::None &&
+      Name != "skb_unlink" && !PropertyAccess && !RegulatorAccess &&
+      !ClockAccess && !GPIOAccess && !RegisterAccess && !I2CAccess &&
+      !SMBusAccess && BufferOp == KernelUserBuffer::Operation::None &&
       !llvm::StringSwitch<bool>(Name)
            .Cases({"memcpy",     "memmove",  "memset",         "__memcpy",
                    "__memmove",  "__memset", "strlen",         "strnlen",
@@ -714,6 +717,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   }
   if (BufferOp != KernelUserBuffer::Operation::None)
     return Return(bufferCall(CPU, ABI, BufferOp, Args));
+  if (RegulatorAccess)
+    return regulatorCall(CPU, ABI, Name, Args);
   if (ClockAccess)
     return clockCall(CPU, ABI, Name, Args);
   if (GPIOAccess)

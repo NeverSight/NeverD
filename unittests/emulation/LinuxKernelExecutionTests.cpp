@@ -269,6 +269,7 @@ protected:
   void checkManagedDevice();
   void checkDeviceProbeErrors();
   void checkNetworkLogs();
+  void checkRegulators();
   void checkClocks();
   void checkGPIO();
   void checkTreeCells();
@@ -5869,6 +5870,111 @@ void LinuxKernelExecution::checkDynamicDebug() {
     auto E = llvm::cantFail(Scene->Run->run());
     EXPECT_EQ(E.State, ExecutionRunState::Failed);
     EXPECT_NE(E.Diagnostic.find("debug descriptor"), std::string::npos);
+  }
+}
+
+TEST_P(LinuxKernelExecution, RegulatorBulkChecksSupplyArrayAndLifetime) {
+  checkRegulators();
+}
+TEST_P(LinuxI386Execution, RegulatorBulkChecksSupplyArrayAndLifetime) {
+  checkRegulators();
+}
+
+void LinuxKernelExecution::checkRegulators() {
+  auto Create = [&](const char *File, const std::string &Rows, int Plain = 0,
+                    int Mutate = 0) {
+    return create(
+        File,
+        R"(,"symbol":"guest_regulators","arguments":["0x1230",)" +
+            std::to_string(Plain) + "," + std::to_string(Mutate) +
+            R"(],"regulator_bulk":{"layout":"supply-consumer-load-ret","transactions":[)" +
+            Rows + "]}");
+  };
+  const std::string Get = R"({"op":"devm_regulator_bulk_get",)";
+  const std::string PlainGet = R"({"op":"regulator_bulk_get",)";
+  const std::string First =
+      R"("group":"aux","device":"0x1230","supplies":[{"name":"vdd","consumer":33},)";
+  const std::string Both =
+      First + R"({"name":"vcc","consumer":34,"init_load_uA":350}]})";
+  const std::string Acquire = Get + Both;
+  const std::string Enable = R"(,{"op":"regulator_bulk_enable","group":"aux"})";
+  const std::string Fail =
+      R"(,{"op":"regulator_bulk_enable","group":"aux","errors":[5,22]})";
+  const std::string Disable =
+      R"(,{"op":"regulator_bulk_disable","group":"aux"})";
+  const std::string Free = R"(,{"op":"regulator_bulk_free","group":"aux"})";
+  for (auto File : {"regulators-O0.ko", "regulators-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Check = [&](const std::string &Rows, llvm::StringRef Count,
+                     llvm::StringRef Value, bool Plain = false) {
+      auto Scene = Create(File, Rows, Plain);
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto Stop = llvm::cantFail(Scene->Run->run());
+      ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+      auto Snapshot = report(*Scene);
+      const auto &Root = *Snapshot.getAsObject();
+      EXPECT_EQ(Root.getString("return_value"), Value);
+      auto *State = Root.getObject("regulator_bulk");
+      ASSERT_NE(State, nullptr);
+      EXPECT_EQ(State->getString("consumed"), Count);
+      EXPECT_EQ(State->getString("transactions"), Count);
+      EXPECT_EQ(State->getString("live"),
+                Plain || Value == "0x2B" ? "0x0" : "0x1");
+      EXPECT_EQ(State->getString("enabled"), "0x0");
+    };
+    Check(Acquire + Enable + Disable, "0x3", "0x2A");
+    Check(
+        Get + First +
+            R"({"name":"vcc","init_load_uA":350}],"errno":517,"failed_index":1})",
+        "0x1", "0x2B");
+    Check(Acquire + Fail, "0x2", "0x2C");
+    Check(PlainGet + Both + Fail + Free, "0x3", "0x2C", true);
+    Check(PlainGet + Both + Enable +
+              R"(,{"op":"regulator_bulk_disable","group":"aux","errno":16})" +
+              Disable + Free,
+          "0x5", "0x2D", true);
+  }
+  for (
+      const auto &Rows : std::vector<std::string>{
+          "", Acquire + "," + Acquire, Acquire + Disable, Acquire + Free,
+          Acquire + Fail + Disable, PlainGet + Both + Enable + Free,
+          PlainGet + Both + Free + Enable,
+          PlainGet + Both + "," + Get +
+              R"("group":"ext","device":3,"supplies":[{"name":"aux","consumer":34}]})",
+          Acquire +
+              R"(,{"op":"regulator_bulk_enable","group":"aux","errors":[5]})",
+          Acquire +
+              R"(,{"op":"regulator_bulk_enable","group":"aux","errors":[0,4096]})",
+          Get + First + R"({"name":"vcc","consumer":33}]})",
+          Get + First +
+              R"({"name":"vcc","consumer":34}],"errno":517,"failed_index":1})",
+          Get + First + R"({"name":"vcc"}],"errno":517,"failed_index":2})",
+          Get + First +
+              R"({"name":"vcc","consumer":34,"init_load_uA":2147483648}]})"}) {
+    SCOPED_TRACE(Rows);
+    auto Scene = Create("regulators-O2.ko", Rows);
+    ASSERT_FALSE(bool(Scene));
+    llvm::consumeError(Scene.takeError());
+  }
+  for (
+      const auto &Rows : std::vector<std::string>{
+          Acquire, Acquire + Enable, PlainGet + Both,
+          Get + First + R"({"name":"vcc","consumer":34}]})",
+          Get + First + R"({"name":"aux","consumer":34,"init_load_uA":350}]})",
+          Get +
+              R"("group":"aux","device":"0x1230","supplies":[{"name":"vdd","consumer":33}]})"}) {
+    SCOPED_TRACE(Rows);
+    auto Scene = Create("regulators-O2.ko", Rows, 0, 1);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    EXPECT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_TRUE(llvm::StringRef(Stop.Diagnostic).contains("regulator"))
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto *State = Snapshot.getAsObject()->getObject("regulator_bulk");
+    ASSERT_NE(State, nullptr);
+    EXPECT_EQ(State->getString("consumed"),
+              Rows.starts_with(Acquire) ? "0x1" : "0x0");
   }
 }
 

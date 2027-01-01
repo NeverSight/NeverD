@@ -111,6 +111,7 @@ struct Configuration {
   std::vector<uint8_t> UserPages;
   std::vector<uint8_t> RandomBytes;
   std::vector<KernelDelay> Delays;
+  KernelRegulators Regulators;
   KernelClocks Clocks;
   std::vector<GPIOTransaction> GPIO;
   std::vector<RegmapTransaction> Regmap;
@@ -254,6 +255,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "raw_ns",
                          "jiffies",
                          "tick_hz",
+                         "regulator_bulk",
                          "clocks",
                          "gpio",
                          "regmap",
@@ -583,6 +585,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "io_mappings",
                            "port_io",
                            "device_tree",
+                           "regulator_bulk",
                            "clocks",
                            "gpio",
                            "regmap",
@@ -623,6 +626,14 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       return Tree.takeError();
     C.Tree = std::move(*Tree);
     C.Tree.EmptyOFStringIsMalformed = C.GKI && C.GKI->EmptyOFStringIsMalformed;
+  }
+  if (const auto *Records = O->get("regulator_bulk")) {
+    if (!Image.IsRelocatable || !C.KernelID.empty())
+      return failure("regulator_bulk requires a module without kernel_id");
+    auto Plan = decodeRegulators(*Records, I386);
+    if (!Plan)
+      return Plan.takeError();
+    C.Regulators = std::move(*Plan);
   }
   if (const auto *Records = O->get("clocks")) {
     if (!Image.IsRelocatable || !C.KernelID.empty())
@@ -1317,6 +1328,15 @@ struct Observation {
           O["kstrtobool"] = Label;
     if (GKI.empty() && Services.StackMatchNumber)
       O["match_number"] = *Services.StackMatchNumber ? "stack" : "heap";
+    if (!Services.Regulators.Transactions.empty()) {
+      const auto &R = Services.Regulators;
+      const auto *Last = R.Next ? &R.Transactions[R.Next - 1] : nullptr;
+      O["regulator_bulk"] =
+          j::Object{{"transactions", hex(R.Transactions.size())},
+                    {"consumed", hex(R.Next)},
+                    {"live", hex(Last ? Last->Live : 0)},
+                    {"enabled", hex(Last ? Last->Enabled : 0)}};
+    }
     if (!Services.Clocks.Transactions.empty()) {
       const auto &C = Services.Clocks;
       O["clocks"] = j::Object{{"transactions", hex(C.Transactions.size())},
@@ -1610,6 +1630,7 @@ public:
     if (!Config.KernelPageSize)
       State->Services.KernelPageSize =
           (State->Provider ? State->Provider : State->Layout)->KernelPageSize;
+    State->Services.Regulators = std::move(Config.Regulators);
     State->Services.Clocks = std::move(Config.Clocks);
     State->Services.GPIO = std::move(Config.GPIO);
     State->Services.Regmap = std::move(Config.Regmap);

@@ -1856,6 +1856,7 @@ functions never service a call.
 | `_raw_spin_lock`, `_raw_spin_trylock`, `_raw_spin_unlock` and IRQ variants | [Single-caller qspinlocks](#use-a-module-spinlock) with an explicit layout and guest interrupt masks |
 | `mutex_lock`, `mutex_unlock`, `mutex_trylock`, `mutex_is_locked`, `mutex_lock_interruptible` and `mutex_lock_killable` | Explicit single-caller owner for initialized non-RT mutexes |
 | Driver registration and removal across 17 bus APIs | [Explicit bus API results](#replay-driver-registration) matched against module object addresses |
+| `regulator_bulk_*` and `devm_regulator_bulk_get*` | [Replay bulk regulator calls](#replay-bulk-regulator-calls) |
 | `clk_get*`, `devm_clk_get*`, preparation, enablement, rates and release | [Replay clock consumer calls](#replay-clock-consumer-calls) |
 | `gpiod_get*`, `devm_gpiod_get*`, direction, value, IRQ lookup and release | Ordered GPIO consumer calls and live descriptors |
 | `regmap_read`, `regmap_write`, `regmap_update_bits_base`, `regmap_bulk_*` and `regmap_raw_*` | Ordered driver register observations |
@@ -4712,6 +4713,61 @@ Omit `event` for the whole system. Each match returns the negative of
 undeclared call stops before consumption. `trace_array_put` releases the
 guest reference once. No trace buffer is collected or host tracing
 configured.
+
+### Replay bulk regulator calls
+
+Load `I386-regulators-O2.ko`, `X64-regulators-O2.ko` or
+`AArch64-regulators-O2.ko` as `demo`. This standalone driver gets two
+supplies. Enable writes `-5` and `-22` into the two `ret` fields and returns
+the first error. The group stays disabled, so the driver can free it. The
+example returns `0x2C` with both consumer pointers cleared.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "demo",
+    "cpu": {"backend":"unicorn"},
+    "symbol": "guest_regulators",
+    "arguments": ["0x1230", 1, 0],
+    "regulator_bulk": {
+      "layout": "supply-consumer-load-ret",
+      "transactions": [
+        {"op":"regulator_bulk_get","group":"aux","device":"0x1230",
+         "supplies":[{"name":"vdd","consumer":33},
+                     {"name":"vcc","consumer":34,"init_load_uA":350}]},
+        {"op":"regulator_bulk_enable","group":"aux","errors":[5,22]},
+        {"op":"regulator_bulk_free","group":"aux"}
+      ]
+    }
+  }
+}
+```
+
+Select the exact [regulator_bulk_data](https://github.com/torvalds/linux/blob/v6.12/include/linux/regulator/consumer.h)
+field order. `prepare_linux_kernel.py --driver-layouts` can fill in the
+layout using BTF, including `--module-btf` for a driver with type data.
+For manual selection use `supply-consumer-ret` for the three-field form,
+`supply-load-consumer-ret` when `init_load_uA` precedes the consumer, or
+`supply-consumer-load-ret` when it follows the consumer. Load defaults
+to zero and is only accepted for the four-field forms.
+
+- Record 1–4096 calls in order without `kernel_id`. Each `regulator_bulk_get`,
+  `devm_regulator_bulk_get` or `devm_regulator_bulk_get_exclusive` names a
+  group of 1–64 supplies, up to 4096 supplies in total. Match the device,
+  names, order and nonnegative initial loads. Provide a distinct nonzero
+  consumer handle for each successful slot.
+- For a lookup failure supply a positive `errno` up to 4095. The zero-based
+  `failed_index` defaults to zero. Only earlier slots take handles. Their
+  pointer values remain visible after rollback, but no group is live.
+  Later calls on a live group must use the same array and consumers.
+- `regulator_bulk_enable` accepts one unsigned errno per slot in `errors`,
+  defaulting to all zeros. Only a complete success increments the group
+  count. A failed `regulator_bulk_disable` with a positive `errno` keeps
+  the count unchanged. `regulator_bulk_free` requires a disabled, unmanaged
+  group. Inspect `regulator_bulk.live` for live groups and `enabled` for
+  the sum of their outstanding enables. Managed handles remain bound for
+  the session. No regulator hardware or asynchronous work is run.
 
 ### Replay clock consumer calls
 

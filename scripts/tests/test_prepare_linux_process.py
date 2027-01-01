@@ -3505,6 +3505,90 @@ class ModuleImageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "device_tree"):
                 module_options(kernel, module, {"environment": env}, kernel_id="vmlinux")
 
+    def test_regulator_bulk_import_and_guest_layout_must_agree(self):
+        def member(name, pos, size, spelling):
+            return dict(kind="field", name=name, offset=pos, bitOffset=pos * 8, size=size, type=spelling)
+
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            word = 4 if arch == "x86" else 8
+            op = "devm_regulator_bulk_get"
+            rows = [dict(op=op, group="aux", device=7, supplies=[dict(name="vdd", consumer=19)])]
+            env = dict(regulator_bulk=dict(transactions=rows))
+            table = dict(arch=arch, imports=[dict(name=op, kind="function", branches=1)])
+            names = driver_types(env, arch, lambda: table)
+            self.assertEqual(names, ["regulator_bulk_data"])
+            with self.assertRaisesRegex(ValueError, "direct"):
+                driver_types(env, arch, lambda: dict(arch=arch, imports=[]))
+            with self.assertRaisesRegex(ValueError, "layout"):
+                module_options(kernel, module, {"environment": env})
+            for layout, size, consumer, load, ret in (
+                    ("supply-consumer-ret", 3 * word, word, None, 2 * word),
+                    ("supply-load-consumer-ret", 4 * word, 2 * word, word, 3 * word),
+                    ("supply-consumer-load-ret", 2 * word + 8, word, 2 * word, 2 * word + 4)):
+                members = [member("supply", 0, word, "const char *"),
+                           member("consumer", consumer, word, "struct regulator *"),
+                           member("ret", ret, 4, "int32_t")]
+                if load:
+                    members.append(member("init_load_uA", load, 4, "int32_t"))
+                if ret + 4 < size:
+                    members.append(dict(kind="padding", name="", offset=ret + 4, size=4,
+                                        bitOffset=8 * (ret + 4)))
+                record = dict(origin="btf", name=names[0], defined=True, kind="struct",
+                              size=size, members=members)
+                selected = driver_layouts([record], names, i386=word == 4)
+                self.assertEqual(selected, dict(regulator_bulk=layout))
+                query = dict(driver_reader=lambda: selected, driver_objects=lambda _: None)
+                ready = module_options(kernel, module, {"environment": env}, **query)
+                self.assertEqual(ready["environment"]["regulator_bulk"]["layout"], layout)
+                self.assertNotIn("layout", env["regulator_bulk"])
+                bad = dict(regulator_bulk=dict(transactions=rows, layout="different"))
+                with self.assertRaisesRegex(ValueError, "conflicts"):
+                    module_options(kernel, module, {"environment": bad}, **query)
+                for item in members:
+                    if item["kind"] == "field":
+                        item["offset"] += 4
+                        with self.assertRaises(ValueError):
+                            driver_layouts([record], names, i386=word == 4)
+                        item["offset"] -= 4
+
+    def test_regulator_groups_validate_partial_lookup_and_unwind(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            maximum = (1 << (32 if arch == "x86" else 64)) - 4096
+            supply = dict(name="main", consumer=hex(maximum))
+            other = dict(name="aux", consumer=55, init_load_uA=120)
+            get = dict(op="regulator_bulk_get", group="bus", device=21, supplies=[supply, other])
+            failed = dict(get, errno=517, failed_index=1, supplies=[supply, dict(name="aux")])
+            managed = dict(get, op="devm_regulator_bulk_get_exclusive")
+            enable = dict(op="regulator_bulk_enable", group="bus")
+            disable = dict(op="regulator_bulk_disable", group="bus")
+            free = dict(op="regulator_bulk_free", group="bus")
+
+            def prepare(rows, layout="supply-consumer-load-ret", **kwargs):
+                bulk = dict(layout=layout, transactions=rows)
+                return module_options(kernel, module, dict(environment=dict(regulator_bulk=bulk)), **kwargs)
+
+            rows = [failed, get, dict(enable, errors=[0, 5]), enable, enable, disable,
+                    dict(disable, errno=5), disable, free, managed]
+            self.assertEqual(prepare(rows)["environment"]["regulator_bulk"]["transactions"], rows)
+            with self.assertRaisesRegex(ValueError, "regulator_bulk"):
+                prepare(rows, kernel_id="vmlinux")
+            with self.assertRaisesRegex(ValueError, "regulator_bulk"):
+                prepare(rows, layout="supply-consumer-ret")
+            for bad in ([], [failed, enable], [get, get], [get, disable], [get, free, free],
+                        [managed, free], [get, enable, free], [dict(get, device=maximum + 1)],
+                        [get, dict(managed, group="aux")], [dict(get, supplies=[supply, supply])],
+                        [dict(get, errno=5, failed_index=1)], [dict(failed, failed_index=2)],
+                        [dict(get, supplies=[dict(other, init_load_uA=-1)])],
+                        [get, dict(enable, errors=[5, 4096])], [get, dict(enable, errors=[True, 0])],
+                        [get, dict(enable, errors=[0])], [get, dict(enable, errors=[1, 0]), disable],
+                        [get, enable, dict(disable, errno=16), free]):
+                with self.subTest(arch=arch, rows=bad), self.assertRaisesRegex(ValueError, "regulator_bulk"):
+                    prepare(bad)
+
     def test_clock_observations_match_lifetime_and_guest_word_size(self):
         for arch in ("x86", "x86_64", "aarch64"):
             kernel, _ = images(arch)

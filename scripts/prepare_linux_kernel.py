@@ -633,6 +633,87 @@ def check_device_tree(arch, nodes):
                 raise ValueError("device_tree requires up to 4096 hex properties within 1 MiB")
 
 
+REGULATOR_LAYOUTS = ("supply-consumer-ret", "supply-load-consumer-ret", "supply-consumer-load-ret")
+
+
+def check_regulator_bulk(arch, spec, *, infer=False):
+    """Verify ownership, error results and the reference depth for each live array."""
+    maximum = (1 << (32 if arch == "x86" else 64)) - 4096
+    if not isinstance(spec, dict) or spec.keys() - {"layout", "transactions"}:
+        raise ValueError("regulator_bulk requires a layout and transactions")
+    layout = spec.get("layout", REGULATOR_LAYOUTS[2] if infer else None)
+    if layout not in REGULATOR_LAYOUTS:
+        raise ValueError("unsupported regulator_bulk layout")
+    rows = spec.get("transactions")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 4096:
+        raise ValueError("regulator_bulk requires 1 to 4096 transactions")
+
+    def require(condition):
+        if not condition:
+            raise ValueError(f"invalid regulator_bulk.transactions[{i}] or group lifetime")
+
+    def number(value, high=4095, low=0):
+        value = guest_unsigned(value)
+        require(value is not None and low <= value <= high)
+        return value
+
+    acquisitions, handles, live = set(), set(), {}
+    total = 0
+    for i, row in enumerate(rows):
+        require(isinstance(row, dict))
+        op, group = row.get("op"), row.get("group")
+        require(kernel_name(group, 128))
+        error = number(row.get("errno", 0))
+        if op in ("regulator_bulk_get", "devm_regulator_bulk_get", "devm_regulator_bulk_get_exclusive"):
+            acquisitions.add(op)
+            require(group not in live and row.keys() <=
+                    {"op", "group", "device", "supplies", "errno", "failed_index"})
+            number(row.get("device"), maximum, 1)
+            supplies = row.get("supplies")
+            require(isinstance(supplies, list) and 1 <= len(supplies) <= 64)
+            total += len(supplies)
+            require(total <= 4096 and (error or "failed_index" not in row))
+            stop = number(row.get("failed_index", 0), len(supplies) - 1) if error else len(supplies)
+            members = set()
+            for j, supply in enumerate(supplies):
+                require(isinstance(supply, dict) and supply.keys() <= {"name", "consumer", "init_load_uA"}
+                        and kernel_name(supply.get("name"), 256))
+                if "init_load_uA" in supply:
+                    require(layout != REGULATOR_LAYOUTS[0])
+                    number(supply["init_load_uA"], 0x7fffffff)
+                if j < stop:
+                    handle = number(supply.get("consumer"), maximum, 1)
+                    require(handle not in members and handle not in handles)
+                    members.add(handle)
+                else:
+                    require("consumer" not in supply)
+            if not error:
+                live[group] = (members, op != "regulator_bulk_get", 0)
+                handles.update(members)
+            continue
+        require(group in live)
+        members, managed, depth = live[group]
+        if op == "regulator_bulk_enable":
+            require(row.keys() <= {"op", "group", "errors"})
+            errors = row.get("errors", [0] * len(members))
+            require(isinstance(errors, list) and len(errors) == len(members))
+            if not sum(number(n) for n in errors):
+                depth += 1
+        elif op == "regulator_bulk_disable":
+            require(depth and row.keys() <= {"op", "group", "errno"})
+            if not error:
+                depth -= 1
+        elif op == "regulator_bulk_free":
+            require(not managed and not depth and row.keys() == {"op", "group"})
+            handles.difference_update(members)
+            del live[group]
+            continue
+        else:
+            raise ValueError("unsupported regulator_bulk operation")
+        live[group] = (members, managed, depth)
+    return sorted(acquisitions)
+
+
 def check_clocks(arch, spec):
     maximum = (1 << (32 if arch == "x86" else 64)) - 1
     address = maximum - 4095
@@ -1883,6 +1964,8 @@ def driver_btf_types(names, arch, *, module_btf=False, environment=None):
     fixed = {"ts_ops", "notifier_block", "work_struct", "list_head", "driver_attribute",
              "timer_list", "hlist_node", "delayed_work", "irq_domain_ops"}
     requested = list(MUTEX_TYPES) if "mutex" in names else []
+    if "regulator_bulk_data" in names:
+        requested.append("regulator_bulk_data")
     if "urb" in names:
         requested.extend(URB_TYPES)
     if "usb_driver" in names:
@@ -1907,7 +1990,7 @@ def driver_btf_types(names, arch, *, module_btf=False, environment=None):
         if "rwlock_layout" in environment:
             requested.extend(RWLOCK_TYPES)
     if set(names).difference(fixed, requested) or (module_btf and not requested):
-        raise ValueError("i386 driver BTF supports locks, TTYs, USB requests, timers and deferred work")
+        raise ValueError("i386 driver BTF supports locks, TTYs, USB requests, regulator groups, timers and deferred work")
     return list(dict.fromkeys(requested))
 
 
@@ -1981,6 +2064,7 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
     hotplug = any("cpuhp" in r for r in records)
     notifier = any("bus_notifier" in r for r in records)
     serial_driver = any("uart_driver" in r for r in records)
+    regulators = "regulator_bulk" in env
     urb = "usb_urb_size" in env
     generic_netlink = any("genl_family" in r for r in records)
     pv_query = has_pv_cpuid(env)
@@ -2046,11 +2130,11 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
     objects = [key for key in DRIVER_OBJECTS if any(key in r for r in records)]
     if not any((buses, direct_buses, hotplug, notifier, serial, usb_parent, created_class, heap_class,
                 character, objects, fixed_objects, cache_args, platform_calls, transport_calls, irq_calls,
-                generic_netlink, pv_query, serial_driver, urb,
+                generic_netlink, pv_query, serial_driver, urb, regulators,
                 "x86_cpu" in env, "rwsem_layout" in env, "mutex_layout" in env)):
         if not names and not i386_array and "rwlock_layout" not in env and not optional:
             raise ValueError("--driver-layouts requires deferred_work, module_timers, xarray_mark_shift, x86_cpu, "
-                             "pv_cpuid, genl_family, uart_driver, usb_urb_size, "
+                             "pv_cpuid, genl_family, uart_driver, usb_urb_size, regulator_bulk, "
                              "rwsem_layout, mutex_layout, rwlock_layout, "
                              "proc_mkdir, proc_net_mkdir, proc_create_net_single, kobject_create_and_add, "
                              "io_region, irq_action, rhashtable, net_device, "
@@ -2083,6 +2167,10 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
         direct(("uart_register_driver",), "expected one direct uart_register_driver import")
         if arch != "x86":
             names.append("uart_driver")
+    if regulators:
+        for op in check_regulator_bulk(arch, env["regulator_bulk"], infer=True):
+            direct((op,), f"expected a direct {op} import")
+        names.append("regulator_bulk_data")
     if urb:
         direct(("usb_alloc_urb",), "expected one direct usb_alloc_urb import")
         names.extend(URB_TYPES)
@@ -2529,6 +2617,30 @@ def driver_layouts(types, names, *, i386=False, mutex_layout=None, pernet_member
         require_field(members, "cons", 40, 8, "struct console *")
         require_field(members, "state", 48, 8, "struct uart_state *")
         require_field(members, "tty_driver", 56, 8, "struct tty_driver *")
+
+    if "regulator_bulk_data" in names:
+        word = 4 if i386 else 8
+        bulk = struct("regulator_bulk_data", word)
+        # The CLI also emits interior and tail padding on LP64.
+        members = [m for m in bulk["members"] if m["kind"] != "padding"]
+        require_field(members, "supply", 0, word, "const char *")
+        # Older descriptors have no initial load. The two four-field ABIs
+        # share a size on i386, so check every field, including the order.
+        variants = ((3 * word, word, None, 2 * word),
+                    (4 * word, 2 * word, word, 3 * word),
+                    (2 * word + 8, word, 2 * word, 2 * word + 4))
+        consumer = offset(bulk, "consumer", word, "struct regulator *", word)
+        for layout, (size, pos, load, status) in zip(REGULATOR_LAYOUTS, variants):
+            if (bulk["size"] != size or consumer != pos or
+                    len(members) != (3 if load is None else 4)):
+                continue
+            require_field(members, "ret", status, 4, "int32_t")
+            if load is not None:
+                require_field(members, "init_load_uA", load, 4, "int32_t")
+            layouts["regulator_bulk"] = layout
+            break
+        else:
+            raise ValueError("unsupported regulator_bulk_data layout for the guest ABI")
 
     if "urb" in names:
         word = 4 if i386 else 8
@@ -3227,7 +3339,7 @@ def check_linked_options(env, target, kernel_id):
     for key in ("kernel_page_size", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid", "rwsem_layout", "import_kinds", "import_data", "share_imports", "per_cpu",
                 "module_timers", "kernel_warnings",
                 "driver_policy", "deferred_work", "kernel_thread", "usb_urb_size", "dmi", "module_requests", "module_parameters",
-                "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "regmap", "clocks", "gpio",
+                "device_tree", "firmware", "io_mappings", "port_io", "user_buffer", "random_bytes_hex", "jiffies", "delays", "regmap", "clocks", "regulator_bulk", "gpio",
                 "i2c", "smbus", "usb_control", "sk_buff_layout", "spinlock_layout", "rwlock_layout", "waitqueue_abi", "xarray_mark_shift",
                 "mutex_layout", "mutex_owner", "rwsem_reader_release"):
         if key in env:
@@ -3343,7 +3455,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             raise ValueError("standalone helper options require a module")
         for name in ("gki", "kernel_page_size", "waitqueue_abi", "spinlock_layout", "xarray_mark_shift",
                      "module_timers", "kernel_warnings", "dependency_lifecycle",
-                     "usb_control", "i2c", "smbus", "regmap", "clocks", "gpio", "device_tree",
+                     "usb_control", "i2c", "smbus", "regmap", "clocks", "regulator_bulk", "gpio", "device_tree",
                      "sk_buff_layout", "driver_registrations", "deferred_work", "kernel_thread", "usb_urb_size", "driver_policy", "dmi",
                      "import_kinds", "import_data", "user_buffer", "random_bytes_hex", "per_cpu", "module_requests", "module_parameters",
                      "share_imports", "firmware", "io_mappings", "port_io", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid",
@@ -3435,12 +3547,12 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
         if arch == "x86":
             registrations = env.get("driver_registrations", [])
             driver_fields = ("xarray_mark_shift", "deferred_work", "x86_cpu", "module_timers",
-                             "rwsem_layout", "usb_urb_size", "mutex_layout", "rwlock_layout")
+                             "rwsem_layout", "usb_urb_size", "regulator_bulk", "mutex_layout", "rwlock_layout")
             if (gki_from_image or
                     (driver_reader and (not driver_objects or
                                         not registrations and not any(k in env for k in driver_fields)))):
                 raise ValueError("i386 layout queries require a supported registration, "
-                                 "deferred work, module timers, usb_urb_size, x86_cpu, rwsem_layout, "
+                                 "deferred work, module timers, usb_urb_size, regulator_bulk, x86_cpu, rwsem_layout, "
                                  "mutex_layout, rwlock_layout or XArray")
             if "deferred_work" in env:
                 work = env["deferred_work"]
@@ -3491,7 +3603,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                        "xarray_mark_shift", "share_imports", "sk_buff_layout",
                        "mutex_layout", "mutex_owner", "rwsem_reader_release",
                        "user_buffer", "kstrtobool", "match_number", "random_bytes_hex", "usb_control",
-                       "usb_urb_size", "i2c", "regmap", "smbus", "clocks", "gpio", "device_tree"}
+                       "usb_urb_size", "i2c", "regmap", "smbus", "clocks", "regulator_bulk", "gpio", "device_tree"}
             extra = env.keys() - allowed
             if extra:
                 raise ValueError("unsupported i386 module field " + min(extra))
@@ -3669,6 +3781,14 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             check_x86_cpu(env["x86_cpu"], arch, selected)
         if "x86_cpuid" in env:
             check_x86_cpuid(env, arch, selected)
+        if "regulator_bulk" in env:
+            bulk = env["regulator_bulk"]
+            if selected is not None:
+                expected = selected.get("regulator_bulk")
+                if not isinstance(bulk, dict) or not expected or bulk.get("layout", expected) != expected:
+                    raise ValueError("kernel BTF conflicts with regulator_bulk")
+                bulk["layout"] = expected
+            check_regulator_bulk(arch, bulk)
         if "usb_urb_size" in env:
             size = env["usb_urb_size"]
             if selected is not None:

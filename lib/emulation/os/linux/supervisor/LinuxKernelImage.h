@@ -343,6 +343,34 @@ llvm::Expected<std::vector<KernelDelay>>
 decodeDelays(const llvm::json::Value &Input, const KernelTime &Initial,
              const linux_model::GKIContract *GKI, uint64_t WordMax);
 
+/// Ordered Linux regulator_bulk_data calls. Offsets and stride are
+/// selected from the exact guest layout, including the optional load field.
+struct KernelRegulators {
+  struct Supply {
+    std::string Name;
+    uint64_t Consumer = 0;
+    uint32_t Load = 0;
+  };
+  struct Group {
+    uint64_t Address = 0;
+    std::vector<Supply> Supplies;
+  };
+  struct Transaction {
+    std::string Function;
+    size_t Index = 0;
+    uint64_t Device = 0;
+    uint32_t Error = 0;
+    std::vector<uint32_t> Errors;
+    size_t Live = 0, Enabled = 0;
+  };
+  unsigned Stride = 0, Consumer = 0, Load = 0, Status = 0;
+  std::vector<Group> Groups;
+  std::vector<Transaction> Transactions;
+  size_t Next = 0;
+};
+llvm::Expected<KernelRegulators>
+decodeRegulators(const llvm::json::Value &Input, bool I386);
+
 /// Clock calls carry validated argument words and the reference counts
 /// that become visible only after a successful replay of each call.
 struct KernelClocks {
@@ -614,6 +642,7 @@ struct KernelServices {
   /// Kernel ABI granule for helpers such as sysfs_emit. The checked
   /// execution backend still validates memory in its own mapping units.
   std::optional<uint32_t> KernelPageSize;
+  KernelRegulators Regulators;
   KernelClocks Clocks;
   std::vector<GPIOTransaction> GPIO;
   size_t NextGPIO = 0, LiveGPIO = 0;
@@ -696,6 +725,9 @@ struct KernelServices {
   llvm::Expected<uint64_t> waitQueueCall(ExecutionBackend &CPU,
                                          llvm::StringRef Name, uint64_t Head,
                                          uint64_t Entry, uint32_t State);
+  llvm::Error regulatorCall(ExecutionBackend &CPU, const IntegerABI &ABI,
+                            llvm::StringRef Name,
+                            llvm::ArrayRef<uint64_t> Args);
   llvm::Error clockCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                         llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
   llvm::Error gpioCall(ExecutionBackend &CPU, const IntegerABI &ABI,
