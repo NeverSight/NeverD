@@ -117,6 +117,48 @@ isClosingFrameRestore(const LowFunc &Low, const BinaryImage *Image,
   });
 }
 
+// Once the entry search has missed a block, root one representative of
+// each source SCC of the real graph. A downstream join can have a smaller
+// block number than either of its sources. Its number alone cannot make it
+// an independent entry.
+static void addSourceRoots(llvm::ArrayRef<std::vector<int>> Succs,
+                           llvm::ArrayRef<std::vector<int>> Preds,
+                           llvm::ArrayRef<int> FinishOrder,
+                           std::vector<int> &Roots) {
+  const int N = static_cast<int>(FinishOrder.size());
+  std::vector<int> SccOf(N, -1);
+  std::vector<int> Representatives;
+  llvm::SmallVector<int> Worklist;
+  for (int Start : llvm::reverse(FinishOrder)) {
+    if (SccOf[Start] != -1)
+      continue;
+    const int Scc = static_cast<int>(Representatives.size());
+    int First = Start;
+    Worklist.push_back(Start);
+    SccOf[Start] = Scc;
+    while (!Worklist.empty()) {
+      const int B = Worklist.pop_back_val();
+      First = std::min(First, B);
+      for (int P : Preds[B])
+        if (P >= 0 && P < N && SccOf[P] == -1) {
+          SccOf[P] = Scc;
+          Worklist.push_back(P);
+        }
+    }
+    Representatives.push_back(First);
+  }
+
+  std::vector<bool> HasIncoming(Representatives.size(), false);
+  for (int B = 0; B < N; ++B)
+    for (int S : Succs[B])
+      if (S >= 0 && S < N && SccOf[B] != SccOf[S])
+        HasIncoming[SccOf[S]] = true;
+  // Block zero is always an entry, even with incoming edges.
+  for (size_t I = 0; I < Representatives.size(); ++I)
+    if (!HasIncoming[I] && Representatives[I] != 0)
+      Roots.push_back(Representatives[I]);
+}
+
 void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
   if (Func.Blocks.empty())
     return;
@@ -162,66 +204,56 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     for (int S : FlowSuccs[B])
       FlowPreds[S].push_back(B);
 
-  // Root one representative of every source SCC in the real CFG, plus the
-  // architectural function entry even if malformed input gives it an incoming
-  // edge.  Choosing the first merely-unreached block is order-dependent: a
-  // downstream SCC can have a smaller block id than its true source and would
-  // then acquire a fictitious independent-entry role.
-  std::vector<int> FinishOrder;
-  std::vector<bool> VisitedForSCC(N, false);
-  for (int Start = 0; Start < N; ++Start) {
-    if (VisitedForSCC[Start])
-      continue;
-    std::vector<std::pair<int, size_t>> Worklist;
-    VisitedForSCC[Start] = true;
-    Worklist.push_back({Start, 0});
-    while (!Worklist.empty()) {
-      const int B = Worklist.back().first;
-      size_t &Next = Worklist.back().second;
-      if (Next < FlowSuccs[B].size()) {
+  // If entry reaches every block, its SCC is the only source. Its
+  // postorder is already the real-block part of the dominator walk.
+  auto &Roots = FlowSuccs[VirtualRoot];
+  Roots.push_back(0);
+  std::vector<bool> IsRoot(N, false);
+  llvm::SmallVector<int> RPO;
+  {
+    std::vector<bool> Visited(N, false);
+    llvm::SmallVector<std::pair<int, size_t>> Worklist;
+    auto Visit = [&](int Start) {
+      if (Visited[Start])
+        return;
+      Visited[Start] = true;
+      Worklist.emplace_back(Start, 0);
+      while (!Worklist.empty()) {
+        auto &[B, Next] = Worklist.back();
+        if (Next == FlowSuccs[B].size()) {
+          RPO.push_back(B);
+          Worklist.pop_back();
+          continue;
+        }
         const int S = FlowSuccs[B][Next++];
-        if (S >= 0 && S < N && !VisitedForSCC[S]) {
-          VisitedForSCC[S] = true;
-          Worklist.push_back({S, 0});
+        if (S >= 0 && S < N && !Visited[S]) {
+          Visited[S] = true;
+          Worklist.emplace_back(S, 0);
         }
-        continue;
       }
-      FinishOrder.push_back(B);
-      Worklist.pop_back();
+    };
+    Visit(0);
+    if (RPO.size() != Func.Blocks.size()) {
+      for (int B = 1; B < N; ++B)
+        Visit(B);
+      addSourceRoots(FlowSuccs, FlowPreds, RPO, Roots);
+      // The discovery walk can precede a real source with its join.
+      // Walk again in source order for dominance and liveness.
+      RPO.clear();
+      std::fill(Visited.begin(), Visited.end(), false);
+      for (int Root : Roots)
+        Visit(Root);
     }
   }
-
-  std::vector<int> SccOf(N, -1);
-  std::vector<std::vector<int>> SccBlocks;
-  for (auto It = FinishOrder.rbegin(); It != FinishOrder.rend(); ++It) {
-    const int Start = *It;
-    if (SccOf[Start] != -1)
-      continue;
-    const int Scc = static_cast<int>(SccBlocks.size());
-    SccBlocks.emplace_back();
-    std::vector<int> Worklist{Start};
-    SccOf[Start] = Scc;
-    while (!Worklist.empty()) {
-      const int B = Worklist.back();
-      Worklist.pop_back();
-      SccBlocks[Scc].push_back(B);
-      for (int P : FlowPreds[B])
-        if (P >= 0 && P < N && SccOf[P] == -1) {
-          SccOf[P] = Scc;
-          Worklist.push_back(P);
-        }
-    }
+  for (int Root : Roots) {
+    IsRoot[Root] = true;
+    FlowPreds[Root].push_back(VirtualRoot);
   }
+  RPO.push_back(VirtualRoot);
+  std::reverse(RPO.begin(), RPO.end());
 
-  std::vector<bool> SccHasIncoming(SccBlocks.size(), false);
-  for (int B = 0; B < N; ++B)
-    for (int S : FlowSuccs[B])
-      if (S >= 0 && S < N && SccOf[B] != SccOf[S])
-        SccHasIncoming[SccOf[S]] = true;
-
-  std::vector<int> Roots;
   // Variables some root other than the entry reads on arrival.
-  std::vector<std::set<int>> PhiLiveIn(N);
+  std::vector<std::set<int>> PhiLiveIn;
   std::set<int> NonEntryRootLiveIns;
   // How many leading ops of the function entry are its live-in copies.
   size_t EntrySeedPrefix = 0;
@@ -231,62 +263,13 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     uint64_t Bytes;
   };
   std::map<int, llvm::SmallVector<SharedFrame, 2>> SharedStackFrames;
-  std::vector<bool> IsRoot(N, false);
-  auto AddRoot = [&](int Root) {
-    if (Root < 0 || Root >= N || IsRoot[Root])
-      return;
-    IsRoot[Root] = true;
-    Roots.push_back(Root);
-  };
-  AddRoot(0);
-  for (size_t Scc = 0; Scc < SccBlocks.size(); ++Scc) {
-    if (SccHasIncoming[Scc] || SccBlocks[Scc].empty())
-      continue;
-    AddRoot(*std::min_element(SccBlocks[Scc].begin(), SccBlocks[Scc].end()));
-  }
-
-  for (int Root : Roots)
-    AddFlowEdge(VirtualRoot, Root);
-  for (auto &Preds : FlowPreds)
-    Preds.clear();
-  for (int B = 0; B < GraphN; ++B)
-    for (int S : FlowSuccs[B])
-      FlowPreds[S].push_back(B);
 
   // Reverse post-order + immediate dominators (Cooper-Harvey-Kennedy), computed
   // up front because both the live-in analysis (Step 0) and the dominance
   // frontiers (Step 2) need them.
-  std::vector<int> RPO;
   std::vector<int> RPONum(GraphN, -1);
-  {
-    std::vector<bool> Visited(GraphN, false);
-    std::vector<std::pair<int, size_t>> Stk;
-    Stk.reserve(GraphN);
-    Visited[VirtualRoot] = true;
-    Stk.push_back({VirtualRoot, 0});
-    while (!Stk.empty()) {
-      int B = Stk.back().first;
-      size_t I = Stk.back().second;
-      auto &Succs = FlowSuccs[B];
-      if (I < Succs.size()) {
-        Stk.back().second = I + 1;
-        int S = Succs[I];
-        if (S < 0 || S >= GraphN)
-          continue;
-        if (!Visited[S]) {
-          Visited[S] = true;
-          Stk.push_back({S, 0});
-        }
-      } else {
-        RPO.push_back(B);
-        Stk.pop_back();
-      }
-    }
-    std::reverse(RPO.begin(), RPO.end());
-
-    for (int I = 0; I < static_cast<int>(RPO.size()); ++I)
-      RPONum[RPO[I]] = I;
-  }
+  for (int I = 0; I < static_cast<int>(RPO.size()); ++I)
+    RPONum[RPO[I]] = I;
 
   std::vector<int> IDom(GraphN, -1);
   IDom[VirtualRoot] = VirtualRoot;
@@ -753,10 +736,13 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     // Per-block upward-exposed uses (read before any local definition) and
     // kills (definitions, alias-expanded), plus a representative MedVar per Id
     // for materialising the self-copy.
-    std::vector<std::set<int>> UEVar(N), VarKill(N);
+    std::vector<std::set<int>> UEVar(N);
+    // Live-ins are visited in id order for seeding. The kills only
+    // answer membership queries as uses cross definitions.
+    std::vector<llvm::SmallDenseSet<int>> VarKill(N);
     std::map<int, MedVar> VarOfId;
     for (int B = 0; B < N; ++B) {
-      std::set<int> &Kill = VarKill[B];
+      auto &Kill = VarKill[B];
       for (auto &Op : Func.Blocks[B].Ops) {
         for (uint8_t I = 0; I < Op.NumInputs; ++I) {
           const auto &Inp = Op.Inputs[I];
