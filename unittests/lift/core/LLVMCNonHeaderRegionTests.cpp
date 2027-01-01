@@ -2612,6 +2612,65 @@ uint32_t missing(void) { __builtin_trap(); }
   }
 }
 
+TEST(LLVMCImageRegions, APrivateReadCanLeaveTheOtherArmInPlace) {
+  // The live path already falls into join. Each read must remain
+  // under its test, with its own copy on the way to that same join.
+  for (bool Reverse : {false, true}) {
+    SCOPED_TRACE(Reverse);
+    auto IR = guardedReadProgram("i32", "", R"(  %result = phi i32
+    [ %n, %first ], [ %seed, %second ], [ %seed, %start ], [ %v, %s0 ])");
+    replaceAll(IR, "label %join, label %start", R"(label %split, label %start
+split:
+  %bad = call i32 @missing()
+  call void @observe(i32 10, i32 %bad)
+  %pick = icmp ult i32 %n, 2
+  br i1 %pick, label %first, label %second
+first:
+  %one = call i32 @missing()
+  call void @observe(i32 8, i32 %one)
+  br label %join
+second:
+  %two = call i32 @missing()
+  call void @observe(i32 9, i32 %two)
+  br label %join)");
+    if (Reverse)
+      replaceAll(IR, "label %first, label %second",
+                 "label %second, label %first");
+    replaceAll(IR, "ret i32 %seed", "ret i32 %result");
+    neverd::BinaryImage Image;
+    ExerciseSymbols Debug;
+    const auto C = emit(IR, &Image, &Debug);
+    const llvm::StringRef Text(C);
+    EXPECT_LE(Text.count("goto "), 3u) << C;
+    EXPECT_FALSE(Text.contains("L_first:")) << C;
+    EXPECT_FALSE(Text.contains("L_second:")) << C;
+    EXPECT_EQ(Text.count("__builtin_trap()"), 3u) << C;
+    EXPECT_EQ(Text.count("observe(8, "), 1u) << C;
+    EXPECT_EQ(Text.count("observe(9, "), 1u) << C;
+    for (bool First : {false, true}) {
+      const auto At = C.find(First ? "observe(8, " : "observe(9, ");
+      const auto Copy = C.find(First ? " = n;" : " = seed;", At);
+      EXPECT_LT(At, Copy) << C;
+      EXPECT_LT(Copy, C.find("goto L_join;", At)) << C;
+    }
+    auto H = harness(R"(
+      if (n < 7) continue;
+      if (n > 9) {
+        if (n > 17) expect(1, n+1);
+        for (int i = 5; i >= 0; --i)
+          if (!i || n > 11 + i) expect(i+2, n);
+      }
+      expect(14, seed);
+      expected = n > 9 ? n + 1 : seed;
+    )");
+    H += R"(
+uint32_t live(uint32_t x) { return x + 1; }
+uint32_t missing(void) { __builtin_trap(); }
+)";
+    runOracle(IR, C, H);
+  }
+}
+
 TEST(LLVMCImageRegions, APlacedJoinDoesNotForceBothArmsToJump) {
   // The normal path already fell into join. At first, invert the
   // decision so its other arm can fall through to second. Keep the

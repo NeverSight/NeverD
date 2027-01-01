@@ -140,7 +140,7 @@ struct GuardedSections {
 
   void closeGroups();
   void foldSideArms(llvm::ArrayRef<unsigned> Next,
-                    llvm::ArrayRef<unsigned> Start);
+                    llvm::ArrayRef<unsigned> Start, auto Restore);
 
   static bool shallow(const Region::List &Code, unsigned Limit) {
     for (const auto &R : Code)
@@ -351,7 +351,8 @@ void GuardedSections::closeGroups() {
 // test can also share the original fallthrough. Do this after choosing
 // chains: taking an arm early can cost another section its fallthrough.
 void GuardedSections::foldSideArms(llvm::ArrayRef<unsigned> Next,
-                                   llvm::ArrayRef<unsigned> Start) {
+                                   llvm::ArrayRef<unsigned> Start,
+                                   auto Restore) {
   const unsigned Count = Sections.size();
   unsigned Limit = 0;
   for (unsigned I = 0; I < Count; ++I) {
@@ -402,8 +403,15 @@ void GuardedSections::foldSideArms(llvm::ArrayRef<unsigned> Next,
     if (!rebuild({S.Layout.front(), At}, Combined, Limit))
       continue;
     const auto &Plan = Combined.Control.Code;
-    if (Plan.empty() || Plan.back().K != Region::Body ||
-        Combined.Layout[Plan.back().Index] != Fall)
+    if (Plan.empty() || Plan.back().K != Region::Body)
+      continue;
+    // The local planner can put a private read last and jump past
+    // it to the reserved successor. Keep the read under its own
+    // test, together with the incoming and outgoing PHI copies.
+    if (Combined.Layout[Plan.back().Index] != Fall &&
+        (Split || Step.Size != 1 ||
+         Combined.Layout[Plan.back().Index] != Exit ||
+         !Restore(Combined, At, Fall)))
       continue;
     if (Split)
       --Sections[Next[I]].Incoming;
@@ -546,7 +554,8 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
   // may include one straight-line block. Keep the whole path and its
   // copies together under the inverted test.
   auto Free = [&](unsigned To) { return !Placed[To] && !Follows[To]; };
-  auto Alternate = [&](LabeledSection &S, bool AllowBody, auto Accept) {
+  auto Alternate = [&](LabeledSection &S, bool AllowBody, auto Accept,
+                       std::optional<unsigned> PrivateRead = std::nullopt) {
     auto &Code = S.Control.Code;
     if (Code.empty() || Code.back().K != Region::Body)
       return Count;
@@ -570,9 +579,13 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
       if (Else->Index >= S.Size)
         return Count;
       const auto &Work = Blocks[S.Layout[Else->Index]];
-      if (Work.Edges.size() != 1 || Work.Switch || Work.KeepGuard)
+      if (Work.Edges.size() != 1 || Work.Switch ||
+          (PrivateRead ? S.Layout[Else->Index] != *PrivateRead
+                       : Work.KeepGuard))
         return Count;
       IncludeCopies();
+    } else if (PrivateRead) {
+      return Count;
     }
     if (Else == Code.begin())
       return Count;
@@ -698,7 +711,12 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
     }
   }
 
-  Groups.foldSideArms(Next, Start);
+  Groups.foldSideArms(
+      Next, Start, [&](LabeledSection &S, unsigned At, unsigned Fall) {
+        return Alternate(
+                   S, true, [&](unsigned To) { return To == Which[Fall]; },
+                   At) != Count;
+      });
   std::vector<LabeledSection> Order;
   Order.reserve(Count);
   for (unsigned I : Heads) {
