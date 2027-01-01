@@ -26185,6 +26185,19 @@ inside guards. Verify the entire path to the return first. The operations
 before each test stay before it; each report runs only on its original
 edge. A reporting function that can return does not end a failure path.
 
+HighC can show nested rejections of distinct scalar constants as one
+`switch` on the same integer local. Each accepted value reaches the same
+continuation, the default returns, and each case keeps the address of
+its own comparison. A repeated load or an intervening write is not such
+a test. For a loop exit, keep a short-circuited indirect read in its
+own guard: a cursor check must still precede its sentinel read.
+Never split an eager bitwise operator this way.
+
+At the end of a void function a single predicated word store can show
+both arms of a flag update. Require a single bit and its complement on
+the same integer, an ordinary store and a simple destination. Each arm
+writes once with its original width and maps to the same instruction.
+
 HighC can return the value on each edge of a final if/else tree when
 every leaf assigns the same full-width integer result carrier. Check the
 whole tree first: an inherited value still needs the join. Keep each RHS

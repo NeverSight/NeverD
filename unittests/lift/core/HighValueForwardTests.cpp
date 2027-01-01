@@ -1029,6 +1029,142 @@ int main(void) {
   compileAndRun(Inherited + Check);
 }
 
+TEST(HighValueForward, ALoopGuardKeepsTheSentinelReadAfterTheNullCheck) {
+  HighStmt Break;
+  Break.Kind = StmtKind::Break;
+  for (bool Negated : {false, true}) {
+    auto Compare = Negated ? NdOp::INT_NOTEQUAL : NdOp::INT_EQUAL;
+    auto Present = op(Compare, input(), constant(0), true);
+    auto Peek = HighExpr::makeLoad(input(), NdType::makeInt(8, false));
+    auto More = op(Compare, Peek, constant(0), true);
+    auto Exit =
+        op(Negated ? NdOp::BOOL_AND : NdOp::BOOL_OR, Present, More, true);
+    if (Negated)
+      Exit = HighExpr::makeUnary(NdOp::BOOL_NOT, Exit);
+    auto Check = when(Exit, {Break});
+    auto F = function(
+        "check_guard",
+        {loop(constant(1), {Check, result(constant(1))}), result(constant(0))});
+    const auto C = emit({F});
+    EXPECT_EQ(llvm::StringRef(C).count("break;"), 2u) << C;
+    compileAndRun(C + R"(
+int main(void) {
+  uint64_t empty = 0, data = 2;
+  return check_guard(0) || check_guard((uintptr_t)&empty) ||
+         !check_guard((uintptr_t)&data);
+}
+)");
+  }
+}
+
+TEST(HighValueForward, ADirectFlagOrAnEagerOperatorIsNotACursorGuard) {
+  HighStmt Break;
+  Break.Kind = StmtKind::Break;
+  auto Test = [&](NdOp Kind, ExprPtr Address) {
+    auto Flag = HighExpr::makeLoad(Address, NdType::makeInt(8, false));
+    auto Done = op(Kind, op(NdOp::INT_EQUAL, input(), constant(0), true),
+                   op(NdOp::INT_EQUAL, Flag, constant(0), true), true);
+    auto F =
+        function("direct_flag",
+                 {loop(constant(1), {when(Done, {Break}), result(constant(1))}),
+                  result(constant(0))});
+    const auto C = emit({F});
+    EXPECT_EQ(llvm::StringRef(C).count("break;"), 1u) << C;
+  };
+  Test(NdOp::BOOL_OR, constant(0x1000));
+  Test(NdOp::INT_OR, input());
+}
+
+TEST(HighValueForward, AnAllowedSetKeepsTheAddressOfEachTest) {
+  auto Match = [](uint64_t Value) {
+    return op(NdOp::INT_NOTEQUAL, input(), constant(Value), true);
+  };
+  HighStmt Anchor;
+  Anchor.Kind = StmtKind::Block;
+  Anchor.Addr = 0x14;
+  auto Fail = result(constant(0));
+  auto Second = when(Match(7), {Fail});
+  Second.Addr = 0x18;
+  auto First = when(Match(3), {Anchor, Second});
+  First.Addr = 0x10;
+  auto F = function("allowed", {First, result(constant(1))});
+  const HighSourceMap Sources = {
+      observeHighStatement(F.Entry, {0x10, 1}, First),
+      observeHighStatement(F.Entry, {0x18, 1}, Second)};
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  const auto C = emit({F}, Arch::X64, &Map);
+  EXPECT_NE(C.find("switch ("), std::string::npos) << C;
+  bool Mapped = false;
+  for (const auto &A : Map.Anchors)
+    for (const auto &Occurrence : A.Occurrences)
+      if (Occurrence.Address == 0x18) {
+        EXPECT_LE(A.Span.Begin, C.find("case 7:"));
+        EXPECT_GT(A.Span.End, C.find("case 7:"));
+        Mapped = true;
+      }
+  EXPECT_TRUE(Mapped);
+  compileAndRun(C + R"(
+int main(void) {
+  for (unsigned i = 0; i != 16; ++i)
+    if (allowed(i) != (i == 3 || i == 7)) return 1;
+  return 0;
+}
+)");
+  auto NotASet = [&](const HighStmt &Other) {
+    auto G = function("not_set", {Other, result(constant(1))});
+    EXPECT_EQ(emit({G}).find("switch ("), std::string::npos);
+  };
+  // Do not move an intervening write or collect duplicate labels.
+  NotASet(when(Match(3), {assign(local(1), constant(9)), Second}));
+  NotASet(when(Match(7), {Second}));
+  // Two reads of memory need not see the same value.
+  auto Load = HighExpr::makeLoad(input(), NdType::makeInt(8, false));
+  auto A = Match(3), B = Match(7);
+  A->Operands[0] = B->Operands[0] = Load;
+  NotASet(when(A, {when(B, {Fail})}));
+}
+
+TEST(HighValueForward, AFinalFlagUpdateKeepsTheSameWordOnBothEdges) {
+  auto Word = NdType::makeInt(8, false);
+  auto Test = typedParameter(1, Word);
+  auto Yes = op(NdOp::INT_OR, local(2, Word), constant(32));
+  auto No = op(NdOp::INT_AND, local(2, Word), constant(~uint64_t(32)));
+  auto Value = op(NdOp::SELECT, Test, Yes);
+  Value->Operands.push_back(No);
+  Value->Type = Word;
+  auto Read = assign(local(2, Word), HighExpr::makeLoad(input(), Word));
+  auto F = function("set_flag", {Read, store(input(), Value), result(nullptr)});
+  F.Params.emplace_back("arg1", Word);
+  F.ReturnType = NdType::makeVoid();
+  F.ReturnsNoValue = true;
+  const auto C = emit({F});
+  EXPECT_NE(C.find("} else {"), std::string::npos) << C;
+  EXPECT_EQ(C.find("return;"), std::string::npos) << C;
+  compileAndRun(C + R"(
+int main(void) {
+  uint64_t a = UINT64_C(0x100000004);
+  set_flag((uintptr_t)&a, 1);
+  if (a != UINT64_C(0x100000024)) return 1;
+  set_flag((uintptr_t)&a, 0);
+  return a != UINT64_C(0x100000004);
+}
+)");
+  // The same complement may be an explicit operation in the IR.
+  auto Complement = HighExpr::makeUnary(NdOp::INT_NOT, constant(32));
+  Complement->Type = Word;
+  No->Operands[1] = Complement;
+  const auto Explicit = emit({F});
+  EXPECT_NE(Explicit.find("} else {"), std::string::npos) << Explicit;
+  auto Observed = F;
+  Observed.Body[1].ObservedStore = true;
+  EXPECT_EQ(emit({Observed}).find("} else {"), std::string::npos);
+  // Not a complementary clear. Don't invent a pair of flag operations.
+  No->Operands[1] = constant(3);
+  const auto Different = emit({F});
+  EXPECT_EQ(Different.find("} else {"), std::string::npos) << Different;
+}
+
 TEST(HighValueForward, OnlyTheEmptyFinalVoidJoinCanFallThrough) {
   HighStmt Write;
   Write.Kind = StmtKind::Store;
