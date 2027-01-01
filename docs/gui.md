@@ -273,15 +273,25 @@ With **Stack layout** on, double-click the HighC record (`frame_140003FE0`),
 `stack_storage`, `frame_base` or the LLVM C storage name (`frame0`) to go to
 the function entry.
 
+In **Assembly only**, a direct branch to a verified instruction in this
+listing names a local label, such as loc_11EC5. Double-click the reference
+or press Enter on it to go to the definition. Back returns to the branch.
+Copying the function includes the definitions. A selection copies only the
+selected text. GNU templates use local names starting with .L. Rust uses
+directional numeric labels with the address name in a comment. Indirect
+jumps, calls, constants and unverified targets keep their operands.
+
 The worker can also be built without Qt, either with `NEVERD_BUILD_WORKER=ON` in
 the root build or by configuring `tools/neverd-worker` standalone. The shipped
 worker never links the test engine.
 
 ## Layout
 
-Choose **Review tools** in Quick Start or **View → Review tools** in the
-workbench. Each tool opens a dockable tab without replacing the current
-program. Closing the tab hides it. Use the same menu to return.
+Open **Review tools** above **Display at startup** in the Quick Start
+sidebar, or choose **View → Review tools** in the workbench. These tools
+are independent of the selected recent file. Each opens a dockable tab
+without replacing the current program. Close the tab to hide it and use
+the same menu to return.
 
 By default, local drops on Quick Start or the workbench open these tabs:
 
@@ -354,7 +364,8 @@ available space. Its side pane holds the ways to start: **New** (N) asks for a
 file to disassemble over the quick start, which stays if you cancel, **Go** (G)
 or Escape works on your own and **Previous** (P) loads the selected recent
 file. A short mark at the start of a row shows what Enter will do, even
-while the pointer is over another row. Keyboard focus has a thin outline.
+while the pointer is over another row. A thin outline shows keyboard
+focus. In high contrast it sits inside the selected row.
 In Dark+ and Light+, the line icons distinguish **New**
 (green), **Go** (blue) and **Previous** (apricot). Hover over an action
 or focus it with the keyboard to emphasize its shortcut. Each recent file shows its
@@ -529,11 +540,11 @@ right in right-to-left languages. A bar animates only while it is on screen and
 NeverD is the active application. Without idle-time analysis the indicator stays
 idle until a query builds the reference index.
 
-Every window is a dock: drag tabs to split, stack or float them. A short
-grip marks the middle of a divider on hover. Drag anywhere along the
-divider to resize the panes. Each group's current tab shares the page
-background. The heavier title tells you which pane has focus, even in high
-contrast, where a line across the top marks each group's current tab.
+Every window is a dock: drag tabs to split, stack or float them. Rest the
+pointer anywhere on a divider to highlight its full length. The line
+stays lit as you drag to resize the panes. The current tab shares the
+page background. Its title becomes bolder when the pane has focus.
+In high contrast, a line across the top marks each group's current tab.
 A tab shows its close button while it is current or under the pointer.
 Docking tabs use the same style and close-button dimensions on every
 desktop. When tabs get crowded, long titles keep both ends so you can
@@ -1640,8 +1651,9 @@ choose from. In Python and in the model and baseline fields of Model
 Security Scan, use the file icon for one file and **Folder…** for a
 directory. These controls also work with the keyboard.
 
-The file chooser gives its sidebar room for common folder names when it
-opens. Drag the divider to make more room for folders or for the file list.
+The folder shortcuts in the file chooser have taller rows than the file
+list. The sidebar opens wide enough for common folder names. Drag the
+divider to give either side more room.
 Switching between list and detail views keeps the divider where you put it.
 
 In the Python and Lua windows, **Copy source** and **Export source…**
@@ -1781,7 +1793,9 @@ In a narrow window, the reminder about list commands moves above them.
 
 In **Jump anywhere** (G), the preview follows the typed destination until
 you select a match. Press ↓ to preview a candidate or ↑ from the first one
-to return to the typed expression. If an address or expression resolves
+to return to the typed expression. A short mark at the start of a row
+(an outline in high contrast) shows which match Return will use. Moving
+the pointer over another match does not change it. If an expression resolves
 without matching a name, the preview uses the full width. Clearing the field
 removes the previous preview and restores recent jumps. Select a recent
 item to enable **Jump** when the field is empty. Long expressions keep
@@ -1818,8 +1832,9 @@ or selected Hex View bytes; without a selection it uses the current item.
 The dialog shows editable inclusive address bounds, hexadecimal text, a C string
 literal or C byte arrays. **Copy** is highlighted for text formats. For raw
 bytes, **Save as...** is highlighted instead and Copy is unavailable. Return
-in an address field triggers neither action. The status above the preview
-shows progress, the number of bytes ready or why the range cannot be read.
+in an address field triggers neither action. The status just above the preview
+shows progress, the byte count or why the range cannot be read. It is
+also the accessible description of the preview.
 Check the marked address label if a bound is invalid. Changing the format
 does not dismiss a range error. Changing the interface language keeps the
 current read and preview.
@@ -3000,10 +3015,12 @@ Use **Plugins → Plugin manager…** to import a process manifest, change saved
 enablement, retry activation, inspect a diagnostic or uninstall a registration.
 Filter by name, ID or path. If only an ID or path matches, look for the
 matching text in the name column. Use Up, Down, Page Up and Page Down to
-browse the results while typing. The details keep the full version and
-path. If nothing matches, the previous details disappear and commands for
-that plugin are unavailable. Import remains available. Clear the filter to
-return to the last visible plugin, if it is still installed.
+browse the results while typing. Enable and Disable share a button, so
+the controls beside it stay in place. In a narrow window, commands for
+the selection move below Import and Register. The details keep the full
+version and path. If nothing matches, the previous details disappear and
+commands for that plugin are unavailable. You can still import. Clear the
+filter to return to the last visible plugin, if it is still installed.
 
 Widen the manager to read the list and details side by side. Narrow it to
 put the details below the list. Text selected in the details remains selected

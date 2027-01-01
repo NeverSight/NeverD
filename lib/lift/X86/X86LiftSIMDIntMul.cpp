@@ -406,6 +406,8 @@ bool liftSIMDIntMul(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
     }
     if (Dst.Size == 0 || A.Size != Dst.Size || B.Size != Dst.Size)
       return false;
+    if (probePackedByteInputs(S, X86, Dst, A, B))
+      break;
     unsigned HalfSz = Dst.Size / 2;
     unsigned WordsPerHalf = HalfSz / 2;
     auto BuildHalf = [&](unsigned BaseOff) -> NdVar {

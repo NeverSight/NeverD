@@ -91,7 +91,7 @@ class Tokens {
 
 public:
   explicit Tokens(Text S) : Source(S) {}
-  bool next(Token &T) {
+  bool next(Token &T, bool Arguments = false) {
     while (Pos < Source.size()) {
       const size_t Begin = Pos;
       const Text Rest = Source.substr(Pos);
@@ -137,7 +137,8 @@ public:
           ++Pos;
         if (!letter(C))
           continue;
-      } else if (C != '{' && C != '}' && C != ';') {
+      } else if (C != '{' && C != '}' && C != ';' &&
+                 !(Arguments && (C == '(' || C == ')' || C == ','))) {
         continue;
       }
       T = {Begin, Pos};
@@ -427,9 +428,8 @@ std::optional<MemberAccess> containedAccess(Text Line, const FrameAddress &A) {
 // A complete, erased argument can point at a member by byte offset. Never
 // substitute a narrower subobject for the pointer or infer an access width
 // from the offset. This spelling still pins the entire layout.
-bool borrowedMember(const FrameAddress &A, const StackProof &Proof) {
-  if (!Proof.Whole || Proof.Alignment <= 0 || A.Member->Gap ||
-      A.Offset != A.Member->Offset || A.Offset % Proof.Alignment)
+bool erasedMember(const FrameAddress &A) {
+  if (A.Member->Gap || A.Offset != A.Member->Offset)
     return false;
   Text Before = A.Before;
   constexpr Text Cast = "(uintptr_t)(";
@@ -441,6 +441,18 @@ bool borrowedMember(const FrameAddress &A, const StackProof &Proof) {
     Before.remove_suffix(Word.size());
   return (Before.ends_with('(') || Before.ends_with(", ")) &&
          (A.After.starts_with("))") || A.After.starts_with("), "));
+}
+
+bool erasedCast(Text Prefix, Text After) {
+  return (Prefix.ends_with("(uintptr_t)(&") && After.starts_with(')')) ||
+         Prefix.ends_with("(uintptr_t)&") || Prefix.ends_with("(void *)&") ||
+         Prefix.ends_with("(const void *)&");
+}
+
+bool endsArgument(Text Before, Text After) {
+  if (Before.ends_with("(uintptr_t)(&") && !take(After, ")"))
+    return false;
+  return !After.empty() && Text(",);").find(After.front()) != Text::npos;
 }
 
 // One backing array with local views is not a set of independent objects.
@@ -676,16 +688,17 @@ std::optional<Declaration> declaration(Text First, Text Last) {
 // the identifier out of the replacement when removing its qualifier.
 struct RecordUse {
   size_t Field, Row, Edit;
-  size_t Begin, Member, End;
+  size_t Begin, Member, End; // Member is zero for a byte offset from the base.
   size_t ZeroEnd = 0; // Exclusive field index, zero if not a proved fill.
+  const StackProof::Zero *Nested = nullptr;
 };
 
 // Decode only a complete, standalone intrinsic statement in this exact
 // render. A matching name or a source-looking call is never evidence.
-size_t zeroEnd(const Lines &Code, const RecordUse &Use,
-               std::span<const Field> Known, const StackProof &Proof,
-               size_t Indent) {
-  if (Proof.Zeros.empty() || Use.Field >= Known.size() ||
+size_t zeroEnd(const Lines &Code, const Scope &Body, RecordUse &Use,
+               std::span<const Field> Fields, size_t Known,
+               const StackProof &Proof, size_t Indent) {
+  if (Proof.Zeros.empty() ||
       Code.Starts[Use.Row] + Indent + Text("memset(&").size() != Use.Begin)
     return 0;
   const size_t Begin = Code.Starts[Use.Row] + Indent;
@@ -696,7 +709,6 @@ size_t zeroEnd(const Lines &Code, const RecordUse &Use,
   if (At == Proof.Zeros.end() || At->Begin != int64_t(Begin) ||
       At->End != int64_t(End) || At->Offset < 0 || At->Bytes <= 0 ||
       At->Offset > Proof.Bytes - At->Bytes ||
-      Known[Use.Field].Offset != uint64_t(At->Offset) ||
       Code.Source.substr(Begin, Use.Begin - Begin) != "memset(&" ||
       leftTrim(Code[Use.Row]).size() != End - Begin)
     return 0;
@@ -709,6 +721,26 @@ size_t zeroEnd(const Lines &Code, const RecordUse &Use,
     return 0;
 
   Text Tail = Code.Source.substr(Use.End, End - Use.End);
+  const auto &Slot = Fields[Use.Field];
+  if (!At->Pointers.empty()) {
+    // The recorder names the exact containing slot and its current type.
+    // Do not reconstruct its offset by counting other opaque declarations.
+    if (At->Pointers.size() < 2 || At->Offset % 8 ||
+        uint64_t(At->Bytes) != 8 * At->Pointers.size() ||
+        At->Slot != Slot.Name || !slot(Slot.Name) || Slot.Array ||
+        !Slot.Type.empty() || At->Record.empty() ||
+        plainMemberType(Slot, leftTrim(Code[Slot.Row]), Body) != At->Record ||
+        !take(Tail, ".") || !take(Tail, At->Pointers.front()))
+      return 0;
+    std::set<Text> Names;
+    for (const auto &Name : At->Pointers)
+      if (Name.empty() || !letter(Name.front()) ||
+          !std::all_of(Name.begin(), Name.end(), word) ||
+          !Names.insert(Name).second)
+        return 0;
+  } else if (Use.Field >= Known || Slot.Offset != uint64_t(At->Offset)) {
+    return 0;
+  }
   if (!take(Tail, ", 0, ") || !Tail.ends_with(");"))
     return 0;
   Tail.remove_suffix(2);
@@ -720,11 +752,15 @@ size_t zeroEnd(const Lines &Code, const RecordUse &Use,
       Count != uint64_t(At->Bytes) || (Base == 10 && Tail.starts_with('0')))
     return 0;
 
+  if (!At->Pointers.empty()) {
+    Use.Nested = &*At;
+    return Use.Field + 1;
+  }
   size_t Next = Use.Field;
   for (uint64_t Remaining = Count; Remaining;) {
-    if (Next >= Known.size())
+    if (Next >= Known)
       return 0;
-    const auto &F = Known[Next++];
+    const auto &F = Fields[Next++];
     if (!F.Type.starts_with('u') || !slot(F.Name) || F.Bytes > Remaining ||
         F.Offset != uint64_t(At->Offset) + Count - Remaining)
       return 0;
@@ -749,7 +785,15 @@ void expandZero(const Lines &Code, const RecordUse &Use,
     Rows.insert(std::lower_bound(Rows.begin(), Rows.end(), int(Use.Row)),
                 int(Use.Row));
   }
-  Frame.Edits.push_back({Use.End, End, std::move(Text)});
+  size_t After = Use.End;
+  if (Use.Nested) {
+    const auto &Names = Use.Nested->Pointers;
+    After += 1 + Names.front().size();
+    for (size_t I = 1; I < Names.size(); ++I)
+      Text += "\n" + std::string(Indent, ' ') + Prefix + Use.Nested->Slot +
+              "." + Names[I] + " = 0;";
+  }
+  Frame.Edits.push_back({After, End, std::move(Text)});
 }
 
 void byteAddresses(const Lines &Code, const Scope &Body, StackLayout &Frame) {
@@ -775,9 +819,56 @@ void byteAddresses(const Lines &Code, const Scope &Body, StackLayout &Frame) {
   }
 }
 
+bool calls(Text Before, Text Callee) {
+  return Before.ends_with(Callee) &&
+         (Before.size() == Callee.size() ||
+          !word(Before[Before.size() - Callee.size() - 1]));
+}
+
+// Match a later argument of a proved call. Do not count commas inside
+// LLVMC type queries, casts or quoted format strings.
+bool argument(Text Before, Text Callee, unsigned Index) {
+  const auto At = Before.rfind(Callee);
+  if (At == Text::npos ||
+      !calls(Before.substr(0, At + Callee.size()), Callee) ||
+      !Before.ends_with(", "))
+    return false;
+  const auto Prefix = Before.substr(At + Callee.size());
+  Tokens Scan(Prefix);
+  Token T;
+  unsigned Depth = 0;
+  while (Scan.next(T, true)) {
+    const char C = Prefix[T.Begin];
+    if (C == '(')
+      ++Depth;
+    else if (C == ')') {
+      if (!Depth)
+        return false;
+      --Depth;
+    } else if (C == ',' && !Depth) {
+      if (!Index)
+        return false;
+      --Index;
+    } else if (C == ';' || C == '{' || C == '}') {
+      return false;
+    }
+  }
+  return Scan.complete() && !Depth && !Index;
+}
+
 // For a proved %d or %i operand LLVMC can still print the Win64 carrier,
 // not the promoted int read by the formatter. Keep the operand token.
-void signedDecimal(Text Line, size_t Start, StackLayout &Frame) {
+void signedDecimal(Text Line, size_t Start, const std::set<Text> &Carriers,
+                   StackLayout &Frame) {
+  const auto Last = Line.rfind(", ");
+  if (Last != Text::npos && Line.ends_with(");") && Last + 4 < Line.size()) {
+    const auto Value = Line.substr(Last + 2, Line.size() - Last - 4);
+    if (Carriers.contains(Value) &&
+        argument(Line.substr(0, Last + 2), "_snwprintf(", 3)) {
+      Frame.Edits.push_back({Start + Last + 1, Start + Last + 2, " (int32_t)"});
+      return;
+    }
+  }
   constexpr Text Carrier = ", (uint64_t)(";
   const auto At = Line.rfind(Carrier);
   if (At == Text::npos || !Line.ends_with("));") ||
@@ -804,15 +895,22 @@ void signedDecimal(Text Line, size_t Start, StackLayout &Frame) {
   Frame.Edits.push_back({Name + Value.size(), Start + Line.size() - 2, {}});
 }
 
-bool calls(Text Before, Text Callee) {
-  return Before.ends_with(Callee) &&
-         (Before.size() == Callee.size() ||
-          !word(Before[Before.size() - Callee.size() - 1]));
-}
-
-bool borrowedUses(const Lines &Code, std::span<const RecordUse> Uses,
-                  std::span<const Text> Roles, std::span<const Field> Fields,
-                  size_t Indent, StackLayout &Frame) {
+bool borrowedUses(const Lines &Code, const Scope &Body,
+                  std::span<const RecordUse> Uses, std::span<const Text> Roles,
+                  std::span<const Field> Fields, size_t Indent,
+                  StackLayout &Frame) {
+  // LLVMC declares its register carriers before the record. Cast only
+  // a matching wider or unsigned declaration, not a promoted int.
+  std::set<Text> Carriers;
+  for (size_t I = 1; I < Body.Names.size(); ++I) {
+    const auto &Name = Body.Names[I], &Type = Body.Names[I - 1];
+    if (Name.Begin >= Body.Header)
+      break;
+    if (Name.Begin == Type.End + 1 && Code.Source[Type.End] == ' ' &&
+        (scalarBytes(Type.text(Code.Source)) == 8 ||
+         Type.text(Code.Source) == "uint32_t"))
+      Carriers.insert(Name.text(Code.Source));
+  }
   Text Expected;
   size_t Argument = 0;
   for (const auto &U : Uses) {
@@ -821,6 +919,25 @@ bool borrowedUses(const Lines &Code, std::span<const RecordUse> Uses,
     const auto Line = Code[U.Row];
     auto Before = Line.substr(0, U.Begin - Start);
     auto After = Line.substr(U.End - Start);
+    const auto &F = Fields[U.Field];
+    const bool Byte = Role == "byte_output";
+    const bool Output = Byte || Role == "word" || Role == "pointer_output";
+    if (Output && !Before.ends_with('&')) {
+      // Typed pointer outputs retain their exact type (including any
+      // dereference or conversion on a subsequent value read).
+      if (!Expected.empty() || (Byte && F.Bytes != 1) ||
+          (Role != "pointer_output" && !simpleUse(Before, After)))
+        return false;
+      continue;
+    }
+    constexpr Text ByteLoad = "*(uint8_t *)&";
+    if (Byte && F.Type == "uint64_t" && Before.ends_with(ByteLoad)) {
+      Before.remove_suffix(ByteLoad.size());
+      if (!Expected.empty() || !simpleUse(Before, After))
+        return false;
+      Frame.Edits[U.Edit] = {Start + Before.size(), U.Member, {}};
+      continue;
+    }
     if (Role == "handle") {
       if (leftTrim(Before).empty() && After == " = 0;")
         continue;
@@ -847,6 +964,27 @@ bool borrowedUses(const Lines &Code, std::span<const RecordUse> Uses,
     }
     if (After.empty() || (After.front() != ',' && After.front() != ')'))
       return false;
+    if (Output) {
+      const bool Device = Role == "pointer_output";
+      const Text Type = Device    ? "(struct _DEVICE_OBJECT **)"
+                        : Wrapped ? "(uint64_t)"
+                                  : "(uintptr_t)";
+      if (!Expected.empty() || !Before.ends_with(Type))
+        return false;
+      Before.remove_suffix(Type.size());
+      if (!argument(Before,
+                    Device ? "IoCreateDevice(" : "HalGetInterruptVector(",
+                    Device ? 6
+                    : Byte ? 4
+                           : 5) ||
+          !After.starts_with(Byte ? ", " : ")"))
+        return false;
+      Frame.Edits[U.Edit] = {Start + Before.size(), U.Member,
+                             !Device          ? "(uintptr_t)&"
+                             : F.Type.empty() ? "&"
+                                              : "(struct _DEVICE_OBJECT **)&"};
+      continue;
+    }
     Text Cast;
     bool Pointer = false;
     if (Role == "handle") {
@@ -864,11 +1002,20 @@ bool borrowedUses(const Lines &Code, std::span<const RecordUse> Uses,
     if (!Before.ends_with(Cast))
       return false;
     Before.remove_suffix(Cast.size());
-    if (Role == "unicode") {
+    if (Role == "unicode" && Expected != "unicode") {
+      if (Expected.empty() &&
+          ((calls(Before, "IoDeleteSymbolicLink(") && After.starts_with(')')) ||
+           (argument(Before, "IoCreateDevice(", 2) &&
+            After.starts_with(", ")))) {
+        Frame.Edits[U.Edit] = {Start + Before.size(), U.Member, "&"};
+        continue;
+      }
       if (!Expected.empty() || !After.starts_with(", "))
         return false;
       if (calls(Before, "RtlInitUnicodeString("))
         Expected = "wide";
+      else if (calls(Before, "IoCreateSymbolicLink("))
+        Expected = "unicode";
       else if (calls(Before, "IoCreateNotificationEvent(") ||
                calls(Before, "IoCreateSynchronizationEvent("))
         Expected = "handle";
@@ -879,11 +1026,11 @@ bool borrowedUses(const Lines &Code, std::span<const RecordUse> Uses,
       if (!Expected.empty() || !calls(Before, "_snwprintf(") ||
           !After.starts_with(", "))
         return false;
-      signedDecimal(Line, Start, Frame);
+      signedDecimal(Line, Start, Carriers, Frame);
     } else {
       // The descriptor and its borrowed buffer/output must be the two
       // complete arguments of this call, not two independent cast matches.
-      if (Expected != (Pointer ? "handle" : "wide") ||
+      if (Expected != (Pointer ? Role : "wide") ||
           Start + Before.size() != Argument || !After.starts_with(')'))
         return false;
       Expected = {};
@@ -891,6 +1038,134 @@ bool borrowedUses(const Lines &Code, std::span<const RecordUse> Uses,
     Frame.Edits[U.Edit] = {Start + Before.size(), U.Member, Pointer ? "&" : ""};
   }
   return Expected.empty();
+}
+
+// A named scalar can also appear as a smaller load or store. Keep the
+// cast, but require a complete access within this word. An address used
+// in arithmetic is not an erased call argument.
+bool wordMember(Text Before, Text After, bool Scalar) {
+  if (erasedCast(Before, After))
+    return endsArgument(Before, After);
+  if (!Scalar || !Before.ends_with('&'))
+    return Scalar;
+  constexpr Text Bytes = "((uint8_t *)&";
+  unsigned Delta = 0;
+  if (Before.ends_with(Bytes)) {
+    Before.remove_suffix(Bytes.size());
+    if (!take(After, " + "))
+      return false;
+    const auto End = After.find(')');
+    Delta = number(After.substr(0, End));
+    if (End == Text::npos || !Delta)
+      return false;
+    After.remove_prefix(End + 1);
+  } else {
+    Before.remove_suffix(1);
+  }
+  if (!Before.ends_with(" *)"))
+    return false;
+  Before.remove_suffix(3);
+  const auto At = Before.rfind("*(");
+  if (At == Text::npos)
+    return false;
+  const auto Width = scalarBytes(Before.substr(At + 2));
+  if (!Width || Delta > 8 - Width || Delta % Width)
+    return false;
+  Before = Before.substr(0, At);
+  return simpleUse(Before, After) || (Before.ends_with(" = ") && After == ";");
+}
+
+// A separate proof of consecutive independent words, not an inference
+// from alignment or names. A partially addressed word keeps one object;
+// a final, otherwise invisible byte run still contributes its full size.
+std::optional<StackLayout>
+wordLocals(const Lines &Code, const Scope &Body, size_t Indent,
+           std::span<const Field> Fields, std::span<const RecordUse> Uses,
+           const StackProof &Proof, StackLayout Frame) {
+  const auto Count = Proof.Objects.size();
+  if (Count > Fields.size() || Proof.Bytes % 8 || !Proof.Zeros.empty())
+    return std::nullopt;
+  const auto Extent = [&](size_t I) -> uint64_t {
+    return I + 1 == Count ? uint64_t(Proof.Bytes) - Fields[I].Offset : 8;
+  };
+  for (size_t I = 0; I < Count; ++I) {
+    const auto &F = Fields[I];
+    if (Proof.Objects[I].Offset != int64_t(I * 8) || F.Offset != I * 8 ||
+        !slot(F.Name) || F.Bytes < 8 || F.Bytes > Extent(I) || F.Bytes % 8)
+      return std::nullopt;
+  }
+  for (const auto &U : Uses) {
+    if (U.Field >= Count)
+      return std::nullopt;
+    const auto &F = Fields[U.Field];
+    const auto Row = Code[U.Row];
+    const auto Start = Code.Starts[U.Row];
+    const bool Tail = Extent(U.Field) > 8;
+    if (U.Member) {
+      if (!wordMember(Row.substr(0, U.Begin - Start), Row.substr(U.End - Start),
+                      !Tail && !F.Array))
+        return std::nullopt;
+      continue;
+    }
+    // A reference through (char *)&record must resolve to the very same
+    // slot and fit it completely, even for a load of just the high half.
+    const auto A = frameAddress(Row, U.Begin - Start, Frame.Storage, Fields);
+    if (!A || A->Offset - F.Offset >= 8)
+      return std::nullopt;
+    auto &Edit = Frame.Edits[U.Edit];
+    std::string Name(F.Name);
+    if (const auto Access = containedAccess(Row, *A)) {
+      if (Access->Delta + scalarBytes(Access->Type) > 8)
+        return std::nullopt;
+      if (Tail)
+        Name += "[0]";
+      if (Access->Delta) {
+        Edit = {U.Begin, Start + Access->End,
+                Name + " + " + std::to_string(Access->Delta)};
+      } else {
+        if (Access->Type != (F.Array ? "uint64_t" : F.Type))
+          Name = "*(" + std::string(Access->Type) + " *)&" + Name;
+        Edit = {Start + Access->Begin, Start + Access->End + 1,
+                std::move(Name)};
+      }
+    } else if (erasedMember(*A)) {
+      Edit = {Start + A->Before.size(), Start + Row.size() - A->After.size(),
+              "&" + Name};
+    } else {
+      return std::nullopt;
+    }
+    auto &Rows = Frame.Uses.at(F.Name);
+    const auto It = std::lower_bound(Rows.begin(), Rows.end(), int(U.Row));
+    if (It == Rows.end() || *It != int(U.Row))
+      Rows.insert(It, int(U.Row));
+  }
+  const auto Remove = [&](size_t Row) {
+    Frame.Edits.push_back({Code.Starts[Row], Code.Starts[Row + 1], {}, true});
+  };
+  for (size_t I = 0; I < Fields.size(); ++I) {
+    const auto &F = Fields[I];
+    if (I >= Count) {
+      if (!F.Array || !Frame.Uses.at(F.Name).empty())
+        return std::nullopt;
+      Remove(F.Row);
+      continue;
+    }
+    if (Frame.Uses.at(F.Name).empty())
+      return std::nullopt;
+    const size_t Start = Code.Starts[F.Row], Stop = Code.Starts[F.Row + 1] - 1;
+    const auto Decl = leftTrim(Code[F.Row]);
+    const size_t Name = Stop - Decl.size() + Decl.find(' ') + 1;
+    Frame.Edits.push_back({Start + Indent, Name,
+                           F.Array ? "uint64_t " : std::string(F.Type) + " "});
+    if (F.Array || Extent(I) > 8)
+      Frame.Edits.push_back(
+          {Name + F.Name.size(), Stop,
+           Extent(I) > 8 ? "[" + std::to_string(Extent(I) / 8) + "];" : ";"});
+  }
+  Remove(Code.row(Body.Header));
+  Remove(Code.row(Body.Close));
+  byteAddresses(Code, Body, Frame);
+  return Frame;
 }
 
 // Every projected type and start must have a counterpart in the complete
@@ -901,8 +1176,7 @@ objectLocals(const Lines &Code, const Scope &Body, const Declaration &Header,
              std::span<const Field> Fields, std::span<const RecordUse> Uses,
              size_t Known, const StackProof &Proof, StackLayout Frame) {
   const auto &Parts = Proof.Objects;
-  if (Parts.size() < 2 || Parts.size() > Fields.size() ||
-      Parts.front().Offset || Proof.Bytes <= 0)
+  if (Parts.size() < 2 || Parts.size() > Fields.size() || Proof.Bytes <= 0)
     return std::nullopt;
   const auto Indent = Header.Indent;
   const auto Remove = [&](size_t Row) {
@@ -910,6 +1184,15 @@ objectLocals(const Lines &Code, const Scope &Body, const Declaration &Header,
   };
   std::vector<Text> Roles(Fields.size());
   size_t I = 0;
+  // Offsets always refer to the original region. Only an exact, unused
+  // leading gap can precede the first proved start, never a named local.
+  if (Parts.front().Offset) {
+    const auto &Prefix = Fields[I++];
+    if (!Prefix.Gap || Parts.front().Offset != Prefix.Bytes ||
+        !Frame.Uses.at(Prefix.Name).empty())
+      return std::nullopt;
+    Remove(Prefix.Row);
+  }
   Text Buffer;
   int64_t Base = 0;
   for (size_t P = 0; P < Parts.size(); ++P) {
@@ -927,6 +1210,28 @@ objectLocals(const Lines &Code, const Scope &Body, const Declaration &Header,
     const auto Decl = leftTrim(Code[F.Row]);
     const size_t Name = Stop - Decl.size() + Decl.find(' ') + 1;
     const int64_t Size = End - Offset;
+    if (Kind == "pointer_output" || Kind == "byte_output" || Kind == "word") {
+      Buffer = {};
+      const bool Byte = Kind == "byte_output";
+      if (F.Array || (Size != 8 && !(Byte && Size == 1)) ||
+          (Size == 8 && Offset % 8) || F.Bytes > uint64_t(Size))
+        return std::nullopt;
+      if (Kind == "pointer_output") {
+        constexpr Text Pointer = "_DEVICE_OBJECT* ";
+        if (F.Type != "uint64_t" &&
+            (!Body.RecordTypes.contains("_DEVICE_OBJECT") ||
+             !Decl.starts_with(Pointer) ||
+             Decl.size() != Pointer.size() + F.Name.size() + 1))
+          return std::nullopt;
+      } else if (Byte ? F.Bytes != 1 && F.Type != "uint64_t" : F.Bytes != 8) {
+        return std::nullopt;
+      }
+      if (Byte && F.Type == "uint64_t")
+        Frame.Edits.push_back({Start + Indent, Name, "uint8_t "});
+      else
+        Frame.Edits.push_back({Start + Indent, Stop - Decl.size(), {}});
+      continue;
+    }
     if (Kind == "handle" || Kind == "unicode") {
       Buffer = {};
       const bool Handle = Kind == "handle";
@@ -983,7 +1288,7 @@ objectLocals(const Lines &Code, const Scope &Body, const Declaration &Header,
   Remove(Code.row(Body.Header));
   Remove(Code.row(Body.Close));
 
-  if (!borrowedUses(Code, Uses, Roles, Fields, Indent, Frame))
+  if (!borrowedUses(Code, Body, Uses, Roles, Fields, Indent, Frame))
     return std::nullopt;
   byteAddresses(Code, Body, Frame);
   return Frame;
@@ -1045,13 +1350,24 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
   StackViews Views;
   if (Automatic && Offset)
     Views.prepare(Fields, *Offset, Align.Bytes);
+  const bool Words =
+      Automatic && Offset && Proof.Bytes == int64_t(*Offset) &&
+      Proof.Objects.size() > 1 &&
+      std::all_of(Proof.Objects.begin(), Proof.Objects.end(),
+                  [](const auto &P) { return P.Kind == "word"; });
   std::vector<RecordUse> References;
   bool Jumps = false;
   bool FrameTaken = false;
   bool Unbounded = false;
   bool KnownAlignment = true;
+  // A backend may describe the first word of one address-only array
+  // separately from its byte tail. Require the entire capacity, not a
+  // guessed bound from the first transfer, and no use of that tail.
   bool BareBuffer =
-      Fields.size() == 1 && Fields.front().Array && !Fields.front().Gap;
+      (Fields.size() == 1 && Fields.front().Array && !Fields.front().Gap) ||
+      (Fields.size() == 2 && Offset &&
+       Fields.front().Type.starts_with("uint") && Fields.back().Array &&
+       !Fields.back().Gap && *Offset % Fields.front().Bytes == 0);
   for (size_t I = 0; I < Body.Names.size(); ++I) {
     const auto T = Body.Names[I];
     if (T.Begin >= Code.Starts[First] && T.Begin < Code.Starts[Last + 1])
@@ -1084,8 +1400,12 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
     const auto Row = Code.row(T.Begin);
     const auto Start = Code.Starts[Row];
     if (!Source.substr(T.End).starts_with('.')) {
+      BareBuffer = false;
       const auto At = frameAddress(Code[Row], T.Begin - Start, Frame.Storage,
                                    std::span(Fields).first(Known));
+      if (Words && At)
+        References.push_back({size_t(At->Member - Fields.data()), Row,
+                              Frame.Edits.size(), T.Begin, 0, T.End});
       const auto Access = At ? containedAccess(Code[Row], *At) : std::nullopt;
       if (Access && !Access->Member->Type.empty()) {
         const auto &F = *Access->Member;
@@ -1101,8 +1421,10 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
       } else {
         // A bounded word inside a byte run may keep its original offset
         // spelling. This says nothing about whether to split the record.
-        KnownAlignment &=
-            Access.has_value() || (At && borrowedMember(*At, Proof));
+        KnownAlignment &= Access.has_value() ||
+                          (At && erasedMember(*At) &&
+                           (Words || (Proof.Whole && Proof.Alignment > 0 &&
+                                      At->Offset % Proof.Alignment == 0)));
         Unbounded = true;
         Frame.Edits.push_back({T.Begin, T.End, {}});
       }
@@ -1116,17 +1438,14 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
     if (It == Members.end())
       return std::nullopt;
     const auto After = Source.substr(Body.Names[I].End);
+    BareBuffer &= It->second == 0;
     Exposures += Before.find('&') != Text::npos ||
                  (Fields[It->second].Array && !After.starts_with('['));
     if (BareBuffer || Buffers.contains(Member) || !Views.Elements.empty()) {
       // In (uintptr_t)(&member + n) the addition still depends on the
       // original pointer's stride. Only the final result is erased.
-      const bool Erased =
-          (Prefix.ends_with("(uintptr_t)(&") && After.starts_with(')')) ||
-          Prefix.ends_with("(uintptr_t)&") || Prefix.ends_with("(void *)&") ||
-          Prefix.ends_with("(const void *)&");
-      if (!Erased || After.empty() ||
-          Text(",);").find(After.front()) == Text::npos) {
+      const bool Erased = erasedCast(Prefix, After);
+      if (!Erased || !endsArgument(Prefix, After)) {
         Buffers.erase(Member);
         BareBuffer = false;
       }
@@ -1139,25 +1458,36 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
                             T.End + 1, Body.Names[I].End});
     Frame.Edits.push_back({T.Begin, T.End + 1, {}});
   }
-  const bool Exact = Automatic && !Unbounded && !References.empty() &&
-                     References.size() == Frame.Edits.size() &&
-                     Proof.Bytes > 0 &&
-                     (!Offset || *Offset == uint64_t(Proof.Bytes));
+  const bool Complete =
+      !References.empty() && References.size() == Frame.Edits.size();
+  if (Words && Complete && KnownAlignment && !Jumps)
+    if (auto Locals =
+            wordLocals(Code, Body, Indent, Fields, References, Proof, Frame))
+      return Locals;
+  const bool Matching = Automatic && !Words && Proof.Bytes > 0 &&
+                        (!Offset || *Offset == uint64_t(Proof.Bytes));
+  const bool Exact = Matching && !Unbounded && Complete;
   // A verified whole-field fill is not an address escape. If it was
   // the only reason to keep scalar fields together, ordinary local
   // projection can proceed. Other borrows keep their independent gates.
   size_t Fills = 0;
-  if (Exact && !Proof.Zeros.empty()) {
+  bool Nested = false;
+  if (Matching && !Proof.Zeros.empty()) {
     for (auto &Use : References) {
-      Use.ZeroEnd =
-          zeroEnd(Code, Use, std::span(Fields).first(Known), Proof, Indent);
+      const auto End = zeroEnd(Code, Body, Use, Fields, Known, Proof, Indent);
+      // The independently attested member run leaves its parent intact,
+      // even when a different access observes the record's base.
+      if (!Exact && !Use.Nested)
+        continue;
+      Use.ZeroEnd = End;
       Fills += Use.ZeroEnd != 0;
+      Nested |= Use.Nested != nullptr;
     }
     if (Fills)
       Views.Elements.clear();
   }
   const bool Address = Fills != Exposures;
-  if (Exact && !Jumps && !Proof.Objects.empty())
+  if (Exact && !Nested && !Jumps && !Proof.Objects.empty())
     if (auto Locals = objectLocals(Code, Body, *Header, Fields, References,
                                    Known, Proof, Frame))
       return Locals;
@@ -1170,32 +1500,35 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
   const bool SingleBuffer =
       Fields.size() == 2 && Buffers.contains(Fields.front().Name);
   const bool Shared = !Unbounded && Views.complete(Frame, Fields);
-  Frame.KeepStorage =
-      !Shared && (Unbounded || (Address && Fields.size() > 1 && !SingleBuffer));
   const bool Split =
       Shared && Views.project(Frame, Fields, *Offset, Align.Bytes, Proof);
   const bool Whole = Proof.Whole && Automatic && Offset &&
                      Proof.Bytes == int64_t(*Offset) && KnownAlignment;
-  std::string ArrayAlignment(Align.Spelling);
+  const bool Aligned = (Split || Whole) && Proof.Alignment > 0 &&
+                       Proof.Alignment <= Align.Bytes &&
+                       std::has_single_bit(uint64_t(Proof.Alignment));
+  // Re-spell only a complete run whose every use loses the pointer type
+  // immediately. No indexing, sizeof or pointer stride may change.
   unsigned ElementBytes = 0;
-  if ((Split || Whole) && Proof.Alignment > 0 &&
-      Proof.Alignment <= Align.Bytes &&
-      std::has_single_bit(uint64_t(Proof.Alignment))) {
+  if (Whole && Aligned && BareBuffer && Address &&
+      Proof.ElementBytes == Proof.Alignment && Proof.ElementBytes > 1 &&
+      Proof.ElementBytes <= 8 && *Offset % Proof.ElementBytes == 0)
+    ElementBytes = unsigned(Proof.ElementBytes);
+  Frame.KeepStorage =
+      Nested ||
+      (!Shared && !ElementBytes &&
+       (Unbounded || (Address && Fields.size() > 1 && !SingleBuffer)));
+  std::string ArrayAlignment(Align.Spelling);
+  if (Aligned) {
     unsigned Natural = Fields.front().Bytes;
     if (Frame.KeepStorage) {
       Natural = 1;
       for (const auto &F : Fields)
         if (!F.Type.empty())
           Natural = std::max(Natural, F.Bytes);
-    } else if (!Shared && (Fields.front().Array || SingleBuffer)) {
-      Natural = 1;
-      // Re-spell only an entire byte run whose every use loses the
-      // pointer type immediately. No indexing, sizeof or pointer stride
-      // may change. Never infer an element type from a transfer length.
-      if (BareBuffer && Address && Proof.ElementBytes == Proof.Alignment &&
-          Proof.ElementBytes > 1 && Proof.ElementBytes <= 8 &&
-          *Offset % Proof.ElementBytes == 0)
-        Natural = ElementBytes = unsigned(Proof.ElementBytes);
+    } else if (!Shared &&
+               (Fields.front().Array || SingleBuffer || ElementBytes)) {
+      Natural = ElementBytes ? ElementBytes : 1;
     }
     ArrayAlignment = Proof.Alignment <= Natural
                          ? ""
@@ -1253,7 +1586,7 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
     const bool Gap = Unused && F.Gap;
     const Text Previous = std::exchange(RunType, Text{});
     if (!Frame.KeepStorage &&
-        (Gap || (Shared && Unused && F.Array) ||
+        (Gap || (ElementBytes && I) || (Shared && Unused && F.Array) ||
          (!Frame.Array.empty() && F.Name != Frame.Array && I))) {
       removeLine(Row);
       continue;
@@ -1330,7 +1663,7 @@ std::optional<StackLayout> record(const Lines &Code, const Scope &Body,
            "uint" + std::to_string(ElementBytes * 8) + "_t "});
       Frame.Edits.push_back(
           {At + F.Name.size(), Semicolon + 1,
-           "[" + std::to_string(F.Bytes / ElementBytes) + "];"});
+           "[" + std::to_string(*Offset / ElementBytes) + "];"});
     } else {
       Frame.Edits.push_back(
           {Start + Indent, TypeStart, Address ? ArrayAlignment : ""});

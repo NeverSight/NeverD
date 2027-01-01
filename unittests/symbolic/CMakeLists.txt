@@ -10,6 +10,7 @@ add_neverd_unittest(NeverDSymbolicTests
   SymConditionalControlTests.cpp
   SymMBAKnownFactTests.cpp
   SymMBAObservedWindowTests.cpp
+  SymMBAProductFieldTests.cpp
   SymIntegerIntrinsicTests.cpp
   SymSegmentedMemoryTests.cpp
   SymRegionWrapTests.cpp
@@ -182,6 +183,7 @@ target_include_directories(NeverDSymbolicSparseContextTests PRIVATE
 
 add_neverd_unittest(NeverDSymMBAObservedWindowTests
   SymMBAObservedWindowTests.cpp
+  SymMBAProductFieldTests.cpp
   LINK_COMPONENTS Symbolic Solver
 )
 

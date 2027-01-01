@@ -5393,6 +5393,9 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
   }
   if (const auto Routine = memoryRoutine(Call); !Routine.empty()) {
     emitIndent(Indent);
+    // Spelling the destination can materialize the containing frame
+    // member on its first use. Record that slot, not an earlier guess.
+    const auto Destination = valueStr(Call.getArgOperand(0));
     // The two C spellings of a real call and of a synthesized fill can
     // be identical. Only the intrinsic can supply reading-view evidence.
     std::optional<size_t> Zero;
@@ -5412,14 +5415,27 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
         const auto Bytes = Length->getZExtValue();
         if (Base == SyntheticFrame && At >= 0 && uint64_t(At) >= Begin &&
             uint64_t(At) < End && Bytes <= End - At &&
-            Bytes <= frameBytesFrom(At))
-          Zero = SourceRecorder->frameZero(*FunctionEntry, End - Begin,
-                                           At - Begin, Bytes);
+            Bytes <= frameBytesFrom(At)) {
+          CSourceFrameZero Proof{
+              *FunctionEntry, {}, End - Begin, At - Begin, Bytes};
+          if (const auto After = FrameSlots.upper_bound(At);
+              After != FrameSlots.begin()) {
+            const auto &[Start, Slot] = *std::prev(After);
+            const auto &T = Slot.MemberType;
+            if (Start >= Begin && T && T->Kind == NdTypeKind::Struct &&
+                !T->IsUnion && !T->SourceName.empty() && !Slot.Name.empty() &&
+                T->Size <= End - Start &&
+                uint64_t(At) - Start + Bytes <= T->Size)
+              Proof.Owner = CSourceFrameZero::Subrecord{
+                  Slot.Name, T->SourceName, Start - Begin, T->Size};
+          }
+          Zero = SourceRecorder->frameZero(std::move(Proof));
+        }
       }
     }
     if (Zero)
       OS << SourceRecorder->begin(*Zero);
-    OS << Routine << "(" << valueStr(Call.getArgOperand(0)) << ", "
+    OS << Routine << "(" << Destination << ", "
        << valueStr(Call.getArgOperand(1)) << ", "
        << valueStr(Call.getArgOperand(2)) << ");";
     if (Zero)

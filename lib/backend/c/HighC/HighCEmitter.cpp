@@ -67,6 +67,7 @@
 #include "neverd/backend/llvm/X86/LLVMX86DivideError.h"
 #include "neverd/ir/SourceCallABI.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/X86/X87Constant.h"
 #include "neverd/ir/X86/X87Context.h"
 #include "neverd/ir/high/CxxObjectActions.h"
 #include "neverd/ir/high/HighExprEvaluation.h"
@@ -341,9 +342,9 @@ namespace {
 /// or the instruction as inline assembly, as LLVM C spells llvm.trap: no
 /// header declares either.
 bool intrinsicCNameNeedsHeader(Intrinsic Id) {
-  // The alignment check renders as a scalar mask and a builtin trap.
-  // Its internal C name is not a declaration from a target header.
-  if (Id == Intrinsic::RequireAligned)
+  // The alignment test uses __builtin_trap, and the x87 constant and
+  // control-word operations use inline assembly, not SIMD intrinsics.
+  if (Id == Intrinsic::RequireAligned || isX87ConstantControlIntrinsic(Id))
     return false;
   const char *Name = intrinsicCName(Id);
   return Name && !spu::effect(Id) && llvm::StringRef(Name) != "__builtin_trap";
@@ -889,7 +890,7 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
   SegmentedMemoryTypes.clear();
   AtomicLoadTypes.clear();
   AtomicStoreTypes.clear();
-  HasSegmentedMemory = false;
+  RequiresClangAddressSpaces = false;
   WritesMISA = false;
   AccessedScalars = {};
   Has256BitInteger = false;
@@ -1054,8 +1055,10 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
            E.IntrinsicId == Intrinsic::X86FourSourceMemory ||
            E.IntrinsicId == Intrinsic::X86AMXState);
       // A read MSVC's <intrin.h> spells for Windows, as __readgsqword.
-      if (!MsvcSegmentedScalar && !InstructionMemory)
-        HasSegmentedMemory = true;
+      if (!MsvcSegmentedScalar && !InstructionMemory &&
+          (E.MemoryOrdering != NdMemoryOrdering::None ||
+           (E.Kind != ExprKind::Load && E.Kind != ExprKind::Store)))
+        RequiresClangAddressSpaces = true;
       else if (MsvcSegmentedScalar && Opts.Format == BinaryFormat::COFF)
         NeedsMsvcIntrinsics = true;
       const bool IsMemoryExpr =
@@ -1142,7 +1145,8 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
         return;
       if (Stmt.MemoryAddressSpace != NdMemoryAddressSpace::Default) {
         validateMemoryAddressSpaceForC(Stmt.MemoryAddressSpace, Opts.TheArch);
-        HasSegmentedMemory = true;
+        RequiresClangAddressSpaces |=
+            Stmt.MemoryOrdering != NdMemoryOrdering::None;
         if (Stmt.Kind != StmtKind::Store)
           llvm::report_fatal_error(
               "HighIR address space is attached to a non-memory statement");
@@ -1170,7 +1174,8 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
             Stmt.Dst->MemoryOrdering == NdMemoryOrdering::None)
           AccessedScalars.note(Type, Opts.ScalarPointers);
         if (Stmt.Dst->MemoryAddressSpace != NdMemoryAddressSpace::Default) {
-          HasSegmentedMemory = true;
+          RequiresClangAddressSpaces |=
+              Stmt.Dst->MemoryOrdering != NdMemoryOrdering::None;
           SegmentedMemoryTypes.insert({Type, Stmt.Dst->MemoryAddressSpace});
         }
         if (Stmt.Dst->MemoryOrdering != NdMemoryOrdering::None)
@@ -1259,7 +1264,7 @@ void HighCWriter::writeMemoryHelpers() {
   UnalignedTypesWritten = Opts.UseUnalignedPointers && AccessedScalars.any();
   if (UnalignedTypesWritten)
     c_memory::writeTypes(OS, Opts.ScalarPointers, AccessedScalars);
-  if (HasSegmentedMemory)
+  if (RequiresClangAddressSpaces)
     OS << "#if !defined(__clang__)\n"
           "#error \"segmented-memory output requires Clang target address "
           "spaces\"\n"
@@ -1302,6 +1307,9 @@ void HighCWriter::writeMemoryHelpers() {
         memoryHelperName("load", Type, NdMemoryOrdering::None, AddressSpace);
     const auto StoreName =
         memoryHelperName("store", Type, NdMemoryOrdering::None, AddressSpace);
+    const bool Segmented = AddressSpace != NdMemoryAddressSpace::Default;
+    if (Segmented)
+      OS << "#if defined(__clang__)\n";
     // A bit-precise integer can have object padding. Assemble its numeric
     // value from exactly the IR bytes instead of copying sizeof(_BitInt(N)).
     // The generated C uses its target's native memory byte order, just as the
@@ -1353,6 +1361,24 @@ void HighCWriter::writeMemoryHelpers() {
       OS << "    " << Copy << "(" << WritePtr << ", &value, sizeof(value));\n";
     }
     OS << "    return value;\n}\n\n";
+    if (!Segmented)
+      return;
+    // GCC cannot pass a named address-space pointer to generic memcpy.
+    // Dereference a byte-aligned, aliasing member in that same segment.
+    // Partial integers need an exact byte count, not a C object access.
+    if (!c_memory::suffix(Type).empty()) {
+      const bool FS = AddressSpace == NdMemoryAddressSpace::X86FS;
+      const auto Access =
+          c_memory::packedObject(Type, FS ? "__seg_fs" : "__seg_gs", "address");
+      OS << "#elif defined(" << (FS ? "__SEG_FS" : "__SEG_GS")
+         << ") && !defined(__cplusplus)\n"
+         << "static inline " << Type << " " << LoadName
+         << "(uintptr_t address) {\n    return " << Access << ";\n}\n\n"
+         << "static inline " << Type << " " << StoreName
+         << "(uintptr_t address, " << Type << " value) {\n    " << Access
+         << " = value;\n    return value;\n}\n";
+    }
+    OS << "#else\n#error \"unsupported segmented memory access\"\n#endif\n\n";
   };
   for (const auto &Type : MemoryTypes)
     WriteHelpers(Type, NdMemoryAddressSpace::Default);
@@ -2535,7 +2561,7 @@ HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
   if (libc::headersReadWithGnuSource(Opts.libcVariant()))
     OS << "#define _GNU_SOURCE 1\n";
   for (auto &H : Headers)
-    OS << "#include <" << H << ">\n";
+    emitTargetCHeader(OS, Opts.TheArch, H);
   OS << characterTypeAliases(NeedsChar16, NeedsChar32);
   // MinGW omits this declaration when Clang supplies the builtin, while
   // Clang's intrin.h declares it only for _MSC_VER. A builtin still needs its
@@ -6751,7 +6777,10 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   // pointer slot the code only loads, holding the address of a read-only
   // string, as that string's pointer.
   for (auto &[Addr, Obj] : ImageObjects) {
-    if (Obj.Declared || Obj.Written ||
+    // A mapped object is a scalar lvalue macro, not a new C array. Marking
+    // it as a string would make a relocated slot read its first byte in
+    // place of taking its address.
+    if (Obj.Declared || Obj.Written || Obj.UsesOriginalAddress ||
         (Obj.Type && Obj.Type->Kind != NdTypeKind::Int &&
          Obj.Type->Kind != NdTypeKind::Ptr))
       continue;
@@ -7699,12 +7728,9 @@ HighCWriter::imageObjectInitializer(va_t Addr, const ImageObject &Obj) {
               Value;
     if (!Type->IsSigned)
       return Value;
-    // A _BitInt(128) standing in for __int128 takes no __builtin_bit_cast in
-    // a constant initializer; its conversion wraps the same bits.
-    if (Int128AsBitInt)
-      return "(" + typeToC(Type) + ")(" + Value + ")";
-    return "__builtin_bit_cast(" + typeToC(Type) + ", (unsigned __int128)(" +
-           Value + "))";
+    // Both __int128 and its _BitInt(128) spelling keep the low 128 bits.
+    // The GNU C fallback for bit_cast is not a file-scope constant.
+    return "(" + typeToC(Type) + ")(" + Value + ")";
   }
   // A wider integer, a 256- or 512-bit constant vector, is the sum of its
   // 64-bit pieces shifted into place, a constant expression of the unsigned

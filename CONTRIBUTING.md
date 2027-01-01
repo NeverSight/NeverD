@@ -75,6 +75,13 @@ incremental. `CMakePresets.json` also defines `release`, `relwithdebinfo`, and
 `debug` configure/build presets, but explicit build directories are used above
 so the enabled test setting is visible.
 
+Windows desktop archives bundle the MSVC CRT DLLs for the target architecture,
+including Visual Studio 2026 redistributables. ARM64 packages keep only ARM64
+runtime DLLs. MSVC builds also strip the checkout and build prefixes from
+`__FILE__` so the release path check can pass. An ARM64 cross build redirects
+broken Qt host-tool wrappers to `QT_HOST_PATH` when the kit still points at the
+Qt build machine.
+
 For source-level debugging, use a separate directory rather than reconfiguring
 the Release tree:
 

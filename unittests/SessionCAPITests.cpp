@@ -489,11 +489,12 @@ std::string makeNativeELF(bool AArch64, uint64_t Base = 0x400000,
 // Give the native function a loader-provided name without passing it through
 // another JSON API before the IR page boundary under test.
 std::string makeNamedNativeELF(const std::string &Name,
-                               uint64_t Base = 0x400000, bool AArch64 = false) {
+                               uint64_t Base = 0x400000, bool AArch64 = false,
+                               std::string_view Body = {}) {
   using ELF = llvm::object::ELF64LE;
   using namespace llvm::ELF;
-  std::string Bytes = makeNativeELF(AArch64, Base);
-  const uint64_t CodeSize = AArch64 ? 8 : 6;
+  std::string Bytes = makeNativeELF(AArch64, Base, {}, Body);
+  const auto CodeSize = Bytes.size() - sizeof(ELF::Ehdr) - sizeof(ELF::Phdr);
   ELF::Ehdr Header{};
   std::memcpy(&Header, Bytes.data(), sizeof(Header));
   std::array<ELF::Shdr, 5> Sections{};
@@ -4545,7 +4546,27 @@ TEST_F(SessionCAPITest, APreparedFastViewPagesEachFunctionWithoutReading) {
   EXPECT_NE(Page.find("return 7;"), std::string::npos) << Page;
   EXPECT_EQ(Page,
             takeString(neverd_ir_view_json(Session, Entry, "fast", 0, 8)));
+  ASSERT_EQ(Parsed->getAsObject()->getBoolean("complete"), true);
+  EXPECT_TRUE(View->LineStarts.empty());
+
+  // A narrow request needs offsets. Rejoining those slices gives the
+  // original text, and the index can also answer the original request.
+  auto Head = llvm::json::parse(
+      takeString(neverd_ir_view_json(Session, Entry, "fast", 0, 1)));
+  ASSERT_TRUE(bool(Head));
+  ASSERT_EQ(Head->getAsObject()->getInteger("next_offset"), 1);
   EXPECT_EQ(View->LineStarts.size(), 1u);
+  auto Tail = llvm::json::parse(
+      takeString(neverd_ir_view_json(Session, Entry, "fast-bounded", 1, 8)));
+  ASSERT_TRUE(bool(Tail));
+  ASSERT_EQ(Tail->getAsObject()->getBoolean("complete"), true);
+  const auto First = Head->getAsObject()->getString("text");
+  const auto Rest = Tail->getAsObject()->getString("text");
+  ASSERT_TRUE(First && Rest);
+  EXPECT_EQ(Parsed->getAsObject()->getString("text"),
+            First->str() + Rest->str());
+  EXPECT_EQ(Page,
+            takeString(neverd_ir_view_json(Session, Entry, "fast", 0, 8)));
   // Asked again, the view answers as it is, not read a second time.
   ASSERT_EQ(neverd_prepare_fast_view(Session), 1);
   ASSERT_EQ(neverd::sdk::toSession(Session)->FastView.get(), View);
@@ -13385,6 +13406,11 @@ TEST_F(SessionCAPITest, AssemblyViewPagesPhysicalInstructionsOnly) {
     for (const auto &Row : *Page.getArray("rows")) {
       const auto &R = *Row.getAsObject();
       EXPECT_FALSE(R.get("origin_seq"));
+      if (R.getString("kind") == "label") {
+        EXPECT_EQ(R.getString("label"), "loc_40007E");
+        EXPECT_EQ(R.getString("label_address"), "0x40007E");
+        EXPECT_TRUE(R.getArray("addresses")->empty());
+      }
       for (const auto &VA : *R.getArray("addresses"))
         Addresses.push_back(std::stoull(VA.getAsString()->str(), nullptr, 16));
     }
@@ -13398,6 +13424,9 @@ TEST_F(SessionCAPITest, AssemblyViewPagesPhysicalInstructionsOnly) {
   EXPECT_NE(Text.find("__asm {\n        mov eax, edi\n        jmp "),
             std::string::npos)
       << Text;
+  EXPECT_NE(Text.find("jmp loc_40007E\n    loc_40007E:\n        add "),
+            std::string::npos)
+      << Text;
   EXPECT_NE(Text.find("add eax, 7\n        ret\n    }"), std::string::npos);
   EXPECT_EQ(Text.find("return "), std::string::npos);
   EXPECT_EQ(Text.find("nop"), std::string::npos);
@@ -13405,8 +13434,133 @@ TEST_F(SessionCAPITest, AssemblyViewPagesPhysicalInstructionsOnly) {
   auto ATT = takeView(neverd_ir_view_json(Session, Entry, "asm-att", 0, 100));
   ASSERT_TRUE(ATT.getString("text"));
   EXPECT_TRUE(ATT.getString("text")->contains("movl %edi, %eax"));
+  EXPECT_TRUE(ATT.getString("text")->contains("jmp .Lloc_40007E"));
+  EXPECT_TRUE(ATT.getString("text")->contains("\".Lloc_40007E:\\n\\t\""));
   EXPECT_TRUE(ATT.getString("text")->contains("__asm__ volatile("));
   EXPECT_EQ(takeString(neverd_decompile_image_view(Session, Entry)), Before);
+}
+
+TEST_F(SessionCAPITest, AssemblyLabelsUseVerifiedLocalInstructionStarts) {
+  // Two jumps share an exit. The first page must already know its name.
+  auto Read = [&](llvm::StringRef Name, llvm::StringRef Body,
+                  bool ARM = false) {
+    const auto Path = write(Name.str(), makeNativeELF(ARM, 0x400000, {}, Body));
+    EXPECT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+    return takeView(neverd_ir_view_json(
+        Session, neverd_session_entry_addr(Session), "asm", 0, 100));
+  };
+  auto Shared =
+      Read("shared.elf", "\x85\xff\x74\x06\x85\xf6\x74\x02\x89\xf0\xc3");
+  ASSERT_TRUE(Shared.getString("text"));
+  const auto SharedText = *Shared.getString("text");
+  EXPECT_EQ(SharedText.count("je loc_400082\n"), 2u) << SharedText.str();
+  EXPECT_EQ(SharedText.count("loc_400082:\n"), 1u);
+  ASSERT_TRUE(Shared.getArray("rows"));
+  unsigned Links = 0;
+  for (const auto &Row : *Shared.getArray("rows")) {
+    const auto &R = *Row.getAsObject();
+    if (R.getString("label") != "loc_400082")
+      continue;
+    ++Links;
+    EXPECT_EQ(R.getString("label_address"), "0x400082");
+    EXPECT_EQ(R.getArray("addresses")->size(),
+              R.getString("kind") == "label" ? 0u : 1u);
+  }
+  EXPECT_EQ(Links, 3u);
+  // The loop reaches the very first instruction. A call to a separate
+  // routine and a RIP-relative import slot are not local branches.
+  auto Loop = Read("loop.elf", "\x85\xff\x75\xfc\xc3");
+  ASSERT_TRUE(Loop.getString("text"));
+  EXPECT_TRUE(Loop.getString("text")->contains("loc_400078:\n        test "));
+  EXPECT_TRUE(Loop.getString("text")->contains("jne loc_400078"));
+  auto Outside = Read("outside.elf", "\x85\xff\x74\x1f\xc3");
+  ASSERT_TRUE(Outside.getString("text"));
+  EXPECT_TRUE(Outside.getString("text")->contains("je 0x40009b"));
+  EXPECT_FALSE(Outside.getString("text")->contains("loc_"));
+  auto Failed = Read("failed.elf", "\x85\xff\x74\x01\xc3\x0f\x0c");
+  ASSERT_TRUE(Failed.getString("text"));
+  EXPECT_TRUE(Failed.getString("text")->contains("je 0x40007d"));
+  EXPECT_TRUE(Failed.getString("text")->contains(".byte 0x0f"));
+  EXPECT_FALSE(Failed.getString("text")->contains("loc_"));
+  auto Call = Read("call.elf",
+                   llvm::StringRef("\xe8\x01\0\0\0\xc3\xb8\x09\0\0\0\xc3", 12));
+  ASSERT_TRUE(Call.getString("text"));
+  EXPECT_FALSE(Call.getString("text")->contains("loc_"));
+  auto Slot =
+      Read("slot.elf", llvm::StringRef("\x48\x83\xec\x08\xff\x15\xdb\x11\0\0"
+                                       "\x48\x83\xc4\x08\xc3",
+                                       15));
+  ASSERT_TRUE(Slot.getString("text"));
+  EXPECT_TRUE(
+      Slot.getString("text")->contains("call qword ptr [rip + 0x11db]"));
+  EXPECT_FALSE(Slot.getString("text")->contains("loc_"));
+  // TBZ has two immediate operands. Only the final one is the branch target.
+  auto ARM =
+      Read("tbz.elf",
+           llvm::StringRef("\x40\0\x18\x36\xe0\0\x80\x52\xc0\x03\x5f\xd6", 12),
+           true);
+  ASSERT_TRUE(ARM.getString("text"));
+  EXPECT_TRUE(ARM.getString("text")->contains("tbz w0, #3, .Lloc_400080"))
+      << ARM.getString("text")->str();
+  EXPECT_TRUE(ARM.getString("text")->contains("\".Lloc_400080:\\n\\t\""));
+}
+
+TEST_F(SessionCAPITest, AssemblyLabelsFollowTheFunctionsLanguage) {
+  for (const auto &[Name, Language] : std::vector<std::array<std::string, 2>>{
+           {"_ZN4Demo4workEi", "cpp"},
+           {"_RNvCs8vGhbR5OvgK_13rust_eh_probe4main", "rust"},
+           {"runtime.gopanic", "go"}}) {
+    SCOPED_TRACE(Name);
+    // test edi,edi; je ret; nop; ret
+    const auto Path = write(
+        Language + "-labels.elf",
+        makeNamedNativeELF(Name, 0x400000, false, "\x85\xff\x74\x01\x90\xc3"));
+    ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+    const auto Entry = neverd_session_entry_addr(Session);
+    for (const char *Stage : {"asm", "asm-att", "asm-c", "asm-c-att"}) {
+      SCOPED_TRACE(Stage);
+      auto Page = takeView(neverd_ir_view_json(Session, Entry, Stage, 0, 100));
+      ASSERT_TRUE(Page.getString("text"));
+      const auto Text = *Page.getString("text");
+      const bool ForceC = llvm::StringRef(Stage).starts_with("asm-c");
+      if (!ForceC && Language == "rust") {
+        EXPECT_TRUE(Text.contains("\"je 2f\",  // loc_40007D")) << Text.str();
+        EXPECT_TRUE(Text.contains("\"2:\",  // loc_40007D"));
+        EXPECT_FALSE(Text.contains("\"loc_"));
+      } else if (!ForceC && Language == "go") {
+        EXPECT_TRUE(Text.contains("/* Go asm"));
+        EXPECT_TRUE(Text.contains("je loc_40007D"));
+        EXPECT_TRUE(Text.contains("loc_40007D:\n        RET"));
+      } else {
+        const char *Label = llvm::StringRef(Stage).ends_with("-att")
+                                ? ".Lloc_40007D"
+                                : "loc_40007D";
+        EXPECT_TRUE(Text.contains(std::string("je ") + Label)) << Text.str();
+        EXPECT_TRUE(Text.contains(std::string(Label) + ":"));
+      }
+    }
+  }
+}
+
+TEST_F(SessionCAPITest, AssemblyRustLabelsHaveDirectionsAndSkipBinaryLiterals) {
+  // The last forward target is itself a self-branch. It gets one
+  // definition, and the ninth numeric label must be 12, not 10 or 11.
+  std::string Body;
+  for (int I = 0; I < 9; ++I)
+    Body += "\x85\xff\x74\x01\x90";
+  Body += "\x75\xfe\xc3";
+  const auto Path =
+      write("rust-loop.elf",
+            makeNamedNativeELF("_RNvCs8vGhbR5OvgK_13rust_eh_probe4main",
+                               0x400000, false, Body));
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+  auto Page = takeView(neverd_ir_view_json(
+      Session, neverd_session_entry_addr(Session), "asm", 0, 100));
+  ASSERT_TRUE(Page.getString("text"));
+  const auto Text = *Page.getString("text");
+  EXPECT_TRUE(Text.contains("\"je 12f\",  // loc_4000A5")) << Text.str();
+  EXPECT_TRUE(Text.contains("\"jne 12b\",  // loc_4000A5"));
+  EXPECT_EQ(Text.count("\"12:\",  // loc_4000A5"), 1u);
 }
 
 TEST_F(SessionCAPITest, AssemblyViewUsesTheFunctionsLanguage) {
@@ -13616,6 +13770,9 @@ TEST_F(SessionCAPITest, PartialSourceResumesOnlyAtKnownInstructionBoundaries) {
     EXPECT_TRUE(Listing.contains(".byte 0x0f")) << Listing.str();
     EXPECT_TRUE(Listing.contains("decode failure at"));
     EXPECT_EQ(Listing.contains("mov eax, 0x2a"), Branch) << Listing.str();
+    EXPECT_EQ(Listing.contains("je loc_40007E"), Branch) << Listing.str();
+    EXPECT_EQ(Listing.contains("loc_40007E:\n        mov eax, 0x2a"), Branch);
+    EXPECT_FALSE(Listing.contains("loc_40007C:"));
   }
 }
 

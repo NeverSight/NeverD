@@ -87,21 +87,68 @@ static bool needsBootSections(llvm::ArrayRef<typename ELFT::Shdr> Sections,
 }
 
 template <typename ELFT>
+llvm::Expected<typename ELFT::PhdrRange>
+readProgramHeaders(const llvm::object::ELFFile<ELFT> &ELF,
+                   bool RequireFileMapping, ELFImageMetadata *Metadata) {
+  using namespace llvm::ELF;
+  auto Headers = ELF.program_headers();
+  if (!Headers)
+    return Headers.takeError();
+
+  if (Metadata)
+    Metadata->ProgramHeaders.reserve(Headers->size());
+  bool HasInterpreter = false, Mapped = false;
+  for (const auto &PH : *Headers) {
+    if (Metadata)
+      Metadata->ProgramHeaders.push_back({PH.p_type, PH.p_flags, PH.p_offset,
+                                          PH.p_vaddr, PH.p_filesz, PH.p_memsz,
+                                          PH.p_align});
+    if (PH.p_type == PT_INTERP) {
+      if (HasInterpreter || !PH.p_filesz ||
+          !rangeInBounds(PH.p_offset, PH.p_filesz, ELF.getBufSize()))
+        return llvm::createStringError("elf: invalid PT_INTERP record");
+      HasInterpreter = true;
+      const llvm::StringRef Path(reinterpret_cast<const char *>(ELF.base()) +
+                                     PH.p_offset,
+                                 PH.p_filesz);
+      if (Path.back() != '\0' || Path.drop_back().empty() ||
+          Path.drop_back().contains('\0'))
+        return llvm::createStringError("elf: invalid PT_INTERP path");
+      if (Metadata)
+        Metadata->Interpreter = Path.drop_back().str();
+    }
+    if (PH.p_type != PT_LOAD)
+      continue;
+    if (PH.p_filesz > PH.p_memsz)
+      return llvm::createStringError(
+          "elf: PT_LOAD file size exceeds memory size");
+    if (PH.p_memsz > InvalidVA - static_cast<va_t>(PH.p_vaddr))
+      return llvm::createStringError(
+          "elf: PT_LOAD virtual address range overflows");
+    if (PH.p_filesz &&
+        !rangeInBounds(PH.p_offset, PH.p_filesz, ELF.getBufSize()))
+      return llvm::createStringError(
+          "elf: PT_LOAD file range is out of bounds");
+    Mapped |= PH.p_filesz != 0;
+  }
+  if (RequireFileMapping && !Mapped)
+    return llvm::createStringError(
+        "elf: cannot recover the image without a file-backed PT_LOAD");
+  return *Headers;
+}
+
+template <typename ELFT>
 llvm::Error buildSegments(const llvm::object::ELFFile<ELFT> &ELF,
                           llvm::ArrayRef<typename ELFT::Shdr> Sections,
                           llvm::StringRef ShStrTab, const uint8_t *Data,
                           size_t Size, const std::vector<va_t> &SecBase,
-                          bool IsRelocatable, BinaryImage &Img) {
+                          bool RequireFileMapping, BinaryImage &Img) {
   using namespace llvm::ELF;
   using Elf_Phdr = typename ELFT::Phdr;
   using Elf_Shdr = typename ELFT::Shdr;
 
   // --- PT_LOAD segments ---
   va_t Lo = InvalidVA;
-  auto PhdrsOr = ELF.program_headers();
-  if (!PhdrsOr)
-    return PhdrsOr.takeError();
-
   const auto &Header = ELF.getHeader();
   Img.ELFMetadata = ELFImageMetadata{Header.e_type,
                                      Header.e_ident[EI_OSABI],
@@ -110,30 +157,10 @@ llvm::Error buildSegments(const llvm::object::ELFFile<ELFT> &ELF,
                                      Header.e_phoff,
                                      Header.e_phentsize,
                                      {}};
-  auto &Metadata = *Img.ELFMetadata;
-  Metadata.HeaderSize = Header.e_ehsize;
-  Metadata.ProgramHeaders.reserve(PhdrsOr->size());
-  bool HasInterpreter = false;
-  for (const Elf_Phdr &PH : *PhdrsOr) {
-    Metadata.ProgramHeaders.push_back({PH.p_type, PH.p_flags, PH.p_offset,
-                                       PH.p_vaddr, PH.p_filesz, PH.p_memsz,
-                                       PH.p_align});
-    // The dynamic linker's path, its terminator dropped.
-    if (PH.p_type == PT_INTERP) {
-      if (HasInterpreter || PH.p_filesz == 0 ||
-          !rangeInBounds(PH.p_offset, PH.p_filesz, Size))
-        return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                       "elf: invalid PT_INTERP record");
-      HasInterpreter = true;
-      const llvm::StringRef Path(
-          reinterpret_cast<const char *>(Data) + PH.p_offset, PH.p_filesz);
-      if (Path.back() != '\0' || Path.drop_back().empty() ||
-          Path.drop_back().contains('\0'))
-        return llvm::createStringError(llvm::inconvertibleErrorCode(),
-                                       "elf: invalid PT_INTERP path");
-      Metadata.Interpreter = Path.drop_back().str();
-    }
-  }
+  Img.ELFMetadata->HeaderSize = Header.e_ehsize;
+  auto PhdrsOr = readProgramHeaders(ELF, RequireFileMapping, &*Img.ELFMetadata);
+  if (!PhdrsOr)
+    return PhdrsOr.takeError();
 
   const bool BootSections =
       Img.Arch == Arch::AArch64 &&
@@ -141,22 +168,7 @@ llvm::Error buildSegments(const llvm::object::ELFFile<ELFT> &ELF,
       needsBootSections<ELFT>(Sections, ShStrTab, *PhdrsOr, Header.e_entry,
                               {Data, Size});
   for (const Elf_Phdr &PH : *PhdrsOr) {
-    if (PH.p_type != PT_LOAD)
-      continue;
-    if (PH.p_filesz > PH.p_memsz)
-      return llvm::make_error<llvm::StringError>(
-          "elf: PT_LOAD file size exceeds memory size",
-          llvm::inconvertibleErrorCode());
-    if (PH.p_memsz > InvalidVA - static_cast<va_t>(PH.p_vaddr))
-      return llvm::make_error<llvm::StringError>(
-          "elf: PT_LOAD virtual address range overflows",
-          llvm::inconvertibleErrorCode());
-    if (PH.p_filesz > 0 && !rangeInBounds(PH.p_offset, PH.p_filesz, Size))
-      return llvm::make_error<llvm::StringError>(
-          "elf: PT_LOAD file range is out of bounds",
-          llvm::inconvertibleErrorCode());
-
-    if (BootSections)
+    if (PH.p_type != PT_LOAD || BootSections)
       continue;
     Segment Seg;
     Seg.Name = (kLoadSegmentPrefix + std::to_string(Img.Segments.size())).str();
@@ -190,7 +202,7 @@ llvm::Error buildSegments(const llvm::object::ELFFile<ELFT> &ELF,
       llvm::StringRef Name = getSectionName<ELFT>(ShStrTab, SH);
       if (!Name.empty())
         Seg.Name = Name.str();
-      Seg.VA = sectionVA<ELFT>(IsRelocatable, SecBase, SH, I);
+      Seg.VA = sectionVA<ELFT>(Img.IsRelocatable, SecBase, SH, I);
       Seg.Size = SH.sh_size;
       Seg.FileOff = SH.sh_offset;
       Seg.FileSz = SH.sh_type == SHT_NOBITS ? 0 : SH.sh_size;
@@ -239,24 +251,21 @@ llvm::Error buildSegments(const llvm::object::ELFFile<ELFT> &ELF,
 // Explicit template instantiations for ELF32 and ELF64
 // ===--------------------------------------------------------------------===//
 
-template llvm::Error buildSegments<llvm::object::ELF32LE>(
-    const llvm::object::ELFFile<llvm::object::ELF32LE> &,
-    llvm::ArrayRef<llvm::object::ELF32LE::Shdr>, llvm::StringRef,
-    const uint8_t *, size_t, const std::vector<va_t> &, bool, BinaryImage &);
-
-template llvm::Error buildSegments<llvm::object::ELF32BE>(
-    const llvm::object::ELFFile<llvm::object::ELF32BE> &,
-    llvm::ArrayRef<llvm::object::ELF32BE::Shdr>, llvm::StringRef,
-    const uint8_t *, size_t, const std::vector<va_t> &, bool, BinaryImage &);
-template llvm::Error buildSegments<llvm::object::ELF64LE>(
-    const llvm::object::ELFFile<llvm::object::ELF64LE> &,
-    llvm::ArrayRef<llvm::object::ELF64LE::Shdr>, llvm::StringRef,
-    const uint8_t *, size_t, const std::vector<va_t> &, bool, BinaryImage &);
-
-template llvm::Error buildSegments<llvm::object::ELF64BE>(
-    const llvm::object::ELFFile<llvm::object::ELF64BE> &,
-    llvm::ArrayRef<llvm::object::ELF64BE::Shdr>, llvm::StringRef,
-    const uint8_t *, size_t, const std::vector<va_t> &, bool, BinaryImage &);
+#define INSTANTIATE(ELFT)                                                      \
+  template llvm::Expected<llvm::object::ELFT::PhdrRange>                       \
+  readProgramHeaders<llvm::object::ELFT>(                                      \
+      const llvm::object::ELFFile<llvm::object::ELFT> &, bool,                 \
+      ELFImageMetadata *);                                                     \
+  template llvm::Error buildSegments<llvm::object::ELFT>(                      \
+      const llvm::object::ELFFile<llvm::object::ELFT> &,                       \
+      llvm::ArrayRef<llvm::object::ELFT::Shdr>, llvm::StringRef,               \
+      const uint8_t *, size_t, const std::vector<va_t> &, bool,                \
+      BinaryImage &);
+INSTANTIATE(ELF32LE)
+INSTANTIATE(ELF32BE)
+INSTANTIATE(ELF64LE)
+INSTANTIATE(ELF64BE)
+#undef INSTANTIATE
 
 } // namespace detail
 } // namespace elf_loader

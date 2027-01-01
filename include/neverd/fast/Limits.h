@@ -48,17 +48,17 @@ inline constexpr size_t kWalkChunkOperations = 1024;
 /// can still grow to the full instruction limit.
 inline constexpr size_t kRetainedWalkChunks = 1;
 
-/// One table of short x86 lifts per reading. The 32-bit decoder uses
+/// One table of short lifts per reading. The i386 decoder uses
 /// a smaller table. Adjacent slots let recurring forms with the same
 /// index share the bucket even when their full encodings differ.
 inline constexpr unsigned kX86TemplateIndexBits = 9;
-inline constexpr unsigned kMinX64TemplateIndexBits = 6;
-inline constexpr unsigned kX64TemplateIndexBits = 13;
+inline constexpr unsigned kMinWideTemplateIndexBits = 6;
+inline constexpr unsigned kWideTemplateIndexBits = 13;
 /// A viewer may keep one small x64 table until its inventory is released.
-inline constexpr unsigned kX64ViewTemplateIndexBits = 9;
-inline constexpr size_t kX64TemplateWays = 4;
+inline constexpr unsigned kX64ViewTemplateIndexBits = 11;
+inline constexpr size_t kScalarTemplateWays = 4;
 
-/// Bytes of an image's code for each slot of its table of 64-bit lifts,
+/// Bytes of an image's code for each slot of its table of x86-64 lifts,
 /// whose index has no fewer and no more bits than the limits above.
 inline constexpr size_t kX64TemplateCodeBytes = 4;
 
@@ -68,7 +68,11 @@ inline constexpr size_t kX64TemplateOpenShare = 4;
 
 /// Include integer shifts with their flag writes.
 /// Longer sequences still lift normally without occupying a slot.
-inline constexpr size_t kMaxX64TemplateOps = 24;
+inline constexpr size_t kMaxTemplateOps = 24;
+
+/// Include the address updates and both accesses of an AArch64 pair.
+/// Longer sequences use the ordinary walk's storage.
+inline constexpr size_t kMaxAArch64TemplateOps = 12;
 
 /// Keep short sequences of stack stores in a vector. For large frames an
 /// ordered index avoids scanning every earlier slot on each store.

@@ -1,4 +1,4 @@
-//===- LinuxKernelSocketQueue.cpp - LP64 guest skb queues ----------------===//
+//===- LinuxKernelSocketQueue.cpp - Guest skb queues ---------------------===//
 //
 // NeverD Decompiler
 //
@@ -13,27 +13,24 @@
 #include "LinuxKernelQueue.h"
 
 namespace neverd::emulation::linux_supervisor {
-namespace {
-constexpr uint64_t PrevOffset = 8;
-constexpr uint64_t LengthOffset = 16;
-constexpr uint64_t LockOffset = 20;
-constexpr uint64_t HeaderSize = 24;
-
-bool separate(uint64_t A, uint64_t B) {
-  return A + LengthOffset <= B || B + LengthOffset <= A;
-}
-} // namespace
-
 llvm::Expected<uint64_t> KernelServices::socketQueueCall(ExecutionBackend &CPU,
                                                          llvm::StringRef Name,
                                                          uint64_t Head,
                                                          uint64_t Packet) {
   if (!QSpinlocks)
     return failure("sk_buff_head requires spinlock_layout");
-  if (!Head || Head % 8 || Head > UINT64_MAX - HeaderSize)
+  const bool Small = CPU.architecture() == GuestArchitecture::X86;
+  const unsigned Width = Small ? 4 : 8;
+  const uint64_t Max = Small ? UINT32_MAX : UINT64_MAX;
+  const unsigned LengthOffset = 2 * Width, LockOffset = LengthOffset + 4;
+  const unsigned HeaderSize = LockOffset + 4;
+  auto Separate = [=](uint64_t A, uint64_t B) {
+    return A + LengthOffset <= B || B + LengthOffset <= A;
+  };
+  if (!Head || Head % Width || Head > Max - HeaderSize)
     return failure("invalid sk_buff_head address");
   auto ValidPacket = [&](uint64_t P) {
-    return P && P % 8 == 0 && P <= UINT64_MAX - LengthOffset &&
+    return P && P % Width == 0 && P <= Max - LengthOffset &&
            (P + LengthOffset <= Head || Head + HeaderSize <= P);
   };
   QueueMemory Memory{CPU, *this};
@@ -62,13 +59,13 @@ llvm::Expected<uint64_t> KernelServices::socketQueueCall(ExecutionBackend &CPU,
       return 0;
   } else {
     if (!ValidPacket(First) || !ValidPacket(Last) ||
-        (*Length == 1 ? First != Last : !separate(First, Last)))
+        (*Length == 1 ? First != Last : !Separate(First, Last)))
       return failure("inconsistent skb queue endpoints");
     auto Before =
-        readKernelWord(CPU, First + PrevOffset, Transferred, "first skb.prev");
+        readKernelPointer(CPU, First + Width, Transferred, "first skb.prev");
     if (!Before)
       return Before.takeError();
-    auto After = readKernelWord(CPU, Last, Transferred, "last skb.next");
+    auto After = readKernelPointer(CPU, Last, Transferred, "last skb.next");
     if (!After)
       return After.takeError();
     if (*Before != Head || *After != Head)
@@ -85,7 +82,7 @@ llvm::Expected<uint64_t> KernelServices::socketQueueCall(ExecutionBackend &CPU,
   if (Insert) {
     if (*Length == UINT32_MAX)
       return failure("skb queue length overflow");
-    if (Next || Prev || !separate(Packet, First) || !separate(Packet, Last))
+    if (Next || Prev || !Separate(Packet, First) || !Separate(Packet, Last))
       return failure("skb queue insertion requires a detached packet");
     Next = Tail ? Head : First;
     Prev = Tail ? Last : Head;
@@ -100,7 +97,7 @@ llvm::Expected<uint64_t> KernelServices::socketQueueCall(ExecutionBackend &CPU,
         if (!Step)
           return Step.takeError();
         if (Step->Prev != Prior || !ValidPacket(Step->Next) ||
-            !separate(At, Step->Next))
+            !Separate(At, Step->Next))
           return failure("inconsistent skb queue chain");
         Prior = At;
         At = Step->Next;
@@ -109,18 +106,19 @@ llvm::Expected<uint64_t> KernelServices::socketQueueCall(ExecutionBackend &CPU,
         return failure("skb_unlink packet is not in the queue");
     }
     auto Neighbour = [&](uint64_t P, bool End) {
-      return End ? P == Head : ValidPacket(P) && separate(P, Packet);
+      return End ? P == Head : ValidPacket(P) && Separate(P, Packet);
     };
     if (!Neighbour(Prev, Packet == First) || !Neighbour(Next, Packet == Last) ||
-        (*Length > 1 && !separate(Next, Prev)) ||
+        (*Length > 1 && !Separate(Next, Prev)) ||
         (Packet == First && *Length > 1 && (Next == Last) != (*Length == 2)) ||
         (Packet == Last && *Length > 1 && (Prev == First) != (*Length == 2)))
       return failure("inconsistent skb queue neighbours");
-    auto Forward = readKernelWord(CPU, Prev, Transferred, "previous skb.next");
+    auto Forward =
+        readKernelPointer(CPU, Prev, Transferred, "previous skb.next");
     if (!Forward)
       return Forward.takeError();
     auto Back =
-        readKernelWord(CPU, Next + PrevOffset, Transferred, "next skb.prev");
+        readKernelPointer(CPU, Next + Width, Transferred, "next skb.prev");
     if (!Back)
       return Back.takeError();
     if (*Forward != Packet || *Back != Packet)
@@ -128,10 +126,10 @@ llvm::Expected<uint64_t> KernelServices::socketQueueCall(ExecutionBackend &CPU,
   }
 
   if (auto E = Memory.update(
-          {{Packet, Insert ? Next : 0},
-           {Packet + PrevOffset, Insert ? Prev : 0},
-           {Prev, Insert ? Packet : Next},
-           {Next + PrevOffset, Insert ? Packet : Prev},
+          {{Packet, Insert ? Next : 0, Width},
+           {Packet + Width, Insert ? Prev : 0, Width},
+           {Prev, Insert ? Packet : Next, Width},
+           {Next + Width, Insert ? Packet : Prev, Width},
            {Head + LengthOffset, Insert ? *Length + 1 : *Length - 1, 4}}))
     return std::move(E);
   return Insert ? 0 : Packet;

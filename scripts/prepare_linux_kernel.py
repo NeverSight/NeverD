@@ -30,30 +30,38 @@ else:
                              kernel_parameters, module_imports, unique_object)
 
 
-def socket_buffer_layout(types):
-    """Extract just the six fields accessed by the LP64 cursor helpers."""
-    if not isinstance(types, list) or len(types) != 1:
-        raise ValueError("expected a unique sk_buff layout")
-    record = types[0]
+def socket_buffer_layout(types, arch="x86_64"):
+    """Check the six cursor fields, including the architecture's sk_buff_data_t."""
+    word = 4 if arch == "x86" else 8
+    records = btf_records(types, ("sk_buff",))
+    record = records["sk_buff"]
     if (record.get("origin") != "btf" or record.get("kind") != "struct" or
             record.get("name") != "sk_buff" or record.get("defined") is not True):
         raise ValueError("expected a defined sk_buff from kernel BTF")
     size = record["size"]
-    if type(size) is not int or not 0 < size <= 0xffffffff or size % 8:
-        raise ValueError("invalid LP64 sk_buff size")
+    if type(size) is not int or not 0 < size <= 0xffffffff or size % word:
+        raise ValueError("invalid sk_buff size")
     layout = {"size": size}
     end = 0
     for name, width in (("len", 4), ("data_len", 4), ("tail", 4), ("end", 4),
-                        ("head", 8), ("data", 8)):
+                        ("head", word), ("data", word)):
         matches = [m for m in record["members"] if m.get("name") == name]
         if len(matches) != 1:
             raise ValueError(f"expected one sk_buff.{name} member")
         field = matches[0]
         offset = field["offset"]
+        spelling = field["type"]
+        cursor = name in ("tail", "end")
+        if cursor and spelling == "sk_buff_data_t":
+            alias = records.get(spelling, {})
+            if alias.get("kind") != "typedef" or alias.get("size") != 4:
+                raise ValueError("expected a four-byte sk_buff_data_t")
+            spelling = alias["target"]
+        pointer = name in ("head", "data") or (cursor and word == 4)
         if (field["kind"] != "field" or field["size"] != width or
                 type(offset) is not int or field["bitOffset"] != 8 * offset or
                 offset % width or offset < end or offset + width > size or
-                (width == 8) != field["type"].rstrip().endswith("*")):
+                pointer != spelling.rstrip().endswith("*")):
             raise ValueError(f"unsupported sk_buff.{name} layout")
         layout[name] = offset
         end = offset + width
@@ -228,10 +236,10 @@ def check_kernel_thread(env, arch, task_types):
     if "stop_check" in thread and not 1 <= (guest_unsigned(thread["stop_check"]) or 0) <= 1 << 20:
         raise ValueError("invalid kernel_thread.stop_check")
     if "wake_queue" in thread and (
-            arch == "x86" or not kernel_name(thread["wake_queue"]) or
+            not kernel_name(thread["wake_queue"]) or
             env.get("spinlock_layout") != "qspinlock" or
             not ("waitqueue_abi" in env or "gki" in env)):
-        raise ValueError("kernel_thread.wake_queue requires an LP64 wait queue ABI")
+        raise ValueError("kernel_thread.wake_queue requires a wait queue ABI")
     if task_types is not None:
         task = thread.setdefault("task", {})
         if not isinstance(task, dict):
@@ -1496,6 +1504,21 @@ def scoped_driver_types(env, arch, imports, providers, *, linked=False):
     return list(dict.fromkeys(names))
 
 
+MUTEX_TYPES = ("mutex", "optimistic_spin_queue", "raw_spinlock", "list_head")
+
+
+def driver_btf_types(names, arch, *, module_btf=False):
+    """Keep fixed i386 driver layouts out of the BTF query."""
+    if arch != "x86":
+        return names
+    fixed = {"ts_ops", "notifier_block", "work_struct", "list_head", "driver_attribute",
+             "timer_list", "hlist_node", "delayed_work", "irq_domain_ops"}
+    requested = list(MUTEX_TYPES) if "mutex" in names else []
+    if set(names).difference(fixed, requested) or (module_btf and not requested):
+        raise ValueError("i386 driver BTF supports mutex initialization only")
+    return requested
+
+
 def driver_types(env, arch, import_reader, *, linked=False, optional=False):
     """Choose layouts from the actual registration imports and requested work."""
     records = env.get("driver_registrations", [])
@@ -1630,11 +1653,11 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
     if not any((buses, direct_buses, hotplug, notifier, serial, usb_parent, created_class, heap_class,
                 character, objects, fixed_objects, cache_args, platform_calls, transport_calls,
                 generic_netlink, pv_query, serial_driver, urb,
-                "x86_cpu" in env, "rwsem_layout" in env)):
+                "x86_cpu" in env, "rwsem_layout" in env, "mutex_layout" in env)):
         if not names and not i386_array and "rwlock_layout" not in env and not optional:
             raise ValueError("--driver-layouts requires deferred_work, module_timers, xarray_mark_shift, x86_cpu, "
                              "pv_cpuid, genl_family, uart_driver, usb_urb_size, "
-                             "rwsem_layout, rwlock_layout, "
+                             "rwsem_layout, mutex_layout, rwlock_layout, "
                              "proc_mkdir, proc_net_mkdir, proc_create_net_single, kobject_create_and_add, "
                              "io_region, rhashtable, net_device, "
                              "pernet_device, pernet_subsys, "
@@ -1691,6 +1714,16 @@ def driver_types(env, arch, import_reader, *, linked=False, optional=False):
         direct(("x86_match_cpu",), "expected a direct x86_match_cpu import")
         if arch == "x86_64":
             names.append("x86_cpu_id")
+    if "mutex_layout" in env:
+        initializers = {"__mutex_init", "mutex_init_generic"}
+        used = initializers.intersection(r["name"] for r in table["imports"])
+        if not used:
+            raise ValueError("expected a direct kernel mutex initializer import")
+        for symbol in sorted(used):
+            direct((symbol,), f"expected a direct {symbol} import")
+        for tag in MUTEX_TYPES:
+            if tag not in names:
+                names.append(tag)
     if "rwsem_layout" in env:
         operations = {"__init_rwsem", "down_read", "down_write", "down_read_trylock",
                       "down_write_trylock", "down_read_killable", "down_write_killable",
@@ -1927,7 +1960,7 @@ def tty_termios(arch, imports, exports, read_bytes):
     return {"size": 4096, "bytes_hex": data.hex()}
 
 
-def driver_layouts(types, names, *, pernet_member=None, work_members=()):
+def driver_layouts(types, names, *, mutex_layout=None, pernet_member=None, work_members=()):
     """Check driver layouts, CPU hotplug enumerators and the owner offsets."""
     records = btf_records(types, names)
     layouts = {}
@@ -1947,12 +1980,12 @@ def driver_layouts(types, names, *, pernet_member=None, work_members=()):
             raise ValueError("invalid CPU hotplug state limits in kernel BTF")
         layouts["cpuhp_state"] = states
 
-    def struct(name):
+    def struct(name, alignment=8):
         record = records[name]
         size = record["size"]
         if (record["kind"] != "struct" or record.get("defined") is not True or
-                type(size) is not int or not 0 < size <= 0xffffffff or size % 8):
-            raise ValueError(f"unsupported LP64 {name} layout in kernel BTF")
+                type(size) is not int or not 0 < size <= 0xffffffff or size % alignment):
+            raise ValueError(f"unsupported {name} layout in kernel BTF")
         return record
 
     def offset(record, name, width, spelling):
@@ -2145,6 +2178,21 @@ def driver_layouts(types, names, *, pernet_member=None, work_members=()):
         check_qrwlock(btf_records(types, RWLOCK_TYPES))
         layouts["rwlock_layout"] = "qrwlock"
 
+    # An rhashtable alone only consumes the size of its embedded mutex.
+    # Require the lock fields when the caller selects an initializer.
+    if mutex_layout is not None:
+        word = 4 if mutex_layout == "ilp32-osq" else 8
+        mutex = struct("mutex", word)
+        if mutex["size"] not in ((20,) if word == 4 else (32, 48)):
+            raise ValueError("unsupported mutex layout in kernel BTF")
+        members = mutex["members"]
+        require_field(members, "owner", 0, word, "atomic_long_t")
+        require_field(members, "wait_lock", word, 4, "raw_spinlock_t")
+        require_field(members, "osq", word + 4, 4, "struct optimistic_spin_queue")
+        require_field(members, "wait_list", word + 8, 2 * word, "struct list_head")
+        if mutex["size"] == 48:
+            require_field(members, "android_oem_data1", 32, 16, "u64 [2]")
+        layouts["mutex"] = mutex["size"]
     if "rw_semaphore" in names:
         sem = struct("rw_semaphore")
         if sem["size"] not in (40, 64):
@@ -2158,14 +2206,15 @@ def driver_layouts(types, names, *, pernet_member=None, work_members=()):
         if sem["size"] == 64:
             require_field(members, "android_vendor_data1", 40, 8, "u64")
             require_field(members, "android_oem_data1", 48, 16, "u64 [2]")
+        layouts["rw_semaphore"] = sem["size"]
+    if "rw_semaphore" in names or mutex_layout is not None:
         for tag, name, spelling in (("optimistic_spin_queue", "tail", "struct atomic_t"),
                                     ("raw_spinlock", "raw_lock", "arch_spinlock_t")):
             lock = records[tag]
             if (lock["kind"] != "struct" or lock.get("defined") is not True or
                     lock["size"] != 4):
-                raise ValueError(f"unsupported {tag} in rw_semaphore")
+                raise ValueError(f"unsupported {tag} in mutex or rw_semaphore")
             require_field(lock["members"], name, 0, 4, spelling)
-        layouts["rw_semaphore"] = sem["size"]
     if "x86_cpu_id" in names:
         cpu = struct("x86_cpu_id")
         members = cpu["members"]
@@ -2429,12 +2478,13 @@ def driver_layouts(types, names, *, pernet_member=None, work_members=()):
             start = base + offset(container, leaf, timer["size"], "struct timer_list")
             layouts["pernet_timers"] = {pernet_member: start}
 
-    if "work_struct" in names or "rw_semaphore" in names or "pernet_operations" in names:
-        links = struct("list_head")
-        if links["size"] != 16:
+    if mutex_layout is not None or any(t in names for t in ("work_struct", "rw_semaphore", "pernet_operations")):
+        word = 4 if mutex_layout == "ilp32-osq" else 8
+        links = struct("list_head", word)
+        if links["size"] != 2 * word:
             raise ValueError("unsupported list_head size")
-        require_field(links["members"], "next", 0, 8, "struct list_head *")
-        require_field(links["members"], "prev", 8, 8, "struct list_head *")
+        require_field(links["members"], "next", 0, word, "struct list_head *")
+        require_field(links["members"], "prev", word, word, "struct list_head *")
     if "work_struct" in names:
         work = struct("work_struct")
         if work["size"] < 32:
@@ -2569,8 +2619,9 @@ def check_qrwlock(records):
     check_qspinlock(records)
 
 
-def queue_layout(types, *, skb=False, wait=False, completion=False):
-    """Validate the requested LP64 list layouts and their lock typedef chains."""
+def queue_layout(types, *, skb=False, wait=False, completion=False, arch="x86_64"):
+    """Validate guest list layouts and the lock typedef chains in BTF."""
+    word = 4 if arch == "x86" else 8
     records = btf_records(types, queue_types(skb, wait, completion))
 
     def check(name, size, expected):
@@ -2578,29 +2629,29 @@ def queue_layout(types, *, skb=False, wait=False, completion=False):
 
     aliases = [("spinlock_t", "spinlock")]
     if skb:
-        links = [("next", 0, 8, "struct sk_buff *"), ("prev", 8, 8, "struct sk_buff *")]
+        links = [("next", 0, word, "struct sk_buff *"), ("prev", word, word, "struct sk_buff *")]
         size = records["sk_buff"]["size"]
-        if type(size) is not int or size < 16 or size % 8:
+        if type(size) is not int or size < 2 * word or size % word:
             raise ValueError("invalid sk_buff size for skb queues")
         check("sk_buff", size, links)
-        check("sk_buff_head", 24, links + [("qlen", 16, 4, "uint32_t"),
-                                          ("lock", 20, 4, "spinlock_t")])
+        check("sk_buff_head", 2 * word + 8, links + [
+            ("qlen", 2 * word, 4, "uint32_t"), ("lock", 2 * word + 4, 4, "spinlock_t")])
     if wait:
-        check("wait_queue_head", 24, [("lock", 0, 4, "spinlock_t"),
-                                      ("head", 8, 16, "struct list_head")])
-        check("wait_queue_entry", 40, [("flags", 0, 4, "uint32_t"),
-                                       ("private", 8, 8, "void *"),
-                                       ("func", 16, 8, "wait_queue_func_t"),
-                                       ("entry", 24, 16, "struct list_head")])
+        check("wait_queue_head", 3 * word, [
+            ("lock", 0, 4, "spinlock_t"), ("head", word, 2 * word, "struct list_head")])
+        check("wait_queue_entry", 5 * word, [
+            ("flags", 0, 4, "uint32_t"), ("private", word, word, "void *"),
+            ("func", 2 * word, word, "wait_queue_func_t"),
+            ("entry", 3 * word, 2 * word, "struct list_head")])
     if completion:
-        check("completion", 32, [("done", 0, 4, "uint32_t"),
-                                 ("wait", 8, 24, "struct swait_queue_head")])
+        check("completion", 4 * word, [
+            ("done", 0, 4, "uint32_t"), ("wait", word, 3 * word, "struct swait_queue_head")])
     if wait or completion:
         aliases.append(("raw_spinlock_t", "raw_spinlock"))
-        check("swait_queue_head", 24, [("lock", 0, 4, "raw_spinlock_t"),
-                                       ("task_list", 8, 16, "struct list_head")])
-        check("list_head", 16, [("next", 0, 8, "struct list_head *"),
-                                ("prev", 8, 8, "struct list_head *")])
+        check("swait_queue_head", 3 * word, [
+            ("lock", 0, 4, "raw_spinlock_t"), ("task_list", word, 2 * word, "struct list_head")])
+        check("list_head", 2 * word, [
+            ("next", 0, word, "struct list_head *"), ("prev", word, word, "struct list_head *")])
     for name, target in aliases:
         check_lock_alias(records[name], target, 4)
     check("spinlock", 4, [("rlock", 0, 4, "struct raw_spinlock")])
@@ -2920,9 +2971,9 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             if "pointer_ids" in policy and policy["pointer_ids"] != "pending":
                 raise ValueError("driver_policy.pointer_ids expects pending")
             if "completion_timeouts" in policy and (
-                    policy["completion_timeouts"] != "expire" or arch == "x86" or
-                    env.get("spinlock_layout") != "qspinlock"):
-                raise ValueError("completion_timeouts requires expire and LP64 qspinlock")
+                    policy["completion_timeouts"] != "expire" or
+                    (env.get("spinlock_layout") != "qspinlock" and queue_reader is None)):
+                raise ValueError("completion_timeouts requires expire and qspinlock")
             if "taint" in policy:
                 taint = policy["taint"]
                 if (not isinstance(taint, dict) or taint.keys() != {"initial", "panic_on_taint"} or
@@ -2974,15 +3025,15 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             page = 4096
         if arch == "x86":
             registrations = env.get("driver_registrations", [])
-            if (gki_from_image or layout_reader or queue_reader or termios_reader or
+            if (gki_from_image or termios_reader or
                     per_cpu_reader or (driver_reader and
                                        (not driver_objects or
                                         not registrations and "xarray_mark_shift" not in env and
                                         "deferred_work" not in env and "x86_cpu" not in env and
                                         "module_timers" not in env and "rwsem_layout" not in env and
-                                        "rwlock_layout" not in env))):
+                                        "mutex_layout" not in env and "rwlock_layout" not in env))):
                 raise ValueError("i386 layout queries require a supported registration, "
-                                 "deferred work, module timers, x86_cpu, rwsem_layout, rwlock_layout or XArray")
+                                 "deferred work, module timers, x86_cpu, rwsem_layout, mutex_layout, rwlock_layout or XArray")
             if "deferred_work" in env:
                 work = env["deferred_work"]
                 if not isinstance(work, list) or not 1 <= len(work) <= 64:
@@ -3002,7 +3053,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                 policy = env["driver_policy"]
                 required = {"network_devices": "none", "pci_devices": "none",
                             "acpi_devices": "none", "acpi_resource_checks": "off", "debugfs": "off", "need_resched": False,
-                            "cxl_einj": "off",
+                            "cxl_einj": "off", "completion_timeouts": "expire",
                             "pointer_ids": "pending",
                             **dict.fromkeys(idle_subsystems, "none")}
                 if not isinstance(policy, dict) or not policy:
@@ -3028,8 +3079,9 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                        "kernel_page_size", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid", "rwsem_layout", "heap", "import_kinds", "import_data",
                        "driver_registrations", "module_requests", "module_parameters", "driver_policy",
                        "deferred_work", "kernel_thread", "module_timers", "kernel_warnings", "jiffies",
-                       "dmi", "firmware", "io_mappings", "port_io", "spinlock_layout", "rwlock_layout", "xarray_mark_shift", "share_imports",
-                       "mutex_owner", "rwsem_reader_release",
+                       "dmi", "firmware", "io_mappings", "port_io", "spinlock_layout", "rwlock_layout", "waitqueue_abi",
+                       "xarray_mark_shift", "share_imports", "sk_buff_layout",
+                       "mutex_layout", "mutex_owner", "rwsem_reader_release",
                        "user_buffer", "kstrtobool", "match_number", "random_bytes_hex", "usb_control", "i2c", "regmap", "smbus"}
             extra = env.keys() - allowed
             if extra:
@@ -3095,9 +3147,11 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             allowed = ("list-osq",) if arch == "x86" else ("list-osq", "list-osq-clear-android")
             if env["rwsem_layout"] not in allowed:
                 raise ValueError("invalid rwsem_layout for this architecture")
+        if "mutex_layout" in env:
+            allowed = ("ilp32-osq",) if arch == "x86" else ("lp64-osq", "lp64-osq-clear-oem")
+            if env["mutex_layout"] not in allowed:
+                raise ValueError("invalid mutex_layout for this architecture")
         if "mutex_owner" in env:
-            if arch == "x86" and "rwsem_layout" not in env:
-                raise ValueError("i386 mutex_owner requires rwsem_layout")
             owner = env["mutex_owner"]
             if owner == "current_task":
                 if arch != "aarch64" or "current_task" not in env:
@@ -3121,6 +3175,11 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             if ("rwlock_layout" in env and arch != "x86" and
                     layouts.get("rwlock_layout") != env["rwlock_layout"]):
                 raise ValueError("kernel BTF conflicts with rwlock_layout")
+            if "mutex_layout" in env:
+                # A 48-byte mutex may preserve the two OEM words on initialization.
+                sizes = {"ilp32-osq": (20,), "lp64-osq": (32, 48), "lp64-osq-clear-oem": (48,)}
+                if layouts.get("mutex") not in sizes[env["mutex_layout"]]:
+                    raise ValueError("kernel BTF conflicts with mutex_layout")
             if "rwsem_layout" in env and arch != "x86":
                 # The same 64-byte type may preserve or clear the Android
                 # fields. Only the selected initializer decides which.
@@ -3263,8 +3322,17 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             declare("spinlock_layout", queue_reader())
         if "xarray_mark_shift" in env and env.get("spinlock_layout") != "qspinlock":
             raise ValueError("xarray_mark_shift requires spinlock_layout, use --driver-layouts")
-        if "waitqueue_abi" in env and env.get("spinlock_layout") != "qspinlock":
-            raise ValueError("waitqueue_abi requires spinlock_layout, use --wait-queue")
+        if "waitqueue_abi" in env:
+            if env.get("spinlock_layout") != "qspinlock":
+                raise ValueError("waitqueue_abi requires spinlock_layout, use --wait-queue")
+            abi = env["waitqueue_abi"]
+            if (not isinstance(abi, dict) or
+                    abi.keys() != {"priority_flag", "wake_returns_count", "separate_exclusive"} or
+                    guest_unsigned(abi["priority_flag"]) not in (0, 16, 32) or
+                    type(abi["wake_returns_count"]) is not bool or type(abi["separate_exclusive"]) is not bool or
+                    (abi["separate_exclusive"] and
+                     (guest_unsigned(abi["priority_flag"]) != 16 or not abi["wake_returns_count"]))):
+                raise ValueError("invalid waitqueue_abi")
     task_types = task_reader() if task_reader is not None else None
     if task_reader is not None:
         env["current_task"] = arm64_task(task_types, env.get("current_task", {}))
@@ -3302,11 +3370,11 @@ def main():
                         help="use standalone module BTF or combine split BTF with the kernel for layouts")
     parser.add_argument("--sk-buff", action="store_true", help="require sk_buff offsets from kernel BTF")
     parser.add_argument("--skb-queue", action="store_true",
-                        help="require an LP64 sk_buff_head with a four-byte qspinlock in BTF")
+                        help="require a matching sk_buff_head with a four-byte qspinlock in BTF")
     parser.add_argument("--wait-queue", action="store_true",
-                        help="require LP64 wait and swait queues with a four-byte qspinlock in BTF")
+                        help="require wait and swait queues with a four-byte qspinlock in BTF")
     parser.add_argument("--completion", action="store_true",
-                        help="verify LP64 completion and simple wait queue layouts in BTF")
+                        help="verify completion and simple wait queue layouts in BTF")
     parser.add_argument("--per-cpu", action="store_true",
                         help="copy the kernel's BTF per-CPU template and match module imports")
     parser.add_argument("--bitmap-abi", action="store_true",
@@ -3383,7 +3451,7 @@ def main():
             if args.current_task:
                 names.extend(("task_struct", "thread_info"))
             if args.driver_layouts:
-                names.extend(driver_names())
+                names.extend(driver_btf_types(driver_names(), kernel["arch"], module_btf=args.module_btf))
             standalone = args.module_btf and module.get("linux_module", {}).get("btf_kind") == "standalone"
             source = args.module if standalone else args.kernel
             paired = args.module if args.module_btf and not standalone else None
@@ -3391,6 +3459,10 @@ def main():
                                         list(dict.fromkeys(names)), paired)
             extra = []
             for t in records:
+                if args.sk_buff and t["name"] == "sk_buff" and any(
+                        m["name"] in ("tail", "end") and m["type"] == "sk_buff_data_t"
+                        for m in t["members"]):
+                    extra.append("sk_buff_data_t")
                 if t["name"] == "rwlock_t" and t["kind"] == "typedef" and t["target"] == "struct rwlock":
                     extra.append("rwlock")
                 if t["name"] == "tty_driver" and any(
@@ -3410,11 +3482,12 @@ def main():
             return records
 
         def layout():
-            return socket_buffer_layout([t for t in types() if t["name"] == "sk_buff"])
+            return socket_buffer_layout([t for t in types() if t["name"] in ("sk_buff", "sk_buff_data_t")],
+                                        arch=kernel["arch"])
 
         def queue():
             return queue_layout(types(), skb=args.skb_queue, wait=args.wait_queue,
-                                completion=args.completion)
+                                completion=args.completion, arch=kernel["arch"])
 
         @cache
         def exports():
@@ -3433,16 +3506,10 @@ def main():
             return per_cpu_template(kernel["arch"], table if table is not None else imports(), exports(), read)
 
         def drivers():
-            names = driver_names()
-            if kernel["arch"] == "x86":
-                fixed = {"ts_ops", "notifier_block", "work_struct", "list_head", "driver_attribute",
-                         "timer_list", "hlist_node", "delayed_work", "irq_domain_ops"}
-                if set(names) - fixed or args.module_btf:
-                    raise ValueError("i386 requires explicit bus offsets or fixed textsearch, "
-                                     "work, driver attribute and notifier layouts without BTF")
-                return {}
+            names = driver_btf_types(driver_names(), kernel["arch"], module_btf=args.module_btf)
             member = pernet_timer_member(base.get("environment", {}))
             layouts = driver_layouts(types(), names, pernet_member=member,
+                                     mutex_layout=base.get("environment", {}).get("mutex_layout"),
                                      work_members=delayed_members(base.get("environment", {}))) if names else {}
             if "class_create" in layouts:
                 legacy = layouts["class_create"]["class_size"] in (120, 152)

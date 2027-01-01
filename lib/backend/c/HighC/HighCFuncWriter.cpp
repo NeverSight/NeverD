@@ -3736,6 +3736,19 @@ void HighCWriter::collectFieldLoadForward(const HighFunc &Func) {
 
 void HighCWriter::noteDebugExtern(const std::string &Name,
                                   const FunctionSym &FS, const HighExpr &Call) {
+  // A program can export a routine under a library name. A name-based
+  // variadic declaration whose fixed prefix is longer than a direct call
+  // in the image is not a declaration of that routine. Do not synthesize
+  // missing operands or use the prototype from another call to the name.
+  if (FS.PrototypeFromCLibrary && FS.IsVariadic &&
+      Call.Operands.size() < FS.Params.size() &&
+      !isUserFunctionDeclaration(FS) && Opts.Format == BinaryFormat::ELF &&
+      Opts.Image && Call.CallAddr && Opts.Image->isCodeAddress(Call.CallAddr) &&
+      !Opts.Image->findImportAt(Call.CallAddr) &&
+      !Opts.Image->findImportStubAt(Call.CallAddr)) {
+    ConflictingDebugExternSigs.insert(Name);
+    return;
+  }
   // A call binds a routine known by its Microsoft C++ decorated name with
   // the arguments it finds, not with the prototype the name states, which
   // call binding does not read: a call of another number of them keeps the

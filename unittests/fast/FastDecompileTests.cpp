@@ -496,6 +496,90 @@ TEST(FastDecompile, DistinguishesImportJumpsFromFallThroughInsideAnEntryGap) {
             std::string::npos);
 }
 
+TEST(FastDecompile, LocalBranchesKeepThePreviewInstructionLimit) {
+  constexpr va_t Entry = 0x500000;
+  constexpr size_t Half = fast::limits::kMaxPreviewInstructions / 2;
+  for (const size_t Count : {Half - 1, Half, Half + 1}) {
+    SCOPED_TRACE(Count);
+    auto Image = fixtureImage();
+    auto Listed = fixtureFunctions();
+    Listed.emplace_back(Entry, "choose");
+    std::vector<uint8_t> Code = {
+        0x85, 0xff,                   // test edi, edi
+        0x74, 0x06,                   // jz second
+        0xb8, 0x01, 0x00, 0x00, 0x00, // mov eax, 1
+        0xc3,                         // ret
+        0x31, 0xc0,                   // second: xor eax, eax
+    };
+    for (size_t I = 6; I < Count; ++I)
+      Code.insert(Code.end(), {0x8d, 0x47, 0x02}); // lea eax, [rdi + 2]
+    Code.push_back(0xc3);
+    fasttest::mapBytes(Image, ".choices", Entry,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       Code.data(), Code.data() + Code.size());
+    const fast::FastViewReader Reader(Image, Listed);
+    for (bool Preview : {true, false}) {
+      SCOPED_TRACE(Preview);
+      auto Page = Preview ? Reader.preview(Entry) : Reader.read(Entry);
+      ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
+      fast::setKeptBound(0);
+      auto Fresh = Preview ? Reader.preview(Entry) : Reader.read(Entry);
+      fast::setKeptBound(std::nullopt);
+      ASSERT_TRUE(bool(Fresh)) << llvm::toString(Fresh.takeError());
+      ASSERT_EQ(Page->has_value(), Fresh->has_value());
+      ASSERT_EQ(Page->has_value(), !Preview || Count < Half);
+      if (*Page) {
+        EXPECT_TRUE((**Page).LeftOut.empty()) << (**Page).LeftOut;
+        EXPECT_EQ((**Page).Text, (**Fresh).Text);
+        EXPECT_EQ((**Page).Lines, (**Fresh).Lines);
+        EXPECT_EQ((**Page).Instructions, (**Fresh).Instructions);
+        EXPECT_FALSE((**Page).Partial);
+        EXPECT_FALSE((**Fresh).Partial);
+      }
+    }
+  }
+}
+
+TEST(FastDecompile, AReturningCallKeepsThePreviewInstructionLimit) {
+  constexpr va_t Entry = 0x500000;
+  constexpr size_t Half = fast::limits::kMaxPreviewInstructions / 2;
+  for (const size_t Count : {Half - 1, Half, Half + 1}) {
+    SCOPED_TRACE(Count);
+    auto Image = fixtureImage();
+    auto Listed = fixtureFunctions();
+    Listed.emplace_back(Entry, "forward");
+    std::vector<uint8_t> Code{0xe8};
+    const uint32_t Delta = static_cast<uint32_t>(AddOne - (Entry + 5));
+    for (unsigned Byte = 0; Byte < 4; ++Byte)
+      Code.push_back(static_cast<uint8_t>(Delta >> (8 * Byte)));
+    for (size_t I = 2; I < Count; ++I)
+      Code.insert(Code.end(), {0x8d, 0x57, 0x02}); // lea edx, [rdi + 2]
+    Code.push_back(0xc3);
+    fasttest::mapBytes(Image, ".forward", Entry,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       Code.data(), Code.data() + Code.size());
+    const fast::FastViewReader Reader(Image, Listed);
+    auto Exact = Reader.read(Entry);
+    ASSERT_TRUE(bool(Exact)) << llvm::toString(Exact.takeError());
+    EXPECT_FALSE(Exact->has_value());
+    auto Page = Reader.preview(Entry);
+    ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
+    ASSERT_EQ(Page->has_value(), Count < Half);
+    fast::setKeptBound(0);
+    auto Fresh = Reader.preview(Entry);
+    fast::setKeptBound(std::nullopt);
+    ASSERT_TRUE(bool(Fresh)) << llvm::toString(Fresh.takeError());
+    ASSERT_EQ(Page->has_value(), Fresh->has_value());
+    if (*Page) {
+      EXPECT_TRUE((**Page).LeftOut.empty()) << (**Page).LeftOut;
+      EXPECT_EQ((**Page).Text, (**Fresh).Text);
+      EXPECT_EQ((**Page).Lines, (**Fresh).Lines);
+      EXPECT_EQ((**Page).Instructions, (**Fresh).Instructions);
+      EXPECT_FALSE((**Page).Partial);
+    }
+  }
+}
+
 TEST(FastDecompile, StraightPreviewChargesTheSummaryAndTheListing) {
   constexpr va_t Entry = 0x500000;
   constexpr size_t Half = fast::limits::kMaxPreviewInstructions / 2;
@@ -808,8 +892,8 @@ TEST(FastDecompile, ShortIntegerWalkKeepsEveryInstructionOccurrence) {
 
 TEST(FastDecompile, ALocalSizeHintDoesNotLimitTheWalk) {
   constexpr size_t MinSlots =
-      (size_t{1} << fast::limits::kMinX64TemplateIndexBits) *
-      fast::limits::kX64TemplateWays;
+      (size_t{1} << fast::limits::kMinWideTemplateIndexBits) *
+      fast::limits::kScalarTemplateWays;
   std::vector<uint8_t> Code = {0xb8, 19, 0, 0, 0, 0x83, 0xc0, 20, 0xc3};
   Code.resize(2 * MinSlots * fast::limits::kX64TemplateCodeBytes, 0x90);
   BinaryImage Image;
@@ -960,7 +1044,7 @@ TEST(FastDecompile, PreparedPagesKeepTargetsAndArgumentsLocalToTheWalk) {
 TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
   // MOV eax,imm32. The immediate's high byte is beyond the index key.
   // Fill both the primary and the alternate bucket for this key.
-  constexpr size_t Ways = 2 * fast::limits::kX64TemplateWays;
+  constexpr size_t Ways = 2 * fast::limits::kScalarTemplateWays;
   std::vector<uint8_t> Code;
   std::vector<va_t> Entries;
   for (size_t I = 0; I <= Ways; ++I) {
@@ -1017,7 +1101,8 @@ TEST(FastDecompile, SharedLiftsOutliveTheFirstExplorerAndCheckTheLastByte) {
   // Once the open share of a larger image's table is taken, one cold value
   // leaves room for every recurring form.
   Table = std::make_shared<fast::X64Templates::Storage>(
-      /*Wide=*/true, /*BindImmediates=*/false, /*CodeBytes=*/UINT32_MAX);
+      Arch::X64, /*BindImmediates=*/false, /*CodeBytes=*/UINT32_MAX,
+      fast::X64Templates::X64ControlSlots);
   ASSERT_LT(Table->KeptAtOnce, Table->slotCount());
   Table->NumLifts = static_cast<uint32_t>(Table->KeptAtOnce);
   Check(Ways, false);
@@ -3911,6 +3996,46 @@ TEST(FastDecompile, SelectedEntryReadsOnlyItsOwnInstructions) {
             std::string::npos);
 }
 
+TEST(FastDecompile, PageLookupUsesSortedUniqueEntriesAndRejectsMissingKeys) {
+  const auto Image = fixtureImage();
+  auto Unsorted = fixtureFunctions();
+  std::reverse(Unsorted.begin(), Unsorted.end());
+  Unsorted.emplace_back(AddOne, "alternate_name");
+  const fast::FastViewReader Reader(Image, Unsorted);
+
+  for (va_t At : {AddOne, SumList, Outer}) {
+    fast::FastDecompileOutput Expected, Actual;
+    auto Error =
+        fast::fastDecompileFunction(Image, fixtureFunctions(), At, Expected);
+    ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+    Error = Reader.readLocal(At, Actual);
+    ASSERT_FALSE(bool(Error)) << llvm::toString(std::move(Error));
+    ASSERT_EQ(Expected.Functions.size(), 1u);
+    ASSERT_EQ(Actual.Functions.size(), 1u);
+    EXPECT_EQ(Actual.Functions.front().Text, Expected.Functions.front().Text);
+    EXPECT_EQ(Actual.Functions.front().Instructions,
+              Expected.Functions.front().Instructions);
+  }
+
+  using Keys = llvm::DenseMapInfo<va_t>;
+  for (va_t Missing :
+       {AddOne + 1, Keys::getEmptyKey(), Keys::getTombstoneKey()}) {
+    auto Page = Reader.read(Missing);
+    ASSERT_FALSE(bool(Page));
+    const std::string Message = llvm::toString(Page.takeError());
+    EXPECT_EQ(Message, "no listed function starts at this address");
+    auto Preview = Reader.preview(Missing);
+    ASSERT_FALSE(bool(Preview));
+    EXPECT_EQ(llvm::toString(Preview.takeError()), Message);
+    fast::FastDecompileOutput Output;
+    Output.Functions.emplace_back();
+    auto Error = Reader.readLocal(Missing, Output);
+    ASSERT_TRUE(bool(Error));
+    EXPECT_EQ(llvm::toString(std::move(Error)), Message);
+    EXPECT_TRUE(Output.Functions.empty());
+  }
+}
+
 TEST(FastDecompile, LocalListingsMatchFreshReadsWhenBodiesCannotBeKept) {
   const auto Image = fixtureImage();
   const auto Listed = fixtureFunctions();
@@ -5275,6 +5400,38 @@ TEST(FastDecompile, ClearsRegisterCellsAfterFailedAndCompletedBlocks) {
   EXPECT_EQ(Values.asConstant(Body.Outs[1].V), 8u);
   ASSERT_TRUE(Read(false, false)) << Why;
   EXPECT_TRUE(Body.Outs.empty());
+}
+
+TEST(FastDecompile, ReadsOnlyTheLastTemporaryWrittenByThisInstruction) {
+  fast::InstructionTemps Temps;
+  const uint64_t Offsets[] = {0,
+                              TmpBase - 1,
+                              TmpBase,
+                              TmpBase + 1,
+                              TmpBase + 63 * TmpStride,
+                              TmpBase + 64 * TmpStride,
+                              TmpBase + 65 * TmpStride,
+                              UINT64_MAX};
+  EXPECT_EQ(fast::InstructionTemps::bit(TmpBase), 1u);
+  EXPECT_EQ(fast::InstructionTemps::bit(TmpBase + 63 * TmpStride), uint64_t(1)
+                                                                       << 63);
+  EXPECT_EQ(fast::InstructionTemps::bit(TmpBase + 64 * TmpStride), 0u);
+  EXPECT_EQ(fast::InstructionTemps::bit(TmpBase + 1), 0u);
+  for (unsigned Round = 0; Round != 2; ++Round) {
+    for (uint64_t At : Offsets)
+      EXPECT_FALSE(Temps.get(At));
+    fast::Value V = 0;
+    for (uint64_t At : Offsets) {
+      Temps.set(At, 123);
+      Temps.set(At, V++);
+    }
+    V = 0;
+    for (uint64_t At : Offsets) {
+      EXPECT_EQ(Temps.get(At), V);
+      ++V;
+    }
+    Temps.clear();
+  }
 }
 
 TEST(FastDecompile, TracksTemporaryLivenessByExactOffsetAcrossTheSlotBoundary) {
@@ -11093,9 +11250,20 @@ TEST(FastDecompile, AnObjectsUndefinedFunctionsAreImportsWithoutABody) {
   EXPECT_EQ(llvm::toString(std::move(Declared)),
             "the object file declares the function at 0x100 and does not "
             "define it: it has no body to read");
+  const auto CheckView = [&] {
+    const fast::FastViewReader Reader(Image, Functions);
+    auto Page = Reader.read(Strlen);
+    ASSERT_FALSE(bool(Page));
+    auto Error = fast::fastDecompileFunction(Image, Functions, Strlen, Output);
+    ASSERT_TRUE(bool(Error));
+    EXPECT_EQ(llvm::toString(Page.takeError()),
+              llvm::toString(std::move(Error)));
+  };
+  CheckView();
   // A module whose system relocates it as it loads it has such a slot for
   // each function it imports.
   Image.IsRelocatable = false;
+  CheckView();
   EXPECT_EQ(fasttest::decompile(Image, Functions), Text);
   llvm::Error Imported =
       fast::fastDecompileFunction(Image, Functions, Strlen, Output);

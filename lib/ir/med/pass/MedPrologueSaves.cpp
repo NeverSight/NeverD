@@ -7,6 +7,7 @@
 #include "neverd/ir/med/MedPrologueSaves.h"
 
 #include "../../AffineFrameState.h"
+#include "../MedMemoryGuard.h"
 #include "../abi/MedABIPassDetail.h"
 #include "MedArgumentReach.h"
 #include "MedEntryStackOffsets.h"
@@ -565,11 +566,16 @@ std::optional<std::vector<FrameObserver>> calleeSaveObservers(
       case NdOp::INDIR_CALL:
       case NdOp::RETURN:
       case NdOp::INTRINSIC:
-        // An alignment check looks at the address, not at what lies there.
-        if (Op.Opcode == NdOp::INTRINSIC && Op.Inputs[0].isConst() &&
-            static_cast<Intrinsic>(Op.Inputs[0].ConstVal) ==
-                Intrinsic::RequireAligned)
-          break;
+        // An alignment check inspects address bits. On n32, ADDIU also
+        // checks that SP is a sign-extended word before restoring it.
+        // Neither operation reads the register saved at 0(sp).
+        if (Op.Opcode == NdOp::INTRINSIC && Op.Inputs[0].isConst()) {
+          const auto ID = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
+          if (ID == Intrinsic::RequireAligned ||
+              (ID == Intrinsic::MIPSRequireWord &&
+               isMemoryPreservingGuard(Op, Architecture)))
+            break;
+        }
         for (unsigned I = 0; I < Op.NumInputs; ++I) {
           if (!Derived(Op.Inputs[I]))
             continue;

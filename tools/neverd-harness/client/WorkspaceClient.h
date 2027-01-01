@@ -162,6 +162,8 @@ public:
   bool initialize(const QString &project, QString &error,
                   bool automaticTitles = false);
   bool connected() const { return Ready; }
+  bool supportsRelatedChats() const { return RelatedChats; }
+  bool supportsPassageThreads() const { return PassageThreads; }
   void captureDiagnostics();
   QString dataDirectory() const { return Directory; }
   int chatNameLimit() const;
@@ -452,6 +454,8 @@ private:
   qint64 RequestId = 0;
   qint64 PendingDraftId = 0;
   bool Ready = false;
+  bool RelatedChats = false;
+  bool PassageThreads = false;
   bool Initialized = false;
   bool ReplyReceived = false;
   bool ShowEvidence = true, ShowChat = true;

@@ -87,6 +87,37 @@ TEST(ExecutableCodeOwnerIndex, KernelRunsKeepFirstAliasAndShortestExtent) {
   }
 }
 
+TEST(ExecutableCodeOwnerIndex, OrderedDirectoryBetweenUnsortedAliases) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::COFF;
+  Image.KnownCodeRanges = {{0x180, 0x1a0}, {0x300, 0x330}};
+  Image.addSymbol("early", 0x300, 0x40, true);
+  Image.addSymbol("prefix", 0x600, 0x20, true);
+  for (va_t Address = 0x100; Address <= 0x500; Address += 0x80)
+    Image.addSymbol("directory", Address, 0x10, true);
+  Image.addSymbol("suffix", 0x80, 0x20, true);
+  Image.addSymbol("late", 0x300, 4, true);
+  Image.addSymbol("other", 0x280, 8, true);
+
+  const ExecutableCodeOwnerIndex Index(
+      Image, ExecutableCodeOwnerIndex::SymbolLookup::Indexed);
+  EXPECT_EQ(indexedSymbolAt(Image, 0x300, &Index), &Image.Symbols.front());
+  EXPECT_EQ(Image.getFunctionMetadataEnd(0x300, &Index), 0x304u);
+  EXPECT_EQ(Image.getFunctionMetadataEnd(0x180, &Index), 0x190u);
+  for (va_t Address = 0x70; Address < 0x630; Address += 4) {
+    SCOPED_TRACE(Address);
+    EXPECT_EQ(indexedSymbolAt(Image, Address, &Index),
+              Image.findSymbolAt(Address));
+    EXPECT_EQ(Image.hasFunctionSymbolAt(Address, &Index),
+              Image.hasFunctionSymbolAt(Address));
+    EXPECT_EQ(Image.getFunctionMetadataEnd(Address, &Index),
+              Image.getFunctionMetadataEnd(Address));
+    EXPECT_EQ(Image.hasExecutableCodeOwnerAt(Address, &Index),
+              Image.hasExecutableCodeOwnerAt(Address));
+  }
+}
+
 TEST(ExecutableCodeOwnerIndex, DenseAddressSetsMatchLiveMetadata) {
   for (const auto Format :
        {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO}) {

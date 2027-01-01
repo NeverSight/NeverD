@@ -40,6 +40,7 @@
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
 
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -70,6 +71,14 @@ TypeRef decompilerTypeOf(const types::TypeLibrary &Library,
 /// pointees retain the ordinary display representation and need no value ABI.
 TypeRef sourceCallTypeOf(const types::TypeLibrary &Library,
                          const types::TypeExpr &Type);
+
+/// Named, assignable pointer fields covering exactly this byte range of
+/// a complete local record. Empty for partial fields, qualifiers, padding
+/// or a declaration whose natural layout does not match the stored one.
+std::vector<std::string> sourcePointerFields(const types::TypeLibrary &Library,
+                                             const std::string &Record,
+                                             uint64_t RecordBytes,
+                                             uint64_t Offset, uint64_t Bytes);
 
 /// \p Function's signature, named \p Name, as the decompiler's types
 /// describe it. Variadic declarations retain their fixed prefix and ellipsis.

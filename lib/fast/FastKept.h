@@ -108,7 +108,7 @@ public:
   /// Packs \p Function in \p Room, and takes a copy.
   KeptWalk(const ExploredFunction &Function, packing::Packer &Room);
   /// Puts it back into \p Function, whose shared lifts are of \p Table.
-  void restore(ExploredFunction &Function, const X64Templates::Table &Table,
+  void restore(ExploredFunction &Function, const LiftTemplates::Table &Table,
                packing::Unpacker::Buffer &Room) const;
   /// What the arrays of \p Function take as they are.
   static size_t arrayBytes(const ExploredFunction &Function) {

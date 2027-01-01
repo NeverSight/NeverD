@@ -4501,12 +4501,19 @@ LLVMCWriter::allocaUseFacts(const llvm::AllocaInst *Slot) const {
 bool LLVMCWriter::valueFeedsPrintedUse(const llvm::Value *V) {
   if (!V)
     return false;
-  std::set<const llvm::Value *> Seen;
+  // Check the current users before following copies. A later store can
+  // be first in the use list even when another use already prints the
+  // value. Keep the search local to this query as omissions can change.
+  llvm::SmallPtrSet<const llvm::Value *, 16> Seen;
   llvm::SmallPtrSet<const llvm::AllocaInst *, 16> WalkedHomes;
-  std::function<bool(const llvm::Value *)> Walk =
-      [&](const llvm::Value *Cur) -> bool {
-    if (!Cur || !Seen.insert(Cur).second)
-      return false;
+  llvm::SmallVector<const llvm::Value *, 16> Pending;
+  const auto Enqueue = [&](const llvm::Value *Next) {
+    if (Seen.insert(Next).second)
+      Pending.push_back(Next);
+  };
+  Enqueue(V);
+  while (!Pending.empty()) {
+    const auto *Cur = Pending.pop_back_val();
     for (const llvm::User *U : Cur->users()) {
       const auto *UI = llvm::dyn_cast<llvm::Instruction>(U);
       if (!UI)
@@ -4522,8 +4529,7 @@ bool LLVMCWriter::valueFeedsPrintedUse(const llvm::Value *V) {
         continue;
       if (llvm::isa<llvm::CastInst, llvm::FreezeInst, llvm::PHINode,
                     llvm::SelectInst>(UI)) {
-        if (Walk(UI))
-          return true;
+        Enqueue(UI);
         continue;
       }
       if (const auto *CB = llvm::dyn_cast<llvm::CallBase>(UI)) {
@@ -4566,23 +4572,22 @@ bool LLVMCWriter::valueFeedsPrintedUse(const llvm::Value *V) {
         const llvm::AllocaInst *Dest = asAllocaPointer(SI->getPointerOperand());
         // A typed cursor may still be a register copy sink.  Type inference
         // does not make a slot observable when every use only writes it.
-        if (Dest && allocaUseFacts(Dest).OnlyNonvolatileStores)
+        const auto *Uses = Dest ? &allocaUseFacts(Dest) : nullptr;
+        if (Uses && Uses->OnlyNonvolatileStores)
           continue;
         if (!Dest || allocaAddressTaken(Dest) || isJoinCallArgAlloca(Dest) ||
             isThisFieldValueHome(Dest) || isFrameFieldValueHome(Dest) ||
             isTypedRecordCursorSlot(Dest))
           return true;
         if (WalkedHomes.insert(Dest).second)
-          for (const auto *LI : allocaUseFacts(Dest).Loads)
-            if (Walk(LI))
-              return true;
+          for (const auto *LI : Uses->Loads)
+            Enqueue(LI);
         continue;
       }
       return true;
     }
-    return false;
-  };
-  return Walk(V);
+  }
+  return false;
 }
 
 bool LLVMCWriter::loadOnlyUsedAsCallArgs(const llvm::Value *V) const {
@@ -4990,6 +4995,10 @@ void LLVMCWriter::collectTypedHomes(llvm::Function &Fn) {
     It->second.Type = std::move(Next);
   };
   auto frameSlotOff = [&](const llvm::Value *V) -> std::optional<uint64_t> {
+    // These queries only propagate types between existing frame slots.
+    // A later argument can still synthesize the first slot before its query.
+    if (FrameSlots.empty())
+      return std::nullopt;
     llvm::SmallPtrSet<const llvm::Value *, 8> Seen;
     while (V && Seen.insert(V).second) {
       if (const auto Peeled = peelPointerOffset(V);
@@ -6294,12 +6303,20 @@ LLVMCWriter::joinFieldDefaultText(const llvm::AllocaInst *Slot) const {
   auto [Candidate, Added] = FieldStoreCandidates.try_emplace(Slot);
   if (Added) {
     unsigned Work = limits::backend::kLLVMCFieldDefaultShapeWork;
+    const llvm::BasicBlock *FirstStore = nullptr;
+    bool SeparateStores = false;
     for (const llvm::User *User : Slot->users()) {
       if (!Work)
         return std::nullopt;
       --Work;
       const auto *Store = llvm::dyn_cast<llvm::StoreInst>(User);
-      if (!Store || Store->getPointerOperand() != Slot)
+      if (!Store || !Store->getParent())
+        continue;
+      if (!FirstStore)
+        FirstStore = Store->getParent();
+      else if (FirstStore != Store->getParent())
+        SeparateStores = true;
+      if (Store->getPointerOperand() != Slot)
         continue;
       const llvm::Value *Value = Store->getValueOperand();
       llvm::SmallPtrSet<const llvm::Value *, 8> Seen;
@@ -6317,6 +6334,11 @@ LLVMCWriter::joinFieldDefaultText(const llvm::AllocaInst *Slot) const {
       if (llvm::isa<llvm::LoadInst>(Value))
         Candidate->second.Stores.push_back(Store);
     }
+    // A field and its nonzero default must come from disjoint blocks.
+    // Count every store user that could enter the immediate scan below
+    // before following any chain of earlier loads through their homes.
+    if (!SeparateStores)
+      Candidate->second.Stores.clear();
     Candidate->second.Complete = true;
   }
   // Numeric recurrences cannot be field/default joins. Reject them before
@@ -6708,8 +6730,8 @@ bool LLVMCWriter::isPrintPassthrough(const llvm::BasicBlock *BB) {
 
 const llvm::BasicBlock *
 LLVMCWriter::printBranchTarget(const llvm::BasicBlock *To) {
-  std::set<const llvm::BasicBlock *> Seen;
-  while (To && Seen.insert(To).second && isPrintPassthrough(To))
+  llvm::SmallPtrSet<const llvm::BasicBlock *, 8> Seen;
+  while (To && isPrintPassthrough(To) && Seen.insert(To).second)
     To = To->getTerminator()->getSuccessor(0);
   return To;
 }
@@ -9966,24 +9988,27 @@ static bool endsInPrintedJump(const llvm::BasicBlock &From) {
 }
 
 bool LLVMCWriter::backEdgeCallBeforeHeader(const llvm::BasicBlock *BB) {
-  if (!BB || !BB->getParent() || BB->isLandingPad() || isCatchPadBlock(*BB) ||
-      hasCleanupPad(*BB))
+  if (!BB || !BB->getParent())
+    return false;
+  // Only a call falling through to a shared header can move. Rule out
+  // branch-only chains before walking their predecessors for every block.
+  const auto *Br =
+      llvm::dyn_cast_or_null<llvm::UncondBrInst>(BB->getTerminator());
+  if (!Br || &BB->front() == Br)
+    return false;
+  const llvm::BasicBlock *Succ = Br->getSuccessor(0);
+  const auto Next = std::next(BB->getIterator());
+  if (Next == BB->getParent()->end() || &*Next != Succ ||
+      Succ->getSinglePredecessor())
+    return false;
+  if (BB->isLandingPad() || isCatchPadBlock(*BB) || hasCleanupPad(*BB))
     return false;
   // The code whose jump prints the call: a block that only jumps prints none.
   const llvm::BasicBlock *Pred = BB->getSinglePredecessor();
   llvm::SmallPtrSet<const llvm::BasicBlock *, 4> Hops;
   while (Pred && isPrintPassthrough(Pred) && Hops.insert(Pred).second)
     Pred = Pred->getSinglePredecessor();
-  const auto *Br = llvm::dyn_cast<llvm::UncondBrInst>(BB->getTerminator());
-  if (!Pred || !endsInPrintedJump(*Pred) || !Br || !Br->getSuccessor(0) ||
-      Br->getSuccessor(0) == BB)
-    return false;
-  const llvm::BasicBlock *Succ = Br->getSuccessor(0);
-  if (edgePrintsPhiCopy(BB, Succ))
-    return false;
-  const llvm::Function *Fn = BB->getParent();
-  auto Next = std::next(BB->getIterator());
-  if (Next == Fn->end() || &*Next != Succ)
+  if (!Pred || !endsInPrintedJump(*Pred) || edgePrintsPhiCopy(BB, Succ))
     return false;
   if (!precedesInLayout(BB, Pred))
     return false;
@@ -9998,13 +10023,6 @@ bool LLVMCWriter::backEdgeCallBeforeHeader(const llvm::BasicBlock *BB) {
                   [&](const llvm::BasicBlock &Between) {
                     return isPrintPassthrough(&Between);
                   }))
-    return false;
-  bool OtherPred = false;
-  for (const llvm::BasicBlock *Other : llvm::predecessors(Succ)) {
-    if (Other != BB)
-      OtherPred = true;
-  }
-  if (!OtherPred)
     return false;
   const llvm::Instruction *Printed = nullptr;
   for (const llvm::Instruction &Inst : *BB) {

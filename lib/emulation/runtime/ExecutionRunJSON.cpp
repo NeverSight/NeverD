@@ -732,10 +732,18 @@ executionRunSnapshotJSON(const ExecutionRunSnapshot &S,
               {"module_revision", hex(S.ModuleRevision)}};
   if (S.Continuation)
     O["continuation"] = resource(*S.Continuation);
+  if (!S.InvocationBufferAddresses.empty() && !S.Invocation)
+    return invalid("buffer addresses require an active invocation");
   if (S.Invocation) {
+    if (S.InvocationBufferAddresses.size() > execution_limit::Buffers)
+      return invalid("too many invocation buffer addresses");
+    j::Array Addresses;
+    for (auto A : S.InvocationBufferAddresses)
+      Addresses.push_back(hex(A));
     const auto &P = *S.Invocation;
     const auto &F = P.Frame;
     O["invocation"] = j::Object{
+        {"buffer_addresses", std::move(Addresses)},
         {"frame",
          j::Object{{"entry", hex(F.Entry)},
                    {"return_pc", hex(F.ReturnPC)},

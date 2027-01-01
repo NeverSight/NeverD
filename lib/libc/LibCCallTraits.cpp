@@ -865,14 +865,26 @@ NoReturnTargetIndex::NoReturnTargetIndex(QueryScope Scope,
   if (SymbolsIndexed) {
     // Track first names for all 64-bit addresses. Nearby addresses share one
     // word. The word number also leaves DenseMap's reserved keys unused.
+    constexpr unsigned WordBits = 64;
     const auto FirstAt = [](llvm::DenseMap<va_t, uint64_t> &Words, va_t Addr) {
-      const uint64_t Mask = uint64_t{1} << (Addr % 64);
-      uint64_t &Word = Words[Addr / 64];
+      const uint64_t Mask = uint64_t{1} << (Addr % WordBits);
+      uint64_t &Word = Words[Addr / WordBits];
       const bool First = (Word & Mask) == 0;
       Word |= Mask;
       return First;
     };
     llvm::DenseMap<va_t, uint64_t> SymbolWords;
+    // The loader's sorted code ranges estimate how many distinct address
+    // words to expect without counting every alias as a new function.
+    // The estimate affects capacity only. Symbols outside it count too.
+    const auto &Ranges = Img.KnownCodeRanges;
+    if (!Ranges.empty()) {
+      const va_t First = Ranges.front().first / WordBits;
+      const va_t Last = Ranges.back().first / WordBits;
+      if (Last >= First)
+        SymbolWords.reserve(std::min<va_t>(
+            {Img.Symbols.size(), Ranges.size(), Last - First + 1}));
+    }
     for (const Symbol &Sym : Img.Symbols)
       if (!Sym.IsSection && FirstAt(SymbolWords, Sym.Addr) &&
           (isNoReturnKernelDefinition(Img, Sym) || DefinedNoReturn(Sym.Name)))

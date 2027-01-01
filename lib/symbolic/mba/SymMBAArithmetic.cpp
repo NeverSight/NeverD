@@ -548,20 +548,41 @@ public:
     return true;
   }
 
+  bool isFlatFactor(SymRef Child) const {
+    const auto Op = Ctx.op(Child);
+    return Op != SymOp::Add && Op != SymOp::Mul && !expandsComplement(Child) &&
+           !hasLiteralUnionShape(Child) &&
+           !ComplementCoordinates.contains(Child.index());
+  }
+
   bool isFlatProduct(SymRef R) {
     if (Ctx.numOperands(R) <
         limits::kSymMBAArithmeticNormalizeCtxNumOperandsRLimit)
       return false;
-    for (SymRef Child : Ctx.operands(R)) {
-      if (!Resources.charge(1))
+    for (SymRef Child : Ctx.operands(R))
+      if (!Resources.charge(1) || !isFlatFactor(Child))
         return false;
-      SymOp Op = Ctx.op(Child);
-      if (Op == SymOp::Add || Op == SymOp::Mul || expandsComplement(Child) ||
-          hasLiteralUnionShape(Child) ||
-          ComplementCoordinates.contains(Child.index()))
-        return false;
-    }
     return true;
+  }
+
+  // Two unit monomials on four distinct coordinates are already expanded.
+  // There is no shared factor or nonunit coefficient to take out. Both
+  // emitters would intern the original products and sum. This says nothing
+  // about other readings of the words inside these opaque coordinates.
+  bool isReducedProductPair(SymRef Root) const {
+    if (Ctx.op(Root) != SymOp::Add || Ctx.numOperands(Root) != 2)
+      return false;
+    const auto Terms = Ctx.operands(Root);
+    for (SymRef Term : Terms) {
+      if (Ctx.op(Term) != SymOp::Mul || Ctx.numOperands(Term) != 2)
+        return false;
+      for (SymRef Factor : Ctx.operands(Term))
+        if (Ctx.isConst(Factor) || !isFlatFactor(Factor))
+          return false;
+    }
+    const auto A = Ctx.operands(Terms[0]), B = Ctx.operands(Terms[1]);
+    return A[0] != A[1] && B[0] != B[1] && A[0] != B[0] && A[0] != B[1] &&
+           A[1] != B[0] && A[1] != B[1];
   }
 
   const Polynomial *normalize(SymRef Root, unsigned *AtomCount = nullptr) {
@@ -1413,6 +1434,12 @@ SymRef normalizeArithmeticImpl(SymContext &Ctx, SymRef E,
     }
     return E;
   };
+  // Six operand edges and all six coordinate comparisons, no table.
+  constexpr size_t PairWork = 6 + 6;
+  if (Budget.canConsume(PairWork) && Normalizer.isReducedProductPair(E)) {
+    Budget.consume(PairWork);
+    return E;
+  }
   unsigned Atoms = 0;
   const auto *Original = Normalizer.normalize(E, &Atoms);
   if (!Original)
@@ -1485,7 +1512,50 @@ SymRef normalizeArithmetic(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
   return Result;
 }
 
-bool hasRepeatedCoefficients(const SymContext &Ctx, SymRef E) {
+// If one coefficient shares a fingerprint bucket with another, take
+// that coefficient out of the mask and compare its full identity.
+// mkAdd has already combined equal bases. For a sum of opaque single
+// atoms the normalizer cannot extract a shared monomial or expose a
+// cancellation, so distinct scales rule out the remaining candidate.
+// Keep the normal search for products, complements and literal unions.
+bool distinctFlatScales(const SymContext &Ctx, SymRef E, SymRef Scale,
+                        WorkBudget &Budget) {
+  const size_t N = Ctx.numOperands(E);
+  if (N > std::numeric_limits<uint64_t>::digits || !Budget.canConsume(3 * N))
+    return false;
+  uint64_t Seen = 0;
+  bool Found = false;
+  for (auto T : Ctx.operands(E)) {
+    if (Ctx.op(T) == SymOp::Mul) {
+      if (Ctx.numOperands(T) != 2)
+        return false;
+      auto K = Ctx.operand(T, 0);
+      if (!Ctx.isConst(K))
+        return false;
+      if (K == Scale) {
+        if (Found)
+          return false;
+        Found = true;
+      } else {
+        const auto Bit = uint64_t(1) << (K.index() % 64);
+        if (Seen & Bit)
+          return false;
+        Seen |= Bit;
+      }
+      T = Ctx.operand(T, 1);
+    }
+    const auto Op = Ctx.op(T);
+    if (Op != SymOp::Var && Op != SymOp::And && Op != SymOp::Xor &&
+        !(Op == SymOp::Or && !Ctx.isConst(Ctx.operand(T, 0))))
+      return false;
+  }
+  // One term and at most two product edges per term.
+  Budget.consume(3 * N);
+  return true;
+}
+
+bool hasRepeatedCoefficients(const SymContext &Ctx, SymRef E,
+                             WorkBudget &Budget) {
   if (Ctx.op(E) != SymOp::Add)
     return false;
   // Constant identities admit repeated coefficients without allocating a
@@ -1503,7 +1573,7 @@ bool hasRepeatedCoefficients(const SymContext &Ctx, SymRef E) {
       continue;
     const uint64_t Bit = uint64_t(1) << (Factor.index() % 64);
     if (Seen & Bit)
-      return true;
+      return !distinctFlatScales(Ctx, E, Factor, Budget);
     Seen |= Bit;
   }
   return false;
@@ -1848,17 +1918,75 @@ bool proveArithmeticIdentity(SymContext &Ctx, SymRef Before, SymRef After,
   if (!Left)
     return false;
   auto Right = Normalizer.normalize(After);
-  if (!Right || Left->size() != Right->size())
+  if (!Right)
     return false;
-  const size_t Words = (size_t(Ctx.width(Before)) + 63) / 64;
-  auto R = Right->begin();
-  for (const auto &[Key, Coefficient] : *Left) {
-    if (!Resources.charge(1 + Key.size() + Words) || Key != R->first ||
-        Coefficient != R->second)
+
+  // Visit the difference without materializing a third polynomial.
+  // At the sign scale only bit zero of each factor survives. Match
+  // discrepancies by the set of opaque inputs, not their positive
+  // exponents. Equal supports need not be adjacent in monomial order.
+  const auto W = Ctx.width(Before);
+  const auto Words = llvm::APInt::getNumWords(W);
+  const uint64_t Sign = uint64_t{1} << ((W - 1) % 64);
+  std::vector<const ArithmeticMonomial *> Pending;
+  auto L = Left->begin(), R = Right->begin();
+  while (L != Left->end() || R != Right->end()) {
+    const auto Size = L == Left->end() ? R->first.size() : L->first.size();
+    if (!Resources.charge(1 + Size + Words))
       return false;
-    ++R;
+    const ArithmeticMonomial *Key;
+    if (L != Left->end() && R != Right->end() && L->first == R->first) {
+      const auto &A = *L++;
+      const auto &B = *R++;
+      // Check all limbs once, without allocating a temporary APInt.
+      auto U = A.second.getRawData(), V = B.second.getRawData();
+      if (!std::equal(U, U + (Words - 1), V))
+        return false;
+      const auto Top = U[Words - 1] ^ V[Words - 1];
+      if (!Top)
+        continue;
+      if (Top != Sign)
+        return false;
+      Key = &A.first;
+    } else {
+      if (!Resources.charge(Size))
+        return false;
+      const auto &Term =
+          R == Right->end() || (L != Left->end() && L->first < R->first) ? *L++
+                                                                         : *R++;
+      if (!Term.second.isSignMask())
+        return false;
+      Key = &Term.first;
+    }
+    auto Match = Pending.end();
+    for (auto It = Pending.begin(); It != Pending.end(); ++It) {
+      const auto &Other = **It;
+      if (!Resources.charge(1 +
+                            (Other.size() == Key->size() ? Key->size() : 0)))
+        return false;
+      if (Other.size() == Key->size() &&
+          std::equal(Other.begin(), Other.end(), Key->begin(),
+                     [](const auto &X, const auto &Y) {
+                       return X.first == Y.first;
+                     })) {
+        Match = It;
+        break;
+      }
+    }
+    if (Match != Pending.end()) {
+      *Match = Pending.back();
+      Pending.pop_back();
+      continue;
+    }
+    if (Pending.size() == Pending.capacity()) {
+      const size_t Space = Pending.empty() ? 1 : 2 * Pending.size();
+      if (!Resources.array(Space, sizeof(Key)))
+        return false;
+      Pending.reserve(Space);
+    }
+    Pending.push_back(Key);
   }
-  return true;
+  return Pending.empty();
 }
 
 static SymRef solveArithmeticImpl(SymContext &Ctx, SymRef E,
@@ -2254,7 +2382,7 @@ SymRef solveArithmetic(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
 SymRef solveCoefficientFactors(SymContext &Ctx, SymRef E,
                                const MBAOptions &Opts, WorkBudget &Budget,
                                SolveReport &Rep) {
-  return hasRepeatedCoefficients(Ctx, E)
+  return hasRepeatedCoefficients(Ctx, E, Budget)
              ? normalizeArithmetic(Ctx, E, Opts, Budget, Rep)
              : E;
 }

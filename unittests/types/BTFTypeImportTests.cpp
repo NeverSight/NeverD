@@ -207,6 +207,87 @@ TEST(BTFTypeImport, StandaloneModuleUsesLocalIDsAndDefersSplitTables) {
   llvm::consumeError(Failed.takeError());
 }
 
+TEST(BTFTypeImport, StandaloneModulePreservesGCCForwardEnumIDs) {
+  // ID 1 is an incomplete enum declaration. The member uses ID 2,
+  // so omitting the declaration must not renumber any later type.
+  auto Full = section({15, 0x06000000, 0, 1, 0x01000000, 4, 0x01000020, 5,
+                       0x04000001, 4, 10, 2, 0});
+  for (auto Model : {DataModel::ILP32, DataModel::LP64}) {
+    TypeLibrary L(Model);
+    auto Stats = importModuleBTFTypes(Full, L);
+    ASSERT_TRUE(bool(Stats)) << llvm::toString(Stats.takeError());
+    EXPECT_EQ(Stats->Structs, 1u);
+    EXPECT_EQ(Stats->Enums, 0u);
+    EXPECT_FALSE(L.find("flags"));
+    ASSERT_TRUE(L.find("node"));
+    EXPECT_EQ(L.find("node")->Record->Members.size(), 1u);
+
+    TypeLibrary Kernel(Model);
+    auto Bad = importBTFTypes(Full, Kernel, false);
+    EXPECT_FALSE(bool(Bad));
+    llvm::consumeError(Bad.takeError());
+    EXPECT_EQ(Kernel.size(), 0u);
+  }
+  // A separate definition still supplies its own width and enumerators.
+  auto Complete = section({15, 0x06000000, 0, 15, 0x06000001, 4, 21, 7});
+  TypeLibrary Both(DataModel::LP64);
+  auto Stats = importModuleBTFTypes(Complete, Both);
+  ASSERT_TRUE(bool(Stats)) << llvm::toString(Stats.takeError());
+  ASSERT_EQ(Stats->Enums, 1u);
+  ASSERT_TRUE(Both.find("flags"));
+  EXPECT_EQ(Both.find("flags")->Enum->Values.front().Value, 7u);
+
+  for (auto Broken :
+       {section({0, 0x06000000, 0}),         // unnamed
+        section({15, 0x86000000, 0}),        // signed
+        section({15, 0x13000000, 0}),        // enum64
+        section({15, 0x06000001, 0, 21, 1}), // value with no storage
+        section({15, 0x06000000, 0, 5, 0x04000001, 4, 10, 1, 0}),
+        section({0, 0x03000000, 0, 2, 0, 1, 15, 0x06000000, 0}),
+        section({15, 0x06000000, 0, 21, 0x08000000, 1, 15, 0x06000001, 4, 21,
+                 7})}) {
+    TypeLibrary L(DataModel::LP64);
+    auto Bad = importModuleBTFTypes(Broken, L);
+    EXPECT_FALSE(bool(Bad));
+    llvm::consumeError(Bad.takeError());
+    EXPECT_EQ(L.size(), 0u);
+  }
+}
+
+TEST(BTFTypeImport, CallbackCanNameAnIncompleteEnumWithoutGuessingItsSize) {
+  for (auto Model : {DataModel::ILP32, DataModel::LP64}) {
+    unsigned Width = pointerBytes(Model);
+    // Mirrors fwnode_operations.device_get_dma_attr in GCC -O0 output.
+    // A second field of the same struct points to the enum directly.
+    auto Data = section({
+        0,         0x0d000001, 4,          10, 4, // 1 prototype
+        0,         0x02000000, 1,                 // 2 callback pointer
+        0,         0x02000000, 4,                 // 3 enum pointer
+        15,        0x06000000, 0,                 // 4 incomplete enum
+        5,         0x04000002, 2 * Width,  36, 2,  0, 10, 3,
+        8 * Width, 15,         0x06000001, 4,  21, 7 // unrelated complete
+                                                     // definition
+    });
+    TypeLibrary L(Model);
+    auto Stats = importModuleBTFTypes(Data, L);
+    ASSERT_TRUE(bool(Stats)) << llvm::toString(Stats.takeError());
+    ASSERT_EQ(Stats->Enums, 1u);
+    ASSERT_TRUE(L.find("node"));
+    const auto &Members = L.find("node")->Record->Members;
+    ASSERT_EQ(Members.size(), 2u);
+    EXPECT_EQ(L.sizeOf(*Members[0].Type), Width);
+    EXPECT_EQ(L.sizeOf(*Members[1].Type), Width);
+    const auto &F = Members[0].Type->Element->Function;
+    ASSERT_TRUE(F);
+    ASSERT_EQ(F->Params.size(), 1u);
+    EXPECT_EQ(F->Return->NamedKind, TypeKind::Enum);
+    EXPECT_EQ(F->Return->Name, "flags__btf_4");
+    EXPECT_EQ(F->Return, F->Params[0].Type);
+    EXPECT_EQ(F->Return, Members[1].Type->Element);
+    EXPECT_FALSE(L.sizeOf(*F->Return));
+  }
+}
+
 TEST(BTFTypeImport, SplitTypesUseBothStringTablesAndOneIDSpace) {
   constexpr uint32_t Start = sizeof(Names);
   constexpr char Extra[] = "device\0owner\0state\0on\0notify\0target";

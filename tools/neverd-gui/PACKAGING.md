@@ -185,6 +185,16 @@ user. Both targets reuse the tar.xz payload and write the native package to
 oldest supported distribution for each architecture. The native package declares
 that build host's glibc baseline.
 
+Nightly Debian packages for both amd64 and arm64 are named
+`neverd_<version>.nightly.<YYYYMMDD>_<arch>.deb`. The packager replaces hyphens
+in the release ID with dots and keeps the separate Debian revision `-1` in the
+package's control file. To package a cross-built Linux archive with the same
+naming, run:
+
+```sh
+python3 tools/neverd-gui/package_linux.py deb /path/to/neverd-<release-id>-linux-aarch64.tar.xz --version <release-id> --arch aarch64
+```
+
 Use the platform's engine/CLI filenames on Windows. Multi-config generators
 also require `--config Release` for both build and installation. Build the
 engine with `NEVERD_ENABLE_PYTHON_PLUGINS=OFF` for a package without Python.

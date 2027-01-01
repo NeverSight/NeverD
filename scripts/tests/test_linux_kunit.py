@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import list_linux_kunit as kunit
 import linux_kunit_params as params
 import linux_kunit_case as isolated
+import linux_kunit_current as current
 
 
 class Module:
@@ -355,7 +356,7 @@ class KUnitParameters(unittest.TestCase):
 
 
 class IsolatedCases(unittest.TestCase):
-    def module(self, arch="x86_64", *, parent=False):
+    def module(self, arch="x86_64", *, parent=False, init=False, exit_hook=False):
         m = Module(arch)
         m.relocations.remove(m.setup)
         w = m.width
@@ -383,6 +384,14 @@ class IsolatedCases(unittest.TestCase):
             context["members"].extend((field("parent", n, "struct kunit *"),
                                        field("params_array", n + w, "struct kunit_params", 4 * w)))
             context["size"] += 5 * w
+        if init or exit_hook:
+            context = m.types["kunit"]
+            context["members"].append(field("priv", context["size"], "void *"))
+            context["size"] += w
+            if init:
+                m.reloc(".data", 32 + 16 + 2 * w, ".text", 0)
+            if exit_hook:
+                m.reloc(".data", 32 + 16 + 3 * w, ".text", 16)
         return m
 
     def outputs(self, buffers, width):
@@ -452,6 +461,181 @@ class IsolatedCases(unittest.TestCase):
             self.assertEqual([row["index"] for row in result["results"]], [1, 2] if modern else [0, 1])
             self.assertEqual(result["calls"], 2)
 
+    def test_current_test_checks_module_and_per_cpu_layouts(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            m = self.module(arch)
+            w = m.width
+            case = isolated.prepare(m, None, None, "sample")
+            m.load = lambda path: self.assertEqual(path, "kernel")
+            field = dict(kind="field", name="kunit_test", type="struct kunit *",
+                         offset=32, bitOffset=256, size=w)
+            m.types["task_struct"] = dict(origin="btf", name="task_struct", kind="struct",
+                                          defined=True, size=128, members=[field])
+            slot = dict(name="current_task", size=w, offset=16)
+            export = dict(name="current_task", addr="0x10")
+            m.linux_kernel_exports = dict(exports=[export], per_cpu=dict(addr="0x0", size=4096, variables=[slot]))
+            plan = current.prepare_current(m, "kernel", case)
+            self.assertEqual(plan.source, "sp_el0" if arch == "aarch64" else "current_task")
+            self.assertEqual((plan.width, plan.size, plan.offset), (w, 128, 32))
+            field["type"] = "void *"
+            with self.assertRaisesRegex(ValueError, "task_struct.kunit_test"):
+                current.prepare_current(m, "kernel", case)
+            field["type"] = "struct kunit *"
+            if arch != "aarch64":
+                slot["size"] = 4 if w == 8 else 8
+                with self.assertRaisesRegex(ValueError, "pointer width"):
+                    current.prepare_current(m, "kernel", case)
+                slot.update(name="pcpu_hot", size=64)
+                export.update(name="pcpu_hot")
+                member = dict(kind="field", name="current_task", type="struct task_struct *",
+                              offset=0, bitOffset=0, size=w)
+                nested = dict(kind="struct", name="", offset=0, bitOffset=0, size=32, members=[member])
+                union = dict(nested, kind="union", size=64, members=[nested])
+                m.types["pcpu_hot"] = dict(origin="btf", name="pcpu_hot", kind="struct",
+                                           defined=True, size=64, members=[union])
+                self.assertEqual(current.prepare_current(m, "kernel", case).source, "pcpu_hot")
+                member.update(offset=w, bitOffset=8 * w)
+                with self.assertRaisesRegex(ValueError, "start with current_task"):
+                    current.prepare_current(m, "kernel", case)
+                export.update(addr="0x20")
+                with self.assertRaisesRegex(ValueError, "per-CPU export"):
+                    current.prepare_current(m, "kernel", case)
+
+    def test_current_test_binds_only_the_installed_context(self):
+        for w, source, base in ((4, "current_task", 0), (8, "current_task", 0x5000),
+                                (8, "pcpu_hot", 0), (8, "sp_el0", 0)):
+            memory = {0x5010: 0x8000, 0x8020: 0}
+            invocation = {"buffer_addresses": ["0x1000", "0x2000"]}
+            env = dict(current_task_base="0x8000", current_task_size="0x1000")
+            if not base:
+                env.update(per_cpu_base="0x5000", per_cpu_size="0x1000")
+
+            class Guest:
+                def command(self, op, **args):
+                    if op == "inspect":
+                        return dict(environment_report=env, invocation=invocation)
+                    if op == "lookup":
+                        assert args["instance_id"] == "linux.core"
+                        return dict(found=True, address={source: "0x5010", "init_task": "0x8000"}[args["symbol"]])
+                    if op == "read":
+                        assert args["size"] == w
+                        return dict(bytes_hex=memory[int(args["address"], 16)].to_bytes(w, "little").hex())
+                    if op == "write":
+                        assert args["address"] == "0x8020"
+                        memory[0x8020] = int.from_bytes(bytes.fromhex(args["bytes_hex"]), "little")
+                        return
+                    if op == "invoke":
+                        assert not memory[0x8020]
+                        return
+                    assert op == "run" and memory[0x8020] == 0x1000
+                    return dict(reason="invocation_complete", invocation=dict(buffers=[dict(address="0x1000")]))
+
+            guest = Guest()
+            slot = current.CurrentTest(256, 32, w, source, base, 4096, 16).locate(guest)
+            params.call(guest, "test", "0x40", [], [], current_test=slot)
+            self.assertEqual(memory[0x8020], 0)
+            outputs = [{"address": "0x1000"}]
+            address = slot.attach(guest)
+            with self.assertRaisesRegex(ValueError, "already has"):
+                slot.attach(guest)
+            memory[0x8020] = 0x6000
+            with self.assertRaisesRegex(ValueError, "replaced"):
+                slot.detach(guest, address, outputs)
+            self.assertEqual(memory[0x8020], 0x6000)
+            memory[0x8020] = 0  # cleared in the guest by kunit_cleanup
+            slot.detach(guest, address, outputs)
+            with self.assertRaisesRegex(ValueError, "moved"):
+                slot.detach(guest, address, [{"address": "0x2000"}])
+            if source != "sp_el0":
+                memory[0x5010] += w
+                with self.assertRaisesRegex(ValueError, "changed the current task"):
+                    slot.attach(guest)
+            invocation.clear()
+            with self.assertRaisesRegex(ValueError, "invocation buffer addresses"):
+                slot.attach(guest)
+
+    def test_fixture_must_be_local_and_explicit(self):
+        m = self.module(init=True)
+        with self.assertRaisesRegex(ValueError, "--with-fixture"):
+            isolated.prepare(m, None, None, "sample")
+        with self.assertRaisesRegex(ValueError, "per-test"):
+            isolated.prepare(self.module(), None, None, "sample", with_fixture=True)
+        with self.assertRaisesRegex(ValueError, "suite or parameter"):
+            isolated.prepare(Module("x86"), None, None, "sample", with_fixture=True)
+        m.types["kunit"]["members"][-1]["type"] = "char *"
+        with self.assertRaisesRegex(ValueError, "kunit.priv"):
+            isolated.prepare(m, None, None, "sample", with_fixture=True)
+        m = self.module(exit_hook=True)
+        m.relocations[-1].update(symbol="shared_generator", symbol_type=0, symbol_section="", addend=0)
+        del m.relocations[-1]["symbol_value"]
+        with self.assertRaisesRegex(ValueError, "local KUnit fixture"):
+            isolated.prepare(m, None, None, "sample", with_fixture=True)
+
+    def fixture_run(self, arch, *, ret=0, init=True, exit_hook=True, error=None):
+        m = self.module(arch, init=init, exit_hook=exit_hook)
+        case = isolated.prepare(m, None, "demo", "sample", with_fixture=True)
+        guest = ArrayGuest()
+        guest.symbols.update(prepare="0x10", execute="0x20", tear_down="0x30")
+        trace = []
+        w = m.width
+        status = case.fields["status"]["offset"]
+        priv = case.fields["priv"]["offset"]
+        token = (0x4000).to_bytes(w, "little")
+
+        def callback(guest, abi, entry, args, inputs):
+            self.assertEqual((abi, args), (params.ABIS[arch], [{"buffer": 0}]))
+            self.assertEqual(bool(inputs[0]["pointers"]), not trace)
+            trace.append(entry)
+            outputs = self.outputs(inputs, w)
+            data = bytearray.fromhex(outputs[0]["bytes_hex"])
+            self.assertEqual(data[priv:priv + w], bytes(w) if len(trace) == 1 else token)
+            if entry == "0x30":
+                self.assertEqual(struct.unpack_from("<I", data, status)[0], 4 if ret else 3)
+                data[priv:priv + w] = bytes(w)
+                if error == "clear":
+                    struct.pack_into("<I", data, status, 3)
+            else:
+                data[priv:priv + w] = token
+            if entry == "0x10" and error == "name":
+                data[0] ^= 1
+            if entry == "0x20" and error == "moved":
+                outputs[1]["address"] = "0x4000"
+            outputs[0]["bytes_hex"] = data.hex()
+            high = 0xcafe << 32 if w == 8 else 0
+            return dict(buffers=outputs, value=hex(high | (ret & 0xffffffff)))
+
+        with patch.object(isolated, "call", callback):
+            report = isolated.run_case(guest, case)
+        expected = (["0x10"] if init else []) + ([] if ret else ["0x20"]) + (["0x30"] if exit_hook else [])
+        self.assertEqual(trace, expected)
+        hooks = {}
+        if init:
+            hooks["init"] = "prepare"
+        if exit_hook:
+            hooks["exit"] = "tear_down"
+        self.assertEqual(report["fixture"], hooks)
+        self.assertEqual(report["calls"], int(not ret))
+        row, = report["results"]
+        self.assertIs(row["body_ran"], not ret)
+        self.assertEqual(row.get("init_result"), ret if init else None)
+        self.assertEqual(row["status"], "KUNIT_FAILURE" if ret else "KUNIT_SUCCESS")
+
+    def test_fixture_preserves_priv_runs_exit_and_skips_body_on_init_error(self):
+        for arch in ("x86", "x86_64", "aarch64"):
+            with self.subTest(arch=arch):
+                self.fixture_run(arch)
+                self.fixture_run(arch, init=False)
+                self.fixture_run(arch, exit_hook=False)
+                self.fixture_run(arch, ret=-12)
+                self.fixture_run(arch, ret=7, exit_hook=False)
+
+    def test_fixture_validates_each_stage(self):
+        for error, message in (("name", "init .*changed its context"),
+                               ("clear", "exit .*cleared a failure"),
+                               ("moved", "run_case .*buffer addresses")):
+            with self.assertRaisesRegex(ValueError, message):
+                self.fixture_run("aarch64", error=error, ret=-12 if error == "clear" else 0)
+
     def test_rejects_setup_and_inconsistent_context_metadata(self):
         for m in (Module("x86"), Module("aarch64", init=True)):
             with self.assertRaisesRegex(ValueError, "setup or teardown"):
@@ -513,8 +697,9 @@ class IsolatedCases(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "node"):
                 isolated.prepare_resources(helper, None, case)
 
-    def resource_run(self, arch, code, error=None):
-        case = isolated.prepare(self.module(arch), None, None, "sample")
+    def resource_run(self, arch, code, error=None, *, init_error=False):
+        module = self.module(arch, init=init_error)
+        case = isolated.prepare(module, None, None, "sample", with_fixture=init_error)
         w = 4 if arch == "x86" else 8
         fmt = "<II" if w == 4 else "<QQ"
         head, first, last = 0x1000 + 2 * w, 0x4010, 0x4090
@@ -534,6 +719,8 @@ class IsolatedCases(unittest.TestCase):
                     if args["symbol"] == "kunit_cleanup":
                         assert args["instance_id"] == "kunit"
                         return dict(found=error != "missing", address="0x200")
+                    if init_error and args["symbol"] == "execute":
+                        return dict(found=True, address="0x150")
                     return dict(found=True, address="0x100")
                 if op == "read":
                     assert args["size"] == 2 * w
@@ -564,10 +751,17 @@ class IsolatedCases(unittest.TestCase):
                 if error == "moved":
                     outputs[0]["address"] = "0x800"
             outputs[0]["bytes_hex"] = data.hex()
-            return {"buffers": outputs}
+            return {"buffers": outputs, "value": "0xfffffff4" if init_error else "0x0"}
 
         with patch.object(isolated, "call", invoke):
             return isolated.run_case(Guest(), case, resources=isolated.ResourceLayout(5 * w, w))
+
+    def test_init_error_still_releases_attached_resources(self):
+        result = self.resource_run("x86", 3, init_error=True)
+        self.assertEqual(result["calls"], 0)
+        self.assertEqual(result["results"], [
+            dict(index=0, status="KUNIT_FAILURE", init_result=-12, body_ran=False,
+                 cleanup=dict(resources=2, live_before=2, allocations=2, frees=2, failed=0))])
 
     def test_cleanup_checks_both_links_and_retains_each_status(self):
         for arch in ("x86", "x86_64", "aarch64"):

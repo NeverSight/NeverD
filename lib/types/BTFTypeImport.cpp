@@ -71,6 +71,11 @@ struct Entry {
   bool enumeration() const {
     return Kind == BTF_KIND_ENUM || Kind == BTF_KIND_ENUM64;
   }
+  // GCC can emit an incomplete enum in a callback prototype. Its ID and
+  // tag are meaningful, but its storage width is unknown.
+  bool forwardEnum() const {
+    return Kind == BTF_KIND_ENUM && !Value && !Count && !Flag && !Name.empty();
+  }
 };
 
 std::optional<unsigned> payloadBytes(unsigned Kind, unsigned Count) {
@@ -213,8 +218,12 @@ protected:
     return true;
   }
 
-  bool valid(const Entry &T, size_t End) {
-    const auto Ref = [&](uint32_t ID) { return ID < End; };
+  bool valid(const Entry &T, size_t End, bool StandaloneModule = false) {
+    // Only pointers and prototype declarations can name an incomplete
+    // enum directly. Require a complete type for storage and aliases.
+    const auto Ref = [&](uint32_t ID) {
+      return ID < End && (!StandaloneModule || !Types[ID].forwardEnum());
+    };
     switch (T.Kind) {
     case BTF_KIND_INT: {
       const auto Bits = T.word(0);
@@ -224,6 +233,9 @@ protected:
     case BTF_KIND_ARRAY:
       return T.word(0) && Ref(T.word(0)) && Ref(T.word(4));
     case BTF_KIND_ENUM:
+      if (StandaloneModule && T.forwardEnum())
+        return true;
+      [[fallthrough]];
     case BTF_KIND_ENUM64:
       return T.Value <= 8 && integer(T.Value, T.Flag).has_value();
     case BTF_KIND_STRUCT:
@@ -240,10 +252,12 @@ protected:
     case BTF_KIND_FUNC_PROTO:
       for (unsigned I = 0; I < T.Count; ++I) {
         const auto ID = T.word(I * BTFParamSize + 4);
-        if (!Ref(ID) || (!ID && I + 1 != T.Count))
+        if (ID >= End || (!ID && I + 1 != T.Count))
           return false;
       }
-      return Ref(T.Value);
+      return T.Value < End;
+    case BTF_KIND_PTR:
+      return T.Value < End;
     case BTF_KIND_DATASEC:
       for (unsigned I = 0; I < T.Count; ++I)
         if (!Ref(T.word(I * BTFDataSecVarSize)))
@@ -1551,6 +1565,17 @@ class Reader : private TableIndex {
       return memberRecord(T, Depth, Extension);
     case BTF_KIND_ENUM:
     case BTF_KIND_ENUM64:
+      if (T.forwardEnum()) {
+        // Do not let a complete definition with the same spelling give
+        // this declaration a width, even if that definition occurs later.
+        std::string Tag = T.Name.str();
+        if (Names.contains(Tag) || Library.find(Tag)) {
+          Tag += "__btf_" + std::to_string(TypeID);
+          if (Names.contains(Tag) || Library.find(Tag))
+            return {};
+        }
+        return makeNamed(std::move(Tag), TypeKind::Enum);
+      }
       return enumeration(T, Extension);
     case BTF_KIND_ARRAY:
       if (auto E = expression(T.word(0), Depth + 1))
@@ -1610,7 +1635,8 @@ public:
   Reader(const Table &Input, TypeLibrary &Library)
       : TableIndex(Input), Library(Library) {}
 
-  llvm::Expected<BTFTypeImportStats> run(std::optional<Table> Module = {}) {
+  llvm::Expected<BTFTypeImportStats> run(std::optional<Table> Module = {},
+                                         bool StandaloneModule = false) {
     size_t Fields = 0;
     if (!index(Input.Types, Fields))
       return llvm::createStringError("invalid or oversized BTF type stream");
@@ -1629,7 +1655,7 @@ public:
       const Entry &T = Types[I];
       // A base reference must be valid even without the module. Appending
       // a module must never make a dangling kernel reference resolve.
-      if (!valid(T, I < BaseEnd ? BaseEnd : Types.size()))
+      if (!valid(T, I < BaseEnd ? BaseEnd : Types.size(), StandaloneModule))
         return llvm::createStringError("invalid BTF type %u (kind %u)", I,
                                        unsigned(T.Kind));
       // Prefer the full record for unqualified layout queries, even if
@@ -1640,7 +1666,7 @@ public:
     }
     for (uint32_t I = 1; I < Types.size(); ++I) {
       const Entry &T = Types[I];
-      if (T.enumeration() && !T.Name.empty())
+      if (T.enumeration() && T.Value && !T.Name.empty())
         declare(I, TypeKind::Enum);
     }
     for (uint32_t I = 1; I < Types.size(); ++I) {
@@ -2001,7 +2027,10 @@ llvm::Expected<BTFTypeImportStats> importModuleBTFTypes(Bytes Module,
   // can belong to the kernel, so never interpret it as a local graph.
   if (tableAt(Module, true))
     return BTFTypeImportStats{};
-  return importBTFTypes(Module, Into, false);
+  auto Input = tableAt(Module);
+  if (!Input)
+    return llvm::createStringError("invalid .BTF header");
+  return Reader(*Input, Into).run({}, /*StandaloneModule=*/true);
 }
 
 llvm::Expected<BTFTypeImportStats> importSplitBTFTypes(Bytes Base, Bytes Module,

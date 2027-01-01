@@ -11,6 +11,7 @@
 #include "neverd/backend/c/CSourceMap.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/APInt.h"
@@ -2012,14 +2013,51 @@ TEST(HighCIntegerWidths, AnOrderedStoreToAnImageObjectStaysAtomic) {
   EXPECT_FALSE(Errors) << *Errors << Source;
 }
 
-TEST(HighCIntegerWidths, A32BitTargetInitializesASigned128BitObject) {
-  // A signed 16-byte constant-pool entry on i386: _BitInt(128) stands in for
-  // __int128, and a constant initializer converts its bits instead of
-  // taking a __builtin_bit_cast, which C does not evaluate there.
+TEST(HighCIntegerWidths, ArmBarriersDoNotRequireNeon) {
+  HighFunc Func;
+  Func.Name = "order_access";
+  Func.ReturnType = NdType::makeVoid();
+  for (auto Id : {Intrinsic::ArmDmb, Intrinsic::ArmDsb, Intrinsic::ArmIsb}) {
+    HighStmt Statement;
+    Statement.Kind = StmtKind::Call;
+    Statement.CallExpr = HighExpr::makeCall(
+        intrinsicCName(Id), 0,
+        {HighExpr::makeConst(Id == Intrinsic::ArmDmb ? 0xB : 0xF, 4)});
+    Statement.CallExpr->IntrinsicId = Id;
+    Statement.CallExpr->Type = Func.ReturnType;
+    Func.Body.push_back(Statement);
+  }
+  CEmitterOptions Options;
+  Options.TheArch = Arch::ARM;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({Func}, OS, Options));
+  EXPECT_NE(
+      Source.find("#if defined(__ARM_NEON)\n#include <arm_neon.h>\n#endif"),
+      std::string::npos)
+      << Source;
+  for (const char *Call : {"__dmb(0xB)", "__dsb(0xF)", "__isb(0xF)"})
+    EXPECT_NE(Source.find(Call), std::string::npos) << Source;
+  for (const char *Op : {"dmb", "dsb", "isb"})
+    EXPECT_NE(
+        Source.find(std::string(Op) + " %0\" :: \"i\"(option) : \"memory\""),
+        std::string::npos)
+        << Source;
+  EXPECT_NE(Source.find("__neverd_arm_load_x(\"ldrex\", ptr)"),
+            std::string::npos) << Source;
+  EXPECT_NE(Source.find("__neverd_arm_store_x(\"strex\", value, ptr)"),
+            std::string::npos) << Source;
+  const auto Errors = compileForTarget(Source, "thumbv7m-none-eabi");
+  EXPECT_FALSE(Errors) << *Errors << Source;
+}
+
+static void checkSigned128Initializer(Arch Target) {
+  // Both native __int128 and its _BitInt spelling must initialize the
+  // negative constant without the GNU C bit_cast statement expression.
   constexpr va_t Base = 0x2000;
   BinaryImage Image;
-  Image.Arch = Arch::X86;
-  Image.Bits = Bitness::Bits32;
+  Image.Arch = Target;
+  Image.Bits = Target == Arch::X86 ? Bitness::Bits32 : Bitness::Bits64;
   Image.Format = BinaryFormat::ELF;
   Segment Data;
   Data.Name = ".rodata";
@@ -2030,7 +2068,8 @@ TEST(HighCIntegerWidths, A32BitTargetInitializesASigned128BitObject) {
   Image.Segments.push_back(std::move(Data));
   const TypeRef Wide = NdType::makeInt(16, true);
   auto Load = HighExpr::makeLoad(
-      HighExpr::makeConst(Base, 4, ConstantAddressProvenance::DataAddress),
+      HighExpr::makeConst(Base, Image.getPointerSize(),
+                          ConstantAddressProvenance::DataAddress),
       Wide);
   auto Low =
       HighExpr::makeBinop(NdOp::SUBBYTES, Load, HighExpr::makeConst(0, 4));
@@ -2042,15 +2081,58 @@ TEST(HighCIntegerWidths, A32BitTargetInitializesASigned128BitObject) {
   std::string Source;
   llvm::raw_string_ostream OS(Source);
   CEmitterOptions Options;
-  Options.TheArch = Arch::X86;
+  Options.TheArch = Target;
   Options.Format = BinaryFormat::ELF;
   Options.Image = &Image;
   ASSERT_TRUE(HighCEmitter().emit({Func}, OS, Options));
   OS.flush();
   EXPECT_EQ(Source.find("__builtin_bit_cast(__int128"), std::string::npos)
       << Source;
-  const auto Errors = compileForTarget(Source, "i686-linux-gnu");
+  EXPECT_NE(Source.find("0x8080808080808080ull << 64 | 0x8080808080808080ull"),
+            std::string::npos)
+      << Source;
+  const auto Errors =
+      compileForTarget(Source, getTriple(Target, BinaryFormat::ELF));
   EXPECT_FALSE(Errors) << *Errors << Source;
+}
+
+TEST(HighCIntegerWidths, A32BitTargetInitializesASigned128BitObject) {
+  checkSigned128Initializer(Arch::X86);
+}
+
+TEST(HighCIntegerWidths, A64BitTargetInitializesASigned128BitObject) {
+  checkSigned128Initializer(Arch::X64);
+}
+
+TEST(HighCIntegerWidths, DiscardedX87ConstantStillStoresTenBytes) {
+  auto Value = HighExpr::makeCall(
+      "neverd_x87_load_constant", 0,
+      {HighExpr::makeConst(6, 1), HighExpr::makeConst(0x37f, 2)});
+  Value->IntrinsicId = Intrinsic::X87LoadConstant;
+  Value->Type = NdType::makeInt(10, false);
+  HighFunc Func;
+  Func.Name = "discard";
+  Func.ReturnType = NdType::makeVoid();
+  HighStmt Statement;
+  Statement.Kind = StmtKind::ExprStmt;
+  Statement.Val = Value;
+  Func.Body = {Statement};
+  const auto Source = emitFunctions({Func});
+  EXPECT_NE(Source.find("unsigned char x87_constant[10]"), std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("fldcw"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("fldz"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("fstpt"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("_BitInt(80)"), std::string::npos) << Source;
+  const auto Errors = compileForTarget(Source, "x86_64-linux-gnu");
+  EXPECT_FALSE(Errors) << *Errors << Source;
+
+  Func.Body.clear();
+  Func.ReturnType = Value->Type;
+  returnValue(Func, Value);
+  const auto Live = emitFunctions({Func});
+  EXPECT_NE(Live.find("unsigned _BitInt(80) x87_constant"), std::string::npos)
+      << Live;
 }
 
 TEST(HighCIntegerWidths, WindowsX64SyscallUsesTheServiceConvention) {

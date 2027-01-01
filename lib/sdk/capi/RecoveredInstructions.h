@@ -29,6 +29,9 @@ struct PhysicalInstruction {
 llvm::SmallVector<PhysicalInstruction, 32>
 recoveredInstructions(const LowFunc &Function, va_t FirstAddress);
 
+/// A delay slot shares the head's boundary but not its branch operand.
+bool isDirectBranchHead(va_t Address, const LowInstructionBoundary &Boundary);
+
 const uint8_t *decodeRecoveredInstruction(Session &S, va_t Address,
                                           uint16_t Size, InstructionMode Mode,
                                           DecodedInsn &Instruction);

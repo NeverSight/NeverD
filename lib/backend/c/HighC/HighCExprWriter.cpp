@@ -3411,11 +3411,16 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     if (E.IntrinsicId == Intrinsic::X87WriteControl)
       return Init + renderX87ControlAccess(true, "&" + Word) + "})";
     const std::string Value = MemoryIdentifiers.allocate("x87_constant");
-    return Init + "unsigned _BitInt(80) " + Value +
-           " = 0; __asm__ volatile(\"fldcw (%1)\\n\\t" +
+    // A discarded constant still loads the control word and pops the x87
+    // stack. FSTPT needs ten writable bytes, not a C integer in this case.
+    const bool Discard = StatementCall == &E;
+    const std::string Storage =
+        Discard ? "unsigned char " + Value + "[10]; "
+                : "unsigned _BitInt(80) " + Value + " = 0; ";
+    return Init + Storage + "__asm__ volatile(\"fldcw (%1)\\n\\t" +
            X87ConstantMnemonics[E.Operands[0]->ConstVal] +
            "\\n\\tfstpt (%0)\" :: \"r\"(&" + Value + "), \"r\"(&" + Word +
-           ") : \"st\", \"memory\"); " + Value + "; })";
+           ") : \"st\", \"memory\"); " + (Discard ? "" : Value + "; ") + "})";
   }
   if (E.IntrinsicId == Intrinsic::CetRdSsp) {
     const auto Shape = x86ShadowStackReadHighShape(E, Opts.TheArch);

@@ -247,6 +247,64 @@ TEST(LiftTemporary, X86ControlProbeKeepsTransferInputsAndStackEffects) {
   }
 }
 
+TEST(LiftTemporary, PackedByteProbesKeepBothReadsAndTheOrdinaryLift) {
+  const std::vector<std::vector<uint8_t>> Cases = {
+      {0x0f, 0xf6, 0xc1},             // psadbw mm0, mm1
+      {0x66, 0x0f, 0xf6, 0xc1},       // psadbw xmm0, xmm1
+      {0x66, 0x0f, 0xe0, 0xc1},       // pavgb xmm0, xmm1
+      {0x66, 0x0f, 0x38, 0x04, 0xc1}, // pmaddubsw xmm0, xmm1
+      {0x66, 0x0f, 0xf6, 0x08}};      // psadbw xmm1, [eax/rax]
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    Decoder D;
+    ASSERT_TRUE(D.init(A));
+    D.setStrict(true);
+    for (const auto &Bytes : Cases) {
+      SCOPED_TRACE(testing::PrintToString(Bytes));
+      DecodedExecutionUnit Unit;
+      ASSERT_EQ(D.decodeUnitForLift(Bytes.data(), Bytes.size(), 0x1000, Unit),
+                static_cast<int>(Bytes.size()));
+      std::vector<LowOp> Full, Probe, Again;
+      D.liftUnitToLow(Unit, Full);
+      D.liftForControlFlow(Unit, Probe);
+      D.liftUnitToLow(Unit, Again);
+      EXPECT_EQ(Full, Again);
+      ASSERT_LT(Probe.size(), Full.size());
+      std::vector<NdVar> Sources;
+      for (const LowOp &Op : Probe) {
+        if (Op.Opcode != NdOp::SUBBYTES)
+          continue;
+        ASSERT_EQ(Op.NumInputs, 2u);
+        EXPECT_EQ(Op.Output.Size, 1);
+        Sources.push_back(Op.Inputs[0]);
+        EXPECT_TRUE(std::any_of(Full.begin(), Full.end(), [&](const LowOp &F) {
+          return F.Opcode == Op.Opcode && F.NumInputs == Op.NumInputs &&
+                 F.Inputs[0] == Op.Inputs[0] && F.Inputs[1] == Op.Inputs[1];
+        }));
+      }
+      ASSERT_EQ(Sources.size(), 2u);
+      EXPECT_NE(Sources[0], Sources[1]);
+      for (const LowOp &Op : Full)
+        if (Op.Opcode == NdOp::LOAD)
+          EXPECT_NE(std::find(Probe.begin(), Probe.end(), Op), Probe.end());
+
+      ASSERT_NE(Unit.Head.Raw, nullptr);
+      ASSERT_NE(Unit.Head.Raw->detail, nullptr);
+      auto &X = Unit.Head.Raw->detail->x86;
+      ASSERT_EQ(X.op_count, 2);
+      for (auto *Operand : {&X.operands[0], &X.operands[1]}) {
+        if (Operand->type != X86_OP_REG)
+          continue;
+        const auto Saved = Operand->reg;
+        Operand->reg = X86_REG_INVALID;
+        const auto Original = Probe;
+        EXPECT_THROW(D.liftForControlFlow(Unit, Probe), UnliftedInstruction);
+        EXPECT_EQ(Probe, Original);
+        Operand->reg = Saved;
+      }
+    }
+  }
+}
+
 TEST(LiftTemporary, X86ControlProbeRollsBackAnUnmappedInput) {
   constexpr uint8_t Bytes[] = {0x39, 0xc8}; // cmp eax, ecx
   for (Arch A : {Arch::X86, Arch::X64}) {

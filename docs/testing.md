@@ -215,6 +215,21 @@ SBF cases that need the official oracle or corpus skip locally unless `NEVERD_SB
 <!-- i18n-section: focused-suites -->
 ## Focused suites
 
+<a id="adversarial-elf"></a>
+<!-- i18n-section: adversarial-elf -->
+### Adversarial ELF inputs
+
+In-memory tests combine 50,000 direct jumps, a damaged section directory and a sparse 4 GiB segment. They check instruction coverage and the returned value, not just completion.
+
+For `ET_EXEC` and `ET_DYN`, analysis can fall back to independent, checked `PT_LOAD` mappings. It reports `elf.section_table_invalid` without changing the input. A missing table is not itself an error. `ELFLoader::validateBuffer` still rejects a damaged directory. The loader still checks the target ISA and ABI.
+
+Recovery needs at least one file-backed `PT_LOAD`. It cannot replace the sections of an `ET_REL` object or supply a program header count stored in section zero (`PN_XNUM`). In the 4 GiB case, the virtual range is preserved but only the file-backed prefix is readable.
+
+```sh
+python3 scripts/build.py build-release --target NeverDAdversarialELFTests NeverDSourceImageBytesTests --parallel 4
+ctest --test-dir build-release -C Release -L '^NeverD(AdversarialELF|SourceImageBytes)Tests$' --no-tests=error --output-on-failure
+```
+
 <a id="fast-decompile-checks"></a>
 <!-- i18n-section: fast-decompile-checks -->
 ### Fast decompile checks

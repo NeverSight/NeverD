@@ -455,7 +455,7 @@ public:
     return View != ViewRead::None ||
            (LocalBytes &&
             X64Templates::Storage::indexBits(*LocalBytes, false) ==
-                fast::limits::kMinX64TemplateIndexBits);
+                fast::limits::kMinWideTemplateIndexBits);
   }
 
   /// Install the prepared viewer's table before creating any worker.
@@ -466,7 +466,7 @@ public:
   std::optional<uint64_t> LocalBytes;
   std::optional<FunctionExplorer::ReturnCache> Returns;
   /// The shared lifts of the reading's walks.
-  const X64Templates::Table &templates() const { return Templates; }
+  const LiftTemplates::Table &templates() const { return Templates; }
 
   void give(ExploredFunction &&Function) {
     // Do not seed an unrelated worker with a single outlier's buffers.
@@ -480,7 +480,7 @@ public:
 
 private:
   std::mutex Lock;
-  X64Templates::Table Templates;
+  LiftTemplates::Table Templates;
   std::vector<ExploredFunction> Free;
   std::vector<const ExceptionFunction *> UnwindRecords;
 };
@@ -492,18 +492,35 @@ static bool singleBodyPage(Arch A, ViewRead Request) {
          (Request == ViewRead::Preview || Request == ViewRead::Independent);
 }
 
-// The text must walk the same unbroken path from entry through return.
-// Require one charge per instruction and exclude extra entries and runs.
-static bool straightReturn(const ExploredFunction &Function, size_t Spent) {
+// A closed walk of the same x64 body costs one charge per instruction
+// again in the listing. Require contiguous starts and direct, internal
+// edges. Computed transfers and additional entries can change which
+// instructions the listing visits after the summary.
+static bool repeatsPageWalk(const ExploredFunction &Function, size_t Spent,
+                            bool AllowDirectCalls = false) {
   const auto &Insns = Function.Instructions;
-  if (Insns.empty() || Insns.size() != Spent ||
+  if (Insns.empty() || Insns.size() != Spent || !Function.Refusal.empty() ||
       Insns.back().Leaves != Transfer::Return || !Function.FusedRuns.empty() ||
       !Function.WalkPlaces::empty())
     return false;
   va_t Next = Function.Entry;
   for (const auto &Insn : Insns) {
-    if (Insn.Address != Next || Insn.preventsIndependentRead() || Insn.Gap ||
-        (Insn.Leaves != Transfer::None && &Insn != &Insns.back()))
+    if (Insn.Address != Next || Insn.Gap || Insn.Leaves == Transfer::Stop)
+      return false;
+    // Before evaluation any call may end the path. Once the summary
+    // succeeds without a new ending site, only the single entry being
+    // read can acquire a new non-returning fact. A direct call elsewhere
+    // still falls through. Restoration also checks the callee facts.
+    if (Insn.preventsIndependentRead() &&
+        (!AllowDirectCalls || !Insn.Calls || Insn.Target == InvalidVA ||
+         Insn.LeavesFunction || Insn.Leaves != Transfer::None ||
+         !Insn.fallsThrough() ||
+         (Insn.Target >= Function.Entry &&
+          Insn.Target <= Insns.back().Address)))
+      return false;
+    if ((Insn.Leaves == Transfer::Jump ||
+         Insn.Leaves == Transfer::ConditionalJump) &&
+        Function.indexOf(Insn.Target) == UINT32_MAX)
       return false;
     Next += Insn.Size;
   }
@@ -945,6 +962,13 @@ private:
                               const JumpFindings *Known,
                               const std::string *FloatingFailure,
                               bool CutShared);
+  void refusePageListing() {
+    *PageBudget = 0;
+    Function.Refusal =
+        "the foreground FAST instruction budget cannot cover the listing";
+    WalkFailed = true;
+  }
+
   bool FailedFloating = false;
   void summarize(const CallFacts &Facts, Summary &Out);
   const BinaryImage &Image;
@@ -1445,11 +1469,8 @@ bool Worker::readRounds(va_t Entry, const CallFacts &Facts, Purpose Use,
     // The page needs a positive balance after the listing too. Stop a
     // proved miss before building a graph or evaluating either pass.
     if (Guess && PageBudget && Function.Instructions.size() >= *PageBudget &&
-        straightReturn(Function, Before - *PageBudget)) {
-      *PageBudget = 0;
-      Function.Refusal =
-          "the foreground FAST instruction budget cannot cover the listing";
-      WalkFailed = true;
+        repeatsPageWalk(Function, Before - *PageBudget)) {
+      refusePageListing();
       return false;
     }
     // As the walk that is not kept did.
@@ -2138,11 +2159,18 @@ bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
   Walked = nullptr;
   if (Kept)
     Kept->dropWalk(I);
-  if (Read) {
+  // A direct call can make this the first point at which the listing's
+  // cost is known. Do not pack a body that the page cannot afford to read.
+  const bool Save = Read && Kept && listsAlike() &&
+                    (!PageBudget ||
+                     repeatsPageWalk(Function, Before - *PageBudget,
+                                     /*AllowDirectCalls=*/EndingCalls.empty()));
+  if (Save && PageBudget && Function.Instructions.size() >= *PageBudget) {
+    refusePageListing();
+  } else if (Read) {
     // Before the summary analyzes the body, which is the text's to do anew.
     KeptBody *Body = nullptr;
-    if (Kept && listsAlike() &&
-        (!PageBudget || straightReturn(Function, Before - *PageBudget))) {
+    if (Save) {
       countOperations();
       Body = Kept->keepBody(I, parts(), Room);
     }
@@ -5027,6 +5055,33 @@ ViewRead exactViewOf(const BinaryImage &Image) {
   return fast::readsCallers(Image) ? ViewRead::Independent : ViewRead::Callees;
 }
 
+/// A prepared reader can reject a missing entry before acquiring a
+/// pipeline stack. A one-off read selects it when its index is ready.
+struct PageEntry {
+  const NativeFunctionIndex *Index = nullptr;
+  size_t Position = 0;
+
+  llvm::Error select(const BinaryImage &Image, const NativeFunctionIndex &From,
+                     va_t Entry) {
+    // An object file's undefined function has a slot and no body.
+    if (Image.ObjectExternFunctionEntries.count(Entry))
+      return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
+          (Image.IsRelocatable ? "the object file declares the function at 0x"
+                               : "the module imports the function at 0x") +
+              llvm::utohexstr(Entry, /*LowerCase=*/true) +
+              " and does not define it: it has no body to read");
+    const auto &Entries = From.Names.Index;
+    const auto It = isAddressKey(Entry) ? Entries.find(Entry) : Entries.end();
+    if (It == Entries.end())
+      return llvm::createStringError(
+          "no listed function starts at this address");
+    Index = &From;
+    Position = It->second;
+    return llvm::Error::success();
+  }
+};
+
 /// Reads the functions and writes the text of each to \p OS, or with
 /// \p Walk set its walk; or, where \p Apart is given, gives each text apart
 /// in it and writes nothing.
@@ -5036,10 +5091,31 @@ llvm::Error run(const BinaryImage &Image,
                 FastDecompileOutput *Apart,
                 std::optional<va_t> Only = std::nullopt,
                 const FastBytecodeOptions *Options = nullptr,
-                ViewRead View = ViewRead::None,
-                const NativeFunctionIndex *Prepared = nullptr,
+                ViewRead View = ViewRead::None, PageEntry Page = {},
                 std::vector<FastViewPages::ShortMap> *Maps = nullptr,
                 const StatedFunctions *Stated = nullptr);
+
+llvm::Error runSingle(const BinaryImage &Image,
+                      llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+                      va_t Entry, FastDecompileOutput &Output, ViewRead View,
+                      const NativeFunctionIndex *Prepared,
+                      FastDecompileStats *Stats = nullptr,
+                      const FastBytecodeOptions *Options = nullptr,
+                      const StatedFunctions *Stated = nullptr) {
+  PageEntry Page;
+  if (Prepared)
+    if (llvm::Error Failure = Page.select(Image, *Prepared, Entry))
+      return Failure;
+  const auto Read = [&] {
+    return run(Image, Functions, nullptr, Stats, false, &Output, Entry, Options,
+               View, Page, nullptr, Stated);
+  };
+  if (Image.Arch == Arch::EVM || Image.Arch == Arch::SBF)
+    return Read();
+  // Even one function can require several serial worker batches. Lend
+  // a small caller the same stack for discovery, summaries and printing.
+  return runWithPipelineStack(Read);
+}
 
 } // namespace
 
@@ -5070,7 +5146,7 @@ llvm::Error neverd::fast::fastDecompile(
     llvm::raw_ostream &OS, FastDecompileStats *Stats,
     const FastBytecodeOptions *Options, const StatedFunctions *Stated) {
   return run(Image, Functions, &OS, Stats, /*Walk=*/false, nullptr,
-             std::nullopt, Options, ViewRead::None, nullptr, nullptr, Stated);
+             std::nullopt, Options, ViewRead::None, {}, nullptr, Stated);
 }
 
 llvm::Error neverd::fast::fastDecompileFunctions(
@@ -5080,7 +5156,7 @@ llvm::Error neverd::fast::fastDecompileFunctions(
     const FastBytecodeOptions *Options, const StatedFunctions *Stated) {
   Output = FastDecompileOutput();
   return run(Image, Functions, nullptr, Stats, /*Walk=*/false, &Output,
-             std::nullopt, Options, ViewRead::None, nullptr, nullptr, Stated);
+             std::nullopt, Options, ViewRead::None, {}, nullptr, Stated);
 }
 
 llvm::Error neverd::fast::fastDecompileFunction(
@@ -5089,8 +5165,8 @@ llvm::Error neverd::fast::fastDecompileFunction(
     FastDecompileOutput &Output, FastDecompileStats *Stats,
     const FastBytecodeOptions *Options, const StatedFunctions *Stated) {
   Output = FastDecompileOutput();
-  return run(Image, Functions, nullptr, Stats, false, &Output, Entry, Options,
-             ViewRead::None, nullptr, nullptr, Stated);
+  return runSingle(Image, Functions, Entry, Output, ViewRead::None, nullptr,
+                   Stats, Options, Stated);
 }
 
 namespace {
@@ -5102,8 +5178,8 @@ viewFunction(const BinaryImage &Image,
   if (Image.Arch == Arch::EVM || Image.Arch == Arch::SBF)
     return std::nullopt;
   FastDecompileOutput Output;
-  if (llvm::Error Failure = run(Image, Functions, nullptr, nullptr, false,
-                                &Output, Entry, nullptr, View, Prepared))
+  if (llvm::Error Failure =
+          runSingle(Image, Functions, Entry, Output, View, Prepared))
     return std::move(Failure);
   if (Output.Functions.empty())
     return std::nullopt;
@@ -5153,7 +5229,7 @@ FastViewPages::read(const BinaryImage &Image,
   Output = {};
   Maps.clear();
   return run(Image, Functions, nullptr, nullptr, false, &Output, std::nullopt,
-             Options, ViewRead::None, nullptr, &Maps, Stated);
+             Options, ViewRead::None, {}, &Maps, Stated);
 }
 
 llvm::Expected<std::optional<FastFunctionText>>
@@ -5172,8 +5248,7 @@ llvm::Error FastViewReader::readLocal(va_t Entry,
   if (Image.Arch == Arch::EVM || Image.Arch == Arch::SBF)
     return llvm::createStringError(
         "a local reader requires a native processor");
-  return run(Image, {}, nullptr, nullptr, false, &Output, Entry, nullptr,
-             ViewRead::None, Index.get());
+  return runSingle(Image, {}, Entry, Output, ViewRead::None, Index.get());
 }
 
 llvm::Error
@@ -5193,8 +5268,7 @@ llvm::Error run(const BinaryImage &Image,
                 llvm::raw_ostream *OS, FastDecompileStats *Stats, bool Walk,
                 FastDecompileOutput *Apart, std::optional<va_t> Only,
                 const FastBytecodeOptions *Options, ViewRead View,
-                const NativeFunctionIndex *Prepared,
-                std::vector<FastViewPages::ShortMap> *Maps,
+                PageEntry Page, std::vector<FastViewPages::ShortMap> *Maps,
                 const StatedFunctions *Stated) {
   const bool IndependentOnly = View == ViewRead::Independent;
   const bool CalledFunctions = View == ViewRead::Callees;
@@ -5234,6 +5308,7 @@ llvm::Error run(const BinaryImage &Image,
       Summaries.resize(Entries.size());
     }
   };
+  const NativeFunctionIndex *Prepared = Page.Index;
   std::optional<NativeFunctionIndex> LocalIndex;
   if (!Prepared)
     Prepared = &LocalIndex.emplace(Image, Functions, NameLifetime::Borrow,
@@ -5246,22 +5321,14 @@ llvm::Error run(const BinaryImage &Image,
   const auto &Fixups = *Prepared->Fixups;
   llvm::ArrayRef<va_t> Entries(Listed);
   if (Only) {
-    // An object file's undefined function has a slot and no body.
-    if (Image.ObjectExternFunctionEntries.count(*Only))
-      return llvm::createStringError(
-          llvm::inconvertibleErrorCode(),
-          (Image.IsRelocatable ? "the object file declares the function at 0x"
-                               : "the module imports the function at 0x") +
-              llvm::utohexstr(*Only, /*LowerCase=*/true) +
-              " and does not define it: it has no body to read");
-    const auto Position = llvm::lower_bound(Listed, *Only);
-    if (Position == Listed.end() || *Position != *Only)
-      return llvm::createStringError(
-          "no listed function starts at this address");
+    if (LocalIndex)
+      if (llvm::Error Failure = Page.select(Image, *Prepared, *Only))
+        return Failure;
     if (!CalledFunctions) {
       Entries = llvm::ArrayRef<va_t>(*Only);
-      if (Position + 1 != Listed.end())
-        Walks.LocalBytes = Position[1] - *Position;
+      const size_t Next = Page.Position + 1;
+      if (Next != Listed.size())
+        Walks.LocalBytes = Listed[Next] - *Only;
       if (!LocalIndex && Image.Arch == Arch::X64 && Walks.canUsePageLifts(View))
         Walks.usePageLifts(Prepared->pageLifts(Image));
     }

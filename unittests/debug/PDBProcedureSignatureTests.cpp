@@ -51,6 +51,7 @@
 #include "llvm/DebugInfo/PDB/PDB.h"
 #include "llvm/Object/COFF.h"
 #include "llvm/Support/Allocator.h"
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/FileUtilities.h"
@@ -250,6 +251,9 @@ public:
             bool Unindexed = false);
 
   llvm::Error write(const std::filesystem::path &Path, const GUID &Guid);
+  TypeIndex insert(llvm::ArrayRef<uint8_t> Record) {
+    return Types.insertRecordBytes(Record);
+  }
   llvm::ArrayRef<uint8_t> bytes(TypeIndex T) const {
     return Types.records()[T.toArrayIndex()];
   }
@@ -611,6 +615,124 @@ TEST(PDBProcedureSignatures, ScalarsKeepTheirClassAndSize) {
   EXPECT_EQ(at(Read, 0x030), Stated{"u8 (p64)"});
   EXPECT_EQ(at(Read, 0x040), Stated{"p64 (p64)"});
   EXPECT_EQ(Read.Undescribed, 0u);
+}
+
+TEST(PDBProcedureSignatures, RepeatedValueTypesAcrossIndexWords) {
+  Program P;
+  const TypeIndex First = P.constant(Int32);
+  for (unsigned I = 1; I < 63; ++I)
+    P.constant(Float32);
+  const TypeIndex Last = P.constant(Int64);
+  const TypeIndex Next = P.constant(Float64);
+  ASSERT_EQ(Last.getIndex() - First.getIndex(), 63u);
+  ASSERT_EQ(Next.getIndex() - First.getIndex(), 64u);
+  P.add({{0x000, P.function(Next, {First, Last, Next, First})},
+         {0x010, P.function(Last, {Next, First, First, Last})}});
+  const auto Read = P.signatures();
+  EXPECT_EQ(at(Read, 0x000), Stated{"f64 (i32, i64, f64, i32)"});
+  EXPECT_EQ(at(Read, 0x010), Stated{"i64 (f64, i32, i32, i64)"});
+  EXPECT_EQ(Read.Undescribed, 0u);
+}
+
+TEST(PDBProcedureSignatures, SharedArgumentListsAcrossIndexWords) {
+  Program P;
+  // Each function follows its argument list. Put the second list at the
+  // end of the first word and the third in the next one.
+  const TypeIndex First = P.function(Int32, {Float32});
+  for (unsigned I = 2; I < 63; ++I)
+    P.constant(Int32);
+  const TypeIndex Second = P.function(Int64, {Int32, Float64});
+  const TypeIndex Third = P.function(Void, {Int64});
+  ASSERT_EQ(Second.getIndex() - First.getIndex(), 63u);
+  ASSERT_EQ(Third.getIndex() - First.getIndex(), 65u);
+
+  P.add({{0x000, First}, {0x010, Second}, {0x020, Third}});
+  P.Modules.back().Calls = {{0x004, P.pointer(Third)},
+                            {0x014, P.pointer(First)},
+                            {0x024, P.pointer(Second)}};
+  const auto Read = P.signatures();
+  ASSERT_EQ(Read.Procedures.size(), 3u);
+  ASSERT_EQ(Read.CallSites.size(), 3u);
+  EXPECT_EQ(at(Read, 0x000), Stated{"i32 (f32)"});
+  EXPECT_EQ(at(Read, 0x010), Stated{"i64 (i32, f64)"});
+  EXPECT_EQ(at(Read, 0x020), Stated{"void (i64)"});
+  EXPECT_EQ(Read.CallSites[0].Signature, Read.Procedures[2].Signature);
+  EXPECT_EQ(Read.CallSites[1].Signature, Read.Procedures[0].Signature);
+  EXPECT_EQ(Read.CallSites[2].Signature, Read.Procedures[1].Signature);
+}
+
+TEST(PDBProcedureSignatures, RepeatedUsesKeepTheirModuleAndAddress) {
+  Program P;
+  // Cross a byte boundary in the type index. Each type occurs both at
+  // entries that can lack a parameter and at entries that cannot.
+  std::vector<TypeIndex> Functions;
+  for (unsigned I = 0; I < 137; ++I)
+    Functions.push_back(P.function(I % 2 ? Int32 : Float64, {Int64}));
+  P.add({});
+  P.add({});
+  P.Modules.back().Compiler = "clang version 23.1.2";
+  P.Modules.back().Local = true;
+  constexpr uint32_t Count = 512;
+  for (uint32_t I = 0; I < Count; ++I)
+    P.Modules[I % 2].Procedures.emplace_back(I * 0x10,
+                                             Functions[I % Functions.size()]);
+
+  const auto Read = P.signatures();
+  EXPECT_EQ(Read.Undescribed, 0u);
+  ASSERT_EQ(Read.Procedures.size(), Count);
+  for (uint32_t I = 0; I < Count; ++I) {
+    const auto &Entry = Read.Procedures[I];
+    const size_t Index = I % Functions.size();
+    EXPECT_EQ(Entry.Address, ImageBase + TextRVA + I * 0x10);
+    EXPECT_EQ(Entry.Type, Functions[Index].getIndex());
+    ASSERT_LT(Entry.Signature, Read.Distinct.size());
+    std::string Expected = Index % 2 ? "i32 (i64)" : "f64 (i64)";
+    if (I % 2)
+      Expected += " at most";
+    EXPECT_EQ(spelled(Read.Distinct[Entry.Signature]), Expected);
+  }
+}
+
+TEST(PDBProcedureSignatures, IncompleteAndExtendedTypeRecords) {
+  Program P;
+  const TypeIndex Function = P.function(Int32, {Int64});
+  const TypeIndex Method =
+      P.method(Float64, P.pointer(P.forward("Vessel")), {Int32});
+  const TypeIndex List = P.list({Int64});
+  const auto Resize = [&](TypeIndex Type, bool Extend) {
+    const auto Bytes = P.bytes(Type);
+    std::vector<uint8_t> Copy(Bytes.begin(), Bytes.end());
+    if (Extend)
+      Copy.insert(Copy.end(), {0xf4, 0xf3, 0xf2, 0xf1});
+    else
+      Copy.resize(Copy.size() - sizeof(uint32_t));
+    llvm::support::endian::write16le(
+        Copy.data(), static_cast<uint16_t>(Copy.size() - sizeof(uint16_t)));
+    return P.insert(Copy);
+  };
+  const auto Taking = [&](TypeIndex Arguments) {
+    const auto Bytes = P.bytes(Function);
+    std::vector<uint8_t> Copy(Bytes.begin(), Bytes.end());
+    llvm::support::endian::write32le(
+        Copy.data() + Copy.size() - sizeof(uint32_t), Arguments.getIndex());
+    return P.insert(Copy);
+  };
+  // Even the adjustment following the argument list of a member function
+  // must be present. Extra padding after a complete record is harmless.
+  P.add({{0x000, Resize(Function, false)},
+         {0x010, Resize(Method, false)},
+         {0x020, Taking(Resize(List, false))},
+         {0x030, Resize(Function, true)},
+         {0x040, Resize(Method, true)},
+         {0x050, Taking(Resize(List, true))}});
+  const auto Read = P.signatures();
+  EXPECT_EQ(at(Read, 0x000), Stated{});
+  EXPECT_EQ(at(Read, 0x010), Stated{});
+  EXPECT_EQ(at(Read, 0x020), Stated{});
+  EXPECT_EQ(at(Read, 0x030), Stated{"i32 (i64)"});
+  EXPECT_EQ(at(Read, 0x040), Stated{"f64 object(i32)"});
+  EXPECT_EQ(at(Read, 0x050), Stated{"i32 (i64)"});
+  EXPECT_EQ(Read.Undescribed, 3u);
 }
 
 TEST(PDBProcedureSignatures, MethodsTakeTheirObject) {
@@ -1678,6 +1800,42 @@ TEST(PDBProcedureSignatures, AFoldedEntryHasEverySignatureOnce) {
   EXPECT_EQ(Read.Distinct.size(), 2u);
   // Each type stated there is kept, once, also where one signature is both's.
   EXPECT_EQ(Read.Procedures.size(), 4u);
+}
+
+TEST(PDBProcedureSignatures, FoldedPlacesKeepAllDistinctTypesInOrder) {
+  Program P;
+  const TypeIndex First = P.function(Void, {Int32});
+  const TypeIndex Other = P.function(Int32, {});
+  const TypeIndex Same = P.function(Void, {P.constant(Int32)});
+  // Each address carries two types with the same signature, another
+  // signature and one repeated type. Type order differs from signature order.
+  P.add({});
+  auto &Entries = P.Modules.back().Procedures;
+  constexpr uint32_t Count = 128;
+  for (uint32_t I = 0; I < Count; ++I) {
+    const uint32_t Offset = (Count - I - 1) * 0x10;
+    for (const auto T : {Other, I % 2 ? Same : First, First, Same})
+      Entries.emplace_back(Offset, T);
+  }
+
+  const auto Read = P.signatures();
+  ASSERT_EQ(Read.Procedures.size(), Count * 3);
+  ASSERT_EQ(Read.Distinct.size(), 2u);
+  EXPECT_TRUE(std::is_sorted(Read.Procedures.begin(), Read.Procedures.end()));
+  const std::set<uint32_t> Expected = {First.getIndex(), Other.getIndex(),
+                                       Same.getIndex()};
+  for (uint32_t I = 0; I < Count; ++I) {
+    std::set<uint32_t> Types;
+    for (size_t J = 0; J < Expected.size(); ++J) {
+      const auto &Entry = Read.Procedures[I * Expected.size() + J];
+      EXPECT_EQ(Entry.Address, ImageBase + TextRVA + I * 0x10);
+      ASSERT_LT(Entry.Signature, Read.Distinct.size());
+      EXPECT_EQ(spelled(Read.Distinct[Entry.Signature]),
+                Entry.Type == Other.getIndex() ? "i32 ()" : "void (i32)");
+      Types.insert(Entry.Type);
+    }
+    EXPECT_EQ(Types, Expected);
+  }
 }
 
 TEST(PDBProcedureSignatures, CallsAndEntriesShareTypesButKeepTheirPlaces) {

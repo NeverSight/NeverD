@@ -1072,6 +1072,7 @@ TEST(CDisplayFrameRecord, OnlyAnIntrinsicCanMarkAnOrdinaryZeroStatement) {
     }
     ASSERT_EQ(Map.FrameZeros.size(), 1u) << Mapped;
     const auto &Fill = Map.FrameZeros.front();
+    EXPECT_FALSE(Fill.Owner);
     EXPECT_EQ(Fill.Function, 0x2000u);
     EXPECT_EQ(Fill.Bytes, 16u);
     EXPECT_LE(Fill.Offset + Fill.Bytes, Fill.RecordBytes);
@@ -1082,6 +1083,60 @@ TEST(CDisplayFrameRecord, OnlyAnIntrinsicCanMarkAnOrdinaryZeroStatement) {
     EXPECT_TRUE(Statement.starts_with("memset(") && Statement.ends_with(");"))
         << Statement;
   }
+}
+
+TEST(CDisplayFrameRecord, AZeroCarriesOnlyItsActualContainingMember) {
+  RecordContext Debug(false, "PAIR_HEADER", 24);
+  const auto Pointer = NdType::makePtr(NdType::makeVoid());
+  Debug.Record->FieldDisplayNames = {"tag", "input", "output"};
+  Debug.Record->FieldDisplayOffsets = {0, 8, 16};
+  Debug.Record->FieldDisplayTypes = {NdType::makeInt(8, false), Pointer,
+                                     Pointer};
+  llvm::LLVMContext Context;
+  llvm::Module M("zero-members", Context);
+  M.setDataLayout("e-p:64:64");
+  llvm::IRBuilder<> B(Context);
+  auto *F = llvm::Function::Create(
+      llvm::FunctionType::get(B.getVoidTy(), false),
+      llvm::GlobalValue::ExternalLinkage, "reset_pair", M);
+  rewrite_source::setOriginalVA(*F, 0x1000);
+  B.SetInsertPoint(llvm::BasicBlock::Create(Context, "entry", F));
+  auto *Frame = B.CreateAlloca(llvm::ArrayType::get(B.getInt8Ty(), 152),
+                               nullptr, "frame");
+  auto *End = B.CreateGEP(B.getInt8Ty(), Frame, B.getInt64(72), "frame_end");
+  auto *SP = B.CreatePtrToInt(End, B.getInt64Ty(), "rsp_init");
+  auto Opaque =
+      M.getOrInsertFunction("opaque_frame", B.getVoidTy(), B.getInt64Ty());
+  auto Borrow =
+      M.getOrInsertFunction("borrow_record", B.getVoidTy(), B.getPtrTy());
+  rewrite_source::setOriginalVA(*llvm::cast<llvm::Function>(Opaque.getCallee()),
+                                0x2000);
+  rewrite_source::setOriginalVA(*llvm::cast<llvm::Function>(Borrow.getCallee()),
+                                0x3000);
+  B.CreateCall(Opaque, {SP});
+  auto *Base = B.CreateGEP(B.getInt8Ty(), Frame, B.getInt64(40));
+  // The first use of the slot is the fill, not the typed borrow.
+  B.CreateMemSet(B.CreateGEP(B.getInt8Ty(), Frame, B.getInt64(48)),
+                 B.getInt8(0), B.getInt64(16), llvm::MaybeAlign(8));
+  B.CreateCall(Borrow, {Base});
+  B.CreateRetVoid();
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  CSourceMap Map;
+  Options.SourceMap = &Map;
+  std::string Text;
+  llvm::raw_string_ostream Out(Text);
+  ASSERT_TRUE(LLVMCEmitter().emit(M, Out, Options, &Debug, nullptr, F));
+  ASSERT_EQ(Map.FrameZeros.size(), 1u) << Text;
+  const auto &Zero = Map.FrameZeros.front();
+  ASSERT_TRUE(Zero.Owner) << Text;
+  EXPECT_EQ(Zero.Owner->Type, "PAIR_HEADER");
+  EXPECT_EQ(Zero.Owner->Offset + 8, Zero.Offset);
+  EXPECT_EQ(Zero.Owner->Bytes, 24u);
+  EXPECT_NE(Text.find("PAIR_HEADER " + Zero.Owner->Slot + ";"),
+            std::string::npos)
+      << Text;
 }
 
 TEST(CDisplayFrameRecord, AShortFillKeepsTheRestOfThePrivateWord) {

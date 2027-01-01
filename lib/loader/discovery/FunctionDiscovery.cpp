@@ -37,6 +37,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -849,15 +850,16 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
       Img.isELF() && relocatesItsAddresses(Img) &&
       !(Img.Relocations.empty() && Img.BaseRelocations.empty());
   // Indices: the scan below appends symbols.
-  std::map<va_t, size_t> Guesses;
+  std::unordered_map<va_t, size_t> Guesses;
   if (!Img.CodePtrRelocSlots.empty())
-    for (size_t I = 0; I < Img.Symbols.size(); ++I)
-      if (Img.Symbols[I].IsFunc && Img.Symbols[I].IsBoundaryGuess)
-        Guesses.emplace(Img.Symbols[I].Addr, I);
-  if (!Guesses.empty()) {
-    FirstEvidence = std::min(FirstEvidence, Guesses.begin()->first);
-    LastEvidence = std::max(LastEvidence, Guesses.rbegin()->first);
-  }
+    for (size_t I = 0; I < Img.Symbols.size(); ++I) {
+      const auto &Sym = Img.Symbols[I];
+      if (!Sym.IsFunc || !Sym.IsBoundaryGuess)
+        continue;
+      Guesses.try_emplace(Sym.Addr, I);
+      FirstEvidence = std::min(FirstEvidence, Sym.Addr);
+      LastEvidence = std::max(LastEvidence, Sym.Addr);
+    }
 
   // Only an authenticated JMP reader supplies case-label evidence.
   // A CALL through the same slot independently requires a function entry.
@@ -871,11 +873,13 @@ void scanDataFuncPointers(BinaryImage &Img, const LoadProgress &Progress) {
       Guesses.erase(Guess);
     }
   };
-  auto PointerAt = [&](const uint8_t *Bytes) {
-    return normalizeCodeAddress(
-        readPtr(Bytes, Img.is64Bit(), archLittleEndian(Img.Arch)), Img.Arch,
-        Img.Mode);
-  };
+  // The scan can append symbols, but the pointer encoding is fixed for
+  // the entire image, including the writable slots checked below.
+  const auto PointerAt =
+      [Wide = Img.is64Bit(), Little = archLittleEndian(Img.Arch),
+       Target = Img.Arch, Mode = Img.Mode](const uint8_t *Bytes) {
+        return normalizeCodeAddress(readPtr(Bytes, Wide, Little), Target, Mode);
+      };
 
   [[maybe_unused]] size_t Added = 0;
   auto ScanRange = [&](const Segment *Seg, va_t Start, uint64_t RequestedLen) {

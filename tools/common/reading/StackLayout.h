@@ -44,6 +44,9 @@ struct StackProof {
   struct Zero {
     // Exact UTF-8 statement span and the bytes of the backing record.
     int64_t Begin, End, Offset, Bytes;
+    // Optional complete run of ordinary Win64 pointers inside one slot.
+    std::string Slot = {}, Record = {};
+    std::vector<std::string> Pointers = {};
   };
   std::vector<Object> Objects = {};
   std::vector<Zero> Zeros = {};

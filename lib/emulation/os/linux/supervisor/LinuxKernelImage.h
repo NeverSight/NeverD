@@ -427,18 +427,18 @@ decodeUSBControl(const llvm::json::Value &Input, bool I386);
 
 /// Explicit initializer writes for a non-RT, non-debug LP64 mutex.
 /// The presence of vendor fields alone does not imply they are cleared.
-enum class KernelMutexLayout { LP64OSQ, LP64OSQClearOEM };
+enum class KernelMutexLayout { ILP32OSQ, LP64OSQ, LP64OSQClearOEM };
 
 /// Non-RT rw_semaphore with an optimistic spin queue and wait_list.
 /// The initializer may clear three additional Android words on LP64.
 enum class KernelRWSemLayout { ListOSQ, ListOSQClearAndroid };
 
-/// Byte offsets from the selected kernel's LP64 struct sk_buff. A kernel
+/// Byte offsets from the selected kernel's struct sk_buff. A kernel
 /// release alone cannot determine them, even for the same architecture.
 struct KernelSocketBufferLayout {
   uint32_t Size, Length, DataLength, Tail, End, Head, Data;
   static llvm::Expected<KernelSocketBufferLayout>
-  decode(const llvm::json::Value &Input);
+  decode(const llvm::json::Value &Input, unsigned WordSize);
   llvm::json::Object report() const;
 };
 

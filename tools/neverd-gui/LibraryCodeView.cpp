@@ -438,6 +438,14 @@ void LibraryCodeView::readStackLayout(const QByteArray &bytes,
                              zero.value("end").toInteger(-1),
                              zero.value("offset").toInteger(-1),
                              zero.value("bytes").toInteger()});
+      const auto names = zero.value("pointers").toArray();
+      if (!names.isEmpty()) {
+        auto &fill = proof.Zeros.back();
+        fill.Slot = zero.value("slot").toString().toStdString();
+        fill.Record = zero.value("record").toString().toStdString();
+        for (const auto &name : names)
+          fill.Pointers.push_back(name.toString().toStdString());
+      }
     }
   }
   const auto plan = neverd::reading::stackLayout(

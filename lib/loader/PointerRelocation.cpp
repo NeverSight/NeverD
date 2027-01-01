@@ -406,6 +406,13 @@ neverd::recordDataPointerTargets(BinaryImage &Img,
     return 0;
   // Built for the first target that lies in data: most images have none.
   std::optional<CodeMetadata> Code;
+  const auto IsData = [&](va_t Target) {
+    // Once indexed, code can rule out a target without consulting the
+    // debug reader. The first data candidate still needs both checks.
+    if (Code)
+      return !Code->claims(Target) && InData(Target);
+    return InData(Target) && !Code.emplace(Img).claims(Target);
+  };
   std::vector<Effect> Effects;
   for (va_t Slot : Img.CodePtrRelocSlots) {
     const uint8_t *Bytes = Img.readVA(Slot, PointerSize);
@@ -413,11 +420,7 @@ neverd::recordDataPointerTargets(BinaryImage &Img,
       continue;
     const va_t Target = static_cast<va_t>(
         readPtr(Bytes, Img.is64Bit(), archLittleEndian(Img.Arch)));
-    if (!InData(Target))
-      continue;
-    if (!Code)
-      Code.emplace(Img);
-    if (Code->claims(Target))
+    if (!IsData(Target))
       continue;
     // The relocation as it would have been recorded had the target's section
     // kept data only.  The slot stays the data it was recorded as, though

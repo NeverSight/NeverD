@@ -1,4 +1,4 @@
-//===- linux_kernel_wait.c - LP64 guest wait queues -----------------------===//
+//===- linux_kernel_wait.c - Guest wait queues      -----------------------===//
 //
 // NeverD Decompiler
 //
@@ -13,16 +13,24 @@ struct Links {
   struct Links *next, *prev;
 };
 struct Queue {
-  unsigned lock, pad;
+  unsigned lock;
+#if !defined(__i386__)
+  unsigned pad;
+#endif
   struct Links head;
 };
 struct Wait {
-  unsigned flags, pad;
+  unsigned flags;
+#if !defined(__i386__)
+  unsigned pad;
+#endif
   void *priv, *func;
   struct Links entry;
 };
-_Static_assert(sizeof(struct Queue) == 24, "qspinlock and aligned list");
-_Static_assert(__builtin_offsetof(struct Wait, entry) == 24, "LP64 entry");
+_Static_assert(sizeof(struct Queue) == 3 * sizeof(Word),
+               "qspinlock and aligned list");
+_Static_assert(__builtin_offsetof(struct Wait, entry) == 3 * sizeof(Word),
+               "wait entry");
 
 extern void __init_waitqueue_head(struct Queue *, const char *, void *);
 extern void __init_swait_queue_head(struct Queue *, const char *, void *);
@@ -63,12 +71,23 @@ Word guest_wait_op(struct Queue *q, struct Wait *w, unsigned op, unsigned i) {
 }
 
 Word guest_wait_round_trip(unsigned priority, unsigned separate) {
+#if defined(__i386__)
+  struct Queue q = {42, {0, 0}};
+  struct Wait a = {3, &q, &key, {&a.entry, &a.entry}};
+  struct Wait b = {2, &q, &key, {0, 0}};
+  struct Wait c = {4, &key, &q, {0, 0}};
+#else
   struct Queue q = {42, 77, {0, 0}};
   struct Wait a = {3, 11, &q, &key, {&a.entry, &a.entry}};
   struct Wait b = {2, 13, &q, &key, {0, 0}};
   struct Wait c = {4, 17, &key, &q, {0, 0}};
+#endif
   __init_swait_queue_head(&q, "swait", &key);
-  if (q.lock || q.pad != 77 || q.head.next != &q.head || q.head.prev != &q.head)
+#if !defined(__i386__)
+  if (q.pad != 77)
+    return 1;
+#endif
+  if (q.lock || q.head.next != &q.head || q.head.prev != &q.head)
     return 1;
   __init_waitqueue_head(&q, "wait", &key);
   __wake_up_sync(&q, 3);
@@ -90,24 +109,27 @@ Word guest_wait_round_trip(unsigned priority, unsigned separate) {
     return 4;
   remove_wait_queue(&q, &a);
   remove_wait_queue(&q, &b);
-  if ((Word)a.entry.next != 0xdead000000000100UL ||
-      (Word)a.entry.prev != 0xdead000000000122UL)
+  if ((Word)a.entry.next != (Word)0xdead000000000100ULL ||
+      (Word)a.entry.prev != (Word)0xdead000000000122ULL)
     return 5;
   if (separate) {
     if (add_wait_queue_priority_exclusive(&q, &a) ||
         a.flags != (3 | priority) ||
         add_wait_queue_priority_exclusive(&q, &b) != -16 ||
         b.flags != (3 | priority) || q.head.prev != &a.entry ||
-        (Word)b.entry.prev != 0xdead000000000122UL)
+        (Word)b.entry.prev != (Word)0xdead000000000122ULL)
       return 6;
     remove_wait_queue(&q, &a);
     if (add_wait_queue_priority_exclusive(&q, &b))
       return 7;
     remove_wait_queue(&q, &b);
   }
+#if !defined(__i386__)
+  if (q.pad != 77 || a.pad != 11 || b.pad != 13 || c.pad != 17)
+    return 8;
+#endif
   if (q.head.next != &q.head || q.head.prev != &q.head || q.lock ||
-      q.pad != 77 || a.pad != 11 || a.priv != &q || a.func != &key ||
-      b.pad != 13 || b.priv != &q || b.func != &key || c.pad != 17 ||
+      a.priv != &q || a.func != &key || b.priv != &q || b.func != &key ||
       c.priv != &key || c.func != &q)
     return 8;
   return 42;

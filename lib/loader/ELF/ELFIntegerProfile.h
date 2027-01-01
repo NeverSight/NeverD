@@ -24,7 +24,8 @@
 
 namespace llvm::object {
 class ObjectFile;
-}
+template <typename ELFT> class ELFFile;
+} // namespace llvm::object
 namespace neverd {
 struct BinaryImage;
 namespace elf_loader {
@@ -46,7 +47,10 @@ struct PPC64LinkageTables {
 /// NeverD reads.
 llvm::Expected<avr::Profile>
 readAVRProfile(const llvm::object::ObjectFile &Object);
-llvm::Error readIntegerProfile(const llvm::object::ObjectFile &Object, Arch &A,
+template <typename ELFT>
+llvm::Error readIntegerProfile(const llvm::object::ELFFile<ELFT> &File,
+                               typename ELFT::ShdrRange Sections,
+                               llvm::StringRef SectionNames, Arch &A,
                                RISCVProfile &Profile,
                                PPC64LinkageTables *Linkage = nullptr);
 llvm::Error readRISCVLinkage(BinaryImage &Image,

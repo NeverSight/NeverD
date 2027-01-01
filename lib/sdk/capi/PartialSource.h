@@ -18,6 +18,7 @@
 #include <vector>
 
 namespace neverd {
+class Decoder;
 struct DecodedInsn;
 struct PipelineFunctionAudit;
 
@@ -33,8 +34,17 @@ struct PartialSource {
 
 /// The same proven starts and warnings serve both partial pseudocode and
 /// assembly-only inspection. A byte directive has no decoded instruction.
-using PartialInstructionPrinter = llvm::function_ref<std::string(
-    const DecodedInsn *, llvm::StringRef Text, llvm::StringRef Diagnostic)>;
+/// A reader is available only during a successfully lifted visit. BranchTarget
+/// names an encoded direct branch, never an instruction-local predicate.
+struct PartialInstruction {
+  const DecodedInsn *Decoded;
+  llvm::StringRef Text;
+  llvm::StringRef Diagnostic;
+  const Decoder *Reader = nullptr;
+  va_t BranchTarget = InvalidVA;
+};
+using PartialInstructionPrinter =
+    llvm::function_ref<std::string(const PartialInstruction &)>;
 std::map<va_t, std::string>
 partialInstructionLines(Session &S, const PipelineFunctionAudit &Audit,
                         PartialInstructionPrinter Print, std::string &Name);

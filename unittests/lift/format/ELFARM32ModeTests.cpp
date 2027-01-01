@@ -3968,6 +3968,22 @@ _start:
                                           /*WithStart=*/true);
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
   ASSERT_TRUE(Image->ARMMicrocontrollerProfile);
+  // The processor attributes have a section type of their own. Losing the
+  // section-name directory must not turn a Thumb-only part into an ARM CPU.
+  auto Damaged = Image->Raw;
+  llvm::object::ELF32LE::Ehdr Header;
+  std::memcpy(&Header, Damaged.data(), sizeof(Header));
+  Header.e_shstrndx = Header.e_shnum;
+  std::memcpy(Damaged.data(), &Header, sizeof(Header));
+  auto Recovered = loadBinaryBuffer(
+      llvm::MemoryBufferRef(llvm::toStringRef(Damaged), "arm"));
+  ASSERT_TRUE(bool(Recovered)) << llvm::toString(Recovered.takeError());
+  EXPECT_TRUE(Recovered->Sections.empty());
+  EXPECT_TRUE(Recovered->ARMMicrocontrollerProfile);
+  EXPECT_EQ(Recovered->ARMRequiredMode, InstructionMode::Thumb);
+  ASSERT_EQ(Recovered->LoadDiagnostics.size(), 1u);
+  EXPECT_EQ(Recovered->LoadDiagnostics.front().Code,
+            "elf.section_table_invalid");
   const va_t Start = clearThumbBit(Image->Entry);
   Decoder Dec;
   ASSERT_TRUE(Dec.init(*Image));

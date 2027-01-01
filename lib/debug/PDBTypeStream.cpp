@@ -15,6 +15,7 @@
 #include "llvm/DebugInfo/PDB/Native/TpiHashing.h"
 #include "llvm/DebugInfo/PDB/Native/TpiStream.h"
 #include "llvm/Support/BinaryStreamArray.h"
+#include "llvm/Support/Compiler.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/Error.h"
 
@@ -189,6 +190,14 @@ std::optional<CVType> PDBTypeStream::Reader::find(TypeIndex Type) {
   uint32_t Pos = Offset + Length;
   const uint32_t Start = Length ? At + 1 : At;
   for (uint32_t Current = Start;; ++Current) {
+    // Each length determines where to read the next prefix. While
+    // skipping records, bring later bytes of this mapped block closer.
+    // A split record still goes through recordBytes and the normal copy.
+    constexpr size_t Ahead = limits::debug::kPDBTypeReadAheadBytes;
+    if (Current != Index && Block.size() > Ahead) {
+      LLVM_PREFETCH(Block.data() + Ahead, /*RW=*/0, /*Locality=*/2);
+      LLVM_PREFETCH(Block.data() + Ahead / 2, /*RW=*/0, /*Locality=*/2);
+    }
     const auto Before = Block;
     const uint32_t Bytes = Types.recordBytes(Pos, Copy, Block);
     if (Bytes == 0) {

@@ -58,7 +58,9 @@ neverd isa --arch=sbf --lang=fr --list
 variants (`mips64el`, `riscv32`, `powerpc64le`, ...). The bytecode families
 are named `jvm` (also `java`), `dex` (also `dalvik` or `smali`), `python`,
 `lua` (Lua 5 register bytecode), `luajit`, `luau`, `luastack` (classic Lua
-before 5.0), `wasm` and `cil`. `--lang` takes a code of
+before 5.0), `wasm` and `cil`. The later CPU families are named `avr`,
+`m68k`, `sparc` (also `sparcv9`) and `xtensa` (also `xtensa-call0`).
+`--lang` takes a code of
 the interface languages (`en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `fr`, `de`, `es`,
 `it`, `ru`, `ar`); without it the command reads `LC_ALL`, `LC_MESSAGES` and
 `LANG`, so `LANG=ja_JP.UTF-8 neverd isa --arch=x86_64 jz` answers in Japanese.
@@ -105,6 +107,10 @@ spelling, not only the entry names:
 | EVM | `push1`…`push32`, `dup1`…`dup16`, `swap1`…`swap16`, `log0`…`log4` |
 | Solana SBF | exact mnemonics |
 | JVM, DEX, CPython, Lua, LuaJIT, Luau, classic Lua, WebAssembly, CIL | the mnemonic a listing prints (`iadd`, `add-int/2addr`, `LOAD_FAST`, `MOVE`, `i32.add`, `ldarg.0`) |
+| AVR | the mnemonic a listing prints (`add`, `breq`, `sec`) |
+| M68000 | a size suffix is read off the name (`move.b` as `move`) |
+| SPARC | a comma suffix is read off the name (`ba,a`, `ba,pn`, `ba,a,pn` as `ba`) |
+| Xtensa | the mnemonic a listing prints, including `.n` and `.s` (`add.n`, `add.s`) |
 
 A spelling that adds meaning (a condition, an ordering, a vector prefix) is
 explained in the reply's `notes`.
@@ -113,11 +119,13 @@ explained in the reply's `notes`.
 
 The EVM, Solana SBF and bytecode references are complete: every opcode the
 engine defines, and every WebAssembly and CIL mnemonic the reference lists,
-has an entry (`python3 scripts/isa_help.py check --complete` compares the
-tables with those definitions). x86-64, ARM, RISC-V, MIPS, PowerPC
-and AArch64 (SVE, SVE2, SME and SME2 included) answer every name the engine's
-Capstone prints, apart from the few listed under [Limits](#limits). An
-instruction without an entry is answered as `no_entry`, never guessed.
+has an entry. AVR, M68000, SPARC and Xtensa likewise have an entry for every
+listing mnemonic in their inventories (`python3 scripts/isa_help.py check
+--complete` compares the tables with those definitions). x86-64, ARM,
+RISC-V, MIPS, PowerPC and AArch64 (SVE, SVE2, SME and SME2 included) answer
+every name the engine's Capstone prints, apart from the few listed under
+[Limits](#limits). An instruction without an entry is answered as
+`no_entry`, never guessed.
 
 `python3 scripts/isa_help.py stats` prints what each table holds. An alias is
 another spelling of an entry, `Examples` counts every worked example and `Run`
@@ -142,6 +150,10 @@ the ones a machine ran (see [The data](#the-data)):
 | Classic Lua | 203 | 0 | 15 | 15 |
 | WebAssembly | 496 | 0 | 12 | 12 |
 | CIL | 218 | 0 | 31 | 31 |
+| AVR | 110 | 0 | 110 | 110 |
+| M68000 | 158 | 0 | 158 | 148 |
+| SPARC | 410 | 0 | 410 | 396 |
+| Xtensa | 279 | 0 | 279 | 260 |
 
 ### Coverage of real code
 
@@ -246,8 +258,8 @@ assembles the example (Keystone), runs it and records what it reached. Unicorn
 runs the x86-64, AArch64, ARM, MIPS, RISC-V and PowerPC examples. An x86-64
 instruction Unicorn does not implement (AVX, FMA, BMI2) and every VEX or EVEX
 example run natively, through clang and Rosetta 2 on macOS (`--native` forces
-that for all x86-64 examples); small reference evaluators run the EVM, SBF
-and bytecode examples. `check` fails when a recorded state does not follow the example's
+that for all x86-64 examples); small reference evaluators run the EVM, SBF,
+bytecode, AVR, M68000, SPARC and Xtensa examples. `check` fails when a recorded state does not follow the example's
 `report`, so an edited example cannot keep a stale result.
 
 Some examples have no state to record: the instruction cannot run in an
@@ -287,7 +299,10 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
 - Some examples are worked out by hand because no emulator here runs the
   instruction: they show no recorded state, say so in every language, and
   `check` cannot compare them with a machine. Most of them are PowerPC and
-  RISC-V examples.
+  RISC-V examples. The M68000 privileged traps, SPARC reserved encodings and
+  privileged returns, and the Xtensa divide/square-root adjustment helpers
+  (`divn.s`, `mkdadj.s`, `mksadj.s`) and privileged returns stay in that
+  group.
 - Some entries have no example. Many are instructions that cannot run in an
   emulator here: system and virtualization instructions (`wrmsr`, `lgdt`,
   `vmcall`, `tlbi`, `mret`, ...), the AArch64 memory-tagging instructions

@@ -546,11 +546,22 @@ bool provePolynomialIdentity(SymContext &Ctx, SymRef Before, SymRef After,
                              size_t MaxBytes = MBAOptions{}.MaxTableBytes);
 
 /// Certify modular arithmetic distribution with nonarithmetic words opaque.
-/// Normalize both sides independently; incomplete normalization is refusal.
+/// Compare normalized coefficients at full width. At sign scale only,
+/// positive powers share a parity bit. Incomplete normalization is refusal.
 bool proveArithmeticIdentity(SymContext &Ctx, SymRef Before, SymRef After,
                              WorkBudget &Budget,
                              size_t MaxBytes = MBAOptions{}.MaxTableBytes,
                              bool ExpandComplements = true);
+
+/// Independently compare all homogeneous layers in one common partition
+/// of bit assignments. Require a full-width identity across the whole root.
+bool provePartitionIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
+                            const MBAOptions &Opts);
+
+/// Compare gate factors on every bit assignment, checking their full
+/// coefficients and the exact remaining summands on the final reading.
+bool proveGateProductIdentity(const SymContext &Ctx, SymRef Before,
+                              SymRef After, const MBAOptions &Opts);
 
 /// Independently expand a word and its upper field into disjoint digits
 /// on both sides. Only a complete arithmetic identity replaces sampling.
@@ -592,9 +603,16 @@ SymRef widenCoordinate(SymContext &Ctx, SymRef Low, unsigned Width,
                        llvm::DenseMap<uint32_t, SymRef> &Widened,
                        WorkBudget &Budget, size_t &Storage);
 
+/// In a total logical right shift, X >> X is zero: X < 2^X for every
+/// unsigned X, including zero. The count must be the very same word.
+inline bool isLogicalSelfShift(const SymContext &Ctx, SymRef R) {
+  return Ctx.op(R) == SymOp::LShr && Ctx.operand(R, 0) == Ctx.operand(R, 1);
+}
+
 /// Only the direct band fold can use general suffix expansion as an
 /// independent check. A result of that expansion must not verify itself.
-enum class ProductFold { Partial, Complete, Bands };
+/// A local finish is exact, but a larger budget can reopen its words.
+enum class ProductFold { Partial, Complete, Bands, Local };
 
 bool proveBandProduct(SymContext &Ctx, SymRef Before, SymRef After,
                       const MBAOptions &Opts);
@@ -671,6 +689,65 @@ SymRef completeComplementarySums(SymContext &Ctx, SymRef Root,
 /// Recognize direct and De Morgan complements in canonical bitwise nodes.
 bool isDirectComplement(const SymContext &Ctx, SymRef A, SymRef B);
 bool isBitwiseComplement(const SymContext &Ctx, SymRef A, SymRef B);
+
+/// Request-local columns from an alias proof. Keep only exact input
+/// nodes with the original binding order, not the traversal memo.
+class BooleanColumns {
+  friend class WordBoundary;
+  SymRef A, B, Source;
+  uint64_t X = 0, Y = 0, S = 0;
+  llvm::SmallVector<SymRef, 6> Bindings;
+
+public:
+  bool active() const { return bool(A); }
+  /// A five- or six-input pair can leave at least four inputs
+  /// for the source alone, even without a cached dense column.
+  bool widePair() const { return !Bindings.empty(); }
+
+  /// If the selector isn't the root split, folding a factored
+  /// source on its own can avoid splitting both masked words.
+  bool preferSource(SymRef Selector, size_t FanIn) const {
+    return FanIn + 1 < Bindings.size() && Bindings.back() != Selector;
+  }
+
+  /// All columns use the same free-variable order. A successful comparison
+  /// covers every bit of each literal-free bitwise operand.
+  bool read(const SymContext &Ctx, SymRef Shared, llvm::ArrayRef<SymRef> Values,
+            llvm::MutableArrayRef<uint64_t> Columns,
+            llvm::SmallVectorImpl<SymRef> &Inputs, const MBAOptions &Opts,
+            WorkBudget &Budget);
+};
+
+/// Validate an elementary word view and project observed count bits.
+/// Leave any other boundary to the ordinary deep walk.
+SymRef refineWordInput(SymContext &Ctx, SymRef Word, WorkBudget &Budget,
+                       size_t &Storage);
+
+/// Compress a repeated Boolean word over variables and bounded views.
+/// Recheck all columns against the proven bindings before acceptance.
+SymRef foldBooleanWord(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
+                       WorkBudget &Budget, unsigned *NumAtoms = nullptr);
+
+/// Retain a checked boundary view while processing related words in
+/// the same context. Never reuse a plan, a candidate or its output proof.
+class WordBoundary {
+public:
+  explicit WordBoundary(SymContext &Ctx, const BooleanColumns *Proof = nullptr)
+      : Ctx(Ctx), Proof(Proof) {}
+  SymRef fold(SymRef E, const MBAOptions &Opts, WorkBudget &Budget,
+              unsigned *NumAtoms = nullptr);
+
+private:
+  SymContext &Ctx;
+  const BooleanColumns *Proof;
+  SymRef From, To;
+};
+
+/// Reassemble a homogeneous row or a product of such rows. Each row
+/// uses powers of the sum of two masked words. Only complementary
+/// selectors allow replacing their sum with a shared source.
+SymRef foldPartitionPowers(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
+                           WorkBudget &Budget, ProductFold &Status);
 
 /// Complete a sum when its two terms partition a shared bit mask.
 SymRef foldPartitionedMaskSum(SymContext &Ctx, SymRef A, SymRef B,

@@ -1,6 +1,6 @@
 **語言**: [English](../testing.md) | [简体中文](../zh-CN/testing.md) | [繁體中文](testing.md) | [日本語](../ja/testing.md) | [한국어](../ko/testing.md) | [Français](../fr/testing.md) | [Deutsch](../de/testing.md) | [Español](../es/testing.md) | [Italiano](../it/testing.md) | [Русский](../ru/testing.md) | [العربية](../ar/testing.md)
 
-<!-- i18n-source: e20a71929382450066cb9e5f053af8c98f3e14826628622bda543796dcde57f5 -->
+<!-- i18n-source: a67a4fd3e4903e59cfe56f7940b2def0695470fbd66ac2d7c33e12d98a0c644d -->
 
 [← 文件索引](README.md)
 
@@ -216,6 +216,21 @@ python3 -m unittest -v scripts.tests.test_audit_evm_opcode_metadata
 <a id="focused-suites"></a>
 <!-- i18n-section: focused-suites -->
 ## 聚焦套件
+
+<a id="adversarial-elf"></a>
+<!-- i18n-section: adversarial-elf -->
+### 異常 ELF 輸入
+
+記憶體測試將 50,000 次直接跳躍、損毀的區段表目錄與 4 GiB 稀疏載入區組合起來。除了確認分析完成，也會核對指令涵蓋範圍和回傳值。
+
+對於 `ET_EXEC` 和 `ET_DYN`，分析器可改用經獨立驗證的 `PT_LOAD` 映射，回報 `elf.section_table_invalid`，不改寫輸入。沒有區段表本身並非錯誤。`ELFLoader::validateBuffer` 仍會拒絕損毀的區段表目錄。載入器仍會驗證目標指令集與 ABI。
+
+復原需要至少一個含有檔案資料的 `PT_LOAD` 區段。它不能取代 `ET_REL` 目的檔的區段表，也不能推斷存放在第 0 號區段標頭裡的程式標頭數量（`PN_XNUM`）。4 GiB 測試案例保留完整的虛擬位址範圍，但只有檔案提供資料的前段可讀取。
+
+```sh
+python3 scripts/build.py build-release --target NeverDAdversarialELFTests NeverDSourceImageBytesTests --parallel 4
+ctest --test-dir build-release -C Release -L '^NeverD(AdversarialELF|SourceImageBytes)Tests$' --no-tests=error --output-on-failure
+```
 
 <a id="fast-decompile-checks"></a>
 <!-- i18n-section: fast-decompile-checks -->

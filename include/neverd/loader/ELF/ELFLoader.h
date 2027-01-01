@@ -23,8 +23,10 @@ namespace neverd {
 class ELFLoader : public Loader {
 public:
   llvm::Expected<BinaryImage> load(const std::filesystem::path &Path) override;
+  /// Linked images can fall back to independent program headers on a bad
+  /// section directory. This leaves the input intact and records a diagnostic.
   llvm::Expected<BinaryImage> loadBuffer(llvm::MemoryBufferRef Buffer) override;
-  /// Apply the loader's input checks when the caller needs no analysis image.
+  /// Apply the loader's checks without analysis-only section recovery.
   llvm::Error validateBuffer(llvm::MemoryBufferRef Buffer);
   /// Add the load dialog's rows for \p Buffer, whose file magic this
   /// loader reads (LoadCandidate.h), judged as load() judges the file.

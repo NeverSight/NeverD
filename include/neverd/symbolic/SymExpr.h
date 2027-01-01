@@ -360,6 +360,11 @@ public:
 
   bool isConst(SymRef R) const { return op(R) == SymOp::Const; }
   bool isVar(SymRef R) const { return op(R) == SymOp::Var; }
+  /// Operands precede their users. A selection in an unrelated earlier
+  /// expression can give a false positive, never a false negative.
+  bool mayContainIte(SymRef R) const {
+    return R && FirstIte && !(R < FirstIte);
+  }
   /// The value of a \c Const node.  Only valid when \c isConst.
   llvm::APInt constValue(SymRef R) const;
   /// Little-endian words of a constant. As with operands(), a builder that
@@ -622,6 +627,7 @@ private:
   /// only decides how a caller joins those bytes into a word.
   std::map<InputSpaceKey, std::map<uint64_t, SymRef>> InputBytes;
   uint32_t FreshCounter = 0;
+  SymRef FirstIte;
 };
 
 /// Apply \p R's operator to already-evaluated operand values.

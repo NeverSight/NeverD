@@ -445,11 +445,12 @@ private:
                                                      uint64_t Address,
                                                      uint32_t Flags,
                                                      ProcessResult &Result);
-  llvm::Expected<std::optional<uint64_t>> renameFile(uint32_t OldDirectoryFD,
-                                                     uint64_t OldAddress,
-                                                     uint32_t NewDirectoryFD,
-                                                     uint64_t NewAddress,
-                                                     ProcessResult &Result);
+  void retireFileName(const std::string &Key, std::string Name,
+                      LinuxTimespec Now);
+  llvm::Expected<std::optional<uint64_t>>
+  renameFile(uint32_t OldDirectoryFD, uint64_t OldAddress,
+             uint32_t NewDirectoryFD, uint64_t NewAddress, uint32_t Flags,
+             ProcessResult &Result);
   llvm::Expected<uint64_t> read(OpenFile &File, const GuestBuffers &Output);
   /// Transfer at an explicit LP64 offset without advancing the shared cursor.
   llvm::Expected<std::optional<uint64_t>>

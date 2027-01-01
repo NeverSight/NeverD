@@ -4,8 +4,8 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// The LP64 kernel stores head and data as pointers, tail and end as
-/// unsigned offsets from head. These operations adjust metadata only.
+/// Linux stores tail and end as pointers on i386 and as unsigned offsets
+/// from head on LP64. These operations adjust metadata only.
 
 #include "../../../runtime/ExecutionJSONParsing.h"
 #include "LinuxKernelImage.h"
@@ -19,19 +19,20 @@ using Layout = KernelSocketBufferLayout;
 struct Field {
   llvm::StringRef Name;
   uint32_t Layout::*Offset;
-  uint32_t Width;
+  bool PointerWidth;
 };
 
 // Declaration order is stable. Intervening fields and padding vary with
 // the build, so every offset comes from the caller's matching type.
 constexpr Field Fields[] = {
-    {"len", &Layout::Length, 4}, {"data_len", &Layout::DataLength, 4},
-    {"tail", &Layout::Tail, 4},  {"end", &Layout::End, 4},
-    {"head", &Layout::Head, 8},  {"data", &Layout::Data, 8}};
+    {"len", &Layout::Length, false}, {"data_len", &Layout::DataLength, false},
+    {"tail", &Layout::Tail, false},  {"end", &Layout::End, false},
+    {"head", &Layout::Head, true},   {"data", &Layout::Data, true}};
 } // namespace
 
 llvm::Expected<KernelSocketBufferLayout>
-KernelSocketBufferLayout::decode(const llvm::json::Value &Input) {
+KernelSocketBufferLayout::decode(const llvm::json::Value &Input,
+                                 unsigned WordSize) {
   const auto *O = Input.getAsObject();
   if (!O || O->size() != 1 + std::size(Fields) || !O->get("size"))
     return failure("sk_buff_layout requires size, len, data_len, tail, end, "
@@ -39,8 +40,8 @@ KernelSocketBufferLayout::decode(const llvm::json::Value &Input) {
   auto Size = execution_json::number(O->get("size"), "sk_buff_layout.size");
   if (!Size)
     return Size.takeError();
-  if (!*Size || *Size > UINT32_MAX || *Size % 8)
-    return failure("invalid LP64 sk_buff_layout size");
+  if (!*Size || *Size > UINT32_MAX || *Size % WordSize)
+    return failure("invalid sk_buff_layout size");
   Layout Result{};
   Result.Size = uint32_t(*Size);
   uint64_t PreviousEnd = 0;
@@ -48,10 +49,11 @@ KernelSocketBufferLayout::decode(const llvm::json::Value &Input) {
     auto Offset = execution_json::number(O->get(F.Name), F.Name);
     if (!Offset)
       return Offset.takeError();
-    if (*Offset < PreviousEnd || *Offset % F.Width || *Offset > *Size - F.Width)
+    const unsigned Width = F.PointerWidth ? WordSize : 4;
+    if (*Offset < PreviousEnd || *Offset % Width || *Offset > *Size - Width)
       return failure("invalid sk_buff_layout offset for " + F.Name);
     Result.*F.Offset = uint32_t(*Offset);
-    PreviousEnd = *Offset + F.Width;
+    PreviousEnd = *Offset + Width;
   }
   return Result;
 }
@@ -70,7 +72,9 @@ llvm::Expected<uint64_t> KernelServices::socketBufferCall(ExecutionBackend &CPU,
   if (!SocketBuffer)
     return failure(Name + " requires sk_buff_layout");
   const auto &L = *SocketBuffer;
-  if (!Address || Address % 8 || Address > UINT64_MAX - L.Size)
+  const bool Small = CPU.architecture() == GuestArchitecture::X86;
+  const uint64_t Max = Small ? UINT32_MAX : UINT64_MAX;
+  if (!Address || Address % (Small ? 4 : 8) || Address > Max - L.Size)
     return failure("invalid sk_buff address");
 
   auto Length = readKernelWord<uint32_t>(CPU, Address + L.Length, Transferred,
@@ -103,15 +107,16 @@ llvm::Expected<uint64_t> KernelServices::socketBufferCall(ExecutionBackend &CPU,
   if (!End)
     return End.takeError();
   auto Head =
-      readKernelWord(CPU, Address + L.Head, Transferred, "sk_buff.head");
+      readKernelPointer(CPU, Address + L.Head, Transferred, "sk_buff.head");
   if (!Head)
     return Head.takeError();
   auto Data =
-      readKernelWord(CPU, Address + L.Data, Transferred, "sk_buff.data");
+      readKernelPointer(CPU, Address + L.Data, Transferred, "sk_buff.data");
   if (!Data)
     return Data.takeError();
-  if (!*Head || *Head > UINT64_MAX - *End || *Tail > *End || Linear > *Tail ||
-      *Data != *Head + (*Tail - Linear))
+  const uint64_t Base = Small ? 0 : *Head;
+  if (!*Head || Base > Max - *End || *Tail > *End || *Data < *Head ||
+      *Data > Base + *Tail || Base + *Tail - *Data != Linear)
     return failure("inconsistent sk_buff head, data, tail, end or length");
 
   const bool Put = Name == "skb_put";
@@ -127,7 +132,7 @@ llvm::Expected<uint64_t> KernelServices::socketBufferCall(ExecutionBackend &CPU,
   // field. Payload bytes, fragments and unrelated header fields stay intact.
   uint8_t NewLength[4], Cursor[8];
   const bool MoveTail = Put || Trim;
-  const size_t Width = MoveTail ? 4 : 8;
+  const size_t Width = MoveTail || Small ? 4 : 8;
   if (Width + sizeof(NewLength) >
       limits::emulation::kLinuxKernelMaxServiceBytes - Transferred)
     return failure("kernel memory helper budget exhausted");
@@ -144,7 +149,7 @@ llvm::Expected<uint64_t> KernelServices::socketBufferCall(ExecutionBackend &CPU,
   if (MoveTail) {
     const uint32_t Next = Put ? *Tail + Count : *Tail - (*Length - Count);
     llvm::support::endian::write32le(Cursor, Next);
-    Result = *Head + *Tail;
+    Result = Base + *Tail;
   } else {
     Result = Pull ? *Data + Count : *Data - Count;
     llvm::support::endian::write64le(Cursor, Result);

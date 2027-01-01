@@ -42,9 +42,11 @@
 #include "neverd/backend/llvm/X86/X86ReturnTransferAsm.h"
 #include "neverd/backend/llvm/X86/X86SystemStateNative.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/med/AArch64/AArch64AuthenticatedCall.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
+#include "neverd/ir/med/MIPS/MIPSAccessChecks.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedMutableSource.h"
 #include "neverd/ir/med/MedStackAlignment.h"
@@ -60,6 +62,7 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
@@ -1035,6 +1038,12 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
         std::next(Storage->getIterator()));
   }
 
+  // Share the source proof with HighIR. Machine lifting retains each
+  // check, and an alignment check still owns its address resolution.
+  llvm::SmallPtrSet<const MedOp *, 8> ImpliedChecks;
+  if (PreserveUnknownSourceValues && isMIPS64(TargetArch))
+    findImpliedMIPSChecks(Func, TargetArch, ImpliedChecks);
+
   EmittingMutableBody = MutablePlan != nullptr;
   for (auto &Blk : Func.Blocks) {
     auto *BB = BBMap[Blk.Id];
@@ -1101,6 +1110,10 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
       if (FatalCodePointerResolution || FatalDataPointerResolution)
         return nullptr;
       auto &Op = Blk.Ops[OI];
+      if (Op.Opcode == NdOp::INTRINSIC && !ImpliedChecks.empty() &&
+          ImpliedChecks.contains(&Op) &&
+          Op.Inputs[0].ConstVal == uint64_t(Intrinsic::MIPSRequireWord))
+        continue;
       if (Op.Opcode == NdOp::BRANCH) {
         if (!Blk.Succs.empty()) {
           auto SuccIt = BBMap.find(Blk.Succs[0]);

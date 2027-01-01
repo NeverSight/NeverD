@@ -98,7 +98,6 @@ Word guest_rwlock(Word mode) {
              : 7;
 }
 
-#ifndef __i386__
 extern Word _raw_read_lock_irqsave(struct rwlock *);
 extern Word _raw_write_lock_irqsave(struct rwlock *);
 extern void _raw_read_unlock_irqrestore(struct rwlock *, Word);
@@ -113,6 +112,9 @@ static Word mask(void) {
 #if defined(__x86_64__)
   __asm__ volatile("pushfq; popq %0" : "=r"(state) : : "memory");
   return state & 0x200;
+#elif defined(__i386__)
+  __asm__ volatile("pushfl; popl %0" : "=r"(state) : : "memory");
+  return state & 0x200;
 #else
   __asm__ volatile("mrs %0, daif" : "=r"(state) : : "memory");
   return ~state & 0xc0;
@@ -120,7 +122,13 @@ static Word mask(void) {
 }
 
 Word guest_rwlock_irq(void) {
-  struct rwlock a = {}, b = {};
+  // Explicit volatile stores keep helper byte counts independent of whether
+  // a compiler lowers aggregate initialization to external memset calls.
+  struct rwlock a, b;
+  a.count = 0;
+  a.queue = 0;
+  b.count = 0;
+  b.queue = 0;
   _raw_read_lock_irq(&a);
   if (mask() || a.count != 512)
     return 1;
@@ -146,4 +154,3 @@ Word guest_rwlock_irq(void) {
   _raw_write_unlock_irq(&b);
   return mask() == original && !a.queue && !b.queue && !b.count ? 42 : 8;
 }
-#endif

@@ -5,6 +5,7 @@
 //===----------------------------------------------------------------------===//
 /// \file
 /// Both LP64 ABIs share exact dirent64 bytes, user-copy and open descriptions.
+#include "LinuxFileTestMetadata.h"
 #include "gtest/gtest.h"
 #include "os/linux/kernel/LinuxServices.h"
 
@@ -345,6 +346,126 @@ TEST_P(LinuxFileNamespace, RenameRefusalsPreserveBothNamesAndGuestBytes) {
     path("/files/moved");
     EXPECT_EQ(call(ServiceKind::Access, Base, 0),
               mode == 3 ? 0u : uint64_t(-2));
+  }
+}
+
+TEST_P(LinuxFileNamespace, RenameAt2ChecksBothNamesBeforePublishingTheMove) {
+  Options.LinuxFiles = fileReplacementTestInput();
+  Options.LinuxTime.emplace().Clocks[0] = {100, 123};
+  llvm::cantFail(linux_model::validateFileOptions(*Options.LinuxFiles));
+  Kernel = std::make_unique<linux_model::LinuxServices>(
+      cpu(), Layout, Base + 8192, Options, Report);
+  auto A = open("/fixture/data", 2);
+  auto B = open("/fixture/moved", 2);
+  auto Dir =
+      open("/fixture", GetParam() == GuestArchitecture::X64 ? 0x10000 : 0x4000);
+  auto put = [&](unsigned Offset, llvm::StringRef Name) {
+    std::vector<uint8_t> Value(Name.begin(), Name.end());
+    Value.push_back(0);
+    llvm::cantFail(cpu().write(Base + Offset, Value));
+  };
+  auto move = [&](uint64_t Flags) {
+    return call(ServiceKind::RenameAt2, Dir, Base, Dir, Base + 128, Flags);
+  };
+  auto inode = [&](const char *Name) {
+    auto FD = open(Name);
+    uint64_t N = llvm::support::endian::read64le(stat(FD).data() + 8);
+    EXPECT_EQ(call(ServiceKind::Close, FD), 0u);
+    return N;
+  };
+  put(0, "data");
+  put(128, "moved");
+  const auto Source = stat(A), Destination = stat(B), Parent = stat(Dir);
+  // The flags argument is an unsigned int, even for the raw LP64 syscall.
+  EXPECT_EQ(move(0x100000001ULL), uint64_t(-17));
+  for (unsigned Flags : {3u, 6u, 7u, 8u, 0x80000000u})
+    EXPECT_EQ(move(Flags), uint64_t(-22));
+  EXPECT_EQ(stat(A), Source);
+  EXPECT_EQ(stat(B), Destination);
+  EXPECT_EQ(stat(Dir), Parent);
+  put(128, "absent");
+  EXPECT_EQ(move(2), uint64_t(-2));
+  put(0, "absent");
+  put(128, "data");
+  for (unsigned Flags : {0u, 1u, 2u})
+    EXPECT_EQ(move(Flags), uint64_t(-2));
+  put(0, "data");
+  EXPECT_EQ(move(1), uint64_t(-17));
+  EXPECT_EQ(move(2), 0u);
+  EXPECT_EQ(stat(A), Source);
+  put(128, "moved");
+  ASSERT_EQ(move(2), 0u);
+  EXPECT_EQ(inode("/fixture/data"), 43u);
+  EXPECT_EQ(inode("/fixture/moved"), 42u);
+  EXPECT_EQ(llvm::support::endian::read64le(stat(Dir).data() + 48), 80u);
+  for (auto FD : {A, B}) {
+    const auto Status = stat(FD);
+    EXPECT_EQ(llvm::support::endian::read64le(Status.data() + 88), 5u);
+    EXPECT_EQ(llvm::support::endian::read64le(Status.data() + 104), 100u);
+    EXPECT_EQ(llvm::support::endian::read64le(Status.data() + 112), 123u);
+  }
+  put(0, "moved");
+  put(128, "data");
+  ASSERT_EQ(move(0), 0u);
+  EXPECT_EQ(inode("/fixture/data"), 42u);
+  EXPECT_EQ(openResult("/fixture/moved"), uint64_t(-2));
+  EXPECT_EQ(llvm::support::endian::read64le(stat(Dir).data() + 48), 60u);
+  const unsigned Links = GetParam() == GuestArchitecture::X64 ? 16 : 20;
+  EXPECT_EQ(llvm::support::endian::read32le(stat(A).data() + Links), 1u);
+  EXPECT_EQ(llvm::support::endian::read32le(stat(B).data() + Links), 0u);
+  // Both successful mutations used one reservation. Neither rejection
+  // nor a same-name no-op consumed one.
+  put(0, "data");
+  put(128, "moved");
+  EXPECT_FALSE(move(1));
+  EXPECT_NE(Report.Diagnostic.find("reservation exhausted"), std::string::npos);
+}
+
+TEST_P(LinuxFileNamespace, ReplacementRefusalsLeaveBothInodesUnchanged) {
+  for (unsigned Mode = 0; Mode < 8; ++Mode) {
+    SCOPED_TRACE(Mode);
+    Options.LinuxFiles = fileReplacementTestInput();
+    Options.LinuxTime.emplace().Clocks[0] = {100, 123};
+    auto &F = *Options.LinuxFiles;
+    auto &Dest = F.Metadata.at("/fixture/moved");
+    if (Mode == 0)
+      F.FileRenames->ReplaceExisting = false;
+    if (Mode == 1)
+      F.TrackWriteMetadata.erase("/fixture/moved");
+    if (Mode == 2)
+      Dest.LinkCount = 2;
+    if (Mode == 3)
+      Dest.Device = 8;
+    if (Mode == 4) {
+      auto &Parent = F.DirectoryCreation->Parents.at("/fixture");
+      Parent.Mode = 0041777;
+      Parent.UID = 123;
+      Dest.UID = 456;
+    }
+    if (Mode == 5)
+      Options.LinuxTime.reset();
+    llvm::cantFail(linux_model::validateFileOptions(F));
+    Kernel = std::make_unique<linux_model::LinuxServices>(
+        cpu(), Layout, Base + 8192, Options, Report);
+    auto A = open("/fixture/data"), B = open("/fixture/moved");
+    auto Dir = open("/fixture",
+                    GetParam() == GuestArchitecture::X64 ? 0x10000 : 0x4000);
+    if (Mode == 6)
+      ASSERT_EQ(call(ServiceKind::Getdents64, Dir, Base + 2048, 24), 24u);
+    const auto S = stat(A), T = stat(B), D = stat(Dir);
+    path("data");
+    llvm::cantFail(cpu().write(Base + 128, {'m', 'o', 'v', 'e', 'd', 0}));
+    const auto Before = bytes(Base, 8192);
+    EXPECT_FALSE(call(ServiceKind::RenameAt2, Dir, Base, Dir, Base + 128,
+                      Mode == 7  ? 4
+                      : Mode % 2 ? 2
+                                 : 0));
+    EXPECT_EQ(bytes(Base, 8192), Before);
+    EXPECT_EQ(stat(A), S);
+    EXPECT_EQ(stat(B), T);
+    EXPECT_EQ(stat(Dir), D);
+    EXPECT_EQ(stat(open("/fixture/data")), S);
+    EXPECT_EQ(stat(open("/fixture/moved")), T);
   }
 }
 

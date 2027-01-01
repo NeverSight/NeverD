@@ -203,7 +203,8 @@ public:
 private:
   void record(const LocalType &Type, std::string &Out);
   void enumeration(const LocalType &Type, std::string &Out);
-  void asserts(const LocalType &Type, std::string &Out);
+  void asserts(const LocalType &Type, std::string &Out,
+               bool SystemHeader = false);
   void body(const RecordDef &Record, uint32_t Pack, unsigned Indent,
             uint64_t Base, bool Outer, std::string &Out);
   std::string qualifiers(const TypeExpr &Type) const;
@@ -1000,7 +1001,8 @@ void CWriter::hoisted(
   }
 }
 
-void CWriter::asserts(const LocalType &Type, std::string &Out) {
+void CWriter::asserts(const LocalType &Type, std::string &Out,
+                      bool SystemHeader) {
   // C11's <assert.h> names _Static_assert so; the prelude does without it.
   const char *Assert = "static_assert";
   Asserted = true;
@@ -1018,10 +1020,16 @@ void CWriter::asserts(const LocalType &Type, std::string &Out) {
   std::vector<std::pair<std::string, uint64_t>> Members;
   hoisted(Record, 0, Members);
   llvm::StringSet<> Seen;
-  for (const auto &[Member, Byte] : Members)
+  for (const auto &[Member, Byte] : Members) {
+    // glibc's reserved storage changes spelling between header releases
+    // (e.g. __unused in struct utmp). Check the record size and all public
+    // offsets without requiring the compiler's private padding name.
+    if (SystemHeader && Member == "__glibc_reserved")
+      continue;
     if (Seen.insert(Member).second)
       Out += std::string(Assert) + "(offsetof(" + Name + ", " + Member +
              ") == " + hex(Byte) + ", \"" + Quoted + "." + Member + "\");\n";
+  }
 }
 
 void CWriter::definition(const LocalType &Type, std::string &Out) {
@@ -1072,7 +1080,7 @@ void CWriter::checks(const LocalType &Type, std::string &Out) {
           : (Type.Kind == TypeKind::Struct || Type.Kind == TypeKind::Union) &&
                 Type.Record && Type.Record->Defined && Type.Record->Size;
   if (Options.Asserts && LaidOut)
-    asserts(Type, Out);
+    asserts(Type, Out, /*SystemHeader=*/Embedded);
 }
 
 /// Whether \p Type is a character type C++ has a keyword for, which C's

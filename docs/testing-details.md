@@ -8243,7 +8243,10 @@ script generation, a local tar swap with rollback, a CLI swap that keeps
 user data, and channel defaults:
 only a `stable` stamp or request selects Stable. `NeverDGuiUpdate` covers the Software Update
 dialog against local HTTP fixtures, including Debian Open Package / Copy
-Install Command and a portable archive download. `releaseNotesFitWrappedText`
+Install Command and a portable archive download. After a current-version
+response, `checkingAndCurrentDoNotShowAnEmptyNotesPane` switches the open
+dialog between both high-contrast themes. The title mark must not stay
+white against a white title bar. `releaseNotesFitWrappedText`
 compares a single wrapped paragraph with a longer one. Only the latter
 should scroll. Check the leading Skip action in both layout directions:
 align the text in regular themes and the outline in high contrast.
@@ -8330,6 +8333,13 @@ Try a small offscreen desktop at 175% and 200% as well as a large one:
 the native frame margins must be zero even when Quick Start cannot move
 to the center. `quickStartTextContrast` checks the version and shortcut
 letters on their actual backgrounds in all four themes.
+`quickStartHistoryFocus` compares the keyboard cue with the selected file
+under it, including a missing file at minimum width in a mirrored layout.
+`quickStartWrapsAtTheNextStep` checks the two sentences and their punctuation.
+The Review tools menu belongs to the Quick Start sidebar, not the
+selected file. Verify that it shares the workbench actions and still
+fits at minimum size in a mirrored window.
+
 Check `quickStartKeepsReturnDistinctFromHover` with no history and with
 a missing entry. In Output, `copyLogSelectionKeepsTheDraft` copies a
 multiline selection, not the command being typed. Run it offscreen or with
@@ -8346,6 +8356,15 @@ suite for long suffixes and mirrored layouts. In
 scrub and a leave, including a segment too long for the available room.
 `statusBarKeepsTheFileWithTemporaryMessages` checks the temporary message
 and the file summary separately. Repeat at fractional scale.
+
+In the Qt appearance suite, `splitterHighlightSpansTheTrack` checks the
+square ends. `splitterHandlesKeepAHairlineInTheirRoom` checks an ordinary
+splitter and a wide gutter in both directions at integer and fractional
+scales. In the docking suite, `dividerFollowsTheWholeDockEdge` checks the
+full line after hover near an end, during a drag and after release.
+Capture the window, not just the handle, to include the T-junction
+where another divider ends.
+
 `quickStartClearsOnlyHistoryAfterConfirmation` sends context menu events to
 a file, blank list space, the heading and Previous. Check that only a file
 offers file actions. The confirmation offers only Close in its title bar.
@@ -8361,6 +8380,13 @@ button, checks for overlaps in both layout directions and shrinks the
 pane until the buttons move below the selector. `NEVERD_APPEARANCE_CAPTURES`
 saves the toolbar at each width.
 The shared frame tests separately exercise native edge gestures.
+`exportGroupsTheStatusWithThePreview` checks the format list, the gaps
+around the status and the preview's accessible description after a range
+error, format change and resize. In a mirrored layout the closed label
+must paint identically with or without its menu icon.
+In the language suite, run `exportFormatKeepsItsFileOnlyQualifier`
+at the German and Russian wrap points. The entire choice should fit
+without spilling into the dialog margin.
 `exportKeepsItsFieldsAndActionsAtMinimumSize` checks a wrapped form and
 a long action at the minimum size in both reading directions. For
 `shortcutsKeepTheCountAndCloseTogether`, shrink both dimensions with
@@ -8372,6 +8398,8 @@ hidden columns and copied text.
 delegate in all four themes, including when a view requests its own size.
 Compare the command palette and filename completions with the file dialog's
 list and details modes: switching modes should not enlarge the glyphs.
+`fileDialogSeparatesPlacesFromFiles` compares navigation and file rows
+with the same real directory open in the Qt chooser across themes.
 `fileDialogFitsItsPlacesOnce` starts with a narrow sidebar, checks the folder
 label fits, then narrows it again and reopens the same chooser. Check the
 location and type labels in a non-English Open and Save As window too:
@@ -8824,6 +8852,14 @@ Compile the compact file too. A unit with several functions cannot borrow
 a single function's separation proof. `SourceFrameAlignment.*` checks whole
 objects, register and stack arguments, bounded byte transfers and rejection
 of escapes, invalid bindings, misaligned displacements and stack reloads.
+`SeparateWordsRequireIndependentFixedBounds` checks the stronger per-word
+proof. `independentWordsRetainAllBytesAndPartialAccesses` checks byte
+offsets, retained capacity and use rows. `aNamedTailCanBelongToOneProvedAddressOnlyArray`
+requires a uniform element proof, not just an address of the first field.
+For nested fills run `AZeroCarriesOnlyItsActualContainingMember`,
+`SourcePointerFieldsCoverTheWholeInterval` and
+`nestedZeroNeedsTheMatchingCompletePointerRun` together. They check the
+recorded member, the actual local type and the projected statement.
 `wholeFrameEvidenceCanRelaxButNeverSeparate`,
 `wholeFrameKeepsRelativeAddresses` and
 `aCheckedOffsetArgumentStillUsesTheWholeFrame` exercise the shared reading
@@ -9762,6 +9798,9 @@ the stacked and side-by-side preview, address and action rows in both
 layout directions, returning to the field with ↑, and preserving the
 search total on selection. Both recent jumps and typed matches use the
 Functions list's icon size.
+`jumpHistoryKeepsTheExpressionEditable` checks that the row under the
+pointer never acquires the Return mark and that typing again clears the
+old gutter while the new expression is pending.
 `AppearanceTests::clearJumpHistoryFromTheList` opens the menu on a
 recent jump and on empty space, checks Escape, then clears the history
 and checks the preview, focus, and saved settings after reopening.
@@ -14318,6 +14357,14 @@ wrong-mode markers, own labels and definite decode/ownership failures do not.
 `ALeafCallbackCanFollowTheFrameThatPassesIt` checks a Win64 register
 copy into a call, with controls for a clipped call, a partial unwind
 range, handlers, overwritten registers and jumps within the frame.
+`TheCalleeCallsThroughTheOutgoingStackWord` checks the fifth and sixth
+arguments across the return PC, a saved register and a stack allocation.
+Changing either offset, overlapping the slot, using a segment override
+or contradicting the unwind description must prevent recovery.
+`AGuardedCallKeepsThePointerLoadedFromTheStack` traces a full register
+copy through a null check. The copy survives a change to the original
+register. Partial copies, clobbers, a test of a different value and a
+branch into the call fail the check.
 `X64FunctionAddresses.AForwarderThroughAWritableWordIsACallback` takes the
 address of a lone `jmp [pointer]` for a function, and not where the word is an
 import's, is read-only, lies in code or has an index.
@@ -18861,6 +18908,25 @@ different result decisions.
 Change these tests with `lib/fast`. A change to a shared lifter, to
 `lowScalarConstantResult` or to the calling-convention tables also reaches the
 route; run the suite for those too.
+
+`FastAArch64.KernelScalarLiftsMatchFreshWalksInEitherOrder` compares each
+expanded operation to a fresh budgeted walk. It covers a changed immediate,
+PC-relative loads, address generation and an unresolved relocation at a
+previously seen encoding.
+`FastAArch64.KernelScalarLiftsRebindOffsetsAndCounts` varies the scaled
+offset, shifted arithmetic operand and MOVZ immediate in both orders.
+It checks zero and maximum values, the shifted, inverted, merging and
+64-bit move forms, and unapplied relocations on a load and a move.
+`FastAArch64.KernelAddressesRebindAtTheirOwnPCAndKeepProvenance`
+checks ADR and ADRP across a page boundary in both orders. It varies
+the destination, zero and extreme signed displacements and a pending
+relocation. It checks the address kind, transfer state and publication
+of the validated lift.
+`FastAArch64.KernelTransfersRebindBothTheTargetAndTheLink` repeats
+forward and backward transfers above 4 GiB in both orders. One BL has
+the same target and return address. A later call has an unresolved
+relocation on bytes already in the table. The checks compare every
+expanded operation with a fresh walk.
 
 `neverd-fast-check` checks the values the route derives on a whole image. For
 each block it runs the lifted operations through strict `NdOpEmulator` from
@@ -27764,6 +27830,17 @@ the slot. The filter records what it reads and changes another byte.
 The handler writes through the same slot. Check both complete words
 and the pointer identity after recovery and after a normal return.
 
+`SEHSourceRuns.TheFifthArgumentCanBeANullCallback` sends a null pointer
+and then a leaf callback through the same Win64 receiver. Compare both
+return values, the selected pointer and both words with the original
+at all three optimization levels, with separate and aliased words.
+
+`SEHSourceRuns.TwoCallbacksShareASlotAcrossAFault` calls the same
+wrapper twice on Win64 with different callbacks in the fifth argument.
+The second call can fault before or after it replaces the pointer.
+Compare both results, the selected pointer and every byte of both
+objects with the original, for separate objects and for aliases.
+
 `SEHSourceRuns.AFilterReadsTheSlotTheCallbackReplaced` borrows the two
 words from the caller on Win32 and Win64. The normal return and both
 fault points reach a separate reporter. It passes the status through R8
@@ -27798,8 +27875,56 @@ after normal returns and faults at all three levels.
 Another case reloads a local pointer for a byte store on each path and
 a word read at their join. `X86SEHDisplay.APrivatePointerCanSurviveTheProtectedCall`
 checks the recorded offsets of the pointer and its target. A partial
-overwrite, a filter write into the pointer, a change after activation
-or a later use of the address by a call or handler prevents conversion.
+overwrite, a filter write into the pointer, an unproved change after
+activation or a later use of the address by a call or handler prevents
+conversion.
+
+`X86SEHDisplay.AProtectedCallCanReplaceAPrivatePointer` checks a
+whole pointer store through a pair of borrowed arguments in either
+order. Track the written word and both possible destinations. Reject
+a second store, a leaked address and an access outside either local.
+`SEHSourceRuns.AHandlerFollowsTheReplacedPointer` compares the two
+words on success and after faults before and after the call, at all
+three optimization levels on both C routes. In a second run the filter
+also reads and changes one byte of the selected word before the handler
+writes another. `X86SEHDisplay.AFilterFollowsAWordHeldByItsInstaller`
+checks the bytes read for the pointer and the destination of each access.
+A partial, misaligned or unused pointer load fails, as does an access
+that fits only one possible target.
+
+A third filter compares the saved pointer with the second address.
+It records zero before the update and one after it. The handler uses
+a fixed local so the comparison is the only observer of the pointer.
+`X86SEHDisplay.AFilterCanTestTheIdentityOfAPrivatePointer` checks the
+four bytes of the read, both operand orders, equality and inequality.
+Returning or storing the difference, using the other flags, accepting
+stale high bytes or leaking the pointer prevents recovery.
+
+`SEHSourceRuns.AFilterCanInspectAndUpdateTheSelectedWord` uses the
+callback filter with a direct replacement on Win32. It checks the
+first object's byte, the selected address and distinct writes by
+the filter and handler at all three optimization levels.
+`X86SEHDisplay.AFilterCanWriteThroughThePointerItCompared` checks the
+bytes at both possible targets for reused and reloaded pointers. It
+also checks paired saves and restores, unused loads, unknown or repeated
+targets, writes overlapping the slot and reads of EDX before a complete
+overwrite, including a possible two-word return.
+
+`X86SEHDisplay.TheParentCanTestWhichPointerTheCallInstalled` checks a
+direct comparison after the protected call. It accepts equality with
+either target and checks that only the pointer word is read. It rejects
+an escaping difference and addresses still live on either return path.
+The final run in `SEHSourceRuns.AHandlerFollowsTheReplacedPointer`
+returns this decision in the low word and the first object's value
+after the handler in the high word.
+
+`X86SEHDisplay.AParentComparisonCanReadTheWordInMemory` covers either
+operand order of a memory comparison and a subtraction into ECX. A branch
+can use CL after SETE, but a read of CH on even one path, a stale high
+return word or a write back to the pointer slot prevents recovery.
+`SEHSourceRuns.AFilterCanInspectAndUpdateTheSelectedWord` also runs the
+two faults with the parent's pointer decision in the low word. This
+checks the comparison separately from the two object values.
 
 `X86SEHDisplay.ALeafMayRecordTheByteButNotItsAddress` checks both
 absolute store encodings. An ambiguous or incomplete destination,
@@ -32437,8 +32562,13 @@ Python providers. It covers forms, task grouping, result controls, artifact
 checks, menu placement, activation/retirement, independent Session settings,
 manager diagnostics and query/event lifetimes after pane deletion. It checks
 the plugin manager at both sides of its layout change, including a text
-selection and a filter with no matches. The shared
-adversarial fixture is `unittests/plugin/process_provider.py`.
+selection and a filter with no matches. In
+`managerBrowsesFilteredInstallationsWithoutLeavingTheQuery`, changing
+between enabled and disabled registrations must not move the adjacent
+command or the query. Check the body type when the heading has no
+metadata, then retry the unavailable registration and disable it to
+verify that the earlier failure cue clears. The shared adversarial
+fixture is `unittests/plugin/process_provider.py`.
 `NeverDGuiPluginLaunch` checks startup argument handling. These offscreen cases
 do not establish native desktop gestures or screen-reader behavior. See
 [GUI process plugins](gui-plugins.md#development-and-verification) for commands.

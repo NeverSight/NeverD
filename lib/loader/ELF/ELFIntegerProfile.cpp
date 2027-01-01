@@ -19,9 +19,8 @@
 #include "neverd/loader/ELF/PowerPCABI.h"
 
 #include "llvm/ADT/StringExtras.h"
-#include "llvm/ADT/TypeSwitch.h"
 #include "llvm/BinaryFormat/ELF.h"
-#include "llvm/Object/ELFObjectFile.h"
+#include "llvm/Object/ELF.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/RISCVAttributeParser.h"
@@ -39,16 +38,10 @@ namespace {
 template <typename ELFT>
 llvm::Error readPPC64Profile(const llvm::object::ELFFile<ELFT> &File,
                              llvm::ArrayRef<typename ELFT::Shdr> Sections,
-                             Arch &A, PPC64LinkageTables *Linkage) {
+                             llvm::StringRef SectionNames, Arch &A,
+                             PPC64LinkageTables *Linkage) {
   using namespace llvm::ELF;
   const auto &Header = File.getHeader();
-  llvm::StringRef SectionNames;
-  if (Header.e_shstrndx != SHN_UNDEF) {
-    auto Names = File.getSectionStringTable(Sections);
-    if (!Names)
-      return Names.takeError();
-    SectionNames = *Names;
-  }
   const bool Cell = Header.e_ident[EI_OSABI] == ppc_elf::CellOSABI;
   PPC64LinkageTables Tables;
   for (const auto &S : Sections) {
@@ -346,12 +339,13 @@ checkM68KObject(const llvm::object::ELF32BEFile &File,
   return llvm::Error::success();
 }
 
-// Identify and load must agree even when ELF machine, class and flags conflict.
 /// Admit a static, locally resident SPU image. A second overlay at an
 /// address would require execution state the image cannot describe.
 /// The SPU ABI, sections 3.2 and 3.4, rounds loads to quadwords.
 /// Only instruction sections can establish an entry point.
-llvm::Error checkSPUProfile(const llvm::object::ELF32BEFile &File) {
+llvm::Error checkSPUProfile(const llvm::object::ELF32BEFile &File,
+                            llvm::object::ELF32BE::ShdrRange Sections,
+                            llvm::StringRef Names) {
   using namespace llvm::ELF;
   const auto &Header = File.getHeader();
   if (Header.e_machine != EM_SPU || Header.e_type != ET_EXEC ||
@@ -394,17 +388,14 @@ llvm::Error checkSPUProfile(const llvm::object::ELF32BEFile &File) {
     Loads.emplace_hint(Next, Start, &P);
   }
 
-  auto Sections = File.sections();
-  if (!Sections)
-    return Sections.takeError();
-  auto Names = File.getSectionStringTable(*Sections);
-  if (!Names)
-    return Names.takeError();
+  if (Sections.empty() || Names.empty())
+    return llvm::createStringError(
+        "elf: SPU requires named instruction sections");
   bool EntryInCode = false;
   using Section = llvm::object::ELF32BE::Shdr;
   std::map<uint64_t, const Section *> Placed;
   std::set<const Load *> CodeLoads;
-  for (const auto &S : *Sections) {
+  for (const auto &S : Sections) {
     if (S.sh_type == SHT_DYNAMIC || S.sh_type == SHT_DYNSYM ||
         S.sh_type == SHT_RELA || S.sh_type == SHT_REL || S.sh_type == SHT_RELR)
       return llvm::createStringError("elf: unresolved SPU linkage");
@@ -432,7 +423,7 @@ llvm::Error checkSPUProfile(const llvm::object::ELF32BEFile &File) {
       return llvm::createStringError("elf: overlapping SPU sections");
     if (!Execute)
       continue;
-    auto Name = File.getSectionName(S, *Names);
+    auto Name = File.getSectionName(S, Names);
     if (!Name)
       return Name.takeError();
     if (*Name == kSPUIdentifierSection) {
@@ -478,15 +469,19 @@ llvm::Error checkSPUProfile(const llvm::object::ELF32BEFile &File) {
   return llvm::Error::success();
 }
 
+} // namespace
+
+// Identify and load must agree even when ELF machine, class and flags conflict.
 template <typename ELFT>
-llvm::Error readProfile(const llvm::object::ELFObjectFile<ELFT> &Obj, Arch &A,
-                        RISCVProfile &RV, PPC64LinkageTables *Linkage) {
+llvm::Error readIntegerProfile(const llvm::object::ELFFile<ELFT> &File,
+                               typename ELFT::ShdrRange Sections,
+                               llvm::StringRef SectionNames, Arch &A,
+                               RISCVProfile &RV, PPC64LinkageTables *Linkage) {
   using namespace llvm::ELF;
-  const auto &File = Obj.getELFFile();
   const auto &Header = File.getHeader();
   if (A == Arch::SPU) {
     if constexpr (!ELFT::Is64Bits && ELFT::Endianness == llvm::endianness::big)
-      return checkSPUProfile(File);
+      return checkSPUProfile(File, Sections, SectionNames);
     return llvm::createStringError("elf: SPU requires big-endian ELF32");
   }
   if ((isRISCV64(A) || isPowerPC64(A) || A == Arch::SPARC64) != ELFT::Is64Bits)
@@ -528,20 +523,14 @@ llvm::Error readProfile(const llvm::object::ELFObjectFile<ELFT> &Obj, Arch &A,
         EF_XTENSA_MACH | EF_XTENSA_XT_INSN | EF_XTENSA_XT_LIT;
     if (Header.e_flags & ~Known)
       return llvm::createStringError("elf: unsupported Xtensa ABI flags");
-    auto Sections = File.sections();
-    if (!Sections)
-      return Sections.takeError();
     std::optional<llvm::StringRef> Info;
     std::vector<uint8_t> FirstBytes;
-    for (const auto &S : *Sections) {
-      auto Name = File.getSectionName(S);
-      if (Name && *Name == ".xtensa.info") {
+    for (const auto &S : Sections) {
+      if (detail::getSectionName<ELFT>(SectionNames, S) == ".xtensa.info") {
         auto Bytes = File.getSectionContents(S);
         if (!Bytes)
           return Bytes.takeError();
         Info = llvm::toStringRef(*Bytes);
-      } else if (!Name) {
-        llvm::consumeError(Name.takeError());
       }
       if (S.sh_type != SHT_SYMTAB && S.sh_type != SHT_DYNSYM)
         continue;
@@ -550,9 +539,9 @@ llvm::Error readProfile(const llvm::object::ELFObjectFile<ELFT> &Obj, Arch &A,
         return Symbols.takeError();
       for (const auto &Sym : *Symbols) {
         if (Sym.getType() != STT_FUNC || Sym.st_shndx == SHN_UNDEF ||
-            Sym.st_shndx >= Sections->size())
+            Sym.st_shndx >= Sections.size())
           continue;
-        const auto &Owner = (*Sections)[Sym.st_shndx];
+        const auto &Owner = Sections[Sym.st_shndx];
         if (!(Owner.sh_flags & SHF_EXECINSTR) || Owner.sh_type != SHT_PROGBITS)
           continue;
         const uint64_t Offset = Header.e_type == ET_REL
@@ -592,17 +581,14 @@ llvm::Error readProfile(const llvm::object::ELFObjectFile<ELFT> &Obj, Arch &A,
             "elf: PowerPC VLE segments are unsupported");
   }
 
-  auto Sections = File.sections();
-  if (!Sections)
-    return Sections.takeError();
   if constexpr (!ELFT::Is64Bits && ELFT::Endianness == llvm::endianness::big)
     if (A == Arch::M68K) {
       if (auto Error = checkM68KSegments(File))
         return Error;
-      return checkM68KObject(File, *Sections);
+      return checkM68KObject(File, Sections);
     }
   bool SeenAttributes = false;
-  for (const auto &S : *Sections) {
+  for (const auto &S : Sections) {
     if (isRISCV(A) && S.sh_type == SHT_RISCV_ATTRIBUTES) {
       if (SeenAttributes)
         return llvm::createStringError(
@@ -627,7 +613,7 @@ llvm::Error readProfile(const llvm::object::ELFObjectFile<ELFT> &Obj, Arch &A,
         if (!Parsed)
           return Parsed.takeError();
         const auto &ISA = **Parsed;
-        if (ISA.getXLen() != Obj.getBytesInAddress() * 8)
+        if (ISA.getXLen() != sizeof(typename ELFT::Addr) * 8)
           return llvm::createStringError("elf: RISC-V architecture attribute "
                                          "conflicts with integer ELF class");
         const auto &Extensions = ISA.getExtensions();
@@ -678,17 +664,17 @@ llvm::Error readProfile(const llvm::object::ELFObjectFile<ELFT> &Obj, Arch &A,
           "elf: PowerPC VLE sections are unsupported");
     if ((S.sh_type == SHT_REL || S.sh_type == SHT_RELA) && S.sh_size &&
         Header.e_type == ET_REL) {
-      if (S.sh_info >= Sections->size())
+      if (S.sh_info >= Sections.size())
         return llvm::createStringError(
             "elf: invalid relocation target section");
-      if ((*Sections)[S.sh_info].sh_flags & SHF_ALLOC)
+      if (Sections[S.sh_info].sh_flags & SHF_ALLOC)
         return llvm::createStringError(
             "elf: link %s allocated relocations before native analysis",
             getArchName(A));
     }
   }
   if (isPowerPC64(A))
-    return readPPC64Profile(File, *Sections, A, Linkage);
+    return readPPC64Profile(File, Sections, SectionNames, A, Linkage);
   if (hasRISCVDoubleABI(A))
     RV.SingleFloat = RV.DoubleFloat = true;
   if (isRISCV(A) && (Header.e_flags & EF_RISCV_RVC) && !RV.Zca)
@@ -696,19 +682,15 @@ llvm::Error readProfile(const llvm::object::ELFObjectFile<ELFT> &Obj, Arch &A,
   return llvm::Error::success();
 }
 
-} // namespace
+#define INSTANTIATE(ELFT)                                                      \
+  template llvm::Error readIntegerProfile<llvm::object::ELFT>(                 \
+      const llvm::object::ELFFile<llvm::object::ELFT> &,                       \
+      llvm::object::ELFT::ShdrRange, llvm::StringRef, Arch &, RISCVProfile &,  \
+      PPC64LinkageTables *);
+INSTANTIATE(ELF32LE)
+INSTANTIATE(ELF32BE)
+INSTANTIATE(ELF64LE)
+INSTANTIATE(ELF64BE)
+#undef INSTANTIATE
 
-llvm::Error readIntegerProfile(const llvm::object::ObjectFile &Object, Arch &A,
-                               RISCVProfile &Profile,
-                               PPC64LinkageTables *Linkage) {
-  using namespace llvm::object;
-  return llvm::TypeSwitch<const ObjectFile *, llvm::Error>(&Object)
-      .Case<ELF32LEObjectFile, ELF32BEObjectFile, ELF64LEObjectFile,
-            ELF64BEObjectFile>([&](const auto *ELF) {
-        return readProfile(*ELF, A, Profile, Linkage);
-      })
-      .Default([](const ObjectFile *) {
-        return llvm::createStringError("elf: unsupported class");
-      });
-}
 } // namespace neverd::elf_loader

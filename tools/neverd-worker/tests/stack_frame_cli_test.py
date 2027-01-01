@@ -19,8 +19,8 @@ from stack_frame_test import indexed_fixture
 from pe_browse_test import image
 
 
-def name_fixture(module=b"ntoskrnl.exe", count=16, second=False):
-    """Standalone Win64 fixture: two output handles borrow one name."""
+def name_fixture(module=b"ntoskrnl.exe", count=16, second=False, link=False):
+    """Standalone Win64 fixture: descriptor consumers with or without handles."""
     pe_data, _ = image()
     data = bytearray(pe_data)
     # Use a native image with an immutable wide literal in section 3.
@@ -29,17 +29,17 @@ def name_fixture(module=b"ntoskrnl.exe", count=16, second=False):
     data[section:section + 8] = b".rdata\0\0"
     struct.pack_into("<I", data, section + 36, 0x40000040)
     data[0x480:0x480 + len(module) + 1] = module + b"\0"
-    for i, name in enumerate((b"_snwprintf", b"RtlInitUnicodeString",
-                              b"IoCreateSynchronizationEvent")):
+    consumer = b"IoDeleteSymbolicLink" if link else b"IoCreateSynchronizationEvent"
+    for i, name in enumerate((b"_snwprintf", b"RtlInitUnicodeString", consumer)):
         pos = 0x4a0 + 32 * i
         for table in (0x500, 0x580):
             struct.pack_into("<Q", data, table + 8 * i, 0x2000 + pos - 0x400)
         data[pos:pos + len(name) + 3] = b"\0\0" + name + b"\0"
     literal = "item%d\0".encode("utf-16le")
     data[0x600:0x600 + len(literal)] = literal
-    # Clear adjacent slots, format a single buffer, initialize a name,
-    # then pass that same name with two different output slots.
-    code = bytearray.fromhex("4883ec78 31c0 4889442420 4889442428")
+    code = bytearray.fromhex("4883ec78")
+    if not link:
+        code.extend(bytes.fromhex("31c0 4889442420 4889442428"))
 
     def relative(prefix, rva):
         code.extend(bytes.fromhex(prefix))
@@ -52,8 +52,10 @@ def name_fixture(module=b"ntoskrnl.exe", count=16, second=False):
     relative("ff15", 0x2180)
     code.extend(bytes.fromhex("488d542440 488d4c2430"))
     relative("ff15", 0x2188)
-    for at in (0x20, 0x28):
-        code.extend(bytes.fromhex("488d5424") + bytes([at]) + bytes.fromhex("488d4c2430"))
+    for at in (None,) if link else (0x20, 0x28):
+        if at is not None:
+            code.extend(bytes.fromhex("488d5424") + bytes([at]))
+        code.extend(bytes.fromhex("488d4c2430"))
         relative("ff15", 0x2190)
     if second:
         code.extend(bytes.fromhex("41b907000000"))
@@ -66,6 +68,15 @@ def name_fixture(module=b"ntoskrnl.exe", count=16, second=False):
 
 
 def check_borrowed_locals(invoke, root, compiler):
+    def compile_c(compact):
+        if Path(compiler).stem.lower() not in ("cl", "clang-cl"):
+            # Win64 wchar_t has two bytes. Compile but never execute the PE.
+            unit = root / "borrowed.c"
+            unit.write_text(compact, encoding="utf-8")
+            subprocess.run([compiler, "-std=c17", "-fshort-wchar",
+                            "-fno-strict-aliasing", "-fsyntax-only", str(unit)],
+                           cwd=root, check=True, timeout=60)
+
     fixture_path = root / "borrowed.exe"
     fixture_path.write_bytes(name_fixture())
     for flags in ([], ["--llvm"]):
@@ -98,13 +109,28 @@ def check_borrowed_locals(invoke, root, compiler):
         assert "RtlInitUnicodeString(&var_m48, var_m38);" in compact
         for name in ("var_m58", "var_m50"):
             assert f"IoCreateSynchronizationEvent(&var_m48, &{name})" in compact
-        if Path(compiler).stem.lower() not in ("cl", "clang-cl"):
-            # Win64 wchar_t has two bytes. Compile but never execute the PE.
-            unit = root / "borrowed.c"
-            unit.write_text(compact, encoding="utf-8")
-            subprocess.run([compiler, "-std=c17", "-fshort-wchar",
-                            "-fno-strict-aliasing", "-fsyntax-only", str(unit)],
-                           cwd=root, check=True, timeout=60)
+        compile_c(compact)
+
+    fixture_path.write_bytes(name_fixture(link=True))
+    for flags in ([], ["--llvm"]):
+        args = ["--func", "0x140001000", *flags]
+        compact = invoke(*args, path=fixture_path).stdout
+        raw = invoke(*args, "--stack-layout", path=fixture_path).stdout
+        assert "_Alignas(16) struct" in raw
+        assert "wchar_t var_m38[28];" in compact, compact
+        assert "_UNICODE_STRING var_m48;" in compact, compact
+        assert "RtlInitUnicodeString(&var_m48, var_m38);" in compact
+        # LLVMC may widen the return value outside the call.
+        assert compact.count("IoDeleteSymbolicLink(&var_m48)") == 1, compact
+        assert "frame." not in compact and "_Alignas(16)" not in compact
+        page = json.loads(invoke(*args, "--json", path=fixture_path).stdout)["pages"][0]
+        assert page["text"] == raw
+        # The unused prefix remains part of the exact source and offsets.
+        assert "uint8_t gap0[16];" in raw and "gap0" not in compact
+        assert page["frame_views"]["bytes"] == 88
+        assert [(x["kind"], x["offset"]) for x in page["frame_views"]["objects"]] == [
+            ("unicode", 16), ("wide", 32)]
+        compile_c(compact)
 
     # "item7" has five units. At exactly five the first scan could
     # observe the second destination. Its pointer must not move away.
@@ -192,10 +218,9 @@ def check_layout(invoke, root, compiler):
             "bytes": 40, "alignment": 4, "element_bytes": 4}, page
         assert "frame_suffix" not in page
         assert "_Alignas(" not in compact, compact
-        if flags:
-            assert "uint8_t var_m20[32];" in compact and "&frame.var_m28" in compact
-        else:
-            assert "uint32_t var_m28[10];" in compact, compact
+        assert "uint32_t var_m28[10];" in compact, compact
+        assert "var_m20" not in compact and "frame." not in compact
+        assert invoke(*args, "--stack-layout", path=fixed).stdout == page["text"]
         if Path(compiler).stem.lower() in ("cl", "clang-cl"):
             continue
         # Link a separate synthetic borrower to avoid assuming the form

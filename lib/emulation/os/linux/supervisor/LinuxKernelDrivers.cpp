@@ -1878,8 +1878,9 @@ llvm::Error KernelThread::bind(const modules::ModuleImage &Image,
     auto W = resolve(Image, Layout, WakeSymbol);
     if (!W)
       return W.takeError();
-    if (W->Size != 24)
-      return failure("kernel_thread requires an LP64 wait queue head");
+    const unsigned Width = Image.image().Arch == Arch::X86 ? 4 : 8;
+    if (W->Size != 3 * Width || W->Address % Width)
+      return failure("kernel_thread requires an aligned wait queue head");
     QueueAddress = W->Address;
   }
   return llvm::Error::success();

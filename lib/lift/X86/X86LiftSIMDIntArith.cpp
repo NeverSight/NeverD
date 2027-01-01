@@ -286,6 +286,8 @@ bool liftSIMDIntArith(X86Lifter &L, X86Lifter::LiftState &S,
     NdVar A = (X86.op_count >= 3) ? L.operandRead(S, X86.operands[LeftIndex])
                                   : L.operandRead(S, X86.operands[0]);
     NdVar B = L.operandRead(S, X86.operands[X86.op_count - 1]);
+    if (InsnId == X86_INS_PAVGB && probePackedByteInputs(S, X86, Dst, A, B))
+      break;
     unsigned LaneSz =
         (InsnId == X86_INS_PAVGB || InsnId == X86_INS_VPAVGB) ? 1 : 2;
     unsigned WideSz = LaneSz * 2;

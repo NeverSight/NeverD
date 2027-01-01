@@ -220,6 +220,11 @@ add_neverd_unittest(NeverDDirectTailCallMetadataTests
   LINK_COMPONENTS IRLow Lift
 )
 
+add_neverd_unittest(NeverDAdversarialELFTests
+  format/AdversarialELFTests.cpp
+  LINK_COMPONENTS Pipeline Fast Support
+)
+
 add_neverd_unittest(NeverDConstantBranchTests
   core/ConstantBranchTests.cpp
   LINK_COMPONENTS IRLow Lift

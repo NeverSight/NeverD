@@ -30,6 +30,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/ADT/bit.h"
 #include "llvm/BinaryFormat/COFF.h"
 #include "llvm/DebugInfo/CodeView/CVRecord.h"
 #include "llvm/DebugInfo/CodeView/CVTypeVisitor.h"
@@ -51,13 +52,16 @@
 #include "neverd/support/Parallel.h"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <compare>
 #include <limits>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace neverd;
@@ -135,14 +139,57 @@ struct TypedPlaces {
   std::vector<TypedPlace> Procedures, CallSites;
 };
 
+/// Sort by the leading unsigned field a byte at a time. Only ties, such as
+/// signatures sharing an address, need the remaining fields compared.
+template <typename Place, typename Field, typename Compare>
+void orderPlaces(std::vector<Place> &Places, Field Key, Compare Less) {
+  using Index = decltype(Key(Places.front()));
+  constexpr unsigned Bits = std::numeric_limits<uint8_t>::digits;
+  constexpr size_t Radix = 1u << Bits;
+  // For fewer entries than buckets, compare the places directly.
+  if (Places.size() < Radix)
+    return llvm::sort(Places, Less);
+
+  auto Digit = [](Index Value, size_t Pass) {
+    return static_cast<uint8_t>(Value >> (Pass * Bits));
+  };
+  std::array<std::array<size_t, Radix>, sizeof(Index)> Counts{};
+  for (const auto &P : Places)
+    for (size_t I = 0; I < Counts.size(); ++I)
+      ++Counts[I][Digit(Key(P), I)];
+
+  // A stable pass for each varying byte, starting at the low end. The
+  // scratch space only lives until this list is sorted.
+  std::vector<Place> Scratch;
+  for (size_t I = 0; I < Counts.size(); ++I) {
+    auto &Next = Counts[I];
+    if (Next[Digit(Key(Places.front()), I)] == Places.size())
+      continue;
+    if (Scratch.empty())
+      Scratch.resize(Places.size());
+    std::exclusive_scan(Next.begin(), Next.end(), Next.begin(), size_t{0});
+    for (const auto &P : Places)
+      Scratch[Next[Digit(Key(P), I)]++] = P;
+    Places.swap(Scratch);
+  }
+  for (auto First = Places.begin(); First != Places.end();) {
+    auto End = First + 1;
+    while (End != Places.end() && Key(*End) == Key(*First))
+      ++End;
+    if (End != First + 1)
+      llvm::sort(First, End, Less);
+    First = End;
+  }
+}
+
 /// Put each list in type order and merge the uses they name. Borrow one
 /// occurrence of each distinct use from the lists, which stay in this order
 /// until their signatures have been assigned.
 std::vector<const TypeUse *> orderUses(TypedPlaces &Places) {
   for (auto *Kind : {&Places.Procedures, &Places.CallSites})
-    llvm::sort(*Kind, [](const TypedPlace &A, const TypedPlace &B) {
-      return A.Use < B.Use;
-    });
+    orderPlaces(
+        *Kind, [](const auto &P) { return P.Use.Type; },
+        [](const auto &A, const auto &B) { return A.Use < B.Use; });
 
   llvm::ArrayRef<TypedPlace> Procedures = Places.Procedures;
   llvm::ArrayRef<TypedPlace> Calls = Places.CallSites;
@@ -384,6 +431,11 @@ readProcedures(llvm::pdb::PDBFile &File,
       readModule(PDBStreamBytes(File, Modules[I].Stream), Modules[I].Bytes,
                  AddressOf, Found);
     std::lock_guard<std::mutex> Guard(AllMutex);
+    // Take the first worker's storage. A single reader needs no copy.
+    if (All.Procedures.empty() && All.CallSites.empty()) {
+      All = std::move(Found);
+      return;
+    }
     llvm::append_range(All.Procedures, Found.Procedures);
     llvm::append_range(All.CallSites, Found.CallSites);
   });
@@ -528,6 +580,74 @@ struct ClassMembers : TypeVisitorCallbacks {
   }
 };
 
+/// The position of each requested type in stream order. A word represents
+/// consecutive indices. Count the occupied bits before the chosen bit to
+/// find its position without a binary search for each parameter.
+class TypePositions {
+  // Keep the counts separate so each needs just four bytes without
+  // alignment padding. At most 2^32 - WordBits indices precede a word.
+  static constexpr size_t WordBytes = sizeof(uint64_t) + sizeof(uint32_t);
+  static constexpr unsigned WordBits = std::numeric_limits<uint64_t>::digits;
+  uint32_t Base = 0;
+  std::vector<uint64_t> Words;
+  std::vector<uint32_t> Before;
+  std::vector<uint32_t> Sparse;
+
+public:
+  /// Returns the distinct indices in order, borrowing the space of
+  /// \p Indices or keeping it here for later searches.
+  llvm::ArrayRef<uint32_t> order(std::vector<uint32_t> &Indices) {
+    Words.clear();
+    Before.clear();
+    Sparse.clear();
+    if (Indices.empty())
+      return {};
+    const auto [First, Last] =
+        std::minmax_element(Indices.begin(), Indices.end());
+    Base = *First;
+    const size_t Count = (*Last - Base) / WordBits + 1;
+    // Use the bitmap only when it fits in the byte count of the input.
+    // Even one outlying index can put the last word far from the first.
+    if (Count > Indices.size() * sizeof(uint32_t) / WordBytes) {
+      sortUnique(Indices);
+      Sparse = std::move(Indices);
+      return Sparse;
+    }
+    Words.resize(Count);
+    for (const uint32_t I : Indices) {
+      const uint32_t Offset = I - Base;
+      Words[Offset / WordBits] |= uint64_t{1} << (Offset % WordBits);
+    }
+    Indices.clear();
+    Before.reserve(Count);
+    for (size_t I = 0; I < Words.size(); ++I) {
+      Before.push_back(static_cast<uint32_t>(Indices.size()));
+      for (uint64_t Bits = Words[I]; Bits; Bits &= Bits - 1)
+        Indices.push_back(Base + I * WordBits + llvm::countr_zero(Bits));
+    }
+    return Indices;
+  }
+
+  std::optional<size_t> find(uint32_t Index) const {
+    if (Words.empty()) {
+      const size_t At = indexIn(Sparse, Index);
+      if (At == Sparse.size() || Sparse[At] != Index)
+        return std::nullopt;
+      return At;
+    }
+    if (Index < Base)
+      return std::nullopt;
+    const uint32_t Offset = Index - Base;
+    if (Offset / WordBits >= Words.size())
+      return std::nullopt;
+    const uint64_t W = Words[Offset / WordBits];
+    const uint64_t Mask = uint64_t{1} << (Offset % WordBits);
+    if (!(W & Mask))
+      return std::nullopt;
+    return Before[Offset / WordBits] + llvm::popcount(W & (Mask - 1));
+  }
+};
+
 class ValueTypes {
 public:
   ValueTypes(const PDBTypeStream &Types, uint16_t PointerBytes)
@@ -535,8 +655,7 @@ public:
 
   /// Reads the types \p Indices name, each once.
   void read(std::vector<uint32_t> Indices) {
-    sortUnique(Indices);
-    Known = std::move(Indices);
+    const auto Known = Positions.order(Indices);
     Values.resize(Known.size());
     // What only names a record: the definition is elsewhere in the stream.
     std::vector<uint32_t> Forward(Known.size());
@@ -559,9 +678,9 @@ public:
   }
 
   ValueType operator[](TypeIndex Index) const {
-    const size_t I = indexIn(Known, Index.getIndex());
-    return I < Known.size() && Known[I] == Index.getIndex() ? Values[I]
-                                                            : ValueType();
+    if (const auto I = Positions.find(Index.getIndex()))
+      return Values[*I];
+    return {};
   }
 
 private:
@@ -950,7 +1069,7 @@ private:
 
   const PDBTypeStream &Types;
   const uint16_t PointerBytes;
-  std::vector<uint32_t> Known;
+  TypePositions Positions;
   std::vector<ValueType> Values;
 };
 
@@ -966,39 +1085,29 @@ struct SignatureRecord {
   TypeIndex Result, Arguments;
 };
 
-SignatureRecord readSignature(PDBTypeStream::Reader &Types,
-                              PDBTypeStream::Reader &Identifiers,
-                              const TypeUse &Use) {
+SignatureRecord readSignatureRecord(TypeIndex Index, const CVType &Record) {
   SignatureRecord Result;
-  TypeIndex Index(Use.Type);
-  if (Use.Identifier) {
-    const auto Identifier = Identifiers.find(Index);
-    if (!Identifier)
-      return Result;
-    if (Identifier->kind() == LF_FUNC_ID) {
-      const auto Function = deserialized<FuncIdRecord>(*Identifier);
-      if (!Function)
-        return Result;
-      Index = Function->getFunctionType();
-    } else if (Identifier->kind() == LF_MFUNC_ID) {
-      const auto Method = deserialized<MemberFuncIdRecord>(*Identifier);
-      if (!Method)
-        return Result;
-      Index = Method->getFunctionType();
-    }
-  }
-  std::optional<CVType> Record = Types.find(Index);
-  // A call may name the pointer it goes through rather than what it calls.
-  if (Record && Record->kind() == LF_POINTER) {
-    const auto Pointer = deserialized<PointerRecord>(*Record);
-    if (!Pointer)
-      return Result;
-    Index = Pointer->getReferentType();
-    Record = Types.find(Index);
-  }
-  if (!Record)
-    return Result;
   Result.Type = Index;
+  // Both layouts start with the return type. A method inserts its class
+  // and this type before the calling convention and ends with a signed
+  // adjustment. Leave other lengths, including padding, to CodeView.
+  constexpr size_t ProcedureBytes = 12, MethodBytes = 24;
+  const auto Bytes = Record.content();
+  const bool Method = Record.kind() == LF_MFUNCTION;
+  if ((Record.kind() == LF_PROCEDURE && Bytes.size() == ProcedureBytes) ||
+      (Method && Bytes.size() == MethodBytes)) {
+    Result.Read = true;
+    Result.Result = TypeIndex(read32le(Bytes.data()));
+    Result.Instance =
+        Method && !TypeIndex(read32le(Bytes.data() + 8)).isNoneType();
+    const auto Suffix = Bytes.drop_front(Method ? 12 : 4);
+    Result.Convention = static_cast<CallingConvention>(Suffix[0]);
+    Result.Options = Suffix[1];
+    Result.ParameterCount = read16le(Suffix.data() + 2);
+    Result.Arguments = TypeIndex(read32le(Suffix.data() + 4));
+    return Result;
+  }
+
   const auto Take = [&](const auto &Type) {
     Result.Read = true;
     Result.Options = static_cast<uint8_t>(Type.getOptions());
@@ -1007,16 +1116,97 @@ SignatureRecord readSignature(PDBTypeStream::Reader &Types,
     Result.Result = Type.getReturnType();
     Result.Arguments = Type.getArgumentList();
   };
-  if (Record->kind() == LF_PROCEDURE) {
-    if (const auto Type = deserialized<ProcedureRecord>(*Record))
+  if (Record.kind() == LF_PROCEDURE) {
+    if (const auto Type = deserialized<ProcedureRecord>(Record))
       Take(*Type);
-  } else if (Record->kind() == LF_MFUNCTION) {
-    if (const auto Type = deserialized<MemberFunctionRecord>(*Record)) {
+  } else if (Record.kind() == LF_MFUNCTION) {
+    if (const auto Type = deserialized<MemberFunctionRecord>(Record)) {
       Take(*Type);
       Result.Instance = !Type->getThisType().isNoneType();
     }
   }
   return Result;
+}
+
+SignatureRecord readSignature(PDBTypeStream::Reader &Types,
+                              PDBTypeStream::Reader &Identifiers,
+                              const TypeUse &Use) {
+  TypeIndex Index(Use.Type);
+  if (Use.Identifier) {
+    const auto Identifier = Identifiers.find(Index);
+    if (!Identifier)
+      return {};
+    if (Identifier->kind() == LF_FUNC_ID) {
+      const auto Function = deserialized<FuncIdRecord>(*Identifier);
+      if (!Function)
+        return {};
+      Index = Function->getFunctionType();
+    } else if (Identifier->kind() == LF_MFUNC_ID) {
+      const auto Method = deserialized<MemberFuncIdRecord>(*Identifier);
+      if (!Method)
+        return {};
+      Index = Method->getFunctionType();
+    }
+  }
+  std::optional<CVType> Record = Types.find(Index);
+  // A call may name the pointer it goes through rather than what it calls.
+  if (Record && Record->kind() == LF_POINTER) {
+    const auto Pointer = deserialized<PointerRecord>(*Record);
+    if (!Pointer)
+      return {};
+    Index = Pointer->getReferentType();
+    Record = Types.find(Index);
+  }
+  if (!Record)
+    return {};
+  return readSignatureRecord(Index, *Record);
+}
+
+using ArgumentList = llvm::SmallVector<TypeIndex, 4>;
+
+std::optional<ArgumentList> readArgumentList(const CVType &Record) {
+  // LF_ARGLIST is a count followed by that many 32-bit type indices.
+  // Check against the available words before reserving any storage.
+  const auto Bytes = Record.content();
+  constexpr size_t Word = sizeof(uint32_t);
+  if (Bytes.size() >= Word && Bytes.size() % Word == 0 &&
+      read32le(Bytes.data()) == Bytes.size() / Word - 1) {
+    ArgumentList List;
+    List.reserve(Bytes.size() / Word - 1);
+    for (size_t I = Word; I < Bytes.size(); I += Word)
+      List.emplace_back(read32le(Bytes.data() + I));
+    return List;
+  }
+  if (const auto List = deserialized<ArgListRecord>(Record))
+    return ArgumentList(List->getIndices());
+  return std::nullopt;
+}
+
+/// Read each distinct argument list in stream order. A procedure and
+/// calls through a pointer to it can request the same list.
+std::vector<std::optional<ArgumentList>>
+readArgumentLists(const PDBTypeStream &Types,
+                  llvm::ArrayRef<SignatureRecord> Records,
+                  TypePositions &Positions) {
+  std::vector<uint32_t> Indices;
+  Indices.reserve(Records.size());
+  for (const SignatureRecord &Record : Records)
+    if (Record.Read)
+      Indices.push_back(Record.Arguments.getIndex());
+  const auto Lists = Positions.order(Indices);
+  std::vector<std::optional<ArgumentList>> Arguments(Lists.size());
+  forEachRun(Lists.size(), [&](size_t Begin, size_t End) {
+    PDBTypeStream::Reader Type(Types);
+    for (size_t I = Begin; I < End; ++I) {
+      const TypeIndex Index(Lists[I]);
+      if (Index.isNoneType())
+        Arguments[I].emplace();
+      else if (const auto Record = Type.find(Index);
+               Record && Record->kind() == LF_ARGLIST)
+        Arguments[I] = readArgumentList(*Record);
+    }
+  });
+  return Arguments;
 }
 
 /// A signature in words, none if it is not described: its SignatureFlags,
@@ -1144,6 +1334,56 @@ ProcedureSignature signatureOf(llvm::ArrayRef<uint32_t> Code,
   return Result;
 }
 
+constexpr uint32_t Undescribed = std::numeric_limits<uint32_t>::max();
+
+/// Assign an index in Distinct to each use. Release the argument lists,
+/// value types and signature codes before sorting places by address.
+std::vector<uint32_t>
+assignSignatures(const PDBTypeStream &Types, uint16_t PointerBytes,
+                 llvm::ArrayRef<const TypeUse *> Uses,
+                 llvm::ArrayRef<SignatureRecord> Records,
+                 std::vector<ProcedureSignature> &Distinct) {
+  TypePositions ListPositions;
+  const auto Arguments = readArgumentLists(Types, Records, ListPositions);
+
+  std::vector<uint32_t> Named;
+  for (const SignatureRecord &Record : Records)
+    if (Record.Read)
+      Named.push_back(Record.Result.getIndex());
+  for (const auto &List : Arguments)
+    if (List)
+      for (const TypeIndex Index : *List)
+        Named.push_back(Index.getIndex());
+  ValueTypes Values(Types, PointerBytes);
+  Values.read(std::move(Named));
+
+  std::vector<SignatureCode> Codes(Uses.size());
+  forEachRun(Uses.size(), [&](size_t Begin, size_t End) {
+    for (size_t I = Begin; I < End; ++I) {
+      if (!Records[I].Read)
+        continue;
+      const auto At = ListPositions.find(Records[I].Arguments.getIndex());
+      if (At && Arguments[*At])
+        Codes[I] = signatureCode(*Uses[I], Records[I], *Arguments[*At], Values);
+    }
+  });
+
+  // One signature for the procedures that take and return the same.
+  llvm::DenseMap<llvm::ArrayRef<uint32_t>, uint32_t> Known;
+  llvm::DenseMap<uint32_t, TypeRef> Typed;
+  std::vector<uint32_t> SignatureOf(Uses.size(), Undescribed);
+  for (size_t I = 0; I < Uses.size(); ++I) {
+    if (Codes[I].empty())
+      continue;
+    const auto [It, New] =
+        Known.try_emplace(Codes[I], static_cast<uint32_t>(Distinct.size()));
+    SignatureOf[I] = It->second;
+    if (New)
+      Distinct.push_back(signatureOf(Codes[I], Typed));
+  }
+  return SignatureOf;
+}
+
 } // namespace
 
 std::optional<ModuleSource>
@@ -1224,60 +1464,8 @@ ProcedureSignatures pdb_loader_detail::readProcedureSignatures(
       Records[I] = readSignature(Type, Identifier, *Uses[I]);
   });
 
-  std::vector<uint32_t> Lists;
-  for (const SignatureRecord &Record : Records)
-    if (Record.Read)
-      Lists.push_back(Record.Arguments.getIndex());
-  sortUnique(Lists);
-  std::vector<std::optional<llvm::SmallVector<TypeIndex, 4>>> Arguments(
-      Lists.size());
-  forEachRun(Lists.size(), [&](size_t Begin, size_t End) {
-    PDBTypeStream::Reader Type(Types);
-    for (size_t I = Begin; I < End; ++I) {
-      const TypeIndex Index(Lists[I]);
-      if (Index.isNoneType())
-        Arguments[I].emplace();
-      else if (const auto Record = Type.find(Index);
-               Record && Record->kind() == LF_ARGLIST)
-        if (const auto List = deserialized<ArgListRecord>(*Record))
-          Arguments[I].emplace(List->getIndices());
-    }
-  });
-
-  std::vector<uint32_t> Named;
-  for (const SignatureRecord &Record : Records)
-    if (Record.Read)
-      Named.push_back(Record.Result.getIndex());
-  for (const auto &List : Arguments)
-    if (List)
-      for (const TypeIndex Index : *List)
-        Named.push_back(Index.getIndex());
-  ValueTypes Values(Types, PointerBytes);
-  Values.read(std::move(Named));
-
-  std::vector<SignatureCode> Codes(Uses.size());
-  forEachRun(Uses.size(), [&](size_t Begin, size_t End) {
-    for (size_t I = Begin; I < End; ++I)
-      if (Records[I].Read)
-        if (const auto &List =
-                Arguments[indexIn(Lists, Records[I].Arguments.getIndex())])
-          Codes[I] = signatureCode(*Uses[I], Records[I], *List, Values);
-  });
-
-  // One signature for the procedures that take and return the same.
-  constexpr uint32_t Undescribed = std::numeric_limits<uint32_t>::max();
-  llvm::DenseMap<llvm::ArrayRef<uint32_t>, uint32_t> Known;
-  llvm::DenseMap<uint32_t, TypeRef> Typed;
-  std::vector<uint32_t> SignatureOf(Uses.size(), Undescribed);
-  for (size_t I = 0; I < Uses.size(); ++I) {
-    if (Codes[I].empty())
-      continue;
-    const auto [It, New] = Known.try_emplace(
-        Codes[I], static_cast<uint32_t>(Result.Distinct.size()));
-    SignatureOf[I] = It->second;
-    if (New)
-      Result.Distinct.push_back(signatureOf(Codes[I], Typed));
-  }
+  const auto SignatureOf =
+      assignSignatures(Types, PointerBytes, Uses, Records, Result.Distinct);
 
   // The places of a kind whose types are described, and the number of others.
   const auto Describe =
@@ -1297,7 +1485,11 @@ ProcedureSignatures pdb_loader_detail::readProcedureSignatures(
             Found = Found.drop_front();
           }
         assert(Found.empty() && "a place was missing from the merged uses");
-        sortUnique(Described);
+        orderPlaces(
+            Described, [](const auto &P) { return P.Address; },
+            [](const auto &A, const auto &B) { return A < B; });
+        Described.erase(std::unique(Described.begin(), Described.end()),
+                        Described.end());
         return Others;
       };
   Result.Undescribed = Describe(Places.Procedures, Result.Procedures);

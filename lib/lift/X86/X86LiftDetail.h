@@ -241,6 +241,22 @@ bool liftEvexCompressExpandRegister(X86Lifter &L, X86Lifter::LiftState &S,
                                     uint16_t ElementSize, bool Compress,
                                     uint8_t Opcode, bool W);
 
+/// For a two-operand packed byte operation whose result cannot affect
+/// control flow, keep the low byte read of each source. The first source
+/// is also the destination, so both registers still undergo the ordinary
+/// mapping checks. A memory source has already emitted its address and load.
+inline bool probePackedByteInputs(X86Lifter::LiftState &S, const cs_x86 &X86,
+                                  const NdVar &Dst, const NdVar &Left,
+                                  const NdVar &Right) {
+  if (!S.ControlFlowOnly || X86.op_count != 2 || !Dst.isReg() || Dst != Left ||
+      (Dst.Size != 8 && Dst.Size != 16) || Right.Size != Dst.Size ||
+      (!Right.isReg() && !Right.isTemp()))
+    return false;
+  S.emit(NdOp::SUBBYTES, S.makeTemp(1), {Left, NdVar::cst(0, 4)});
+  S.emit(NdOp::SUBBYTES, S.makeTemp(1), {Right, NdVar::cst(0, 4)});
+  return true;
+}
+
 /// Interleave the selected half of two packed inputs independently within each
 /// architectural 64-bit MMX or 128-bit vector lane.
 bool emitPackedUnpack(X86Lifter::LiftState &S, NdVar Destination, NdVar Left,

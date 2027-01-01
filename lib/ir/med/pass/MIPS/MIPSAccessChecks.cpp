@@ -10,10 +10,10 @@
 ///
 //===----------------------------------------------------------------------===//
 
-#include "MIPSAccessChecks.h"
+#include "neverd/ir/med/MIPS/MIPSAccessChecks.h"
 
-#include "../../../safety/StackSlotFlow.h"
-#include "../../med/MedMemoryGuard.h"
+#include "../../../../safety/StackSlotFlow.h"
+#include "../../MedMemoryGuard.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/ir/med/MedIR.h"
@@ -36,9 +36,10 @@ using Key = std::tuple<unsigned, int, int, unsigned>;
 Key key(const MedVar &V) { return {V.Kind, V.Id, V.SSAVer, V.Size}; }
 
 bool tracked(const MedVar &V) {
+  // An unbound register read can produce a fresh unknown on each use.
   return (V.Kind == MedVar::Reg || V.Kind == MedVar::Temp ||
           V.Kind == MedVar::Param) &&
-         V.Id >= 0 &&
+         V.Id >= 0 && V.SSAVer >= 0 &&
          (V.Size == sizeof(uint32_t) || V.Size == sizeof(uint64_t));
 }
 
@@ -173,9 +174,35 @@ class BlockChecks {
     return It != Values.end() ? It->second : Value{key(V)};
   }
 
+  bool knownWord(const MedVar &V) const {
+    if (V.isConst())
+      return scalarWord(V);
+    return V.Size == sizeof(uint64_t) && tracked(V) && get(V).Word;
+  }
+
   void define(const MedOp &Op) {
     const auto &Out = Op.Output;
-    if (!tracked(Out) || !Op.NumInputs || !tracked(Op.Inputs[0]))
+    if (!tracked(Out) || !Op.NumInputs || Op.NumInputs > Op.Inputs.size())
+      return;
+    // A bitwise operation applies the same truth table to the sign bit
+    // and every copy above it. The low address bits can change, so start
+    // a new base even when both inputs are words.
+    switch (Op.Opcode) {
+    case NdOp::INT_AND:
+    case NdOp::INT_OR:
+    case NdOp::INT_XOR:
+    case NdOp::INT_NOT:
+    case NdOp::INT_NEGATE:
+      if (Out.Size == sizeof(uint64_t) &&
+          Op.NumInputs == medScalarInputCount(Op.Opcode) &&
+          knownWord(Op.Inputs[0]) &&
+          (Op.NumInputs == 1 || knownWord(Op.Inputs[1])))
+        Values[key(Out)] = {key(Out), 0, true};
+      return;
+    default:
+      break;
+    }
+    if (!tracked(Op.Inputs[0]))
       return;
     const auto &In = Op.Inputs[0];
     if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 && In.Size == Out.Size) {
