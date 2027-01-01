@@ -150,7 +150,8 @@ public:
   }
 
   va_t alignedEpilogue(uint8_t Parent,
-                       std::initializer_list<uint8_t> InHandler = {}) {
+                       std::initializer_list<uint8_t> InHandler = {},
+                       std::initializer_list<uint8_t> Shared = {}) {
     bytes({0x8b, 0x46, 8});
     alignedLevel(-1);
     const auto Past = jumpForward();
@@ -160,6 +161,7 @@ public:
     bytes({0x8b, 0x46, 8});
     alignedLevel(-1);
     landJump(Past);
+    bytes(Shared);
     bytes({0x8b, 0x4e, 36, 0x64, 0x89, 0x0d, 0, 0, 0, 0, 0x8d, 0x65, 0xf4, 0x5e,
            0x5f, 0x5b, 0x5d, 0xc3});
     return Handler;
@@ -1576,6 +1578,110 @@ TEST(X86SEHDisplay, ADirectArgumentIsPrivateEvenBeforeTheLeafReturns) {
       ASSERT_TRUE(View->FrameWrites.count(-51));
       EXPECT_TRUE(llvm::is_contained(View->FrameWrites.at(-51), Call));
     }
+  }
+}
+
+TEST(X86SEHDisplay, NormalAndHandlerReloadsCanReachOnePointerTest) {
+  enum Change {
+    Joined,
+    HandlerStore,
+    NoNormal,
+    NoHandler,
+    Partial,
+    EarlyRead,
+    Redefine,
+    WrongSlot,
+    DifferentRegister,
+    Overlap,
+    Escape,
+    SideExit,
+    WrongFlags,
+    Count
+  };
+  for (int I = Joined; I != Count; ++I) {
+    const auto Edit = static_cast<Change>(I);
+    SCOPED_TRACE(Edit);
+    Frame F;
+    F.alignedPrologue();
+    F.bytes({0x8d, 0x46, 8, 0x89, 0x46, 4});
+    F.alignedLevel(0);
+    F.bytes({0x8d, 0x46, 16, 0x8d, 0x4e, 4, 0x50, 0x51});
+    const auto Leaf = F.callForward();
+    F.bytes({0x83, 0xc4, 8});
+    const auto Normal = F.here();
+    if (Edit != NoNormal)
+      F.bytes({0x8b, 0x4e, 4});
+    if (Edit == Partial)
+      F.bytes({0xb1, 1});
+    if (Edit == EarlyRead)
+      F.bytes({0x89, 0x4e, 12});
+    if (Edit == Redefine)
+      F.bytes({0xb9, 1, 0, 0, 0});
+    if (Edit == SideExit) {
+      F.bytes({0x85, 0xdb});
+      auto Taken = F.jumpForward();
+      F.Text[Taken - 1] = 0x74;
+      F.bytes({0x90});
+      F.landJump(Taken);
+    }
+    const std::initializer_list<uint8_t> End{
+        0x8b,
+        0x46,
+        16,
+        0x89,
+        0x46,
+        uint8_t(Edit == Overlap ? 5 : 20), // independent local copy
+        0x8d,
+        0x7e,
+        16,
+        0x31,
+        0xdb,
+        0x39,
+        0xf9, // cmp ecx,edi
+        0x0f,
+        uint8_t(Edit == WrongFlags ? 0x92 : 0x94),
+        0xc3,
+        0x89,
+        uint8_t(Edit == Escape ? 0x4e : 0x5e),
+        12};
+    va_t Handler;
+    if (Edit == HandlerStore)
+      Handler = F.alignedEpilogue(24, {0x8b, 0x4e, 4, 0xc6, 0x41, 3, 42}, End);
+    else if (Edit == NoHandler)
+      Handler = F.alignedEpilogue(24, {}, End);
+    else
+      Handler = F.alignedEpilogue(
+          24,
+          {0x8b, uint8_t(Edit == DifferentRegister ? 0x46 : 0x4e),
+           uint8_t(Edit == WrongSlot ? 20 : 4)},
+          End);
+    const auto Filter = F.here();
+    F.bytes({0x55, 0x89, 0xe5, 0xb8, 1, 0, 0, 0, 0x5d, 0xc3});
+    F.landCall(Leaf);
+    F.bytes({0x8b, 0x44, 0x24, 8, 0x8b, 0x4c, 0x24, 4, 0x89, 0x01});
+    F.bytes({0xb8, 1, 0, 0, 0, 0xc3});
+    F.scope(-1, Filter, Handler);
+    auto Image = F.build();
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    Builder.setAnalysisRecoveryEnabled(true);
+    const auto Low = Builder.build(Image, Dec, kText);
+    ASSERT_TRUE(Low.RegistrationStates);
+    const auto &View = Low.RegistrationStates->Display;
+    EXPECT_EQ(View.has_value(), Edit == Joined || Edit == HandlerStore);
+    if (!View)
+      continue;
+    for (auto Site : {Normal, Handler + 9}) {
+      ASSERT_TRUE(View->FrameReads.count(-64));
+      EXPECT_TRUE(llvm::is_contained(View->FrameReads.at(-64), Site));
+    }
+    if (Edit == HandlerStore)
+      for (int Target : {-60, -52}) {
+        ASSERT_TRUE(View->FrameWrites.count(Target + 3));
+        EXPECT_TRUE(
+            llvm::is_contained(View->FrameWrites.at(Target + 3), Handler + 12));
+      }
   }
 }
 

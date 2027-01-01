@@ -33634,7 +33634,11 @@ A filter returns just one scalar.
 
 The parent may compare the word with the address of a possible target.
 A separate load and a memory operand of CMP both read the full pointer
-word, even when the parent never follows it. Only the zero flag from
+word, even when the parent never follows it. A handler may write
+through the pointer and join the normal path at one comparison. Trace
+every incoming path to a complete reload of the same slot into the
+same register. A second exit, a call, another read or a partial write
+along the way invalidates the proof. Only the zero flag from
 the subtraction may be observed. SETE or SETNE can replace the low
 byte of an address or a difference. Identify the masked byte write
 and check all normal successors for a read of the preserved high bytes.

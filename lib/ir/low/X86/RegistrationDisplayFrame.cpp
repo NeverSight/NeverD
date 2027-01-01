@@ -1092,6 +1092,12 @@ private:
     }
   };
 
+  struct PointerSite {
+    const LowBlock *Block;
+    size_t Index;
+    NdVar Reg;
+  };
+
   /// A reserved outgoing area can retain pointers past a call. Keep it
   /// disjoint from all reads and borrowed objects. A pointer in ECX must
   /// be overwritten before its value can be used again.
@@ -1105,6 +1111,8 @@ private:
     std::set<uint64_t> FaultRegisters = {};
     std::optional<PrivatePointer> Pointer = std::nullopt;
     const LowOp *Selection = nullptr;
+    std::map<int, PointerSite> Reloads = {};
+    std::optional<PointerSite> Test = std::nullopt;
     std::optional<SelectionSpill> Spill = std::nullopt;
     std::vector<std::pair<int64_t, uint16_t>> Direct = {};
 
@@ -1468,7 +1476,7 @@ private:
     const bool Clears =
         Result.isReg() && Result.Size == Word &&
         (Result.Offset == x86reg::RAX || Result.Offset == x86reg::RCX ||
-         Result.Offset == x86reg::RDX) &&
+         Result.Offset == x86reg::RDX || Result.Offset == x86reg::RBX) &&
         Clear.Opcode == NdOp::COPY && Clear.NumInputs == 1 &&
         Clear.Inputs[0].isConst() && Clear.Inputs[0].Size == Word &&
         !Clear.Inputs[0].Offset && Result != Loaded && Result != Other;
@@ -1484,7 +1492,17 @@ private:
 
     if (Next == Ops.size())
       return false;
-    if (!Loaded) {
+    const auto &Start = Ops[Next];
+    const bool Shared =
+        !Loaded && Start.Opcode == NdOp::INT_SUB && Start.NumInputs == 2;
+    if (Shared) {
+      const auto &Reg = Start.Inputs[Start.Inputs[0] == Other ? 1 : 0];
+      if (Calls.Test || Reg == Other ||
+          (Reg != NdVar::reg(x86reg::RAX, Word) &&
+           Reg != NdVar::reg(x86reg::RCX, Word)))
+        return false;
+      Loaded = Reg;
+    } else if (!Loaded) {
       int64_t Delta = 0;
       if (!localAddress(Ops, Next, LocalBase, Delta) ||
           Chain.RealignedFrame->BaseOffset + Delta != Pointer.Slot)
@@ -1553,6 +1571,8 @@ private:
       if (Reg.Offset == x86reg::RCX)
         UnboundCX = true;
     }
+    if (Shared)
+      Calls.Test = PointerSite{&Block, First, *Loaded};
     Calls.noteRead(Pointer.Slot);
     Pointer.Tested = true;
     Index = Next - 1;
@@ -1626,15 +1646,67 @@ private:
                       ArgumentSetup::Spill, Calls, UnboundCX, Work);
   }
 
-  /// A reload must feed a single adjacent access or equality test.
-  /// Keep the address private across partial writes and returns.
+  /// Every path into a shared comparison must carry a complete reload
+  /// of the private pointer. Walk backwards only through blocks with
+  /// that one continuation. No other read or write may intervene.
+  bool reachesPointerTest(const LocalCalls &Calls, const std::set<va_t> &Arms,
+                          size_t &Work) const {
+    if (!Calls.Test)
+      return Calls.Reloads.empty();
+    const auto &Test = *Calls.Test;
+    std::vector<std::pair<const LowBlock *, size_t>> Pending{
+        {Test.Block, Test.Index}};
+    std::set<int> Seen;
+    size_t Matched = 0;
+    while (!Pending.empty()) {
+      const auto [Block, End] = Pending.back();
+      Pending.pop_back();
+      if (!Seen.insert(Block->Id).second ||
+          !registration_abi::chargeCalleeWork(Work,
+                                              1 + End + Block->Preds.size()))
+        return false;
+      const auto It = Calls.Reloads.find(Block->Id);
+      size_t First = 0;
+      if (It != Calls.Reloads.end()) {
+        if (It->second.Reg != Test.Reg || It->second.Index > End)
+          return false;
+        First = It->second.Index;
+        ++Matched;
+      } else {
+        if (Block->StartAddr == Func.Entry || Arms.count(Block->StartAddr) ||
+            Block->Preds.empty() || !Block->ExceptionalPreds.empty())
+          return false;
+        for (int Id : Block->Preds) {
+          const auto Pred = ById.find(Id);
+          if (Pred == ById.end() || FilterBlocks.count(Id) ||
+              Pred->second->Succs.size() != 1 ||
+              Pred->second->Succs.front() != Block->Id)
+            return false;
+          Pending.emplace_back(Pred->second, Pred->second->Ops.size());
+        }
+      }
+      for (size_t I = First; I < End; ++I) {
+        const auto &Op = Block->Ops[I];
+        if (writes(Op, Test.Reg) || isCall(Op) ||
+            Op.Opcode == NdOp::INTRINSIC || Op.Opcode == NdOp::RETURN)
+          return false;
+        for (unsigned K = 0; K < Op.NumInputs; ++K)
+          if (overlaps(Op.Inputs[K], Test.Reg))
+            return false;
+      }
+    }
+    return Matched == Calls.Reloads.size();
+  }
+
+  /// A reload may feed a single adjacent access and a subsequent
+  /// equality test. Keep the address private along every path to it.
   bool usePrivatePointer(const LowBlock &Block, size_t &Index,
                          LocalCalls &Calls, bool &UnboundCX,
                          std::set<uint64_t> &Aliases, size_t &Work) const {
     constexpr uint16_t Word = sizeof(uint32_t);
     const auto &Ops = Block.Ops;
     const auto &Load = Ops[Index];
-    if (Index + 2 >= Ops.size() || !Load.Output.isTemp() ||
+    if (Index + 1 >= Ops.size() || !Load.Output.isTemp() ||
         Load.MemoryOrdering != NdMemoryOrdering::None)
       return false;
     const auto &Copy = Ops[Index + 1];
@@ -1645,18 +1717,31 @@ private:
     int64_t Delta = 0;
     if (Copy.Addr != Load.Addr || Copy.Opcode != NdOp::COPY ||
         Copy.NumInputs != 1 || Copy.Inputs[0] != Load.Output ||
-        (Reg != AX && Reg != CX) || Ops[Next].Addr == Load.Addr)
+        (Reg != AX && Reg != CX) ||
+        (Next < Ops.size() && Ops[Next].Addr == Load.Addr))
       return false;
+    const auto Keep = [&](size_t Last) {
+      Calls.FaultRegisters.insert(Reg.Offset);
+      Aliases.erase(Reg.Offset);
+      if (Reg == CX)
+        UnboundCX = true;
+      Index = Last;
+      return Calls.Reloads.emplace(Block.Id, PointerSite{&Block, Last + 1, Reg})
+          .second;
+    };
+    if (Next == Ops.size())
+      return Keep(Index + 1);
     if (Ops[Next].NumInputs && Ops[Next].Inputs[0] == LocalBase) {
-      if (!localAddress(Ops, Next, LocalBase, Delta))
-        return false;
+      if (!localAddress(Ops, Next, LocalBase, Delta) ||
+          Ops[Next].Opcode != NdOp::COPY)
+        return Keep(Index + 1);
       Index = Next;
       return testPrivatePointer(Block, Index,
                                 Chain.RealignedFrame->BaseOffset + Delta, Reg,
                                 Calls, UnboundCX, Aliases, Work);
     }
     if (!localAddress(Ops, Next, Reg, Delta))
-      return false;
+      return Keep(Index + 1);
     const auto &Access = Ops[Next];
     const bool Store = Access.Opcode == NdOp::STORE;
     if ((!Store && (Access.Opcode != NdOp::LOAD || !Access.Output.isTemp())) ||
@@ -1665,8 +1750,7 @@ private:
     auto &Pointer = *Calls.Pointer;
     const int64_t At = Pointer.Target + Delta;
     const auto Width = Store ? Access.Inputs[1].Size : Access.Output.Size;
-    if (!privateBytes(At, Width) || Pointer.touches(At, Width) ||
-        isReadPast(Block, Next + 1, Reg, &Work, true))
+    if (!privateBytes(At, Width) || Pointer.touches(At, Width))
       return false;
     if (Store) {
       const auto &Source = Access.Inputs[1];
@@ -1686,6 +1770,8 @@ private:
         Store ? OutlinedFilterUse::Kind::Write : OutlinedFilterUse::Kind::Read;
     Pointer.Accesses.push_back(
         {Kind, int32_t(At - Calls.Bias), Access.Addr, Width});
+    if (isReadPast(Block, Next + 1, Reg, &Work, true))
+      return Keep(Next);
     Index = Next;
     return true;
   }
@@ -2005,7 +2091,8 @@ private:
           !privateBody(*Block, Arms.count(Start), Calls, Work))
         return false;
     }
-    if (!Arguments.empty() || Calls.Selection)
+    if (!Arguments.empty() || Calls.Selection ||
+        !reachesPointerTest(Calls, Arms, Work))
       return false;
     if (Calls.UsesCarrier && Calls.ReadsCarrier)
       return false;

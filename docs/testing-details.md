@@ -27644,6 +27644,13 @@ The source test passes four integers and two addresses, writes
 one byte on either side of the replacement and checks the selected
 object on success and after a fault.
 
+`X86SEHDisplay.NormalAndHandlerReloadsCanReachOnePointerTest` checks
+a common comparison after independent reloads on the normal path and
+in the handler. Include a store through the handler's pointer, an
+unrelated copy between the reload and comparison, and a zeroed EBX
+receiving SETE. A missing reload, a register mismatch, an extra exit
+or a clobbered byte prevents the transformation.
+
 `X86SEHDisplay.AParentComparisonCanReadTheWordInMemory` covers either
 operand order of a memory comparison and a subtraction into ECX. A branch
 can use CL after SETE, but a read of CH on even one path, a stale high
