@@ -27081,6 +27081,14 @@ of `||`: their names can still be read after the second check. A failed
 first check must not touch memory. Keep separate tests for distinct
 return values, addressable storage, alternate entries or exception paths.
 
+For a postincrement walk over fixed-width slots, a final equality with
+base plus a constant span can establish a trip count. Require a positive
+exact multiple of the slot width, a private invariant base and an
+unchanged step. Compute each slot address at the original unsigned width,
+including wraparound. Keep reads, updates and any clearing store on their
+original paths, and return the last value even when the final slot is
+empty. Do not introduce a loop index that shadows an existing name.
+
 At the end of a void function a single predicated word store can show
 both arms of a flag update. Require a single bit and its complement on
 the same integer, an ordinary store and a simple destination. Each arm
