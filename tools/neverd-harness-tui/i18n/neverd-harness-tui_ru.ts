@@ -172,8 +172,8 @@ Esc      Назад</translation>
       <translation>Enter Применить   Esc Отмена</translation>
     </message>
     <message>
-      <source>Ctrl-N New line</source>
-      <translation>Ctrl-N Новая строка</translation>
+      <source>%1 New line</source>
+      <translation>%1 Новая строка</translation>
     </message>
     <message>
       <source>Ctrl-P Commands</source>

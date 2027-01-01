@@ -40,6 +40,14 @@ def exercise(tui, cli, root, server):
         assert "[7]" not in menu and "[8]" not in menu and "[9]" not in menu, menu
         view.write(b"summary\r")
         view.expect("Summary", "Esc Latest", "Explain this exact block")
+        # A second visit should highlight the section we just opened, not
+        # the first heading of this reply. The preceding text is multibyte.
+        view.write(b"\x14")
+        menu = view.expect("Conversation map", "Summary")
+        assert any("›" in line and "Summary" in line for line in menu.splitlines()), menu
+        assert "## Summary" not in menu
+        view.write(ESC)
+        view.expect("Esc Latest", "Explain this exact block")
         view.write(ESC)
         view.expect("Explain this exact block", absent=("Esc Latest",))
         command(view, "copy", "Full reply")

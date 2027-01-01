@@ -28,7 +28,7 @@ qt_standard_project_setup(REQUIRES 6.12)
 set(harness_dir "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-harness")
 qt_add_executable(neverd-harness-tui main.cpp Terminal.cpp TerminalLine.cpp TerminalMouse.cpp TerminalSelection.cpp TerminalSyntax.cpp
   TerminalCommands.cpp TerminalSessions.cpp TerminalSharing.cpp TerminalChannel.cpp
-  TerminalMessages.cpp TerminalMap.cpp TerminalExecution.cpp TerminalEvidence.cpp
+  TerminalMessages.cpp TerminalMap.cpp TerminalFollowUps.cpp TerminalExecution.cpp TerminalEvidence.cpp
   TerminalProjects.cpp TerminalDocument.cpp TerminalFiles.cpp TerminalEditor.cpp TerminalContext.cpp TerminalModels.cpp TerminalSettings.cpp
   TerminalResearch.cpp TerminalGit.cpp TerminalTools.cpp TerminalToolReport.cpp
   TerminalNavigation.cpp TerminalPaths.cpp TerminalUpdates.cpp TerminalImages.cpp TerminalClipboard.cpp
@@ -136,18 +136,19 @@ if(BUILD_TESTING)
         neverd_terminal_test(EvidencePages evidence_pages.py 90)
       endif()
       if(TARGET neverd-harness)
-        # A separately installed runtime may predate attachments, sharing or reply versions.
+        # A separately installed runtime may predate these workspace features.
         neverd_terminal_test(Images terminal_images.py 180)
         neverd_terminal_test(Sharing terminal_sharing.py 180)
         neverd_terminal_test(Revisions terminal_revisions.py 180)
         neverd_terminal_test(Approvals terminal_approvals.py 180)
+        neverd_terminal_test(Related terminal_related.py 90)
+        neverd_terminal_test(FollowUps terminal_followups.py 120)
       endif()
       if(TARGET neverd-harness AND TARGET neverd-worker AND NEVERD_WORKER_REAL_ENGINE_TESTS)
         # These require the current runtime and real worker records.
         neverd_terminal_test(ScriptDocuments terminal_script_documents.py 180)
         neverd_terminal_test(RevisionEvidence terminal_revision_evidence.py 180)
         neverd_terminal_test(ReplyUpdates terminal_reply_updates.py 180)
-        neverd_terminal_test(Related terminal_related.py 90)
       endif()
       neverd_terminal_test(Workspace terminal_workspace.py 180)
       if(TARGET neverd-collab)

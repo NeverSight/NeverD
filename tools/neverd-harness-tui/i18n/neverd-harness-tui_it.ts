@@ -172,8 +172,8 @@ Esc      Indietro</translation>
       <translation>Enter Applica   Esc Annulla</translation>
     </message>
     <message>
-      <source>Ctrl-N New line</source>
-      <translation>Ctrl-N Nuova riga</translation>
+      <source>%1 New line</source>
+      <translation>%1 Nuova riga</translation>
     </message>
     <message>
       <source>Ctrl-P Commands</source>

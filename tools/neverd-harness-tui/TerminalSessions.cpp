@@ -170,7 +170,7 @@ void WorkspaceScreen::sessionCommands() {
           [this] { messagePicker("fork", Argument); });
   command("outline", guiText("ChatTranscript", "Reply outline"),
           [this] { messagePicker("outline", Argument); });
-  command("map", guiText("ChatTranscript", "Conversation map"),
+  command("map", guiText("ChatTranscript", "Conversation map") + "  ·  Ctrl-T",
           [this] { conversationMap(Argument); });
   command("edit", guiText("ChatTranscript", "Edit message"),
           [this] { messagePicker("edit", Argument); });
@@ -190,7 +190,7 @@ void WorkspaceScreen::relatedChats(QString query) {
   const auto project = ProjectId;
   const auto hits = Client.relatedChats();
   if (hits.isEmpty())
-    Feedback =
+    EmptyChoices =
         guiText("ChatTranscript", "No other chats share these references");
   for (const auto &hit : hits) {
     const auto item = hit.toMap();

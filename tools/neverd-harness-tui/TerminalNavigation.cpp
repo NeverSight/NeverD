@@ -79,9 +79,13 @@ void WorkspaceScreen::readerSearch() {
 }
 
 void WorkspaceScreen::findAgain(int step) {
-  if (ReaderHits.isEmpty() || ReaderLines.empty())
+  if (ReaderHits.isEmpty())
     return;
   ReaderMatch = (ReaderMatch + step + ReaderHits.size()) % ReaderHits.size();
+  // Ctrl-F can arrive with the key that opens the reader. Select the match
+  // now and let the first layout position it using the new page's lines.
+  if (!ReaderWidth || ReaderLines.empty())
+    return;
   const auto hit = ReaderHits[ReaderMatch].first;
   const auto line =
       std::upper_bound(ReaderLines.begin(), ReaderLines.end(), hit,

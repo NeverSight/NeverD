@@ -172,8 +172,8 @@ Esc      뒤로</translation>
       <translation>Enter 적용   Esc 취소</translation>
     </message>
     <message>
-      <source>Ctrl-N New line</source>
-      <translation>Ctrl-N 줄 바꿈</translation>
+      <source>%1 New line</source>
+      <translation>%1 줄 바꿈</translation>
     </message>
     <message>
       <source>Ctrl-P Commands</source>
