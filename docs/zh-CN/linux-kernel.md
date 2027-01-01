@@ -2089,7 +2089,7 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 }
 ```
 
-显式声明 `need_resched=false` 后，`__cond_resched` 和 x86-64 的[动态调用入口](https://github.com/torvalds/linux/blob/v6.1/kernel/sched/core.c#L7945-L7966) `__SCT__cond_resched`、`__SCT__might_resched` 返回零。本例的来宾返回值为 `0x2A`。省略声明时遇到调用就会停止。不支持切换任务。`flush_workqueue`、[`__flush_workqueue`](https://github.com/torvalds/linux/blob/v6.12/kernel/workqueue.c#L3647) 和 [`drain_workqueue`](https://github.com/torvalds/linux/blob/v6.1/kernel/workqueue.c#L2759-L2808) 只允许在已声明、仍存活且没有待处理工作项的队列上返回。若队列有待处理工作，执行会停止并保留工作项。这三种调用都不会释放队列。
+显式声明 `need_resched=false` 后，`__cond_resched` 和 i386、x86-64 的[动态调用入口](https://github.com/torvalds/linux/blob/v6.1/kernel/sched/core.c#L7945-L7966) `__SCT__cond_resched`、`__SCT__might_resched` 返回零。本例的来宾返回值为 `0x2A`。省略声明时遇到调用就会停止。不支持切换任务。`flush_workqueue`、[`__flush_workqueue`](https://github.com/torvalds/linux/blob/v6.12/kernel/workqueue.c#L3647) 和 [`drain_workqueue`](https://github.com/torvalds/linux/blob/v6.1/kernel/workqueue.c#L2759-L2808) 只允许在已声明、仍存活且没有待处理工作项的队列上返回。若队列有待处理工作，执行会停止并保留工作项。这三种调用都不会释放队列。
 
 ### 注册协议处理器并运行头部初始化函数
 
@@ -3669,7 +3669,36 @@ python3 scripts/prepare_linux_kernel.py --neverd build/bin/neverd \
 
 [`init_wait_entry`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/wait.c#L242-L249) 写入任务指针和 `autoremove_wake_function` 的地址。模块若导入该函数且只取其地址，给 `import_kinds` 中的对应项填 `"function"`，省略 `wake_function` 即可。其他情况应提供观察到的来宾地址。模拟器不调用该指针。
 
-每次 `prepare_to_wait_event` 对应一条 `prepare`，最多 256 条。支持的[任务状态](https://github.com/torvalds/linux/blob/v6.12/include/linux/sched.h#L95-L129)有可中断（1）、不可中断（2）、普通（3）、可终止（258）和空闲（1026）。状态含可中断或可终止位时，可给尚未入队的等待项指定 `interrupted`，模拟待处理信号并返回 `-ERESTARTSYS`（−512）。否则普通等待项排在优先项之后，独占等待项排在队尾，重复准备保持原位。[`finish_wait`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/wait.c#L333-L357) 恢复运行状态和自指链表。`wait_event` 报告包含已消费次数、中断次数、活动等待项和任务状态。该模式只处理一个调用者，不能与 `kernel_thread` 一起使用，不执行调度和回调。
+每次 `prepare_to_wait_event` 对应一条 `prepare`，最多 256 条。支持的[任务状态](https://github.com/torvalds/linux/blob/v6.12/include/linux/sched.h#L95-L129)有可中断（1）、不可中断（2）、普通（3）、可终止（258）和空闲（1026）。可中断和可终止状态还可带冻结标志（`0x2001`、`0x2102`）。状态含可中断或可终止位时，可给尚未入队的等待项指定 `interrupted`，模拟待处理信号并返回 `-ERESTARTSYS`（−512）。否则普通等待项排在优先项之后，独占等待项排在队尾，重复准备保持原位。[`finish_wait`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/wait.c#L333-L357) 恢复运行状态和自指链表。`wait_event` 报告包含已消费次数、中断次数、活动等待项和任务状态。该模式只处理一个调用者，不能与 `kernel_thread` 一起使用，不执行调度和回调。
+
+#### 回放等待期间的唤醒
+
+同一模块的 `guest_wait_resume` 会检查两次 `schedule` 返回后到下一次准备之间的队列状态，成功时返回 42。
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_wait_resume",
+    "arguments": [0],
+    "heap": {"size": 4096, "fill": 0},
+    "spinlock_layout": "qspinlock",
+    "wait_event": {
+      "task": "0x60000000",
+      "state_offset": 16,
+      "wake_function": "0x51000200",
+      "prepare": [
+        {"state": 2, "resume": "event"},
+        {"state": "0x2102", "resume": "signal"},
+        {"state": "0x2102", "interrupted": true}
+      ]
+    }
+  }
+}
+```
+
+只有当本次准备确实在[等待循环](https://github.com/torvalds/linux/blob/v6.1/include/linux/wait.h#L278-L298)里调用 `schedule` 时才填 `resume`。`event` 表示[事件唤醒成功](https://github.com/torvalds/linux/blob/v6.1/kernel/sched/wait.c#L385-L395)，等待项立即恢复自指。`signal` 表示[任务被信号直接唤醒](https://github.com/torvalds/linux/blob/v6.12/kernel/signal.c#L715-L729)，任务恢复运行，等待项仍在队列。下一条必须是相同状态的中断记录，由该次准备退队并返回 `-ERESTARTSYS`。缺少、多出或重复调用 `schedule` 都会停止执行。`wait_event` 报告的 `event_wakes` 和 `signal_wakes` 分别统计两种唤醒。模拟器不切换任务、不设置信号位、不冻结进程，也不替驱动改变等待条件。如果等待前还单独检查是否需要调度，只在确认没有待调度请求时设置 `driver_policy.need_resched` 为 false。
 
 ### 管理等待队列
 

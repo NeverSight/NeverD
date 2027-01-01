@@ -4435,6 +4435,15 @@ class ModuleImageTests(unittest.TestCase):
                 result = options(event)["environment"]["wait_event"]
                 self.assertEqual(result, dict(event, state_offset=offset, state_size=4))
                 self.assertNotIn("state_offset", event)
+                wake = [dict(state=2, resume="event"), dict(state=0x2102, resume="signal"),
+                        dict(state=0x2102, interrupted=True)]
+                self.assertEqual(options(dict(event, prepare=wake))["environment"]["wait_event"]["prepare"], wake)
+                for bad in ([dict(state=1, resume=None)], [dict(state=1, resume="missing")],
+                            [dict(state=1, resume="event", interrupted=True)],
+                            [dict(state=2, resume="signal")], wake[:-1],
+                            [wake[1], dict(state=1, interrupted=True)], [wake[1], dict(state=0x2102)]):
+                    with self.assertRaisesRegex(ValueError, "wait_event"):
+                        options(dict(event, prepare=bad))
                 for patch in (dict(state_offset=8), dict(state_size=8), dict(task=1),
                               dict(wake_function=0), dict(prepare=[]), dict(extra=1),
                               dict(prepare=[dict(state=1)] * 257),

@@ -256,13 +256,23 @@ def prepare_wait_event(env, arch, types):
     plan = event.get("prepare")
     if not isinstance(plan, list) or not 1 <= len(plan) <= 256:
         raise ValueError("wait_event requires 1 to 256 prepare observations")
+    signaled = None
     for row in plan:
-        if (not isinstance(row, dict) or row.keys() - {"state", "interrupted"} or
+        if (not isinstance(row, dict) or row.keys() - {"state", "interrupted", "resume"} or
                 type(row.get("interrupted", False)) is not bool):
             raise ValueError("invalid wait_event observation")
         state = guest_unsigned(row.get("state"))
-        if state not in (1, 2, 3, 0x102, 0x402) or (row.get("interrupted") and not state & 0x101):
+        interrupted = row.get("interrupted", False)
+        if state not in (1, 2, 3, 0x102, 0x402, 0x2001, 0x2102) or (interrupted and not state & 0x101):
             raise ValueError("invalid wait_event state or interrupt")
+        if signaled is not None and (not interrupted or state != signaled):
+            raise ValueError("wait_event signal requires a matching interrupted prepare")
+        if "resume" in row and (interrupted or row["resume"] not in ("event", "signal") or
+                                (row["resume"] == "signal" and not state & 0x101)):
+            raise ValueError("invalid wait_event resume")
+        signaled = state if row.get("resume") == "signal" else None
+    if signaled is not None:
+        raise ValueError("missing interrupted prepare after wait_event signal")
 
 
 def check_kernel_thread(env, arch, task_types):

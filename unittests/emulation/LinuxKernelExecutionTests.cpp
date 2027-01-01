@@ -239,6 +239,7 @@ protected:
   void checkPacketQueues();
   void checkPacketQueueRefusals();
   void checkWaitEvent();
+  void checkWaitResume();
   void checkWaitQueueRefusals();
   void checkCompletionCounts();
   void checkCompletionTimeouts();
@@ -2432,7 +2433,7 @@ void LinuxKernelExecution::checkReschedulePolicy() {
     const auto *Calls = O.getObject("kernel_calls");
     ASSERT_TRUE(Calls);
     EXPECT_EQ(Calls->getString("__cond_resched"), "0x1");
-    if (X64) {
+    if (X64 || GetParam().ISA == GuestArchitecture::X86) {
       EXPECT_EQ(Calls->getString("__SCT__might_resched"), "0x1");
       EXPECT_EQ(Calls->getString("__SCT__cond_resched"), "0x1");
     }
@@ -9346,6 +9347,76 @@ void LinuxKernelExecution::checkWaitEvent() {
                                         : Mode < 11 ? "0x1"
                                                     : "0x4");
     EXPECT_EQ(E->getInteger("state"), Mode >= 7 && Mode < 11 ? 1 : 0);
+  }
+}
+
+TEST_P(LinuxKernelExecution, WaitEventResumesOnlyRecordedCalls) {
+  checkWaitResume();
+}
+TEST_P(LinuxI386Execution, WaitEventResumesOnlyRecordedCalls) {
+  checkWaitResume();
+}
+
+void LinuxKernelExecution::checkWaitResume() {
+  auto Create = [&](const char *File, unsigned Mode) {
+    std::string Fields = R"(,"symbol":"guest_wait_resume","arguments":[)";
+    Fields += std::to_string(Mode);
+    Fields +=
+        R"(],"heap":{"size":4096,"fill":0},"spinlock_layout":"qspinlock",)"
+        R"("wait_event":{"task":"0x60000000","state_offset":16,)"
+        R"("wake_function":"0x51000200","prepare":[)";
+    Fields +=
+        Mode == 7 ? R"({"state":2},)" : R"({"state":2,"resume":"event"},)";
+    Fields +=
+        R"({"state":8450,"resume":"signal"},{"state":8450,"interrupted":true}]})";
+    return create(File, Fields);
+  };
+  for (auto File : {"wait_event-O0.ko", "wait_event-O2.ko"}) {
+    SCOPED_TRACE(File);
+    auto Scene = Create(File, 0);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.Reason, Reason::Completed) << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto &Root = *Snapshot.getAsObject();
+    EXPECT_EQ(Root.getString("return_value"), "0x2A");
+    auto *E = Root.getObject("wait_event");
+    ASSERT_NE(E, nullptr);
+    EXPECT_EQ(E->getString("event_wakes"), "0x1");
+    EXPECT_EQ(E->getString("signal_wakes"), "0x1");
+    EXPECT_EQ(E->getString("interruptions"), "0x1");
+    EXPECT_EQ(E->getString("finishes"), "0x0");
+    EXPECT_EQ(E->getString("consumed"), "0x3");
+    EXPECT_EQ(E->getInteger("state"), 0);
+    EXPECT_EQ(E->getString("active_entry"), "0x0");
+    ASSERT_NE(Root.getObject("kernel_calls"), nullptr);
+    EXPECT_EQ(Root.getObject("kernel_calls")->getString("schedule"), "0x2");
+  }
+  const char *Errors[] = {"",
+                          "schedule requires an active",
+                          "missing schedule",
+                          "callback mismatch",
+                          "schedule requires an active",
+                          "signal wake must",
+                          "schedule requires an active",
+                          "unexpected schedule"};
+  for (unsigned Mode = 1; Mode < std::size(Errors); ++Mode) {
+    SCOPED_TRACE(Mode);
+    auto Scene = Create("wait_event-O2.ko", Mode);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto Stop = llvm::cantFail(Scene->Run->run());
+    ASSERT_EQ(Stop.State, ExecutionRunState::Failed);
+    EXPECT_NE(Stop.Diagnostic.find(Errors[Mode]), std::string::npos)
+        << Stop.Diagnostic;
+    auto Snapshot = report(*Scene);
+    auto *E = Snapshot.getAsObject()->getObject("wait_event");
+    ASSERT_NE(E, nullptr);
+    EXPECT_EQ(E->getString("interruptions"), "0x0");
+    EXPECT_EQ(E->getString("finishes"), "0x0");
+    EXPECT_EQ(E->getString("event_wakes"),
+              Mode >= 4 && Mode <= 6 ? "0x1" : "0x0");
+    EXPECT_EQ(E->getString("signal_wakes"),
+              Mode == 5 || Mode == 6 ? "0x1" : "0x0");
   }
 }
 

@@ -1686,7 +1686,7 @@ functions never service a call.
 | `rtc_time64_to_tm`, `rtc_tm_to_time64`, `rtc_valid_tm`, `rtc_month_days`, `rtc_year_days` | Linux RTC calendar fields, date validation and day counts |
 | `skb_put`, `skb_push`, `skb_pull`, `skb_trim` | [Packet buffer cursors](#adjust-a-packet-buffer) with an explicit guest `sk_buff_layout` |
 | `skb_queue_head`, `skb_queue_tail`, `skb_dequeue`, `skb_dequeue_tail`, `skb_unlink` | [Packet queues](#queue-packet-buffers) with an explicit four-byte qspinlock |
-| `init_wait_entry`, `prepare_to_wait_event`, `finish_wait` | [One task waiting for a condition](#check-one-task-waiting-for-a-condition) with an observed state field |
+| `init_wait_entry`, `prepare_to_wait_event`, `finish_wait`, recorded `schedule` | [One task waiting for a condition](#check-one-task-waiting-for-a-condition) with an observed state field |
 | `__init_waitqueue_head`, `__init_swait_queue_head`, `add_wait_queue` variants, `remove_wait_queue`, `__wake_up`, `__wake_up_sync` and `__wake_up_sync_key` | [Wait queue membership and empty wakes](#manage-a-wait-queue) with one caller |
 | `complete`, `complete_all`, `completion_done`, `try_wait_for_completion` and `wait_for_completion` variants | [Completion counters and immediate waits](#signal-and-consume-a-completion) |
 | `__list_add_valid`, `__list_del_entry_valid` and their `_or_report` variants | [Adjacent links](#validate-the-links-of-a-kernel-list) in guest lists |
@@ -4027,7 +4027,7 @@ no free mark still requires a build-specific shift.
 ```
 
 This explicit policy returns zero from `__cond_resched` and the
-x86-64 [dynamic call targets](https://github.com/torvalds/linux/blob/v6.1/kernel/sched/core.c#L7945-L7966) `__SCT__cond_resched` and
+i386 and x86-64 [dynamic call targets](https://github.com/torvalds/linux/blob/v6.1/kernel/sched/core.c#L7945-L7966) `__SCT__cond_resched` and
 `__SCT__might_resched`. The fixture returns `0x2A`. Omit the policy to
 stop at the first such call. A request to switch tasks is unsupported.
 `flush_workqueue`, [`__flush_workqueue`](https://github.com/torvalds/linux/blob/v6.12/kernel/workqueue.c#L3647)
@@ -6469,7 +6469,8 @@ guest address. The emulator never calls that pointer.
 Give one `prepare` record per `prepare_to_wait_event` call, up to 256.
 The supported [task states](https://github.com/torvalds/linux/blob/v6.12/include/linux/sched.h#L95-L129)
 are interruptible (1), uninterruptible (2), normal (3), killable (258)
-and idle (1026). For an interruptible or killable state, `interrupted`
+and idle (1026). Interruptible and killable may also carry the freezable
+bit (`0x2001` and `0x2102`). For an interruptible or killable state, `interrupted`
 on a detached caller records a pending signal and returns `-ERESTARTSYS`
 (−512). Otherwise an ordinary waiter joins after priority entries, an
 exclusive one joins the tail and a second prepare keeps its position.
@@ -6477,6 +6478,49 @@ exclusive one joins the tail and a second prepare keeps its position.
 restores the running state and self-links. Inspect `wait_event` for the
 consumed count, interruptions, active entry and state. This single-caller
 mode excludes `kernel_thread`, actual scheduling and callback delivery.
+
+#### Replay a wake in a wait loop
+
+On the same fixture, `guest_wait_resume` returns 42 after two recorded
+calls to `schedule`. The example checks the queue between the wake and
+the next prepare.
+
+```json
+{
+  "environment": {
+    "kind": "linux-kernel",
+    "module_id": "core",
+    "symbol": "guest_wait_resume",
+    "arguments": [0],
+    "heap": {"size": 4096, "fill": 0},
+    "spinlock_layout": "qspinlock",
+    "wait_event": {
+      "task": "0x60000000",
+      "state_offset": 16,
+      "wake_function": "0x51000200",
+      "prepare": [
+        {"state": 2, "resume": "event"},
+        {"state": "0x2102", "resume": "signal"},
+        {"state": "0x2102", "interrupted": true}
+      ]
+    }
+  }
+}
+```
+
+Add `resume` only when this prepare reaches `schedule` in the
+[wait loop](https://github.com/torvalds/linux/blob/v6.1/include/linux/wait.h#L278-L298).
+An `event` records a successful [autoremove wake](https://github.com/torvalds/linux/blob/v6.1/kernel/sched/wait.c#L385-L395)
+and restores the entry's self-links. A `signal` records a
+[direct task wake](https://github.com/torvalds/linux/blob/v6.12/kernel/signal.c#L715-L729).
+The task is runnable and still linked. Follow it with an interrupted
+prepare for the same state. That call unlinks the entry and returns
+`-ERESTARTSYS`. A missing, unexpected or repeated schedule stops execution.
+The `event_wakes` and `signal_wakes` counts appear in `wait_event`. The
+model does not run another task, set signal bits, freeze the process or
+change the driver's condition. For a separate check before waiting, declare
+`driver_policy.need_resched` false only when the check observed no pending
+reschedule.
 
 ### Manage a wait queue
 

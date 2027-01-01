@@ -88,3 +88,42 @@ Word guest_wait_event(unsigned mode) {
              ? 42
              : 7;
 }
+
+extern void schedule(void);
+
+Word guest_wait_resume(unsigned mode) {
+  struct Wait w;
+  struct Queue head;
+  volatile unsigned *state = (volatile unsigned *)0x60000010;
+  __init_waitqueue_head(&head, "wait", 0);
+  init_wait_entry(&w, 1);
+  if (mode == 1)
+    schedule();
+  if (prepare_to_wait_event(&head, &w, 2) || *state != 2)
+    return 1;
+  if (mode == 2)
+    finish_wait(&head, &w);
+  if (mode == 3)
+    w.func = 0;
+  schedule();
+  if (*state || !detached(&w) || head.head.next != &head.head ||
+      head.head.prev != &head.head)
+    return 2;
+  if (mode == 4)
+    schedule();
+  if (prepare_to_wait_event(&head, &w, 0x2102) || *state != 0x2102)
+    return 3;
+  schedule();
+  if (*state || detached(&w) || head.head.next != &w.entry ||
+      head.head.prev != &w.entry)
+    return 4;
+  if (mode == 5)
+    finish_wait(&head, &w);
+  if (mode == 6)
+    schedule();
+  if (prepare_to_wait_event(&head, &w, 0x2102) != -512 || *state ||
+      !detached(&w) || head.head.next != &head.head ||
+      head.head.prev != &head.head)
+    return 5;
+  return 42;
+}

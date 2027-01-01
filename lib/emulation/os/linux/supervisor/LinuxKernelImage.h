@@ -525,15 +525,19 @@ private:
 /// Observations for one caller's prepare_to_wait_event loop. No callback or
 /// scheduler is run. The original guest pointers are retained in the entry.
 struct KernelWaitEvent {
+  enum class Resume { None, Event, Signal };
+  enum class Step { Prepare, Finish, Schedule };
   struct Observation {
     uint32_t State;
     bool Interrupted;
+    Resume OnSchedule;
   };
   uint64_t Task = 0, Offset = 0, Wake = 0;
   uint64_t ActiveHead = 0, ActiveEntry = 0;
   uint32_t ActiveState = 0;
   unsigned StateSize = 4;
   uint64_t Initializations = 0, Finishes = 0, Interruptions = 0;
+  uint64_t EventWakes = 0, SignalWakes = 0;
   size_t Next = 0;
   std::vector<Observation> Plan;
   std::shared_ptr<uint64_t> Current;
@@ -547,7 +551,7 @@ struct KernelWaitEvent {
                          uint32_t Flags);
   llvm::Expected<uint64_t> transition(ExecutionBackend &, KernelServices &,
                                       uint64_t Head, uint64_t Entry,
-                                      uint32_t State, bool Finish, bool Member,
+                                      uint32_t State, Step Call, bool Member,
                                       uint64_t Before, uint64_t After,
                                       uint64_t Last);
 };

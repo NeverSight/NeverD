@@ -654,14 +654,14 @@ Word guest_cpu_states(Word mode) {
 }
 
 extern int __cond_resched(void);
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(__i386__)
 extern int __SCT__might_resched(void);
 extern int __SCT__cond_resched(void);
 #endif
 Word guest_reschedule(void) {
   if (__cond_resched())
     return 1;
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(__i386__)
   if (__SCT__might_resched() || __SCT__cond_resched())
     return 2;
 #endif

@@ -158,7 +158,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       Name == "add_wait_queue_exclusive" || Name == "add_wait_queue_priority" ||
       Name == "add_wait_queue_priority_exclusive" ||
       Name == "remove_wait_queue" || Name == "init_wait_entry" ||
-      Name == "prepare_to_wait_event" || Name == "finish_wait";
+      Name == "prepare_to_wait_event" || Name == "finish_wait" ||
+      (Name == "schedule" && WaitEvent);
   if (I386 && !Number && !BitmapCall && !Large && !USB && !RWSem && !Spin &&
       !Completion && !Queue && !Packet && !Enqueue && !Dequeue && !SeqText &&
       !KernelURBs::handles(Name) && Name != "seq_write" &&
@@ -220,6 +221,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                    "kmem_cache_alloc_noprof", "kmem_cache_free"},
                   true)
            .Cases({"__cond_resched",
+                   "__SCT__might_resched",
+                   "__SCT__cond_resched",
                    "usb_disabled",
                    "hv_is_hyperv_initialized",
                    "drm_firmware_drivers_only",
@@ -276,7 +279,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     // PREEMPT_DYNAMIC calls. With no reschedule pending both return 0.
     if (DriverPolicy->NoReschedule &&
         (Name == "__cond_resched" ||
-         (Info.Architecture == GuestArchitecture::X64 &&
+         ((I386 || Info.Architecture == GuestArchitecture::X64) &&
           (Name == "__SCT__might_resched" || Name == "__SCT__cond_resched"))))
       return Return(0);
     if (Name == "hv_is_hyperv_initialized" && DriverPolicy->HyperVInitialized)
