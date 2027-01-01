@@ -30,3 +30,5 @@ SIDEEFFECT(Intrinsic::Arm7Ldrsh);
 // Zero divisors cannot be dropped even when no result is used.
 SIDEEFFECT(Intrinsic::ArmGBADiv);
 SIDEEFFECT(Intrinsic::ArmGBADivArm);
+SIDEEFFECT(Intrinsic::ArmGBASoftReset);
+SIDEEFFECT(Intrinsic::ArmGBAHardReset);

@@ -53,6 +53,9 @@ inline bool canMarkTerminalTrap(Intrinsic Id, uint64_t Code) {
 inline bool intrinsicNeverReturns(Intrinsic Id,
                                   std::optional<uint64_t> Operand) {
   switch (Id) {
+  case Intrinsic::ArmGBASoftReset:
+  case Intrinsic::ArmGBAHardReset:
+    return !Operand;
   case Intrinsic::MIPSTrapIf:
     return Operand == 1;
   case Intrinsic::Brk:

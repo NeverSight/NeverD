@@ -110,6 +110,14 @@ specified value. Fast marks such results as `__gba_swi_unspecified`.
 The C emitters diagnose a live use of either register. Merely reaching a
 return with r1 unchanged after the call does not count as a use.
 
+SoftReset (00h) and HardReset (26h) leave the current program. A
+conditional ARM reset ends only the path that executes it. The outputs
+use separate external functions `__gba_swi_soft_reset(void)` and
+`__gba_swi_hard_reset(void)`. Both have a void result and must never
+return. The target environment supplies the new entry point and the
+hardware effects of the reset. See [GBATEK, BIOS reset
+functions](https://rust-console.github.io/gbatek-gbaonly/#bios-reset-functions).
+
 ## Multiboot programs in work RAM
 
 Use the binary loader to place a downloaded image at the start of external

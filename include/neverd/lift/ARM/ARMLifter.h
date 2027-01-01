@@ -48,6 +48,9 @@ public:
   /// The GBA combines ARM7 bus transfers with its own BIOS calling convention.
   void setGameBoyAdvance(bool Enabled) { GameBoyAdvance = Enabled; }
 
+  /// Whether this instruction unconditionally leaves the current program.
+  bool isUnconditionalGBAReset(const cs_insn *I) const;
+
   void setStrict(bool S) { Strict = S; }
   bool isStrict() const { return Strict; }
 

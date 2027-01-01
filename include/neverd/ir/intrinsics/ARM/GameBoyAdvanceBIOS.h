@@ -21,9 +21,25 @@ namespace neverd::gba {
 // GBATEK, BIOS Functions and BIOS Arithmetic Functions. The BIOS reads
 // the byte just before the exception return address in either state.
 inline constexpr unsigned kARMServiceShift = 16;
+inline constexpr uint8_t kSoftReset = 0x00;
 inline constexpr uint8_t kDiv = 0x06;
 inline constexpr uint8_t kDivArm = 0x07;
 inline constexpr uint8_t kSqrt = 0x08;
+inline constexpr uint8_t kHardReset = 0x26;
+
+/// A reset transfers control to a new program or restarts the machine.
+/// Both leave the current activation, even if execution re-enters the ROM.
+inline constexpr Intrinsic resetService(uint8_t Service) {
+  return Service == kSoftReset   ? Intrinsic::ArmGBASoftReset
+         : Service == kHardReset ? Intrinsic::ArmGBAHardReset
+                                 : Intrinsic::None;
+}
+
+inline constexpr const char *resetName(Intrinsic Id) {
+  return Id == Intrinsic::ArmGBASoftReset   ? "__gba_swi_soft_reset"
+         : Id == Intrinsic::ArmGBAHardReset ? "__gba_swi_hard_reset"
+                                            : nullptr;
+}
 
 /// The square root of a 32-bit unsigned word has at most 16 bits.
 inline constexpr uint32_t kFirstRootBit = uint32_t{1} << 15;

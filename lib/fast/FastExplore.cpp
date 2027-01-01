@@ -1822,7 +1822,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           case NdOp::INTRINSIC:
             Function.Intrinsics = true;
             Part.Intrinsic = 1;
-            if (Image.Arch == Arch::SPU && isArchitecturalNoReturn(Op))
+            if ((Image.Arch == Arch::SPU || Image.ARMGameBoyAdvance) &&
+                isArchitecturalNoReturn(Op))
               Part.Leaves = Transfer::Stop;
             break;
           case NdOp::RETURN:

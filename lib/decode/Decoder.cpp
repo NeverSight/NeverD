@@ -989,7 +989,9 @@ bool Decoder::isFunctionTerminator(const DecodedInsn &Insn) const {
   if (AArch64)
     return AArch64Lifter::isFunctionTerminator(Insn.Raw);
   if (ARM)
-    return ARMLifter::isFunctionTerminator(Insn.Raw);
+    return ARMLifter::isFunctionTerminator(Insn.Raw) ||
+           (ARM->isUnconditionalGBAReset(Insn.Raw) &&
+            !(ThumbIT && ThumbState.mayBePredicated(Insn.Addr)));
   return MIPS ? MIPS->isFunctionTerminator(*Insn.Raw)
               : integerControl(TargetArch, RISCV, AVRCore, *Insn.Raw)
                     .terminates();

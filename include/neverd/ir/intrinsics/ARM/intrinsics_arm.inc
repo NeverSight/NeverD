@@ -101,3 +101,5 @@ ArmGBADiv, ArmGBADivArm,
 // The integer square root in r0. Unspecified BIOS results are independent
 // definitions, never the values those registers held before the SWI.
 ArmGBASqrt, ArmGBAUnspecified,
+// Non-returning platform transfers. Neither takes a register argument.
+ArmGBASoftReset, ArmGBAHardReset,

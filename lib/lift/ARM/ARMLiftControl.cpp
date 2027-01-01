@@ -24,6 +24,18 @@
 
 namespace neverd {
 
+bool ARMLifter::isUnconditionalGBAReset(const cs_insn *I) const {
+  if (!GameBoyAdvance || !I || I->id != ARM_INS_SVC || !I->detail)
+    return false;
+  const auto &ARM = I->detail->arm;
+  if (isPredicated(ARM) || ARM.op_count != 1 ||
+      ARM.operands[0].type != ARM_OP_IMM)
+    return false;
+  return gba::resetService(gba::serviceNumber(
+             ARM.operands[0].imm, SourceMode == InstructionMode::Thumb)) !=
+         Intrinsic::None;
+}
+
 bool ARMLifter::liftControl(LiftState &S, const cs_insn *Insn,
                             const cs_arm &ARM) {
   if (isARMUndefinedInstruction(Insn->id)) {
@@ -107,6 +119,11 @@ bool ARMLifter::liftControl(LiftState &S, const cs_insn *Insn,
         throw UnliftedInstruction(S.Addr, Insn->mnemonic, Insn->op_str);
       const auto Service = gba::serviceNumber(
           ARM.operands[0].imm, SourceMode == InstructionMode::Thumb);
+      if (const auto Reset = gba::resetService(Service);
+          Reset != Intrinsic::None) {
+        S.emitVoidIntrinsic(Reset);
+        break;
+      }
       if (Service == gba::kSqrt) {
         const auto R0 = NdVar::reg(armreg::R0, 4);
         S.emitIntrinsic(Intrinsic::ArmGBASqrt, R0, {R0});

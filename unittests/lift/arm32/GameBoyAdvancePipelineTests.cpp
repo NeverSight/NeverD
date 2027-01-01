@@ -101,18 +101,20 @@ TEST(GameBoyAdvancePipeline, IndexedPCNeedsEverySlotAndAnUnbrokenGuard) {
   }
 }
 
-TEST(GameBoyAdvancePipeline, BIOSDivisionUsesTheServiceByteOfTheCurrentImage) {
+TEST(GameBoyAdvancePipeline, BIOSServicesUseTheServiceByteOfTheCurrentImage) {
   auto Image = loadCartridge(exchange(0xe59f3000));
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
   Decoder Dec;
   ASSERT_TRUE(Dec.init(*Image));
-  const auto Check = [&](uint32_t Word, Intrinsic Expected) {
+  const auto Check = [&](uint32_t Word, Intrinsic Expected,
+                         bool Terminates = false) {
     SCOPED_TRACE(Word);
     uint8_t Bytes[sizeof(Word)];
     llvm::support::endian::write32le(Bytes, Word);
     DecodedInsn Insn{};
     ASSERT_EQ(Dec.decodeOne(Bytes, sizeof(Bytes), Image->Entry, Insn), 4);
     std::vector<LowOp> Ops;
+    EXPECT_EQ(Dec.isFunctionTerminator(Insn), Terminates);
     Dec.liftToLow(Insn, Ops);
     unsigned Calls = 0;
     for (const auto &Op : Ops) {
@@ -121,7 +123,11 @@ TEST(GameBoyAdvancePipeline, BIOSDivisionUsesTheServiceByteOfTheCurrentImage) {
       ++Calls;
       ASSERT_GE(Op.NumInputs, 1);
       EXPECT_EQ(Op.Inputs[0].Offset, static_cast<unsigned>(Expected));
-      if (Expected != Intrinsic::ArmSvc) {
+      if (Expected == Intrinsic::ArmGBASoftReset ||
+          Expected == Intrinsic::ArmGBAHardReset) {
+        EXPECT_EQ(Op.NumInputs, 1);
+        EXPECT_EQ(Op.Output.Size, 0);
+      } else if (Expected != Intrinsic::ArmSvc) {
         ASSERT_EQ(Op.NumInputs, 3);
         EXPECT_TRUE(Op.Inputs[1].isReg());
         EXPECT_TRUE(Op.Inputs[2].isReg());
@@ -133,10 +139,16 @@ TEST(GameBoyAdvancePipeline, BIOSDivisionUsesTheServiceByteOfTheCurrentImage) {
   };
   Check(0xef060001, Intrinsic::ArmGBADiv);
   Check(0xef07ffff, Intrinsic::ArmGBADivArm);
-  Check(0xef000006, Intrinsic::ArmSvc);
+  Check(0xef000006, Intrinsic::ArmGBASoftReset, true);
+  Check(0xef26abcd, Intrinsic::ArmGBAHardReset, true);
+  Check(0x0f000000, Intrinsic::ArmGBASoftReset);
+  Check(0x1f260000, Intrinsic::ArmGBAHardReset);
+  Check(0xef020000, Intrinsic::ArmSvc);
   Image->ARMGameBoyAdvance = false;
   ASSERT_TRUE(Dec.selectMode(*Image, Image->Entry));
   Check(0xef060000, Intrinsic::ArmSvc);
+  Check(0xef000000, Intrinsic::ArmSvc);
+  Check(0xef260000, Intrinsic::ArmSvc);
 }
 
 TEST(GameBoyAdvancePipeline, SqrtDefinesR0AndDiscardsScratchInputs) {

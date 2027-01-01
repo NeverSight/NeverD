@@ -332,6 +332,29 @@ class LightEntry(unittest.TestCase):
                             if args == ("fast-decompile",):
                                 self.assertIn(name + b"(", text)
 
+    def test_cartridge_bios_reset_stops_only_its_path(self):
+        image = self.root / "reset.gba"
+        for number, kind in (("00", b"soft"), ("26", b"hard")):
+            name = b"__gba_swi_" + kind + b"_reset();"
+            # Unconditional reset before an invalid word, a Thumb reset
+            # before dead code, and a predicated reset with a live return.
+            for code, returns in ((f"cdab{number}ef ffffffff", False),
+                                  (f"01c08fe2 1cff2fe1 {number}df 3d20 7047", False),
+                                  (f"090050e3 0000{number}0f 3d00a0e3 1eff2fe1", True)):
+                image.write_bytes(cartridge(bytes.fromhex(code)))
+                for args in (("decompile", "--language=c"),
+                             ("decompile", "--language=c", "--llvm"),
+                             ("fast-decompile",)):
+                    with self.subTest(code=code, args=args):
+                        status, text, errors, _ = self.both(*args, image)
+                        self.assertEqual(status, 0, errors)
+                        self.assertNotIn(b"not-decompiled", text)
+                        self.assertNotIn(b"left out:", text)
+                        self.assertEqual(text.count(name), 1, text)
+                        self.assertEqual(b"return 0x3d;" in text.lower(), returns, text)
+                        if returns:
+                            self.assertIn(b"if (", text)
+
     def test_cartridge_bios_integer_square_root(self):
         image = self.root / "sqrt.gba"
         for code in ("cdab08ef 1eff2fe1", "01c08fe2 1cff2fe1 08df 7047"):
