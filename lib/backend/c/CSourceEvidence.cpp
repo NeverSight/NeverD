@@ -8,6 +8,11 @@
 
 #include "neverd/backend/c/CSourceEvidence.h"
 
+#include "CExceptionSupport.h"
+
+#include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ExceptionFunction.h"
+
 #include "neverd/backend/llvm/LLVMSourceMap.h"
 
 #include "llvm/ADT/StringExtras.h"
@@ -128,4 +133,45 @@ annotateCSourceEvidence(llvm::StringRef Source, const CSourceMap &Map,
   Result.Source += Source.drop_front(Copied);
   return Result;
 }
+} // namespace neverd
+
+namespace neverd {
+
+ExceptionAddressRange exceptionAnnotationCodeRange(const BinaryImage *Image,
+                                                  va_t Entry,
+                                                  const ExceptionFunction &EH) {
+  ExceptionAddressRange Range = EH.CodeRange;
+  if (!Image || !Image->isMachO() || !Range.isValid())
+    return Range;
+  // MachOFunctionStarts keeps the linker's starts only for arm64e images.
+  // Elsewhere the function symbols, which LC_FUNCTION_STARTS extends, name
+  // the starts.
+  std::vector<va_t> SymbolStarts;
+  if (Image->MachOFunctionStarts.empty()) {
+    for (const Symbol *Sym : Image->getFunctionSymbols())
+      SymbolStarts.push_back(Sym->Addr);
+    llvm::sort(SymbolStarts);
+    SymbolStarts.erase(std::unique(SymbolStarts.begin(), SymbolStarts.end()),
+                       SymbolStarts.end());
+  }
+  const std::vector<va_t> &Starts = Image->MachOFunctionStarts.empty()
+                                        ? SymbolStarts
+                                        : Image->MachOFunctionStarts;
+  if (Starts.empty())
+    return Range;
+  // The linker writes one compact-unwind row for adjacent functions whose
+  // unwind recipes are equal, and keeps the rows as written when
+  // LC_FUNCTION_STARTS names the functions. The row then starts before a
+  // later function it covers and ends after the next one.
+  if (Entry < Range.Begin || Entry >= Range.End)
+    return Range;
+  const auto Next = llvm::upper_bound(Starts, Entry);
+  if (Next != Starts.begin() && *std::prev(Next) > Range.Begin &&
+      *std::prev(Next) <= Entry)
+    Range.Begin = *std::prev(Next);
+  if (Next != Starts.end() && *Next < Range.End)
+    Range.End = *Next;
+  return Range;
+}
+
 } // namespace neverd

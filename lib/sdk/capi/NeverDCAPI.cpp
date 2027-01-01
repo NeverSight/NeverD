@@ -197,6 +197,37 @@ uint64_t listedFunctionSize(const LowFunc &Function,
   return Size ? std::min(Size, Function.OriginalSize) : Function.OriginalSize;
 }
 
+uint64_t Session::listedFunctionDisplaySize(va_t Entry) {
+  const FuncInfo *Listed = listedFunctionAt(Entry);
+  if (!Listed)
+    return 0;
+  va_t Bound = InvalidVA;
+  if (functionsInAddressOrder()) {
+    const auto Next = std::upper_bound(
+        Functions.begin(), Functions.end(), Entry,
+        [](va_t E, const FuncInfo &F) { return E < F.Entry; });
+    if (Next != Functions.end())
+      Bound = Next->Entry;
+  } else {
+    for (const FuncInfo &F : Functions)
+      if (F.Entry > Entry && F.Entry < Bound)
+        Bound = F.Entry;
+  }
+  const Section *Sec = Img.getSectionFor(Entry);
+  const Segment *Seg = Img.getSegmentFor(Entry);
+  va_t RegionEnd = InvalidVA;
+  if (Sec && Sec->Size <= InvalidVA - Sec->VA)
+    RegionEnd = Sec->VA + Sec->Size;
+  else if (Seg && Seg->Size <= InvalidVA - Seg->VA)
+    RegionEnd = Seg->VA + Seg->Size;
+  if (RegionEnd > Entry)
+    Bound = std::min(Bound, RegionEnd);
+  const uint64_t Extent = Bound > Entry && Bound != InvalidVA ? Bound - Entry : 0;
+  if (Listed->Size == 0)
+    return Extent;
+  return Extent ? std::min<uint64_t>(Listed->Size, Extent) : Listed->Size;
+}
+
 const FuncInfo *Session::listedFunctionAt(va_t Entry) {
   if (functionsInAddressOrder()) {
     const auto At = llvm::partition_point(

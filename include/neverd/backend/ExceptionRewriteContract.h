@@ -372,6 +372,15 @@ llvm::Expected<Requirements> validateExceptionRewriteContracts(
     const llvm::Module &Module,
     llvm::function_ref<bool(const llvm::Function &)> KeptBody);
 
+/// The same, where \p ToleratePartialSource lets a definition whose source
+/// exception metadata is partial through: analysis and lifting read such a
+/// function without rewriting its exceptions, so it requires no rewrite.
+/// Binary rewriting keeps refusing it.
+llvm::Expected<Requirements> validateExceptionRewriteContracts(
+    const llvm::Module &Module,
+    llvm::function_ref<bool(const llvm::Function &)> KeptBody,
+    bool ToleratePartialSource);
+
 /// The definitions of \p Module whose own contract fails: a language table no
 /// native lowering completed (a Go function's, an Itanium function whose pads
 /// did not lower), a partial or malformed source, counters that disagree.

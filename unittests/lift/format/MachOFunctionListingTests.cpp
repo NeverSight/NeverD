@@ -286,6 +286,68 @@ std::vector<uint8_t> makeMachOStabFixture(bool Is64) {
   return Build(mach_header{}, segment_command{}, section{}, nlist{});
 }
 
+// A linked arm64 image as the linker writes it with LC_FUNCTION_STARTS: one
+// coalesced compact-unwind row covers both functions, __cstring holds a C
+// literal in the executable __TEXT segment, and the nlist symbols carry no
+// size.  With the linker's starts the unwind rows stay as written.
+std::vector<uint8_t> makeMachOFunctionStartsFixture() {
+  using namespace llvm::MachO;
+  std::vector<uint8_t> Binary = makeMachOFunctionFixture(true);
+  // The base fixture ends at kFileSize == kLinkeditOff + 0x100, so the starts
+  // go into bytes appended after it.
+  constexpr uint32_t StartsOff = kFileSize;
+  Binary.resize(kFileSize + 0x10, 0);
+  const size_t CommandsEnd =
+      sizeof(mach_header_64) +
+      reinterpret_cast<const mach_header_64 *>(Binary.data())->sizeofcmds;
+  for (size_t Off = sizeof(mach_header_64); Off < CommandsEnd;) {
+    auto *Cmd = reinterpret_cast<llvm::MachO::load_command *>(Binary.data() + Off);
+    if (Cmd->cmd == llvm::MachO::LC_SEGMENT_64) {
+      auto *Seg = reinterpret_cast<llvm::MachO::segment_command_64 *>(Cmd);
+      if (Seg->fileoff == kLinkeditOff) {
+        Seg->filesize += 0x10;
+        Seg->vmsize += 0x10;
+      }
+    }
+    Off += Cmd->cmdsize;
+  }
+  constexpr uint32_t CStringOff = 0x520;
+  const char Literal[] = "hello %s";
+
+  auto *Header = reinterpret_cast<mach_header_64 *>(Binary.data());
+  auto *TextSegment = reinterpret_cast<segment_command_64 *>(
+      Binary.data() + sizeof(mach_header_64));
+  auto *Sections = reinterpret_cast<section_64 *>(TextSegment + 1);
+  // __const becomes __cstring with the literal.
+  setMachOName(Sections[1].sectname, "__cstring");
+  Sections[1].addr = kImageBase + CStringOff;
+  Sections[1].offset = CStringOff;
+  Sections[1].size = sizeof(Literal);
+  Sections[1].flags = S_CSTRING_LITERALS;
+  std::memcpy(Binary.data() + CStringOff, Literal, sizeof(Literal));
+  auto *ConstSymbol =
+      reinterpret_cast<nlist_64 *>(Binary.data() + kSymtabOff) + 3;
+  ConstSymbol->n_value = kImageBase + CStringOff;
+
+  // Insert LC_FUNCTION_STARTS after the existing commands.
+  const uint32_t InsertAt = sizeof(mach_header_64) + Header->sizeofcmds;
+  linkedit_data_command Starts{};
+  Starts.cmd = LC_FUNCTION_STARTS;
+  Starts.cmdsize = sizeof(Starts);
+  Starts.dataoff = StartsOff;
+  // 0x400, +8; the end of __text is not a start.
+  const uint8_t Data[] = {0x80, 0x08, 0x08, 0x00};
+  Starts.datasize = sizeof(Data);
+  // The commands end before __text, so the new one fits without moving data.
+  EXPECT_LE(InsertAt + sizeof(Starts), kTextOff);
+  std::memcpy(Binary.data() + InsertAt, &Starts, sizeof(Starts));
+  Header = reinterpret_cast<mach_header_64 *>(Binary.data());
+  Header->ncmds += 1;
+  Header->sizeofcmds += sizeof(Starts);
+  std::memcpy(Binary.data() + StartsOff, Data, sizeof(Data));
+  return Binary;
+}
+
 const Symbol *findSymbol(const BinaryImage &Image, llvm::StringRef Name) {
   auto It = std::find_if(Image.Symbols.begin(), Image.Symbols.end(),
                          [&](const Symbol &Item) { return Item.Name == Name; });
@@ -493,6 +555,61 @@ TEST_F(MachOFunctionListingTest, ExportedFunctionListNamesEachFunction) {
     EXPECT_EQ(Function->getString("name").value_or(""), ExpectedNames[I]);
     EXPECT_EQ(Function->getInteger("size").value_or(0), kFunctionSize);
   }
+}
+
+
+TEST_F(MachOFunctionListingTest, StringsIncludeCStringLiteralsInMachOText) {
+  const fs::path Path = writeFixture(makeMachOFunctionStartsFixture());
+  const RunResult Result =
+      exec(ndBin(), {"strings", "--filter=hello", Path.string()});
+  ASSERT_EQ(Result.exitCode, 0) << Result.err;
+  EXPECT_NE(Result.out.find("hello %s"), std::string::npos) << Result.out;
+}
+
+TEST_F(MachOFunctionListingTest,
+       FuncsReportExtentsOfFunctionsInACoalescedUnwindRow) {
+  const fs::path Path = writeFixture(makeMachOFunctionStartsFixture());
+  const RunResult Result = exec(ndBin(), {"funcs", "--json", Path.string()});
+  ASSERT_EQ(Result.exitCode, 0) << Result.err;
+  auto Parsed = llvm::json::parse(Result.out);
+  ASSERT_TRUE(static_cast<bool>(Parsed)) << Result.out;
+  const llvm::json::Array *Functions = Parsed->getAsArray();
+  ASSERT_NE(Functions, nullptr) << Result.out;
+  size_t Seen = 0;
+  for (const llvm::json::Value &Value : *Functions) {
+    const llvm::json::Object *Function = Value.getAsObject();
+    ASSERT_NE(Function, nullptr);
+    const llvm::StringRef Name = Function->getString("name").value_or("");
+    if (Name == "_main" || Name == "_neverd_fixture_fn") {
+      ++Seen;
+      EXPECT_EQ(Function->getInteger("size").value_or(0), kFunctionSize)
+          << Name.str() << "\n"
+          << Result.out;
+    }
+  }
+  EXPECT_EQ(Seen, 2u) << Result.out;
+
+  const RunResult Disasm =
+      exec(ndBin(), {"disasm", "--func", "_neverd_fixture_fn", Path.string()});
+  ASSERT_EQ(Disasm.exitCode, 0) << Disasm.err;
+  EXPECT_NE(Disasm.out.find(", 8 bytes)"), std::string::npos) << Disasm.out;
+}
+
+TEST_F(MachOFunctionListingTest,
+       DecompileAnnotationNamesTheFunctionsOwnCodeRange) {
+  const fs::path Path = writeFixture(makeMachOFunctionStartsFixture());
+  const uint64_t Second = kImageBase + kTextOff + kFunctionSize;
+  const RunResult Result =
+      exec(ndBin(), {"decompile", "--func", "_neverd_fixture_fn", Path.string()});
+  ASSERT_EQ(Result.exitCode, 0) << Result.err;
+  const std::string Expected = "code=[0x" + llvm::utohexstr(Second) + ", 0x" +
+                               llvm::utohexstr(Second + kFunctionSize) + ")";
+  EXPECT_NE(Result.out.find(Expected), std::string::npos)
+      << Expected << "\n"
+      << Result.out;
+  const std::string Coalesced =
+      "code=[0x" + llvm::utohexstr(kImageBase + kTextOff) + ", 0x";
+  EXPECT_EQ(Result.out.find(Coalesced), std::string::npos) << Result.out;
 }
 
 } // namespace

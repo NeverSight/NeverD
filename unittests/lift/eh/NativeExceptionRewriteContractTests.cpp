@@ -866,12 +866,20 @@ TEST(ExceptionRewriteContract,
     ASSERT_NE(Module, nullptr);
     ASSERT_FALSE(llvm::verifyModule(*Module));
 
+    // Partial source exception metadata no longer rejects the module: lift
+    // skips the exception rewrite for that function and optimizes it. A
+    // complete source whose lowering is incomplete is still rejected.
+    const bool Partial = Current.Status == ExceptionParseStatus::Partial;
     EXPECT_EQ(tryOptimizeOwnedSourceModule(*Module, nullptr, {}),
-              OwnedSourceResult::Unchanged);
+              Partial ? OwnedSourceResult::Optimized
+                      : OwnedSourceResult::Unchanged);
 
     const OptimizationResult Result =
         Pipeline::optimizeOrPromoteModule(*Module);
-    EXPECT_EQ(Result.Stop, OptimizationStopReason::InputInvalid);
+    if (Partial)
+      EXPECT_NE(Result.Stop, OptimizationStopReason::InputInvalid);
+    else
+      EXPECT_EQ(Result.Stop, OptimizationStopReason::InputInvalid);
     EXPECT_FALSE(llvm::verifyModule(*Module));
     expectOrdinaryCFG(*Module);
 

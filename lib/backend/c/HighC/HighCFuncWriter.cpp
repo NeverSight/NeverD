@@ -1527,12 +1527,14 @@ void HighCWriter::writeExceptionAnnotation(const HighFunc &Func) {
   if (!Opts.EmitComments || !Func.ExceptionMetadata)
     return;
   const ExceptionFunction &EH = *Func.ExceptionMetadata;
+  const ExceptionAddressRange Code =
+      exceptionAnnotationCodeRange(Opts.Image, Func.Entry, EH);
   OS << "/* neverd.exception: encoding="
      << getExceptionEncodingName(EH.Encoding)
      << ", status=" << getExceptionParseStatusName(EH.ParseStatus)
      << ", personality=" << getExceptionPersonalityName(EH.Personality) << "\n";
-  OS << " * code=[0x" << llvm::utohexstr(EH.CodeRange.Begin) << ", 0x"
-     << llvm::utohexstr(EH.CodeRange.End) << ")";
+  OS << " * code=[0x" << llvm::utohexstr(Code.Begin) << ", 0x"
+     << llvm::utohexstr(Code.End) << ")";
   if (EH.UnwindInfoVA)
     OS << ", unwind=0x" << llvm::utohexstr(EH.UnwindInfoVA);
   OS << "\n";
