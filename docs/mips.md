@@ -1746,6 +1746,10 @@ end the local proofs. An unversioned register can yield a fresh unknown
 on each read and cannot carry a proof. HighIR and LLVM source emission
 share the word proof. Machine lifting still emits each check.
 
+The n32 epilogue may use `ADDIU` to restore SP. Its word check observes
+the bits of SP and leaves a private register save at `0(sp)` unobserved.
+An actual read of the saved bytes, even a narrower one, still counts.
+
 At a join, the proof checks each incoming value independently. Each must be
 a sign-extended scalar constant or the result of a sign extension in the
 matching predecessor, possibly copied into the destination register. This

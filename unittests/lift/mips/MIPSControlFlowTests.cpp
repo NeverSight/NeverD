@@ -26,6 +26,7 @@
 #include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MIPS/MIPSAccessChecks.h"
 #include "neverd/ir/med/MedCallTarget.h"
+#include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/loader/ELF/ELFLoader.h"
 
@@ -815,6 +816,50 @@ TEST(MIPSAccessChecks, AnUnversionedRegisterCanReadAFreshUnknown) {
     Op.Inputs[1].SSAVer = -1;
   findImpliedMIPSChecks(Func, Input.TheArch, Omit);
   EXPECT_TRUE(Omit.empty());
+}
+
+TEST(MIPSAccessChecks, AWordCheckOnSPDoesNotReadTheSaveAtSP) {
+  for (Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL})
+    for (bool Read : {false, true}) {
+      SCOPED_TRACE(testing::Message() << getArchName(A) << Read);
+      const uint32_t Words[] = {
+          0x27bdfff0,                       // addiu sp,sp,-16
+          0xffb00000,                       // sd s0,0(sp)
+          0x00808025,                       // move s0,a0
+          Read ? 0x8fa20000u : 0x66020007u, // lw v0,0(sp) or daddiu v0,s0,7
+          0xdfb00000,                       // ld s0,0(sp)
+          0x03e00008,                       // jr ra
+          0x27bd0010,                       // addiu sp,sp,16
+      };
+      const auto Low = build(image(Words, A));
+      ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+      auto Func = LowToMedConverter().convert(Low, A, BinaryFormat::ELF);
+      ASSERT_EQ(Func.FrameSize, 16);
+      ASSERT_EQ(Func.Blocks.size(), 1u);
+      MedOp *Save = nullptr;
+      MedOp *Check = nullptr;
+      for (auto &Op : Func.Blocks.front().Ops) {
+        if (Op.Opcode == NdOp::STORE)
+          Save = &Op;
+        if (Op.Addr == Low.Entry + sizeof(Words) - sizeof(uint32_t) &&
+            Op.Opcode == NdOp::INTRINSIC && Op.Inputs[0].isConst() &&
+            Op.Inputs[0].ConstVal == uint64_t(Intrinsic::MIPSRequireWord))
+          Check = &Op;
+      }
+      ASSERT_NE(Save, nullptr);
+      ASSERT_NE(Check, nullptr);
+      auto Marked = [&] {
+        Save->PrologueSave = false;
+        markCalleeSavePrologueSaves(Func, A, BinaryFormat::ELF);
+        return Save->PrologueSave;
+      };
+      EXPECT_EQ(Marked(), !Read);
+      Check->DoesNotReturn = true;
+      EXPECT_FALSE(Marked());
+      Check->DoesNotReturn = false;
+      Check->MemoryOrdering = NdMemoryOrdering::SequentiallyConsistent;
+      EXPECT_FALSE(Marked());
+    }
 }
 
 TEST(MIPSAccessChecks, AWordResultAndARepeatedArgumentKeepTheirUpperBits) {
