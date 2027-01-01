@@ -168,6 +168,27 @@
       },
       "operation": "→ address",
       "forms": ["address"],
+      "examples": [
+        {
+          "asm": "address",
+          "before": [["address", "0x1111"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1111"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["caller", "selfbalance", "balance"]
     },
     "and": {
@@ -242,6 +263,27 @@
           "ar": "أول وصول إلى عنوان داخل معاملة يكون باردًا ويكلف غازًا أكثر من الوصولات الدافئة اللاحقة (EIP-2929)."
         }
       ],
+      "examples": [
+        {
+          "asm": "push1 0x01\nbalance",
+          "before": [["balance", "0x2a"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2a"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["selfbalance", "address", "extcodesize"]
     },
     "basefee": {
@@ -261,6 +303,27 @@
       },
       "operation": "→ fee",
       "forms": ["basefee"],
+      "examples": [
+        {
+          "asm": "basefee",
+          "before": [["basefee", "0x1"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["gasprice", "blobbasefee"]
     },
     "blobbasefee": {
@@ -280,6 +343,27 @@
       },
       "operation": "→ fee",
       "forms": ["blobbasefee"],
+      "examples": [
+        {
+          "asm": "blobbasefee",
+          "before": [["blobbasefee", "0x1"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["basefee", "blobhash"]
     },
     "blobhash": {
@@ -318,6 +402,27 @@
       },
       "operation": "number → hash",
       "forms": ["blockhash"],
+      "examples": [
+        {
+          "asm": "push1 0x01\nblockhash",
+          "before": [["number", "0x1"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x0"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["number", "prevrandao"]
     },
     "byte": {
@@ -445,6 +550,27 @@
       },
       "operation": "destOffset, offset, size → (memory[destOffset:destOffset+size] = calldata[offset:offset+size])",
       "forms": ["calldatacopy"],
+      "examples": [
+        {
+          "asm": "push1 0x02\npush1 0x00\npush1 0x00\ncalldatacopy\npush1 0x00\nmload",
+          "before": [["calldata", "0xaabb"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xaabb000000000000000000000000000000000000000000000000000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["calldataload", "calldatasize", "codecopy"]
     },
     "calldataload": {
@@ -519,6 +645,27 @@
       },
       "operation": "→ size",
       "forms": ["calldatasize"],
+      "examples": [
+        {
+          "asm": "calldatasize",
+          "before": [["calldata", "0xaabb"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["calldataload", "calldatacopy"]
     },
     "caller": {
@@ -551,6 +698,27 @@
           "it": "msg.sender cambia con il tipo di chiamata: con call e staticcall il chiamante visto dal destinatario è il contratto chiamante, delegatecall mantiene il msg.sender originale e callcode lo imposta al contratto chiamante.",
           "ru": "msg.sender зависит от вида вызова: при call и staticcall вызываемый видит в качестве caller вызывающий контракт, delegatecall сохраняет исходный msg.sender, а callcode устанавливает вызывающий контракт.",
           "ar": "يتغير msg.sender بحسب نوع الاستدعاء: في call وstaticcall يرى المستدعى العقد المستدعي كـ caller، ويحتفظ delegatecall بـ msg.sender الأصلي، بينما يضبطه callcode على العقد المستدعي."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "caller",
+          "before": [["caller", "0x3333"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3333"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["origin", "delegatecall", "callvalue"]
@@ -587,6 +755,27 @@
           "ar": "تبدأ الدوال التي يجب ألا تستقبل إيثر عادةً بـ callvalue يتبعه jumpi إلى revert إذا لم يكن صفرًا؛ هكذا ينفّذ Solidity الدوال غير payable."
         }
       ],
+      "examples": [
+        {
+          "asm": "callvalue",
+          "before": [["callvalue", "0x2a"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2a"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["caller", "jumpi", "revert"]
     },
     "chainid": {
@@ -619,6 +808,27 @@
           "it": "Le firme e i dati tipizzati includono l'ID della catena in modo che una transazione o un permesso firmato per una catena non possa essere riprodotto su un'altra.",
           "ru": "Подписи и типизированные данные включают идентификатор цепи, чтобы транзакцию или разрешение, подписанные для одной цепи, нельзя было воспроизвести в другой.",
           "ar": "تتضمن التواقيع والبيانات المنمّطة معرّف السلسلة حتى لا يمكن إعادة تشغيل معاملة أو تصريح وُقّع لسلسلة على سلسلة أخرى."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "chainid",
+          "before": [["chainid", "0x1"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["origin"]
@@ -695,6 +905,27 @@
       },
       "operation": "destOffset, offset, size → (memory[destOffset:destOffset+size] = code[offset:offset+size])",
       "forms": ["codecopy"],
+      "examples": [
+        {
+          "asm": "push1 0x01\npush1 0x00\npush1 0x00\ncodecopy\npush1 0x00\nmload",
+          "before": [["code", "0x5b"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5b00000000000000000000000000000000000000000000000000000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["codesize", "extcodecopy", "return"]
     },
     "codesize": {
@@ -714,6 +945,27 @@
       },
       "operation": "→ size",
       "forms": ["codesize"],
+      "examples": [
+        {
+          "asm": "codesize",
+          "before": [["code", "0x60015b"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["codecopy", "extcodesize"]
     },
     "coinbase": {
@@ -733,6 +985,27 @@
       },
       "operation": "→ address",
       "forms": ["coinbase"],
+      "examples": [
+        {
+          "asm": "coinbase",
+          "before": [["coinbase", "0x4444"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x4444"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["number", "timestamp"]
     },
     "create": {
@@ -1014,6 +1287,26 @@
           "ar": "بعض قيم البايت الفوري غير صالحة وتوقف التنفيذ بخطأ. يحتاج رمز العملية إلى تفرع Amsterdam (EIP-8024)."
         }
       ],
+      "examples": [
+        {
+          "asm": "push1 0x01\npush1 0x02\ndup1\ndup1\ndup1\ndup1\ndup1\ndup1\ndup1\ndup1\ndup1\ndup1\ndup1\ndup1\ndup1\ndup1\ndup1\ndupn 17",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["dup", "swapn", "exchange"]
     },
     "eq": {
@@ -1103,6 +1396,26 @@
           "ar": "بعض قيم البايت الفوري غير صالحة وتوقف التنفيذ بخطأ. يحتاج رمز العملية إلى تفرع Amsterdam (EIP-8024)."
         }
       ],
+      "examples": [
+        {
+          "asm": "push1 0x01\npush1 0x02\npush1 0x03\nexchange 1 2",
+          "report": ["stack[0]", "stack[1]", "stack[2]"],
+          "after": [["stack[0]", "0x3"], ["stack[1]", "0x1"], ["stack[2]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["swap", "swapn", "dupn"]
     },
     "exp": {
@@ -1177,6 +1490,27 @@
           "ar": "أول وصول إلى عنوان داخل معاملة يكون باردًا ويكلف غازًا أكثر من الوصولات الدافئة اللاحقة (EIP-2929)."
         }
       ],
+      "examples": [
+        {
+          "asm": "push1 0x01\npush1 0x00\npush1 0x00\npush1 0x01\nextcodecopy\npush1 0x00\nmload",
+          "before": [["code", "0x5b"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5b00000000000000000000000000000000000000000000000000000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["extcodesize", "extcodehash", "codecopy"]
     },
     "extcodehash": {
@@ -1209,6 +1543,27 @@
           "it": "Il primo accesso a un indirizzo in una transazione è freddo e costa più gas degli accessi successivi (caldi) (EIP-2929).",
           "ru": "Первое обращение к адресу в транзакции «холодное» и стоит больше газа, чем последующие «тёплые» (EIP-2929).",
           "ar": "أول وصول إلى عنوان داخل معاملة يكون باردًا ويكلف غازًا أكثر من الوصولات الدافئة اللاحقة (EIP-2929)."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "push1 0x01\nextcodehash",
+          "before": [["code", "0x60015b"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x4fe74853d89461e0199903df10242231787fa3889194cc2b419607dc1ba46a62"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["extcodesize", "sha3"]
@@ -1258,6 +1613,27 @@
           "ar": "الحجم 0 لا يثبت أن العنوان حساب عادي: العقد الذي ما زال ينفّذ مُنشئه لا يملك شيفرة منشورة بعد، فيُقرأ أيضًا 0."
         }
       ],
+      "examples": [
+        {
+          "asm": "push1 0x01\nextcodesize",
+          "before": [["code", "0x60015b"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["extcodehash", "extcodecopy", "codesize"]
     },
     "gas": {
@@ -1292,6 +1668,27 @@
           "ar": "تستخدمه العقود لتقرر مقدار الغاز الذي تمرره مع الاستدعاء. منذ EIP-150 لا يستطيع الاستدعاء تمرير أكثر من 63/64 من الغاز المتبقي، فتُحدّ الكمية المطلوبة."
         }
       ],
+      "examples": [
+        {
+          "asm": "gas",
+          "before": [["gas", "0x100000"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x100000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["call", "staticcall"]
     },
     "gaslimit": {
@@ -1311,6 +1708,27 @@
       },
       "operation": "→ limit",
       "forms": ["gaslimit"],
+      "examples": [
+        {
+          "asm": "gaslimit",
+          "before": [["gaslimit", "0x1000000"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["gas"]
     },
     "gasprice": {
@@ -1330,6 +1748,27 @@
       },
       "operation": "→ price",
       "forms": ["gasprice"],
+      "examples": [
+        {
+          "asm": "gasprice",
+          "before": [["gasprice", "0x1"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["basefee", "origin"]
     },
     "gt": {
@@ -1508,6 +1947,26 @@
           "ar": "الوجهة قيمة وقت تشغيل لا معامل، لذا يجب على مفكك الترجمة استنتاج أي jumpdest تصل إليه من تعليمة push التي غذّتها. وتُترجم استدعاءات الدوال الداخلية وعوداتها إلى قفزة نحو عنوان عودة مدفوع."
         }
       ],
+      "examples": [
+        {
+          "asm": "push1 0x05\njump\npush1 0x01\njumpdest\npush1 0x07",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["jumpi", "jumpdest", "pc"]
     },
     "jumpdest": {
@@ -1540,6 +1999,26 @@
           "it": "Un byte jumpdest dentro i dati di un push non conta: le destinazioni valide si trovano scorrendo il codice e saltando i dati dei push.",
           "ru": "Байт jumpdest внутри данных push не считается: допустимые адреса находят, просматривая код и пропуская данные push.",
           "ar": "بايت jumpdest داخل بيانات push لا يُحتسب: تُعثر على الوجهات الصالحة بمسح الشيفرة وتخطي بيانات push."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "jumpdest\npush1 0x07",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["jump", "jumpi"]
@@ -1576,6 +2055,26 @@
           "ar": "هذا هو الفرع الشرطي الوحيد في EVM. تتحول عبارة if عادةً إلى iszero يليه jumpi يتجاوز الجسم، ويُحسب الشرط بتعليمة مقارنة."
         }
       ],
+      "examples": [
+        {
+          "asm": "push1 0x01\npush1 0x07\njumpi\npush1 0x01\njumpdest\npush1 0x07",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["jump", "jumpdest", "iszero"]
     },
     "log": {
@@ -1608,6 +2107,26 @@
           "it": "Così funzionano gli eventi di Solidity: l'argomento 0 è normalmente l'hash Keccak-256 della firma dell'evento, gli argomenti indicizzati seguono come argomenti ulteriori e i restanti argomenti sono codificati in ABI nei dati. I contratti non possono rileggere i log; solo gli strumenti fuori dalla catena possono.",
           "ru": "Так работают события Solidity: топик 0 обычно — хеш Keccak-256 сигнатуры события, индексированные аргументы идут следующими топиками, а остальные аргументы кодируются в ABI и попадают в данные. Контракты не могут читать журналы обратно; это умеют только внецепочечные инструменты.",
           "ar": "هكذا تعمل أحداث Solidity: الموضوع 0 عادةً هو تجزئة Keccak-256 لتوقيع الحدث، وتأتي الوسائط المفهرسة كمواضيع إضافية، وتُرمَّز بقية الوسائط بـ ABI في البيانات. لا تستطيع العقود قراءة السجلات؛ وحدها الأدوات خارج السلسلة تستطيع."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "push1 0x07\npush1 0x00\npush1 0x00\nlog0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["sha3", "sstore", "mstore"]
@@ -1835,6 +2354,26 @@
       },
       "operation": "→ size",
       "forms": ["msize"],
+      "examples": [
+        {
+          "asm": "push1 0x01\npush1 0x00\nmstore8\nmsize",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x20"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["mload", "mstore"]
     },
     "mstore": {
@@ -2129,6 +2668,27 @@
           "ar": "تزداد أرقام الكتل بمقدار واحد لكل كتلة، لكن لا ينبغي للعقود قياس الوقت بها: زمن الكتلة ليس ثابتًا بين السلاسل."
         }
       ],
+      "examples": [
+        {
+          "asm": "number",
+          "before": [["number", "0x1"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["timestamp", "blockhash"]
     },
     "or": {
@@ -2203,6 +2763,27 @@
           "ar": "لا تستخدم tx.origin للتفويض: إذا استدعى المستخدم عقدًا خبيثًا فيمكنه استدعاء عقدك وسيبقى tx.origin هو المستخدم. استخدم msg.sender (caller) بدلًا منه."
         }
       ],
+      "examples": [
+        {
+          "asm": "origin",
+          "before": [["origin", "0x2222"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2222"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["caller"]
     },
     "pc": {
@@ -2222,6 +2803,26 @@
       },
       "operation": "→ pc",
       "forms": ["pc"],
+      "examples": [
+        {
+          "asm": "push0\npop\npc",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["jump", "jumpdest"]
     },
     "pop": {
@@ -2294,6 +2895,27 @@
           "it": "Prima di The Merge (Paris) questo opcode si chiamava difficulty e restituiva la difficoltà della proof of work; da allora restituisce la casualità della beacon chain (EIP-4399). Un produttore di blocchi può influenzarlo, quindi è casualità debole per qualsiasi cosa di valore.",
           "ru": "До Merge (Paris) этот опкод назывался difficulty и возвращал сложность proof-of-work; теперь он возвращает случайность beacon-цепи (EIP-4399). Производитель блока может на неё влиять, поэтому это слабая случайность для всего ценного.",
           "ar": "قبل الدمج (Paris) كان رمز العملية هذا يسمى difficulty ويعيد صعوبة إثبات العمل؛ ومنذ ذلك يعيد عشوائية سلسلة beacon (EIP-4399). يستطيع منتج الكتلة التأثير فيه، فهو عشوائية ضعيفة لأي شيء ذي قيمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "prevrandao",
+          "before": [["prevrandao", "0x1"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["blockhash", "timestamp"]
@@ -2384,6 +3006,26 @@
           "ar": "أُضيف بواسطة EIP-3855 (Shanghai) لأن دفع الصفر شائع جدًا: يكلف 2 غاز وبايتًا واحدًا، مقابل 3 غاز وبايتين لـ push1 0x00."
         }
       ],
+      "examples": [
+        {
+          "asm": "push0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x0"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["push", "pop"]
     },
     "return": {
@@ -2403,6 +3045,26 @@
       },
       "operation": "offset, size → (halt, output = memory[offset:offset+size])",
       "forms": ["return"],
+      "examples": [
+        {
+          "asm": "push1 0x07\npush1 0x00\npush1 0x00\nreturn\npush1 0x01",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["stop", "revert", "create"]
     },
     "returndatacopy": {
@@ -2422,6 +3084,27 @@
       },
       "operation": "destOffset, offset, size → (memory[destOffset:destOffset+size] = returndata[offset:offset+size])",
       "forms": ["returndatacopy"],
+      "examples": [
+        {
+          "asm": "push1 0x02\npush1 0x00\npush1 0x00\nreturndatacopy\npush1 0x00\nmload",
+          "before": [["returndata", "0xaabb"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xaabb000000000000000000000000000000000000000000000000000000000000"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["returndatasize", "call", "calldatacopy"]
     },
     "returndatasize": {
@@ -2441,6 +3124,27 @@
       },
       "operation": "→ size",
       "forms": ["returndatasize"],
+      "examples": [
+        {
+          "asm": "returndatasize",
+          "before": [["returndata", "0xaabb"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["returndatacopy", "call"]
     },
     "revert": {
@@ -2473,6 +3177,26 @@
           "it": "Le istruzioni require e revert di Solidity vengono compilate in esso. I dati di errore iniziano di solito con il selettore di 4 byte 0x08c379a0 di Error(string) seguito dal messaggio codificato in ABI, oppure con 0x4e487b71 di Panic(uint256) per un'asserzione o un controllo aritmetico fallito.",
           "ru": "Операторы require и revert в Solidity компилируются в него. Данные ошибки обычно начинаются с 4-байтового селектора 0x08c379a0 для Error(string) и ABI-кодированного сообщения либо с 0x4e487b71 для Panic(uint256) при неудачной проверке или арифметической проверке.",
           "ar": "تُترجم عبارتا require وrevert في Solidity إليه. وتبدأ بيانات الخطأ عادةً بالمحدّد ذي 4 بايتات 0x08c379a0 للدالة Error(string) يليه الرسالة المرمَّزة بـ ABI، أو بـ 0x4e487b71 للدالة Panic(uint256) عند فشل تأكيد أو فحص حسابي."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "push1 0x07\npush1 0x00\npush1 0x00\nrevert\npush1 0x01",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["return", "invalid", "stop"]
@@ -2625,6 +3349,27 @@
           "ar": "يقرأ رصيد العقد قيد التنفيذ مباشرة، وهو أرخص من address متبوعًا بـ balance."
         }
       ],
+      "examples": [
+        {
+          "asm": "selfbalance",
+          "before": [["balance", "0x2a"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2a"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["balance", "address"]
     },
     "selfdestruct": {
@@ -2691,6 +3436,27 @@
           "it": "I confronti inseriscono una parola completa a 256 bit che vale esattamente 0 o 1, quindi il risultato può alimentare direttamente jumpi.",
           "ru": "Сравнения помещают полное 256-битное слово, равное ровно 0 или 1, поэтому результат можно сразу передать в jumpi.",
           "ar": "تدفع المقارنات كلمة كاملة بحجم 256 بت قيمتها 0 أو 1 بالضبط، فيمكن تمرير النتيجة مباشرة إلى jumpi."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "sgt",
+          "before": [["stack[0]", "0x3"], ["stack[1]", "0x2"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ],
       "see": ["gt", "slt"]
@@ -2972,6 +3738,27 @@
       },
       "operation": "→ slot",
       "forms": ["slotnum"],
+      "examples": [
+        {
+          "asm": "slotnum",
+          "before": [["slotnum", "0x1"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["number", "timestamp"]
     },
     "slt": {
@@ -3194,6 +3981,26 @@
       },
       "operation": "→ (halt)",
       "forms": ["stop"],
+      "examples": [
+        {
+          "asm": "push1 0x07\nstop\npush1 0x01",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["return", "revert", "invalid"]
     },
     "sub": {
@@ -3336,6 +4143,26 @@
           "ar": "بعض قيم البايت الفوري غير صالحة وتوقف التنفيذ بخطأ. يحتاج رمز العملية إلى تفرع Amsterdam (EIP-8024)."
         }
       ],
+      "examples": [
+        {
+          "asm": "push1 0x01\npush1 0x02\ndup1\ndup1\ndup1\ndup1\ndup1\ndup1\ndup1\ndup1\ndup1\ndup1\ndup1\ndup1\ndup1\ndup1\ndup1\ndup1\nswapn 17",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["swap", "dupn", "exchange"]
     },
     "timestamp": {
@@ -3370,6 +4197,27 @@
           "ar": "يستطيع منتجو الكتل إزاحة الطابع الزمني ببضع ثوانٍ، فهو ليس مصدر عشوائية موثوقًا ولا ساعة دقيقة."
         }
       ],
+      "examples": [
+        {
+          "asm": "timestamp",
+          "before": [["timestamp", "0x1"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["number"]
     },
     "tload": {
@@ -3389,6 +4237,27 @@
       },
       "operation": "key → transient[key]",
       "forms": ["tload"],
+      "examples": [
+        {
+          "asm": "push1 0x01\ntload",
+          "before": [["transient[1]", "0x9"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x9"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
+      ],
       "see": ["tstore", "sload"]
     },
     "tstore": {

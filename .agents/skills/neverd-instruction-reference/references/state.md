@@ -19,23 +19,23 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
 
   | Family | Entries | Aliases | Examples | Run |
   | --- | ---: | ---: | ---: | ---: |
-  | x86, x86-64 | 1,025 | 715 | 546 | 531 |
-  | AArch64 | 785 | 416 | 530 | 516 |
-  | ARM (A32/T32) | 472 | 55 | 370 | 355 |
-  | MIPS | 392 | 778 | 216 | 195 |
-  | RISC-V | 462 | 876 | 347 | 206 |
-  | PowerPC | 847 | 579 | 655 | 297 |
-  | EVM | 89 | 1 | 40 | 40 |
-  | Solana SBF | 80 | 0 | 83 | 83 |
-  | JVM | 202 | 0 | 36 | 36 |
-  | Dalvik / DEX | 224 | 0 | 50 | 50 |
-  | CPython bytecode | 258 | 0 | 11 | 11 |
-  | Lua | 89 | 0 | 7 | 7 |
-  | LuaJIT | 96 | 0 | 6 | 6 |
-  | Luau | 94 | 0 | 6 | 6 |
-  | Classic Lua | 203 | 0 | 15 | 15 |
-  | WebAssembly | 496 | 0 | 12 | 12 |
-  | CIL | 218 | 0 | 31 | 31 |
+  | x86, x86-64 | 1,025 | 715 | 736 | 607 |
+  | AArch64 | 796 | 430 | 617 | 525 |
+  | ARM (A32/T32) | 472 | 55 | 473 | 440 |
+  | MIPS | 392 | 778 | 255 | 199 |
+  | RISC-V | 462 | 876 | 407 | 206 |
+  | PowerPC | 847 | 579 | 688 | 297 |
+  | EVM | 89 | 1 | 82 | 82 |
+  | Solana SBF | 80 | 0 | 84 | 84 |
+  | JVM | 202 | 0 | 181 | 181 |
+  | Dalvik / DEX | 224 | 0 | 163 | 163 |
+  | CPython bytecode | 258 | 0 | 122 | 122 |
+  | Lua | 89 | 0 | 66 | 66 |
+  | LuaJIT | 96 | 0 | 63 | 63 |
+  | Luau | 94 | 0 | 58 | 58 |
+  | Classic Lua | 203 | 0 | 152 | 152 |
+  | WebAssembly | 496 | 0 | 426 | 426 |
+  | CIL | 218 | 0 | 175 | 175 |
   | AVR | 110 | 0 | 110 | 110 |
   | M68000 | 158 | 0 | 158 | 148 |
   | SPARC | 410 | 0 | 410 | 396 |
@@ -49,8 +49,10 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
   279 and 199 names). M68000 size suffixes, SPARC comma suffixes and Cell SPU
   interrupt, prefetch and channel-sync suffixes are candidate readings, not
   entry keys. Each bytecode summary states the opcode's effect in
-  all 11 languages. The bytecode evaluators run an integer subset, so many
-  entries have no example. JVM opcode `0xc9` is named `jsr_w`, matching the
+  all 11 languages. The bytecode evaluators run an integer subset, IEEE
+  floating-point bits, a small array or table heap, classic-Lua locals and
+  WebAssembly linear memory and SIMD, so many entries that need a call
+  or a garbage-collected object still have no example. JVM opcode `0xc9` is named `jsr_w`, matching the
   decoder. Dalvik `rsub-int` is `vA = literal - vB`. MIPS, RISC-V, PowerPC and AArch64 answer every name the
   engine's Capstone prints (1,231, 1,508, 1,633 and 1,527 names); x86-64 and
   ARM lack four names between them (`fstpnce`, `rmpchkd` and the two ARM
@@ -73,9 +75,9 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
    1.0 to 2.5 s of wall time per lookup, of which 0.34 s was CPU; the rest is not
    explained. Later lookups in the same process reuse the parsed data. The
    worker was not measured.
-2. **617 of 4,117 examples are worked out by hand.** No machine ran them and
-   `check` cannot compare them with one. PowerPC 358 of 655, RISC-V 141 of 347,
-   MIPS 21, ARM 15, x86 15, AArch64 14, M68000 10, SPARC 14,
+2. **955 of 5,904 examples are worked out by hand.** No machine ran them and
+   `check` cannot compare them with one. PowerPC 391 of 688, RISC-V 201 of 407,
+   x86 129, AArch64 92, MIPS 56, ARM 33, M68000 10, SPARC 14,
    Xtensa 19 and Cell SPU 10. Their notes say so in every language, but
    a slip in one stays undetected. An independent evaluator written for the
    audit (not in the repository) re-derived 443 of the PowerPC and RISC-V
@@ -96,8 +98,8 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
    example onto the Rosetta 2 oracle errored on `call`, `repe cmpsb` and `enter`
    and once hung, leaving processes only a reboot removes. The default path
    (Unicorn first, the oracle for VEX, EVEX and Unicorn's rejections) is
-   unaffected: a full `run` without `--write` of all 3,500 runnable examples
-   reported no failure.
+   unaffected: a full `run` without `--write` of the runnable examples
+   reported no failure after the last recorded write.
 6. **The coverage figures cannot be reproduced from the repository.** The
    sampling scripts, the corpora and the vocabulary sweeps (see "How the
    vocabulary was swept" below) live outside the tree, and `check` does not keep
@@ -123,7 +125,7 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
    funnel shifts, IFMA, VNNI, 4VNNIW, 4FMAPS, scatters, prefetches, `vpcmp*`),
    AVX512ER, 3DNow!, FMA4 and XOP were authored offline: the decoder confirms
    every name and operand shape, but no machine runs these instructions here
-   (no entry of them has an example), and the semantics came from the author's
+   (a few basic AVX-512 ones have hand-worked examples), and the semantics came from the author's
    knowledge. Some texts are worded on purpose to claim no more than that
    knowledge: `vfixupimm*` (the response list), `vdbpsadbw`, `vp4dpwssd` and
    `v4fmaddps` (register-block operands), the AMX and PadLock entries,
@@ -133,8 +135,8 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
    The RISC-V batches that closed the vocabulary (132 entries, 876 aliases) were
    authored the same way, offline, from the author's knowledge of the vector,
    vector crypto, hypervisor, cache-block, `Svinval`, `Zawrs` and CORE-V
-   specifications: the decoder confirms every name and operand shape, and none
-   of those 132 entries has an example. The follow-up below checked several
+   specifications: the decoder confirms every name and operand shape, and 60 of
+   those 132 entries have a hand-worked example. The follow-up below checked several
    vector crypto and fixed-point entries against the specifications. Open
    checks include the element-group arrangement of `vsha2*` and `vsm3*`
    and the CORE-V behaviour of `cv.bitrev`, `cv.clb`, `cv.macsn` and its
@@ -147,7 +149,8 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
    release 6 forms, the TLB, system, multithreading, virtualization and EVA
    instructions, MIPS16, the paired-single, MSA and DSP extensions, microMIPS
    and the MIPS I and II coprocessor 3 loads and stores) were authored the same
-   way. Only `drotr32` and `drotrv` of them have an example. Where the author
+   way. `drotr32`, `drotrv` and 35 release 6 and MSA entries of them have a
+   hand-worked example. Where the author
    was unsure the text claims less: the MSA division by zero, the microMIPS
    16-bit register subset and delay-slot rules, and which release each `tlbinv`
    and `tlbinvf` form needs. Read them against the manuals before relying on
@@ -162,8 +165,8 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
    memory, the TLB and SLB instructions, `wait`, `nap`, `stop`, `rfebb` and
    Dense Math) were authored the same way, offline: the decoder and the LLVM and
    Capstone PowerPC tables confirm every name, operand shape and architecture
-   level, no machine runs these instructions here, and none of the 293 entries
-   has an example. Where the author was unsure the text claims less: `subfus`
+   level, no machine runs these instructions here, and 33 of the 293 entries
+   have a hand-worked example. Where the author was unsure the text claims less: `subfus`
    (the saturation and its `L` field), the Dense Math entries
    (`dmxxextfdmr512`, `dmxxextfdmr256`, `dmmr`) and the other unpublished ISA
    Future entries (`lxvprl` and the like), which say the details are not
@@ -332,7 +335,7 @@ Quote numbers from `python3 scripts/isa_help.py stats`, not from memory.
   `facle` and `faclt` reach the absolute-compare entry with a note about
   their reversed source operands. The instruction pages and the saved
   decoder sweep document different vocabularies. The other 25 names from
-  the list of missing Arm spellings still need entries.
+  the list of missing Arm spellings now have entries.
 - The RISC-V check read `vaeskf1.vi`/`vaeskf2.vi`, `vsm4k.vi`,
   `vwsll`, `vssrl`/`vssra` and `vnclip`/`vnclipu` against the ratified
   vector and vector cryptography specifications. The notes now explain
@@ -417,7 +420,7 @@ instruction pages.
   the six `*tmopa` probes above.
 
 These checks cover the listed operand shapes and inputs. They run outside the
-reference's worked-example runner. The 25 names still need reference entries.
+reference's worked-example runner. The 25 names now have reference entries.
 Local fixtures, raw state and the QEMU patch are in
 `build-gui-lowir-dev/isaaudit/sve-sme-runtime.DntaIF/`.
 
@@ -497,48 +500,25 @@ Ordered by what protects the data first, then what widens it.
    recipe for the corpora, disassembled with the engine's Capstone and not the
    Python package (defect 6). Then the guide's tables can say how to refresh
    them, and a test can hold the AArch64 vocabulary at zero missing.
-4. **Add examples to the entries that lack one: 1,611 of 4,152** (x86 497,
-   PowerPC 294, AArch64 275, MIPS 183, ARM 159, RISC-V 151, EVM 51, SBF 1). Most of
-   the entries added by the audit have none. Take the ones a runner here can
-   already run first. The itemised counts below were taken before the audit
-   and are stale for x86, AArch64 and ARM; the x86 entries added since (AVX-512,
-   AMX, 3DNow!, XOP, FMA4, PadLock) need a CPU or emulator that executes them.
-   - x86 313: system 82, AVX-512 opmask `k*` 51 and x87 45 (neither emulator
-     runs the first; Unicorn cannot report `st(i)`, so an x87 example would
-     report through memory), prefixes 11, and 124 others. Among those, SSE
-     entries a runner should handle (`mpsadbw`, `pmaddubsw`, `pmulhrsw`,
-     `pshufw`, `phminposuw`, `pcmpistri`, `movntdq`, `ldmxcsr`, `crc32`) and ADX
-     (`adcx`, `adox`). Some have no state worth recording: `rcpps` and `rsqrtps`
-     are approximations, `rdrand` and `rdtscp` are not repeatable.
-   - AArch64 275: the 123 entries that closed the SVE, SVE2, SME and SME2
-     vocabulary (`Arm64Runner` covers neither SVE nor SME, and QEMU 5, behind
-     Unicorn, has no SVE2 or SME: enable SVE in the runner first and hand-work
-     the rest), and 152 older ones: SVE and SVE2 (`ld1b`,
-     `cntb`, `index`, `ptrue`, `whilelo`, ...), SM3 and SM4 9, I8MM 5 (`smmla`,
-     `ummla`, `usmmla`, `sudot`, `usdot`), the memory-tagging instructions
-     (`addg`, `subg`, `ldg`, `stg`, ...; Unicorn has no MTE), the Guarded
-     Control Stack, the system, cache, barrier and hint instructions (`at`,
-     `dc`, `ic`, `tlbi`, `hvc`, `smc`, `csdb`, ...), `ld64b`, `st64b`, the
-     `rcw*` atomics and `bc.cond`.
-   - EVM 51: the environment, call, create and code opcodes need a chain state;
-     give the evaluator a fixed mock environment, or write stack-effect examples
-     without a `report`. Others need none and are worth a look first (`push0`,
-     `sgt`, `msize`, `pc`, `jump`, `jumpi`, `jumpdest`, `dupn`, `swapn`,
-     `exchange`, `stop`, `log`).
-   - RISC-V 151: the vector extension 87 and CORE-V 36 (no emulator here runs
-     either; hand-work them against the specifications and keep the rule that
-     `after` is recorded, never typed), scalar crypto 9, system and
-     hypervisor 15 (`hlv.b`, `hsv.b`, `sfence.vma`, `sinval.vma`, `wfi`, `mret`,
-     `sret`, `dret`, `cbo.clean`, `cbo.zero`, ...), `slli64`, `srai64`,
-     `srli64`, `nop`.
-   - ARM 16 (coprocessor, `rfe*`, `srs*`, `cps`), MIPS 14 before the
-     vocabulary was closed (COP2, `dadd`, `daddi`, `dsub`, `prefx`, `synci`) and
-     the 169 entries added since (MSA, DSP, microMIPS, release 6, system: no
-     emulator here runs them), PowerPC 294 (`ptesync` and the 293 entries that
-     closed the vocabulary: the emulator has no vector, VSX, decimal or
-     transactional-memory unit; try the scalar integer additions first, such as
-     `setb`, `addex`, `darn`, `brd` and `cfuged`, on a runner that executes Power
-     ISA 3.0 and 3.1), SBF 1 (`callx`).
+4. **Add examples to the entries that lack one: 1,541 of 7,199** (x86 307, PowerPC 261, AArch64 199, MIPS 144, Python 136, RISC-V 91, WASM 70, DEX 61, ARM 56, classic Lua 51, CIL 43, Luau 36, LuaJIT 33, Lua 23, JVM 21, EVM 9).
+   Most entries the runners here can execute have one. The rest need another
+   oracle or hand work; keep the rule that `after` is recorded, never typed.
+   - x86: system instructions, prefixes, AMX, SHA-NI, 3DNow!, XOP, FMA4,
+     PadLock, the AVX2 gathers (the native oracle cannot relocate a base
+     register) and the remaining AVX-512 entries. `rcpps` and `rsqrtps` are
+     approximations, `rdrand` and `rdtscp` are not repeatable.
+   - AArch64: SVE2, SME and SME2 (`Arm64Runner` covers neither SVE nor SME),
+     SM3, memory tagging, the Guarded Control Stack, system, cache, barrier
+     and hint instructions, `ld64b`, `st64b`, the `rcw*` atomics and `bc.cond`.
+   - ARM: coprocessor, `rfe*`, `srs*`, `cps` and the Armv8-M and Armv8.1-M
+     security and loop instructions.
+   - MIPS: DSP, microMIPS, MIPS16, the remaining MSA entries and system
+     instructions. RISC-V: vector crypto, widening and segmented vector forms,
+     scalar crypto, system and hypervisor instructions. PowerPC: the remaining
+     AltiVec and VSX entries, decimal floating point, BCD and transactional
+     memory.
+   - EVM: the call and create opcodes, `blobhash`, `invalid` and
+     `selfdestruct`. Bytecode: calls, objects, exceptions and runtime hooks.
 5. **Write the missing entries.** The guide's "Limits" lists what answers
    `no_entry`, with the counts of the vocabulary table: x86-64 2 names
    (`fstpnce` and `rmpchkd`, left out on purpose) and, outside the figures, ARM
@@ -549,9 +529,8 @@ Ordered by what protects the data first, then what widens it.
    audits cover the 328 SVE and SME entries that the vocabulary sweeps
    wrote or extended. The follow-up added six Arm aliases and executed
    representatives of newer forms. Open work includes checking remaining
-   operand variants, giving the entries worked examples, and describing
-   the 25 Arm names from the earlier list (`expand`, `firstp`, `lastp`, `bfscale`,
-   `pmlal`, the `*mop4*` and `*tmopa` outer products, `aesemc` and `aesdimc`).
+   operand variants and giving the entries worked examples. The 25 Arm names
+   from the earlier list now have entries.
    Take the rest in order of how often real code uses them. A family with
    regular operand suffixes (PowerPC `xvadddp`) can either get a candidate rule in
    `InstructionHelp.cpp` so that one entry answers all spellings, or a

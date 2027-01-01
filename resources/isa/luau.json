@@ -86,6 +86,27 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r1, 2\naddk r0, r1, k0",
+          "before": [["k0", "3"]],
+          "report": ["r0"],
+          "after": [["r0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "and": {
@@ -119,6 +140,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r1, 5\nloadn r2, 7\nand r0, r1, r2",
+          "report": ["r0"],
+          "after": [["r0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "andk": {
@@ -151,6 +192,27 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r1, 5\nandk r0, r1, k0",
+          "before": [["k0", "7"]],
+          "report": ["r0"],
+          "after": [["r0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -449,6 +511,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r1, 8\nloadn r2, 2\ndiv r0, r1, r2",
+          "report": ["r0"],
+          "after": [["r0", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "divk": {
@@ -482,6 +564,27 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r1, 8\ndivk r0, r1, k0",
+          "before": [["k0", "2"]],
+          "report": ["r0"],
+          "after": [["r0", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "divrk": {
@@ -514,6 +617,27 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r2, 2\ndivrk r0, k0, r2",
+          "before": [["k0", "8"]],
+          "report": ["r0"],
+          "after": [["r0", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1010,6 +1134,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r0, 0\nloadn r1, 3\nloadn r2, 1\nloadn r3, 1\nfornprep r1, done\nbody:\nadd r0, r0, r3\nfornloop r1, body\ndone:\nnop",
+          "report": ["r0"],
+          "after": [["r0", "0x6"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "fornprep": {
@@ -1043,6 +1187,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r0, 0\nloadn r1, 3\nloadn r2, 1\nloadn r3, 1\nfornprep r1, done\nbody:\nadd r0, r0, r3\nfornloop r1, body\ndone:\nnop",
+          "report": ["r0"],
+          "after": [["r0", "0x6"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "getglobal": {
@@ -1075,6 +1239,26 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r1, 7\nsetglobal r1, 0\ngetglobal r0, 0",
+          "report": ["r0"],
+          "after": [["r0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1142,6 +1326,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "newtable r1, 0, 0\nloadn r2, 1\nloadn r0, 7\nsettable r0, r1, r2\ngettable r3, r1, r2",
+          "report": ["r3"],
+          "after": [["r3", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "gettableks": {
@@ -1175,6 +1379,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "newtable r1, 0, 0\nloadn r2, 7\nsettableks r2, r1, x\ngettableks r0, r1, x",
+          "report": ["r0"],
+          "after": [["r0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "gettablen": {
@@ -1207,6 +1431,26 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "newtable r1, 0, 0\nloadn r0, 7\nsettablen r0, r1, 0\ngettablen r2, r1, 0",
+          "report": ["r2"],
+          "after": [["r2", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1274,6 +1518,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r1, 7\nsetupval r1, 0\ngetupval r0, 0",
+          "report": ["r0"],
+          "after": [["r0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "getvarargs": {
@@ -1340,6 +1604,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r1, 7\nloadn r2, 2\nidiv r0, r1, r2",
+          "report": ["r0"],
+          "after": [["r0", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "idivk": {
@@ -1372,6 +1656,27 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r1, 7\nidivk r0, r1, k0",
+          "before": [["k0", "2"]],
+          "report": ["r0"],
+          "after": [["r0", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1406,6 +1711,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r0, 1\njump done\nloadn r0, 2\ndone:\nloadn r1, 3",
+          "report": ["r0", "r1"],
+          "after": [["r0", "0x1"], ["r1", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "jumpback": {
@@ -1438,6 +1763,26 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "jump start\nback:\nloadn r1, 5\nreturn r0, 3\nstart:\nloadn r0, 1\njumpback back",
+          "report": ["r0", "r1"],
+          "after": [["r0", "0x1"], ["r1", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1472,6 +1817,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r0, 1\njumpif r0, taken\nloadn r1, 2\ntaken:\nloadn r1, 5",
+          "report": ["r1"],
+          "after": [["r1", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "jumpifeq": {
@@ -1504,6 +1869,26 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r0, 3\nloadn r1, 3\njumpifeq r0, r1, taken\nloadn r2, 2\ntaken:\nloadn r2, 5",
+          "report": ["r2"],
+          "after": [["r2", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1538,6 +1923,27 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r1, 3\njumpifeqk r1, k0, taken\nloadn r0, 2\ntaken:\nloadn r0, 5",
+          "before": [["k0", "3"]],
+          "report": ["r0"],
+          "after": [["r0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "jumpifle": {
@@ -1570,6 +1976,26 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r0, 2\nloadn r1, 2\njumpifle r0, r1, taken\nloadn r2, 2\ntaken:\nloadn r2, 5",
+          "report": ["r2"],
+          "after": [["r2", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1604,6 +2030,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r0, 2\nloadn r1, 7\njumpiflt r0, r1, taken\nloadn r2, 2\ntaken:\nloadn r2, 5",
+          "report": ["r2"],
+          "after": [["r2", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "jumpifnot": {
@@ -1636,6 +2082,26 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadnil r0\njumpifnot r0, taken\nloadn r1, 2\ntaken:\nloadn r1, 5",
+          "report": ["r1"],
+          "after": [["r1", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1670,6 +2136,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r1, 3\nloadn r2, 4\njumpifnoteq r1, r2, taken\nloadn r0, 2\ntaken:\nloadn r0, 5",
+          "report": ["r0"],
+          "after": [["r0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "jumpifnoteqk": {
@@ -1702,6 +2188,27 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r1, 3\njumpifnoteqk r1, k0, taken\nloadn r0, 2\ntaken:\nloadn r0, 5",
+          "before": [["k0", "4"]],
+          "report": ["r0"],
+          "after": [["r0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1736,6 +2243,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r0, 7\nloadn r1, 2\njumpifnotle r0, r1, taken\nloadn r2, 2\ntaken:\nloadn r2, 5",
+          "report": ["r2"],
+          "after": [["r2", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "jumpifnotlt": {
@@ -1769,6 +2296,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r0, 7\nloadn r1, 2\njumpifnotlt r0, r1, taken\nloadn r2, 2\ntaken:\nloadn r2, 5",
+          "report": ["r2"],
+          "after": [["r2", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "jumpx": {
@@ -1801,6 +2348,26 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r0, 1\njumpx done\nloadn r0, 2\ndone:\nloadn r1, 3",
+          "report": ["r0", "r1"],
+          "after": [["r0", "0x1"], ["r1", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1867,6 +2434,27 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r1, 3\njumpxeqkn r1, k0, taken\nloadn r0, 2\ntaken:\nloadn r0, 5",
+          "before": [["k0", "3"]],
+          "report": ["r0"],
+          "after": [["r0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1967,6 +2555,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "newtable r1, 0, 0\nloadn r0, 7\nsettablen r0, r1, 0\nlength r2, r1",
+          "report": ["r2"],
+          "after": [["r2", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "loadb": {
@@ -1999,6 +2607,26 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadb r0, 1",
+          "report": ["r0"],
+          "after": [["r0", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2033,6 +2661,27 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadk r0, k0",
+          "before": [["k0", "7"]],
+          "report": ["r0"],
+          "after": [["r0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "loadkx": {
@@ -2065,6 +2714,27 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadkx r0, k0",
+          "before": [["k0", "7"]],
+          "report": ["r0"],
+          "after": [["r0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2152,6 +2822,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r0, 7\nloadnil r0",
+          "report": ["r0"],
+          "after": [["r0", "0x0"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "minus": {
@@ -2238,6 +2928,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r1, 7\nloadn r2, 3\nmod r0, r1, r2",
+          "report": ["r0"],
+          "after": [["r0", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "modk": {
@@ -2270,6 +2980,27 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r1, 7\nmodk r0, r1, k0",
+          "before": [["k0", "3"]],
+          "report": ["r0"],
+          "after": [["r0", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2409,6 +3140,27 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r1, 3\nmulk r0, r1, k0",
+          "before": [["k0", "4"]],
+          "report": ["r0"],
+          "after": [["r0", "0xc"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2608,6 +3360,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "newtable r1, 0, 0\nloadn r0, 7\nsettablen r0, r1, 0\ngettablen r2, r1, 0",
+          "report": ["r2"],
+          "after": [["r2", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "nop": {
@@ -2674,6 +3446,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadb r1, 0\nnot r0, r1",
+          "report": ["r0"],
+          "after": [["r0", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "or": {
@@ -2706,6 +3498,26 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadnil r1\nloadn r2, 7\nor r0, r1, r2",
+          "report": ["r0"],
+          "after": [["r0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2740,6 +3552,27 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadnil r1\nork r0, r1, k0",
+          "before": [["k0", "7"]],
+          "report": ["r0"],
+          "after": [["r0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pow": {
@@ -2773,6 +3606,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r1, 2\nloadn r2, 3\npow r0, r1, r2",
+          "report": ["r0"],
+          "after": [["r0", "0x8"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "powk": {
@@ -2805,6 +3658,27 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r1, 2\npowk r0, r1, k0",
+          "before": [["k0", "3"]],
+          "report": ["r0"],
+          "after": [["r0", "0x8"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2872,6 +3746,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r0, 5\nreturn r0, 2\nloadn r0, 1",
+          "report": ["r0"],
+          "after": [["r0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "setglobal": {
@@ -2904,6 +3798,26 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r1, 7\nsetglobal r1, 0\ngetglobal r0, 0",
+          "report": ["r0"],
+          "after": [["r0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2938,6 +3852,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "newtable r1, 0, 0\nloadn r2, 5\nloadn r3, 7\nsetlist r1, r2, 3, 1\ngettablen r0, r1, 1",
+          "report": ["r0"],
+          "after": [["r0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "settable": {
@@ -2970,6 +3904,26 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "newtable r1, 0, 0\nloadn r2, 1\nloadn r0, 7\nsettable r0, r1, r2\ngettable r3, r1, r2",
+          "report": ["r3"],
+          "after": [["r3", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3004,6 +3958,26 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "newtable r1, 0, 0\nloadn r2, 7\nsettableks r2, r1, x\ngettableks r0, r1, x",
+          "report": ["r0"],
+          "after": [["r0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "settablen": {
@@ -3036,6 +4010,26 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "newtable r1, 0, 0\nloadn r0, 7\nsettablen r0, r1, 0\ngettablen r2, r1, 0",
+          "report": ["r2"],
+          "after": [["r2", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3102,6 +4096,26 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r1, 7\nsetupval r1, 0\ngetupval r0, 0",
+          "report": ["r0"],
+          "after": [["r0", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3189,6 +4203,27 @@
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r1, 7\nsubk r0, r1, k0",
+          "before": [["k0", "2"]],
+          "report": ["r0"],
+          "after": [["r0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "subrk": {
@@ -3221,6 +4256,27 @@
           "it": "Il bytecode Luau è una macchina a registri vicina a Lua 5. JUMPX e la famiglia FASTCALL servono per salti più lunghi e chiamate integrate.",
           "ru": "Байт-код Luau — регистровая машина, близкая к Lua 5. JUMPX и семейство FASTCALL нужны для более длинных переходов и встроенных вызовов.",
           "ar": "بايتكود Luau آلة سجلات قريبة من Lua 5. يُستخدم JUMPX وعائلة FASTCALL للقفزات الأطول والاستدعاءات المضمّنة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "loadn r2, 3\nsubrk r0, k0, r2",
+          "before": [["k0", "8"]],
+          "report": ["r0"],
+          "after": [["r0", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     }

@@ -4285,6 +4285,25 @@
       },
       "operation": "brd: rA ← rS with its 8 bytes reversed; brw: each 32-bit word of rS byte-reversed; brh: each 16-bit halfword of rS byte-reversed",
       "forms": ["brd rA, rS", "brh rA, rS", "brw rA, rS"],
+      "examples": [
+        {
+          "asm": "brd 3, 4",
+          "before": [["r4", "0x1122334455667788"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r3 = 0x8877665544332211.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r3 = 0x8877665544332211。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r3 = 0x8877665544332211。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r3 = 0x8877665544332211。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r3 = 0x8877665544332211.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r3 = 0x8877665544332211.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r3 = 0x8877665544332211.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r3 = 0x8877665544332211.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r3 = 0x8877665544332211.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r3 = 0x8877665544332211.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r3 = 0x8877665544332211."
+          }
+        }
+      ],
       "see": ["lwbrx", "ldbrx", "rldicl"]
     },
     "brh": {
@@ -5547,6 +5566,25 @@
       "flags": {
         "writes": ["CR[crD]"]
       },
+      "examples": [
+        {
+          "asm": "cmpeqb 0, 4, 5",
+          "before": [["r4", "0x44"], ["r5", "0x1122334455667788"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: cr0 = 4 (GT).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：cr0 = 4 (GT)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：cr0 = 4 (GT)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: cr0 = 4 (GT)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: cr0 = 4 (GT).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : cr0 = 4 (GT).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: cr0 = 4 (GT).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: cr0 = 4 (GT).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: cr0 = 4 (GT).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: cr0 = 4 (GT).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: cr0 = 4 (GT)."
+          }
+        }
+      ],
       "see": ["cmprb", "cmpb", "setb"]
     },
     "cmpi": {
@@ -6349,6 +6387,25 @@
           "it": "Esiste solo sui PowerPC a 64 bit, dove i registri general-purpose sono larghi 64 bit.",
           "ru": "Она есть только в 64-битном PowerPC, где регистры общего назначения имеют ширину 64 бита.",
           "ar": "لا توجد إلا في PowerPC بعرض 64 بتًا، حيث تبلغ سعة السجلات العامة 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "cntlzdm 3, 4, 5",
+          "before": [["r4", "0x1"], ["r5", "0x111"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r3 = 2 (r4 & r5 = 0x1).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r3 = 2 (r4 & r5 = 0x1)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r3 = 2 (r4 & r5 = 0x1)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r3 = 2 (r4 & r5 = 0x1)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r3 = 2 (r4 & r5 = 0x1).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r3 = 2 (r4 & r5 = 0x1).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r3 = 2 (r4 & r5 = 0x1).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r3 = 2 (r4 & r5 = 0x1).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r3 = 2 (r4 & r5 = 0x1).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r3 = 2 (r4 & r5 = 0x1).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r3 = 2 (r4 & r5 = 0x1)."
+          }
         }
       ],
       "see": ["cntlzd", "cnttzd", "pextd"]
@@ -16409,6 +16466,25 @@
           "ar": "لا توجد إلا في PowerPC بعرض 64 بتًا، حيث تبلغ سعة السجلات العامة 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "maddhd 3, 4, 5, 6",
+          "before": [["r4", "0x4000000000000000"], ["r5", "8"], ["r6", "5"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r3 = (0x4000000000000000 × 8 + 5) >> 64 = 2.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r3 = (0x4000000000000000 × 8 + 5) >> 64 = 2。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r3 = (0x4000000000000000 × 8 + 5) >> 64 = 2。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r3 = (0x4000000000000000 × 8 + 5) >> 64 = 2。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r3 = (0x4000000000000000 × 8 + 5) >> 64 = 2.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r3 = (0x4000000000000000 × 8 + 5) >> 64 = 2.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r3 = (0x4000000000000000 × 8 + 5) >> 64 = 2.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r3 = (0x4000000000000000 × 8 + 5) >> 64 = 2.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r3 = (0x4000000000000000 × 8 + 5) >> 64 = 2.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r3 = (0x4000000000000000 × 8 + 5) >> 64 = 2.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r3 = (0x4000000000000000 × 8 + 5) >> 64 = 2."
+          }
+        }
+      ],
       "see": ["mulld", "mulhd", "mulhdu"]
     },
     "maddhdu": {
@@ -19796,6 +19872,25 @@
           "ar": "لا توجد إلا في PowerPC بعرض 64 بتًا، حيث تبلغ سعة السجلات العامة 64 بتًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "pdepd 3, 4, 5",
+          "before": [["r4", "0xb"], ["r5", "0xf0f0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r3 = pdep(0xb, 0xf0f0) = 0xb0.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r3 = pdep(0xb, 0xf0f0) = 0xb0。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r3 = pdep(0xb, 0xf0f0) = 0xb0。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r3 = pdep(0xb, 0xf0f0) = 0xb0。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r3 = pdep(0xb, 0xf0f0) = 0xb0.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r3 = pdep(0xb, 0xf0f0) = 0xb0.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r3 = pdep(0xb, 0xf0f0) = 0xb0.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r3 = pdep(0xb, 0xf0f0) = 0xb0.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r3 = pdep(0xb, 0xf0f0) = 0xb0.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r3 = pdep(0xb, 0xf0f0) = 0xb0.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r3 = pdep(0xb, 0xf0f0) = 0xb0."
+          }
+        }
+      ],
       "see": ["pextd", "cfuged", "popcntd"]
     },
     "pextd": {
@@ -19828,6 +19923,25 @@
           "it": "Esiste solo sui PowerPC a 64 bit, dove i registri general-purpose sono larghi 64 bit.",
           "ru": "Она есть только в 64-битном PowerPC, где регистры общего назначения имеют ширину 64 бита.",
           "ar": "لا توجد إلا في PowerPC بعرض 64 بتًا، حيث تبلغ سعة السجلات العامة 64 بتًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pextd 3, 4, 5",
+          "before": [["r4", "0xa5c3"], ["r5", "0xf0f0"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r3 = pext(0xa5c3, 0xf0f0) = 0xac.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r3 = pext(0xa5c3, 0xf0f0) = 0xac。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r3 = pext(0xa5c3, 0xf0f0) = 0xac。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r3 = pext(0xa5c3, 0xf0f0) = 0xac。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r3 = pext(0xa5c3, 0xf0f0) = 0xac.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r3 = pext(0xa5c3, 0xf0f0) = 0xac.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r3 = pext(0xa5c3, 0xf0f0) = 0xac.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r3 = pext(0xa5c3, 0xf0f0) = 0xac.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r3 = pext(0xa5c3, 0xf0f0) = 0xac.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r3 = pext(0xa5c3, 0xf0f0) = 0xac.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r3 = pext(0xa5c3, 0xf0f0) = 0xac."
+          }
         }
       ],
       "see": ["pdepd", "cfuged", "popcntd"]
@@ -21348,6 +21462,25 @@
       "flags": {
         "reads": ["CR[crS]"]
       },
+      "examples": [
+        {
+          "asm": "setb 3, 0",
+          "before": [["cr0", "8"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r3 = -1 (cr0.LT = 1).",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r3 = -1 (cr0.LT = 1)。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r3 = -1 (cr0.LT = 1)。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r3 = -1 (cr0.LT = 1)。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r3 = -1 (cr0.LT = 1).",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r3 = -1 (cr0.LT = 1).",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r3 = -1 (cr0.LT = 1).",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r3 = -1 (cr0.LT = 1).",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r3 = -1 (cr0.LT = 1).",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r3 = -1 (cr0.LT = 1).",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r3 = -1 (cr0.LT = 1)."
+          }
+        }
+      ],
       "see": ["setbc", "cmpw", "mfocrf"]
     },
     "setbc": {
@@ -21370,6 +21503,25 @@
       "flags": {
         "reads": ["CR"]
       },
+      "examples": [
+        {
+          "asm": "setbc 3, 2",
+          "before": [["cr0", "2"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: r3 = cr0.EQ = 1.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：r3 = cr0.EQ = 1。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：r3 = cr0.EQ = 1。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: r3 = cr0.EQ = 1。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: r3 = cr0.EQ = 1.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : r3 = cr0.EQ = 1.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: r3 = cr0.EQ = 1.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: r3 = cr0.EQ = 1.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: r3 = cr0.EQ = 1.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: r3 = cr0.EQ = 1.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: r3 = cr0.EQ = 1."
+          }
+        }
+      ],
       "see": ["setb", "crand", "mfocrf"]
     },
     "setbcr": {
@@ -29606,6 +29758,25 @@
           "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vabsdub 3, 4, 5",
+          "before": [["v4", "0xc80a6400c80a6400c80a6400c80a6400"], ["v5", "0x64140100641401006414010064140100"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v3 = |v4 − v5| = [100, 10, 99, 0, 100, 10, 99, 0, 100, 10, 99, 0, 100, 10, 99, 0].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v3 = |v4 − v5| = [100, 10, 99, 0, 100, 10, 99, 0, 100, 10, 99, 0, 100, 10, 99, 0]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v3 = |v4 − v5| = [100, 10, 99, 0, 100, 10, 99, 0, 100, 10, 99, 0, 100, 10, 99, 0]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v3 = |v4 − v5| = [100, 10, 99, 0, 100, 10, 99, 0, 100, 10, 99, 0, 100, 10, 99, 0]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v3 = |v4 − v5| = [100, 10, 99, 0, 100, 10, 99, 0, 100, 10, 99, 0, 100, 10, 99, 0].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v3 = |v4 − v5| = [100, 10, 99, 0, 100, 10, 99, 0, 100, 10, 99, 0, 100, 10, 99, 0].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v3 = |v4 − v5| = [100, 10, 99, 0, 100, 10, 99, 0, 100, 10, 99, 0, 100, 10, 99, 0].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v3 = |v4 − v5| = [100, 10, 99, 0, 100, 10, 99, 0, 100, 10, 99, 0, 100, 10, 99, 0].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v3 = |v4 − v5| = [100, 10, 99, 0, 100, 10, 99, 0, 100, 10, 99, 0, 100, 10, 99, 0].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v3 = |v4 − v5| = [100, 10, 99, 0, 100, 10, 99, 0, 100, 10, 99, 0, 100, 10, 99, 0].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v3 = |v4 − v5| = [100, 10, 99, 0, 100, 10, 99, 0, 100, 10, 99, 0, 100, 10, 99, 0]."
+          }
+        }
+      ],
       "see": ["vavgub", "vmaxub", "vsum4ubs"]
     },
     "vabsduh": {
@@ -29797,6 +29968,25 @@
           "ar": "VSCR[SAT] بت لاصق: متى ضبطته تعليمة بقي مضبوطًا إلى أن تمسحه الشيفرة بالتعليمة mtvscr، ولذلك يكفي فحص واحد بعد حلقة لمعرفة هل تشبّع أي عنصر."
         }
       ],
+      "examples": [
+        {
+          "asm": "vaddubs 3, 4, 5",
+          "before": [["v4", "0xc80a6400c80a6400c80a6400c80a6400"], ["v5", "0x64140100641401006414010064140100"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v3 = min(v4 + v5, 255) = [255, 30, 101, 0, 255, 30, 101, 0, 255, 30, 101, 0, 255, 30, 101, 0].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v3 = min(v4 + v5, 255) = [255, 30, 101, 0, 255, 30, 101, 0, 255, 30, 101, 0, 255, 30, 101, 0]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v3 = min(v4 + v5, 255) = [255, 30, 101, 0, 255, 30, 101, 0, 255, 30, 101, 0, 255, 30, 101, 0]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v3 = min(v4 + v5, 255) = [255, 30, 101, 0, 255, 30, 101, 0, 255, 30, 101, 0, 255, 30, 101, 0]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v3 = min(v4 + v5, 255) = [255, 30, 101, 0, 255, 30, 101, 0, 255, 30, 101, 0, 255, 30, 101, 0].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v3 = min(v4 + v5, 255) = [255, 30, 101, 0, 255, 30, 101, 0, 255, 30, 101, 0, 255, 30, 101, 0].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v3 = min(v4 + v5, 255) = [255, 30, 101, 0, 255, 30, 101, 0, 255, 30, 101, 0, 255, 30, 101, 0].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v3 = min(v4 + v5, 255) = [255, 30, 101, 0, 255, 30, 101, 0, 255, 30, 101, 0, 255, 30, 101, 0].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v3 = min(v4 + v5, 255) = [255, 30, 101, 0, 255, 30, 101, 0, 255, 30, 101, 0, 255, 30, 101, 0].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v3 = min(v4 + v5, 255) = [255, 30, 101, 0, 255, 30, 101, 0, 255, 30, 101, 0, 255, 30, 101, 0].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v3 = min(v4 + v5, 255) = [255, 30, 101, 0, 255, 30, 101, 0, 255, 30, 101, 0, 255, 30, 101, 0]."
+          }
+        }
+      ],
       "see": ["vaddubm", "vsububs", "mtvscr"]
     },
     "vaddudm": {
@@ -29829,6 +30019,25 @@
           "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
           "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
           "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vaddudm 3, 4, 5",
+          "before": [["v4", "0x00000000ffffffff0000000000000007"], ["v5", "0x00000000000000010000000000000005"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v3 = v4 + v5 = [0x100000000, 0xc].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v3 = v4 + v5 = [0x100000000, 0xc]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v3 = v4 + v5 = [0x100000000, 0xc]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v3 = v4 + v5 = [0x100000000, 0xc]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v3 = v4 + v5 = [0x100000000, 0xc].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v3 = v4 + v5 = [0x100000000, 0xc].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v3 = v4 + v5 = [0x100000000, 0xc].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v3 = v4 + v5 = [0x100000000, 0xc].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v3 = v4 + v5 = [0x100000000, 0xc].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v3 = v4 + v5 = [0x100000000, 0xc].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v3 = v4 + v5 = [0x100000000, 0xc]."
+          }
         }
       ],
       "see": ["vaddubm", "vsububm", "vadduqm"]
@@ -29913,6 +30122,25 @@
           "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
           "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
           "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vadduqm 3, 4, 5",
+          "before": [["v4", "0x0000000000000000ffffffffffffffff"], ["v5", "0x00000000000000000000000000000001"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v3 = v4 + v5 = [0x10000000000000000].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v3 = v4 + v5 = [0x10000000000000000]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v3 = v4 + v5 = [0x10000000000000000]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v3 = v4 + v5 = [0x10000000000000000]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v3 = v4 + v5 = [0x10000000000000000].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v3 = v4 + v5 = [0x10000000000000000].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v3 = v4 + v5 = [0x10000000000000000].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v3 = v4 + v5 = [0x10000000000000000].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v3 = v4 + v5 = [0x10000000000000000].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v3 = v4 + v5 = [0x10000000000000000].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v3 = v4 + v5 = [0x10000000000000000]."
+          }
         }
       ],
       "see": ["vaddudm", "vaddcuw", "vadduwm"]
@@ -30080,6 +30308,25 @@
           "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
           "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
           "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vavgub 3, 4, 5",
+          "before": [["v4", "0xc80a6400c80a6400c80a6400c80a6400"], ["v5", "0x64140100641401006414010064140100"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v3 = (v4 + v5 + 1) >> 1 = [150, 15, 51, 0, 150, 15, 51, 0, 150, 15, 51, 0, 150, 15, 51, 0].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v3 = (v4 + v5 + 1) >> 1 = [150, 15, 51, 0, 150, 15, 51, 0, 150, 15, 51, 0, 150, 15, 51, 0]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v3 = (v4 + v5 + 1) >> 1 = [150, 15, 51, 0, 150, 15, 51, 0, 150, 15, 51, 0, 150, 15, 51, 0]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v3 = (v4 + v5 + 1) >> 1 = [150, 15, 51, 0, 150, 15, 51, 0, 150, 15, 51, 0, 150, 15, 51, 0]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v3 = (v4 + v5 + 1) >> 1 = [150, 15, 51, 0, 150, 15, 51, 0, 150, 15, 51, 0, 150, 15, 51, 0].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v3 = (v4 + v5 + 1) >> 1 = [150, 15, 51, 0, 150, 15, 51, 0, 150, 15, 51, 0, 150, 15, 51, 0].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v3 = (v4 + v5 + 1) >> 1 = [150, 15, 51, 0, 150, 15, 51, 0, 150, 15, 51, 0, 150, 15, 51, 0].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v3 = (v4 + v5 + 1) >> 1 = [150, 15, 51, 0, 150, 15, 51, 0, 150, 15, 51, 0, 150, 15, 51, 0].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v3 = (v4 + v5 + 1) >> 1 = [150, 15, 51, 0, 150, 15, 51, 0, 150, 15, 51, 0, 150, 15, 51, 0].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v3 = (v4 + v5 + 1) >> 1 = [150, 15, 51, 0, 150, 15, 51, 0, 150, 15, 51, 0, 150, 15, 51, 0].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v3 = (v4 + v5 + 1) >> 1 = [150, 15, 51, 0, 150, 15, 51, 0, 150, 15, 51, 0, 150, 15, 51, 0]."
+          }
         }
       ],
       "see": ["vaddubm", "vmaxub", "vabsdub"]
@@ -30359,6 +30606,25 @@
           "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vclzb 3, 4",
+          "before": [["v4", "0x01108000011080000110800001108000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v3 = clz8(v4) = [7, 3, 0, 8, 7, 3, 0, 8, 7, 3, 0, 8, 7, 3, 0, 8].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v3 = clz8(v4) = [7, 3, 0, 8, 7, 3, 0, 8, 7, 3, 0, 8, 7, 3, 0, 8]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v3 = clz8(v4) = [7, 3, 0, 8, 7, 3, 0, 8, 7, 3, 0, 8, 7, 3, 0, 8]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v3 = clz8(v4) = [7, 3, 0, 8, 7, 3, 0, 8, 7, 3, 0, 8, 7, 3, 0, 8]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v3 = clz8(v4) = [7, 3, 0, 8, 7, 3, 0, 8, 7, 3, 0, 8, 7, 3, 0, 8].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v3 = clz8(v4) = [7, 3, 0, 8, 7, 3, 0, 8, 7, 3, 0, 8, 7, 3, 0, 8].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v3 = clz8(v4) = [7, 3, 0, 8, 7, 3, 0, 8, 7, 3, 0, 8, 7, 3, 0, 8].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v3 = clz8(v4) = [7, 3, 0, 8, 7, 3, 0, 8, 7, 3, 0, 8, 7, 3, 0, 8].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v3 = clz8(v4) = [7, 3, 0, 8, 7, 3, 0, 8, 7, 3, 0, 8, 7, 3, 0, 8].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v3 = clz8(v4) = [7, 3, 0, 8, 7, 3, 0, 8, 7, 3, 0, 8, 7, 3, 0, 8].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v3 = clz8(v4) = [7, 3, 0, 8, 7, 3, 0, 8, 7, 3, 0, 8, 7, 3, 0, 8]."
+          }
+        }
+      ],
       "see": ["vctzb", "vpopcntb"]
     },
     "vclzd": {
@@ -30608,6 +30874,25 @@
           "ar": "الصيغ ذات النقطة (مثل vcmpequd.) تضبط CR6 أيضًا: يصبح بت LT فيه 1 عندما تكون نتيجة المقارنة صحيحة لكل العناصر، ويصبح بت EQ فيه 1 عندما لا تكون صحيحة لأي عنصر، فيكفي تفرّع واحد على CR6 لفحص المتجه كله."
         }
       ],
+      "examples": [
+        {
+          "asm": "vcmpequd 3, 4, 5",
+          "before": [["v4", "0x00000000000000050000000000000007"], ["v5", "0x00000000000000050000000000000008"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v3 = v4 == v5 = [0xffffffffffffffff, 0x0].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v3 = v4 == v5 = [0xffffffffffffffff, 0x0]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v3 = v4 == v5 = [0xffffffffffffffff, 0x0]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v3 = v4 == v5 = [0xffffffffffffffff, 0x0]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v3 = v4 == v5 = [0xffffffffffffffff, 0x0].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v3 = v4 == v5 = [0xffffffffffffffff, 0x0].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v3 = v4 == v5 = [0xffffffffffffffff, 0x0].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v3 = v4 == v5 = [0xffffffffffffffff, 0x0].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v3 = v4 == v5 = [0xffffffffffffffff, 0x0].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v3 = v4 == v5 = [0xffffffffffffffff, 0x0].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v3 = v4 == v5 = [0xffffffffffffffff, 0x0]."
+          }
+        }
+      ],
       "see": ["vcmpequw", "vcmpgtsw"]
     },
     "vcmpequh": {
@@ -30809,6 +31094,25 @@
           "it": "Le forme con il punto (vcmpgtsd. e le altre) impostano anche CR6: il suo bit LT vale 1 quando tutti gli elementi hanno dato vero e il suo bit EQ vale 1 quando nessuno l'ha dato, così un solo salto su CR6 verifica l'intero vettore.",
           "ru": "Формы с точкой (vcmpgtsd. и другие) также задают CR6: его бит LT равен 1, когда результат сравнения истинен для всех элементов, а бит EQ равен 1, когда он не истинен ни для одного, поэтому одного перехода по CR6 достаточно, чтобы проверить весь вектор.",
           "ar": "الصيغ ذات النقطة (مثل vcmpgtsd.) تضبط CR6 أيضًا: يصبح بت LT فيه 1 عندما تكون نتيجة المقارنة صحيحة لكل العناصر، ويصبح بت EQ فيه 1 عندما لا تكون صحيحة لأي عنصر، فيكفي تفرّع واحد على CR6 لفحص المتجه كله."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vcmpgtsd 3, 4, 5",
+          "before": [["v4", "0xfffffffffffffffb0000000000000007"], ["v5", "0x00000000000000010000000000000003"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v3 = v4 > v5 = [0x0, 0xffffffffffffffff].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v3 = v4 > v5 = [0x0, 0xffffffffffffffff]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v3 = v4 > v5 = [0x0, 0xffffffffffffffff]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v3 = v4 > v5 = [0x0, 0xffffffffffffffff]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v3 = v4 > v5 = [0x0, 0xffffffffffffffff].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v3 = v4 > v5 = [0x0, 0xffffffffffffffff].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v3 = v4 > v5 = [0x0, 0xffffffffffffffff].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v3 = v4 > v5 = [0x0, 0xffffffffffffffff].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v3 = v4 > v5 = [0x0, 0xffffffffffffffff].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v3 = v4 > v5 = [0x0, 0xffffffffffffffff].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v3 = v4 > v5 = [0x0, 0xffffffffffffffff]."
+          }
         }
       ],
       "see": ["vcmpequd", "vcmpgtsw"]
@@ -31292,6 +31596,25 @@
           "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vctzb 3, 4",
+          "before": [["v4", "0x01108000011080000110800001108000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v3 = ctz8(v4) = [0, 4, 7, 8, 0, 4, 7, 8, 0, 4, 7, 8, 0, 4, 7, 8].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v3 = ctz8(v4) = [0, 4, 7, 8, 0, 4, 7, 8, 0, 4, 7, 8, 0, 4, 7, 8]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v3 = ctz8(v4) = [0, 4, 7, 8, 0, 4, 7, 8, 0, 4, 7, 8, 0, 4, 7, 8]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v3 = ctz8(v4) = [0, 4, 7, 8, 0, 4, 7, 8, 0, 4, 7, 8, 0, 4, 7, 8]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v3 = ctz8(v4) = [0, 4, 7, 8, 0, 4, 7, 8, 0, 4, 7, 8, 0, 4, 7, 8].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v3 = ctz8(v4) = [0, 4, 7, 8, 0, 4, 7, 8, 0, 4, 7, 8, 0, 4, 7, 8].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v3 = ctz8(v4) = [0, 4, 7, 8, 0, 4, 7, 8, 0, 4, 7, 8, 0, 4, 7, 8].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v3 = ctz8(v4) = [0, 4, 7, 8, 0, 4, 7, 8, 0, 4, 7, 8, 0, 4, 7, 8].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v3 = ctz8(v4) = [0, 4, 7, 8, 0, 4, 7, 8, 0, 4, 7, 8, 0, 4, 7, 8].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v3 = ctz8(v4) = [0, 4, 7, 8, 0, 4, 7, 8, 0, 4, 7, 8, 0, 4, 7, 8].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v3 = ctz8(v4) = [0, 4, 7, 8, 0, 4, 7, 8, 0, 4, 7, 8, 0, 4, 7, 8]."
+          }
+        }
+      ],
       "see": ["vclzb", "vpopcntb"]
     },
     "vctzd": {
@@ -31408,6 +31731,25 @@
           "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
           "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
           "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vdivsw 3, 4, 5",
+          "before": [["v4", "0x00000006fffffff90000001400000009"], ["v5", "0x00000003000000020000000500000009"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v3 = trunc(v4 / v5) = [2, -3, 4, 1].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v3 = trunc(v4 / v5) = [2, -3, 4, 1]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v3 = trunc(v4 / v5) = [2, -3, 4, 1]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v3 = trunc(v4 / v5) = [2, -3, 4, 1]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v3 = trunc(v4 / v5) = [2, -3, 4, 1].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v3 = trunc(v4 / v5) = [2, -3, 4, 1].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v3 = trunc(v4 / v5) = [2, -3, 4, 1].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v3 = trunc(v4 / v5) = [2, -3, 4, 1].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v3 = trunc(v4 / v5) = [2, -3, 4, 1].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v3 = trunc(v4 / v5) = [2, -3, 4, 1].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v3 = trunc(v4 / v5) = [2, -3, 4, 1]."
+          }
         }
       ],
       "see": ["vdivesw", "vmodsw", "divw"]
@@ -32175,6 +32517,25 @@
           "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vmaxub 3, 4, 5",
+          "before": [["v4", "0xc80a6400c80a6400c80a6400c80a6400"], ["v5", "0x64140100641401006414010064140100"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v3 = max(v4, v5) = [200, 20, 100, 0, 200, 20, 100, 0, 200, 20, 100, 0, 200, 20, 100, 0].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v3 = max(v4, v5) = [200, 20, 100, 0, 200, 20, 100, 0, 200, 20, 100, 0, 200, 20, 100, 0]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v3 = max(v4, v5) = [200, 20, 100, 0, 200, 20, 100, 0, 200, 20, 100, 0, 200, 20, 100, 0]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v3 = max(v4, v5) = [200, 20, 100, 0, 200, 20, 100, 0, 200, 20, 100, 0, 200, 20, 100, 0]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v3 = max(v4, v5) = [200, 20, 100, 0, 200, 20, 100, 0, 200, 20, 100, 0, 200, 20, 100, 0].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v3 = max(v4, v5) = [200, 20, 100, 0, 200, 20, 100, 0, 200, 20, 100, 0, 200, 20, 100, 0].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v3 = max(v4, v5) = [200, 20, 100, 0, 200, 20, 100, 0, 200, 20, 100, 0, 200, 20, 100, 0].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v3 = max(v4, v5) = [200, 20, 100, 0, 200, 20, 100, 0, 200, 20, 100, 0, 200, 20, 100, 0].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v3 = max(v4, v5) = [200, 20, 100, 0, 200, 20, 100, 0, 200, 20, 100, 0, 200, 20, 100, 0].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v3 = max(v4, v5) = [200, 20, 100, 0, 200, 20, 100, 0, 200, 20, 100, 0, 200, 20, 100, 0].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v3 = max(v4, v5) = [200, 20, 100, 0, 200, 20, 100, 0, 200, 20, 100, 0, 200, 20, 100, 0]."
+          }
+        }
+      ],
       "see": ["vmaxfp", "vavgub", "vcmpgtub"]
     },
     "vmaxud": {
@@ -32312,6 +32673,25 @@
           "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
           "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
           "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vmodsw 3, 4, 5",
+          "before": [["v4", "0x00000006fffffff90000001400000009"], ["v5", "0x00000003000000020000000500000009"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v3 = v4 mod v5 = [0, -1, 0, 0].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v3 = v4 mod v5 = [0, -1, 0, 0]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v3 = v4 mod v5 = [0, -1, 0, 0]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v3 = v4 mod v5 = [0, -1, 0, 0]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v3 = v4 mod v5 = [0, -1, 0, 0].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v3 = v4 mod v5 = [0, -1, 0, 0].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v3 = v4 mod v5 = [0, -1, 0, 0].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v3 = v4 mod v5 = [0, -1, 0, 0].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v3 = v4 mod v5 = [0, -1, 0, 0].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v3 = v4 mod v5 = [0, -1, 0, 0].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v3 = v4 mod v5 = [0, -1, 0, 0]."
+          }
         }
       ],
       "see": ["vdivsw", "modsw", "moduw"]
@@ -32852,6 +33232,25 @@
           "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vmulld 3, 4, 5",
+          "before": [["v4", "0x00000001000000000000000000000007"], ["v5", "0x00000000000000030000000000000005"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v3 = v4 × v5 = [0x300000000, 0x23].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v3 = v4 × v5 = [0x300000000, 0x23]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v3 = v4 × v5 = [0x300000000, 0x23]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v3 = v4 × v5 = [0x300000000, 0x23]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v3 = v4 × v5 = [0x300000000, 0x23].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v3 = v4 × v5 = [0x300000000, 0x23].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v3 = v4 × v5 = [0x300000000, 0x23].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v3 = v4 × v5 = [0x300000000, 0x23].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v3 = v4 × v5 = [0x300000000, 0x23].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v3 = v4 × v5 = [0x300000000, 0x23].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v3 = v4 × v5 = [0x300000000, 0x23]."
+          }
+        }
+      ],
       "see": ["vmuluwm", "vmulesb"]
     },
     "vmulosb": {
@@ -33009,6 +33408,25 @@
           "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
           "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
           "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vnegw 3, 4",
+          "before": [["v4", "0x00000006fffffff90000001400000009"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v3 = −v4 = [-6, 7, -20, -9].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v3 = −v4 = [-6, 7, -20, -9]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v3 = −v4 = [-6, 7, -20, -9]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v3 = −v4 = [-6, 7, -20, -9]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v3 = −v4 = [-6, 7, -20, -9].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v3 = −v4 = [-6, 7, -20, -9].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v3 = −v4 = [-6, 7, -20, -9].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v3 = −v4 = [-6, 7, -20, -9].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v3 = −v4 = [-6, 7, -20, -9].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v3 = −v4 = [-6, 7, -20, -9].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v3 = −v4 = [-6, 7, -20, -9]."
+          }
         }
       ],
       "see": ["vsubuwm", "vaddudm"]
@@ -33624,6 +34042,25 @@
           "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
         }
       ],
+      "examples": [
+        {
+          "asm": "vpopcntb 3, 4",
+          "before": [["v4", "0xc80a6400c80a6400c80a6400c80a6400"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v3 = popcount(v4) = [3, 2, 3, 0, 3, 2, 3, 0, 3, 2, 3, 0, 3, 2, 3, 0].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v3 = popcount(v4) = [3, 2, 3, 0, 3, 2, 3, 0, 3, 2, 3, 0, 3, 2, 3, 0]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v3 = popcount(v4) = [3, 2, 3, 0, 3, 2, 3, 0, 3, 2, 3, 0, 3, 2, 3, 0]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v3 = popcount(v4) = [3, 2, 3, 0, 3, 2, 3, 0, 3, 2, 3, 0, 3, 2, 3, 0]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v3 = popcount(v4) = [3, 2, 3, 0, 3, 2, 3, 0, 3, 2, 3, 0, 3, 2, 3, 0].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v3 = popcount(v4) = [3, 2, 3, 0, 3, 2, 3, 0, 3, 2, 3, 0, 3, 2, 3, 0].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v3 = popcount(v4) = [3, 2, 3, 0, 3, 2, 3, 0, 3, 2, 3, 0, 3, 2, 3, 0].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v3 = popcount(v4) = [3, 2, 3, 0, 3, 2, 3, 0, 3, 2, 3, 0, 3, 2, 3, 0].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v3 = popcount(v4) = [3, 2, 3, 0, 3, 2, 3, 0, 3, 2, 3, 0, 3, 2, 3, 0].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v3 = popcount(v4) = [3, 2, 3, 0, 3, 2, 3, 0, 3, 2, 3, 0, 3, 2, 3, 0].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v3 = popcount(v4) = [3, 2, 3, 0, 3, 2, 3, 0, 3, 2, 3, 0, 3, 2, 3, 0]."
+          }
+        }
+      ],
       "see": ["popcntb", "vclzb"]
     },
     "vpopcntd": {
@@ -33820,6 +34257,25 @@
           "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
           "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
           "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vrld 3, 4, 5",
+          "before": [["v4", "0x80000000000000000000000000001234"], ["v5", "0x00000000000000010000000000000008"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v3 = rol64(v4, v5) = [0x1, 0x123400].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v3 = rol64(v4, v5) = [0x1, 0x123400]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v3 = rol64(v4, v5) = [0x1, 0x123400]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v3 = rol64(v4, v5) = [0x1, 0x123400]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v3 = rol64(v4, v5) = [0x1, 0x123400].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v3 = rol64(v4, v5) = [0x1, 0x123400].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v3 = rol64(v4, v5) = [0x1, 0x123400].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v3 = rol64(v4, v5) = [0x1, 0x123400].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v3 = rol64(v4, v5) = [0x1, 0x123400].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v3 = rol64(v4, v5) = [0x1, 0x123400].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v3 = rol64(v4, v5) = [0x1, 0x123400]."
+          }
         }
       ],
       "see": ["vrlw", "vsld"]
@@ -34217,6 +34673,25 @@
           "it": "I registri vettoriali sono larghi 128 bit, e l'architettura numera i loro elementi da sinistra, l'estremo più significativo, anche su un sistema little-endian, dove l'elemento all'indirizzo di memoria più basso è quello più a destra.",
           "ru": "Векторные регистры имеют ширину 128 бит, и архитектура нумерует их элементы слева, от старшего конца, даже в системе little-endian, где элемент с самым младшим адресом памяти — самый правый.",
           "ar": "عرض السجلات المتجهة 128 بتًا، وتُرقّم المعمارية عناصرها من اليسار، أي من الطرف الأكثر دلالة، حتى في نظام صغير النهاية حيث يكون العنصر عند أدنى عنوان في الذاكرة هو الأقصى يمينًا."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "vsld 3, 4, 5",
+          "before": [["v4", "0x80000000000000010000000000001234"], ["v5", "0x00000000000000010000000000000008"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v3 = v4 << v5 = [0x2, 0x123400].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v3 = v4 << v5 = [0x2, 0x123400]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v3 = v4 << v5 = [0x2, 0x123400]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v3 = v4 << v5 = [0x2, 0x123400]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v3 = v4 << v5 = [0x2, 0x123400].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v3 = v4 << v5 = [0x2, 0x123400].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v3 = v4 << v5 = [0x2, 0x123400].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v3 = v4 << v5 = [0x2, 0x123400].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v3 = v4 << v5 = [0x2, 0x123400].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v3 = v4 << v5 = [0x2, 0x123400].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v3 = v4 << v5 = [0x2, 0x123400]."
+          }
         }
       ],
       "see": ["vslw", "vsraw"]
@@ -35158,6 +35633,25 @@
           "ar": "VSCR[SAT] بت لاصق: متى ضبطته تعليمة بقي مضبوطًا إلى أن تمسحه الشيفرة بالتعليمة mtvscr، ولذلك يكفي فحص واحد بعد حلقة لمعرفة هل تشبّع أي عنصر."
         }
       ],
+      "examples": [
+        {
+          "asm": "vsububs 3, 4, 5",
+          "before": [["v4", "0xc80a6400c80a6400c80a6400c80a6400"], ["v5", "0x64140100641401006414010064140100"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: v3 = max(v4 − v5, 0) = [100, 0, 99, 0, 100, 0, 99, 0, 100, 0, 99, 0, 100, 0, 99, 0].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：v3 = max(v4 − v5, 0) = [100, 0, 99, 0, 100, 0, 99, 0, 100, 0, 99, 0, 100, 0, 99, 0]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：v3 = max(v4 − v5, 0) = [100, 0, 99, 0, 100, 0, 99, 0, 100, 0, 99, 0, 100, 0, 99, 0]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: v3 = max(v4 − v5, 0) = [100, 0, 99, 0, 100, 0, 99, 0, 100, 0, 99, 0, 100, 0, 99, 0]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: v3 = max(v4 − v5, 0) = [100, 0, 99, 0, 100, 0, 99, 0, 100, 0, 99, 0, 100, 0, 99, 0].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : v3 = max(v4 − v5, 0) = [100, 0, 99, 0, 100, 0, 99, 0, 100, 0, 99, 0, 100, 0, 99, 0].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: v3 = max(v4 − v5, 0) = [100, 0, 99, 0, 100, 0, 99, 0, 100, 0, 99, 0, 100, 0, 99, 0].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: v3 = max(v4 − v5, 0) = [100, 0, 99, 0, 100, 0, 99, 0, 100, 0, 99, 0, 100, 0, 99, 0].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: v3 = max(v4 − v5, 0) = [100, 0, 99, 0, 100, 0, 99, 0, 100, 0, 99, 0, 100, 0, 99, 0].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: v3 = max(v4 − v5, 0) = [100, 0, 99, 0, 100, 0, 99, 0, 100, 0, 99, 0, 100, 0, 99, 0].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: v3 = max(v4 − v5, 0) = [100, 0, 99, 0, 100, 0, 99, 0, 100, 0, 99, 0, 100, 0, 99, 0]."
+          }
+        }
+      ],
       "see": ["vsububm", "vaddubs", "mtvscr"]
     },
     "vsubudm": {
@@ -36004,6 +36498,25 @@
           "it": "Le istruzioni VSX scalari in singola precisione mantengono operandi e risultato in formato doppia precisione, quindi il risultato di un'istruzione in singola precisione come xsaddsp può alimentare direttamente una in doppia precisione come xsadddp, senza conversioni intermedie.",
           "ru": "Скалярные команды VSX одинарной точности хранят операнды и результат в формате двойной точности, поэтому результат команды одинарной точности, например xsaddsp, можно сразу использовать в команде двойной точности, например xsadddp, без промежуточного преобразования.",
           "ar": "تحتفظ تعليمات VSX العددية بدقة أحادية بمعاملاتها ونتيجتها بصيغة الدقة المضاعفة، لذا يمكن استخدام نتيجة تعليمة بدقة أحادية مثل xsaddsp مباشرةً في تعليمة بدقة مضاعفة مثل xsadddp دون أي تحويل بينهما."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "xsaddsp 3, 4, 5",
+          "before": [["vs4", "0x3ff80000000000000000000000000000"], ["vs5", "0x40000000000000000000000000000000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: vs3 = [1.5 + 2.0, ?] = [3.5, ?].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：vs3 = [1.5 + 2.0, ?] = [3.5, ?]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：vs3 = [1.5 + 2.0, ?] = [3.5, ?]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: vs3 = [1.5 + 2.0, ?] = [3.5, ?]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: vs3 = [1.5 + 2.0, ?] = [3.5, ?].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : vs3 = [1.5 + 2.0, ?] = [3.5, ?].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: vs3 = [1.5 + 2.0, ?] = [3.5, ?].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: vs3 = [1.5 + 2.0, ?] = [3.5, ?].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: vs3 = [1.5 + 2.0, ?] = [3.5, ?].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: vs3 = [1.5 + 2.0, ?] = [3.5, ?].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: vs3 = [1.5 + 2.0, ?] = [3.5, ?]."
+          }
         }
       ],
       "see": ["xsadddp", "fadds", "xsmaddasp"]
@@ -37183,6 +37696,25 @@
       "flags": {
         "writes": ["FPSCR"]
       },
+      "examples": [
+        {
+          "asm": "xsmaxdp 3, 4, 5",
+          "before": [["vs4", "0xbff80000000000000000000000000000"], ["vs5", "0x40000000000000000000000000000000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: vs3 = [max(-1.5, 2.0), ?] = [2.0, ?].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：vs3 = [max(-1.5, 2.0), ?] = [2.0, ?]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：vs3 = [max(-1.5, 2.0), ?] = [2.0, ?]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: vs3 = [max(-1.5, 2.0), ?] = [2.0, ?]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: vs3 = [max(-1.5, 2.0), ?] = [2.0, ?].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : vs3 = [max(-1.5, 2.0), ?] = [2.0, ?].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: vs3 = [max(-1.5, 2.0), ?] = [2.0, ?].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: vs3 = [max(-1.5, 2.0), ?] = [2.0, ?].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: vs3 = [max(-1.5, 2.0), ?] = [2.0, ?].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: vs3 = [max(-1.5, 2.0), ?] = [2.0, ?].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: vs3 = [max(-1.5, 2.0), ?] = [2.0, ?]."
+          }
+        }
+      ],
       "see": ["xsmaxcdp", "xsmaxjdp", "xscmpudp"]
     },
     "xsmaxjdp": {
@@ -38159,6 +38691,25 @@
       "flags": {
         "writes": ["FPSCR"]
       },
+      "examples": [
+        {
+          "asm": "xssqrtsp 3, 4",
+          "before": [["vs4", "0x40220000000000000000000000000000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: vs3 = [sqrt(9.0), ?] = [3.0, ?].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：vs3 = [sqrt(9.0), ?] = [3.0, ?]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：vs3 = [sqrt(9.0), ?] = [3.0, ?]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: vs3 = [sqrt(9.0), ?] = [3.0, ?]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: vs3 = [sqrt(9.0), ?] = [3.0, ?].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : vs3 = [sqrt(9.0), ?] = [3.0, ?].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: vs3 = [sqrt(9.0), ?] = [3.0, ?].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: vs3 = [sqrt(9.0), ?] = [3.0, ?].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: vs3 = [sqrt(9.0), ?] = [3.0, ?].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: vs3 = [sqrt(9.0), ?] = [3.0, ?].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: vs3 = [sqrt(9.0), ?] = [3.0, ?]."
+          }
+        }
+      ],
       "see": ["xssqrtdp", "fsqrts", "xsrsqrtedp"]
     },
     "xssubdp": {
@@ -38382,6 +38933,25 @@
         "xvnabssp vsT, vsB",
         "xvnegdp vsT, vsB",
         "xvnegsp vsT, vsB"
+      ],
+      "examples": [
+        {
+          "asm": "xvabsdp 3, 4",
+          "before": [["vs4", "0xbff80000000000004010000000000000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: vs3 = |vs4| = [1.5, 4.0].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：vs3 = |vs4| = [1.5, 4.0]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：vs3 = |vs4| = [1.5, 4.0]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: vs3 = |vs4| = [1.5, 4.0]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: vs3 = |vs4| = [1.5, 4.0].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : vs3 = |vs4| = [1.5, 4.0].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: vs3 = |vs4| = [1.5, 4.0].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: vs3 = |vs4| = [1.5, 4.0].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: vs3 = |vs4| = [1.5, 4.0].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: vs3 = |vs4| = [1.5, 4.0].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: vs3 = |vs4| = [1.5, 4.0]."
+          }
+        }
       ],
       "see": ["xvcpsgndp", "xsabsdp", "xsnegdp"]
     },
@@ -39372,6 +39942,25 @@
       "flags": {
         "writes": ["FPSCR"]
       },
+      "examples": [
+        {
+          "asm": "xvmaxdp 3, 4, 5",
+          "before": [["vs4", "0xbff80000000000004010000000000000"], ["vs5", "0x40000000000000004008000000000000"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: vs3 = max(vs4, vs5) = [2.0, 4.0].",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：vs3 = max(vs4, vs5) = [2.0, 4.0]。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：vs3 = max(vs4, vs5) = [2.0, 4.0]。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: vs3 = max(vs4, vs5) = [2.0, 4.0]。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: vs3 = max(vs4, vs5) = [2.0, 4.0].",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : vs3 = max(vs4, vs5) = [2.0, 4.0].",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: vs3 = max(vs4, vs5) = [2.0, 4.0].",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: vs3 = max(vs4, vs5) = [2.0, 4.0].",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: vs3 = max(vs4, vs5) = [2.0, 4.0].",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: vs3 = max(vs4, vs5) = [2.0, 4.0].",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: vs3 = max(vs4, vs5) = [2.0, 4.0]."
+          }
+        }
+      ],
       "see": ["xsmaxdp", "xvcmpgtdp", "xxsel"]
     },
     "xvmaxsp": {
@@ -40663,6 +41252,25 @@
       },
       "operation": "vsT ← vsB with the bytes of each doubleword, halfword, word or of the whole quadword in reverse order",
       "forms": ["xxbrd vsT, vsB", "xxbrh vsT, vsB", "xxbrw vsT, vsB", "xxbrq vsT, vsB"],
+      "examples": [
+        {
+          "asm": "xxbrd 3, 4",
+          "before": [["vs4", "0x00112233445566778899aabbccddeeff"]],
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: vs3 = 0x7766554433221100ffeeddccbbaa9988.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：vs3 = 0x7766554433221100ffeeddccbbaa9988。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：vs3 = 0x7766554433221100ffeeddccbbaa9988。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: vs3 = 0x7766554433221100ffeeddccbbaa9988。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: vs3 = 0x7766554433221100ffeeddccbbaa9988.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : vs3 = 0x7766554433221100ffeeddccbbaa9988.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: vs3 = 0x7766554433221100ffeeddccbbaa9988.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: vs3 = 0x7766554433221100ffeeddccbbaa9988.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: vs3 = 0x7766554433221100ffeeddccbbaa9988.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: vs3 = 0x7766554433221100ffeeddccbbaa9988.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: vs3 = 0x7766554433221100ffeeddccbbaa9988."
+          }
+        }
+      ],
       "see": ["xxswapd", "xxpermdi"]
     },
     "xxbrh": {
@@ -41477,6 +42085,24 @@
       },
       "operation": "vsT.byte[i] ← IMM for every i",
       "forms": ["xxspltib vsT, IMM"],
+      "examples": [
+        {
+          "asm": "xxspltib 3, 0x2a",
+          "note": {
+            "en": "Worked out by hand; no emulator here ran this instruction. Result: vs3 = 0x2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a.",
+            "zh-CN": "此结果由人工推算；这里没有能运行该指令的仿真器。 结果：vs3 = 0x2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a。",
+            "zh-TW": "此結果由人工推算；這裡沒有能執行該指令的模擬器。 結果：vs3 = 0x2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a。",
+            "ja": "この結果は手作業で求めたものです。ここではこの命令を実行できるエミュレータがありません。 結果: vs3 = 0x2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a。",
+            "ko": "이 결과는 손으로 계산했습니다. 여기에는 이 명령을 실행할 에뮬레이터가 없습니다. 결과: vs3 = 0x2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a.",
+            "fr": "Résultat établi à la main ; aucun émulateur ici n'a exécuté cette instruction. Résultat : vs3 = 0x2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a.",
+            "de": "Von Hand ermittelt; kein Emulator hier hat diesen Befehl ausgeführt. Ergebnis: vs3 = 0x2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a.",
+            "es": "Resultado obtenido a mano; ningún emulador aquí ejecutó esta instrucción. Resultado: vs3 = 0x2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a.",
+            "it": "Risultato ricavato a mano; nessun emulatore qui ha eseguito questa istruzione. Risultato: vs3 = 0x2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a.",
+            "ru": "Результат получен вручную; ни один эмулятор здесь эту команду не выполнял. Результат: vs3 = 0x2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a.",
+            "ar": "النتيجة محسوبة يدويًا؛ لم يشغّل أي محاكٍ هنا هذه التعليمة. النتيجة: vs3 = 0x2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a."
+          }
+        }
+      ],
       "see": ["xxspltw", "xxspltd", "vspltisb"]
     },
     "xxspltw": {
