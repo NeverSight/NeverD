@@ -1972,6 +1972,170 @@ int main(void) {
   EXPECT_NE(emit({F}).find("t5 ="), std::string::npos);
 }
 
+TEST(HighValueForward, PollingEitherFindsItsWordOrLeavesTheSentinel) {
+  auto Read = [](ExprPtr P) {
+    return HighExpr::makeLoad(P, NdType::makeInt(8, false));
+  };
+  auto Cookie = Read(constant(0x28));
+  Cookie->MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+  auto Choose = [](ExprPtr C, std::vector<HighStmt> Yes,
+                   std::vector<HighStmt> No) {
+    auto S = when(C, std::move(Yes));
+    S.Kind = StmtKind::IfElse;
+    S.ElseBody = std::move(No);
+    return S;
+  };
+  auto Word = NdType::makeInt(4, false);
+  auto V = [&](int Id) {
+    auto Value = local(Id, Word);
+    Value->Var.Size = 4;
+    return Value;
+  };
+  auto K = [](unsigned N) { return HighExpr::makeConst(N, 4); };
+  auto Ne = [](ExprPtr V, ExprPtr R) {
+    return op(NdOp::INT_NOTEQUAL, V, R, true);
+  };
+  auto Next = HighExpr::makeCall("next_word", 0x2200, {input()});
+  Next->Type = Word;
+  HighStmt Fail, Finish, Stop, Again;
+  Fail.Kind = StmtKind::Call;
+  Fail.CallExpr = HighExpr::makeCall("__stack_chk_fail", 0x2400, {});
+  Stop.Kind = StmtKind::Break;
+  Again.Kind = StmtKind::Continue;
+  Finish.Kind = StmtKind::ExprStmt;
+  Finish.Val = HighExpr::makeCall("finish_words", 0x2300, {input()});
+  Finish.Val->Type = NdType::makeVoid();
+  auto Protection = when(Ne(local(7), Cookie), {Fail});
+  auto Set = [&](unsigned N) { return assign(V(4), K(N)); };
+  auto Missing = Set(43);
+  auto Tail = Choose(Ne(V(4), K(43)), {Set(22)}, {Missing});
+  auto Slot = op(NdOp::INT_ADD, local(2), local(6));
+  auto Clear = store(Slot, K(0));
+  auto Sample = HighExpr::makeLoad(Slot, Word);
+  auto Compare =
+      Choose(Ne(Sample, V(1)), {when(Ne(V(1), K(43)), {Again}), Finish, Clear},
+             {Finish, Clear, Tail});
+  auto Retry =
+      loop(constant(1), {assign(V(1), Next), assign(local(2), Read(input())),
+                         assign(V(4), V(1)), Compare, Stop});
+  auto Ready =
+      Choose(Ne(Read(op(NdOp::INT_ADD, input(), constant(8))), constant(0)),
+             {Retry}, {Missing});
+  auto Guard = Choose(
+      Ne(input(), constant(0)),
+      {assign(local(6), Read(op(NdOp::INT_ADD, input(), constant(16)))), Ready},
+      {Missing});
+  auto F = function("collect_word", {assign(local(7), Cookie), Guard,
+                                     Protection, result(V(4))});
+  HighSourceMap Sources;
+  auto &Branch = F.Body[1].Body[1].Body[0].Body[3];
+  va_t Site = 0x1080;
+  for (auto *S : {&Branch.Body[1], &Branch.Body[2], &Branch.ElseBody[0],
+                  &Branch.ElseBody[1], &F.Body[1].ElseBody[0],
+                  &F.Body[1].Body[1].ElseBody[0]}) {
+    S->Addr = Site;
+    Sources.push_back(observeHighStatement(F.Entry, {Site, 1}, *S));
+    Site += 4;
+  }
+  CSourceMap Map;
+  Map.HighSources = &Sources;
+  auto Print = [&](const HighFunc &Body, CSourceMap *Locations = nullptr) {
+    CEmitterOptions O;
+    O.TheArch = Arch::X64;
+    O.SourceMap = Locations;
+    O.Format = BinaryFormat::ELF;
+    std::string C;
+    llvm::raw_string_ostream OS(C);
+    EXPECT_TRUE(HighCEmitter().emit({Body}, OS, O));
+    const auto At = C.find("/* neverd.entry:");
+    EXPECT_NE(At, std::string::npos);
+    return At == std::string::npos ? std::string() : C.substr(At);
+  };
+  const auto C = Print(F, &Map);
+  for (va_t At = 0x1080; At < Site; At += 4) {
+    bool Mapped = false;
+    for (const auto &A : Map.Anchors)
+      for (const auto &Occurrence : A.Occurrences)
+        Mapped |= Occurrence.Address == At && A.Span.Begin < A.Span.End;
+    EXPECT_TRUE(Mapped) << At;
+  }
+  SCOPED_TRACE(C);
+  ASSERT_EQ(llvm::StringRef(C).count("finish_words("), 1u);
+  EXPECT_EQ(C.find("continue;"), std::string::npos);
+  EXPECT_EQ(llvm::StringRef(C).count("neverd_check_stack_guard("), 2u);
+  compileAndRun(R"(
+#include <stdint.h>
+static unsigned checks, trips, finished, end;
+static uint32_t item;
+static uint64_t neverd_mem_load_fs_u64(uintptr_t off) { return off; }
+static void neverd_check_stack_guard(int ok) {
+  if (!ok) __builtin_trap();
+  ++checks;
+}
+static uint32_t next_word(uint64_t p) {
+  if (++trips > 2) __builtin_trap();
+  if (trips == 2) *(uint64_t *)(uintptr_t)p = (uintptr_t)&item;
+  return trips == 1 ? 9 : end;
+}
+static void finish_words(uint64_t p) {
+  if (!p || !item) __builtin_trap();
+  ++finished;
+}
+)" + C + R"(
+int main(void) {
+  uint32_t first = 7;
+  uint64_t data[] = {(uintptr_t)&first,0,0};
+  if (collect_word(0) != 43 || trips || checks != 1) return 1;
+  if (collect_word((uintptr_t)data) != 43 || trips || checks != 2) return 2;
+  data[1] = 1; item = end = 12;
+  if (collect_word((uintptr_t)data) != 22 || finished != 1 || item || first != 7 || trips != 2 || checks != 3) return 3;
+  trips = 0; item = 12; end = 43;
+  if (collect_word((uintptr_t)data) != 43 || finished != 2 || item || trips != 2 || checks != 4) return 4;
+  trips = 0; item = end = 43;
+  return collect_word((uintptr_t)data) != 43 || finished != 3 || item || trips != 2 || checks != 5;
+}
+)");
+  auto Reject = [&](auto Edit) {
+    auto G = F;
+    Edit(G.Body[1].Body[1].Body[0].Body[3]);
+    EXPECT_EQ(llvm::StringRef(Print(G)).count("finish_words("), 2u);
+  };
+  Reject([&](auto &S) { S.Body[0].Cond = Ne(V(1), K(44)); });
+  Reject([&](auto &S) { S.ElseBody[1].StoreVal = K(1); });
+  Reject([&](auto &S) { S.ElseBody.back().ElseBody.back() = Set(0); });
+  Reject([](auto &S) { S.Body[2].ObservedStore = true; });
+  Reject([&](auto &S) {
+    S.Body[1].Val = HighExpr::makeCall("finish_words", 0x2300, {constant(6)});
+  });
+  Reject([&](auto &S) { S.ElseBody[2].ElseBody.back().Dst = V(5); });
+  auto Wide = F;
+  auto &RetryTest = Wide.Body[1].Body[1].Body[0].Body[3];
+  auto NotMinusOne = [&](int Slot) {
+    return Ne(V(Slot), HighExpr::makeConst(UINT64_MAX, 4));
+  };
+  RetryTest.Body[0].Cond = NotMinusOne(1);
+  RetryTest.ElseBody[2].Cond = NotMinusOne(4);
+  RetryTest.ElseBody[2].ElseBody = {Set(UINT32_MAX)};
+  Wide.Body[1].ElseBody = Wide.Body[1].Body[1].ElseBody = {Set(UINT32_MAX)};
+  EXPECT_EQ(llvm::StringRef(Print(Wide)).count("finish_words("), 1u);
+  // Both sites call a fixed signature. One site also has evidence that AL
+  // does not carry a vector count. A positive count is not such proof.
+  auto G = F;
+  auto &Split = G.Body[1].Body[1].Body[0].Body[3];
+  auto Close = [&](va_t At, int8_t Count) {
+    auto E = HighExpr::makeCall("close", 0x3000, {K(3)});
+    E->Type = Word;
+    E->CallSiteAddr = At;
+    E->VariadicVectorCount = Count;
+    return E;
+  };
+  Split.Body[1].Val = Close(0x1090, MedOp::NoVectorCount);
+  Split.ElseBody[0].Val = Close(0x10b0, -1);
+  EXPECT_EQ(llvm::StringRef(Print(G)).count("close("), 1u);
+  Split.ElseBody[0].Val = Close(0x10b0, 1);
+  EXPECT_EQ(llvm::StringRef(Print(G)).count("close("), 2u);
+}
+
 TEST(HighValueForward, AFinalRetryReturnsItsChosenWord) {
   auto Call = [](const char *Name, va_t At) {
     auto E = HighExpr::makeCall(Name, At, {input()});
