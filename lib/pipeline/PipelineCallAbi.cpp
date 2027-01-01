@@ -33,6 +33,7 @@
 #include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MIPS/MIPSEntryRegisters.h"
 #include "neverd/ir/med/MedABIPass.h"
+#include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
@@ -57,6 +58,7 @@
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
@@ -1355,48 +1357,68 @@ static llvm::DenseMap<const MedOp *, unsigned>
 callsAfterArgumentJoins(const MedFunc &F, const IntegerArgumentLayout &Layout) {
   const auto ResultReg = Layout.Registers.front();
   llvm::DenseMap<const MedOp *, unsigned> Calls;
-  llvm::SmallVector<int, 8> Pending;
+  // An input to the join can be the *clobber* of a previous iteration's
+  // call. A loop test may separate that join from the setup of r0. Only
+  // follow the second argument, the first slot this query can disprove.
+  llvm::DenseSet<MedValueKey, MedValueKeyInfo> Clobbers;
+  for (const auto &C : F.CallClobbers)
+    if (C.Value.Kind == MedVar::Reg && !C.PreservedPrefixSize &&
+        Layout.registerIndex(C.Value.RegOff) == 1)
+      Clobbers.insert(medValueKey(C.Value));
+  auto SetsFirst = [&](const MedBlock &B) {
+    return B.Ops.size() >= 2 && B.Ops[0].Opcode == NdOp::COPY &&
+           B.Ops[0].Output.Kind == MedVar::Reg &&
+           B.Ops[0].Output.RegOff == ResultReg &&
+           B.Ops[0].Inputs[0].isConst() && B.Ops[1].Opcode == NdOp::CALL;
+  };
+  llvm::SmallVector<int, 8> Pending, Clobbered;
   for (const auto &B : F.Blocks) {
     if (B.Phis.empty())
       continue;
     // A join followed immediately by "set r0 to a literal; bl" can
     // leave a secondary argument register holding either predecessor's
-    // scratch data. Do not trace that register through any other setup.
-    const bool SetsFirst = B.Ops.size() >= 2 && B.Ops[0].Opcode == NdOp::COPY &&
-                           B.Ops[0].Output.Kind == MedVar::Reg &&
-                           B.Ops[0].Output.RegOff == ResultReg &&
-                           B.Ops[0].Inputs[0].isConst() &&
-                           B.Ops[1].Opcode == NdOp::CALL;
+    // scratch data. Only an actual clobber warrants looking further.
     for (const auto &Phi : B.Phis) {
       if (Phi.ExceptionalEntry || Phi.Args.size() < 2 ||
           Phi.Output.Kind != MedVar::Reg)
         continue;
       if (Phi.Output.RegOff == ResultReg)
         Pending.push_back(B.Id);
-      else if (SetsFirst && Layout.registerIndex(Phi.Output.RegOff) > 0)
+      else if (SetsFirst(B) && Layout.registerIndex(Phi.Output.RegOff) > 0)
         Calls.try_emplace(&B.Ops[1], 1);
+      else if (!Clobbers.empty() &&
+               Layout.registerIndex(Phi.Output.RegOff) == 1 &&
+               llvm::any_of(Phi.Args, [&](const auto &Arg) {
+                 return Clobbers.count(medValueKey(Arg.second));
+               }))
+        Clobbered.push_back(B.Id);
     }
   }
-  if (Pending.empty())
-    return Calls;
-  llvm::DenseMap<int, const MedBlock *> Unseen;
-  for (const auto &B : F.Blocks)
-    Unseen.try_emplace(B.Id, &B);
-  while (!Pending.empty()) {
-    auto It = Unseen.find(Pending.pop_back_val());
-    if (It == Unseen.end())
-      continue;
-    const MedBlock &B = *It->second;
-    Unseen.erase(It);
-    auto First = llvm::find_if(B.Ops, [&](const MedOp &Op) {
-      return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
-             (Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == ResultReg);
-    });
-    if (First == B.Ops.end())
-      llvm::append_range(Pending, B.Succs);
-    else if (First->Opcode == NdOp::CALL)
-      Calls.try_emplace(&*First, 0);
-  }
+  auto Trace = [&](llvm::SmallVectorImpl<int> &Work, unsigned Slot) {
+    if (Work.empty())
+      return;
+    llvm::DenseMap<int, const MedBlock *> Unseen;
+    for (const auto &B : F.Blocks)
+      Unseen.try_emplace(B.Id, &B);
+    while (!Work.empty()) {
+      auto It = Unseen.find(Work.pop_back_val());
+      if (It == Unseen.end())
+        continue;
+      const MedBlock &B = *It->second;
+      Unseen.erase(It);
+      auto First = llvm::find_if(B.Ops, [&](const MedOp &Op) {
+        return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+               (Op.Output.Kind == MedVar::Reg &&
+                Op.Output.RegOff == Layout.Registers[Slot]);
+      });
+      if (First == B.Ops.end())
+        llvm::append_range(Work, B.Succs);
+      else if (First->Opcode == NdOp::CALL && (!Slot || SetsFirst(B)))
+        Calls.try_emplace(&*First, Slot);
+    }
+  };
+  Trace(Clobbered, 1);
+  Trace(Pending, 0);
   return Calls;
 }
 

@@ -1640,6 +1640,10 @@ When a secondary argument register joins at a block that immediately sets
 R0 to a literal and calls, check whether the callee reads only R0. The
 explicit setup is a lower bound for this query, including when different
 join sites call the same entry. A missing callee input cannot erase it.
+If a join takes R1 from an actual call clobber on one incoming edge,
+the same R0 setup may follow a loop test. Follow the R1 path only to
+its first write or call. The clobber selects the query; only the
+verified callee can remove the apparent arguments.
 
 HighIR consumes a direct call's recovered argument list as a whole, including
 empty lists and unavailable interior slots. Its local setup scan cannot append
