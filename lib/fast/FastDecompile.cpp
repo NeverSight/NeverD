@@ -494,9 +494,10 @@ static bool singleBodyPage(Arch A, ViewRead Request) {
 
 // A closed walk of the same x64 body costs one charge per instruction
 // again in the listing. Require contiguous starts and direct, internal
-// edges. Calls, computed transfers and additional entries can change which
+// edges. Computed transfers and additional entries can change which
 // instructions the listing visits after the summary.
-static bool repeatsPageWalk(const ExploredFunction &Function, size_t Spent) {
+static bool repeatsPageWalk(const ExploredFunction &Function, size_t Spent,
+                            bool AllowDirectCalls = false) {
   const auto &Insns = Function.Instructions;
   if (Insns.empty() || Insns.size() != Spent || !Function.Refusal.empty() ||
       Insns.back().Leaves != Transfer::Return || !Function.FusedRuns.empty() ||
@@ -504,8 +505,18 @@ static bool repeatsPageWalk(const ExploredFunction &Function, size_t Spent) {
     return false;
   va_t Next = Function.Entry;
   for (const auto &Insn : Insns) {
-    if (Insn.Address != Next || Insn.preventsIndependentRead() || Insn.Gap ||
-        Insn.Leaves == Transfer::Stop)
+    if (Insn.Address != Next || Insn.Gap || Insn.Leaves == Transfer::Stop)
+      return false;
+    // Before evaluation any call may end the path. Once the summary
+    // succeeds without a new ending site, only the single entry being
+    // read can acquire a new non-returning fact. A direct call elsewhere
+    // still falls through. Restoration also checks the callee facts.
+    if (Insn.preventsIndependentRead() &&
+        (!AllowDirectCalls || !Insn.Calls || Insn.Target == InvalidVA ||
+         Insn.LeavesFunction || Insn.Leaves != Transfer::None ||
+         !Insn.fallsThrough() ||
+         (Insn.Target >= Function.Entry &&
+          Insn.Target <= Insns.back().Address)))
       return false;
     if ((Insn.Leaves == Transfer::Jump ||
          Insn.Leaves == Transfer::ConditionalJump) &&
@@ -2148,7 +2159,9 @@ bool Worker::readSummary(va_t Entry, const CallFacts &Facts, Summary &Out,
     // Before the summary analyzes the body, which is the text's to do anew.
     KeptBody *Body = nullptr;
     if (Kept && listsAlike() &&
-        (!PageBudget || repeatsPageWalk(Function, Before - *PageBudget))) {
+        (!PageBudget ||
+         repeatsPageWalk(Function, Before - *PageBudget,
+                         /*AllowDirectCalls=*/EndingCalls.empty()))) {
       countOperations();
       Body = Kept->keepBody(I, parts(), Room);
     }

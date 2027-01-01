@@ -540,6 +540,46 @@ TEST(FastDecompile, LocalBranchesKeepThePreviewInstructionLimit) {
   }
 }
 
+TEST(FastDecompile, AReturningCallKeepsThePreviewInstructionLimit) {
+  constexpr va_t Entry = 0x500000;
+  constexpr size_t Half = fast::limits::kMaxPreviewInstructions / 2;
+  for (const size_t Count : {Half - 1, Half, Half + 1}) {
+    SCOPED_TRACE(Count);
+    auto Image = fixtureImage();
+    auto Listed = fixtureFunctions();
+    Listed.emplace_back(Entry, "forward");
+    std::vector<uint8_t> Code{0xe8};
+    const uint32_t Delta = static_cast<uint32_t>(AddOne - (Entry + 5));
+    for (unsigned Byte = 0; Byte < 4; ++Byte)
+      Code.push_back(static_cast<uint8_t>(Delta >> (8 * Byte)));
+    for (size_t I = 2; I < Count; ++I)
+      Code.insert(Code.end(), {0x8d, 0x57, 0x02}); // lea edx, [rdi + 2]
+    Code.push_back(0xc3);
+    fasttest::mapBytes(Image, ".forward", Entry,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       Code.data(), Code.data() + Code.size());
+    const fast::FastViewReader Reader(Image, Listed);
+    auto Exact = Reader.read(Entry);
+    ASSERT_TRUE(bool(Exact)) << llvm::toString(Exact.takeError());
+    EXPECT_FALSE(Exact->has_value());
+    auto Page = Reader.preview(Entry);
+    ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
+    ASSERT_EQ(Page->has_value(), Count < Half);
+    fast::setKeptBound(0);
+    auto Fresh = Reader.preview(Entry);
+    fast::setKeptBound(std::nullopt);
+    ASSERT_TRUE(bool(Fresh)) << llvm::toString(Fresh.takeError());
+    ASSERT_EQ(Page->has_value(), Fresh->has_value());
+    if (*Page) {
+      EXPECT_TRUE((**Page).LeftOut.empty()) << (**Page).LeftOut;
+      EXPECT_EQ((**Page).Text, (**Fresh).Text);
+      EXPECT_EQ((**Page).Lines, (**Fresh).Lines);
+      EXPECT_EQ((**Page).Instructions, (**Fresh).Instructions);
+      EXPECT_FALSE((**Page).Partial);
+    }
+  }
+}
+
 TEST(FastDecompile, StraightPreviewChargesTheSummaryAndTheListing) {
   constexpr va_t Entry = 0x500000;
   constexpr size_t Half = fast::limits::kMaxPreviewInstructions / 2;
