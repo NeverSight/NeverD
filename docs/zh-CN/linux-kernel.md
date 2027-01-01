@@ -4804,7 +4804,7 @@ i386 的[范围上下界](https://github.com/torvalds/linux/blob/v6.12/include/l
 }
 ```
 
-数组接受 1 到 4096 条记录。`op` 必须与实际导入的函数名相同。`msleep` 使用 0 到 2,147,483,647 之间的 `msecs`。范围等待要求 `min_us` 不超过 `max_us`。只有 `usleep_range_state` 需要 `state`，可选 2（不可中断）或 1026（空闲）。`elapsed_ns` 必须覆盖请求的毫秒数或最短微秒数。重新调度可能使实测时间超过范围上界。忙等待需要记录实际参数 `usecs`、`nsecs` 或 `xloops`，无法从循环计数推算耗时。
+数组接受 1 到 4096 条记录。`op` 必须与实际导入的函数名相同。`msleep` 使用 0 到 2,147,483,647 之间的 `msecs`。范围等待要求 `min_us` 不超过 `max_us`。范围等待中只有 `usleep_range_state` 需要 `state`，可选 2（不可中断）或 1026（空闲）。`elapsed_ns` 必须覆盖请求的毫秒数或最短微秒数。重新调度可能使实测时间超过范围上界。忙等待需要记录实际参数 `usecs`、`nsecs` 或 `xloops`，无法从循环计数推算耗时。
 
 匹配成功后，每个已声明的时钟都增加 `elapsed_ns`，假定期间时钟同速、没有挂起和校时。任意一步会使时钟溢出的序列都会在执行前被拒绝。提供 `jiffies` 时，每步都须声明 `ticks`，否则省略。这个增量会更新来宾可读的 64 位无符号计数器。正数 `msleep` 至少需要一个节拍。提供 `tick_hz` 时会按毫秒换算下限，[所选 GKI](android-gki-kernels.md#模块参数) 可能额外要求一个节拍。
 
@@ -4815,6 +4815,25 @@ i386 的[范围上下界](https://github.com/torvalds/linux/blob/v6.12/include/l
 ```
 
 剩余时间为 `max(timeout - ticks, 0)`，跨越 `jiffies` 回绕时也按增量计算。有限等待的两个节拍数都须在来宾有符号 `long` 的非负范围内。超时值为 `LONG_MAX`（i386 有 31 个数值位，x86-64 和 arm64 有 63 个）表示无限等待，允许任意 64 位无符号节拍增量，返回值始终为 `LONG_MAX`。这些调用回放观测到的唤醒结果，不发送信号或切换任务。
+
+直接调用 `schedule_timeout` 时，驱动会自行设置任务状态。独立模块使用 `schedule_task` 绑定一个调用者。此例将任务放在来宾堆开头，驱动调用前已写入 `TASK_INTERRUPTIBLE`。
+
+```json
+{
+  "environment": {
+    "heap": {"size": 4096, "fill": 0},
+    "schedule_task": {"task": "0x60000000", "state_offset": 24, "state_size": 4},
+    "jiffies": 42,
+    "delays": [
+      {"op":"schedule_timeout","state":1,"timeout":5,"elapsed_ns":12000000,"ticks":3}
+    ]
+  }
+}
+```
+
+`task` 须指向驱动实际读取的当前任务。arm64 配置 `current_task` 块后，用 `"task":"current_task"` 核对 `SP_EL0`，已设置的 `mutex_owner` 也要指向同一个任务。示例偏移仅适用于对应构建。`scripts/prepare_linux_kernel.py --task-state` 从 `task_struct` 的 BTF 推导并校验偏移和宽度，加 `--module-btf` 可以使用模块类型。手动配置时提供 `state_offset` 和字节宽度 `state_size`。新版 `__state` 默认为 4 字节，旧版 `long state` 需要与来宾字长一致。
+
+`state` 支持 0（运行）、1、2、3、258（可终止）、1026（空闲）、8193 或 8450（可冻结）。状态不匹配或字段只读会在推进时钟之前停止。成功时状态随节拍更新一起恢复为 `TASK_RUNNING`（零）。`schedule_task` 不能与 `wait_event` 或 `kernel_thread` 同时使用。
 
 嵌套调用共享同一游标。可以逐次查询 `delays.consumed`、各个时钟和 `jiffies`。遇到参数不符或记录用尽会停止，不推进时间或游标。`msleep_interruptible`、调度器和异步设备完成仍未模拟。
 

@@ -5476,6 +5476,47 @@ class ModuleImageTests(unittest.TestCase):
                     result = module_options(self.kernel, self.module, {})
                     self.assertEqual(result["environment"]["tick_hz"], value)
 
+    def test_schedule_timeout_uses_the_callers_btf_state(self):
+        for arch, offset in (("x86", 16), ("x86_64", 24), ("aarch64", 24)):
+            kernel, _ = images(arch)
+            module = dict(self.module, arch=arch)
+            current = {"current_task": {"size": 4096}} if arch == "aarch64" else {}
+            task = dict(task="current_task" if current else "0x60000000")
+            row = dict(op="schedule_timeout", timeout=4, state=1, elapsed_ns=24, ticks=2)
+            field = dict(name="__state", type="uint32_t", offset=offset, bitOffset=8 * offset,
+                         size=4, kind="field")
+            record = dict(name="task_struct", origin="btf", size=4096, kind="struct", defined=True,
+                          members=[field])
+
+            def options(binding, member=record, **extra):
+                env = dict(current, jiffies=3, delays=[row])
+                if binding is not None:
+                    env["schedule_task"] = binding
+                env.update(extra)
+                return module_options(kernel, module, dict(environment=env),
+                                      wait_reader=(lambda: [member]) if member else None)
+
+            with self.subTest(arch=arch):
+                result = options(task)["environment"]["schedule_task"]
+                self.assertEqual(result, dict(task, state_offset=offset, state_size=4))
+                self.assertNotIn("state_offset", task)
+                self.assertEqual(options(result, None)["environment"]["schedule_task"], result)
+                width = 4 if arch == "x86" else 8
+                old = dict(field, name="state", size=width, type=f"int{width * 8}_t")
+                legacy = options(task, dict(record, members=[old]))
+                self.assertEqual(legacy["environment"]["schedule_task"]["state_size"], width)
+                for invalid in (None, 0, {}, dict(task, state_offset=offset + 4),
+                                dict(task, state_size=8), dict(task, prepare=[]), dict(task, task=1)):
+                    with self.assertRaises(ValueError):
+                        options(invalid)
+                for fields in ([], [field, old], [dict(field, type="void *")]):
+                    with self.assertRaises(ValueError):
+                        options(task, dict(record, members=fields))
+                for extra in (dict(delays=[]), dict(wait_event={}), dict(mutex_owner=256),
+                              dict(delays=[dict(row, state=4)]), dict(delays=[dict(row, state=None)])):
+                    with self.assertRaises(ValueError):
+                        options(task, **extra)
+
     def test_wait_event_validates_guest_identity_and_btf_task_state(self):
         for arch, offset in (("x86", 16), ("x86_64", 24), ("aarch64", 24)):
             kernel, _ = images(arch)

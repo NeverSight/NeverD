@@ -1935,6 +1935,7 @@ functions never service a call.
 | `request_firmware_nowait` | [Deliver a firmware callback](#deliver-a-firmware-callback) |
 | `request_firmware_into_buf`, `request_partial_firmware_into_buf` | [Load firmware into a driver buffer](#load-firmware-into-a-driver-buffer) |
 | `request_firmware`, `request_firmware_direct`, `firmware_request_nowarn`, `firmware_request_platform`, `release_firmware` | [Synchronous firmware requests](#replay-firmware-requests) and descriptor lifetime |
+| `schedule_timeout`, `schedule_timeout_interruptible`, `schedule_timeout_uninterruptible`, `schedule_timeout_killable`, `schedule_timeout_idle` | [Observed waits](#replay-driver-delays) returning the remaining ticks |
 | `msleep`, `usleep_range`, `usleep_range_state`, `__udelay`, `__ndelay`, `__const_udelay` | [Observed waits](#replay-driver-delays) with explicit clock and counter changes |
 | `sysfs_emit`, `sysfs_emit_at`, `sysfs_streq` | Page-bounded driver attributes and trailing newline comparisons |
 
@@ -8458,7 +8459,7 @@ The array accepts 1 to 4096 records. `op` names the exact import.
 [Millisecond sleeps](https://github.com/torvalds/linux/blob/v6.12/kernel/time/timer.c)
 take `msecs` in the range 0 through 2,147,483,647. Range sleeps take
 `min_us` and `max_us` in ascending order, including equal bounds.
-Only `usleep_range_state` takes `state`, either 2 (uninterruptible)
+For a range sleep, only `usleep_range_state` takes `state`, either 2 (uninterruptible)
 or 1026 (idle). The observed `elapsed_ns` must cover the requested
 milliseconds or minimum microseconds. It can exceed the range's upper
 bound when rescheduling takes longer. For busy waits, record the actual
@@ -8501,6 +8502,40 @@ for a finite wait. A timeout equal to `LONG_MAX` (31 value bits on i386,
 63 on x86-64 and arm64) waits indefinitely and returns the same value
 for any observed 64-bit tick delta. These helpers replay the observed
 wake-up without delivering a signal or switching tasks.
+
+A direct `schedule_timeout` call also reads the state the driver stored
+in its task. Supply `schedule_task` for a single caller in a standalone
+module. Here the task starts at the first byte of the guest heap and
+the driver has stored `TASK_INTERRUPTIBLE` before calling the helper.
+
+```json
+{
+  "environment": {
+    "heap": {"size": 4096, "fill": 0},
+    "schedule_task": {"task": "0x60000000", "state_offset": 24, "state_size": 4},
+    "jiffies": 42,
+    "delays": [
+      {"op":"schedule_timeout","state":1,"timeout":5,"elapsed_ns":12000000,"ticks":3}
+    ]
+  }
+}
+```
+
+Use the address the driver reads as its current task. On arm64 with a
+`current_task` block, use `"task":"current_task"` to follow the configured
+`SP_EL0` identity. Any `mutex_owner` must identify the same task. The
+example offset is build-specific. `scripts/prepare_linux_kernel.py
+--task-state` derives the offset and width from `task_struct` BTF and
+checks any supplied values. Add `--module-btf` to use module types.
+Without BTF, supply `state_offset` and the width in bytes. The width
+defaults to four for `__state` and must match the guest word for a
+legacy `long state`.
+
+The observed `state` may be 0 (running), 1, 2, 3, 258 (killable),
+1026 (idle), 8193 or 8450 (freezable). A mismatch or a read-only state
+field stops the call before the clock advances. On success the state
+returns to `TASK_RUNNING` (zero) together with the tick update. The
+direct call cannot share `schedule_task` with `wait_event` or `kernel_thread`.
 
 Nested calls share the cursor. Inspect `delays.consumed`, clock samples
 and `jiffies` after each call. A mismatch or exhaustion stops the run

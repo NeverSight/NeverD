@@ -132,6 +132,7 @@ struct Configuration {
   unsigned XArrayMarkShift = 0;
   std::optional<linux_model::WaitQueueABI> WaitQueue;
   std::optional<KernelWaitEvent> WaitEvent;
+  std::optional<KernelTaskState> ScheduleTask;
   KernelImports Imports;
   LinkedHeapImports LinkedHeap;
   std::optional<KernelThread> Thread;
@@ -292,6 +293,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "xarray_mark_shift",
                          "waitqueue_abi",
                          "wait_event",
+                         "schedule_task",
                          "sk_buff_layout",
                          "usb_urb_size",
                          "import_kinds",
@@ -608,6 +610,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "rwlock_layout",
                            "waitqueue_abi",
                            "wait_event",
+                           "schedule_task",
                            "xarray_mark_shift",
                            "driver_registrations",
                            "kernel_thread",
@@ -994,6 +997,26 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       return failure("wait_event task conflicts with mutex_owner");
     C.WaitEvent = std::move(*Event);
   }
+  const bool HasTimeout = llvm::any_of(C.Delays, [](const KernelDelay &D) {
+    return D.Function == "schedule_timeout";
+  });
+  if (const auto *V = O->get("schedule_task")) {
+    if (!HasTimeout || C.WaitEvent || O->get("kernel_thread"))
+      return failure("schedule_task requires a single caller of "
+                     "schedule_timeout without wait_event");
+    const auto *Task = V->getAsObject();
+    if (!Task)
+      return failure("schedule_task requires an object");
+    if (auto E = keys(*Task, {"task", "state_offset", "state_size"}))
+      return std::move(E);
+    auto &State = C.ScheduleTask.emplace();
+    if (auto E = State.decodeTask(*Task, ISA, ContextBase, C.CurrentTask.size(),
+                                  "schedule_task"))
+      return std::move(E);
+    if (C.MutexOwner && State.Task != *C.MutexOwner)
+      return failure("schedule_task task conflicts with mutex_owner");
+  } else if (HasTimeout)
+    return failure("schedule_timeout requires schedule_task");
   if (const auto *Policy = O->get("rwsem_reader_release")) {
     if (!C.RWSemLayout || !C.MutexOwner)
       return failure(
@@ -1718,6 +1741,10 @@ public:
     State->Services.QRWLocks = Config.QRWLocks;
     State->Services.XArrayMarkShift = Config.XArrayMarkShift;
     State->Services.WaitQueue = Config.WaitQueue;
+    if (Config.ScheduleTask) {
+      State->Services.ScheduleTask = Config.ScheduleTask;
+      State->Services.ScheduleTask->Current = Config.EL0;
+    }
     if (Config.WaitEvent) {
       State->Services.WaitEvent = Config.WaitEvent;
       auto &Event = *State->Services.WaitEvent;

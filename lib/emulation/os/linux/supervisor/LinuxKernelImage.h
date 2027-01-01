@@ -673,9 +673,23 @@ private:
   uint64_t Allocated = 0, Freed = 0, Failed = 0;
 };
 
+/// The state member of one caller's task_struct. Older kernels use a
+/// signed long state, newer kernels an unsigned int __state.
+struct KernelTaskState {
+  uint64_t Task = 0, Offset = 0;
+  unsigned StateSize = 4;
+  std::shared_ptr<uint64_t> Current;
+  static bool isSleepState(uint64_t State);
+  llvm::Error decodeTask(const llvm::json::Object &, GuestArchitecture,
+                         uint64_t TaskBase, uint64_t TaskBytes,
+                         llvm::StringRef Label);
+  llvm::Error checkState(ExecutionBackend &, KernelServices &,
+                         uint32_t Expected, llvm::StringRef Label) const;
+};
+
 /// Observations for one caller's prepare_to_wait_event loop. No callback or
 /// scheduler is run. The original guest pointers are retained in the entry.
-struct KernelWaitEvent {
+struct KernelWaitEvent : KernelTaskState {
   enum class Resume { None, Event, Signal };
   enum class Step { Prepare, Finish, Schedule };
   struct Observation {
@@ -683,15 +697,13 @@ struct KernelWaitEvent {
     bool Interrupted;
     Resume OnSchedule;
   };
-  uint64_t Task = 0, Offset = 0, Wake = 0;
+  uint64_t Wake = 0;
   uint64_t ActiveHead = 0, ActiveEntry = 0;
   uint32_t ActiveState = 0;
-  unsigned StateSize = 4;
   uint64_t Initializations = 0, Finishes = 0, Interruptions = 0;
   uint64_t EventWakes = 0, SignalWakes = 0;
   size_t Next = 0;
   std::vector<Observation> Plan;
-  std::shared_ptr<uint64_t> Current;
 
   static llvm::Expected<KernelWaitEvent> decode(const llvm::json::Value &V,
                                                 GuestArchitecture ISA,
@@ -757,6 +769,7 @@ struct KernelServices {
   unsigned XArrayMarkShift = 0;
   std::optional<linux_model::WaitQueueABI> WaitQueue;
   std::optional<KernelWaitEvent> WaitEvent;
+  std::optional<KernelTaskState> ScheduleTask;
   bool WaitForCompletionState = true;
   std::optional<linux_model::BoolPrefixes> Kstrtobool;
   std::optional<bool> StackMatchNumber;

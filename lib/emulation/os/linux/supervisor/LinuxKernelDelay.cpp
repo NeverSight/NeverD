@@ -10,13 +10,14 @@
 #include "../../../runtime/ExecutionJSONParsing.h"
 #include "LinuxKernelImage.h"
 
+#include "neverd/emulation/AddressSpace.h"
 #include "neverd/emulation/CPU.h"
 
 #include "llvm/Support/Endian.h"
 
 namespace neverd::emulation::linux_supervisor {
 bool KernelDelay::isTimeout(llvm::StringRef Name) {
-  return Name == "schedule_timeout_idle" ||
+  return Name == "schedule_timeout" || Name == "schedule_timeout_idle" ||
          Name == "schedule_timeout_interruptible" ||
          Name == "schedule_timeout_killable" ||
          Name == "schedule_timeout_uninterruptible";
@@ -42,7 +43,16 @@ llvm::Error decodeDelay(const j::Object &O, KernelDelay &D,
     return failure("delay elapsed_ns exceeds signed ktime");
   uint64_t MinimumTicks = 0;
   if (KernelDelay::isTimeout(Name)) {
-    if (auto E = keys(O, {"op", "timeout", "elapsed_ns", "ticks"}))
+    if (Name == "schedule_timeout") {
+      if (auto E = keys(O, {"op", "timeout", "elapsed_ns", "ticks", "state"}))
+        return E;
+      auto State = number(O.get("state"), "schedule_timeout.state");
+      if (!State)
+        return State.takeError();
+      if (*State && !KernelTaskState::isSleepState(*State))
+        return failure("invalid schedule_timeout state");
+      D.State = uint32_t(*State);
+    } else if (auto E = keys(O, {"op", "timeout", "elapsed_ns", "ticks"}))
       return E;
     if (!D.After.Jiffies)
       return failure("schedule_timeout requires jiffies");
@@ -177,13 +187,34 @@ llvm::Error KernelServices::delayCall(ExecutionBackend &CPU,
     return failure("schedule_timeout cannot leave an active wait_event");
   if (D.After.Jiffies) {
     uint8_t Bytes[8];
-    if (sizeof(Bytes) >
-        limits::emulation::kLinuxKernelMaxServiceBytes - Transferred)
+    const auto *Task = Name == "schedule_timeout" ? &*ScheduleTask : nullptr;
+    if (Task)
+      if (auto E = Task->checkState(CPU, *this, D.State, "schedule_timeout"))
+        return E;
+    const auto Size = sizeof(Bytes) + (Task ? Task->StateSize : 0);
+    if (Size > limits::emulation::kLinuxKernelMaxServiceBytes - Transferred)
       return failure("kernel memory helper budget exhausted");
     llvm::support::endian::write64le(Bytes, *D.After.Jiffies);
-    if (auto E = CPU.writeBacking(JiffiesBase, Bytes))
+    if (Task) {
+      // A direct call returns with TASK_RUNNING. The caller wrote the
+      // sleep state, so check its permissions independently of jiffies.
+      const auto At = Task->Task + Task->Offset;
+      auto OK = CPU.canAccess(At, Task->StateSize, Write);
+      if (!OK)
+        return OK.takeError();
+      if (!*OK)
+        return failure("schedule_timeout task state is not writable");
+      const uint8_t Running[8] = {};
+      auto Change = CPU.addressSpace()->prepareMappings(
+          {}, {{At, llvm::ArrayRef(Running).take_front(Task->StateSize)},
+               {JiffiesBase, Bytes}});
+      if (!Change)
+        return Change.takeError();
+      if (auto E = (*Change)->commit())
+        return E;
+    } else if (auto E = CPU.writeBacking(JiffiesBase, Bytes))
       return E;
-    Transferred += sizeof(Bytes);
+    Transferred += Size;
   }
   if (D.Remaining)
     if (auto E = CPU.writeRegister(Info.Result, {*D.Remaining, 0}))

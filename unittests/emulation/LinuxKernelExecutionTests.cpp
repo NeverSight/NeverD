@@ -283,6 +283,7 @@ protected:
   void checkDeviceErrors();
   void checkDelays();
   void checkTimeouts();
+  void checkScheduleTask();
   void checkDelayMismatch();
   void checkCalendar();
   void checkFixedTime();
@@ -13009,6 +13010,75 @@ TEST_P(LinuxKernelExecution,
   ASSERT_FALSE(bool(Conflict));
   EXPECT_NE(llvm::toString(Conflict.takeError()).find("without kernel_id"),
             std::string::npos);
+}
+
+TEST_P(LinuxKernelExecution, ScheduleTimeoutChecksAndRestoresTheCaller) {
+  checkScheduleTask();
+}
+TEST_P(LinuxI386Execution, ScheduleTimeoutChecksAndRestoresTheCaller) {
+  checkScheduleTask();
+}
+
+void LinuxKernelExecution::checkScheduleTask() {
+  const bool Small = GetParam().ISA == GuestArchitecture::X86;
+  const std::string Start =
+      R"(,"symbol":"guest_schedule","jiffies":1,"monotonic_ns":3,
+    "heap":{"size":4096,"fill":165},"delays":[
+      {"op":"schedule_timeout","timeout":5,"elapsed_ns":70,"ticks":2,"state":1}])";
+  const std::string Task =
+      R"(,"schedule_task":{"task":"0x60000000","state_offset":16)";
+  for (auto Fixture : {"delay-O0.ko", "delay-O2.ko"}) {
+    for (unsigned Width : {4u, 8u}) {
+      if (Small && Width == 8)
+        continue;
+      auto Scene = create(Fixture, Start + Task + R"(,"state_size":)" +
+                                       std::to_string(Width) +
+                                       R"(},"arguments":["0x60000010",)" +
+                                       std::to_string(Width) + ",1,5]");
+      ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+      auto E = Scene->Run->run();
+      ASSERT_TRUE(bool(E)) << llvm::toString(E.takeError());
+      ASSERT_EQ(E->Reason, Reason::Completed) << E->Diagnostic;
+      auto Snapshot = report(*Scene);
+      const auto &O = *Snapshot.getAsObject();
+      EXPECT_EQ(O.getString("return_value"), "0x3");
+      EXPECT_EQ(O.getString("monotonic_ns"), "0x49");
+      EXPECT_EQ(word(*Scene->Run, JiffiesBase), 3u);
+      EXPECT_EQ(word(*Scene->Run, HeapBase + 16),
+                Small || Width == 8 ? 0 : 0xa5a5a5a500000000ULL);
+    }
+  }
+  for (bool ReadOnly : {false, true}) {
+    auto Fields = ReadOnly ? R"(,"schedule_task":{"task":)" +
+                                 std::to_string(JiffiesBase) +
+                                 R"(,"state_offset":0},"arguments":[0,0,0,5])"
+                           : Task + R"(},"arguments":["0x60000010",4,2,5])";
+    auto Scene = create("delay-O2.ko", Start + Fields);
+    ASSERT_TRUE(bool(Scene)) << llvm::toString(Scene.takeError());
+    auto E = Scene->Run->run();
+    ASSERT_TRUE(bool(E)) << llvm::toString(E.takeError());
+    ASSERT_EQ(E->State, ExecutionRunState::Failed);
+    EXPECT_NE(
+        E->Diagnostic.find(ReadOnly ? "not writable"
+                                    : "unexpected schedule_timeout task state"),
+        std::string::npos)
+        << E->Diagnostic;
+    auto Snapshot = report(*Scene);
+    const auto &O = *Snapshot.getAsObject();
+    EXPECT_EQ(O.getString("monotonic_ns"), "0x3");
+    EXPECT_EQ(O.getObject("delays")->getString("consumed"), "0x0");
+    EXPECT_EQ(word(*Scene->Run, JiffiesBase), 1u);
+    if (!ReadOnly)
+      EXPECT_EQ(uint32_t(word(*Scene->Run, HeapBase + 16)), 2u);
+  }
+  for (const auto &Fields : {Start, Start + Task + R"(,"state_size":2})",
+                             Start + Task + R"(},"mutex_owner":"0x60000100")",
+                             Start + Task + R"(,"wake_function":1})",
+                             R"(,"symbol":"guest_schedule")" + Task + "}"}) {
+    auto Invalid = create("delay-O2.ko", Fields);
+    ASSERT_FALSE(bool(Invalid)) << Fields;
+    llvm::consumeError(Invalid.takeError());
+  }
 }
 
 TEST_P(LinuxKernelExecution, TimeoutWrappersReturnRemainingGuestTicks) {

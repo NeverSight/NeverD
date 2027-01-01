@@ -63,6 +63,20 @@ unsigned long long guest_wait_ticks(Word loops) {
 
 Word guest_interruptible(void) { return msleep_interruptible(10); }
 
+extern long schedule_timeout(long);
+
+Word guest_schedule(volatile unsigned *state, Word width, Word value,
+                    Word timeout) {
+  if (width == 4)
+    *state = value;
+  else if (width)
+    *(volatile Word *)state = value;
+  Word result = schedule_timeout(timeout);
+  if (width && (width == 4 ? *state : *(volatile Word *)state))
+    return ~0UL;
+  return result;
+}
+
 extern long schedule_timeout_interruptible(long);
 extern long schedule_timeout_uninterruptible(long);
 extern long schedule_timeout_killable(long);

@@ -209,12 +209,11 @@ def check_kernel_pages(config, name, maximum):
         raise ValueError(f"invalid {name} pages")
 
 
-def prepare_wait_event(env, arch, types):
-    event = env["wait_event"]
-    if (env.get("spinlock_layout") != "qspinlock" or "kernel_thread" in env or
-            not isinstance(event, dict) or
-            event.keys() - {"task", "state_offset", "state_size", "wake_function", "prepare"}):
-        raise ValueError("wait_event requires a single caller and qspinlock")
+SLEEP_STATES = (1, 2, 3, 0x102, 0x402, 0x2001, 0x2102)
+
+
+def prepare_task_state(env, arch, types, key):
+    event = env[key]
     word = 4 if arch == "x86" else 8
     if types is not None:
         record = btf_records(types, ["task_struct"])["task_struct"]
@@ -222,37 +221,58 @@ def prepare_wait_event(env, arch, types):
         if (record.get("kind") != "struct" or record.get("defined") is not True or
                 type(record.get("size")) is not int or not 0 < record["size"] <= 65536 or
                 len(fields) != 1):
-            raise ValueError("wait_event requires one task_struct state field")
+            raise ValueError(f"{key} requires one task_struct state field")
         member = fields[0]
         width = 4 if member["name"] == "__state" else word
         spelling = "uint32_t" if member["name"] == "__state" else ("int32_t" if word == 4 else "int64_t")
         offset = member["offset"]
         require_field(fields, member["name"], offset, width, spelling)
         if type(offset) is not int or offset < 0 or offset + width > record["size"]:
-            raise ValueError("wait_event state field outside task_struct")
-        for key, expected in (("state_offset", offset), ("state_size", width)):
-            if guest_unsigned(event.get(key, expected)) != expected:
-                raise ValueError(f"wait_event {key} disagrees with BTF")
-            event[key] = expected
+            raise ValueError(f"{key} state field outside task_struct")
+        for field, expected in (("state_offset", offset), ("state_size", width)):
+            if guest_unsigned(event.get(field, expected)) != expected:
+                raise ValueError(f"{key} {field} disagrees with BTF")
+            event[field] = expected
     size = guest_unsigned(event.get("state_size", 4))
     offset = guest_unsigned(event.get("state_offset"))
     if size not in (4, word) or offset is None or offset % size or offset + size > 65536:
-        raise ValueError("invalid wait_event state layout, use --wait-queue with BTF")
+        raise ValueError(f"invalid {key} state layout, use --task-state with BTF")
     maximum = (1 << (8 * word)) - 1
     task = event.get("task")
     if task == "current_task":
         if arch != "aarch64" or "current_task" not in env:
-            raise ValueError("wait_event current_task requires an arm64 task block")
+            raise ValueError(f"{key} current_task requires an arm64 task block")
         check_kernel_pages(env["current_task"], "current_task", 65536)
         if (offset + size > guest_unsigned(env["current_task"]["size"]) or
                 env.get("mutex_owner", task) != task):
-            raise ValueError("wait_event disagrees with current_task or mutex_owner")
+            raise ValueError(f"{key} disagrees with current_task or mutex_owner")
     else:
         task = guest_unsigned(task)
         if (not task or task % word or task > maximum - 4095 or
                 task + offset + size - 1 > maximum or "current_task" in env or
                 guest_unsigned(env.get("mutex_owner", task)) != task):
-            raise ValueError("invalid wait_event task or mutex_owner")
+            raise ValueError(f"invalid {key} task or mutex_owner")
+    return maximum
+
+
+def prepare_schedule_task(env, arch, types, timeouts):
+    task = env["schedule_task"]
+    if (not isinstance(task, dict) or task.keys() - {"task", "state_offset", "state_size"} or
+            not timeouts or "kernel_thread" in env or "wait_event" in env):
+        raise ValueError("schedule_task requires a single caller of schedule_timeout without wait_event")
+    for row in timeouts:
+        if guest_unsigned(row.get("state")) not in (0, *SLEEP_STATES):
+            raise ValueError("invalid schedule_timeout state")
+    prepare_task_state(env, arch, types, "schedule_task")
+
+
+def prepare_wait_event(env, arch, types):
+    event = env["wait_event"]
+    if (env.get("spinlock_layout") != "qspinlock" or "kernel_thread" in env or
+            not isinstance(event, dict) or
+            event.keys() - {"task", "state_offset", "state_size", "wake_function", "prepare"}):
+        raise ValueError("wait_event requires a single caller and qspinlock")
+    maximum = prepare_task_state(env, arch, types, "wait_event")
     if "wake_function" in event:
         fn = guest_unsigned(event["wake_function"])
         if not fn or fn > maximum - 4095 or (arch == "aarch64" and fn % 4):
@@ -267,7 +287,7 @@ def prepare_wait_event(env, arch, types):
             raise ValueError("invalid wait_event observation")
         state = guest_unsigned(row.get("state"))
         interrupted = row.get("interrupted", False)
-        if state not in (1, 2, 3, 0x102, 0x402, 0x2001, 0x2102) or (interrupted and not state & 0x101):
+        if state not in SLEEP_STATES or (interrupted and not state & 0x101):
             raise ValueError("invalid wait_event state or interrupt")
         if signaled is not None and (not interrupted or state != signaled):
             raise ValueError("wait_event signal requires a matching interrupted prepare")
@@ -3850,8 +3870,9 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
             raise ValueError("kmalloc_caches requires a module")
     if firmware_dir is not None and (module is None or kernel_id is not None or "firmware" not in env):
         raise ValueError("--firmware-dir requires firmware requests and a standalone module")
-    if "wait_event" in env and (module is None or kernel_id is not None):
-        raise ValueError("wait_event requires a standalone module")
+    for key in ("wait_event", "schedule_task"):
+        if key in env and (module is None or kernel_id is not None):
+            raise ValueError(f"{key} requires a standalone module")
     if kernel_id is None and "kernel_id" in env:
         raise ValueError("set --kernel-id explicitly to bind a linked kernel")
 
@@ -4028,7 +4049,7 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
                        "monotonic_ns", "realtime_ns", "boottime_ns", "tai_ns", "raw_ns", "delays",
                        "kernel_page_size", "memory_pages", "bitmap_abi", "x86_cpu", "x86_cpuid", "rwsem_layout", "heap", "import_kinds", "import_data",
                        "driver_registrations", "module_requests", "module_parameters", "driver_policy",
-                       "deferred_work", "kernel_thread", "wait_event", "module_timers", "kernel_warnings", "jiffies",
+                       "deferred_work", "kernel_thread", "wait_event", "schedule_task", "module_timers", "kernel_warnings", "jiffies",
                        "dmi", "firmware", "io_mappings", "port_io", "spinlock_layout", "rwlock_layout", "waitqueue_abi",
                        "xarray_mark_shift", "share_imports", "sk_buff_layout",
                        "mutex_layout", "mutex_owner", "rwsem_reader_release",
@@ -4316,6 +4337,13 @@ def module_options(kernel, module, base, *, module_id=None, kernel_id=None, gki_
     task_types = task_reader() if task_reader is not None else None
     if task_reader is not None:
         env["current_task"] = arm64_task(task_types, env.get("current_task", {}))
+    delays = env.get("delays")
+    timeouts = [row for row in delays if isinstance(row, dict) and
+                row.get("op") == "schedule_timeout"] if isinstance(delays, list) else []
+    if "schedule_task" in env:
+        prepare_schedule_task(env, arch, wait_reader() if wait_reader else task_types, timeouts)
+    elif timeouts:
+        raise ValueError("schedule_timeout requires schedule_task")
     if "wait_event" in env:
         prepare_wait_event(env, arch, wait_reader() if wait_reader else task_types)
     prepare_softirqs(arch, env, task_types)
@@ -4358,6 +4386,8 @@ def main():
     parser.add_argument("--sk-buff", action="store_true", help="require sk_buff offsets from kernel BTF")
     parser.add_argument("--skb-queue", action="store_true",
                         help="require a matching sk_buff_head with a four-byte qspinlock in BTF")
+    parser.add_argument("--task-state", action="store_true",
+                        help="derive the schedule_task or wait_event state field from task_struct BTF")
     parser.add_argument("--wait-queue", action="store_true",
                         help="require wait and swait queues with a four-byte qspinlock in BTF")
     parser.add_argument("--completion", action="store_true",
@@ -4395,7 +4425,7 @@ def main():
         parser.error("--tty-termios requires a module and --driver-layouts")
     if args.module_btf and (args.image_only or not any((
             args.driver_layouts, args.sk_buff, args.skb_queue, args.wait_queue,
-            args.completion, args.current_task))):
+            args.completion, args.current_task, args.task_state))):
         parser.error("--module-btf requires a module and a layout query")
     try:
         return prepare(args, cli)
@@ -4408,6 +4438,10 @@ def prepare(args, cli):
     with kernel_inputs(args) as (kernel_path, tree):
         base = (json.loads(args.options.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
                 if args.options else {})
+        if args.task_state and (args.image_only or not isinstance(base, dict) or
+                                not isinstance(base.get("environment"), dict) or
+                                not (base["environment"].keys() & {"schedule_task", "wait_event"})):
+            raise ValueError("--task-state requires a module and schedule_task or wait_event")
         if tree is not None:
             if not isinstance(base, dict) or not isinstance(base.setdefault("environment", {}), dict):
                 raise ValueError("--dtb requires an environment object")
@@ -4464,7 +4498,9 @@ def prepare(args, cli):
                 names.append("sk_buff")
             if args.current_task:
                 names.extend(("task_struct", "thread_info"))
-            if args.wait_queue and "wait_event" in base.get("environment", {}):
+            if args.task_state or (args.wait_queue and
+                                   ("wait_event" in base.get("environment", {}) or
+                                    "schedule_task" in base.get("environment", {}))):
                 names.append("task_struct")
             if args.driver_layouts:
                 names.extend(driver_type_names())
@@ -4572,7 +4608,7 @@ def prepare(args, cli):
                                 layout_reader=layout if args.sk_buff else None,
                                 queue_reader=queue if queues else None,
                                 task_reader=types if args.current_task else None,
-                                wait_reader=types if args.wait_queue else None,
+                                wait_reader=types if args.wait_queue or args.task_state else None,
                                 import_reader=imports if args.import_addresses else None,
                                 provider_reader=providers if args.import_provider else None,
                                 driver_reader=drivers if args.driver_layouts else None,
