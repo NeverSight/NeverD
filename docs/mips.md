@@ -1604,8 +1604,9 @@ remains the default for r19 and r20 inputs.
   current stack pointer and its entry stack pointer, excluding the entry
   address. Across branches each block needs a single reaching stack pointer
   definition, and every return must restore the entry value, including any
-  adjustment in the delay slot. This stack bound alone says nothing about
-  the origin of a returned value.
+  adjustment in the delay slot. A leaf that reserves space without touching
+  it must meet the same bounds. Computing its stack offsets does not count
+  as a memory read or establish the origin of a returned value.
   On n32/n64 a full-GPR comparison can prove that an opaque result equals
   a literal or an independently known non-frame word. Separate comparisons
   can establish the same fact when the low and high 32-bit patterns both
