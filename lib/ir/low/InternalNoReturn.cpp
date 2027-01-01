@@ -25,6 +25,7 @@
 #include "llvm/ADT/STLExtras.h"
 
 #include <algorithm>
+#include <capstone/arm.h>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -367,6 +368,14 @@ bool InternalNoReturnIndex::entryFlowNeverResumes(va_t Target) const {
         if (terminalMayResumeCaller(
                 static_cast<Intrinsic>(Op.Inputs[0].Offset)))
           return false;
+        Ends = true;
+        break;
+      }
+      // A raw cartridge stub can tail-call a reset service in the other
+      // instruction set. Only request a CFG proof here. That proof must
+      // resolve the actual BX register and prove its destination too.
+      if (Op.Opcode == NdOp::INDIR_BR && Img.ARMGameBoyAdvance &&
+          Insn.Id == ARM_INS_BX && !Img.ARMVeneerTargets.empty()) {
         Ends = true;
         break;
       }

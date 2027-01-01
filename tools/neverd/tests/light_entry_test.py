@@ -393,6 +393,26 @@ class LightEntry(unittest.TestCase):
             self.assertNotIn(b"*(uint32_t", text)
             self.assertNotRegex(text, rb"(?m)^\s*return\b")
 
+    def test_cartridge_reset_veneer_before_invalid_bytes(self):
+        image = self.root / "unreachable.gba"
+        # An ordinary call through an ARM stub enters Thumb. The following
+        # word cannot be decoded and must be skipped only for a proven reset.
+        for number in ("00", "26"):
+            body = bytes.fromhex("10402de9 010000eb ffffffff ffffffff "
+                                 f"01308fe2 13ff2fe1 {number}df")
+            image.write_bytes(cartridge(body))
+            for args in (("decompile", "--language=c"),
+                         ("decompile", "--language=c", "--llvm"),
+                         ("fast-decompile",)):
+                with self.subTest(number=number, args=args):
+                    status, text, errors, _ = self.both(*args, image)
+                    self.assertEqual(status, 0, errors)
+                    self.assertNotIn(b"not-decompiled", text)
+                    self.assertNotIn(b"left out:", text)
+                    self.assertIn(b"start(", text)
+                    self.assertIn(b"_reset();", text)
+                    self.assertNotRegex(text, rb"(?m)^\s*return\b")
+
     def test_cartridge_bios_integer_square_root(self):
         image = self.root / "sqrt.gba"
         for code in ("cdab08ef 1eff2fe1", "01c08fe2 1cff2fe1 08df 7047"):

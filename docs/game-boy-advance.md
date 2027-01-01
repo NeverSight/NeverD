@@ -114,7 +114,9 @@ The C emitters diagnose a live use of either register. Merely reaching a
 return with r1 unchanged after the call does not count as a use.
 
 SoftReset (00h) and HardReset (26h) leave the current program. A
-conditional ARM reset ends only the path that executes it. The outputs
+conditional ARM reset ends only the path that executes it. Calls through
+an ARM stub to a Thumb reset can end the caller's path once the CFG proves
+the exchange target and that the target cannot return. The outputs
 use separate external functions `__gba_swi_soft_reset(void)` and
 `__gba_swi_hard_reset(void)`. Both have a void result and must never
 return. The target environment supplies the new entry point and the

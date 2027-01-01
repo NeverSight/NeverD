@@ -9,6 +9,8 @@
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/ir/low/InternalNoReturn.h"
+#include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/ARM/IndexedDispatch.h"
 #include "neverd/loader/Raw/RawLoader.h"
@@ -385,6 +387,38 @@ void expectThumbExchange(const BinaryImage &Image, Decoder &Dec, unsigned Entry,
       }
   EXPECT_TRUE(Reached);
   EXPECT_EQ(Returned && !Calls, IsReturn);
+}
+
+TEST(GameBoyAdvancePipeline, ResetProofFollowsTheUntakenEdge) {
+  for (bool Returns : {true, false}) {
+    auto Bytes = exchange(0xe3500009); // cmp r0,#9
+    llvm::support::endian::write32le(Bytes.data() + 0xd4, 0x0f000000); // swieq
+    llvm::support::endian::write32le(Bytes.data() + 0xd8,
+                                     Returns ? 0xe12fff1e
+                                             : 0xef260000); // bx lr or reset
+    auto Image = loadCartridge(Bytes);
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(*Image));
+    CFGBuilder Builder;
+    const auto F = Builder.build(*Image, Dec, Image->Entry);
+    EXPECT_EQ(lowFunctionNeverReturns(F, Arch::ARM), !Returns);
+  }
+}
+
+TEST(GameBoyAdvancePipeline, ExchangeOnlyRequestsTheCalleeProof) {
+  for (bool Returns : {true, false}) {
+    auto Bytes = exchange(0xe28f3009); // adr r3,0x080000e1
+    llvm::support::endian::write16le(Bytes.data() + 0xe0,
+                                     Returns ? 0x4770
+                                             : 0xdf00); // bx lr or reset
+    auto Image = loadCartridge(Bytes);
+    ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+    const std::set<va_t> Entries{Base, Base + 0xe0};
+    InternalNoReturnIndex Proof(*Image, &Entries, nullptr, nullptr, nullptr);
+    EXPECT_TRUE(Proof.mayNeverReturn(Image->Entry));
+    EXPECT_EQ(Proof.neverReturns(Image->Entry, 0), !Returns);
+  }
 }
 
 TEST(GameBoyAdvancePipeline, BIOSResetCannotDiscoverUnreachableCallees) {
