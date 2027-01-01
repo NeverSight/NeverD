@@ -16,6 +16,7 @@
 
 #include "neverd/ir/Limits.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/Support/SaveAndRestore.h"
@@ -290,6 +291,26 @@ bool guardExit(List &Code, List::iterator At, Region::Kind Exit,
   return false;
 }
 
+// The exit can have work of its own. Keep it with its transfer.
+// Only the other edge can reach the steps after the guard.
+void releaseLinearArm(List &Code, List::iterator At) {
+  for (unsigned Side : {0u, 1u}) {
+    const auto &Exit = At->Arms[Side];
+    auto &Work = At->Arms[!Side];
+    if (Exit.empty() || Work.empty() ||
+        (Exit.back().K != Region::Break && Exit.back().K != Region::Continue) ||
+        !std::all_of(Exit.begin(), std::prev(Exit.end()), linearStep) ||
+        !llvm::all_of(Work, linearStep))
+      continue;
+    Code.splice(std::next(At), Work);
+    if (Side) {
+      At->Condition = At->Condition.inverted();
+      At->Arms[0].swap(At->Arms[1]);
+    }
+    return;
+  }
+}
+
 // A body or a copy cannot read a decision made by this planner.
 // Stop at the first nested choice: only a straight-line overwrite
 // can prove the old value unnecessary on the entire arm.
@@ -475,6 +496,7 @@ auto guardRank(const List &Code, size_t &Work, unsigned Limit) {
 // computation, or edge copy moves off the path on which it runs.
 class GuardedSections {
   unsigned &Flags;
+  bool ShareLatches = false;
   size_t Work = 0;
 
   struct Candidate {
@@ -691,20 +713,21 @@ class GuardedSections {
     Body.pop_back();
   }
 
+  static bool transfers(const Region &R, Region::Kind K) {
+    return R.K == Region::If && R.Arms[1].empty() && R.Arms[0].size() == 1 &&
+           R.Arms[0].front().K == K;
+  }
+
   // A retry through a post-test would evaluate the latch on the
   // wrong edge. A leading test, in contrast, is reached by every retry.
   void recoverLoopTest(Region &Loop, unsigned Depth) {
     auto &Body = Loop.Arms.front();
     if (Body.size() < 2)
       return;
-    auto Transfers = [](const Region &R, Region::Kind K) {
-      return R.K == Region::If && R.Arms[1].empty() && R.Arms[0].size() == 1 &&
-             R.Arms[0].front().K == K;
-    };
     // if (again) continue; break; and if (!again) break; have the
     // same fallthrough. A copy on either edge prevents this spelling.
     if (Body.back().K == Region::Break &&
-        Transfers(*std::prev(Body.end(), 2), Region::Continue)) {
+        transfers(*std::prev(Body.end(), 2), Region::Continue)) {
       Body.pop_back();
       auto &Tail = Body.back();
       Tail.Condition = Tail.Condition.inverted();
@@ -712,10 +735,10 @@ class GuardedSections {
     }
     if (Body.size() < 2 || Loop.Condition.K != Test::Constant)
       return;
-    if (Transfers(Body.front(), Region::Break)) {
+    if (transfers(Body.front(), Region::Break)) {
       Loop.Condition = Body.front().Condition.inverted();
       Body.pop_front();
-    } else if (Transfers(Body.back(), Region::Break) &&
+    } else if (transfers(Body.back(), Region::Break) &&
                Body.back().Condition.K == Test::Branch &&
                !contains(Loop, Depth, [](const Region &R) {
                  return R.K == Region::Continue;
@@ -853,6 +876,40 @@ class GuardedSections {
                Arm, [](const Region &R) { return R.K == Region::Declare; });
   }
 
+  // At the end of a loop a continue can fall through. Keep
+  // the retry copies after an exit guard. Only a loop with no
+  // other exit can put its leaving copies after the loop.
+  void releaseLatch(List &Code, List::iterator At, unsigned Depth) {
+    auto &Body = At->Arms.front();
+    if (Body.size() < 2 || Body.back().K != Region::Break)
+      return;
+    auto Stop = std::prev(Body.end());
+    auto Leave = Stop;
+    while (Leave != Body.begin() && std::prev(Leave)->K == Region::Copies) {
+      if (!spend())
+        return;
+      --Leave;
+    }
+    if (Leave == Body.begin())
+      return;
+    auto &Guard = *std::prev(Leave);
+    if (Guard.K != Region::If || !Guard.Arms.back().empty())
+      return;
+    auto &Retry = Guard.Arms.front();
+    if (Retry.empty() || Retry.back().K != Region::Continue)
+      return;
+    if (Leave != Stop) {
+      if (At->Condition.K != Test::Constant || At->Condition.Invert ||
+          !canSeparateCase(Body, Depth + 1))
+        return;
+      Code.splice(std::next(At), Body, Leave, Stop);
+    }
+    Guard.Condition = Guard.Condition.inverted();
+    Retry.pop_back();
+    Body.splice(Stop, Retry);
+    Retry.splice(Retry.end(), Body, Stop);
+  }
+
 public:
   explicit GuardedSections(unsigned &Flags) : Flags(Flags) {}
 
@@ -872,6 +929,54 @@ public:
       }
     }
     return Best;
+  }
+
+  // Keep final breaks until all shorter retry paths and private
+  // decisions have been simplified. Return whether a continue can
+  // bypass a prospective test at the end of the enclosing loop.
+  bool finishLoops(List &Code, unsigned Depth = 0) {
+    if (!Flags && !ShareLatches)
+      return false;
+    if (Depth > limits::ir::kSourceRegionNesting)
+      return true;
+    bool Retry = false;
+    for (auto I = Code.begin(); I != Code.end(); ++I) {
+      if (!spend())
+        return true;
+      bool Bypass = I->K == Region::Continue;
+      for (auto &Arm : I->Arms)
+        Bypass |= finishLoops(Arm, Depth + 1);
+      // A switch passes continues through. A nested loop owns them.
+      if (I->K != Region::Loop && I->K != Region::DoWhile) {
+        Retry |= Bypass;
+        continue;
+      }
+      if (Bypass && ShareLatches && I->K == Region::Loop)
+        releaseLatch(Code, I, Depth);
+      if (Bypass || I->K != Region::Loop || I->Condition.K != Test::Constant ||
+          I->Condition.Invert)
+        continue;
+      auto &Body = I->Arms.front();
+      if (Body.size() < 2)
+        continue;
+      const auto &Tail = Body.back();
+      if (!transfers(Tail, Region::Break) || Tail.Condition.K != Test::Flag)
+        continue;
+      // Move only the declaration, not the writes on each path. The
+      // test must still see this name past the body's closing brace.
+      for (auto J = Body.begin(); J != Body.end(); ++J) {
+        if (!spend())
+          return true;
+        if (J->K != Region::Declare || J->Index != Tail.Condition.Index)
+          continue;
+        Code.splice(I, Body, J);
+        I->K = Region::DoWhile;
+        I->Condition = Tail.Condition.inverted();
+        Body.pop_back();
+        break;
+      }
+    }
+    return Retry;
   }
 
   void run(List &Code, llvm::ArrayRef<Block> Guarded, unsigned Depth = 0) {
@@ -958,10 +1063,11 @@ public:
       // A real trailing condition is not an implicit exit. In particular
       // a renderer may test it inside the loop's closing brace.
       std::optional<Region::Kind> Exit;
-      if (It->K == Region::Loop)
+      if (It->K == Region::Loop) {
+        ShareLatches |= CanShare;
         Exit = Region::Continue;
-      else if (It->K == Region::DoWhile && It->Condition.K == Test::Constant &&
-               It->Condition.Invert)
+      } else if (It->K == Region::DoWhile &&
+                 It->Condition.K == Test::Constant && It->Condition.Invert)
         Exit = Region::Break;
       for (auto &Arm : It->Arms)
         if (!finish(Arm, CanShare, Depth + 1, Exit,
@@ -969,6 +1075,7 @@ public:
           return false;
       if (CanShare && It->K == Region::If) {
         joinTransfers(Code, It, Known);
+        releaseLinearArm(Code, It);
         if (canReuseGuard(*It, Depth)) {
           auto &Arm = It->Arms.front();
           Arm.back().Condition = It->Condition;
@@ -1224,6 +1331,8 @@ class Planner {
   LocalScope Scope;
   unsigned Last = End;
   size_t Work = 0;
+  enum class Pairs { Unseen, Found, Join };
+  Pairs Tests = Pairs::Unseen;
 
   bool privateToParent(unsigned Id) const {
     return Id != End && Id != Entry && Id != Last && Nodes[Id].Incoming == 1;
@@ -1497,6 +1606,21 @@ class Planner {
     A.Condition = {Test::Flag, Visit, !Side};
   }
 
+  // Consume a two-way fragment while its own statements and edge copies
+  // are still together. Only an arm which already defines the chosen flag
+  // can omit the assignment.
+  void publish(List &Arm, Fragment &F, unsigned TrueTarget, unsigned Flag,
+               bool Reuse = false) {
+    append(Arm, F.Code);
+    const bool Flip = F.Paths[0].To != TrueTarget;
+    if (!Reuse)
+      Arm.emplace_back(Region::Set, Flag).Condition =
+          Flip ? F.Condition.inverted() : F.Condition;
+    choice(Arm, {Test::Flag, Flag}, std::move(F.Paths[Flip].Code),
+           std::move(F.Paths[!Flip].Code));
+    disconnect(F);
+  }
+
   // Two tests can converge on the same pair of destinations, but carry
   // different values on their edges. Snapshot the decision, never the text
   // of an expression to be evaluated again after an intervening store/call.
@@ -1554,14 +1678,7 @@ class Planner {
       }
       auto Bind = [&](Path &P) {
         auto &F = Nodes[P.To];
-        append(P.Code, F.Code);
-        const bool Flip = F.Paths[0].To != A;
-        if (!Reuse || &F != &First)
-          P.Code.emplace_back(Region::Set, Flag).Condition =
-              Flip ? F.Condition.inverted() : F.Condition;
-        choice(P.Code, {Test::Flag, Flag}, std::move(F.Paths[Flip].Code),
-               std::move(F.Paths[!Flip].Code));
-        disconnect(F);
+        publish(P.Code, F, A, Flag, Reuse && &F == &First);
         F.Live = false;
       };
       Bind(N.Paths[Side]);
@@ -2132,6 +2249,56 @@ class Planner {
     }
   }
 
+  // Two dispatches can reach the same tests on their way to a retry
+  // or finish. Select the test on entry, then overwrite that choice
+  // with its result. Never repeat a test, copy or any part of an arm.
+  bool mergeTests(llvm::ArrayRef<unsigned> Order) {
+    llvm::SmallDenseMap<std::pair<unsigned, unsigned>, unsigned, 8> Seen;
+    for (unsigned Id : Order) {
+      auto &N = Nodes[Id];
+      if (!N.Live || N.Switch || N.Paths.size() != 2 || Id == Entry ||
+          N.Incoming < 2)
+        continue;
+      const unsigned Y = N.Paths[0].To, Z = N.Paths[1].To;
+      if (Y == End || Z == End || Y == Id || Z == Id || Y == Z)
+        continue;
+      const std::pair<unsigned, unsigned> Ends = std::minmax(Y, Z);
+      auto [I, New] = Seen.try_emplace(Ends, Id);
+      if (New)
+        continue;
+      if (Tests == Pairs::Unseen) {
+        Tests = Pairs::Found;
+        return false;
+      }
+      const unsigned Peer = I->second;
+      auto &Other = Nodes[Peer];
+      const unsigned Flag = Result.Flags++;
+      Result.Code.emplace_back(Region::Declare, Flag);
+      for (unsigned Parent : Order) {
+        auto &P = Nodes[Parent];
+        if (!P.Live)
+          continue;
+        Work += P.Paths.size();
+        for (auto &Edge : P.Paths)
+          if (Edge.To == Id || Edge.To == Peer) {
+            set(Edge.Code, Flag, Edge.To == Id);
+            Edge.To = Id;
+          }
+      }
+      List Here, There;
+      publish(Here, N, Y, Flag);
+      publish(There, Other, Y, Flag);
+      N.Incoming += Other.Incoming;
+      Other.Live = false;
+      choice(N.Code, {Test::Flag, Flag}, std::move(Here), std::move(There));
+      N.Condition = {Test::Flag, Flag};
+      connect(N, Y);
+      connect(N, Z);
+      return true;
+    }
+    return false;
+  }
+
   bool contract(llvm::ArrayRef<unsigned> Input, bool FindLoops,
                 bool JoinEntries = false) {
     // Keep the original postorder, but do not repeatedly visit the many
@@ -2184,6 +2351,12 @@ class Planner {
       }
       // Prefer a simple join over a flag carried around a loop.
       AllowPaired = false;
+      // Two dispatches may share the very same retry and finish tests.
+      // Keep these together before moving either destination. As with
+      // guard motion, never separate this work from a failing input.
+      if (JoinEntries && Scope == LocalScope::Function && Guarded.empty() &&
+          Tests != Pairs::Found && mergeTests(Order))
+        continue;
       if (guardSharedTail(Order, SplitExits))
         continue;
       if (FindLoops) {
@@ -2310,24 +2483,33 @@ public:
     if (Order.size() != Blocks.size())
       return std::nullopt;
 
-    // A short return is usually clearer on its incoming edges. But a
-    // shared return can itself be the join that lets two other shared
-    // tails converge. Keep that join if splitting it loses the plan. Reuse
-    // the validated order, not any contractions, and charge both attempts
-    // to the same work budget.
+    // A short return is usually clearer on its incoming edges. But it
+    // may be the join that lets two other shared tails converge. Keep
+    // that join if splitting it loses the plan. Use a saved decision for
+    // parallel tests only if we actually found such a pair and neither
+    // layout worked. Reuse the validated order and a single work budget.
     const bool HasReturns =
         llvm::any_of(Blocks, [](const Block &B) { return B.ReturnOnly; });
-    if (!assemble(Blocks, Order, /*DuplicateReturns=*/HasReturns)) {
-      if (!HasReturns || Work >= limits::ir::kSourceRegionWork)
-        return std::nullopt;
+    auto Retry = [&] {
+      if (Work >= limits::ir::kSourceRegionWork)
+        return false;
       Nodes.clear();
       GuardedJoins.clear();
       Nodes.resize(Blocks.size());
       Result = {};
-      if (!assemble(Blocks, Order, /*DuplicateReturns=*/false))
+      return assemble(Blocks, Order, /*DuplicateReturns=*/false);
+    };
+    if (!assemble(Blocks, Order, /*DuplicateReturns=*/HasReturns) &&
+        (!HasReturns || !Retry())) {
+      if (Tests != Pairs::Found)
+        return std::nullopt;
+      Tests = Pairs::Join;
+      if (!Retry())
         return std::nullopt;
     }
     simplifyPrivateDecisions(Result);
+    if (Scope == LocalScope::Function)
+      Sections.finishLoops(Result.Code);
     return std::move(Result);
   }
 };

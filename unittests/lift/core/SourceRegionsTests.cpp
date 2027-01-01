@@ -753,6 +753,34 @@ TEST(SourceRegions, SavedGateSelectsRetryOrShortLatch) {
   EXPECT_LE(depth(P->Code), 6u);
 }
 
+TEST(SourceRegions, TwoDispatchesShareRetryTestsWithoutRepeatingThem) {
+  // The inner switch retries 1 or resumes at 0. Both switches can
+  // instead request 3 or 4, whose tests also choose between 0 and the
+  // common finish. Copies on the way in and out must not trade places.
+  for (unsigned Order = 0; Order != 8; ++Order) {
+    SCOPED_TRACE(Order);
+    std::vector<Block> G(6);
+    G[0].Switch = true;
+    G[0].Edges = {{1, true}, {3, true}, {4, true}};
+    G[1].Edges = {{2, true}, {0, true}};
+    G[2].Switch = true;
+    G[2].Edges = {{0, true}, {3, true}, {4, true}, {1, true}};
+    G[3].Edges = {{0, true}, {5, true}};
+    G[4].Edges = {{5, true}, {0, true}};
+    if (Order & 1)
+      std::swap(G[3].Edges[0], G[3].Edges[1]);
+    if (Order & 2)
+      std::swap(G[4].Edges[0], G[4].Edges[1]);
+    if (Order & 4)
+      std::swap(G[1].Edges[0], G[1].Edges[1]);
+    auto P = build(G, 0);
+    ASSERT_TRUE(P);
+    compare(G, *P);
+    EXPECT_TRUE(complementaryBodies(P->Code, 3, 4));
+    EXPECT_LE(loopCount(P->Code), 2u);
+  }
+}
+
 TEST(SourceRegions, KnownExitDoesNotBuryTheOtherRetryLoop) {
   // Enter 4 from 3 or 9. Its first edge leads back to 2, while
   // the other enters the nested retries at 5. A guard shared with
@@ -1349,6 +1377,165 @@ TEST(SourceRegions, AShortDiamondDoesNotBuryTheRestOfALadder) {
     EXPECT_LE(depth(P->Code), 3u);
     EXPECT_EQ(P->Flags, 0u);
     compare(G, *P);
+  }
+}
+
+TEST(SourceRegions, ASavedPostTestStaysInScope) {
+  // Both exits can set the final decision. A continue owned by an
+  // inner loop does not bypass it, even from inside a switch.
+  std::vector<Block> Shared(4);
+  Shared[0].Edges = {{1}, {3}};
+  Shared[1].Edges = {{2}, {0}};
+  Shared[2].Edges = {{3}, {1}};
+  std::vector<Block> Cases(3);
+  Cases[0].Edges = {{1}, {2, true}};
+  Cases[1].Switch = true;
+  Cases[1].Edges = {{2}, {0}, {1}};
+  for (const auto &G : {Shared, Cases}) {
+    SCOPED_TRACE(G.size());
+    auto P = build(G, 0);
+    ASSERT_TRUE(P);
+    compare(G, *P);
+    ASSERT_GE(P->Code.size(), 2u);
+    const auto &Decl = P->Code.front();
+    const auto &Loop = *std::next(P->Code.begin());
+    ASSERT_EQ(Decl.K, Region::Declare);
+    ASSERT_EQ(Loop.K, Region::DoWhile);
+    ASSERT_EQ(Loop.Condition.K, neverd::source_regions::Test::Flag);
+    EXPECT_EQ(Decl.Index, Loop.Condition.Index);
+
+    auto Local = build(G, 0, LocalScope::Block);
+    ASSERT_TRUE(Local);
+    compare(G, *Local);
+    ASSERT_FALSE(Local->Code.empty());
+    EXPECT_EQ(Local->Code.front().K, Region::Loop);
+  }
+}
+
+TEST(SourceRegions, AContinueThroughASwitchStillSkipsTheLatch) {
+  // Each loop can restart before the flag is written. A post-test
+  // would examine a stale decision on that path.
+  std::vector<Block> Avoid(3);
+  Avoid[0].Switch = Avoid[1].Switch = true;
+  Avoid[0].Edges = {{1, true}, {2}, {0}};
+  Avoid[1].Edges = {{2}, {1, true}, {0}};
+  std::vector<Block> Outer(5);
+  Outer[0].Edges = {{1}, {4}};
+  Outer[1].Edges = {{2}, {0}};
+  Outer[2].Edges = {{3}, {0}};
+  Outer[3].Edges = {{4}, {2}};
+  for (const auto &G : {Avoid, Outer}) {
+    SCOPED_TRACE(G.size());
+    auto P = build(G, 0);
+    ASSERT_TRUE(P);
+    compare(G, *P);
+    ASSERT_FALSE(P->Code.empty());
+    ASSERT_EQ(P->Code.front().K, Region::Loop);
+    const auto &Body = P->Code.front().Arms.front();
+    ASSERT_FALSE(Body.empty());
+    EXPECT_EQ(Body.back().K, Region::If);
+    EXPECT_EQ(Body.back().Condition.K, neverd::source_regions::Test::Flag);
+  }
+}
+
+TEST(SourceRegions, TheRetryCopiesCanFollowAnExitGuard) {
+  // 0 can restart directly or via 2. Only the latter reaches the
+  // copy on 2 -> 0. Leaving via 3 must skip that copy.
+  std::vector<Block> G(5);
+  G[0].Switch = true;
+  G[0].Edges = {{1}, {3}, {0, true}};
+  G[1].Edges = {{2}, {3}};
+  G[2].Edges = {{3}, {0, true}};
+  G[3].Edges = {{4}};
+  G[4].ReturnOnly = true;
+  auto P = build(G, 0);
+  ASSERT_TRUE(P);
+  compare(G, *P);
+  ASSERT_FALSE(P->Code.empty());
+  ASSERT_EQ(P->Code.front().K, Region::Loop);
+  const auto &Body = P->Code.front().Arms.front();
+  ASSERT_GE(Body.size(), 2u);
+  const auto &Exit = *std::prev(Body.end(), 2);
+  ASSERT_EQ(Exit.K, Region::If);
+  ASSERT_EQ(Exit.Arms[0].size(), 1u);
+  EXPECT_EQ(Exit.Arms[0].front().K, Region::Break);
+  EXPECT_TRUE(Exit.Arms[1].empty());
+  ASSERT_EQ(Body.back().K, Region::Copies);
+  EXPECT_EQ(Body.back().Index, 2u);
+  EXPECT_EQ(Body.back().Target, 0u);
+}
+
+TEST(SourceRegions, AFinalRetryCanLeaveItsExitCopiesAfterTheLoop) {
+  // The switch can restart before reaching 1. On the other path only
+  // the final decision selects the copy for 1 -> 0 or the one for 1 -> 2.
+  std::vector<Block> G(3);
+  G[0].Switch = true;
+  G[0].Empty = true;
+  G[0].Edges = {{1}, {0}};
+  G[1].Edges = {{0, true}, {2, true}};
+  G[2].MustBeLast = true;
+  auto P = build(G, 0);
+  ASSERT_TRUE(P);
+  compare(G, *P);
+  ASSERT_GE(P->Code.size(), 2u);
+  ASSERT_EQ(P->Code.front().K, Region::Loop);
+  const auto &Body = P->Code.front().Arms.front();
+  ASSERT_GE(Body.size(), 2u);
+  const auto &Guard = *std::prev(Body.end(), 2);
+  ASSERT_EQ(Guard.K, Region::If);
+  ASSERT_EQ(Guard.Arms.front().size(), 1u);
+  EXPECT_EQ(Guard.Arms.front().front().K, Region::Break);
+  EXPECT_TRUE(Guard.Arms.back().empty());
+  ASSERT_EQ(Body.back().K, Region::Copies);
+  EXPECT_EQ(Body.back().Index, 1u);
+  EXPECT_EQ(Body.back().Target, 0u);
+  const auto &Leave = *std::next(P->Code.begin());
+  ASSERT_EQ(Leave.K, Region::Copies);
+  EXPECT_EQ(Leave.Index, 1u);
+  EXPECT_EQ(Leave.Target, 2u);
+
+  // A direct exit from the switch would bypass both copies at 1.
+  G[0].Edges.push_back({2});
+  P = build(G, 0);
+  ASSERT_TRUE(P);
+  compare(G, *P);
+  for (const auto &R : P->Code)
+    EXPECT_FALSE(R.K == Region::Copies && R.Index == 1 && R.Target == 2);
+}
+
+TEST(SourceRegions, AGuardWithAnExitAssignmentCanStillReleaseTheNextCopy) {
+  // The edge from 3 to 5 saves the exit decision and breaks. Only
+  // 3 -> 4 should copy, at the same depth as the switch it feeds.
+  std::vector<Block> G(6);
+  G[0].Switch = true;
+  G[0].Edges = {{5}, {1}, {2}};
+  G[1].Edges = {{2}, {0}};
+  G[2].Edges = {{3}, {5}};
+  G[3].Edges = {{5}, {4, true}};
+  G[4].Switch = true;
+  G[4].Empty = true;
+  G[4].Edges = {{5}, {1}, {0}};
+  auto Together = [](auto &&Self, const Region::List &Code) -> bool {
+    for (auto I = Code.begin(); I != Code.end(); ++I) {
+      if (I->K == Region::Copies && I->Index == 3 && I->Target == 4) {
+        auto Next = std::next(I);
+        return Next != Code.end() && Next->K == Region::Switch &&
+               Next->Index == 4;
+      }
+      for (const auto &Arm : I->Arms)
+        if (Self(Self, Arm))
+          return true;
+    }
+    return false;
+  };
+  for (bool Reverse : {false, true}) {
+    SCOPED_TRACE(Reverse);
+    if (Reverse)
+      std::swap(G[3].Edges[0], G[3].Edges[1]);
+    auto P = build(G, 0);
+    ASSERT_TRUE(P);
+    compare(G, *P);
+    EXPECT_TRUE(Together(Together, P->Code));
   }
 }
 
