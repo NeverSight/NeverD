@@ -120,6 +120,28 @@ TEST(GameBoyAdvance, CartridgeIOCanOverrideTheROMBytes) {
   EXPECT_EQ(Flat->readImmutableARMLiteral(Base + 0xc4, 4), 0x12345678u);
 }
 
+TEST(GameBoyAdvance, DeviceMemoryRequiresAPlatformAndAnOverlappingByte) {
+  auto Bytes = cartridge();
+  auto Reader = RawLoader::detect(Bytes);
+  ASSERT_TRUE(Reader);
+  auto Image = Reader->loadBuffer(buffer(Bytes));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  for (va_t At :
+       {0x03007ff8u, 0x03fffff9u, 0x03ffffffu, 0x04000000u, 0x04000130u,
+        0x040003feu, 0x04000800u, 0x04ff0803u, 0x080000c4u, 0x0a0000c6u,
+        0x0c0000c9u, 0x0e000000u, 0x0e00ffffu}) {
+    EXPECT_TRUE(Image->mayAccessDeviceMemory(At, 1)) << At;
+    EXPECT_TRUE(Image->mayAccessDeviceMemory(At - 1, 2)) << At;
+    EXPECT_FALSE(Image->mayAccessDeviceMemory(At, 0)) << At;
+  }
+  for (va_t At : {0x02000000u, 0x03000000u, 0x03007ff7u, 0x04000400u,
+                  0x04000804u, 0x04010000u, 0x05000000u, 0x080000cau,
+                  0x0c0000cau, 0x0e010000u, 0xffffffffu})
+    EXPECT_FALSE(Image->mayAccessDeviceMemory(At, 1)) << At;
+  Image->ARMGameBoyAdvance = false;
+  EXPECT_FALSE(Image->mayAccessDeviceMemory(0x04000130, 2));
+}
+
 TEST(GameBoyAdvance, CartridgeIODoesNotProveAThumbTarget) {
   for (unsigned Offset : {0xc4u, 0xc8u, 0xccu}) {
     auto Bytes = cartridge();

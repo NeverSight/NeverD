@@ -1103,6 +1103,10 @@ inline constexpr int kMaxMedFoldPropagationRounds = 5;
 inline constexpr unsigned kMaxMedTableIndexBoundWork = 64;
 inline constexpr unsigned kMaxMedTableIndexScaleDepth = 8;
 
+// lib/ir/med/pass/MedDCE.cpp, address producers from a device access
+// back to its base, including a load from an immutable literal pool.
+inline constexpr unsigned kMedDeviceAddressDepth = 16;
+
 // lib/ir/med/pass/MedCarryChains.cpp: the copies followed back to a value's
 // source, and how deep two values' operations are compared as one value.
 inline constexpr unsigned kMedCarryChainCopyHops = 8;

@@ -18,6 +18,7 @@
 #include "MedLiveValues.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/intrinsics/X86/X86RepState.h"
@@ -155,6 +156,53 @@ void trimRepStatus(const MedFunc &Func, const MedBlock &B, MedOp &Op, Arch A,
       break;
     Status = Or->Inputs[0];
   }
+}
+
+// A device access is observable even when the value is dead. An address can
+// still be a copy of an immutable literal or a displacement from that copy.
+// Only follow one unambiguous ARM word at each step. Arithmetic wraps at 32
+// bits.
+std::optional<uint32_t> deviceAddress(const BinaryImage &Image,
+                                      const MedVar &Value, const auto &Defs,
+                                      const auto &Phis, unsigned Depth) {
+  if (Value.Size != sizeof(uint32_t))
+    return std::nullopt;
+  if (Value.isConst())
+    return static_cast<uint32_t>(Value.ConstVal);
+  if (!Depth || Value.Id < 0)
+    return std::nullopt;
+  const auto Key = std::make_pair(Value.Id, Value.SSAVer);
+  const auto It = Defs.find(Key);
+  if (It == Defs.end() || It->second.size() != 1 || Phis.count(Key))
+    return std::nullopt;
+  const MedOp &Op = *It->second.front();
+  if (Op.Output.Size != Value.Size || Op.SourceObserved ||
+      Op.MemoryOrdering != NdMemoryOrdering::None ||
+      Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return std::nullopt;
+  const auto Follow = [&](const MedVar &Input) {
+    return deviceAddress(Image, Input, Defs, Phis, Depth - 1);
+  };
+  if (Op.NumInputs == 1 && Op.Opcode == NdOp::COPY)
+    return Follow(Op.Inputs[0]);
+  if (Op.NumInputs == 1 && Op.Opcode == NdOp::LOAD) {
+    const auto At = Follow(Op.Inputs[0]);
+    if (!At || *At % sizeof(uint32_t))
+      return std::nullopt;
+    return Image.readImmutableARMLiteral(*At, Value.Size);
+  }
+  if (Op.NumInputs == 2 &&
+      (Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB)) {
+    const bool Add = Op.Opcode == NdOp::INT_ADD;
+    const unsigned Index = Add && Op.Inputs[0].isConst() ? 0 : 1;
+    const auto &Delta = Op.Inputs[Index];
+    if (Delta.isConst() && Delta.Size == Value.Size)
+      if (const auto Base = Follow(Op.Inputs[1 - Index])) {
+        const uint32_t Offset = Delta.ConstVal;
+        return Add ? *Base + Offset : *Base - Offset;
+      }
+  }
+  return std::nullopt;
 }
 
 // Whether the operation does more than compute its outputs.
@@ -1070,6 +1118,20 @@ void LowToMedConverter::runDce(MedFunc &Func) {
       }
     }
   };
+  if (Image && Image->ARMGameBoyAdvance && !Func.SkippedSSA)
+    for (auto &Blk : Func.Blocks)
+      for (auto &Op : Blk.Ops) {
+        const bool Load = Op.Opcode == NdOp::LOAD && Op.NumInputs == 1;
+        if ((!Load && !(Op.Opcode == NdOp::STORE && Op.NumInputs == 2)) ||
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+            Op.SourceObserved)
+          continue;
+        const auto At = deviceAddress(*Image, Op.Inputs[0], OpDefs, PhiDefs,
+                                      limits::ir::kMedDeviceAddressDepth);
+        if (At && Image->mayAccessDeviceMemory(*At, Load ? Op.Output.Size
+                                                         : Op.Inputs[1].Size))
+          Op.SourceObserved = true;
+      }
   for (auto &Blk : Func.Blocks)
     for (auto &Op : Blk.Ops)
       if (isEssential(Op)) {
@@ -1463,7 +1525,7 @@ void markUnreadLoads(MedFunc &Func, const BinaryImage &Image,
 } // namespace
 
 void markProbingLoads(std::vector<MedFunc> &Funcs, const BinaryImage &Image) {
-  if (Image.abiFormat() != BinaryFormat::COFF ||
+  if (Image.ARMGameBoyAdvance || Image.abiFormat() != BinaryFormat::COFF ||
       Image.ExceptionMetadata.GoModule)
     return;
   // The tables name a callback whose parent is not among the functions too.

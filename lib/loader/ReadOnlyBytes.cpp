@@ -233,10 +233,31 @@ ReadOnlyBytesScope::~ReadOnlyBytesScope() { ActiveVectorFixups = Previous; }
 bool BinaryImage::mayAccessDeviceMemory(va_t Addr, uint64_t Width) const {
   if (!ARMGameBoyAdvance || !Width)
     return false;
-  // Game Pak GPIO can replace six bytes of the ROM on data reads.
-  // Keep the file mapping for decoding, including code at these addresses.
-  constexpr va_t Port = gba::kBase + gba::kGPIOOffset;
-  return Addr < Port + gba::kGPIOBytes && (Addr >= Port || Width > Port - Addr);
+  // Test the first copy that could overlap without forming Addr + Width.
+  // The BIOS uses the same interrupt words via the high IWRAM mirror.
+  const auto Touches = [&](va_t Start, uint64_t Size) {
+    return Addr < Start + Size && (Addr >= Start || Width > Start - Addr);
+  };
+  const auto Mirrored = [&](va_t First, va_t End, va_t Stride, uint64_t Size) {
+    if (Addr >= End)
+      return false;
+    if (Addr >= First) {
+      First += ((Addr - First) / Stride) * Stride;
+      if (Addr >= First + Size)
+        First += Stride;
+    }
+    return First < End && Touches(First, Size);
+  };
+  return Touches(gba::kIOBase, gba::kIOBytes) ||
+         Touches(gba::kSRAMBase, gba::kSRAMBytes) ||
+         Mirrored(gba::kIRQFlags, gba::kIOBase, gba::kIWRAMBytes,
+                  sizeof(uint16_t)) ||
+         Mirrored(gba::kIRQHandler, gba::kIOBase, gba::kIWRAMBytes,
+                  sizeof(uint32_t)) ||
+         Mirrored(gba::kMemoryControl, gba::kIOEnd, gba::kMemoryControlStride,
+                  sizeof(uint32_t)) ||
+         Mirrored(gba::kBase + gba::kGPIOOffset, gba::kSRAMBase, gba::kROMBytes,
+                  gba::kGPIOBytes);
 }
 
 bool BinaryImage::readOnlyAfterRelocations(va_t Addr, uint64_t Width) const {

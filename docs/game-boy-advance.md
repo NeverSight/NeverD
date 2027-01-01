@@ -39,6 +39,24 @@ can override data reads at `0x080000c4` through `0x080000c9`. The file bytes
 remain available for inspection and instruction decoding. A read overlapping
 those bytes cannot establish a constant or prove a branch destination.
 
+## Device accesses
+
+For a recognized cartridge or multiboot image, both C backends keep reads
+and writes to known device addresses as `volatile` accesses. This includes
+reads whose results are discarded and consecutive reads at the same address.
+For example, two samples of `KEYINPUT` at `0x04000130` can differ.
+
+The address check covers the I/O register block, internal memory control
+and its mirrors, the BIOS interrupt flag and handler words in on-chip work
+RAM, cartridge GPIO in all three ROM windows, and the 64 KiB save window
+at `0x0e000000`. These ranges follow the
+[GBATEK memory map and register descriptions](https://rust-console.github.io/gbatek-gbaonly/).
+
+The check follows a single chain of 32-bit constants, copies, constant
+offsets and aligned reads from immutable literal pools. An unknown pointer
+or a load from writable RAM alone cannot identify a device. The output
+preserves the accesses for the target environment to implement.
+
 ## Multiboot programs in work RAM
 
 Use the binary loader to place a downloaded image at the start of external
