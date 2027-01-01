@@ -9,8 +9,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
-#ifndef NEVERD_IR_HIGH_LOWER_MIPSACCESSCHECKS_H
-#define NEVERD_IR_HIGH_LOWER_MIPSACCESSCHECKS_H
+#ifndef NEVERD_IR_MED_MIPS_MIPSACCESSCHECKS_H
+#define NEVERD_IR_MED_MIPS_MIPSACCESSCHECKS_H
 
 #include "neverd/Common.h"
 
@@ -28,4 +28,4 @@ void findImpliedMIPSChecks(const MedFunc &Func, Arch Target,
 
 } // namespace neverd
 
-#endif // NEVERD_IR_HIGH_LOWER_MIPSACCESSCHECKS_H
+#endif // NEVERD_IR_MED_MIPS_MIPSACCESSCHECKS_H

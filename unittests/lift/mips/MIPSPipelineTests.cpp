@@ -12,6 +12,7 @@
 #include "MIPSFixtures.h"
 #include "gtest/gtest.h"
 
+#include "neverd/ArchSupport.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/debug/UserPrototype.h"
@@ -39,6 +40,7 @@
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/Analysis/ValueTracking.h"
+#include "llvm/BinaryFormat/ELF.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Verifier.h"
@@ -5750,6 +5752,52 @@ TEST(MIPSSourceFrame, N32WordStackAdjustmentDoesNotExposeTheFrame) {
               std::string::npos)
         << Text;
   }
+}
+
+TEST(MIPSWordChecks, LLVMSourceReusesOnlyProvedOperands) {
+  for (Arch A :
+       {Arch::MIPS64, Arch::MIPS64EL, Arch::MIPS64N32, Arch::MIPS64N32EL})
+    for (bool Change : {false, true}) {
+      SCOPED_TRACE(testing::Message() << getArchName(A) << Change);
+      mips_test::ELFBytes File(
+          isMIPSN32(A) ? (archLittleEndian(A) ? Arch::MIPS32EL : Arch::MIPS32)
+                       : A);
+      if (isMIPSN32(A))
+        File.put(36, llvm::ELF::EF_MIPS_ARCH_64R2 | llvm::ELF::EF_MIPS_ABI2, 4);
+      File.put(0x100, 0x00851021, 4);              // addu v0,a0,a1
+      File.put(0x104, Change ? 0x00a6282d : 0, 4); // daddu a1,a1,a2 or nop
+      File.put(0x108, 0x03e00008, 4);              // jr ra
+      File.put(0x10c, 0x00451023, 4);              // subu v0,v0,a1
+      auto Image = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      ASSERT_EQ(Image->Arch, A);
+      Image->Symbols.push_back(Symbol::makeFunc(Image->Entry, 16));
+      for (bool Source : {false, true}) {
+        SCOPED_TRACE(Source);
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        Options.LiftMode = true;
+        Options.OnlyFunctionEntries = {Image->Entry};
+        Options.SourceProjection = Source;
+        Options.NoOpt = true;
+        Options.EmitDumpOutput = false;
+        auto Result = Pipeline().run(*Image, Context, Options);
+        ASSERT_TRUE(Result.Success) << Result.Error;
+        ASSERT_EQ(Result.MedFuncs.size(), 1u);
+        unsigned Checks = 0;
+        for (const auto &Block : Result.MedFuncs[0].Blocks)
+          for (const auto &Op : Block.Ops)
+            if (Op.Opcode == NdOp::INTRINSIC && Op.Inputs[0].isConst() &&
+                Op.Inputs[0].ConstVal == uint64_t(Intrinsic::MIPSRequireWord))
+              ++Checks;
+        EXPECT_EQ(Checks, 4u);
+        ASSERT_NE(Result.LlvmModule, nullptr);
+        EXPECT_FALSE(llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
+        const auto *Trap = Result.LlvmModule->getFunction("llvm.trap");
+        ASSERT_NE(Trap, nullptr);
+        EXPECT_EQ(Trap->getNumUses(), Source ? (Change ? 3u : 2u) : 4u);
+      }
+    }
 }
 
 TEST_P(MIPSPipeline, ReturnSlotComputationReachesCAndLLVMWithCorrectABI) {

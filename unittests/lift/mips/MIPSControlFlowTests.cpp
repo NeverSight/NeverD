@@ -7,7 +7,6 @@
 /// Check execution order, byte ownership, annulment and independently entered
 /// slots using hand-authored machine words with known architectural outcomes.
 
-#include "../../../lib/ir/high/lower/MIPSAccessChecks.h"
 #include "MIPSFixtures.h"
 #include "gtest/gtest.h"
 
@@ -25,10 +24,12 @@
 #include "neverd/ir/low/NdOpEmulator.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
+#include "neverd/ir/med/MIPS/MIPSAccessChecks.h"
 #include "neverd/ir/med/MedCallTarget.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/loader/ELF/ELFLoader.h"
 
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/Support/Error.h"
 
 #include <algorithm>
@@ -788,6 +789,32 @@ TEST(MIPSAccessChecks, OnlySignExtendedScalarConstantsImplyAWord) {
   Guard.SourceObserved = false;
   Input.Size = sizeof(uint32_t);
   EXPECT_FALSE(Omitted());
+}
+
+TEST(MIPSAccessChecks, AnUnversionedRegisterCanReadAFreshUnknown) {
+  MedFunc Func;
+  MedVar Input;
+  Input.TheArch = Arch::MIPS64EL;
+  Input.Kind = MedVar::Reg;
+  Input.Id = 4;
+  Input.RegOff = mipsreg::A0;
+  Input.Size = sizeof(uint64_t);
+  auto &Ops = Func.Blocks.emplace_back().Ops;
+  for (unsigned I = 0; I < 2; ++I) {
+    auto &Guard = Ops.emplace_back();
+    Guard.Opcode = NdOp::INTRINSIC;
+    Guard.addInput(MedVar::makeConst(uint64_t(Intrinsic::MIPSRequireWord),
+                                     sizeof(Intrinsic)));
+    Guard.addInput(Input);
+  }
+  llvm::SmallPtrSet<const MedOp *, 8> Omit;
+  findImpliedMIPSChecks(Func, Input.TheArch, Omit);
+  ASSERT_EQ(Omit.size(), 1u);
+  EXPECT_TRUE(Omit.contains(&Ops.back()));
+  for (auto &Op : Ops)
+    Op.Inputs[1].SSAVer = -1;
+  findImpliedMIPSChecks(Func, Input.TheArch, Omit);
+  EXPECT_TRUE(Omit.empty());
 }
 
 TEST(MIPSAccessChecks, AWordResultAndARepeatedArgumentKeepTheirUpperBits) {

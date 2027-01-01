@@ -1742,9 +1742,11 @@ same low bits for the required alignment. For example, an aligned word at
 On MIPS64 the upper bits of a word operand must match its sign. A previous
 check of the same value, an explicit sign extension from a word or a scalar
 constant with those bits proves that condition. Calls and opaque intrinsics
-end the local proofs.
+end the local proofs. An unversioned register can yield a fresh unknown
+on each read and cannot carry a proof. HighIR and LLVM source emission
+share the word proof. Machine lifting still emits each check.
 
-At a join, HighIR checks every incoming value independently. Each must be
+At a join, the proof checks each incoming value independently. Each must be
 a sign-extended scalar constant or the result of a sign extension in the
 matching predecessor, possibly copied into the destination register. This
 also covers a loop initialized with a word and updated by `ADDIU` on every

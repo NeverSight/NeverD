@@ -10,10 +10,10 @@
 ///
 //===----------------------------------------------------------------------===//
 
-#include "MIPSAccessChecks.h"
+#include "neverd/ir/med/MIPS/MIPSAccessChecks.h"
 
-#include "../../../safety/StackSlotFlow.h"
-#include "../../med/MedMemoryGuard.h"
+#include "../../../../safety/StackSlotFlow.h"
+#include "../../MedMemoryGuard.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/ir/med/MedIR.h"
@@ -36,9 +36,10 @@ using Key = std::tuple<unsigned, int, int, unsigned>;
 Key key(const MedVar &V) { return {V.Kind, V.Id, V.SSAVer, V.Size}; }
 
 bool tracked(const MedVar &V) {
+  // An unbound register read can produce a fresh unknown on each use.
   return (V.Kind == MedVar::Reg || V.Kind == MedVar::Temp ||
           V.Kind == MedVar::Param) &&
-         V.Id >= 0 &&
+         V.Id >= 0 && V.SSAVer >= 0 &&
          (V.Size == sizeof(uint32_t) || V.Size == sizeof(uint64_t));
 }
 
