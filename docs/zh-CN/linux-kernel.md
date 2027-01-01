@@ -281,6 +281,17 @@ python3 scripts/prepare_linux_process.py --kernel /images/boot.img \
 
 输入可用版本 17、兼容版本 16 的[扁平设备树](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html)、[拼接的 DTB 或 Android DT 表](https://source.android.com/docs/core/architecture/bootloader/dtb-images)，也可使用 [boot v2](https://source.android.com/docs/core/architecture/bootloader/boot-image-header) 或 [vendor_boot v3/v4](https://source.android.com/docs/core/architecture/partitions/vendor-boot-partitions) 的 DTB 区域。DT 表 v0/v1 允许多个条目共享完全相同的范围。v1 还支持 zlib 和 gzip。单棵树在解压前后均限 16 MiB，每个容器最多 256 棵。多棵树需要显式选择从零开始的 `--dtb-index`。这个索引与内存盘分片无关。工具不会扫描内核尾部。
 
+不应用覆盖层时，可以先查看可选索引。
+
+```sh
+python3 scripts/linux_device_tree.py /images/vendor_boot.img --list-dtbs
+python3 scripts/linux_device_tree.py /images/dtbo.img --list-dtbs
+```
+
+`entries` 中的每一行给出从零开始的 `index`、类型 `kind`（`base` 或 `overlay`）、文件绝对偏移 `offset`、存储大小 `size`、压缩方式 `compression` 和解压大小 `decoded_size`。偏移和大小均以字节为单位。覆盖层还列出片段数。[Android DT 表条目](https://source.android.com/docs/core/architecture/dto/partitions)保留 `table_version`、`id`、`rev` 和 `custom`。版本 1 另有 `flags`。共用数据时，`shares_payload_with` 指向最先使用这段数据的条目索引，板型元数据仍按条目记录。
+
+根节点有 `model` 和 `compatible` 时列出字符串。不能表示为相应字符串的原始值使用 `_hex` 后缀，超过 4096 字节的值改用 `_size` 后缀报告大小。列出清单时会检查每个条目，不需要合并工具，也不解析符号或选择板型。
+
 使用[设备树覆盖层](https://source.android.com/docs/core/architecture/dto/multiple)时，将设备树编译器提供的 `fdtoverlay` 放在 `PATH` 中。只有 `--dtbo` 需要这个工具。先选基础设备树，再按应用顺序列出覆盖层文件和从零开始的条目索引。下面把 `dtbo.img` 中的第 2 号、第 0 号条目依次应用到 `vendor_boot.img` 中的第 1 号树。
 
 ```sh

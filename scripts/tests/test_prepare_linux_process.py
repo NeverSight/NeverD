@@ -20,7 +20,8 @@ from linux_module_providers import provider_paths
 from prepare_linux_kernel import (arm64_task, bitmap_arguments, driver_btf_types, driver_layouts, driver_types,
                                   module_options, per_cpu_template, queue_layout, socket_buffer_layout,
                                   driver_object_groups, scoped_driver_types, tty_termios, xarray_roots)
-from linux_device_tree import add_overlay_arguments, device_tree_node, node_properties, parse_tree, read_tree
+from linux_device_tree import (add_overlay_arguments, device_tree_node, node_properties, parse_tree,
+                              read_tree, tree_manifest)
 from linux_module_catalogue import DriverAliases, device_bus, of_node
 
 
@@ -74,6 +75,47 @@ def tree_overlay(value=55, target=b"/sensor@a\0"):
 
 
 class DeviceTreeTests(unittest.TestCase):
+    def test_tree_manifest_tracks_wrapped_offsets_and_root_names(self):
+        first, second = device_tree(), tree_overlay()
+        rows = tree_manifest(io.BytesIO(first + second))["entries"]
+        self.assertEqual([row["kind"] for row in rows], ["base", "overlay"])
+        self.assertEqual(rows[0]["model"], "demo")
+        self.assertEqual(rows[0]["compatible"], ["board,v2", "board,v1"])
+        self.assertEqual(rows[0]["compression"], "none")
+        self.assertNotIn("id", rows[0])
+        self.assertEqual(rows[1]["offset"], len(first))
+        self.assertEqual(rows[1]["fragments"], 1)
+        for model, field, expected in ((b"a\xff\0", "model_hex", "61ff00"),
+                                       (b"a" * 4097, "model_size", 4097)):
+            row = tree_manifest(io.BytesIO(device_tree(model)))["entries"][0]
+            self.assertEqual(row[field], expected)
+        header = bytearray(2048)
+        struct.pack_into("<8s5I", header, 0, b"ANDROID!", 2, 0, 7, 0, 1)
+        struct.pack_into("<II", header, 36, 2048, 2)
+        struct.pack_into("<IQII", header, 1632, 6, 8192, 1660, len(first + second))
+        wrapped = header + bytes(8192) + first + second
+        self.assertEqual(tree_manifest(io.BytesIO(wrapped))["entries"],
+                         [dict(row, offset=row["offset"] + 10240) for row in rows])
+        with self.assertRaisesRegex(ValueError, "DT entry 1"):
+            tree_manifest(io.BytesIO(first + tree_overlay(target=b"bad")))
+
+    def test_tree_manifest_preserves_shared_table_ids_and_versioned_metadata(self):
+        image = device_tree()
+        for version, encoded in ((0, image), (1, gzip.compress(image))):
+            header = struct.pack(">8I", 0xd7b7ab1e, 96 + len(encoded), 32, 32, 2, 32, 4096, version)
+            entries = b"".join(struct.pack(">8I", len(encoded), 96, i, 42, 0x12, 3, 4, 5)
+                               for i in (0x80000000, 0x80000001))
+            rows = tree_manifest(io.BytesIO(header + entries + encoded))["entries"]
+            self.assertNotIn("shares_payload_with", rows[0])
+            self.assertEqual(rows[1]["shares_payload_with"], 0)
+            for i, row in enumerate(rows):
+                self.assertEqual((row["index"], row["id"], row["rev"]), (i, 0x80000000 + i, 42))
+                self.assertEqual(row["table_version"], version)
+                self.assertEqual(row["compression"], "gzip" if version else "none")
+                self.assertEqual(row.get("flags"), 0x12 if version else None)
+                self.assertEqual(row["custom"], [3, 4, 5] if version else [0x12, 3, 4, 5])
+                self.assertEqual((row["size"], row["decoded_size"]), (len(encoded), len(image)))
+
     def test_overlay_selection_preserves_each_container_and_entry_order(self):
         parser = argparse.ArgumentParser(exit_on_error=False)
         add_overlay_arguments(parser)

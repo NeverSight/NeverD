@@ -632,6 +632,27 @@ A container holds up to 256 trees. Supply a zero-based `--dtb-index` for
 multiple entries. The vendor ramdisk index is independent. The reader
 does not search the kernel for appended trees.
 
+To see the available indexes without applying any overlays, run
+
+```sh
+python3 scripts/linux_device_tree.py /images/vendor_boot.img --list-dtbs
+python3 scripts/linux_device_tree.py /images/dtbo.img --list-dtbs
+```
+
+Each row of `entries` gives the zero-based `index`, `kind` (`base` or
+`overlay`), absolute file `offset`, stored `size`, `compression` and
+`decoded_size` in bytes. Overlay rows include the fragment count.
+[Android table entries](https://source.android.com/docs/core/architecture/dto/partitions)
+retain `table_version`, `id`, `rev` and `custom`. Version 1 has a separate
+`flags` field. `shares_payload_with` points to the first index using the
+same data. Board metadata remains separate for each entry.
+
+Root `model` and `compatible` strings are included when available. Raw
+values that cannot be represented as these strings use a `_hex` suffix.
+Values over 4096 bytes are reported by size with a `_size` suffix.
+Listing checks every entry. It needs no overlay tool and does not resolve
+symbols or choose a board.
+
 For a board with [device tree overlays](https://source.android.com/docs/core/architecture/dto/multiple),
 put `fdtoverlay` from the device tree compiler on `PATH`. Only `--dtbo`
 needs this tool. Select the base first, then list the overlay files and

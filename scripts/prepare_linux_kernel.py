@@ -3574,7 +3574,7 @@ def main():
     parser.add_argument("--neverd", default="neverd", help="NeverD CLI path")
     parser.add_argument("--kernel", required=True, type=Path, help="matching image or boot wrapper")
     parser.add_argument("--dtb", type=Path, help="bind one node from a DTB, DT table, boot v2 or vendor_boot")
-    add_node_arguments(parser, required=False)
+    add_node_arguments(parser)
     parser.add_argument("--module-id", help="target catalogue ID, default linux.target")
     parser.add_argument("--kernel-id", help="bind the matching --kernel as this execution catalogue ID")
     parser.add_argument("--options", type=Path, help="base execution JSON, preserved on agreement")
