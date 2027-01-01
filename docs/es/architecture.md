@@ -1,6 +1,6 @@
 **Idiomas**: [English](../architecture.md) | [简体中文](../zh-CN/architecture.md) | [繁體中文](../zh-TW/architecture.md) | [日本語](../ja/architecture.md) | [한국어](../ko/architecture.md) | [Français](../fr/architecture.md) | [Deutsch](../de/architecture.md) | [Español](architecture.md) | [Italiano](../it/architecture.md) | [Русский](../ru/architecture.md) | [العربية](../ar/architecture.md)
 
-<!-- i18n-source: b95deedf0744c38590568f333b1c6e5c5baa9ef9ed732c5b3be398d84e157d22 -->
+<!-- i18n-source: 80284fbf9a1150bbe9079d0721542a6f9f02c799824c4e35e381a77b448f251c -->
 
 [← Índice de documentación](README.md)
 
@@ -75,6 +75,8 @@ La política de tiempo de compilación se sitúa en el límite del ejecutable:
 - La etapa experimental de [recuperación de fuente de intérprete](interpreter-recovery.md) especializa LowIR levantado de forma estricta antes de MedIR. Su evidencia permanece separada de las instrucciones nativas y de los certificados de parche.
 
 Una búsqueda de traducción puede pasar la cadena recibida como formato de una llamada variádica. Al recuperar los parámetros del código fuente, se asigna a esa cadena el papel de mensaje definido por la función importada. Solo se infiere un tipo distinto para el argumento de sustitución en la llamada correspondiente, si los llamadores directos aportan formatos de solo lectura coherentes entre sí y no hay usos contradictorios. Si el valor se guarda temporalmente en una posición privada de la pila, sus usos se atribuyen al parámetro original, pero no se le transfiere la propiedad del almacenamiento. Estas observaciones no confirman la ABI nativa ni modifican la declaración variádica.
+
+Si cabe la posibilidad de que el llamador no haya extendido el byte bajo, HighIR suele conservar el entero promocionado a la entrada. En una función ELF x86-64 no exportada, una prueba de igualdad limitada a ese byte y argumentos distintos extendidos de manera uniforme en las llamadas directas permiten precisar el tipo del parámetro en el código fuente. Una variable local de un byte también puede reflejar el resultado de una carga extendida con signo o con ceros. Solo tras comprobar por completo la vivacidad se puede leer en su lugar la variable local más ancha en las comparaciones. Se mantiene la lectura de memoria original y no se añade ninguna otra.
 
 `PipelineOptions::allowsAnalysisRecovery` separa la recuperación de visualización de la salida binaria. Las rutas de visualización pueden conservar cuerpos tentativos, que LowIR, MedIR y HighIR marcan como `AnalysisOnly`. El parcheo, el lifting a LLVM y la especialización de intérprete siguen siendo estrictos, de modo que una visualización correcta no cualifica una función para parchearla ni para el manejo nativo de excepciones.
 

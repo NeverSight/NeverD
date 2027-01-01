@@ -1,6 +1,6 @@
 **언어**: [English](../architecture.md) | [简体中文](../zh-CN/architecture.md) | [繁體中文](../zh-TW/architecture.md) | [日本語](../ja/architecture.md) | [한국어](architecture.md) | [Français](../fr/architecture.md) | [Deutsch](../de/architecture.md) | [Español](../es/architecture.md) | [Italiano](../it/architecture.md) | [Русский](../ru/architecture.md) | [العربية](../ar/architecture.md)
 
-<!-- i18n-source: b95deedf0744c38590568f333b1c6e5c5baa9ef9ed732c5b3be398d84e157d22 -->
+<!-- i18n-source: 80284fbf9a1150bbe9079d0721542a6f9f02c799824c4e35e381a77b448f251c -->
 
 [← 문서 인덱스](README.md)
 
@@ -75,6 +75,8 @@ Qt 워크벤치는 프로젝트 쓰기와 탐색을 하나의 `neverd-worker`에
 - 실험적 [인터프리터 소스 복원](interpreter-recovery.md) 단계는 MedIR 전에 엄격하게 리프트된 LowIR을 특화합니다. 그 증거는 네이티브 명령 및 패치 인증서와 분리되어 유지됩니다.
 
 번역 조회 함수는 전달받은 문자열을 가변 인자 호출의 서식 문자열로 넘길 수 있습니다. 소스 매개변수를 복원할 때는 가져온 함수에서 메시지를 나타내는 인자의 역할을 이 문자열에 적용합니다. 직접 호출자가 제공한 읽기 전용 서식이 일치하고 용도가 서로 충돌하지 않을 때만 해당 호출 지점에서 치환 인자의 형식을 별도로 추론합니다. 전용 스택 슬롯에 임시 저장한 값의 용도는 원래 매개변수에 귀속되지만 저장 공간의 소유권은 이전되지 않습니다. 이런 관찰만으로는 네이티브 ABI를 확정하지 않으며 가변 인자 선언도 변경하지 않습니다.
+
+호출자가 하위 바이트를 확장하지 않았을 가능성이 있으면 HighIR은 보통 함수 진입 시 정수 승격 후의 타입을 유지합니다. 내보내지 않은 x86-64 ELF 함수에서 하위 바이트만 같은지 비교하고 직접 호출 지점에서 서로 다른 인수를 일관된 방식으로 확장해 전달한다면 소스 매개변수의 타입을 더 구체화할 수 있습니다. 바이트 지역 변수가 부호 확장 또는 0 확장한 로드 결과를 담은 더 넓은 지역 변수의 값을 복사할 수도 있습니다. 생존성 검사를 모두 통과한 경우에만 비교 시 더 넓은 지역 변수를 대신 읽습니다. 원래 메모리 읽기는 유지하며 새 읽기를 추가하지 않습니다.
 
 `PipelineOptions::allowsAnalysisRecovery`는 표시용 복원과 바이너리 출력을 분리합니다. 표시 경로는 잠정 본문을 유지할 수 있으며, LowIR, MedIR, HighIR은 이를 `AnalysisOnly`로 표시합니다. 패치, LLVM 리프트, 인터프리터 특화는 엄격하게 유지되므로, 표시가 성공해도 그 함수가 패치나 네이티브 예외 처리 자격을 얻지는 않습니다.
 

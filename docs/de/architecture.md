@@ -1,6 +1,6 @@
 **Sprachen**: [English](../architecture.md) | [简体中文](../zh-CN/architecture.md) | [繁體中文](../zh-TW/architecture.md) | [日本語](../ja/architecture.md) | [한국어](../ko/architecture.md) | [Français](../fr/architecture.md) | [Deutsch](architecture.md) | [Español](../es/architecture.md) | [Italiano](../it/architecture.md) | [Русский](../ru/architecture.md) | [العربية](../ar/architecture.md)
 
-<!-- i18n-source: b95deedf0744c38590568f333b1c6e5c5baa9ef9ed732c5b3be398d84e157d22 -->
+<!-- i18n-source: 80284fbf9a1150bbe9079d0721542a6f9f02c799824c4e35e381a77b448f251c -->
 
 [← Dokumentationsindex](README.md)
 
@@ -75,6 +75,8 @@ Die Richtlinie zur Build-Zeit liegt an der Grenze des ausführbaren Programms:
 - Die experimentelle Stufe [Interpreter-Quellwiederherstellung](interpreter-recovery.md) spezialisiert strikt geliftetes LowIR vor MedIR. Ihre Evidenz bleibt von nativen Instruktionen und Patch-Zertifikaten getrennt.
 
 Eine Übersetzungssuche kann eine übergebene Zeichenkette als Format eines variadischen Aufrufs weiterreichen. Bei der Rekonstruktion der Quellparameter erhält diese Zeichenkette die Nachrichtenrolle der importierten Funktion. Ein eigener Typ für das Ersetzungsargument wird nur an der passenden Aufrufstelle abgeleitet, wenn die direkten Aufrufer übereinstimmende schreibgeschützte Formate liefern und keine widersprüchliche Nutzung vorliegt. Wird ein Wert vorübergehend in einem privaten Stack-Slot abgelegt, werden seine Verwendungen dem ursprünglichen Parameter zugeordnet, nicht aber das Eigentum am Speicher. Diese Beobachtungen bestätigen weder die native ABI noch ändern sie die variadische Deklaration.
+
+Wenn der Aufrufer das niederwertige Byte möglicherweise nicht erweitert hat, behält HighIR am Funktionseingang normalerweise den durch die Ganzzahlpromotion entstandenen Typ bei. Bei einer nicht exportierten x86-64-ELF-Funktion lässt sich der Quelltyp des Parameters präzisieren, wenn der Gleichheitstest nur dieses Byte erfasst und direkte Aufrufe unterschiedliche, auf dieselbe Weise erweiterte Argumente übergeben. Eine lokale Bytevariable kann auch das Ergebnis eines mit Vorzeichen oder Nullen erweiterten Ladevorgangs widerspiegeln. Nur nach vollständiger Prüfung der Lebendigkeit darf ein Vergleich stattdessen die breitere lokale Variable lesen. Der ursprüngliche Speicherzugriff bleibt erhalten, ein weiterer kommt nicht hinzu.
 
 `PipelineOptions::allowsAnalysisRecovery` trennt die Wiederherstellung für die Anzeige von der Binary-Ausgabe. Anzeigerouten dürfen vorläufige Körper behalten, die LowIR, MedIR und HighIR mit `AnalysisOnly` markieren. Patching, LLVM-Lifting und Interpreter-Spezialisierung bleiben strikt; eine erfolgreiche Anzeige qualifiziert eine Funktion daher weder für Patching noch für native Ausnahmebehandlung.
 
