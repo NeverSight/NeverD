@@ -9797,6 +9797,9 @@ void bindX86LinuxCalledAddresses(const BinaryImage &Image, const LowFunc &Low,
     return;
   const auto Word = Image.getPointerSize();
   llvm::SmallDenseMap<va_t, MedOp *, 4> Seeds;
+  llvm::SmallDenseMap<va_t, MedOp *, 4> Indexed;
+  llvm::SmallVector<std::pair<const MedBlock *, const MedVar *>, 4>
+      PointerReads;
   llvm::SmallVector<const MedVar *, 8> Work;
   llvm::SmallVector<const MedVar *, 8> Returns;
   llvm::SmallVector<const MedOp *, 4> MemoryUses;
@@ -9811,12 +9814,20 @@ void bindX86LinuxCalledAddresses(const BinaryImage &Image, const LowFunc &Low,
         // Require an actual use: the recovered register prefix, or a
         // proven pointer in an exact or source-bound signature. Binding
         // a source call replaces the generic register prefix.
-        for (int I = 1; I < Op.NumInputs; ++I)
-          if (Op.Inputs[I].Size == Word &&
-              (I <= Op.CalleeRegisterArgs ||
-               ((Op.ExactArguments || Op.SourceCallHint) && I <= 64 &&
-                (Op.ExactPointerInputs & (uint64_t{1} << (I - 1))))))
-            Work.push_back(&Op.Inputs[I]);
+        for (int I = 1; I < Op.NumInputs; ++I) {
+          const auto &Arg = Op.Inputs[I];
+          if (Arg.Size != Word)
+            continue;
+          const bool Pointer =
+              I <= 64 && (Op.ExactPointerInputs & (uint64_t{1} << (I - 1)));
+          if (I <= Op.CalleeRegisterArgs ||
+              ((Op.ExactArguments || Op.SourceCallHint) && Pointer))
+            Work.push_back(&Arg);
+          if (Pointer && Op.ExactArguments && Op.Opcode == NdOp::CALL &&
+              V.isConst() && !Op.IsTailCall && Arg.Kind == MedVar::Reg &&
+              Image.Arch == Arch::X64)
+            PointerReads.emplace_back(&B, &Arg);
+        }
       } else if (Op.Opcode == NdOp::RETURN && Op.NumInputs == 1 &&
                  V.Size == Word) {
         Returns.push_back(&V);
@@ -9832,6 +9843,16 @@ void bindX86LinuxCalledAddresses(const BinaryImage &Image, const LowFunc &Low,
                                            Image.Arch, Op.Inputs[5].ConstVal);
         if (Control && !Control->Segment && Control->AddressBytes == Word)
           MemoryUses.push_back(&Op);
+      } else if (Op.Opcode == NdOp::INT_ADD && Op.OriginSeq >= 0 &&
+                 Image.Arch == Arch::X64 && Op.Output.Kind == MedVar::Reg &&
+                 Op.Output.Size == Word && V.Kind == MedVar::Reg &&
+                 V.Size == Word && V.RegOff == Op.Output.RegOff) {
+        const auto &Base = Op.Inputs[1];
+        if (Base.isConst() && Base.Size == Word &&
+            Base.Provenance == ConstantAddressProvenance::Scalar &&
+            Image.isDataAddress(Base.ConstVal) &&
+            !Image.hasBytePatchIn(Base.ConstVal, 1))
+          Indexed.try_emplace(Op.Addr, &Op);
       } else if (Op.Opcode == NdOp::COPY && Op.OriginSeq >= 0 &&
                  Op.Output.Kind == MedVar::Reg && Op.Output.Size == Word &&
                  V.isConst() && V.Size == Word && V.ConstVal &&
@@ -9843,13 +9864,26 @@ void bindX86LinuxCalledAddresses(const BinaryImage &Image, const LowFunc &Low,
         Seeds.try_emplace(Op.Addr, &Op);
     }
   }
-  if (Seeds.empty() || (Work.empty() && Returns.empty() && MemoryUses.empty()))
+  if ((Seeds.empty() && (Indexed.empty() || PointerReads.empty())) ||
+      (Work.empty() && Returns.empty() && MemoryUses.empty()))
     return;
 
   // The same value can also be passed as a callback or spilled across
   // a call. Follow exact SSA definitions, never the register name or
   // equal bits. Each arm of a join needs its own relocation.
   MedDefSiteIndex Defs(Func);
+  // A formatter may read a string selected by adding a linked array
+  // base to a byte offset. Other arguments can be set up in between.
+  // Require the same full SSA definition, not just the register name:
+  // even a partial rewrite must stop the proof. Do not follow joins.
+  llvm::SmallPtrSet<const MedOp *, 4> Selected;
+  if (!Indexed.empty())
+    for (const auto &[Block, Arg] : PointerReads) {
+      const auto D = Defs.find(*Arg);
+      if (D.Block == Block && D.Op && Indexed.lookup(D.Op->Addr) == D.Op &&
+          D.Op->Output == *Arg && D.Op->Output.RegOff == Arg->RegOff)
+        Selected.insert(D.Op);
+    }
   llvm::SmallPtrSet<const PhiNode *, 4> Joins;
   llvm::SmallPtrSet<const MedOp *, 8> Copies;
   // An x86 arithmetic result may be copied from its temporary into
@@ -9934,6 +9968,21 @@ void bindX86LinuxCalledAddresses(const BinaryImage &Image, const LowFunc &Low,
 
   for (const auto &B : Low.Blocks) {
     for (const auto &I : B.InstructionBoundaries) {
+      if (auto *Add = Selected.empty() ? nullptr : Indexed.lookup(I.Address);
+          Add && Selected.contains(Add)) {
+        const auto Ops = llvm::ArrayRef(B.Ops).slice(I.FirstOp, I.OpCount);
+        if (llvm::none_of(Ops, [&](const LowOp &O) {
+              return O.Seq == Add->OriginSeq && O.Opcode == NdOp::INT_ADD;
+            }))
+          continue;
+        auto &Base = Add->Inputs[1];
+        if (auto Owner = Sites->immediateOwner(Image, I.Address, I.Size, 4,
+                                               Base.ConstVal)) {
+          Base.AddressOwnerVA = *Owner;
+          Base.Provenance = ConstantAddressProvenance::DataAddress;
+        }
+        continue;
+      }
       if (I.OpCount != 1)
         continue;
       auto *Op = Seeds.lookup(I.Address);

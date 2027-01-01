@@ -2735,45 +2735,6 @@ void bindX86LinuxCursorArguments(
   }
 }
 
-// An indexed string can reach a format operand as an offset plus an
-// absolute base. ADD itself is not pointer evidence. Require its exact
-// linked field and a pointer read of the same full register by the next
-// call. The numeric flag snapshots and unrelated offsets stay scalar.
-static void bindLinkedFormatBase(const BinaryImage &Image,
-                                 const LowInstructionBoundary &Setup,
-                                 MedBlock &Block, const MedOp &Call) {
-  if (Call.Opcode != NdOp::CALL || !Call.Inputs[0].isConst() ||
-      Setup.Address + Setup.Size != Call.Addr || !Call.ExactPointerInputs)
-    return;
-  for (auto &Add : llvm::reverse(Block.Ops)) {
-    if (Add.Addr == Call.Addr)
-      continue;
-    if (Add.Addr != Setup.Address)
-      return;
-    if (Add.Opcode != NdOp::INT_ADD || Add.OriginSeq < 0 ||
-        Add.Output.Kind != MedVar::Reg || Add.Output.Size != 8 ||
-        Add.Inputs[0] != Add.Output || Add.Inputs[0].Size != 8)
-      continue;
-    auto &Base = Add.Inputs[1];
-    if (!Base.isConst() || Base.Size != 8 ||
-        Base.Provenance != ConstantAddressProvenance::Scalar ||
-        !Image.isDataAddress(Base.ConstVal) ||
-        Image.hasBytePatchIn(Base.ConstVal, 1))
-      return;
-    for (unsigned I = 1; I < Call.NumInputs && I <= 64; ++I)
-      if ((Call.ExactPointerInputs & (uint64_t{1} << (I - 1))) &&
-          Call.Inputs[I].Size == 8 && Call.Inputs[I] == Add.Output) {
-        if (auto Owner = Image.X86LinuxSites->immediateOwner(
-                Image, Setup.Address, Setup.Size, 4, Base.ConstVal)) {
-          Base.Provenance = ConstantAddressProvenance::DataAddress;
-          Base.AddressOwnerVA = *Owner;
-        }
-        return;
-      }
-    return;
-  }
-}
-
 bool LowToMedConverter::bindFormattedCall(MedBlock &MB, MedOp &MOp,
                                           const LowOp &LOp) {
   if ((LOp.Opcode != NdOp::CALL && LOp.Opcode != NdOp::INDIR_CALL) ||
@@ -5488,13 +5449,6 @@ MedFunc LowToMedConverter::convertFunction(const LowFunc &SourceLow,
         applyCallRegisterEffect(MB, MOp, LOp, TailCall,
                                 TrackDispatchArgs ? Low.Entry : InvalidVA,
                                 CallSetup.Leftover);
-      else if (CheckAddressSeeds && TheArch == Arch::X64 && BoundaryIndex &&
-               BoundaryIndex < LB.InstructionBoundaries.size() &&
-               LB.InstructionBoundaries[BoundaryIndex].Control ==
-                   LowInstructionControl::Call &&
-               !Image->functionHasBytePatch(Low.Entry))
-        bindLinkedFormatBase(
-            *Image, LB.InstructionBoundaries[BoundaryIndex - 1], MB, MOp);
       // An ordinary Win64 callback can load a scalar through the integer
       // register of the same position. Keep which vector the call alone
       // reads before SSA hides the address calculation. No search into
@@ -6115,6 +6069,12 @@ MedFunc LowToMedConverter::convertFunction(const LowFunc &SourceLow,
           MOp.Inputs[0].Provenance == ConstantAddressProvenance::Unknown &&
           (AddressSites->CallbackEntries.contains(MOp.Inputs[0].ConstVal) ||
            Image->isDataAddress(MOp.Inputs[0].ConstVal)))
+        HasAddressSeed = true;
+      if (CheckAddressSeeds && !HasAddressSeed && TheArch == Arch::X64 &&
+          MOp.Opcode == NdOp::INT_ADD && MOp.OriginSeq >= 0 &&
+          MOp.Output.Kind == MedVar::Reg && MOp.Output.Size == 8 &&
+          MOp.Inputs[1].isConst() && MOp.Inputs[1].Size == 8 &&
+          Image->isDataAddress(MOp.Inputs[1].ConstVal))
         HasAddressSeed = true;
       MB.Ops.push_back(MOp);
       if (CookieCall)

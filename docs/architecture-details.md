@@ -23609,9 +23609,10 @@ load: the slot can point to a different object by the time the branch runs.
 An amd64 formatter can take a string selected from an array by adding
 its linked base to a register holding a byte offset. Only rebase the ADD
 operand when the immediate's retained relocation matches the data and
-the next direct call's validated format consumes that full register as a
-pointer. An integer conversion, a register rewrite or an overlapping
-relocation supplies no such evidence.
+a direct call's validated format consumes that full register as a pointer.
+Require the same SSA definition in the same block: other arguments may be
+set up in between, but a partial register rewrite, an integer conversion,
+a join or an overlapping relocation supplies no such evidence.
 
 Some writable i386 tables pair flags with string pointers but have no
 callbacks. Check the entire named extent, each REL field and the bounded

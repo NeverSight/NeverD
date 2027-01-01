@@ -23451,15 +23451,17 @@ TEST(X86LinuxKernelSource, SelectedFormatsForwardStringChoices) {
 TEST(X86LinuxKernelSource, FormattedStringOffsetUsesItsLinkedBase) {
   enum Case {
     Match,
+    Scheduled,
     Integer,
     Overwritten,
+    Partial,
     Missing,
     WrongField,
     Duplicate,
     Edited
   };
-  for (auto K :
-       {Match, Integer, Overwritten, Missing, WrongField, Duplicate, Edited}) {
+  for (auto K : {Match, Scheduled, Integer, Overwritten, Partial, Missing,
+                 WrongField, Duplicate, Edited}) {
     SCOPED_TRACE(K);
     // snprintf(buf, size, "[%-*s", 12, rows + index * 13).
     // The offset is computed before the format replaces the index register.
@@ -23467,11 +23469,17 @@ TEST(X86LinuxKernelSource, FormattedStringOffsetUsesItsLinkedBase) {
                            0x48, 0xc7, 0xc2, 0,    0, 0, 0,  // mov rdx,format
                            0xb9, 12,   0,    0,    0,        // mov ecx,12
                            0x49, 0x81, 0xc0, 0,    0, 0, 0}; // add r8,rows
-    constexpr auto Rows = SiteTable + 32;
+    const bool Field = K == Scheduled || K == Partial;
+    const auto Rows = SiteTable + 32 + (Field ? 7 : 0);
     llvm::support::endian::write32le(B.data() + 7, SiteTable);
     llvm::support::endian::write32le(B.data() + 19, Rows);
     if (K == Overwritten)
       B.insert(B.end(), {0x49, 0x89, 0xf8}); // mov r8,rdi
+    if (K == Partial)
+      B.insert(B.end(), {0x41, 0xb0, 0x01}); // mov r8b,1
+    if (Field)
+      B.insert(B.end(), {0x8b, 0x4f, 0x10,   // mov ecx,[rdi+16]
+                         0x48, 0x89, 0xc6}); // mov rsi,rax
     B.insert(B.end(), {0xe8, 1, 0, 0, 0, 0xc3, 0xc3});
     const auto Helper = B.size() - 1;
     auto I = linkedSiteImage(Arch::X64, std::move(B), ".rodata", 96);
@@ -23479,13 +23487,13 @@ TEST(X86LinuxKernelSource, FormattedStringOffsetUsesItsLinkedBase) {
     I.Symbols.front().Size = Helper;
     I.addSymbol("snprintf", Entry + Helper, 1, true).Origin =
         NameOrigin::Stated;
-    I.addSymbol("name_rows", Rows, 52).Origin = NameOrigin::Stated;
+    I.addSymbol("name_rows", SiteTable + 32, 52).Origin = NameOrigin::Stated;
     I.Sections[I.Sections.size() - 2].Flags = SegmentFlags::Readable;
     auto &RO = I.Segments.back();
     RO.Flags = SegmentFlags::Readable;
     const char *Format = K == Integer ? "[%-*llu" : "[%-*s";
     std::memcpy(RO.Data.data(), Format, std::strlen(Format) + 1);
-    std::memcpy(RO.Data.data() + 32, "entry", 6);
+    std::memcpy(RO.Data.data() + (Rows - SiteTable), "entry", 6);
     auto R = linkedAssemblyReference(true, Entry + (K == WrongField ? 18 : 19),
                                      SiteTable, 0, ".rodata");
     R.ELF->Symbol->Type = llvm::ELF::STT_SECTION;
@@ -23507,8 +23515,8 @@ TEST(X86LinuxKernelSource, FormattedStringOffsetUsesItsLinkedBase) {
               if (const auto &V = Op.Inputs[J];
                   V.isConst() && V.ConstVal == Rows)
                 Address |= isDataAddressProvenance(V.Provenance);
-      EXPECT_EQ(Address, K == Match) << C.str();
-      if (K == Match) {
+      EXPECT_EQ(Address, K == Match || K == Scheduled) << C.str();
+      if (K == Match || K == Scheduled) {
         const auto Use = C.rsplit("snprintf").second.split(';').first;
         ASSERT_FALSE(Use.empty()) << C.str();
         EXPECT_FALSE(Use.contains("0x" + llvm::utohexstr(Rows)) ||
