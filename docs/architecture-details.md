@@ -26448,6 +26448,15 @@ expression. Keep the capture in the call operand and leave the fallback
 read in the other. The immediate status-test rule also accepts the low
 word of a wider call, preserving both the slice and the capture type.
 
+HighC can join a polling loop's two exits when both run the same
+cleanup and clear the same slot. Each trip samples first, reloads the
+slot address, and saves the sample before the comparison. A mismatch
+can leave only with the sentinel. The saved word must be a local that
+cannot escape; assigning that sentinel again changes nothing on this
+edge. The two setup checks still short-circuit, and each return keeps
+its stack guard. Do not unify observed stores, different calls or
+conflicting vector counts. Keep both sites in the source map.
+
 HighC can return the value on each edge of a final if/else tree when
 every leaf assigns the same full-width integer result carrier. Check the
 whole tree first: an inherited value still needs the join. Keep each RHS
