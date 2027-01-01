@@ -26636,6 +26636,14 @@ view, another entry or an index live on the zero-trip path rules this out.
 The new comparison belongs to the guard's instruction; the body keeps its
 original loop header and operation order.
 
+A void routine can also walk until it reads a zero item. When the
+initial test and the latch check the same width, the latch's last
+assignment must copy the tested word to the local that the first
+test reads. A continue bypassing that copy rules out a pre-test. Keep
+both loads in place and move only the private index initialization
+onto the zero-trip path. Express surrounding alternatives as early
+returns only when falling through the item test has no work left.
+
 A pointer loop that fills a terminated span can also use one signed
 element index when both exits store the same zero and return the same
 constant. Require a private cursor, the exact end address and a store at
