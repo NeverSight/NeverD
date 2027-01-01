@@ -28226,7 +28226,11 @@ the static proof work limits and output assertions do not change.
 
 `RegisterPairReturnTest` checks x86 and ARM32 high-word evidence across
 independent returns, transparent predecessors, clobbering calls, PHI inputs and
-tail calls. `RegisterPairReturnPipeline` keeps a partial-register callee and a
+tail calls. `AHandlerForwardsTheSamePairAsTheProtectedCall` checks the
+Win32 join with reversed PHI inputs. Vary the provider, call sequence,
+clobber, register, slice offset, width and actual return operand. The
+same register layout on ARM32 supplies no Win32 call evidence.
+`RegisterPairReturnPipeline` keeps a partial-register callee and a
 `memset` veneer scalar despite callers reading EDX. The shared
 `MedSSAMultiRoot.UnwrittenPhiEdgeCannotBorrowASiblingDefinition` checks x86,
 x64, ARM32 and AArch64 merges. An unwritten register edge retains SSA version
@@ -28644,6 +28648,20 @@ the old address in a register and in a private spill. Move the store
 through that address across the replacement and check the exact bytes
 attributed to the call. Reject a second load, a retry, a partial spill,
 a read of the stale register or an observed stack adjustment flag.
+
+`SEHSourceRuns.AdjustingTheResultKeepsTheArgumentsOfTheCallback` runs
+on Win32 and Win64 at all three optimization levels. The ordinary path
+reads through the input pointer. The handler uses constants. A third
+input carries from the low word into the high word on the final increment.
+The handler passes the top bit in the fourth argument. Both exports must
+reproduce `86 269 1234567900000000 800000000000010d`.
+
+In `X86SEHDisplay`, `AForwardedPairReturnsBothWordsAcrossAnIndirectCall`
+checks argument order, complete results and stack cleanup in both
+activations. `AForwardedPairKeepsAlignedActivationsSeparate` varies
+accesses across the unknown padding and the restore.
+`AForwardedPairCanUseReservedOutgoingWords` exercises a private stack
+pointer spill, missing and overlapping arguments and reads by the handler.
 
 `X86SEHDisplay.AWrapperCallsOnlyTheCallbackGivenAtThisSite` checks a
 call through a stack word and through its full register copy. Verify

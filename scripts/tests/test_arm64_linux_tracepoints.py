@@ -136,10 +136,12 @@ def image(release, extra=(), event="initcall_level", code=None, config=None):
 
 
 def cases(release):
-    yield image(release), True
-    yield image(release + "-other"), False
-    yield image(release, [(ENTRY, "Tother_alias")]), False
-    yield image(release, [(0x800, "R__start_BTF")]), False
+    yield image(release), ITERATOR, True
+    yield image(release + "-other"), ITERATOR, False
+    # Two strong names at the same entry establish neither a unique
+    # label nor the tracepoint declaration.
+    yield image(release, [(ENTRY, "Tother_alias")]), None, False
+    yield image(release, [(0x800, "R__start_BTF")]), ITERATOR, False
     # LDAR x20, [x8] -> LDAPR x20, [x8] changes ordering only. A
     # different destination or base can change the callback chain.
     for site, new, accepted in [
@@ -153,30 +155,29 @@ def cases(release):
         struct.pack_into("<iiHBB", altered, record, site - record, storage - record - 4,
                          59, 4, 4)
         struct.pack_into("<I", altered, storage, new)
-        yield altered, accepted
+        yield altered, ITERATOR, accepted
         if accepted:
             wrong_cap = altered.copy()
             struct.pack_into("<H", wrong_cap, record + 8, 58)
-            yield wrong_cap, False
+            yield wrong_cap, ITERATOR, False
             # A second patch to the same load may still change its result.
             overlap = altered.copy()
             second = record + 12
             struct.pack_into("<iiHBB", overlap, second, site - second, storage - second,
                              59, 4, 4)
             struct.pack_into("<I", overlap, storage + 4, NOP)
-            yield overlap, False
+            yield overlap, ITERATOR, False
     for offset, mask in [(0x900, 1), (0x828, 8), (0x60C, 8),
                          (ENTRY + 4 * 9, 1 << 31),  # preserve only w1
                          (ENTRY + 4 * 11, 1 << 16),  # read another saved register
                          (ENTRY + 4 * 16, 1 << 16)]:  # return a different register
         other = image(release)
         struct.pack_into("<I", other, offset, struct.unpack_from("<I", other, offset)[0] ^ mask)
-        yield other, False
+        yield other, ITERATOR, False
 
 
 def iterator_cases(release, rows):
-    for data, accepted in cases(release):
-        yield data, ITERATOR, accepted
+    yield from cases(release)
     common = [0xD503233F, 0xF800865E, 0xA9BD7BFD, 0xF9000BF5, 0xA9024FF4,
               0x910003FD, 0x90000008]
     end = [0xA9424FF4, 0xF9400BF5, 0x2A1F03E0, 0xA8C37BFD, 0xF85F8E5E,
@@ -280,7 +281,8 @@ def unversioned_cases(build, release, types, direct):
             data[end - 8:end] = b"IKCFG_ST"
         if kind == "end-marker":
             data[ro + len(record) - 1] ^= 1
-        yield data, ENTRY, name, kind in ("good", "opaque")
+        label = None if kind == "alias" else name
+        yield data, ENTRY, label, kind in ("good", "opaque")
 
 
 def alternative_owner_cases(release, config):
@@ -493,6 +495,13 @@ def weak_cases(release, config):
         yield data, ENTRY, None if kind == "alias" else name, kind == "good"
 
 
+def pointer_pair(name):
+    # Check the rejected prototype under the actual synthesized label too.
+    # The caller checks the exact address for each load base.
+    label = re.escape(name) if name else r"sub_[0-9a-f]+"
+    return r"\bint32_t " + label + r"\(void\s*\*[^,]*,\s*void\s*\*"
+
+
 def checks(build, release, rows, config, headers):
     full = "CONFIG_IKCONFIG=y" in config and (build / "kernel/config_data.gz").is_file()
     types, direct = {}, []
@@ -556,11 +565,9 @@ def checks(build, release, rows, config, headers):
                 signature = r"\bint32_t memcmp_pages\(void\s*\*[^,]*,\s*void\s*\*"
                 yield blob, entry, name, signature, accepted
         for blob, entry, name, accepted in unversioned_cases(build, release, types, direct):
-            signature = r"\bint32_t " + name + r"\(void\s*\*[^,]*,\s*void\s*\*"
-            yield blob, entry, name, signature, accepted
+            yield blob, entry, name, pointer_pair(name), accepted
     for blob, iterator, accepted in iterator_cases(release, rows):
-        signature = r"\bint32_t " + iterator + r"\(void\s*\*[^,]*,\s*void\s*\*"
-        yield blob, ENTRY, iterator, signature, accepted
+        yield blob, ENTRY, iterator, pointer_pair(iterator), accepted
     for blob, entry, name, accepted in public_cases(types, release):
         signature = (r"\bvoid\s*\*\s*" + name +
                      r"\(void\s*\*[^,]+,\s*int32_t [^,]+,\s*int32_t ")

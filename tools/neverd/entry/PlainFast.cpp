@@ -192,7 +192,7 @@ int writeText(BinaryImage &Image, const fast::StatedFunctions &Stated,
   return Text.finish();
 }
 
-std::optional<int> runPlain(const PlainArguments &Plain) {
+std::optional<int> runPlain(PlainArguments Plain) {
   const auto Input = pathFromUTF8(Plain.Input);
   // Do not print twice if the selected address needs a temporary entry
   // or the session's diagnostic for an address inside a function.
@@ -266,6 +266,8 @@ std::optional<int> runPlain(const PlainArguments &Plain) {
                   E.what());
   }
   if (Plain.Entry) {
+    if (const auto Code = sdk::thumbFunctionAddress(*Image, *Plain.Entry))
+      Plain.Entry = *Code;
     const auto It = llvm::lower_bound(
         Functions, *Plain.Entry,
         [](const auto &F, va_t Entry) { return F.first < Entry; });

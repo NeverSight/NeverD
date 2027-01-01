@@ -280,6 +280,63 @@ class PairReturnEvidence {
     return false;
   }
 
+  // MedVar equality identifies the SSA name. A returned word must
+  // retain its physical register and its entire width as well.
+  static bool sameRegisterWord(const MedVar &A, const MedVar &B) {
+    return A.Kind == MedVar::Reg && A == B && A.RegOff == B.RegOff &&
+           A.Size == B.Size;
+  }
+
+  bool splitsPair(llvm::ArrayRef<MedOp> Ops, const MedVar &Low,
+                  const MedVar &High) const {
+    if (Ops.size() < 3)
+      return false;
+    const auto &Provider = Ops.front();
+    const unsigned Width = pairResultWordBytes(TRI);
+    if (Provider.Output.Kind != MedVar::Temp ||
+        Provider.Output.Size != 2 * Width)
+      return false;
+    auto Slice = [&](const MedOp &Op, const MedVar &Word, uint64_t Reg,
+                     unsigned Offset) {
+      return Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
+             Op.Inputs[0] == Provider.Output &&
+             Op.Inputs[0].Size == 2 * Width && Op.Inputs[1].isConst() &&
+             Op.Inputs[1].ConstVal == Offset && Op.Output.Kind == MedVar::Reg &&
+             Op.Output.RegOff == Reg && Op.Output.Size == Width &&
+             sameRegisterWord(Op.Output, Word);
+    };
+    return Slice(Ops[1], Low, TRI.IntReturnReg, 0) &&
+           Slice(Ops[2], High, TRI.IntReturnReg2, Width);
+  }
+
+  // A protected call may save both words while its handler returns
+  // directly through the shared epilogue. Require both checked sites
+  // to call the same provider, with the saved pair on the other edge.
+  bool sameRegistrationProvider(const RegistrationDisplayFacts &View,
+                                const MedOp &Call, int Other, const MedVar &Low,
+                                const MedVar &High) const {
+    auto Site = [&](const MedOp &Op) {
+      const auto It = View.PrivateStackCalls.find({Op.Addr, Op.OriginSeq});
+      return It != View.PrivateStackCalls.end() && Op.Opcode == NdOp::CALL &&
+             Op.NumInputs == 1 && Op.Inputs[0].isConst() &&
+             Op.Inputs[0].ConstVal == It->second.Target && Op.CallSiteId &&
+             !Op.SourceCallHint && !Op.ScalarCallSignature &&
+             !Op.IntegerCallSignature && !Op.RegisterReturnFields &&
+             !Op.DoesNotReturn && !Op.IsTailCall && !Op.PreservesCallerSaved;
+    };
+    const auto It = Blocks.find(Other);
+    if (It == Blocks.end() || !Site(Call))
+      return false;
+    const auto &Ops = It->second->Ops;
+    for (const auto &[I, Op] : llvm::enumerate(Ops))
+      if (Op.Opcode == NdOp::CALL && Site(Op) &&
+          Op.CallSiteId != Call.CallSiteId && Op.Addr != Call.Addr &&
+          Op.Inputs[0] == Call.Inputs[0] &&
+          splitsPair(llvm::ArrayRef(Ops).drop_front(I), Low, High))
+        return true;
+    return false;
+  }
+
   // A no-argument callback can have a direct fast path. Check both
   // projections of the *same* wide call, then match its equality edge
   // with the target dispatched through EAX on the other edge.
@@ -303,20 +360,7 @@ class PairReturnEvidence {
     if (Provider.Opcode != NdOp::CALL || Provider.NumInputs != 1 ||
         !Provider.Inputs[0].isConst() || !Provider.IntegerCallSignature ||
         Provider.SourceCallHint || Provider.DoesNotReturn ||
-        Provider.IsTailCall || Provider.Output.Kind != MedVar::Temp ||
-        Provider.Output.Size != 2 * Width)
-      return nullptr;
-    auto Slice = [&](const MedOp &Op, const MedVar &Word, uint64_t Reg,
-                     unsigned Offset) {
-      return Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
-             Op.Inputs[0] == Provider.Output &&
-             Op.Inputs[0].Size == 2 * Width && Op.Inputs[1].isConst() &&
-             Op.Inputs[1].ConstVal == Offset && Op.Output.Kind == MedVar::Reg &&
-             Op.Output.RegOff == Reg && Op.Output.Size == Width &&
-             Op.Output == Word;
-    };
-    if (!Slice(Direct.Ops[1], Low, TRI.IntReturnReg, 0) ||
-        !Slice(Direct.Ops[2], High, TRI.IntReturnReg2, Width))
+        Provider.IsTailCall || !splitsPair(Direct.Ops, Low, High))
       return nullptr;
 
     It = Blocks.find(Direct.Preds.front());
@@ -344,12 +388,14 @@ class PairReturnEvidence {
   }
 
   // The high word of a narrow call starts out as a call clobber.
-  // A declared pair can forward that exact EDX:EAX at a shared exit
-  // with a literal or guarded direct pair. Both halves must match.
+  // Check both words of that call against the incoming edge. The other
+  // edge must supply a declared literal or guarded pair, or the same
+  // proved provider at another checked Win32 call site.
   bool
   forwardsJoinedPair(const MedBlock &Block, const PhiNode &Low,
                      const PhiNode &High,
-                     llvm::function_ref<bool(const MedOp &)> Forward) const {
+                     llvm::function_ref<bool(const MedOp &)> Forward,
+                     const RegistrationDisplayFacts *View = nullptr) const {
     if (Block.Preds.size() != 2 || !Block.ExceptionalPreds.empty() ||
         High.ExceptionalEntry || !Func.UnsafeIndirectBranchAddresses.empty())
       return false;
@@ -381,10 +427,10 @@ class PairReturnEvidence {
       if (It == Definitions.end() || It->second.second != Pred)
         continue;
       const MedOp &Call = *It->second.first;
-      if (!Call.CallSiteId || !Call.NumInputs || Call.Output.Size != Width ||
-          Call.SourceCallHint || Call.ScalarCallSignature ||
-          Call.RegisterReturnFields || Call.PreservesCallerSaved ||
-          Call.DoesNotReturn || Call.IsTailCall)
+      if (!Call.CallSiteId || !Call.NumInputs ||
+          !sameRegisterWord(Call.Output, *First) || Call.SourceCallHint ||
+          Call.ScalarCallSignature || Call.RegisterReturnFields ||
+          Call.PreservesCallerSaved || Call.DoesNotReturn || Call.IsTailCall)
         continue;
       auto Literal = [](const MedVar &V) {
         return V.isConst() &&
@@ -396,11 +442,14 @@ class PairReturnEvidence {
                             [&](const MedCallClobber &C) {
                               return C.CallSiteId == Call.CallSiteId &&
                                      !C.PreservedPrefixSize &&
-                                     C.Value == *Second &&
-                                     C.Value.Size == Width;
+                                     sameRegisterWord(C.Value, *Second);
                             }) &&
                Forward(Call);
       };
+      if (View)
+        return sameRegistrationProvider(*View, Call, Other, *OtherLow,
+                                        *OtherHigh) &&
+               ForwardsBoth();
       const bool OtherLiteral = Literal(*OtherLow) && Literal(*OtherHigh);
       if (Call.Opcode == NdOp::CALL) {
         // The independently declared direct provider can already have
@@ -586,9 +635,11 @@ public:
                                       pairResultWordBytes(TRI), TRI.TheArch);
   }
 
-  bool highWordReaches(const MedBlock &ReturnBlock, size_t ReturnIndex,
-                       llvm::function_ref<bool(const MedOp &)> ForwardsPair,
-                       bool DeclaredPair) const {
+  bool
+  highWordReaches(const MedBlock &ReturnBlock, size_t ReturnIndex,
+                  llvm::function_ref<bool(const MedOp &)> ForwardsPair,
+                  bool DeclaredPair,
+                  llvm::function_ref<bool(const MedOp &)> KnownPair) const {
     bool PairIntact = true;
     const MedVar *GuardedResult = nullptr;
     const MedBlock *Block = &ReturnBlock;
@@ -669,6 +720,18 @@ public:
             Phi.Output.RegOff == TRI.IntReturnReg2 &&
             Phi.Output.Size >= pairResultWordBytes(TRI)) {
           const auto &Return = ReturnBlock.Ops[ReturnIndex];
+          if (TRI.TheArch == Arch::X86 && IntactToJoin && !GuardedResult &&
+              Return.NumInputs == 1 && Func.CompleteLiftCoverage &&
+              !Func.SkippedSSA && Func.RegistrationStates &&
+              Func.RegistrationStates->Display && KnownPair) {
+            for (const auto &Low : Block->Phis)
+              if (!Low.ExceptionalEntry && Low.Output.Kind == MedVar::Reg &&
+                  Low.Output.RegOff == TRI.IntReturnReg &&
+                  sameRegisterWord(Low.Output, Return.Inputs[0]) &&
+                  forwardsJoinedPair(*Block, Low, Phi, KnownPair,
+                                     &*Func.RegistrationStates->Display))
+                return true;
+          }
           const bool Incoming =
               DeclaredPair && TRI.TheArch == Arch::X86 && Return.NumInputs == 1;
           const bool Join =
@@ -707,7 +770,7 @@ public:
 
 bool returnsRegisterPairI64(
     const MedFunc &Func, const TargetRegInfo &TRI,
-    llvm::function_ref<bool(const MedOp &)> TailReturnsPair,
+    llvm::function_ref<bool(const MedOp &)> KnownPair,
     bool ShiftReturnsInputOnZero,
     llvm::function_ref<bool(const MedOp &)> ForwardsPair, bool DeclaredPair) {
   if ((TRI.PointerSize != 4 && !isAVR(TRI.TheArch)) || !TRI.IntReturnReg2)
@@ -731,7 +794,8 @@ bool returnsRegisterPairI64(
           Return.Inputs[0].RegOff == TRI.IntReturnReg &&
           Return.Inputs[0].Size < TRI.integerReturnWordBytes())
         return false;
-      if (Evidence.highWordReaches(Block, I, ForwardsPair, DeclaredPair) ||
+      if (Evidence.highWordReaches(Block, I, ForwardsPair, DeclaredPair,
+                                   KnownPair) ||
           Evidence.forwardsInputOnZero(Block, I)) {
         SawIndependentReturn = true;
         continue;
@@ -750,7 +814,7 @@ bool returnsRegisterPairI64(
         return false;
       const MedOp &Call = Block.Ops[I - 1];
       if ((Call.Opcode != NdOp::CALL && Call.Opcode != NdOp::INDIR_CALL) ||
-          Call.Addr != Return.Addr || !TailReturnsPair(Call))
+          Call.Addr != Return.Addr || !KnownPair(Call))
         return false;
     }
   return SawIndependentReturn;

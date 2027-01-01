@@ -11,6 +11,8 @@
 
 #include "FunctionDeclaration.h"
 #include "FunctionListStream.h"
+#include "FunctionSelector.h"
+#include "ImageFunctions.h"
 #include "ImportSlots.h"
 #include "InstructionFlow.h"
 #include "JSONText.h"
@@ -425,6 +427,23 @@ static int findKernelText(neverd_session_t Sess, const char *Name,
       return 1;
     }
   return 0;
+}
+
+extern "C" neverd_va_t nd_cli_function_address(neverd_session_t Sess,
+                                               neverd_va_t Address) {
+  auto *S = toSession(Sess);
+  if (!S || !S->Loaded)
+    return Address;
+  const auto Code = thumbFunctionAddress(S->Img, Address);
+  if (!Code)
+    return Address;
+  // On a cartridge or a stripped image, functions may first appear in the
+  // detector's list. Use the same list for either spelling of an entry.
+  if (neverd_func_find_by_addr(Sess, *Code) >= 0 ||
+      (neverd_session_discover_functions(Sess) >= 0 &&
+       neverd_func_find_by_addr(Sess, *Code) >= 0))
+    return *Code;
+  return Address;
 }
 
 extern "C" int nd_find_kernel_text_export(neverd_session_t Sess,

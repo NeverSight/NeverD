@@ -36004,8 +36004,18 @@ filter's memory writes and signed i32 disposition. A parent's void or wider
 return type does not erase or widen that disposition: a source-only result
 bundle retains it until outlining. When checking a Win32 EDX:EAX return,
 the pipeline excludes exits proved to return to the dispatcher. An ordinary
-handler resuming the parent's epilogue still has to supply both words. The
-LLVM backend follows the words independently through a registration unlink,
+handler resuming the parent's epilogue still has to supply both words.
+
+At a shared Win32 exit, only the protected path may save the complete
+call result. The handler may keep the pair in EDX:EAX. Match each call
+to its recorded instruction, operation and target. Require the same
+proved provider and two projections of one result on the saving path.
+On the other path EAX must come from the call and EDX must be its exact
+full-register clobber before re-conversion. Match both PHIs by predecessor
+and check that the low one supplies the actual return. The caller's
+demand alone cannot supply the missing high word.
+
+The LLVM backend follows the words independently through a registration unlink,
 stopping at a join without the required PHI, an exceptional predecessor
 or a clobbering call.
 
@@ -36137,6 +36147,21 @@ that their wrappers and callbacks restore the registers. Follow only
 a unique fallthrough between the calls, with no intervening use or
 write to either register. Discard both addresses after the second call
 only if neither survives to a read on a normal or handler path.
+
+A wrapper that forwards scalar words can also adjust an EDX:EAX result.
+Track each argument position through the wrapper's stack and check the
+indirect target against the exact relocated argument. Require a full
+scalar in each result register in both activations. Carry the callback's
+two words into the wrapper so an addition can propagate a carry.
+This check supplies no return type for an unrelated call.
+
+A scalar activation can align ESP once. Offsets above the pre-alignment
+stack top describe saved registers and incoming arguments. Keep the new
+allocation separate below that top and require an exact restoration.
+Reject every access that would depend on the padding. The caller can
+push its arguments or reserve private words. A pair read from a pointer
+must come from one complete incoming argument. In the reserved form the
+spill of ESP above the words must remain unread on every path.
 
 After a reset to the outer level, a Win32 parent can pass integer
 results to an eager CRT `printf` import. Check the immutable call and

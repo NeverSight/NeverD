@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: faac074c926667f452823577d0fa3021b940aed8d8d3f0be191ad06e7820f0a4 -->
+<!-- i18n-source: 566911614cb957b02e7a37226a2b67048a1918b5ff9980d6d7d550ca5ccfe211 -->
 
 <div align="center">
 
@@ -70,6 +70,7 @@ Die übrigen Ziele haben jeweils eine eigene Anleitung:
 | **SPARC** ELF | Experimentell. SPARC32 (V8, V8+) und SPARC64 (V9), Big-Endian: eine Ganzzahl-Teilmenge mit Delay-Slots, Registerfenstern, PLT-Importen und positionsunabhängigem GCC-Code. | [SPARC](../sparc.md) |
 | **Xtensa** ELF, ESP-App-Image | Experimentell. Little-Endian-Code für ESP32 und ESP8266 unter dem Fenster- und dem CALL0-ABI sowie App-Images für ESP32, ESP32-S2 und ESP32-S3: Registerfenster, Literal-Pools, Zero-Overhead-Schleifen, Gleitkomma einfacher Genauigkeit, atomare Operationen und die eigenen Register des Prozessors. | [Xtensa](../xtensa.md) |
 | **AVR** ELF | Experimentell. Ausführbare Dateien für 8-Bit-AVR-Mikrocontroller der Kerne avr2 bis avr6, wie avr-gcc und Clang sie linken: 16-Bit-Operationen auf Registerpaaren, der Stack-Frame, Flags, Skip-Befehle und der Programmspeicher. | [AVR](../avr.md) |
+| Spielmodul für den **Game Boy Advance** | Experimentell. Erkennung des Headers, Einbindung des ROMs in den Adressraum und Analyse des erreichbaren ARM/Thumb-Codes. | [Spielmodulanalyse](../game-boy-advance.md) |
 | **Motorola 68000** ELF und flache Binärdateien | Experimentelle Überführung von Ganzzahlbefehlen in die IR und C-Ausgabe für Big-Endian-Objektdateien, statisch gelinkte Programme und linear abgebildete Mega-Drive-Module. Für flache Binärdateien lässt sich auch der 68010 oder 68020 auswählen. | [68000-Analyse](../architecture-details.md#motorola-68000) |
 | **Cell SPU** ELF | Experimentelle Unterstützung für statisch gelinkte Big-Endian-ELF32-Abbilder im lokalen Speicher. Die C-Ausgabe umfasst Ganzzahl- und Gleitkommaoperationen. Gerätezugriffe erfordern externe Hilfsfunktionen. | [Cell SPU](architecture-details.md#cell-spu) |
 | **EVM** | Alle 150 bis Fusaka vergebenen Opcodes → LLVM `i256`, C23 `_BitInt(256)` und Solidity. | [EVM](evm.md) |
