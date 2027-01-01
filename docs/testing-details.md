@@ -20724,14 +20724,17 @@ a load overwrites the link, or an indexed reload carries a spilled frame or
 local-code address. The last case has a sized function symbol but no FDE,
 and its local target lies beyond the decoded block span.
 `IndexedVirtualTailMatchesNativeReceiverAndIndex` executes HighC, LLVM-C and
-unoptimized LLVM-C at O0/O2 on native AArch64 alongside the original assembly.
+unoptimized LLVM-C at O0/O2 alongside the original AArch64 assembly.
 Across 16 indexed objects and seven payload rounds it checks the selected
 virtual slot, receiver, forwarded index, return value, call count and memory
-mutation. Native execution is explicitly skipped on other host architectures.
+mutation.
 `FirstVirtualSlotKeepsTheReceiverAcrossABranch` performs the same three-route,
-O0/O2 native comparison for slot zero after a null check, including null and
+O0/O2 comparison for slot zero after a null check, including null and
 nonnull objects loaded directly or through an index. Direct loads exercise
-copy propagation of the receiver into a temporary.
+copy propagation of the receiver into a temporary. Both tests use the host
+compiler and ABI on AArch64. On other hosts, put `qemu-aarch64` and `ld.lld`
+on `PATH` for Clang to link and run the freestanding Linux fixtures without
+a target libc. Missing QEMU produces an explicit skip.
 `MedCallABI.VirtualSlotKeepsItsPhysicalReceiverIncludingSlotZero`
 checks zero and nonzero slots across x64, ARM and AArch64 with ELF, Mach-O and
 COFF argument layouts, before and after receiver copy propagation.

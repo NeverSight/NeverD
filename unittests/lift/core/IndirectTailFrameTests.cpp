@@ -5,6 +5,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "IndirectTailFrame.h"
+#include "LinuxSourceExecution.h"
 #include "NeverDLiftFixture.h"
 
 #include "neverd/decode/Decoder.h"
@@ -18,6 +19,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
+#include <optional>
 
 namespace {
 
@@ -41,7 +43,7 @@ bool hasOpcode(const neverd::LowFunc &Function, neverd::NdOp Opcode) {
   return false;
 }
 
-class IndirectTailFrame : public NeverDLiftTest {
+class IndirectTailFrame : public LinuxSourceExecution {
 protected:
   void SetUp() override {
     NeverDLiftTest::SetUp();
@@ -58,6 +60,38 @@ protected:
                                  Source.string(), "-o", Object.string()});
     EXPECT_TRUE(Built.ok()) << Built.err;
     return Object;
+  }
+
+  // Keep the host ABI on AArch64 (including Darwin). Other hosts can
+  // link both the original assembly and the recovered C into one Linux ELF.
+  static std::optional<std::string> tailExecutor() {
+#if defined(__aarch64__)
+    return std::string{};
+#else
+    return executor("aarch64");
+#endif
+  }
+
+  void expectTailRuns(const fs::path &File, const fs::path &Original,
+                      const std::string &Emulator) {
+    if (!Emulator.empty()) {
+      expectSourceRuns(
+          File, "aarch64", Emulator,
+          {"-std=c17", "-Wno-deprecated-non-prototype", Original.string()});
+      return;
+    }
+    for (const char *Optimization : {"-O0", "-O2"}) {
+      SCOPED_TRACE(Optimization);
+      const auto Executable = tmpFile("native-tail.exe");
+      const auto Compiled =
+          exec(NEVERD_TEST_CLANG,
+               {"-std=c17", "-fno-strict-aliasing",
+                "-Wno-deprecated-non-prototype", Optimization, File.string(),
+                Original.string(), "-o", Executable.string()});
+      ASSERT_TRUE(Compiled.ok()) << Compiled.err;
+      const auto Run = exec(Executable, {});
+      EXPECT_TRUE(Run.ok()) << Run.err;
+    }
   }
 };
 
@@ -325,9 +359,9 @@ TEST_F(IndirectTailFrame, IndexedMemoryRetainsFrameAliasesAndUnknownLinks) {
 }
 
 TEST_F(IndirectTailFrame, IndexedVirtualTailMatchesNativeReceiverAndIndex) {
-#if !defined(__aarch64__)
-  GTEST_SKIP() << "native AArch64 execution is unavailable";
-#else
+  const auto Emulator = tailExecutor();
+  if (!Emulator)
+    GTEST_SKIP() << "AArch64 execution requires qemu-aarch64 on this host";
   const auto Object = compileTailFrameFixture();
   const auto Original = tmpFile("indexed-original.S");
   std::ofstream(Original) << R"(
@@ -413,26 +447,14 @@ int main(void) {
   return 0;
 }
 )";
-    for (const char *Optimization : {"-O0", "-O2"}) {
-      SCOPED_TRACE(Optimization);
-      const auto Executable = tmpFile("indexed-tail.exe");
-      const auto Compiled =
-          exec(NEVERD_TEST_CLANG,
-               {"-std=c17", "-fno-strict-aliasing",
-                "-Wno-deprecated-non-prototype", Optimization, File.string(),
-                Original.string(), "-o", Executable.string()});
-      ASSERT_TRUE(Compiled.ok()) << Compiled.err << "\n" << Source;
-      const auto Run = exec(Executable, {});
-      EXPECT_TRUE(Run.ok()) << Run.err;
-    }
+    ASSERT_NO_FATAL_FAILURE(expectTailRuns(File, Original, *Emulator));
   }
-#endif
 }
 
 TEST_F(IndirectTailFrame, FirstVirtualSlotKeepsTheReceiverAcrossABranch) {
-#if !defined(__aarch64__)
-  GTEST_SKIP() << "native AArch64 execution is unavailable";
-#else
+  const auto Emulator = tailExecutor();
+  if (!Emulator)
+    GTEST_SKIP() << "AArch64 execution requires qemu-aarch64 on this host";
   const auto Object = compileTailFrameFixture();
   for (bool Indexed : {false, true}) {
     SCOPED_TRACE(Indexed);
@@ -512,21 +534,9 @@ int main(void) {
   return 0;
 }
 )";
-      for (const char *Optimization : {"-O0", "-O2"}) {
-        SCOPED_TRACE(Optimization);
-        const auto Executable = tmpFile("first-slot.exe");
-        const auto Compiled =
-            exec(NEVERD_TEST_CLANG,
-                 {"-std=c17", "-fno-strict-aliasing",
-                  "-Wno-deprecated-non-prototype", Optimization, File.string(),
-                  Original.string(), "-o", Executable.string()});
-        ASSERT_TRUE(Compiled.ok()) << Compiled.err;
-        const auto Run = exec(Executable, {});
-        EXPECT_TRUE(Run.ok()) << Run.err;
-      }
+      ASSERT_NO_FATAL_FAILURE(expectTailRuns(File, Original, *Emulator));
     }
   }
-#endif
 }
 
 // A frame description that only unwinds -- the FDE every function of an
