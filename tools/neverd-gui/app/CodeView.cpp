@@ -850,6 +850,8 @@ void CodeText::clearPageData() {
   sourceBytes_ = renderedChars_ = renderedRows_ = widestLine_ = 0;
   interrupted_ = false;
   sourceRows_.clear();
+  assemblyLinks_.clear();
+  assemblyDefinitions_.clear();
   rowLines_.clear();
   pageRows_.clear();
   pageRowsBefore_.clear();
@@ -1712,6 +1714,8 @@ void CodeText::appendPage(const QJsonObject &payload, int offset) {
   if (offset == 0) {
     source_.clear();
     sourceRows_.clear();
+    assemblyLinks_.clear();
+    assemblyDefinitions_.clear();
     rowLines_.clear();
     // The rows it read lend themselves to the pages that bring them again.
     pageRowsBefore_ = std::exchange(pageRows_, {});
@@ -1775,6 +1779,24 @@ void CodeText::appendPage(const QJsonObject &payload, int offset) {
             line.addresses.append(*parsed);
         rows.read.append(read);
         rows.lines.append(std::move(line));
+      }
+    }
+    // A reused page still contributes its links to this document. Never
+    // infer destinations from immediates or label-like text in a comment.
+    if (sdk::isAssemblyView(representation_.toStdString())) {
+      for (const auto &value : std::as_const(rows.read)) {
+        const auto row = value.toMap();
+        const auto token = row.value(QStringLiteral("label")).toString();
+        if (token.isEmpty())
+          continue;
+        const auto target =
+            parseAddress(row.value(QStringLiteral("label_address")).toString());
+        const int line = row.value(QStringLiteral("line"), -1).toInt();
+        if (!target || line < 0)
+          continue;
+        assemblyLinks_.insert(line, AssemblyLink{token, *target});
+        if (row.value(QStringLiteral("kind")) == QLatin1String("label"))
+          assemblyDefinitions_.insert(*target, line);
       }
     }
     sourceRows_ += rows.read;
@@ -2273,6 +2295,22 @@ bool CodeText::event(QEvent *event) {
       static_cast<QKeyEvent *>(event)->matches(QKeySequence::SelectAll)) {
     event->accept();
     return true;
+  }
+  // Return normally belongs to the window's Jump to operand action. Keep
+  // it in this pane only on a local assembly label with a known definition.
+  if (!assemblyLinks_.isEmpty() && (event->type() == QEvent::ShortcutOverride ||
+                                    event->type() == QEvent::KeyPress)) {
+    const auto *key = static_cast<QKeyEvent *>(event);
+    if ((key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) &&
+        !(key->modifiers() & ~Qt::KeypadModifier)) {
+      const auto token = currentToken();
+      if (event->type() == QEvent::ShortcutOverride
+              ? addressLabel(token).has_value()
+              : activateLabel(token)) {
+        event->accept();
+        return true;
+      }
+    }
   }
   // A window switch or popup during a drag takes the release with it.
   if (event->type() == QEvent::FocusOut || event->type() == QEvent::Hide) {
@@ -3015,9 +3053,18 @@ void CodeText::moveCursor(int line, int column, bool extend) {
 }
 
 std::optional<Address> CodeText::currentAddress() const {
-  if (cursorLine_ < 0 || cursorLine_ >= lines_.size() ||
-      lines_[cursorLine_].addresses.isEmpty())
+  if (cursorLine_ < 0 || cursorLine_ >= lines_.size())
     return std::nullopt;
+  if (lines_[cursorLine_].addresses.isEmpty()) {
+    // A definition navigates to the instruction without becoming a second
+    // instruction mapping that would intercept disassembly selections.
+    const int line = lines_[cursorLine_].sourceLine;
+    if (auto link = assemblyLinks_.constFind(line);
+        link != assemblyLinks_.cend() &&
+        assemblyDefinitions_.value(link->target, -1) == line)
+      return link->target;
+    return std::nullopt;
+  }
   if (selectedAddress_ &&
       lines_[cursorLine_].addresses.contains(*selectedAddress_))
     return selectedAddress_;
@@ -3846,11 +3893,8 @@ void CodeText::mouseDoubleClickEvent(QMouseEvent *event) {
   const QString token = currentToken();
   // A goto label is a place in this function: the code goes to the label,
   // the disassembly to the block it labels.
-  if (const auto label = addressLabel(token)) {
-    emit labelActivated(label->first);
-    goToLabel(token, label->second, label->first);
+  if (activateLabel(token))
     return;
-  }
   // So is the function's frame: the disassembly goes to where the function
   // begins, or to where it reads or writes the member, while the code stays.
   if (const auto frame = frameAddress(token)) {
@@ -3924,6 +3968,8 @@ QString CodeText::tokenAt(int line, int column) const {
 }
 
 TokenDots CodeText::tokenDots() const {
+  if (!assemblyLinks_.isEmpty())
+    return TokenDots::Join;
   return sourceDialect(dialectOf(representation_, pageLanguage_))
              ? TokenDots::Split
              : TokenDots::Join;
@@ -4126,6 +4172,21 @@ bool CodeText::labelsNameAddresses() const {
 
 std::optional<std::pair<Address, int>>
 CodeText::addressLabel(const QString &name) const {
+  if (!assemblyLinks_.isEmpty() && function_ && cursorLine_ >= 0 &&
+      cursorLine_ < lines_.size()) {
+    const auto link = assemblyLinks_.constFind(lines_[cursorLine_].sourceLine);
+    if (link == assemblyLinks_.cend())
+      return std::nullopt;
+    if (name != link->token &&
+        !(pageLanguage_ == QLatin1String("rust") &&
+          name == QStringLiteral("loc_") +
+                      QString::number(link->target, 16).toUpper()))
+      return std::nullopt;
+    auto definition = assemblyDefinitions_.constFind(link->target);
+    if (definition == assemblyDefinitions_.cend())
+      return std::nullopt;
+    return std::pair{link->target, definition.value()};
+  }
   if (!labelsNameAddresses() || !name.startsWith(QLatin1String("L_")))
     return std::nullopt;
   int line = 0;
@@ -4230,6 +4291,18 @@ std::optional<Address> CodeText::frameAddress(const QString &name) const {
     }
   }
   return function_;
+}
+
+bool CodeText::activateLabel(const QString &name) {
+  const auto label = addressLabel(name);
+  if (!label)
+    return false;
+  const auto definition = assemblyLinks_.constFind(label->second);
+  const auto token =
+      definition == assemblyLinks_.cend() ? name : definition->token;
+  emit labelActivated(label->first);
+  goToLabel(token, label->second, label->first);
+  return true;
 }
 
 void CodeText::goToLabel(const QString &name, int sourceLine, Address address) {
