@@ -2120,6 +2120,79 @@ uint32_t missing(void) { __builtin_trap(); }
   }
 }
 
+TEST(LLVMCImageRegions, ASharedReturnLeavesRoomForTheLastGuardedRead) {
+  // Each edge can return its own value. The read is reachable only
+  // after both checks; it must not be speculated at either check.
+  // The optional third observation gives the ordinary writer one
+  // more referenced block. Neither layout actually needs a label.
+  for (bool Work : {false, true}) {
+    SCOPED_TRACE(Work);
+    std::string IR = R"(
+declare void @observe(i32, i32)
+declare i32 @missing() "neverd.source.unknown-value"
+define i32 @exercise(i32 %seed, i32 %n) {
+entry:
+  %small = icmp ult i32 %n, 2
+  br i1 %small, label %done, label %check
+check:
+  call void @observe(i32 1, i32 %n)
+  %large = icmp ugt i32 %n, 7
+  br i1 %large, label %done, label %between
+between:
+  call void @observe(i32 2, i32 %seed)
+  %bad = icmp eq i32 %n, 7
+  br i1 %bad, label %fail, label %done
+fail:
+  %x = call i32 @missing()
+  call void @observe(i32 3, i32 %x)
+  br label %done
+done:
+  %v = phi i32 [ %n, %entry ], [ %seed, %check ], [ 42, %between ], [ %n, %fail ]
+  %unused = xor i32 %v, 1
+  ret i32 %v
+})";
+    if (Work)
+      replaceAll(IR, "label %done, label %between",
+                 R"(label %done, label %inspect
+inspect:
+  %part = icmp ugt i32 %n, 3
+  br i1 %part, label %action, label %between
+action:
+  call void @observe(i32 4, i32 %seed)
+  br label %between)");
+    neverd::BinaryImage Image;
+    ExerciseSymbols Debug;
+    for (bool Typed : {false, true}) {
+      SCOPED_TRACE(Typed);
+      Debug.Typed = Typed;
+      const auto C = emit(IR, &Image, &Debug);
+      EXPECT_EQ(C.find("goto "), std::string::npos) << C;
+      EXPECT_EQ(C.find("L_fail:"), std::string::npos) << C;
+      EXPECT_EQ(llvm::StringRef(C).count("__builtin_trap()"), 1u) << C;
+      EXPECT_EQ(llvm::StringRef(C).count("observe(2, "), 1u) << C;
+      EXPECT_EQ(llvm::StringRef(C).count("observe(4, "), unsigned(Work)) << C;
+      auto H = harness(R"(
+      if (n == 7) continue;
+      expected = n;
+      if (n >= 2) {
+        expect(1, n);
+        expected = seed;
+        if (n <= 7) {
+          WORK
+          expect(2, seed);
+          expected = 42;
+        }
+      }
+    )");
+      replaceAll(H, "WORK", Work ? "if (n > 3) expect(4, seed);" : "");
+      H += R"(
+uint32_t missing(void) { __builtin_trap(); }
+)";
+      runOracle(IR, C, H);
+    }
+  }
+}
+
 TEST(LLVMCImageRegions, ARepeatedReturnIsNotAUsefulFallthrough) {
   // The result phi can return directly on both paths. The first branch
   // needs the space below it for the guarded read, not for that return.

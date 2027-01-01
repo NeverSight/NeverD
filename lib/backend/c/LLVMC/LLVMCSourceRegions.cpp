@@ -515,7 +515,12 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
 
   GuardedSections Groups{Blocks, Sections, Which, Position, Transfers, Work};
   Groups.closeGroups();
-  if (Sections.size() > LabelBudget && Sections.size() == Entries)
+  // Repeating a terminal can leave just one jump to a guarded
+  // section. Count it after layout, but only accept a straight path
+  // if the initial split would already exceed the label budget.
+  const bool Tight =
+      Sections.size() > LabelBudget && Sections.size() == Entries;
+  if (Tight && Transfers != 1)
     return false;
 
   // The last jump can fall through when the destination is next. Form
@@ -612,6 +617,34 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
   auto Returns = [&](unsigned I) {
     return LabeledSection::repeatReturn(Blocks[Sections[I].Layout.front()]);
   };
+  // A shared return can hide the other exit inside several tests.
+  // Keep the copies on their own edges and let those tests return
+  // early, but only to reach a private chain without another jump.
+  auto PastReturn = [&](LabeledSection &S) {
+    const auto &Code = S.Control.Code;
+    if (S.Control.Flags || S.Layout.size() != S.Size + 2 || Code.empty() ||
+        Code.back().K != Region::Body || Code.back().Index < S.Size)
+      return Count;
+    const unsigned Last = Code.back().Index;
+    if (!Returns(Which[S.Layout[Last]]))
+      return Count;
+    const unsigned To = Which[S.Layout[S.Size + (Last == S.Size)]];
+    if (!Free(To) || Returns(To) || Sections[To].Incoming != 1)
+      return Count;
+    Groups.Work += S.Layout.size();
+    if (Groups.Work > limits::ir::kSourceRegionWork)
+      return Count;
+    LabeledSection Flat;
+    if (!Groups.rebuild({S.Layout.front()}, Flat, /*Limit=*/1))
+      return Count;
+    const auto &Plan = Flat.Control.Code;
+    if (Plan.empty() || Plan.back().K != Region::Body ||
+        Flat.Layout[Plan.back().Index] != Sections[To].Layout.front())
+      return Count;
+    Flat.Incoming = S.Incoming;
+    S = std::move(Flat);
+    return To;
+  };
   std::vector<unsigned> Start(Count, Count), Before(Count, Count);
   for (unsigned I : Heads) {
     if (Placed[I])
@@ -628,9 +661,10 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
       if (To == Count || Returns(To))
         To = Alternate(S, true, Free);
       // Repeated returns are printed in place, after the PHI copies.
-      if (To != Count && !Returns(To))
+      if (To == Count || Returns(To))
+        To = PastReturn(S);
+      if (To != Count)
         continue;
-      To = Count;
       const auto &Code = S.Control.Code;
       if (!Code.empty() && Code.back().K == Region::Body &&
           Code.back().Index >= S.Size)
@@ -685,6 +719,11 @@ bool planGuardedSections(llvm::ArrayRef<Block> Blocks, size_t LabelBudget,
   // Compare the explicit jumps left after laying out the chains, not
   // the temporary edges used to plan each section independently.
   Sections = std::move(Order);
+  if (Tight && (Transfers || llvm::any_of(Sections, [](const auto &Part) {
+                  return Part.Control.Flags ||
+                         !GuardedSections::shallow(Part.Control.Code, 1);
+                })))
+    return false;
   return Sections.size() <= LabelBudget && Transfers < LabelBudget;
 }
 } // namespace
