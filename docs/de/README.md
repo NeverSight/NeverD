@@ -1,6 +1,6 @@
 **Sprachen**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: cbdc66ef1a09cd8e8565d7759ca60d16820599b261e2f9ee49966a6f74af175b -->
+<!-- i18n-source: c0788a2ab798f04f35b63c42d39ab22e4bea54ed4c559e3e02df28c57c8ee8b7 -->
 
 [← NeverD-Projekt](project.md)
 
@@ -19,7 +19,7 @@ Unter Linux und Windows enthalten die vollständigen Desktop-Pakete weiterhin di
 
 **Installation unter Windows.** Wählen Sie passend zu Ihrem Computer `<arch>` = `x64` oder `arm64`. Beide Desktop-Pakete enthalten die Signaturdatenbank.
 
-- **Installationsprogramm (empfohlen):** Führen Sie `neverd-<version>-windows-<arch>-setup.exe` aus. Standardmäßig werden Administratorrechte angefordert und NeverD wird für alle Benutzer in `%ProgramFiles%\NeverD` installiert. Alternativ können Sie es nur für den aktuellen Benutzer in `%LOCALAPPDATA%\Programs\NeverD` installieren. Es erstellt Startmenü-Verknüpfungen für NeverD und NeverD Harness sowie standardmäßig Desktop-Verknüpfungen und einen PATH-Eintrag für die Kommandozeilenwerkzeuge. Führen Sie ein neueres Installationsprogramm aus, um die vorhandene Installation zu aktualisieren. Zum Deinstallieren verwenden Sie Windows-Einstellungen → Apps; Benutzerdaten in AppData bleiben erhalten.
+- **Installationsprogramm (empfohlen):** Führen Sie `neverd-<version>-windows-<arch>-setup.exe` aus. Standardmäßig werden Administratorrechte angefordert und NeverD wird für alle Benutzer in `%ProgramFiles%\NeverD` installiert. Alternativ können Sie es nur für den aktuellen Benutzer in `%LOCALAPPDATA%\Programs\NeverD` installieren. Es erstellt Startmenü-Verknüpfungen für NeverD und NeverD Harness sowie standardmäßig Desktop-Verknüpfungen und einen PATH-Eintrag für die Kommandozeilenwerkzeuge. Die integrierte Updatefunktion aktualisiert die installierte Version automatisch mit dem neueren Installationspaket. Sie können das neuere Installationsprogramm auch manuell ausführen, um die vorhandene Installation zu aktualisieren. Zum Deinstallieren verwenden Sie Windows-Einstellungen → Apps; Benutzerdaten in AppData bleiben erhalten.
 - **Portable ZIP-Datei:** Entpacken Sie die gesamte `neverd-<version>-windows-<arch>.zip` in einen leeren Ordner und führen Sie `bin\neverd-gui.exe` oder `bin\neverd-harness-gui.exe` aus. Die ZIP-Datei erstellt keine Verknüpfungen.
 - **PowerShell-CLI:** Installieren Sie nur die eigenständigen Kommandozeilenwerkzeuge einschließlich des Terminal-Arbeitsbereichs mit `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex`.
 
