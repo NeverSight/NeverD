@@ -1318,8 +1318,24 @@ bool duplicateSmallReturnTails(std::vector<HighStmt> &Body, bool PrintedSize,
               !Tails.count(Label) && !DispatcherEntries.count(Label) &&
               beginsAddressGroup(Stmts, I, Parent))
             if (auto Tail = TailAt(Stmts, I, Cont, Ctx)) {
-              Tails.emplace(Label, std::move(*Tail));
-              TailContexts.emplace(Label, Ctx);
+              // Keep a shared calculation of a single output at its join.
+              // The region planner can structure the jump over its setup.
+              // A lone write, calls and distinct effects are still eligible
+              // for early exits, as are detached tails without fallthrough.
+              const bool JoinedStore =
+                  I && !endsItsBlock(Stmts[I - 1]) && Tail->size() > 2 &&
+                  Tail->back().Kind == StmtKind::Return &&
+                  !Tail->back().RetVal &&
+                  (*Tail)[Tail->size() - 2].Kind == StmtKind::Store &&
+                  std::all_of(Tail->begin(), Tail->end() - 2,
+                              [](const HighStmt &S) {
+                                return S.Kind == StmtKind::Assign &&
+                                       isTailValue(*S.Val);
+                              });
+              if (!JoinedStore) {
+                Tails.emplace(Label, std::move(*Tail));
+                TailContexts.emplace(Label, Ctx);
+              }
             }
           // Falling off an if/else arm or block continues after it, and so
           // does falling off the protected body or a handler of a try with

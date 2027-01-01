@@ -15310,6 +15310,47 @@ TEST(HighControlFlowSemantics, ArmThatAlwaysLeavesForTheFollowTakesTheRest) {
     EXPECT_EQ(execute(F, Inputs[I]), Results[I]) << Inputs[I];
 }
 
+TEST(HighControlFlowSemantics, FallthroughKeepsOneFinalOutputStore) {
+  // if (x) goto T; v = 9; T: tmp = v + 1; *out = tmp; return;
+  auto Sum = assign(0x1020, 2, 0);
+  Sum.Val =
+      HighExpr::makeBinop(NdOp::INT_ADD, local(1), HighExpr::makeConst(1, 8));
+  HighStmt Store;
+  Store.Kind = StmtKind::Store;
+  Store.Addr = 0x1024;
+  Store.StoreAddr = HighExpr::makeConst(0x5000, 8);
+  Store.StoreVal = local(2);
+  HighStmt Skip;
+  Skip.Kind = StmtKind::If;
+  Skip.Addr = 0x1004;
+  Skip.Cond = local(0);
+  Skip.Body = {jump(0, 0x1020)};
+  for (bool PrintedSize : {false, true}) {
+    HighFunc F;
+    F.Body = {assign(0x1000, 1, 4),   Skip, assign(0x1010, 1, 9), Sum, Store,
+              result(0x1028, nullptr)};
+    EXPECT_FALSE(duplicateSmallReturnTails(F.Body, PrintedSize));
+    EXPECT_EQ(countKind(F, StmtKind::Store), 1u);
+    EXPECT_EQ(countKind(F, StmtKind::Goto), 1u);
+    // With no fallthrough, this is a detached exit, not a join.
+    F.Body[1] = Skip;
+    F.Body[2] = result(0x1010, nullptr);
+    EXPECT_TRUE(duplicateSmallReturnTails(F.Body, PrintedSize));
+    EXPECT_EQ(countKind(F, StmtKind::Goto), 0u);
+    // A bare store has no shared calculation. Multiple writes are not a
+    // single output either.
+    Store.Addr = 0x1020;
+    for (bool TwoWrites : {false, true}) {
+      F.Body = {Skip, assign(0x1010, 2, 4), Store, result(0x1028, nullptr)};
+      if (TwoWrites)
+        F.Body.insert(F.Body.begin() + 3, Store);
+      EXPECT_TRUE(duplicateSmallReturnTails(F.Body, PrintedSize));
+      EXPECT_EQ(countKind(F, StmtKind::Goto), 0u);
+    }
+    Store.Addr = 0x1024;
+  }
+}
+
 TEST(HighControlFlowSemantics, ReturnTailWithAStoreIsCopiedToEachJump) {
   // if (x == 1) goto T; if (x == 2) goto T; return 5;
   // T: *(0x5000) = x + 10; return *(0x5000);  -- each path runs the store

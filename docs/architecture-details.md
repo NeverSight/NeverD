@@ -32308,6 +32308,11 @@ try with only `__except` clauses, and lands where falling off it goes, is
 that fall-through: tail copying (`duplicateSmallReturnTails`) leaves it to
 the later jump removal and copies no tail there: a copy only repeated the
 tail that follows, and the code after an `__except` handler printed twice.
+Likewise, when ordinary control falls through to a shared calculation
+(pure assignments, one output store and an empty return), keep one copy.
+A branch can skip setup without duplicating the calculation or the store.
+A bare write, multiple effects and detached tails can still replace jumps.
+
 Late jump reduction merges `if (a) goto L; if (b) { L: S }` into
 `if (a || b) { S }` (`reduceSingleUseGotos`). The merged test evaluates `a`
 first, so a jump that entered the first test enters it, and it takes the first
