@@ -1,0 +1,268 @@
+//===- UnrealInspector.cpp - Unreal file and version evidence -------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Report file identity separately from package and module declarations.
+///
+//===----------------------------------------------------------------------===//
+
+#include "../loader/COFF/PEResources.h"
+#include "ObjectInspectorInternal.h"
+
+#include "neverd/object/Limits.h"
+#include "neverd/support/SHA256.h"
+
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/Endian.h"
+#include "llvm/Support/MemoryBufferRef.h"
+#include "llvm/Support/Path.h"
+
+#include <algorithm>
+#include <iterator>
+#include <limits>
+#include <utility>
+
+using namespace llvm;
+
+namespace neverd::object {
+namespace {
+
+struct VersionDefault {
+  StringLiteral Series;
+  uint32_t Value;
+  bool Disputed;
+};
+
+struct Fingerprint {
+  uint64_t Size;
+  StringLiteral Digest, Blob, Kind, Version;
+  bool Control;
+};
+
+#ifdef NEVERD_UNREAL_DATABASE
+#include "UnrealDatabase.inc"
+#else
+constexpr ArrayRef<VersionDefault> Defaults;
+constexpr ArrayRef<Fingerprint> Files;
+#endif
+
+} // namespace
+
+void inspectUnrealFingerprint(Report &Out) {
+  const StringRef File = Out.data();
+  std::string Digest;
+  for (const auto &Record : Files) {
+    if (Record.Size != File.size())
+      continue;
+    if (Digest.empty())
+      Digest = toHex(neverd::sha256(arrayRefFromStringRef(File)), true);
+    if (Record.Digest != Digest)
+      continue;
+    json::Object Evidence{
+        {"status", Record.Control ? "out_of_scope" : "exact_file"},
+        {"kind", Record.Kind.str()},
+        {"sha256", Digest},
+        {"git_blob", Record.Blob.str()}};
+    std::string Label = Record.Kind == "asset"            ? "Asset"
+                        : Record.Kind == "legacy_package" ? "Legacy package"
+                        : Record.Kind == "editor_module"  ? "Editor module"
+                                                          : "Source manifest";
+    if (!Record.Version.empty()) {
+      Evidence["version"] = Record.Version.str();
+      Label += " " + Record.Version.str();
+    }
+    if (Record.Control)
+      Label += " (out of scope)";
+    Out.Summary["unreal_file"] = std::move(Evidence);
+    if (Out.wants("headers") || Out.wants("version"))
+      Out.add({"unreal.file", "Unreal file fingerprint", Label,
+               "Exact SHA-256 match for this file only: " + Digest});
+    return;
+  }
+}
+
+namespace {
+
+void candidates(Report &Out, uint32_t Value, char Generation, bool Eligible) {
+  std::string Labels;
+  json::Array Series;
+  bool Disputed = false;
+  if (Eligible) {
+    for (const auto &Default : Defaults) {
+      if (Default.Series.front() != Generation || Default.Value != Value)
+        continue;
+      if (!Labels.empty())
+        Labels += ", ";
+      Labels += Default.Series.str();
+      Series.push_back(Default.Series.str());
+      Disputed |= Default.Disputed;
+    }
+  }
+  const char *Status = "unknown";
+  if (!Series.empty())
+    Status = Disputed || Series.size() > 1 ? "ambiguous" : "candidate";
+  Out.Summary["unreal_serialization"] =
+      json::Object{{"status", Status},
+                   {"candidates", std::move(Series)},
+                   {"disputed", Disputed}};
+  if (Out.wants("headers"))
+    Out.add({"unreal.series", "Unreal serialization",
+             Labels.empty() ? "unknown" : Labels + " (" + Status + ")",
+             "Default package versions only. They do not establish the "
+             "executable version."});
+}
+
+bool known(StringRef Series) {
+  return std::any_of(std::begin(Defaults), std::end(Defaults),
+                     [&](const auto &D) { return Series == D.Series; });
+}
+
+json::Object buildVersion(Report &Out) {
+  auto File = Out.data();
+  if (File.size() > limits::kMaxUnrealManifestBytes)
+    return failure("malformed", "Unreal build manifest exceeds the size limit");
+  File.consume_front("\xEF\xBB\xBF");
+  auto Parsed = json::parse(File);
+  if (!Parsed)
+    return failure("malformed", toString(Parsed.takeError()));
+  const auto *Root = Parsed->getAsObject();
+  if (!Root || !Root->getString("BranchName"))
+    return failure("unsupported_input",
+                   "Expected an Unreal Build.version manifest");
+  for (StringRef Key :
+       {"MajorVersion", "MinorVersion", "PatchVersion", "Changelist"}) {
+    auto N = Root->getInteger(Key);
+    if (!N || *N < 0 || *N > std::numeric_limits<uint32_t>::max())
+      return failure("malformed", "Invalid Unreal build version field");
+  }
+  const auto Series = std::to_string(*Root->getInteger("MajorVersion")) + "." +
+                      std::to_string(*Root->getInteger("MinorVersion"));
+  const auto Version =
+      Series + "." + std::to_string(*Root->getInteger("PatchVersion"));
+  const auto CL = *Root->getInteger("Changelist");
+  Out.Summary["format"] = "unreal";
+  Out.Summary["profile"] = "build-manifest";
+  Out.Summary["file_kind"] = "metadata";
+  Out.Summary["unreal_build"] =
+      json::Object{{"status", known(Series) ? "build_declaration" : "unknown"},
+                   {"version", Version},
+                   {"changelist", CL ? json::Value(CL) : json::Value(nullptr)}};
+  Out.tables({{"headers", "Headers"}});
+  if (Out.wants("headers")) {
+    Out.add({"unreal.build.version", "Declared build", Version,
+             "Build.version declaration for this manifest only"});
+    Out.add({"unreal.build.changelist", "Changelist",
+             CL ? std::to_string(CL) : "unspecified",
+             "Zero does not identify a release build"});
+  }
+  inspectUnrealFingerprint(Out);
+  return Out.finish();
+}
+
+} // namespace
+
+std::optional<json::Object> inspectUnreal(MemoryBufferRef Buffer,
+                                          const json::Object &Request,
+                                          Report &Out) {
+  const StringRef File = Out.data();
+  const bool Package = File.starts_with("\xc1\x83\x2a\x9e");
+  if (!Package && !sys::path::filename(Buffer.getBufferIdentifier())
+                       .equals_insensitive("Build.version"))
+    return std::nullopt;
+  if (Request.get("member") || Request.get("slice"))
+    return failure("invalid_selection",
+                   "Unreal metadata has no selectable member or slice");
+  Out.Summary["unreal_database"] = std::size(Defaults) != 0;
+  if (!Package)
+    return buildVersion(Out);
+
+  // FPackageFileSummary's minimum header. Only the little-endian version
+  // prefix is inspected. Never treat a legacy package tag as proof of UDK.
+  if (File.size() < 32)
+    return failure("malformed", "Truncated Unreal package header");
+  const auto Word = [&](size_t Offset) {
+    return support::endian::read32le(File.data() + Offset);
+  };
+  const auto Legacy = static_cast<int32_t>(Word(4));
+  Out.Summary["format"] = "unreal";
+  Out.Summary["profile"] = "package-prefix";
+  Out.Summary["file_kind"] = "asset";
+  Out.Summary["byte_order"] = "little";
+  Out.tables({{"headers", "Headers"}});
+  const auto Add = [&](StringRef Name, int64_t Value, size_t Offset,
+                       size_t Width) {
+    if (!Out.wants("headers"))
+      return;
+    Field Row{"unreal." + Name.str(), Name.str(), std::to_string(Value),
+              "Stored package version field"};
+    Row.Encoding = Out.fileSpan(Offset, Width);
+    Row.ByteOrder = "little";
+    Out.add(std::move(Row));
+  };
+  if (Legacy >= 0) {
+    Add("PackageVersion", Legacy & 0xffff, 4, 2);
+    Add("LicenseeVersion", Legacy >> 16, 6, 2);
+    candidates(Out, 0, '3', false);
+  } else {
+    if (Legacy < -9 || Legacy == -1)
+      return failure("unsupported_profile",
+                     "Unsupported Unreal package version layout");
+    Add("LegacyFileVersion", Legacy, 4, 4);
+    const bool HasUE5 = Legacy <= -8;
+    // The -4 layout omits LegacyUE3Version.
+    const size_t Pos = Legacy == -4 ? 8 : 12;
+    if (Pos == 12 && Word(8) != 0 && Word(8) != 864)
+      return failure("unsupported_profile",
+                     "Nonstandard Unreal legacy version");
+    const auto UE4 = Word(Pos);
+    const auto UE5 = HasUE5 ? Word(Pos + 4) : 0;
+    const size_t LicenseeAt = Pos + (HasUE5 ? 8 : 4);
+    const auto Licensee = Word(LicenseeAt);
+    Add("FileVersionUE4", UE4, Pos, 4);
+    if (HasUE5)
+      Add("FileVersionUE5", UE5, Pos + 4, 4);
+    Add("LicenseeVersion", Licensee, LicenseeAt, 4);
+    candidates(Out, HasUE5 ? UE5 : UE4, HasUE5 ? '5' : '4',
+               !Licensee && UE4 && (!HasUE5 || (UE4 == 522 && UE5)));
+  }
+  inspectUnrealFingerprint(Out);
+  return Out.finish();
+}
+
+void inspectUnrealModule(Report &Out, const coff_loader::VersionInfo &Info) {
+  if (!Info.Fixed)
+    return;
+  std::optional<StringRef> Product;
+  for (const auto &Entry : Info.Strings) {
+    if (Entry.Key != "ProductVersion")
+      continue;
+    if (Product && *Product != Entry.Value)
+      return;
+    Product = Entry.Value;
+  }
+  if (!Product || !Product->consume_front("++UE"))
+    return;
+  const auto [Major, Tail] = Product->split("+Release-");
+  const auto [Series, CL] = Tail.split("-CL-");
+  if ((Major != "4" && Major != "5") || Series.split('.').first != Major ||
+      !known(Series) || CL.empty() || CL.size() > 10 ||
+      CL.find_first_not_of("0123456789") != StringRef::npos)
+    return;
+  const uint32_t MS = Info.Fixed->FileVersionMS;
+  const std::string Fixed =
+      std::to_string(MS >> 16) + "." + std::to_string(MS & 0xffff);
+  const bool Agrees = Fixed == Series;
+  Out.Summary["unreal_module"] =
+      json::Object{{"status", Agrees ? "module_declaration" : "conflict"},
+                   {"branch_series", Series.str()},
+                   {"file_series", Fixed},
+                   {"changelist", CL.str()}};
+  Out.add({"unreal.module", "Unreal Engine module",
+           Agrees ? Series.str() : "conflict: " + Series.str() + " / " + Fixed,
+           "Release branch and fixed file version of this module only"});
+}
+
+} // namespace neverd::object

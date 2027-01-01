@@ -494,6 +494,11 @@ Error peResources(const COFFObjectFile &Obj, Report &Out,
     Out.diagnostic("pe.resources_invalid", toString(Leaves.takeError()));
     return Error::success();
   }
+  // Version resources for different languages may disagree.
+  const bool SingleVersion =
+      Out.wants("version") &&
+      std::count_if(Leaves->begin(), Leaves->end(),
+                    [](const auto &R) { return R.Type.Id == 16u; }) == 1;
   const bool CanEdit = Out.wants("version") && supportsMetadata(Obj) &&
                        separateHeaders(Obj, Sections);
   const uint64_t Base = Obj.getImageBase();
@@ -538,6 +543,8 @@ Error peResources(const COFFObjectFile &Obj, Report &Out,
                        Path + ": " + toString(Info.takeError()));
         continue;
       }
+      if (SingleVersion)
+        inspectUnrealModule(Out, *Info);
       if (const auto &F = Info->Fixed) {
         const bool Writable =
             CanEdit && versionStorage(Obj, Sections, Leaf, Bytes);
@@ -766,6 +773,10 @@ Error inspectCOFF(const COFFObjectFile &Obj, Report &Out) {
     peHeader(*Optional, Out, Sections, Obj);
   else if (const auto *Optional = Obj.getPE32Header())
     peHeader(*Optional, Out, Sections, Obj);
+
+  if (PE && !Out.Selection &&
+      (Out.wants("headers") || Out.wants("version") || Out.wants("")))
+    inspectUnrealFingerprint(Out);
 
   if (Out.wants("headers")) {
     if (auto *DOS = Obj.getDOSHeader()) {

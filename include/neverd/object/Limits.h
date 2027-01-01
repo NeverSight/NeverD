@@ -10,6 +10,8 @@
 #include <cstdint>
 
 namespace neverd::object::limits {
+/// Maximum Build.version JSON input, shared with the offline UE tool.
+inline constexpr uint64_t kMaxUnrealManifestBytes = 64u << 10;
 inline constexpr unsigned kPageSize = 100;
 inline constexpr unsigned kMaxPageRows = 256;
 inline constexpr uint64_t kMaxByteRequest = 4096;
