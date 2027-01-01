@@ -27,10 +27,12 @@
 #include <QDeadlineTimer>
 #include <QDebug>
 #include <QDir>
+#include <QEnterEvent>
 #include <QFile>
 #include <QFocusEvent>
 #include <QFontMetrics>
 #include <QHelpEvent>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
@@ -67,6 +69,7 @@
 #include <kddockwidgets/core/TitleBar.h>
 #include <kddockwidgets/qtwidgets/views/DockWidget.h>
 #include <kddockwidgets/qtwidgets/views/MainWindow.h>
+#include <kddockwidgets/qtwidgets/views/Separator.h>
 #include <kddockwidgets/qtwidgets/views/TabBar.h>
 #include <kddockwidgets/qtwidgets/views/TitleBar.h>
 #include <memory>
@@ -475,6 +478,121 @@ private slots:
       // corner after startup, consuming the first window-control gestures.
       QTest::qWait(750); // Finish leaving the compositor's startup overview.
     }
+  }
+
+  void dividerFollowsTheWholeDockEdge_data() {
+    QTest::addColumn<int>("choice");
+    QTest::addColumn<bool>("beside");
+    for (auto choice :
+         {Theme::Choice::Dark, Theme::Choice::Light,
+          Theme::Choice::HighContrastDark, Theme::Choice::HighContrastLight,
+          Theme::Choice::System}) {
+      const auto tag = Theme::choiceName(choice).toLatin1();
+      QTest::newRow((tag + "-beside").constData()) << int(choice) << true;
+      QTest::newRow((tag + "-stacked").constData()) << int(choice) << false;
+    }
+  }
+
+  void dividerFollowsTheWholeDockEdge() {
+    QFETCH(int, choice);
+    QFETCH(bool, beside);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard(
+        [&theme, previous = theme.choice()] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    Desktop desktop;
+    KD::QtWidgets::DockWidget branch(QStringLiteral("branch"));
+    branch.setWidget(new QLabel(QStringLiteral("Branch")));
+    desktop.Window.addDockWidget(&branch, beside ? KD::Location_OnBottom
+                                                 : KD::Location_OnRight);
+    KD::QtWidgets::DockWidget pane(QStringLiteral("other"));
+    pane.setWidget(new QLabel(QStringLiteral("Other pane")));
+    desktop.Window.addDockWidget(&pane, beside ? KD::Location_OnRight
+                                               : KD::Location_OnBottom);
+    QVERIFY(QTest::qWaitForWindowExposed(&desktop.Window));
+    QWidget *divider = nullptr;
+    for (QWidget *edge :
+         desktop.Window.findChildren<KD::QtWidgets::Separator *>()) {
+      if (edge->isVisible() && (edge->height() > edge->width()) == beside) {
+        divider = edge;
+        break;
+      }
+    }
+    QVERIFY(divider);
+    const auto geometry = divider->geometry();
+    QCOMPARE(beside ? divider->width() : divider->height(), 5);
+    const auto at = [beside](int cross, int along) {
+      return beside ? QPoint(cross, along) : QPoint(along, cross);
+    };
+    const auto idle = theme.chrome("DockSeparator");
+    const auto active = theme.chrome("ResizeTrack");
+    const auto shows = [&](const QColor &ink) {
+      // A partial grab can shift a snapped edge by a pixel at fractional
+      // scale. Inspect the composited window, including the T-junction.
+      const auto image = desktop.Window.grab().toImage();
+      const auto scale = image.devicePixelRatio();
+      const auto origin = divider->mapTo(&desktop.Window, QPoint());
+      const auto start = origin * scale;
+      const QPoint size(divider->width(), divider->height());
+      const auto extent = (origin + size) * scale - start;
+      const auto center = (origin + at(2, 0)) * scale - start;
+      const int width = beside ? extent.x() : extent.y();
+      const int length = beside ? extent.y() : extent.x();
+      for (int c = 0; c < width; ++c) {
+        // Sample the thickness away from the ends: the high-contrast
+        // tab outline there can use the same color as the resize track.
+        if (c != (beside ? center.x() : center.y()) &&
+            (ink != active ||
+             image.pixelColor(start + at(c, length / 4)) != ink))
+          continue;
+        for (int i = 0; i < length; ++i)
+          if (image.pixelColor(start + at(c, i)) != ink)
+            return false;
+      }
+      return true;
+    };
+    // Enter close to an end, not inside the old centered grip.
+    const auto point = at(2, 12);
+    QEnterEvent enter(point, divider->mapTo(&desktop.Window, point),
+                      divider->mapToGlobal(point));
+    QCoreApplication::sendEvent(divider, &enter);
+    // Wait for the midpoint to settle before checking both ends.
+    const auto middle = [&] {
+      const auto image = divider->grab().toImage();
+      return image.pixelColor(image.rect().center());
+    };
+    QTRY_COMPARE(middle(), active);
+    QCOMPARE(divider->geometry(), geometry);
+    const auto captures = qEnvironmentVariable("NEVERD_DOCK_CAPTURE_DIR");
+    const auto capture = [&](const QString &prefix) {
+      return captures.isEmpty() ||
+             (QDir().mkpath(captures) &&
+              desktop.Window.grab().save(captures + prefix +
+                                         QTest::currentDataTag() + ".png"));
+    };
+    QVERIFY(capture("/divider-"));
+    QVERIFY(shows(active));
+    QEvent leave(QEvent::Leave);
+    QCoreApplication::sendEvent(divider, &leave);
+    QTRY_VERIFY(shows(idle));
+#ifndef Q_OS_WIN
+    // KDDockWidgets checks the real button state on Windows. Elsewhere
+    // verify a press lights both ends immediately, even during a drag.
+    const auto move = at(24, 0);
+    QTest::mousePress(divider, Qt::LeftButton, {}, point);
+    const bool pressed = shows(active);
+    QTest::mouseMove(divider, point + move);
+    QCoreApplication::sendEvent(divider, &leave);
+    const bool held = shows(active);
+    const bool captured = capture("/held-");
+    QTest::mouseRelease(divider, Qt::LeftButton, {}, point);
+    QVERIFY(captured);
+    QVERIFY(pressed);
+    QVERIFY(held);
+    QCOMPARE(divider->geometry(), geometry.translated(move));
+    QCoreApplication::sendEvent(divider, &leave);
+    QTRY_VERIFY(shows(idle));
+#endif
   }
 
   void crowdedDockTitles_data() {

@@ -631,7 +631,7 @@ void SoftwareUpdateDialog::setState(State state) {
   const bool done = state == State::UpToDate || state == State::Downloaded;
   const auto mark = state == State::Failed ? "message_critical"
                     : package              ? "package"
-                    : done                 ? "check"
+                    : done                 ? "copied"
                                            : "sync";
   setWindowIcon(icon(QString::fromLatin1(mark)));
   // Keep the role in the style sheet. A theme change must not restore

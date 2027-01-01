@@ -169,7 +169,7 @@ bool FocusSidebar::eventFilter(QObject *object, QEvent *event) {
           painter, QRect(inset, 0, line, resizeHandle_->height()), Qt::Vertical,
           theme.chrome(QStringLiteral("DockSeparator")),
           config::kDockingSeparatorHighlightWidth,
-          lit ? theme.chrome(QStringLiteral("DockSeparatorHover")) : QColor());
+          lit ? theme.chrome(QStringLiteral("ResizeTrack")) : QColor());
       return true;
     }
     case QEvent::MouseButtonPress: {

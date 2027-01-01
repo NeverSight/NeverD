@@ -200,6 +200,8 @@ NEVERD_CHROME_COLOR(TabSeparator, "#ECEEF0", "#292A2C", "#0F4A85", "#6FC3DF")
 NEVERD_CHROME_COLOR(DockTitle, "#F3F3F3", "#252526", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(DockTitleText, "#616161", "#BBBBBB", "#292929", "#FFFFFF")
 NEVERD_CHROME_COLOR(DockSeparator, "#E5E5E5", "#3C3C3C", "#0F4A85", "#6FC3DF")
+// The full workbench edge under the pointer, not the small Harness grip.
+NEVERD_CHROME_COLOR(ResizeTrack, "#007ACC", "#0084DC", "#006BBD", "#F38518")
 NEVERD_CHROME_COLOR(DockSeparatorHover, "#607586", "#92A8B9", "#006BBD",
                     "#F38518")
 NEVERD_CHROME_COLOR(FloatingWindowBorder, "#D4D4D4", "#454545", "#0F4A85",

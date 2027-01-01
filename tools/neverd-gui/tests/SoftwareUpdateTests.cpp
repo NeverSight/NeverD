@@ -151,6 +151,22 @@ void SoftwareUpdateTests::checkingAndCurrentDoNotShowAnEmptyNotesPane() {
   QCOMPARE(later->text(), dialog.tr("Close"));
   QCOMPARE(dialog.height(), checkingHeight);
   QVERIFY(dialog.height() < dialog.fontMetrics().height() * 14);
+
+  // A white checkbox tick disappears on the light title bar.
+  using neverd::gui::Theme;
+  auto &theme = Theme::instance();
+  const auto restore = qScopeGuard(
+      [&theme, previous = theme.choice()] { theme.setChoice(previous); });
+  const auto mark = [&dialog] {
+    const int side = dialog.style()->pixelMetric(QStyle::PM_SmallIconSize);
+    return dialog.windowIcon().pixmap(side).toImage();
+  };
+  theme.setChoice(Theme::Choice::HighContrastDark);
+  const auto dark = mark();
+  QVERIFY(!dark.isNull());
+  theme.setChoice(Theme::Choice::HighContrastLight);
+  QVERIFY(!mark().isNull());
+  QVERIFY(mark() != dark);
 }
 
 void SoftwareUpdateTests::failedCheckKeepsTheShortReasonBesideTheVersion() {

@@ -113,6 +113,7 @@
 #include <QSignalSpy>
 #include <QSpinBox>
 #include <QSplitter>
+#include <QSplitterHandle>
 #include <QStandardItemModel>
 #include <QStandardPaths>
 #include <QStyle>
@@ -769,6 +770,92 @@ private slots:
       QVERIFY2(contrast(theme.chrome("QuickStartSecondaryText"), face) >= 4.5,
                role);
     }
+  }
+
+  void quickStartWrapsAtTheNextStep() {
+    QuickStartDialog dialog([](QWidget *) { return QString(); });
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *list = dialog.findChild<QListWidget *>("quickStartRecent");
+    QVERIFY(list && !list->count());
+    // Both sentences fit alone, but not as a single line. Compare the same
+    // translated hint with and without an explicit break at the next step.
+    const QString lead = QStringLiteral("The files you open appear here.");
+    const QString next =
+        QStringLiteral("Choose New, or drop a file on this window.");
+    list->setAccessibleDescription(lead + u'\n' + next);
+    const auto twoLines = list->viewport()->grab().toImage();
+    list->setAccessibleDescription(lead + u' ' + next);
+    QCOMPARE(list->viewport()->grab().toImage(), twoLines);
+    list->setLayoutDirection(Qt::RightToLeft);
+    QCOMPARE(list->viewport()->grab().toImage(), twoLines);
+  }
+
+  void quickStartHistoryFocus_data() { addThemeChoices(); }
+
+  void quickStartHistoryFocus() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard([&theme, previous = theme.choice()] {
+      QSettings().remove(settings::RecentFiles);
+      theme.setChoice(previous);
+    });
+    theme.setChoice(Theme::Choice(choice));
+    const QString sample = settings_.filePath("archive.bin");
+    QVERIFY(QFile(sample).open(QIODevice::WriteOnly));
+    QSettings().setValue(
+        settings::RecentFiles,
+        QStringList{sample, settings_.filePath("missing.bin")});
+    QMenu reviews("Review tools");
+    reviews.setIcon(icon("view_details"));
+    QuickStartDialog dialog([](QWidget *) { return QString(); }, nullptr,
+                            &reviews);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *list = dialog.findChild<QListWidget *>("quickStartRecent");
+    auto *pick = dialog.findChild<QToolButton *>("quickStartChooseFile");
+    auto *review = dialog.findChild<QToolButton *>("quickStartReviews");
+    auto *startup = dialog.findChild<QCheckBox *>("quickStartAtStartup");
+    QVERIFY(list && review && pick && startup);
+    // These commands open independent tools, not the selected recent file.
+    QCOMPARE(review->parentWidget(), startup->parentWidget());
+    QVERIFY(review->geometry().bottom() < startup->geometry().top());
+    list->setFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(list->hasFocus());
+    const auto initial = list->geometry();
+    QTest::keyClick(list, Qt::Key_Down);
+    QTRY_VERIFY(pick->isVisible());
+    QCOMPARE(list->currentRow(), 1);
+    QCOMPARE(list->geometry(), initial);
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    qreal weakest = 21;
+    for (const auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      if (direction == Qt::RightToLeft) {
+        dialog.setLayoutDirection(direction);
+        dialog.resize(dialog.minimumSize());
+        QCoreApplication::processEvents();
+      }
+      const auto row = list->visualItemRect(list->currentItem());
+      dialog.setAttribute(Qt::WA_KeyboardFocusChange, false);
+      const auto plain = list->viewport()->grab(row).toImage();
+      dialog.setAttribute(Qt::WA_KeyboardFocusChange);
+      const auto focused = list->viewport()->grab(row).toImage();
+      if (!captures.isEmpty()) {
+        QVERIFY(QDir().mkpath(captures));
+        const auto stem = dialog.isRightToLeft() ? "/recent-rtl-" : "/recent-";
+        QVERIFY(dialog.grab().save(captures + stem + QTest::currentDataTag() +
+                                   ".png"));
+      }
+      // Compare only the keyboard cue against the selected face it covers,
+      // not against the unselected background outside the row.
+      qreal edge = 1;
+      const int y = focused.height() / 2;
+      for (int x = 0; x < qRound(8 * focused.devicePixelRatio()); ++x)
+        edge = std::max(
+            edge, contrast(focused.pixelColor(x, y), plain.pixelColor(x, y)));
+      weakest = std::min(weakest, edge);
+    }
+    QVERIFY2(weakest >= 3.0, qPrintable(QString::number(weakest)));
   }
 
   void quickStartKeepsReturnDistinctFromHover_data() { addThemeChoices(); }
@@ -2018,6 +2105,33 @@ private slots:
     input->setFocus(Qt::BacktabFocusReason);
     QTest::keyClick(input, Qt::Key_Down);
     QCOMPARE(list->selectedItems().value(0), first);
+    // A second row can be under the mouse while Return still uses the
+    // first. High contrast already distinguishes them with its outlines.
+    const auto originalDirection = dialog.layoutDirection();
+    for (const auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      dialog.setLayoutDirection(direction);
+      auto *second = list->item(1);
+      QTest::mouseMove(list->viewport(), list->visualItemRect(second).center());
+      QCOMPARE(dialog.focusWidget(), input);
+      QCOMPARE(list->selectedItems().value(0), first);
+      const auto image = list->viewport()->grab().toImage();
+      const auto marked = [&](QListWidgetItem *item) {
+        const auto rect = list->visualItemRect(item);
+        const auto mark = QStyle::visualRect(
+            direction, rect, QRect(rect.left() + 2, rect.center().y(), 2, 1));
+        return image.pixelColor(mark.topLeft() * image.devicePixelRatio()) ==
+               theme.chrome("RowIconNavigation");
+      };
+      if (!captures.isEmpty())
+        QVERIFY(dialog.grab().save(captures +
+                                   (direction == Qt::LeftToRight
+                                        ? "/jump-selected-"
+                                        : "/jump-selected-rtl-") +
+                                   QTest::currentDataTag() + ".png"));
+      QCOMPARE(marked(first), !theme.highContrast());
+      QVERIFY(!marked(second));
+    }
+    dialog.setLayoutDirection(originalDirection);
     QTest::keyClick(input, Qt::Key_Up);
     QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier,
                       row.center());
@@ -2036,6 +2150,16 @@ private slots:
     QCOMPARE(input->text(), "main");
     QCOMPARE(list->count(), 0);
     QVERIFY(status->text().isEmpty());
+    // Until the new expression resolves, a code gutter would suggest
+    // that there is already a destination to read.
+    auto *hint = dialog.findChild<QLabel *>("jumpPreviewHint");
+    QVERIFY(hint && hint->isVisible());
+    const auto paper = hint->parentWidget()->grab().toImage();
+    if (!captures.isEmpty())
+      QVERIFY(dialog.grab().save(captures + "/jump-typing-" +
+                                 QTest::currentDataTag() + ".png"));
+    QCOMPARE(paper.pixelColor(4, 4), paper.pixelColor(paper.width() - 5, 4));
+    QVERIFY(hint->text().isEmpty());
   }
 
   void clearJumpHistoryFromTheList() {
@@ -3335,6 +3459,63 @@ private slots:
     view->setFixedWidth(900);
     QTRY_COMPARE(header->length(), view->viewport()->width());
     QVERIFY(view->columnWidth(0) > chosen);
+  }
+
+  void fileDialogSeparatesPlacesFromFiles_data() { addThemeChoices(); }
+
+  void fileDialogSeparatesPlacesFromFiles() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QList<QUrl> places;
+    for (auto name : {"Projects", "Examples", "Recent work", "Documents"}) {
+      const auto folder = root.filePath(name);
+      QVERIFY(QDir().mkdir(folder));
+      places << QUrl::fromLocalFile(folder);
+    }
+    for (auto name : {"Canvas.bin", "Shapes.obj", "Project notes.md"}) {
+      QFile sample(root.filePath(QStringLiteral("Projects/") + name));
+      QVERIFY(sample.open(QIODevice::WriteOnly));
+    }
+    QFileDialog dialog(nullptr, "Open file", root.filePath("Projects"));
+    dialog.setOption(QFileDialog::DontUseNativeDialog);
+    const auto original = dialog.saveState();
+    const auto reset = qScopeGuard([&] { dialog.restoreState(original); });
+    dialog.setViewMode(QFileDialog::Detail);
+    dialog.setFileMode(QFileDialog::ExistingFile);
+    dialog.setSidebarUrls(places);
+    dialog.resize(810, 520);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *list = dialog.findChild<QTreeView *>("treeView");
+    QVERIFY(list && list->isVisible());
+    auto *sidebar = dialog.findChild<QListView *>("sidebar");
+    QVERIFY(sidebar && sidebar->model()->rowCount() >= 2);
+    sidebar->setCurrentIndex(sidebar->model()->index(0, 0));
+    QTRY_COMPARE(list->model()->rowCount(list->rootIndex()), 3);
+    QTest::mouseMove(
+        sidebar->viewport(),
+        sidebar->visualRect(sidebar->model()->index(1, 0)).center());
+    QCoreApplication::processEvents();
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!captures.isEmpty()) {
+      QVERIFY(QDir().mkpath(captures));
+      QVERIFY(dialog.grab().save(captures + "/picker-" +
+                                 QTest::currentDataTag() + ".png"));
+    }
+    // Navigation belongs to the dialog; files keep the document surface.
+    const auto paper = [](QAbstractItemView *view) {
+      const auto image = view->viewport()->grab().toImage();
+      return image.pixelColor(image.width() / 2, image.height() - 5);
+    };
+    QCOMPARE(paper(sidebar), theme.chrome("Window"));
+    QCOMPARE(paper(list), theme.chrome("Base"));
+    const auto firstFile = list->model()->index(0, 0, list->rootIndex());
+    QVERIFY(sidebar->sizeHintForRow(0) > list->visualRect(firstFile).height());
   }
 
   void fileDialogFitsItsPlacesOnce() {
@@ -4772,6 +4953,65 @@ private slots:
     QCOMPARE(preview->viewport()->geometry(), viewport);
   }
 
+  void exportGroupsTheStatusWithThePreview_data() { addThemeChoices(); }
+
+  void exportGroupsTheStatusWithThePreview() {
+    QFETCH(int, choice);
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setChoice(Theme::Choice(choice));
+    Session session(QStringLiteral("unused-worker"));
+    ExportDataDialog dialog(session, 0x401000, 0x4010ff);
+    auto *end = dialog.findChild<QLineEdit *>("exportEnd");
+    auto *format = dialog.findChild<QComboBox *>("exportFormat");
+    auto *start = dialog.findChild<QLineEdit *>("exportStart");
+    auto *status = dialog.findChild<QLabel *>("exportStatus");
+    auto *preview = dialog.findChild<QPlainTextEdit *>("exportPreview");
+    QVERIFY(start && end && format && status && preview);
+    end->setText("0x4010G0");
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QTRY_VERIFY(status->text().contains("valid address range"));
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    const auto capture = [&](QWidget *widget, const QString &state) {
+      QVERIFY(QDir().mkpath(captures));
+      QVERIFY(widget->grab().save(captures + "/export-" + state + "-" +
+                                  QTest::currentDataTag() + ".png"));
+    };
+    if (!captures.isEmpty()) {
+      format->showPopup();
+      QTRY_VERIFY(format->view()->isVisible());
+      capture(format->view()->window(), "formats");
+      format->hidePopup();
+    }
+    format->setCurrentIndex(format->count() - 1);
+    dialog.setLayoutDirection(Qt::RightToLeft);
+    dialog.resize(1, 1);
+    preview->setFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(format->width() >= format->sizeHint().width());
+    QTRY_VERIFY(status->height() >= status->heightForWidth(status->width()));
+    if (!captures.isEmpty())
+      capture(&dialog, "compact");
+    const int above = status->geometry().top() - format->geometry().bottom();
+    const int below = preview->geometry().top() - status->geometry().bottom();
+    QVERIFY(below > 1 && below < above);
+    QCOMPARE(preview->accessibleName(), format->currentText());
+    QCOMPARE(preview->accessibleDescription(), status->text());
+    for (int i = 0; i < format->count(); ++i)
+      QVERIFY(!format->itemIcon(i).isNull());
+    QVERIFY(format->iconSize().isEmpty());
+    QVERIFY(!format->view()->iconSize().isEmpty());
+    // The closed field should render the complete label even in RTL.
+    // A zero-size icon can still shift and clip its first characters.
+    const auto labelled = format->grab().toImage();
+    format->setItemIcon(format->currentIndex(), QIcon());
+    QCOMPARE(labelled, format->grab().toImage());
+    const QWidget *fields[] = {start, end, format};
+    for (const auto *field : fields)
+      QVERIFY(field->height() >= field->minimumSizeHint().height());
+  }
+
   void exportRangeFeedbackFollowsTheInvalidBound() {
     auto &theme = Theme::instance();
     const auto previous = theme.choice();
@@ -5946,7 +6186,7 @@ private slots:
     QCOMPARE(toggle->arrowType(), closed);
   }
 
-  void splitterHighlightKeepsTheTrackThin() {
+  void splitterHighlightSpansTheTrack() {
     for (const auto direction : {Qt::Vertical, Qt::Horizontal}) {
       const bool upright = direction == Qt::Vertical;
       const auto at = [upright](int offset, int distance) {
@@ -5960,9 +6200,14 @@ private slots:
       paintDeviceSeparator(painter, QRect(at(0, 0), at(0, 200)), direction,
                            Qt::gray, 3, Qt::black);
       painter.end();
-      QCOMPARE(frame.pixelColor(at(1, 100)), QColor(Qt::black));
-      QCOMPARE(frame.pixelColor(at(0, 12)), QColor(Qt::gray));
-      QCOMPARE(frame.pixelColor(at(1, 12)), QColor(Qt::white));
+      // The highlight runs along the entire seam without filling the
+      // grab area. Both sides of a long divider must agree with its middle.
+      for (const int distance : {0, 1, 100, 199, 200}) {
+        for (const int offset : {-1, 0, 1})
+          QCOMPARE(frame.pixelColor(at(offset, distance)), QColor(Qt::black));
+        for (const int offset : {-2, 2})
+          QCOMPARE(frame.pixelColor(at(offset, distance)), QColor(Qt::white));
+      }
     }
   }
 
@@ -5974,7 +6219,7 @@ private slots:
     // between panes whose controls would otherwise touch the line.
     for (const auto orientation : {Qt::Horizontal, Qt::Vertical})
       for (const int room : {1, 13})
-        for (const qreal scale : {1.0, 1.25})
+        for (const qreal scale : {1.0, 1.25, 1.5, 1.75, 2.0})
           QTest::newRow(qPrintable(
               QStringLiteral("%1-%2-%3x")
                   .arg(orientation == Qt::Horizontal ? "beside" : "above")
@@ -6031,10 +6276,47 @@ private slots:
           qPrintable(QStringLiteral("%1 at %2").arg(color.name()).arg(at)));
       ++(lines ? after : before);
     }
-    QCOMPARE(lines, 1);
+    QCOMPARE(lines, qFloor(scale));
     QVERIFY2(std::abs(before - after) <= 2,
              qPrintable(
                  QStringLiteral("%1 before, %2 after").arg(before).arg(after)));
+
+    // The same long line must light up on hover and stay lit when the
+    // pointer leaves during a drag. The gutter never changes width.
+    auto *handle = splitter.handle(1);
+    const auto geometry = handle->geometry();
+    const QPoint point = beside ? QPoint(handle->rect().center().x(), 8)
+                                : QPoint(8, handle->rect().center().y());
+    const auto hover = [&](bool inside) {
+      const QPoint outside(-1, -1);
+      const QPoint pos = inside ? point : outside;
+      QHoverEvent event(inside ? QEvent::HoverEnter : QEvent::HoverLeave, pos,
+                        handle->mapToGlobal(pos), inside ? outside : point);
+      QCoreApplication::sendEvent(handle, &event);
+    };
+    const auto shows = [&](const QColor &ink) {
+      image.fill(surface);
+      splitter.render(&image);
+      const int cross = begin + before;
+      const int length = beside ? image.height() : image.width();
+      for (int i = 4; i < length - 4; ++i)
+        if (image.pixelColor(beside ? QPoint(cross, i) : QPoint(i, cross)) !=
+            ink)
+          return false;
+      return true;
+    };
+    const QColor active = theme.chrome("ResizeTrack");
+    hover(true);
+    QVERIFY(shows(active));
+    QCOMPARE(handle->geometry(), geometry);
+    QTest::mousePress(handle, Qt::LeftButton, {}, point);
+    hover(false);
+    const bool held = shows(active);
+    QTest::mouseRelease(handle, Qt::LeftButton, {}, point);
+    hover(false);
+    QVERIFY(held);
+    QVERIFY(shows(line));
+    QCOMPARE(handle->geometry(), geometry);
   }
 
   void longMenusScrollWithinOneColumn_data() {

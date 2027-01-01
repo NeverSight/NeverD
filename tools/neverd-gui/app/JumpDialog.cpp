@@ -231,7 +231,8 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
     unresolved_ = false;
     namesPending_ = false;
     namesError_.clear();
-    previewHint_->hide();
+    previewHint_->clear();
+    previewHint_->show();
     preview_->setAccessibleDescription({});
     hint_->clear();
     const auto term = input_->text().trimmed();
@@ -348,6 +349,10 @@ QString JumpDialog::destination() const {
 }
 
 void JumpDialog::updatePanes() {
+  // The listing paints a gutter even with no rows. Keep the empty paper
+  // over it while typing, but reveal a resolved preview without waiting
+  // for the name search to finish.
+  previewHint_->setVisible(target_->isHidden());
   // A valid expression need not match a name. Wait for both answers
   // before reporting a miss, and give a lone preview the whole splitter.
   if (namesPending_ || debounce_.isActive())
@@ -383,7 +388,6 @@ void JumpDialog::updatePanes() {
     message = rows && !selected ? tr("Press ↓ to preview a match")
                                 : tr("No destination found");
   previewHint_->setText(message);
-  previewHint_->setVisible(!message.isEmpty());
   preview_->setAccessibleDescription(message);
 }
 
@@ -391,12 +395,14 @@ void JumpDialog::updatePreview() {
   const quint64 serial = ++previewSerial_;
   const QString text = destination();
   unresolved_ = false;
+  // The prompt is transparent to mouse events. Retire the last listing
+  // before resolving another row, not just after a failed lookup.
+  if (!target_->isHidden())
+    preview_->clear();
   target_->setAddress(std::nullopt);
   updatePanes();
-  if (text.isEmpty() || !session_.loaded()) {
-    preview_->clear();
+  if (text.isEmpty() || !session_.loaded())
     return;
-  }
   // The expression resolves as Enter resolves it; text that names nothing
   // yet shows nothing rather than an older place.
   resolveExpression(
@@ -408,8 +414,6 @@ void JumpDialog::updatePreview() {
         unresolved_ = !value;
         if (value)
           preview_->jumpTo(*value);
-        else
-          preview_->clear();
         updatePanes();
       });
 }

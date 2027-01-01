@@ -3431,7 +3431,7 @@ private slots:
     auto *separator = pair.separator();
     QVERIFY(separator);
     const int gap = pair.contentRect(pair.left).right() + 1;
-    const QColor hover = theme.chrome(QStringLiteral("DockSeparatorHover"));
+    const QColor hover = theme.chrome(QStringLiteral("ResizeTrack"));
     const QPoint hairline(2, separator->height() / 2);
 
     // A pointer that only crosses the separator leaves it alone.

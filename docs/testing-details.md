@@ -8232,7 +8232,10 @@ script generation, a local tar swap with rollback, a CLI swap that keeps
 user data, and channel defaults:
 only a `stable` stamp or request selects Stable. `NeverDGuiUpdate` covers the Software Update
 dialog against local HTTP fixtures, including Debian Open Package / Copy
-Install Command and a portable archive download. `releaseNotesFitWrappedText`
+Install Command and a portable archive download. After a current-version
+response, `checkingAndCurrentDoNotShowAnEmptyNotesPane` switches the open
+dialog between both high-contrast themes. The title mark must not stay
+white against a white title bar. `releaseNotesFitWrappedText`
 compares a single wrapped paragraph with a longer one. Only the latter
 should scroll. Check the leading Skip action in both layout directions:
 align the text in regular themes and the outline in high contrast.
@@ -8319,6 +8322,13 @@ Try a small offscreen desktop at 175% and 200% as well as a large one:
 the native frame margins must be zero even when Quick Start cannot move
 to the center. `quickStartTextContrast` checks the version and shortcut
 letters on their actual backgrounds in all four themes.
+`quickStartHistoryFocus` compares the keyboard cue with the selected file
+under it, including a missing file at minimum width in a mirrored layout.
+`quickStartWrapsAtTheNextStep` checks the two sentences and their punctuation.
+The Review tools menu belongs to the Quick Start sidebar, not the
+selected file. Verify that it shares the workbench actions and still
+fits at minimum size in a mirrored window.
+
 Check `quickStartKeepsReturnDistinctFromHover` with no history and with
 a missing entry. In Output, `copyLogSelectionKeepsTheDraft` copies a
 multiline selection, not the command being typed. Run it offscreen or with
@@ -8335,6 +8345,15 @@ suite for long suffixes and mirrored layouts. In
 scrub and a leave, including a segment too long for the available room.
 `statusBarKeepsTheFileWithTemporaryMessages` checks the temporary message
 and the file summary separately. Repeat at fractional scale.
+
+In the Qt appearance suite, `splitterHighlightSpansTheTrack` checks the
+square ends. `splitterHandlesKeepAHairlineInTheirRoom` checks an ordinary
+splitter and a wide gutter in both directions at integer and fractional
+scales. In the docking suite, `dividerFollowsTheWholeDockEdge` checks the
+full line after hover near an end, during a drag and after release.
+Capture the window, not just the handle, to include the T-junction
+where another divider ends.
+
 `quickStartClearsOnlyHistoryAfterConfirmation` sends context menu events to
 a file, blank list space, the heading and Previous. Check that only a file
 offers file actions. The confirmation offers only Close in its title bar.
@@ -8350,6 +8369,13 @@ button, checks for overlaps in both layout directions and shrinks the
 pane until the buttons move below the selector. `NEVERD_APPEARANCE_CAPTURES`
 saves the toolbar at each width.
 The shared frame tests separately exercise native edge gestures.
+`exportGroupsTheStatusWithThePreview` checks the format list, the gaps
+around the status and the preview's accessible description after a range
+error, format change and resize. In a mirrored layout the closed label
+must paint identically with or without its menu icon.
+In the language suite, run `exportFormatKeepsItsFileOnlyQualifier`
+at the German and Russian wrap points. The entire choice should fit
+without spilling into the dialog margin.
 `exportKeepsItsFieldsAndActionsAtMinimumSize` checks a wrapped form and
 a long action at the minimum size in both reading directions. For
 `shortcutsKeepTheCountAndCloseTogether`, shrink both dimensions with
@@ -8361,6 +8387,8 @@ hidden columns and copied text.
 delegate in all four themes, including when a view requests its own size.
 Compare the command palette and filename completions with the file dialog's
 list and details modes: switching modes should not enlarge the glyphs.
+`fileDialogSeparatesPlacesFromFiles` compares navigation and file rows
+with the same real directory open in the Qt chooser across themes.
 `fileDialogFitsItsPlacesOnce` starts with a narrow sidebar, checks the folder
 label fits, then narrows it again and reopens the same chooser. Check the
 location and type labels in a non-English Open and Save As window too:
@@ -9747,6 +9775,9 @@ the stacked and side-by-side preview, address and action rows in both
 layout directions, returning to the field with ↑, and preserving the
 search total on selection. Both recent jumps and typed matches use the
 Functions list's icon size.
+`jumpHistoryKeepsTheExpressionEditable` checks that the row under the
+pointer never acquires the Return mark and that typing again clears the
+old gutter while the new expression is pending.
 `AppearanceTests::clearJumpHistoryFromTheList` opens the menu on a
 recent jump and on empty space, checks Escape, then clears the history
 and checks the preview, focus, and saved settings after reopening.
@@ -32099,8 +32130,13 @@ Python providers. It covers forms, task grouping, result controls, artifact
 checks, menu placement, activation/retirement, independent Session settings,
 manager diagnostics and query/event lifetimes after pane deletion. It checks
 the plugin manager at both sides of its layout change, including a text
-selection and a filter with no matches. The shared
-adversarial fixture is `unittests/plugin/process_provider.py`.
+selection and a filter with no matches. In
+`managerBrowsesFilteredInstallationsWithoutLeavingTheQuery`, changing
+between enabled and disabled registrations must not move the adjacent
+command or the query. Check the body type when the heading has no
+metadata, then retry the unavailable registration and disable it to
+verify that the earlier failure cue clears. The shared adversarial
+fixture is `unittests/plugin/process_provider.py`.
 `NeverDGuiPluginLaunch` checks startup argument handling. These offscreen cases
 do not establish native desktop gestures or screen-reader behavior. See
 [GUI process plugins](gui-plugins.md#development-and-verification) for commands.

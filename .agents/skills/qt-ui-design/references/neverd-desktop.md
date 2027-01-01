@@ -47,6 +47,7 @@ For the standalone app, also see [Standalone Harness backgrounds](#standalone-ha
 | `TabActiveText`, `TabUnfocusedText` | `#FFFFFF`, `#C8C8C8` | `#242424`, `#494949` | Current tab in the focused pane and in another pane |
 | `TabActiveBorder` | `#6487A7` | `#587F9F` | Selected vertical tabs; high contrast uses its own top edge on every selected tab |
 | `Focus` | `#007FD4` | `#0090F1` | Standard keyboard focus frames |
+| `ResizeTrack` | `#0084DC` | `#007ACC` | Full active edge of a workbench divider, not the surrounding gutter |
 | `QuietFocus` | `#9B9CA2` | `#6F7177` | Keyboard focus on tool buttons, flat commands and Quick Start actions |
 | `ListSelection`, `ListSelectionText` | `#373739`, `#FFFFFF` | `#DFE1E4`, `#292929` | Selected list, tree and table rows, including the command palette and tree indentation |
 | `ComboBoxSelection` | `#373739` | `#DFE1E4` | The candidate in a combo box popup, with `MenuSelectionText` |
@@ -1988,6 +1989,16 @@ replacement and deletion with Cancel as the default.
   letters against every enabled action state. The keycap has an outline,
   not a fill. Composite the default, hover and pressed colors over the
   side pane first. Require 4.5:1 for the text in all four themes.
+- Compare a keyboard outline with the **same selected row** without
+  keyboard focus. In high contrast the selection reverses its ink. Inset
+  the line into that fill and use the selected text color, not the focus
+  color for the surrounding page. In a centered empty hint, break between
+  sentences only if that costs no additional line. Do not change the
+  accessible text to fit one width or reading direction.
+- Keep commands independent of the selected file out of the recent
+  heading. Put Review tools with the sidebar's secondary controls. Check
+  icon and checkbox alignment with a version label, at minimum size and
+  after changing the language. Verify the menu still uses View's actions.
 - Polish Quick Start before the desktop places its first native window.
   Check a screen smaller than the minimum dialog at 175% and 200% as
   well as a wide screen. The frame stays single even if the platform
@@ -2156,6 +2167,11 @@ replacement and deletion with Cancel as the default.
   hover as plain text. In a narrow Jump list put addresses on a second
   line. Widen it again; the selected name, full address and preview
   must stay together, without pulling a manual scroll to the selection.
+- Distinguish the row under the pointer from the one Return will take.
+  In Jump use the command palette's leading mark or the existing high
+  contrast frame, never both. Check the interval between edits, not just
+  the settled result: clear the gutter with the old preview and show the
+  next resolved destination even if the list is still loading.
 - Jump anywhere must preview what Return would use: an explicit selection,
   otherwise the text. A typed address need not match a name. Invalidate old
   responses before the typing delay, including on clear. Check ↓ then ↑,
@@ -2255,6 +2271,9 @@ replacement and deletion with Cancel as the default.
 
 ### Opening a file and answering load questions
 
+- Keep Places on the surrounding surface with slightly taller rows.
+  Test with a place selected, a second hovered and a populated Details
+  view. Do not give every column or completion the navigation padding.
 - In the Qt file chooser, measure the places column with its actual delegate,
   font and viewport, not a sample string. Widen a narrow initial split just
   enough, bounded like the other file columns. Keep the file list usable.
@@ -2332,6 +2351,20 @@ replacement and deletion with Cancel as the default.
   minimum with the minimum height for the current width. Both include
   the custom frame. Never retain a previous narrow height as the floor
   for a wider window. Keep the extra space in the list or preview.
+- Use proximity to assign a status to its result. In Export data the
+  smallest gap is between status and preview. Let the panel supply its own
+  text inset. Verify the preview description after changing the format
+  with an invalid bound, as well as after a successful read. Test a resize
+  to the actual minimum. Keep the flexible preview in the outer layout:
+  an expanding group can squeeze the wrapped fields above it. Put format
+  icons in the menu, not in the closed field. For a text-only label
+  clear the icon in the collapsed style option. A zero-size icon alone
+  can still clip the start of text in RTL. Compare the closed label with
+  a plain item at the same width.
+  Resize across the wrap point in both directions. Qt's WrapLongRows
+  can leave a field short by the column gap. Include the gap in the
+  label's width hint rather than fixing the width of a translated field
+  or letting it extend into the outside margin.
 - In Export data, wait for range validation to finish before trying a
   longer Save caption and immediately dragging to the minimum. A pending
   status update can hide a stale width. Constrain the horizontal layout,
@@ -2765,12 +2798,18 @@ field looked sharp. Chrome boxes and hairlines do not have to look like this.
   state, so `WorkbenchStyle::polish` turns it on. A rule that keeps a fill for
   boxes the style does not paint, such as the field rule's radius for
   read-only editors, must stay.
-- In docks, splitters and Harness sidebars, highlight about 48 logical
-  pixels in the middle, not the whole seam. Keep the entire edge draggable.
-  Test a press at the ends, a reversal and a release outside. Leave row
-  geometry and hit targets still. For Quick Start and the dock or sidebar
-  grip, allow at most 90 ms for a hover fade. Direct manipulation, high
-  contrast and reduced motion should not wait for the fade.
+- For workbench docks, splitters and the focus sidebar, light the
+  whole resize edge with `ResizeTrack`, from the first pixel to the last.
+  Use square ends, not a short thumb that could be read as a scrollbar.
+  Check the full window at a T-junction: the inactive line must not
+  cut into the active one. Test after the first drag movement as well
+  as on press: KDDockWidgets restacks dividers when they move.
+  Keep the idle hairline, gutter and hit targets still. The standalone
+  Harness sidebar has a separate short grip. On both, test a press at
+  the ends, a reversal and a release outside. For Quick Start and
+  divider feedback, allow at most 90 ms for a hover fade. Direct
+  manipulation, high contrast and reduced motion should not wait for
+  the fade.
 - Qt passes the splitter, not the handle, as `CE_Splitter`'s widget; a
   default-constructed `QSizeF` is -1 by -1, not empty.
 - A splitter between panes that hold controls needs a gutter. The theme's
@@ -2780,7 +2819,7 @@ field looked sharp. Chrome boxes and hairlines do not have to look like this.
   filled all of it: a band of the fields' own gray that the "All functions"
   box ran into, with the next pane's title flush against it.
   `WorkbenchStyle` draws a handle's hairline along the middle of its room,
-  under a short, centered grip while the pointer is over it, so a wider
+  under a centered, full-length bar during hover and drag, so a wider
   handle is a gutter: a layout's spacing on either side of the line
   (`kPaneGutter`). Across such a gutter, put what the panes show
   first on one row (the details' title on the inventory's filters' row), so
@@ -4754,6 +4793,18 @@ instead of locking the whole dialog with `setFixedSize`.
   visible button against its ancestors in the same `QTRY_VERIFY2`. The row
   can fit before Qt adjusts the outer window. Run without screenshots too:
   a wait before a grab can hide an early geometry check.
+- Wrap plugin registration and selection commands as two tasks before
+  breaking either group. Size a changing verb from **both** translated
+  button hints. Browse enabled, disabled and no-match rows at a wrap
+  threshold; compare the next button and the query, not just the text.
+- Finish the heading explicitly in a selectable transcript. An optional
+  version or author may be empty; inserting an empty run does **not** set
+  the cursor's format for the next paragraph. Check the body font of an
+  ID-only record as well as a full record. Set panel padding once, without
+  a second document inset, and preserve selection on theme changes.
+- Use the themed confirmation mark on dialog surfaces, not the white tick
+  designed for filled checkboxes. Check both the title and the footer in
+  high-contrast light after switching an open window from dark.
 - Plugin manager puts the transcript beside its list when the splitter has
   a full manager width to itself. At smaller sizes they stack. Turn the same
   splitter so selecting text survives the change. Drag the handle, filter

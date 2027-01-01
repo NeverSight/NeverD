@@ -24827,7 +24827,9 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(preview->currentItem().has_value(), OpenTimeoutMs);
     input->setText(QStringLiteral("no_such_name_anywhere"));
     QTRY_VERIFY_WITH_TIMEOUT(!preview->currentItem(), OpenTimeoutMs);
-    QTRY_VERIFY_WITH_TIMEOUT(hint->isVisible() && !matches->isVisible(),
+    QTRY_VERIFY_WITH_TIMEOUT(hint->isVisible() && !matches->isVisible() &&
+                                 hint->text() ==
+                                     JumpDialog::tr("No destination found"),
                              OpenTimeoutMs);
     QVERIFY(!target->isVisible());
     // A valid address needs no matching name.
