@@ -78,8 +78,16 @@ void restoreGeometry(MainWindow &window) {
                available.height() *
                    ::neverd::limits::gui_config::kMainDefaultHeightPercent /
                    100));
-  window.resize(size);
-  window.move(available.center() - QPoint(size.width() / 2, size.height() / 2));
+  QSize fitted = size;
+  if (available.width() <= 1100) {
+    // A small screen needs nearly all of its width for the workbench. At
+    // 80% of the height this stays below the area at which GNOME maximizes
+    // a new window.
+    fitted.setWidth(available.width() - std::max(16, available.width() / 20));
+  }
+  window.resize(fitted);
+  window.move(available.center() -
+              QPoint(fitted.width() / 2, fitted.height() / 2));
 }
 
 void configureOptions(QCommandLineParser &parser) {

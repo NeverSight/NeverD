@@ -187,8 +187,9 @@ The [`memscan` import](linux-kernel.md#parse-driver-strings) follows
 low byte of the argument. For example, searching for `0x161` in
 `"ab"` over two bytes returns the end on 5.10 and the start on 5.15.
 
-The same selection sets the minimum tick count for a [recorded
-`msleep`](linux-kernel.md#replay-driver-delays). Through 6.6 the timeout
+The same selection sets the initial timeout for [recorded `msleep` and
+`msleep_interruptible` calls](linux-kernel.md#replay-driver-delays).
+Omit `msleep_extra_tick` when selecting a GKI. Through 6.6 the timeout
 is `msecs_to_jiffies(msecs) + 1`. In 6.12 and 6.18 it is the converted
 value alone. Check `kernel/time/timer.c` through 6.12 and
 `kernel/time/sleep_timeout.c` in 6.18. The range helpers use the states
@@ -467,10 +468,34 @@ see the [5.10 ARM64 header](https://android.googlesource.com/kernel/common/+/b14
 [6.18 ARM64 header](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/arch/arm64/include/uapi/asm/fcntl.h)
 and [6.18 generic header](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/include/uapi/asm-generic/fcntl.h).
 
+For [anonymous memory files](process-emulation.md#explicit-memory-files)
+all eight releases accept `MFD_CLOEXEC` and `MFD_ALLOW_SEALING`.
+Select a GKI for `MFD_EXEC`, `MFD_NOEXEC_SEAL` or `F_SEAL_EXEC`.
+Through [6.1](https://android.googlesource.com/kernel/common/+/79480508eb1eed09620f1cd5484dbfa4a677d0a9/mm/memfd.c)
+these flags return `EINVAL`. From
+[6.6](https://android.googlesource.com/kernel/common/+/5556e039c32fa02b239611dc8e5ebb958a7f12e1/mm/memfd.c)
+through [6.18](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/mm/memfd.c)
+the model uses `vm.memfd_noexec=0`. Mode defaults to `0777`.
+`MFD_NOEXEC_SEAL` selects `0666` and starts with just `F_SEAL_EXEC`.
+Combining it with `MFD_EXEC` returns `EINVAL`. Adding `F_SEAL_EXEC` to
+a file with execute bits also seals shrink, grow, write and future write.
+These bits affect metadata and data operations only.
+
 For ordinary opens `O_NOFOLLOW` on a final symbolic link reports `ELOOP`.
 Combining it with `O_DIRECTORY` gives `ENOTDIR`. Exclusive creation
 returns `EEXIST`. Memory files and directories preserve `O_NONBLOCK`
 across duplicates and discard `O_NOCTTY` on open.
+
+For [`openat2`](process-emulation.md#explicit-memory-files), all eight
+profiles accept `RESOLVE_CACHED`, including the
+[5.10 backport](https://android.googlesource.com/kernel/common/+/b14525331e0d5d335b037d6ed17d40424ed47b0a/fs/open.c).
+Starting with [6.1](https://android.googlesource.com/kernel/common/+/79480508eb1eed09620f1cd5484dbfa4a677d0a9/fs/open.c)
+the service rejects `O_CREAT | O_DIRECTORY` with `EINVAL`. Older profiles
+leave this creation mode unmodeled. Through
+[6.12](https://android.googlesource.com/kernel/common/+/894a317b5382555614ef2be7a79cca79083c6cf2/fs/open.c)
+the flag check clears internal bit 26.
+[6.18](https://android.googlesource.com/kernel/common/+/bab5f6aca819542b9dd13a70d3c62271e81b8e85/fs/open.c)
+rejects it as an unknown flag.
 
 With `O_PATH` (`0x200000`), `open` and `openat` retain only the path,
 directory, no-follow and close-on-exec flags. `O_NOFOLLOW` is `0x8000` on

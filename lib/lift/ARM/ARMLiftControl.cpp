@@ -13,6 +13,8 @@
 
 #include "ARMLiftDetail.h"
 
+#include "neverd/decode/Decoder.h"
+#include "neverd/ir/intrinsics/ARM/GameBoyAdvanceBIOS.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/lift/ARM/ARMLifter.h"
 
@@ -21,6 +23,18 @@
 #define DEBUG_TYPE "neverd-lift-arm"
 
 namespace neverd {
+
+bool ARMLifter::isUnconditionalGBAReset(const cs_insn *I) const {
+  if (!GameBoyAdvance || !I || I->id != ARM_INS_SVC || !I->detail)
+    return false;
+  const auto &ARM = I->detail->arm;
+  if (isPredicated(ARM) || ARM.op_count != 1 ||
+      ARM.operands[0].type != ARM_OP_IMM)
+    return false;
+  return gba::resetService(gba::serviceNumber(
+             ARM.operands[0].imm, SourceMode == InstructionMode::Thumb)) !=
+         Intrinsic::None;
+}
 
 bool ARMLifter::liftControl(LiftState &S, const cs_insn *Insn,
                             const cs_arm &ARM) {
@@ -100,6 +114,47 @@ bool ARMLifter::liftControl(LiftState &S, const cs_insn *Insn,
   // System / privileged / debug
   // ========================================================================
   case ARM_INS_SVC: {
+    if (GameBoyAdvance) {
+      if (ARM.op_count != 1 || ARM.operands[0].type != ARM_OP_IMM)
+        throw UnliftedInstruction(S.Addr, Insn->mnemonic, Insn->op_str);
+      const auto Service = gba::serviceNumber(
+          ARM.operands[0].imm, SourceMode == InstructionMode::Thumb);
+      if (const auto Reset = gba::resetService(Service);
+          Reset != Intrinsic::None) {
+        S.emitVoidIntrinsic(Reset);
+        break;
+      }
+      if (Service == gba::kSqrt) {
+        const auto R0 = NdVar::reg(armreg::R0, 4);
+        S.emitIntrinsic(Intrinsic::ArmGBASqrt, R0, {R0});
+        // Only r0 has a specified result. The BIOS preserves r2.
+        for (const unsigned R : {1u, 3u})
+          S.emitIntrinsic(Intrinsic::ArmGBAUnspecified,
+                          NdVar::reg(armreg::R0 + R * 4, 4),
+                          {NdVar::cst(Service, 4), NdVar::cst(R, 4)});
+        break;
+      }
+      if (Service == gba::kDiv || Service == gba::kDivArm) {
+        const auto Id = Service == gba::kDiv ? Intrinsic::ArmGBADiv
+                                             : Intrinsic::ArmGBADivArm;
+        const NdVar R[] = {NdVar::reg(armreg::R0, 4),
+                           NdVar::reg(armreg::R1, 4)};
+        // Keep both original operands until the remainder is computed.
+        // The BIOS also returns the magnitude of the quotient in r3.
+        auto Q = S.makeTemp(4);
+        auto Product = S.makeTemp(4);
+        auto Sign = S.makeTemp(4);
+        auto Flipped = S.makeTemp(4);
+        S.emitIntrinsic(Id, Q, {R[0], R[1]});
+        S.emit(NdOp::INT_MULT, Product, {Q, R[gba::denominator(Id)]});
+        S.emit(NdOp::INT_SUB, R[1], {R[gba::numerator(Id)], Product});
+        S.emit(NdOp::INT_ASHR, Sign, {Q, NdVar::cst(31, 4)});
+        S.emit(NdOp::INT_XOR, Flipped, {Q, Sign});
+        S.emit(NdOp::INT_SUB, NdVar::reg(armreg::R3, 4), {Flipped, Sign});
+        S.emit(NdOp::COPY, R[0], {Q});
+        break;
+      }
+    }
     if (ARM.op_count >= 1 && ARM.operands[0].type == ARM_OP_IMM)
       S.emitIntrinsic(
           Intrinsic::ArmSvc, NdVar::reg(armreg::R0, 4),

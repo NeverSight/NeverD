@@ -1522,6 +1522,10 @@
         <translation>الطول</translation>
     </message>
     <message>
+        <source>Size</source>
+        <translation>الحجم</translation>
+    </message>
+    <message>
         <source>Names</source>
         <translation>الأسماء</translation>
     </message>
@@ -6083,6 +6087,10 @@ Double-click to go to the declaration.</source>
         <translation>تطبيق التوقيعات المرفقة تلقائيًا عند فتح ملف</translation>
     </message>
     <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>لا يوجد مجلد توقيعات مرفقة في %1</translation>
+    </message>
+    <message>
         <source>Match signatures from the signature folder beside the executable.</source>
         <translation>مطابقة التوقيعات من مجلد signature بجانب الملف التنفيذي.</translation>
     </message>
@@ -7247,6 +7255,20 @@ After:
         <translation>يتوفر تحديث</translation>
     </message>
     <message>
+        <source>NeverD Update</source>
+        <translation>تحديث NeverD</translation>
+    </message>
+    <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>لا تتطابق قيمة SHA-256 لبرنامج التثبيت الذي تم تنزيله مع القيمة المتوقعة. أُلغي التحديث ولم يتغيّر التثبيت الحالي.</translation>
+    </message>
+    <message>
+        <source>Could not start the NeverD update: %1
+The current installation was not changed.</source>
+        <translation>تعذّر بدء تحديث NeverD: %1
+لم يتغيّر التثبيت الحالي.</translation>
+    </message>
+    <message>
         <source>Updates</source>
         <translation>التحديثات</translation>
     </message>
@@ -8061,6 +8083,18 @@ Original target: %1</source>
     <message>
         <source>No bundled signature folder at %1</source>
         <translation>لا يوجد مجلد توقيعات مرفقة في %1</translation>
+    </message>
+    <message>
+        <source>Could not open %1: %2</source>
+        <translation>تعذر فتح %1: %2</translation>
+    </message>
+    <message>
+        <source>Open a file before applying bundled signatures</source>
+        <translation>افتح ملفًا قبل تطبيق التوقيعات المرفقة</translation>
+    </message>
+    <message>
+        <source>unknown error</source>
+        <translation>خطأ غير معروف</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>
@@ -17277,6 +17311,10 @@ Registered architectures appear in Open file. The processor supplies disassembly
         <translation>الملف المنزَّل لا يطابق SHA256SUMS.</translation>
     </message>
     <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>لا تتطابق قيمة SHA-256 لبرنامج التثبيت الذي تم تنزيله مع القيمة المتوقعة. أُلغي التحديث ولم يتغيّر التثبيت الحالي.</translation>
+    </message>
+    <message>
         <source>The package signature could not be verified: %1</source>
         <translation>تعذر التحقق من توقيع الحزمة: %1</translation>
     </message>
@@ -17307,6 +17345,10 @@ Registered architectures appear in Open file. The processor supplies disassembly
     <message>
         <source>Windows portable archive</source>
         <translation>أرشيف Windows محمول</translation>
+    </message>
+    <message>
+        <source>Windows installed package</source>
+        <translation>حزمة تثبيت Windows</translation>
     </message>
     <message>
         <source>Linux portable archive</source>
@@ -17383,6 +17425,10 @@ Install with: %2</source><translation>الحزمة المنزّلة: %1
     <message>
         <source>No signature library was found. Download it here?</source>
         <translation>لم يتم العثور على مكتبة التوقيعات. هل تريد تنزيلها هنا؟</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it here? (%1)</source>
+        <translation>لم يتم العثور على مكتبة التوقيعات. هل تريد تنزيلها هنا؟ (%1)</translation>
     </message>
     <message>
         <source>Extracting and installing signatures…</source>

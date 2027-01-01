@@ -754,10 +754,14 @@ complete guest exception or nonlocal continuation ABI.
 
 `X86AtomicRmw.h` owns native scalar XCHG and locked ADD widths, segments,
 assembly and operand constraints; the exchange header retains its existing
-entry point. LLVM and both C routes preserve one native XCHG or LOCK XADD,
-including unused old values. An arbitrary decoded address does not justify
-LLVM's natural-alignment promise, and an unaligned library-call expansion
-changes the original transaction. ADD declares its flags clobber. Both C
+entry point. LLVM and both C routes preserve one native transaction. Use
+XCHG or LOCK XADD when the old value is read. For a discarded fetch-add
+in ordinary memory, HighC can use LOCK ADD with an immediate that fits
+the instruction exactly. A segment override, a return-slot address or a
+value requiring truncation keeps the register form. An arbitrary decoded
+address does not justify LLVM's natural-alignment promise, and an unaligned
+library-call expansion changes the original transaction. ADD declares its
+flags clobber. Both C
 routes share one renderer; LLVMC validates owned assembly before normalization,
 including dead calls. Generic LLVM atomics and non-x86 emission keep their
 existing contracts. Completion tests do not qualify contention or hardware
@@ -7771,6 +7775,23 @@ Require a complete, undeclared integer candidate and a guard value
 at every normal return. An unknown exit, a byte patch or a different
 return value prevents the proof. It applies only to the forwarding
 transfer, not to ordinary calls, and adds no function to the selection.
+
+For a guarded call the two incoming values can instead be the zero
+that skipped the call and the zero that stopped its callee. Require
+a tested zero-extended load on the bypass and a complete, tested
+call result at the other definition's sole exit. A comparison of just
+part of that result is insufficient. Infer no source result only when
+there are direct callers and all the observed sites replace the whole
+register before reading it. An export, evidence of a read, a typed
+result or an unresolved site prevents that inference. This does not
+prove a private ABI or change the native result.
+
+On that same route, a function returning the result of a single imported
+routine on every path can inherit its declared 32-bit integer result.
+The return register is wider than the value it carries. Require direct
+tail transfers to the same registered stub, complete coverage, no local
+definition behind that stub and no selected caller. A declaration or
+an established width of the forwarding function takes precedence.
 
 HighC uses the same thread-word description for a direct ELF stack check.
 When the mismatch path only calls the non-returning library routine
@@ -17695,9 +17716,15 @@ through its writes: a number, another flag or its negation, a comparison that
 is tested elsewhere. A comparison saved in a boolean stands for its operands
 only until one of them is written. A PHI copy is removed only when its scalar
 value is dead in every feasible context. Calls, loads, and stores keep their
-observable behavior; source labels survive removal. Adjacent byte slices of
-the same local are simplified in HighIR before this analysis, preserving their
-result type. This identity does not merge independent loads or calls.
+observable behavior; source labels survive removal. The same liveness
+proof can drop a temporary holding the unread old value of a fetch-add.
+Its address and addend remain live and the update still runs exactly once.
+Adjacent byte slices of the same local are simplified in HighIR before this
+analysis, preserving their result type. This identity does not merge
+independent loads or calls. When a slice is ANDed, ORed or XORed with a
+constant, place its mask at the slice's position, leaving neighbouring
+bits unchanged. Use ones for the untouched bits of AND and zeros for OR
+and XOR. Do not combine updates from different operations.
 Repeated single-bit tests also share a fact: `x & 2` and `(x >> 1) & 1`
 observe the same original bit when their integer widths agree. Narrowing,
 promoted byte operands and sign-extension bits do not establish this identity.
@@ -17754,6 +17781,11 @@ Complete COPY/PHI forwarding preserves those roles; narrowed views, scalar uses,
 unknown calls and mismatched argument lists prevent refinement. A call-clobbered
 SSA version zero is not an incoming register, and a separately defined narrow
 register view does not redefine the full-width entry value.
+A direct no-return call with only a target operand can leave this proof
+intact if its import has a fixed void declaration taking no parameters.
+Check the binding and conflicting declarations separately: termination
+alone says nothing about arguments. An empty signature neither infers a
+pointer nor changes machine operands or the candidate work list.
 `PipelineSourcePointerParameters` owns declaration admission and runs candidate
 use graphs on the existing weighted workers. Explicit entry declarations remain
 authoritative. The shared use graph also meets compatible declared object
@@ -18933,6 +18965,12 @@ or a register-offset store of a frame address keeps the spills. A function whose
 whose unknown values still fail where it stores them. Windows ARM64 passes
 floating varargs in integer registers and Apple's arm64 every vararg on the
 stack; neither saves a vector register for va_arg.
+
+On System V x86-64 a stack probe can separate the entry from the test
+of AL and the argument spills. Follow a single-entry page loop only when
+its exit proves a fixed lower stack address and the loop preserves the
+argument registers and AL. Start slot tracking afresh at the exit. The
+ordinary register analysis still observes the probe itself.
 
 A call to a variadic routine of the image passes zero for each save-area
 register its caller does not set, as va_arg reads no more arguments than a
@@ -27045,10 +27083,62 @@ Likewise, show a timeout separately from a masked status test on an
 already captured sample. Keep the read in place, even on the timeout path.
 Never split an eager bitwise operator this way.
 
+HighC can join two checks that return the same literal status around
+a load and a scalar update. Keep both assignments in order on the right
+of `||`: their names can still be read after the second check. A failed
+first check must not touch memory. Keep separate tests for distinct
+return values, addressable storage, alternate entries or exception paths.
+
+For a postincrement walk over fixed-width slots, a final equality with
+base plus a constant span can establish a trip count. Require a positive
+exact multiple of the slot width, a private invariant base and an
+unchanged step. Compute each slot address at the original unsigned width,
+including wraparound. Keep reads, updates and any clearing store on their
+original paths, and return the last value even when the final slot is
+empty. Do not introduce a loop index that shadows an existing name.
+
 At the end of a void function a single predicated word store can show
 both arms of a flag update. Require a single bit and its complement on
 the same integer, an ordinary store and a simple destination. Each arm
 writes once with its original width and maps to the same instruction.
+When the arms instead have separate stores and identical scalar exits,
+keep each store in its arm and map both exits to one return. An enclosing
+constant error exit can guard the update. Keep the word load after that
+guard and distinguish a test of the whole old word from a bit test.
+
+A linked ARM image may select both a descriptor and its first callback
+in one-time registration code. A pair of constant choices can join the
+unresolved path at its callback load only when the fixed, read-only
+image bytes prove each tag and its corresponding function pointer. Keep
+the fallback base for all other keys. Never load from it before selecting
+a descriptor. Publish, invoke and mark the registration ready in order;
+retain all three paths' source mappings. Leave mutable or relocated
+descriptors and differing continuations in their individual arms.
+
+A count-limited loop may finish with either its published word or a
+reload after an empty read. Join the completion paths only if the
+published value is a private zero-extended word, the unsigned bound
+proves it nonzero and the remaining actions match. Choose the word's
+address, not its value: another trip can change the backing count
+even when the call returns zero. The full path must not read storage
+again. Keep the empty-count failure path and both source mappings.
+
+When both final paths of a guarded void function can retry recursively,
+the initial guard can return early and each arm can finish independently.
+Perform the stack check once on each exit, after any recursive calls.
+A choice of an integer call result or a plain load may use a conditional
+expression. Keep the capture in the call operand and leave the fallback
+read in the other. The immediate status-test rule also accepts the low
+word of a wider call, preserving both the slice and the capture type.
+
+HighC can join a polling loop's two exits when both run the same
+cleanup and clear the same slot. Each trip samples first, reloads the
+slot address, and saves the sample before the comparison. A mismatch
+can leave only with the sentinel. The saved word must be a local that
+cannot escape; assigning that sentinel again changes nothing on this
+edge. The two setup checks still short-circuit, and each return keeps
+its stack guard. Do not unify observed stores, different calls or
+conflicting vector counts. Keep both sites in the source map.
 
 HighC can return the value on each edge of a final if/else tree when
 every leaf assigns the same full-width integer result carrier. Check the
@@ -27256,6 +27346,13 @@ entry, operation or transfer between them keeps separate statements. A
 comparison of two names is short even when an integer cast is needed.
 Keep the casts in the output.
 
+When exclusive paths return the same final call on the same object,
+HighIR can put their work in separate arms and keep one call after
+the join. Compare the argument, the operation on the result and its
+returned view, including the low word of a wider register. Do not
+merge distinct arguments, unwind paths or independently entered tails.
+The shared expression must not identify just one of two call sites.
+
 In a retry loop a sentinel test can also guard a predicate call. When
 both failures reach the same break, HighC keeps the argument read, the
 call and the second comparison in order on the right of `&&`. A visible
@@ -27458,6 +27555,9 @@ HighIR can remove a repeated guard only if it tests the same bits. Testing a
 low word for zero does not establish that the full register is zero, even
 when both views name the same SSA value or field load. A widening integer
 extension preserves a zero test, but may change a signed comparison.
+A low slice of successive sign or zero extensions can test the original
+value directly only if the chain reaches the exact width of the slice.
+A wider source may be nonzero even when all the selected bytes are zero.
 
 A final conditional break in an unconditional HighIR loop can become its
 trailing test only if no `continue` bypasses the test. For a strong exchange,
@@ -33035,6 +33135,13 @@ ellipsis occupies a separate record with type ID zero. A test of an
 incoming register outside those arguments rules out the declaration.
 This includes a test just after a landing pad or an access that preserves
 all argument registers.
+An arm64 KVM host name can share its address with a linker alias.
+Accept exactly two strong text labels, the host and `__kvm_nvhe_`
+followed by the same name. Both spellings must occur only there.
+Only the host may have a BTF function, and it must pass the usual
+scalar declaration and entry checks. Apply the type at that address
+after other bindings, without using it to type additional bodies.
+
 An unused parameter alone gives no such evidence. The complete byte type
 `signed char` keeps its explicit sign in older tables without encoding
 flags. Pointers carry no inferred record layout. MedIR expands these
@@ -33054,6 +33161,12 @@ prototype, Fast also recognizes a sum of both 64-bit inputs clamped to
 the signed maximum. The selection must test the same sum against zero
 and each input using signed comparisons. This affects the displayed
 signature of the leaf alone. An image edit disables this inference.
+
+Fast preserves whether a BTF parameter points directly to a struct or
+union, including through qualifiers and typedefs. A load of one width
+at offset zero can read just the first field. In that case the parameter
+remains an opaque pointer and the access carries the load type. This
+does not establish a record layout or extend to a pointer to a pointer.
 
 An unaliased public caller with a declaration can corroborate a local
 definition when parameters point to the same complete named BTF record.
@@ -33115,6 +33228,8 @@ Widening a value for the trace alone does not widen the signature.
 Fast tracks an incoming value separately from later writes to its
 register. A full word copy of a byte flag can cross a block boundary.
 Follow the copy through joins and low slices up to a fixed work limit.
+An AND with a zero-extended value clears bits above its original width
+even for a mask read from memory. A signed load offers no such guarantee.
 Track the bits that could change after truncation. A carry or borrow
 can affect every more significant bit. A shift can move a high bit
 into the low byte. Both arms of a selection must fit, and its condition
@@ -33487,7 +33602,20 @@ saving arguments and advance by a full record before fetching its context.
 Only the iterator checks accept the arm64 LDAR to LDAPR alternative
 with the matching release, capability, width, base and destination. Another
 replacement at the same site still invalidates the check. An iterator
-declaration supplies no CFI group evidence.
+declaration supplies no CFI group evidence. When the header fills a missing
+declaration, Fast can use the narrow argument widths at that loop's
+verified indirect call. The same W-register copies at an unrelated
+indirect call still require all 32 bits.
+For an exported iterator, retain the versioned declaration and its
+identity. The callback can use narrow inputs only when the header
+agrees on every scalar and the loop and descriptor also match.
+
+When an Android 12 module or header supplies a missing declaration,
+a local `.cfi_jt` slot can share it without a type group. Require an
+unchanged, complete branch slot with a single local spelling, a single
+matching strong target and no competing slot for the same body. An
+existing declaration at either address takes precedence. Resolve the
+alias after group inference so it cannot justify a second declaration.
 
 With BTF, an iterator can already have its own declaration. For a narrow
 parameter passed to an indirect callback, prove the callback site from

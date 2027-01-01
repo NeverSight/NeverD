@@ -37,10 +37,12 @@ std::optional<std::set<uint64_t>> observedMedSourceEntryRegisters(
     SourceEntryDemand Demand = SourceEntryDemand::EffectsAndReturns);
 
 /// Identify complete pointer-sized inputs forwarded to source-bound pointer
-/// parameters through COPY/PHI values, without conflicting scalar uses. The
-/// result follows MedFunc::Params, including false entries for unused slots.
-/// This refines source projection candidates only: it neither mutates MedIR
-/// types nor establishes address provenance, ownership, or rewrite authority.
+/// parameters through copies and PHIs, without conflicting scalar uses. A
+/// full-width null comparison neither proves nor conflicts with a pointer.
+/// The result follows MedFunc::Params, including false entries for unused
+/// slots. This refines source projection candidates only: it neither mutates
+/// MedIR types nor establishes address provenance, ownership, or rewrite
+/// authority.
 std::vector<bool> inferMedSourcePointerParameters(const MedFunc &Function);
 
 /// The same whole-value use proof, including recovered call arguments whose
@@ -63,5 +65,23 @@ std::vector<TypeRef> inferMedSourcePointerParameterTypes(
     const MedFunc &Function, Arch Architecture,
     const std::map<va_t, std::vector<TypeRef>> &CalleeParameters = {},
     const std::map<va_t, std::vector<TypeRef>> &CalleeRegisterParameters = {});
+
+struct MedCallInfo;
+struct MedOp;
+
+/// Parameter roles of individual recovered calls, not of all calls to
+/// the same variadic import. A reload is an observed whole-word read of
+/// its unique private parameter spill. These annotations are valid only
+/// for the exact body and call bindings that supplied them.
+struct MedSourcePointerEvidence {
+  std::map<const MedCallInfo *, std::vector<TypeRef>> CallParameters;
+  std::map<const MedOp *, const MedOp *> Reloads;
+};
+
+std::vector<TypeRef> inferMedSourcePointerParameterTypes(
+    const MedFunc &Function, Arch Architecture,
+    const std::map<va_t, std::vector<TypeRef>> &CalleeParameters,
+    const std::map<va_t, std::vector<TypeRef>> &CalleeRegisterParameters,
+    const MedSourcePointerEvidence &Sites);
 } // namespace neverd
 #endif

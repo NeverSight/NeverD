@@ -97,7 +97,19 @@ std::vector<std::string> registeredPaths() {
   }
   if (enabled)
     paths.insert(paths.begin(), bundled);
-  return paths;
+  // One registration per file: the same processor reached by another
+  // spelling, a link or a repeated entry is listed once.
+  std::vector<std::string> unique;
+  std::set<fs::path> seen;
+  for (auto &path : paths) {
+    std::error_code error;
+    auto key = fs::weakly_canonical(fs::path(std::u8string(path.begin(), path.end())), error);
+    if (error)
+      key = fs::path(std::u8string(path.begin(), path.end())).lexically_normal();
+    if (seen.insert(key).second)
+      unique.push_back(std::move(path));
+  }
+  return unique;
 }
 
 using String = std::unique_ptr<const char, decltype(&neverd_free_string)>;
@@ -164,6 +176,8 @@ void identifyProcessors(const fs::path &input, Json &rows) {
         throw Error("invalid_request", "Duplicate processor plugin: " + plugin);
       for (const auto &arch : reply.at("architectures")) {
         const auto id = arch.at("name").get<std::string>();
+        if (!seen.insert(plugin + "\0" + id).second)
+          continue;
         const bool match = reply.at("match") == id;
         Json row{{"loader", "plugin"},
                  {"plugin", plugin},

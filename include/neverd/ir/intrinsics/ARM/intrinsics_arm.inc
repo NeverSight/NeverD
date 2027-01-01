@@ -92,3 +92,14 @@ ArmCps,
 // The thread pointer, as __aeabi_read_tp returns it
 // (RuntimeRoutineIntrinsics.def).
 ArmThreadPointer,
+
+// ARM7TDMI signed halfword transfer. An odd address reads one signed byte.
+Arm7Ldrsh,
+
+// Game Boy Advance BIOS signed quotient. Both read r0 and r1 in that order.
+ArmGBADiv, ArmGBADivArm,
+// The integer square root in r0. Unspecified BIOS results are independent
+// definitions, never the values those registers held before the SWI.
+ArmGBASqrt, ArmGBAUnspecified,
+// Non-returning platform transfers. Neither takes a register argument.
+ArmGBASoftReset, ArmGBAHardReset,

@@ -75,7 +75,7 @@ void LinuxFiles::MutableFile::refreshAllocation() {
   assert(Metadata && "allocation tracking requires file metadata");
   Metadata->Size = Bytes.size();
   Metadata->Blocks =
-      (DataPages.size() + ReservedPages.size()) * MemoryFileBlocksPerPage;
+      (DataPages.size() + ReservedPages.size()) * (PageSize / 512);
 }
 
 // File length belongs to the inode. Leave every open description's cursor
@@ -87,7 +87,7 @@ bool LinuxFiles::resizeFile(MutableFile &File, uint64_t Length,
   // Growth retains reservations beyond EOF. Even an equal-size truncate
   // drops complete pages beyond the requested length on tmpfs.
   if (File.Metadata && Length <= File.Bytes.size()) {
-    const auto First = (Length + MemoryFilePageSize - 1) / MemoryFilePageSize;
+    const auto First = (Length + File.PageSize - 1) / File.PageSize;
     for (auto *Pages : {&File.DataPages, &File.ReservedPages})
       Pages->erase(Pages->lower_bound(First), Pages->end());
   }
@@ -159,6 +159,13 @@ LinuxFiles::truncateFile(ServiceKind Kind, uint64_t Target, uint64_t Length,
   if (!Limit)
     return unsupported(Result,
                        "memory-file write requires an explicit reservation");
+  if (auto I = MutableFiles.find(*Identity);
+      I != MutableFiles.end() && I->second.Seals) {
+    const auto &File = I->second;
+    if ((Length < File.Bytes.size() && (*File.Seals & SealShrink)) ||
+        (Length > File.Bytes.size() && (*File.Seals & SealGrow)))
+      return Reply(uint64_t(0) - PermissionDenied);
+  }
   if (Length > *Limit)
     return unsupported(Result,
                        "memory-file truncation exceeds explicit reservation");
@@ -217,14 +224,19 @@ std::optional<uint64_t> LinuxFiles::fallocateFile(uint32_t FD, uint32_t Mode,
     return unsupported(Result, "fallocate requires a tracked memory file");
   if (Operation != 0 && Operation != FallocatePunchHole)
     return uint64_t(0) - OperationNotSupported;
+  auto &File = mutableFile(F->Path);
+  if (File.Seals) {
+    if (Operation == FallocatePunchHole
+            ? (*File.Seals & (SealWrite | SealFutureWrite)) != 0
+            : ((*File.Seals & SealGrow) && End > File.Bytes.size()))
+      return uint64_t(0) - PermissionDenied;
+  }
   if (!Operation && End > *Limit)
     return unsupported(Result, "fallocate exceeds explicit reservation");
-
-  auto &File = mutableFile(F->Path);
   if (!touchWrite(File, Result))
     return std::nullopt;
   File.Changed = true;
-  constexpr uint64_t PageSize = MemoryFilePageSize;
+  const uint64_t PageSize = File.PageSize;
   if (Operation == FallocatePunchHole) {
     // The ends of partially covered pages keep their allocation. Remove
     // complete pages even if they were reserved past the current EOF.
@@ -258,8 +270,8 @@ void LinuxFiles::allocateWrittenPages(MutableFile &File, uint64_t Begin,
                                       uint64_t Size) {
   if (!File.Metadata || !Size)
     return;
-  for (uint64_t Page = Begin / MemoryFilePageSize;
-       Page <= (Begin + Size - 1) / MemoryFilePageSize; ++Page) {
+  for (uint64_t Page = Begin / File.PageSize;
+       Page <= (Begin + Size - 1) / File.PageSize; ++Page) {
     File.ReservedPages.erase(Page);
     File.DataPages.insert(Page);
   }
@@ -370,14 +382,33 @@ LinuxFiles::writeFile(OpenFile &F, llvm::ArrayRef<WriteBuffer> Buffers,
   auto &Object = MutableFiles.at(F.Path);
   uint64_t Position = (F.Flags & OpenAppend) ? Object.Bytes.size() : F.Offset;
   Size = std::min(Size, Layout.maxReadWriteCount());
+  bool Denied = false;
+  if (Size && Object.Seals) {
+    const auto Seals = *Object.Seals;
+    Denied = Seals & (SealWrite | SealFutureWrite);
+    if (!Denied && (Seals & SealGrow) &&
+        Position + Size > Object.Bytes.size()) {
+      // shmem_write_begin checks each destination page. A short final page
+      // extending beyond EOF fails as a unit, even across iovec boundaries.
+      const uint64_t End =
+          Object.Bytes.size() / Object.PageSize * Object.PageSize;
+      if (Position >= End)
+        Denied = true;
+      else
+        Size = End - Position;
+    }
+  }
   const auto Limit = *fileWriteLimit(F.Path);
-  if (Size && (Position > Limit || Size > Limit - Position))
+  if (Size && !Denied && (Position > Limit || Size > Limit - Position))
     return unsupported(Result,
                        "memory-file write exceeds explicit reservation");
   // The selected noatime memory-file provider performs its timestamp update
-  // before copying data, including a nonempty write that later faults.
+  // before copying data. shmem checks seals in write_begin, after
+  // file_update_time, even when no page can be written.
   if (Size && !touchWrite(Object, Result))
     return Reply();
+  if (Denied)
+    return Reply(uint64_t(0) - PermissionDenied);
   uint64_t Done = 0;
   for (const auto &Buffer : Buffers) {
     uint64_t Copied = 0;

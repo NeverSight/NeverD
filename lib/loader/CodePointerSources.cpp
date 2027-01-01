@@ -17,11 +17,11 @@
 
 namespace neverd {
 
-std::optional<va_t> normalizedRelocatedCodeTarget(const BinaryImage &Image,
-                                                  va_t Slot) {
+static std::optional<va_t> readMarkedCodeTarget(const BinaryImage &Image,
+                                                va_t Slot) {
   const bool Is64 = Image.is64Bit();
   const uint32_t Width = getPointerSize(Is64);
-  if (Width != Image.getPointerSize() || !Image.CodePtrRelocSlots.count(Slot))
+  if (Width != Image.getPointerSize())
     return {};
   const auto *Bytes = Image.readVA(Slot, Width);
   if (!Bytes)
@@ -29,6 +29,21 @@ std::optional<va_t> normalizedRelocatedCodeTarget(const BinaryImage &Image,
   return normalizeCodeAddress(
       readPtr(Bytes, Is64, archLittleEndian(Image.Arch)), Image.Arch,
       Image.Mode);
+}
+
+std::optional<va_t> normalizedRelocatedCodeTarget(const BinaryImage &Image,
+                                                  va_t Slot) {
+  if (!Image.CodePtrRelocSlots.count(Slot))
+    return {};
+  return readMarkedCodeTarget(Image, Slot);
+}
+
+void visitRelocatedCodeTargets(const BinaryImage &Image,
+                               llvm::function_ref<void(va_t, va_t)> Visit) {
+  // The iterator establishes membership without another search per slot.
+  for (va_t Slot : Image.CodePtrRelocSlots)
+    if (const auto Target = readMarkedCodeTarget(Image, Slot))
+      Visit(Slot, *Target);
 }
 
 bool relocatesItsAddresses(const BinaryImage &Image) {

@@ -78,7 +78,9 @@
 #include "neverd/ir/high/SEHFinallyBodies.h"
 #include "neverd/ir/high/X86/X86FPStateShape.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ExceptionReturn.h"
+#include "neverd/ir/intrinsics/ARM/GameBoyAdvanceBIOS.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/SPU/Effects.h"
 #include "neverd/ir/intrinsics/X86/X86CompressExpand.h"
 #include "neverd/ir/intrinsics/X86/X86FourSource.h"
@@ -880,6 +882,8 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
   StackAllocationSizeHelper.clear();
   StackCheckHelper.clear();
   X86DivideErrorHelper.clear();
+  GBADivisionHelper.clear();
+  GBASqrtHelper.clear();
   FloatToIntegerHelpers.clear();
   RoundEvenHelpers.clear();
   FloatExtremaHelpers.clear();
@@ -967,6 +971,14 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
         X86DivideErrorHelper.empty())
       X86DivideErrorHelper = GlobalIdentifierAllocator.allocate(
           X86DivideErrorCHelper, "nd_divide_error");
+    if (E.Kind == ExprKind::Call && gba::isDivision(E.IntrinsicId) &&
+        GBADivisionHelper.empty())
+      GBADivisionHelper = GlobalIdentifierAllocator.allocate(
+          intrinsicName(Intrinsic::ArmGBADiv), "nd_gba_div");
+    if (E.Kind == ExprKind::Call && E.IntrinsicId == Intrinsic::ArmGBASqrt &&
+        GBASqrtHelper.empty())
+      GBASqrtHelper = GlobalIdentifierAllocator.allocate(
+          intrinsicName(Intrinsic::ArmGBASqrt), "nd_gba_sqrt");
     if (E.Kind == ExprKind::UnaryOp && E.Op == NdOp::LZCOUNT &&
         !E.Operands.empty() && E.Operands[0]) {
       const unsigned Bits =
@@ -1218,6 +1230,29 @@ void HighCWriter::writeMemoryHelpers() {
   }
   if (!X86DivideErrorHelper.empty())
     writeX86DivideErrorCHelper(OS, X86DivideErrorHelper, Opts.TheArch);
+  if (!GBASqrtHelper.empty())
+    OS << "static inline uint32_t " << GBASqrtHelper
+       << "(uint32_t input) {\n"
+          "    uint32_t root = 0;\n"
+          "    for (uint32_t bit = "
+       << gba::kFirstRootBit
+       << "u; bit; bit >>= 1) {\n"
+          "        uint32_t trial = root | bit;\n"
+          "        if (trial * trial <= input)\n"
+          "            root = trial;\n"
+          "    }\n"
+          "    return root;\n"
+          "}\n\n";
+  if (!GBADivisionHelper.empty()) {
+    // A zero divisor has no specified returning BIOS result. Widen the
+    // dividend before division to handle INT_MIN / -1 without C overflow.
+    OS << "static inline uint32_t " << GBADivisionHelper
+       << "(int32_t numerator, int32_t denominator) {\n"
+          "    if (!denominator)\n"
+          "        __builtin_trap();\n"
+          "    return (uint32_t)((int64_t)numerator / denominator);\n"
+          "}\n\n";
+  }
   for (const auto &[Key, Name] : FloatToIntegerHelpers) {
     auto [Bits, FloatBits, Signed] = Key;
     c_float::writeConversion(

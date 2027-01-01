@@ -487,10 +487,8 @@ void bindColdFragments(BinaryImage &Img) {
           TrapParts.erase(Target);
       });
     }
-    for (va_t Slot : Img.CodePtrRelocSlots)
-      if (const std::optional<va_t> Target =
-              normalizedRelocatedCodeTarget(Img, Slot))
-        TrapParts.erase(*Target);
+    visitRelocatedCodeTargets(
+        Img, [&](va_t, va_t Target) { TrapParts.erase(Target); });
   }
   // Fragments whose code a parent can take as its own: one with landing
   // pads only when the parent takes its call sites too (below).

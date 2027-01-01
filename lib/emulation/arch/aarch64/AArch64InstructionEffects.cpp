@@ -231,6 +231,19 @@ llvm::Error getAArch64InstructionEffects(
   // CNT also names optional integer and scalable-vector instructions.
   if (I.id == AARCH64_INS_CNT && !isCountVectorBits(Word))
     return llvm::make_error<UnsupportedExecutionError>();
+  // Only the baseline fixed-width forms. The indexed multiplier is
+  // a halfword or word. Three-vector products also support byte lanes.
+  if (I.id == AARCH64_INS_MUL || I.id == AARCH64_INS_MLA ||
+      I.id == AARCH64_INS_MLS) {
+    const bool Plain = I.id == AARCH64_INS_MUL;
+    const bool Packed =
+        Plain ? isVectorMultiply(Word) : isVectorAccumulate(Word);
+    const bool Indexed =
+        Plain ? isIndexedMultiply(Word) : isIndexedAccumulate(Word);
+    const auto Size = Word & ProductSizeMask;
+    if (Size == ProductSizeMask || (!Packed && !(Indexed && Size)))
+      return llvm::make_error<UnsupportedExecutionError>();
+  }
   if (Kind == System &&
       !((I.id == AARCH64_INS_MRS && isReadThreadPointer(Word)) ||
         (I.id == AARCH64_INS_MRS && isReadCacheType(Word)) ||

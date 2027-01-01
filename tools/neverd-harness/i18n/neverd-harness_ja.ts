@@ -8396,6 +8396,10 @@ Notes, scripts and reports appear here.</source>
         <translation>更新を確認しています…</translation>
     </message>
     <message>
+        <source>Could not start the NeverD update. The current installation was not changed.</source>
+        <translation>NeverD の更新を開始できませんでした。現在のインストールに変更はありません。</translation>
+    </message>
+    <message>
         <source>Downloaded package: %1
 Install with: %2</source>
         <translation>ダウンロードしたパッケージ: %1

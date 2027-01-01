@@ -50,6 +50,38 @@ BinaryImage makeCodeFixture(va_t Entry, std::vector<uint8_t> Bytes) {
   return Img;
 }
 
+TEST(FunctionAdmission, GuessedEntriesKeepOnlyUnconfirmedAddresses) {
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  const auto Guess = [&](va_t A) {
+    Symbol S = Symbol::makeFunc(A);
+    S.IsBoundaryGuess = true;
+    Img.Symbols.push_back(std::move(S));
+  };
+  for (va_t A : {0x1000, 0x1010, 0x1020, 0x1030, 0x1040, 0x1050, 0x1060})
+    Guess(A);
+  // This symbol was renamed in place. The preceding aliases still have
+  // their automatic names, even where a real symbol follows them later.
+  Img.Symbols.back().Name = "renamed";
+  Guess(0x1010);
+  Img.Symbols.push_back(Symbol::makeFunc(0x1010));
+  Guess(0x1020);
+  Img.Symbols.push_back(Symbol::makeFunc(0x1070));
+  Img.Symbols.push_back(Symbol::makeFunc(0x1020));
+  Img.Exports.emplace_back().Addr = 0x1030;
+  Img.KnownCodeRanges = {{0x1040, 0x1048}, {0x1040, 0x1050}, {0x1050, 0x1058}};
+  Img.ContinuationCodeStarts.insert(0x1050);
+  EXPECT_EQ(Img.boundaryGuessFunctionStarts(),
+            (std::set<va_t>{0x1000, 0x1050}));
+  Img.CodeNamedFunctionStarts.insert(0x1000);
+  EXPECT_EQ(Img.boundaryGuessFunctionStarts(), (std::set<va_t>{0x1050}));
+
+  Img.Arch = Arch::ARM;
+  Img.Mode = InstructionMode::Thumb;
+  Guess(0x1001);
+  EXPECT_EQ(Img.boundaryGuessFunctionStarts(), (std::set<va_t>{0x1050}));
+}
+
 TEST(FunctionAdmission, CallTargetsKeepTheirOrderAcrossSparseAndDenseSweeps) {
   const auto Check = [](std::vector<va_t> Targets) {
     const std::set<va_t> Expected(Targets.begin(), Targets.end());
@@ -316,6 +348,49 @@ TEST(FunctionAdmission, UnwindlessNonLeafCandidateRemainsAFunction) {
     }
 }
 
+TEST(FunctionAdmission, OrderedEntryFilteringPreservesAliasesAndOwnership) {
+  auto Img = makeCodeFixture(0x1000, std::vector<uint8_t>(96, 0x90));
+  auto &EH = Img.ExceptionMetadata;
+  const auto Add = [&](va_t Begin, RuntimeFunctionKind Kind, va_t Size) {
+    ExceptionFunction F;
+    F.Kind = Kind;
+    F.CodeRange = {Begin, Begin + Size};
+    F.ParseStatus = ExceptionParseStatus::Complete;
+    EH.Functions.push_back(F);
+  };
+  for (va_t A : {0x1000, 0x1010, 0x1020, 0x1040, 0x1080})
+    Add(A, RuntimeFunctionKind::Primary, 8);
+  // The shorter chained record sorts first but has an independent primary.
+  Add(0x1010, RuntimeFunctionKind::Chained, 4);
+  Add(0x1030, RuntimeFunctionKind::Chained, 4);
+  EH.rebuildIndex();
+  Img.ContinuationCodeStarts = {0x1011, 0x1020};
+  Img.DataInCode.insert(0x1040);
+  for (va_t A : {0x1030, 0x1010, 0x1020, 0x1000, 0x1010, 0x1011, 0x1040})
+    Img.Symbols.push_back(Symbol::makeFunc(A));
+  const auto &S = Img.Symbols;
+  const auto Check = [&] {
+    std::vector<va_t> Expected;
+    for (va_t A : EH.PrimaryFunctionEntries)
+      if (A && Img.isFunctionEntryCandidateAt(A))
+        Expected.push_back(A);
+    EXPECT_EQ(Img.getPrimaryFunctionEntryCandidates(), Expected);
+    EXPECT_EQ(Expected, (std::vector<va_t>{0x1000, 0x1010}));
+  };
+  Check();
+  // Symbol lookup excludes fragments but does not require executable data.
+  EXPECT_EQ(Img.getFunctionSymbols(),
+            (std::vector<const Symbol *>{&S[3], &S[1], &S[4], &S[6]}));
+  EH.Functions.back().ParseStatus = ExceptionParseStatus::Malformed;
+  EXPECT_EQ(Img.getFunctionSymbols(),
+            (std::vector<const Symbol *>{&S[3], &S[1], &S[4], &S[0], &S[6]}));
+  EH.PossibleContinuations.reset();
+  EH.Functions.back().ParseStatus = ExceptionParseStatus::Complete;
+  Check();
+  EXPECT_EQ(Img.getFunctionSymbols(),
+            (std::vector<const Symbol *>{&S[3], &S[1], &S[4], &S[6]}));
+}
+
 TEST(FunctionAdmission, ContinuationsShareOnlyAnInstructionModeTag) {
   const auto Check = [](Arch Target, InstructionMode Mode, bool Tagged) {
     BinaryImage Img;
@@ -325,6 +400,8 @@ TEST(FunctionAdmission, ContinuationsShareOnlyAnInstructionModeTag) {
       Img.ContinuationCodeStarts = {Address};
       EXPECT_TRUE(Img.isFunctionContinuationAt(Address));
       EXPECT_EQ(Img.isFunctionContinuationAt(Address ^ 1), Tagged);
+      Img.Symbols = {Symbol::makeFunc(Address), Symbol::makeFunc(Address ^ 1)};
+      EXPECT_EQ(Img.getFunctionSymbols().size(), Tagged ? 0u : 1u);
       EXPECT_FALSE(Img.isFunctionContinuationAt(0x1002));
     }
     Img.ContinuationCodeStarts.clear();

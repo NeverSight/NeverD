@@ -8396,6 +8396,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Suche nach Updates…</translation>
     </message>
     <message>
+        <source>Could not start the NeverD update. The current installation was not changed.</source>
+        <translation>Das NeverD-Update konnte nicht gestartet werden. Die aktuelle Installation blieb unverändert.</translation>
+    </message>
+    <message>
         <source>Downloaded package: %1
 Install with: %2</source>
         <translation>Heruntergeladenes Paket: %1

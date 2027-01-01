@@ -1,6 +1,6 @@
 **Languages**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: cbdc66ef1a09cd8e8565d7759ca60d16820599b261e2f9ee49966a6f74af175b -->
+<!-- i18n-source: c0788a2ab798f04f35b63c42d39ab22e4bea54ed4c559e3e02df28c57c8ee8b7 -->
 
 [← NeverD プロジェクト](project.md)
 
@@ -19,7 +19,7 @@ Linux と Windows の完全なデスクトップ版パッケージには、引�
 
 **Windows へのインストール。** お使いのコンピューターに合わせて、`<arch>` に `x64` または `arm64` を選択してください。どちらのデスクトップ版パッケージにもシグネチャデータベースが含まれています。
 
-- **インストーラー（推奨）：** `neverd-<version>-windows-<arch>-setup.exe` を実行します。既定では管理者権限を要求し、すべてのユーザー向けに `%ProgramFiles%\NeverD` へインストールします。現在のユーザーのみを対象に `%LOCALAPPDATA%\Programs\NeverD` へインストールすることもできます。NeverD と NeverD Harness のスタートメニューショートカットが作成され、既定ではデスクトップショートカットの作成と、コマンドラインツールの PATH への追加も行われます。新しいインストーラーを実行すると上書きアップグレードできます。アンインストールするには、Windows の設定 → アプリを使用します。AppData 内のユーザーデータは保持されます。
+- **インストーラー（推奨）：** `neverd-<version>-windows-<arch>-setup.exe` を実行します。既定では管理者権限を要求し、すべてのユーザー向けに `%ProgramFiles%\NeverD` へインストールします。現在のユーザーのみを対象に `%LOCALAPPDATA%\Programs\NeverD` へインストールすることもできます。NeverD と NeverD Harness のスタートメニューショートカットが作成され、既定ではデスクトップショートカットの作成と、コマンドラインツールの PATH への追加も行われます。内蔵の更新機能は、新しいインストールパッケージを使ってインストール済みのバージョンを自動的に更新します。新しいインストーラーを手動で実行して上書き更新することもできます。アンインストールするには、Windows の設定 → アプリを使用します。AppData 内のユーザーデータは保持されます。
 - **ポータブル ZIP：** `neverd-<version>-windows-<arch>.zip` の内容をすべて空のフォルダーに展開し、`bin\neverd-gui.exe` または `bin\neverd-harness-gui.exe` を実行します。ZIP 版ではショートカットは作成されません。
 - **PowerShell CLI：** `irm https://raw.githubusercontent.com/NeverSight/NeverD/HEAD/install.ps1 | iex` を実行すると、ターミナルワークスペースを含むスタンドアロンのコマンドラインツールのみがインストールされます。
 

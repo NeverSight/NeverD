@@ -160,6 +160,10 @@ private:
   struct MutableFile {
     std::vector<uint8_t> Bytes;
     bool Changed = false;
+    // Path-backed snapshots retain their declared 4 KiB granularity. Memfds
+    // use the guest page and keep seals on the object shared by duplicates.
+    uint64_t PageSize = MemoryFilePageSize;
+    std::optional<uint32_t> Seals;
     std::optional<LinuxFileMetadata> Metadata;
     // Fresh shmem preallocations count towards st_blocks but remain holes
     // for SEEK_DATA. The two sets are disjoint.
@@ -358,6 +362,7 @@ private:
   // Open descriptions and write grants retain their keys across name changes.
   std::optional<std::map<std::string, std::string>> FileNames;
   std::map<std::string, uint64_t> CreatedFileLimits;
+  uint32_t MemFDCreated = 0;
   std::map<std::string, uint32_t> FileCreationCounts;
   uint32_t FileRenameCount = 0;
   uint32_t FileUnlinkCount = 0;
@@ -432,7 +437,12 @@ private:
   static std::optional<uint64_t> unsupported(ProcessResult &Result,
                                              const char *Reason);
   uint32_t nextDescriptor(uint32_t Minimum = 0) const;
-  llvm::Expected<Pathname> readPath(uint64_t Address, bool AllowEmpty = false);
+  llvm::Expected<Pathname> readPath(uint64_t Address, bool AllowEmpty = false,
+                                    uint64_t Limit = FilePathLimit);
+  llvm::Expected<std::optional<uint64_t>>
+  createMemFD(uint64_t Address, uint32_t Flags,
+              const std::optional<LinuxKernelOptions> &Kernel,
+              ProcessResult &Result);
   llvm::Expected<std::optional<uint64_t>> readAttributeName(uint64_t Address,
                                                             std::string &Name);
   // A lookup either produces a path, returns a Linux errno or records
@@ -465,7 +475,14 @@ private:
                                                      ProcessResult &Result);
   llvm::Expected<std::optional<uint64_t>>
   open(uint64_t Address, uint32_t Flags, uint32_t Mode, ProcessResult &Result,
-       uint32_t Directory = AtCurrentDirectory);
+       uint32_t Directory = AtCurrentDirectory,
+       std::optional<uint32_t> Resolve = std::nullopt);
+  llvm::Expected<std::optional<uint64_t>>
+  openAt2(uint32_t Directory, uint64_t Address, uint64_t How, uint64_t Size,
+          const std::optional<LinuxKernelOptions> &Kernel,
+          ProcessResult &Result);
+  PathWalk walkOpenAt2(llvm::StringRef Name, uint32_t Directory, uint32_t Flags,
+                       uint32_t Resolve, ProcessResult &Result) const;
   llvm::Expected<std::optional<uint64_t>>
   getWorkingDirectory(uint64_t Address, uint64_t Size, ProcessResult &Result);
   llvm::Expected<std::optional<uint64_t>> unlinkPath(uint32_t DirectoryFD,

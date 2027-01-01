@@ -11,6 +11,7 @@
 #include "neverd/backend/c/CSourceMap.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
+#include "neverd/ir/high/HighSourceFlow.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/loader/BinaryImage.h"
 
@@ -218,6 +219,68 @@ static unsigned next_count(unsigned value) {
     return value;
 }
 )" + executionHarness(Checks);
+}
+
+TEST(HighCIntegerWidths, ADeadFetchStillAddsExactlyOnce) {
+  const auto Word = NdType::makeInt(8, false);
+  const auto Pointer = NdType::makePtr(Word);
+  auto Body = [&](bool Read, uint64_t Amount) {
+    HighFunc F;
+    F.Name = "increment";
+    F.Params = {{"p", Pointer}};
+    F.ReturnType = Word;
+    MedVar Old;
+    Old.Kind = MedVar::Temp;
+    Old.TheArch = Arch::X64;
+    Old.Id = 12;
+    Old.Size = 8;
+    HighStmt Add;
+    Add.Kind = StmtKind::Assign;
+    Add.Addr = 0x1100;
+    Add.Dst = HighExpr::makeVar(Old, Word);
+    Add.Val = HighExpr::makeBinop(NdOp::ATOMIC_ADD, parameter(0, Pointer),
+                                  HighExpr::makeConst(Amount, 8));
+    Add.Val->Type = Word;
+    Add.Val->MemoryOrdering = NdMemoryOrdering::SequentiallyConsistent;
+    F.Body.push_back(Add);
+    returnValue(F, Read ? HighExpr::makeVar(Old, Word)
+                        : HighExpr::makeConst(0, 8));
+    return F;
+  };
+  auto F = Body(false, 1);
+  ASSERT_TRUE(eliminateHighDeadPhiCopies(F));
+  ASSERT_EQ(F.Body.front().Kind, StmtKind::ExprStmt);
+  EXPECT_EQ(F.Body.front().Addr, 0x1100u);
+  EXPECT_FALSE(F.Body.front().Dst);
+  ASSERT_TRUE(F.Body.front().Val);
+  EXPECT_EQ(F.Body.front().Val->Op, NdOp::ATOMIC_ADD);
+  EXPECT_FALSE(eliminateHighDeadPhiCopies(F));
+  const auto Source = emitFunctions({F});
+  EXPECT_NE(Source.find("lock addq"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("lock xadd"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("\"memory\", \"cc\""), std::string::npos) << Source;
+  auto Live = Body(true, 1);
+  EXPECT_FALSE(eliminateHighDeadPhiCopies(Live));
+  EXPECT_NE(emitFunctions({Live}).find("lock xaddq"), std::string::npos);
+  auto Named = Body(false, 1);
+  Named.Body.front().KeepsName = true;
+  EXPECT_FALSE(eliminateHighDeadPhiCopies(Named));
+  auto Conditional = Body(false, 1);
+  HighStmt If;
+  If.Kind = StmtKind::If;
+  If.Cond = parameter(0, Pointer);
+  If.Body.push_back(Conditional.Body.back());
+  If.Body.front().RetVal = Conditional.Body.front().Dst;
+  Conditional.Body.insert(Conditional.Body.begin() + 1, std::move(If));
+  EXPECT_FALSE(eliminateHighDeadPhiCopies(Conditional));
+  auto Segment = Body(false, 1);
+  Segment.Body.front().Val->MemoryAddressSpace = NdMemoryAddressSpace::X86GS;
+  ASSERT_TRUE(eliminateHighDeadPhiCopies(Segment));
+  EXPECT_NE(emitFunctions({Segment}).find("lock xaddq %0, %%gs:(%1)"),
+            std::string::npos);
+  auto Large = Body(false, uint64_t{1} << 32);
+  eliminateHighDeadPhiCopies(Large);
+  EXPECT_NE(emitFunctions({Large}).find("lock xaddq"), std::string::npos);
 }
 
 TEST(HighCIntegerWidths, BitsOfADoubleKeepTheirSourceLocations) {
@@ -551,6 +614,73 @@ TEST(HighCIntegerWidths, MemoryUpdatesWrapAtTheirStoredWidth) {
   const auto Source = emitFunctions(Functions) + executionHarness(Checks);
   for (llvm::StringRef Optimization : {"-O0", "-O2"})
     compileAndExecute(Source, false, true, Optimization);
+}
+
+TEST(HighCIntegerWidths, AnEnumSwitchCanTestOtherRegisterValues) {
+  auto Mode = NdType::makeNamedRecord("Mode", 4, true);
+  Mode->FieldDisplayNames = {"Idle", "Ready"};
+  Mode->FieldDisplayOffsets = {0, 1};
+  const auto Word = NdType::makeInt(4);
+  auto Arm = [](unsigned Result) {
+    HighFunc F;
+    returnValue(F, HighExpr::makeConst(Result, 4));
+    return F.Body;
+  };
+  auto Make = [&](const char *Name, va_t Entry, bool Extra) {
+    HighFunc F;
+    F.Name = Name;
+    F.Entry = Entry;
+    F.ReturnType = Word;
+    F.Params = {{"mode", Mode}};
+    HighStmt S;
+    S.Kind = StmtKind::Switch;
+    S.SwitchExpr = parameter(0, Word);
+    S.Cases.push_back({0, Arm(3)});
+    S.Cases.push_back({1, Arm(5)});
+    if (Extra)
+      S.Cases.push_back({9, Arm(7)});
+    S.DefaultBody = Arm(11);
+    F.Body.push_back(std::move(S));
+    return F;
+  };
+  HighFunc Guarded = Make("guarded", 0x3000, true);
+  Guarded.Body = Arm(11);
+  for (unsigned Value : {9u, 1u}) {
+    HighStmt Test;
+    Test.Kind = StmtKind::If;
+    Test.Cond = HighExpr::makeBinop(NdOp::INT_NOTEQUAL, parameter(0, Word),
+                                    HighExpr::makeConst(Value, 4));
+    Test.Body = std::move(Guarded.Body);
+    Guarded.Body = {std::move(Test)};
+  }
+  returnValue(Guarded, HighExpr::makeConst(5, 4));
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  Options.RecordDefinitions = [](const std::vector<TypeRef> &) {
+    CRecordDefinitions D;
+    D.Text = "enum Mode { Idle, Ready };\n";
+    D.Enumerations = {"Mode"};
+    return D;
+  };
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit(
+      {Make("extended", 0x1000, true), Make("closed", 0x2000, false), Guarded},
+      OS, Options));
+  EXPECT_NE(Source.find("switch (mode)"), std::string::npos) << Source;
+  EXPECT_EQ(llvm::StringRef(Source).count("case Ready:"), 3u) << Source;
+  EXPECT_EQ(llvm::StringRef(Source).count("case 9:"), 2u) << Source;
+  const auto Program = Source + R"c(
+int main(void) {
+  return extended(Idle) != 3 || extended(Ready) != 5 ||
+         extended((Mode)9) != 7 || extended((Mode)12) != 11 ||
+         closed(Idle) != 3 || closed(Ready) != 5 || closed((Mode)9) != 11 ||
+         guarded(Ready) != 5 || guarded((Mode)9) != 5 || guarded(Idle) != 11;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program, {Level, "-Werror"});
 }
 
 TEST(HighCIntegerWidths, NamedFieldArithmeticUsesModularOperations) {

@@ -13,6 +13,8 @@
 #include "../FunctionDiscoveryDetail.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/intrinsics/ARM/ARM7Memory.h"
+#include "neverd/ir/intrinsics/ARM/GameBoyAdvanceBIOS.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCStartup.h"
 #include "neverd/lift/ARM/ARMRegs.h"
@@ -172,6 +174,26 @@ struct ControlStep {
 /// exit_group.  Neither returns.
 bool isExitSyscall(uint32_t Number) { return Number == 1 || Number == 248; }
 
+// A cartridge LDR can name any byte of the aligned word. Test immutability
+// at the address actually read, before interpreting its value as code.
+std::optional<uint32_t> literalWord(const BinaryImage &Img, va_t Address,
+                                    bool RequireFixed) {
+  unsigned Rotate = 0;
+  if (Img.ARMGameBoyAdvance) {
+    const auto Read = arm7RotatedLoad(Address, sizeof(uint32_t));
+    Address = Read.Address;
+    Rotate = Read.Rotate;
+  }
+  if (RequireFixed &&
+      (Address % sizeof(uint32_t) ||
+       !Img.readOnlyAfterRelocations(Address, sizeof(uint32_t))))
+    return std::nullopt;
+  const auto *Bytes = Img.readVA(Address, sizeof(uint32_t));
+  if (!Bytes)
+    return std::nullopt;
+  return llvm::rotr(readLE<uint32_t>(Bytes), Rotate);
+}
+
 /// The value a `mov`/`movw` or a PC-relative `ldr` gives register r7, the
 /// system call number, or nothing when it gives r7 some other value.
 std::optional<uint32_t> r7Value(const cs_insn &Insn, InstructionMode Mode,
@@ -185,8 +207,7 @@ std::optional<uint32_t> r7Value(const cs_insn &Insn, InstructionMode Mode,
     return static_cast<uint32_t>(Arm.operands[1].imm);
   if (Insn.id == ARM_INS_LDR)
     if (const auto Literal = armLiteralRead(Insn, Mode))
-      if (const uint8_t *Bytes = Img.readVA(Literal->first, 4))
-        return readLE<uint32_t>(Bytes);
+      return literalWord(Img, Literal->first, Img.ARMGameBoyAdvance);
   return std::nullopt;
 }
 
@@ -201,10 +222,10 @@ pcRelativeWord(const cs_insn &Insn, InstructionMode Mode,
   const auto Literal = armLiteralRead(Insn, Mode);
   if (!Literal || Literal->second - Literal->first != 4)
     return std::nullopt;
-  const uint8_t *Bytes = Img.readVA(Literal->first, 4);
-  if (!Bytes)
+  const auto Word = literalWord(Img, Literal->first, Img.ARMGameBoyAdvance);
+  if (!Word)
     return std::nullopt;
-  return std::make_pair(Arm.operands[0].reg, readLE<uint32_t>(Bytes));
+  return std::make_pair(Arm.operands[0].reg, *Word);
 }
 
 /// The register `add rN, pc` (Thumb) or `add rN, pc, rN` (ARM, either
@@ -453,13 +474,10 @@ std::optional<va_t> linkedExchange(const BinaryImage &Img, va_t At) {
     const auto Delta = branch::ArmLoadImm12.extract(Producer);
     const uint32_t Literal =
         branch::ArmPositiveOffset.extract(Producer) ? PC + Delta : PC - Delta;
-    if (Literal % sizeof(uint32_t) ||
-        !Img.readOnlyAfterRelocations(Literal, sizeof(uint32_t)))
-      return std::nullopt;
-    const auto *Word = Img.readVA(Literal, sizeof(uint32_t));
+    const auto Word = literalWord(Img, Literal, /*RequireFixed=*/true);
     if (!Word)
       return std::nullopt;
-    Pointer = readLE<uint32_t>(Word);
+    Pointer = *Word;
   } else if (branch::ArmAddPCImmediate.matches(Producer) ||
              branch::ArmSubtractPCImmediate.matches(Producer)) {
     const uint32_t Delta =
@@ -869,6 +887,7 @@ struct InstructionFacts {
     Conditional = 1u << 3,
     // `blx #imm`: the target runs in the other instruction set.
     SwitchesMode = 1u << 4,
+    // Stops discovery on the executing path, including a BIOS reset.
     Trap = 1u << 5,
     // A supervisor call may clobber registers. Linux svc #0 may exit.
     SupervisorCall = 1u << 6,
@@ -899,6 +918,8 @@ struct InstructionFacts {
   /// `add rN, pc` adds the PC to.
   uint8_t LoadedRegister = kNoRegister;
   uint8_t AddedRegister = kNoRegister;
+  /// An unshifted MOV copies this register to LoadedRegister.
+  uint8_t CopiedRegister = kNoRegister;
   uint8_t CalledRegister = kNoRegister;
   uint8_t ExchangeRegister = kNoRegister;
 
@@ -1472,7 +1493,10 @@ bool indexedCases(const BinaryImage &Img, const InlineDispatch &D,
   // Absolute targets without fixups require a fixed load address.
   // Branch instructions move with the table.
   if (D.Kind == InlineDispatch::Slots::Addresses) {
-    if (!Img.numbersAreAddresses())
+    // A validated cartridge has fixed addresses even without a file
+    // header naming the link address. Writable boot images fail the
+    // fixed-byte check above.
+    if (!Img.numbersAreAddresses() && !Img.ARMGameBoyAdvance)
       return false;
     const auto Entry = Img.ARMCodeModeEntries.lower_bound(D.Table);
     if (Entry != Img.ARMCodeModeEntries.end() && Entry->first < End)
@@ -1518,6 +1542,12 @@ bool indexedCases(const BinaryImage &Img, const InlineDispatch &D,
 
 } // namespace
 
+bool supportsARMIndexedDispatch(const BinaryImage &Img) {
+  return Img.Arch == Arch::ARM && !Img.IsRelocatable &&
+         (Img.isELF() ||
+          (Img.Format == BinaryFormat::Raw && Img.ARMGameBoyAdvance));
+}
+
 std::optional<ARMIndexGuard> armIndexGuard(const cs_insn &Compare) {
   if (!Compare.detail || Compare.id != ARM_INS_CMP)
     return std::nullopt;
@@ -1537,13 +1567,18 @@ std::optional<ARMIndexGuard> armIndexGuard(const cs_insn &Compare) {
 std::vector<va_t> armIndexedTargets(const BinaryImage &Img,
                                     const ARMIndexGuard &Guard,
                                     const cs_insn &Transfer) {
-  if (Img.Arch != Arch::ARM || !Img.isELF() || Img.IsRelocatable ||
-      !Transfer.detail || Transfer.size != arm::kInsnSize ||
-      Guard.Address > UINT32_MAX || Guard.Address % arm::kInsnSize ||
+  if (!supportsARMIndexedDispatch(Img) || !Transfer.detail ||
+      Transfer.size != arm::kInsnSize || Guard.Address > UINT32_MAX ||
+      Guard.Address % arm::kInsnSize ||
       Transfer.address != Guard.Address + arm::kInsnSize ||
       Guard.Count < limits::kMinJumpTableEntries ||
       Guard.Count > limits::kMaxJumpTableEntries)
     return {};
+  if (Img.Format == BinaryFormat::Raw) {
+    const auto *Span = rawARMSpan(Img, Guard.Address, ARMCodeRegionKind::ARM);
+    if (!Span || Span->End < Transfer.address + arm::kInsnSize)
+      return {};
+  }
   InlineDispatch D;
   D.Begin = Guard.Address;
   D.Mode = InstructionMode::ARM;
@@ -1559,6 +1594,36 @@ std::vector<va_t> armIndexedTargets(const BinaryImage &Img,
   for (auto [Address, Mode] : Slots)
     Targets.push_back(Address);
   return Targets;
+}
+
+std::vector<va_t> armCartridgeTargets(const BinaryImage &Img, va_t Address,
+                                      va_t Table, size_t Count, bool Branches) {
+  constexpr auto Pair = 2 * arm::kInsnSize;
+  if (!Img.ARMGameBoyAdvance || Table > UINT32_MAX ||
+      Table < branch::ArmPCOffset + arm::kInsnSize || Table % arm::kInsnSize)
+    return {};
+  const va_t Transfer = Table - branch::ArmPCOffset;
+  const va_t Begin = Transfer - arm::kInsnSize;
+  if (Address < Transfer || Address - Transfer >= arm::kInsnSize)
+    return {};
+  const auto *Bytes = Img.readVA(Begin, Pair);
+  Disassemblers Dec;
+  if (!Bytes || cs_open(CS_ARCH_ARM, CS_MODE_ARM, &Dec.ARM) != CS_ERR_OK ||
+      cs_option(Dec.ARM, CS_OPT_DETAIL, CS_OPT_ON) != CS_ERR_OK ||
+      !(Dec.ARMInsn = cs_malloc(Dec.ARM)))
+    return {};
+  size_t Remaining = Pair;
+  uint64_t At = Begin;
+  auto Next = [&]() {
+    return cs_disasm_iter(Dec.ARM, &Bytes, &Remaining, &At, Dec.ARMInsn);
+  };
+  if (!Next())
+    return {};
+  const auto Guard = armIndexGuard(*Dec.ARMInsn);
+  if (!Guard || Guard->Count != Count || !Next() ||
+      (Dec.ARMInsn->id == ARM_INS_ADD) != Branches)
+    return {};
+  return armIndexedTargets(Img, *Guard, *Dec.ARMInsn);
 }
 
 struct ARMModeDiscovery::State {
@@ -2175,6 +2240,13 @@ InstructionFacts ARMModeDiscovery::State::decodeFacts(va_t Cur,
         Insn->detail->arm.operands[0].type == ARM_OP_IMM &&
         Insn->detail->arm.operands[0].imm == 0)))
     F.Flags |= InstructionFacts::SupervisorCall;
+  if (Img.ARMGameBoyAdvance && Insn->id == ARM_INS_SVC &&
+      Insn->detail->arm.op_count == 1 &&
+      Insn->detail->arm.operands[0].type == ARM_OP_IMM &&
+      gba::resetService(gba::serviceNumber(Insn->detail->arm.operands[0].imm,
+                                           Mode == InstructionMode::Thumb)) !=
+          Intrinsic::None)
+    F.Flags |= InstructionFacts::Trap;
   uint16_t Read[64], Written[64];
   uint8_t ReadCount = 0, WriteCount = 0;
   if (cs_regs_access(Handle, Insn, Read, &ReadCount, Written, &WriteCount) ==
@@ -2197,7 +2269,8 @@ InstructionFacts ARMModeDiscovery::State::decodeFacts(va_t Cur,
       F.R7 = *Value;
     }
   }
-  if (const auto Literal = armLiteralRead(*Insn, Mode)) {
+  if (const auto Literal =
+          armLiteralRange(*Insn, Mode, Img.ARMGameBoyAdvance)) {
     F.Flags |= InstructionFacts::ReadsLiteral;
     // Within the reach of a PC-relative load, which wraps as the address
     // arithmetic does.
@@ -2225,6 +2298,21 @@ InstructionFacts ARMModeDiscovery::State::decodeFacts(va_t Cur,
       F.Flags |= InstructionFacts::TakesAddress;
     }
   }
+  if (Img.ARMGameBoyAdvance && Mode == InstructionMode::ARM &&
+      Insn->id == ARM_INS_MOV && !F.has(InstructionFacts::UnknownWrites)) {
+    const auto &Arm = Insn->detail->arm;
+    if (Arm.cc == ARMCC_AL && Arm.op_count == 2 &&
+        Arm.operands[0].type == ARM_OP_REG &&
+        Arm.operands[1].type == ARM_OP_REG &&
+        Arm.operands[1].shift.type == ARM_SFT_INVALID &&
+        Arm.operands[0].reg >= ARM_REG_R0 &&
+        Arm.operands[0].reg <= ARM_REG_R12 &&
+        Arm.operands[1].reg >= ARM_REG_R0 &&
+        Arm.operands[1].reg <= ARM_REG_R12) {
+      F.LoadedRegister = gprIndex(Arm.operands[0].reg);
+      F.CopiedRegister = gprIndex(Arm.operands[1].reg);
+    }
+  }
   if (const auto Added = pcAddedRegister(*Insn)) {
     F.Flags |= InstructionFacts::AddsPC;
     F.AddedRegister = gprIndex(*Added);
@@ -2243,8 +2331,10 @@ InstructionFacts ARMModeDiscovery::State::decodeFacts(va_t Cur,
       (Mode == InstructionMode::ARM &&
        (Insn->id == ARM_INS_STR || Insn->id == ARM_INS_ADD ||
         Insn->id == ARM_INS_SUB || F.has(InstructionFacts::LoadsWord)));
-  if ((Starting || Continuing) && FollowTables && Img.isELF() &&
-      !Img.IsRelocatable && Dispatch.observe(*Insn, F, Mode))
+  if ((Starting || Continuing) && FollowTables &&
+      supportsARMIndexedDispatch(Img) && Dispatch.observe(*Insn, F, Mode) &&
+      (Img.isELF() || Dispatch.Kind == InlineDispatch::Slots::Addresses ||
+       Dispatch.Kind == InlineDispatch::Slots::Branches))
     Dispatches.try_emplace(Cur, Dispatch);
   return F;
 }
@@ -2611,7 +2701,13 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
           LiteralTransferCandidates.emplace(Address, InstructionMode::ARM);
         }
       }
+      const bool CopiesAddress = F.CopiedRegister != kNoRegister &&
+                                 (KnownAddresses & (1u << F.CopiedRegister));
       KnownAddresses &= ~F.Written;
+      if (CopiesAddress) {
+        KnownAddresses |= uint16_t(1u << F.LoadedRegister);
+        Addresses[F.LoadedRegister] = Addresses[F.CopiedRegister];
+      }
       if (F.has(InstructionFacts::AddsPC) && F.AddedRegister != kNoRegister &&
           (KnownWords & (1u << F.AddedRegister))) {
         const va_t PC =
@@ -2656,7 +2752,13 @@ ARMModeDiscovery::State::decodePaths(std::deque<ModeAt> &Pending,
            F.has(InstructionFacts::UnknownWrites | InstructionFacts::Trap |
                  InstructionFacts::SupervisorCall))) {
         KnownWords = 0;
-        KnownAddresses = 0;
+        // A direct conditional branch leaves registers intact on its
+        // fallthrough. Keep the possible BX destination for mode discovery.
+        // The CFG still has to prove the same pointer on every incoming path.
+        if (!(Img.ARMGameBoyAdvance && Mode == InstructionMode::ARM && IsJump &&
+              !IsCall && Conditional && F.Target != InvalidVA &&
+              !F.has(InstructionFacts::UnknownWrites)))
+          KnownAddresses = 0;
       }
       if (IsCall || IsJump)
         IndexedCallback = InvalidVA;

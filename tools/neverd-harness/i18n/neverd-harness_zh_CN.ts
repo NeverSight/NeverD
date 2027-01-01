@@ -8396,6 +8396,10 @@ Notes, scripts and reports appear here.</source>
         <translation>正在检查更新…</translation>
     </message>
     <message>
+        <source>Could not start the NeverD update. The current installation was not changed.</source>
+        <translation>无法启动 NeverD 更新。未更改现有安装。</translation>
+    </message>
+    <message>
         <source>Downloaded package: %1
 Install with: %2</source>
         <translation>已下载软件包：%1

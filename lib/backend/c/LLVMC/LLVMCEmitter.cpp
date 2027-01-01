@@ -2439,6 +2439,23 @@ void LLVMCWriter::collectLabelTables(const llvm::Module &Mod) {
   }
 }
 
+namespace {
+
+/// A constant global fixes the contents of the slot, including each
+/// element of a storage array. A pointer in that slot can still name
+/// writable data.
+std::string globalStorageType(const llvm::GlobalVariable &Global) {
+  llvm::Type *Type = Global.getValueType();
+  if (auto *Array = llvm::dyn_cast<llvm::ArrayType>(Type))
+    Type = Array->getElementType();
+  std::string Name = typeToCLLVM(Type);
+  if (!Global.isConstant())
+    return Name;
+  return Type->isPointerTy() ? Name + " const" : "const " + Name;
+}
+
+} // namespace
+
 void LLVMCWriter::writeLabelTables(const llvm::Function &Fn) {
   const llvm::Module &Mod = *Fn.getParent();
   for (const auto &Global : Mod.globals()) {
@@ -2452,18 +2469,16 @@ void LLVMCWriter::writeLabelTables(const llvm::Function &Fn) {
     emitIndent(1);
     OS << llvmc::storageAlignment(Global.getValueType(), Mod.getDataLayout(),
                                   Global.getAlign().valueOrOne())
-       << "static " << (Global.isConstant() ? "const " : "");
+       << "static " << globalStorageType(Global) << " " << Name;
     if (const auto *Array =
             llvm::dyn_cast<llvm::ArrayType>(Global.getValueType())) {
-      OS << typeToCLLVM(Array->getElementType()) << " " << Name << "["
-         << Array->getNumElements() << "] = {";
+      OS << "[" << Array->getNumElements() << "] = {";
       for (uint64_t I = 0; I < Array->getNumElements(); ++I)
         OS << (I ? ", " : "")
            << constStr(Init->getAggregateElement(unsigned(I)));
       OS << "};\n";
     } else {
-      OS << typeToCLLVM(Global.getValueType()) << " " << Name << " = "
-         << constStr(Init) << ";\n";
+      OS << " = " << constStr(Init) << ";\n";
     }
     LabelTableOwner = nullptr;
   }
@@ -2538,17 +2553,13 @@ void LLVMCWriter::writeGlobals(llvm::Module &Mod) {
     OS << (Global.hasLocalLinkage() && !RefusedGlobals.count(&Global)
                ? "static "
                : "extern ");
-    if (Global.isConstant())
-      OS << "const ";
     auto *Array = llvm::dyn_cast<llvm::ArrayType>(Global.getValueType());
     const auto *Data = llvm::dyn_cast_or_null<llvm::ConstantDataArray>(
         Global.hasInitializer() ? Global.getInitializer() : nullptr);
     const bool String = Global.isConstant() && Data && Data->isString() &&
                         !parseNdDataSymbol(Global.getName());
-    OS << (String ? "char"
-                  : typeToCLLVM(Array ? Array->getElementType()
-                                      : Global.getValueType()))
-       << " " << globalNameStr(&Global);
+    OS << (String ? "const char" : globalStorageType(Global)) << " "
+       << globalNameStr(&Global);
     if (Array)
       OS << "[" << Array->getNumElements() << "]";
     // An external object whose identifier is not its symbol, as
@@ -2856,9 +2867,7 @@ void LLVMCWriter::writeGlobals(llvm::Module &Mod) {
     if (auto *Array = llvm::dyn_cast<llvm::ArrayType>(GV.getValueType())) {
       if (GV.hasLocalLinkage())
         OS << "static ";
-      if (GV.isConstant())
-        OS << "const ";
-      OS << typeToCLLVM(Array->getElementType()) << " " << Name << "["
+      OS << globalStorageType(GV) << " " << Name << "["
          << Array->getNumElements() << "] = {";
       std::string Elements;
       if (!llvm::isa<llvm::ConstantAggregateZero>(Init))
@@ -2874,9 +2883,7 @@ void LLVMCWriter::writeGlobals(llvm::Module &Mod) {
 
     if (GV.hasLocalLinkage())
       OS << "static ";
-    if (GV.isConstant())
-      OS << "const ";
-    OS << typeToCLLVM(GV.getValueType()) << " " << Name;
+    OS << globalStorageType(GV) << " " << Name;
     if (!llvm::isa<llvm::ConstantAggregateZero>(Init))
       OS << " = " << wrapInitializer(constStr(Init));
     OS << ";\n";
@@ -2984,7 +2991,7 @@ void LLVMCWriter::writeReferencedImageObjects(
       return;
     const uint64_t Size = imageIntegerAccessSize(Ty);
     if (auto Backing = imageByteArrayBacking(Ptr, Size)) {
-      if (EmittedGlobalNames.count(constStr(Backing->first)))
+      if (EmittedGlobalNames.count(globalNameStr(Backing->first)))
         return;
       ByteArrays.emplace(*parseNdDataSymbol(Backing->first->getName()),
                          Backing->first);

@@ -2648,16 +2648,32 @@ def check_embedded_parameters(neverd, folder):
                (0x2B0, "Tfixed_status"), (0x2C0, "Tnotify_done"),
                (0x2D0, "Ttest_first"), (0x2E0, "tsend_flags.cfi"),
                (0x2F0, "tcheck_third.cfi"), (0x300, "tweak_slot.cfi")]
+    # The prefixed linker alias may appear on either side of the
+    # host spelling. Neither repeated labels nor a second FUNC qualify.
+    entries += [(0x310, "Thost_call"), (0x320, "T__kvm_nvhe_host_reverse"),
+                (0x330, "Thost_weak"), (0x340, "Thost_extra"),
+                (0x350, "Thost_conflict"), (0x360, "Thost_split"),
+                (0x370, "Thost_third"), (0x380, "thost_local"),
+                (0x390, "Thost_repeated")]
     slots = [(jt + 4, "ttake_flags.cfi_jt"), (jt + 8, "Tsend_flags"),
              (jt + 16, "Tcheck_third"), (jt + 20, "Wweak_slot"),
              (jt + 24, "tlocal_only.cfi_jt")]
     symbols = entries + slots + [(0x230, "Tsome_alias"), (jt, "T__cfi_jt_start"),
                                  (jt + 28, "T__cfi_jt_end"), (btf, "D__start_rodata"),
                                  (btf, "R__start_BTF")]
+    symbols += [(0x310, "T__kvm_nvhe_host_call"), (0x320, "Thost_reverse"),
+                (0x330, "W__kvm_nvhe_host_weak"), (0x340, "T__kvm_nvhe_host_extra"),
+                (0x340, "tother"), (0x350, "T__kvm_nvhe_host_conflict"),
+                (0x360, "T__kvm_nvhe_host_split"), (0x3A0, "t__kvm_nvhe_host_split"),
+                (0x370, "T__kvm_nvhe_host_third"), (0x380, "T__kvm_nvhe_host_local"),
+                (0x390, "T__kvm_nvhe_host_repeated"), (0x3B0, "thost_repeated")]
     for text in ("take_flags", "local_only", "weak_only", "has_alias",
                  "two_addresses", "two_types", "two_types", "test_third",
                  "load_and_test", "branch_on_third", "test_loaded",
-                 "send_flags", "check_third", "weak_slot"):
+                 "send_flags", "check_third", "weak_slot", "host_call", "host_reverse",
+                 "host_weak", "host_extra", "host_conflict", "host_split", "host_third",
+                 "host_local", "host_repeated", "__kvm_nvhe_host_conflict",
+                 "__kvm_nvhe_host_conflict"):
         # Some producers use FUNC_STATIC even for exported definitions.
         records.extend(struct.pack("<3I", name(text), 12 << 24, 3))
     for text, proto in (("fixed_status", 4), ("notify_done", 5), ("test_first", 5)):
@@ -2672,7 +2688,8 @@ def check_embedded_parameters(neverd, folder):
     # The same name can belong to a different source definition. Testing
     # an incoming w2 disagrees with the two-argument declaration. Testing
     # the value just loaded into w2 does not.
-    for at, first in ((0x270, BTI), (0x280, 0x39C00008), (0x2A0, 0xB9400002)):
+    for at, first in ((0x270, BTI), (0x280, 0x39C00008), (0x2A0, 0xB9400002),
+                      (0x370, BTI)):
         struct.pack_into("<4I", data, at, first, 0x7100045F, 0x1A9F07E0, RET)
     struct.pack_into("<4I", data, 0x290, BTI, 0x34000042, 0x528000E0, RET)
     # A test on live w0 rules out the empty declaration.
@@ -2698,6 +2715,9 @@ def check_embedded_parameters(neverd, folder):
                     assert re.search(r"int32_t take_flags\(void\s*\*\s*owner, int32_t flags\)", text), text
             elif at in (0x2A0, 0x2E0, jt + 4, jt + 8):
                 assert "owner" in text and "flags" in text, (at, text)
+            elif at in (0x310, 0x320):
+                host = "host_call" if at == 0x310 else "host_reverse"
+                assert re.search(r"\bint32_t " + host + r"\([^)]*owner[^)]*,[^)]*flags", text), text
             elif at == 0x2B0:
                 assert re.search(r"\bint32_t fixed_status\((?:void)?\)", text), text
                 assert "return " in text and "Prototype unknown" not in text, text

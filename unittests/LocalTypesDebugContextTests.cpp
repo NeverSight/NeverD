@@ -1878,6 +1878,40 @@ TEST(LocalTypesDebugContext, GivesTheDebugInformationsRecordsTheirMembers) {
   EXPECT_EQ(Own->FieldDisplayOffsets, std::vector<uint16_t>{0});
 }
 
+TEST(LocalTypesDebugContext, PointerFieldsKeepOnlyImmediatePointeeQualifiers) {
+  using namespace neverd;
+  auto Library = std::make_shared<types::TypeLibrary>();
+  ASSERT_TRUE(types::parseCTypes(R"(
+    typedef volatile unsigned Counter;
+    struct Panel {
+      const char *title;
+      char *edit;
+      Counter *ticks;
+      char *const fixed;
+      const char **lines;
+    };
+  )",
+                                 *Library)
+                  .ok());
+  NamesOnlyDebugContext Names;
+  const TypeRef Record = NdType::makeNamedRecord("Panel", 40);
+  sdk::LocalTypesDebugContext Context(Names, Library);
+  Context.completeType(Record);
+  const auto &Fields = Record->FieldDisplayTypes;
+  ASSERT_EQ(Fields.size(), 5u);
+  for (const auto &Field : Fields)
+    ASSERT_TRUE(Field && Field->Kind == NdTypeKind::Ptr && Field->Pointee);
+  EXPECT_TRUE(Fields[0]->DisplayPointeeConst);
+  EXPECT_FALSE(Fields[0]->DisplayPointeeVolatile);
+  EXPECT_FALSE(Fields[1]->DisplayPointeeConst);
+  EXPECT_FALSE(Fields[2]->DisplayPointeeConst);
+  EXPECT_TRUE(Fields[2]->DisplayPointeeVolatile);
+  EXPECT_FALSE(Fields[3]->DisplayPointeeConst);
+  EXPECT_FALSE(Fields[4]->DisplayPointeeConst);
+  ASSERT_EQ(Fields[4]->Pointee->Kind, NdTypeKind::Ptr);
+  EXPECT_TRUE(Fields[4]->Pointee->DisplayPointeeConst);
+}
+
 TEST(LocalTypesDebugContext, PointeeQualifiersBelongToTheIndividualView) {
   using namespace neverd;
   auto Library = std::make_shared<types::TypeLibrary>();

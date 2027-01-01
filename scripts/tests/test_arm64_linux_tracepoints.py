@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 from scripts.pack_android_gki_headers import (
-    component_headers, declarations, public_declarations, source_definitions,
+    component_headers, configured_versions, declarations, public_declarations, source_definitions,
 )
 from scripts.tests.test_arm64_linux_alternatives import (
     BTI, NOP, POP_LR, PUSH_LR, REPLACEMENT_OFFSET, RET, TABLE_OFFSET, branch, make_image,
@@ -198,6 +198,59 @@ def iterator_cases(release, rows):
                              0xF84186A8, 0xAA0103F4, 0xF85F02A0, 0xAA1403E1,
                              0xAA1303E2, 0xD63F0100, 0xC8DFFEA8, step, 0xB5FFFF48] + end
             yield image(release, event=event, code=code), "__traceiter_" + event, step == 0x910062B5
+
+
+def narrow_iterators(release, rows):
+    event = "spmi_read_begin"
+    if (event, "iPvhht", 0, False) not in rows:
+        return
+    name = "__traceiter_" + event
+    signature = (r"\bint32_t " + name + r"\(void\s*\*[^,]*,\s*uint8_t [^,]+,"
+                 r"\s*uint8_t [^,]+,\s*uint16_t [^,)]+\)")
+    # Save w1..w3 without truncation. Only the matching descriptor and
+    # the checked copy to each callback position establish byte widths.
+    code = [0xD503233F, 0xF800865E, 0xA9BD7BFD, 0xA90157F6, 0xA9024FF4,
+            0x910003FD, 0x90000008, 0x91000108 | (0x840 << 10), 0xC8DFFD16,
+            0xB4000176, 0x2A0103F3, 0x2A0203F4, 0x2A0303F5, 0xA94002C8,
+            0x2A1303E1, 0x2A1403E2, 0x2A1503E3, 0xD63F0100, 0xF8418EC8,
+            0xB5FFFF48, 0xA9424FF4, 0xA94157F6, 0x2A1F03E0, 0xA8C37BFD,
+            0xF85F8E5E, 0xD50323BF, RET]
+    data = image(release, event=event, code=code)
+    yield data, ENTRY, name, signature, True
+    other = bytearray(data)
+    other[0x900] ^= 1
+    yield other, ENTRY, name, signature, False
+    code[15] = 0x2A1303E2  # w2 now takes w1's saved copy.
+    yield image(release, event=event, code=code), ENTRY, name, signature, False
+
+
+def exported_iterator(release, rows, versions):
+    event = "rwmmio_read"
+    name = "__traceiter_" + event
+    crc, namespace = versions.get(name, (0, ""))
+    if not crc or namespace or (event, "iPvmhPv", 0, False) not in rows:
+        return
+    # The CRC supplies the public signature independently of the loop.
+    # The saved W register alone does not prove an eight-bit callback.
+    exports, versions, strings = 0x700, 0x710, 0x720
+    labels = [(exports, "R__start_rodata"), (exports, "R__start___ksymtab"),
+              (exports + 12, "R__stop___ksymtab"), (versions, "R__start___kcrctab"),
+              (versions + 4, "R__stop___kcrctab"), (0x760, "R__end_rodata")]
+    code = [0xD503233F, 0xF800865E, 0xA9BD7BFD, 0xA90157F6, 0xA9024FF4,
+            0x910003FD, 0x90000008, 0x91000108 | (0x840 << 10), 0xC8DFFD16,
+            0xB4000176, 0xAA0303F3, 0x2A0203F4, 0xAA0103F5, 0xA94002C8,
+            0xAA1503E1, 0x2A1403E2, 0xAA1303E3, 0xD63F0100, 0xF8418EC8,
+            0xB5FFFF48, 0xA9424FF4, 0xA94157F6, 0x2A1F03E0, 0xA8C37BFD,
+            0xF85F8E5E, 0xD50323BF, RET]
+    data = image(release, extra=labels, event=event, code=code)
+    label = name.encode("ascii") + b"\0"
+    struct.pack_into("<iii", data, exports, ENTRY - exports, strings - exports - 4,
+                     strings + len(label) - exports - 8)
+    struct.pack_into("<I", data, versions, crc)
+    data[strings:strings + len(label) + 1] = label + b"\0"
+    yield data, ENTRY, name, (r"\bint32_t " + name + r"\(void\s*\*[^,]*,\s*uint64_t [^,]+,"
+                              r"\s*uint8_t [^,]+,\s*void\s*\*[^,)]+\)"), True
+
 
 
 def public_cases(types, release):
@@ -506,7 +559,8 @@ def checks(build, release, rows, config, headers):
     full = "CONFIG_IKCONFIG=y" in config and (build / "kernel/config_data.gz").is_file()
     types, direct = {}, []
     aliases = {}
-    public = list(public_declarations(build, config, full, aliases))
+    versions = configured_versions(build, config)
+    public = list(public_declarations(build, config, full, aliases, versions))
     for name, crc, code, registers_only, namespace in public:
         types[name] = (crc, code)
         if registers_only:
@@ -568,6 +622,13 @@ def checks(build, release, rows, config, headers):
             yield blob, entry, name, pointer_pair(name), accepted
     for blob, iterator, accepted in iterator_cases(release, rows):
         yield blob, ENTRY, iterator, pointer_pair(iterator), accepted
+    yield from narrow_iterators(release, rows)
+    yield from exported_iterator(release, rows, versions)
+    # Only the checked loop declares the target. Its local jump slot
+    # carries no separate BTF declaration or type group.
+    for blob, _, name, signature, accepted in narrow_iterators(release, rows):
+        slot = name + ".cfi_jt"
+        yield blob, 0x608, slot, signature.replace(name, name + r"[._]cfi_jt"), accepted
     for blob, entry, name, accepted in public_cases(types, release):
         signature = (r"\bvoid\s*\*\s*" + name +
                      r"\(void\s*\*[^,]+,\s*int32_t [^,]+,\s*int32_t ")
@@ -598,6 +659,8 @@ def check(neverd, build):
                     label = re.escape(name or f"sub_{base + entry:x}")
                     if name and name.startswith("check_preempt_equal_dl$"):
                         label = re.escape(name.split("$")[0]) + r"[$_]" + name.split("$")[1]
+                    if name and name.endswith(".cfi_jt") and mode == "decompile":
+                        label = re.escape(name.replace(".", "_"))
                     if name == "switched_to_dl":
                         label += r"[$_][0-9a-f]{32}"
                     assert re.search(label + r"\(", text), (mode, index, base, text)

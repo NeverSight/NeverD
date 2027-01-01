@@ -32,6 +32,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64SystemHint.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64WritebackMemory.h"
 #include "neverd/ir/intrinsics/ARM/ARMExclusive.h"
+#include "neverd/ir/intrinsics/ARM/GameBoyAdvanceBIOS.h"
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
@@ -146,6 +147,52 @@ inline bool aarch64SVECPAMedShapeIsValid(const MedOp &Op) {
          aarch64_sve::cpaOperation(
              static_cast<Intrinsic>(Op.Inputs[0].ConstVal))
              .has_value();
+}
+
+/// A BIOS arithmetic value has one full register result. The scratch
+/// registers of Sqrt are described separately so unused ones can disappear.
+inline bool gbaSqrtMedShapeIsValid(const MedOp &Op) {
+  if (!hasValidMedIntrinsicId(Op) || Op.NumInputs < 2 ||
+      Op.Output.Size != sizeof(uint32_t) ||
+      (Op.Output.Kind != MedVar::Reg && Op.Output.Kind != MedVar::Temp) ||
+      Op.Inputs[1].Size != sizeof(uint32_t) || !Op.IntrinsicOutputs.empty() ||
+      Op.DoesNotReturn || Op.SourceObserved ||
+      Op.MemoryOrdering != NdMemoryOrdering::None ||
+      Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return false;
+  if (Op.Inputs[0].ConstVal == unsigned(Intrinsic::ArmGBASqrt))
+    return Op.NumInputs == 2;
+  return Op.Inputs[0].ConstVal == unsigned(Intrinsic::ArmGBAUnspecified) &&
+         Op.NumInputs == 3 && Op.Inputs[1].isConst() &&
+         Op.Inputs[1].ConstVal == gba::kSqrt && Op.Inputs[2].isConst() &&
+         Op.Inputs[2].Size == sizeof(uint32_t) &&
+         gba::isSqrtScratch(Op.Inputs[2].ConstVal);
+}
+
+/// Div and DivArm read two machine words and define one quotient. The
+/// remaining results are explicit arithmetic in the lift.
+inline bool gbaDivisionMedShapeIsValid(const MedOp &Op) {
+  return hasValidMedIntrinsicId(Op) && Op.NumInputs == 3 &&
+         gba::isDivision(static_cast<Intrinsic>(Op.Inputs[0].ConstVal)) &&
+         Op.Inputs[1].Size == sizeof(uint32_t) &&
+         Op.Inputs[2].Size == sizeof(uint32_t) &&
+         Op.Output.Size == sizeof(uint32_t) &&
+         (Op.Output.Kind == MedVar::Reg || Op.Output.Kind == MedVar::Temp) &&
+         Op.IntrinsicOutputs.empty() &&
+         Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+         Op.MemoryOrdering == NdMemoryOrdering::None;
+}
+
+/// ARM7TDMI LDRSH takes an address and writes a full register even when
+/// the address is odd and only a signed byte is read.
+inline bool arm7LdrshMedShapeIsValid(const MedOp &Op) {
+  return hasValidMedIntrinsicId(Op) && Op.NumInputs == 2 &&
+         Op.Inputs[0].ConstVal == static_cast<unsigned>(Intrinsic::Arm7Ldrsh) &&
+         Op.Inputs[1].Size == 4 && Op.Output.Size == 4 &&
+         (Op.Output.Kind == MedVar::Reg || Op.Output.Kind == MedVar::Temp) &&
+         Op.IntrinsicOutputs.empty() &&
+         Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+         Op.MemoryOrdering == NdMemoryOrdering::None;
 }
 
 /// A narrow exclusive load defines just the bytes the lift then extends.

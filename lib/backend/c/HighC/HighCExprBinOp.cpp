@@ -17,6 +17,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/backend/Limits.h"
+#include "neverd/ir/DeclaredType.h"
 #include "neverd/ir/high/HighIntegerProjection.h"
 
 #include "llvm/Support/ErrorHandling.h"
@@ -1263,6 +1264,23 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
         isStringLiteralText(LHS) || printsPointer(*E.Operands[0], LHS);
     const bool RightPointer =
         isStringLiteralText(RHS) || printsPointer(*E.Operands[1], RHS);
+    // Unrelated pointer declarations can still carry the same machine
+    // address. Keep direct equality for compatible pointers and void *.
+    if (LeftPointer && RightPointer) {
+      auto Pointer = [&](const HighExpr &Value, llvm::StringRef Text) {
+        std::string Storage;
+        bool Unspelled = false;
+        return argumentPointerType(Value, plainText(Text, Storage), Unspelled);
+      };
+      const TypeRef Left = Pointer(*E.Operands[0], LHS);
+      const TypeRef Right = Pointer(*E.Operands[1], RHS);
+      if (Left && Left->Kind == NdTypeKind::Ptr && Right &&
+          Right->Kind == NdTypeKind::Ptr && !pointsToVoid(Left) &&
+          !pointsToVoid(Right) && !sameDeclaredType(Left, Right)) {
+        LHS = "(uintptr_t)" + castOperandText(LHS);
+        RHS = "(uintptr_t)" + castOperandText(RHS);
+      }
+    }
     if (LeftPointer && !RightPointer && !isScalarZero(B))
       LHS = "(uintptr_t)(" + LHS + ")";
     if (RightPointer && !LeftPointer && !isScalarZero(A))
@@ -1418,15 +1436,29 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
       }
       return {};
     };
-    auto CastOp = [&](const HighExpr *Op) {
+    auto CastOp = [&](const HighExpr *Op, const std::string &OperandText) {
       // Machine comparisons zero-extend narrower operands before applying
       // their signedness, matching the MedLLVM interpretation.
       const uint16_t OpSize =
           Op->Type ? Op->Type->Size
                    : (Op->Kind == ExprKind::Var ? Op->Var.Size : 0);
-      if (Comparison && OpSize && OpSize < CmpSize)
-        return "(" + UTy + ")(" + typeToC(NdType::makeInt(OpSize, false)) +
-               ")" + exprStr(*Op, 99);
+      // A word can print as a pointer local or record member. Order its
+      // address bits even for unrelated pointers, taking the machine width
+      // before applying the comparison's signedness.
+      const bool Address =
+          Comparison &&
+          (Op->Kind == ExprKind::Var || Op->Kind == ExprKind::Phi ||
+           Op->Kind == ExprKind::Load) &&
+          printsPointer(*Op, OperandText);
+      const bool Widen = Comparison && OpSize && OpSize < CmpSize;
+      if (Address || Widen) {
+        std::string Bits = Address
+                               ? "(uintptr_t)" + castOperandText(OperandText)
+                               : exprStr(*Op, 99);
+        if (Widen)
+          Bits = "(" + typeToC(NdType::makeInt(OpSize, false)) + ")" + Bits;
+        return "(" + UTy + ")" + Bits;
+      }
       if (isScalarZero(Op))
         return std::string("0");
       // A signed division's literal reads as the number its word holds, as
@@ -1522,8 +1554,8 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
         return Text;
       return "(" + UTy + ")" + Text;
     };
-    LHS = CastOp(L);
-    RHS = CastOp(R);
+    LHS = CastOp(L, LHS);
+    RHS = CastOp(R, RHS);
   }
 
   // Keep the signedness, width and source markers produced by CastOp when a

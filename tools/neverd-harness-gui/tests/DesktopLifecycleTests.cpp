@@ -16,7 +16,6 @@
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
-#include <QLocalServer>
 #include <QProcess>
 #include <QScreen>
 #include <QSettings>
@@ -138,8 +137,12 @@ bool exists(const QString &path) {
 }
 
 void cleanupTests() {
-  QTemporaryDir root;
+  // The platform's TMPDIR plus the full Harness socket name can exceed
+  // sockaddr_un::sun_path on macOS. Use a short, private POSIX fixture.
+  QTemporaryDir root(QStringLiteral("/tmp/neverd-lifecycle-XXXXXX"));
   check(root.isValid(), "cleanup test root");
+  if (!root.isValid())
+    return;
   const QString temporary = root.filePath("tmp");
   const QString runtime = root.filePath("run");
   QDir().mkpath(temporary);

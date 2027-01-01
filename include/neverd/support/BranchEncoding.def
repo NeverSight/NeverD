@@ -83,6 +83,7 @@ NEVERD_BRANCH_FIELD(ArmPositiveOffset, 23, 1)
 NEVERD_BRANCH_FIELD(ArmAddressRegister, 12, 4)
 NEVERD_BRANCH_FIELD(ArmExchangeRegister, 0, 4)
 NEVERD_BRANCH_FORM(ArmBranchExchangeRegister, 0xFFFFFFF0, 0xE12FFF10)
+NEVERD_BRANCH_FORM(ArmBranchExchangeAnyCondition, 0x0FFFFFF0, 0x012FFF10)
 NEVERD_BRANCH_FORM(ArmBranchExchangeIP, 0xFFFFFFFF, 0xE12FFF1C)
 
 // The A32 PLT entry an ELF linker writes: `add ip, pc, #imm`, an optional

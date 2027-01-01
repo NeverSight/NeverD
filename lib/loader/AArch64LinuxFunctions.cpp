@@ -123,6 +123,7 @@ struct DefinitionIndex {
     // Accepted directly from a unique strong text definition, before
     // applying any range-derived signature or following a public slot.
     bool Direct = false;
+    bool NVHEPair = false;
     uint32_t ID = 0;
   };
   std::shared_ptr<const types::BTFIntegerCallIndex> Types;
@@ -153,6 +154,7 @@ DefinitionIndex embeddedDefinitions(const BinaryImage &Image,
   // share a prototype, never a FUNC. Use the dense ID for the first
   // text occurrence, leaving the read-only BTF index unchanged.
   std::vector<size_t> First(types::btfTypeCount(**Index), Count);
+  llvm::SmallDenseMap<uint32_t, size_t, 16> Aliases;
   const auto RecordUntyped = [&](size_t At, llvm::StringRef Text, bool Global) {
     const auto Entry = Kernel.EmbeddedTextStarts[At];
     const auto [Low, High] = Symbols.CFIJumpTable;
@@ -170,6 +172,21 @@ DefinitionIndex embeddedDefinitions(const BinaryImage &Image,
       uint32_t ID;
       const auto Name = types::btfDefinitionName(**Index, Text, &ID);
       if (!ID) {
+        // KVM_NVHE_ALIAS defines a prefixed linker symbol for a host
+        // function. A separate FUNC under that name rules out this proof,
+        // even if duplicates or linkage prevent using it as a definition.
+        auto Host = Text;
+        if (Host.consume_front("__kvm_nvhe_") && !Host.empty() &&
+            !Host.starts_with("__kvm_nvhe_") &&
+            !types::btfHasFunction(**Index, Text)) {
+          uint32_t HostID;
+          types::btfDefinitionName(**Index, Host, &HostID);
+          if (HostID) {
+            auto [It, Added] = Aliases.try_emplace(HostID, I);
+            if (!Added)
+              It->second = Count;
+          }
+        }
         RecordUntyped(I, Text, Global);
         return false;
       }
@@ -177,7 +194,7 @@ DefinitionIndex embeddedDefinitions(const BinaryImage &Image,
       if (Prior == Count) {
         Prior = I;
         if (Definitions[I].Name.empty())
-          Definitions[I] = {Name, Global, false, ID};
+          Definitions[I] = {Name, Global, false, false, ID};
       } else if (Prior != I) {
         // The repeated spelling no longer selects a BTF definition.
         // A sole global at either address still qualifies for the same
@@ -204,6 +221,10 @@ DefinitionIndex embeddedDefinitions(const BinaryImage &Image,
       return false;
     });
   }
+  for (const auto &[ID, At] : Aliases)
+    if (At != Count && First[ID] == At && Definitions[At].ID == ID &&
+        Kernel.EmbeddedTextNames->nvhePair(At, Definitions[At].Name))
+      Definitions[At].NVHEPair = true;
   return {std::move(*Index), std::move(Definitions), {}};
 }
 
@@ -578,9 +599,19 @@ cfiSignature(llvm::StringRef Encoding, CFIConstraints *Check = nullptr) {
   return std::nullopt;
 }
 
+// Record widths only for the indirect call verified against the iterator.
+void recordTraceWidths(AArch64LinuxKernelMetadata &Kernel, va_t Site,
+                       const types::BTFScalarDefinition &D) {
+  std::array<uint8_t, 8> Widths{};
+  for (unsigned P = 0; P < D.Parameters.size(); ++P)
+    Widths[P] = D.Parameters[P].Type.Bytes;
+  Kernel.TraceArguments.try_emplace(Site, Widths);
+}
+
 struct ModulePrototype {
   unsigned Identity;
   types::BTFScalarDefinition Signature;
+  va_t TraceCall = InvalidVA;
 };
 using ModuleTypes = llvm::DenseMap<va_t, ModulePrototype>;
 
@@ -702,8 +733,9 @@ void collectModuleTypes(const BinaryImage &Image,
   }
 }
 
-void applyModuleTypes(AArch64LinuxKernelMetadata &Kernel,
-                      ModuleTypes &Exports) {
+void applyModuleTypes(AArch64LinuxKernelMetadata &Kernel, ModuleTypes &Exports,
+                      const llvm::DenseMap<va_t, va_t> &Slots,
+                      std::vector<std::pair<va_t, va_t>> &Forwarders) {
   // The interface can only fill a gap. Preserve the image's own CFI proof.
   auto &Defs = Kernel.ScalarDefinitions;
   const size_t Known = Defs.size();
@@ -712,8 +744,22 @@ void applyModuleTypes(AArch64LinuxKernelMetadata &Kernel,
     const auto Prior =
         std::lower_bound(Defs.begin(), End, Entry,
                          [](const auto &Def, va_t A) { return Def.first < A; });
-    if (Prior == End || Prior->first != Entry)
+    if (Prior == End || Prior->first != Entry) {
+      // An image declaration also takes precedence at the callback.
+      if (D.TraceCall != InvalidVA)
+        recordTraceWidths(Kernel, D.TraceCall, D.Signature);
+      // The group proofs are complete. Only a newly accepted declaration
+      // can type its own slot. Never replace a declaration at either end.
+      auto Slot = Slots.find(Entry);
+      if (Slot != Slots.end() && Slot->second != InvalidVA) {
+        const auto It = std::lower_bound(
+            Defs.begin(), End, Slot->second,
+            [](const auto &Def, va_t A) { return Def.first < A; });
+        if (It == End || It->first != Slot->second)
+          Forwarders.emplace_back(Slot->second, Entry);
+      }
       Defs.emplace_back(Entry, std::move(D.Signature));
+    }
   }
   const auto ByEntry = [](const auto &A, const auto &B) {
     return A.first < B.first;
@@ -2594,7 +2640,8 @@ public:
     if (!Cold || !Cold->Size || Cold->Size % 4 ||
         Cold->Size > InvalidVA - Cold->Addr || Image.IsRelocatable)
       return;
-    const auto [Name, Global, Direct, ID] = Definitions.Entries[Index - 1];
+    const auto [Name, Global, Direct, NVHEPair, ID] =
+        Definitions.Entries[Index - 1];
     const auto At = Definitions.ByAddress.find(Cold->Addr);
     const auto Limit = Kernel.EmbeddedTextStarts[Index];
     const auto End = Cold->Addr + Cold->Size;
@@ -2874,12 +2921,17 @@ std::optional<va_t> traceListAddress(uint32_t Page, uint32_t Load, va_t PC,
 }
 
 #if defined(NEVERD_ANDROID12_GKI_BUILD)
+struct TraceLoop {
+  va_t List;
+  va_t Call;
+};
+
 // The Android 12 DEFINE_TRACE iterator takes one context argument and
 // copies the remaining W or X arguments through saved registers for each
 // callback. Require that exact loop and its zero result. The source header
 // supplies distinctions such as pointer versus unsigned long which the
 // register copies by themselves cannot make.
-std::optional<va_t>
+std::optional<TraceLoop>
 traceFunctions(const ExtentEvidence &E,
                llvm::ArrayRef<std::pair<va_t, va_t>> DataPatches, size_t Index,
                const types::BTFScalarDefinition &D, uint8_t Bools,
@@ -2893,7 +2945,8 @@ traceFunctions(const ExtentEvidence &E,
   const unsigned Page = 4 + Pairs;
   const unsigned Save = Page + (Restricted ? 2 : 4);
   const unsigned Loop = Save + Count + Restricted;
-  const unsigned Done = Loop + Count + (Restricted ? 5 : 4);
+  const unsigned Call = Loop + Count + 1;
+  const unsigned Done = Call + (Restricted ? 4 : 3);
   const unsigned Result = Done + Pairs;
   const unsigned Size = (Result + 5) * 4;
   const va_t Entry = Kernel.EmbeddedTextStarts[Index];
@@ -2927,10 +2980,11 @@ traceFunctions(const ExtentEvidence &E,
   // callback with a post-index load during the register saves. Each
   // further callback is acquired before advancing by a 24-byte record.
   const auto PC = Entry + Page * 4;
+  if (Word(Call) != 0xd63f0100)
+    return std::nullopt;
   std::optional<va_t> List;
   if (Restricted) {
     if (Word(Loop) != 0xf85f0000 + (Cursor << 5) ||
-        Word(Done - 4) != 0xd63f0100 ||
         Word(Done - 3) != 0xc8dffc08 + (Cursor << 5) ||
         Word(Done - 2) != 0x91006000 + (Cursor << 5) + Cursor)
       return std::nullopt;
@@ -2939,7 +2993,6 @@ traceFunctions(const ExtentEvidence &E,
     if (Word(Page + 2) != 0xc8dffd00 + Cursor ||
         Word(Page + 3) != 0xb4000000 + ((Done - (Page + 3)) << 5) + Cursor ||
         Word(Loop) != 0xa9400008 + (Cursor << 5) ||
-        Word(Done - 3) != 0xd63f0100 ||
         Word(Done - 2) != 0xf8418c08 + (Cursor << 5))
       return std::nullopt;
     List = bootDataAddress(Word(Page), Word(Page + 1), PC, 8);
@@ -2964,7 +3017,7 @@ traceFunctions(const ExtentEvidence &E,
   for (unsigned I = 0; I < Count; ++I)
     if (!Copies.pass(Word(Loop + 1 + I)))
       return std::nullopt;
-  return List;
+  return TraceLoop{*List, Entry + Call * 4};
 }
 
 #endif
@@ -3590,7 +3643,7 @@ void collectTraceTypes(const ExtentEvidence &E, const KernelSymbols &Symbols,
   for (const auto &S : Bodies) {
     llvm::StringRef Event = S.Name;
     if (!S.IsFunc || !Event.consume_front("__traceiter_") ||
-        Declarations.contains(S.Addr) || Kernel.RoutineABIs.contains(S.Addr))
+        Kernel.RoutineABIs.contains(S.Addr))
       continue;
     const auto It =
         llvm::lower_bound(Tracepoints, Event, [](const auto &T, auto Name) {
@@ -3609,12 +3662,29 @@ void collectTraceTypes(const ExtentEvidence &E, const KernelSymbols &Symbols,
                                            }))
       continue;
     auto D = cfiSignature(It->Type);
-    if (D)
-      if (const auto List = traceFunctions(E, DataPatches, Index, *D, It->Bools,
-                                           It->Restricted);
-          List &&
-          traceDescriptor(E, Symbols, DataPatches, *List, Event, S.Addr))
-        Declarations.try_emplace(S.Addr, ModulePrototype{0, std::move(*D)});
+    if (!D)
+      continue;
+    const bool Narrow = llvm::any_of(
+        D->Parameters, [](const auto &P) { return P.Type.Bytes < 4; });
+    auto Known = Declarations.find(S.Addr);
+    if (Known != Declarations.end() &&
+        (!Narrow || !sameScalarSignature(Known->second.Signature, *D)))
+      continue;
+    const auto Loop =
+        traceFunctions(E, DataPatches, Index, *D, It->Bools, It->Restricted);
+    if (!Loop ||
+        !traceDescriptor(E, Symbols, DataPatches, Loop->List, Event, S.Addr))
+      continue;
+    // A CRC can establish a public signature without saying anything
+    // about the indirect call. Keep that declaration and its identity.
+    // Only the checked loop and matching descriptor type the callback.
+    if (Known != Declarations.end()) {
+      Known->second.TraceCall = Loop->Call;
+      continue;
+    }
+    Declarations.try_emplace(
+        S.Addr,
+        ModulePrototype{0, std::move(*D), Narrow ? Loop->Call : InvalidVA});
   }
 }
 #endif
@@ -3895,7 +3965,8 @@ public:
         !Region.Storage.empty() ||
         (!Region.Patches.empty() && Region.Patches.back().Site >= Entry - 4))
       return;
-    const auto [Name, Global, Direct, ID] = Definitions.Entries[Index];
+    const auto [Name, Global, Direct, NVHEPair, ID] =
+        Definitions.Entries[Index];
     const auto At = Entry - 4;
     if ((!Name.empty() && !Global && !E.Kernel.LocalTextStarts[Index]) ||
         E.reserved(At, Region) || Image.DataInCode.contains(At))
@@ -6340,6 +6411,7 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
   std::vector<LocalCall> LocalCalls;
   llvm::StringMap<DestinationReturn> Destinations;
   auto Definitions = embeddedDefinitions(Image, Symbols, Kernel, Copies);
+  ScalarDefinitions HostAliases;
   const auto CFI = Symbols.CFIJumpTable;
   if (Definitions.Types || CFI.first != CFI.second)
     Definitions.ByAddress.build(Starts);
@@ -6349,6 +6421,10 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
   std::vector<va_t> Implementations;
   std::vector<size_t> FrameCandidates;
   std::vector<std::pair<va_t, va_t>> Forwarders;
+#if defined(NEVERD_ANDROID12_GKI_ABI) || defined(NEVERD_ANDROID12_GKI_BUILD)
+  const bool UseGKI = Kernel.Android12 && !Symbols.HasBTFLabel && FlatImage;
+  llvm::DenseMap<va_t, va_t> ModuleSlots;
+#endif
   std::vector<std::pair<va_t, llvm::StringRef>> CFIBodies;
   ExtentEvidence Evidence(Image, Kernel, Excluded);
   if (CFI.first == CFI.second)
@@ -6547,6 +6623,26 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
           (Definitions.Types ? Definitions.Entries[I].Name.empty()
                              : groupAt(Groups, Entry) != nullptr))
         Forwarders.emplace_back(Entry, *Implementation);
+#if defined(NEVERD_ANDROID12_GKI_ABI) || defined(NEVERD_ANDROID12_GKI_BUILD)
+      else if (UseGKI && !Definitions.Types && !Image.IsRelocatable &&
+               Image.BytePatchRanges.empty() && S.Name.ends_with(".cfi_jt") &&
+               Kernel.EmbeddedTextNames->soleLocal(I, S.Name)) {
+        // embeddedCFISlot checked the complete direct branch. Without a
+        // group, require one strong implementation at that exact target
+        // and stable instructions throughout the slot as well.
+        const auto Body = Definitions.ByAddress.find(*Implementation);
+        const auto Name = llvm::StringRef(S.Name).drop_back(7);
+        if (Body &&
+            Kernel.EmbeddedTextNames->anyName(
+                *Body, [&](llvm::StringRef Label,
+                           bool Global) { return Global && Label == Name; }) &&
+            stableInstructions(Evidence, Entry, S.Size, DataPatches)) {
+          auto [It, Added] = ModuleSlots.try_emplace(*Implementation, Entry);
+          if (!Added)
+            It->second = InvalidVA;
+        }
+      }
+#endif
       else if (!Definitions.Types && !S.Name.ends_with(".cfi_jt") &&
                groupAt(Groups, Entry) &&
                Kernel.EmbeddedTextNames->anyName(
@@ -6590,6 +6686,17 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
           KCFI.Consumers.emplace_back(ID, I);
         }
       }
+      if (Binding.NVHEPair && Binding.Name == S.Name && FlatImage &&
+          !Implementation && !Image.IsRelocatable &&
+          Image.BytePatchRanges.empty() &&
+          S.Name.find_first_of(".$") == std::string::npos &&
+          !isSyscallWrapper(S.Name)) {
+        auto D = types::btfScalarDefinitionByID(*Definitions.Types, Binding.ID,
+                                                /*RegisterCount=*/8);
+        if (D && !contradictsEntryTest(Image, Kernel, I, First,
+                                       D->Parameters.size()))
+          HostAliases.emplace_back(Entry, std::move(*D));
+      }
       if (Binding.Global && Binding.Name == S.Name &&
           isSyscallWrapper(S.Name)) {
         if (!Implementation && FlatImage && Symbols.LinkText &&
@@ -6627,12 +6734,8 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
             if (Name.consume_front("__traceiter_"))
               if (auto Site = traceCallback(
                       Evidence, Symbols, I, Name, *D,
-                      Excluded.TraceData ? *Excluded.TraceData : DataPatches)) {
-                std::array<uint8_t, 8> Widths{};
-                for (unsigned P = 0; P < D->Parameters.size(); ++P)
-                  Widths[P] = D->Parameters[P].Type.Bytes;
-                Kernel.TraceArguments.try_emplace(*Site, Widths);
-              }
+                      Excluded.TraceData ? *Excluded.TraceData : DataPatches))
+                recordTraceWidths(Kernel, *Site, *D);
           }
           Kernel.ScalarDefinitions.emplace_back(Entry, std::move(*D));
           Definitions.Entries[I].Direct = !Implementation;
@@ -6738,7 +6841,6 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
   bindFrameDefinitions(Image, Kernel, Definitions, FrameCandidates);
   ModuleTypes Exports;
 #if defined(NEVERD_ANDROID12_GKI_ABI) || defined(NEVERD_ANDROID12_GKI_BUILD)
-  const bool UseGKI = Kernel.Android12 && !Symbols.HasBTFLabel && FlatImage;
   std::vector<LinuxKernelExport> Entries;
 #if defined(NEVERD_ANDROID12_GKI_BUILD)
   const bool UseHeaders = UseGKI && ReleaseName == android12::Release &&
@@ -6834,7 +6936,7 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
 #endif
 #if defined(NEVERD_ANDROID12_GKI_ABI) || defined(NEVERD_ANDROID12_GKI_BUILD)
   if (!Exports.empty())
-    applyModuleTypes(Kernel, Exports);
+    applyModuleTypes(Kernel, Exports, ModuleSlots, Forwarders);
 #endif
   bindLocalDefinitions(Masks, Evidence, Kernel, Definitions, Locals,
                        DataPatches);
@@ -6883,6 +6985,22 @@ void publishEmbeddedFunctions(BinaryImage &Image, const KernelSymbols &Symbols,
         Masks, Evidence, Kernel, Symbols, Definitions, Declared, Groups,
         llvm::ArrayRef(Image.Symbols).slice(OriginalCount, RecoveredCount),
         DataPatches);
+  // These declarations are local to their shared address. They must
+  // never establish types for other bodies or override prior evidence.
+  if (!HostAliases.empty()) {
+    auto &D = Kernel.ScalarDefinitions;
+    const size_t Before = D.size();
+    for (auto &Pair : HostAliases) {
+      auto Known = llvm::ArrayRef(D).take_front(Before);
+      auto It = llvm::lower_bound(
+          Known, Pair.first,
+          [](const auto &Row, va_t Address) { return Row.first < Address; });
+      if ((It == Known.end() || It->first != Pair.first) &&
+          !Kernel.RoutineABIs.contains(Pair.first))
+        D.push_back(std::move(Pair));
+    }
+    mergeDefinitions(D, Before);
+  }
   Splits.apply(Image);
   for (const auto &[Index, Size] : DeferredSizes)
     Image.Symbols[Index].Size = Size;

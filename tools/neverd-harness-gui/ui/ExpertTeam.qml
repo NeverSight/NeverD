@@ -25,6 +25,8 @@ ActionButton {
         return [receipt, ...experts].sort((a, b) => ended(b) - ended(a))
     }
     readonly property var limits: backend?.expertLimits ?? ({})
+    readonly property bool supportsQuestions: limits.questionLength > 0
+    readonly property string initialMode: supportsQuestions ? "question" : "delivery"
     readonly property var live: jobs.filter(job => job.active)
     readonly property var latest: live[0] ?? jobs[0]
     property double now: Date.now()
@@ -61,7 +63,7 @@ ActionButton {
         sheet.open()
     }
     function openTeam() {
-        sheet.mode = "question"
+        sheet.mode = initialMode
         sheet.editing = jobs.length === 0
         sheet.open()
     }
@@ -188,7 +190,7 @@ ActionButton {
         property bool editing: false
         property string expanded: ""
         property bool rejectedInput: false
-        property string mode: "question"
+        property string mode: team.initialMode
         property string answerJob: ""
         property string answer: ""
         property string updateJob: ""
@@ -218,7 +220,7 @@ ActionButton {
             && /^(0|[1-9][0-9]*)$/.test(attempts.text) && Number(attempts.text) <= team.limits.maxAttempts
             && /^[1-9][0-9]*$/.test(timeout.text)
             && Number(timeout.text) >= team.limits.minTimeout && Number(timeout.text) <= team.limits.maxTimeout
-        function edit(job, nextMode = "question") {
+        function edit(job, nextMode = team.initialMode) {
             mode = nextMode
             updateJob = updating ? job.job_id : ""
             rejectedInput = false
@@ -316,12 +318,17 @@ ActionButton {
                 width: parent.width
                 spacing: Theme.spaceSmall
                 RowLayout {
+                    id: modes
+                    readonly property real buttonWidth: team.supportsQuestions && !team.batch.active
+                        ? Math.max(0, (form.availableWidth - spacing) / 2) : form.availableWidth
                     Layout.fillWidth: true
                     spacing: Theme.spaceSmall
-                    visible: !sheet.editing || (!sheet.updating && !sheet.review.revision)
+                    visible: (team.supportsQuestions || !team.batch.active)
+                             && (!sheet.editing || (!sheet.updating && !sheet.review.revision))
                     ActionButton {
                         objectName: "switchQuestionMode"
-                        Layout.maximumWidth: Math.max(0, (form.availableWidth - Theme.spaceSmall) / 2)
+                        visible: team.supportsQuestions
+                        Layout.maximumWidth: modes.buttonWidth
                         text: sheet.editing && sheet.delivery ? qsTr("Ask an expert") : qsTr("Deliver a file")
                         quiet: true
                         onClicked: {
@@ -334,12 +341,13 @@ ActionButton {
                     }
                     ActionButton {
                         objectName: "switchExpertMode"
-                        Layout.maximumWidth: Math.max(0, (form.availableWidth - Theme.spaceSmall) / 2)
+                        Layout.maximumWidth: modes.buttonWidth
                         visible: !team.batch.active
-                        text: sheet.editingBatch ? qsTr("Ask an expert") : team.batchCommand.label
+                        text: !sheet.editingBatch ? team.batchCommand.label
+                              : team.supportsQuestions ? qsTr("Ask an expert") : qsTr("New assignment")
                         glyph: sheet.editingBatch ? team.command.icon : team.batchCommand.icon
                         quiet: true
-                        onClicked: sheet.edit(null, sheet.editingBatch ? "question" : "batch")
+                        onClicked: sheet.edit(null, sheet.editingBatch ? team.initialMode : "batch")
                     }
                     Item { Layout.fillWidth: true }
                 }
@@ -381,7 +389,8 @@ ActionButton {
                                          : row.modelData.status === "armed" ? qsTr("Revoke")
                                          : qsTranslate("ModelSettings", "Cancel")
                                     onClicked: {
-                                        if (!row.pending) sheet.edit(row.modelData, row.modelData.target ? "delivery" : "question")
+                                        if (!row.pending)
+                                            sheet.edit(row.modelData, row.modelData.target ? "delivery" : team.initialMode)
                                         else team.backend.cancelExpert(team.side, row.modelData.task_name, row.modelData.job_id)
                                     }
                                 }
@@ -417,7 +426,8 @@ ActionButton {
                             }
                             ActionButton {
                                 objectName: "fullExpertAnswer"
-                                visible: row.expanded && row.modelData.status === "succeeded" && !!row.modelData.truncated
+                                visible: team.supportsQuestions && row.expanded
+                                         && row.modelData.status === "succeeded" && !!row.modelData.truncated
                                          && (sheet.answerJob !== row.modelData.job_id || !sheet.answer)
                                 text: qsTr("Read full answer")
                                 quiet: true

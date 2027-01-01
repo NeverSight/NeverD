@@ -1792,6 +1792,31 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   // branch does, instead of a synthetic block at the callee's entry. Earlier
   // CFG changes can withdraw a proof only while it remains a branch.
   bool ScalarTailCalls = false;
+  // A proven BXcc has one taken edge and the original fallthrough. Once
+  // new predecessors can no longer withdraw its proof, make this an ordinary
+  // conditional edge to the tail stub. It has no runtime table selector.
+  if (Img.ARMGameBoyAdvance)
+    for (auto &[Addr, Rec] : Insns) {
+      if (!Rec.ScalarBranchInput || !Rec.IsIndirect ||
+          !Rec.IsInstructionGuard || Rec.JumpTableTargets.size() != 1)
+        continue;
+      const auto Condition = armExchangeCondition(Rec.Ops);
+      if (!Condition)
+        continue;
+      const va_t Target = Rec.JumpTableTargets.front();
+      Rec.Ops.pop_back();
+      Rec.Ops.back().Inputs[0] = NdVar::cst(Target, sizeof(uint32_t));
+      Rec.Ops.back().Inputs[1] = *Condition;
+      Rec.IsIndirect = Rec.IsInstructionGuard = false;
+      Rec.TargetMode = Img.instructionModeAt(Target) == InstructionMode::Thumb
+                           ? LowInstructionTargetMode::Thumb
+                           : LowInstructionTargetMode::ARM;
+      Rec.BranchTarget = Target;
+      Rec.Immediate = Target;
+      Rec.JumpTableTargets.clear();
+      Rec.ScalarBranchInput.reset();
+      ScalarTailCalls = true;
+    }
   bool KernelDataGuard = false;
   const auto NeedsGuardProof = [&](va_t Target) {
     return Img.DataInCode.contains(Target) ||

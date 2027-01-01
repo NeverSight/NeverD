@@ -33,8 +33,30 @@ constexpr uint64_t X64Base = 0xffffffff81000000;
 constexpr uint64_t ARMBase = 0xffffffc080000000;
 constexpr uint64_t X86Base = 0xc1000000;
 
+std::string functionBTF(llvm::StringRef Name, unsigned Linkage,
+                        unsigned Copies = 1, unsigned Proto = 1) {
+  // A zero-argument FUNC_PROTO followed by one or two named FUNC records.
+  const size_t Size = 12 * (1 + Copies);
+  std::string Data(24 + Size, 0);
+  nativePut(Data, 0, 0x0001eb9f, 4);
+  nativePut(Data, 4, 24, 4);
+  nativePut(Data, 12, Size, 4);
+  nativePut(Data, 16, Size, 4);
+  nativePut(Data, 20, Name.size() + 2, 4);
+  nativePut(Data, 28, 13u << 24, 4);
+  for (unsigned I = 0; I < Copies; ++I) {
+    nativePut(Data, 36 + I * 12, 1, 4);
+    nativePut(Data, 40 + I * 12, (12u << 24) | Linkage, 4);
+    nativePut(Data, 44 + I * 12, Proto, 4);
+  }
+  Data.push_back(0);
+  Data.append(Name.data(), Name.size());
+  Data.push_back(0);
+  return Data;
+}
+
 std::string strippedKernel(Arch Processor, bool Absolute = false,
-                           bool Rodata = false) {
+                           bool Rodata = false, llvm::StringRef BTF = {}) {
   using namespace llvm::ELF;
   const bool Arm = Processor == Arch::AArch64, Wide = Processor != Arch::X86;
   const auto Base = Arm ? ARMBase : Wide ? X64Base : X86Base;
@@ -50,8 +72,9 @@ std::string strippedKernel(Arch Processor, bool Absolute = false,
   nativePut(B, 24 + Width, 64, Width);
   nativePut(B, 24 + Width * 2, 0x400, Width);
   unsigned Size = Wide ? 52 : 40;
+  const int Sections = 8 + Rodata + !BTF.empty();
   for (const auto N : {Wide ? 64 : 52, Wide ? 56 : 32, 1, Wide ? 64 : 40,
-                       Rodata ? 9 : 8, Rodata ? 8 : 7}) {
+                       Sections, Sections - 1}) {
     nativePut(B, Size, N, 2);
     Size += 2;
   }
@@ -89,6 +112,10 @@ std::string strippedKernel(Arch Processor, bool Absolute = false,
   Section("__ksymtab_strings", 0x240, 22);
   if (Rodata)
     Section(".rodata", 0x800, 0x1000);
+  if (!BTF.empty()) {
+    Section(".BTF", 0x280, BTF.size());
+    B.replace(0x280, BTF.size(), BTF.str());
+  }
   Section(".shstrtab", 0x300, Names.size() + 10, 0, SHT_STRTAB);
   B.replace(0x300, Names.size(), Names);
   B.replace(0x240, 22, "alpha\0beta\0counters\0\0\0", 22);
@@ -109,7 +136,8 @@ struct KallsymsFixture {
 
 // One independent compressed group. Offsets refer to different labels at the
 // same address, a branch-target marker, a prefix and a non-callable label.
-KallsymsFixture x86Names(Arch ISA, Addresses Mode, bool Indexed) {
+KallsymsFixture x86Names(Arch ISA, Addresses Mode, bool Indexed,
+                         llvm::StringRef BTF = {}) {
   const unsigned Width = ISA == Arch::X64 ? 8 : 4;
   const bool PC = Mode == Addresses::PCRelative;
   const bool After = PC || Mode == Addresses::Trailing;
@@ -117,9 +145,9 @@ KallsymsFixture x86Names(Arch ISA, Addresses Mode, bool Indexed) {
   const uint64_t Base = ISA == Arch::X64 ? X64Base : X86Base;
   KallsymsFixture F{};
   auto &B = F.Bytes;
-  B = strippedKernel(ISA, false, true);
+  B = strippedKernel(ISA, false, true, BTF);
   nativePut(B, 0x104, ISA == Arch::X64 ? 0xfa1e0ff3 : 0xfb1e0ff3, 4);
-  B[0x108] = B[0x11c] = char(0xc3);
+  B[0x108] = B[0x109] = B[0x11c] = char(0xc3);
   constexpr const char *Names[] = {"T_text", "Talpha", "tinternal",
                                    "tlabel", "Tbeta",  "t__pfx_extra",
                                    "textra", "T_etext"};
@@ -216,6 +244,57 @@ TEST(LinuxKernelExports, KallsymsValidatesBothIndexOrdersAndAddressEncodings) {
       EXPECT_EQ(I->findExport("internal"), nullptr);
       EXPECT_NE(I->findExport("alpha"), nullptr);
     }
+}
+
+TEST(LinuxKernelExports, X86DefinitionsCorroborateUniqueTextLabels) {
+  for (const auto ISA : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(getArchName(ISA));
+    const auto Base = ISA == Arch::X64 ? X64Base : X86Base;
+    auto Check = [&](std::string Data, char Kind, bool Expected,
+                     char Collision = 0) {
+      SCOPED_TRACE(Kind);
+      SCOPED_TRACE(Collision);
+      auto F = x86Names(ISA, Addresses::Relative, true, Data);
+      auto &B = F.Bytes;
+      B.at(B.find("tlabel")) = Kind;
+      if (Collision) {
+        auto At = B.find("textra");
+        B.replace(At, 6, "tlabel");
+        B[At] = Collision;
+      }
+      auto Img = loadBinaryBuffer({B, "kernel"});
+      ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+      unsigned Matches = 0;
+      for (const auto &S : Img->Symbols) {
+        if (S.Name != "label")
+          continue;
+        if (!Matches)
+          EXPECT_EQ(S.Addr, Base + 0x109);
+        EXPECT_EQ(S.IsFunc, Expected);
+        EXPECT_EQ(S.Size, 0u);
+        ++Matches;
+      }
+      EXPECT_EQ(Matches, Collision ? 2u : 1u);
+      EXPECT_EQ(Img->findExport("label"), nullptr);
+      EXPECT_NE(Img->findExport("alpha"), nullptr);
+      ASSERT_NE(Img->findSymbol("internal"), nullptr);
+      EXPECT_TRUE(Img->findSymbol("internal")->IsFunc);
+    };
+    for (unsigned Linkage : {0u, 1u}) {
+      const auto Data = functionBTF("label", Linkage);
+      Check(Data, 'T', true);
+      Check(Data, 't', true);
+      Check(Data, 'W', false);
+      Check(Data, 'w', false);
+      for (char Collision : {'T', 't', 'w', 'D'})
+        Check(Data, 'T', false, Collision);
+    }
+    Check(functionBTF("other", 0), 'T', false);
+    Check(functionBTF("label", 2), 'T', false);
+    Check(functionBTF("label", 0, 2), 'T', false);
+    Check(functionBTF("label", 1, 1, 2), 'T', false);
+    Check("bad header", 'T', false);
+  }
 }
 
 TEST(LinuxKernelExports, BrokenKallsymsLeavesIndependentExportsIntact) {
@@ -356,21 +435,7 @@ TEST(LinuxKernelExports, Arm64GlobalDefinitionNeedsBothTablesAndCode) {
     Meta->EmbeddedTextNames = Names;
   };
   auto BTF = [&](unsigned Linkage, unsigned Copies = 1, unsigned Proto = 1) {
-    // A zero-argument FUNC_PROTO followed by one or two named FUNC records.
-    const size_t Size = 12 * (1 + Copies);
-    std::string Data(24 + Size, 0);
-    nativePut(Data, 0, 0x0001eb9f, 4);
-    nativePut(Data, 4, 24, 4);
-    nativePut(Data, 12, Size, 4);
-    nativePut(Data, 16, Size, 4);
-    nativePut(Data, 20, 7, 4);
-    nativePut(Data, 28, 13u << 24, 4);
-    for (unsigned I = 0; I < Copies; ++I) {
-      nativePut(Data, 36 + I * 12, 1, 4);
-      nativePut(Data, 40 + I * 12, (12u << 24) | Linkage, 4);
-      nativePut(Data, 44 + I * 12, Proto, 4);
-    }
-    Data.append("\0guest\0", 7);
+    auto Data = functionBTF("guest", Linkage, Copies, Proto);
     Image.Raw.assign(0x201, 0);
     Image.Raw.insert(Image.Raw.end(), Data.begin(), Data.end());
   };

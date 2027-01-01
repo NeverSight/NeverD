@@ -78,6 +78,13 @@ SignatureLibrary::SignatureLibrary(Session &session, QWidget *window,
   layout->addLayout(footer);
   leaveWithoutDefaultButton(*this);
   showAsMainAction(*primary_);
+  connect(download_, &SignatureDownload::sizeKnown, this, [this](qint64 bytes) {
+    if (!confirming_ || bytes <= 0)
+      return;
+    status_->setText(
+        tr("No signature library was found. Download it here? (%1)")
+            .arg(QLocale().formattedDataSize(bytes)));
+  });
   connect(cancel_, &QPushButton::clicked, this, &SignatureLibrary::reject);
   connect(primary_, &QPushButton::clicked, this, [this] {
     setWindowIcon(icon("signatures"));
@@ -147,6 +154,7 @@ void SignatureLibrary::offerDownload(const QString &destination) {
   path_->setFullText(QDir::toNativeSeparators(destination));
   path_->setToolTip(Qt::convertFromPlainText(path_->accessibleName()));
   ask(tr("No signature library was found. Download it here?"), tr("Download"));
+  download_->lookUpSize();
 }
 
 void SignatureLibrary::ask(const QString &message, const QString &action) {

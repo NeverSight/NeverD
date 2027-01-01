@@ -12,8 +12,10 @@
 #include "ELFLoaderDetail.h"
 
 #include "neverd/loader/Limits.h"
+#include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/support/LoadProgress.h"
 #include "neverd/support/ProloguePatterns.h"
+#include "neverd/types/BTFTypeImport.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
@@ -29,6 +31,7 @@ using Bytes = llvm::ArrayRef<uint8_t>;
 struct Label {
   std::string Name;
   char Type;
+  bool HasDefinition = false;
   va_t Address = 0;
   bool text() const { return llvm::StringRef("TtWw").contains(Type); }
 };
@@ -255,9 +258,48 @@ struct Reader {
   }
 };
 
-// A text label alone does not establish a C function. Corroborate entries
-// using the kernel's profiling-site vector, a matching compiler prefix or
-// a branch-target marker. Keep other labels and do not infer body lengths.
+// GKI builds can omit the mcount boundaries and localize even externally
+// callable code. BTF has no addresses and some producers mark every FUNC
+// static. Require exactly one definition and one label of the same name.
+void markDefinitions(const BinaryImage &Image,
+                     llvm::MutableArrayRef<Label> Labels,
+                     const LoadProgress &Progress) {
+  const auto *Section = Image.getSectionByName(".BTF");
+  if (!Section || Section->Type != llvm::ELF::SHT_PROGBITS ||
+      !Section->isReadable() || Section->isWritable())
+    return;
+  auto Data = linuxKernelTypeBytes(Image);
+  if (!Data) {
+    llvm::consumeError(Data.takeError());
+    return;
+  }
+  auto Index = types::indexBTFIntegerCalls(*Data, Image.getPointerSize());
+  if (!Index) {
+    llvm::consumeError(Index.takeError());
+    return;
+  }
+
+  // Keep the first occurrence even after a collision. A later local, weak
+  // or non-text label disqualifies that spelling at every address.
+  std::vector<Label *> First(types::btfTypeCount(**Index));
+  size_t Visited = 0;
+  for (auto &L : Labels) {
+    if (Visited++ % MarkerStride == 0)
+      Progress.check();
+    uint32_t ID;
+    if (types::btfDefinitionName(**Index, L.Name, &ID).empty())
+      continue;
+    if (First[ID]) {
+      First[ID]->HasDefinition = false;
+      continue;
+    }
+    First[ID] = &L;
+    L.HasDefinition = L.Type == 'T' || L.Type == 't';
+  }
+}
+
+// Keep labels with no independent function evidence. None of the entry
+// checks below establishes a body length or a new module export.
 void publish(BinaryImage &Image, const Section &Text,
              std::vector<Label> &Labels, const LoadProgress &Progress) {
   llvm::DenseMap<llvm::StringRef, va_t> Exports;
@@ -293,6 +335,7 @@ void publish(BinaryImage &Image, const Section &Text,
           Probes.insert(Site);
       }
   }
+  markDefinitions(Image, Labels, Progress);
   Image.Symbols.reserve(Image.Symbols.size() + Labels.size());
   const Label *Prefix = nullptr;
   size_t Visited = 0;
@@ -323,7 +366,8 @@ void publish(BinaryImage &Image, const Section &Text,
           L.Address - Prefix->Address <= 64 &&
           llvm::StringRef(Prefix->Name).drop_front(6) == Name) ||
          Probes.contains(L.Address) || Name == "__fentry__" ||
-         (Code && x86BranchTargetMarkerLength(Code, 4)));
+         (Code && x86BranchTargetMarkerLength(Code, 4)) ||
+         (L.HasDefinition && Image.isCodeRange(L.Address, 1)));
     Image.addSymbol(Name, L.Address, 0, Callable);
   }
 }

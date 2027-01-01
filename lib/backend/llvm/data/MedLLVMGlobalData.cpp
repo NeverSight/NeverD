@@ -186,7 +186,7 @@ llvm::Constant *MedLLVMEmitter::resolveSymbolStringLiteral(va_t Addr) {
 }
 
 bool MedLLVMEmitter::canResolveGlobalDataConstant(uint64_t Addr) const {
-  if (!Img)
+  if (!Img || (Img->ARMGameBoyAdvance && Img->mayAccessDeviceMemory(Addr, 1)))
     return false;
 
   // The value-only route can never distinguish null/scalar zero from a mapped
@@ -539,6 +539,11 @@ llvm::Constant *MedLLVMEmitter::tryResolveOwnedGlobalData(uint64_t Addr,
 
 llvm::Constant *MedLLVMEmitter::tryResolveGlobalData(uint64_t Addr,
                                                      uint16_t DataSizeHint) {
+  // A physical device address must not be rebound to a private copy of
+  // the file bytes, even when a ROM segment covers the same address.
+  if (Img && Img->ARMGameBoyAdvance &&
+      Img->mayAccessDeviceMemory(Addr, DataSizeHint ? DataSizeHint : 1))
+    return nullptr;
   // The headers are the linker's `__ImageBase`, also in the original image
   // storage, which only spans them when the loader maps them.
   if (Img && Img->imageBaseOffset(Addr))

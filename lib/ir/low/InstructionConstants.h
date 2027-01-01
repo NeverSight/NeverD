@@ -14,6 +14,7 @@
 #define NEVERD_LIB_IR_LOW_INSTRUCTIONCONSTANTS_H
 
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/low/LowScalarConstant.h"
 
 #include "llvm/ADT/SmallVector.h"
 
@@ -45,6 +46,12 @@ public:
         const auto Left = of(Op.Inputs[0]), Right = of(Op.Inputs[1]);
         if (Left && Right)
           Result = Op.Opcode == NdOp::INT_ADD ? *Left + *Right : *Left - *Right;
+      } else if (Op.Opcode == NdOp::INT_LEFT || Op.Opcode == NdOp::INT_RIGHT ||
+                 Op.Opcode == NdOp::INT_OR) {
+        // An ARM7 word load can rotate the value within this instruction.
+        Result = lowScalarConstantResult(
+            Op,
+            [&](const NdVar &V) -> std::optional<uint64_t> { return of(V); });
       }
     }
     // What the operation writes no longer holds what it held before.

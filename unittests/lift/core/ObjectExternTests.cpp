@@ -22,6 +22,8 @@
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/BinaryLoading.h"
 
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/IR/GlobalVariable.h"
@@ -89,6 +91,25 @@ std::string definitionBody(const std::string &Source, const std::string &Name) {
 bool mentionsAddress(const std::string &Body, va_t Address) {
   return Body.find(std::to_string(Address)) != std::string::npos ||
          Body.find("0x" + llvm::utohexstr(Address)) != std::string::npos;
+}
+
+/// A retained GOT slot names the object in its initializer. Check the
+/// referenced word, including its width and target, without relying on the
+/// automatic name of a slot or accepting a substring of another name.
+bool readsAddressSlot(llvm::StringRef Source, llvm::StringRef Body,
+                      llvm::StringRef Name, Bitness Bits) {
+  const std::string Binding = " = (uintptr_t)&" + Name.str() + "[0];";
+  const char *Type = Bits == Bitness::Bits64 ? "int64_t " : "int32_t ";
+  llvm::SmallVector<llvm::StringRef> Words;
+  llvm::SplitString(Body, Words, " \t\r\n()*;");
+  while (!Source.empty()) {
+    auto [Line, Rest] = Source.split('\n');
+    Source = Rest;
+    if (Line.consume_front(Type) && Line.consume_back(Binding) &&
+        !Line.empty() && llvm::is_contained(Words, Line))
+      return true;
+  }
+  return false;
 }
 
 const Symbol *dataSymbol(const BinaryImage &Img, llvm::StringRef Name) {
@@ -207,16 +228,15 @@ TEST(ObjectExterns, UndefinedAndCommonSymbolsResolveOnEveryArchitecture) {
     EXPECT_NE(PutBody.find("fputs("), std::string::npos) << PutBody;
     EXPECT_EQ(PutBody.find("first("), std::string::npos) << PutBody;
 
-    // A direct reference prints its symbol.  A GOT entry's load folds to the
-    // address the entry holds, which prints as a number for the object's own
-    // data.  Data another module defines prints, either way, through the
-    // declaration the unit gives it, which binds the symbol.
+    // A direct reference prints its symbol. A position-independent read can
+    // fold a GOT entry to its target address or read the initialized slot.
     auto ExpectData = [&](const char *Function, const Symbol &Data) {
       const std::string Body = definitionBody(Source, Function);
       ASSERT_FALSE(Body.empty()) << Source;
       const bool Named = Body.find(Data.Name) != std::string::npos;
       if (Fixture.PositionIndependent)
-        EXPECT_TRUE(Named || mentionsAddress(Body, Data.Addr))
+        EXPECT_TRUE(Named || mentionsAddress(Body, Data.Addr) ||
+                    readsAddressSlot(Source, Body, Data.Name, Img.Bits))
             << Data.Name << Body;
       else
         EXPECT_TRUE(Named) << Data.Name << Body;
@@ -342,7 +362,7 @@ TEST(ObjectExterns, MachOObjectsOnEveryArchitecture) {
     const std::string PutBody = definitionBody(Source, "put");
     ASSERT_FALSE(PutBody.empty()) << Source;
     EXPECT_NE(PutBody.find("fputs("), std::string::npos) << PutBody;
-    // The data the GOT reaches prints by name or by the address it holds.
+    // Check the object reached through the GOT even when the slot remains.
     for (const auto &[Function, Data] :
          {std::pair<const char *, const char *>{"bump", "_counter"},
           {"read_tentative", "_tentative"}}) {
@@ -353,9 +373,10 @@ TEST(ObjectExterns, MachOObjectsOnEveryArchitecture) {
       EXPECT_TRUE(Storage->isWritable()) << Data;
       const std::string Body = definitionBody(Source, Function);
       ASSERT_FALSE(Body.empty()) << Function << Source;
-      EXPECT_TRUE(Body.find(llvm::StringRef(Data).drop_front().str()) !=
-                      std::string::npos ||
-                  mentionsAddress(Body, Target->Addr))
+      const auto Name = llvm::StringRef(Data).drop_front();
+      EXPECT_TRUE(Body.find(Name.str()) != std::string::npos ||
+                  mentionsAddress(Body, Target->Addr) ||
+                  readsAddressSlot(Source, Body, Name, Img.Bits))
           << Function << Body;
     }
   }

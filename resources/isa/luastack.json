@@ -86,6 +86,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 5\naddi 2",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "addop": {
@@ -535,6 +555,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "createarray\nstorelocal 0\npushlocal 0\npushbyte 1\npushbyte 7\nstoreindexed0\npushlocal 0\npushbyte 1\npushindexed",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "createarray0": {
@@ -567,6 +607,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "createarray0\nstorelocal 0\npushlocal 0\npushbyte 1\npushbyte 7\nstoreindexed0\npushlocal 0\npushbyte 1\npushindexed",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -601,6 +661,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "createarray1\nstorelocal 0\npushlocal 0\npushbyte 1\npushbyte 7\nstoreindexed0\npushlocal 0\npushbyte 1\npushindexed",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "createarrayw": {
@@ -633,6 +713,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "createarrayw 4\nstorelocal 0\npushlocal 0\npushbyte 1\npushbyte 7\nstoreindexed0\npushlocal 0\npushbyte 1\npushindexed",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -667,6 +767,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "createtable\nsetlocal 0\npushlocal 0\npushbyte 1\npushbyte 7\nsettablepop\npushlocal 0\npushbyte 1\ngettable",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "div": {
@@ -700,6 +820,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 8\npushbyte 2\ndiv",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "divop": {
@@ -732,6 +872,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 8\npushbyte 2\ndivop",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -832,6 +992,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 3\npushbyte 3\neqop",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "forloop": {
@@ -930,6 +1110,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\npushbyte 2\ngeop",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1294,6 +1494,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetglobal 0\ngetglobal 0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "getglobal0": {
@@ -1326,6 +1546,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetglobal0\ngetglobal0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1360,6 +1600,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetglobal1\ngetglobal1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "getglobal2": {
@@ -1392,6 +1652,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetglobal2\ngetglobal2",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1426,6 +1706,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetglobal3\ngetglobal3",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "getglobal4": {
@@ -1458,6 +1758,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetglobal4\ngetglobal4",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1492,6 +1812,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetglobal5\ngetglobal5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "getglobal6": {
@@ -1524,6 +1864,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetglobal6\ngetglobal6",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1558,6 +1918,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetglobal7\ngetglobal7",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "getglobalw": {
@@ -1590,6 +1970,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetglobalw 0\ngetglobalw 0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1624,6 +2024,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "createtable\nsetlocal 0\npushlocal 0\npushbyte 1\npushbyte 7\nsettablepop\npushbyte 1\nsetlocal 1\npushlocal 0\ngetindexed 1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "getlocal": {
@@ -1656,6 +2076,27 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "getlocal 0",
+          "before": [["local[0]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1690,6 +2131,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "createtable\nsetlocal 0\npushlocal 0\npushbyte 1\npushbyte 7\nsettablepop\npushlocal 0\npushbyte 1\ngettable",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "gtop": {
@@ -1722,6 +2183,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\npushbyte 2\ngtop",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1756,6 +2237,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushnil\niffjmp taken\npushbyte 2\ntaken:\npushbyte 5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "iffjmpw": {
@@ -1788,6 +2289,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushnil\niffjmpw taken\npushbyte 2\ntaken:\npushbyte 5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1822,6 +2343,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "jmp start\nback:\npushbyte 5\nreturn\nstart:\npushnil\niffupjmp back\npushbyte 2\nreturn",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "iffupjmpw": {
@@ -1854,6 +2395,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "jmp start\nback:\npushbyte 5\nreturn\nstart:\npushnil\niffupjmpw back\npushbyte 2\nreturn",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1888,6 +2449,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "jmp start\nback:\npushbyte 5\nreturn\nstart:\npushbyte 1\niftupjmp back\npushbyte 2\nreturn",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "iftupjmpw": {
@@ -1920,6 +2501,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "jmp start\nback:\npushbyte 5\nreturn\nstart:\npushbyte 1\niftupjmpw back\npushbyte 2\nreturn",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1954,6 +2555,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 1\njmp done\npushbyte 2\ndone:\npushbyte 3",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x3"], ["stack[1]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "jmpeq": {
@@ -1986,6 +2607,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 3\npushbyte 3\njmpeq taken\npushbyte 2\ntaken:\npushbyte 5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2020,6 +2661,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushnil\njmpf taken\npushbyte 2\ntaken:\npushbyte 5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "jmpge": {
@@ -2052,6 +2713,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\npushbyte 2\njmpge taken\npushbyte 2\ntaken:\npushbyte 5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2086,6 +2767,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\npushbyte 2\njmpgt taken\npushbyte 2\ntaken:\npushbyte 5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "jmple": {
@@ -2118,6 +2819,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 2\npushbyte 2\njmple taken\npushbyte 2\ntaken:\npushbyte 5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2152,6 +2873,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 2\npushbyte 7\njmplt taken\npushbyte 2\ntaken:\npushbyte 5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "jmpne": {
@@ -2184,6 +2925,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 3\npushbyte 4\njmpne taken\npushbyte 2\ntaken:\npushbyte 5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2218,6 +2979,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushnil\njmponf taken\npushbyte 2\ntaken:\npushbyte 5",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x5"], ["stack[1]", "0x0"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "jmpont": {
@@ -2250,6 +3031,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 1\njmpont taken\npushbyte 2\ntaken:\npushbyte 5",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x5"], ["stack[1]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2284,6 +3085,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 1\njmpt taken\npushbyte 2\ntaken:\npushbyte 5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "jmpw": {
@@ -2317,6 +3138,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 1\njmpw done\npushbyte 2\ndone:\npushbyte 3",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x3"], ["stack[1]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "leop": {
@@ -2349,6 +3190,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 2\npushbyte 2\nleop",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2517,6 +3378,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 2\npushbyte 7\nltop",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "minus": {
@@ -2550,6 +3431,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 5\nminus",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xfffffffffffffffb"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "minusop": {
@@ -2582,6 +3483,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 5\nminusop",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xfffffffffffffffb"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2722,6 +3643,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 3\npushbyte 4\nneqop",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "not": {
@@ -2754,6 +3695,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushnil\nnot",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2788,6 +3749,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushnil\nnotop",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "onfjmp": {
@@ -2820,6 +3801,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushnil\nonfjmp taken\npushbyte 2\ntaken:\npushbyte 5",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x5"], ["stack[1]", "0x0"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2854,6 +3855,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushnil\nonfjmpw taken\npushbyte 2\ntaken:\npushbyte 5",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x5"], ["stack[1]", "0x0"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ontjmp": {
@@ -2887,6 +3908,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 1\nontjmp taken\npushbyte 2\ntaken:\npushbyte 5",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x5"], ["stack[1]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "ontjmpw": {
@@ -2919,6 +3960,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 1\nontjmpw taken\npushbyte 2\ntaken:\npushbyte 5",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x5"], ["stack[1]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3006,6 +4067,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\npushbyte 1\npop0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pop1": {
@@ -3038,6 +4119,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\npushbyte 1\npushbyte 2\npop1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3072,6 +4173,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 2\npushbyte 3\npow",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x8"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "powop": {
@@ -3104,6 +4225,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 2\npushbyte 3\npowop",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x8"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3350,6 +4491,27 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushconstant 0",
+          "before": [["k0", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pushconstant0": {
@@ -3382,6 +4544,27 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushconstant0",
+          "before": [["k0", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3416,6 +4599,27 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushconstant1",
+          "before": [["k1", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pushconstant2": {
@@ -3448,6 +4652,27 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushconstant2",
+          "before": [["k2", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3482,6 +4707,27 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushconstant3",
+          "before": [["k3", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pushconstant4": {
@@ -3514,6 +4760,27 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushconstant4",
+          "before": [["k4", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3548,6 +4815,27 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushconstant5",
+          "before": [["k5", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pushconstant6": {
@@ -3580,6 +4868,27 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushconstant6",
+          "before": [["k6", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3614,6 +4923,27 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushconstant7",
+          "before": [["k7", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pushconstantw": {
@@ -3646,6 +4976,27 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushconstantw 0",
+          "before": [["k0", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3746,6 +5097,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nstoreglobal 0\npushglobal 0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pushindexed": {
@@ -3778,6 +5149,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "createarray\nsetlocal 0\npushlocal 0\npushbyte 1\npushbyte 7\nstoreindexed0\npushlocal 0\npushbyte 1\npushindexed",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3865,6 +5256,27 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushlocal 0",
+          "before": [["local[0]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pushlocal0": {
@@ -3897,6 +5309,27 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushlocal0",
+          "before": [["local[0]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3931,6 +5364,27 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushlocal1",
+          "before": [["local[1]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pushlocal2": {
@@ -3963,6 +5417,27 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushlocal2",
+          "before": [["local[2]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3997,6 +5472,27 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushlocal3",
+          "before": [["local[3]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pushlocal4": {
@@ -4029,6 +5525,27 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushlocal4",
+          "before": [["local[4]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4063,6 +5580,27 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushlocal5",
+          "before": [["local[5]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pushlocal6": {
@@ -4095,6 +5633,27 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushlocal6",
+          "before": [["local[6]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4129,6 +5688,27 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushlocal7",
+          "before": [["local[7]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pushlocal8": {
@@ -4161,6 +5741,27 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushlocal8",
+          "before": [["local[8]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4195,6 +5796,27 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushlocal9",
+          "before": [["local[9]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pushnegnum": {
@@ -4227,6 +5849,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushnegnum 3",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xfffffffffffffffd"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4261,6 +5903,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushnil",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x0"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pushnil0": {
@@ -4294,6 +5956,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushnil0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x0"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pushniljmp": {
@@ -4326,6 +6008,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushniljmp\npush1\npushbyte 5",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x5"], ["stack[1]", "0x0"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4466,6 +6168,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushnumber0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x0"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pushnumber1": {
@@ -4498,6 +6220,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushnumber1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4532,6 +6274,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushnumber2",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pushnumberneg": {
@@ -4564,6 +6326,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushnumberneg 3",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xfffffffffffffffd"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4598,6 +6380,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushnumbernegw 3",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xfffffffffffffffd"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pushnumberw": {
@@ -4630,6 +6432,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushnumberw 7",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5179,6 +7001,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 5\nretcode 0\npushbyte 1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "retcode0": {
@@ -5211,6 +7053,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 5\nretcode0\npushbyte 1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5245,6 +7107,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 5\nreturn\npushbyte 1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "setglobal": {
@@ -5277,6 +7159,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetglobal 0\ngetglobal 0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5311,6 +7213,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetglobal0\ngetglobal0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "setglobal1": {
@@ -5343,6 +7265,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetglobal1\ngetglobal1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5377,6 +7319,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetglobal2\ngetglobal2",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "setglobal3": {
@@ -5409,6 +7371,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetglobal3\ngetglobal3",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5443,6 +7425,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetglobal4\ngetglobal4",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "setglobal5": {
@@ -5475,6 +7477,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetglobal5\ngetglobal5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5509,6 +7531,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetglobal6\ngetglobal6",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "setglobal7": {
@@ -5542,6 +7584,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetglobal7\ngetglobal7",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "setglobalw": {
@@ -5574,6 +7636,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetglobalw 0\ngetglobalw 0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5674,6 +7756,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "createtable\npushbyte 5\npushbyte 7\nsetlist 0, 2\npushbyte 2\ngettable",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "setlist0": {
@@ -5706,6 +7808,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "createtable\npushbyte 5\npushbyte 7\nsetlist0 2\npushbyte 2\ngettable",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5740,6 +7862,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "createtable\npushbyte 5\npushbyte 7\nsetlistw 0, 2\npushbyte 2\ngettable",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "setlocal": {
@@ -5772,6 +7914,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetlocal 0\npushlocal0",
+          "report": ["local[0]"],
+          "after": [["local[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5806,6 +7968,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetlocal0\npushlocal0",
+          "report": ["stack[0]", "local[0]"],
+          "after": [["stack[0]", "0x7"], ["local[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "setlocal1": {
@@ -5838,6 +8020,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetlocal1\npushlocal1",
+          "report": ["stack[0]", "local[1]"],
+          "after": [["stack[0]", "0x7"], ["local[1]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5872,6 +8074,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetlocal2\npushlocal2",
+          "report": ["stack[0]", "local[2]"],
+          "after": [["stack[0]", "0x7"], ["local[2]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "setlocal3": {
@@ -5904,6 +8126,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetlocal3\npushlocal3",
+          "report": ["stack[0]", "local[3]"],
+          "after": [["stack[0]", "0x7"], ["local[3]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5938,6 +8180,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetlocal4\npushlocal4",
+          "report": ["stack[0]", "local[4]"],
+          "after": [["stack[0]", "0x7"], ["local[4]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "setlocal5": {
@@ -5970,6 +8232,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetlocal5\npushlocal5",
+          "report": ["stack[0]", "local[5]"],
+          "after": [["stack[0]", "0x7"], ["local[5]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6004,6 +8286,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetlocal6\npushlocal6",
+          "report": ["stack[0]", "local[6]"],
+          "after": [["stack[0]", "0x7"], ["local[6]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "setlocal7": {
@@ -6036,6 +8338,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nsetlocal7\npushlocal7",
+          "report": ["stack[0]", "local[7]"],
+          "after": [["stack[0]", "0x7"], ["local[7]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6103,6 +8425,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "createtable\npushbyte 3\npushbyte 7\nsetmap0\npushbyte 3\ngettable",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "settable": {
@@ -6135,6 +8477,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "createtable\nsetlocal 0\npushlocal 0\npushbyte 1\npushbyte 7\nsettable 0\ngettable",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6169,6 +8531,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "createtable\nsetlocal 0\npushlocal 0\npushbyte 1\npushbyte 7\nsettable0\npushlocal 0\npushbyte 1\ngettable",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "settablepop": {
@@ -6201,6 +8583,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "createtable\nsetlocal 0\npushlocal 0\npushbyte 1\npushbyte 7\nsettablepop\npushlocal 0\npushbyte 1\ngettable",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6235,6 +8637,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nstoreglobal 0\npushglobal 0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "storeindexed": {
@@ -6267,6 +8689,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "createarray\nsetlocal 0\npushlocal 0\npushbyte 1\npushbyte 7\nstoreindexed 0\npushindexed",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6301,6 +8743,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "createarray\nsetlocal 0\npushlocal 0\npushbyte 1\npushbyte 7\nstoreindexed0\npushlocal 0\npushbyte 1\npushindexed",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "storelist": {
@@ -6333,6 +8795,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "createarray\npushbyte 5\npushbyte 7\nstorelist 0, 2\npushbyte 2\npushindexed",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6367,6 +8849,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "createarray\npushbyte 5\npushbyte 7\nstorelist0 2\npushbyte 2\npushindexed",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "storelocal": {
@@ -6399,6 +8901,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nstorelocal 0\npushlocal0",
+          "report": ["local[0]"],
+          "after": [["local[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6433,6 +8955,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nstorelocal0\npushlocal0",
+          "report": ["stack[0]", "local[0]"],
+          "after": [["stack[0]", "0x7"], ["local[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "storelocal1": {
@@ -6465,6 +9007,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nstorelocal1\npushlocal1",
+          "report": ["stack[0]", "local[1]"],
+          "after": [["stack[0]", "0x7"], ["local[1]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6499,6 +9061,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nstorelocal2\npushlocal2",
+          "report": ["stack[0]", "local[2]"],
+          "after": [["stack[0]", "0x7"], ["local[2]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "storelocal3": {
@@ -6531,6 +9113,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nstorelocal3\npushlocal3",
+          "report": ["stack[0]", "local[3]"],
+          "after": [["stack[0]", "0x7"], ["local[3]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6565,6 +9167,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nstorelocal4\npushlocal4",
+          "report": ["stack[0]", "local[4]"],
+          "after": [["stack[0]", "0x7"], ["local[4]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "storelocal5": {
@@ -6597,6 +9219,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nstorelocal5\npushlocal5",
+          "report": ["stack[0]", "local[5]"],
+          "after": [["stack[0]", "0x7"], ["local[5]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6631,6 +9273,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nstorelocal6\npushlocal6",
+          "report": ["stack[0]", "local[6]"],
+          "after": [["stack[0]", "0x7"], ["local[6]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "storelocal7": {
@@ -6663,6 +9325,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nstorelocal7\npushlocal7",
+          "report": ["stack[0]", "local[7]"],
+          "after": [["stack[0]", "0x7"], ["local[7]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6697,6 +9379,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nstorelocal8\npushlocal8",
+          "report": ["stack[0]", "local[8]"],
+          "after": [["stack[0]", "0x7"], ["local[8]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "storelocal9": {
@@ -6730,6 +9432,26 @@
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
         }
+      ],
+      "examples": [
+        {
+          "asm": "pushbyte 7\nstorelocal9\npushlocal9",
+          "report": ["stack[0]", "local[9]"],
+          "after": [["stack[0]", "0x7"], ["local[9]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "storemap": {
@@ -6762,6 +9484,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "createarray\npushbyte 3\npushbyte 7\nstoremap 1\npushbyte 3\npushindexed",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6967,6 +9709,26 @@
           "it": "Il Lua classico precedente alla 5.0 è una macchina a pila. Le forme brevi come PUSHLOCAL0 codificano un indice comune nell'opcode stesso.",
           "ru": "Классический Lua до 5.0 — стековая машина. Короткие формы вроде PUSHLOCAL0 кодируют частый индекс в самом опкоде.",
           "ar": "لغة Lua الكلاسيكية قبل 5.0 آلة مكدس. الصيغ القصيرة مثل PUSHLOCAL0 ترمّز فهرسًا شائعًا داخل رمز العملية نفسه."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "jmp start\nback:\npushbyte 5\nreturn\nstart:\npushbyte 1\nupjmp back",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x5"], ["stack[1]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },

@@ -110,11 +110,15 @@ inline uint32_t literalBase(va_t Addr, InstructionMode Mode) {
 
 RegInfo mapCapstoneReg(arm_reg Reg);
 
-/// The bytes a PC-relative load reads, from the first to one past the last:
-/// its literal, which is data in the code. \p Insn is decoded with detail,
+/// The nominal byte range of a PC-relative load, from first to one past last,
+/// identifies data in the code. \p Insn is decoded with detail,
 /// in instruction state \p Mode.
 std::optional<std::pair<va_t, va_t>> armLiteralRead(const cs_insn &Insn,
                                                     InstructionMode Mode);
+/// Bytes actually read on the selected processor. A misaligned ARM7TDMI
+/// literal can occupy a different interval from its nominal one.
+std::optional<std::pair<va_t, va_t>>
+armLiteralRange(const cs_insn &Insn, InstructionMode Mode, bool ARM7);
 const char *getARMRegName(uint64_t Offset, uint16_t Size);
 
 } // namespace neverd

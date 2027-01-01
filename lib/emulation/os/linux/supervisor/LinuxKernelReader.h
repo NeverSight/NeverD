@@ -21,23 +21,32 @@ inline bool kernelSpace(uint8_t C) {
 }
 
 namespace neverd::emulation::linux_supervisor {
-/// A fixed-width field, charged only after a complete guest read.
-template <typename T = uint64_t>
-inline llvm::Expected<T> readKernelWord(ExecutionBackend &CPU, uint64_t Address,
-                                        uint64_t &Transferred,
-                                        llvm::StringRef Field) {
-  uint8_t Bytes[sizeof(T)];
-  if (sizeof(Bytes) >
+/// Charge only complete guest reads.
+inline llvm::Error readKernelBytes(ExecutionBackend &CPU, uint64_t Address,
+                                   llvm::MutableArrayRef<uint8_t> Bytes,
+                                   uint64_t &Transferred,
+                                   llvm::StringRef Field) {
+  if (Bytes.size() >
       limits::emulation::kLinuxKernelMaxServiceBytes - Transferred)
     return failure("kernel memory helper budget exhausted");
-  auto Readable = CPU.canAccess(Address, sizeof(Bytes), Read);
+  auto Readable = CPU.canAccess(Address, Bytes.size(), Read);
   if (!Readable)
     return Readable.takeError();
   if (!*Readable)
     return failure("kernel " + Field + " is not readable");
   if (auto E = CPU.read(Address, Bytes))
     return E;
-  Transferred += sizeof(Bytes);
+  Transferred += Bytes.size();
+  return llvm::Error::success();
+}
+
+template <typename T = uint64_t>
+inline llvm::Expected<T> readKernelWord(ExecutionBackend &CPU, uint64_t Address,
+                                        uint64_t &Transferred,
+                                        llvm::StringRef Field) {
+  uint8_t Bytes[sizeof(T)];
+  if (auto E = readKernelBytes(CPU, Address, Bytes, Transferred, Field))
+    return std::move(E);
   return llvm::support::endian::read<T, llvm::endianness::little>(Bytes);
 }
 

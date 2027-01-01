@@ -2378,6 +2378,24 @@ class ExecutionCLI(unittest.TestCase):
 
         self.check_driver_example("Replay bulk regulator calls", "regulators", "0x2C", verify=verify)
 
+    def test_documented_autosuspend_tracks_policy_references(self):
+        def verify(isa, env, report):
+            self.assertEqual(report["runtime_pm"], dict(transactions="0xB", consumed="0xB"))
+            self.assertEqual(report["kernel_calls"]["pm_runtime_set_autosuspend_delay"], "0x3")
+            self.assertEqual(report["kernel_calls"]["__pm_runtime_use_autosuspend"], "0x2")
+            self.assertEqual(report["kernel_calls"]["pm_runtime_forbid"], "0x3")
+            self.assertEqual(report["kernel_calls"]["pm_runtime_allow"], "0x3")
+
+        self.check_driver_example("Replay autosuspend policy", "runtime_pm", "0x2A", verify=verify)
+
+    def test_documented_runtime_pm_reads_inline_usage_changes(self):
+        def verify(isa, env, report):
+            self.assertEqual(report["runtime_pm"], dict(transactions="0xB", consumed="0xB"))
+            self.assertEqual(report["kernel_calls"]["__pm_runtime_resume"], "0x2")
+            self.assertEqual(report["kernel_calls"]["pm_runtime_get_if_active"], "0x2")
+
+        self.check_driver_example("Replay runtime PM calls", "runtime_pm", "0x2A", verify=verify)
+
     def test_documented_reset_pulse_failure_restores_shared_count(self):
         def verify(isa, env, report):
             self.assertEqual(report["reset_controls"], dict(
@@ -2541,7 +2559,7 @@ class ExecutionCLI(unittest.TestCase):
         i386 = fixture in ("textsearch", "modrequest", "notifier", "firmware", "fwbuf", "fwasync", "dmi",
                            "platform", "driver_files", "memory", "bitmap", "rwsem", "rwlock", "port", "region", "genl", "thread", "uart", "module_params",
                            "timers", "time", "delay", "delayed_work", "device", "irq_domain", "warnings", "trace", "ida", "regmap", "i2c", "smbus", "usb_control",
-                           "user_buffer", "scan", "seq", "numbers", "tokens", "clocks", "resets", "regulators", "supplies") or heading in (
+                           "user_buffer", "scan", "seq", "numbers", "tokens", "clocks", "resets", "runtime_pm", "regulators", "supplies") or heading in (
             "Track guest kernel taint", "Unwind a misc device and LED triggers",
             "Walk an empty driver device list", "Register two SCSI target fabrics",
             "Search an empty XArray",

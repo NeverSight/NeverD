@@ -20,6 +20,7 @@
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/bit.h"
+#include "llvm/Support/KnownBits.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <cassert>
@@ -1280,6 +1281,43 @@ Value ValueGraph::assumed(Value V, Value Cond, bool Holds, unsigned &Budget) {
   return operation(N.Opcode, N.Size, A, B, C);
 }
 
+/// Split a sum of a fixed base and a masked offset. ARM7, for example,
+/// takes the bus address from the high bits and the rotate count from the
+/// low bits. An unaligned base can carry into the next word. Keep a fixed
+/// address only when all selected bits of the sum are known.
+static Value maskedSum(ValueGraph &Values, const ValueNode &Sum,
+                       uint64_t Select) {
+  if (Sum.B == NoValue || Sum.A == NoValue ||
+      !Values.isOperation(Sum.A, NdOp::INT_AND))
+    return NoValue;
+  const auto &Offset = Values.node(Sum.A);
+  if (Offset.B == NoValue || Offset.Size != Sum.Size ||
+      Values.node(Sum.B).Size != Sum.Size ||
+      Values.node(Offset.B).Size != Sum.Size ||
+      Values.node(Sum.B).Aux != ValueGraph::NotAddress ||
+      Values.node(Offset.B).Aux != ValueGraph::NotAddress)
+    return NoValue;
+  const auto Base = Values.asConstant(Sum.B);
+  const auto Mask = Values.asConstant(Offset.B);
+  if (!Base || !Mask)
+    return NoValue;
+  if (!(*Base & Select) && !(*Mask & ~Select))
+    return Sum.A;
+  const unsigned Bits = Sum.Size * 8;
+  const auto Constant = [&](uint64_t N) {
+    return llvm::KnownBits::makeConstant(llvm::APInt(Bits, N));
+  };
+  llvm::KnownBits Index(Bits);
+  Index.Zero = ~llvm::APInt(Bits, *Mask);
+  const auto Result =
+      llvm::KnownBits::computeForAddSub(
+          /*Add=*/true, /*NSW=*/false, /*NUW=*/false, Constant(*Base), Index) &
+      Constant(Select);
+  return Result.isConstant()
+             ? Values.constant(Result.getConstant().getZExtValue(), Sum.Size)
+             : NoValue;
+}
+
 /// A mask selecting exactly one side of a rotation keeps that shift.
 /// In particular, clearing the low word after a swap leaves the original
 /// low word shifted up, even if the low word is later written again.
@@ -1923,6 +1961,10 @@ Value ValueGraph::simplify(NdOp Opcode, unsigned Size, Value A, Value B,
                            constant(Combine(*Then) & Ones, Size),
                            constant(Combine(*Else) & Ones, Size));
         }
+      if (Opcode == NdOp::INT_AND && Nodes[B].Aux == NotAddress &&
+          ASize == Size && isOperation(A, NdOp::INT_ADD))
+        if (const Value Part = maskedSum(*this, Nodes[A], *KB); Part != NoValue)
+          return Part;
       // Two numbers of one operation make one: x & c & d is x & (c & d).
       if (isOperation(A, Opcode) && Nodes[A].B != NoValue &&
           Nodes[B].Aux == NotAddress)

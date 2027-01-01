@@ -8396,6 +8396,10 @@ Notes, scripts and reports appear here.</source>
         <translation>جارٍ التحقق من التحديثات…</translation>
     </message>
     <message>
+        <source>Could not start the NeverD update. The current installation was not changed.</source>
+        <translation>تعذّر بدء تحديث NeverD. لم يتغيّر التثبيت الحالي.</translation>
+    </message>
+    <message>
         <source>Downloaded package: %1
 Install with: %2</source>
         <translation>الحزمة المنزّلة: %1

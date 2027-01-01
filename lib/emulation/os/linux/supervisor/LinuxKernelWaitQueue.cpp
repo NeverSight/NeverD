@@ -20,17 +20,20 @@ constexpr uint32_t Exclusive = 1;
 
 llvm::Expected<uint64_t>
 KernelServices::waitQueueCall(ExecutionBackend &CPU, llvm::StringRef Name,
-                              uint64_t Head, uint64_t Entry, uint32_t State) {
+                              uint64_t Head, uint64_t Entry, uint32_t State,
+                              const KernelDelay *Timeout) {
   if (!QSpinlocks)
     return failure("wait queue requires spinlock_layout");
   const bool Prepare = Name == "prepare_to_wait_event";
-  const bool Schedule = Name == "schedule";
+  const bool Schedule = Name == "schedule" || Timeout;
   const bool FinishOrSchedule = Name == "finish_wait" || Schedule;
   if ((Prepare || FinishOrSchedule || Name == "init_wait_entry") && !WaitEvent)
     return failure(Name + " requires wait_event");
   if (Schedule) {
     if (!WaitEvent->ActiveEntry || !WaitEvent->ActiveState)
       return failure("schedule requires an active wait_event");
+    if (Timeout && Timeout->State != WaitEvent->ActiveState)
+      return failure("schedule_timeout state disagrees with active wait_event");
     Head = WaitEvent->ActiveHead;
     Entry = WaitEvent->ActiveEntry;
   }
@@ -169,7 +172,7 @@ KernelServices::waitQueueCall(ExecutionBackend &CPU, llvm::StringRef Name,
                 : Schedule ? Step::Schedule
                            : Step::Finish;
     return WaitEvent->transition(CPU, *this, Head, Entry, State, Call, Member,
-                                 Prev, Next, Ends->Prev);
+                                 Prev, Next, Ends->Prev, Timeout);
   }
   if (Remove) {
     if (!Member)

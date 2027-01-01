@@ -22,6 +22,7 @@
 #include "neverd/ir/NdOps.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/ARMInterworking.h"
+#include "neverd/ir/low/InternalNoReturn.h"
 #include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/NoReturnLoadedTarget.h"
@@ -462,6 +463,7 @@ bool FunctionExplorer::followInferredEnds(ExploredFunction &Function) {
   bool Followed = false;
   if (!FollowsInferredEnds || !Function.Refusal.empty())
     InferredEnds.clear();
+  std::unique_ptr<InternalNoReturnIndex> GBAProofs;
   for (const InferredEnd &End : InferredEnds) {
     if (seen(End.Next) || startsAnotherFunction(End.Next) ||
         !enterCode(End.Next) ||
@@ -475,6 +477,16 @@ bool FunctionExplorer::followInferredEnds(ExploredFunction &Function) {
     if (!Call.Calls || !Call.CallNeverReturns ||
         neverReturnsByImage(Call.Target))
       continue;
+    // Cartridge code can leave instructions after a call to a BIOS reset
+    // wrapper. Keep that path closed when the shared CFG prover establishes
+    // that no path through the callee can return to those instructions.
+    if (Image.ARMGameBoyAdvance) {
+      if (!GBAProofs)
+        GBAProofs = std::make_unique<InternalNoReturnIndex>(
+            Image, &Image.ARMVeneerTargets, &NoReturn, nullptr, &Owners);
+      if (GBAProofs->neverReturns(Call.Target, 0))
+        continue;
+    }
     Call.CallNeverReturns = false;
     Function.FollowedCalls.push_back(End.Call);
     Pending.push_back({End.Next, End.Mode});
@@ -1822,7 +1834,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           case NdOp::INTRINSIC:
             Function.Intrinsics = true;
             Part.Intrinsic = 1;
-            if (Image.Arch == Arch::SPU && isArchitecturalNoReturn(Op))
+            if ((Image.Arch == Arch::SPU || Image.ARMGameBoyAdvance) &&
+                isArchitecturalNoReturn(Op))
               Part.Leaves = Transfer::Stop;
             break;
           case NdOp::RETURN:
@@ -2248,7 +2261,8 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         break;
       AfterCall = Insn.Calls;
       if (Image.Arch == Arch::ARM && DI.Raw && DI.Raw->detail)
-        if (const auto Read = armLiteralRead(*DI.Raw, Dec.currentMode());
+        if (const auto Read = armLiteralRange(*DI.Raw, Dec.currentMode(),
+                                              Image.ARMGameBoyAdvance);
             Read && Literals.size() < limits::kMaxFunctionLiterals)
           Literals.push_back(*Read);
       Incoming = Dec.currentMode();

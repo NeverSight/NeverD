@@ -298,6 +298,59 @@ TEST_P(AArch64SIMD, PackedArithmeticWrapsEachByteWithoutCrossLaneCarry) {
     EXPECT_EQ(vector(LastVector), Expected);
   }
 }
+TEST_P(AArch64SIMD, IntegerProductsReadAliasedSourcesBeforeWriting) {
+  enum class Op { MUL, MLA, MLS };
+  struct Product {
+    Op Operation;
+    uint32_t Word;
+    unsigned Bits, Lanes;
+    int Index;
+  };
+  constexpr Product Cases[] = {
+#define NEVERD_AARCH64_PRODUCT(Kind, Word, Bits, Lanes, Index)                 \
+  {Op::Kind, Word, Bits, Lanes, Index},
+#include "AArch64ProductCases.def"
+#undef NEVERD_AARCH64_PRODUCT
+  };
+  llvm::cantFail(CPU->setReg(AArch64Register::FPCR, DefaultNaN | FlushToZero));
+  llvm::cantFail(CPU->setReg(AArch64Register::FPSR, InitialFPSR));
+  const auto Initial = vectors();
+  for (const auto &C : Cases)
+    for (unsigned Dest : {31u, 0u, 1u}) {
+      const uint32_t Word = (C.Word & ~31u) | Dest;
+      SCOPED_TRACE(Word);
+      for (unsigned Reg : {31u, 0u, 1u})
+        vector(Reg, Initial[Reg]);
+      auto Expected = Initial;
+      auto Scalars = scalars();
+      Scalars[unsigned(AArch64Register::PC)] = Code + sizeof(Word);
+      const uint64_t Mask = (uint64_t(1) << C.Bits) - 1;
+      auto Read = [&](unsigned Reg, unsigned Lane) {
+        const unsigned Bit = Lane * C.Bits;
+        return (Initial[Reg][Bit / 64] >> (Bit % 64)) & Mask;
+      };
+      RegisterValue Result{};
+      for (unsigned Lane = 0; Lane < C.Lanes; ++Lane) {
+        const unsigned Index = C.Index == -1 ? Lane : unsigned(C.Index);
+        const uint64_t AB = Read(0, Lane) * Read(1, Index);
+        const uint64_t Accumulator = Read(Dest, Lane);
+        const uint64_t Value = C.Operation == Op::MLA   ? Accumulator + AB
+                               : C.Operation == Op::MLS ? Accumulator - AB
+                                                        : AB;
+        const unsigned Bit = Lane * C.Bits;
+        Result[Bit / 64] |= (Value & Mask) << (Bit % 64);
+      }
+      Expected[Dest] = Result;
+      ASSERT_NO_FATAL_FAILURE(expectSuccess(run(Word)));
+      EXPECT_EQ(vectors(), Expected);
+      EXPECT_EQ(scalars(), Scalars);
+    }
+}
+
+TEST_P(AArch64SIMD, PolynomialMultiplyStaysOutsideIntegerProducts) {
+  expectRejected(PolynomialMultiplyBytes);
+}
+
 TEST_P(AArch64SIMD, IntegerDuplicationFillsBothLanes) {
   llvm::cantFail(CPU->setReg(AArch64Register::X0, InitialScalar));
   ASSERT_NO_FATAL_FAILURE(expectSuccess(run(DuplicateInteger)));

@@ -181,6 +181,11 @@ inline constexpr unsigned kMedToHighMaxRecords = 4096;
 // lib/ir/high/pass/HighCleanup.cpp
 inline constexpr size_t kHighCleanupFrameBudget = 100000;
 
+// lib/ir/high/pass/HighNarrowLocals.cpp
+/// Bound the product of statement nodes and candidate byte mirrors before
+/// computing liveness. Larger bodies keep their separate comparison locals.
+inline constexpr size_t kHighByteMirrorLivePairs = 65536;
+
 // lib/ir/high/pass/HighDeadStoreElim.cpp
 inline constexpr size_t kHighDeadStoreElimNarrowSourceConcatLocalsBudget =
     100000;
@@ -1102,6 +1107,12 @@ inline constexpr int kMaxMedFoldPropagationRounds = 5;
 // follows to the product that scales one.
 inline constexpr unsigned kMaxMedTableIndexBoundWork = 64;
 inline constexpr unsigned kMaxMedTableIndexScaleDepth = 8;
+
+// The ARM7TDMI device check in LowToMedARM and FastEvaluate. Count address
+// producers back to the base, including immutable literal pool reads.
+inline constexpr unsigned kARM7DeviceAddressDepth = 16;
+// GBATEK, GBA Memory Map. Each high byte names a 16 MiB address region.
+inline constexpr unsigned kARM7RegionOffsetBits = 24;
 
 // lib/ir/med/pass/MedCarryChains.cpp: the copies followed back to a value's
 // source, and how deep two values' operations are compared as one value.

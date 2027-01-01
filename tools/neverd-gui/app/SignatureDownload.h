@@ -39,8 +39,12 @@ public:
   void cancel();
   Stage stage() const { return stage_; }
   bool running() const { return stage_ != Stage::Idle; }
+  /// Asks the release listing how large the signature archive is, without
+  /// downloading it; reports 0 when the listing does not say.
+  void lookUpSize();
 
 signals:
+  void sizeKnown(qint64 bytes);
   void stageChanged(Stage stage);
   void progress(qint64 received, qint64 total);
   void installed(const QString &path);

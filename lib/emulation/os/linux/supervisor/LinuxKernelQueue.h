@@ -48,7 +48,8 @@ struct QueueMemory {
     return writable(Address, 4);
   }
 
-  llvm::Error update(llvm::ArrayRef<Field> Fields) const {
+  llvm::Error update(llvm::ArrayRef<Field> Fields,
+                     std::optional<uint64_t> Ticks = std::nullopt) const {
     uint64_t Left =
         limits::emulation::kLinuxKernelMaxServiceBytes - Services.Transferred;
     for (const auto &F : Fields) {
@@ -57,6 +58,11 @@ struct QueueMemory {
       Left -= F.Width;
       if (auto E = writable(F.Address, F.Width))
         return E;
+    }
+    if (Ticks) {
+      if (Left < 8)
+        return failure("kernel memory helper budget exhausted");
+      return updateTimed(Fields, *Ticks);
     }
     for (const auto &F : Fields) {
       uint8_t Bytes[8];
@@ -69,6 +75,7 @@ struct QueueMemory {
   }
 
 private:
+  llvm::Error updateTimed(llvm::ArrayRef<Field> Fields, uint64_t Ticks) const;
   llvm::Error writable(uint64_t Address, unsigned Width) const {
     auto OK = CPU.canAccess(Address, Width, Write);
     if (!OK)

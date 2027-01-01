@@ -26,6 +26,7 @@ add_neverd_component_library(NeverDEmulationLinuxKernel
   LinuxServiceABI.cpp
   LinuxThreadPointer.cpp
   LinuxMemory.cpp
+  LinuxRemap.cpp
   LinuxVMAName.cpp
   LinuxDeviceMappings.cpp
   LinuxResidency.cpp
@@ -41,6 +42,8 @@ add_neverd_component_library(NeverDEmulationLinuxKernel
   LinuxGPUObjects.cpp
   LinuxFilePaths.cpp
   LinuxFileMutation.cpp
+  LinuxMemFD.cpp
+  LinuxOpenHow.cpp
   LinuxFileLinks.cpp
   LinuxFileIO.cpp
   LinuxDirectoryCreation.cpp

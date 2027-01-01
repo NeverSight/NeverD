@@ -24,6 +24,8 @@ NEVERD_AARCH64_FP_VALUE(FirstOperand, 0)
 NEVERD_AARCH64_FP_VALUE(SecondOperand, 1)
 // Original Clang-assembled words, independent of the production decoder.
 NEVERD_AARCH64_FP_VALUE(Nop, 0xd503201f)
+// pmul v31.16b, v0.16b, v1.16b
+NEVERD_AARCH64_FP_VALUE(PolynomialMultiplyBytes, 0x6e219c1f)
 // eor v31.16b, v0.16b, v1.16b
 NEVERD_AARCH64_FP_VALUE(VectorXor, 0x6e211c1f)
 // umov x0, v31.d[1]

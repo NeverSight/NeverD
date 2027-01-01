@@ -1522,6 +1522,10 @@
         <translation>Longitud</translation>
     </message>
     <message>
+        <source>Size</source>
+        <translation>Tamaño</translation>
+    </message>
+    <message>
         <source>Names</source>
         <translation>Nombres</translation>
     </message>
@@ -6059,6 +6063,10 @@ Haga doble clic para ir a la declaración.</translation>
         <translation>Aplicar las firmas incluidas al abrir un archivo</translation>
     </message>
     <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>No hay una carpeta de firmas incluidas en %1</translation>
+    </message>
+    <message>
         <source>Match signatures from the signature folder beside the executable.</source>
         <translation>Buscar firmas en la carpeta signature junto al ejecutable.</translation>
     </message>
@@ -7223,6 +7231,20 @@ Después:
         <translation>Actualización disponible</translation>
     </message>
     <message>
+        <source>NeverD Update</source>
+        <translation>Actualización de NeverD</translation>
+    </message>
+    <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>La suma de comprobación SHA-256 del instalador descargado no coincide con el valor esperado. Se canceló la actualización y no se modificó la instalación actual.</translation>
+    </message>
+    <message>
+        <source>Could not start the NeverD update: %1
+The current installation was not changed.</source>
+        <translation>No se pudo iniciar la actualización de NeverD: %1
+No se modificó la instalación actual.</translation>
+    </message>
+    <message>
         <source>Updates</source>
         <translation>Actualizaciones</translation>
     </message>
@@ -8037,6 +8059,18 @@ Destino original: %1</translation>
     <message>
         <source>No bundled signature folder at %1</source>
         <translation>No hay una carpeta de firmas incluidas en %1</translation>
+    </message>
+    <message>
+        <source>Could not open %1: %2</source>
+        <translation>No se pudo abrir %1: %2</translation>
+    </message>
+    <message>
+        <source>Open a file before applying bundled signatures</source>
+        <translation>Abra un archivo antes de aplicar las firmas incluidas</translation>
+    </message>
+    <message>
+        <source>unknown error</source>
+        <translation>error desconocido</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>
@@ -17129,6 +17163,10 @@ Las arquitecturas registradas aparecen en «Abrir archivo». El procesador propo
         <translation>El archivo descargado no coincide con SHA256SUMS.</translation>
     </message>
     <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>La suma de comprobación SHA-256 del instalador descargado no coincide con el valor esperado. Se canceló la actualización y no se modificó la instalación actual.</translation>
+    </message>
+    <message>
         <source>The package signature could not be verified: %1</source>
         <translation>No se pudo verificar la firma del paquete: %1</translation>
     </message>
@@ -17159,6 +17197,10 @@ Las arquitecturas registradas aparecen en «Abrir archivo». El procesador propo
     <message>
         <source>Windows portable archive</source>
         <translation>Archivo portable de Windows</translation>
+    </message>
+    <message>
+        <source>Windows installed package</source>
+        <translation>Paquete de instalación para Windows</translation>
     </message>
     <message>
         <source>Linux portable archive</source>
@@ -17235,6 +17277,10 @@ Instalar con: %2</translation></message></context>
     <message>
         <source>No signature library was found. Download it here?</source>
         <translation>No se encontró la biblioteca de firmas. ¿Descargarla aquí?</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it here? (%1)</source>
+        <translation>No se encontró la biblioteca de firmas. ¿Descargarla aquí? (%1)</translation>
     </message>
     <message>
         <source>Extracting and installing signatures…</source>

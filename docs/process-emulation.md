@@ -209,7 +209,7 @@ Implemented calls include `write`, `writev`, `readv`, `pread64`, `pwrite64`,
 `preadv`, `pwritev`, zero-flag `preadv2` and `pwritev2`, `exit`, `exit_group`, `getpid`, `gettid`,
 `getuid`, `geteuid`, `getgid`, `getegid`, `getresuid`, `getresgid`, `getgroups`,
 `getpgid`, `getsid`, x64 `getpgrp`,
-`mmap`, `mprotect`, `munmap`, `madvise`, `brk`, `gettimeofday`, `clock_gettime`, `clock_getres`,
+`mmap`, `mremap`, `mprotect`, `munmap`, `madvise`, `brk`, `gettimeofday`, `clock_gettime`, `clock_getres`,
 `set_tid_address`, `set_robust_list`, `get_robust_list`, `getrlimit`, `prlimit64`, `getrandom` and
 bounded `rt_sigaction`, with
 separate [x64](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl)
@@ -769,6 +769,25 @@ Rules and error precedence for the supported subset follow the Linux
 [mapping](https://github.com/torvalds/linux/blob/v6.8/mm/mmap.c) and
 [protection](https://github.com/torvalds/linux/blob/v6.8/mm/mprotect.c) services.
 
+The [Linux `mremap` service](https://github.com/torvalds/linux/blob/v6.12/mm/mremap.c)
+resizes a range of owned private anonymous pages. Lengths round to the guest
+page size. Growth in place preserves the bytes and zeroes the added pages.
+If the next pages are occupied, growth needs `MREMAP_MAYMOVE` or fails with
+`ENOMEM`. `MREMAP_FIXED` requires `MREMAP_MAYMOVE` and a disjoint, page-aligned
+destination. It can replace private anonymous pages. `MREMAP_DONTUNMAP`
+also requires `MREMAP_MAYMOVE` and equal lengths. The original address
+then reads as fresh zeroed memory, subject to the same permissions.
+
+A move retains the physical pages, protection, anonymous name and KSM
+eligibility. The model reserves growth or replacement zero pages before
+retiring mappings. It can return `ENOMEM` if that reservation would exceed
+the process budget. It does not duplicate shared mappings, move the
+program break, replace device or image pages, or combine differently
+named or advised regions. These requests stop as unsupported. The
+[API 28 Bionic wrapper](https://android.googlesource.com/platform/bionic/+/android-9.0.0_r1/libc/bionic/mremap.cpp)
+checks the allocation size before calling the shared service and reads
+the optional destination only for `MREMAP_FIXED`.
+
 `MAP_FIXED` refuses a range past the user limit with `ENOMEM`, then an
 unaligned address with `EINVAL` and one below `0x10000` with `EPERM`, and
 replaces what is mapped there only once every other check passes. The
@@ -1202,12 +1221,75 @@ Repeated separators and interior `.` components preserve the same namespace.
 File creation needs the separate policy below. Exec is unmodeled, so
 close-on-exec flags have no observable transition in this subset.
 
+**Anonymous memory files**
+
+Set `"memfd":{"device":7,"write_limit":131072,"count":3}` inside
+`linux_files` and supply a `CLOCK_REALTIME` reading in `linux_time.clocks`.
+Each successful `memfd_create` consumes one reservation for the run. Closing
+the last descriptor does not replenish it. The positive `count` defaults
+to one. Together with `file_creations` it may reserve at most 64 objects,
+within the existing 256-file limit. Each object charges its positive
+`write_limit` plus 257 bytes against the 16 MiB catalogue budget.
+
+The label may be empty or contain slashes. It takes at most 249 bytes
+before the NUL. Each call creates a separate unlinked file. With
+`dynamic_proc_fds` a label of `a/b` appears as `/memfd:a/b (deleted)`.
+The label never becomes a path for `openat`. Duplicates share bytes, the
+cursor and seals. `MFD_CLOEXEC` affects only the new descriptor. Allocation,
+`st_blocks` and data or hole queries follow the guest page size.
+
+Use `MFD_ALLOW_SEALING` to start with no seals. By default the file has
+`F_SEAL_SEAL`. Read the bit mask with `fcntl(F_GET_SEALS)` and add bits
+with `F_ADD_SEALS`. Shrink and grow seals protect size changes. A grow seal
+can cause a short write at a page boundary. Write and future-write seals
+block data writes and hole punching. A nonempty write reaching the page
+seal check updates modification and change times even on `EPERM`. A zero-length
+write or a rejected truncate leaves them unchanged. A seal on further changes blocks
+even an empty addition. See [GKI flag availability](android-gki-kernels.md)
+for `MFD_NOEXEC_SEAL`, `MFD_EXEC` and `F_SEAL_EXEC`.
+
+This models anonymous data with no access-time updates. It does not
+provide huge pages, shared mappings, execution or host files. Exhausting
+the observation budget stops execution. Exhausting the descriptor table
+returns `EMFILE`. Rebuild C++ clients using `LinuxFileOptions`.
+
+**Open a path with an explicit lookup policy**
+
+On x86-64 and arm64, `openat2` (syscall 437) takes a directory FD, a
+pathname pointer, a pointer to [`struct open_how`](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/openat2.h)
+and its byte size. The guest supplies three consecutive little-endian
+64-bit fields for `flags`, `mode` and `resolve`. The size must be at least
+24 and at most the guest page size. Extensions must be zero. The service
+checks the size, structure and flags before reading the path.
+
+With a directory FD for `/files`, `resolve = RESOLVE_IN_ROOT` treats both
+`"/data"` and `"../data"` as `/files/data`. `RESOLVE_BENEATH` instead
+rejects those two lookups with `EXDEV`. The two scopes cannot be combined.
+
+- Components and declared `symbolic_links` resolve only within the guest
+  catalogue. Each lookup follows at most 40 links. `RESOLVE_NO_SYMLINKS`
+  prevents traversal but still permits a final `O_PATH | O_NOFOLLOW` link.
+  For `/proc/self` and `/proc/thread-self` in the live process view, use
+  `readlinkat(fd, "", buf, size)` on the resulting link descriptor.
+- `RESOLVE_NO_MAGICLINKS` rejects traversal of live descriptor links.
+  Following such links without a restriction remains unmodeled.
+  `RESOLVE_NO_XDEV` treats the catalogue as one mount with the optional
+  live `/proc` as a separate mount. It does not infer bind mounts.
+- `RESOLVE_CACHED` treats supplied entries as cached. The model has no
+  negative dentry cache and returns `EAGAIN` for a missing entry or a
+  request requiring creation or truncation.
+
+The supported data operations use the same descriptions as ordinary opens.
+Valid options beyond the replay contract, such as creation with `O_TMPFILE`,
+stop the run. See [GKI flag differences](android-gki-kernels.md).
+
 **Ordinary opens**
 
 For a final symbolic link, `O_NOFOLLOW` returns `ELOOP`.
 `O_DIRECTORY | O_NOFOLLOW` returns `ENOTDIR` and
 `O_CREAT | O_EXCL | O_NOFOLLOW` returns `EEXIST`. An intermediate link
-or a slash after the link still requires traversal and stops explicitly.
+or a slash after the link still requires traversal and stops explicitly
+for `open` and `openat`.
 
 Memory files and directories accept `O_NONBLOCK` and `O_NOCTTY`. The
 [open file description](https://github.com/torvalds/linux/blob/v6.12/fs/open.c#L918)

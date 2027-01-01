@@ -18,6 +18,21 @@
 
 namespace neverd {
 
+/// A predicated BX skips its indirect transfer on the inverse condition.
+/// Return the original condition only for that exact final operation slice.
+inline std::optional<NdVar> armExchangeCondition(llvm::ArrayRef<LowOp> Ops) {
+  if (Ops.size() < 3 || Ops.back().Opcode != NdOp::INDIR_BR ||
+      Ops.back().NumInputs != 1 || !Ops.back().Inputs[0].isReg())
+    return std::nullopt;
+  const auto &Invert = Ops[Ops.size() - 3];
+  const auto &Skip = Ops[Ops.size() - 2];
+  if (Invert.Opcode != NdOp::BOOL_NOT || Invert.NumInputs != 1 ||
+      !Invert.Output.isTemp() || Skip.Opcode != NdOp::COND_BR ||
+      Skip.NumInputs != 2 || Skip.Inputs[1] != Invert.Output)
+    return std::nullopt;
+  return Invert.Inputs[0];
+}
+
 /// Both explorers lift BX as a register branch. The actual LR write
 /// remains on the preceding instruction when the pair proves a call.
 inline std::optional<LowInstructionTargetMode>

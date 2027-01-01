@@ -3846,9 +3846,14 @@ private slots:
       dialog = visibleDialog(QStringLiteral("addTypeLibraryDialog"));
       QVERIFY(dialog);
     }
-    // A revision arrives before the rename's write completion. Closing while
-    // that write is still pending opens the unsaved-edits confirmation.
-    QTRY_VERIFY(!bench.session.dirty());
+    // A rename is written at once, but it is still an unsaved user edit:
+    // Save stays available and closing asks.
+    if (types) {
+      QTRY_VERIFY(bench.session.dirty());
+      bench.session.save();
+      QTRY_VERIFY(!bench.session.dirty());
+    } else
+      QTRY_VERIFY(!bench.session.dirty());
     bench.session.closeFile();
     QTRY_VERIFY(!bench.session.loaded());
     QTRY_VERIFY(!dialog);
@@ -18977,7 +18982,8 @@ private slots:
     bench.session.setComment(Base, QStringLiteral("committed ahead"));
     QTRY_VERIFY(bench.session.dirty());
     bench.session.rename(Base + 16, QStringLiteral("after_the_comment"));
-    QTRY_VERIFY_WITH_TIMEOUT(!bench.session.dirty() &&
+    // The rename is written, and stays an unsaved user edit until Save.
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.dirty() &&
                                  !bench.session.queries().hasPending(),
                              OpenTimeoutMs);
     QTRY_VERIFY_WITH_TIMEOUT(readAll(path + ".neverd/annotations.json")
@@ -25493,9 +25499,11 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(operandFormat().isEmpty(), OpenTimeoutMs);
     QTRY_VERIFY_WITH_TIMEOUT(shown("rsp, 20h"), OpenTimeoutMs);
 
-    // A restarted worker reopens the file where the user was.  The worker
-    // writes the sidecar before it answers, and an edit in flight asks to be
-    // saved first.
+    // A restarted worker reopens the file where the user was.  Operand
+    // formats are user edits, so they stay unsaved until Save; save them
+    // before the restart, which otherwise asks first.
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.dirty(), OpenTimeoutMs);
+    bench.session.save();
     QTRY_VERIFY_WITH_TIMEOUT(!bench.session.dirty(), OpenTimeoutMs);
     const auto place = disassembly->currentItem();
     QVERIFY(place && *place != bench.session.entryAddress());

@@ -590,6 +590,8 @@ void Session::command(const QString &operation, const QJsonObject &payload,
             // An opened database holds the project until it is written back.
             if (edit && openedFromDatabase_)
               markDatabaseDirty();
+            if (edit && operation != QLatin1String("save"))
+              edited_ = true;
             if (done)
               done(payload);
           } else {
@@ -630,6 +632,7 @@ void Session::resetState() {
   projectFiles_.clear();
   loaded_ = false;
   dirty_ = false;
+  edited_ = false;
   openedFromDatabase_ = false;
   databaseDirty_ = false;
   databaseState_.clear();
@@ -942,6 +945,8 @@ void Session::sendOpen(const QString &requested, const QString &path,
     payload.insert(QStringLiteral("archive_member"), options.archiveMember);
   if (!options.hybridView.isEmpty())
     payload.insert(QStringLiteral("hybrid_view"), options.hybridView);
+  if (!options.machoSlice.isEmpty())
+    payload.insert(QStringLiteral("macho_slice"), options.machoSlice);
   if (options.loader == QLatin1String("plugin")) {
     payload.insert(QStringLiteral("plugin"), options.plugin);
     payload.insert(QStringLiteral("processor"), options.processor);
@@ -1158,9 +1163,13 @@ void Session::sendOpen(const QString &requested, const QString &path,
         if (!pendingFile_.isEmpty())
           openPending();
       },
-      [this](const QString &, const QString &) {
+      [this, requested](const QString &, const QString &reason) {
         opening_ = false;
         reloading_ = false;
+        // A file that did not open must say so, not leave a blank workbench.
+        setError(tr("Could not open %1: %2")
+                     .arg(QDir::toNativeSeparators(requested),
+                          reason.isEmpty() ? tr("unknown error") : reason));
         emit stateChanged();
         if (!pendingFile_.isEmpty())
           openPending();
@@ -1254,6 +1263,7 @@ void Session::resolveTransition(const QString &choice) {
   if (choice == QLatin1String("save")) {
     command(QStringLiteral("save"), {}, [this](const QJsonObject &) {
       dirty_ = false;
+      edited_ = false;
       if (openedFromDatabase_)
         writeDatabase(databasePath_);
       transitionReady_ = true;
@@ -1271,6 +1281,7 @@ void Session::resolveTransition(const QString &choice) {
     }
   }
   dirty_ = false;
+  edited_ = false;
   databaseDirty_ = false;
   transitionReady_ = true;
   finishTransition();
@@ -1289,6 +1300,7 @@ void Session::finishTransition() {
   const auto action = std::exchange(transition_, {});
   transitionReady_ = false;
   dirty_ = false;
+  edited_ = false;
   databaseDirty_ = false;
   if (action == QLatin1String("quit")) {
     emit quitApproved();
@@ -1342,6 +1354,7 @@ void Session::save() {
   // database the user opened is written back.
   command(QStringLiteral("save"), {}, [this](const QJsonObject &) {
     dirty_ = false;
+    edited_ = false;
     refreshHistory();
     emit message(tr("Project changes saved"), 0);
     if (openedFromDatabase_)
@@ -1358,6 +1371,7 @@ void Session::commitComments() {
   command(QStringLiteral("save"), {{"write_behind", true}},
           [this](const QJsonObject &) {
             dirty_ = false;
+            edited_ = false;
             refreshHistory();
           });
 }
@@ -1373,6 +1387,7 @@ void Session::packDatabase(const QString &path) {
   }
   command(QStringLiteral("save"), {}, [this, path](const QJsonObject &) {
     dirty_ = false;
+    edited_ = false;
     refreshHistory();
     writeDatabase(path);
   });
@@ -1977,8 +1992,10 @@ void Session::loadSignatures(const QString &path, bool tree) {
 }
 
 void Session::loadBundledSignatures() {
-  if (!loaded_)
+  if (!loaded_) {
+    setError(tr("Open a file before applying bundled signatures"));
     return;
+  }
   const auto tree = bundledSignatureTree();
   // A build without the signatures submodule stages no tree, which would
   // load nothing and report no matches.
@@ -1994,10 +2011,25 @@ void Session::loadBundledSignatures() {
 }
 
 QString Session::bundledSignatureTree() {
-  const auto query =
-      neverd::sigs::SignatureTreeQuery::forExecutable(neverd::pathFromUTF8(
-          QCoreApplication::applicationDirPath().toStdString()));
+  const QString exeDir = QCoreApplication::applicationDirPath();
+  const auto query = neverd::sigs::SignatureTreeQuery::forExecutable(
+      neverd::pathFromUTF8(exeDir.toStdString()));
   auto tree = neverd::sigs::resolveSignatureTree(query);
+  if (!tree.empty() && QFileInfo(QString::fromStdString(neverd::pathToUTF8(tree))).isDir())
+    return QString::fromStdString(neverd::pathToUTF8(tree));
+  // Packaged layouts keep the tree beside the programs (bin/signature), one
+  // level up, or in the application bundle's Resources.
+  const QDir dir(exeDir);
+  const QStringList candidates{
+      dir.filePath(QStringLiteral("signature")),
+      dir.filePath(QStringLiteral("../signature")),
+      dir.filePath(QStringLiteral("../bin/signature")),
+      dir.filePath(QStringLiteral("../Resources/signature")),
+      dir.filePath(QStringLiteral("signatures")),
+  };
+  for (const auto &candidate : candidates)
+    if (QFileInfo(candidate).isDir())
+      return QDir::cleanPath(candidate);
   if (tree.empty())
     tree = neverd::sigs::signatureInstallDirectory(query);
   return QString::fromStdString(neverd::pathToUTF8(tree));

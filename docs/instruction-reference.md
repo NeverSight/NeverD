@@ -134,23 +134,23 @@ the ones a machine ran (see [The data](#the-data)):
 
 | Family | Entries | Aliases | Examples | Run |
 |--------|--------:|--------:|---------:|----:|
-| x86, x86-64 | 1,025 | 715 | 546 | 531 |
-| AArch64 | 785 | 416 | 530 | 516 |
-| ARM (A32/T32) | 472 | 55 | 370 | 355 |
-| MIPS | 392 | 778 | 216 | 195 |
-| RISC-V | 462 | 876 | 347 | 206 |
-| PowerPC | 847 | 579 | 655 | 297 |
-| EVM | 89 | 1 | 40 | 40 |
-| Solana SBF | 80 | 0 | 83 | 83 |
-| JVM | 202 | 0 | 36 | 36 |
-| Dalvik / DEX | 224 | 0 | 50 | 50 |
-| CPython bytecode | 258 | 0 | 11 | 11 |
-| Lua | 89 | 0 | 7 | 7 |
-| LuaJIT | 96 | 0 | 6 | 6 |
-| Luau | 94 | 0 | 6 | 6 |
-| Classic Lua | 203 | 0 | 15 | 15 |
-| WebAssembly | 496 | 0 | 12 | 12 |
-| CIL | 218 | 0 | 31 | 31 |
+| x86, x86-64 | 1,025 | 715 | 736 | 607 |
+| AArch64 | 796 | 430 | 617 | 525 |
+| ARM (A32/T32) | 472 | 55 | 473 | 440 |
+| MIPS | 392 | 778 | 255 | 199 |
+| RISC-V | 462 | 876 | 407 | 206 |
+| PowerPC | 847 | 579 | 688 | 297 |
+| EVM | 89 | 1 | 82 | 82 |
+| Solana SBF | 80 | 0 | 84 | 84 |
+| JVM | 202 | 0 | 181 | 181 |
+| Dalvik / DEX | 224 | 0 | 163 | 163 |
+| CPython bytecode | 258 | 0 | 122 | 122 |
+| Lua | 89 | 0 | 66 | 66 |
+| LuaJIT | 96 | 0 | 63 | 63 |
+| Luau | 94 | 0 | 58 | 58 |
+| Classic Lua | 203 | 0 | 152 | 152 |
+| WebAssembly | 496 | 0 | 426 | 426 |
+| CIL | 218 | 0 | 175 | 175 |
 | AVR | 110 | 0 | 110 | 110 |
 | M68000 | 158 | 0 | 158 | 148 |
 | SPARC | 410 | 0 | 410 | 396 |
@@ -300,8 +300,9 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
   instead of showing the signature.
 - Some examples are worked out by hand because no emulator here runs the
   instruction: they show no recorded state, say so in every language, and
-  `check` cannot compare them with a machine. Most of them are PowerPC and
-  RISC-V examples. The M68000 privileged traps, SPARC reserved encodings and
+  `check` cannot compare them with a machine. Most of them are PowerPC,
+  RISC-V, x86 (AVX-512, TBM, ADX, decimal adjust) and AArch64 (SVE, I8MM)
+  examples. Lists of vector elements in those notes start with element 0. The M68000 privileged traps, SPARC reserved encodings and
   privileged returns, and the Xtensa divide/square-root adjustment helpers
   (`divn.s`, `mkdadj.s`, `mksadj.s`) and privileged returns stay in that
   group. Cell SPU `stop`, `stopd`, the halt-if compares, `bisled` and `fi`
@@ -309,20 +310,24 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
 - Some entries have no example. Many are instructions that cannot run in an
   emulator here: system and virtualization instructions (`wrmsr`, `lgdt`,
   `vmcall`, `tlbi`, `mret`, ...), the AArch64 memory-tagging instructions
-  (`addg`, `subg`; Unicorn has no MTE), the 32-bit-only decimal-adjust
-  instructions of x86 (`aaa`, `daa`, ...), SHA-NI and GFNI on x86 (neither
-  Unicorn nor the Rosetta 2 oracle runs them), the RISC-V vector, vector crypto,
-  hypervisor and CORE-V extensions (the emulator behind the examples does not
-  run them), the PowerPC vector, VSX, decimal floating-point,
-  transactional-memory and ISA Future instructions, and the EVM opcodes that
-  need a chain state. The rest are not
-  written yet: AArch64 SM3, SM4, I8MM and every SVE, SVE2, SME and SME2
-  entry, and a few x87 and string-I/O instructions on x86.
+  (`addg`, `subg`; Unicorn has no MTE), SHA-NI and AMX on x86 (neither
+  Unicorn nor the Rosetta 2 oracle runs them), the RISC-V vector crypto and
+  hypervisor extensions, the MIPS DSP and microMIPS extensions, and the
+  PowerPC decimal floating-point, transactional-memory and ISA Future
+  instructions. The rest are not written yet: AArch64 SM3 and many SVE2, SME
+  and SME2 entries, part of the AVX-512, RISC-V vector and MIPS MSA
+  extensions, and a few x87 and string-I/O instructions on x86.
   `python3 scripts/isa_help.py stats` shows the entry counts, and
   `neverd isa --arch=<name> <mnemonic>` shows whether an entry has an example.
-- The bytecode evaluators run an integer subset of each family. An example
-  that would need a heap, a call, a floating-point model or a wider register
-  file is left unwritten, and the entry then has no example.
+- The bytecode evaluators run an integer subset of each family, IEEE
+  floating-point bits, a small array or table heap, classic-Lua locals, CIL
+  arguments, and WebAssembly linear memory and integer and floating-point
+  SIMD. Lua `nil` and `false` and Python `None` are shown as 0. An example
+  that would need a call, a garbage-collected object or a wider runtime is
+  left unwritten, and the entry then has no example. The EVM evaluator takes
+  `address`, `caller` and the other context values from the example's input
+  state, and one `balance` and `code` stand for every address. The call and
+  create opcodes, `blobhash`, `invalid` and `selfdestruct` have no example.
 - The native families other than EVM and SBF do not document every
   instruction. The engine answers `no_entry` for what is missing; the counts
   are those of the table in
@@ -387,10 +392,11 @@ To add an instruction, add its entry with all 11 texts, run `format`, `run
 
     Representatives of 25 additional Arm names were also executed. The six
     `*tmopa` names required local fixes to the emulator's control register
-    and indexed control slice. These 25 names still need reference entries,
-    including `expand`, `firstp`, `lastp`, `bfscale`, `pmlal`, the `*mop4*` and
-    `*tmopa` outer products, and `aesemc` and `aesdimc`. Native-speaker review
-    remains open.
+    and indexed control slice. Those 25 names now have entries: `expand`,
+    `firstp`, `lastp`, `bfscale`, `pmlal`, `aesemc`, `aesdimc`, and the
+    `*mop4*` and `*tmopa` outer products, whose extra spellings are aliases.
+    Their examples are worked out by hand, because the AArch64 runner covers
+    neither SVE nor SME. Native-speaker review remains open.
   - ARM (2 names): only the spellings for an undefined encoding. MVE, the
     Armv8.1-M vector extension, is not decoded by this Capstone build, so it
     is outside the figures and has no entry (`vctp`, `vpst`, `dlstp`, `letp`

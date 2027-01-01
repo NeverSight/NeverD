@@ -26,6 +26,9 @@ struct GKIRules {
   StatusNullPath NullStatus;
   bool SchedExt;
   bool ExtendedRseq;
+  bool MemFDExec;
+  bool RejectDirectoryCreate;
+  bool StripNonotify;
 };
 const GKIRules *gkiRules(AndroidGKIKernel Kernel);
 std::optional<uint32_t> rseqAuxValue(const LinuxKernelOptions &Kernel,

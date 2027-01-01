@@ -59,19 +59,12 @@ bool linuxKernelSignatureIsCurrent(const BinaryImage &Image, va_t Entry,
   return !Image.functionHasBytePatch(Entry);
 }
 
-std::optional<SourceFunctionTypeHint>
-linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI,
-                            bool VariadicForwarder) {
-  if (aarch64LinuxESRDispatch(ABI) || aarch64LinuxNeedsBTF(ABI) ||
-      aarch64LinuxSVEContext(ABI) ||
-      ABI == AArch64LinuxRoutineABI::CPUIdlePoll ||
-      ABI == AArch64LinuxRoutineABI::LockRelease ||
-      ABI == AArch64LinuxRoutineABI::RCUEnterCommon)
-    return std::nullopt;
-  SourceCallTypeHint Call;
-  auto &Hint = Call.Signature;
-  const auto Word = NdType::makeInt(8, false);
-  const auto U32 = NdType::makeInt(4, false);
+namespace {
+
+/// MSVC counts each else-if as another nested block. Handle the initial
+/// fixed cases before considering the forwarding rules below.
+bool setFixedRoutineHint(AArch64LinuxRoutineABI ABI, const TypeRef &Word,
+                         const TypeRef &U32, SourceFunctionTypeHint &Hint) {
   if (aarch64LinuxIRQDispatch(ABI)) {
     Hint = aarch64LinuxIRQSignature(ABI, /*Callback=*/false);
   } else if (ABI == AArch64LinuxRoutineABI::Poly1305Init ||
@@ -699,15 +692,27 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI,
   } else if (ABI == AArch64LinuxRoutineABI::FlushSMPCallQueuePrivate) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {{"warn_cpu_offline", NdType::makeInt(1, false)}};
-  } else if (VariadicForwarder && (ABI == AArch64LinuxRoutineABI::Printk ||
-                                   ABI == AArch64LinuxRoutineABI::Panic)) {
+  } else {
+    return false;
+  }
+  return true;
+}
+
+bool setRoutineHint(AArch64LinuxRoutineABI ABI, bool VariadicForwarder,
+                    SourceFunctionTypeHint &Hint) {
+  const auto Word = NdType::makeInt(8, false);
+  const auto U32 = NdType::makeInt(4, false);
+  if (setFixedRoutineHint(ABI, Word, U32, Hint))
+    return true;
+  if (VariadicForwarder && (ABI == AArch64LinuxRoutineABI::Printk ||
+                            ABI == AArch64LinuxRoutineABI::Panic)) {
     Hint.ReturnType = ABI == AArch64LinuxRoutineABI::Printk
                           ? NdType::makeInt(4, true)
                           : NdType::makeVoid();
     Hint.Parameters = {{"fmt", NdType::makePtr(NdType::makeInt(1, true))}};
   } else if (aarch64LinuxFormatPrefix(ABI)) {
     // The format determines each call's variable tail, not the entry.
-    return std::nullopt;
+    return false;
   } else if (ABI == AArch64LinuxRoutineABI::TLBRemoveTable) {
     Hint.ReturnType = NdType::makeVoid();
     Hint.Parameters = {
@@ -1077,7 +1082,7 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI,
   } else if (ABI == AArch64LinuxRoutineABI::EFIRuntimeWrapper) {
     // Only publish a variadic entry with a verified physical transfer.
     if (!VariadicForwarder)
-      return std::nullopt;
+      return false;
     Hint.ReturnType = Word;
     Hint.Parameters = {{"fn", NdType::makePtr()},
                        {"name", NdType::makePtr(NdType::makeInt(1, true))}};
@@ -1192,8 +1197,26 @@ linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI,
   } else {
     // A role without a fixed contract must not acquire an (addr, size)
     // signature when the body-dependent pipeline is not available.
-    return std::nullopt;
+    return false;
   }
+  return true;
+}
+
+} // namespace
+
+std::optional<SourceFunctionTypeHint>
+linuxKernelRoutineSignature(AArch64LinuxRoutineABI ABI,
+                            bool VariadicForwarder) {
+  if (aarch64LinuxESRDispatch(ABI) || aarch64LinuxNeedsBTF(ABI) ||
+      aarch64LinuxSVEContext(ABI) ||
+      ABI == AArch64LinuxRoutineABI::CPUIdlePoll ||
+      ABI == AArch64LinuxRoutineABI::LockRelease ||
+      ABI == AArch64LinuxRoutineABI::RCUEnterCommon)
+    return std::nullopt;
+  SourceCallTypeHint Call;
+  auto &Hint = Call.Signature;
+  if (!setRoutineHint(ABI, VariadicForwarder, Hint))
+    return std::nullopt;
   std::string Error;
   if (!assignAnalystCallABI(Call, Arch::AArch64, BinaryFormat::ELF, Error))
     return std::nullopt;

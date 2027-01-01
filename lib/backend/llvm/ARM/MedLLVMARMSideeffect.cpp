@@ -18,11 +18,15 @@
 #include "neverd/backend/llvm/MedLLVMInstructionText.h"
 
 #define DEBUG_TYPE "neverd-med-llvm-arm-sideeffect"
+#include "neverd/ir/intrinsics/ARM/GameBoyAdvanceBIOS.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/InlineAsm.h"
+#include "llvm/IR/Module.h"
+
+#include <stdexcept>
 
 namespace neverd {
 
@@ -67,6 +71,22 @@ bool MedLLVMEmitter::emitARMException(const MedOp &Op, Intrinsic IC,
                                       llvm::IRBuilder<> &Builder) {
   using I = Intrinsic;
   switch (IC) {
+  case I::ArmGBASoftReset:
+  case I::ArmGBAHardReset: {
+    if (Op.NumInputs != 1 || Op.Output.Size || !Op.IntrinsicOutputs.empty())
+      throw std::runtime_error("invalid GBA BIOS reset");
+    // The target environment supplies the reset. A host trap would neither
+    // restart the machine nor transfer to the program chosen by the BIOS.
+    auto *Ty = llvm::FunctionType::get(Builder.getVoidTy(), false);
+    const char *Name = gba::resetName(IC);
+    if (auto *F = Mod->getFunction(Name);
+        F && (!F->isDeclaration() || F->getFunctionType() != Ty))
+      throw std::runtime_error("conflicting GBA BIOS reset declaration");
+    auto *Call = Builder.CreateCall(Mod->getOrInsertFunction(Name, Ty));
+    Call->setDoesNotReturn();
+    Builder.CreateUnreachable();
+    return true;
+  }
   case I::ArmSvc:
   case I::ArmHvc:
   case I::ArmSmc:

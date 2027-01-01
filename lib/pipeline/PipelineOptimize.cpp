@@ -434,8 +434,8 @@ runCheckedOptimization(llvm::Module &Mod,
   }
 
   auto CandidateContracts =
-      exception_rewrite::validateExceptionRewriteContracts(Mod,
-                                                           Options.KeptBody);
+      exception_rewrite::validateExceptionRewriteContracts(
+          Mod, Options.KeptBody, /*ToleratePartialSource=*/true);
   if (!CandidateContracts) {
     Result.Diagnostic = llvm::toString(CandidateContracts.takeError());
     Result.Changed = false;
@@ -510,7 +510,7 @@ Pipeline::optimizeModule(llvm::Module &Mod,
   }
 
   auto Contracts = exception_rewrite::validateExceptionRewriteContracts(
-      Mod, Options.KeptBody);
+      Mod, Options.KeptBody, /*ToleratePartialSource=*/true);
   if (!Contracts) {
     Result.Diagnostic = llvm::toString(Contracts.takeError());
     Result.Stop = OptimizationStopReason::InputInvalid;
@@ -664,7 +664,7 @@ public:
 OwnedSourceResult tryOptimizeOwnedSourceModule(llvm::Module &Mod,
                                                LLVMSourceMap *Sources,
                                                const SourceViewOptions &View) {
-  auto Input = exception_rewrite::validateExceptionRewriteContracts(Mod);
+  auto Input = exception_rewrite::validateExceptionRewriteContracts(Mod, nullptr, true);
   if (Input) {
     auto Result =
         runCheckedOptimization(Mod, sourceOptimizationOptions(Sources, View));
@@ -687,7 +687,7 @@ OwnedSourceResult tryOptimizeOwnedSourceModule(llvm::Module &Mod,
     if (llvm::verifyModule(Mod))
       return OwnedSourceResult::Rebuild;
     auto Contracts =
-        exception_rewrite::validateExceptionRewriteContracts(Mod, Kept);
+        exception_rewrite::validateExceptionRewriteContracts(Mod, Kept, true);
     if (!Contracts) {
       llvm::consumeError(Contracts.takeError());
       return OwnedSourceResult::Rebuild;

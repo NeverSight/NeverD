@@ -251,6 +251,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nload_const 3\nbinary_and",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "binary_call": {
@@ -317,6 +337,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 8\nload_const 2\nbinary_divide",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "binary_floor_divide": {
@@ -350,6 +390,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nload_const 2\nbinary_floor_divide",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "binary_lshift": {
@@ -382,6 +442,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 1\nload_const 3\nbinary_lshift",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x8"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -448,6 +528,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nload_const 3\nbinary_modulo",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -535,6 +635,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\nbinary_op +",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "binary_or": {
@@ -567,6 +687,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 4\nload_const 1\nbinary_or",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -601,6 +741,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\nbinary_power",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x8"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "binary_rshift": {
@@ -633,6 +793,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 16\nload_const 2\nbinary_rshift",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -667,6 +847,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\nload_const 4\nbuild_list 3\nload_const 0\nload_const 2\nbinary_slice\nget_len",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "binary_subscr": {
@@ -699,6 +899,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\nbuild_tuple 2\nload_const 1\nbinary_subscr",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -786,6 +1006,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 8\nload_const 2\nbinary_true_divide",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "binary_xor": {
@@ -818,6 +1058,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 5\nload_const 3\nbinary_xor",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x6"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -918,6 +1178,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nload_const 9\nload_const 2\nload_const 3\nbuild_tuple 2\nbuild_const_key_map 2\nload_const 3\nbinary_subscr",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x9"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "build_function": {
@@ -1017,6 +1297,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\nbuild_list 2\nunpack_sequence 2",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x2"], ["stack[1]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "build_list_unpack": {
@@ -1049,6 +1349,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nbuild_list 1\nload_const 2\nload_const 3\nload_const 4\nbuild_list 3\nbuild_list_unpack 2\nget_len",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1083,6 +1403,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 7\nbuild_map 1\nload_const 2\nbinary_subscr",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "build_map_unpack": {
@@ -1115,6 +1455,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 7\nbuild_map 1\nload_const 3\nload_const 9\nbuild_map 1\nbuild_map_unpack 2\nget_len",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1182,6 +1542,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\nbuild_set 2\nget_len",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "build_set_unpack": {
@@ -1215,6 +1595,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nbuild_list 1\nload_const 2\nload_const 3\nload_const 4\nbuild_list 3\nbuild_set_unpack 2\nget_len",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "build_slice": {
@@ -1247,6 +1647,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\nload_const 4\nbuild_list 3\nload_const 1\nload_const 3\nbuild_slice 2\nbinary_subscr\nget_len",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1347,6 +1767,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\nbuild_tuple 2\nunpack_sequence 2",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x2"], ["stack[1]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "build_tuple_unpack": {
@@ -1379,6 +1819,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nbuild_list 1\nload_const 2\nload_const 3\nload_const 4\nbuild_list 3\nbuild_tuple_unpack 2\nget_len",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -1941,6 +2401,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 7\ncompare_op <",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "contains_op": {
@@ -1973,6 +2453,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 3\nload_const 2\nload_const 3\nbuild_tuple 2\ncontains_op 0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2072,6 +2572,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\ncopy 1",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x7"], ["stack[1]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2469,6 +2989,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\nbuild_list 2\ndup_top\nload_const 0\ndelete_subscr\nget_len",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "dict_merge": {
@@ -2502,6 +3042,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "build_map 0\nload_const 2\nload_const 7\nbuild_map 1\ndict_merge 1\nload_const 2\nbinary_subscr",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "dict_update": {
@@ -2534,6 +3094,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "build_map 0\nload_const 2\nload_const 7\nbuild_map 1\ndict_update 1\nload_const 2\nbinary_subscr",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2621,6 +3201,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 1\nload_const 2\ndup_top_two",
+          "report": ["stack[0]", "stack[1]", "stack[2]", "stack[3]"],
+          "after": [["stack[0]", "0x2"], ["stack[1]", "0x1"], ["stack[2]", "0x2"], ["stack[3]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "dup_topx": {
@@ -2653,6 +3253,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 1\nload_const 2\ndup_topx 2",
+          "report": ["stack[0]", "stack[1]", "stack[2]", "stack[3]"],
+          "after": [["stack[0]", "0x2"], ["stack[1]", "0x1"], ["stack[2]", "0x2"], ["stack[3]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -2918,6 +3538,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nbuild_list 1\nget_iter\nfor_iter done\ndone:\nnop",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3216,6 +3856,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nbuild_list 1\nget_iter\nfor_iter done\ndone:\nnop",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "get_len": {
@@ -3249,6 +3909,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\nbuild_tuple 2\nget_len",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "get_yield_from_iter": {
@@ -3281,6 +3961,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nbuild_list 1\nget_yield_from_iter\nfor_iter done\ndone:\nnop",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3414,6 +4114,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\ninplace_add",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "inplace_and": {
@@ -3446,6 +4166,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nload_const 3\ninplace_and",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3480,6 +4220,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 8\nload_const 2\ninplace_divide",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "inplace_floor_divide": {
@@ -3513,6 +4273,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nload_const 2\ninplace_floor_divide",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "inplace_lshift": {
@@ -3545,6 +4325,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 1\nload_const 3\ninplace_lshift",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x8"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3612,6 +4412,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nload_const 3\ninplace_modulo",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "inplace_multiply": {
@@ -3644,6 +4464,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 3\nload_const 4\ninplace_multiply",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0xc"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3678,6 +4518,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 4\nload_const 1\ninplace_or",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "inplace_power": {
@@ -3710,6 +4570,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\ninplace_power",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x8"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3744,6 +4624,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 16\nload_const 2\ninplace_rshift",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "inplace_subtract": {
@@ -3776,6 +4676,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nload_const 2\ninplace_subtract",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3810,6 +4730,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 8\nload_const 2\ninplace_true_divide",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "inplace_xor": {
@@ -3842,6 +4782,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 5\nload_const 3\ninplace_xor",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x6"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3876,6 +4836,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 3\nload_const 3\nis_op 0",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "jump_absolute": {
@@ -3908,6 +4888,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 1\njump_absolute done\nload_const 2\ndone:\nload_const 3",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x3"], ["stack[1]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -3942,6 +4942,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "jump_forward start\nback:\nload_const 5\nreturn_value\nstart:\nload_const 1\njump_backward back",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x5"], ["stack[1]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "jump_backward_no_interrupt": {
@@ -3974,6 +4994,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "jump_forward start\nback:\nload_const 5\nreturn_value\nstart:\nload_const 1\njump_backward_no_interrupt back",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x5"], ["stack[1]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4008,6 +5048,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 1\njump_forward done\nload_const 2\ndone:\nload_const 3",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x3"], ["stack[1]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "jump_if_false": {
@@ -4041,6 +5101,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 0\njump_if_false taken\npop_top\nload_const 2\ntaken:\nload_const 3",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x3"], ["stack[1]", "0x0"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "jump_if_false_or_pop": {
@@ -4073,6 +5153,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 0\njump_if_false_or_pop taken\nload_const 2\ntaken:\nload_const 5",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x5"], ["stack[1]", "0x0"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4140,6 +5240,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 1\njump_if_true taken\npop_top\nload_const 2\ntaken:\nload_const 3",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x3"], ["stack[1]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "jump_if_true_or_pop": {
@@ -4172,6 +5292,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 1\njump_if_true_or_pop taken\nload_const 2\ntaken:\nload_const 5",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x5"], ["stack[1]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4239,6 +5379,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nbuild_list 1\nload_const 7\nlist_append 1\nload_const 1\nbinary_subscr",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "list_extend": {
@@ -4272,6 +5432,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nbuild_list 1\nload_const 2\nload_const 3\nload_const 4\nbuild_list 3\nlist_extend 1\nget_len",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "list_to_tuple": {
@@ -4304,6 +5484,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\nbuild_list 2\nlist_to_tuple\nget_len",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4622,6 +5822,27 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_fast 0",
+          "before": [["local[0]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "load_fast_and_clear": {
@@ -4688,6 +5909,27 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_fast_borrow 0",
+          "before": [["local[0]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "load_fast_borrow_load_fast_borrow": {
@@ -4720,6 +5962,27 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_fast_borrow_load_fast_borrow 0, 1",
+          "before": [["local[0]", "2"], ["local[1]", "3"]],
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x3"], ["stack[1]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4754,6 +6017,27 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_fast_check 0",
+          "before": [["local[0]", "7"]],
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "load_fast_load_fast": {
@@ -4786,6 +6070,27 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_fast_load_fast 0, 1",
+          "before": [["local[0]", "2"], ["local[1]", "3"]],
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x3"], ["stack[1]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -4886,6 +6191,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nstore_global x\nload_global x",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "load_globals": {
@@ -4951,6 +6276,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nstore_name x\nload_local x",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5050,6 +6395,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nstore_name x\nload_name x",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5302,6 +6667,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "build_map 0\nload_const 2\nload_const 7\nmap_add 1\nload_const 2\nbinary_subscr",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "match_class": {
@@ -5401,6 +6786,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 7\nbuild_map 1\nmatch_mapping",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "match_sequence": {
@@ -5433,6 +6838,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\nload_const 4\nbuild_list 3\nmatch_sequence",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5519,6 +6944,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nnot_taken",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5685,6 +7130,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "jump_forward start\ntaken:\nload_const 5\nreturn_value\nstart:\nload_const 0\npop_jump_backward_if_false taken\nload_const 2\nreturn_value",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pop_jump_backward_if_none": {
@@ -5717,6 +7182,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "jump_forward start\ntaken:\nload_const 5\nreturn_value\nstart:\nload_const None\npop_jump_backward_if_none taken\nload_const 2\nreturn_value",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5751,6 +7236,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "jump_forward start\ntaken:\nload_const 5\nreturn_value\nstart:\nload_const 1\npop_jump_backward_if_not_none taken\nload_const 2\nreturn_value",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pop_jump_backward_if_true": {
@@ -5783,6 +7288,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "jump_forward start\ntaken:\nload_const 5\nreturn_value\nstart:\nload_const 1\npop_jump_backward_if_true taken\nload_const 2\nreturn_value",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5817,6 +7342,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 0\npop_jump_forward_if_false taken\nload_const 2\ntaken:\nload_const 5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pop_jump_forward_if_none": {
@@ -5849,6 +7394,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const None\npop_jump_forward_if_none taken\nload_const 2\ntaken:\nload_const 5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5883,6 +7448,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 1\npop_jump_forward_if_not_none taken\nload_const 2\ntaken:\nload_const 5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pop_jump_forward_if_true": {
@@ -5915,6 +7500,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 1\npop_jump_forward_if_true taken\nload_const 2\ntaken:\nload_const 5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -5949,6 +7554,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 0\npop_jump_if_false taken\nload_const 2\ntaken:\nload_const 5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pop_jump_if_none": {
@@ -5981,6 +7606,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const None\npop_jump_if_none taken\nload_const 2\ntaken:\nload_const 5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6015,6 +7660,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 1\npop_jump_if_not_none taken\nload_const 2\ntaken:\nload_const 5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "pop_jump_if_true": {
@@ -6047,6 +7712,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 1\npop_jump_if_true taken\nload_const 2\ntaken:\nload_const 5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6629,6 +8314,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nresume",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "return_const": {
@@ -6661,6 +8366,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "return_const 5",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6728,6 +8453,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 5\nreturn_value\nload_const 1",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x5"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "rot_four": {
@@ -6760,6 +8505,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 1\nload_const 2\nload_const 3\nload_const 4\nrot_four",
+          "report": ["stack[0]", "stack[1]", "stack[2]", "stack[3]"],
+          "after": [["stack[0]", "0x3"], ["stack[1]", "0x2"], ["stack[2]", "0x1"], ["stack[3]", "0x4"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6794,6 +8559,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 1\nload_const 2\nload_const 3\nrot_n 3",
+          "report": ["stack[0]", "stack[1]", "stack[2]"],
+          "after": [["stack[0]", "0x2"], ["stack[1]", "0x1"], ["stack[2]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "rot_three": {
@@ -6827,6 +8612,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 1\nload_const 2\nload_const 3\nrot_three",
+          "report": ["stack[0]", "stack[1]", "stack[2]"],
+          "after": [["stack[0]", "0x2"], ["stack[1]", "0x1"], ["stack[2]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "rot_two": {
@@ -6859,6 +8664,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 1\nload_const 2\nrot_two",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x1"], ["stack[1]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -6925,6 +8750,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nbuild_set 1\nload_const 7\nset_add 1\nget_len",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -7057,6 +8902,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nbuild_set 1\nload_const 2\nload_const 3\nload_const 4\nbuild_list 3\nset_update 1\nget_len",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -7289,6 +9154,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\nload_const 4\nbuild_list 3\nslice+0\nget_len",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "slice+1": {
@@ -7321,6 +9206,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\nload_const 4\nbuild_list 3\nload_const 1\nslice+1\nget_len",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -7355,6 +9260,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\nload_const 4\nbuild_list 3\nload_const 2\nslice+2\nget_len",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "slice+3": {
@@ -7387,6 +9312,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\nload_const 4\nbuild_list 3\nload_const 1\nload_const 3\nslice+3\nget_len",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -7553,6 +9498,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nstore_fast 0",
+          "report": ["local[0]"],
+          "after": [["local[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "store_fast_load_fast": {
@@ -7585,6 +9550,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nstore_fast_load_fast 0, 0",
+          "report": ["stack[0]", "local[0]"],
+          "after": [["stack[0]", "0x7"], ["local[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -7619,6 +9604,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\nstore_fast_store_fast 0, 1",
+          "report": ["local[0]", "local[1]"],
+          "after": [["local[0]", "0x3"], ["local[1]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "store_global": {
@@ -7651,6 +9656,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nstore_global x\nload_global x",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -7718,6 +9743,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "build_map 0\nload_const 7\nload_const 2\nstore_map\nload_const 2\nbinary_subscr",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "store_name": {
@@ -7750,6 +9795,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nstore_name x\nload_name x",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -7949,6 +10014,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\nbuild_list 2\nstore_fast 0\nload_const 7\nload_fast 0\nload_const 0\nstore_subscr\nload_fast 0\nload_const 0\nbinary_subscr",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "swap": {
@@ -7982,6 +10067,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 1\nload_const 2\nswap 2",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x1"], ["stack[1]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "to_bool": {
@@ -8014,6 +10119,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nto_bool",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x1"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -8306,6 +10431,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 7\nunary_positive",
+          "report": ["stack[0]"],
+          "after": [["stack[0]", "0x7"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "unpack_arg": {
@@ -8372,6 +10517,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\nload_const 4\nbuild_list 3\nunpack_ex 1\nswap 2\nget_len",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x2"], ["stack[1]", "0x2"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "unpack_list": {
@@ -8404,6 +10569,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\nbuild_list 2\nunpack_list 2",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x2"], ["stack[1]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },
@@ -8438,6 +10623,26 @@
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
         }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\nbuild_tuple 2\nunpack_sequence 2",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x2"], ["stack[1]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
+        }
       ]
     },
     "unpack_tuple": {
@@ -8470,6 +10675,26 @@
           "it": "Il bytecode CPython è una macchina a pila. Numeri e nomi degli opcode cambiano tra le versioni, quindi il mnemonico dell'elenco è il nome stabile.",
           "ru": "Байт-код CPython — стековая машина. Номера и имена опкодов меняются между выпусками, поэтому устойчивое имя — мнемоника листинга.",
           "ar": "بايتكود CPython آلة مكدس. تتغير أرقام وأسماء رموز العمليات بين الإصدارات، لذا فإن الاسم الثابت هو ذاكري القائمة."
+        }
+      ],
+      "examples": [
+        {
+          "asm": "load_const 2\nload_const 3\nbuild_tuple 2\nunpack_tuple 2",
+          "report": ["stack[0]", "stack[1]"],
+          "after": [["stack[0]", "0x2"], ["stack[1]", "0x3"]],
+          "note": {
+            "en": "This run records the value the instruction left.",
+            "zh-CN": "这次运行记录了该指令留下的值。",
+            "zh-TW": "這次執行記錄了該指令留下的值。",
+            "ja": "この実行は、その命令が残した値を記録します。",
+            "ko": "이번 실행은 그 명령이 남긴 값을 기록합니다.",
+            "fr": "Cette execution enregistre la valeur laissee par l'instruction.",
+            "de": "Dieser Lauf zeichnet den Wert auf, den die Anweisung hinterliess.",
+            "es": "Esta ejecucion registra el valor que dejo la instruccion.",
+            "it": "Questa esecuzione registra il valore lasciato dall'istruzione.",
+            "ru": "Этот прогон записывает значение, которое оставила инструкция.",
+            "ar": "يسجّل هذا التشغيل القيمة التي تركتها التعليمة."
+          }
         }
       ]
     },

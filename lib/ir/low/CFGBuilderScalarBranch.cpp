@@ -13,12 +13,16 @@
 #include "LowScalarTargets.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/low/ARMInterworking.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/ARM/IndexedDispatch.h"
 #include "neverd/loader/ELF/SPUCode.h"
+#include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/loader/ReadOnlyBytes.h"
+#include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/BranchEncoding.h"
 #include "neverd/support/ISAEncoding.h"
 
 #include "llvm/ADT/DenseSet.h"
@@ -45,7 +49,7 @@ bool hasDeferredScalarRoots(const LowFunc &Func, Arch Architecture) {
 bool CFGBuilder::recoverComputedScalarBranches(const BinaryImage &Img,
                                                Decoder &Dec, LowFunc &Func,
                                                size_t &RemainingWork) {
-  const bool ARM = Img.Arch == Arch::ARM && Img.isELF() && !Img.IsRelocatable;
+  const bool ARM = supportsARMIndexedDispatch(Img);
   if ((!ARM && Img.Arch != Arch::X86 && Img.Arch != Arch::X64) ||
       hasDeferredScalarRoots(Func, Img.Arch))
     return false;
@@ -172,10 +176,34 @@ bool CFGBuilder::recoverScalarConstantBranches(const BinaryImage &Img,
   // Its proven taken destinations belong to that transfer alone.
   const bool PPC = isPowerPC(Img.Arch);
   const bool SPU = Img.Arch == Arch::SPU && Img.isELF() && !Img.IsRelocatable;
-  if (!PPC && !SPU && Img.Arch != Arch::X86 && Img.Arch != Arch::X64 &&
+  const bool GBA = Img.Arch == Arch::ARM && Img.ARMGameBoyAdvance &&
+                   Img.Format == BinaryFormat::Raw &&
+                   Img.ARMReachabilityConstrained &&
+                   !Img.ARMVeneerTargets.empty();
+  if (!PPC && !SPU && !GBA && Img.Arch != Arch::X86 && Img.Arch != Arch::X64 &&
       Img.Arch != Arch::AArch64)
     return false;
-  const auto Candidate = [PPC, SPU](const InsnRecord &Rec) {
+  const auto Candidate = [PPC, SPU, GBA, &Img](const InsnRecord &Rec) {
+    if (GBA) {
+      if (Rec.ScalarBranchInput)
+        return true;
+      if (Rec.Mode != InstructionMode::ARM || Rec.Size != arm::kInsnSize ||
+          !Rec.IsBranch || !Rec.IsIndirect || Rec.IsCall || Rec.IsRet ||
+          (Rec.IsCond &&
+           (!Rec.IsInstructionGuard || !armExchangeCondition(Rec.Ops))) ||
+          Rec.IsTableBranch || Rec.RejectedScalarBranch ||
+          Rec.RejectedComputedTargets || !Rec.JumpTableTargets.empty() ||
+          Img.hasBytePatchIn(Rec.Addr, Rec.Size))
+        return false;
+      const auto *Bytes = Img.readVA(Rec.Addr, Rec.Size);
+      if (!Bytes)
+        return false;
+      const uint32_t Word = readLE<uint32_t>(Bytes);
+      const auto Condition = branch::ArmCondition.extract(Word);
+      return branch::ArmBranchExchangeAnyCondition.matches(Word) &&
+             Condition != branch::ArmConditionUnconditional &&
+             Rec.IsCond == (Condition != branch::ArmConditionAlways);
+    }
     // Guarded SPU branches jump to the next PC on the untaken edge.
     // BISLED may also write the link before testing the event.
     const bool Applicable =
@@ -194,7 +222,8 @@ bool CFGBuilder::recoverScalarConstantBranches(const BinaryImage &Img,
   bool Changed = false;
   // For the SPU follow only an exact register value. Local storage can
   // change independently of scalar instructions, even for ELF code.
-  const bool AllowFinite = !SPU && !hasDeferredScalarRoots(Func, Img.Arch);
+  const bool AllowFinite =
+      !SPU && !GBA && !hasDeferredScalarRoots(Func, Img.Arch);
   // All image metadata is fixed throughout discovery. Cache failures as well
   // as successes so repeated instructions/rounds do not rescan the image.
   auto Spend = [&](size_t Work) {
@@ -221,6 +250,18 @@ bool CFGBuilder::recoverScalarConstantBranches(const BinaryImage &Img,
         Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
         Img.imageBaseOffset(Address))
       return {};
+    // Raw cartridge images have no object-file relocation records. Only
+    // read a complete immutable bus word. Rotation, if any, is in the IR.
+    if (GBA) {
+      if (Op.Output.Size != sizeof(uint32_t) || Address % sizeof(uint32_t) ||
+          Img.hasBytePatchIn(Address, sizeof(uint32_t)) ||
+          !Img.readOnlyAfterRelocations(Address, sizeof(uint32_t)))
+        return {};
+      const auto *Bytes = Img.readVA(Address, sizeof(uint32_t));
+      if (!Bytes)
+        return {};
+      return readLE<uint32_t>(Bytes);
+    }
     const auto Key = std::make_pair(Address, Op.Output.Size);
     auto [It, Inserted] = ImageScalars.try_emplace(Key);
     if (Inserted)
@@ -326,6 +367,11 @@ bool CFGBuilder::recoverScalarConstantBranches(const BinaryImage &Img,
         }
       };
       const auto EvaluatePath = [&](const ScalarPath &Path) -> ScalarTargets {
+        // A cartridge tail transfer must still return to the incoming LR.
+        // A local constant cannot rule out a link written on an earlier
+        // block. Linked BX calls have their own, stricter recognition.
+        if (GBA && Path.Blocks.back()->StartAddr != Func.Entry)
+          return {};
         llvm::SmallVector<const InsnRecord *, 16> Instructions;
         for (auto It = Path.Blocks.rbegin(); It != Path.Blocks.rend(); ++It) {
           for (const LowInstructionBoundary &Boundary :
@@ -427,7 +473,8 @@ bool CFGBuilder::recoverScalarConstantBranches(const BinaryImage &Img,
                  (Op.Opcode == NdOp::BRANCH && Rec.ScalarBranchInput))) {
               Target = ValueOf(Rec.ScalarBranchInput.value_or(Op.Inputs[0]));
             }
-            if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+            if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+                (GBA && Op.Opcode == NdOp::INTRINSIC)) {
               if (!Spend(Registers.size() + Temps.size())) {
                 Complete = false;
                 break;
@@ -436,6 +483,8 @@ bool CFGBuilder::recoverScalarConstantBranches(const BinaryImage &Img,
               Temps.clear();
             }
             const NdVar &Output = Op.Output;
+            if (GBA && Output.isReg() && Output.Offset == armreg::LR)
+              return {};
             if (!Output.isReg() && !Output.isTemp())
               continue;
             auto Result = lowScalarConstantResult(Op, ValueOf);
@@ -475,7 +524,7 @@ bool CFGBuilder::recoverScalarConstantBranches(const BinaryImage &Img,
           Complete = false;
           return {};
         }
-        if (!Target && !SPU) {
+        if (!Target && !SPU && !GBA) {
           std::vector<LowOp> Operations;
           bool Bounded = true;
           for (const InsnRecord *Instruction : Instructions) {
@@ -569,6 +618,19 @@ bool CFGBuilder::recoverScalarConstantBranches(const BinaryImage &Img,
         }
         Target = Common;
       }
+      // Keep the tag in the proof until all predecessor values agree.
+      // A code pointer in the other instruction set names a different edge.
+      if (GBA && Target && !Target->empty()) {
+        const auto Bits = Target->front();
+        const auto Mode =
+            (Bits & 1u) ? InstructionMode::Thumb : InstructionMode::ARM;
+        const auto Address = armExchangeTarget(Img, Bits, Mode);
+        if (!Address || !Img.ARMVeneerTargets.count(*Address) ||
+            !isKnownFunctionEntry(*Address) || !isTailCallTarget(*Address))
+          Target.reset();
+        else
+          Target->front() = *Address;
+      }
       Targets[Terminator.Addr] = Target;
       if (!Complete)
         break;
@@ -598,6 +660,9 @@ bool CFGBuilder::recoverScalarConstantBranches(const BinaryImage &Img,
       const bool Valid =
           Values && !Values->empty() &&
           std::all_of(Values->begin(), Values->end(), [&](uint64_t Target) {
+            if (GBA)
+              return !Finite &&
+                     Img.hasExecutableCodeOwnerAt(Target, ExecutableCodeOwners);
             if (SPU) {
               if (!spu::mappedInstruction(Img, Target))
                 return false;

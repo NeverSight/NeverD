@@ -15,6 +15,7 @@
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/BinaryFormat/MachO.h"
 #include "llvm/Support/ConvertUTF.h"
 #include "llvm/Support/JSON.h"
 
@@ -221,7 +222,15 @@ imageStrings(Session &S, const strings::ScanOptions &Options) {
       // Non-allocated ELF debug/symbol sections commonly have VA zero.
       // That can fall inside a real code segment; it does not map their
       // bytes there, and scanning the segment again invents duplicate text.
-      if (!Sec.isReadable() || Sec.isExecutable() || !Sec.FileSz ||
+      // A Mach-O section takes its segment's protection, so __cstring,
+      // __const and the Objective-C/Swift data in __TEXT are executable
+      // there; only the instruction attributes make a section code.
+      const bool Code =
+          S.Img.isMachO()
+              ? (Sec.Type & (llvm::MachO::S_ATTR_PURE_INSTRUCTIONS |
+                             llvm::MachO::S_ATTR_SOME_INSTRUCTIONS)) != 0
+              : Sec.isExecutable();
+      if (!Sec.isReadable() || Code || !Sec.FileSz ||
           !Seg.contains(Sec.VA) || Sec.VA - Seg.VA >= Seg.Data.size())
         continue;
       const uint64_t Offset = Sec.VA - Seg.VA;

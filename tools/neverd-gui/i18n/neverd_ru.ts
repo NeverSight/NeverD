@@ -1522,6 +1522,10 @@
         <translation>Длина</translation>
     </message>
     <message>
+        <source>Size</source>
+        <translation>Размер</translation>
+    </message>
+    <message>
         <source>Names</source>
         <translation>Имена</translation>
     </message>
@@ -6065,6 +6069,10 @@ Double-click to go to the declaration.</source>
         <translation>Автоматически применять встроенные сигнатуры при открытии файла</translation>
     </message>
     <message>
+        <source>No bundled signature folder at %1</source>
+        <translation>Нет папки встроенных сигнатур в %1</translation>
+    </message>
+    <message>
         <source>Match signatures from the signature folder beside the executable.</source>
         <translation>Искать сигнатуры в папке signature рядом с исполняемым файлом.</translation>
     </message>
@@ -7229,6 +7237,20 @@ After:
         <translation>Доступно обновление</translation>
     </message>
     <message>
+        <source>NeverD Update</source>
+        <translation>Обновление NeverD</translation>
+    </message>
+    <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>Контрольная сумма SHA-256 загруженного установщика не совпадает с ожидаемой. Обновление отменено. Текущая установка осталась без изменений.</translation>
+    </message>
+    <message>
+        <source>Could not start the NeverD update: %1
+The current installation was not changed.</source>
+        <translation>Не удалось запустить обновление NeverD: %1
+Текущая установка осталась без изменений.</translation>
+    </message>
+    <message>
         <source>Updates</source>
         <translation>Обновления</translation>
     </message>
@@ -8043,6 +8065,18 @@ Original target: %1</source>
     <message>
         <source>No bundled signature folder at %1</source>
         <translation>Нет папки встроенных сигнатур в %1</translation>
+    </message>
+    <message>
+        <source>Could not open %1: %2</source>
+        <translation>Не удалось открыть %1: %2</translation>
+    </message>
+    <message>
+        <source>Open a file before applying bundled signatures</source>
+        <translation>Перед применением встроенных сигнатур откройте файл</translation>
+    </message>
+    <message>
+        <source>unknown error</source>
+        <translation>неизвестная ошибка</translation>
     </message>
     <message>
         <source>Whole-program analysis started; views stay available.</source>
@@ -17166,6 +17200,10 @@ Registered architectures appear in Open file. The processor supplies disassembly
         <translation>Скачанный файл не совпадает с SHA256SUMS.</translation>
     </message>
     <message>
+        <source>The downloaded installer does not match the expected SHA-256. The update was cancelled and the current installation was not changed.</source>
+        <translation>Контрольная сумма SHA-256 загруженного установщика не совпадает с ожидаемой. Обновление отменено. Текущая установка осталась без изменений.</translation>
+    </message>
+    <message>
         <source>The package signature could not be verified: %1</source>
         <translation>Не удалось проверить подпись пакета: %1</translation>
     </message>
@@ -17196,6 +17234,10 @@ Registered architectures appear in Open file. The processor supplies disassembly
     <message>
         <source>Windows portable archive</source>
         <translation>Переносимый архив Windows</translation>
+    </message>
+    <message>
+        <source>Windows installed package</source>
+        <translation>Установочный пакет для Windows</translation>
     </message>
     <message>
         <source>Linux portable archive</source>
@@ -17272,6 +17314,10 @@ Install with: %2</source><translation>Загруженный пакет: %1
     <message>
         <source>No signature library was found. Download it here?</source>
         <translation>Библиотека сигнатур не найдена. Скачать её сюда?</translation>
+    </message>
+    <message>
+        <source>No signature library was found. Download it here? (%1)</source>
+        <translation>Библиотека сигнатур не найдена. Скачать её сюда? (%1)</translation>
     </message>
     <message>
         <source>Extracting and installing signatures…</source>

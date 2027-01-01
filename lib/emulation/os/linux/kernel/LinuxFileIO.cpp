@@ -434,19 +434,20 @@ uint64_t LinuxFiles::seek(OpenFile &File, uint64_t Offset, uint32_t Whence) {
       return File.Offset;
     }
     const auto &Pages = I->second.DataPages;
-    uint64_t Page = Offset / MemoryFilePageSize;
+    const uint64_t PageSize = I->second.PageSize;
+    uint64_t Page = Offset / PageSize;
     auto Next = Pages.lower_bound(Page);
     if (Whence == SeekData) {
       // Repeated KEEP_SIZE allocations can initialize pages past EOF.
-      if (Next == Pages.end() || *Next * MemoryFilePageSize >= Size)
+      if (Next == Pages.end() || *Next * PageSize >= Size)
         return uint64_t(0) - NoDeviceOrAddress;
-      File.Offset = std::max(Offset, *Next * MemoryFilePageSize);
+      File.Offset = std::max(Offset, *Next * PageSize);
     } else {
       while (Next != Pages.end() && *Next == Page) {
         ++Next;
         ++Page;
       }
-      File.Offset = std::min(Size, std::max(Offset, Page * MemoryFilePageSize));
+      File.Offset = std::min(Size, std::max(Offset, Page * PageSize));
     }
     return File.Offset;
   }

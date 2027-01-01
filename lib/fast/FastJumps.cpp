@@ -19,6 +19,7 @@
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/libc/LibCNoWrite.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
+#include "neverd/loader/ARM/IndexedDispatch.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/SPUCode.h"
 #include "neverd/loader/ReadOnlyBytes.h"
@@ -34,6 +35,7 @@
 #include <algorithm>
 #include <optional>
 #include <utility>
+#include <vector>
 
 using namespace neverd;
 using namespace neverd::fast;
@@ -2613,6 +2615,23 @@ bool Resolver::throughTable(const Statement &S, Value Destination,
       return true;
     }
     const uint64_t Count = Cases.empty() ? *Bound - First + 1 : Cases.size();
+    std::vector<va_t> Cartridge;
+    if (Image.ARMGameBoyAdvance &&
+        (Shape.Entries == JumpTableShape::Entry::Address ||
+         Shape.Entries == JumpTableShape::Entry::Place)) {
+      // The lifted bound alone cannot rule out another entrance at
+      // the predicated PC write. Check both the code and the full table.
+      if (OfTheTable && !First && !Unchecked &&
+          Shape.EntryBytes == sizeof(uint32_t))
+        Cartridge =
+            armCartridgeTargets(Image, S.Address, Shape.Table, Count,
+                                Shape.Entries == JumpTableShape::Entry::Place);
+      if (Cartridge.empty()) {
+        Jump.OpenTarget = true;
+        Jump.Why = "its cartridge jump table or guard is not proved";
+        return true;
+      }
+    }
     if (SignedAddress) {
       // Sign extension of the slot address must be linear across all cases.
       const auto Last = static_cast<int64_t>(*Bound * Shape.EntryBytes);
@@ -2708,7 +2727,9 @@ bool Resolver::throughTable(const Statement &S, Value Destination,
       }
       const va_t At = Shape.Table + Entry * Shape.EntryBytes;
       bool Settled = false;
-      const std::optional<uint64_t> Target = destinationOf(Shape, At, Settled);
+      const std::optional<uint64_t> Target =
+          Cartridge.empty() ? destinationOf(Shape, At, Settled)
+                            : std::optional<uint64_t>(Cartridge[J]);
       const JumpCase Case =
           caseAt(Target.value_or(0), static_cast<uint32_t>(I));
       if (Target && CaseEnd != InvalidVA &&

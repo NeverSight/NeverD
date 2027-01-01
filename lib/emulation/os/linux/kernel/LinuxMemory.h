@@ -82,9 +82,11 @@ private:
   std::vector<std::pair<uint64_t, uint64_t>> AnonymousAllocationRanges;
   size_t NextResidencyObservation = 0;
   void setAllocationOwnership(uint64_t Address, uint64_t Size, bool Owned);
-  std::vector<AnonymousVMAName> keptAnonymousVMANames(uint64_t Address,
-                                                      uint64_t Size) const;
+  static std::vector<AnonymousVMAName>
+  keptAnonymousVMANames(llvm::ArrayRef<AnonymousVMAName> Names,
+                        uint64_t Address, uint64_t Size);
   void retireAnonymousVMANames(uint64_t Address, uint64_t Size);
+  static bool normalizeNames(std::vector<AnonymousVMAName> &Names);
   llvm::Expected<std::optional<uint64_t>>
   prctl(const ProcessServiceEvent &Event, ProcessResult &Result);
   const uint64_t PageSize, UserLimit, Limit, MinimumBreak, GuardBase, GuardEnd;
@@ -136,6 +138,10 @@ private:
                                                     uint64_t Size) const;
   std::optional<uint64_t> findGap(llvm::ArrayRef<AddressMapping> Ranges,
                                   uint64_t Start, uint64_t Size) const;
+  llvm::Expected<bool> allocatePages(uint64_t Size,
+                                     std::vector<MemorySlice> &Pages);
+  llvm::Error publishPages(uint64_t Address, unsigned Permissions,
+                           llvm::ArrayRef<MemorySlice> Pages);
   llvm::Expected<bool> mapPages(uint64_t Address, uint64_t Size,
                                 unsigned Permissions);
   llvm::Expected<bool> unmapPages(uint64_t Address, uint64_t Size);
@@ -157,6 +163,8 @@ private:
                                     llvm::ArrayRef<uint8_t> File,
                                     uint64_t Offset, unsigned Permissions);
   std::set<uint64_t> BeyondFilePages;
+  llvm::Expected<std::optional<uint64_t>>
+  remap(const ProcessServiceEvent &Event, ProcessResult &Result);
   llvm::Expected<uint64_t> protect(const ProcessServiceEvent &Event);
   llvm::Expected<uint64_t> unmap(const ProcessServiceEvent &Event);
   llvm::Expected<uint64_t> advise(const ProcessServiceEvent &Event);

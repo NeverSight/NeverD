@@ -244,6 +244,8 @@ struct KernelTime {
   std::optional<uint64_t> Jiffies, TickHz;
   std::optional<uint64_t> MonotonicNS, RealtimeNS, BoottimeNS, TAINs, RawNS;
   uint64_t minimumSleepTicks(uint32_t Msecs, uint64_t WordMax) const;
+  llvm::Expected<uint64_t> sleepMilliseconds(uint64_t Ticks,
+                                             uint64_t WordMax) const;
 };
 
 /// One closed Open Firmware property set per node. A device, its fwnode
@@ -363,10 +365,14 @@ struct KernelDelay {
   uint64_t First = 0, Second = 0;
   uint32_t State = 0;
   KernelTime After;
+  /// Guest return value in ticks for schedule_timeout*, milliseconds for
+  /// msleep_interruptible.
+  std::optional<uint64_t> Remaining;
+  static bool isTimeout(llvm::StringRef Name);
 };
 llvm::Expected<std::vector<KernelDelay>>
 decodeDelays(const llvm::json::Value &Input, const KernelTime &Initial,
-             const linux_model::GKIContract *GKI, uint64_t WordMax);
+             bool ExtraSleepTick, uint64_t WordMax);
 
 /// Single regulator consumers, including handles supplied by the caller
 /// and enable references owned by managed convenience functions.
@@ -415,6 +421,26 @@ struct KernelRegulators {
 };
 llvm::Expected<KernelRegulators>
 decodeRegulators(const llvm::json::Value &Input, bool I386);
+
+/// A runtime PM operation reads the current device fields at the time of
+/// the call. Inline get_noresume / put_noidle update the same guest counter.
+struct KernelRuntimePM {
+  struct Layout {
+    uint32_t Usage = 0, Depth = 0, Status = 0, Error = 0;
+    std::optional<uint32_t> Last, Delay;
+  } Fields;
+  struct Transaction {
+    std::string Function;
+    uint64_t Device = 0;
+    std::optional<uint32_t> Argument, ExpectedUsage;
+    uint32_t Error = 0;
+    bool Boolean = false, Defer = false, Latch = false;
+  };
+  std::vector<Transaction> Transactions;
+  size_t Next = 0;
+};
+llvm::Expected<KernelRuntimePM> decodeRuntimePM(const llvm::json::Value &Input,
+                                                bool I386);
 
 /// Single reset lines. Only consume a transition after matching the
 /// actual helper call, including the getter ABI and connection string.
@@ -651,25 +677,37 @@ private:
   uint64_t Allocated = 0, Freed = 0, Failed = 0;
 };
 
+/// The state member of one caller's task_struct. Older kernels use a
+/// signed long state, newer kernels an unsigned int __state.
+struct KernelTaskState {
+  uint64_t Task = 0, Offset = 0;
+  unsigned StateSize = 4;
+  std::shared_ptr<uint64_t> Current;
+  static bool isSleepState(uint64_t State);
+  llvm::Error decodeTask(const llvm::json::Object &, GuestArchitecture,
+                         uint64_t TaskBase, uint64_t TaskBytes,
+                         llvm::StringRef Label);
+  llvm::Error checkState(ExecutionBackend &, KernelServices &,
+                         uint32_t Expected, llvm::StringRef Label) const;
+};
+
 /// Observations for one caller's prepare_to_wait_event loop. No callback or
 /// scheduler is run. The original guest pointers are retained in the entry.
-struct KernelWaitEvent {
-  enum class Resume { None, Event, Signal };
+struct KernelWaitEvent : KernelTaskState {
+  enum class Resume { None, Event, Signal, Timeout };
   enum class Step { Prepare, Finish, Schedule };
   struct Observation {
     uint32_t State;
     bool Interrupted;
     Resume OnSchedule;
   };
-  uint64_t Task = 0, Offset = 0, Wake = 0;
+  uint64_t Wake = 0;
   uint64_t ActiveHead = 0, ActiveEntry = 0;
   uint32_t ActiveState = 0;
-  unsigned StateSize = 4;
   uint64_t Initializations = 0, Finishes = 0, Interruptions = 0;
-  uint64_t EventWakes = 0, SignalWakes = 0;
+  uint64_t EventWakes = 0, SignalWakes = 0, TimeoutWakes = 0;
   size_t Next = 0;
   std::vector<Observation> Plan;
-  std::shared_ptr<uint64_t> Current;
 
   static llvm::Expected<KernelWaitEvent> decode(const llvm::json::Value &V,
                                                 GuestArchitecture ISA,
@@ -682,7 +720,8 @@ struct KernelWaitEvent {
                                       uint64_t Head, uint64_t Entry,
                                       uint32_t State, Step Call, bool Member,
                                       uint64_t Before, uint64_t After,
-                                      uint64_t Last);
+                                      uint64_t Last,
+                                      const KernelDelay *Timeout);
 };
 
 /// Imported helpers are bounded by this workload's guest memory and budget.
@@ -711,6 +750,7 @@ struct KernelServices {
   std::optional<uint32_t> KernelPageSize;
   KernelSupplies Supplies;
   KernelRegulators Regulators;
+  KernelRuntimePM RuntimePM;
   KernelResets Resets;
   KernelClocks Clocks;
   std::vector<GPIOTransaction> GPIO;
@@ -734,6 +774,7 @@ struct KernelServices {
   unsigned XArrayMarkShift = 0;
   std::optional<linux_model::WaitQueueABI> WaitQueue;
   std::optional<KernelWaitEvent> WaitEvent;
+  std::optional<KernelTaskState> ScheduleTask;
   bool WaitForCompletionState = true;
   std::optional<linux_model::BoolPrefixes> Kstrtobool;
   std::optional<bool> StackMatchNumber;
@@ -775,8 +816,9 @@ struct KernelServices {
                                            llvm::StringRef Function,
                                            uint64_t Output, uint64_t Name,
                                            uint64_t Device);
-  llvm::Error delayCall(ExecutionBackend &CPU, llvm::StringRef Name,
-                        uint64_t First, uint64_t Second, uint32_t State);
+  llvm::Error delayCall(ExecutionBackend &CPU, const IntegerABIInfo &Info,
+                        llvm::StringRef Name, uint64_t First, uint64_t Second,
+                        uint32_t State);
   llvm::Error initRWSem(ExecutionBackend &CPU, const IntegerABIInfo &Info,
                         uint64_t Address);
   llvm::Error rwsemCall(ExecutionBackend &CPU, const IntegerABIInfo &Info,
@@ -792,19 +834,24 @@ struct KernelServices {
                              llvm::StringRef Name, uint64_t Address,
                              uint64_t Timeout);
   llvm::Expected<uint64_t> socketBufferCall(ExecutionBackend &CPU,
+                                            const IntegerABI &ABI,
                                             llvm::StringRef Name,
-                                            uint64_t Address, uint32_t Count);
+                                            llvm::ArrayRef<uint64_t> Args);
   llvm::Expected<uint64_t> socketQueueCall(ExecutionBackend &CPU,
                                            llvm::StringRef Name, uint64_t Head,
                                            uint64_t Packet);
   llvm::Expected<uint64_t> waitQueueCall(ExecutionBackend &CPU,
                                          llvm::StringRef Name, uint64_t Head,
-                                         uint64_t Entry, uint32_t State);
+                                         uint64_t Entry, uint32_t State,
+                                         const KernelDelay *Timeout = nullptr);
   llvm::Error regulatorCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                             llvm::StringRef Name,
                             llvm::ArrayRef<uint64_t> Args);
   llvm::Error supplyCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                          llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
+  llvm::Error runtimePMCall(ExecutionBackend &CPU, const IntegerABI &ABI,
+                            llvm::StringRef Name,
+                            llvm::ArrayRef<uint64_t> Args);
   llvm::Error resetCall(ExecutionBackend &CPU, const IntegerABI &ABI,
                         llvm::StringRef Name, llvm::ArrayRef<uint64_t> Args);
   llvm::Error clockCall(ExecutionBackend &CPU, const IntegerABI &ABI,

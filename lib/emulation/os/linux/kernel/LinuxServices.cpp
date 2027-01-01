@@ -222,6 +222,7 @@ LinuxServices::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
   case ServiceKind::Getcwd:
   case ServiceKind::Open:
   case ServiceKind::OpenAt:
+  case ServiceKind::OpenAt2:
   case ServiceKind::Unlink:
   case ServiceKind::UnlinkAt:
   case ServiceKind::Rename:
@@ -231,6 +232,7 @@ LinuxServices::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
   case ServiceKind::Sendfile:
   case ServiceKind::Truncate:
   case ServiceKind::Ftruncate:
+  case ServiceKind::MemFDCreate:
   case ServiceKind::Fallocate:
   case ServiceKind::Access:
   case ServiceKind::FaccessAt:
@@ -332,6 +334,7 @@ LinuxServices::handle(ServiceKind Kind, const ProcessServiceEvent &Event,
                             Mapped.AccessError, Result);
     }
     return Memory.handle(Kind, Event, Result);
+  case ServiceKind::Mremap:
   case ServiceKind::Mprotect:
   case ServiceKind::Munmap:
   case ServiceKind::Madvise:

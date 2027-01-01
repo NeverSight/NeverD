@@ -102,8 +102,9 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       Name == "rtc_tm_to_time64" || Name == "rtc_valid_tm" ||
       Name == "rtc_month_days" || Name == "rtc_year_days";
   const bool Delay = !Delays.empty() &&
-                     (Name == "msleep" || Name.starts_with("usleep_range") ||
-                      Name.ends_with("delay"));
+                     (Name == "msleep" || Name == "msleep_interruptible" ||
+                      Name.starts_with("usleep_range") ||
+                      Name.ends_with("delay") || KernelDelay::isTimeout(Name));
   const bool Probe = Name == "dev_err_probe" || Name == "dev_warn_probe";
   const bool DeviceLog = Name.starts_with("_dev_") || netDeviceLog(Name) ||
                          Name == "__dynamic_pr_debug" ||
@@ -124,6 +125,9 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   const bool SupplyAccess =
       !Supplies.Transactions.empty() && !Name.contains("regulator_bulk_") &&
       (Name.starts_with("regulator_") || Name.starts_with("devm_regulator_"));
+  const bool RuntimePMAccess =
+      !RuntimePM.Transactions.empty() &&
+      (Name.starts_with("__pm_runtime_") || Name.starts_with("pm_runtime_"));
   const bool ResetAccess =
       !Resets.Transactions.empty() &&
       (Name == "__reset_control_get" || Name == "__devm_reset_control_get" ||
@@ -168,8 +172,15 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                           Name == "completion_done" || isCompletionWait(Name);
   const bool SeqText = Name == "seq_printf" || Name == "seq_puts" ||
                        Name == "__seq_puts" || Name == "seq_putc";
-  const bool Packet = Name == "skb_put" || Name == "skb_push" ||
-                      Name == "skb_pull" || Name == "skb_trim";
+  const bool Packet =
+      llvm::StringSwitch<bool>(Name)
+          .Cases(
+              {"skb_put", "skb_push", "skb_pull", "skb_trim", "skb_copy_bits"},
+              true)
+          .Cases({"nla_put", "nla_put_64bit", "nla_put_nohdr", "nla_reserve",
+                  "nla_reserve_64bit", "nla_reserve_nohdr"},
+                 true)
+          .Default(false);
   const bool Enqueue = Name == "skb_queue_head" || Name == "skb_queue_tail";
   const bool Dequeue = Name == "skb_dequeue" || Name == "skb_dequeue_tail";
   const bool Queue =
@@ -185,8 +196,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
       !Completion && !Queue && !Packet && !Enqueue && !Dequeue && !SeqText &&
       !KernelURBs::handles(Name) && Name != "seq_write" &&
       Name != "skb_unlink" && !PropertyAccess && !RegulatorAccess &&
-      !SupplyAccess && !ResetAccess && !ClockAccess && !GPIOAccess &&
-      !RegisterAccess && !I2CAccess && !SMBusAccess &&
+      !SupplyAccess && !RuntimePMAccess && !ResetAccess && !ClockAccess &&
+      !GPIOAccess && !RegisterAccess && !I2CAccess && !SMBusAccess &&
       BufferOp == KernelUserBuffer::Operation::None &&
       !llvm::StringSwitch<bool>(Name)
            .Cases({"memcpy",     "memmove",  "memset",         "__memcpy",
@@ -196,6 +207,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
                    "memcmp",     "strcmp",   "strncmp",        "memchr",
                    "memchr_inv", "strrchr",  "check_signature"},
                   true)
+           .Cases({"nla_memcpy", "nla_strscpy", "nla_strlcpy"}, true)
            .Cases({"rcu_barrier", "mmu_notifier_synchronize",
                    "vga_switcheroo_unregister_handler"},
                   true)
@@ -661,7 +673,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   if (PropertyAccess)
     return Return(propertyCall(CPU, ABI, Name, Args[0], Args[1], Args[2]));
   if (Delay)
-    return delayCall(CPU, Name, Args[0], Args[1], Args[2]);
+    return delayCall(CPU, Info, Name, Args[0], Args[1], Args[2]);
   if (Name == "__init_rwsem")
     return initRWSem(CPU, Info, Args[0]);
   if (RWSem)
@@ -669,7 +681,7 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
   if (Name.starts_with("mutex_") || Name == "__mutex_init")
     return mutexCall(CPU, ABI, Name, Args[0]);
   if (Packet) {
-    auto Result = socketBufferCall(CPU, Name, Args[0], uint32_t(Args[1]));
+    auto Result = socketBufferCall(CPU, ABI, Name, Args);
     if (Name == "skb_trim")
       return Result.takeError();
     return Return(std::move(Result));
@@ -740,6 +752,8 @@ llvm::Error KernelServices::enter(ExecutionBackend &CPU, const IntegerABI &ABI,
     return supplyCall(CPU, ABI, Name, Args);
   if (RegulatorAccess)
     return regulatorCall(CPU, ABI, Name, Args);
+  if (RuntimePMAccess)
+    return runtimePMCall(CPU, ABI, Name, Args);
   if (ResetAccess)
     return resetCall(CPU, ABI, Name, Args);
   if (ClockAccess)

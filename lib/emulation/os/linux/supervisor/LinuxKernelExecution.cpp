@@ -113,6 +113,7 @@ struct Configuration {
   std::vector<KernelDelay> Delays;
   KernelSupplies Supplies;
   KernelRegulators Regulators;
+  KernelRuntimePM RuntimePM;
   KernelResets Resets;
   KernelClocks Clocks;
   std::vector<GPIOTransaction> GPIO;
@@ -131,6 +132,7 @@ struct Configuration {
   unsigned XArrayMarkShift = 0;
   std::optional<linux_model::WaitQueueABI> WaitQueue;
   std::optional<KernelWaitEvent> WaitEvent;
+  std::optional<KernelTaskState> ScheduleTask;
   KernelImports Imports;
   LinkedHeapImports LinkedHeap;
   std::optional<KernelThread> Thread;
@@ -259,6 +261,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "tick_hz",
                          "regulators",
                          "regulator_bulk",
+                         "runtime_pm",
                          "reset_controls",
                          "clocks",
                          "gpio",
@@ -269,6 +272,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "user_buffer",
                          "random_bytes_hex",
                          "delays",
+                         "msleep_extra_tick",
                          "device_tree",
                          "firmware",
                          "io_mappings",
@@ -290,6 +294,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                          "xarray_mark_shift",
                          "waitqueue_abi",
                          "wait_event",
+                         "schedule_task",
                          "sk_buff_layout",
                          "usb_urb_size",
                          "import_kinds",
@@ -530,11 +535,18 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
   if (!ABI)
     return ABI.takeError();
   if (const auto *Records = O->get("delays")) {
-    auto Delays = decodeDelays(*Records, C.Time, C.GKI, ABI->info().wordMax());
+    if (C.GKI && O->get("msleep_extra_tick"))
+      return failure("choose gki or msleep_extra_tick");
+    bool ExtraSleepTick = C.GKI && C.GKI->ExtraSleepTick;
+    if (auto E = boolean(*O, "msleep_extra_tick", ExtraSleepTick))
+      return std::move(E);
+    auto Delays =
+        decodeDelays(*Records, C.Time, ExtraSleepTick, ABI->info().wordMax());
     if (!Delays)
       return Delays.takeError();
     C.Delays = std::move(*Delays);
-  }
+  } else if (O->get("msleep_extra_tick"))
+    return failure("msleep_extra_tick requires delays");
   for (auto [Value, Wide] : Arguments) {
     if (Wide) {
       auto Words = ABI->u64Words(C.Arguments.size(), Value);
@@ -567,6 +579,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "tai_ns",
                            "raw_ns",
                            "delays",
+                           "msleep_extra_tick",
                            "kernel_page_size",
                            "memory_pages",
                            "bitmap_abi",
@@ -591,6 +604,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "device_tree",
                            "regulators",
                            "regulator_bulk",
+                           "runtime_pm",
                            "reset_controls",
                            "clocks",
                            "gpio",
@@ -605,6 +619,7 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
                            "rwlock_layout",
                            "waitqueue_abi",
                            "wait_event",
+                           "schedule_task",
                            "xarray_mark_shift",
                            "driver_registrations",
                            "kernel_thread",
@@ -648,6 +663,14 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
     if (!Plan)
       return Plan.takeError();
     C.Regulators = std::move(*Plan);
+  }
+  if (const auto *Records = O->get("runtime_pm")) {
+    if (!Image.IsRelocatable || !C.KernelID.empty())
+      return failure("runtime_pm requires a module without kernel_id");
+    auto Plan = decodeRuntimePM(*Records, I386);
+    if (!Plan)
+      return Plan.takeError();
+    C.RuntimePM = std::move(*Plan);
   }
   if (const auto *Records = O->get("reset_controls")) {
     if (!Image.IsRelocatable || !C.KernelID.empty())
@@ -983,6 +1006,31 @@ llvm::Expected<Configuration> decode(llvm::StringRef JSON,
       return failure("wait_event task conflicts with mutex_owner");
     C.WaitEvent = std::move(*Event);
   }
+  const bool HasTimeout = llvm::any_of(C.Delays, [](const KernelDelay &D) {
+    return D.Function == "schedule_timeout";
+  });
+  if (const auto *V = O->get("schedule_task")) {
+    if (!HasTimeout || C.WaitEvent || O->get("kernel_thread"))
+      return failure("schedule_task requires a single caller of "
+                     "schedule_timeout without wait_event");
+    const auto *Task = V->getAsObject();
+    if (!Task)
+      return failure("schedule_task requires an object");
+    if (auto E = keys(*Task, {"task", "state_offset", "state_size"}))
+      return std::move(E);
+    auto &State = C.ScheduleTask.emplace();
+    if (auto E = State.decodeTask(*Task, ISA, ContextBase, C.CurrentTask.size(),
+                                  "schedule_task"))
+      return std::move(E);
+    if (C.MutexOwner && State.Task != *C.MutexOwner)
+      return failure("schedule_task task conflicts with mutex_owner");
+  } else if (HasTimeout && !C.WaitEvent)
+    return failure("schedule_timeout requires schedule_task or wait_event");
+  if (C.WaitEvent && !HasTimeout &&
+      llvm::any_of(C.WaitEvent->Plan, [](const auto &Step) {
+        return Step.OnSchedule == KernelWaitEvent::Resume::Timeout;
+      }))
+    return failure("wait_event timeout requires schedule_timeout observations");
   if (const auto *Policy = O->get("rwsem_reader_release")) {
     if (!C.RWSemLayout || !C.MutexOwner)
       return failure(
@@ -1381,6 +1429,11 @@ struct Observation {
                     {"live", hex(Last ? Last->Live : 0)},
                     {"enabled", hex(Last ? Last->Enabled : 0)}};
     }
+    if (!Services.RuntimePM.Transactions.empty()) {
+      const auto &P = Services.RuntimePM;
+      O["runtime_pm"] = j::Object{{"transactions", hex(P.Transactions.size())},
+                                  {"consumed", hex(P.Next)}};
+    }
     if (!Services.Resets.Transactions.empty()) {
       const auto &R = Services.Resets;
       O["reset_controls"] =
@@ -1686,6 +1739,7 @@ public:
           (State->Provider ? State->Provider : State->Layout)->KernelPageSize;
     State->Services.Supplies = std::move(Config.Supplies);
     State->Services.Regulators = std::move(Config.Regulators);
+    State->Services.RuntimePM = std::move(Config.RuntimePM);
     State->Services.Resets = std::move(Config.Resets);
     State->Services.Clocks = std::move(Config.Clocks);
     State->Services.GPIO = std::move(Config.GPIO);
@@ -1701,6 +1755,10 @@ public:
     State->Services.QRWLocks = Config.QRWLocks;
     State->Services.XArrayMarkShift = Config.XArrayMarkShift;
     State->Services.WaitQueue = Config.WaitQueue;
+    if (Config.ScheduleTask) {
+      State->Services.ScheduleTask = Config.ScheduleTask;
+      State->Services.ScheduleTask->Current = Config.EL0;
+    }
     if (Config.WaitEvent) {
       State->Services.WaitEvent = Config.WaitEvent;
       auto &Event = *State->Services.WaitEvent;

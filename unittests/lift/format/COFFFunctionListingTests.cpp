@@ -17,6 +17,7 @@
 #include "llvm/Object/COFF.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/Error.h"
+#include "llvm/Support/JSON.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/SHA256.h"
 
@@ -26,6 +27,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -1054,6 +1056,33 @@ extern "C" __declspec(dllexport) int drive(int n) {
                                  "-fsyntax-only", "-w", "-x", "c", C.string()});
     EXPECT_TRUE(Checked.ok()) << Checked.err << Text;
   }
+}
+
+
+TEST_F(COFFFunctionListingTest, FuncsBoundLeafFunctionsWithoutPdata) {
+  // Leaf functions without a .pdata RUNTIME_FUNCTION have no stated size.
+  // The listing bounds them by the next function, as the workbench does.
+  const fs::path Path = fs::path(__FILE__).parent_path() /
+                        "../../Inputs/source-patch/native-processes/"
+                        "x64-original.exe";
+  ASSERT_TRUE(fs::exists(Path)) << Path.string();
+  const RunResult Result = exec(ndBin(), {"funcs", "--json", Path.string()});
+  ASSERT_EQ(Result.exitCode, 0) << Result.err;
+  auto Parsed = llvm::json::parse(Result.out);
+  ASSERT_TRUE(static_cast<bool>(Parsed)) << Result.out;
+  const llvm::json::Array *Functions = Parsed->getAsArray();
+  ASSERT_NE(Functions, nullptr) << Result.out;
+  std::map<std::string, int64_t> Sizes;
+  for (const llvm::json::Value &Value : *Functions)
+    if (const llvm::json::Object *Function = Value.getAsObject())
+      Sizes[Function->getString("name").value_or("").str()] =
+          Function->getInteger("size").value_or(-1);
+  ASSERT_TRUE(Sizes.count("sub_140001290"));
+  EXPECT_EQ(Sizes["sub_140001290"], 0x10);
+  ASSERT_TRUE(Sizes.count("sub_1400012A0"));
+  EXPECT_EQ(Sizes["sub_1400012A0"], 0x10);
+  for (const auto &[Name, Size] : Sizes)
+    EXPECT_NE(Size, 0) << Name;
 }
 
 } // namespace

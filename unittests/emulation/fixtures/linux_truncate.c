@@ -8,6 +8,7 @@
 #if defined(__x86_64__)
 enum {
   OpenAt = 257,
+  MemFD = 319,
   Fcntl = 72,
   Getdents = 217,
   Directory = 00200000,
@@ -32,6 +33,7 @@ enum {
 #else
 enum {
   OpenAt = 56,
+  MemFD = 279,
   Fcntl = 25,
   Getdents = 61,
   Directory = 040000,
@@ -214,6 +216,123 @@ U creation_query(U Route, U Available) {
   if (call6(Close, New, 0, 0, 0, 0, 0) || created(Route, New) != -9 ||
       call6(Fcntl, Copy, 4, 02000, 0, 0, 0) ||
       created(Route, Copy) != (Available ? 1 : -22))
+    return 5;
+  return 0;
+}
+
+U memfd_data(U Route, U ExecSeals) {
+  enum { AddSeals = 1033, GetSeals = 1034 };
+  if (checkedCall(Route, MemFD, 1, 0x80, 0, 0, 0, 0) != -22 ||
+      checkedCall(Route, MemFD, 1, 0, 0, 0, 0, 0) != -14)
+    return 1;
+  long FD = checkedCall(Route, MemFD, (U) "a/b", 3, 0, 0, 0, 0);
+  long Alias = call6(Dup, FD, 0, 0, 0, 0, 0);
+  if (FD < 0 || Alias < 0 ||
+      checkedCall(Route, Fcntl, FD, 1, 0, 0, 0, 0) != 1 ||
+      call6(Fcntl, Alias, 1, 0, 0, 0, 0) ||
+      call6(Fcntl, Alias, 3, 0, 0, 0, 0) != (LargeFile | 2) ||
+      call6(Fcntl, FD, GetSeals, 0, 0, 0, 0))
+    return 2;
+  U S[18], T[18];
+  if (call6(Stat, FD, (U)S, 0, 0, 0, 0) || S[0] != 7 || !S[1] || S[6] || S[8])
+    return 3;
+  U Page = (unsigned)S[7];
+  if ((Page != 4096 && Page != 16384 && Page != 65536) ||
+      checkedCall(Route, Ftruncate, Alias, Page * 2, 0, 0, 0, 0) ||
+      call6(Seek, FD, Page, 0, 0, 0, 0) != (long)Page ||
+      checkedCall(Route, Write, FD, (U) "abc", 3, 0, 0, 0) != 3 ||
+      call6(Seek, Alias, 0, 1, 0, 0, 0) != (long)(Page + 3) ||
+      call6(Seek, Alias, 0, 3, 0, 0, 0) != (long)Page ||
+      call6(Seek, FD, Page, 4, 0, 0, 0) != (long)(2 * Page) ||
+      call6(Stat, FD, (U)T, 0, 0, 0, 0) || T[1] != S[1] || T[6] != Page * 2 ||
+      T[8] != Page / 512)
+    return 4;
+  if (checkedCall(Route, Fcntl, FD, AddSeals, 6, 0, 0, 0) ||
+      call6(Fcntl, Alias, GetSeals, 0, 0, 0, 0) != 6 ||
+      checkedCall(Route, Ftruncate, Alias, 0, 0, 0, 0, 0) != -1 ||
+      checkedCall(Route, Ftruncate, FD, Page * 2 + 1, 0, 0, 0, 0) != -1 ||
+      checkedCall(Route, Write, FD, (U) "x", 1, 0, 0, 0) != -1 ||
+      call6(Seek, Alias, Page + 1, 0, 0, 0, 0) != (long)(Page + 1) ||
+      call6(Write, FD, (U) "X", 1, 0, 0, 0) != 1)
+    return 5;
+  if (checkedCall(Route, Fcntl, Alias, AddSeals, 9, 0, 0, 0) ||
+      call6(Fcntl, FD, GetSeals, 0, 0, 0, 0) != 15 ||
+      checkedCall(Route, Fcntl, FD, AddSeals, 16, 0, 0, 0) != -1 ||
+      checkedCall(Route, Write, FD, (U) "z", 1, 0, 0, 0) != -1 ||
+      checkedCall(Route, Fallocate, FD, 3, Page, Page, 0, 0) != -1)
+    return 6;
+  unsigned char B[4];
+  if (call6(Close, FD, 0, 0, 0, 0, 0) ||
+      checkedCall(Route, ReadAt, Alias, (U)B, 4, Page, 0, 0) != 4 ||
+      B[0] != 'a' || B[1] != 'X' || B[2] != 'c' || B[3])
+    return 7;
+  long Other = checkedCall(Route, MemFD, (U) "a/b", 0, 0, 0, 0, 0);
+  if (Other != FD || call6(Fcntl, Other, GetSeals, 0, 0, 0, 0) != 1 ||
+      checkedCall(Route, Fcntl, Other, AddSeals, 8, 0, 0, 0) != -1 ||
+      call6(Stat, Other, (U)T, 0, 0, 0, 0) || T[1] == S[1] || T[6])
+    return 8;
+  long Last = checkedCall(Route, MemFD, (U) "", 8, 0, 0, 0, 0);
+  if (!ExecSeals)
+    return Last == -22 ? 0 : 9;
+  return Last >= 0 && call6(Fcntl, Last, GetSeals, 0, 0, 0, 0) == 32 &&
+                 !checkedCall(Route, Fcntl, Last, AddSeals, 16, 0, 0, 0) &&
+                 checkedCall(Route, Write, Last, (U) "X", 1, 0, 0, 0) == -1
+             ? 0
+             : 10;
+}
+
+static long open_how(U Route, long FD, const char *Path, U Flags, U Mode,
+                     U Resolve, U Size, U Extra) {
+  U How[4] = {Flags, Mode, Resolve, Extra};
+  return checkedCall(Route, 437, FD, (U)Path, (U)How, Size, 0, 0);
+}
+
+U resolved_open(U Route, U Strict) {
+  enum {
+    Path = 010000000,
+    Cloexec = 02000000,
+    Beneath = 8,
+    InRoot = 16,
+    Cached = 32,
+    NoSymlinks = 4,
+    NoMagic = 2,
+    NoXDev = 1
+  };
+  if (checkedCall(Route, 437, -1, 1, 1, 23, 0, 0) != -22 ||
+      checkedCall(Route, 437, -1, 1, 1, 65537, 0, 0) != -7 ||
+      checkedCall(Route, 437, -1, 1, 1, 24, 0, 0) != -14 ||
+      open_how(Route, -1, 0, 0, 0, 0, 32, 1) != -7 ||
+      open_how(Route, -1, 0, Path | 1, 0, 0, 24, 0) != -22 ||
+      open_how(Route, -1, 0, 0, 1, 0, 24, 0) != -22 ||
+      open_how(Route, -1, 0, 0, 0, InRoot | Beneath, 24, 0) != -22 ||
+      open_how(Route, -1, 0, 1UL << 36, 0, 0, 24, 0) != -22 ||
+      open_how(Route, -1, 0, 0100, 0600, Cached, 24, 0) != -11)
+    return 1;
+  long Dir =
+      open_how(Route, -1, "/fixture", Path | Directory, 0, NoSymlinks, 32, 0);
+  if (Dir < 0 || open_how(Route, Dir, "/data", 0, 0, Beneath, 24, 0) != -18 ||
+      open_how(Route, Dir, "../data", 0, 0, Beneath, 24, 0) != -18 ||
+      open_how(Route, Dir, "unknown/../data", 0, 0, Beneath, 24, 0) != -2 ||
+      open_how(Route, Dir, "data/..", 0, 0, InRoot, 24, 0) != -20 ||
+      open_how(Route, Dir, "unknown", 0, 0, Cached, 24, 0) != -11 ||
+      open_how(Route, Dir, "link", 0, 0, NoSymlinks, 24, 0) != -40 ||
+      open_how(Route, Dir, "link/", NoFollow, 0, NoSymlinks, 24, 0) != -40)
+    return 2;
+  long FD = open_how(Route, Dir, "link", Cloexec, 0, NoMagic | Beneath | NoXDev,
+                     24, 0);
+  long Other = open_how(Route, Dir, "/.././data", 0, 0, InRoot, 25, 0);
+  long Link =
+      open_how(Route, Dir, "link", Path | NoFollow, 0, NoSymlinks, 24, 0);
+  if (FD < 0 || Other < 0 || Link < 0 || call6(Fcntl, FD, 1, 0, 0, 0, 0) != 1 ||
+      call6(Fcntl, Link, 3, 0, 0, 0, 0) != (Path | NoFollow) ||
+      call6(Fcntl, Other, 3, 0, 0, 0, 0) != LargeFile)
+    return 3;
+  unsigned char A = 0, B = 0;
+  if (call6(ReadAt, FD, (U)&A, 1, 1, 0, 0) != 1 ||
+      call6(ReadAt, Other, (U)&B, 1, 1, 0, 0) != 1 || A != 255 || B != A)
+    return 4;
+  long Masked = open_how(Route, Dir, "data", 1UL << 26, 0, 0, 24, 0);
+  if (Strict ? Masked != -22 : Masked < 0)
     return 5;
   return 0;
 }
@@ -566,14 +685,16 @@ void process_main(U *Stack) {
   U Mode = Stack[0] > 1 ? *(char *)Stack[2] : 0;
   U Status = Mode == 'q'
                  ? creation_query(0, Stack[0] > 2 && *(char *)Stack[3] == '1')
-             : Mode == 's' ? seek_extents(0)
-             : Mode == 'p' ? path_only(0)
-             : Mode == 'o' ? ordinary_open(0)
-             : Mode == 'a' ? allocate_extents(0)
-             : Mode == 'u' ? unlink_open(0)
-             : Mode == 'r' ? rename_replace(0)
-             : Mode == 'c' ? file_transfer(0)
-                           : truncate_io(0);
+             : Mode == 's'                ? seek_extents(0)
+             : Mode == 'p'                ? path_only(0)
+             : Mode == 'h' || Mode == 'H' ? resolved_open(0, Mode == 'H')
+             : Mode == 'o'                ? ordinary_open(0)
+             : Mode == 'm' || Mode == 'M' ? memfd_data(0, Mode == 'M')
+             : Mode == 'a'                ? allocate_extents(0)
+             : Mode == 'u'                ? unlink_open(0)
+             : Mode == 'r'                ? rename_replace(0)
+             : Mode == 'c'                ? file_transfer(0)
+                                          : truncate_io(0);
   call6(Exit, Status, 0, 0, 0, 0, 0);
   __builtin_trap();
 }
