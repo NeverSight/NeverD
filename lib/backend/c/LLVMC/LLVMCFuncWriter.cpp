@@ -6655,8 +6655,8 @@ bool LLVMCWriter::isPrintPassthrough(const llvm::BasicBlock *BB) {
 
 const llvm::BasicBlock *
 LLVMCWriter::printBranchTarget(const llvm::BasicBlock *To) {
-  std::set<const llvm::BasicBlock *> Seen;
-  while (To && Seen.insert(To).second && isPrintPassthrough(To))
+  llvm::SmallPtrSet<const llvm::BasicBlock *, 8> Seen;
+  while (To && isPrintPassthrough(To) && Seen.insert(To).second)
     To = To->getTerminator()->getSuccessor(0);
   return To;
 }
@@ -9913,24 +9913,27 @@ static bool endsInPrintedJump(const llvm::BasicBlock &From) {
 }
 
 bool LLVMCWriter::backEdgeCallBeforeHeader(const llvm::BasicBlock *BB) {
-  if (!BB || !BB->getParent() || BB->isLandingPad() || isCatchPadBlock(*BB) ||
-      hasCleanupPad(*BB))
+  if (!BB || !BB->getParent())
+    return false;
+  // Only a call falling through to a shared header can move. Rule out
+  // branch-only chains before walking their predecessors for every block.
+  const auto *Br =
+      llvm::dyn_cast_or_null<llvm::UncondBrInst>(BB->getTerminator());
+  if (!Br || &BB->front() == Br)
+    return false;
+  const llvm::BasicBlock *Succ = Br->getSuccessor(0);
+  const auto Next = std::next(BB->getIterator());
+  if (Next == BB->getParent()->end() || &*Next != Succ ||
+      Succ->getSinglePredecessor())
+    return false;
+  if (BB->isLandingPad() || isCatchPadBlock(*BB) || hasCleanupPad(*BB))
     return false;
   // The code whose jump prints the call: a block that only jumps prints none.
   const llvm::BasicBlock *Pred = BB->getSinglePredecessor();
   llvm::SmallPtrSet<const llvm::BasicBlock *, 4> Hops;
   while (Pred && isPrintPassthrough(Pred) && Hops.insert(Pred).second)
     Pred = Pred->getSinglePredecessor();
-  const auto *Br = llvm::dyn_cast<llvm::UncondBrInst>(BB->getTerminator());
-  if (!Pred || !endsInPrintedJump(*Pred) || !Br || !Br->getSuccessor(0) ||
-      Br->getSuccessor(0) == BB)
-    return false;
-  const llvm::BasicBlock *Succ = Br->getSuccessor(0);
-  if (edgePrintsPhiCopy(BB, Succ))
-    return false;
-  const llvm::Function *Fn = BB->getParent();
-  auto Next = std::next(BB->getIterator());
-  if (Next == Fn->end() || &*Next != Succ)
+  if (!Pred || !endsInPrintedJump(*Pred) || edgePrintsPhiCopy(BB, Succ))
     return false;
   if (!precedesInLayout(BB, Pred))
     return false;
@@ -9945,13 +9948,6 @@ bool LLVMCWriter::backEdgeCallBeforeHeader(const llvm::BasicBlock *BB) {
                   [&](const llvm::BasicBlock &Between) {
                     return isPrintPassthrough(&Between);
                   }))
-    return false;
-  bool OtherPred = false;
-  for (const llvm::BasicBlock *Other : llvm::predecessors(Succ)) {
-    if (Other != BB)
-      OtherPred = true;
-  }
-  if (!OtherPred)
     return false;
   const llvm::Instruction *Printed = nullptr;
   for (const llvm::Instruction &Inst : *BB) {
